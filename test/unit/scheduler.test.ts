@@ -77,3 +77,32 @@ test("a failing job reports the error and still moves on (no tight retry loop)",
   assert.match(delivered[0] ?? "", /failed/i);
   assert.equal(s.list().length, 0);
 });
+
+test("deliver receives the job's session id, so a reply can continue that conversation", async () => {
+  const { app } = testApp({ anthropic: [{ reply: "Done." }] });
+  const s = createSchedule(file(), () => T0);
+  s.add({ objective: "x", at: T0 - 1000, repeat: "none" });
+  const sessions: string[] = [];
+  await runDueJobs(app, s, { deliver: async (_j, _t, sessionId) => void sessions.push(sessionId ?? ""), signal: new AbortController().signal });
+  assert.equal(sessions.length, 1);
+  assert.ok(app.sessions.load(sessions[0]!), "the session was saved");
+});
+
+test("runScheduler checks for due jobs on an interval until aborted", async () => {
+  const { runScheduler } = await import("../../src/scheduler/runner.ts");
+  const { app } = testApp({ anthropic: [{ reply: "one" }, { reply: "two" }] });
+  let t = T0;
+  const s = createSchedule(file(), () => t);
+  s.add({ objective: "hourly thing", at: T0 - 1000, repeat: "hourly" });
+  const ac = new AbortController();
+  const delivered: string[] = [];
+  await runScheduler(app, s, {
+    signal: ac.signal, everyMs: 30 * 60_000,
+    deliver: async (_j, text) => {
+      delivered.push(text);
+      if (delivered.length === 2) ac.abort();
+    },
+    sleep: async (ms) => void (t += ms),
+  });
+  assert.equal(delivered.length, 2); // T0 and an hour later; the half-hour check in between found nothing due
+});

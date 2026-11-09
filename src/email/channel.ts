@@ -30,6 +30,10 @@ export interface EmailChannel {
   pollOnce(): Promise<number>;
   /** Poll until the signal aborts. A rejected Gmail sign-in stops the loop (retrying won't help). */
   run(everyMs?: number): Promise<void>;
+  /** Email Michael (the account) from IMPEX. With `sessionId`, his reply in that thread continues that conversation. */
+  notify(subject: string, body: string, sessionId?: string): Promise<void>;
+  /** Ask Michael for approval in a fresh email; true only for a clear yes in that thread within 10 minutes. */
+  ask(subject: string, req: ApprovalRequest): Promise<boolean>;
 }
 
 const LOOKBACK_MS = 2 * 24 * 3600_000; // never reach further back than this
@@ -145,6 +149,16 @@ export function createEmailChannel(app: App, opts: EmailChannelOptions): EmailCh
   async function askApproval(mail: Mail, sender: string, req: ApprovalRequest): Promise<boolean> {
     const asked = now();
     await replyTo(mail, sender, approvalQuestion(req));
+    return awaitAnswer(mail.threadId, asked);
+  }
+
+  /** A new email from IMPEX to the account (not a reply). Returns its thread id. */
+  async function sendFresh(subject: string, body: string): Promise<string> {
+    const r = await opts.gmail.send({ from: `IMPEX <${opts.account}>`, replyToAddress: opts.address, to: opts.account, subject, body }, opts.signal);
+    return r.threadId;
+  }
+
+  async function awaitAnswer(threadId: string, asked: number): Promise<boolean> {
     while (!opts.signal.aborted && now() - asked < APPROVAL_TIMEOUT_MS) {
       await pause(APPROVAL_POLL_MS);
       let ids: string[];
@@ -156,7 +170,7 @@ export function createEmailChannel(app: App, opts: EmailChannelOptions): EmailCh
       }
       for (const id of ids) {
         const got = await take(id).catch(() => undefined);
-        if (!got || got.mail.threadId !== mail.threadId) {
+        if (!got || got.mail.threadId !== threadId) {
           if (got) processed.delete(id); // another thread: leave it for the main loop
           continue;
         }
@@ -211,6 +225,17 @@ export function createEmailChannel(app: App, opts: EmailChannelOptions): EmailCh
 
   return {
     pollOnce,
+    async notify(subject, body, sessionId) {
+      const threadId = await sendFresh(subject, body);
+      if (sessionId) {
+        state.threads[threadId] = sessionId;
+        save();
+      }
+    },
+    async ask(subject, req) {
+      const asked = now();
+      return awaitAnswer(await sendFresh(subject, approvalQuestion(req)), asked);
+    },
     async run(everyMs = 60_000) {
       while (!opts.signal.aborted) {
         try {

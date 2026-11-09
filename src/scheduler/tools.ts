@@ -16,7 +16,7 @@ export function scheduleTools(schedule: Schedule): Tool<any>[] {
   const scheduleTask: Tool<z.infer<typeof input>> = {
     name: "schedule_task",
     description:
-      "Schedule a task for IMPEX to run on its own later (once or repeating); the result is sent to Michael on Telegram. " +
+      "Schedule a task for IMPEX to run on its own later (once or repeating); the result is sent to Michael (Telegram, or email when only email is set up). " +
       "Michael is asked to approve each new schedule.",
     risk: "reversible", // not granted: creating future autonomous work always asks
     input,

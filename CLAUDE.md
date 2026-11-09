@@ -21,11 +21,11 @@ IMPEX Glasses, IMPEX Energy, IMPEX FEEL are hardware products — out of
 scope for this repo. This repo is software-only (IMPEX Core).
 
 ## Status
-Built: model router (Claude → Groq, retries, rate-limit waits, budgets), agent loop with planner (`update_plan`) and deterministic verifier (ADR-0008) and tools (datetime, web_search, fetch_url, memory, scheduler, Gmail search/read/draft/send (ADR-0009), MCP), governor (allow/ask, taint tracking, configurable grants ADR-0011), approvals (REPL y/N, Telegram and email yes/no), long-term memory + saved sessions + deterministic lessons, interfaces: CLI, local HTTP API, Telegram bot, email (ADR-0010), scheduled tasks. Not yet: WhatsApp, live-verified Claude/Gmail calls (no keys during build), model-graded verification.
+Built: model router (Claude → Groq, retries, rate-limit waits, budgets), agent loop with planner (`update_plan`) and deterministic verifier (ADR-0008) and tools (datetime, web_search, fetch_url, memory, scheduler, Gmail search/read/draft/send (ADR-0009), MCP), governor (allow/ask, taint tracking, configurable grants ADR-0011), approvals (REPL y/N, Telegram and email yes/no), long-term memory + saved sessions + deterministic lessons, interfaces: CLI, local HTTP API, Telegram bot, email (ADR-0010), scheduled tasks; `npm run agent` runs them all in one process (ADR-0012). Not yet: WhatsApp, live-verified Claude/Gmail calls (no keys during build), model-graded verification.
 
 ## Conventions
 - Node.js ≥ 24 running TypeScript directly (type stripping) — no build step. ESM, `strict`, `erasableSyntaxOnly`: no enums/namespaces/parameter properties. Imports use `.ts` extensions; type-only imports use `import type`.
-- Commands: `npm start` (REPL), `npm start -- "question"` (one-shot), `npm test` (offline, $0), `npm run test:live` (real APIs), `npm run typecheck`. Keep typecheck and tests green.
+- Commands: `npm start` (REPL), `npm start -- "question"` (one-shot), `npm run agent` (all configured interfaces), `npm test` (offline, $0), `npm run test:live` (real APIs), `npm run typecheck`. Keep typecheck and tests green.
 - TDD with `node:test`. Unit tests never touch the network: use `FakeProvider` (`src/models/providers/fake.ts`) or a stub `fetch` passed to the SDK.
 - Layering: interfaces (`src/cli/`) → `src/orchestrator.ts` → `src/brain/agent.ts` (loop) → `src/models/` + `src/tools/` + `src/memory/` + `src/mcp/`; `src/governor.ts` gates every tool call. Only `src/app.ts` imports concrete providers. CLI imports model types via `orchestrator.ts`.
 - Model calls go through the router only. SDK clients use `maxRetries: 0`; the router decides retries and fallback.

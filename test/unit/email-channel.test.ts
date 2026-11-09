@@ -194,3 +194,32 @@ test("a request in another thread that arrives during an approval wait is answer
   assert.deepEqual(g.calls.sent.map((m) => m.subject), ["Re: Math", "Re: Math", "Re: Other"]);
   assert.equal(g.calls.sent[2]?.body, "Other answer.");
 });
+
+test("notify emails the account from IMPEX and a reply in that thread continues the given session", async () => {
+  const g = setup([], [{ reply: "Sure, here is more." }]);
+  const session = g.app.orchestrator.createSession();
+  session.messages.push({ role: "user", text: "Scheduled task: news" }, { role: "assistant", text: "Headlines..." });
+  g.app.sessions.save(session);
+  await g.channel.notify("IMPEX: news", "Headlines...", session.id);
+  const sent = g.calls.sent[0]!;
+  assert.deepEqual({ from: sent.from, to: sent.to, replyToAddress: sent.replyToAddress, subject: sent.subject, body: sent.body },
+    { from: `IMPEX <${ME}>`, to: ME, replyToAddress: IMPEX, subject: "IMPEX: news", body: "Headlines..." });
+  g.inbox.unshift(mail({ id: "r1", threadId: "t9", subject: "Re: IMPEX: news", text: "Tell me more" })); // the fake gives new mail thread t9
+  await g.channel.pollOnce();
+  const msgs = g.anthropic.calls[0]!.messages.map((m) => m.text);
+  assert.deepEqual(msgs, ["Scheduled task: news", "Headlines...", "Tell me more"]);
+});
+
+test("ask sends a fresh approval email and waits for a yes in its thread", async () => {
+  const g = setup([], []);
+  const send = g.gmail.send;
+  g.gmail.send = async (m, signal) => {
+    const r = await send(m, signal);
+    g.inbox.unshift(mail({ id: "y1", threadId: r.threadId, subject: `Re: ${m.subject}`, text: "yes" }));
+    return r;
+  };
+  const ok = await g.channel.ask("IMPEX: approval needed", { tool: "email_send", input: { to: "bob@x.com" }, risk: "consequential", reason: "r" });
+  assert.equal(ok, true);
+  assert.match(g.calls.sent[0]?.body ?? "", /Reply yes or no/);
+  assert.equal(g.calls.sent[0]?.to, ME);
+});

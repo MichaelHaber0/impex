@@ -1,0 +1,85 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { startAgent } from "../../src/cli/agent-runner.ts";
+import { createEmailChannel } from "../../src/email/channel.ts";
+import type { TelegramApi } from "../../src/telegram/bot.ts";
+import { fakeGmail } from "./fake-gmail.ts";
+import { testApp } from "./helpers.ts";
+
+const ME = "michael@gmail.com";
+
+function idleTelegram(): { api: TelegramApi; sent: Array<{ chat: number; text: string }> } {
+  const sent: Array<{ chat: number; text: string }> = [];
+  return {
+    sent,
+    api: {
+      getUpdates: (_o, _t, signal) => new Promise((resolve) => {
+        const t = setTimeout(() => resolve([]), 5);
+        signal.addEventListener("abort", () => (clearTimeout(t), resolve([])), { once: true });
+      }),
+      sendMessage: async (chat, text) => void sent.push({ chat, text }),
+    },
+  };
+}
+
+function emailParts(app: ReturnType<typeof testApp>["app"], g: ReturnType<typeof fakeGmail>, signal: AbortSignal) {
+  return createEmailChannel(app, { gmail: g.gmail, account: ME, address: "michael+impex@gmail.com", allow: new Set([ME]), signal, sleep: () => new Promise((r) => setTimeout(r, 2)) });
+}
+
+test("nothing configured -> a clear error naming the setups", async () => {
+  const { app } = testApp({});
+  await assert.rejects(startAgent(app, { signal: new AbortController().signal }), /Nothing to run.*TELEGRAM_BOT_TOKEN.*npm run gmail:auth.*IMPEX_API_TOKEN/s);
+});
+
+test("email only: runs the email channel and the scheduler, which delivers results by email", async () => {
+  const g = fakeGmail({ inbox: [], address: ME });
+  const { app } = testApp({ anthropic: [{ reply: "Sunny." }] }, {}, { gmail: g.gmail });
+  app.schedule.add({ objective: "Weather in Tel Aviv?", at: Date.now() - 1000, repeat: "none" });
+  const ac = new AbortController();
+  const { running, done } = await startAgent(app, { email: { channel: emailParts(app, g, ac.signal) }, signal: ac.signal, scheduleEveryMs: 5 });
+  assert.deepEqual(running, ["email", "scheduled tasks (results by email)"]);
+  for (let i = 0; i < 200 && g.calls.sent.length === 0; i++) await new Promise((r) => setTimeout(r, 5));
+  ac.abort();
+  await done;
+  assert.equal(g.calls.sent[0]?.to, ME);
+  assert.equal(g.calls.sent[0]?.subject, "IMPEX: Weather in Tel Aviv?");
+  assert.match(g.calls.sent[0]?.body ?? "", /Sunny\./);
+});
+
+test("Telegram and email: the Telegram bot runs the schedule; the HTTP API starts when a token is set", async () => {
+  const g = fakeGmail({ inbox: [], address: ME });
+  const { app } = testApp({}, {}, { gmail: g.gmail });
+  const tg = idleTelegram();
+  const ac = new AbortController();
+  const { running, done } = await startAgent(app, {
+    telegram: { api: tg.api, allowedChats: new Set([111]) },
+    email: { channel: emailParts(app, g, ac.signal) },
+    http: { token: "t".repeat(32), port: 0 },
+    signal: ac.signal,
+  });
+  assert.deepEqual(running.slice(0, 2), ["Telegram (and scheduled tasks)", "email"]);
+  assert.match(running[2] ?? "", /^HTTP API on http:\/\/127\.0\.0\.1:\d+$/);
+  const port = Number(running[2]!.split(":").at(-1));
+  assert.equal((await fetch(`http://127.0.0.1:${port}/health`)).status, 200);
+  ac.abort();
+  await done;
+});
+
+test("one interface failing is reported and does not stop the others", async () => {
+  const g = fakeGmail({ inbox: [], address: ME });
+  const { app } = testApp({}, {}, { gmail: g.gmail });
+  const failing: TelegramApi = { getUpdates: async () => { throw new Error("Telegram getUpdates failed: Unauthorized"); }, sendMessage: async () => {} };
+  const ac = new AbortController();
+  const errors: string[] = [];
+  const { done } = await startAgent(app, {
+    telegram: { api: failing, allowedChats: new Set([111]) },
+    email: { channel: emailParts(app, g, ac.signal) },
+    signal: ac.signal,
+    onError: (name, e) => void errors.push(`${name}: ${e instanceof Error ? e.message : String(e)}`),
+  });
+  for (let i = 0; i < 100 && errors.length === 0; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.match(errors[0] ?? "", /^Telegram: .*Unauthorized/);
+  assert.ok(g.calls.search.length > 0, "email keeps polling");
+  ac.abort();
+  await done;
+});

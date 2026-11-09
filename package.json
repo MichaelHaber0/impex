@@ -9,6 +9,7 @@
   },
   "scripts": {
     "start": "node src/cli/index.ts",
+    "agent": "node src/cli/agent.ts",
     "serve": "node src/cli/serve.ts",
     "telegram": "node src/cli/telegram.ts",
     "email": "node src/cli/email.ts",

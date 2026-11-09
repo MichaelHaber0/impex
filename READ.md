@@ -280,6 +280,7 @@ npm install
 copy .env.example .env      # then put your ANTHROPIC_API_KEY and/or GROQ_API_KEY in .env
 npm start                   # chat with IMPEX (REPL)
 npm start -- "question"     # one answer, then exit (answer on stdout)
+npm run agent               # always on: every interface you configured (Telegram, email, HTTP API) + scheduled tasks
 ```
 
 **What IMPEX can do now**
