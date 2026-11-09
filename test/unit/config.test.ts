@@ -91,3 +91,7 @@ test("task limits: defaults and validation", () => {
   const e = errorOf(() => loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_MAX_STEPS: "0", IMPEX_TASK_TIMEOUT_MS: "1", IMPEX_TASK_BUDGET_USD: "0" }));
   for (const n of ["IMPEX_MAX_STEPS", "IMPEX_TASK_TIMEOUT_MS", "IMPEX_TASK_BUDGET_USD"]) assert.match(e.message, new RegExp(n));
 });
+
+test("MCP config path defaults to ./impex.mcp.json", () => {
+  assert.match(loadConfig({ GROQ_API_KEY: "gsk_x" }).mcpConfigFile, /impex\.mcp\.json$/);
+});

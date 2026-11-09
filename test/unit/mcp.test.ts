@@ -65,3 +65,21 @@ test("config: missing file is empty; env values expand ${VAR}; invalid config na
   fs.writeFileSync(bad, JSON.stringify({ servers: { "bad name!": { command: "" } } }));
   assert.throws(() => loadMcpConfig(bad, {}), /impex\.mcp\.json|bad\.json/);
 });
+
+test("connectMcp registers tools from configured servers and reports failures", async (t) => {
+  const { connectMcp } = await import("../../src/app.ts");
+  const { testApp } = await import("./helpers.ts");
+  const { app } = testApp({});
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-mcpapp-"));
+  const file = path.join(dir, "impex.mcp.json");
+  fs.writeFileSync(file, JSON.stringify({ servers: {
+    fake: { command: process.execPath, args: [SERVER] },
+    dead: { command: process.execPath, args: [SERVER], env: { FAKE_MCP_MODE: "crash-on-init" } },
+  } }));
+  const status = await connectMcp(app, file, { timeoutMs: 5000 });
+  t.after(() => app.close());
+  assert.deepEqual(status.connected, [{ name: "fake", tools: 4 }]);
+  assert.equal(status.failed.length, 1);
+  assert.match(status.failed[0]?.error ?? "", /dead/);
+  assert.ok(app.tools.specs().some((s) => s.name === "fake__echo"));
+});

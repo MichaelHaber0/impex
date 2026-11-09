@@ -103,3 +103,12 @@ test("fetch_url re-checks every redirect hop", async () => {
       : new Response("secret", { status: 200 })) as typeof globalThis.fetch;
   await assert.rejects(fetchUrl.run({ url: "https://public.example/x" }, ctx({ fetch })), /not allowed/);
 });
+
+test("tools can be added after creation; duplicates still rejected", async () => {
+  const reg = createToolRegistry([echo]);
+  const ping: Tool<Record<string, never>> = { ...echo, name: "ping", input: z.object({}).strict(), run: async () => "pong" };
+  reg.add([ping]);
+  assert.deepEqual(reg.specs().map((s) => s.name), ["echo", "ping"]);
+  assert.equal((await reg.execute({ id: "1", name: "ping", input: {} }, ctx())).text, "pong");
+  assert.throws(() => reg.add([ping]), /Duplicate tool/);
+});

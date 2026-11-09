@@ -1,5 +1,5 @@
 import readline from "node:readline";
-import { createApp, type App } from "../app.ts";
+import { connectMcp, createApp, type App } from "../app.ts";
 import { ConfigError, loadConfig, type Config } from "../config/index.ts";
 import { ModelError, type ApprovalRequest } from "../orchestrator.ts";
 import { COMMANDS, USAGE, formatError, formatFooter, formatStep, parseInput, processLine, runCommand, startupLine, type CliIO, type CliState } from "./commands.ts";
@@ -28,8 +28,20 @@ export async function main(argv: string[], deps: MainDeps): Promise<number> {
   const io: CliIO = { out: deps.out, err: deps.err };
   for (const w of config.warnings) io.err(`! ${w}`);
 
-  const text = argv.join(" ").trim();
-  return text ? oneShot(app, text, io) : repl(app, io);
+  try {
+    const mcp = await connectMcp(app, config.mcpConfigFile);
+    for (const s of mcp.connected) io.err(`MCP: ${s.name} (${s.tools} tools)`);
+    for (const f of mcp.failed) io.err(`! MCP server ${f.name} unavailable: ${f.error}`);
+  } catch (e) {
+    io.err(`! ${app.logger.redact(e instanceof Error ? e.message : String(e))}`); // bad impex.mcp.json: run without MCP
+  }
+
+  try {
+    const text = argv.join(" ").trim();
+    return text ? await oneShot(app, text, io) : await repl(app, io);
+  } finally {
+    app.close();
+  }
 }
 
 async function oneShot(app: App, text: string, io: CliIO): Promise<number> {

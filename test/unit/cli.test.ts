@@ -276,3 +276,22 @@ test("REPL approval: anything else declines", async () => {
   assert.equal(r.ran, false);
   assert.match(r.text, /send_note \{"to":"mom"\} declined/);
 });
+
+test("/tools lists every tool with its risk", async () => {
+  const { app, state } = cli({});
+  const o = io();
+  await processLine(app, state, "/tools", o.io);
+  assert.match(o.text(), /get_datetime\s+read-only/);
+  assert.match(o.text(), /remember\s+reversible \(allowed\)/);
+});
+
+test("main connects MCP servers from IMPEX_MCP_CONFIG and shows their tools", async () => {
+  const { o, deps } = mainDeps({});
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "impex-mcpcli-")), "impex.mcp.json");
+  fs.writeFileSync(file, JSON.stringify({ servers: { fake: { command: process.execPath, args: [path.resolve("test/fixtures/fake-mcp-server.mjs")] } } }));
+  (deps.env as Record<string, string>).IMPEX_MCP_CONFIG = file;
+  assert.equal(await main(["/tools"], deps), 0);
+  assert.match(o.text(), /MCP: fake \(4 tools\)/);
+  assert.match(o.text(), /fake__echo\s+read-only/);
+  assert.match(o.text(), /fake__delete_thing\s+consequential \(asks first\)/);
+});

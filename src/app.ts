@@ -11,7 +11,10 @@ import { createOrchestrator, MEMORY_IN_PROMPT, type Orchestrator } from "./orche
 import { createMemoryStore, type MemoryStore } from "./memory/store.ts";
 import { memoryTools, MEMORY_TOOL_NAMES } from "./memory/tools.ts";
 import { createLogger, type Logger } from "./shared/logger.ts";
-import { createToolRegistry, type Tool } from "./tools/registry.ts";
+import { createToolRegistry, type Tool, type ToolRegistry } from "./tools/registry.ts";
+import { McpClient } from "./mcp/client.ts";
+import { loadMcpConfig } from "./mcp/config.ts";
+import { mcpTools } from "./mcp/tools.ts";
 import { getDatetime } from "./tools/builtin/datetime.ts";
 import { fetchUrl } from "./tools/builtin/fetch-url.ts";
 import type { CatalogEntry, ProviderAdapter, ProviderId } from "./models/types.ts";
@@ -23,7 +26,13 @@ export interface App {
   router: Router;
   logger: Logger;
   memory: MemoryStore;
+  tools: ToolRegistry;
+  grants: ReadonlySet<string>;
   providers: ProviderId[];
+  /** Register cleanup (e.g. stopping an MCP server); run by close(). */
+  onClose(fn: () => void): void;
+  /** Stop child processes (MCP servers). */
+  close(): void;
 }
 
 export interface AppOverrides {
@@ -76,15 +85,50 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     dailyBudgetUsd: config.dailyBudgetUsd,
     now,
   });
+  const grants: ReadonlySet<string> = new Set<string>(MEMORY_TOOL_NAMES);
   const memory = createMemoryStore(path.join(config.dataDir, "memory.json"), now);
   const tools = createToolRegistry([getDatetime, fetchUrl, ...memoryTools(memory), ...(overrides.extraTools ?? [])]);
   const orchestrator = createOrchestrator({
     router, tools, logger, maxTokens: config.maxTokens, limits: config.limits,
     tasksFile: path.join(config.dataDir, "tasks.jsonl"),
-    grants: new Set<string>(MEMORY_TOOL_NAMES), // IMPEX may edit its own memory without asking
+    grants, // IMPEX may edit its own memory without asking
     memoryBlock: () => memory.promptBlock(MEMORY_IN_PROMPT),
     ...(overrides.now ? { now: overrides.now } : {}),
   });
   logger.info("app_started", { providers: registry.ids(), claudeModel: config.claude.model, groqModel: config.groq.model });
-  return { config, orchestrator, usage, router, logger, memory, providers: registry.ids() };
+  const closers: Array<() => void> = [];
+  return {
+    config, orchestrator, usage, router, logger, memory, tools, grants, providers: registry.ids(),
+    onClose: (fn) => void closers.push(fn),
+    close: () => closers.splice(0).forEach((c) => c()),
+  };
+}
+
+export interface McpStatus {
+  connected: Array<{ name: string; tools: number }>;
+  failed: Array<{ name: string; error: string }>;
+}
+
+/** Start every server in impex.mcp.json and register its tools. Failures are reported, not fatal. */
+export async function connectMcp(app: App, configFile: string, opts: { timeoutMs?: number } = {}): Promise<McpStatus> {
+  const servers = loadMcpConfig(configFile);
+  const status: McpStatus = { connected: [], failed: [] };
+  await Promise.all(
+    Object.entries(servers).map(async ([name, cfg]) => {
+      try {
+        const client = await McpClient.connect(name, cfg, { timeoutMs: opts.timeoutMs ?? 20_000 });
+        app.onClose(() => client.close());
+        const tools = await mcpTools(name, client, cfg);
+        app.tools.add(tools);
+        status.connected.push({ name, tools: tools.length });
+        app.logger.info("mcp_connected", { server: name, tools: tools.length });
+      } catch (e) {
+        const error = app.logger.redact(e instanceof Error ? e.message : String(e));
+        status.failed.push({ name, error });
+        app.logger.warn("mcp_failed", { server: name, detail: error });
+      }
+    }),
+  );
+  status.connected.sort((a, b) => a.name.localeCompare(b.name));
+  return status;
 }

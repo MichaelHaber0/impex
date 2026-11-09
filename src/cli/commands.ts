@@ -16,7 +16,7 @@ export type Input =
   | { type: "command"; name: string; arg?: string }
   | { type: "message"; text: string };
 
-export const COMMANDS = new Set(["help", "exit", "quit", "clear", "usage", "use", "memory"]);
+export const COMMANDS = new Set(["help", "exit", "quit", "clear", "usage", "use", "memory", "tools"]);
 
 export const USAGE = [
   "Usage:",
@@ -34,6 +34,7 @@ const HELP = [
   "  /use claude|groq|auto pin one provider, or go back to automatic fallback",
   "  /clear                start a new session (forget this conversation)",
   "  /memory               list what IMPEX remembers long-term (ask it to forget or correct items)",
+  "  /tools                list the tools IMPEX can use and whether they ask first",
   "  /exit                 quit (Ctrl+C at the prompt also quits; during a reply it cancels)",
 ].join("\n");
 
@@ -114,6 +115,17 @@ export function runCommand(app: App, state: CliState, cmd: { name: string; arg?:
       state.session = app.orchestrator.createSession();
       io.out("Started a new session.");
       return "continue";
+    case "tools": {
+      const width = Math.max(...app.tools.specs().map((s) => s.name.length));
+      io.out(
+        app.tools.specs().map((s) => {
+          const t = app.tools.get(s.name)!;
+          const policy = t.risk === "read_only" ? "read-only" : t.risk === "reversible" && app.grants.has(t.name) ? "reversible (allowed)" : `${t.risk} (asks first)`;
+          return `${s.name.padEnd(width)}  ${policy}`;
+        }).join("\n"),
+      );
+      return "continue";
+    }
     case "memory": {
       const items = app.memory.list();
       io.out(items.length ? items.map((m) => `[${m.id}] (${m.kind}) ${m.text}`).join("\n") : "No memories yet.");

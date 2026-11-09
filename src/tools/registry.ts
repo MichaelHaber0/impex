@@ -31,6 +31,8 @@ export interface ToolRegistry {
   /** Check the call's input without running it (used before asking for approval). */
   validate(call: ToolCall): { ok: true } | { ok: false; error: string };
   execute(call: ToolCall, ctx: ToolContext): Promise<ToolResult>;
+  /** Register more tools later (e.g. from MCP servers connected after startup). */
+  add(tools: Tool<any>[]): void;
 }
 
 const MAX_OUTPUT_CHARS = 20_000;
@@ -49,11 +51,17 @@ function jsonSchema(schema: z.ZodType): Record<string, unknown> {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function createToolRegistry(tools: Tool<any>[]): ToolRegistry {
   const map = new Map<string, Tool>();
-  for (const t of tools) {
-    if (map.has(t.name)) throw new Error(`Duplicate tool: ${t.name}`);
-    map.set(t.name, t as Tool);
+  let specs: ToolSpec[] = [];
+  function add(more: Tool<any>[]): void {
+    const names = new Set<string>();
+    for (const t of more) {
+      if (map.has(t.name) || names.has(t.name)) throw new Error(`Duplicate tool: ${t.name}`);
+      names.add(t.name);
+    }
+    for (const t of more) map.set(t.name, t as Tool);
+    specs = [...map.values()].map((t) => ({ name: t.name, description: t.description, inputSchema: t.jsonSchema ?? jsonSchema(t.input) }));
   }
-  const specs = [...map.values()].map((t) => ({ name: t.name, description: t.description, inputSchema: t.jsonSchema ?? jsonSchema(t.input) }));
+  add(tools);
 
   function parse(call: ToolCall): { ok: true; tool: Tool; data: unknown } | { ok: false; error: string } {
     const tool = map.get(call.name);
@@ -66,6 +74,7 @@ export function createToolRegistry(tools: Tool<any>[]): ToolRegistry {
 
   return {
     specs: () => specs,
+    add,
     get: (name) => map.get(name),
     validate(call) {
       const p = parse(call);
