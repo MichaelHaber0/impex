@@ -106,3 +106,11 @@ test("API settings: port default 7700; token is a secret", () => {
 test("API token must be URL-safe characters (so redaction can always find it)", () => {
   assert.match(errorOf(() => loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_API_TOKEN: 'abc"def\ghijklmnopqrstuvwxyz' })).message, /IMPEX_API_TOKEN/);
 });
+
+test("Telegram: token is a secret; chat ids parsed; bad ids rejected", () => {
+  const c = loadConfig({ GROQ_API_KEY: "gsk_x", TELEGRAM_BOT_TOKEN: "123:abc", IMPEX_TELEGRAM_CHAT_IDS: "111, -100222" });
+  assert.equal(c.secrets.telegramToken, "123:abc");
+  assert.deepEqual(c.telegramChats, [111, -100222]);
+  assert.deepEqual(loadConfig({ GROQ_API_KEY: "gsk_x" }).telegramChats, []);
+  assert.match(errorOf(() => loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_TELEGRAM_CHAT_IDS: "me" })).message, /IMPEX_TELEGRAM_CHAT_IDS/);
+});

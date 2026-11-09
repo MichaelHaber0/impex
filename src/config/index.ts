@@ -8,7 +8,8 @@ export type Effort = (typeof EFFORTS)[number];
 export type LogLevel = (typeof LOG_LEVELS)[number];
 
 export interface Config {
-  secrets: { anthropicApiKey?: string; groqApiKey?: string; apiToken?: string };
+  secrets: { anthropicApiKey?: string; groqApiKey?: string; apiToken?: string; telegramToken?: string };
+  telegramChats: number[];
   apiPort: number;
   claude: { model: string; effort: Effort };
   groq: { model: string };
@@ -88,6 +89,10 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const dataDir = read("IMPEX_DATA_DIR", "./data");
   const mcpConfigFile = read("IMPEX_MCP_CONFIG", "./impex.mcp.json");
   const apiPort = read("IMPEX_API_PORT", 7700);
+  const telegramToken = clean(env.TELEGRAM_BOT_TOKEN);
+  const chatIdsRaw = clean(env.IMPEX_TELEGRAM_CHAT_IDS);
+  const telegramChats = chatIdsRaw ? chatIdsRaw.split(",").map((s) => s.trim()).filter(Boolean).map(Number) : [];
+  if (telegramChats.some((n) => !Number.isSafeInteger(n))) problems.push("IMPEX_TELEGRAM_CHAT_IDS: expected comma-separated numeric chat ids");
   const apiToken = clean(env.IMPEX_API_TOKEN);
   // URL-safe only: redaction runs on JSON text, where quotes/backslashes would be escaped and missed.
   if (apiToken && !/^[A-Za-z0-9_.~-]+$/.test(apiToken)) problems.push("IMPEX_API_TOKEN: expected letters, digits, _ . ~ - only");
@@ -115,6 +120,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   if (anthropicApiKey) secrets.anthropicApiKey = anthropicApiKey;
   if (groqApiKey) secrets.groqApiKey = groqApiKey;
   if (apiToken) secrets.apiToken = apiToken;
+  if (telegramToken) secrets.telegramToken = telegramToken;
 
   return Object.freeze({
     secrets: Object.freeze(secrets),
@@ -126,6 +132,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     dataDir: path.resolve(dataDir),
     mcpConfigFile: path.resolve(mcpConfigFile),
     apiPort,
+    telegramChats: Object.freeze(telegramChats) as number[],
     limits: Object.freeze({ maxSteps, maxTimeMs, maxCostUsd }),
     logLevel,
     warnings: Object.freeze(warnings) as string[],

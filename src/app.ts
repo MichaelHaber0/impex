@@ -69,7 +69,7 @@ function entry(provider: ProviderId, id: string): CatalogEntry {
 }
 
 export function createApp(config: Config, overrides: AppOverrides = {}): App {
-  const secrets = [config.secrets.anthropicApiKey, config.secrets.groqApiKey, config.secrets.apiToken].filter((s): s is string => Boolean(s));
+  const secrets = [config.secrets.anthropicApiKey, config.secrets.groqApiKey, config.secrets.apiToken, config.secrets.telegramToken].filter((s): s is string => Boolean(s));
   const now = overrides.now ?? Date.now;
   // Log lines always go to data/log.jsonl. They are echoed to the terminal only in debug mode;
   // otherwise the CLI's own notices and error lines tell the user what happened.

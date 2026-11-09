@@ -1,0 +1,107 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { z } from "zod";
+import { createTelegramApi, runTelegramBot, splitMessage, type TelegramApi, type TgUpdate } from "../../src/telegram/bot.ts";
+import { testApp, testConfig } from "./helpers.ts";
+import { createApp } from "../../src/app.ts";
+import { FakeProvider, type FakeStep } from "../../src/models/providers/fake.ts";
+
+const ME = 111;
+const STRANGER = 999;
+
+/** Fake Telegram: feeds queued updates, records sent messages, stops when the queue is drained. */
+function fakeApi(batches: Array<Array<{ chat: number; text: string }>>) {
+  const sent: Array<{ chat: number; text: string }> = [];
+  let id = 0;
+  let idle = 0;
+  const ac = new AbortController();
+  const api: TelegramApi = {
+    async getUpdates() {
+      // Like a real long poll: give running tasks time before the next batch; stop when idle.
+      await new Promise((r) => setTimeout(r, 10));
+      const batch = batches.shift();
+      if (!batch) {
+        if (++idle > 20) ac.abort();
+        return [];
+      }
+      return batch.map((m): TgUpdate => ({ update_id: ++id, message: { message_id: id, chat: { id: m.chat }, text: m.text } }));
+    },
+    async sendMessage(chat, text) {
+      sent.push({ chat, text });
+    },
+  };
+  return { api, sent, signal: ac.signal };
+}
+
+test("only allowed chats reach IMPEX; strangers are told their chat id", async () => {
+  const { app, anthropic } = testApp({ anthropic: [{ reply: "Hello Michael" }] });
+  const { api, sent, signal } = fakeApi([[{ chat: STRANGER, text: "hi" }, { chat: ME, text: "hi" }]]);
+  await runTelegramBot(app, { api, allowedChats: new Set([ME]), signal });
+  assert.equal(anthropic.calls.length, 1);
+  assert.match(sent.find((m) => m.chat === STRANGER)?.text ?? "", /private.*999/s);
+  assert.equal(sent.find((m) => m.chat === ME)?.text, "Hello Michael");
+});
+
+test("a chat keeps one conversation across messages and restarts; /new starts over", async () => {
+  const first = testApp({ anthropic: [{ reply: "one" }, { reply: "two" }] });
+  const a = fakeApi([[{ chat: ME, text: "a" }], [{ chat: ME, text: "b" }]]);
+  await runTelegramBot(first.app, { api: a.api, allowedChats: new Set([ME]), signal: a.signal });
+  assert.deepEqual(first.anthropic.calls[1]?.messages.map((m) => m.text), ["a", "one", "b"]);
+
+  const anthropic = new FakeProvider("anthropic", [{ reply: "three" }, { reply: "fresh" }]);
+  const second = createApp(first.app.config, { adapters: [anthropic], stderr: { write: () => true } });
+  const b = fakeApi([[{ chat: ME, text: "c" }], [{ chat: ME, text: "/new" }], [{ chat: ME, text: "d" }]]);
+  await runTelegramBot(second, { api: b.api, allowedChats: new Set([ME]), signal: b.signal });
+  assert.deepEqual(anthropic.calls[0]?.messages.map((m) => m.text), ["a", "one", "b", "two", "c"]);
+  assert.deepEqual(anthropic.calls[1]?.messages.map((m) => m.text), ["d"]);
+});
+
+function appWithSendTool(steps: FakeStep[]) {
+  let sentNotes = 0;
+  const tool = { name: "send_note", description: "Send", risk: "consequential" as const, input: z.object({ to: z.string() }).strict(), run: async () => (sentNotes++, "sent") };
+  const anthropic = new FakeProvider("anthropic", steps);
+  const app = createApp(testConfig(), { adapters: [anthropic], extraTools: [tool], stderr: { write: () => true } });
+  return { app, anthropic, sentNotes: () => sentNotes };
+}
+
+test("consequential actions ask in the chat; 'yes' approves", async () => {
+  const { app, sentNotes } = appWithSendTool([
+    { reply: "", stopReason: "tool_use", toolCalls: [{ id: "t1", name: "send_note", input: { to: "mom" } }] },
+    { reply: "Sent." },
+  ]);
+  const { api, sent, signal } = fakeApi([[{ chat: ME, text: "send mom a note" }], [{ chat: ME, text: "Yes" }]]);
+  await runTelegramBot(app, { api, allowedChats: new Set([ME]), signal });
+  assert.equal(sentNotes(), 1);
+  assert.match(sent[0]?.text ?? "", /IMPEX wants to run send_note.*"to":"mom".*Reply yes or no/s);
+  assert.equal(sent.at(-1)?.text, "Sent.");
+});
+
+test("anything but yes declines", async () => {
+  const { app, sentNotes } = appWithSendTool([
+    { reply: "", stopReason: "tool_use", toolCalls: [{ id: "t1", name: "send_note", input: { to: "mom" } }] },
+    { reply: "OK, I won't." },
+  ]);
+  const { api, signal } = fakeApi([[{ chat: ME, text: "send mom a note" }], [{ chat: ME, text: "no way" }]]);
+  await runTelegramBot(app, { api, allowedChats: new Set([ME]), signal });
+  assert.equal(sentNotes(), 0);
+});
+
+test("model failures are reported in the chat, not crashing the bot", async () => {
+  const { app } = testApp({ anthropic: [{ fail: { status: 401 } }], groq: [{ fail: { status: 401 } }] });
+  const { api, sent, signal } = fakeApi([[{ chat: ME, text: "hi" }]]);
+  await runTelegramBot(app, { api, allowedChats: new Set([ME]), signal });
+  assert.match(sent[0]?.text ?? "", /All model providers failed/);
+});
+
+test("long replies are split under Telegram's 4096-character limit", () => {
+  const parts = splitMessage("a".repeat(5000) + "\n" + "b".repeat(100));
+  assert.ok(parts.every((p) => p.length <= 4096));
+  assert.equal(parts.join("").replace(/\n/g, ""), "a".repeat(5000) + "b".repeat(100));
+});
+
+test("the HTTP client never puts the bot token in errors", async () => {
+  const token = "123456:SECRET-TOKEN-abcdef";
+  const fetch = (async () => new Response(JSON.stringify({ ok: false, description: "Unauthorized" }), { status: 401 })) as typeof globalThis.fetch;
+  const api = createTelegramApi(token, fetch);
+  await assert.rejects(api.sendMessage(ME, "x"), (e: Error) => /Unauthorized/.test(e.message) && !e.message.includes("SECRET"));
+});
