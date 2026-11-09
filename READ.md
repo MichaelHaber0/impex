@@ -43,8 +43,10 @@ Build IMPEX as a modular system with one central execution engine.
 - `state.ts` — Task state, progress, and session management.
 - `tools.ts` — Tool registry, execution, and MCP integration.
 - `verifier.ts` — Result verification, error detection, and completion checks.
-- `models.ts` — Model providers, routing, and fallback management.
+- `models.ts` — Model providers, routing, and fallback management. *(Built as the `src/models/` folder — catalog, registry, router, usage, provider adapters. See `docs/decisions/0002-model-provider-registry.md`.)*
 - `orchestrator.ts` — Coordinates the execution cycle and internal modules.
+
+Implemented so far (Phase 1): `src/config/`, `src/shared/logger.ts`, `src/models/`, `src/orchestrator.ts`, `src/app.ts` (composition root — the only place concrete providers are wired), `src/cli/`.
 
 ### Execution cycle
 
@@ -266,3 +268,22 @@ IMPEX is successful when it can:
 - Improve future execution using past experiences.
 
 **Build a working autonomous agent first. Expand it into something extraordinary afterward.**
+
+---
+
+# QUICK START (Phase 1)
+
+Requires Node.js 24+.
+
+```
+npm install
+copy .env.example .env      # then put your ANTHROPIC_API_KEY and/or GROQ_API_KEY in .env
+npm start                   # chat with IMPEX (REPL)
+npm start -- "question"     # one answer, then exit
+```
+
+In the REPL: `/help`, `/usage` (calls, tokens, cost, budget), `/use claude|groq|auto`, `/clear`, `/exit`. Ctrl+C cancels a reply in progress; at the prompt it quits.
+
+Every reply ends with a footer like `[claude-opus-5-5 | 120->300 tok | $0.0065 | 2.1s]`. If Claude is unavailable, Groq answers and a `!` line says why. Usage is logged to `data/usage.jsonl`, events to `data/log.jsonl`. Spending stops at `IMPEX_DAILY_BUDGET_USD` (default $5/day). All settings: `.env.example`.
+
+Development: `npm test` (offline, free), `npm run test:live` (real APIs), `npm run typecheck`.
