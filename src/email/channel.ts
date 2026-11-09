@@ -4,12 +4,15 @@
 //   Gmail's own DMARC pass (the topmost Authentication-Results). A From header alone is trivially forged.
 // - One conversation per email thread (data/email.json); replies go in-thread from "IMPEX <account>", with
 //   Reply-To set to IMPEX's address so answering the reply continues the conversation.
-// - No approvals over email yet: consequential actions are denied, as on the HTTP API.
+// - Approvals: IMPEX asks in the thread ("Reply yes or no") and waits up to 10 minutes for the next authentic
+//   message there; only a clear yes approves.
 import fs from "node:fs";
 import path from "node:path";
 import type { App } from "../app.ts";
 import { formatError } from "../cli/commands.ts";
+import type { ApprovalRequest } from "../orchestrator.ts";
 import { isEmailAddress } from "../shared/address.ts";
+import { approvalQuestion, isYes } from "../shared/approval.ts";
 import type { GmailClient, Mail } from "./gmail.ts";
 
 export interface EmailChannelOptions {
@@ -19,6 +22,7 @@ export interface EmailChannelOptions {
   allow: ReadonlySet<string>; // lowercased sender addresses
   signal: AbortSignal;
   now?: () => number;
+  sleep?: (ms: number) => Promise<void>; // tests: advance a fake clock
 }
 
 export interface EmailChannel {
@@ -31,6 +35,8 @@ export interface EmailChannel {
 const LOOKBACK_MS = 2 * 24 * 3600_000; // never reach further back than this
 const OVERLAP_MS = 10 * 60_000; // re-scan a little before the last poll (delivery delays)
 const MAX_PROCESSED = 1000;
+const APPROVAL_TIMEOUT_MS = 10 * 60_000;
+const APPROVAL_POLL_MS = 20_000;
 
 export function impexAddress(account: string): string {
   const at = account.lastIndexOf("@");
@@ -95,63 +101,7 @@ export function createEmailChannel(app: App, opts: EmailChannelOptions): EmailCh
     }
   };
 
-  async function answer(mail: Mail, sender: string): Promise<void> {
-    const known = state.threads[mail.threadId];
-    const existing = known ? app.sessions.load(known) : undefined;
-    const session = existing ?? app.orchestrator.createSession();
-    if (!existing) {
-      state.threads[mail.threadId] = session.id;
-      save();
-    }
-    const body = stripQuoted(mail.text);
-    const parts = [
-      !existing && mail.subject ? `Subject: ${mail.subject}` : "",
-      body,
-      mail.attachments.length ? `(Attachments not read: ${mail.attachments.join(", ")})` : "",
-    ].filter(Boolean);
-    const text = parts.join("\n\n") || "(empty email)";
-    let reply: string;
-    try {
-      const r = await app.orchestrator.handle(session, text, { signal: opts.signal });
-      reply = [r.text, r.notices.map((n) => `! ${n}`).join("\n")].filter(Boolean).join("\n\n") || "(no reply)";
-    } catch (e) {
-      reply = app.logger.redact(formatError(e));
-    }
-    const subject = mail.subject.trim() || "IMPEX";
-    await opts.gmail.send({
-      from: `IMPEX <${opts.account}>`, replyToAddress: opts.address, to: sender,
-      subject: /^re:/i.test(subject) ? subject : `Re: ${subject}`, body: reply,
-      replyTo: { threadId: mail.threadId, ...(mail.messageId ? { messageId: mail.messageId } : {}), ...(mail.references ? { references: mail.references } : {}) },
-    }, opts.signal);
-    await opts.gmail.markRead(mail.id, opts.signal);
-  }
-
-  async function pollOnce(): Promise<number> {
-    const pollStart = now();
-    const from = Math.max(state.since ?? startedAt, pollStart - LOOKBACK_MS) - OVERLAP_MS;
-    const found = await opts.gmail.search(`to:${opts.address} after:${Math.floor(from / 1000)}`, 20, opts.signal);
-    let answered = 0;
-    for (const summary of [...found].reverse()) { // oldest first
-      if (opts.signal.aborted) break;
-      if (processed.has(summary.id)) continue;
-      const mail = await opts.gmail.read(summary.id, opts.signal); // a failure here is retried next poll
-      processed.add(summary.id); // before acting: a crash mid-task must not run it again
-      save();
-      const sender = senderAddress(mail.from);
-      const reason = !opts.allow.has(sender) ? "sender not allowed" : !isAuthentic(mail) ? "sender not authenticated" : undefined;
-      if (reason) {
-        app.logger.warn("email_ignored", { id: mail.id, reason });
-        continue;
-      }
-      await answer(mail, sender);
-      answered += 1;
-    }
-    state.since = pollStart;
-    save();
-    return answered;
-  }
-
-  const pause = (ms: number) =>
+  const pause = opts.sleep ?? ((ms: number) =>
     new Promise<void>((resolve) => {
       const t = setTimeout(done, ms);
       function done() {
@@ -160,7 +110,104 @@ export function createEmailChannel(app: App, opts: EmailChannelOptions): EmailCh
         resolve();
       }
       opts.signal.addEventListener("abort", done, { once: true });
-    });
+    }));
+
+  /** Mail to IMPEX's address since `from` (ms) that hasn't been looked at, oldest first. */
+  async function unseen(from: number): Promise<string[]> {
+    const found = await opts.gmail.search(`to:${opts.address} after:${Math.floor(from / 1000)}`, 20, opts.signal);
+    return [...found].reverse().map((m) => m.id).filter((id) => !processed.has(id));
+  }
+
+  /** Read one message and mark it seen. Returns it with its sender only if that sender may command IMPEX. */
+  async function take(id: string): Promise<{ mail: Mail; sender: string } | undefined> {
+    const mail = await opts.gmail.read(id, opts.signal); // a failure here is retried next poll
+    processed.add(id); // before acting: a crash mid-task must not run it again
+    save();
+    const sender = senderAddress(mail.from);
+    const reason = !opts.allow.has(sender) ? "sender not allowed" : !isAuthentic(mail) ? "sender not authenticated" : undefined;
+    if (reason) {
+      app.logger.warn("email_ignored", { id: mail.id, reason });
+      return undefined;
+    }
+    return { mail, sender };
+  }
+
+  async function replyTo(mail: Mail, sender: string, body: string): Promise<void> {
+    const subject = mail.subject.trim() || "IMPEX";
+    await opts.gmail.send({
+      from: `IMPEX <${opts.account}>`, replyToAddress: opts.address, to: sender,
+      subject: /^re:/i.test(subject) ? subject : `Re: ${subject}`, body,
+      replyTo: { threadId: mail.threadId, ...(mail.messageId ? { messageId: mail.messageId } : {}), ...(mail.references ? { references: mail.references } : {}) },
+    }, opts.signal);
+  }
+
+  /** Ask in the thread and wait for Michael's next authentic message there: only a clear yes approves. */
+  async function askApproval(mail: Mail, sender: string, req: ApprovalRequest): Promise<boolean> {
+    const asked = now();
+    await replyTo(mail, sender, approvalQuestion(req));
+    while (!opts.signal.aborted && now() - asked < APPROVAL_TIMEOUT_MS) {
+      await pause(APPROVAL_POLL_MS);
+      let ids: string[];
+      try {
+        ids = await unseen(asked - OVERLAP_MS);
+      } catch (e) {
+        app.logger.warn("email_poll_failed", { detail: app.logger.redact(e instanceof Error ? e.message : String(e)) });
+        continue;
+      }
+      for (const id of ids) {
+        const got = await take(id).catch(() => undefined);
+        if (!got || got.mail.threadId !== mail.threadId) {
+          if (got) processed.delete(id); // another thread: leave it for the main loop
+          continue;
+        }
+        await opts.gmail.markRead(got.mail.id, opts.signal);
+        return isYes(stripQuoted(got.mail.text).split("\n")[0] ?? "");
+      }
+    }
+    return false;
+  }
+
+  async function answer(mail: Mail, sender: string): Promise<void> {
+    const known = state.threads[mail.threadId];
+    const existing = known ? app.sessions.load(known) : undefined;
+    const session = existing ?? app.orchestrator.createSession();
+    if (!existing) {
+      state.threads[mail.threadId] = session.id;
+      save();
+    }
+    const parts = [
+      !existing && mail.subject ? `Subject: ${mail.subject}` : "",
+      stripQuoted(mail.text),
+      mail.attachments.length ? `(Attachments not read: ${mail.attachments.join(", ")})` : "",
+    ].filter(Boolean);
+    let reply: string;
+    try {
+      const r = await app.orchestrator.handle(session, parts.join("\n\n") || "(empty email)", {
+        signal: opts.signal, approve: (req) => askApproval(mail, sender, req),
+      });
+      reply = [r.text, r.notices.map((n) => `! ${n}`).join("\n")].filter(Boolean).join("\n\n") || "(no reply)";
+    } catch (e) {
+      reply = app.logger.redact(formatError(e));
+    }
+    await replyTo(mail, sender, reply);
+    await opts.gmail.markRead(mail.id, opts.signal);
+  }
+
+  async function pollOnce(): Promise<number> {
+    const pollStart = now();
+    let answered = 0;
+    for (const id of await unseen(Math.max(state.since ?? startedAt, pollStart - LOOKBACK_MS) - OVERLAP_MS)) {
+      if (opts.signal.aborted) break;
+      if (processed.has(id)) continue; // taken meanwhile (e.g. as an approval reply)
+      const got = await take(id);
+      if (!got) continue;
+      await answer(got.mail, got.sender);
+      answered += 1;
+    }
+    state.since = pollStart;
+    save();
+    return answered;
+  }
 
   return {
     pollOnce,

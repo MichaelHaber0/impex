@@ -19,11 +19,12 @@ const mail = (over: Partial<Mail> = {}): Mail => ({
 function setup(inbox: Mail[], anthropic: FakeStep[]) {
   const g = fakeGmail({ inbox, address: ME });
   const t = testApp({ anthropic }, {}, { gmail: g.gmail });
+  const clock = { t: Date.parse("2026-11-09T09:00:00Z") };
   const channel = createEmailChannel(t.app, {
     gmail: g.gmail, account: ME, address: IMPEX, allow: new Set([ME, "work@corp.com"]),
-    signal: new AbortController().signal, now: () => Date.parse("2026-11-09T09:00:00Z"),
+    signal: new AbortController().signal, now: () => clock.t, sleep: async (ms) => void (clock.t += ms),
   });
-  return { ...g, ...t, channel };
+  return { ...g, ...t, channel, clock };
 }
 
 test("impexAddress, senderAddress", () => {
@@ -106,14 +107,51 @@ test("a failed task still gets a reply (the error) and is marked read", async ()
   assert.deepEqual(calls.markRead, ["e1"]);
 });
 
-test("over email, consequential tools are denied (no approval channel yet)", async () => {
-  const { channel, calls } = setup([mail({ text: "Email bob that I'm late" })], [
-    { reply: "", stopReason: "tool_use", toolCalls: [{ id: "c1", name: "email_send", input: { to: "bob@x.com", subject: "Late", body: "Running late" } }] },
-    { reply: "I need your approval to send that, which I can't ask for over email yet." },
-  ]);
-  await channel.pollOnce();
-  assert.equal(calls.sent.length, 1); // only IMPEX's reply to Michael
-  assert.equal(calls.sent[0]?.to, ME);
+const sendBob: FakeStep = { reply: "", stopReason: "tool_use", toolCalls: [{ id: "c1", name: "email_send", input: { to: "bob@x.com", subject: "Late", body: "Running late" } }] };
+
+/** When IMPEX asks for approval, Michael answers `text` in the same thread (optionally from someone else). */
+function answerApprovals(g: ReturnType<typeof setup>, text: string, over: Partial<Mail> = {}) {
+  const send = g.gmail.send;
+  let n = 0;
+  g.gmail.send = async (m, signal) => {
+    const r = await send(m, signal);
+    if (/Reply yes or no/.test(m.body)) g.inbox.unshift(mail({ id: `yes${++n}`, subject: "Re: Math", text: `${text}
+
+On Mon, 9 Nov 2026 at 09:00, IMPEX <${ME}> wrote:
+> IMPEX wants to run...`, ...over }));
+    return r;
+  };
+}
+
+test("over email, a consequential action asks in the thread; 'yes' runs it", async () => {
+  const g = setup([mail({ text: "Email bob that I'm late" })], [sendBob, { reply: "Sent." }]);
+  answerApprovals(g, "Yes");
+  assert.equal(await g.channel.pollOnce(), 1);
+  const [ask, toBob, final] = g.calls.sent;
+  assert.match(ask?.body ?? "", /^IMPEX wants to run email_send \(consequential\):/);
+  assert.match(ask?.body ?? "", /Reply yes or no/);
+  assert.equal(ask?.to, ME);
+  assert.equal(ask?.replyTo?.threadId, "th1");
+  assert.equal(toBob?.to, "bob@x.com");
+  assert.equal(final?.body, "Sent.");
+  assert.deepEqual(g.calls.markRead.sort(), ["e1", "yes1"]);
+  assert.equal(await g.channel.pollOnce(), 0); // the approval reply is not treated as a new request
+});
+
+test("over email, 'no' declines", async () => {
+  const g = setup([mail({ text: "Email bob that I'm late" })], [sendBob, { reply: "OK, not sent." }]);
+  answerApprovals(g, "no thanks");
+  await g.channel.pollOnce();
+  assert.deepEqual(g.calls.sent.map((m) => m.to), [ME, ME]); // the question and the final reply; nothing to bob
+});
+
+test("over email, an approval from an unauthenticated sender does not count; silence declines after 10 minutes", async () => {
+  const g = setup([mail({ text: "Email bob that I'm late" })], [sendBob, { reply: "Not sent." }]);
+  answerApprovals(g, "yes", { from: "michael@gmail.com", labels: ["INBOX"], authResults: "mx.google.com; dmarc=fail" });
+  const start = g.clock.t;
+  await g.channel.pollOnce();
+  assert.deepEqual(g.calls.sent.map((m) => m.to), [ME, ME]);
+  assert.ok(g.clock.t - start >= 10 * 60_000);
 });
 
 test("email tools refuse to write to IMPEX's own +impex inbox (no self-commands)", async () => {
@@ -141,4 +179,18 @@ test("a transient failure reading a message is retried on the next poll", async 
   assert.equal(await channel.pollOnce(), 1);
   assert.equal(anthropic.calls.length, 1);
   assert.equal(calls.sent.length, 1);
+});
+
+test("a request in another thread that arrives during an approval wait is answered afterwards, not lost", async () => {
+  const g = setup([mail({ text: "Email bob that I'm late" })], [sendBob, { reply: "Not sent." }, { reply: "Other answer." }]);
+  const send = g.gmail.send;
+  g.gmail.send = async (m, signal) => {
+    const r = await send(m, signal);
+    if (/Reply yes or no/.test(m.body)) g.inbox.unshift(mail({ id: "other", threadId: "th2", subject: "Other", text: "Unrelated question" }));
+    return r;
+  };
+  assert.equal(await g.channel.pollOnce(), 1); // th1 (approval timed out: nothing came in th1)
+  assert.equal(await g.channel.pollOnce(), 1); // th2
+  assert.deepEqual(g.calls.sent.map((m) => m.subject), ["Re: Math", "Re: Math", "Re: Other"]);
+  assert.equal(g.calls.sent[2]?.body, "Other answer.");
 });

@@ -9,6 +9,7 @@ import type { App } from "../app.ts";
 import { formatError } from "../cli/commands.ts";
 import type { ApprovalRequest } from "../orchestrator.ts";
 import { runDueJobs } from "../scheduler/runner.ts";
+import { approvalQuestion, isYes } from "../shared/approval.ts";
 
 export interface TgUpdate {
   update_id: number;
@@ -22,7 +23,6 @@ export interface TelegramApi {
 
 const LIMIT = 4096;
 const APPROVAL_TIMEOUT_MS = 10 * 60_000;
-const YES = /^\s*(y|yes|yep|ok|approve|כן)\s*[.!]*\s*$/i;
 
 export function createTelegramApi(token: string, fetchFn: typeof globalThis.fetch = globalThis.fetch): TelegramApi {
   const scrub = (s: string) => s.split(token).join("[REDACTED]");
@@ -138,8 +138,8 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
   }
 
   async function askApproval(chat: number, state: ChatState, req: ApprovalRequest): Promise<boolean> {
-    await send(chat, `IMPEX wants to run ${req.tool} (${req.risk.replace("_", "-")}):\n${JSON.stringify(req.input)}\nReply yes or no.`);
-    return YES.test(await nextReply(state, APPROVAL_TIMEOUT_MS));
+    await send(chat, approvalQuestion(req));
+    return isYes(await nextReply(state, APPROVAL_TIMEOUT_MS));
   }
 
   const stateOf = (chat: number): ChatState => {
