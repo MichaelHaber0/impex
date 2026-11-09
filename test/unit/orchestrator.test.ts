@@ -112,6 +112,8 @@ test("tool steps run through the loop and are reported", async () => {
 test("system prompt lists the available tools and treats tool output as untrusted", () => {
   assert.match(SYSTEM_PROMPT, /get_datetime/);
   assert.match(SYSTEM_PROMPT, /fetch_url/);
+  assert.match(SYSTEM_PROMPT, /web_search/);
+  assert.match(SYSTEM_PROMPT, /remember/);
   assert.match(SYSTEM_PROMPT, /untrusted/);
 });
 

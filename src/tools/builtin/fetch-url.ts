@@ -28,6 +28,7 @@ export function htmlToText(html: string): string {
   return html
     .replace(/<(script|style|noscript|svg)[\s\S]*?<\/\1>/gi, " ")
     .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<\/?(?:b|i|em|strong|span|a|u|small|code|mark|sup|sub|abbr|wbr)\b[^>]*>/gi, "") // inline: no gap
     .replace(/<[^>]+>/g, " ")
     .replace(/&(#\d+|#x[\da-f]+|\w+);/gi, (all, code: string) => {
       if (code.startsWith("#x") || code.startsWith("#X")) return String.fromCodePoint(parseInt(code.slice(2), 16));

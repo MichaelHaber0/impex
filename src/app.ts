@@ -17,6 +17,7 @@ import { loadMcpConfig } from "./mcp/config.ts";
 import { mcpTools } from "./mcp/tools.ts";
 import { getDatetime } from "./tools/builtin/datetime.ts";
 import { fetchUrl } from "./tools/builtin/fetch-url.ts";
+import { webSearch } from "./tools/builtin/web-search.ts";
 import type { CatalogEntry, ProviderAdapter, ProviderId } from "./models/types.ts";
 
 export interface App {
@@ -87,7 +88,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   });
   const grants: ReadonlySet<string> = new Set<string>(MEMORY_TOOL_NAMES);
   const memory = createMemoryStore(path.join(config.dataDir, "memory.json"), now);
-  const tools = createToolRegistry([getDatetime, fetchUrl, ...memoryTools(memory), ...(overrides.extraTools ?? [])]);
+  const tools = createToolRegistry([getDatetime, webSearch, fetchUrl, ...memoryTools(memory), ...(overrides.extraTools ?? [])]);
   const orchestrator = createOrchestrator({
     router, tools, logger, maxTokens: config.maxTokens, limits: config.limits,
     tasksFile: path.join(config.dataDir, "tasks.jsonl"),
