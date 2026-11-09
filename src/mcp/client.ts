@@ -1,0 +1,171 @@
+// Minimal MCP client over stdio: newline-delimited JSON-RPC 2.0.
+// Covers what IMPEX needs now: initialize, tools/list (paginated), tools/call, ping.
+// See docs/decisions/0004-mcp-client.md for why this is not the official SDK (yet).
+import { spawn, type ChildProcess } from "node:child_process";
+import readline from "node:readline";
+
+export const MCP_PROTOCOL_VERSION = "2025-06-18";
+
+export interface McpServerConfig {
+  command: string;
+  args?: string[];
+  env?: Record<string, string>;
+  cwd?: string;
+  risk?: "read_only" | "reversible" | "consequential";
+  allowedTools?: string[];
+}
+
+export interface McpToolInfo {
+  name: string;
+  description?: string;
+  inputSchema?: Record<string, unknown>;
+  annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean; title?: string };
+}
+
+interface Pending {
+  resolve: (v: unknown) => void;
+  reject: (e: Error) => void;
+}
+
+interface RpcMessage {
+  id?: number | string;
+  method?: string;
+  result?: unknown;
+  error?: { code: number; message: string };
+}
+
+export class McpClient {
+  readonly name: string;
+  private readonly child: ChildProcess;
+  private readonly pending = new Map<number, Pending>();
+  private nextId = 1;
+  private exited: string | undefined;
+  stderrTail = "";
+
+  private constructor(name: string, child: ChildProcess) {
+    this.name = name;
+    this.child = child;
+    const rl = readline.createInterface({ input: child.stdout! });
+    rl.on("line", (line) => this.onLine(line));
+    child.stderr?.on("data", (d: Buffer) => {
+      this.stderrTail = (this.stderrTail + d.toString()).slice(-2000);
+    });
+    const fail = (why: string) => {
+      this.exited = why;
+      for (const p of this.pending.values()) p.reject(new Error(`MCP server "${name}" ${why}`));
+      this.pending.clear();
+    };
+    child.on("exit", (code, sig) => fail(`exited (${sig ?? `code ${code}`})`));
+    child.on("error", (e) => fail(`failed to start: ${e.message}`));
+  }
+
+  static async connect(name: string, cfg: McpServerConfig, opts: { timeoutMs: number }): Promise<McpClient> {
+    const child = spawn(cfg.command, cfg.args ?? [], {
+      cwd: cfg.cwd,
+      env: { ...process.env, ...cfg.env },
+      stdio: ["pipe", "pipe", "pipe"],
+      // On Windows, commands like "npx" are .cmd shims that need a shell.
+      shell: process.platform === "win32" && !/\.(exe|com)$/i.test(cfg.command) && !cfg.command.includes("\\"),
+      windowsHide: true,
+    });
+    const client = new McpClient(name, child);
+    try {
+      await client.request("initialize", {
+        protocolVersion: MCP_PROTOCOL_VERSION,
+        capabilities: {},
+        clientInfo: { name: "impex-core", version: "0.1.0" },
+      }, opts.timeoutMs);
+      client.notify("notifications/initialized");
+      return client;
+    } catch (e) {
+      client.close();
+      throw e;
+    }
+  }
+
+  async listTools(timeoutMs = 15_000): Promise<McpToolInfo[]> {
+    const all: McpToolInfo[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 50; page++) {
+      const res = (await this.request("tools/list", cursor ? { cursor } : {}, timeoutMs)) as { tools?: McpToolInfo[]; nextCursor?: string };
+      all.push(...(res.tools ?? []));
+      cursor = res.nextCursor;
+      if (!cursor) break;
+    }
+    return all;
+  }
+
+  async callTool(name: string, args: unknown, signal: AbortSignal, timeoutMs = 120_000): Promise<{ text: string; isError: boolean }> {
+    const res = (await this.request("tools/call", { name, arguments: args ?? {} }, timeoutMs, signal)) as {
+      content?: Array<{ type: string; text?: string; [k: string]: unknown }>;
+      structuredContent?: unknown;
+      isError?: boolean;
+    };
+    const parts = (res.content ?? []).map((c) => (c.type === "text" ? (c.text ?? "") : `[${c.type} content omitted]`));
+    if (parts.length === 0 && res.structuredContent !== undefined) parts.push(JSON.stringify(res.structuredContent));
+    return { text: parts.join("\n"), isError: res.isError === true };
+  }
+
+  close(): void {
+    if (!this.exited) {
+      this.child.stdin?.end();
+      this.child.kill();
+    }
+  }
+
+  private send(msg: object): void {
+    this.child.stdin?.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\n");
+  }
+
+  private notify(method: string, params?: object): void {
+    this.send(params ? { method, params } : { method });
+  }
+
+  private request(method: string, params: object, timeoutMs: number, signal?: AbortSignal): Promise<unknown> {
+    if (this.exited) return Promise.reject(new Error(`MCP server "${this.name}" ${this.exited}`));
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      const cleanup = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+        this.pending.delete(id);
+      };
+      const timer = setTimeout(() => {
+        cleanup();
+        reject(new Error(`MCP server "${this.name}" timed out on ${method} after ${timeoutMs}ms`));
+      }, timeoutMs);
+      const onAbort = () => {
+        cleanup();
+        this.notify("notifications/cancelled", { requestId: id, reason: "cancelled by user" });
+        reject(new Error(`MCP call ${method} was cancelled`));
+      };
+      if (signal?.aborted) return onAbort();
+      signal?.addEventListener("abort", onAbort, { once: true });
+      this.pending.set(id, {
+        resolve: (v) => (cleanup(), resolve(v)),
+        reject: (e) => (cleanup(), reject(e)),
+      });
+      this.send({ id, method, params });
+    });
+  }
+
+  private onLine(line: string): void {
+    let msg: RpcMessage;
+    try {
+      msg = JSON.parse(line) as RpcMessage;
+    } catch {
+      return; // servers sometimes log to stdout; ignore non-JSON lines
+    }
+    if (msg.method !== undefined) {
+      // Server -> client request: answer pings, refuse anything else we don't support.
+      if (msg.id === undefined) return;
+      if (msg.method === "ping") this.send({ id: msg.id, result: {} });
+      else this.send({ id: msg.id, error: { code: -32601, message: `Method not supported by IMPEX: ${msg.method}` } });
+      return;
+    }
+    const p = typeof msg.id === "number" ? this.pending.get(msg.id) : undefined;
+    if (!p) return;
+    if (msg.error) p.reject(new Error(`MCP error ${msg.error.code}: ${msg.error.message}`));
+    else p.resolve(msg.result);
+  }
+}

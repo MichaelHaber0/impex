@@ -15,6 +15,8 @@ export interface Tool<I = unknown> {
   description: string;
   risk: Risk;
   input: z.ZodType<I>;
+  /** JSON Schema to show the model instead of one derived from `input` (e.g. an MCP server's own schema). */
+  jsonSchema?: Record<string, unknown>;
   run(input: I, ctx: ToolContext): Promise<string>;
 }
 
@@ -51,7 +53,7 @@ export function createToolRegistry(tools: Tool<any>[]): ToolRegistry {
     if (map.has(t.name)) throw new Error(`Duplicate tool: ${t.name}`);
     map.set(t.name, t as Tool);
   }
-  const specs = [...map.values()].map((t) => ({ name: t.name, description: t.description, inputSchema: jsonSchema(t.input) }));
+  const specs = [...map.values()].map((t) => ({ name: t.name, description: t.description, inputSchema: t.jsonSchema ?? jsonSchema(t.input) }));
 
   function parse(call: ToolCall): { ok: true; tool: Tool; data: unknown } | { ok: false; error: string } {
     const tool = map.get(call.name);

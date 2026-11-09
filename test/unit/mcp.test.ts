@@ -1,0 +1,67 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { McpClient } from "../../src/mcp/client.ts";
+import { loadMcpConfig } from "../../src/mcp/config.ts";
+import { mcpTools } from "../../src/mcp/tools.ts";
+import { createToolRegistry } from "../../src/tools/registry.ts";
+
+const SERVER = path.resolve("test/fixtures/fake-mcp-server.mjs");
+const cfg = (env: Record<string, string> = {}) => ({ command: process.execPath, args: [SERVER], env });
+const ctx = { signal: new AbortController().signal, now: Date.now, fetch: globalThis.fetch };
+
+test("connects, lists tools across pages, calls a tool", async (t) => {
+  const client = await McpClient.connect("fake", cfg(), { timeoutMs: 5000 });
+  t.after(() => client.close());
+  const tools = await client.listTools();
+  assert.deepEqual(tools.map((x) => x.name), ["echo", "delete_thing", "fail", "slow"]);
+  assert.deepEqual(await client.callTool("echo", { text: "hi" }, ctx.signal), { text: "echo: hi", isError: false });
+  assert.deepEqual(await client.callTool("fail", {}, ctx.signal), { text: "it broke", isError: true });
+  await assert.rejects(client.callTool("nope", {}, ctx.signal), /Unknown tool nope/);
+});
+
+test("a server that exits during startup fails fast with a clear error", async () => {
+  await assert.rejects(McpClient.connect("dead", cfg({ FAKE_MCP_MODE: "crash-on-init" }), { timeoutMs: 5000 }), /dead.*exited/);
+});
+
+test("a server that never answers times out", async () => {
+  await assert.rejects(McpClient.connect("mute", cfg({ FAKE_MCP_MODE: "silent" }), { timeoutMs: 300 }), /mute.*timed out/);
+});
+
+test("a tool call can be cancelled", async (t) => {
+  const client = await McpClient.connect("fake", cfg(), { timeoutMs: 5000 });
+  t.after(() => client.close());
+  const ac = new AbortController();
+  setTimeout(() => ac.abort(), 50);
+  await assert.rejects(client.callTool("slow", {}, ac.signal), /cancelled/i);
+});
+
+test("MCP tools: prefixed names, server schema, risk from annotations or config, allowlist", async (t) => {
+  const client = await McpClient.connect("fake", cfg(), { timeoutMs: 5000 });
+  t.after(() => client.close());
+  const tools = await mcpTools("fake", client, { ...cfg(), allowedTools: ["echo", "delete_thing"] });
+  assert.deepEqual(tools.map((x) => [x.name, x.risk]), [["fake__echo", "read_only"], ["fake__delete_thing", "consequential"]]);
+
+  const reg = createToolRegistry(tools);
+  const spec = reg.specs().find((s) => s.name === "fake__echo");
+  assert.deepEqual(spec?.inputSchema, { type: "object", properties: { text: { type: "string" } }, required: ["text"] });
+  assert.match(spec?.description ?? "", /\[MCP: fake\] Echo text back/);
+  assert.deepEqual(await reg.execute({ id: "1", name: "fake__echo", input: { text: "yo" } }, ctx), { text: "echo: yo", isError: false });
+  assert.equal((await reg.execute({ id: "2", name: "fake__echo", input: "not an object" }, ctx)).isError, true);
+
+  const forced = await mcpTools("fake", client, { ...cfg(), risk: "reversible" });
+  assert.ok(forced.every((x) => x.risk === "reversible"));
+});
+
+test("config: missing file is empty; env values expand ${VAR}; invalid config names the problem", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-mcpcfg-"));
+  assert.deepEqual(loadMcpConfig(path.join(dir, "none.json"), {}), {});
+  const good = path.join(dir, "good.json");
+  fs.writeFileSync(good, JSON.stringify({ servers: { gh: { command: "npx", args: ["-y", "x"], env: { TOKEN: "${GH}" } } } }));
+  assert.deepEqual(loadMcpConfig(good, { GH: "secret" }).gh?.env, { TOKEN: "secret" });
+  const bad = path.join(dir, "bad.json");
+  fs.writeFileSync(bad, JSON.stringify({ servers: { "bad name!": { command: "" } } }));
+  assert.throws(() => loadMcpConfig(bad, {}), /impex\.mcp\.json|bad\.json/);
+});

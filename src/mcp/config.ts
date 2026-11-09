@@ -1,0 +1,50 @@
+// impex.mcp.json: the allowlist of MCP servers IMPEX may start. Nothing else is ever spawned.
+import fs from "node:fs";
+import { z } from "zod";
+import type { McpServerConfig } from "./client.ts";
+
+const server = z
+  .object({
+    command: z.string().min(1),
+    args: z.array(z.string()).optional(),
+    env: z.record(z.string(), z.string()).optional(),
+    cwd: z.string().optional(),
+    risk: z.enum(["read_only", "reversible", "consequential"]).optional(),
+    allowedTools: z.array(z.string()).optional(),
+  })
+  .strict();
+
+const file = z
+  .object({ servers: z.record(z.string().regex(/^[a-zA-Z0-9_-]{1,32}$/, "server names: letters, digits, _ or -, max 32"), server) })
+  .strict();
+
+/** Expand ${VAR} from the environment so secrets stay in .env, not in this file. */
+function expand(value: string, env: Record<string, string | undefined>): string {
+  return value.replace(/\$\{(\w+)\}/g, (_, name: string) => env[name] ?? "");
+}
+
+export function loadMcpConfig(path: string, env: Record<string, string | undefined> = process.env): Record<string, McpServerConfig> {
+  if (!fs.existsSync(path)) return {};
+  let raw: unknown;
+  try {
+    raw = JSON.parse(fs.readFileSync(path, "utf8"));
+  } catch (e) {
+    throw new Error(`${path}: not valid JSON (${e instanceof Error ? e.message : String(e)})`);
+  }
+  const parsed = file.safeParse(raw);
+  if (!parsed.success) {
+    const issues = parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
+    throw new Error(`${path}: ${issues}`);
+  }
+  const out: Record<string, McpServerConfig> = {};
+  for (const [name, cfg] of Object.entries(parsed.data.servers)) {
+    const c: McpServerConfig = { command: cfg.command };
+    if (cfg.args) c.args = cfg.args;
+    if (cfg.cwd) c.cwd = cfg.cwd;
+    if (cfg.risk) c.risk = cfg.risk;
+    if (cfg.allowedTools) c.allowedTools = cfg.allowedTools;
+    if (cfg.env) c.env = Object.fromEntries(Object.entries(cfg.env).map(([k, v]) => [k, expand(v, env)]));
+    out[name] = c;
+  }
+  return out;
+}

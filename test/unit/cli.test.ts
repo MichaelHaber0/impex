@@ -250,7 +250,10 @@ async function replWithApproval(answer: string) {
   const input = new PassThrough();
   const o = io();
   const asked = new Promise<void>((resolve) => {
-    o.io.out = (s: string) => (o.out.push(s), s.includes("? IMPEX wants to run send_note") && resolve());
+    o.io.out = (s: string) => {
+      o.out.push(s);
+      if (s.includes("? IMPEX wants to run send_note")) resolve();
+    };
   });
   const done = repl(app, o.io, input, new PassThrough());
   input.write("send mom a note\n");
