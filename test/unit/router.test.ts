@@ -265,3 +265,31 @@ test("rate limits and timeouts are not retried on the same provider", async () =
   assert.equal(anthropic.calls.length, 1);
   assert.deepEqual(slept, []);
 });
+
+function waitSetup(groqSteps: FakeStep[], maxWaitMs: number) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-wait-"));
+  const logger = createLogger({ file: path.join(dir, "log.jsonl"), level: "debug", secrets: [] });
+  const usage = createUsageTracker({ file: path.join(dir, "usage.jsonl"), logger });
+  const groq = new FakeProvider("groq", groqSteps);
+  const clock = { t: 1_000_000 };
+  const slept: number[] = [];
+  const router = createRouter({
+    candidates: [opus, groqModel], registry: createRegistry([groq]), usage, logger, timeoutMs: 1000, dailyBudgetUsd: 5,
+    now: () => clock.t, maxRateLimitWaitMs: maxWaitMs,
+    sleep: async (ms) => { slept.push(ms); clock.t += ms; },
+  });
+  return { router, groq, slept };
+}
+
+test("rate limited everywhere with a short Retry-After: wait, then retry", async () => {
+  const { router, slept } = waitSetup([{ fail: { status: 429, retryAfterMs: 2_000 } }, { reply: "after waiting" }], 30_000);
+  const r = await router.complete(req());
+  assert.equal(r.text, "after waiting");
+  assert.deepEqual(slept, [2_000]);
+});
+
+test("a Retry-After longer than the max wait fails fast", async () => {
+  const { router, slept } = waitSetup([{ fail: { status: 429, retryAfterMs: 120_000 } }, { reply: "never" }], 30_000);
+  await assert.rejects(router.complete(req()), (e) => e instanceof ModelError && e.kind === "ALL_PROVIDERS_FAILED");
+  assert.deepEqual(slept, []);
+});

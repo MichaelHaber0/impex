@@ -22,6 +22,8 @@ export interface RouterOptions {
   /** Same-provider retries for transient errors (overloaded, server, network) before falling back. */
   retry?: { attempts: number; delayMs: number };
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  /** When every provider is cooling down, wait up to this long for the first one to free up. */
+  maxRateLimitWaitMs?: number;
 }
 
 const RETRYABLE: ReadonlySet<ErrorKind> = new Set(["OVERLOADED", "SERVER", "NETWORK"]);
@@ -48,6 +50,7 @@ export function createRouter(opts: RouterOptions): Router {
   const { logger, usage } = opts;
   const retry = opts.retry ?? { attempts: 0, delayMs: 0 };
   const sleep = opts.sleep ?? defaultSleep;
+  const maxWait = opts.maxRateLimitWaitMs ?? 0;
   const states = new Map<ProviderId, ProviderState>();
   const state = (id: ProviderId) => {
     let s = states.get(id);
@@ -188,6 +191,19 @@ export function createRouter(opts: RouterOptions): Router {
         const r = await attempt(soonest, req, attempts);
         if (r) return r;
       }
+    }
+
+    // Every provider is rate-limited (e.g. Groq's free tier per-minute cap). If one will be
+    // free again soon, wait for it rather than failing a task halfway through.
+    const nextFree = candidates
+      .filter((c) => !state(c.provider).disabled && state(c.provider).hardCooldown && state(c.provider).cooldownUntil > now())
+      .sort((a, b) => state(a.provider).cooldownUntil - state(b.provider).cooldownUntil)[0];
+    const waitMs = nextFree ? state(nextFree.provider).cooldownUntil - now() : Infinity;
+    if (nextFree && waitMs <= maxWait) {
+      safely("log", () => logger.warn("rate_limit_wait", { provider: nextFree.provider, ms: waitMs }));
+      await sleep(waitMs, req.signal);
+      const r = await attempt(nextFree, req, attempts);
+      if (r) return r;
     }
     throw new ModelError("ALL_PROVIDERS_FAILED", "All model providers failed.", { attempts });
   }

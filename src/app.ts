@@ -89,6 +89,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     dailyBudgetUsd: config.dailyBudgetUsd,
     now,
     retry: { attempts: 1, delayMs: 1000 },
+    maxRateLimitWaitMs: 30_000,
     ...(overrides.sleep ? { sleep: overrides.sleep } : {}),
   });
   const grants: ReadonlySet<string> = new Set<string>(MEMORY_TOOL_NAMES);
