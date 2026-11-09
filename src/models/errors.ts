@@ -1,0 +1,147 @@
+import type { Attempt, ProviderId } from "./types.ts";
+
+export type ErrorKind =
+  | "RATE_LIMIT"
+  | "OVERLOADED"
+  | "SERVER"
+  | "TIMEOUT"
+  | "NETWORK"
+  | "AUTH"
+  | "CONFIG"
+  | "BAD_REQUEST"
+  | "CANCELLED"
+  | "UNKNOWN"
+  // Router-level outcomes
+  | "BUDGET"
+  | "NO_PROVIDER"
+  | "ALL_PROVIDERS_FAILED";
+
+export type Transport = "connection" | "timeout" | "abort";
+
+/** Provider-neutral failure. Adapters convert SDK errors into this; test fakes throw it directly. */
+export class ProviderFailure extends Error {
+  readonly status: number | undefined;
+  readonly retryAfterMs: number | undefined;
+  readonly requestId: string | undefined;
+  readonly transport: Transport | undefined;
+
+  constructor(
+    message: string,
+    opts: { status?: number; retryAfterMs?: number; requestId?: string; transport?: Transport } = {},
+    options?: { cause?: unknown },
+  ) {
+    super(message, options);
+    this.name = "ProviderFailure";
+    this.status = opts.status;
+    this.retryAfterMs = opts.retryAfterMs;
+    this.requestId = opts.requestId;
+    this.transport = opts.transport;
+  }
+}
+
+export interface ModelErrorFields {
+  provider?: ProviderId;
+  status?: number;
+  retryAfterMs?: number;
+  requestId?: string;
+  attempts?: Attempt[];
+}
+
+export class ModelError extends Error {
+  readonly kind: ErrorKind;
+  readonly provider: ProviderId | undefined;
+  readonly status: number | undefined;
+  readonly retryAfterMs: number | undefined;
+  readonly requestId: string | undefined;
+  attempts: Attempt[];
+
+  constructor(kind: ErrorKind, message: string, fields: ModelErrorFields = {}) {
+    super(message);
+    this.name = "ModelError";
+    this.kind = kind;
+    this.provider = fields.provider;
+    this.status = fields.status;
+    this.retryAfterMs = fields.retryAfterMs;
+    this.requestId = fields.requestId;
+    this.attempts = fields.attempts ?? [];
+  }
+}
+
+function kindForStatus(status: number): ErrorKind {
+  if (status === 429) return "RATE_LIMIT";
+  if (status === 529) return "OVERLOADED";
+  if (status === 408) return "TIMEOUT";
+  if (status === 401) return "AUTH";
+  if (status === 403 || status === 404) return "CONFIG";
+  if (status === 400 || status === 413 || status === 422) return "BAD_REQUEST";
+  if (status === 409 || (status >= 500 && status <= 599)) return "SERVER";
+  return "UNKNOWN";
+}
+
+/** Classify by signals, transport hints and HTTP status - never by message text. */
+export function classifyError(
+  err: unknown,
+  provider: ProviderId,
+  signals: { user?: AbortSignal; timeout: AbortSignal },
+): ModelError {
+  const message = err instanceof Error ? err.message : String(err);
+  const pf = err instanceof ProviderFailure ? err : undefined;
+  const fields: ModelErrorFields = { provider };
+  if (pf?.status !== undefined) fields.status = pf.status;
+  if (pf?.retryAfterMs !== undefined) fields.retryAfterMs = pf.retryAfterMs;
+  if (pf?.requestId !== undefined) fields.requestId = pf.requestId;
+
+  let kind: ErrorKind;
+  if (signals.user?.aborted) kind = "CANCELLED";
+  else if (signals.timeout.aborted) kind = "TIMEOUT";
+  else if (pf?.transport === "timeout") kind = "TIMEOUT";
+  else if (pf?.transport === "connection") kind = "NETWORK";
+  else if (pf?.transport === "abort") kind = "CANCELLED";
+  else if (pf?.status !== undefined) kind = kindForStatus(pf.status);
+  else kind = "UNKNOWN";
+
+  return new ModelError(kind, message, fields);
+}
+
+export function routerAction(kind: ErrorKind): "cooldown" | "disable" | "stop" {
+  switch (kind) {
+    case "RATE_LIMIT":
+    case "OVERLOADED":
+    case "SERVER":
+    case "TIMEOUT":
+    case "NETWORK":
+      return "cooldown";
+    case "AUTH":
+    case "CONFIG":
+      return "disable";
+    default:
+      return "stop";
+  }
+}
+
+const MAX_COOLDOWN_MS = 300_000;
+
+export function cooldownMs(e: ModelError): number {
+  if (e.kind === "RATE_LIMIT") return Math.min(e.retryAfterMs ?? 30_000, MAX_COOLDOWN_MS);
+  return 15_000;
+}
+
+type HeaderSource = Headers | Record<string, string | null | undefined> | undefined | null;
+
+function header(h: HeaderSource, name: string): string | undefined {
+  if (!h) return undefined;
+  if (typeof (h as Headers).get === "function") return (h as Headers).get(name) ?? undefined;
+  return (h as Record<string, string | null | undefined>)[name] ?? undefined;
+}
+
+export function parseRetryAfter(headers: HeaderSource, nowMs: number): number | undefined {
+  const ms = Number(header(headers, "retry-after-ms"));
+  if (Number.isFinite(ms) && ms > 0) return ms;
+  const raw = header(headers, "retry-after");
+  if (!raw) return undefined;
+  const seconds = Number(raw);
+  if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1000;
+  const date = Date.parse(raw);
+  if (!Number.isNaN(date)) return Math.max(0, date - nowMs);
+  return undefined;
+}
