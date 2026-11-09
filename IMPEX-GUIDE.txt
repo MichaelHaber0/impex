@@ -1,0 +1,272 @@
+IMPEX CORE - SETUP AND USER GUIDE
+Written 2026-11-09. The same information, shorter, is in READ.md under "QUICK START".
+Decisions and their reasons are in docs/decisions/ (ADR-0008 to ADR-0013 are from this round).
+
+
+==============================================================================
+1. WHAT YOU NEED TO DO (CHECKLIST)
+==============================================================================
+
+Do step 1 first. Steps 2-6 are independent: do only the ones you want.
+
+[ ] 1. CREATE .env  (required, 2 minutes)
+       There is no .env file yet. Your Groq key currently comes from a Windows
+       environment variable, which works, but .env keeps everything in one place.
+         copy .env.example .env
+       Open .env and fill in:
+         ANTHROPIC_API_KEY=...   from console.anthropic.com  (makes Claude the brain)
+         GROQ_API_KEY=...        from console.groq.com, free (the fallback)
+       With only a Groq key IMPEX runs on Groq. With both, Claude answers and Groq
+       takes over when Claude is unavailable.
+       Then check it:
+         npm start -- "What is the date today in Jerusalem?"
+
+[ ] 2. TELEGRAM  (easiest way to reach IMPEX from your phone, 5 minutes)
+       a. In Telegram, talk to @BotFather, send /newbot, copy the token.
+       b. .env:  TELEGRAM_BOT_TOKEN=<the token>
+       c. npm run agent
+       d. Send your new bot any message. It answers with your chat id.
+       e. .env:  IMPEX_TELEGRAM_CHAT_IDS=<that number>
+       f. Stop (Ctrl+C) and run  npm run agent  again. Now it answers you.
+
+[ ] 3. GMAIL  (IMPEX reads/drafts/sends your mail, and you can email IMPEX; 15 minutes)
+       a. console.cloud.google.com: create a project.
+       b. "APIs & Services" > "Library": enable the Gmail API.
+       c. "OAuth consent screen": type External, add your own address as a test
+          user, then press PUBLISH (status "In production").
+          If you leave it in "Testing", Google cancels the sign-in after 7 days.
+       d. "Credentials" > "Create credentials" > "OAuth client ID" > type
+          "Desktop app". Copy the client id and client secret.
+       e. .env:  GMAIL_CLIENT_ID=...   GMAIL_CLIENT_SECRET=...
+       f. npm run gmail:auth
+          Open the link it prints, choose your account, allow access. Google may
+          say the app is unverified: it is your own app, choose Advanced > continue.
+       g. It prints a line  GMAIL_REFRESH_TOKEN=...   Paste that line into .env.
+       h. Check it:  npm run test:live   (reads your profile and newest mail only;
+          sends nothing)
+       After this, write to  <your address>+impex@gmail.com  while the agent runs.
+
+[ ] 4. WHATSAPP  (optional, the heaviest setup, about 30 minutes)
+       a. developers.facebook.com: create an app, add the WhatsApp product.
+       b. Note the Phone number ID. Create a permanent (system user) access token.
+          Copy the App secret from App settings > Basic.
+       c. .env:
+            WHATSAPP_TOKEN=...
+            WHATSAPP_PHONE_NUMBER_ID=...
+            WHATSAPP_APP_SECRET=...
+            WHATSAPP_VERIFY_TOKEN=<any long random text you invent>
+            IMPEX_WHATSAPP_NUMBERS=<your number with country code, e.g. 972501234567>
+       d. npm run agent
+       e. In a second terminal:  cloudflared tunnel --url http://127.0.0.1:7701
+          (install cloudflared first; it prints a public https address)
+       f. In the Meta app > WhatsApp > Configuration: webhook URL =
+          <that https address>/whatsapp/webhook , verify token = the same text as
+          in .env, and subscribe to "messages".
+       g. Message the WhatsApp number from your phone.
+       The tunnel must stay running. A free cloudflared address changes each time
+       you restart it, so you re-enter it in the Meta app after a restart.
+
+[ ] 5. HTTP API  (optional, for your own scripts)
+       .env:  IMPEX_API_TOKEN=<24 or more random letters and digits>
+
+[ ] 6. OTHER APPS THROUGH MCP  (optional)
+       Copy impex.mcp.example.json to impex.mcp.json and list the MCP servers IMPEX
+       may start (files, GitHub, ...). Their tools show up in /tools.
+
+[ ] 7. DECIDE ABOUT GIT
+       All work is committed on the main branch on this computer only. There is no
+       remote (GitHub) configured, so nothing is backed up outside this folder
+       except through OneDrive. Add a private remote and push if you want a backup.
+
+
+==============================================================================
+2. HOW TO USE IMPEX
+==============================================================================
+
+STARTING IT
+  npm start                    chat in the terminal
+  npm start -- "question"      one answer, then exit
+  npm run agent                always on: every interface you set up + scheduled tasks
+  npm run telegram | email | whatsapp | serve      one interface only
+
+  Run "npm run agent" OR a single interface, never two at the same time. They
+  share the files in data/ and would overwrite each other.
+  Scheduled tasks and Telegram/email/WhatsApp only work while the agent is
+  running, so leave that terminal window open.
+
+WHAT YOU CAN ASK
+  Research        "Search the web for the three best-reviewed e-ink tablets this
+                   year and compare them. Cite your sources."
+  Multi-step      "Plan this first, then do it: ..."  It writes a plan, shows each
+                   step being ticked off, and checks the plan before answering.
+  Memory          "Remember that I prefer short answers."
+                  "What do you remember about me?"   "Forget that."
+  Email           "Search my email for invoices from this month and list them."
+                  "Draft a reply to the last email from Dana saying Thursday works."
+                  "Send Bob an email that I'm running 10 minutes late."
+  Scheduling      "Every morning at 8, summarize the tech news."
+                  "Tomorrow at 17:00 remind me to call the bank."
+                  "List my schedules."   "Cancel the news one."
+  Continue        If it says it stopped at a limit, say "continue".
+
+APPROVALS (the safety step)
+  IMPEX asks before anything that changes something outside itself: sending or
+  drafting email, creating a schedule, MCP tools that write or delete.
+    Terminal:                 Allow? [y/N]
+    Telegram / WhatsApp:      "IMPEX wants to run ... Reply yes or no."
+    Email:                    the same question arrives in the thread; reply "yes".
+  Only a clear yes approves. Anything else, or 10 minutes of silence, declines.
+  One-shot mode (npm start -- "...") and the HTTP API cannot ask, so there these
+  actions are refused and IMPEX tells you so.
+
+TERMINAL COMMANDS
+  /help              list of commands
+  /usage             calls, tokens, cost today and what is left of the budget
+  /tools             every tool and whether it asks first
+  /tasks             recent tasks, plan progress, which ones are unfinished
+  /memory            what IMPEX remembers about you
+  /sessions          saved conversations
+  /resume [id]       continue a saved conversation
+  /lessons           what it learned from repeated tool failures
+  /schedule          scheduled tasks
+  /use claude|groq|auto     pin one model provider, or go back to automatic
+  /clear             start a new conversation
+  /exit              quit
+  Ctrl+C             cancels a reply in progress; at the prompt it quits
+  On Telegram and WhatsApp:  /new  starts a new conversation.
+
+READING THE OUTPUT
+    plan: [x] 1. Search the web - 3 sources found      a plan step ([ ] open, [>] in
+                                                        progress, [x] done, [-] skipped,
+                                                        [!] failed)
+    > fetch_url {"url":"..."} ok 0.4s                   a tool call
+    ! Claude unavailable (RATE_LIMIT) - answered by groq/...     a notice
+    ! Plan not finished: step 3 (pending).              it ended with a step open
+    [claude-opus-5-5 | 2 tools | 1200->300 tok | $0.0108 | 3.1s]    model, tools,
+                                                        tokens in->out, cost, time
+
+EMAILING IMPEX
+  Write to <your address>+impex@gmail.com from your own Gmail account. The answer
+  comes back as a reply in the same thread, from "IMPEX". Reply to continue the
+  conversation; a new subject starts a new one. Attachments are named but not read.
+  Other senders are ignored unless you list them in IMPEX_EMAIL_ALLOW and their
+  mail passes Gmail's DMARC check.
+
+THE HTTP API
+  POST http://127.0.0.1:7700/v1/messages
+  Header:  Authorization: Bearer <IMPEX_API_TOKEN>
+  Body:    {"text": "your message", "session": "<id from an earlier reply, optional>"}
+  GET /health needs no token. It only listens on this computer.
+
+
+==============================================================================
+3. SETTINGS WORTH KNOWING  (all in .env; full list in .env.example)
+==============================================================================
+
+  IMPEX_CLAUDE_MODEL       claude-opus-5-5 (default), claude-sonnet-5-5 (about half
+                           the price), claude-haiku-5-5 (cheapest)
+  IMPEX_CLAUDE_EFFORT      low (default) | medium | high | xhigh | max
+                           higher = more careful and more expensive
+  IMPEX_DAILY_BUDGET_USD   5.00   IMPEX stops calling paid models past this per day
+  IMPEX_TASK_BUDGET_USD    0.50   per task
+  IMPEX_MAX_STEPS          12     model calls per task
+  IMPEX_TASK_TIMEOUT_MS    300000 (5 minutes) per task
+  IMPEX_GRANTS             reversible tools IMPEX may use WITHOUT asking,
+                           e.g. IMPEX_GRANTS=schedule_task
+  IMPEX_ASK                tools that must ALWAYS ask, e.g. IMPEX_ASK=remember,forget
+                           Sending, drafting, deleting always ask whatever you put here.
+  IMPEX_EMAIL_ALLOW        extra addresses allowed to email IMPEX
+  IMPEX_LOG_LEVEL          debug shows log lines in the terminal
+
+  Who can command IMPEX: Telegram chat ids in IMPEX_TELEGRAM_CHAT_IDS, WhatsApp
+  numbers in IMPEX_WHATSAPP_NUMBERS, your own Gmail account (plus IMPEX_EMAIL_ALLOW),
+  and whoever holds IMPEX_API_TOKEN on this computer. Nobody else.
+
+  Where scheduled results go: Telegram if it is set up, otherwise email, otherwise
+  WhatsApp. With only the HTTP API, schedules do not run (the start-up line says so).
+
+
+==============================================================================
+4. NOTES: WHAT WAS BUILT THIS ROUND AND WHAT IS NOT YET PROVEN
+==============================================================================
+
+BUILT (17 commits on main; 352 offline tests pass; typecheck clean)
+  - Planner and verifier: IMPEX writes a plan for multi-step work, shows it, and is
+    sent back once if it tries to finish with steps open. Limits list what is left.
+  - Gmail tools: email_search, email_read, email_draft, email_send.
+    npm run gmail:auth does the one-time sign-in.
+  - Email interface: email IMPEX at +impex, approvals by reply.
+  - WhatsApp interface (Meta Cloud API, signed webhook).
+  - npm run agent: everything in one process; scheduled tasks no longer need Telegram.
+  - Configurable autonomy: IMPEX_GRANTS / IMPEX_ASK.
+  - Sonnet 5.5 and Haiku 5.5 selectable; costs follow the model's prices.
+  - /tasks command.
+  - A code review of all of the above found 10 problems; all 10 are fixed
+    (the important ones: an email "yes" could be mistaken for a new request; a
+    failed start could leave the agent half running; schedules silently never ran
+    with WhatsApp only).
+
+TESTED AGAINST THE REAL SERVICE
+  - Groq: yes. A planned multi-step task in the terminal and a call through the
+    HTTP API both worked.
+
+NOT TESTED AGAINST THE REAL SERVICE (no keys or accounts were available)
+  - Claude (no ANTHROPIC_API_KEY), Gmail, WhatsApp, and Telegram in this round.
+    They are covered by offline tests with simulated servers, which catches logic
+    errors but not surprises in the real services. Expect that the first real run
+    of Gmail and especially WhatsApp may need a fix. After adding keys, run
+      npm run test:live
+    It checks Claude, Groq and Gmail (read-only) and skips whatever has no key.
+
+CHOICES MADE FOR YOU (say so if you want any of them changed)
+  1. Creating an email DRAFT asks for approval, like sending. Reason: CLAUDE.md
+     says anything that changes external state is consequential. If you want
+     drafts created without asking, that is a small change.
+  2. The step limit per task went from 8 to 12, to leave room for planning and
+     one checking round. The $0.50 per-task cost cap is unchanged.
+  3. Verification is a rule, not a second AI: "you may not finish while your plan
+     has open steps". It costs nothing extra. An AI-graded check of every answer
+     was left out because it would add a paid call to every task.
+  4. WhatsApp uses Meta's official Cloud API, not WhatsApp Web automation (which
+     breaks WhatsApp's terms and needs a browser).
+  5. Gmail is reached through Google's own API with no added library, rather than
+     a third-party connector that would hold your mail credentials.
+
+LIMITS TO KNOW
+  - WhatsApp: Meta only lets a business number send free-form messages within 24
+    hours of YOUR last message. So a scheduled result may fail to arrive on
+    WhatsApp if you have not written that day. Telegram and email have no such limit.
+  - Attachments (email) and non-text messages (Telegram, WhatsApp) are not read yet.
+  - IMPEX cannot change files or run programs on this computer unless you add an
+    MCP server that does.
+
+
+==============================================================================
+5. IF SOMETHING GOES WRONG
+==============================================================================
+
+  "No model provider key set"            put a key in .env (step 1)
+  "Nothing to run"                       npm run agent needs at least one of
+                                         Telegram, Gmail, WhatsApp or IMPEX_API_TOKEN
+  "Gmail sign-in failed: invalid_grant"  run npm run gmail:auth again and replace
+                                         GMAIL_REFRESH_TOKEN. If it happens every
+                                         week, the consent screen is still in
+                                         "Testing": publish it (step 3c).
+  "Email not started: ..."               the other interfaces still run; fix Gmail
+                                         and restart
+  "Stopped: reached the step limit"      say "continue", or raise IMPEX_MAX_STEPS
+  "... is rate-limited; waiting 20s"     normal on Groq's free tier; it continues
+  Telegram bot only tells you a number   that is your chat id: put it in
+                                         IMPEX_TELEGRAM_CHAT_IDS and restart
+  WhatsApp messages get no answer        is the tunnel running? is the webhook URL in
+                                         the Meta app the current tunnel address? is
+                                         your number in IMPEX_WHATSAPP_NUMBERS?
+  Budget reached                         raise IMPEX_DAILY_BUDGET_USD or wait until
+                                         tomorrow; /usage shows what was spent
+  Anything else                          data/log.jsonl has the events (never your
+                                         messages or keys); IMPEX_LOG_LEVEL=debug
+                                         prints them in the terminal
+
+  Where your data lives (folder data/): memory.json (what it remembers),
+  sessions/ (conversations), schedule.json (scheduled tasks), tasks.jsonl (task
+  history), usage.jsonl (cost per call), log.jsonl (events).
