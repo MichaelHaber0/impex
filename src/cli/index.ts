@@ -1,10 +1,11 @@
 // Entry point: npm start            -> interactive REPL
 //              npm start -- "text"  -> one-shot answer
-import fs from "node:fs";
+import { loadEnvFile } from "../config/env-file.ts";
+import { redact } from "../shared/logger.ts";
 import { main } from "./main.ts";
 
 // Optional .env in the working directory; variables already set in the shell take precedence.
-if (fs.existsSync(".env")) process.loadEnvFile(".env");
+loadEnvFile(".env");
 
 try {
   process.exitCode = await main(process.argv.slice(2), {
@@ -13,6 +14,7 @@ try {
     err: (s) => process.stderr.write(s + "\n"),
   });
 } catch (e) {
-  process.stderr.write(`Fatal: ${e instanceof Error ? e.message : String(e)}\n`);
+  const keys = [process.env.ANTHROPIC_API_KEY, process.env.GROQ_API_KEY].filter((k): k is string => Boolean(k));
+  process.stderr.write(redact(`Fatal: ${e instanceof Error ? e.message : String(e)}`, keys) + "\n");
   process.exitCode = 1;
 }

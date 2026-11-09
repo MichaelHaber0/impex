@@ -174,3 +174,14 @@ test("repl processes every piped line even when input ends during a reply", asyn
   assert.ok(o.out.includes("first"), o.text());
   assert.ok(o.out.includes("second"), o.text());
 });
+
+test("main --help prints usage locally and makes no model call", async () => {
+  const { o, deps } = mainDeps({});
+  assert.equal(await main(["--help"], deps), 0);
+  assert.match(o.text(), /Usage:/);
+});
+
+test("main one-shot unknown command returns 1", async () => {
+  const { deps } = mainDeps({});
+  assert.equal(await main(["/foo"], deps), 1);
+});

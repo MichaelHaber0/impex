@@ -2,7 +2,7 @@ import readline from "node:readline";
 import { createApp, type App } from "../app.ts";
 import { ConfigError, loadConfig, type Config } from "../config/index.ts";
 import { ModelError } from "../orchestrator.ts";
-import { formatError, formatFooter, parseInput, processLine, runCommand, startupLine, type CliIO, type CliState } from "./commands.ts";
+import { COMMANDS, USAGE, formatError, formatFooter, parseInput, processLine, runCommand, startupLine, type CliIO, type CliState } from "./commands.ts";
 
 export interface MainDeps extends CliIO {
   env: Record<string, string | undefined>;
@@ -11,6 +11,10 @@ export interface MainDeps extends CliIO {
 
 /** Returns the process exit code: 0 success, 1 config/model failure, 130 cancelled. */
 export async function main(argv: string[], deps: MainDeps): Promise<number> {
+  if (argv[0] === "-h" || argv[0] === "--help") {
+    deps.out(USAGE);
+    return 0;
+  }
   let config: Config;
   try {
     config = loadConfig(deps.env);
@@ -33,7 +37,7 @@ async function oneShot(app: App, text: string, io: CliIO): Promise<number> {
   const state: CliState = { session: app.orchestrator.createSession() };
   if (input.type === "command") {
     runCommand(app, state, input, io);
-    return 0;
+    return COMMANDS.has(input.name) ? 0 : 1;
   }
   const ac = new AbortController();
   const onSigint = () => ac.abort();

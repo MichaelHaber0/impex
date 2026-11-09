@@ -16,6 +16,15 @@ export type Input =
   | { type: "command"; name: string; arg?: string }
   | { type: "message"; text: string };
 
+export const COMMANDS = new Set(["help", "exit", "quit", "clear", "usage", "use"]);
+
+export const USAGE = [
+  "Usage:",
+  "  npm start                 interactive chat",
+  "  npm start -- \"question\"   one answer, then exit (answer on stdout)",
+  "  npm start -- /usage       run one command",
+].join("\n");
+
 const USE_TARGETS: Record<string, ProviderId> = { claude: "anthropic", groq: "groq" };
 
 const HELP = [

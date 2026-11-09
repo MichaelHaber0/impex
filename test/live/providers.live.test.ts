@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { loadEnvFile } from "../../src/config/env-file.ts";
 import { AnthropicProvider } from "../../src/models/providers/anthropic.ts";
 import { GroqProvider } from "../../src/models/providers/groq.ts";
 import { createRouter } from "../../src/models/router.ts";
@@ -15,7 +16,7 @@ import { findModel, DEFAULT_CLAUDE_MODEL, DEFAULT_GROQ_MODEL } from "../../src/m
 import { ModelError } from "../../src/models/errors.ts";
 import type { CatalogEntry, ProviderAdapter } from "../../src/models/types.ts";
 
-if (fs.existsSync(".env")) process.loadEnvFile(".env"); // shell variables take precedence
+loadEnvFile(".env"); // shell variables take precedence
 
 const ANTHROPIC_KEY = process.env.ANTHROPIC_API_KEY?.trim();
 const GROQ_KEY = process.env.GROQ_API_KEY?.trim();
