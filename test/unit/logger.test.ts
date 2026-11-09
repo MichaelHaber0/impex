@@ -1,0 +1,77 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { createLogger, redact } from "../../src/shared/logger.ts";
+
+function tmpFile(...parts: string[]): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-log-"));
+  return path.join(dir, ...parts);
+}
+
+function lines(file: string): Record<string, unknown>[] {
+  return fs.readFileSync(file, "utf8").trim().split("\n").map((l) => JSON.parse(l) as Record<string, unknown>);
+}
+
+test("redacts exact secret values", () => {
+  assert.equal(redact("key=abc123secret!", ["abc123secret!"]), "key=[REDACTED]");
+});
+
+test("ignores empty secrets", () => {
+  assert.equal(redact("hello", [""]), "hello");
+});
+
+test("redacts key-shaped patterns", () => {
+  const out = redact("a sk-ant-api03-XYZ_1-q b gsk_ABC123 c", []);
+  assert.equal(out, "a [REDACTED] b [REDACTED] c");
+});
+
+test("writes JSON lines with ts, level, event and metadata", () => {
+  const file = tmpFile("log.jsonl");
+  const log = createLogger({ file, level: "info", secrets: [] });
+  log.info("started", { providers: ["groq"] });
+  const [line] = lines(file);
+  assert.equal(line?.level, "info");
+  assert.equal(line?.event, "started");
+  assert.deepEqual(line?.providers, ["groq"]);
+  assert.ok(typeof line?.ts === "string" && !Number.isNaN(Date.parse(line.ts)));
+});
+
+test("respects level", () => {
+  const file = tmpFile("log.jsonl");
+  const log = createLogger({ file, level: "info", secrets: [] });
+  log.debug("noise");
+  log.info("kept");
+  assert.deepEqual(lines(file).map((l) => l.event), ["kept"]);
+});
+
+test("redacts secrets inside metadata", () => {
+  const file = tmpFile("log.jsonl");
+  const log = createLogger({ file, level: "debug", secrets: ["s3cr3t-value"] });
+  log.error("boom", { detail: "header was s3cr3t-value" });
+  assert.doesNotMatch(fs.readFileSync(file, "utf8"), /s3cr3t-value/);
+});
+
+test("warn and error echo one redacted line to stderr; info does not", () => {
+  const file = tmpFile("log.jsonl");
+  const written: string[] = [];
+  const log = createLogger({ file, level: "debug", secrets: ["topsecret"], stderr: { write: (s) => written.push(s) } });
+  log.info("quiet");
+  log.warn("model_attempt_failed", { provider: "anthropic", detail: "bad topsecret" });
+  assert.equal(written.length, 1);
+  assert.match(written[0] ?? "", /^warn model_attempt_failed provider=anthropic/);
+  assert.doesNotMatch(written[0] ?? "", /topsecret/);
+  assert.ok(written[0]?.endsWith("\n"));
+});
+
+test("creates missing directory", () => {
+  const file = tmpFile("nested", "deeper", "log.jsonl");
+  createLogger({ file, level: "info", secrets: [] }).info("x");
+  assert.ok(fs.existsSync(file));
+});
+
+test("logger.redact uses configured secrets", () => {
+  const log = createLogger({ file: tmpFile("log.jsonl"), level: "info", secrets: ["zzz-key"] });
+  assert.equal(log.redact("x zzz-key y"), "x [REDACTED] y");
+});
