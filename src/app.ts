@@ -128,6 +128,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     lessonsBlock: () => experience.promptBlock(5),
     onTaskRecord: (r) => experience.add(r),
     grants, // IMPEX may edit its own memory without asking
+    autonomy: config.autonomy,
     memoryBlock: () => memory.promptBlock(MEMORY_IN_PROMPT),
     onSessionUpdated: (s) => sessions.save(s),
     ...(overrides.now ? { now: overrides.now } : {}),

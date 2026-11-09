@@ -309,7 +309,8 @@ Run `npm run agent` **or** a single interface (`npm run telegram`, `npm run emai
 - **Tools:** current date/time, web search and page reading (with sources), long-term memory, scheduled tasks, Gmail, and any MCP server you allow.
 - **Remembers.** "Remember that I prefer short answers" is kept across sessions (`/memory`). Every conversation is saved (`/sessions`, `/resume`).
 - **Schedules.** "Every morning at 8, summarize the tech news." You approve each new schedule; results arrive on Telegram, else by email, else on WhatsApp, while the agent is running.
-- **Asks before acting.** Sending or drafting email, creating a schedule, and MCP tools that change something ask first: `Allow? [y/N]` in the CLI, "Reply yes or no" on Telegram, WhatsApp and email. Only a clear yes approves; silence for 10 minutes declines. One-shot mode and the HTTP API cannot ask, so there such actions are refused.
+- **Autonomy level.** `IMPEX_AUTONOMY=ask` confirms before actions (default), `auto` acts without asking unless the task read web or email content, `full` never asks. The start-up line and `/tools` show the level.
+- **Asks before acting** (at `ask`). Sending or drafting email, creating a schedule, and MCP tools that change something ask first: `Allow? [y/N]` in the CLI, "Reply yes or no" on Telegram, WhatsApp and email. Only a clear yes approves; silence for 10 minutes declines. One-shot mode and the HTTP API cannot ask, so there such actions are refused.
 - **Distrusts what it reads.** After reading web pages, email or MCP output, a task loses its standing permissions and risky inputs ask first, so text planted in a page cannot act for you.
 - **Learns from failures.** A tool that keeps failing in the same place becomes a note for next time (`/lessons`).
 

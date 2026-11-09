@@ -2,6 +2,7 @@ import path from "node:path";
 import { z } from "zod";
 import { DEFAULT_CLAUDE_MODEL, DEFAULT_GROQ_MODEL, findModel, modelIds } from "../models/catalog.ts";
 import { isEmailAddress } from "../shared/address.ts";
+import { AUTONOMY_LEVELS, type Autonomy } from "../governor.ts";
 
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export const LOG_LEVELS = ["debug", "info", "warn", "error"] as const;
@@ -26,6 +27,8 @@ export interface Config {
   whatsapp: { numbers: string[]; port: number; version: string };
   /** Email interface (npm run email): IMPEX's address (default <account>+impex@…) and allowed senders (default: the account). */
   email: { address?: string; allow: string[] };
+  /** How much IMPEX may do without asking (ADR-0014): ask (default) | auto | full. */
+  autonomy: Autonomy;
   /** Autonomy (READ.md §7): reversible tools that may run without asking (add) or must always ask (remove). */
   grants: { add: string[]; remove: string[] };
   apiPort: number;
@@ -64,6 +67,7 @@ const FIELDS = {
   IMPEX_WHATSAPP_PORT: { schema: int(1, 65_535), expected: "a port number from 1 to 65535" },
   WHATSAPP_API_VERSION: { schema: z.string().regex(/^v\d+\.\d+$/), expected: "a Graph API version like v24.0" },
   IMPEX_LOG_LEVEL: { schema: z.enum(LOG_LEVELS), expected: LOG_LEVELS.join(" | ") },
+  IMPEX_AUTONOMY: { schema: z.enum(AUTONOMY_LEVELS), expected: AUTONOMY_LEVELS.join(" | ") },
   IMPEX_MAX_STEPS: { schema: int(1, 50), expected: "an integer from 1 to 50" },
   IMPEX_TASK_TIMEOUT_MS: { schema: int(5_000, 3_600_000), expected: "an integer from 5000 to 3600000" },
   IMPEX_TASK_BUDGET_USD: { schema: z.coerce.number().positive(), expected: "a number greater than 0" },
@@ -141,6 +145,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const grantsAdd = toolList("IMPEX_GRANTS");
   const grantsRemove = toolList("IMPEX_ASK");
   const logLevel = read("IMPEX_LOG_LEVEL", "info");
+  const autonomy = read("IMPEX_AUTONOMY", "ask");
   const maxSteps = read("IMPEX_MAX_STEPS", 12);
   const maxTimeMs = read("IMPEX_TASK_TIMEOUT_MS", 300_000);
   const maxCostUsd = read("IMPEX_TASK_BUDGET_USD", 0.5);
@@ -192,6 +197,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     apiPort,
     telegramChats: Object.freeze(telegramChats) as number[],
     whatsapp: Object.freeze({ numbers: Object.freeze(waNumbers) as string[], port: waPort, version: waVersion }),
+    autonomy,
     grants: Object.freeze({ add: Object.freeze(grantsAdd) as string[], remove: Object.freeze(grantsRemove) as string[] }),
     email: Object.freeze({ ...(emailAddress ? { address: emailAddress } : {}), allow: Object.freeze(emailAllow) as string[] }),
     limits: Object.freeze({ maxSteps, maxTimeMs, maxCostUsd }),

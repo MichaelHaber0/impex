@@ -128,11 +128,17 @@ function usageReport(app: App, state: CliState): string {
   ].join("\n");
 }
 
+/** " Autonomy: full (nothing asks first)." when Michael raised it; empty at the default. */
+export function autonomyNote(app: App): string {
+  const level = app.config.autonomy;
+  return level === "full" ? " Autonomy: full (nothing asks first)." : level === "auto" ? " Autonomy: auto (asks only after reading untrusted content)." : "";
+}
+
 export function startupLine(app: App): string {
   const models: Record<ProviderId, string> = { anthropic: app.config.claude.model, groq: app.config.groq.model };
   const providers = app.providers.map((p) => `${PROVIDER_NAMES[p]} (${models[p]})`).join(", ");
   const spent = app.usage.todaySpentUsd();
-  return `IMPEX ready. Providers: ${providers}. Today: $${spent.toFixed(4)} of $${app.config.dailyBudgetUsd.toFixed(2)}. Type /help for commands.`;
+  return `IMPEX ready. Providers: ${providers}. Today: ${spent.toFixed(4)} of ${app.config.dailyBudgetUsd.toFixed(2)}.${autonomyNote(app)} Type /help for commands.`;
 }
 
 export function runCommand(app: App, state: CliState, cmd: { name: string; arg?: string }, io: CliIO): "continue" | "exit" {
@@ -152,7 +158,11 @@ export function runCommand(app: App, state: CliState, cmd: { name: string; arg?:
       io.out(
         app.tools.specs().map((s) => {
           const t = app.tools.get(s.name)!;
-          const policy = t.risk === "read_only" ? "read-only" : t.risk === "reversible" && app.grants.has(t.name) ? "reversible (allowed)" : `${t.risk} (asks first)`;
+          const level = app.config.autonomy;
+          const policy = t.risk === "read_only" ? "read-only"
+            : level === "full" ? `${t.risk} (runs without asking)`
+            : level === "auto" ? `${t.risk} (asks only after untrusted content was read)`
+            : t.risk === "reversible" && app.grants.has(t.name) ? "reversible (allowed)" : `${t.risk} (asks first)`;
           return `${s.name.padEnd(width)}  ${policy}`;
         }).join("\n"),
       );

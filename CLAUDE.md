@@ -14,7 +14,9 @@ Full vision and roadmap: `READ.md`. Decisions: `docs/decisions/`. Phase specs an
 - Memory: long-term, persists across sessions
 - Platforms: WhatsApp, email, other messaging — agent reachable there, not just CLI
 - Safety: irreversibility safeguards — anything undoable (sends, deletes,
-  payments) needs an explicit confirm step before executing
+  payments) needs an explicit confirm step before executing, unless the owner
+  raised `IMPEX_AUTONOMY` (`ask` default | `auto` | `full`, ADR-0014). Code and
+  tests default to `ask`; never change that default
 
 ## Non-goals right now
 IMPEX Glasses, IMPEX Energy, IMPEX FEEL are hardware products — out of

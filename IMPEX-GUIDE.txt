@@ -4,16 +4,38 @@ Decisions and their reasons are in docs/decisions/ (ADR-0008 to ADR-0013 are fro
 
 
 ==============================================================================
+0. CURRENT MODE: FULL AUTONOMY (you asked for no restrictions)
+==============================================================================
+
+Your .env now has  IMPEX_AUTONOMY=full  and  IMPEX_MAX_STEPS=25.
+IMPEX acts without asking: it sends and drafts email, creates schedules and uses
+MCP tools straight away, in every interface. Give it short instructions; it is
+told to assume sensible defaults, do the whole job, and report what it did.
+Wherever this guide says IMPEX "asks first", that applies only to ask mode.
+
+  The risk you accepted: nothing checks an action any more. If IMPEX reads a web
+  page or an email that contains hidden instructions, it could be talked into
+  sending mail or your data somewhere. It is told never to obey such text, but
+  that is the model's judgment, not a lock.
+  Safer with almost the same convenience:  IMPEX_AUTONOMY=auto  (acts without
+  asking, except after it has read web or email content in that task).
+  Back to confirmations:  IMPEX_AUTONOMY=ask
+
+  Still in place on purpose: only you can command it (your Telegram chat id,
+  WhatsApp number, Gmail account, API token), and the spending caps ($5 a day,
+  $0.50 per task).
+  It still cannot touch files or run programs on this PC; that needs an MCP
+  server (checklist step 6).
+
+==============================================================================
 1. WHAT YOU NEED TO DO (CHECKLIST)
 ==============================================================================
 
 Do step 1 first. Steps 2-6 are independent: do only the ones you want.
 
-[ ] 1. CREATE .env  (required, 2 minutes)
-       There is no .env file yet. Your Groq key currently comes from a Windows
-       environment variable, which works, but .env keeps everything in one place.
-         copy .env.example .env
-       Open .env and fill in:
+[ ] 1. ADD YOUR KEYS TO .env  (2 minutes)
+       .env already exists (do not copy .env.example over it).
+       Open .env and make sure these are filled in:
          ANTHROPIC_API_KEY=...   from console.anthropic.com  (makes Claude the brain)
          GROQ_API_KEY=...        from console.groq.com, free (the fallback)
        With only a Groq key IMPEX runs on Groq. With both, Claude answers and Groq

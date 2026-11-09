@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { checkTool } from "../governor.ts";
+import { checkTool, type Autonomy } from "../governor.ts";
 import { ModelError } from "../models/errors.ts";
 import type { Router } from "../models/router.ts";
 import type { ChatMessage, ModelResponse, ProviderId, StopReason, TokenCounts } from "../models/types.ts";
@@ -67,6 +67,7 @@ export interface TaskOptions {
   signal?: AbortSignal;
   onlyProvider?: ProviderId;
   grants?: ReadonlySet<string>; // reversible tools allowed without asking
+  autonomy?: Autonomy; // Michael's setting: ask (default) | auto | full
   approve?: (req: ApprovalRequest) => Promise<boolean>; // the interface asks Michael
   onStep?: (step: StepRecord) => void;
   onPlan?: (plan: Plan) => void; // after each accepted update_plan
@@ -253,7 +254,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         }
         const tool = opts.tools.get(call.name);
         const valid = opts.tools.validate(call); // never ask Michael about a call that can't run
-        const verdict = tool && valid.ok ? checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls }) : { decision: "allow" as const };
+        const verdict = tool && valid.ok ? checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) }) : { decision: "allow" as const };
         const t0 = now();
         let approved: boolean | undefined;
         let result: { text: string; isError: boolean; urls?: string[] };

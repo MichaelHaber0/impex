@@ -7,6 +7,7 @@ import { createEmailChannel, impexAddress } from "../email/channel.ts";
 import { createTelegramApi } from "../telegram/bot.ts";
 import { createWhatsAppApi } from "../whatsapp/whatsapp.ts";
 import { startAgent, type AgentParts } from "./agent-runner.ts";
+import { autonomyNote } from "./commands.ts";
 
 export type InterfaceName = "telegram" | "email" | "whatsapp" | "http";
 type Parts = Omit<AgentParts, "signal" | "onError">;
@@ -92,7 +93,7 @@ export async function runInterfaces(only?: InterfaceName): Promise<void> {
       ...parts, signal: ac.signal,
       onError: (name, e) => warn(`${name} stopped: ${a.logger.redact(e instanceof Error ? e.message : String(e))}`),
     });
-    console.error(`IMPEX is running: ${running.join("; ")}. Ctrl+C to stop.`);
+    console.error(`IMPEX is running: ${running.join("; ")}.${autonomyNote(a)} Ctrl+C to stop.`);
     const label: Record<InterfaceName, string> = { telegram: "Telegram", email: "Email", whatsapp: "WhatsApp", http: "HTTP API" };
     for (const n of all.notes) if (!only || n.startsWith(label[only])) console.error(n);
     await done;
