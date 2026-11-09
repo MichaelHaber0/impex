@@ -3,13 +3,13 @@
 // - One conversation per chat, persisted (data/telegram.json maps chat -> session); /new starts over.
 // - Consequential actions ask in the chat: reply "yes" to approve, anything else declines.
 // - Long polling over the Bot API with fetch: no dependency, no public webhook needed.
-import fs from "node:fs";
+// Conversation handling is shared with WhatsApp (src/chat/hub.ts).
 import path from "node:path";
 import type { App } from "../app.ts";
-import { formatError } from "../cli/commands.ts";
-import type { ApprovalRequest } from "../orchestrator.ts";
+import { createChatHub, splitMessage } from "../chat/hub.ts";
 import { runDueJobs } from "../scheduler/runner.ts";
-import { approvalQuestion, isYes } from "../shared/approval.ts";
+
+export { splitMessage };
 
 export interface TgUpdate {
   update_id: number;
@@ -20,9 +20,6 @@ export interface TelegramApi {
   getUpdates(offset: number, timeoutSec: number, signal: AbortSignal): Promise<TgUpdate[]>;
   sendMessage(chatId: number, text: string): Promise<void>;
 }
-
-const LIMIT = 4096;
-const APPROVAL_TIMEOUT_MS = 10 * 60_000;
 
 export function createTelegramApi(token: string, fetchFn: typeof globalThis.fetch = globalThis.fetch): TelegramApi {
   const scrub = (s: string) => s.split(token).join("[REDACTED]");
@@ -50,26 +47,6 @@ export function createTelegramApi(token: string, fetchFn: typeof globalThis.fetc
   };
 }
 
-/** Split on line breaks where possible, never over Telegram's 4096-character limit. */
-export function splitMessage(text: string): string[] {
-  const parts: string[] = [];
-  let rest = text;
-  while (rest.length > LIMIT) {
-    const cut = rest.lastIndexOf("\n", LIMIT);
-    const at = cut > LIMIT / 2 ? cut : LIMIT;
-    parts.push(rest.slice(0, at));
-    rest = rest.slice(at).replace(/^\n/, "");
-  }
-  if (rest) parts.push(rest);
-  return parts.length ? parts : ["(empty reply)"];
-}
-
-interface ChatState {
-  inbox: string[];
-  waiter: ((text: string) => void) | undefined;
-  running: Promise<void> | undefined;
-}
-
 export interface BotOptions {
   api: TelegramApi;
   allowedChats: ReadonlySet<number>;
@@ -81,72 +58,14 @@ export interface BotOptions {
 
 const FATAL = /unauthorized|not found|\b401\b|\b404\b/i; // bad token: retrying won't help
 
-function loadMap(file: string, warn: (detail: string) => void): Record<string, string> {
-  if (!fs.existsSync(file)) return {};
-  try {
-    const chats = (JSON.parse(fs.readFileSync(file, "utf8")) as { chats?: unknown })?.chats;
-    if (chats && typeof chats === "object" && Object.values(chats).every((v) => typeof v === "string")) {
-      return { ...(chats as Record<string, string>) };
-    }
-  } catch {
-    // fall through
-  }
-  warn(`${file} is unreadable; starting with fresh conversations.`);
-  return {};
-}
-
 export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> {
-  const mapFile = path.join(app.config.dataDir, "telegram.json");
   const logErr = (event: string, e: unknown) => app.logger.error(event, { detail: e instanceof Error ? e.message : String(e) });
-  const sessionOf = loadMap(mapFile, (detail) => app.logger.warn("telegram_map_reset", { detail }));
-  const saveMap = () => {
-    try {
-      const tmp = `${mapFile}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify({ chats: sessionOf }, null, 2));
-      fs.renameSync(tmp, mapFile);
-    } catch (e) {
-      logErr("telegram_map_save_failed", e);
-    }
-  };
-  const chats = new Map<number, ChatState>();
+  const hub = createChatHub<number>(app, {
+    name: "telegram", signal: opts.signal, mapFile: path.join(app.config.dataDir, "telegram.json"),
+    sendOne: (chat, text) => opts.api.sendMessage(chat, text),
+  });
+  const send = hub.send;
   const strangersTold = new Set<number>();
-  const send = async (chat: number, text: string) => {
-    for (const part of splitMessage(text)) {
-      try {
-        await opts.api.sendMessage(chat, part);
-      } catch (e) {
-        logErr("telegram_send_failed", e);
-      }
-    }
-  };
-
-  /** The next message from this chat that arrives AFTER now. Queued messages are never answers. */
-  function nextReply(state: ChatState, timeoutMs: number): Promise<string> {
-    if (opts.signal.aborted) return Promise.resolve("");
-    return new Promise((resolve) => {
-      const done = (t: string) => {
-        clearTimeout(timer);
-        opts.signal.removeEventListener("abort", onAbort);
-        state.waiter = undefined;
-        resolve(t);
-      };
-      const onAbort = () => done("");
-      const timer = setTimeout(() => done(""), timeoutMs);
-      opts.signal.addEventListener("abort", onAbort, { once: true });
-      state.waiter = done;
-    });
-  }
-
-  async function askApproval(chat: number, state: ChatState, req: ApprovalRequest): Promise<boolean> {
-    await send(chat, approvalQuestion(req));
-    return isYes(await nextReply(state, APPROVAL_TIMEOUT_MS));
-  }
-
-  const stateOf = (chat: number): ChatState => {
-    let s = chats.get(chat);
-    if (!s) chats.set(chat, (s = { inbox: [], waiter: undefined, running: undefined }));
-    return s;
-  };
 
   // Scheduled tasks: checked between polls; results go to the job's chat or the first allowed chat.
   const defaultChat = [...opts.allowedChats].find((c) => c > 0) ?? [...opts.allowedChats][0];
@@ -158,53 +77,10 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
     scheduleRun = runDueJobs(app, app.schedule, {
       signal: opts.signal,
       deliver: (job, text) => send(job.chatId ?? defaultChat, text),
-      approve: (job, req) => askApproval(job.chatId ?? defaultChat, stateOf(job.chatId ?? defaultChat), req),
+      approve: (job, req) => hub.askApproval(job.chatId ?? defaultChat, req),
     })
       .catch((e) => logErr("schedule_run_failed", e))
       .finally(() => (scheduleRun = undefined));
-  }
-
-  async function process(chat: number, state: ChatState, text: string): Promise<void> {
-    if (text === "/start") return send(chat, "IMPEX here. Send me anything. /new starts a fresh conversation.");
-    if (text === "/new") {
-      delete sessionOf[chat];
-      saveMap();
-      return send(chat, "Started a new conversation.");
-    }
-    const id = sessionOf[chat];
-    const existing = id ? app.sessions.load(id) : undefined;
-    const session = existing ?? app.orchestrator.createSession();
-    if (!existing) {
-      sessionOf[chat] = session.id;
-      saveMap();
-    }
-    const approve = (req: ApprovalRequest) => askApproval(chat, state, req);
-    try {
-      const reply = await app.orchestrator.handle(session, text, { signal: opts.signal, approve });
-      const notices = reply.notices.map((n) => `! ${n}`).join("\n");
-      await send(chat, [reply.text, notices].filter(Boolean).join("\n\n") || "(no reply)");
-    } catch (e) {
-      await send(chat, app.logger.redact(formatError(e)));
-    }
-  }
-
-  function onMessage(chat: number, text: string): void {
-    const state = stateOf(chat);
-    if (state.waiter) return state.waiter(text); // answer to the approval question just asked
-    state.inbox.push(text);
-    if (state.running) return; // the running loop picks it up next
-    const s = state;
-    s.running = (async () => {
-      for (let t = s.inbox.shift(); t !== undefined && !opts.signal.aborted; t = s.inbox.shift()) {
-        try {
-          await process(chat, s, t);
-        } catch (e) {
-          logErr("telegram_task_failed", e); // never let one message take the bot down
-        }
-      }
-      s.inbox.length = 0;
-      s.running = undefined;
-    })();
   }
 
   const pause = (ms: number) =>
@@ -252,9 +128,9 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
         void send(chat, "I can only read text messages for now.");
         continue;
       }
-      onMessage(chat, text);
+      hub.onMessage(chat, text);
     }
   }
-  await Promise.all([...chats.values()].map((s) => s.running));
+  await hub.idle();
   await scheduleRun;
 }
