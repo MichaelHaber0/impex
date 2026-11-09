@@ -68,7 +68,8 @@ export const fetchUrl: Tool<z.infer<typeof input>> = {
   risk: "read_only",
   untrustedOutput: true,
   // After untrusted text was read, a URL with a query string could carry data out: ask first.
-  askWhenTainted: ({ url }) => {
+  askWhenTainted: ({ url }, { knownUrls }) => {
+    if (knownUrls.has(url)) return false;
     try {
       return new URL(url).search.length > 1;
     } catch {

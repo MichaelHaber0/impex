@@ -96,6 +96,10 @@ export function noticesFor(r: ModelResponse): string[] {
 
 const NEVER = new AbortController().signal;
 
+function urlsIn(text: string): string[] {
+  return (text.match(/https?:\/\/[^\s<>"')\]]+/g) ?? []).map((u) => u.replace(/[.,;:!?]+$/, ""));
+}
+
 /** Give every tool call in the last assistant turn a result, so the history is valid for every provider. */
 function pairUp(messages: ChatMessage[]): ChatMessage[] {
   const out = [...messages];
@@ -137,6 +141,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
 
   let last: ModelResponse | undefined;
   let tainted = false; // set once a tool returns third-party text (web, MCP)
+  const knownUrls = new Set(urlsIn(objective)); // safe to fetch even when tainted
   try {
     for (;;) {
       if (signal.aborted) throw new ModelError("CANCELLED", "Cancelled.");
@@ -193,7 +198,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         if (signal.aborted) throw new ModelError("CANCELLED", "Cancelled.");
         const tool = opts.tools.get(call.name);
         const valid = opts.tools.validate(call); // never ask Michael about a call that can't run
-        const verdict = tool && valid.ok ? checkTool(tool, opts.grants, { input: valid.input, tainted }) : { decision: "allow" as const };
+        const verdict = tool && valid.ok ? checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls }) : { decision: "allow" as const };
         const t0 = now();
         let approved: boolean | undefined;
         let result: { text: string; isError: boolean };
@@ -220,6 +225,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         };
         record.steps.push(step);
         if (tool?.untrustedOutput && approved !== false && valid.ok) tainted = true;
+        if (tool?.vouchesForUrls && !result.isError) for (const u of urlsIn(result.text)) knownUrls.add(u);
         opts.logger.info("tool_call", { tool: call.name, ok: step.ok, denied: step.denied, latencyMs: step.latencyMs });
         opts.onStep?.(step);
         newMessages.push({ role: "tool", text: result.text, toolCallId: call.id, ...(result.isError ? { isError: true } : {}) });

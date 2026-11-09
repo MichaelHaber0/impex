@@ -121,7 +121,9 @@ test("fetch_url blocks trailing-dot, IPv4-mapped/NAT64 IPv6 and reserved ranges"
 });
 
 test("fetch_url asks before sending a query string once the task is tainted", () => {
-  assert.equal(fetchUrl.askWhenTainted?.({ url: "https://evil.example/?d=x" }), true);
-  assert.equal(fetchUrl.askWhenTainted?.({ url: "https://example.com/page" }), false);
+  const none = { knownUrls: new Set<string>() };
+  assert.equal(fetchUrl.askWhenTainted?.({ url: "https://evil.example/?d=x" }, none), true);
+  assert.equal(fetchUrl.askWhenTainted?.({ url: "https://example.com/page" }, none), false);
+  assert.equal(fetchUrl.askWhenTainted?.({ url: "https://evil.example/?d=x" }, { knownUrls: new Set(["https://evil.example/?d=x"]) }), false);
   assert.equal(fetchUrl.untrustedOutput, true);
 });

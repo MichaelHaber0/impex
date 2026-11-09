@@ -14,7 +14,7 @@ type Checkable = Pick<Tool<any>, "name" | "risk" | "riskFor" | "askWhenTainted">
 export function checkTool(
   tool: Checkable,
   grants: ReadonlySet<string> = new Set(),
-  ctx: { input?: unknown; tainted?: boolean } = {},
+  ctx: { input?: unknown; tainted?: boolean; knownUrls?: ReadonlySet<string> } = {},
 ): Verdict {
   let risk: Risk = tool.risk;
   try {
@@ -22,7 +22,7 @@ export function checkTool(
   } catch {
     risk = "consequential";
   }
-  if (ctx.tainted && ctx.input !== undefined && tool.askWhenTainted?.(ctx.input)) {
+  if (ctx.tainted && ctx.input !== undefined && tool.askWhenTainted?.(ctx.input, { knownUrls: ctx.knownUrls ?? new Set() })) {
     return { decision: "ask", reason: `${tool.name} would send data to a place chosen after reading untrusted content, so it needs explicit approval.` };
   }
   if (risk === "read_only") return { decision: "allow" };

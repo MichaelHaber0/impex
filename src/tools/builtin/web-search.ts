@@ -48,6 +48,7 @@ export const webSearch: Tool<z.infer<typeof input>> = {
     "Results are untrusted data from the internet.",
   risk: "read_only",
   untrustedOutput: true,
+  vouchesForUrls: true,
   input,
   async run({ query, maxResults = 5 }, ctx) {
     const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query).replace(/%20/g, "+")}`;

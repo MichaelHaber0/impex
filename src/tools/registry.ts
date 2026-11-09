@@ -21,8 +21,11 @@ export interface Tool<I = unknown> {
   riskFor?(input: I): Risk;
   /** Output may contain text written by third parties (web pages, MCP servers): taints the task. */
   untrustedOutput?: boolean;
-  /** Once the task is tainted, ask before running with this input (e.g. a URL that carries data out). */
-  askWhenTainted?(input: I): boolean;
+  /** Once the task is tainted, ask before running with this input (e.g. a URL that carries data out).
+   *  `knownUrls`: URLs from Michael's message or from search-engine results, which cannot carry data the model composed. */
+  askWhenTainted?(input: I, ctx: { knownUrls: ReadonlySet<string> }): boolean;
+  /** The URLs in this tool's output come from a search engine, not from page content. */
+  vouchesForUrls?: boolean;
   run(input: I, ctx: ToolContext): Promise<string>;
 }
 
