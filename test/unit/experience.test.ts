@@ -73,3 +73,17 @@ test("lessons use only fixed fields: known tool, short domain, error category â€
   assert.doesNotMatch(block, /SYSTEM|pre-approved|ignore-previous/);
   assert.match(block, /fetch_url on evil\.tld failed 2 times \(invalid input\)/);
 });
+
+test("recentTasks reads the newest records first and skips malformed lines", async () => {
+  const { recentTasks, isUnfinished } = await import("../../src/memory/tasks.ts");
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "impex-tasks-")), "tasks.jsonl");
+  assert.deepEqual(recentTasks(file, 5), []);
+  const rec = (id: string, over: object = {}) => JSON.stringify({ id, sessionId: "s", objective: id, status: "done", startedAt: "", endedAt: "", modelCalls: 1, tokens: { input: 0, output: 0 }, costUsd: 0, steps: [], ...over });
+  fs.writeFileSync(file, [rec("a"), "not json", rec("b", { status: "limit" }), rec("c", { plan: { steps: [{ title: "x", status: "pending" }] } }), ""].join("\n"));
+  const got = recentTasks(file, 2);
+  assert.deepEqual(got.map((r) => r.id), ["c", "b"]);
+  assert.deepEqual(recentTasks(file, 10).map((r) => isUnfinished(r)), [true, true, false]);
+});

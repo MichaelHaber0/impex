@@ -298,7 +298,7 @@ npm run agent               # always on: every interface you configured (Telegra
 - Choose how autonomous IMPEX is: `IMPEX_GRANTS` lists reversible tools it may use without asking (e.g. an MCP `write_file` you marked `reversibleTools`), `IMPEX_ASK` lists tools that must always ask. Consequential actions always ask. `/tools` shows the policy of every tool.
 - Ask before anything consequential: MCP tools that write, send or delete prompt `Allow? [y/N]` in the REPL. One-shot mode never runs them.
 
-**REPL commands:** `/help`, `/usage`, `/tools`, `/memory`, `/sessions`, `/resume [id]`, `/lessons`, `/schedule`, `/use claude|groq|auto`, `/clear`, `/exit`. Ctrl+C cancels a reply in progress; at the prompt it quits.
+**REPL commands:** `/help`, `/usage`, `/tools`, `/memory`, `/sessions`, `/resume [id]`, `/lessons`, `/tasks`, `/schedule`, `/use claude|groq|auto`, `/clear`, `/exit`. Ctrl+C cancels a reply in progress; at the prompt it quits.
 
 Each reply ends with a footer like `[claude-opus-5-5 | 1 tool | 1200->300 tok | $0.0108 | 3.1s]`. Tool calls print as they run (`  > fetch_url {...} ok 0.4s`).
 

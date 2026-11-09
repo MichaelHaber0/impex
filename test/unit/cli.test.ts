@@ -335,3 +335,24 @@ test("plan updates are printed as they happen, before the answer", async () => {
   assert.equal(o.out[0], "  plan: [x] 1. Check the time - 2am");
   assert.equal(o.out[1], "It is 2am.");
 });
+
+test("/tasks lists recent tasks, newest first, and points out unfinished ones", async () => {
+  const { app, state } = cli({
+    anthropic: [
+      { reply: "4." },
+      { reply: "", stopReason: "tool_use", toolCalls: [{ id: "p1", name: "update_plan", input: { steps: [{ title: "Search", status: "done", note: "ok" }, { title: "Summarize", status: "pending" }] } }] },
+      { reply: "", stopReason: "tool_use", toolCalls: [{ id: "t1", name: "get_datetime", input: {} }] },
+    ],
+  }, { IMPEX_MAX_STEPS: "2" });
+  const empty = io();
+  await processLine(app, state, "/tasks", empty.io);
+  assert.match(empty.text(), /No tasks yet/);
+  await processLine(app, state, "What is 2+2?", io().io);
+  await processLine(app, state, "Research the news and summarize it for me please", io().io);
+  const o = io();
+  await processLine(app, state, "/tasks", o.io);
+  const lines = o.out.join("\n").split("\n");
+  assert.match(lines[0] ?? "", /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}  limit\s+[0-9a-f]{8}  plan 1\/2  Research the news and summarize it for me please$/);
+  assert.match(lines[1] ?? "", /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}  done\s+[0-9a-f]{8}\s+What is 2\+2\?$/);
+  assert.match(o.text(), /1 unfinished\. Continue one with \/resume <id> and say "continue"\./);
+});

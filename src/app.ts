@@ -11,6 +11,8 @@ import { createOrchestrator, MEMORY_IN_PROMPT, type Orchestrator } from "./orche
 import { createMemoryStore, type MemoryStore } from "./memory/store.ts";
 import { createSessionStore, type SessionStore } from "./memory/sessions.ts";
 import { createExperience, type Experience } from "./memory/experience.ts";
+import { recentTasks } from "./memory/tasks.ts";
+import type { TaskRecord } from "./brain/agent.ts";
 import { createSchedule, type Schedule } from "./scheduler/store.ts";
 import { scheduleTools, SCHEDULE_GRANTED } from "./scheduler/tools.ts";
 import { memoryTools, MEMORY_TOOL_NAMES } from "./memory/tools.ts";
@@ -35,6 +37,8 @@ export interface App {
   memory: MemoryStore;
   sessions: SessionStore;
   experience: Experience;
+  /** Task history, newest first (data/tasks.jsonl). */
+  recentTasks(limit: number): TaskRecord[];
   schedule: Schedule;
   tools: ToolRegistry;
   grants: ReadonlySet<string>;
@@ -133,6 +137,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   return {
     config, orchestrator, usage, router, logger, memory, sessions, experience, schedule, tools, grants, providers: registry.ids(),
     ...(gmail ? { gmail } : {}),
+    recentTasks: (limit) => recentTasks(tasksFile, limit),
     onClose: (fn) => void closers.push(fn),
     close: () => closers.splice(0).forEach((c) => c()),
   };

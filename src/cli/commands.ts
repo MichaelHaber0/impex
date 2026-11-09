@@ -1,4 +1,5 @@
 import type { App } from "../app.ts";
+import { isUnfinished } from "../memory/tasks.ts";
 import { ModelError, PROVIDER_NAMES, type ProviderId, type Reply, type Session, type StepRecord, type ApprovalRequest, type Plan, type PlanStep } from "../orchestrator.ts";
 
 export interface CliState {
@@ -16,7 +17,7 @@ export type Input =
   | { type: "command"; name: string; arg?: string }
   | { type: "message"; text: string };
 
-export const COMMANDS = new Set(["help", "exit", "quit", "clear", "usage", "use", "memory", "tools", "sessions", "resume", "lessons", "schedule"]);
+export const COMMANDS = new Set(["help", "exit", "quit", "clear", "usage", "use", "memory", "tools", "sessions", "resume", "lessons", "schedule", "tasks"]);
 
 export const USAGE = [
   "Usage:",
@@ -37,7 +38,8 @@ const HELP = [
   "  /tools                list the tools IMPEX can use and whether they ask first",
   "  /sessions             list recent conversations",
   "  /lessons              what IMPEX learned from repeated tool failures",
-  "  /schedule             list scheduled tasks (they run while `npm run telegram` is running)",
+  "  /tasks                recent tasks and which ones are unfinished",
+  "  /schedule             list scheduled tasks (they run while `npm run agent` or `npm run telegram` is running)",
   "  /resume [id]          continue a saved conversation (default: the most recent other one)",
   "  /exit                 quit (Ctrl+C at the prompt also quits; during a reply it cancels)",
 ].join("\n");
@@ -154,6 +156,24 @@ export function runCommand(app: App, state: CliState, cmd: { name: string; arg?:
           return `${s.name.padEnd(width)}  ${policy}`;
         }).join("\n"),
       );
+      return "continue";
+    }
+    case "tasks": {
+      const tasks = app.recentTasks(15);
+      if (!tasks.length) {
+        io.out("No tasks yet.");
+        return "continue";
+      }
+      const lines = tasks.map((t) => {
+        const steps = t.plan?.steps ?? [];
+        const plan = steps.length ? `plan ${steps.filter((s) => s.status === "done").length}/${steps.length}` : "";
+        const objective = t.objective.replace(/\s+/g, " ");
+        const shown = objective.length > 70 ? `${objective.slice(0, 67)}...` : objective;
+        return `${t.startedAt.slice(0, 16).replace("T", " ")}  ${t.status.padEnd(9)}  ${t.sessionId.slice(0, 8)}  ${plan.padEnd(8)}  ${shown}`;
+      });
+      const open = tasks.filter(isUnfinished).length;
+      if (open) lines.push(`${open} unfinished. Continue one with /resume <id> and say "continue".`);
+      io.out(lines.join("\n"));
       return "continue";
     }
     case "schedule": {
