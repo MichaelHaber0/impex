@@ -210,7 +210,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         const verdict = tool && valid.ok ? checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls }) : { decision: "allow" as const };
         const t0 = now();
         let approved: boolean | undefined;
-        let result: { text: string; isError: boolean };
+        let result: { text: string; isError: boolean; urls?: string[] };
         if (!valid.ok) {
           result = { text: valid.error, isError: true };
         } else if (verdict.decision === "ask" && tool) {
@@ -234,7 +234,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         };
         record.steps.push(step);
         if (tool?.untrustedOutput && approved !== false && valid.ok) tainted = true;
-        if (tool?.vouchesForUrls && !result.isError) for (const u of urlsIn(result.text)) knownUrls.add(u);
+        if (tool?.vouchesForUrls && !result.isError) for (const u of (result as { urls?: string[] }).urls ?? []) knownUrls.add(u);
         opts.logger.info("tool_call", { tool: call.name, ok: step.ok, denied: step.denied, latencyMs: step.latencyMs });
         opts.onStep?.(step);
         newMessages.push({ role: "tool", text: result.text, toolCallId: call.id, ...(result.isError ? { isError: true } : {}) });

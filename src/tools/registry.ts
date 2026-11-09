@@ -26,12 +26,19 @@ export interface Tool<I = unknown> {
   askWhenTainted?(input: I, ctx: { knownUrls: ReadonlySet<string> }): boolean;
   /** The URLs in this tool's output come from a search engine, not from page content. */
   vouchesForUrls?: boolean;
-  run(input: I, ctx: ToolContext): Promise<string>;
+  run(input: I, ctx: ToolContext): Promise<string | ToolOutput>;
+}
+
+/** Structured tool output. `urls`: links the tool vouches for (search-engine result URLs), never scraped from text. */
+export interface ToolOutput {
+  text: string;
+  urls?: string[];
 }
 
 export interface ToolResult {
   text: string;
   isError: boolean;
+  urls?: string[];
 }
 
 export interface ToolRegistry {
@@ -95,7 +102,9 @@ export function createToolRegistry(tools: Tool<any>[]): ToolRegistry {
       const { tool, data } = p;
       const parsed = { data };
       try {
-        return { text: truncate(await tool.run(parsed.data, ctx)), isError: false };
+        const out = await tool.run(parsed.data, ctx);
+        if (typeof out === "string") return { text: truncate(out), isError: false };
+        return { text: truncate(out.text), isError: false, ...(out.urls ? { urls: out.urls } : {}) };
       } catch (e) {
         return { text: `Tool ${tool.name} failed: ${e instanceof Error ? e.message : String(e)}`, isError: true };
       }

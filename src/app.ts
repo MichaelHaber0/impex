@@ -96,10 +96,10 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   });
   const grants: ReadonlySet<string> = new Set<string>(MEMORY_TOOL_NAMES);
   const tasksFile = path.join(config.dataDir, "tasks.jsonl");
-  const experience = createExperience(tasksFile);
   const sessions = createSessionStore(path.join(config.dataDir, "sessions"), now);
   const memory = createMemoryStore(path.join(config.dataDir, "memory.json"), now);
   const tools = createToolRegistry([getDatetime, webSearch, fetchUrl, ...memoryTools(memory), ...(overrides.extraTools ?? [])]);
+  const experience = createExperience(tasksFile, (name) => tools.get(name) !== undefined);
   const orchestrator = createOrchestrator({
     router, tools, logger, maxTokens: config.maxTokens, limits: config.limits,
     tasksFile,

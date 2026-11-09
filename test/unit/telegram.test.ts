@@ -10,13 +10,14 @@ const ME = 111;
 const STRANGER = 999;
 
 /** Fake Telegram: feeds queued updates, records sent messages, stops when the queue is drained. */
-function fakeApi(batches: Array<Array<{ chat: number; text: string }>>) {
+function fakeApi(batches: Array<Array<{ chat: number; text: string; from?: number; type?: string }>>, opts: { failWith?: Error } = {}) {
   const sent: Array<{ chat: number; text: string }> = [];
   let id = 0;
   let idle = 0;
   const ac = new AbortController();
   const api: TelegramApi = {
     async getUpdates() {
+      if (opts.failWith) throw opts.failWith;
       // Like a real long poll: give running tasks time before the next batch; stop when idle.
       await new Promise((r) => setTimeout(r, 10));
       const batch = batches.shift();
@@ -24,7 +25,7 @@ function fakeApi(batches: Array<Array<{ chat: number; text: string }>>) {
         if (++idle > 20) ac.abort();
         return [];
       }
-      return batch.map((m): TgUpdate => ({ update_id: ++id, message: { message_id: id, chat: { id: m.chat }, text: m.text } }));
+      return batch.map((m): TgUpdate => ({ update_id: ++id, message: { message_id: id, chat: { id: m.chat, type: m.type ?? "private" }, from: { id: m.from ?? m.chat }, text: m.text } }));
     },
     async sendMessage(chat, text) {
       sent.push({ chat, text });
@@ -104,4 +105,64 @@ test("the HTTP client never puts the bot token in errors", async () => {
   const fetch = (async () => new Response(JSON.stringify({ ok: false, description: "Unauthorized" }), { status: 401 })) as typeof globalThis.fetch;
   const api = createTelegramApi(token, fetch);
   await assert.rejects(api.sendMessage(ME, "x"), (e: Error) => /Unauthorized/.test(e.message) && !e.message.includes("SECRET"));
+});
+
+test("a message sent before the approval question is never taken as the answer", async () => {
+  const { app, sentNotes } = appWithSendTool([
+    { delayMs: 30, then: { reply: "", stopReason: "tool_use", toolCalls: [{ id: "t1", name: "send_note", input: { to: "bob" } }] } },
+    { reply: "Not sent." },
+    { reply: "answer to the queued message" },
+  ]);
+  const sent: Array<{ chat: number; text: string }> = [];
+  const ac = new AbortController();
+  let id = 0;
+  let step = 0;
+  const msg = (text: string): TgUpdate => ({ update_id: ++id, message: { message_id: id, chat: { id: ME, type: "private" }, from: { id: ME }, text } });
+  const api: TelegramApi = {
+    async getUpdates() {
+      await new Promise((r) => setTimeout(r, 10));
+      step++;
+      if (step === 1) return [msg("email the report to bob")];
+      if (step === 2) return [msg("ok")]; // arrives while IMPEX is still thinking
+      const asked = sent.some((m) => m.text.includes("Reply yes or no"));
+      if (asked && !sent.some((m) => m.text === "__answered")) {
+        sent.push({ chat: 0, text: "__answered" });
+        return [msg("no")]; // the real answer, after the question
+      }
+      if (sent.some((m) => m.text === "answer to the queued message") || step > 200) ac.abort();
+      return [];
+    },
+    async sendMessage(chat, text) {
+      sent.push({ chat, text });
+    },
+  };
+  await runTelegramBot(app, { api, allowedChats: new Set([ME]), signal: ac.signal });
+  assert.equal(sentNotes(), 0, "the early 'ok' did not approve");
+  assert.ok(sent.some((m) => m.text === "answer to the queued message"), "the queued 'ok' was handled as its own request");
+});
+
+test("allowlisted group chats only accept allowlisted senders", async () => {
+  const GROUP = -100500;
+  const { app, anthropic } = testApp({ anthropic: [{ reply: "hi Michael" }] });
+  const { api, signal } = fakeApi([[{ chat: GROUP, from: 777, type: "group", text: "do things" }, { chat: GROUP, from: ME, type: "group", text: "hi" }]]);
+  await runTelegramBot(app, { api, allowedChats: new Set([GROUP, ME]), signal });
+  assert.equal(anthropic.calls.length, 1);
+  assert.equal(anthropic.calls[0]?.messages.at(-1)?.text, "hi");
+});
+
+test("a bad bot token stops the bot instead of retrying forever", async () => {
+  const { app } = testApp({});
+  const { api, signal } = fakeApi([], { failWith: new Error("Telegram getUpdates failed: Unauthorized") });
+  await assert.rejects(runTelegramBot(app, { api, allowedChats: new Set([ME]), signal }), /Unauthorized/);
+});
+
+test("a corrupt telegram.json does not stop the bot", async () => {
+  const { app, anthropic } = testApp({ anthropic: [{ reply: "fine" }] });
+  const fs2 = await import("node:fs");
+  const path2 = await import("node:path");
+  fs2.writeFileSync(path2.join(app.config.dataDir, "telegram.json"), "{not json");
+  const { api, sent, signal } = fakeApi([[{ chat: ME, text: "hi" }]]);
+  await runTelegramBot(app, { api, allowedChats: new Set([ME]), signal });
+  assert.equal(anthropic.calls.length, 1);
+  assert.equal(sent.at(-1)?.text, "fine");
 });

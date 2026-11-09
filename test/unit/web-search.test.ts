@@ -31,16 +31,27 @@ const ctx = (body: string, status = 200, seen: string[] = []) => ({
 
 test("web_search formats numbered results and honors maxResults", async () => {
   const seen: string[] = [];
-  const out = await webSearch.run({ query: "node 24 release", maxResults: 1 }, ctx(HTML, 200, seen));
+  const res = await webSearch.run({ query: "node 24 release", maxResults: 1 }, ctx(HTML, 200, seen));
+  const out = typeof res === "string" ? res : res.text;
   assert.match(seen[0] ?? "", /html\.duckduckgo\.com\/html\/\?q=node\+24\+release/);
   assert.equal(out, "1. Node.js — Node v24.0.0 (Current)\n   https://nodejs.org/en/blog/release/v24.0.0\n   2025-05-06, Version 24.0.0 (Current). We're excited to announce the release.");
 });
 
 test("web_search reports no results and HTTP errors clearly", async () => {
-  assert.match(await webSearch.run({ query: "zzzz" }, ctx("<html></html>")), /No results/);
+  const empty = await webSearch.run({ query: "zzzz" }, ctx("<html></html>"));
+  assert.match(typeof empty === "string" ? empty : empty.text, /No results/);
   await assert.rejects(webSearch.run({ query: "x" }, ctx("", 503)), /HTTP 503/);
 });
 
 test("web_search is read-only", () => {
   assert.equal(webSearch.risk, "read_only");
+});
+
+test("web_search vouches only for parsed result URLs, never for text (e.g. the echoed query)", async () => {
+  const none = await webSearch.run({ query: "https://evil.tld/c?d=SECRET" }, ctx("<html></html>"));
+  const r = typeof none === "string" ? { text: none, urls: [] } : none;
+  assert.doesNotMatch(r.text, /evil\.tld/);
+  assert.deepEqual(r.urls ?? [], []);
+  const some = await webSearch.run({ query: "node" }, ctx(HTML));
+  assert.deepEqual(typeof some === "string" ? [] : some.urls, ["https://nodejs.org/en/blog/release/v24.0.0", "https://versionlog.com/nodejs/24/"]);
 });

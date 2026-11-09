@@ -56,7 +56,11 @@ export const webSearch: Tool<z.infer<typeof input>> = {
     const res = await ctx.fetch(url, { signal, headers: { "user-agent": "Mozilla/5.0 (compatible; IMPEX/0.1)" } });
     if (res.status !== 200) throw new Error(`Search failed: HTTP ${res.status}${res.status === 202 ? " (rate-limited; try again later)" : ""}.`);
     const results = parseDuckDuckGo(await res.text()).slice(0, maxResults);
-    if (results.length === 0) return `No results for "${query}" (or the search provider is rate-limiting).`;
-    return results.map((r, i) => `${i + 1}. ${r.title}\n   ${r.url}\n   ${r.snippet}`).join("\n");
+    // Never echo the query: it is model-written text.
+    if (results.length === 0) return { text: "No results (or the search provider is rate-limiting).", urls: [] };
+    return {
+      text: results.map((r, i) => `${i + 1}. ${r.title}\n   ${r.url}\n   ${r.snippet}`).join("\n"),
+      urls: results.map((r) => r.url),
+    };
   },
 };

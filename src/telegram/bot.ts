@@ -11,7 +11,7 @@ import type { ApprovalRequest } from "../orchestrator.ts";
 
 export interface TgUpdate {
   update_id: number;
-  message?: { message_id: number; chat: { id: number }; text?: string };
+  message?: { message_id: number; chat: { id: number; type?: string }; from?: { id: number }; text?: string };
 }
 
 export interface TelegramApi {
@@ -76,33 +76,61 @@ export interface BotOptions {
   pollTimeoutSec?: number;
 }
 
+const FATAL = /unauthorized|not found|\b401\b|\b404\b/i; // bad token: retrying won't help
+
+function loadMap(file: string, warn: (detail: string) => void): Record<string, string> {
+  if (!fs.existsSync(file)) return {};
+  try {
+    const chats = (JSON.parse(fs.readFileSync(file, "utf8")) as { chats?: unknown })?.chats;
+    if (chats && typeof chats === "object" && Object.values(chats).every((v) => typeof v === "string")) {
+      return { ...(chats as Record<string, string>) };
+    }
+  } catch {
+    // fall through
+  }
+  warn(`${file} is unreadable; starting with fresh conversations.`);
+  return {};
+}
+
 export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> {
   const mapFile = path.join(app.config.dataDir, "telegram.json");
-  const sessionOf: Record<string, string> = fs.existsSync(mapFile) ? JSON.parse(fs.readFileSync(mapFile, "utf8")).chats ?? {} : {};
-  const saveMap = () => fs.writeFileSync(mapFile, JSON.stringify({ chats: sessionOf }, null, 2));
+  const logErr = (event: string, e: unknown) => app.logger.error(event, { detail: e instanceof Error ? e.message : String(e) });
+  const sessionOf = loadMap(mapFile, (detail) => app.logger.warn("telegram_map_reset", { detail }));
+  const saveMap = () => {
+    try {
+      const tmp = `${mapFile}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify({ chats: sessionOf }, null, 2));
+      fs.renameSync(tmp, mapFile);
+    } catch (e) {
+      logErr("telegram_map_save_failed", e);
+    }
+  };
   const chats = new Map<number, ChatState>();
+  const strangersTold = new Set<number>();
   const send = async (chat: number, text: string) => {
     for (const part of splitMessage(text)) {
       try {
         await opts.api.sendMessage(chat, part);
       } catch (e) {
-        app.logger.error("telegram_send_failed", { detail: e instanceof Error ? e.message : String(e) });
+        logErr("telegram_send_failed", e);
       }
     }
   };
 
-  function nextText(state: ChatState, timeoutMs: number): Promise<string> {
-    const queued = state.inbox.shift();
-    if (queued !== undefined) return Promise.resolve(queued);
+  /** The next message from this chat that arrives AFTER now. Queued messages are never answers. */
+  function nextReply(state: ChatState, timeoutMs: number): Promise<string> {
+    if (opts.signal.aborted) return Promise.resolve("");
     return new Promise((resolve) => {
       const done = (t: string) => {
         clearTimeout(timer);
+        opts.signal.removeEventListener("abort", onAbort);
         state.waiter = undefined;
         resolve(t);
       };
+      const onAbort = () => done("");
       const timer = setTimeout(() => done(""), timeoutMs);
+      opts.signal.addEventListener("abort", onAbort, { once: true });
       state.waiter = done;
-      opts.signal.addEventListener("abort", () => done(""), { once: true });
     });
   }
 
@@ -113,7 +141,8 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
       saveMap();
       return send(chat, "Started a new conversation.");
     }
-    const existing = sessionOf[chat] ? app.sessions.load(sessionOf[chat]) : undefined;
+    const id = sessionOf[chat];
+    const existing = id ? app.sessions.load(id) : undefined;
     const session = existing ?? app.orchestrator.createSession();
     if (!existing) {
       sessionOf[chat] = session.id;
@@ -121,7 +150,7 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
     }
     const approve = async (req: ApprovalRequest) => {
       await send(chat, `IMPEX wants to run ${req.tool} (${req.risk.replace("_", "-")}):\n${JSON.stringify(req.input)}\nReply yes or no.`);
-      return YES.test(await nextText(state, APPROVAL_TIMEOUT_MS));
+      return YES.test(await nextReply(state, APPROVAL_TIMEOUT_MS));
     };
     try {
       const reply = await app.orchestrator.handle(session, text, { signal: opts.signal, approve });
@@ -135,15 +164,33 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
   function onMessage(chat: number, text: string): void {
     let state = chats.get(chat);
     if (!state) chats.set(chat, (state = { inbox: [], waiter: undefined, running: undefined }));
-    if (state.waiter) return state.waiter(text); // answer to an approval question
+    if (state.waiter) return state.waiter(text); // answer to the approval question just asked
     state.inbox.push(text);
-    if (state.running) return; // the running loop will pick it up
+    if (state.running) return; // the running loop picks it up next
     const s = state;
     s.running = (async () => {
-      for (let t = s.inbox.shift(); t !== undefined; t = s.inbox.shift()) await process(chat, s, t);
+      for (let t = s.inbox.shift(); t !== undefined && !opts.signal.aborted; t = s.inbox.shift()) {
+        try {
+          await process(chat, s, t);
+        } catch (e) {
+          logErr("telegram_task_failed", e); // never let one message take the bot down
+        }
+      }
+      s.inbox.length = 0;
       s.running = undefined;
     })();
   }
+
+  const pause = (ms: number) =>
+    new Promise<void>((resolve) => {
+      const t = setTimeout(done, ms);
+      function done() {
+        clearTimeout(t);
+        opts.signal.removeEventListener("abort", done);
+        resolve();
+      }
+      opts.signal.addEventListener("abort", done, { once: true });
+    });
 
   let offset = 0;
   while (!opts.signal.aborted) {
@@ -152,18 +199,30 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
       updates = await opts.api.getUpdates(offset, opts.pollTimeoutSec ?? 30, opts.signal);
     } catch (e) {
       if (opts.signal.aborted) break;
-      app.logger.warn("telegram_poll_failed", { detail: e instanceof Error ? e.message : String(e) });
-      await new Promise((r) => setTimeout(r, 5_000));
+      const msg = e instanceof Error ? e.message : String(e);
+      if (FATAL.test(msg)) throw new Error(`${msg} (check TELEGRAM_BOT_TOKEN)`);
+      app.logger.warn("telegram_poll_failed", { detail: msg });
+      await pause(5_000);
       continue;
     }
     for (const u of updates) {
       offset = Math.max(offset, u.update_id + 1);
-      const chat = u.message?.chat.id;
-      const text = u.message?.text?.trim();
-      if (chat === undefined || !text) continue;
-      if (!opts.allowedChats.has(chat)) {
-        app.logger.warn("telegram_stranger", { chat });
-        await send(chat, `This IMPEX bot is private. Your chat id is ${chat}; the owner can add it to IMPEX_TELEGRAM_CHAT_IDS.`);
+      const m = u.message;
+      if (!m) continue;
+      const chat = m.chat.id;
+      // Both the chat and the sender must be allowed (a group id alone would trust every member).
+      const allowed = opts.allowedChats.has(chat) && m.from !== undefined && opts.allowedChats.has(m.from.id);
+      if (!allowed) {
+        if (!strangersTold.has(chat)) {
+          strangersTold.add(chat);
+          app.logger.warn("telegram_stranger", { chat });
+          void send(chat, `This IMPEX bot is private. Your chat id is ${chat}; the owner can add it to IMPEX_TELEGRAM_CHAT_IDS.`);
+        }
+        continue;
+      }
+      const text = m.text?.trim();
+      if (!text) {
+        void send(chat, "I can only read text messages for now.");
         continue;
       }
       onMessage(chat, text);

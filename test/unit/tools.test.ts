@@ -56,7 +56,7 @@ test("duplicate tool names rejected", () => {
 });
 
 test("get_datetime returns ISO time and the time in the requested zone", async () => {
-  const out = await getDatetime.run({ timezone: "Asia/Jerusalem" }, ctx());
+  const out = String(await getDatetime.run({ timezone: "Asia/Jerusalem" }, ctx()));
   assert.match(out, /2026-11-09T02:30:00\.000Z/);
   assert.match(out, /Asia\/Jerusalem/);
   assert.match(out, /04:30/);
@@ -68,7 +68,7 @@ test("fetch_url returns status and readable text", async () => {
     new Response("<html><head><style>x{}</style><script>evil()</script></head><body><h1>Hello</h1><p>World &amp; more</p></body></html>", {
       status: 200, headers: { "content-type": "text/html" },
     })) as typeof globalThis.fetch;
-  const out = await fetchUrl.run({ url: "https://example.com" }, ctx({ fetch }));
+  const out = String(await fetchUrl.run({ url: "https://example.com" }, ctx({ fetch })));
   assert.match(out, /^HTTP 200 text\/html/);
   assert.match(out, /Hello World & more/);
   assert.doesNotMatch(out, /evil|x\{\}/);
@@ -138,10 +138,10 @@ test("fetch_url stops reading huge bodies and does not dump binary content", asy
     },
   });
   const big = (async () => new Response(huge, { status: 200, headers: { "content-type": "text/plain" } })) as typeof globalThis.fetch;
-  const out = await fetchUrl.run({ url: "https://example.com/big.txt" }, ctx({ fetch: big }));
+  const out = String(await fetchUrl.run({ url: "https://example.com/big.txt" }, ctx({ fetch: big })));
   assert.ok(pulled < 300, `read ${pulled} chunks; should stop near the 2 MB cap`);
   assert.match(out, /truncated/);
 
   const pdf = (async () => new Response(new Uint8Array([37, 80, 68, 70]), { status: 200, headers: { "content-type": "application/pdf" } })) as typeof globalThis.fetch;
-  assert.match(await fetchUrl.run({ url: "https://example.com/a.pdf" }, ctx({ fetch: pdf })), /HTTP 200 application\/pdf\n\[binary content not shown\]/);
+  assert.match(String(await fetchUrl.run({ url: "https://example.com/a.pdf" }, ctx({ fetch: pdf }))), /HTTP 200 application\/pdf\n\[binary content not shown\]/);
 });

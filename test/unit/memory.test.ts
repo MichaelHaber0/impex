@@ -70,13 +70,13 @@ test("corrupt memory file is moved aside, not silently lost", () => {
 test("memory tools: remember, recall, forget", async () => {
   const s = createMemoryStore(file());
   const [remember, recall, forget] = memoryTools(s);
-  const out = await remember!.run({ text: "Has a dog named Rex", kind: "fact" } as never, ctx);
+  const out = String(await remember!.run({ text: "Has a dog named Rex", kind: "fact" } as never, ctx));
   assert.match(out, /Remembered \[m_/);
   const id = s.list()[0]!.id;
-  assert.match(await recall!.run({ query: "dog" } as never, ctx), /Rex/);
-  assert.match(await remember!.run({ text: "Has a dog named Max", replaces: id } as never, ctx), /Updated/);
+  assert.match(String(await recall!.run({ query: "dog" } as never, ctx)), /Rex/);
+  assert.match(String(await remember!.run({ text: "Has a dog named Max", replaces: id } as never, ctx)), /Updated/);
   assert.equal(s.list()[0]?.text, "Has a dog named Max");
-  assert.match(await forget!.run({ id } as never, ctx), /Forgot/);
+  assert.match(String(await forget!.run({ id } as never, ctx)), /Forgot/);
   assert.equal(s.list().length, 0);
 });
 
