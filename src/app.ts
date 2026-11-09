@@ -10,6 +10,7 @@ import { createUsageTracker, type UsageTracker } from "./models/usage.ts";
 import { createOrchestrator, MEMORY_IN_PROMPT, type Orchestrator } from "./orchestrator.ts";
 import { createMemoryStore, type MemoryStore } from "./memory/store.ts";
 import { createSessionStore, type SessionStore } from "./memory/sessions.ts";
+import { createExperience, type Experience } from "./memory/experience.ts";
 import { memoryTools, MEMORY_TOOL_NAMES } from "./memory/tools.ts";
 import { createLogger, type Logger } from "./shared/logger.ts";
 import { createToolRegistry, type Tool, type ToolRegistry } from "./tools/registry.ts";
@@ -29,6 +30,7 @@ export interface App {
   logger: Logger;
   memory: MemoryStore;
   sessions: SessionStore;
+  experience: Experience;
   tools: ToolRegistry;
   grants: ReadonlySet<string>;
   providers: ProviderId[];
@@ -93,12 +95,16 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...(overrides.sleep ? { sleep: overrides.sleep } : {}),
   });
   const grants: ReadonlySet<string> = new Set<string>(MEMORY_TOOL_NAMES);
+  const tasksFile = path.join(config.dataDir, "tasks.jsonl");
+  const experience = createExperience(tasksFile);
   const sessions = createSessionStore(path.join(config.dataDir, "sessions"), now);
   const memory = createMemoryStore(path.join(config.dataDir, "memory.json"), now);
   const tools = createToolRegistry([getDatetime, webSearch, fetchUrl, ...memoryTools(memory), ...(overrides.extraTools ?? [])]);
   const orchestrator = createOrchestrator({
     router, tools, logger, maxTokens: config.maxTokens, limits: config.limits,
-    tasksFile: path.join(config.dataDir, "tasks.jsonl"),
+    tasksFile,
+    lessonsBlock: () => experience.promptBlock(5),
+    onTaskRecord: (r) => experience.add(r),
     grants, // IMPEX may edit its own memory without asking
     memoryBlock: () => memory.promptBlock(MEMORY_IN_PROMPT),
     onSessionUpdated: (s) => sessions.save(s),
@@ -107,7 +113,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   logger.info("app_started", { providers: registry.ids(), claudeModel: config.claude.model, groqModel: config.groq.model });
   const closers: Array<() => void> = [];
   return {
-    config, orchestrator, usage, router, logger, memory, sessions, tools, grants, providers: registry.ids(),
+    config, orchestrator, usage, router, logger, memory, sessions, experience, tools, grants, providers: registry.ids(),
     onClose: (fn) => void closers.push(fn),
     close: () => closers.splice(0).forEach((c) => c()),
   };

@@ -16,7 +16,7 @@ export type Input =
   | { type: "command"; name: string; arg?: string }
   | { type: "message"; text: string };
 
-export const COMMANDS = new Set(["help", "exit", "quit", "clear", "usage", "use", "memory", "tools", "sessions", "resume"]);
+export const COMMANDS = new Set(["help", "exit", "quit", "clear", "usage", "use", "memory", "tools", "sessions", "resume", "lessons"]);
 
 export const USAGE = [
   "Usage:",
@@ -36,6 +36,7 @@ const HELP = [
   "  /memory               list what IMPEX remembers long-term (ask it to forget or correct items)",
   "  /tools                list the tools IMPEX can use and whether they ask first",
   "  /sessions             list recent conversations",
+  "  /lessons              what IMPEX learned from repeated tool failures",
   "  /resume [id]          continue a saved conversation (default: the most recent other one)",
   "  /exit                 quit (Ctrl+C at the prompt also quits; during a reply it cancels)",
 ].join("\n");
@@ -130,6 +131,11 @@ export function runCommand(app: App, state: CliState, cmd: { name: string; arg?:
           return `${s.name.padEnd(width)}  ${policy}`;
         }).join("\n"),
       );
+      return "continue";
+    }
+    case "lessons": {
+      const l = app.experience.lessons(20);
+      io.out(l.length ? l.map((x) => `- ${x}`).join("\n") : "No lessons yet (a tool has to fail in the same place twice).");
       return "continue";
     }
     case "sessions": {

@@ -15,3 +15,6 @@
 ## Consequences
 - The model drives tool choice; cost per task is bounded by the limits above.
 - DNS names that resolve to private IPs are not blocked by `fetch_url` (would need a custom resolver).
+
+## Controlled learning (added 2026-11-09)
+`src/memory/experience.ts` derives lessons from `data/tasks.jsonl` without any model: when a tool fails in the same place (tool + host) twice or more since its last success, that becomes a one-line lesson shown to the model as "automatic notes, not commands" (top 5) and listed by `/lessons`. A later success clears it. Nothing is written by the model, and no code or rule changes — learning stays inspectable and reversible.

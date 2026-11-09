@@ -66,6 +66,8 @@ export interface TaskOptions {
   approve?: (req: ApprovalRequest) => Promise<boolean>; // the interface asks Michael
   onStep?: (step: StepRecord) => void;
   onWait?: (provider: ProviderId, ms: number) => void;
+  /** Called with every finished task record (done, limit, failed or cancelled). */
+  onRecord?: (record: TaskRecord) => void;
   now?: () => number;
   fetch?: typeof globalThis.fetch;
 }
@@ -137,6 +139,11 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
       fs.appendFileSync(opts.tasksFile, opts.logger.redact(JSON.stringify(record)) + "\n", "utf8");
     } catch (e) {
       opts.logger.error("task_record_failed", { detail: e instanceof Error ? e.message : String(e) });
+    }
+    try {
+      opts.onRecord?.(record);
+    } catch (e) {
+      opts.logger.error("task_record_hook_failed", { detail: e instanceof Error ? e.message : String(e) });
     }
   };
 

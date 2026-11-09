@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { runTask, PROVIDER_NAMES, type ApprovalRequest, type StepRecord, type TaskLimits, type TaskStatus } from "./brain/agent.ts";
+import { runTask, PROVIDER_NAMES, type ApprovalRequest, type StepRecord, type TaskLimits, type TaskRecord, type TaskStatus } from "./brain/agent.ts";
 import type { Router } from "./models/router.ts";
 import type { ChatMessage, ProviderId, StopReason, TokenCounts } from "./models/types.ts";
 import type { Logger } from "./shared/logger.ts";
@@ -73,6 +73,9 @@ export interface OrchestratorOptions {
   grants?: ReadonlySet<string>;
   /** Called after each successful turn (e.g. to persist the session). */
   onSessionUpdated?: (session: Session) => void;
+  /** Lessons from past tasks rendered for the prompt; empty string when there are none. */
+  lessonsBlock?: () => string;
+  onTaskRecord?: (record: TaskRecord) => void;
   /** Long-term memory rendered for the prompt; empty string when there is none. */
   memoryBlock?: () => string;
   now?: () => number;
@@ -88,7 +91,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
 
     async handle(session, text, h = {}) {
       // Memories go after the static prompt, so the cached prefix survives until memory changes.
-      const memory = opts.memoryBlock?.() ?? "";
+      const memory = [opts.memoryBlock?.() ?? "", opts.lessonsBlock?.() ?? ""].filter(Boolean).join("\n\n");
       const save = () => {
         try {
           opts.onSessionUpdated?.(session);
@@ -108,6 +111,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(h.onStep ? { onStep: h.onStep } : {}),
           ...(h.approve ? { approve: h.approve } : {}),
           ...(h.onWait ? { onWait: h.onWait } : {}),
+          ...(opts.onTaskRecord ? { onRecord: opts.onTaskRecord } : {}),
         },
         session.messages,
         text,
