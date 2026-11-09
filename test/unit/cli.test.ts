@@ -14,7 +14,8 @@ import type { Reply } from "../../src/orchestrator.ts";
 
 function io() {
   const out: string[] = [];
-  return { out, io: { out: (s: string) => out.push(s), err: (s: string) => out.push(s) }, text: () => out.join("\n") };
+  const push = (s: string): void => void out.push(s);
+  return { out, io: { out: push, err: push }, text: () => out.join("\n") };
 }
 
 const reply: Reply = {
