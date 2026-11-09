@@ -1,0 +1,105 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { z } from "zod";
+import { createToolRegistry, type Tool, type ToolContext } from "../../src/tools/registry.ts";
+import { getDatetime } from "../../src/tools/builtin/datetime.ts";
+import { fetchUrl, isBlockedHost, htmlToText } from "../../src/tools/builtin/fetch-url.ts";
+import { checkTool } from "../../src/governor.ts";
+
+const ctx = (over: Partial<ToolContext> = {}): ToolContext => ({
+  signal: new AbortController().signal,
+  now: () => Date.parse("2026-11-09T02:30:00Z"),
+  fetch: globalThis.fetch,
+  ...over,
+});
+
+const echo: Tool<{ msg: string }> = {
+  name: "echo", description: "Echo a message", risk: "read_only",
+  input: z.object({ msg: z.string() }).strict(),
+  run: async ({ msg }) => msg,
+};
+
+test("specs expose JSON Schema without $schema", () => {
+  const [spec] = createToolRegistry([echo]).specs();
+  assert.deepEqual(spec, {
+    name: "echo", description: "Echo a message",
+    inputSchema: { type: "object", properties: { msg: { type: "string" } }, required: ["msg"], additionalProperties: false },
+  });
+});
+
+test("execute validates input and runs the tool", async () => {
+  const reg = createToolRegistry([echo]);
+  assert.deepEqual(await reg.execute({ id: "1", name: "echo", input: { msg: "hi" } }, ctx()), { text: "hi", isError: false });
+  const bad = await reg.execute({ id: "2", name: "echo", input: { msg: 5 } }, ctx());
+  assert.equal(bad.isError, true);
+  assert.match(bad.text, /Invalid input for echo/);
+  const raw = await reg.execute({ id: "3", name: "echo", input: "{oops" }, ctx());
+  assert.equal(raw.isError, true);
+});
+
+test("unknown tool and throwing tool become error results, not exceptions", async () => {
+  const boom: Tool<Record<string, never>> = { ...echo, name: "boom", input: z.object({}).strict(), run: async () => { throw new Error("kaput"); } };
+  const reg = createToolRegistry([boom]);
+  assert.deepEqual(await reg.execute({ id: "1", name: "nope", input: {} }, ctx()), { text: "Unknown tool: nope", isError: true });
+  assert.deepEqual(await reg.execute({ id: "2", name: "boom", input: {} }, ctx()), { text: "Tool boom failed: kaput", isError: true });
+});
+
+test("long output is truncated", async () => {
+  const big: Tool<Record<string, never>> = { ...echo, name: "big", input: z.object({}).strict(), run: async () => "x".repeat(50_000) };
+  const r = await createToolRegistry([big]).execute({ id: "1", name: "big", input: {} }, ctx());
+  assert.ok(r.text.length < 21_000);
+  assert.match(r.text, /\[truncated/);
+});
+
+test("duplicate tool names rejected", () => {
+  assert.throws(() => createToolRegistry([echo, echo]), /Duplicate tool/);
+});
+
+test("get_datetime returns ISO time and the time in the requested zone", async () => {
+  const out = await getDatetime.run({ timezone: "Asia/Jerusalem" }, ctx());
+  assert.match(out, /2026-11-09T02:30:00\.000Z/);
+  assert.match(out, /Asia\/Jerusalem/);
+  assert.match(out, /04:30/);
+  await assert.rejects(getDatetime.run({ timezone: "Mars/Olympus" }, ctx()), /Unknown time zone/);
+});
+
+test("fetch_url returns status and readable text", async () => {
+  const fetch = (async () =>
+    new Response("<html><head><style>x{}</style><script>evil()</script></head><body><h1>Hello</h1><p>World &amp; more</p></body></html>", {
+      status: 200, headers: { "content-type": "text/html" },
+    })) as typeof globalThis.fetch;
+  const out = await fetchUrl.run({ url: "https://example.com" }, ctx({ fetch }));
+  assert.match(out, /^HTTP 200 text\/html/);
+  assert.match(out, /Hello World & more/);
+  assert.doesNotMatch(out, /evil|x\{\}/);
+});
+
+test("fetch_url refuses local and private addresses", async () => {
+  for (const h of ["localhost", "127.0.0.1", "10.0.0.5", "192.168.1.1", "172.16.0.1", "169.254.169.254", "[::1]", "0.0.0.0"]) {
+    assert.equal(isBlockedHost(h), true, h);
+  }
+  assert.equal(isBlockedHost("example.com"), false);
+  await assert.rejects(fetchUrl.run({ url: "http://localhost:8080/admin" }, ctx()), /not allowed/);
+  await assert.rejects(fetchUrl.run({ url: "file:///etc/passwd" }, ctx()), /http/);
+});
+
+test("htmlToText decodes entities and collapses whitespace", () => {
+  assert.equal(htmlToText("<p>a&nbsp;&lt;b&gt;</p>\n\n  <div>c</div>"), "a <b> c");
+});
+
+test("governor allows read-only tools and denies the rest until approvals exist", () => {
+  assert.deepEqual(checkTool({ name: "t", risk: "read_only" }), { decision: "allow" });
+  for (const risk of ["reversible", "consequential"] as const) {
+    const v = checkTool({ name: "send_email", risk });
+    assert.equal(v.decision, "deny");
+    assert.match(v.decision === "deny" ? v.reason : "", /approval/);
+  }
+});
+
+test("fetch_url re-checks every redirect hop", async () => {
+  const fetch = (async (u: string | URL | Request) =>
+    String(u).startsWith("https://public.example")
+      ? new Response(null, { status: 302, headers: { location: "http://127.0.0.1/secret" } })
+      : new Response("secret", { status: 200 })) as typeof globalThis.fetch;
+  await assert.rejects(fetchUrl.run({ url: "https://public.example/x" }, ctx({ fetch })), /not allowed/);
+});
