@@ -1,0 +1,185 @@
+// The execution loop: model → tools → model … until the model answers or a limit is hit.
+// Every tool call passes the governor first. READ.md §3 (execution cycle) and §7 (autonomy).
+import fs from "node:fs";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { checkTool } from "../governor.ts";
+import { ModelError } from "../models/errors.ts";
+import type { Router } from "../models/router.ts";
+import type { ChatMessage, ModelResponse, ProviderId, StopReason, TokenCounts } from "../models/types.ts";
+import type { Logger } from "../shared/logger.ts";
+import type { ToolRegistry } from "../tools/registry.ts";
+
+export const PROVIDER_NAMES: Record<ProviderId, string> = { anthropic: "Claude", groq: "Groq" };
+
+export interface TaskLimits {
+  maxSteps: number; // model calls per task
+  maxTimeMs: number;
+  maxCostUsd: number;
+}
+
+export interface StepRecord {
+  tool: string;
+  input: unknown;
+  ok: boolean;
+  denied?: boolean;
+  output: string; // first 500 characters
+  latencyMs: number;
+}
+
+export type TaskStatus = "done" | "limit" | "failed" | "cancelled";
+
+export interface TaskRecord {
+  id: string;
+  sessionId: string;
+  objective: string;
+  status: TaskStatus;
+  startedAt: string;
+  endedAt: string;
+  modelCalls: number;
+  tokens: { input: number; output: number };
+  costUsd: number;
+  steps: StepRecord[];
+  error?: string;
+}
+
+export interface TaskOptions {
+  router: Router;
+  tools: ToolRegistry;
+  logger: Logger;
+  system: string;
+  maxTokens: number;
+  sessionId: string;
+  limits: TaskLimits;
+  tasksFile: string;
+  signal?: AbortSignal;
+  onlyProvider?: ProviderId;
+  onStep?: (step: StepRecord) => void;
+  now?: () => number;
+  fetch?: typeof globalThis.fetch;
+}
+
+export interface TaskResult {
+  text: string;
+  messages: ChatMessage[]; // new messages to append to the session, in order
+  record: TaskRecord;
+  notices: string[];
+  last: ModelResponse;
+  stopReason: StopReason | "limit";
+  tokens: TokenCounts;
+  costUsd: number;
+  latencyMs: number;
+}
+
+const isEmpty = (r: ModelResponse) => r.text.trim() === "";
+
+/** User-facing notes about how a model call went (fallbacks, truncation, refusal, empty reply). */
+export function noticesFor(r: ModelResponse): string[] {
+  const notices = r.attempts
+    .filter((a) => a.outcome !== "ok")
+    .map((a) => `${PROVIDER_NAMES[a.provider]} unavailable (${a.outcome === "skipped" ? (a.detail ?? "skipped") : (a.errorKind ?? "failed")}) - answered by ${r.provider}/${r.model}`);
+  if (r.stopReason === "max_tokens") notices.push("Reply cut off at the token limit (IMPEX_MAX_TOKENS).");
+  if (r.stopReason === "refusal") notices.push(`${PROVIDER_NAMES[r.provider]} declined this request.`);
+  else if (r.stopReason !== "tool_use" && isEmpty(r)) notices.push(`${PROVIDER_NAMES[r.provider]} returned an empty reply.`);
+  return notices;
+}
+
+const NEVER = new AbortController().signal;
+
+export async function runTask(opts: TaskOptions, history: ChatMessage[], objective: string): Promise<TaskResult> {
+  const now = opts.now ?? Date.now;
+  const started = now();
+  const signal = opts.signal ?? NEVER;
+  const toolCtx = { signal, now, fetch: opts.fetch ?? globalThis.fetch };
+  const specs = opts.tools.specs();
+  const newMessages: ChatMessage[] = [{ role: "user", text: objective }];
+  const notices: string[] = [];
+  const tokens: TokenCounts = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  const record: TaskRecord = {
+    id: randomUUID(), sessionId: opts.sessionId, objective, status: "done",
+    startedAt: new Date(started).toISOString(), endedAt: "", modelCalls: 0,
+    tokens: { input: 0, output: 0 }, costUsd: 0, steps: [],
+  };
+
+  const finish = (status: TaskStatus, error?: string) => {
+    record.status = status;
+    record.endedAt = new Date(now()).toISOString();
+    record.tokens = { input: tokens.input, output: tokens.output };
+    if (error) record.error = error;
+    try {
+      fs.mkdirSync(path.dirname(opts.tasksFile), { recursive: true });
+      fs.appendFileSync(opts.tasksFile, opts.logger.redact(JSON.stringify(record)) + "\n", "utf8");
+    } catch (e) {
+      opts.logger.error("task_record_failed", { detail: e instanceof Error ? e.message : String(e) });
+    }
+  };
+
+  let last: ModelResponse | undefined;
+  try {
+    for (;;) {
+      if (signal.aborted) throw new ModelError("CANCELLED", "Cancelled.");
+      const limitHit =
+        record.modelCalls >= opts.limits.maxSteps ? `step limit (${opts.limits.maxSteps})`
+        : now() - started >= opts.limits.maxTimeMs ? `time limit (${Math.round(opts.limits.maxTimeMs / 1000)}s)`
+        : record.costUsd >= opts.limits.maxCostUsd ? `cost limit ($${opts.limits.maxCostUsd.toFixed(2)})`
+        : undefined;
+      if (limitHit && last) {
+        finish("limit");
+        const text = `Stopped: reached the ${limitHit} before finishing. Ask me to continue, or narrow the request.`;
+        return { text, messages: newMessages, record, notices, last, stopReason: "limit", tokens, costUsd: record.costUsd, latencyMs: now() - started };
+      }
+
+      const r = await opts.router.complete({
+        system: opts.system,
+        messages: [...history, ...newMessages],
+        maxTokens: opts.maxTokens,
+        sessionId: opts.sessionId,
+        tools: specs,
+        ...(opts.signal ? { signal: opts.signal } : {}),
+        ...(opts.onlyProvider ? { onlyProvider: opts.onlyProvider } : {}),
+      });
+      last = r;
+      record.modelCalls += 1;
+      record.costUsd += r.costUsd;
+      tokens.input += r.tokens.input;
+      tokens.output += r.tokens.output;
+      for (const n of noticesFor(r)) if (!notices.includes(n)) notices.push(n);
+
+      const assistant: ChatMessage = {
+        role: "assistant", text: r.text, native: { provider: r.provider, content: r.native },
+        ...(r.toolCalls?.length ? { toolCalls: r.toolCalls } : {}),
+      };
+
+      if (r.stopReason !== "tool_use" || !r.toolCalls?.length) {
+        // Final answer. Refused and empty turns stay out of history (Claude rejects empty assistant turns).
+        if (r.stopReason !== "refusal" && !isEmpty(r)) newMessages.push(assistant);
+        finish("done");
+        return { text: r.text, messages: newMessages, record, notices, last: r, stopReason: r.stopReason, tokens, costUsd: record.costUsd, latencyMs: now() - started };
+      }
+
+      newMessages.push(assistant);
+      for (const call of r.toolCalls) {
+        const tool = opts.tools.get(call.name);
+        const verdict = tool ? checkTool(tool) : { decision: "allow" as const }; // unknown tools fail in execute()
+        const t0 = now();
+        const result = verdict.decision === "deny"
+          ? { text: `Denied: ${verdict.reason}`, isError: true }
+          : await opts.tools.execute(call, toolCtx);
+        const step: StepRecord = {
+          tool: call.name, input: call.input, ok: !result.isError,
+          ...(verdict.decision === "deny" ? { denied: true } : {}),
+          output: result.text.slice(0, 500), latencyMs: now() - t0,
+        };
+        record.steps.push(step);
+        opts.logger.info("tool_call", { tool: call.name, ok: step.ok, denied: step.denied, latencyMs: step.latencyMs });
+        opts.onStep?.(step);
+        newMessages.push({ role: "tool", text: result.text, toolCallId: call.id, ...(result.isError ? { isError: true } : {}) });
+      }
+    }
+  } catch (e) {
+    const cancelled = signal.aborted || (e instanceof ModelError && e.kind === "CANCELLED");
+    finish(cancelled ? "cancelled" : "failed", e instanceof Error ? e.message : String(e));
+    if (cancelled && !(e instanceof ModelError && e.kind === "CANCELLED")) throw new ModelError("CANCELLED", "Cancelled.");
+    throw e;
+  }
+}

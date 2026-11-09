@@ -1,9 +1,9 @@
 import { ProviderFailure, type Transport } from "../errors.ts";
-import type { AdapterRequest, AdapterResult, ProviderAdapter, ProviderId, StopReason, TokenCounts } from "../types.ts";
+import type { AdapterRequest, AdapterResult, ProviderAdapter, ProviderId, StopReason, TokenCounts, ToolCall } from "../types.ts";
 
 /** Scriptable test double. Each call consumes one step. */
 export type FakeStep =
-  | { reply: string; tokens?: Partial<TokenCounts>; model?: string; stopReason?: StopReason; warnings?: string[] }
+  | { reply: string; tokens?: Partial<TokenCounts>; model?: string; stopReason?: StopReason; warnings?: string[]; toolCalls?: ToolCall[] }
   | { fail: { status?: number; retryAfterMs?: number; transport?: Exclude<Transport, "abort">; message?: string } }
   | { crash: string } // simulates a bug in adapter code (plain TypeError)
   | { delayMs: number; then: FakeStep };
@@ -51,6 +51,7 @@ export class FakeProvider implements ProviderAdapter {
       tokens: { input: 10, output: 20, cacheRead: 0, cacheWrite: 0, ...step.tokens },
       native: [{ type: "text", text: step.reply }],
       ...(step.warnings ? { warnings: step.warnings } : {}),
+      ...(step.toolCalls ? { toolCalls: step.toolCalls } : {}),
     };
   }
 }
