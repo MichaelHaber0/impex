@@ -293,3 +293,10 @@ test("a Retry-After longer than the max wait fails fast", async () => {
   await assert.rejects(router.complete(req()), (e) => e instanceof ModelError && e.kind === "ALL_PROVIDERS_FAILED");
   assert.deepEqual(slept, []);
 });
+
+test("the caller is told when the router waits out a rate limit", async () => {
+  const { router } = waitSetup([{ fail: { status: 429, retryAfterMs: 3_000 } }, { reply: "ok" }], 30_000);
+  const waits: string[] = [];
+  await router.complete(req({ onWait: (provider, ms) => waits.push(`${provider}:${ms}`) }));
+  assert.deepEqual(waits, ["groq:3000"]);
+});

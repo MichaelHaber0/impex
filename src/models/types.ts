@@ -50,6 +50,8 @@ export interface ModelRequest {
   signal?: AbortSignal; // user cancellation
   onlyProvider?: ProviderId; // CLI /use override
   tools?: ToolSpec[];
+  /** Told when the router pauses for a provider's rate limit. */
+  onWait?: (provider: ProviderId, ms: number) => void;
 }
 
 export interface AdapterRequest {

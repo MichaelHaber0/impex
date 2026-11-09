@@ -295,3 +295,8 @@ test("main connects MCP servers from IMPEX_MCP_CONFIG and shows their tools", as
   assert.match(o.text(), /fake__echo\s+consequential \(asks first\)/); // server annotations are untrusted by default
   assert.match(o.text(), /fake__delete_thing\s+consequential \(asks first\)/);
 });
+
+test("a rate-limit wait is shown in the REPL", async () => {
+  const { formatWait } = await import("../../src/cli/commands.ts");
+  assert.equal(formatWait("groq", 16_995), "  ... Groq is rate-limited; waiting 17s (Ctrl+C to cancel)");
+});

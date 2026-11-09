@@ -65,6 +65,7 @@ export interface TaskOptions {
   grants?: ReadonlySet<string>; // reversible tools allowed without asking
   approve?: (req: ApprovalRequest) => Promise<boolean>; // the interface asks Michael
   onStep?: (step: StepRecord) => void;
+  onWait?: (provider: ProviderId, ms: number) => void;
   now?: () => number;
   fetch?: typeof globalThis.fetch;
 }
@@ -164,6 +165,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         tools: specs,
         ...(opts.signal ? { signal: opts.signal } : {}),
         ...(opts.onlyProvider ? { onlyProvider: opts.onlyProvider } : {}),
+        ...(opts.onWait ? { onWait: opts.onWait } : {}),
       });
       last = r;
       record.modelCalls += 1;

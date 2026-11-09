@@ -54,6 +54,10 @@ export function formatFooter(r: Reply): string {
   return `[${r.model}${tools} | ${r.tokens.input}->${r.tokens.output} tok | $${r.costUsd.toFixed(4)} | ${(r.latencyMs / 1000).toFixed(1)}s]`;
 }
 
+export function formatWait(provider: ProviderId, ms: number): string {
+  return `  ... ${PROVIDER_NAMES[provider]} is rate-limited; waiting ${Math.ceil(ms / 1000)}s (Ctrl+C to cancel)`;
+}
+
 /** One line per tool call, printed as it happens: `  > fetch_url {"url":"..."} ok 0.4s` */
 export function formatStep(s: StepRecord): string {
   const input = JSON.stringify(s.input) ?? "";
@@ -192,6 +196,7 @@ export async function processLine(
       ...(signal ? { signal } : {}),
       ...(state.only ? { onlyProvider: state.only } : {}),
       onStep: (s) => io.out(formatStep(s)),
+      onWait: (p, ms) => io.out(formatWait(p, ms)),
       ...(approve ? { approve } : {}),
     });
     if (r.text) io.out(r.text);

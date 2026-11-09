@@ -54,6 +54,7 @@ export interface HandleOptions {
   onlyProvider?: ProviderId;
   onStep?: (step: StepRecord) => void;
   approve?: (req: ApprovalRequest) => Promise<boolean>;
+  onWait?: (provider: ProviderId, ms: number) => void;
 }
 
 export interface Orchestrator {
@@ -106,6 +107,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(h.onlyProvider ? { onlyProvider: h.onlyProvider } : {}),
           ...(h.onStep ? { onStep: h.onStep } : {}),
           ...(h.approve ? { approve: h.approve } : {}),
+          ...(h.onWait ? { onWait: h.onWait } : {}),
         },
         session.messages,
         text,

@@ -201,6 +201,7 @@ export function createRouter(opts: RouterOptions): Router {
     const waitMs = nextFree ? state(nextFree.provider).cooldownUntil - now() : Infinity;
     if (nextFree && waitMs <= maxWait) {
       safely("log", () => logger.warn("rate_limit_wait", { provider: nextFree.provider, ms: waitMs }));
+      req.onWait?.(nextFree.provider, waitMs);
       await sleep(waitMs, req.signal);
       const r = await attempt(nextFree, req, attempts);
       if (r) return r;
