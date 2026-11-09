@@ -1,0 +1,27 @@
+{
+  "name": "impex-core",
+  "version": "0.1.0",
+  "description": "IMPEX Core - Intelligent Model for Process EXecution. You dream. IMPEX builds.",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/cli/index.ts",
+    "test": "node --test \"test/unit/**/*.test.ts\"",
+    "test:live": "node --env-file-if-exists=.env --test \"test/live/**/*.live.test.ts\"",
+    "typecheck": "tsc --noEmit"
+  },
+  "author": "Michael Haber",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.6.0",
+    "groq-sdk": "^1.6.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "typescript": "^7.0.2"
+  }
+}

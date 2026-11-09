@@ -1,0 +1,107 @@
+import path from "node:path";
+import { z } from "zod";
+import { DEFAULT_CLAUDE_MODEL, DEFAULT_GROQ_MODEL, findModel, modelIds } from "../models/catalog.ts";
+
+export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+export const LOG_LEVELS = ["debug", "info", "warn", "error"] as const;
+export type Effort = (typeof EFFORTS)[number];
+export type LogLevel = (typeof LOG_LEVELS)[number];
+
+export interface Config {
+  secrets: { anthropicApiKey?: string; groqApiKey?: string };
+  claude: { model: string; effort: Effort };
+  groq: { model: string };
+  maxTokens: number;
+  timeoutMs: number;
+  dailyBudgetUsd: number;
+  dataDir: string;
+  logLevel: LogLevel;
+  warnings: string[];
+}
+
+export class ConfigError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ConfigError";
+  }
+}
+
+const int = (min: number, max: number) => z.coerce.number().int().min(min).max(max);
+
+// Each entry: schema + the human-readable expected format (never echoes the value).
+const FIELDS = {
+  IMPEX_CLAUDE_MODEL: { schema: z.string(), expected: "a model id" },
+  IMPEX_CLAUDE_EFFORT: { schema: z.enum(EFFORTS), expected: EFFORTS.join(" | ") },
+  IMPEX_GROQ_MODEL: { schema: z.string(), expected: "a model id" },
+  IMPEX_MAX_TOKENS: { schema: int(1, 128_000), expected: "an integer from 1 to 128000" },
+  IMPEX_TIMEOUT_MS: { schema: int(1_000, 600_000), expected: "an integer from 1000 to 600000" },
+  IMPEX_DAILY_BUDGET_USD: { schema: z.coerce.number().positive(), expected: "a number greater than 0" },
+  IMPEX_DATA_DIR: { schema: z.string(), expected: "a directory path" },
+  IMPEX_LOG_LEVEL: { schema: z.enum(LOG_LEVELS), expected: LOG_LEVELS.join(" | ") },
+} as const;
+
+type FieldName = keyof typeof FIELDS;
+
+function clean(value: string | undefined): string | undefined {
+  const v = value?.trim();
+  return v ? v : undefined;
+}
+
+export function loadConfig(env: Record<string, string | undefined>): Config {
+  const problems: string[] = [];
+  const anthropicApiKey = clean(env.ANTHROPIC_API_KEY);
+  const groqApiKey = clean(env.GROQ_API_KEY);
+
+  if (!anthropicApiKey && !groqApiKey) {
+    problems.push("No model provider key set: set ANTHROPIC_API_KEY and/or GROQ_API_KEY.");
+  }
+
+  function read<N extends FieldName>(name: N, fallback: z.infer<(typeof FIELDS)[N]["schema"]>) {
+    const raw = clean(env[name]);
+    if (raw === undefined) return fallback;
+    const parsed = FIELDS[name].schema.safeParse(raw);
+    if (parsed.success) return parsed.data as typeof fallback;
+    problems.push(`${name}: expected ${FIELDS[name].expected}`);
+    return fallback;
+  }
+
+  const claudeModel = read("IMPEX_CLAUDE_MODEL", DEFAULT_CLAUDE_MODEL);
+  const effort = read("IMPEX_CLAUDE_EFFORT", "low");
+  const groqModel = read("IMPEX_GROQ_MODEL", DEFAULT_GROQ_MODEL);
+  const maxTokens = read("IMPEX_MAX_TOKENS", 16_000);
+  const timeoutMs = read("IMPEX_TIMEOUT_MS", 120_000);
+  const dailyBudgetUsd = read("IMPEX_DAILY_BUDGET_USD", 5);
+  const dataDir = read("IMPEX_DATA_DIR", "./data");
+  const logLevel = read("IMPEX_LOG_LEVEL", "info");
+
+  if (!findModel("anthropic", claudeModel)) {
+    problems.push(`IMPEX_CLAUDE_MODEL: expected one of ${modelIds("anthropic").join(", ")}`);
+  }
+  if (!findModel("groq", groqModel)) {
+    problems.push(`IMPEX_GROQ_MODEL: expected one of ${modelIds("groq").join(", ")}`);
+  }
+
+  if (problems.length > 0) {
+    throw new ConfigError(`Invalid configuration:\n  - ${problems.join("\n  - ")}`);
+  }
+
+  const warnings: string[] = [];
+  if (!anthropicApiKey) warnings.push("ANTHROPIC_API_KEY not set: Claude is disabled.");
+  if (!groqApiKey) warnings.push("GROQ_API_KEY not set: Groq fallback is disabled.");
+
+  const secrets: Config["secrets"] = {};
+  if (anthropicApiKey) secrets.anthropicApiKey = anthropicApiKey;
+  if (groqApiKey) secrets.groqApiKey = groqApiKey;
+
+  return Object.freeze({
+    secrets: Object.freeze(secrets),
+    claude: Object.freeze({ model: claudeModel, effort }),
+    groq: Object.freeze({ model: groqModel }),
+    maxTokens,
+    timeoutMs,
+    dailyBudgetUsd,
+    dataDir: path.resolve(dataDir),
+    logLevel,
+    warnings: Object.freeze(warnings) as string[],
+  });
+}

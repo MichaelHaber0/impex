@@ -1,0 +1,80 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { loadConfig, ConfigError } from "../../src/config/index.ts";
+
+function errorOf(fn: () => unknown): ConfigError {
+  try {
+    fn();
+  } catch (e) {
+    assert.ok(e instanceof ConfigError, `expected ConfigError, got ${String(e)}`);
+    return e;
+  }
+  assert.fail("expected loadConfig to throw");
+}
+
+test("defaults applied", () => {
+  const c = loadConfig({ GROQ_API_KEY: "gsk_x" });
+  assert.equal(c.claude.model, "claude-opus-5-5");
+  assert.equal(c.claude.effort, "low");
+  assert.equal(c.maxTokens, 16000);
+  assert.equal(c.timeoutMs, 120000);
+  assert.equal(c.dailyBudgetUsd, 5);
+  assert.match(c.dataDir, /data$/);
+  assert.equal(c.logLevel, "info");
+  assert.ok(c.groq.model.length > 0);
+});
+
+test("no keys -> ConfigError naming both variables", () => {
+  const e = errorOf(() => loadConfig({}));
+  assert.match(e.message, /ANTHROPIC_API_KEY/);
+  assert.match(e.message, /GROQ_API_KEY/);
+});
+
+test("one key -> warning about the missing one", () => {
+  const c = loadConfig({ GROQ_API_KEY: "gsk_x" });
+  assert.equal(c.warnings.length, 1);
+  assert.match(c.warnings[0] ?? "", /ANTHROPIC_API_KEY/);
+  assert.equal(c.secrets.anthropicApiKey, undefined);
+  assert.equal(c.secrets.groqApiKey, "gsk_x");
+});
+
+test("invalid value names the variable, never the value", () => {
+  const e = errorOf(() => loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_CLAUDE_EFFORT: "turbo-secret" }));
+  assert.match(e.message, /IMPEX_CLAUDE_EFFORT/);
+  assert.doesNotMatch(e.message, /turbo-secret/);
+});
+
+test("all invalid values reported together", () => {
+  const e = errorOf(() =>
+    loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_MAX_TOKENS: "0", IMPEX_TIMEOUT_MS: "abc", IMPEX_DAILY_BUDGET_USD: "-1", IMPEX_LOG_LEVEL: "loud" }),
+  );
+  for (const name of ["IMPEX_MAX_TOKENS", "IMPEX_TIMEOUT_MS", "IMPEX_DAILY_BUDGET_USD", "IMPEX_LOG_LEVEL"]) {
+    assert.match(e.message, new RegExp(name));
+  }
+});
+
+test("unknown model lists catalog ids", () => {
+  const e = errorOf(() => loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_CLAUDE_MODEL: "nope" }));
+  assert.match(e.message, /IMPEX_CLAUDE_MODEL/);
+  assert.match(e.message, /claude-opus-5-5/);
+});
+
+test("trims whitespace and CR from values; empty string is unset", () => {
+  const c = loadConfig({ ANTHROPIC_API_KEY: "sk-ant-abc \r", GROQ_API_KEY: "", IMPEX_CLAUDE_EFFORT: " high " });
+  assert.equal(c.secrets.anthropicApiKey, "sk-ant-abc");
+  assert.equal(c.secrets.groqApiKey, undefined);
+  assert.equal(c.claude.effort, "high");
+});
+
+test("numeric overrides parsed", () => {
+  const c = loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_MAX_TOKENS: "2000", IMPEX_TIMEOUT_MS: "5000", IMPEX_DAILY_BUDGET_USD: "0.5" });
+  assert.equal(c.maxTokens, 2000);
+  assert.equal(c.timeoutMs, 5000);
+  assert.equal(c.dailyBudgetUsd, 0.5);
+});
+
+test("config is frozen", () => {
+  const c = loadConfig({ GROQ_API_KEY: "gsk_x" });
+  assert.ok(Object.isFrozen(c));
+  assert.ok(Object.isFrozen(c.secrets));
+});
