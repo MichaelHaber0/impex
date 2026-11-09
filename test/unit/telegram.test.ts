@@ -166,3 +166,12 @@ test("a corrupt telegram.json does not stop the bot", async () => {
   assert.equal(anthropic.calls.length, 1);
   assert.equal(sent.at(-1)?.text, "fine");
 });
+
+test("due scheduled tasks run between polls and are delivered to the chat", async () => {
+  const { app } = testApp({ anthropic: [{ reply: "Your digest." }] });
+  app.schedule.add({ objective: "Morning digest", at: Date.now() - 1000, repeat: "daily" });
+  const { api, sent, signal } = fakeApi([]);
+  await runTelegramBot(app, { api, allowedChats: new Set([ME]), signal, scheduleEveryMs: 5 });
+  assert.ok(sent.some((m) => m.chat === ME && m.text.startsWith("Scheduled: Morning digest") && m.text.includes("Your digest.")));
+  assert.equal(app.schedule.due().length, 0);
+});

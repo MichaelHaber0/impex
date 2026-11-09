@@ -8,6 +8,7 @@ import path from "node:path";
 import type { App } from "../app.ts";
 import { formatError } from "../cli/commands.ts";
 import type { ApprovalRequest } from "../orchestrator.ts";
+import { runDueJobs } from "../scheduler/runner.ts";
 
 export interface TgUpdate {
   update_id: number;
@@ -74,6 +75,8 @@ export interface BotOptions {
   allowedChats: ReadonlySet<number>;
   signal: AbortSignal;
   pollTimeoutSec?: number;
+  /** How often to check for due scheduled tasks (default 30 s). */
+  scheduleEveryMs?: number;
 }
 
 const FATAL = /unauthorized|not found|\b401\b|\b404\b/i; // bad token: retrying won't help
@@ -134,6 +137,33 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
     });
   }
 
+  async function askApproval(chat: number, state: ChatState, req: ApprovalRequest): Promise<boolean> {
+    await send(chat, `IMPEX wants to run ${req.tool} (${req.risk.replace("_", "-")}):\n${JSON.stringify(req.input)}\nReply yes or no.`);
+    return YES.test(await nextReply(state, APPROVAL_TIMEOUT_MS));
+  }
+
+  const stateOf = (chat: number): ChatState => {
+    let s = chats.get(chat);
+    if (!s) chats.set(chat, (s = { inbox: [], waiter: undefined, running: undefined }));
+    return s;
+  };
+
+  // Scheduled tasks: checked between polls; results go to the job's chat or the first allowed chat.
+  const defaultChat = [...opts.allowedChats].find((c) => c > 0) ?? [...opts.allowedChats][0];
+  let lastScheduleCheck = 0;
+  let scheduleRun: Promise<unknown> | undefined;
+  function checkSchedule(): void {
+    if (scheduleRun || defaultChat === undefined || Date.now() - lastScheduleCheck < (opts.scheduleEveryMs ?? 30_000)) return;
+    lastScheduleCheck = Date.now();
+    scheduleRun = runDueJobs(app, app.schedule, {
+      signal: opts.signal,
+      deliver: (job, text) => send(job.chatId ?? defaultChat, text),
+      approve: (job, req) => askApproval(job.chatId ?? defaultChat, stateOf(job.chatId ?? defaultChat), req),
+    })
+      .catch((e) => logErr("schedule_run_failed", e))
+      .finally(() => (scheduleRun = undefined));
+  }
+
   async function process(chat: number, state: ChatState, text: string): Promise<void> {
     if (text === "/start") return send(chat, "IMPEX here. Send me anything. /new starts a fresh conversation.");
     if (text === "/new") {
@@ -148,10 +178,7 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
       sessionOf[chat] = session.id;
       saveMap();
     }
-    const approve = async (req: ApprovalRequest) => {
-      await send(chat, `IMPEX wants to run ${req.tool} (${req.risk.replace("_", "-")}):\n${JSON.stringify(req.input)}\nReply yes or no.`);
-      return YES.test(await nextReply(state, APPROVAL_TIMEOUT_MS));
-    };
+    const approve = (req: ApprovalRequest) => askApproval(chat, state, req);
     try {
       const reply = await app.orchestrator.handle(session, text, { signal: opts.signal, approve });
       const notices = reply.notices.map((n) => `! ${n}`).join("\n");
@@ -162,8 +189,7 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
   }
 
   function onMessage(chat: number, text: string): void {
-    let state = chats.get(chat);
-    if (!state) chats.set(chat, (state = { inbox: [], waiter: undefined, running: undefined }));
+    const state = stateOf(chat);
     if (state.waiter) return state.waiter(text); // answer to the approval question just asked
     state.inbox.push(text);
     if (state.running) return; // the running loop picks it up next
@@ -194,6 +220,7 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
 
   let offset = 0;
   while (!opts.signal.aborted) {
+    checkSchedule();
     let updates: TgUpdate[];
     try {
       updates = await opts.api.getUpdates(offset, opts.pollTimeoutSec ?? 30, opts.signal);
@@ -229,4 +256,5 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
     }
   }
   await Promise.all([...chats.values()].map((s) => s.running));
+  await scheduleRun;
 }

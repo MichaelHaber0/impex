@@ -300,3 +300,14 @@ test("a rate-limit wait is shown in the REPL", async () => {
   const { formatWait } = await import("../../src/cli/commands.ts");
   assert.equal(formatWait("groq", 16_995), "  ... Groq is rate-limited; waiting 17s (Ctrl+C to cancel)");
 });
+
+test("/schedule lists scheduled tasks", async () => {
+  const { app, state } = cli({});
+  const o = io();
+  await processLine(app, state, "/schedule", o.io);
+  assert.match(o.text(), /No scheduled tasks/);
+  app.schedule.add({ objective: "Weekly review", at: Date.parse("2030-01-01T09:00:00Z"), repeat: "weekly" });
+  const o2 = io();
+  await processLine(app, state, "/schedule", o2.io);
+  assert.match(o2.text(), /Weekly review/);
+});

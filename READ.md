@@ -289,9 +289,10 @@ npm start -- "question"     # one answer, then exit (answer on stdout)
 - Serve the same agent over a local HTTP API (`npm run serve`, needs `IMPEX_API_TOKEN`) — the base for WhatsApp/email later.
 - Talk to IMPEX from your phone on Telegram (`npm run telegram`): create a bot with @BotFather, put `TELEGRAM_BOT_TOKEN` in `.env`, message the bot once to learn your chat id, add it to `IMPEX_TELEGRAM_CHAT_IDS`, restart. Approvals arrive as "Reply yes or no".
 - Learn from repeated tool failures (`/lessons`) — deterministic, no self-modification.
+- Run tasks on a schedule ("every morning at 8, summarize the tech news"): IMPEX asks you to approve each new schedule; jobs run while `npm run telegram` is running and results arrive in Telegram. `/schedule` lists them.
 - Ask before anything consequential: MCP tools that write, send or delete prompt `Allow? [y/N]` in the REPL. One-shot mode never runs them.
 
-**REPL commands:** `/help`, `/usage`, `/tools`, `/memory`, `/sessions`, `/resume [id]`, `/lessons`, `/use claude|groq|auto`, `/clear`, `/exit`. Ctrl+C cancels a reply in progress; at the prompt it quits.
+**REPL commands:** `/help`, `/usage`, `/tools`, `/memory`, `/sessions`, `/resume [id]`, `/lessons`, `/schedule`, `/use claude|groq|auto`, `/clear`, `/exit`. Ctrl+C cancels a reply in progress; at the prompt it quits.
 
 Each reply ends with a footer like `[claude-opus-5-5 | 1 tool | 1200->300 tok | $0.0108 | 3.1s]`. Tool calls print as they run (`  > fetch_url {...} ok 0.4s`).
 

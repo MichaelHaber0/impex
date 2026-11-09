@@ -1,0 +1,79 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { createSchedule, nextRun } from "../../src/scheduler/store.ts";
+import { scheduleTools } from "../../src/scheduler/tools.ts";
+import { runDueJobs } from "../../src/scheduler/runner.ts";
+import { checkTool } from "../../src/governor.ts";
+import { testApp } from "./helpers.ts";
+
+const file = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "impex-sched-")), "schedule.json");
+const T0 = Date.parse("2026-11-09T06:00:00Z");
+const ctx = { signal: new AbortController().signal, now: () => T0, fetch: globalThis.fetch };
+
+test("nextRun: one-off, hourly, daily, weekly", () => {
+  const at = Date.parse("2026-11-09T08:00:00Z");
+  assert.equal(nextRun(at, "none", at), undefined);
+  assert.equal(nextRun(at, "hourly", at), at + 3_600_000);
+  assert.equal(nextRun(at, "daily", at + 5 * 86_400_000 + 1), at + 6 * 86_400_000); // skips missed days
+  assert.equal(nextRun(at, "weekly", at), at + 7 * 86_400_000);
+});
+
+test("jobs persist; due() returns only jobs whose time has come", () => {
+  const f = file();
+  const s = createSchedule(f, () => T0);
+  const a = s.add({ objective: "news digest", at: T0 + 60_000, repeat: "daily", chatId: 111 });
+  s.add({ objective: "later", at: T0 + 3_600_000, repeat: "none" });
+  const again = createSchedule(f, () => T0 + 120_000);
+  assert.deepEqual(again.due().map((j) => j.id), [a.id]);
+  assert.equal(again.list().length, 2);
+});
+
+test("completing a job: repeating jobs move forward, one-off jobs are removed", () => {
+  let now = T0;
+  const s = createSchedule(file(), () => now);
+  const daily = s.add({ objective: "d", at: T0, repeat: "daily" });
+  const once = s.add({ objective: "o", at: T0, repeat: "none" });
+  now = T0 + 1000;
+  s.complete(daily.id);
+  s.complete(once.id);
+  assert.deepEqual(s.list().map((j) => [j.objective, j.nextRunAt]), [["d", new Date(T0 + 86_400_000).toISOString()]]);
+});
+
+test("schedule_task asks first (reversible, not granted) and validates the time", async () => {
+  const s = createSchedule(file(), () => T0);
+  const [schedule, list, cancel] = scheduleTools(s);
+  assert.equal(checkTool(schedule!, new Set()).decision, "ask");
+  const out = String(await schedule!.run({ objective: "Check the weather in Tel Aviv", at: "2026-11-09T08:00:00Z", repeat: "daily" } as never, ctx));
+  assert.match(out, /Scheduled \[j_[0-9a-f]+\] daily from 2026-11-09T08:00:00.000Z: Check the weather in Tel Aviv/);
+  await assert.rejects(schedule!.run({ objective: "x", at: "tomorrow-ish" } as never, ctx), /time/i);
+  await assert.rejects(schedule!.run({ objective: "x", at: "2020-01-01T00:00:00Z" } as never, ctx), /past/);
+  assert.match(String(await list!.run({} as never, ctx)), /Check the weather/);
+  const id = s.list()[0]!.id;
+  assert.match(String(await cancel!.run({ id } as never, ctx)), /Cancelled/);
+  assert.equal(s.list().length, 0);
+});
+
+test("runDueJobs runs each due job as a task and delivers the reply", async () => {
+  const { app, anthropic } = testApp({ anthropic: [{ reply: "Sunny, 24°C." }] });
+  const s = createSchedule(file(), () => T0);
+  s.add({ objective: "Weather in Tel Aviv?", at: T0 - 1000, repeat: "daily", chatId: 111 });
+  const delivered: string[] = [];
+  const ran = await runDueJobs(app, s, { deliver: async (job, text) => void delivered.push(`${job.chatId}:${text}`), signal: new AbortController().signal });
+  assert.equal(ran, 1);
+  assert.match(anthropic.calls[0]?.messages.at(-1)?.text ?? "", /Scheduled task \(you set this up earlier\): Weather in Tel Aviv\?/);
+  assert.deepEqual(delivered, ["111:Scheduled: Weather in Tel Aviv?\n\nSunny, 24°C."]);
+  assert.equal(s.due().length, 0);
+});
+
+test("a failing job reports the error and still moves on (no tight retry loop)", async () => {
+  const { app } = testApp({ anthropic: [{ fail: { status: 400 } }] });
+  const s = createSchedule(file(), () => T0);
+  s.add({ objective: "x", at: T0 - 1000, repeat: "none" });
+  const delivered: string[] = [];
+  await runDueJobs(app, s, { deliver: async (_j, text) => void delivered.push(text), signal: new AbortController().signal });
+  assert.match(delivered[0] ?? "", /failed/i);
+  assert.equal(s.list().length, 0);
+});

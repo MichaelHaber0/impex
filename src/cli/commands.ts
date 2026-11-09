@@ -16,7 +16,7 @@ export type Input =
   | { type: "command"; name: string; arg?: string }
   | { type: "message"; text: string };
 
-export const COMMANDS = new Set(["help", "exit", "quit", "clear", "usage", "use", "memory", "tools", "sessions", "resume", "lessons"]);
+export const COMMANDS = new Set(["help", "exit", "quit", "clear", "usage", "use", "memory", "tools", "sessions", "resume", "lessons", "schedule"]);
 
 export const USAGE = [
   "Usage:",
@@ -37,6 +37,7 @@ const HELP = [
   "  /tools                list the tools IMPEX can use and whether they ask first",
   "  /sessions             list recent conversations",
   "  /lessons              what IMPEX learned from repeated tool failures",
+  "  /schedule             list scheduled tasks (they run while `npm run telegram` is running)",
   "  /resume [id]          continue a saved conversation (default: the most recent other one)",
   "  /exit                 quit (Ctrl+C at the prompt also quits; during a reply it cancels)",
 ].join("\n");
@@ -131,6 +132,11 @@ export function runCommand(app: App, state: CliState, cmd: { name: string; arg?:
           return `${s.name.padEnd(width)}  ${policy}`;
         }).join("\n"),
       );
+      return "continue";
+    }
+    case "schedule": {
+      const jobs = app.schedule.list();
+      io.out(jobs.length ? jobs.map((j) => `[${j.id}] next ${j.nextRunAt} (${j.repeat}): ${j.objective}`).join("\n") : "No scheduled tasks.");
       return "continue";
     }
     case "lessons": {
