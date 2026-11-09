@@ -70,6 +70,7 @@ export function createRouter(opts: RouterOptions): Router {
         messages: req.messages,
         maxTokens: Math.min(req.maxTokens, entry.maxOutputTokens),
         signal,
+        ...(req.tools ? { tools: req.tools } : {}),
       });
     } catch (e) {
       const err = classifyError(e, entry.provider, req.signal ? { user: req.signal, timeout } : { timeout });

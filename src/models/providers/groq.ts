@@ -1,6 +1,6 @@
 import Groq from "groq-sdk";
 import { fromSdkError } from "./sdk-errors.ts";
-import type { AdapterRequest, AdapterResult, ProviderAdapter, StopReason } from "../types.ts";
+import type { AdapterRequest, AdapterResult, ChatMessage, ProviderAdapter, StopReason } from "../types.ts";
 
 type MessageParam = Groq.Chat.Completions.ChatCompletionMessageParam;
 
@@ -13,7 +13,31 @@ export interface GroqProviderOptions {
   fetch?: typeof globalThis.fetch;
 }
 
-const STOP: Record<string, StopReason> = { stop: "end", length: "max_tokens", content_filter: "refusal" };
+const STOP: Record<string, StopReason> = { stop: "end", length: "max_tokens", content_filter: "refusal", tool_calls: "tool_use" };
+
+function toParam(m: ChatMessage): MessageParam {
+  if (m.role === "tool") return { role: "tool", tool_call_id: m.toolCallId ?? "", content: m.text };
+  if (m.role === "assistant" && m.toolCalls?.length) {
+    return {
+      role: "assistant",
+      content: m.text || null,
+      tool_calls: m.toolCalls.map((c) => ({
+        id: c.id,
+        type: "function" as const,
+        function: { name: c.name, arguments: typeof c.input === "string" ? c.input : JSON.stringify(c.input ?? {}) },
+      })),
+    };
+  }
+  return { role: m.role, content: m.text };
+}
+
+function parseArgs(raw: string): unknown {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return raw; // invalid JSON: the tool layer rejects it and tells the model
+  }
+}
 
 export class GroqProvider implements ProviderAdapter {
   readonly id = "groq" as const;
@@ -33,17 +57,22 @@ export class GroqProvider implements ProviderAdapter {
   async complete(req: AdapterRequest): Promise<AdapterResult> {
     const messages: MessageParam[] = [
       { role: "system", content: req.system },
-      ...req.messages.map((m): MessageParam => ({ role: m.role, content: m.text })),
+      ...req.messages.map(toParam),
     ];
     const reasoning = this.reasoningEffort && req.model.id.startsWith("openai/gpt-oss") ? { reasoning_effort: this.reasoningEffort } : {};
+    const tools = req.tools?.length
+      ? { tools: req.tools.map((t) => ({ type: "function" as const, function: { name: t.name, description: t.description, parameters: t.inputSchema } })) }
+      : {};
     try {
       const res = await this.client.chat.completions.create(
-        { model: req.model.id, messages, max_completion_tokens: req.maxTokens, ...reasoning },
+        { model: req.model.id, messages, max_completion_tokens: req.maxTokens, ...reasoning, ...tools },
         { signal: req.signal },
       );
       const choice = res.choices[0];
       const finish = String(choice?.finish_reason ?? "stop");
+      const toolCalls = (choice?.message.tool_calls ?? []).map((c) => ({ id: c.id, name: c.function.name, input: parseArgs(c.function.arguments) }));
       return {
+        ...(toolCalls.length ? { toolCalls } : {}),
         text: choice?.message.content ?? "",
         model: res.model,
         stopReason: STOP[finish] ?? "end",

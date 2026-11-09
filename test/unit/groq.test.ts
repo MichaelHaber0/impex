@@ -68,7 +68,7 @@ test("null content -> empty text, no crash", async () => {
 
 test("finish reason mapping", async () => {
   const cases: Array<[string, string, boolean]> = [
-    ["stop", "end", false], ["length", "max_tokens", false], ["content_filter", "refusal", false], ["tool_calls", "end", true],
+    ["stop", "end", false], ["length", "max_tokens", false], ["content_filter", "refusal", false], ["tool_calls", "tool_use", false], ["function_call", "end", true],
   ];
   for (const [api, ours, warns] of cases) {
     const r = await provider(stub(200, okBody(undefined, api)).fetch).complete(req());
@@ -110,4 +110,46 @@ test("network failure -> transport connection", async () => {
 test("API error message is extracted from the response body", async () => {
   const e = await failure(provider(stub(401, { error: { message: "Invalid API Key", type: "invalid_request_error" } }).fetch).complete(req()));
   assert.equal(e.message, "Invalid API Key");
+});
+
+const clockTool = { name: "get_datetime", description: "Current date and time", inputSchema: { type: "object", properties: {}, additionalProperties: false } };
+
+test("tools are sent as functions", async () => {
+  const s = stub(200, okBody());
+  await provider(s.fetch).complete(req({ tools: [clockTool] }));
+  assert.deepEqual(s.captured[0]!.body.tools, [
+    { type: "function", function: { name: "get_datetime", description: "Current date and time", parameters: clockTool.inputSchema } },
+  ]);
+});
+
+test("tool calls are parsed; invalid JSON arguments are passed through as a string", async () => {
+  const s = stub(200, okBody({
+    role: "assistant", content: null,
+    tool_calls: [
+      { id: "call_1", type: "function", function: { name: "get_datetime", arguments: "{\"tz\":\"UTC\"}" } },
+      { id: "call_2", type: "function", function: { name: "get_datetime", arguments: "{oops" } },
+    ],
+  }, "tool_calls"));
+  const r = await provider(s.fetch).complete(req({ tools: [clockTool] }));
+  assert.equal(r.stopReason, "tool_use");
+  assert.deepEqual(r.toolCalls, [
+    { id: "call_1", name: "get_datetime", input: { tz: "UTC" } },
+    { id: "call_2", name: "get_datetime", input: "{oops" },
+  ]);
+});
+
+test("assistant tool calls and tool results are replayed in OpenAI format", async () => {
+  const s = stub(200, okBody());
+  await provider(s.fetch).complete(req({
+    messages: [
+      { role: "user", text: "time?" },
+      { role: "assistant", text: "", toolCalls: [{ id: "t1", name: "get_datetime", input: {} }] },
+      { role: "tool", text: "2026-11-09T02:00:00Z", toolCallId: "t1" },
+    ],
+  }));
+  assert.deepEqual(s.captured[0]!.body.messages.slice(1), [
+    { role: "user", content: "time?" },
+    { role: "assistant", content: null, tool_calls: [{ id: "t1", type: "function", function: { name: "get_datetime", arguments: "{}" } }] },
+    { role: "tool", tool_call_id: "t1", content: "2026-11-09T02:00:00Z" },
+  ]);
 });

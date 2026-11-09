@@ -19,14 +19,44 @@ const STOP: Record<string, StopReason> = {
   max_tokens: "max_tokens",
   model_context_window_exceeded: "max_tokens",
   refusal: "refusal",
+  tool_use: "tool_use",
 };
 
-function toParam(m: ChatMessage): BetaMessageParam {
-  if (m.role === "assistant" && m.native?.provider === "anthropic" && Array.isArray(m.native.content)) {
+function assistantParam(m: ChatMessage): BetaMessageParam {
+  if (m.native?.provider === "anthropic" && Array.isArray(m.native.content)) {
     // Replay Claude's own content unchanged (thinking blocks must not be edited).
     return { role: "assistant", content: m.native.content as BetaContentBlockParam[] };
   }
-  return { role: m.role, content: m.text };
+  if (!m.toolCalls?.length) return { role: "assistant", content: m.text };
+  const content: BetaContentBlockParam[] = m.text ? [{ type: "text", text: m.text }] : [];
+  for (const c of m.toolCalls) {
+    content.push({ type: "tool_use", id: c.id, name: c.name, input: (typeof c.input === "object" && c.input) || {} });
+  }
+  return { role: "assistant", content };
+}
+
+/** Map neutral history to Claude messages; consecutive tool results become one user turn. */
+function toParams(messages: ChatMessage[]): BetaMessageParam[] {
+  const out: BetaMessageParam[] = [];
+  for (const m of messages) {
+    if (m.role === "assistant") out.push(assistantParam(m));
+    else if (m.role === "user") out.push({ role: "user", content: m.text });
+    else {
+      const block: BetaContentBlockParam = {
+        type: "tool_result",
+        tool_use_id: m.toolCallId ?? "",
+        content: m.text,
+        ...(m.isError ? { is_error: true } : {}),
+      };
+      const prev = out.at(-1);
+      if (prev?.role === "user" && Array.isArray(prev.content) && prev.content.every((b) => b.type === "tool_result")) {
+        prev.content.push(block);
+      } else {
+        out.push({ role: "user", content: [block] });
+      }
+    }
+  }
+  return out;
 }
 
 export class AnthropicProvider implements ProviderAdapter {
@@ -51,7 +81,10 @@ export class AnthropicProvider implements ProviderAdapter {
           model: req.model.id,
           max_tokens: req.maxTokens,
           system: req.system,
-          messages: req.messages.map(toParam),
+          messages: toParams(req.messages),
+          ...(req.tools?.length
+            ? { tools: req.tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.inputSchema as Anthropic.Beta.Messages.BetaTool.InputSchema })) }
+            : {}),
           output_config: { effort: this.effort },
           cache_control: { type: "ephemeral" },
           // Server-side refusal fallback: a safety decline is retried on another Claude model in the same call.
@@ -61,8 +94,10 @@ export class AnthropicProvider implements ProviderAdapter {
         { signal: req.signal },
       );
       const text = res.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
+      const toolCalls = res.content.flatMap((b) => (b.type === "tool_use" ? [{ id: b.id, name: b.name, input: b.input }] : []));
       const stop = res.stop_reason ?? "end_turn";
       return {
+        ...(toolCalls.length ? { toolCalls } : {}),
         text,
         model: res.model,
         stopReason: STOP[stop] ?? "end",

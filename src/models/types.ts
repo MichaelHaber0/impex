@@ -1,14 +1,30 @@
 import type { ErrorKind } from "./errors.ts";
 
 export type ProviderId = "anthropic" | "groq";
-export type StopReason = "end" | "max_tokens" | "refusal";
+export type StopReason = "end" | "max_tokens" | "refusal" | "tool_use";
+
+/** A tool the model may call. `inputSchema` is JSON Schema (object). */
+export interface ToolSpec {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+export interface ToolCall {
+  id: string;
+  name: string;
+  input: unknown; // parsed JSON; a raw string when the model produced invalid JSON
+}
 
 export interface ChatMessage {
-  role: "user" | "assistant";
+  role: "user" | "assistant" | "tool";
   text: string;
   // Raw provider content, replayed unchanged to the same provider (keeps Claude's
   // thinking blocks intact; history is append-only).
   native?: { provider: ProviderId; content: unknown };
+  toolCalls?: ToolCall[]; // assistant: tools it asked to run
+  toolCallId?: string; // tool: which call this result answers
+  isError?: boolean; // tool: the call failed
 }
 
 export interface TokenCounts {
@@ -33,6 +49,7 @@ export interface ModelRequest {
   sessionId: string;
   signal?: AbortSignal; // user cancellation
   onlyProvider?: ProviderId; // CLI /use override
+  tools?: ToolSpec[];
 }
 
 export interface AdapterRequest {
@@ -41,6 +58,7 @@ export interface AdapterRequest {
   messages: ChatMessage[];
   maxTokens: number; // already clamped to model.maxOutputTokens
   signal: AbortSignal; // user signal combined with the timeout
+  tools?: ToolSpec[];
 }
 
 export interface AdapterResult {
@@ -50,6 +68,7 @@ export interface AdapterResult {
   tokens: TokenCounts;
   native: unknown;
   warnings?: string[]; // non-fatal oddities; the router logs each at warn
+  toolCalls?: ToolCall[];
 }
 
 export interface ProviderAdapter {

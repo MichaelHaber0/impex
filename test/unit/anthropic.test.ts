@@ -144,3 +144,44 @@ test("API error message is extracted from the response body", async () => {
   const e = await failure(provider(s.fetch).complete(req()));
   assert.equal(e.message, "invalid x-api-key");
 });
+
+const clockTool = { name: "get_datetime", description: "Current date and time", inputSchema: { type: "object", properties: {}, additionalProperties: false } };
+
+test("tools are sent with input_schema", async () => {
+  const s = stub(200, okBody());
+  await provider(s.fetch).complete(req({ tools: [clockTool] }));
+  assert.deepEqual(s.captured[0]!.body.tools, [{ name: "get_datetime", description: "Current date and time", input_schema: clockTool.inputSchema }]);
+});
+
+test("tool_use blocks become tool calls", async () => {
+  const s = stub(200, okBody({
+    content: [{ type: "text", text: "Checking." }, { type: "tool_use", id: "toolu_1", name: "get_datetime", input: { tz: "UTC" } }],
+    stop_reason: "tool_use",
+  }));
+  const r = await provider(s.fetch).complete(req({ tools: [clockTool] }));
+  assert.equal(r.stopReason, "tool_use");
+  assert.equal(r.text, "Checking.");
+  assert.deepEqual(r.toolCalls, [{ id: "toolu_1", name: "get_datetime", input: { tz: "UTC" } }]);
+});
+
+test("non-native tool calls become tool_use blocks; consecutive tool results merge into one user turn", async () => {
+  const s = stub(200, okBody());
+  await provider(s.fetch).complete(req({
+    messages: [
+      { role: "user", text: "time and fetch?" },
+      { role: "assistant", text: "", toolCalls: [{ id: "a", name: "get_datetime", input: {} }, { id: "b", name: "fetch_url", input: { url: "x" } }] },
+      { role: "tool", text: "now", toolCallId: "a" },
+      { role: "tool", text: "boom", toolCallId: "b", isError: true },
+    ],
+  }));
+  assert.deepEqual(s.captured[0]!.body.messages.slice(1), [
+    { role: "assistant", content: [
+      { type: "tool_use", id: "a", name: "get_datetime", input: {} },
+      { type: "tool_use", id: "b", name: "fetch_url", input: { url: "x" } },
+    ] },
+    { role: "user", content: [
+      { type: "tool_result", tool_use_id: "a", content: "now" },
+      { type: "tool_result", tool_use_id: "b", content: "boom", is_error: true },
+    ] },
+  ]);
+});
