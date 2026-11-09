@@ -2,7 +2,7 @@
 // Fragile by nature (it is a web page, not an API); failures are reported, never hidden.
 import { z } from "zod";
 import type { Tool } from "../registry.ts";
-import { htmlToText } from "./fetch-url.ts";
+import { htmlToText } from "../../shared/html.ts";
 
 export interface SearchResult {
   title: string;

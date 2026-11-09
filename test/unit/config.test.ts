@@ -114,3 +114,16 @@ test("Telegram: token is a secret; chat ids parsed; bad ids rejected", () => {
   assert.deepEqual(loadConfig({ GROQ_API_KEY: "gsk_x" }).telegramChats, []);
   assert.match(errorOf(() => loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_TELEGRAM_CHAT_IDS: "me" })).message, /IMPEX_TELEGRAM_CHAT_IDS/);
 });
+
+test("Gmail settings: all three connect it; client id+secret alone warn to run gmail:auth", () => {
+  const full = loadConfig({ GROQ_API_KEY: "gsk_x", GMAIL_CLIENT_ID: "id.apps", GMAIL_CLIENT_SECRET: "GOCSPX-s", GMAIL_REFRESH_TOKEN: "1//r" });
+  assert.deepEqual(full.secrets.gmail, { clientId: "id.apps", clientSecret: "GOCSPX-s", refreshToken: "1//r" });
+  assert.ok(!full.warnings.some((w) => /Gmail/.test(w)));
+  const half = loadConfig({ GROQ_API_KEY: "gsk_x", GMAIL_CLIENT_ID: "id.apps", GMAIL_CLIENT_SECRET: "GOCSPX-s" });
+  assert.equal(half.secrets.gmail, undefined);
+  assert.deepEqual(half.secrets.gmailClient, { clientId: "id.apps", clientSecret: "GOCSPX-s" });
+  assert.ok(half.warnings.some((w) => /npm run gmail:auth/.test(w)));
+  const none = loadConfig({ GROQ_API_KEY: "gsk_x" });
+  assert.equal(none.secrets.gmail, undefined);
+  assert.ok(!none.warnings.some((w) => /Gmail/.test(w)));
+});

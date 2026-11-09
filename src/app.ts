@@ -22,6 +22,8 @@ import { mcpTools } from "./mcp/tools.ts";
 import { getDatetime } from "./tools/builtin/datetime.ts";
 import { fetchUrl } from "./tools/builtin/fetch-url.ts";
 import { webSearch } from "./tools/builtin/web-search.ts";
+import { createGmailClient, type GmailClient } from "./email/gmail.ts";
+import { emailTools, EMAIL_GRANTED } from "./email/tools.ts";
 import type { CatalogEntry, ProviderAdapter, ProviderId } from "./models/types.ts";
 
 export interface App {
@@ -37,6 +39,8 @@ export interface App {
   tools: ToolRegistry;
   grants: ReadonlySet<string>;
   providers: ProviderId[];
+  /** Michael's Gmail, when connected (GMAIL_* settings). */
+  gmail?: GmailClient;
   /** Register cleanup (e.g. stopping an MCP server); run by close(). */
   onClose(fn: () => void): void;
   /** Stop child processes (MCP servers). */
@@ -49,6 +53,7 @@ export interface AppOverrides {
   stderr?: { write(s: string): unknown };
   extraTools?: Tool<any>[];
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  gmail?: GmailClient;
 }
 
 const GROQ_EFFORT: Record<Effort, GroqReasoningEffort> = { low: "low", medium: "medium", high: "high", xhigh: "high", max: "high" };
@@ -72,7 +77,10 @@ function entry(provider: ProviderId, id: string): CatalogEntry {
 }
 
 export function createApp(config: Config, overrides: AppOverrides = {}): App {
-  const secrets = [config.secrets.anthropicApiKey, config.secrets.groqApiKey, config.secrets.apiToken, config.secrets.telegramToken].filter((s): s is string => Boolean(s));
+  const secrets = [
+    config.secrets.anthropicApiKey, config.secrets.groqApiKey, config.secrets.apiToken, config.secrets.telegramToken,
+    config.secrets.gmailClient?.clientSecret, config.secrets.gmail?.refreshToken,
+  ].filter((s): s is string => Boolean(s));
   const now = overrides.now ?? Date.now;
   // Log lines always go to data/log.jsonl. They are echoed to the terminal only in debug mode;
   // otherwise the CLI's own notices and error lines tell the user what happened.
@@ -97,12 +105,13 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     maxRateLimitWaitMs: 30_000,
     ...(overrides.sleep ? { sleep: overrides.sleep } : {}),
   });
-  const grants: ReadonlySet<string> = new Set<string>([...MEMORY_TOOL_NAMES, ...SCHEDULE_GRANTED]);
+  const gmail = overrides.gmail ?? (config.secrets.gmail ? createGmailClient(config.secrets.gmail) : undefined);
+  const grants: ReadonlySet<string> = new Set<string>([...MEMORY_TOOL_NAMES, ...SCHEDULE_GRANTED, ...(gmail ? EMAIL_GRANTED : [])]);
   const tasksFile = path.join(config.dataDir, "tasks.jsonl");
   const sessions = createSessionStore(path.join(config.dataDir, "sessions"), now);
   const memory = createMemoryStore(path.join(config.dataDir, "memory.json"), now);
   const schedule = createSchedule(path.join(config.dataDir, "schedule.json"), now);
-  const tools = createToolRegistry([getDatetime, webSearch, fetchUrl, ...memoryTools(memory), ...scheduleTools(schedule), ...(overrides.extraTools ?? [])]);
+  const tools = createToolRegistry([getDatetime, webSearch, fetchUrl, ...memoryTools(memory), ...scheduleTools(schedule), ...(gmail ? emailTools(gmail) : []), ...(overrides.extraTools ?? [])]);
   const experience = createExperience(tasksFile, (name) => tools.get(name) !== undefined);
   const orchestrator = createOrchestrator({
     router, tools, logger, maxTokens: config.maxTokens, limits: config.limits,
@@ -118,6 +127,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const closers: Array<() => void> = [];
   return {
     config, orchestrator, usage, router, logger, memory, sessions, experience, schedule, tools, grants, providers: registry.ids(),
+    ...(gmail ? { gmail } : {}),
     onClose: (fn) => void closers.push(fn),
     close: () => closers.splice(0).forEach((c) => c()),
   };

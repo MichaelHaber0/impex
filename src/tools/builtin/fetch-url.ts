@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Tool } from "../registry.ts";
+import { htmlToText } from "../../shared/html.ts";
 
 const input = z
   .object({
@@ -59,23 +60,6 @@ function isBlockedIPv4(h: string): boolean {
   const b = Number(m[2]);
   return a === 0 || a === 10 || a === 127 || a >= 224 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31)
     || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || (a === 198 && (b === 18 || b === 19));
-}
-
-const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
-
-export function htmlToText(html: string): string {
-  return html
-    .replace(/<(script|style|noscript|svg)[\s\S]*?<\/\1>/gi, " ")
-    .replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/<\/?(?:b|i|em|strong|span|a|u|small|code|mark|sup|sub|abbr|wbr)\b[^>]*>/gi, "") // inline: no gap
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&(#\d+|#x[\da-f]+|\w+);/gi, (all, code: string) => {
-      if (code.startsWith("#x") || code.startsWith("#X")) return String.fromCodePoint(parseInt(code.slice(2), 16));
-      if (code.startsWith("#")) return String.fromCodePoint(Number(code.slice(1)));
-      return ENTITIES[code.toLowerCase()] ?? all;
-    })
-    .replace(/\s+/g, " ")
-    .trim();
 }
 
 export const fetchUrl: Tool<z.infer<typeof input>> = {

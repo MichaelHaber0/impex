@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { loadConfig, type Config } from "../../src/config/index.ts";
-import { createApp, type App } from "../../src/app.ts";
+import { createApp, type App, type AppOverrides } from "../../src/app.ts";
 import { FakeProvider, type FakeStep } from "../../src/models/providers/fake.ts";
 
 export const FAKE_ANTHROPIC_KEY = "sk-ant-SECRET111";
@@ -21,11 +21,11 @@ export interface TestApp {
   dataDir: string;
 }
 
-export function testApp(scripts: { anthropic?: FakeStep[]; groq?: FakeStep[] }, env: Record<string, string> = {}): TestApp {
+export function testApp(scripts: { anthropic?: FakeStep[]; groq?: FakeStep[] }, env: Record<string, string> = {}, extra: AppOverrides = {}): TestApp {
   const config = testConfig(env);
   const anthropic = new FakeProvider("anthropic", scripts.anthropic ?? []);
   const groq = new FakeProvider("groq", scripts.groq ?? []);
   const stderr: string[] = [];
-  const app = createApp(config, { adapters: [anthropic, groq], stderr: { write: (s) => stderr.push(s) }, sleep: async () => {} });
+  const app = createApp(config, { adapters: [anthropic, groq], stderr: { write: (s) => stderr.push(s) }, sleep: async () => {}, ...extra });
   return { app, anthropic, groq, stderr, dataDir: config.dataDir };
 }

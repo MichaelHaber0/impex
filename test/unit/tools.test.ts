@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { z } from "zod";
 import { createToolRegistry, type Tool, type ToolContext } from "../../src/tools/registry.ts";
 import { getDatetime } from "../../src/tools/builtin/datetime.ts";
-import { fetchUrl, isBlockedHost, htmlToText } from "../../src/tools/builtin/fetch-url.ts";
+import { fetchUrl, isBlockedHost } from "../../src/tools/builtin/fetch-url.ts";
+import { htmlToText } from "../../src/shared/html.ts";
 import { checkTool } from "../../src/governor.ts";
 
 const ctx = (over: Partial<ToolContext> = {}): ToolContext => ({
@@ -144,4 +145,12 @@ test("fetch_url stops reading huge bodies and does not dump binary content", asy
 
   const pdf = (async () => new Response(new Uint8Array([37, 80, 68, 70]), { status: 200, headers: { "content-type": "application/pdf" } })) as typeof globalThis.fetch;
   assert.match(String(await fetchUrl.run({ url: "https://example.com/a.pdf" }, ctx({ fetch: pdf }))), /HTTP 200 application\/pdf\n\[binary content not shown\]/);
+});
+
+test("htmlToText leaves out-of-range numeric entities alone instead of throwing", () => {
+  assert.equal(htmlToText("a &#99999999; b &#x110000; c &#65;"), "a &#99999999; b &#x110000; c A");
+});
+
+test("htmlToText with lines keeps paragraphs and line breaks", () => {
+  assert.equal(htmlToText("<head><title>T</title></head><p>One\n two</p><p>Three<br>Four</p>", { lines: true }), "One two\nThree\nFour");
 });

@@ -8,7 +8,16 @@ export type Effort = (typeof EFFORTS)[number];
 export type LogLevel = (typeof LOG_LEVELS)[number];
 
 export interface Config {
-  secrets: { anthropicApiKey?: string; groqApiKey?: string; apiToken?: string; telegramToken?: string };
+  secrets: {
+    anthropicApiKey?: string;
+    groqApiKey?: string;
+    apiToken?: string;
+    telegramToken?: string;
+    /** OAuth client for npm run gmail:auth (ADR-0009). */
+    gmailClient?: { clientId: string; clientSecret: string };
+    /** Set only when Gmail is fully connected (client + refresh token). */
+    gmail?: { clientId: string; clientSecret: string; refreshToken: string };
+  };
   telegramChats: number[];
   apiPort: number;
   claude: { model: string; effort: Effort };
@@ -96,6 +105,9 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const apiToken = clean(env.IMPEX_API_TOKEN);
   // URL-safe only: redaction runs on JSON text, where quotes/backslashes would be escaped and missed.
   if (apiToken && !/^[A-Za-z0-9_.~-]+$/.test(apiToken)) problems.push("IMPEX_API_TOKEN: expected letters, digits, _ . ~ - only");
+  const gmailClientId = clean(env.GMAIL_CLIENT_ID);
+  const gmailClientSecret = clean(env.GMAIL_CLIENT_SECRET);
+  const gmailRefreshToken = clean(env.GMAIL_REFRESH_TOKEN);
   const logLevel = read("IMPEX_LOG_LEVEL", "info");
   const maxSteps = read("IMPEX_MAX_STEPS", 12);
   const maxTimeMs = read("IMPEX_TASK_TIMEOUT_MS", 300_000);
@@ -115,12 +127,21 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const warnings: string[] = [];
   if (!anthropicApiKey) warnings.push("ANTHROPIC_API_KEY not set: Claude is disabled.");
   if (!groqApiKey) warnings.push("GROQ_API_KEY not set: Groq fallback is disabled.");
+  if ((gmailClientId || gmailClientSecret || gmailRefreshToken) && !(gmailClientId && gmailClientSecret && gmailRefreshToken)) {
+    warnings.push(gmailClientId && gmailClientSecret
+      ? "Gmail not connected yet: run npm run gmail:auth and put GMAIL_REFRESH_TOKEN in .env."
+      : "Gmail not connected: set GMAIL_CLIENT_ID and GMAIL_CLIENT_SECRET, then run npm run gmail:auth.");
+  }
 
   const secrets: Config["secrets"] = {};
   if (anthropicApiKey) secrets.anthropicApiKey = anthropicApiKey;
   if (groqApiKey) secrets.groqApiKey = groqApiKey;
   if (apiToken) secrets.apiToken = apiToken;
   if (telegramToken) secrets.telegramToken = telegramToken;
+  if (gmailClientId && gmailClientSecret) {
+    secrets.gmailClient = Object.freeze({ clientId: gmailClientId, clientSecret: gmailClientSecret });
+    if (gmailRefreshToken) secrets.gmail = Object.freeze({ clientId: gmailClientId, clientSecret: gmailClientSecret, refreshToken: gmailRefreshToken });
+  }
 
   return Object.freeze({
     secrets: Object.freeze(secrets),
