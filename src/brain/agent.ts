@@ -94,7 +94,7 @@ const isEmpty = (r: ModelResponse) => r.text.trim() === "";
 /** User-facing notes about how a model call went (fallbacks, truncation, refusal, empty reply). */
 export function noticesFor(r: ModelResponse): string[] {
   const notices = r.attempts
-    .filter((a) => a.outcome !== "ok")
+    .filter((a) => a.outcome !== "ok" && a.provider !== r.provider) // the answering provider recovered (retry, rate-limit wait)
     .map((a) => `${PROVIDER_NAMES[a.provider]} unavailable (${a.outcome === "skipped" ? (a.detail ?? "skipped") : (a.errorKind ?? "failed")}) - answered by ${r.provider}/${r.model}`);
   if (r.stopReason === "max_tokens") notices.push("Reply cut off at the token limit (IMPEX_MAX_TOKENS).");
   if (r.stopReason === "refusal") notices.push(`${PROVIDER_NAMES[r.provider]} declined this request.`);

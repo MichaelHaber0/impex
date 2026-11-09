@@ -462,3 +462,14 @@ test("a finished plan needs no nudge", async () => {
   assert.equal(anthropic.calls.length, 2);
   assert.deepEqual(r.notices, []);
 });
+
+test("noticesFor: a provider that recovered after a wait or retry is not reported as unavailable", async () => {
+  const { noticesFor } = await import("../../src/brain/agent.ts");
+  const base = { text: "ok", model: "openai/gpt-oss-120b", stopReason: "end" as const, tokens: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 }, native: [], provider: "groq" as const, costUsd: 0, priceEstimated: false, latencyMs: 1 };
+  const recovered = noticesFor({ ...base, attempts: [
+    { provider: "anthropic", model: "claude-opus-5-5", outcome: "skipped", detail: "no key", latencyMs: 0 },
+    { provider: "groq", model: "openai/gpt-oss-120b", outcome: "failed", errorKind: "RATE_LIMIT", latencyMs: 5 },
+    { provider: "groq", model: "openai/gpt-oss-120b", outcome: "ok", latencyMs: 5 },
+  ] });
+  assert.deepEqual(recovered, ["Claude unavailable (no key) - answered by groq/openai/gpt-oss-120b"]);
+});
