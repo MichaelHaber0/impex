@@ -8,9 +8,9 @@
     "node": ">=24"
   },
   "scripts": {
-    "start": "node --env-file-if-exists=.env src/cli/index.ts",
+    "start": "node src/cli/index.ts",
     "test": "node --test \"test/unit/**/*.test.ts\"",
-    "test:live": "node --env-file-if-exists=.env --test \"test/live/**/*.live.test.ts\"",
+    "test:live": "node --test \"test/live/**/*.live.test.ts\"",
     "typecheck": "tsc --noEmit"
   },
   "author": "Michael Haber",

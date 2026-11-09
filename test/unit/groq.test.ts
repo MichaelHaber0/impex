@@ -106,3 +106,8 @@ test("network failure -> transport connection", async () => {
   }) as typeof globalThis.fetch;
   assert.equal((await failure(provider(fetch).complete(req()))).transport, "connection");
 });
+
+test("API error message is extracted from the response body", async () => {
+  const e = await failure(provider(stub(401, { error: { message: "Invalid API Key", type: "invalid_request_error" } }).fetch).complete(req()));
+  assert.equal(e.message, "Invalid API Key");
+});

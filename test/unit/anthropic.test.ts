@@ -138,3 +138,9 @@ test("aborted signal -> transport abort", async () => {
   ac.abort();
   assert.equal((await failure(provider(s.fetch).complete(req({ signal: ac.signal })))).transport, "abort");
 });
+
+test("API error message is extracted from the response body", async () => {
+  const s = stub(401, { type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } });
+  const e = await failure(provider(s.fetch).complete(req()));
+  assert.equal(e.message, "invalid x-api-key");
+});

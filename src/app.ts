@@ -49,11 +49,14 @@ function entry(provider: ProviderId, id: string): CatalogEntry {
 export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const secrets = [config.secrets.anthropicApiKey, config.secrets.groqApiKey].filter((s): s is string => Boolean(s));
   const now = overrides.now ?? Date.now;
+  // Log lines always go to data/log.jsonl. They are echoed to the terminal only in debug mode;
+  // otherwise the CLI's own notices and error lines tell the user what happened.
+  const stderr = overrides.stderr ?? (config.logLevel === "debug" ? process.stderr : undefined);
   const logger = createLogger({
     file: path.join(config.dataDir, "log.jsonl"),
     level: config.logLevel,
     secrets,
-    stderr: overrides.stderr ?? process.stderr,
+    ...(stderr ? { stderr } : {}),
   });
   const usage = createUsageTracker({ file: path.join(config.dataDir, "usage.jsonl"), logger, now });
   const registry = createRegistry(overrides.adapters ?? realAdapters(config));

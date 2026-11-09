@@ -45,7 +45,9 @@ export function createLogger(opts: LoggerOptions): Logger {
     const line = scrub(JSON.stringify({ ts: new Date().toISOString(), level, event, ...meta }));
     fs.appendFileSync(opts.file, line + "\n", "utf8");
     if (opts.stderr && RANK[level] >= RANK.warn) {
-      const pairs = Object.entries(meta).map(([k, v]) => `${k}=${humanValue(v)}`);
+      const pairs = Object.entries(meta)
+        .filter(([, v]) => v !== undefined)
+        .map(([k, v]) => `${k}=${humanValue(v)}`);
       opts.stderr.write(scrub([level, event, ...pairs].join(" ")) + "\n");
     }
   }

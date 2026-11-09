@@ -19,13 +19,20 @@ export function fromSdkError(e: unknown, sdk: SdkErrorClasses): unknown {
   if (is(sdk.APIConnectionTimeoutError)) return new ProviderFailure(e.message, { transport: "timeout" }, cause);
   if (is(sdk.APIConnectionError)) return new ProviderFailure(e.message, { transport: "connection" }, cause);
   if (is(sdk.APIError)) {
-    const api = e as Error & { status?: number; headers?: Headers; requestID?: string | null };
+    const api = e as Error & { status?: number; headers?: Headers; requestID?: string | null; error?: unknown };
     const opts: ConstructorParameters<typeof ProviderFailure>[1] = {};
     if (typeof api.status === "number") opts.status = api.status;
     const retryAfterMs = parseRetryAfter(api.headers, Date.now());
     if (retryAfterMs !== undefined) opts.retryAfterMs = retryAfterMs;
     if (api.requestID) opts.requestId = api.requestID;
-    return new ProviderFailure(e.message, opts, cause);
+    return new ProviderFailure(apiMessage(api.error) ?? e.message, opts, cause);
   }
   return e;
+}
+
+/** The human message inside an API error body: Anthropic `{error:{message}}`, Groq `{error:{message}}` or `{message}`. */
+function apiMessage(body: unknown): string | undefined {
+  const b = body as { error?: { message?: unknown }; message?: unknown } | undefined;
+  const msg = b?.error?.message ?? b?.message;
+  return typeof msg === "string" && msg ? msg : undefined;
 }

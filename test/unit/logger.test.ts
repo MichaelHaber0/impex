@@ -75,3 +75,10 @@ test("logger.redact uses configured secrets", () => {
   const log = createLogger({ file: tmpFile("log.jsonl"), level: "info", secrets: ["zzz-key"] });
   assert.equal(log.redact("x zzz-key y"), "x [REDACTED] y");
 });
+
+test("stderr line omits undefined metadata", () => {
+  const written: string[] = [];
+  const log = createLogger({ file: tmpFile("log.jsonl"), level: "info", secrets: [], stderr: { write: (s) => written.push(s) } });
+  log.warn("x", { a: 1, requestId: undefined });
+  assert.equal(written[0], "warn x a=1\n");
+});

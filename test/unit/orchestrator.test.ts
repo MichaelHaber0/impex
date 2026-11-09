@@ -69,3 +69,17 @@ test("createApp registers real adapters only for providers with keys", () => {
   const app = createApp(testConfig({ ANTHROPIC_API_KEY: "" }), { stderr: { write: () => true } });
   assert.deepEqual(app.providers, ["groq"]);
 });
+
+test("log lines are not echoed to the terminal unless IMPEX_LOG_LEVEL=debug", async () => {
+  const original = process.stderr.write.bind(process.stderr);
+  const seen: string[] = [];
+  process.stderr.write = ((s: string) => (seen.push(String(s)), true)) as typeof process.stderr.write;
+  try {
+    createApp(testConfig()).logger.warn("quiet_warning");
+    createApp(testConfig({ IMPEX_LOG_LEVEL: "debug" })).logger.warn("loud_warning");
+  } finally {
+    process.stderr.write = original;
+  }
+  assert.ok(!seen.join("").includes("quiet_warning"));
+  assert.ok(seen.join("").includes("loud_warning"));
+});

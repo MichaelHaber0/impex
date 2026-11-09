@@ -1,0 +1,176 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { formatError, formatFooter, parseInput, processLine, type CliState } from "../../src/cli/commands.ts";
+import { main, repl } from "../../src/cli/main.ts";
+import { PassThrough, Readable } from "node:stream";
+import { createApp } from "../../src/app.ts";
+import { FakeProvider } from "../../src/models/providers/fake.ts";
+import { ModelError } from "../../src/models/errors.ts";
+import { testApp, FAKE_ANTHROPIC_KEY, FAKE_GROQ_KEY } from "./helpers.ts";
+import type { Reply } from "../../src/orchestrator.ts";
+
+function io() {
+  const out: string[] = [];
+  return { out, io: { out: (s: string) => out.push(s), err: (s: string) => out.push(s) }, text: () => out.join("\n") };
+}
+
+const reply: Reply = {
+  text: "hi", provider: "anthropic", model: "claude-opus-5-5", stopReason: "end",
+  tokens: { input: 120, output: 300, cacheRead: 0, cacheWrite: 0 }, costUsd: 0.00648, latencyMs: 2140, notices: [],
+};
+
+test("formatFooter", () => {
+  assert.equal(formatFooter(reply), "[claude-opus-5-5 | 120->300 tok | $0.0065 | 2.1s]");
+});
+
+test("parseInput", () => {
+  assert.deepEqual(parseInput(""), { type: "empty" });
+  assert.deepEqual(parseInput("   \t"), { type: "empty" });
+  assert.deepEqual(parseInput("/use groq"), { type: "command", name: "use", arg: "groq" });
+  assert.deepEqual(parseInput(" /USAGE "), { type: "command", name: "usage" });
+  assert.deepEqual(parseInput("  hello there "), { type: "message", text: "hello there" });
+});
+
+function cli(scripts: Parameters<typeof testApp>[0], env: Record<string, string> = {}) {
+  const t = testApp(scripts, env);
+  const state: CliState = { session: t.app.orchestrator.createSession() };
+  return { ...t, state };
+}
+
+test("empty input -> no model call, session unchanged", async () => {
+  const { app, anthropic, state } = cli({});
+  const o = io();
+  assert.equal(await processLine(app, state, "   ", o.io), "continue");
+  assert.equal(anthropic.calls.length, 0);
+  assert.equal(state.session.messages.length, 0);
+  assert.equal(o.out.length, 0);
+});
+
+test("unknown command is not sent to the model", async () => {
+  const { app, anthropic, state } = cli({});
+  const o = io();
+  await processLine(app, state, "/foo", o.io);
+  assert.match(o.text(), /Unknown command: \/foo \(try \/help\)/);
+  assert.equal(anthropic.calls.length, 0);
+});
+
+test("/use claude | groq | auto", async () => {
+  const { app, state } = cli({});
+  const o = io();
+  await processLine(app, state, "/use claude", o.io);
+  assert.equal(state.only, "anthropic");
+  await processLine(app, state, "/use groq", o.io);
+  assert.equal(state.only, "groq");
+  await processLine(app, state, "/use auto", o.io);
+  assert.equal(state.only, undefined);
+  await processLine(app, state, "/use banana", o.io);
+  assert.match(o.text(), /Usage: \/use claude\|groq\|auto/);
+});
+
+test("/use refuses a provider that is not enabled", async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-cli-"));
+  const { loadConfig } = await import("../../src/config/index.ts");
+  const app = createApp(loadConfig({ ANTHROPIC_API_KEY: FAKE_ANTHROPIC_KEY, IMPEX_DATA_DIR: dataDir }), {
+    adapters: [new FakeProvider("anthropic", [])], stderr: { write: () => true },
+  });
+  const state: CliState = { session: app.orchestrator.createSession() };
+  const o = io();
+  await processLine(app, state, "/use groq", o.io);
+  assert.equal(state.only, undefined);
+  assert.match(o.text(), /Groq is not enabled/);
+});
+
+test("/clear starts a new session", async () => {
+  const { app, state } = cli({});
+  const before = state.session.id;
+  await processLine(app, state, "/clear", io().io);
+  assert.notEqual(state.session.id, before);
+});
+
+test("/usage shows session, today and budget", async () => {
+  const { app, state } = cli({ anthropic: [{ reply: "a" }] });
+  await processLine(app, state, "hello", io().io);
+  const o = io();
+  await processLine(app, state, "/usage", o.io);
+  assert.match(o.text(), /Session: 1 call/);
+  assert.match(o.text(), /Today: 1 call/);
+  assert.match(o.text(), /of \$5\.00 budget/);
+});
+
+test("/exit and /quit return exit", async () => {
+  const { app, state } = cli({});
+  assert.equal(await processLine(app, state, "/exit", io().io), "exit");
+  assert.equal(await processLine(app, state, "/quit", io().io), "exit");
+});
+
+test("a message prints the reply, notices and footer", async () => {
+  const { app, state } = cli({ anthropic: [{ fail: { status: 529 } }], groq: [{ reply: "from groq" }] });
+  const o = io();
+  assert.equal(await processLine(app, state, "hi", o.io), "continue");
+  assert.deepEqual(o.out.slice(0, 2), ["from groq", "! Claude unavailable (OVERLOADED) - answered by groq/openai/gpt-oss-120b"]);
+  assert.match(o.out[2] ?? "", /^\[openai\/gpt-oss-120b \| 10->20 tok \| \$0\.0000 \| \d+\.\ds\]$/);
+});
+
+test("a failed message prints one line per attempt and continues", async () => {
+  const { app, state } = cli({ anthropic: [{ fail: { status: 401 } }], groq: [{ fail: { transport: "connection" } }] });
+  const o = io();
+  assert.equal(await processLine(app, state, "hi", o.io), "continue");
+  assert.match(o.text(), /All model providers failed/);
+  assert.match(o.text(), /Claude \(claude-opus-5-5\): AUTH/);
+  assert.match(o.text(), /Groq \(openai\/gpt-oss-120b\): NETWORK/);
+});
+
+test("formatError adds a /clear hint for 413", () => {
+  const e = new ModelError("BAD_REQUEST", "prompt is too long", { status: 413 });
+  e.attempts = [{ provider: "anthropic", model: "claude-opus-5-5", outcome: "failed", errorKind: "BAD_REQUEST", detail: "413: prompt is too long", latencyMs: 1 }];
+  assert.match(formatError(e), /use \/clear/);
+});
+
+function mainDeps(scripts: { anthropic?: ConstructorParameters<typeof FakeProvider>[1]; groq?: ConstructorParameters<typeof FakeProvider>[1] }) {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-main-"));
+  const o = io();
+  return {
+    o,
+    deps: {
+      env: { ANTHROPIC_API_KEY: FAKE_ANTHROPIC_KEY, GROQ_API_KEY: FAKE_GROQ_KEY, IMPEX_DATA_DIR: dataDir },
+      out: o.io.out,
+      err: o.io.err,
+      makeApp: (config: Parameters<typeof createApp>[0]) =>
+        createApp(config, {
+          adapters: [new FakeProvider("anthropic", scripts.anthropic ?? []), new FakeProvider("groq", scripts.groq ?? [])],
+          stderr: { write: () => true },
+        }),
+    },
+  };
+}
+
+test("main one-shot prints the reply and returns 0", async () => {
+  const { o, deps } = mainDeps({ anthropic: [{ reply: "pong" }] });
+  assert.equal(await main(["say", "pong"], deps), 0);
+  assert.equal(o.out[0], "pong");
+});
+
+test("main one-shot returns 1 when every provider fails", async () => {
+  const { deps } = mainDeps({ anthropic: [{ fail: { status: 401 } }], groq: [{ fail: { status: 401 } }] });
+  assert.equal(await main(["hi"], deps), 1);
+});
+
+test("main with no keys returns 1 and names both variables", async () => {
+  const o = io();
+  const code = await main(["hi"], { env: {}, out: o.io.out, err: o.io.err });
+  assert.equal(code, 1);
+  assert.match(o.text(), /ANTHROPIC_API_KEY/);
+  assert.match(o.text(), /GROQ_API_KEY/);
+});
+
+test("repl processes every piped line even when input ends during a reply", async () => {
+  const { app } = testApp({ anthropic: [{ delayMs: 30, then: { reply: "first" } }, { reply: "second" }] });
+  const o = io();
+  const code = await repl(app, o.io, Readable.from(["hello\nagain\n"]), new PassThrough());
+  assert.equal(code, 0);
+  assert.ok(o.out.includes("first"), o.text());
+  assert.ok(o.out.includes("second"), o.text());
+});

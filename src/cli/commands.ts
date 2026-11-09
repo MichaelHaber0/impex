@@ -1,0 +1,142 @@
+import type { App } from "../app.ts";
+import { ModelError, PROVIDER_NAMES, type ProviderId, type Reply, type Session } from "../orchestrator.ts";
+
+export interface CliState {
+  session: Session;
+  only?: ProviderId;
+}
+
+export interface CliIO {
+  out(s: string): void;
+  err(s: string): void;
+}
+
+export type Input =
+  | { type: "empty" }
+  | { type: "command"; name: string; arg?: string }
+  | { type: "message"; text: string };
+
+const USE_TARGETS: Record<string, ProviderId> = { claude: "anthropic", groq: "groq" };
+
+const HELP = [
+  "Commands:",
+  "  /help                 show this list",
+  "  /usage                calls, tokens and cost for this session and today",
+  "  /use claude|groq|auto pin one provider, or go back to automatic fallback",
+  "  /clear                start a new session (forget this conversation)",
+  "  /exit                 quit (Ctrl+C at the prompt also quits; during a reply it cancels)",
+].join("\n");
+
+export function parseInput(line: string): Input {
+  const t = line.trim();
+  if (!t) return { type: "empty" };
+  if (!t.startsWith("/")) return { type: "message", text: t };
+  const [name = "", ...rest] = t.slice(1).split(/\s+/);
+  const arg = rest.join(" ").toLowerCase();
+  return arg ? { type: "command", name: name.toLowerCase(), arg } : { type: "command", name: name.toLowerCase() };
+}
+
+export function formatFooter(r: Reply): string {
+  return `[${r.model} | ${r.tokens.input}->${r.tokens.output} tok | $${r.costUsd.toFixed(4)} | ${(r.latencyMs / 1000).toFixed(1)}s]`;
+}
+
+export function formatError(e: unknown, debug = false): string {
+  if (e instanceof ModelError) {
+    const lines = [`Error: ${e.message}`];
+    for (const a of e.attempts.filter((x) => x.outcome !== "ok")) {
+      const what = a.outcome === "skipped" ? `skipped, ${a.detail}` : `${a.errorKind} - ${a.detail}`;
+      lines.push(`  - ${PROVIDER_NAMES[a.provider]} (${a.model}): ${what}`);
+    }
+    if (e.status === 413 || e.attempts.some((a) => a.detail?.startsWith("413"))) {
+      lines.push("  The conversation is too long - use /clear to start a new session.");
+    }
+    return lines.join("\n");
+  }
+  if (e instanceof Error) return `Unexpected error: ${debug && e.stack ? e.stack : e.message}`;
+  return `Unexpected error: ${String(e)}`;
+}
+
+function plural(n: number, word: string): string {
+  return `${n} ${word}${n === 1 ? "" : "s"}`;
+}
+
+function usageReport(app: App, state: CliState): string {
+  const s = app.usage.session(state.session.id);
+  const t = app.usage.today();
+  const budget = app.config.dailyBudgetUsd;
+  const line = (x: typeof s) => `${plural(x.calls, "call")} | ${x.inputTokens} in / ${x.outputTokens} out tokens | $${x.costUsd.toFixed(4)}`;
+  const health = Object.entries(app.router.providerStatus())
+    .map(([id, h]) => `${PROVIDER_NAMES[id as ProviderId]} ${h}`)
+    .join(", ");
+  return [
+    `Session: ${line(s)}`,
+    `Today: ${line(t)} of $${budget.toFixed(2)} budget ($${Math.max(0, budget - t.costUsd).toFixed(4)} left)`,
+    `Providers: ${health}`,
+    `Mode: ${state.only ? `${PROVIDER_NAMES[state.only]} only` : "auto (Claude, then Groq)"}`,
+  ].join("\n");
+}
+
+export function startupLine(app: App): string {
+  const models: Record<ProviderId, string> = { anthropic: app.config.claude.model, groq: app.config.groq.model };
+  const providers = app.providers.map((p) => `${PROVIDER_NAMES[p]} (${models[p]})`).join(", ");
+  const spent = app.usage.todaySpentUsd();
+  return `IMPEX ready. Providers: ${providers}. Today: $${spent.toFixed(4)} of $${app.config.dailyBudgetUsd.toFixed(2)}. Type /help for commands.`;
+}
+
+export function runCommand(app: App, state: CliState, cmd: { name: string; arg?: string }, io: CliIO): "continue" | "exit" {
+  switch (cmd.name) {
+    case "help":
+      io.out(HELP);
+      return "continue";
+    case "exit":
+    case "quit":
+      return "exit";
+    case "clear":
+      state.session = app.orchestrator.createSession();
+      io.out("Started a new session.");
+      return "continue";
+    case "usage":
+      io.out(usageReport(app, state));
+      return "continue";
+    case "use": {
+      if (cmd.arg === "auto") {
+        delete state.only;
+        io.out("Using automatic fallback (Claude, then Groq).");
+        return "continue";
+      }
+      const target = cmd.arg ? USE_TARGETS[cmd.arg] : undefined;
+      if (!target) {
+        io.out("Usage: /use claude|groq|auto");
+      } else if (!app.providers.includes(target)) {
+        io.out(`${PROVIDER_NAMES[target]} is not enabled (its API key is not set).`);
+      } else {
+        state.only = target;
+        io.out(`Using ${PROVIDER_NAMES[target]} only. /use auto restores fallback.`);
+      }
+      return "continue";
+    }
+    default:
+      io.out(`Unknown command: /${cmd.name} (try /help)`);
+      return "continue";
+  }
+}
+
+/** Handle one REPL line. Never throws for model failures; prints them instead. */
+export async function processLine(app: App, state: CliState, line: string, io: CliIO, signal?: AbortSignal): Promise<"continue" | "exit"> {
+  const input = parseInput(line);
+  if (input.type === "empty") return "continue";
+  if (input.type === "command") return runCommand(app, state, input, io);
+  try {
+    const r = await app.orchestrator.handle(state.session, input.text, {
+      ...(signal ? { signal } : {}),
+      ...(state.only ? { onlyProvider: state.only } : {}),
+    });
+    if (r.text) io.out(r.text);
+    for (const n of r.notices) io.out(`! ${n}`);
+    io.out(formatFooter(r));
+  } catch (e) {
+    if (e instanceof ModelError && e.kind === "CANCELLED") io.err("Cancelled.");
+    else io.err(app.logger.redact(formatError(e, app.config.logLevel === "debug")));
+  }
+  return "continue";
+}

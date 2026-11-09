@@ -1,0 +1,96 @@
+import readline from "node:readline";
+import { createApp, type App } from "../app.ts";
+import { ConfigError, loadConfig, type Config } from "../config/index.ts";
+import { ModelError } from "../orchestrator.ts";
+import { formatError, formatFooter, parseInput, processLine, runCommand, startupLine, type CliIO, type CliState } from "./commands.ts";
+
+export interface MainDeps extends CliIO {
+  env: Record<string, string | undefined>;
+  makeApp?: (config: Config) => App;
+}
+
+/** Returns the process exit code: 0 success, 1 config/model failure, 130 cancelled. */
+export async function main(argv: string[], deps: MainDeps): Promise<number> {
+  let config: Config;
+  try {
+    config = loadConfig(deps.env);
+  } catch (e) {
+    if (!(e instanceof ConfigError)) throw e;
+    deps.err(e.message);
+    deps.err("Copy .env.example to .env and fill in at least one key.");
+    return 1;
+  }
+  const app = (deps.makeApp ?? ((c: Config) => createApp(c)))(config);
+  const io: CliIO = { out: deps.out, err: deps.err };
+  for (const w of config.warnings) io.err(`! ${w}`);
+
+  const text = argv.join(" ").trim();
+  return text ? oneShot(app, text, io) : repl(app, io);
+}
+
+async function oneShot(app: App, text: string, io: CliIO): Promise<number> {
+  const input = parseInput(text);
+  const state: CliState = { session: app.orchestrator.createSession() };
+  if (input.type === "command") {
+    runCommand(app, state, input, io);
+    return 0;
+  }
+  const ac = new AbortController();
+  const onSigint = () => ac.abort();
+  process.once("SIGINT", onSigint);
+  try {
+    const r = await app.orchestrator.handle(state.session, text, { signal: ac.signal });
+    // stdout carries only the answer, so one-shot output can be piped; the rest goes to stderr.
+    if (r.text) io.out(r.text);
+    for (const n of r.notices) io.err(`! ${n}`);
+    io.err(formatFooter(r));
+    return 0;
+  } catch (e) {
+    if (e instanceof ModelError && e.kind === "CANCELLED") {
+      io.err("Cancelled.");
+      return 130;
+    }
+    io.err(app.logger.redact(formatError(e, app.config.logLevel === "debug")));
+    return 1;
+  } finally {
+    process.off("SIGINT", onSigint);
+  }
+}
+
+export async function repl(
+  app: App,
+  io: CliIO,
+  input: NodeJS.ReadableStream = process.stdin,
+  output: NodeJS.WritableStream = process.stdout,
+): Promise<number> {
+  const terminal = Boolean((input as { isTTY?: boolean }).isTTY);
+  const rl = readline.createInterface({ input, output, terminal });
+  const state: CliState = { session: app.orchestrator.createSession() };
+  let inFlight: AbortController | null = null;
+  // Input can end (EOF, piped input) while a reply is in flight; buffered lines are still
+  // delivered by the iterator, but prompting a closed interface throws.
+  let closed = false;
+  rl.on("close", () => (closed = true));
+
+  // Ctrl+C: cancel the reply in progress; at the prompt, quit.
+  rl.on("SIGINT", () => {
+    if (inFlight) inFlight.abort();
+    else rl.close();
+  });
+
+  io.out(startupLine(app));
+  rl.setPrompt("impex> ");
+  rl.prompt();
+  try {
+    for await (const line of rl) {
+      inFlight = new AbortController();
+      const next = await processLine(app, state, line, io, inFlight.signal);
+      inFlight = null;
+      if (next === "exit") break;
+      if (!closed) rl.prompt();
+    }
+  } finally {
+    rl.close();
+  }
+  return 0;
+}

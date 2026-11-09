@@ -2,6 +2,11 @@ import { randomUUID } from "node:crypto";
 import type { Router } from "./models/router.ts";
 import type { Attempt, ChatMessage, ModelResponse, ProviderId, StopReason, TokenCounts } from "./models/types.ts";
 
+// The orchestrator is the public surface for interfaces (CLI, later WhatsApp/email):
+// they import model-layer types from here, never from models/ directly.
+export { ModelError } from "./models/errors.ts";
+export type { ProviderId } from "./models/types.ts";
+
 // Static on purpose: no timestamps or per-session data, so the prompt cache stays valid.
 export const SYSTEM_PROMPT = `You are IMPEX (Intelligent Model for Process EXecution), the personal AI agent of Michael Haber. Motto: "You dream. IMPEX builds."
 
