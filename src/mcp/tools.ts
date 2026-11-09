@@ -5,12 +5,15 @@ import type { McpClient, McpServerConfig, McpToolInfo } from "./client.ts";
 const safe = (s: string) => s.replace(/[^a-zA-Z0-9_-]/g, "_");
 
 /**
- * Risk of an MCP tool: the server config wins; otherwise a tool that declares readOnlyHint is
- * read-only, and anything else is treated as consequential (asks first). Unknown = careful.
+ * Risk of an MCP tool. Server annotations are untrusted (MCP spec), so by default every tool is
+ * consequential (asks first). The config can mark tools read-only by name (readOnlyTools), trust
+ * the server's readOnlyHint (trustAnnotations), or set one risk for the whole server.
  */
 function riskOf(info: McpToolInfo, cfg: McpServerConfig): Risk {
   if (cfg.risk) return cfg.risk;
-  return info.annotations?.readOnlyHint === true ? "read_only" : "consequential";
+  if (cfg.readOnlyTools?.includes(info.name)) return "read_only";
+  if (cfg.trustAnnotations && info.annotations?.readOnlyHint === true) return "read_only";
+  return "consequential";
 }
 
 export async function mcpTools(server: string, client: McpClient, cfg: McpServerConfig): Promise<Tool<Record<string, unknown>>[]> {
@@ -22,6 +25,7 @@ export async function mcpTools(server: string, client: McpClient, cfg: McpServer
       name: `${safe(server)}__${safe(info.name)}`.slice(0, 64),
       description: `[MCP: ${server}] ${info.description ?? info.annotations?.title ?? info.name}`.slice(0, 1024),
       risk: riskOf(info, cfg),
+      untrustedOutput: true,
       // The server validates arguments against its own schema; we only require an object.
       input: z.record(z.string(), z.unknown()),
       jsonSchema: info.inputSchema ?? { type: "object", properties: {} },

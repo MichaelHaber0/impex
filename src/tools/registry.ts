@@ -17,6 +17,12 @@ export interface Tool<I = unknown> {
   input: z.ZodType<I>;
   /** JSON Schema to show the model instead of one derived from `input` (e.g. an MCP server's own schema). */
   jsonSchema?: Record<string, unknown>;
+  /** Raise the risk for particular inputs (e.g. a memory write that is a standing instruction). */
+  riskFor?(input: I): Risk;
+  /** Output may contain text written by third parties (web pages, MCP servers): taints the task. */
+  untrustedOutput?: boolean;
+  /** Once the task is tainted, ask before running with this input (e.g. a URL that carries data out). */
+  askWhenTainted?(input: I): boolean;
   run(input: I, ctx: ToolContext): Promise<string>;
 }
 
@@ -29,7 +35,7 @@ export interface ToolRegistry {
   specs(): ToolSpec[];
   get(name: string): Tool | undefined;
   /** Check the call's input without running it (used before asking for approval). */
-  validate(call: ToolCall): { ok: true } | { ok: false; error: string };
+  validate(call: ToolCall): { ok: true; input: unknown } | { ok: false; error: string };
   execute(call: ToolCall, ctx: ToolContext): Promise<ToolResult>;
   /** Register more tools later (e.g. from MCP servers connected after startup). */
   add(tools: Tool<any>[]): void;
@@ -78,7 +84,7 @@ export function createToolRegistry(tools: Tool<any>[]): ToolRegistry {
     get: (name) => map.get(name),
     validate(call) {
       const p = parse(call);
-      return p.ok ? { ok: true } : { ok: false, error: p.error };
+      return p.ok ? { ok: true, input: p.data } : { ok: false, error: p.error };
     },
     async execute(call, ctx) {
       const p = parse(call);

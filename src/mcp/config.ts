@@ -11,6 +11,8 @@ const server = z
     cwd: z.string().optional(),
     risk: z.enum(["read_only", "reversible", "consequential"]).optional(),
     allowedTools: z.array(z.string()).optional(),
+    readOnlyTools: z.array(z.string()).optional(),
+    trustAnnotations: z.boolean().optional(),
   })
   .strict();
 
@@ -43,6 +45,8 @@ export function loadMcpConfig(path: string, env: Record<string, string | undefin
     if (cfg.cwd) c.cwd = cfg.cwd;
     if (cfg.risk) c.risk = cfg.risk;
     if (cfg.allowedTools) c.allowedTools = cfg.allowedTools;
+    if (cfg.readOnlyTools) c.readOnlyTools = cfg.readOnlyTools;
+    if (cfg.trustAnnotations !== undefined) c.trustAnnotations = cfg.trustAnnotations;
     if (cfg.env) c.env = Object.fromEntries(Object.entries(cfg.env).map(([k, v]) => [k, expand(v, env)]));
     out[name] = c;
   }

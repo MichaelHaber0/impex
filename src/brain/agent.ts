@@ -125,6 +125,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
   };
 
   let last: ModelResponse | undefined;
+  let tainted = false; // set once a tool returns third-party text (web, MCP)
   try {
     for (;;) {
       if (signal.aborted) throw new ModelError("CANCELLED", "Cancelled.");
@@ -173,14 +174,15 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
       newMessages.push(assistant);
       for (const call of r.toolCalls) {
         const tool = opts.tools.get(call.name);
-        const verdict = tool ? checkTool(tool, opts.grants) : { decision: "allow" as const }; // unknown tools fail in execute()
+        const valid = opts.tools.validate(call); // never ask Michael about a call that can't run
+        const verdict = tool && valid.ok ? checkTool(tool, opts.grants, { input: valid.input, tainted }) : { decision: "allow" as const };
         const t0 = now();
         let approved: boolean | undefined;
         let result: { text: string; isError: boolean };
-        if (verdict.decision === "ask" && tool) {
-          const valid = opts.tools.validate(call); // never ask Michael about a call that can't run
-          if (!valid.ok) result = { text: valid.error, isError: true };
-          else if (!opts.approve) result = { text: `Denied: ${verdict.reason} No approval channel is available here.`, isError: true };
+        if (!valid.ok) {
+          result = { text: valid.error, isError: true };
+        } else if (verdict.decision === "ask" && tool) {
+          if (!opts.approve) result = { text: `Denied: ${verdict.reason} No approval channel is available here.`, isError: true };
           else {
             approved = await opts.approve({ tool: call.name, input: call.input, risk: tool.risk, reason: verdict.reason });
             if (signal.aborted) throw new ModelError("CANCELLED", "Cancelled.");
@@ -199,6 +201,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
           output: result.text.slice(0, 500), latencyMs: now() - t0,
         };
         record.steps.push(step);
+        if (tool?.untrustedOutput && approved !== false && valid.ok) tainted = true;
         opts.logger.info("tool_call", { tool: call.name, ok: step.ok, denied: step.denied, latencyMs: step.latencyMs });
         opts.onStep?.(step);
         newMessages.push({ role: "tool", text: result.text, toolCallId: call.id, ...(result.isError ? { isError: true } : {}) });

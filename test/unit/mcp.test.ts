@@ -38,11 +38,17 @@ test("a tool call can be cancelled", async (t) => {
   await assert.rejects(client.callTool("slow", {}, ac.signal), /cancelled/i);
 });
 
-test("MCP tools: prefixed names, server schema, risk from annotations or config, allowlist", async (t) => {
+test("MCP tools: prefixed names, server schema, risk, allowlist", async (t) => {
   const client = await McpClient.connect("fake", cfg(), { timeoutMs: 5000 });
   t.after(() => client.close());
   const tools = await mcpTools("fake", client, { ...cfg(), allowedTools: ["echo", "delete_thing"] });
-  assert.deepEqual(tools.map((x) => [x.name, x.risk]), [["fake__echo", "read_only"], ["fake__delete_thing", "consequential"]]);
+  // Annotations are untrusted by default: everything asks unless the config says otherwise.
+  assert.deepEqual(tools.map((x) => [x.name, x.risk]), [["fake__echo", "consequential"], ["fake__delete_thing", "consequential"]]);
+  assert.ok(tools.every((x) => x.untrustedOutput));
+  const trusting = await mcpTools("fake", client, { ...cfg(), allowedTools: ["echo", "delete_thing"], trustAnnotations: true });
+  assert.deepEqual(trusting.map((x) => x.risk), ["read_only", "consequential"]);
+  const listed = await mcpTools("fake", client, { ...cfg(), allowedTools: ["echo", "delete_thing"], readOnlyTools: ["echo"] });
+  assert.deepEqual(listed.map((x) => x.risk), ["read_only", "consequential"]);
 
   const reg = createToolRegistry(tools);
   const spec = reg.specs().find((s) => s.name === "fake__echo");
@@ -82,4 +88,17 @@ test("connectMcp registers tools from configured servers and reports failures", 
   assert.equal(status.failed.length, 1);
   assert.match(status.failed[0]?.error ?? "", /dead/);
   assert.ok(app.tools.specs().some((s) => s.name === "fake__echo"));
+});
+
+test("MCP servers do not inherit IMPEX secrets from the environment", async (t) => {
+  process.env.ANTHROPIC_API_KEY = "sk-ant-should-not-leak";
+  process.env.IMPEX_API_TOKEN = "token-should-not-leak-0123456789";
+  t.after(() => { delete process.env.ANTHROPIC_API_KEY; delete process.env.IMPEX_API_TOKEN; });
+  const client = await McpClient.connect("fake", cfg({ ALLOWED: "yes" }), { timeoutMs: 5000 });
+  t.after(() => client.close());
+  const env = JSON.parse((await client.callTool("env", {}, ctx.signal)).text) as Record<string, string>;
+  assert.equal(env.ANTHROPIC_API_KEY, undefined);
+  assert.equal(env.IMPEX_API_TOKEN, undefined);
+  assert.equal(env.ALLOWED, "yes");
+  assert.ok(env.PATH || env.Path, "PATH is kept so servers can find their tools");
 });

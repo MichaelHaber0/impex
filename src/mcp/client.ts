@@ -13,6 +13,8 @@ export interface McpServerConfig {
   cwd?: string;
   risk?: "read_only" | "reversible" | "consequential";
   allowedTools?: string[];
+  readOnlyTools?: string[];
+  trustAnnotations?: boolean;
 }
 
 export interface McpToolInfo {
@@ -32,6 +34,16 @@ interface RpcMessage {
   method?: string;
   result?: unknown;
   error?: { code: number; message: string };
+}
+
+// MCP servers are third-party code: they get only what they need to run, never IMPEX's keys or
+// token (READ.md §7). Server-specific secrets go in that server's "env" in impex.mcp.json.
+const PASS_THROUGH = /^(PATH|PATHEXT|SYSTEMROOT|SYSTEMDRIVE|WINDIR|COMSPEC|TEMP|TMP|TMPDIR|HOME|USERPROFILE|USERNAME|USER|APPDATA|LOCALAPPDATA|PROGRAMDATA|PROGRAMFILES|PROGRAMFILES\(X86\)|COMMONPROGRAMFILES|LANG|LC_ALL|TERM|SHELL|NUMBER_OF_PROCESSORS|PROCESSOR_ARCHITECTURE|OS|NODE_EXTRA_CA_CERTS|NPM_CONFIG_.*|HTTPS?_PROXY|NO_PROXY)$/i;
+
+export function baseEnv(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(env)) if (v !== undefined && PASS_THROUGH.test(k)) out[k] = v;
+  return out;
 }
 
 export class McpClient {
@@ -62,7 +74,7 @@ export class McpClient {
   static async connect(name: string, cfg: McpServerConfig, opts: { timeoutMs: number }): Promise<McpClient> {
     const child = spawn(cfg.command, cfg.args ?? [], {
       cwd: cfg.cwd,
-      env: { ...process.env, ...cfg.env },
+      env: { ...baseEnv(), ...cfg.env },
       stdio: ["pipe", "pipe", "pipe"],
       // On Windows, commands like "npx" are .cmd shims that need a shell.
       shell: process.platform === "win32" && !/\.(exe|com)$/i.test(cfg.command) && !cfg.command.includes("\\"),

@@ -292,6 +292,6 @@ test("main connects MCP servers from IMPEX_MCP_CONFIG and shows their tools", as
   (deps.env as Record<string, string>).IMPEX_MCP_CONFIG = file;
   assert.equal(await main(["/tools"], deps), 0);
   assert.match(o.text(), /MCP: fake \(4 tools\)/);
-  assert.match(o.text(), /fake__echo\s+read-only/);
+  assert.match(o.text(), /fake__echo\s+consequential \(asks first\)/); // server annotations are untrusted by default
   assert.match(o.text(), /fake__delete_thing\s+consequential \(asks first\)/);
 });

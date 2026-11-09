@@ -36,6 +36,8 @@ rl.on("line", (line) => {
       if (name === "echo") return reply({ content: [{ type: "text", text: `echo: ${args.text}` }] });
       if (name === "delete_thing") return reply({ content: [{ type: "text", text: `deleted ${args.id}` }] });
       if (name === "fail") return reply({ content: [{ type: "text", text: "it broke" }], isError: true });
+      if (name === "env") return reply({ content: [{ type: "text", text: JSON.stringify(process.env) }] });
+      if (name === "argv") return reply({ content: [{ type: "text", text: JSON.stringify(process.argv.slice(2)) }] });
       if (name === "slow") return setTimeout(() => reply({ content: [{ type: "text", text: "late" }] }), 5000);
       return send({ id: msg.id, error: { code: -32602, message: `Unknown tool ${name}` } });
     }

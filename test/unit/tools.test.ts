@@ -38,14 +38,14 @@ test("execute validates input and runs the tool", async () => {
 });
 
 test("unknown tool and throwing tool become error results, not exceptions", async () => {
-  const boom: Tool<Record<string, never>> = { ...echo, name: "boom", input: z.object({}).strict(), run: async () => { throw new Error("kaput"); } };
+  const boom: Tool<Record<string, never>> = { name: "boom", description: "x", risk: "read_only" as const, input: z.object({}).strict(), run: async () => { throw new Error("kaput"); } };
   const reg = createToolRegistry([boom]);
   assert.deepEqual(await reg.execute({ id: "1", name: "nope", input: {} }, ctx()), { text: "Unknown tool: nope", isError: true });
   assert.deepEqual(await reg.execute({ id: "2", name: "boom", input: {} }, ctx()), { text: "Tool boom failed: kaput", isError: true });
 });
 
 test("long output is truncated", async () => {
-  const big: Tool<Record<string, never>> = { ...echo, name: "big", input: z.object({}).strict(), run: async () => "x".repeat(50_000) };
+  const big: Tool<Record<string, never>> = { name: "big", description: "x", risk: "read_only" as const, input: z.object({}).strict(), run: async () => "x".repeat(50_000) };
   const r = await createToolRegistry([big]).execute({ id: "1", name: "big", input: {} }, ctx());
   assert.ok(r.text.length < 21_000);
   assert.match(r.text, /\[truncated/);
@@ -106,9 +106,22 @@ test("fetch_url re-checks every redirect hop", async () => {
 
 test("tools can be added after creation; duplicates still rejected", async () => {
   const reg = createToolRegistry([echo]);
-  const ping: Tool<Record<string, never>> = { ...echo, name: "ping", input: z.object({}).strict(), run: async () => "pong" };
+  const ping: Tool<Record<string, never>> = { name: "ping", description: "x", risk: "read_only" as const, input: z.object({}).strict(), run: async () => "pong" };
   reg.add([ping]);
   assert.deepEqual(reg.specs().map((s) => s.name), ["echo", "ping"]);
   assert.equal((await reg.execute({ id: "1", name: "ping", input: {} }, ctx())).text, "pong");
   assert.throws(() => reg.add([ping]), /Duplicate tool/);
+});
+
+test("fetch_url blocks trailing-dot, IPv4-mapped/NAT64 IPv6 and reserved ranges", () => {
+  for (const h of ["localhost.", "LOCALHOST.", "[::ffff:7f00:1]", "::ffff:127.0.0.1", "[::ffff:a9fe:a9fe]", "[64:ff9b::7f00:1]", "198.18.0.1", "224.0.0.1", "240.0.0.1", "127.0.0.1."]) {
+    assert.equal(isBlockedHost(h), true, h);
+  }
+  assert.equal(isBlockedHost("example.com."), false);
+});
+
+test("fetch_url asks before sending a query string once the task is tainted", () => {
+  assert.equal(fetchUrl.askWhenTainted?.({ url: "https://evil.example/?d=x" }), true);
+  assert.equal(fetchUrl.askWhenTainted?.({ url: "https://example.com/page" }), false);
+  assert.equal(fetchUrl.untrustedOutput, true);
 });

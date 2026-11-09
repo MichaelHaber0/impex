@@ -19,6 +19,8 @@ export function memoryTools(store: MemoryStore): Tool<any>[] {
       "Save something worth knowing in future sessions: a stable fact about Michael, a preference, or a standing instruction. " +
       "Do not store one-off details, secrets, passwords or API keys. To correct a memory, pass its id in `replaces`.",
     risk: "reversible",
+    // A standing instruction changes every future prompt: always ask.
+    riskFor: (i) => (i.kind === "instruction" ? "consequential" : "reversible"),
     input: rememberInput,
     async run({ text, kind = "fact", replaces }) {
       if (replaces) {

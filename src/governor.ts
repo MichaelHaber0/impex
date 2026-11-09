@@ -2,13 +2,33 @@
 // - read_only: runs.
 // - reversible: runs when granted (e.g. IMPEX's own memory tools); otherwise asks.
 // - consequential (sends, deletes, payments): always asks, even if "granted".
-// "ask" becomes a deny when the interface has no way to ask (e.g. one-shot mode).
-import type { Risk } from "./tools/registry.ts";
+// - Tainted task (third-party web/MCP text has been read): grants are suspended, and tools may ask
+//   for risky inputs (askWhenTainted). Injected text must not act on Michael's behalf.
+// "ask" becomes a deny when the interface has no way to ask (one-shot mode, HTTP API).
+import type { Risk, Tool } from "./tools/registry.ts";
 
 export type Verdict = { decision: "allow" } | { decision: "ask"; reason: string };
 
-export function checkTool(tool: { name: string; risk: Risk }, grants: ReadonlySet<string> = new Set()): Verdict {
-  if (tool.risk === "read_only") return { decision: "allow" };
-  if (tool.risk === "reversible" && grants.has(tool.name)) return { decision: "allow" };
-  return { decision: "ask", reason: `${tool.name} is a ${tool.risk} action and needs explicit approval.` };
+type Checkable = Pick<Tool<any>, "name" | "risk" | "riskFor" | "askWhenTainted">;
+
+export function checkTool(
+  tool: Checkable,
+  grants: ReadonlySet<string> = new Set(),
+  ctx: { input?: unknown; tainted?: boolean } = {},
+): Verdict {
+  let risk: Risk = tool.risk;
+  try {
+    if (tool.riskFor && ctx.input !== undefined) risk = tool.riskFor(ctx.input);
+  } catch {
+    risk = "consequential";
+  }
+  if (ctx.tainted && ctx.input !== undefined && tool.askWhenTainted?.(ctx.input)) {
+    return { decision: "ask", reason: `${tool.name} would send data to a place chosen after reading untrusted content, so it needs explicit approval.` };
+  }
+  if (risk === "read_only") return { decision: "allow" };
+  if (risk === "reversible" && grants.has(tool.name) && !ctx.tainted) return { decision: "allow" };
+  const reason = ctx.tainted && risk === "reversible"
+    ? `${tool.name} changes stored data after untrusted content was read in this task, so it needs explicit approval.`
+    : `${tool.name} is a ${risk} action and needs explicit approval.`;
+  return { decision: "ask", reason };
 }
