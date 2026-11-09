@@ -87,12 +87,12 @@ test("htmlToText decodes entities and collapses whitespace", () => {
   assert.equal(htmlToText("<p>a&nbsp;&lt;b&gt;</p>\n\n  <div>c</div>"), "a <b> c");
 });
 
-test("governor allows read-only tools and denies the rest until approvals exist", () => {
+test("governor allows read-only tools and asks for the rest", () => {
   assert.deepEqual(checkTool({ name: "t", risk: "read_only" }), { decision: "allow" });
   for (const risk of ["reversible", "consequential"] as const) {
     const v = checkTool({ name: "send_email", risk });
-    assert.equal(v.decision, "deny");
-    assert.match(v.decision === "deny" ? v.reason : "", /approval/);
+    assert.equal(v.decision, "ask");
+    assert.match(v.decision === "ask" ? v.reason : "", /approval/);
   }
 });
 

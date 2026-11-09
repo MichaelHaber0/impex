@@ -1,5 +1,5 @@
 import type { App } from "../app.ts";
-import { ModelError, PROVIDER_NAMES, type ProviderId, type Reply, type Session, type StepRecord } from "../orchestrator.ts";
+import { ModelError, PROVIDER_NAMES, type ProviderId, type Reply, type Session, type StepRecord, type ApprovalRequest } from "../orchestrator.ts";
 
 export interface CliState {
   session: Session;
@@ -55,7 +55,7 @@ export function formatFooter(r: Reply): string {
 export function formatStep(s: StepRecord): string {
   const input = JSON.stringify(s.input) ?? "";
   const shown = input.length > 80 ? `${input.slice(0, 77)}...` : input;
-  const outcome = s.denied ? "denied" : s.ok ? "ok" : `error: ${s.output.split("\n")[0]?.slice(0, 100)}`;
+  const outcome = s.denied ? (s.approved === false ? "declined" : "denied") : s.approved ? "approved" : s.ok ? "ok" : `error: ${s.output.split("\n")[0]?.slice(0, 100)}`;
   return `  > ${s.tool} ${shown} ${outcome} ${(s.latencyMs / 1000).toFixed(1)}s`;
 }
 
@@ -146,7 +146,14 @@ export function runCommand(app: App, state: CliState, cmd: { name: string; arg?:
 }
 
 /** Handle one REPL line. Never throws for model failures; prints them instead. */
-export async function processLine(app: App, state: CliState, line: string, io: CliIO, signal?: AbortSignal): Promise<"continue" | "exit"> {
+export async function processLine(
+  app: App,
+  state: CliState,
+  line: string,
+  io: CliIO,
+  signal?: AbortSignal,
+  approve?: (req: ApprovalRequest) => Promise<boolean>,
+): Promise<"continue" | "exit"> {
   const input = parseInput(line);
   if (input.type === "empty") return "continue";
   if (input.type === "command") return runCommand(app, state, input, io);
@@ -155,6 +162,7 @@ export async function processLine(app: App, state: CliState, line: string, io: C
       ...(signal ? { signal } : {}),
       ...(state.only ? { onlyProvider: state.only } : {}),
       onStep: (s) => io.out(formatStep(s)),
+      ...(approve ? { approve } : {}),
     });
     if (r.text) io.out(r.text);
     for (const n of r.notices) io.out(`! ${n}`);

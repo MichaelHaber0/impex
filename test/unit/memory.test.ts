@@ -80,8 +80,8 @@ test("memory tools: remember, recall, forget", async () => {
   assert.equal(s.list().length, 0);
 });
 
-test("governor: reversible tools need a grant; consequential always denied", () => {
+test("governor: reversible tools run when granted; consequential always asks, even if granted", () => {
   assert.equal(checkTool({ name: "remember", risk: "reversible" }, new Set(["remember"])).decision, "allow");
-  assert.equal(checkTool({ name: "remember", risk: "reversible" }).decision, "deny");
-  assert.equal(checkTool({ name: "send_email", risk: "consequential" }, new Set(["send_email"])).decision, "deny");
+  assert.equal(checkTool({ name: "remember", risk: "reversible" }).decision, "ask");
+  assert.equal(checkTool({ name: "send_email", risk: "consequential" }, new Set(["send_email"])).decision, "ask");
 });

@@ -11,7 +11,7 @@ import { createOrchestrator, MEMORY_IN_PROMPT, type Orchestrator } from "./orche
 import { createMemoryStore, type MemoryStore } from "./memory/store.ts";
 import { memoryTools, MEMORY_TOOL_NAMES } from "./memory/tools.ts";
 import { createLogger, type Logger } from "./shared/logger.ts";
-import { createToolRegistry } from "./tools/registry.ts";
+import { createToolRegistry, type Tool } from "./tools/registry.ts";
 import { getDatetime } from "./tools/builtin/datetime.ts";
 import { fetchUrl } from "./tools/builtin/fetch-url.ts";
 import type { CatalogEntry, ProviderAdapter, ProviderId } from "./models/types.ts";
@@ -30,6 +30,7 @@ export interface AppOverrides {
   adapters?: ProviderAdapter[];
   now?: () => number;
   stderr?: { write(s: string): unknown };
+  extraTools?: Tool<any>[];
 }
 
 const GROQ_EFFORT: Record<Effort, GroqReasoningEffort> = { low: "low", medium: "medium", high: "high", xhigh: "high", max: "high" };
@@ -76,7 +77,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     now,
   });
   const memory = createMemoryStore(path.join(config.dataDir, "memory.json"), now);
-  const tools = createToolRegistry([getDatetime, fetchUrl, ...memoryTools(memory)]);
+  const tools = createToolRegistry([getDatetime, fetchUrl, ...memoryTools(memory), ...(overrides.extraTools ?? [])]);
   const orchestrator = createOrchestrator({
     router, tools, logger, maxTokens: config.maxTokens, limits: config.limits,
     tasksFile: path.join(config.dataDir, "tasks.jsonl"),

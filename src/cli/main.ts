@@ -1,7 +1,7 @@
 import readline from "node:readline";
 import { createApp, type App } from "../app.ts";
 import { ConfigError, loadConfig, type Config } from "../config/index.ts";
-import { ModelError } from "../orchestrator.ts";
+import { ModelError, type ApprovalRequest } from "../orchestrator.ts";
 import { COMMANDS, USAGE, formatError, formatFooter, formatStep, parseInput, processLine, runCommand, startupLine, type CliIO, type CliState } from "./commands.ts";
 
 export interface MainDeps extends CliIO {
@@ -87,8 +87,16 @@ export async function repl(
   rl.prompt();
   try {
     for await (const line of rl) {
-      inFlight = new AbortController();
-      const next = await processLine(app, state, line, io, inFlight.signal);
+      const ac = (inFlight = new AbortController());
+      // Consequential actions ask first (READ.md §7). Ctrl+C or end of input counts as "no".
+      const approve = (req: ApprovalRequest) =>
+        new Promise<boolean>((resolve) => {
+          if (closed || ac.signal.aborted) return resolve(false);
+          io.out(`  ? IMPEX wants to run ${req.tool} (${req.risk.replace("_", "-")}): ${JSON.stringify(req.input)}`);
+          ac.signal.addEventListener("abort", () => resolve(false), { once: true });
+          rl.question("    Allow? [y/N] ", { signal: ac.signal }, (answer) => resolve(/^\s*y(es)?\s*$/i.test(answer)));
+        });
+      const next = await processLine(app, state, line, io, ac.signal, approve);
       inFlight = null;
       if (next === "exit") break;
       if (!closed) rl.prompt();

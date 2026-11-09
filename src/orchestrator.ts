@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { runTask, PROVIDER_NAMES, type StepRecord, type TaskLimits, type TaskStatus } from "./brain/agent.ts";
+import { runTask, PROVIDER_NAMES, type ApprovalRequest, type StepRecord, type TaskLimits, type TaskStatus } from "./brain/agent.ts";
 import type { Router } from "./models/router.ts";
 import type { ChatMessage, ProviderId, StopReason, TokenCounts } from "./models/types.ts";
 import type { Logger } from "./shared/logger.ts";
@@ -9,7 +9,7 @@ import type { ToolRegistry } from "./tools/registry.ts";
 // they import model-layer types from here, never from models/ directly.
 export { ModelError } from "./models/errors.ts";
 export type { ProviderId } from "./models/types.ts";
-export type { StepRecord } from "./brain/agent.ts";
+export type { ApprovalRequest, StepRecord } from "./brain/agent.ts";
 export { PROVIDER_NAMES };
 
 // Static on purpose: no timestamps or per-session data, so the prompt cache stays valid.
@@ -49,6 +49,7 @@ export interface HandleOptions {
   signal?: AbortSignal;
   onlyProvider?: ProviderId;
   onStep?: (step: StepRecord) => void;
+  approve?: (req: ApprovalRequest) => Promise<boolean>;
 }
 
 export interface Orchestrator {
@@ -91,6 +92,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(h.signal ? { signal: h.signal } : {}),
           ...(h.onlyProvider ? { onlyProvider: h.onlyProvider } : {}),
           ...(h.onStep ? { onStep: h.onStep } : {}),
+          ...(h.approve ? { approve: h.approve } : {}),
         },
         session.messages,
         text,

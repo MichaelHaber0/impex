@@ -214,3 +214,61 @@ test("/memory lists memories or says there are none", async () => {
   await processLine(app, state, "/memory", o2.io);
   assert.match(o2.text(), /\[m_[0-9a-f]+\] \(preference\) Prefers short answers/);
 });
+
+test("REPL lines pass an approver to consequential tools", async () => {
+  const { z } = await import("zod");
+  const { loadConfig } = await import("../../src/config/index.ts");
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-cli-"));
+  const send = { name: "send_note", description: "Send a note", risk: "consequential" as const, input: z.object({ to: z.string() }).strict(), run: async ({ to }: { to: string }) => `note sent to ${to}` };
+  const anthropic = new FakeProvider("anthropic", [
+    { reply: "", stopReason: "tool_use", toolCalls: [{ id: "t1", name: "send_note", input: { to: "mom" } }] },
+    { reply: "Done." },
+  ]);
+  const app = createApp(loadConfig({ ANTHROPIC_API_KEY: FAKE_ANTHROPIC_KEY, IMPEX_DATA_DIR: dataDir }), {
+    adapters: [anthropic], extraTools: [send], stderr: { write: () => true },
+  });
+  const state: CliState = { session: app.orchestrator.createSession() };
+  const o = io();
+  const asked: string[] = [];
+  await processLine(app, state, "send mom a note", o.io, undefined, async (req) => (asked.push(req.tool), true));
+  assert.deepEqual(asked, ["send_note"]);
+  assert.equal(anthropic.calls[1]?.messages.at(-1)?.text, "note sent to mom");
+  assert.match(o.text(), /> send_note \{"to":"mom"\} approved/);
+});
+
+async function replWithApproval(answer: string) {
+  const { z } = await import("zod");
+  const { loadConfig } = await import("../../src/config/index.ts");
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-repl-"));
+  let ran = false;
+  const send = { name: "send_note", description: "Send a note", risk: "consequential" as const, input: z.object({ to: z.string() }).strict(), run: async () => ((ran = true), "sent") };
+  const anthropic = new FakeProvider("anthropic", [
+    { reply: "", stopReason: "tool_use", toolCalls: [{ id: "t1", name: "send_note", input: { to: "mom" } }] },
+    { reply: "Finished." },
+  ]);
+  const app = createApp(loadConfig({ ANTHROPIC_API_KEY: FAKE_ANTHROPIC_KEY, IMPEX_DATA_DIR: dataDir }), { adapters: [anthropic], extraTools: [send], stderr: { write: () => true } });
+  const input = new PassThrough();
+  const o = io();
+  const asked = new Promise<void>((resolve) => {
+    o.io.out = (s: string) => (o.out.push(s), s.includes("? IMPEX wants to run send_note") && resolve());
+  });
+  const done = repl(app, o.io, input, new PassThrough());
+  input.write("send mom a note\n");
+  await asked;
+  input.write(`${answer}\n`);
+  input.end();
+  assert.equal(await done, 0);
+  return { ran, text: o.text() };
+}
+
+test("REPL approval: 'y' runs the action", async () => {
+  const r = await replWithApproval("y");
+  assert.equal(r.ran, true);
+  assert.match(r.text, /send_note \{"to":"mom"\} approved/);
+});
+
+test("REPL approval: anything else declines", async () => {
+  const r = await replWithApproval("nope");
+  assert.equal(r.ran, false);
+  assert.match(r.text, /send_note \{"to":"mom"\} declined/);
+});

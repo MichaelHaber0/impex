@@ -8,7 +8,7 @@ import { ModelError } from "../models/errors.ts";
 import type { Router } from "../models/router.ts";
 import type { ChatMessage, ModelResponse, ProviderId, StopReason, TokenCounts } from "../models/types.ts";
 import type { Logger } from "../shared/logger.ts";
-import type { ToolRegistry } from "../tools/registry.ts";
+import type { Risk, ToolRegistry } from "../tools/registry.ts";
 
 export const PROVIDER_NAMES: Record<ProviderId, string> = { anthropic: "Claude", groq: "Groq" };
 
@@ -18,11 +18,19 @@ export interface TaskLimits {
   maxCostUsd: number;
 }
 
+export interface ApprovalRequest {
+  tool: string;
+  input: unknown;
+  risk: Risk;
+  reason: string;
+}
+
 export interface StepRecord {
   tool: string;
   input: unknown;
   ok: boolean;
   denied?: boolean;
+  approved?: boolean; // set when Michael was asked
   output: string; // first 500 characters
   latencyMs: number;
 }
@@ -55,6 +63,7 @@ export interface TaskOptions {
   signal?: AbortSignal;
   onlyProvider?: ProviderId;
   grants?: ReadonlySet<string>; // reversible tools allowed without asking
+  approve?: (req: ApprovalRequest) => Promise<boolean>; // the interface asks Michael
   onStep?: (step: StepRecord) => void;
   now?: () => number;
   fetch?: typeof globalThis.fetch;
@@ -166,12 +175,27 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         const tool = opts.tools.get(call.name);
         const verdict = tool ? checkTool(tool, opts.grants) : { decision: "allow" as const }; // unknown tools fail in execute()
         const t0 = now();
-        const result = verdict.decision === "deny"
-          ? { text: `Denied: ${verdict.reason}`, isError: true }
-          : await opts.tools.execute(call, toolCtx);
+        let approved: boolean | undefined;
+        let result: { text: string; isError: boolean };
+        if (verdict.decision === "ask" && tool) {
+          const valid = opts.tools.validate(call); // never ask Michael about a call that can't run
+          if (!valid.ok) result = { text: valid.error, isError: true };
+          else if (!opts.approve) result = { text: `Denied: ${verdict.reason} No approval channel is available here.`, isError: true };
+          else {
+            approved = await opts.approve({ tool: call.name, input: call.input, risk: tool.risk, reason: verdict.reason });
+            if (signal.aborted) throw new ModelError("CANCELLED", "Cancelled.");
+            result = approved
+              ? await opts.tools.execute(call, toolCtx)
+              : { text: "Michael declined this action. Do not retry it; ask what he wants instead.", isError: true };
+          }
+        } else {
+          result = await opts.tools.execute(call, toolCtx);
+        }
+        const denied = verdict.decision === "ask" && approved !== true;
         const step: StepRecord = {
           tool: call.name, input: call.input, ok: !result.isError,
-          ...(verdict.decision === "deny" ? { denied: true } : {}),
+          ...(denied ? { denied: true } : {}),
+          ...(approved !== undefined ? { approved } : {}),
           output: result.text.slice(0, 500), latencyMs: now() - t0,
         };
         record.steps.push(step);

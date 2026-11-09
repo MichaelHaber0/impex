@@ -26,6 +26,8 @@ export interface ToolResult {
 export interface ToolRegistry {
   specs(): ToolSpec[];
   get(name: string): Tool | undefined;
+  /** Check the call's input without running it (used before asking for approval). */
+  validate(call: ToolCall): { ok: true } | { ok: false; error: string };
   execute(call: ToolCall, ctx: ToolContext): Promise<ToolResult>;
 }
 
@@ -51,17 +53,27 @@ export function createToolRegistry(tools: Tool<any>[]): ToolRegistry {
   }
   const specs = [...map.values()].map((t) => ({ name: t.name, description: t.description, inputSchema: jsonSchema(t.input) }));
 
+  function parse(call: ToolCall): { ok: true; tool: Tool; data: unknown } | { ok: false; error: string } {
+    const tool = map.get(call.name);
+    if (!tool) return { ok: false, error: `Unknown tool: ${call.name}` };
+    const parsed = tool.input.safeParse(call.input);
+    if (parsed.success) return { ok: true, tool, data: parsed.data };
+    const issues = parsed.error.issues.map((i) => `${i.path.join(".") || "(input)"}: ${i.message}`).join("; ");
+    return { ok: false, error: `Invalid input for ${tool.name}: ${issues}` };
+  }
+
   return {
     specs: () => specs,
     get: (name) => map.get(name),
+    validate(call) {
+      const p = parse(call);
+      return p.ok ? { ok: true } : { ok: false, error: p.error };
+    },
     async execute(call, ctx) {
-      const tool = map.get(call.name);
-      if (!tool) return { text: `Unknown tool: ${call.name}`, isError: true };
-      const parsed = tool.input.safeParse(call.input);
-      if (!parsed.success) {
-        const issues = parsed.error.issues.map((i) => `${i.path.join(".") || "(input)"}: ${i.message}`).join("; ");
-        return { text: `Invalid input for ${tool.name}: ${issues}`, isError: true };
-      }
+      const p = parse(call);
+      if (!p.ok) return { text: p.error, isError: true };
+      const { tool, data } = p;
+      const parsed = { data };
       try {
         return { text: truncate(await tool.run(parsed.data, ctx)), isError: false };
       } catch (e) {

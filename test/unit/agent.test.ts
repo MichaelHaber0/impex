@@ -68,7 +68,7 @@ test("runs tools until the model answers; returns new messages in order", async 
   assert.equal(anthropic.calls[0]?.tools?.length, 2);
 });
 
-test("consequential tools are denied by the governor and the model is told why", async () => {
+test("without an approval channel, consequential tools are denied and the model is told why", async () => {
   const { opts, anthropic, steps } = setup({
     anthropic: [
       { reply: "", stopReason: "tool_use", toolCalls: [call("t1", "send_email", { to: "a@b.c" })] },
@@ -140,4 +140,40 @@ test("task record is written with totals", async () => {
   assert.equal(rec.status, "done");
   assert.equal(rec.modelCalls, 1);
   assert.ok(rec.costUsd > 0);
+});
+
+test("approved consequential call runs; the approver sees tool, input and risk", async () => {
+  let ran = false;
+  const sendOk: Tool<{ to: string }> = { ...sendEmail, run: async ({ to }) => ((ran = true), `sent to ${to}`) };
+  const asked: string[] = [];
+  const { opts, anthropic } = setup({
+    anthropic: [{ reply: "", stopReason: "tool_use", toolCalls: [call("t1", "send_email", { to: "a@b.c" })] }, { reply: "Sent." }],
+  }, {
+    tools: createToolRegistry([lookup, sendOk]),
+    approve: async (req) => (asked.push(`${req.tool}:${JSON.stringify(req.input)}:${req.risk}`), true),
+  });
+  const r = await runTask(opts, history, "email a@b.c");
+  assert.equal(ran, true);
+  assert.deepEqual(asked, ['send_email:{"to":"a@b.c"}:consequential']);
+  assert.equal(anthropic.calls[1]?.messages.at(-1)?.text, "sent to a@b.c");
+  assert.equal(r.record.steps[0]?.approved, true);
+});
+
+test("declined consequential call does not run; the model is told Michael declined", async () => {
+  const { opts, anthropic } = setup({
+    anthropic: [{ reply: "", stopReason: "tool_use", toolCalls: [call("t1", "send_email", { to: "a@b.c" })] }, { reply: "OK, not sent." }],
+  }, { approve: async () => false });
+  const r = await runTask(opts, history, "email a@b.c");
+  assert.match(anthropic.calls[1]?.messages.at(-1)?.text ?? "", /declined/);
+  assert.equal(r.record.steps[0]?.approved, false);
+  assert.equal(r.record.steps[0]?.denied, true);
+});
+
+test("invalid input is rejected before asking for approval", async () => {
+  let asked = false;
+  const { opts } = setup({
+    anthropic: [{ reply: "", stopReason: "tool_use", toolCalls: [call("t1", "send_email", { wrong: 1 })] }, { reply: "oops" }],
+  }, { approve: async () => ((asked = true), true) });
+  await runTask(opts, history, "x");
+  assert.equal(asked, false);
 });
