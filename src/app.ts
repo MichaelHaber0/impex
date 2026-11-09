@@ -9,6 +9,9 @@ import { createRouter, type Router } from "./models/router.ts";
 import { createUsageTracker, type UsageTracker } from "./models/usage.ts";
 import { createOrchestrator, type Orchestrator } from "./orchestrator.ts";
 import { createLogger, type Logger } from "./shared/logger.ts";
+import { createToolRegistry } from "./tools/registry.ts";
+import { getDatetime } from "./tools/builtin/datetime.ts";
+import { fetchUrl } from "./tools/builtin/fetch-url.ts";
 import type { CatalogEntry, ProviderAdapter, ProviderId } from "./models/types.ts";
 
 export interface App {
@@ -69,7 +72,12 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     dailyBudgetUsd: config.dailyBudgetUsd,
     now,
   });
-  const orchestrator = createOrchestrator({ router, maxTokens: config.maxTokens });
+  const tools = createToolRegistry([getDatetime, fetchUrl]);
+  const orchestrator = createOrchestrator({
+    router, tools, logger, maxTokens: config.maxTokens, limits: config.limits,
+    tasksFile: path.join(config.dataDir, "tasks.jsonl"),
+    ...(overrides.now ? { now: overrides.now } : {}),
+  });
   logger.info("app_started", { providers: registry.ids(), claudeModel: config.claude.model, groqModel: config.groq.model });
   return { config, orchestrator, usage, router, logger, providers: registry.ids() };
 }

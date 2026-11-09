@@ -1,5 +1,5 @@
 import type { App } from "../app.ts";
-import { ModelError, PROVIDER_NAMES, type ProviderId, type Reply, type Session } from "../orchestrator.ts";
+import { ModelError, PROVIDER_NAMES, type ProviderId, type Reply, type Session, type StepRecord } from "../orchestrator.ts";
 
 export interface CliState {
   session: Session;
@@ -46,7 +46,16 @@ export function parseInput(line: string): Input {
 }
 
 export function formatFooter(r: Reply): string {
-  return `[${r.model} | ${r.tokens.input}->${r.tokens.output} tok | $${r.costUsd.toFixed(4)} | ${(r.latencyMs / 1000).toFixed(1)}s]`;
+  const tools = r.steps.length ? ` | ${r.steps.length} tool${r.steps.length === 1 ? "" : "s"}` : "";
+  return `[${r.model}${tools} | ${r.tokens.input}->${r.tokens.output} tok | $${r.costUsd.toFixed(4)} | ${(r.latencyMs / 1000).toFixed(1)}s]`;
+}
+
+/** One line per tool call, printed as it happens: `  > fetch_url {"url":"..."} ok 0.4s` */
+export function formatStep(s: StepRecord): string {
+  const input = JSON.stringify(s.input) ?? "";
+  const shown = input.length > 80 ? `${input.slice(0, 77)}...` : input;
+  const outcome = s.denied ? "denied" : s.ok ? "ok" : `error: ${s.output.split("\n")[0]?.slice(0, 100)}`;
+  return `  > ${s.tool} ${shown} ${outcome} ${(s.latencyMs / 1000).toFixed(1)}s`;
 }
 
 export function formatError(e: unknown, debug = false): string {
@@ -139,6 +148,7 @@ export async function processLine(app: App, state: CliState, line: string, io: C
     const r = await app.orchestrator.handle(state.session, input.text, {
       ...(signal ? { signal } : {}),
       ...(state.only ? { onlyProvider: state.only } : {}),
+      onStep: (s) => io.out(formatStep(s)),
     });
     if (r.text) io.out(r.text);
     for (const n of r.notices) io.out(`! ${n}`);

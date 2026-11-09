@@ -15,6 +15,7 @@ export interface Config {
   timeoutMs: number;
   dailyBudgetUsd: number;
   dataDir: string;
+  limits: { maxSteps: number; maxTimeMs: number; maxCostUsd: number };
   logLevel: LogLevel;
   warnings: string[];
 }
@@ -38,6 +39,9 @@ const FIELDS = {
   IMPEX_DAILY_BUDGET_USD: { schema: z.coerce.number().positive(), expected: "a number greater than 0" },
   IMPEX_DATA_DIR: { schema: z.string(), expected: "a directory path" },
   IMPEX_LOG_LEVEL: { schema: z.enum(LOG_LEVELS), expected: LOG_LEVELS.join(" | ") },
+  IMPEX_MAX_STEPS: { schema: int(1, 50), expected: "an integer from 1 to 50" },
+  IMPEX_TASK_TIMEOUT_MS: { schema: int(5_000, 3_600_000), expected: "an integer from 5000 to 3600000" },
+  IMPEX_TASK_BUDGET_USD: { schema: z.coerce.number().positive(), expected: "a number greater than 0" },
 } as const;
 
 type FieldName = keyof typeof FIELDS;
@@ -79,6 +83,9 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const dailyBudgetUsd = read("IMPEX_DAILY_BUDGET_USD", 5);
   const dataDir = read("IMPEX_DATA_DIR", "./data");
   const logLevel = read("IMPEX_LOG_LEVEL", "info");
+  const maxSteps = read("IMPEX_MAX_STEPS", 8);
+  const maxTimeMs = read("IMPEX_TASK_TIMEOUT_MS", 300_000);
+  const maxCostUsd = read("IMPEX_TASK_BUDGET_USD", 0.5);
 
   if (!findModel("anthropic", claudeModel)) {
     problems.push(`IMPEX_CLAUDE_MODEL: expected one of ${modelIds("anthropic").join(", ")}`);
@@ -107,6 +114,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     timeoutMs,
     dailyBudgetUsd,
     dataDir: path.resolve(dataDir),
+    limits: Object.freeze({ maxSteps, maxTimeMs, maxCostUsd }),
     logLevel,
     warnings: Object.freeze(warnings) as string[],
   });

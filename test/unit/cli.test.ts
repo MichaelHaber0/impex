@@ -19,7 +19,7 @@ function io() {
 
 const reply: Reply = {
   text: "hi", provider: "anthropic", model: "claude-opus-5-5", stopReason: "end",
-  tokens: { input: 120, output: 300, cacheRead: 0, cacheWrite: 0 }, costUsd: 0.00648, latencyMs: 2140, notices: [],
+  tokens: { input: 120, output: 300, cacheRead: 0, cacheWrite: 0 }, costUsd: 0.00648, latencyMs: 2140, notices: [], status: "done", steps: [],
 };
 
 test("formatFooter", () => {
@@ -184,4 +184,22 @@ test("main --help prints usage locally and makes no model call", async () => {
 test("main one-shot unknown command returns 1", async () => {
   const { deps } = mainDeps({});
   assert.equal(await main(["/foo"], deps), 1);
+});
+
+test("footer counts tool steps when there are any", () => {
+  const step = { tool: "get_datetime", input: {}, ok: true, output: "now", latencyMs: 3 };
+  assert.equal(formatFooter({ ...reply, steps: [step, step] }), "[claude-opus-5-5 | 2 tools | 120->300 tok | $0.0065 | 2.1s]");
+});
+
+test("tool steps are printed as they run, before the answer", async () => {
+  const { app, state } = cli({
+    anthropic: [
+      { reply: "", stopReason: "tool_use", toolCalls: [{ id: "t1", name: "get_datetime", input: { timezone: "UTC" } }] },
+      { reply: "It is 2am." },
+    ],
+  });
+  const o = io();
+  await processLine(app, state, "time?", o.io);
+  assert.match(o.out[0] ?? "", /^  > get_datetime \{"timezone":"UTC"\} ok/);
+  assert.equal(o.out[1], "It is 2am.");
 });

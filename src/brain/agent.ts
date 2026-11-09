@@ -151,10 +151,13 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
       };
 
       if (r.stopReason !== "tool_use" || !r.toolCalls?.length) {
-        // Final answer. Refused and empty turns stay out of history (Claude rejects empty assistant turns).
-        if (r.stopReason !== "refusal" && !isEmpty(r)) newMessages.push(assistant);
+        // Final answer. Refused and empty turns stay out of history (Claude rejects empty assistant
+        // turns); if nothing else happened in this task, leave the session untouched so the user can rephrase.
+        const keep = r.stopReason !== "refusal" && !isEmpty(r);
+        if (keep) newMessages.push(assistant);
+        const messages = keep || record.steps.length > 0 ? newMessages : [];
         finish("done");
-        return { text: r.text, messages: newMessages, record, notices, last: r, stopReason: r.stopReason, tokens, costUsd: record.costUsd, latencyMs: now() - started };
+        return { text: r.text, messages, record, notices, last: r, stopReason: r.stopReason, tokens, costUsd: record.costUsd, latencyMs: now() - started };
       }
 
       newMessages.push(assistant);

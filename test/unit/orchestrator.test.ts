@@ -91,3 +91,26 @@ test("empty reply is not added to the session and gets a notice", async () => {
   assert.ok(r.notices.includes("Groq returned an empty reply."));
   assert.equal(s.messages.length, 0);
 });
+
+test("tool steps run through the loop and are reported", async () => {
+  const { app } = testApp({
+    anthropic: [
+      { reply: "", stopReason: "tool_use", toolCalls: [{ id: "t1", name: "get_datetime", input: {} }] },
+      { reply: "It is late." },
+    ],
+  });
+  const s = app.orchestrator.createSession();
+  const seen: string[] = [];
+  const r = await app.orchestrator.handle(s, "what time is it?", { onStep: (st) => seen.push(st.tool) });
+  assert.equal(r.text, "It is late.");
+  assert.deepEqual(seen, ["get_datetime"]);
+  assert.equal(r.steps.length, 1);
+  assert.equal(r.status, "done");
+  assert.deepEqual(s.messages.map((m) => m.role), ["user", "assistant", "tool", "assistant"]);
+});
+
+test("system prompt lists the available tools and treats tool output as untrusted", () => {
+  assert.match(SYSTEM_PROMPT, /get_datetime/);
+  assert.match(SYSTEM_PROMPT, /fetch_url/);
+  assert.match(SYSTEM_PROMPT, /untrusted/);
+});
