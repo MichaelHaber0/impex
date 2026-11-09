@@ -60,6 +60,8 @@ export interface OutgoingMail {
 }
 
 export interface GmailClient {
+  /** Ids of matching messages, newest first: one API call per 100 (no per-message fetch). */
+  listIds(query: string, max: number, signal?: AbortSignal): Promise<string[]>;
   search(query: string, max: number, signal?: AbortSignal): Promise<MailSummary[]>;
   read(id: string, signal?: AbortSignal): Promise<Mail>;
   send(mail: OutgoingMail, signal?: AbortSignal): Promise<{ id: string; threadId: string }>;
@@ -132,17 +134,44 @@ function encodeWords(text: string): string {
   return chunks.map((c) => `=?UTF-8?B?${Buffer.from(c).toString("base64")}?=`).join("\r\n ");
 }
 
+/** Split an address list on commas that are not inside a quoted display name ("Doe, John" <j@x.com>). */
+function splitAddresses(value: string): string[] {
+  const parts: string[] = [];
+  let cur = "";
+  let quoted = false;
+  for (let i = 0; i < value.length; i++) {
+    const ch = value[i]!;
+    if (ch === "\\" && quoted && i + 1 < value.length) {
+      cur += ch + value[++i]!;
+      continue;
+    }
+    if (ch === '"') quoted = !quoted;
+    if (ch === "," && !quoted) {
+      parts.push(cur);
+      cur = "";
+    } else cur += ch;
+  }
+  parts.push(cur);
+  return parts.map((p) => p.trim()).filter(Boolean);
+}
+
+/** A display name as it may appear in a header: plain, quoted (ASCII specials) or encoded (non-ASCII). */
+function displayName(text: string): string {
+  if (!/^[\x20-\x7e]*$/.test(text)) return encodeWords(text);
+  return /[()<>[\]:;@\\,."]/.test(text) ? `"${text.replace(/(["\\])/g, "\\$1")}"` : text;
+}
 
 function addressList(name: string, value: string): string {
   noBreak(name, value);
-  return value.split(",").map((raw) => {
-    const a = raw.trim();
+  const list = splitAddresses(value);
+  if (!list.length) throw new Error(`${name}: no email address given.`);
+  return list.map((a) => {
     const named = a.match(/^(.*?)\s*<([^<>]+)>$/);
     const addr = named ? named[2]!.trim() : a;
     if (!isEmailAddress(addr)) throw new Error(`${name}: "${a}" is not an email address.`);
     if (!named) return addr;
-    const display = named[1]!.replace(/^"|"$/g, "").trim();
-    return display ? `${encodeWords(display)} <${addr}>` : addr;
+    const display = named[1]!.trim().replace(/^"([\s\S]*)"$/, "$1").replace(/\\(["\\])/g, "$1").trim();
+    return display ? `${displayName(display)} <${addr}>` : addr;
   }).join(", ");
 }
 
@@ -237,6 +266,19 @@ export function createGmailClient(creds: GmailCredentials, opts: GmailOptions = 
   const msgPath = (id: string) => `/messages/${encodeURIComponent(id)}`;
 
   return {
+    async listIds(query, max, signal) {
+      const ids: string[] = [];
+      let pageToken: string | undefined;
+      do {
+        const q = new URLSearchParams({ q: query, maxResults: String(Math.min(100, max - ids.length)) });
+        if (pageToken) q.set("pageToken", pageToken);
+        const page = await api<{ messages?: Array<{ id: string }>; nextPageToken?: string }>("list", "GET", "/messages", q, undefined, signal);
+        for (const m of page.messages ?? []) if (ids.length < max) ids.push(m.id);
+        pageToken = page.nextPageToken;
+      } while (pageToken && ids.length < max);
+      return ids;
+    },
+
     async search(query, max, signal) {
       const list = await api<{ messages?: Array<{ id: string }> }>("search", "GET", "/messages", new URLSearchParams({ q: query, maxResults: String(max) }), undefined, signal);
       const metaQuery = new URLSearchParams([["format", "metadata"], ["metadataHeaders", "From"], ["metadataHeaders", "Subject"], ["metadataHeaders", "Date"]]);

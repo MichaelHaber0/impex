@@ -25,7 +25,7 @@ import { getDatetime } from "./tools/builtin/datetime.ts";
 import { fetchUrl } from "./tools/builtin/fetch-url.ts";
 import { webSearch } from "./tools/builtin/web-search.ts";
 import { createGmailClient, type GmailClient } from "./email/gmail.ts";
-import { emailTools, EMAIL_GRANTED } from "./email/tools.ts";
+import { emailTools } from "./email/tools.ts";
 import type { CatalogEntry, ProviderAdapter, ProviderId } from "./models/types.ts";
 
 export interface App {
@@ -114,7 +114,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // Reversible tools that run without asking (until the task reads untrusted text). Consequential tools
   // always ask, whatever is listed here (governor).
   const grants: ReadonlySet<string> = new Set<string>(
-    [...MEMORY_TOOL_NAMES, ...SCHEDULE_GRANTED, ...(gmail ? EMAIL_GRANTED : []), ...config.grants.add].filter((t) => !config.grants.remove.includes(t)),
+    [...MEMORY_TOOL_NAMES, ...SCHEDULE_GRANTED, ...config.grants.add].filter((t) => !config.grants.remove.includes(t)),
   );
   const tasksFile = path.join(config.dataDir, "tasks.jsonl");
   const sessions = createSessionStore(path.join(config.dataDir, "sessions"), now);

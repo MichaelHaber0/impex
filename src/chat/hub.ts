@@ -47,6 +47,7 @@ interface ChatState {
   inbox: string[];
   waiter: ((text: string) => void) | undefined;
   running: Promise<void> | undefined;
+  approvals: Promise<unknown>; // tail of this chat's approval questions
 }
 
 function loadMap(file: string, warn: (detail: string) => void): Record<string, string> {
@@ -78,7 +79,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
   const chats = new Map<K, ChatState>();
   const stateOf = (chat: K): ChatState => {
     let s = chats.get(chat);
-    if (!s) chats.set(chat, (s = { inbox: [], waiter: undefined, running: undefined }));
+    if (!s) chats.set(chat, (s = { inbox: [], waiter: undefined, running: undefined, approvals: Promise.resolve() }));
     return s;
   };
 
@@ -109,10 +110,15 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     });
   }
 
-  async function askApproval(chat: K, req: ApprovalRequest): Promise<boolean> {
+  /** One question at a time per chat (a chat task and a scheduled job may both ask): the next waits its turn. */
+  function askApproval(chat: K, req: ApprovalRequest): Promise<boolean> {
     const state = stateOf(chat);
-    await send(chat, approvalQuestion(req));
-    return isYes(await nextReply(state, opts.approvalTimeoutMs ?? APPROVAL_TIMEOUT_MS));
+    const answer = state.approvals.then(async () => {
+      await send(chat, approvalQuestion(req));
+      return isYes(await nextReply(state, opts.approvalTimeoutMs ?? APPROVAL_TIMEOUT_MS));
+    });
+    state.approvals = answer.catch(() => {});
+    return answer;
   }
 
   async function process(chat: K, text: string): Promise<void> {

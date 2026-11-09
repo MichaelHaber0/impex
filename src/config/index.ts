@@ -116,6 +116,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const apiToken = clean(env.IMPEX_API_TOKEN);
   // URL-safe only: redaction runs on JSON text, where quotes/backslashes would be escaped and missed.
   if (apiToken && !/^[A-Za-z0-9_.~-]+$/.test(apiToken)) problems.push("IMPEX_API_TOKEN: expected letters, digits, _ . ~ - only");
+  else if (apiToken && apiToken.length < 24) problems.push("IMPEX_API_TOKEN: expected at least 24 characters");
   const gmailClientId = clean(env.GMAIL_CLIENT_ID);
   const gmailClientSecret = clean(env.GMAIL_CLIENT_SECRET);
   const gmailRefreshToken = clean(env.GMAIL_REFRESH_TOKEN);

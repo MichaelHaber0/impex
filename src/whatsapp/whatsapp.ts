@@ -10,6 +10,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import type { App } from "../app.ts";
 import { createChatHub } from "../chat/hub.ts";
+import type { ApprovalRequest } from "../orchestrator.ts";
 
 export interface WhatsAppApi {
   sendText(to: string, text: string): Promise<void>;
@@ -51,6 +52,10 @@ export interface WhatsAppOptions {
 
 export interface WhatsAppServer {
   port: number;
+  /** Message a number (best effort: outside Meta's 24-hour window free-form messages are refused and logged). */
+  send(to: string, text: string): Promise<void>;
+  /** Ask "Reply yes or no" in that chat. */
+  askApproval(to: string, req: ApprovalRequest): Promise<boolean>;
   /** Resolves when every conversation's queue is done. */
   idle(): Promise<void>;
   close(): Promise<void>;
@@ -145,6 +150,8 @@ export async function startWhatsApp(app: App, opts: WhatsAppOptions): Promise<Wh
   });
   return {
     port: (server.address() as AddressInfo).port,
+    send: (to, text) => hub.send(to, text),
+    askApproval: (to, req) => hub.askApproval(to, req),
     idle: () => hub.idle(),
     close: async () => {
       server.closeAllConnections();

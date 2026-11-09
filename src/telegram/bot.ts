@@ -8,6 +8,7 @@ import path from "node:path";
 import type { App } from "../app.ts";
 import { createChatHub, splitMessage } from "../chat/hub.ts";
 import { runDueJobs } from "../scheduler/runner.ts";
+import { pause } from "../shared/sleep.ts";
 
 export { splitMessage };
 
@@ -83,17 +84,6 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
       .finally(() => (scheduleRun = undefined));
   }
 
-  const pause = (ms: number) =>
-    new Promise<void>((resolve) => {
-      const t = setTimeout(done, ms);
-      function done() {
-        clearTimeout(t);
-        opts.signal.removeEventListener("abort", done);
-        resolve();
-      }
-      opts.signal.addEventListener("abort", done, { once: true });
-    });
-
   let offset = 0;
   while (!opts.signal.aborted) {
     checkSchedule();
@@ -105,7 +95,7 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
       const msg = e instanceof Error ? e.message : String(e);
       if (FATAL.test(msg)) throw new Error(`${msg} (check TELEGRAM_BOT_TOKEN)`);
       app.logger.warn("telegram_poll_failed", { detail: msg });
-      await pause(5_000);
+      await pause(5_000, opts.signal);
       continue;
     }
     for (const u of updates) {

@@ -1,10 +1,9 @@
 // Email tools over Michael's Gmail (ADR-0009). Mail is third-party text: reading it taints the task.
-// Drafting is reversible (granted until the task is tainted); sending always asks Michael.
+// Drafting and sending both change Michael's mailbox (external state), so both are consequential: they always ask.
 import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
 import type { GmailClient, OutgoingMail } from "./gmail.ts";
 
-export const EMAIL_GRANTED = ["email_draft"] as const;
 
 const outgoing = z.object({
   to: z.string().min(3).max(1000).describe("Recipient address(es), comma-separated, e.g. 'Bob <bob@x.com>, amy@y.org'"),
@@ -66,8 +65,8 @@ export function emailTools(gmail: GmailClient, opts: { selfAddress?: string } = 
 
   const emailDraft: Tool<Outgoing> = {
     name: "email_draft",
-    description: "Save an email as a draft in Michael's Gmail (nothing is sent; he can review and send it). Prefer this over email_send unless Michael clearly asked to send.",
-    risk: "reversible",
+    description: "Save an email as a draft in Michael's Gmail (nothing is sent; he can review and send it). Michael is asked to approve first. Prefer this over email_send unless Michael clearly asked to send.",
+    risk: "consequential", // changes external state (his mailbox), even though nothing is sent
     input: outgoing,
     async run(input, ctx) {
       const d = await gmail.createDraft(await compose(input, ctx.signal), ctx.signal);

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { emailTools, EMAIL_GRANTED } from "../../src/email/tools.ts";
+import { emailTools } from "../../src/email/tools.ts";
 import { fakeGmail } from "./fake-gmail.ts";
 import { createToolRegistry } from "../../src/tools/registry.ts";
 import { checkTool } from "../../src/governor.ts";
@@ -14,20 +14,18 @@ function setup() {
   return { ...f, tools, run };
 }
 
-test("risks: search/read are read-only and untrusted, draft is reversible (granted), send is consequential", () => {
+test("risks: search/read are read-only and untrusted; draft and send change Gmail, so both are consequential and always ask", () => {
   const { tools } = setup();
   assert.equal(tools.get("email_search")?.risk, "read_only");
   assert.equal(tools.get("email_search")?.untrustedOutput, true);
   assert.equal(tools.get("email_read")?.risk, "read_only");
   assert.equal(tools.get("email_read")?.untrustedOutput, true);
-  assert.equal(tools.get("email_draft")?.risk, "reversible");
+  assert.equal(tools.get("email_draft")?.risk, "consequential");
   assert.equal(tools.get("email_send")?.risk, "consequential");
-  assert.deepEqual([...EMAIL_GRANTED], ["email_draft"]);
-  const grants = new Set<string>(EMAIL_GRANTED);
+  const grants = new Set<string>(["email_draft", "email_send"]); // even if someone lists them in IMPEX_GRANTS
   const input = { to: "bob@x.com", subject: "s", body: "b" };
   assert.equal(checkTool(tools.get("email_send")!, grants, { input }).decision, "ask");
-  assert.equal(checkTool(tools.get("email_draft")!, grants, { input }).decision, "allow");
-  assert.equal(checkTool(tools.get("email_draft")!, grants, { input, tainted: true }).decision, "ask");
+  assert.equal(checkTool(tools.get("email_draft")!, grants, { input }).decision, "ask");
 });
 
 test("email_search passes the Gmail query and lists results with ids", async () => {
@@ -77,7 +75,7 @@ test("bad addresses and header injection are tool errors, never sent", async () 
   assert.equal(calls.sent.length, 0);
 });
 
-test("the app registers email tools (and grants drafts) only when Gmail is connected", async () => {
+test("the app registers email tools only when Gmail is connected; none of them is granted", async () => {
   const { testApp } = await import("./helpers.ts");
   const without = testApp({});
   assert.equal(without.app.tools.get("email_send"), undefined);
@@ -85,7 +83,7 @@ test("the app registers email tools (and grants drafts) only when Gmail is conne
   const f = fakeGmail();
   const withGmail = testApp({}, {}, { gmail: f.gmail });
   for (const name of ["email_search", "email_read", "email_draft", "email_send"]) assert.ok(withGmail.app.tools.get(name), name);
-  assert.ok(withGmail.app.grants.has("email_draft"));
+  assert.ok(!withGmail.app.grants.has("email_draft"));
   assert.ok(!withGmail.app.grants.has("email_send"));
   assert.equal(withGmail.app.gmail, f.gmail);
 });

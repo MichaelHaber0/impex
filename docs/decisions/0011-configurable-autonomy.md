@@ -8,7 +8,7 @@ READ.md §7: reversible actions run "within granted permissions", and autonomy s
 ## Decision
 - `IMPEX_GRANTS` (comma-separated tool names) adds reversible tools that may run without asking; `IMPEX_ASK` removes tools from the grants (including defaults), so they always ask.
 - Grants never cover consequential tools: the governor asks for those whatever is listed. Grants are still suspended once a task has read untrusted text (taint), as before.
-- MCP servers can mark tools `reversibleTools` in `impex.mcp.json` (next to `readOnlyTools`), so a write tool in a sandboxed workspace can be granted instead of asking every time.
+- MCP servers can mark tools `reversibleTools` in `impex.mcp.json` (next to `readOnlyTools`). This is for tools whose effect can really be undone (add a label, create a calendar hold); a tool that overwrites or deletes (e.g. `write_file`) stays consequential.
 - `/tools` already shows each tool's policy (read-only, reversible (allowed), asks first).
 
 ## Consequences

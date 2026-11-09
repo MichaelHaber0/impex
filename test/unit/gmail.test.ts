@@ -225,3 +225,28 @@ test("buildRawMessage adds From and Reply-To when given", () => {
   assert.match(raw, /^Reply-To: michael\+impex@gmail\.com$/m);
   assert.throws(() => buildRawMessage({ from: "x\r\nBcc: e@v.il", to: "a@b.co", subject: "s", body: "b" }), /line break/);
 });
+
+test("listIds makes one call per page (ids only) and follows page tokens up to the cap", async () => {
+  const s = stub((c) => {
+    const tok = tokenOk(c);
+    if (tok) return tok;
+    const page = c.url.searchParams.get("pageToken");
+    return page === null
+      ? { json: { messages: [{ id: "a" }, { id: "b" }], nextPageToken: "p2" } }
+      : { json: { messages: [{ id: "c" }, { id: "d" }] } };
+  });
+  const gmail = createGmailClient(CREDS, { fetch: s.fetch });
+  assert.deepEqual(await gmail.listIds("to:x", 3), ["a", "b", "c"]);
+  assert.equal(s.api().length, 2);
+  assert.equal(s.api()[0]!.url.searchParams.get("q"), "to:x");
+  assert.equal(s.api()[1]!.url.searchParams.get("pageToken"), "p2");
+  const empty = stub((c) => tokenOk(c) ?? { json: {} });
+  assert.deepEqual(await createGmailClient(CREDS, { fetch: empty.fetch }).listIds("to:x", 10), []);
+});
+
+test("address lists keep a comma inside a quoted display name", () => {
+  const raw = buildRawMessage({ to: '"Doe, John" <john@x.com>, amy@y.org', subject: "s", body: "b" });
+  assert.match(raw, /^To: "Doe, John" <john@x\.com>, amy@y\.org$/m);
+  assert.throws(() => buildRawMessage({ to: '"Doe, John" <john@x.com>, nope', subject: "s", body: "b" }), /address/);
+  assert.match(buildRawMessage({ to: "Plain Name <p@x.com>", subject: "s", body: "b" }), /^To: Plain Name <p@x\.com>$/m);
+});

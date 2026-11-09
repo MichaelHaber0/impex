@@ -4,10 +4,10 @@
 import type { App } from "../app.ts";
 import { ConfigError } from "../config/index.ts";
 import type { EmailChannel } from "../email/channel.ts";
-import { startHttpServer } from "../http/server.ts";
+import { startHttpServer, type HttpServer } from "../http/server.ts";
 import { runScheduler } from "../scheduler/runner.ts";
 import { runTelegramBot, type TelegramApi } from "../telegram/bot.ts";
-import { startWhatsApp, type WhatsAppOptions } from "../whatsapp/whatsapp.ts";
+import { startWhatsApp, type WhatsAppOptions, type WhatsAppServer } from "../whatsapp/whatsapp.ts";
 
 export interface AgentParts {
   telegram?: { api: TelegramApi; allowedChats: ReadonlySet<number> };
@@ -23,53 +23,80 @@ export interface AgentParts {
 const short = (s: string) => (s.length > 60 ? `${s.slice(0, 57)}...` : s);
 
 export async function startAgent(app: App, parts: AgentParts): Promise<{ running: string[]; done: Promise<void> }> {
-  const running: string[] = [];
+  if (!parts.telegram && !parts.email && !parts.http && !parts.whatsapp) {
+    throw new ConfigError(
+      "Nothing to run. Set up at least one interface in .env: TELEGRAM_BOT_TOKEN (Telegram), " +
+        "GMAIL_* via npm run gmail:auth (email), WHATSAPP_* (WhatsApp), or IMPEX_API_TOKEN (local HTTP API).",
+    );
+  }
   const tasks: Promise<void>[] = [];
   const watch = (name: string, p: Promise<unknown>) =>
     tasks.push(p.then(() => {}, (e: unknown) => {
       app.logger.error("interface_stopped", { name, detail: app.logger.redact(e instanceof Error ? e.message : String(e)) });
       parts.onError?.(name, e);
     }));
-
-  if (parts.whatsapp) {
-    const wa = await startWhatsApp(app, { ...parts.whatsapp, signal: parts.signal });
-    watch("WhatsApp", new Promise<void>((resolve) => {
-      const stop = () => void wa.close().then(resolve, resolve);
+  const untilAbort = (close: () => Promise<void>) =>
+    new Promise<void>((resolve) => {
+      const stop = () => void close().then(resolve, resolve);
       if (parts.signal.aborted) stop();
       else parts.signal.addEventListener("abort", stop, { once: true });
-    }));
-    running.push(`WhatsApp (webhook http://127.0.0.1:${wa.port}/whatsapp/webhook)`);
+    });
+
+  // 1. Everything that can fail to start (listening sockets) starts first. If one fails, the ones
+  //    already up are closed again and no polling loop has begun: nothing is left half-running.
+  let wa: WhatsAppServer | undefined;
+  let http: HttpServer | undefined;
+  try {
+    if (parts.whatsapp) wa = await startWhatsApp(app, { ...parts.whatsapp, signal: parts.signal });
+    if (parts.http) http = await startHttpServer(app, parts.http);
+  } catch (e) {
+    await Promise.all([wa?.close(), http?.close()].map((p) => p?.catch(() => {})));
+    throw e;
+  }
+
+  // 2. The loops. Scheduled tasks run in exactly one place: Telegram, else email, else WhatsApp.
+  const running: string[] = [];
+  const sched = parts.scheduleEveryMs ? { everyMs: parts.scheduleEveryMs } : {};
+  if (wa) {
+    const server = wa;
+    watch("WhatsApp", untilAbort(() => server.close()));
+    running.push(`WhatsApp (webhook http://127.0.0.1:${server.port}/whatsapp/webhook)`);
   }
   if (parts.telegram) {
     watch("Telegram", runTelegramBot(app, { ...parts.telegram, signal: parts.signal }));
     running.push("Telegram (and scheduled tasks)");
   }
   if (parts.email) {
-    const channel = parts.email.channel;
-    watch("email", channel.run());
+    watch("email", parts.email.channel.run());
     running.push("email");
-    if (!parts.telegram) {
-      watch("scheduler", runScheduler(app, app.schedule, {
-        signal: parts.signal,
-        ...(parts.scheduleEveryMs ? { everyMs: parts.scheduleEveryMs } : {}),
-        deliver: (job, text, sessionId) => channel.notify(`IMPEX: ${short(job.objective)}`, text, sessionId),
-        approve: (job, req) => channel.ask(`IMPEX: approve a step of "${short(job.objective)}"`, req),
-      }));
-      running.push("scheduled tasks (results by email)");
-    }
   }
-  if (parts.http) {
-    const server = await startHttpServer(app, parts.http);
-    const stop = () => void server.close();
-    if (parts.signal.aborted) stop();
-    else parts.signal.addEventListener("abort", stop, { once: true });
+  if (http) {
+    const server = http;
+    watch("HTTP API", untilAbort(() => server.close()));
     running.push(`HTTP API on http://127.0.0.1:${server.port}`);
   }
-  if (!running.length) {
-    throw new ConfigError(
-      "Nothing to run. Set up at least one interface in .env: TELEGRAM_BOT_TOKEN (Telegram), " +
-        "GMAIL_* via npm run gmail:auth (email), WHATSAPP_* (WhatsApp), or IMPEX_API_TOKEN (local HTTP API).",
-    );
+  const to = wa && parts.whatsapp ? [...parts.whatsapp.allowed][0] : undefined;
+  if (parts.telegram) {
+    // the Telegram bot runs the schedule
+  } else if (parts.email) {
+    const channel = parts.email.channel;
+    watch("scheduler", runScheduler(app, app.schedule, {
+      signal: parts.signal, ...sched,
+      deliver: (job, text, sessionId) => channel.notify(`IMPEX: ${short(job.objective)}`, text, sessionId),
+      approve: (job, req, sessionId) => channel.ask(`IMPEX: approve a step of "${short(job.objective)}"`, req, sessionId),
+    }));
+    running.push("scheduled tasks (results by email)");
+  } else if (wa && to) {
+    const server = wa;
+    watch("scheduler", runScheduler(app, app.schedule, {
+      signal: parts.signal, ...sched,
+      deliver: (_job, text) => server.send(to, text),
+      approve: (_job, req) => server.askApproval(to, req),
+    }));
+    running.push("scheduled tasks (results on WhatsApp)");
+  } else {
+    app.logger.warn("schedule_not_running", { detail: "no Telegram, email or WhatsApp number to deliver results to" });
+    running.push("scheduled tasks are NOT running (they need Telegram, email or WhatsApp to deliver results)");
   }
   return { running, done: Promise.all(tasks).then(() => {}) };
 }

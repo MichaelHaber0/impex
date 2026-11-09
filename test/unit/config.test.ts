@@ -139,8 +139,8 @@ test("email interface settings: address and allowlist are validated and lowercas
 });
 
 test("autonomy: IMPEX_GRANTS adds tools that may run without asking, IMPEX_ASK takes them away", () => {
-  const c = loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_GRANTS: "files__write_file, email_draft", IMPEX_ASK: "remember" });
-  assert.deepEqual(c.grants, { add: ["files__write_file", "email_draft"], remove: ["remember"] });
+  const c = loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_GRANTS: "schedule_task, notes__add_label", IMPEX_ASK: "remember" });
+  assert.deepEqual(c.grants, { add: ["schedule_task", "notes__add_label"], remove: ["remember"] });
   assert.deepEqual(loadConfig({ GROQ_API_KEY: "gsk_x" }).grants, { add: [], remove: [] });
   assert.throws(() => loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_GRANTS: "ok, not a tool!" }), /IMPEX_GRANTS/);
 });
@@ -155,4 +155,8 @@ test("WhatsApp settings: all four secrets connect it; numbers are normalized to 
   assert.ok(partial.warnings.some((w) => /WhatsApp not connected/.test(w)));
   assert.throws(() => loadConfig({ ...env, IMPEX_WHATSAPP_NUMBERS: "12" }), /IMPEX_WHATSAPP_NUMBERS/);
   assert.throws(() => loadConfig({ ...env, WHATSAPP_API_VERSION: "latest" }), /WHATSAPP_API_VERSION/);
+});
+
+test("IMPEX_API_TOKEN shorter than 24 characters is a configuration error", () => {
+  assert.match(errorOf(() => loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_API_TOKEN: "short-token" })).message, /IMPEX_API_TOKEN: expected at least 24 characters/);
 });

@@ -98,3 +98,54 @@ test("WhatsApp: the webhook server starts with the agent and stops when it stops
   await done;
   await assert.rejects(fetch(url));
 });
+
+test("if one interface cannot start, nothing is left running", async () => {
+  const g = fakeGmail({ inbox: [], address: ME });
+  const { app } = testApp({}, {}, { gmail: g.gmail });
+  const tg = idleTelegram();
+  let polled = 0;
+  const api: TelegramApi = { ...tg.api, getUpdates: (o, t, s) => (polled++, tg.api.getUpdates(o, t, s)) };
+  const ac = new AbortController();
+  await assert.rejects(startAgent(app, {
+    telegram: { api, allowedChats: new Set([111]) },
+    email: { channel: emailParts(app, g, ac.signal) },
+    whatsapp: { api: { sendText: async () => {} }, appSecret: "s", verifyToken: "v", phoneNumberId: "1", allowed: new Set(["972501234567"]), port: 47911 },
+    http: { token: "too-short", port: 0 },
+    signal: ac.signal,
+  }), /at least 24 characters/);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(polled, 0, "Telegram never started polling");
+  assert.equal(g.calls.search.length, 0, "email never started polling");
+  await assert.rejects(fetch("http://127.0.0.1:47911/whatsapp/webhook"), "the WhatsApp server was closed again");
+  ac.abort();
+});
+
+test("WhatsApp only: scheduled tasks run and the result goes to the first allowed number", async () => {
+  const { app } = testApp({ anthropic: [{ reply: "Sunny." }] });
+  app.schedule.add({ objective: "Weather?", at: Date.now() - 1000, repeat: "none" });
+  const sent: Array<{ to: string; text: string }> = [];
+  const ac = new AbortController();
+  const { running, done } = await startAgent(app, {
+    whatsapp: { api: { sendText: async (to, text) => void sent.push({ to, text }) }, appSecret: "s", verifyToken: "v", phoneNumberId: "1", allowed: new Set(["972501234567", "15550001111"]), port: 0 },
+    signal: ac.signal, scheduleEveryMs: 5,
+  });
+  assert.equal(running[1], "scheduled tasks (results on WhatsApp)");
+  for (let i = 0; i < 200 && sent.length === 0; i++) await new Promise((r) => setTimeout(r, 5));
+  ac.abort();
+  await done;
+  assert.equal(sent[0]?.to, "972501234567");
+  assert.match(sent[0]?.text ?? "", /Scheduled: Weather\?[\s\S]*Sunny\./);
+});
+
+test("HTTP API only: says that scheduled tasks will not run", async () => {
+  const { app, dataDir } = testApp({});
+  const ac = new AbortController();
+  const { running, done } = await startAgent(app, { http: { token: "t".repeat(32), port: 0 }, signal: ac.signal });
+  assert.equal(running.length, 2);
+  assert.match(running[1] ?? "", /^scheduled tasks are NOT running/);
+  ac.abort();
+  await done;
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  assert.match(fs.readFileSync(path.join(dataDir, "log.jsonl"), "utf8"), /schedule_not_running/);
+});

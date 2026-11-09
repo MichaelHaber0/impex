@@ -2,13 +2,14 @@
 import type { App } from "../app.ts";
 import { formatError } from "../cli/commands.ts";
 import type { ApprovalRequest } from "../orchestrator.ts";
+import { pause } from "../shared/sleep.ts";
 import type { Job, Schedule } from "./store.ts";
 
 export interface RunnerOptions {
   /** `sessionId`: the job's conversation, so an interface can let Michael reply to continue it. */
   deliver: (job: Job, text: string, sessionId?: string) => Promise<void>;
   signal: AbortSignal;
-  approve?: (job: Job, req: ApprovalRequest) => Promise<boolean>;
+  approve?: (job: Job, req: ApprovalRequest, sessionId: string) => Promise<boolean>;
 }
 
 /** Run every due job once; returns how many ran. A job is advanced (or removed) even if it fails. */
@@ -22,7 +23,7 @@ export async function runDueJobs(app: App, schedule: Schedule, opts: RunnerOptio
     try {
       const reply = await app.orchestrator.handle(session, `Scheduled task (you set this up earlier): ${job.objective}`, {
         signal: opts.signal,
-        ...(opts.approve ? { approve: (req: ApprovalRequest) => opts.approve!(job, req) } : {}),
+        ...(opts.approve ? { approve: (req: ApprovalRequest) => opts.approve!(job, req, session.id) } : {}),
       });
       const notices = reply.notices.map((n) => `! ${n}`).join("\n");
       await opts.deliver(job, [`Scheduled: ${job.objective}`, reply.text, notices].filter(Boolean).join("\n\n"), session.id);
@@ -39,15 +40,7 @@ export async function runScheduler(
   schedule: Schedule,
   opts: RunnerOptions & { everyMs?: number; sleep?: (ms: number) => Promise<void> },
 ): Promise<void> {
-  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((resolve) => {
-    const t = setTimeout(done, ms);
-    function done() {
-      clearTimeout(t);
-      opts.signal.removeEventListener("abort", done);
-      resolve();
-    }
-    opts.signal.addEventListener("abort", done, { once: true });
-  }));
+  const sleep = opts.sleep ?? ((ms: number) => pause(ms, opts.signal));
   while (!opts.signal.aborted) {
     try {
       await runDueJobs(app, schedule, opts);

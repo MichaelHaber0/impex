@@ -189,8 +189,8 @@ test("a request in another thread that arrives during an approval wait is answer
     if (/Reply yes or no/.test(m.body)) g.inbox.unshift(mail({ id: "other", threadId: "th2", subject: "Other", text: "Unrelated question" }));
     return r;
   };
-  assert.equal(await g.channel.pollOnce(), 1); // th1 (approval timed out: nothing came in th1)
-  assert.equal(await g.channel.pollOnce(), 1); // th2
+  assert.equal(await g.channel.pollOnce(), 2); // th1 (approval timed out: nothing came in th1), then th2
+  assert.equal(await g.channel.pollOnce(), 0);
   assert.deepEqual(g.calls.sent.map((m) => m.subject), ["Re: Math", "Re: Math", "Re: Other"]);
   assert.equal(g.calls.sent[2]?.body, "Other answer.");
 });
@@ -222,4 +222,39 @@ test("ask sends a fresh approval email and waits for a yes in its thread", async
   assert.equal(ok, true);
   assert.match(g.calls.sent[0]?.body ?? "", /Reply yes or no/);
   assert.equal(g.calls.sent[0]?.to, ME);
+});
+
+test("an approval reply reaches the waiting approval even when the inbox loop sees it first", async () => {
+  const g = fakeGmail({ inbox: [], address: ME });
+  const t = testApp({ anthropic: [] }, {}, { gmail: g.gmail });
+  const channel = createEmailChannel(t.app, {
+    gmail: g.gmail, account: ME, address: IMPEX, allow: new Set([ME]),
+    signal: new AbortController().signal, sleep: () => new Promise((r) => setTimeout(r, 30)),
+  });
+  const pending = channel.ask("IMPEX: approval needed", { tool: "email_send", input: {}, risk: "consequential", reason: "r" }, "sess-1");
+  for (let i = 0; i < 100 && g.calls.sent.length === 0; i++) await new Promise((r) => setTimeout(r, 1));
+  g.inbox.unshift(mail({ id: "y1", threadId: "t9", subject: "Re: IMPEX: approval needed", text: "Yes" })); // the fake puts new mail in thread t9
+  assert.equal(await channel.pollOnce(), 0); // the inbox loop reads it first: not a new command
+  assert.equal(await pending, true);
+  assert.equal(t.anthropic.calls.length, 0);
+  assert.deepEqual(g.calls.markRead, ["y1"]);
+});
+
+test("a reply that comes after the approval timed out continues the job's conversation", async () => {
+  const g = setup([], [{ reply: "Too late for that run; I'll ask again next time." }]);
+  const session = g.app.orchestrator.createSession();
+  session.messages.push({ role: "user", text: "Scheduled task: pay the invoice" }, { role: "assistant", text: "I needed approval." });
+  g.app.sessions.save(session);
+  assert.equal(await g.channel.ask("IMPEX: approval needed", { tool: "email_send", input: {}, risk: "consequential", reason: "r" }, session.id), false);
+  g.inbox.unshift(mail({ id: "late", threadId: "t9", subject: "Re: IMPEX: approval needed", text: "yes" }));
+  assert.equal(await g.channel.pollOnce(), 1);
+  assert.deepEqual(g.anthropic.calls[0]!.messages.map((m) => m.text), ["Scheduled task: pay the invoice", "I needed approval.", "yes"]);
+});
+
+test("the mailbox is listed with one call per scan, and a large backlog is worked through oldest first", async () => {
+  const many = Array.from({ length: 25 }, (_, i) => mail({ id: `b${i}`, threadId: `tb${i}`, subject: `Q${i}`, text: `question ${i}` })).reverse(); // newest first
+  const g = setup(many, Array.from({ length: 25 }, (_, i) => ({ reply: `answer ${i}` })));
+  assert.equal(await g.channel.pollOnce(), 25);
+  assert.equal(g.calls.search.length, 1);
+  assert.deepEqual(g.calls.sent.slice(0, 2).map((m) => m.subject), ["Re: Q0", "Re: Q1"]);
 });
