@@ -284,17 +284,20 @@ npm start -- "question"     # one answer, then exit (answer on stdout)
 
 **What IMPEX can do now**
 - Answer with Claude (`claude-opus-5-5`); if Claude is unavailable, Groq (`openai/gpt-oss-120b`) answers and a `!` line says why.
-- Use tools in a bounded loop (plan → act → check): `get_datetime`, `fetch_url` (public web pages), long-term memory (`remember` / `recall` / `forget`), plus any MCP server you allow in `impex.mcp.json` (see `impex.mcp.example.json`).
-- Remember facts and preferences across sessions (`data/memory.json`).
+- Use tools in a bounded loop (plan → act → check): `get_datetime`, `web_search` + `fetch_url` (research the public web and cite sources), long-term memory (`remember` / `recall` / `forget`), plus any MCP server you allow in `impex.mcp.json` (see `impex.mcp.example.json`).
+- Remember facts and preferences across sessions (`data/memory.json`), and save every conversation so you can `/resume` it later.
+- Serve the same agent over a local HTTP API (`npm run serve`, needs `IMPEX_API_TOKEN`) — the base for WhatsApp/email later.
 - Ask before anything consequential: MCP tools that write, send or delete prompt `Allow? [y/N]` in the REPL. One-shot mode never runs them.
 
-**REPL commands:** `/help`, `/usage`, `/tools`, `/memory`, `/use claude|groq|auto`, `/clear`, `/exit`. Ctrl+C cancels a reply in progress; at the prompt it quits.
+**REPL commands:** `/help`, `/usage`, `/tools`, `/memory`, `/sessions`, `/resume [id]`, `/use claude|groq|auto`, `/clear`, `/exit`. Ctrl+C cancels a reply in progress; at the prompt it quits.
 
 Each reply ends with a footer like `[claude-opus-5-5 | 1 tool | 1200->300 tok | $0.0108 | 3.1s]`. Tool calls print as they run (`  > fetch_url {...} ok 0.4s`).
 
 **Limits and costs:** `IMPEX_DAILY_BUDGET_USD` (default $5/day), per task `IMPEX_TASK_BUDGET_USD` ($0.50), `IMPEX_MAX_STEPS` (8 model calls), `IMPEX_TASK_TIMEOUT_MS` (5 min). All settings: `.env.example`.
 
-**Files:** `data/usage.jsonl` (every model call), `data/tasks.jsonl` (every task and its tool steps), `data/log.jsonl` (events), `data/memory.json` (long-term memory).
+**Files:** `data/usage.jsonl` (every model call), `data/tasks.jsonl` (every task and its tool steps), `data/log.jsonl` (events), `data/memory.json` (long-term memory), `data/sessions/` (saved conversations).
+
+**HTTP API:** `npm run serve`, then `POST http://127.0.0.1:7700/v1/messages` with header `Authorization: Bearer <IMPEX_API_TOKEN>` and body `{"text": "...", "session": "<optional id from a previous reply>"}`. `GET /health` needs no token. Actions that need approval are refused over the API for now.
 
 **Windows notes:** use `npm start --silent -- "..."` to hide npm's own error banner. In Git Bash, a leading `/` in an argument is rewritten into a path; use `//tools` there (PowerShell is fine).
 
