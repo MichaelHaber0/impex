@@ -1,0 +1,71 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { SYSTEM_PROMPT } from "../../src/orchestrator.ts";
+import { ModelError } from "../../src/models/errors.ts";
+import { testApp, testConfig } from "./helpers.ts";
+import { createApp } from "../../src/app.ts";
+
+test("sends system prompt, history and maxTokens; appends user+assistant on success", async () => {
+  const { app, anthropic } = testApp({ anthropic: [{ reply: "one" }, { reply: "two" }] });
+  const s = app.orchestrator.createSession();
+  const r1 = await app.orchestrator.handle(s, "first");
+  assert.equal(r1.text, "one");
+  await app.orchestrator.handle(s, "second");
+  const call = anthropic.calls[1]!;
+  assert.equal(call.system, SYSTEM_PROMPT);
+  assert.equal(call.maxTokens, 16000);
+  assert.deepEqual(call.messages.map((m) => [m.role, m.text]), [["user", "first"], ["assistant", "one"], ["user", "second"]]);
+  assert.equal(s.messages.length, 4);
+  assert.deepEqual(s.messages[1]?.native, { provider: "anthropic", content: [{ type: "text", text: "one" }] });
+});
+
+test("session unchanged on failure", async () => {
+  const { app } = testApp({ anthropic: [{ fail: { status: 400 } }] });
+  const s = app.orchestrator.createSession();
+  await assert.rejects(app.orchestrator.handle(s, "hi"), (e) => e instanceof ModelError && e.kind === "BAD_REQUEST");
+  assert.equal(s.messages.length, 0);
+});
+
+test("fallback notice names the failed provider, reason and serving model", async () => {
+  const { app } = testApp({ anthropic: [{ fail: { status: 429 } }], groq: [{ reply: "g1" }, { reply: "g2" }] });
+  const s = app.orchestrator.createSession();
+  const r = await app.orchestrator.handle(s, "hi");
+  assert.equal(r.provider, "groq");
+  assert.deepEqual(r.notices, ["Claude unavailable (RATE_LIMIT) - answered by groq/openai/gpt-oss-120b"]);
+  const r2 = await app.orchestrator.handle(s, "again");
+  assert.match(r2.notices[0] ?? "", /^Claude unavailable \(cooling down for \d+s\) - answered by groq/);
+});
+
+test("no notices on a clean reply", async () => {
+  const { app } = testApp({ anthropic: [{ reply: "ok" }] });
+  const r = await app.orchestrator.handle(app.orchestrator.createSession(), "hi");
+  assert.deepEqual(r.notices, []);
+  assert.equal(r.model, "claude-opus-5-5");
+  assert.ok(r.costUsd > 0);
+});
+
+test("truncation notice", async () => {
+  const { app } = testApp({ anthropic: [{ reply: "partial", stopReason: "max_tokens" }] });
+  const r = await app.orchestrator.handle(app.orchestrator.createSession(), "hi");
+  assert.deepEqual(r.notices, ["Reply cut off at the token limit (IMPEX_MAX_TOKENS)."]);
+});
+
+test("refusal notice; refused turn is not added to the session", async () => {
+  const { app } = testApp({ anthropic: [{ reply: "", stopReason: "refusal" }] });
+  const s = app.orchestrator.createSession();
+  const r = await app.orchestrator.handle(s, "something declined");
+  assert.deepEqual(r.notices, ["Claude declined this request."]);
+  assert.equal(s.messages.length, 0);
+});
+
+test("onlyProvider is passed through", async () => {
+  const { app, anthropic } = testApp({ groq: [{ reply: "g" }] });
+  const r = await app.orchestrator.handle(app.orchestrator.createSession(), "hi", { onlyProvider: "groq" });
+  assert.equal(r.provider, "groq");
+  assert.equal(anthropic.calls.length, 0);
+});
+
+test("createApp registers real adapters only for providers with keys", () => {
+  const app = createApp(testConfig({ ANTHROPIC_API_KEY: "" }), { stderr: { write: () => true } });
+  assert.deepEqual(app.providers, ["groq"]);
+});
