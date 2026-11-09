@@ -153,3 +153,34 @@ test("assistant tool calls and tool results are replayed in OpenAI format", asyn
     { role: "tool", tool_call_id: "t1", content: "2026-11-09T02:00:00Z" },
   ]);
 });
+
+test("long history is trimmed to the newest turns that fit, starting at a user message", async () => {
+  const s = stub(200, okBody());
+  const big = "x".repeat(3000);
+  const p = new GroqProvider({ apiKey: "gsk_test", timeoutMs: 5000, fetch: s.fetch, maxHistoryChars: 7000 });
+  await p.complete(req({
+    messages: [
+      { role: "user", text: `old question ${big}` },
+      { role: "assistant", text: `old answer ${big}` },
+      { role: "user", text: "q2" },
+      { role: "assistant", text: "", toolCalls: [{ id: "t1", name: "get_datetime", input: {} }] },
+      { role: "tool", text: `now ${big}`, toolCallId: "t1" },
+      { role: "assistant", text: "a2" },
+      { role: "user", text: "q3" },
+    ],
+  }));
+  const sent = s.captured[0]!.body.messages as Array<{ role: string; content: string }>;
+  assert.equal(sent[0]?.role, "system");
+  assert.equal(sent[1]?.role, "user");
+  assert.equal(sent[1]?.content, "q2");
+  assert.equal(sent.at(-1)?.content, "q3");
+  assert.ok(!sent.some((m) => String(m.content).startsWith("old")));
+});
+
+test("the newest user message is always kept, even if it alone is over budget", async () => {
+  const s = stub(200, okBody());
+  const p = new GroqProvider({ apiKey: "gsk_test", timeoutMs: 5000, fetch: s.fetch, maxHistoryChars: 100 });
+  await p.complete(req({ messages: [{ role: "user", text: "a" }, { role: "assistant", text: "b" }, { role: "user", text: "y".repeat(500) }] }));
+  const sent = s.captured[0]!.body.messages as Array<{ role: string; content: string }>;
+  assert.deepEqual(sent.map((m) => m.role), ["system", "user"]);
+});
