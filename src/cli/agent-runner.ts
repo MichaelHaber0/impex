@@ -7,11 +7,13 @@ import type { EmailChannel } from "../email/channel.ts";
 import { startHttpServer } from "../http/server.ts";
 import { runScheduler } from "../scheduler/runner.ts";
 import { runTelegramBot, type TelegramApi } from "../telegram/bot.ts";
+import { startWhatsApp, type WhatsAppOptions } from "../whatsapp/whatsapp.ts";
 
 export interface AgentParts {
   telegram?: { api: TelegramApi; allowedChats: ReadonlySet<number> };
   email?: { channel: EmailChannel };
   http?: { token: string; port: number };
+  whatsapp?: Omit<WhatsAppOptions, "signal">;
   signal: AbortSignal;
   /** An interface stopped with an error; the others keep running. */
   onError?: (name: string, e: unknown) => void;
@@ -29,6 +31,15 @@ export async function startAgent(app: App, parts: AgentParts): Promise<{ running
       parts.onError?.(name, e);
     }));
 
+  if (parts.whatsapp) {
+    const wa = await startWhatsApp(app, { ...parts.whatsapp, signal: parts.signal });
+    watch("WhatsApp", new Promise<void>((resolve) => {
+      const stop = () => void wa.close().then(resolve, resolve);
+      if (parts.signal.aborted) stop();
+      else parts.signal.addEventListener("abort", stop, { once: true });
+    }));
+    running.push(`WhatsApp (webhook http://127.0.0.1:${wa.port}/whatsapp/webhook)`);
+  }
   if (parts.telegram) {
     watch("Telegram", runTelegramBot(app, { ...parts.telegram, signal: parts.signal }));
     running.push("Telegram (and scheduled tasks)");
@@ -57,7 +68,7 @@ export async function startAgent(app: App, parts: AgentParts): Promise<{ running
   if (!running.length) {
     throw new ConfigError(
       "Nothing to run. Set up at least one interface in .env: TELEGRAM_BOT_TOKEN (Telegram), " +
-        "GMAIL_* via npm run gmail:auth (email), or IMPEX_API_TOKEN (local HTTP API).",
+        "GMAIL_* via npm run gmail:auth (email), WHATSAPP_* (WhatsApp), or IMPEX_API_TOKEN (local HTTP API).",
     );
   }
   return { running, done: Promise.all(tasks).then(() => {}) };

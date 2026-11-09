@@ -80,6 +80,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const secrets = [
     config.secrets.anthropicApiKey, config.secrets.groqApiKey, config.secrets.apiToken, config.secrets.telegramToken,
     config.secrets.gmailClient?.clientSecret, config.secrets.gmail?.refreshToken,
+    config.secrets.whatsapp?.token, config.secrets.whatsapp?.appSecret, config.secrets.whatsapp?.verifyToken,
   ].filter((s): s is string => Boolean(s));
   const now = overrides.now ?? Date.now;
   // Log lines always go to data/log.jsonl. They are echoed to the terminal only in debug mode;

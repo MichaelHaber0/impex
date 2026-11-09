@@ -83,3 +83,18 @@ test("one interface failing is reported and does not stop the others", async () 
   ac.abort();
   await done;
 });
+
+test("WhatsApp: the webhook server starts with the agent and stops when it stops", async () => {
+  const { app } = testApp({});
+  const ac = new AbortController();
+  const { running, done } = await startAgent(app, {
+    whatsapp: { api: { sendText: async () => {} }, appSecret: "s", verifyToken: "v", phoneNumberId: "1", allowed: new Set(["972501234567"]), port: 0 },
+    signal: ac.signal,
+  });
+  assert.match(running[0] ?? "", /^WhatsApp \(webhook http:\/\/127\.0\.0\.1:\d+\/whatsapp\/webhook\)$/);
+  const url = running[0]!.match(/(http:\S+)\)/)![1]!;
+  assert.equal((await fetch(`${url}?hub.mode=subscribe&hub.verify_token=v&hub.challenge=ok`)).status, 200);
+  ac.abort();
+  await done;
+  await assert.rejects(fetch(url));
+});

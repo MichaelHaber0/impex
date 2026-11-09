@@ -4,6 +4,7 @@ import { loadEnvFile } from "../config/env-file.ts";
 import { ConfigError, loadConfig } from "../config/index.ts";
 import { createEmailChannel, impexAddress } from "../email/channel.ts";
 import { createTelegramApi } from "../telegram/bot.ts";
+import { createWhatsAppApi } from "../whatsapp/whatsapp.ts";
 import { startAgent, type AgentParts } from "./agent-runner.ts";
 
 loadEnvFile(".env");
@@ -28,6 +29,15 @@ try {
     console.error(`Email: write to ${address} (from ${[...allow].join(", ")}).`);
   }
   if (config.secrets.apiToken) parts.http = { token: config.secrets.apiToken, port: config.apiPort };
+  const wa = config.secrets.whatsapp;
+  if (wa) {
+    if (config.whatsapp.numbers.length === 0) console.error("! IMPEX_WHATSAPP_NUMBERS is empty: WhatsApp messages will be ignored.");
+    parts.whatsapp = {
+      api: createWhatsAppApi({ token: wa.token, phoneNumberId: wa.phoneNumberId, version: config.whatsapp.version }),
+      appSecret: wa.appSecret, verifyToken: wa.verifyToken, phoneNumberId: wa.phoneNumberId,
+      allowed: new Set(config.whatsapp.numbers), port: config.whatsapp.port,
+    };
+  }
 
   const mcp = await connectMcp(app, config.mcpConfigFile).catch((e: unknown) => {
     console.error(`! ${app.logger.redact(e instanceof Error ? e.message : String(e))}`);

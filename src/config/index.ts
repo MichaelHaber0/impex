@@ -18,8 +18,12 @@ export interface Config {
     gmailClient?: { clientId: string; clientSecret: string };
     /** Set only when Gmail is fully connected (client + refresh token). */
     gmail?: { clientId: string; clientSecret: string; refreshToken: string };
+    /** Set only when WhatsApp is fully configured (ADR-0013). */
+    whatsapp?: { token: string; phoneNumberId: string; appSecret: string; verifyToken: string };
   };
   telegramChats: number[];
+  /** WhatsApp interface: allowed sender numbers (digits), local webhook port, Graph API version. */
+  whatsapp: { numbers: string[]; port: number; version: string };
   /** Email interface (npm run email): IMPEX's address (default <account>+impex@…) and allowed senders (default: the account). */
   email: { address?: string; allow: string[] };
   /** Autonomy (READ.md §7): reversible tools that may run without asking (add) or must always ask (remove). */
@@ -57,6 +61,8 @@ const FIELDS = {
   IMPEX_DATA_DIR: { schema: z.string(), expected: "a directory path" },
   IMPEX_MCP_CONFIG: { schema: z.string(), expected: "a file path" },
   IMPEX_API_PORT: { schema: int(1, 65_535), expected: "a port number from 1 to 65535" },
+  IMPEX_WHATSAPP_PORT: { schema: int(1, 65_535), expected: "a port number from 1 to 65535" },
+  WHATSAPP_API_VERSION: { schema: z.string().regex(/^v\d+\.\d+$/), expected: "a Graph API version like v24.0" },
   IMPEX_LOG_LEVEL: { schema: z.enum(LOG_LEVELS), expected: LOG_LEVELS.join(" | ") },
   IMPEX_MAX_STEPS: { schema: int(1, 50), expected: "an integer from 1 to 50" },
   IMPEX_TASK_TIMEOUT_MS: { schema: int(5_000, 3_600_000), expected: "an integer from 5000 to 3600000" },
@@ -123,6 +129,14 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     if (names.some((n) => !/^[\w-]{1,64}$/.test(n))) problems.push(`${name}: expected comma-separated tool names`);
     return names;
   };
+  const wa = {
+    token: clean(env.WHATSAPP_TOKEN), phoneNumberId: clean(env.WHATSAPP_PHONE_NUMBER_ID),
+    appSecret: clean(env.WHATSAPP_APP_SECRET), verifyToken: clean(env.WHATSAPP_VERIFY_TOKEN),
+  };
+  const waNumbers = (clean(env.IMPEX_WHATSAPP_NUMBERS) ?? "").split(",").map((s) => s.replace(/[\s+()-]/g, "")).filter(Boolean);
+  if (waNumbers.some((x) => !/^\d{6,15}$/.test(x))) problems.push("IMPEX_WHATSAPP_NUMBERS: expected comma-separated phone numbers with country code");
+  const waPort = read("IMPEX_WHATSAPP_PORT", 7701);
+  const waVersion = read("WHATSAPP_API_VERSION", "v24.0");
   const grantsAdd = toolList("IMPEX_GRANTS");
   const grantsRemove = toolList("IMPEX_ASK");
   const logLevel = read("IMPEX_LOG_LEVEL", "info");
@@ -144,6 +158,8 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const warnings: string[] = [];
   if (!anthropicApiKey) warnings.push("ANTHROPIC_API_KEY not set: Claude is disabled.");
   if (!groqApiKey) warnings.push("GROQ_API_KEY not set: Groq fallback is disabled.");
+  const waSet = Object.values(wa).filter(Boolean).length;
+  if (waSet > 0 && waSet < 4) warnings.push("WhatsApp not connected: set WHATSAPP_TOKEN, WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_APP_SECRET and WHATSAPP_VERIFY_TOKEN.");
   if ((gmailClientId || gmailClientSecret || gmailRefreshToken) && !(gmailClientId && gmailClientSecret && gmailRefreshToken)) {
     warnings.push(gmailClientId && gmailClientSecret
       ? "Gmail not connected yet: run npm run gmail:auth and put GMAIL_REFRESH_TOKEN in .env."
@@ -155,6 +171,9 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   if (groqApiKey) secrets.groqApiKey = groqApiKey;
   if (apiToken) secrets.apiToken = apiToken;
   if (telegramToken) secrets.telegramToken = telegramToken;
+  if (wa.token && wa.phoneNumberId && wa.appSecret && wa.verifyToken) {
+    secrets.whatsapp = Object.freeze({ token: wa.token, phoneNumberId: wa.phoneNumberId, appSecret: wa.appSecret, verifyToken: wa.verifyToken });
+  }
   if (gmailClientId && gmailClientSecret) {
     secrets.gmailClient = Object.freeze({ clientId: gmailClientId, clientSecret: gmailClientSecret });
     if (gmailRefreshToken) secrets.gmail = Object.freeze({ clientId: gmailClientId, clientSecret: gmailClientSecret, refreshToken: gmailRefreshToken });
@@ -171,6 +190,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     mcpConfigFile: path.resolve(mcpConfigFile),
     apiPort,
     telegramChats: Object.freeze(telegramChats) as number[],
+    whatsapp: Object.freeze({ numbers: Object.freeze(waNumbers) as string[], port: waPort, version: waVersion }),
     grants: Object.freeze({ add: Object.freeze(grantsAdd) as string[], remove: Object.freeze(grantsRemove) as string[] }),
     email: Object.freeze({ ...(emailAddress ? { address: emailAddress } : {}), allow: Object.freeze(emailAllow) as string[] }),
     limits: Object.freeze({ maxSteps, maxTimeMs, maxCostUsd }),
