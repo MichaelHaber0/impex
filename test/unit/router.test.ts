@@ -226,3 +226,42 @@ test("an explicit Retry-After is still honored when every provider is cooling", 
   await assert.rejects(router.complete(req()), (e) => e instanceof ModelError && e.kind === "ALL_PROVIDERS_FAILED");
   assert.equal(groq?.calls.length, 1);
 });
+
+function retrySetup(scripts: { anthropic?: FakeStep[]; groq?: FakeStep[] }) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-retry-"));
+  const logger = createLogger({ file: path.join(dir, "log.jsonl"), level: "debug", secrets: [] });
+  const usage = createUsageTracker({ file: path.join(dir, "usage.jsonl"), logger });
+  const anthropic = new FakeProvider("anthropic", scripts.anthropic ?? []);
+  const groq = new FakeProvider("groq", scripts.groq ?? []);
+  const slept: number[] = [];
+  const router = createRouter({
+    candidates: [opus, groqModel], registry: createRegistry([anthropic, groq]), usage, logger, timeoutMs: 1000, dailyBudgetUsd: 5,
+    retry: { attempts: 1, delayMs: 1000 },
+    sleep: async (ms) => void slept.push(ms),
+  });
+  return { router, anthropic, groq, slept };
+}
+
+test("transient error (529) is retried once on the same provider after a backoff", async () => {
+  const { router, anthropic, groq, slept } = retrySetup({ anthropic: [{ fail: { status: 529 } }, { reply: "second try" }], groq: [{ reply: "unused" }] });
+  const r = await router.complete(req());
+  assert.equal(r.text, "second try");
+  assert.deepEqual(r.attempts.map((a) => [a.provider, a.outcome]), [["anthropic", "failed"], ["anthropic", "ok"]]);
+  assert.deepEqual(slept, [1000]);
+  assert.equal(anthropic.calls.length, 2);
+  assert.equal(groq.calls.length, 0);
+});
+
+test("still failing after the retry -> fall back", async () => {
+  const { router, anthropic } = retrySetup({ anthropic: [{ fail: { status: 500 } }, { fail: { status: 500 } }], groq: [{ reply: "groq" }] });
+  const r = await router.complete(req());
+  assert.equal(r.provider, "groq");
+  assert.equal(anthropic.calls.length, 2);
+});
+
+test("rate limits and timeouts are not retried on the same provider", async () => {
+  const { router, anthropic, slept } = retrySetup({ anthropic: [{ fail: { status: 429 } }], groq: [{ reply: "groq" }] });
+  await router.complete(req());
+  assert.equal(anthropic.calls.length, 1);
+  assert.deepEqual(slept, []);
+});

@@ -108,7 +108,7 @@ test("/exit and /quit return exit", async () => {
 });
 
 test("a message prints the reply, notices and footer", async () => {
-  const { app, state } = cli({ anthropic: [{ fail: { status: 529 } }], groq: [{ reply: "from groq" }] });
+  const { app, state } = cli({ anthropic: [{ fail: { status: 529 } }, { fail: { status: 529 } }], groq: [{ reply: "from groq" }] });
   const o = io();
   assert.equal(await processLine(app, state, "hi", o.io), "continue");
   assert.deepEqual(o.out.slice(0, 2), ["from groq", "! Claude unavailable (OVERLOADED) - answered by groq/openai/gpt-oss-120b"]);
@@ -116,7 +116,7 @@ test("a message prints the reply, notices and footer", async () => {
 });
 
 test("a failed message prints one line per attempt and continues", async () => {
-  const { app, state } = cli({ anthropic: [{ fail: { status: 401 } }], groq: [{ fail: { transport: "connection" } }] });
+  const { app, state } = cli({ anthropic: [{ fail: { status: 401 } }], groq: [{ fail: { transport: "connection" } }, { fail: { transport: "connection" } }] });
   const o = io();
   assert.equal(await processLine(app, state, "hi", o.io), "continue");
   assert.match(o.text(), /All model providers failed/);

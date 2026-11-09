@@ -26,6 +26,6 @@ export function testApp(scripts: { anthropic?: FakeStep[]; groq?: FakeStep[] }, 
   const anthropic = new FakeProvider("anthropic", scripts.anthropic ?? []);
   const groq = new FakeProvider("groq", scripts.groq ?? []);
   const stderr: string[] = [];
-  const app = createApp(config, { adapters: [anthropic, groq], stderr: { write: (s) => stderr.push(s) } });
+  const app = createApp(config, { adapters: [anthropic, groq], stderr: { write: (s) => stderr.push(s) }, sleep: async () => {} });
   return { app, anthropic, groq, stderr, dataDir: config.dataDir };
 }

@@ -41,6 +41,7 @@ export interface AppOverrides {
   now?: () => number;
   stderr?: { write(s: string): unknown };
   extraTools?: Tool<any>[];
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
 
 const GROQ_EFFORT: Record<Effort, GroqReasoningEffort> = { low: "low", medium: "medium", high: "high", xhigh: "high", max: "high" };
@@ -85,6 +86,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     timeoutMs: config.timeoutMs,
     dailyBudgetUsd: config.dailyBudgetUsd,
     now,
+    retry: { attempts: 1, delayMs: 1000 },
+    ...(overrides.sleep ? { sleep: overrides.sleep } : {}),
   });
   const grants: ReadonlySet<string> = new Set<string>(MEMORY_TOOL_NAMES);
   const memory = createMemoryStore(path.join(config.dataDir, "memory.json"), now);

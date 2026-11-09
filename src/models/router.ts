@@ -19,6 +19,19 @@ export interface RouterOptions {
   timeoutMs: number;
   dailyBudgetUsd: number;
   now?: () => number;
+  /** Same-provider retries for transient errors (overloaded, server, network) before falling back. */
+  retry?: { attempts: number; delayMs: number };
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+}
+
+const RETRYABLE: ReadonlySet<ErrorKind> = new Set(["OVERLOADED", "SERVER", "NETWORK"]);
+
+function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new ModelError("CANCELLED", "Cancelled."));
+    const t = setTimeout(resolve, ms);
+    signal?.addEventListener("abort", () => (clearTimeout(t), reject(new ModelError("CANCELLED", "Cancelled."))), { once: true });
+  });
 }
 
 interface ProviderState {
@@ -33,6 +46,8 @@ const MAX_DETAIL = 300;
 export function createRouter(opts: RouterOptions): Router {
   const now = opts.now ?? Date.now;
   const { logger, usage } = opts;
+  const retry = opts.retry ?? { attempts: 0, delayMs: 0 };
+  const sleep = opts.sleep ?? defaultSleep;
   const states = new Map<ProviderId, ProviderState>();
   const state = (id: ProviderId) => {
     let s = states.get(id);
@@ -152,7 +167,11 @@ export function createRouter(opts: RouterOptions): Router {
         attempts.push({ ...base, outcome: "skipped", detail: `cooling down for ${secs}s`, latencyMs: 0 });
         continue;
       }
-      const r = await attempt(entry, req, attempts);
+      let r = await attempt(entry, req, attempts);
+      for (let n = 0; !r && n < retry.attempts && RETRYABLE.has(attempts.at(-1)?.errorKind ?? "UNKNOWN"); n++) {
+        await sleep(retry.delayMs * (n + 1), req.signal);
+        r = await attempt(entry, req, attempts);
+      }
       if (r) return r;
     }
 
