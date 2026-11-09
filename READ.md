@@ -271,7 +271,7 @@ IMPEX is successful when it can:
 
 ---
 
-# QUICK START (Phase 1)
+# QUICK START
 
 Requires Node.js 24+.
 
@@ -279,11 +279,23 @@ Requires Node.js 24+.
 npm install
 copy .env.example .env      # then put your ANTHROPIC_API_KEY and/or GROQ_API_KEY in .env
 npm start                   # chat with IMPEX (REPL)
-npm start -- "question"     # one answer, then exit
+npm start -- "question"     # one answer, then exit (answer on stdout)
 ```
 
-In the REPL: `/help`, `/usage` (calls, tokens, cost, budget), `/use claude|groq|auto`, `/clear`, `/exit`. Ctrl+C cancels a reply in progress; at the prompt it quits.
+**What IMPEX can do now**
+- Answer with Claude (`claude-opus-5-5`); if Claude is unavailable, Groq (`openai/gpt-oss-120b`) answers and a `!` line says why.
+- Use tools in a bounded loop (plan → act → check): `get_datetime`, `fetch_url` (public web pages), long-term memory (`remember` / `recall` / `forget`), plus any MCP server you allow in `impex.mcp.json` (see `impex.mcp.example.json`).
+- Remember facts and preferences across sessions (`data/memory.json`).
+- Ask before anything consequential: MCP tools that write, send or delete prompt `Allow? [y/N]` in the REPL. One-shot mode never runs them.
 
-Every reply ends with a footer like `[claude-opus-5-5 | 120->300 tok | $0.0065 | 2.1s]`. If Claude is unavailable, Groq answers and a `!` line says why. Usage is logged to `data/usage.jsonl`, events to `data/log.jsonl`. Spending stops at `IMPEX_DAILY_BUDGET_USD` (default $5/day). All settings: `.env.example`.
+**REPL commands:** `/help`, `/usage`, `/tools`, `/memory`, `/use claude|groq|auto`, `/clear`, `/exit`. Ctrl+C cancels a reply in progress; at the prompt it quits.
 
-Development: `npm test` (offline, free), `npm run test:live` (real APIs), `npm run typecheck`.
+Each reply ends with a footer like `[claude-opus-5-5 | 1 tool | 1200->300 tok | $0.0108 | 3.1s]`. Tool calls print as they run (`  > fetch_url {...} ok 0.4s`).
+
+**Limits and costs:** `IMPEX_DAILY_BUDGET_USD` (default $5/day), per task `IMPEX_TASK_BUDGET_USD` ($0.50), `IMPEX_MAX_STEPS` (8 model calls), `IMPEX_TASK_TIMEOUT_MS` (5 min). All settings: `.env.example`.
+
+**Files:** `data/usage.jsonl` (every model call), `data/tasks.jsonl` (every task and its tool steps), `data/log.jsonl` (events), `data/memory.json` (long-term memory).
+
+**Windows notes:** use `npm start --silent -- "..."` to hide npm's own error banner. In Git Bash, a leading `/` in an argument is rewritten into a path; use `//tools` there (PowerShell is fine).
+
+Development: `npm test` (offline, free), `npm run test:live` (real APIs), `npm run typecheck`. Decisions: `docs/decisions/`.
