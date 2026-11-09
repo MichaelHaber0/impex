@@ -91,7 +91,12 @@ export async function repl(
   // Ctrl+C: cancel the reply in progress; at the prompt, quit.
   rl.on("SIGINT", () => {
     if (inFlight) inFlight.abort();
-    else rl.close();
+    else if (rl.line.length > 0) {
+      // Half-typed line: discard it (like a shell) instead of quitting.
+      rl.write(null, { ctrl: true, name: "u" });
+      io.out("");
+      rl.prompt();
+    } else rl.close();
   });
 
   io.out(startupLine(app));
