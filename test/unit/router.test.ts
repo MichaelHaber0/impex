@@ -183,6 +183,12 @@ test("failed attempt detail and error message are redacted", async () => {
   assert.doesNotMatch(fs.readFileSync(path.join(dir, "log.jsonl"), "utf8"), /SECRET/);
 });
 
+test("adapter warnings are logged at warn", async () => {
+  const { router, logFile } = setup({ anthropic: [{ reply: "a", warnings: ["odd stop"] }] });
+  await router.complete(req());
+  assert.match(fs.readFileSync(logFile, "utf8"), /"event":"adapter_warning".*odd stop/);
+});
+
 test("registry rejects duplicate provider ids", () => {
   assert.throws(() => createRegistry([new FakeProvider("groq", []), new FakeProvider("groq", [])]), /Duplicate provider/);
 });

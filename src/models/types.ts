@@ -49,6 +49,7 @@ export interface AdapterResult {
   stopReason: StopReason;
   tokens: TokenCounts;
   native: unknown;
+  warnings?: string[]; // non-fatal oddities; the router logs each at warn
 }
 
 export interface ProviderAdapter {

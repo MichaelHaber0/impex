@@ -3,7 +3,7 @@ import type { AdapterRequest, AdapterResult, ProviderAdapter, ProviderId, StopRe
 
 /** Scriptable test double. Each call consumes one step. */
 export type FakeStep =
-  | { reply: string; tokens?: Partial<TokenCounts>; model?: string; stopReason?: StopReason }
+  | { reply: string; tokens?: Partial<TokenCounts>; model?: string; stopReason?: StopReason; warnings?: string[] }
   | { fail: { status?: number; retryAfterMs?: number; transport?: Exclude<Transport, "abort">; message?: string } }
   | { crash: string } // simulates a bug in adapter code (plain TypeError)
   | { delayMs: number; then: FakeStep };
@@ -50,6 +50,7 @@ export class FakeProvider implements ProviderAdapter {
       stopReason: step.stopReason ?? "end",
       tokens: { input: 10, output: 20, cacheRead: 0, cacheWrite: 0, ...step.tokens },
       native: [{ type: "text", text: step.reply }],
+      ...(step.warnings ? { warnings: step.warnings } : {}),
     };
   }
 }

@@ -90,6 +90,7 @@ export function createRouter(opts: RouterOptions): Router {
           attempts: [...attempts, { ...base, model: result.model, outcome: "ok", latencyMs }],
         };
         usage.record(response, req.sessionId);
+        for (const w of result.warnings ?? []) logger.warn("adapter_warning", { provider: entry.provider, detail: w });
         if (attempts.length > 0) {
           logger.warn("model_fallback", { from: attempts[0]?.provider, to: entry.provider, model: result.model });
         }
