@@ -106,7 +106,11 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...(overrides.sleep ? { sleep: overrides.sleep } : {}),
   });
   const gmail = overrides.gmail ?? (config.secrets.gmail ? createGmailClient(config.secrets.gmail) : undefined);
-  const grants: ReadonlySet<string> = new Set<string>([...MEMORY_TOOL_NAMES, ...SCHEDULE_GRANTED, ...(gmail ? EMAIL_GRANTED : [])]);
+  // Reversible tools that run without asking (until the task reads untrusted text). Consequential tools
+  // always ask, whatever is listed here (governor).
+  const grants: ReadonlySet<string> = new Set<string>(
+    [...MEMORY_TOOL_NAMES, ...SCHEDULE_GRANTED, ...(gmail ? EMAIL_GRANTED : []), ...config.grants.add].filter((t) => !config.grants.remove.includes(t)),
+  );
   const tasksFile = path.join(config.dataDir, "tasks.jsonl");
   const sessions = createSessionStore(path.join(config.dataDir, "sessions"), now);
   const memory = createMemoryStore(path.join(config.dataDir, "memory.json"), now);

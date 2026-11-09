@@ -293,6 +293,7 @@ npm start -- "question"     # one answer, then exit (answer on stdout)
 - Email IMPEX: with Gmail connected, run `npm run email` and write to `<you>+impex@gmail.com`; IMPEX answers by reply in the same thread (reply again to continue). Only your own account (or addresses in `IMPEX_EMAIL_ALLOW` that pass Gmail's DMARC check) can command it. Actions that need approval arrive as "Reply yes or no" in the same thread.
 - Learn from repeated tool failures (`/lessons`) — deterministic, no self-modification.
 - Run tasks on a schedule ("every morning at 8, summarize the tech news"): IMPEX asks you to approve each new schedule; jobs run while `npm run telegram` is running and results arrive in Telegram. `/schedule` lists them.
+- Choose how autonomous IMPEX is: `IMPEX_GRANTS` lists reversible tools it may use without asking (e.g. an MCP `write_file` you marked `reversibleTools`), `IMPEX_ASK` lists tools that must always ask. Consequential actions always ask. `/tools` shows the policy of every tool.
 - Ask before anything consequential: MCP tools that write, send or delete prompt `Allow? [y/N]` in the REPL. One-shot mode never runs them.
 
 **REPL commands:** `/help`, `/usage`, `/tools`, `/memory`, `/sessions`, `/resume [id]`, `/lessons`, `/schedule`, `/use claude|groq|auto`, `/clear`, `/exit`. Ctrl+C cancels a reply in progress; at the prompt it quits.

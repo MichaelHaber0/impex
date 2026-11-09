@@ -22,6 +22,8 @@ export interface Config {
   telegramChats: number[];
   /** Email interface (npm run email): IMPEX's address (default <account>+impex@…) and allowed senders (default: the account). */
   email: { address?: string; allow: string[] };
+  /** Autonomy (READ.md §7): reversible tools that may run without asking (add) or must always ask (remove). */
+  grants: { add: string[]; remove: string[] };
   apiPort: number;
   claude: { model: string; effort: Effort };
   groq: { model: string };
@@ -116,6 +118,13 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   if (emailAddress && !isAddr(emailAddress)) problems.push("IMPEX_EMAIL_ADDRESS: expected an email address");
   const emailAllow = (clean(env.IMPEX_EMAIL_ALLOW) ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
   if (emailAllow.some((a) => !isAddr(a))) problems.push("IMPEX_EMAIL_ALLOW: expected comma-separated email addresses");
+  const toolList = (name: "IMPEX_GRANTS" | "IMPEX_ASK") => {
+    const names = (clean(env[name]) ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+    if (names.some((n) => !/^[\w-]{1,64}$/.test(n))) problems.push(`${name}: expected comma-separated tool names`);
+    return names;
+  };
+  const grantsAdd = toolList("IMPEX_GRANTS");
+  const grantsRemove = toolList("IMPEX_ASK");
   const logLevel = read("IMPEX_LOG_LEVEL", "info");
   const maxSteps = read("IMPEX_MAX_STEPS", 12);
   const maxTimeMs = read("IMPEX_TASK_TIMEOUT_MS", 300_000);
@@ -162,6 +171,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     mcpConfigFile: path.resolve(mcpConfigFile),
     apiPort,
     telegramChats: Object.freeze(telegramChats) as number[],
+    grants: Object.freeze({ add: Object.freeze(grantsAdd) as string[], remove: Object.freeze(grantsRemove) as string[] }),
     email: Object.freeze({ ...(emailAddress ? { address: emailAddress } : {}), allow: Object.freeze(emailAllow) as string[] }),
     limits: Object.freeze({ maxSteps, maxTimeMs, maxCostUsd }),
     logLevel,

@@ -49,6 +49,8 @@ test("MCP tools: prefixed names, server schema, risk, allowlist", async (t) => {
   assert.deepEqual(trusting.map((x) => x.risk), ["read_only", "consequential"]);
   const listed = await mcpTools("fake", client, { ...cfg(), allowedTools: ["echo", "delete_thing"], readOnlyTools: ["echo"] });
   assert.deepEqual(listed.map((x) => x.risk), ["read_only", "consequential"]);
+  const reversible = await mcpTools("fake", client, { ...cfg(), allowedTools: ["echo", "delete_thing"], readOnlyTools: ["echo"], reversibleTools: ["delete_thing"] });
+  assert.deepEqual(reversible.map((x) => x.risk), ["read_only", "reversible"]);
 
   const reg = createToolRegistry(tools);
   const spec = reg.specs().find((s) => s.name === "fake__echo");

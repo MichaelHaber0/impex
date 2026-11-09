@@ -4,7 +4,8 @@
       "command": "npx",
       "args": ["-y", "@modelcontextprotocol/server-filesystem", "C:/Users/Mikej/Documents/impex-workspace"],
       "allowedTools": ["read_text_file", "list_directory", "search_files", "write_file"],
-      "readOnlyTools": ["read_text_file", "list_directory", "search_files"]
+      "readOnlyTools": ["read_text_file", "list_directory", "search_files"],
+      "reversibleTools": ["write_file"]
     },
     "github": {
       "command": "npx",

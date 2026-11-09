@@ -160,3 +160,13 @@ test("the reply carries the task's plan", async () => {
   const r2 = await testApp({ anthropic: [{ reply: "hi" }] }).app.orchestrator.handle(app.orchestrator.createSession(), "y");
   assert.equal(r2.plan, undefined);
 });
+
+test("grants come from the defaults plus IMPEX_GRANTS minus IMPEX_ASK; consequential tools still ask", async () => {
+  const { checkTool } = await import("../../src/governor.ts");
+  const { app } = testApp({}, { IMPEX_GRANTS: "send_note,files__write_file", IMPEX_ASK: "remember" });
+  assert.ok(app.grants.has("files__write_file"));
+  assert.ok(app.grants.has("forget"), "other defaults stay");
+  assert.ok(!app.grants.has("remember"));
+  const sendNote = { name: "send_note", risk: "consequential" as const };
+  assert.equal(checkTool(sendNote, app.grants, { input: {} }).decision, "ask");
+});

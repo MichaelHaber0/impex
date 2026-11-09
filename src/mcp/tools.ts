@@ -6,12 +6,13 @@ const safe = (s: string) => s.replace(/[^a-zA-Z0-9_-]/g, "_");
 
 /**
  * Risk of an MCP tool. Server annotations are untrusted (MCP spec), so by default every tool is
- * consequential (asks first). The config can mark tools read-only by name (readOnlyTools), trust
+ * consequential (asks first). The config can mark tools read-only or reversible by name (readOnlyTools, reversibleTools), trust
  * the server's readOnlyHint (trustAnnotations), or set one risk for the whole server.
  */
 function riskOf(info: McpToolInfo, cfg: McpServerConfig): Risk {
   if (cfg.risk) return cfg.risk;
   if (cfg.readOnlyTools?.includes(info.name)) return "read_only";
+  if (cfg.reversibleTools?.includes(info.name)) return "reversible"; // asks unless granted (IMPEX_GRANTS)
   if (cfg.trustAnnotations && info.annotations?.readOnlyHint === true) return "read_only";
   return "consequential";
 }

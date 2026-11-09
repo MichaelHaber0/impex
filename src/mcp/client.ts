@@ -15,6 +15,7 @@ export interface McpServerConfig {
   risk?: "read_only" | "reversible" | "consequential";
   allowedTools?: string[];
   readOnlyTools?: string[];
+  reversibleTools?: string[];
   trustAnnotations?: boolean;
   /** ${VAR}s in env that were not set; the server is not started. */
   missingEnv?: string[];

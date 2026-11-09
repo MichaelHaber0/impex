@@ -137,3 +137,10 @@ test("email interface settings: address and allowlist are validated and lowercas
   assert.match(e.message, /IMPEX_EMAIL_ADDRESS/);
   assert.match(e.message, /IMPEX_EMAIL_ALLOW/);
 });
+
+test("autonomy: IMPEX_GRANTS adds tools that may run without asking, IMPEX_ASK takes them away", () => {
+  const c = loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_GRANTS: "files__write_file, email_draft", IMPEX_ASK: "remember" });
+  assert.deepEqual(c.grants, { add: ["files__write_file", "email_draft"], remove: ["remember"] });
+  assert.deepEqual(loadConfig({ GROQ_API_KEY: "gsk_x" }).grants, { add: [], remove: [] });
+  assert.throws(() => loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_GRANTS: "ok, not a tool!" }), /IMPEX_GRANTS/);
+});
