@@ -1,4 +1,4 @@
-import type { Attempt, ProviderId } from "./types.ts";
+import type { Attempt, ChatMessage, ProviderId } from "./types.ts";
 
 export type ErrorKind =
   | "RATE_LIMIT"
@@ -54,6 +54,8 @@ export class ModelError extends Error {
   readonly retryAfterMs: number | undefined;
   readonly requestId: string | undefined;
   attempts: Attempt[];
+  /** Messages from steps that already ran before a task failed; callers keep them in history. */
+  completed?: ChatMessage[];
 
   constructor(kind: ErrorKind, message: string, fields: ModelErrorFields = {}) {
     super(message);

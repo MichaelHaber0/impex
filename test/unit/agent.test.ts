@@ -233,3 +233,38 @@ test("riskFor lets a tool raise its risk for some inputs", async () => {
   await runTask(opts, history, "x");
   assert.deepEqual(steps, ["pin:err"]);
 });
+
+// --- history integrity (review I2, I6) ---
+test("a reply cut off mid tool call keeps its text but drops the unpaired tool call", async () => {
+  const { opts } = setup({
+    anthropic: [{
+      reply: "Let me look that up", stopReason: "max_tokens", toolCalls: [call("t1", "lookup", { q: "x" })],
+      native: [{ type: "text", text: "Let me look that up" }, { type: "tool_use", id: "t1", name: "lookup", input: { q: "x" } }],
+    }],
+  });
+  const r = await runTask(opts, history, "x");
+  const assistant = r.messages.at(-1)!;
+  assert.equal(assistant.role, "assistant");
+  assert.equal(assistant.toolCalls, undefined);
+  assert.deepEqual(assistant.native?.content, [{ type: "text", text: "Let me look that up" }]);
+});
+
+test("if the model fails after tools ran, the completed steps are kept (attached to the error)", async () => {
+  const { opts } = setup({
+    anthropic: [{ reply: "", stopReason: "tool_use", toolCalls: [call("t1", "lookup", { q: "x" })] }, { fail: { status: 400 } }],
+  });
+  const err = await runTask(opts, history, "x").then(() => assert.fail("expected failure"), (e: unknown) => e as ModelError & { completed?: ChatMessage[] });
+  assert.deepEqual(err.completed?.map((m) => m.role), ["user", "assistant", "tool"]);
+});
+
+test("cancel between two tool calls: the unrun call gets a 'not run' result so history stays paired", async () => {
+  const ac = new AbortController();
+  const { opts } = setup({
+    anthropic: [{ reply: "", stopReason: "tool_use", toolCalls: [call("a", "lookup", { q: "1" }), call("b", "lookup", { q: "2" })] }],
+  }, { signal: ac.signal, onStep: () => ac.abort() });
+  const err = await runTask(opts, history, "x").then(() => assert.fail("expected cancel"), (e: unknown) => e as ModelError & { completed?: ChatMessage[] });
+  assert.equal(err.kind, "CANCELLED");
+  const tools = err.completed?.filter((m) => m.role === "tool") ?? [];
+  assert.deepEqual(tools.map((m) => [m.toolCallId, m.isError ?? false]), [["a", false], ["b", true]]);
+  assert.match(tools[1]?.text ?? "", /Not run/);
+});

@@ -67,3 +67,13 @@ test("refuses to start with a short token", async () => {
   const { app } = testApp({});
   await assert.rejects(startHttpServer(app, { token: "short", port: 0 }), /at least 24/);
 });
+
+test("concurrent requests on one session are serialized and both turns are kept", async (t) => {
+  const { post, anthropic, app } = await server({ anthropic: [{ reply: "one" }, { delayMs: 50, then: { reply: "two" } }, { reply: "three" }] }, t);
+  const first = (await (await post({ text: "a" })).json()) as { session: string };
+  const [b, c] = await Promise.all([post({ text: "b", session: first.session }), post({ text: "c", session: first.session })]);
+  assert.equal(b.status, 200);
+  assert.equal(c.status, 200);
+  assert.deepEqual(anthropic.calls[2]?.messages.map((m) => m.text), ["a", "one", "b", "two", "c"]);
+  assert.equal(app.sessions.load(first.session)?.messages.length, 6);
+});

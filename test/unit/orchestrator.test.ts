@@ -136,3 +136,13 @@ test("memories persist across app restarts and are shown to the model", async ()
   assert.match(anthropic.calls[0]?.system ?? "", /Michael's dog is named Rex/);
   assert.ok((anthropic.calls[0]?.system ?? "").startsWith(SYSTEM_PROMPT));
 });
+
+test("completed actions stay in the session when a later step fails", async () => {
+  const { app } = testApp({
+    anthropic: [{ reply: "", stopReason: "tool_use", toolCalls: [{ id: "t1", name: "get_datetime", input: {} }] }, { fail: { status: 400 } }],
+  });
+  const s = app.orchestrator.createSession();
+  await assert.rejects(app.orchestrator.handle(s, "time?"));
+  assert.deepEqual(s.messages.map((m) => m.role), ["user", "assistant", "tool"]);
+  assert.equal(app.sessions.load(s.id)?.messages.length, 3);
+});

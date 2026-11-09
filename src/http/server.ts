@@ -68,19 +68,24 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         return send(res, 400, { error: "Body must be JSON: {\"text\": \"...\", \"session\"?: \"...\"}." });
       }
 
-      const session = parsed.session ? app.sessions.load(parsed.session) : app.orchestrator.createSession();
-      if (!session) return send(res, 404, { error: `Unknown session ${parsed.session}.` });
+      const fresh = parsed.session ? undefined : app.orchestrator.createSession();
+      if (parsed.session && !app.sessions.load(parsed.session)) return send(res, 404, { error: `Unknown session ${parsed.session}.` });
+      const sessionId = parsed.session ?? fresh!.id;
 
       const ac = new AbortController();
       res.on("close", () => !res.writableEnded && ac.abort()); // client went away: stop working
-      const previous = locks.get(session.id) ?? Promise.resolve();
-      const run = previous.catch(() => {}).then(() => app.orchestrator.handle(session, parsed.text, { signal: ac.signal }));
-      locks.set(session.id, run);
+      const previous = locks.get(sessionId) ?? Promise.resolve();
+      // Load the session only once it is our turn, so we build on the previous request's result.
+      const run = previous.catch(() => {}).then(() => {
+        const session = fresh ?? app.sessions.load(sessionId) ?? { id: sessionId, messages: [] };
+        return app.orchestrator.handle(session, parsed.text, { signal: ac.signal });
+      });
+      locks.set(sessionId, run);
       try {
         const reply = await run;
-        send(res, 200, { session: session.id, reply });
+        send(res, 200, { session: sessionId, reply });
       } finally {
-        if (locks.get(session.id) === run) locks.delete(session.id);
+        if (locks.get(sessionId) === run) locks.delete(sessionId);
       }
     } catch (e) {
       if (e instanceof ModelError) {

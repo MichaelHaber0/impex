@@ -7,7 +7,8 @@ import type { ToolRegistry } from "./tools/registry.ts";
 
 // The orchestrator is the public surface for interfaces (CLI, later WhatsApp/email):
 // they import model-layer types from here, never from models/ directly.
-export { ModelError } from "./models/errors.ts";
+import { ModelError } from "./models/errors.ts";
+export { ModelError };
 export type { ProviderId } from "./models/types.ts";
 export type { ApprovalRequest, StepRecord } from "./brain/agent.ts";
 export { PROVIDER_NAMES };
@@ -87,6 +88,13 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
     async handle(session, text, h = {}) {
       // Memories go after the static prompt, so the cached prefix survives until memory changes.
       const memory = opts.memoryBlock?.() ?? "";
+      const save = () => {
+        try {
+          opts.onSessionUpdated?.(session);
+        } catch (e) {
+          opts.logger.error("session_save_failed", { detail: e instanceof Error ? e.message : String(e) });
+        }
+      };
       const r = await runTask(
         {
           router: opts.router, tools: opts.tools, logger: opts.logger,
@@ -101,13 +109,15 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
         },
         session.messages,
         text,
-      );
-      session.messages.push(...r.messages); // append-only; failures leave the session unchanged
-      try {
-        opts.onSessionUpdated?.(session);
-      } catch (e) {
-        opts.logger.error("session_save_failed", { detail: e instanceof Error ? e.message : String(e) });
-      }
+      ).catch((e: unknown) => {
+        if (e instanceof ModelError && e.completed?.length) {
+          session.messages.push(...e.completed); // keep what already happened
+          save();
+        }
+        throw e;
+      });
+      session.messages.push(...r.messages); // append-only
+      save();
       return {
         text: r.text,
         provider: r.last.provider,

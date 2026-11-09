@@ -96,6 +96,17 @@ export function noticesFor(r: ModelResponse): string[] {
 
 const NEVER = new AbortController().signal;
 
+/** Give every tool call in the last assistant turn a result, so the history is valid for every provider. */
+function pairUp(messages: ChatMessage[]): ChatMessage[] {
+  const out = [...messages];
+  const lastAssistant = [...out].reverse().find((m) => m.role === "assistant");
+  const answered = new Set(out.filter((m) => m.role === "tool").map((m) => m.toolCallId));
+  for (const c of lastAssistant?.toolCalls ?? []) {
+    if (!answered.has(c.id)) out.push({ role: "tool", text: "Not run: the task was stopped before this step.", toolCallId: c.id, isError: true });
+  }
+  return out;
+}
+
 export async function runTask(opts: TaskOptions, history: ChatMessage[], objective: string): Promise<TaskResult> {
   const now = opts.now ?? Date.now;
   const started = now();
@@ -156,12 +167,18 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
       tokens.output += r.tokens.output;
       for (const n of noticesFor(r)) if (!notices.includes(n)) notices.push(n);
 
+      const wantsTools = r.stopReason === "tool_use" && Boolean(r.toolCalls?.length);
+      // A reply cut off mid tool call (max_tokens etc.) must not keep a tool_use without a result:
+      // Claude rejects such history, which would break the session for good.
+      const native = !wantsTools && Array.isArray(r.native)
+        ? (r.native as Array<{ type?: string }>).filter((b) => b?.type !== "tool_use")
+        : r.native;
       const assistant: ChatMessage = {
-        role: "assistant", text: r.text, native: { provider: r.provider, content: r.native },
-        ...(r.toolCalls?.length ? { toolCalls: r.toolCalls } : {}),
+        role: "assistant", text: r.text, native: { provider: r.provider, content: native },
+        ...(wantsTools ? { toolCalls: r.toolCalls } : {}),
       };
 
-      if (r.stopReason !== "tool_use" || !r.toolCalls?.length) {
+      if (!wantsTools || !r.toolCalls) {
         // Final answer. Refused and empty turns stay out of history (Claude rejects empty assistant
         // turns); if nothing else happened in this task, leave the session untouched so the user can rephrase.
         const keep = r.stopReason !== "refusal" && !isEmpty(r);
@@ -173,6 +190,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
 
       newMessages.push(assistant);
       for (const call of r.toolCalls) {
+        if (signal.aborted) throw new ModelError("CANCELLED", "Cancelled.");
         const tool = opts.tools.get(call.name);
         const valid = opts.tools.validate(call); // never ask Michael about a call that can't run
         const verdict = tool && valid.ok ? checkTool(tool, opts.grants, { input: valid.input, tainted }) : { decision: "allow" as const };
@@ -210,7 +228,9 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
   } catch (e) {
     const cancelled = signal.aborted || (e instanceof ModelError && e.kind === "CANCELLED");
     finish(cancelled ? "cancelled" : "failed", e instanceof Error ? e.message : String(e));
-    if (cancelled && !(e instanceof ModelError && e.kind === "CANCELLED")) throw new ModelError("CANCELLED", "Cancelled.");
-    throw e;
+    const err = cancelled && !(e instanceof ModelError && e.kind === "CANCELLED") ? new ModelError("CANCELLED", "Cancelled.") : e;
+    // Actions that already ran must stay in history, or the model may plan to repeat them.
+    if (record.steps.length > 0 && err instanceof ModelError) err.completed = pairUp(newMessages);
+    throw err;
   }
 }
