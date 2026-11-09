@@ -1,0 +1,112 @@
+import fs from "node:fs";
+import path from "node:path";
+import { findModel } from "./catalog.ts";
+import type { Logger } from "../shared/logger.ts";
+import type { CatalogEntry, ModelResponse, TokenCounts } from "./types.ts";
+
+export interface Totals {
+  calls: number;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+}
+
+export interface UsageTracker {
+  price(model: string, primary: CatalogEntry): { entry: CatalogEntry; estimated: boolean };
+  record(r: ModelResponse, sessionId: string): void;
+  todaySpentUsd(): number;
+  today(): Totals;
+  session(id: string): Totals;
+}
+
+export function computeCost(tokens: TokenCounts, entry: CatalogEntry): number {
+  const p = entry.priceUsdPerMTok;
+  const micro = tokens.input * p.input + tokens.output * p.output + tokens.cacheRead * p.cacheRead + tokens.cacheWrite * p.cacheWrite;
+  return micro / 1_000_000;
+}
+
+const empty = (): Totals => ({ calls: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 });
+const localDay = (ms: number) => new Date(ms).toDateString();
+
+function add(t: Totals, input: number, output: number, cost: number): void {
+  t.calls += 1;
+  t.inputTokens += input;
+  t.outputTokens += output;
+  t.costUsd += cost;
+}
+
+export function createUsageTracker(opts: { file: string; logger: Logger; now?: () => number }): UsageTracker {
+  const now = opts.now ?? Date.now;
+  fs.mkdirSync(path.dirname(opts.file), { recursive: true });
+  const sessions = new Map<string, Totals>();
+  let day = localDay(now());
+  let todayTotals = loadToday();
+
+  function loadToday(): Totals {
+    const totals = empty();
+    if (!fs.existsSync(opts.file)) return totals;
+    const lines = fs.readFileSync(opts.file, "utf8").split("\n");
+    lines.forEach((raw, i) => {
+      if (!raw.trim()) return;
+      try {
+        const rec = JSON.parse(raw) as { ts: string; costUsd: number; tokens?: TokenCounts };
+        if (typeof rec.ts !== "string" || typeof rec.costUsd !== "number") throw new Error("missing fields");
+        if (localDay(Date.parse(rec.ts)) === day) add(totals, rec.tokens?.input ?? 0, rec.tokens?.output ?? 0, rec.costUsd);
+      } catch {
+        opts.logger.warn("usage_line_malformed", { line: i + 1, file: opts.file });
+      }
+    });
+    return totals;
+  }
+
+  function rollDay(): void {
+    const d = localDay(now());
+    if (d !== day) {
+      day = d;
+      todayTotals = empty();
+    }
+  }
+
+  return {
+    price(model, primary) {
+      const entry = findModel(primary.provider, model);
+      return entry ? { entry, estimated: false } : { entry: primary, estimated: true };
+    },
+
+    record(r, sessionId) {
+      rollDay();
+      const fallbackFrom = r.attempts.find((a) => a.outcome !== "ok" && a.provider !== r.provider)?.provider ?? null;
+      const rec = {
+        ts: new Date(now()).toISOString(),
+        sessionId,
+        provider: r.provider,
+        model: r.model,
+        tokens: r.tokens,
+        costUsd: r.costUsd,
+        priceEstimated: r.priceEstimated,
+        latencyMs: r.latencyMs,
+        stopReason: r.stopReason,
+        fallbackFrom,
+      };
+      fs.appendFileSync(opts.file, JSON.stringify(rec) + "\n", "utf8");
+      add(todayTotals, r.tokens.input, r.tokens.output, r.costUsd);
+      const s = sessions.get(sessionId) ?? empty();
+      add(s, r.tokens.input, r.tokens.output, r.costUsd);
+      sessions.set(sessionId, s);
+    },
+
+    todaySpentUsd() {
+      rollDay();
+      return todayTotals.costUsd;
+    },
+
+    today() {
+      rollDay();
+      return { ...todayTotals };
+    },
+
+    session(id) {
+      return { ...(sessions.get(id) ?? empty()) };
+    },
+  };
+}
