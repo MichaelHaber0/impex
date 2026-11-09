@@ -1,0 +1,60 @@
+import { z } from "zod";
+import type { Tool } from "../tools/registry.ts";
+import { MEMORY_KINDS, type MemoryStore } from "./store.ts";
+
+export const MEMORY_TOOL_NAMES = ["remember", "forget"] as const; // reversible: granted by default
+
+export function memoryTools(store: MemoryStore): Tool<any>[] {
+  const rememberInput = z
+    .object({
+      text: z.string().min(3).max(500).describe("One self-contained fact, preference or standing instruction, written in third person about Michael."),
+      kind: z.enum(MEMORY_KINDS).optional().describe("Default: fact."),
+      replaces: z.string().optional().describe("Id of an existing memory this corrects or updates."),
+    })
+    .strict();
+
+  const remember: Tool<z.infer<typeof rememberInput>> = {
+    name: "remember",
+    description:
+      "Save something worth knowing in future sessions: a stable fact about Michael, a preference, or a standing instruction. " +
+      "Do not store one-off details, secrets, passwords or API keys. To correct a memory, pass its id in `replaces`.",
+    risk: "reversible",
+    input: rememberInput,
+    async run({ text, kind = "fact", replaces }) {
+      if (replaces) {
+        const item = store.update(replaces, text, kind);
+        if (!item) throw new Error(`No memory with id ${replaces}.`);
+        return `Updated [${item.id}]: ${item.text}`;
+      }
+      const { item, created } = store.add(text, kind);
+      return created ? `Remembered [${item.id}]: ${item.text}` : `Already remembered as [${item.id}].`;
+    },
+  };
+
+  const recallInput = z.object({ query: z.string().min(1).describe("Words to search for.") }).strict();
+  const recall: Tool<z.infer<typeof recallInput>> = {
+    name: "recall",
+    description: "Search long-term memory for things remembered in earlier sessions.",
+    risk: "read_only",
+    input: recallInput,
+    async run({ query }) {
+      const hits = store.search(query, 10);
+      return hits.length ? hits.map((m) => `[${m.id}] (${m.kind}) ${m.text}`).join("\n") : "No matching memories.";
+    },
+  };
+
+  const forgetInput = z.object({ id: z.string().describe("Id of the memory to delete, e.g. m_1a2b3c4d.") }).strict();
+  const forget: Tool<z.infer<typeof forgetInput>> = {
+    name: "forget",
+    description: "Delete a memory that is wrong or that Michael asked you to forget.",
+    risk: "reversible",
+    input: forgetInput,
+    async run({ id }) {
+      const item = store.get(id);
+      if (!store.remove(id)) throw new Error(`No memory with id ${id}.`);
+      return `Forgot [${id}]: ${item?.text ?? ""}`;
+    },
+  };
+
+  return [remember, recall, forget];
+}

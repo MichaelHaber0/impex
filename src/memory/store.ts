@@ -1,0 +1,106 @@
+// Long-term memory: facts, preferences and standing instructions that persist across sessions.
+// READ.md §5. Stored as one JSON file; small enough for a personal agent, swappable later.
+import fs from "node:fs";
+import path from "node:path";
+import { randomBytes } from "node:crypto";
+
+export const MEMORY_KINDS = ["fact", "preference", "instruction"] as const;
+export type MemoryKind = (typeof MEMORY_KINDS)[number];
+
+export interface MemoryItem {
+  id: string;
+  text: string;
+  kind: MemoryKind;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MemoryStore {
+  list(): MemoryItem[];
+  get(id: string): MemoryItem | undefined;
+  add(text: string, kind: MemoryKind): { item: MemoryItem; created: boolean };
+  update(id: string, text: string, kind?: MemoryKind): MemoryItem | undefined;
+  remove(id: string): boolean;
+  search(query: string, limit: number): MemoryItem[];
+  promptBlock(limit: number): string;
+}
+
+const normalize = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+const STOP = new Set(["the", "a", "an", "is", "are", "do", "does", "i", "my", "me", "you", "what", "of", "to", "in", "and", "or", "on", "for", "like"]);
+const words = (s: string) => new Set(normalize(s).split(" ").filter((w) => w.length > 1 && !STOP.has(w)));
+
+export function createMemoryStore(file: string, now: () => number = Date.now): MemoryStore {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  let items: MemoryItem[] = load();
+
+  function load(): MemoryItem[] {
+    if (!fs.existsSync(file)) return [];
+    try {
+      const data = JSON.parse(fs.readFileSync(file, "utf8")) as { items?: MemoryItem[] };
+      return Array.isArray(data.items) ? data.items : [];
+    } catch {
+      // Keep the unreadable file for inspection instead of overwriting it.
+      fs.renameSync(file, `${file}.corrupt-${now()}`);
+      return [];
+    }
+  }
+
+  function save(): void {
+    const tmp = `${file}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ version: 1, items }, null, 2), "utf8");
+    fs.renameSync(tmp, file);
+  }
+
+  const stamp = () => new Date(now()).toISOString();
+
+  return {
+    list: () => [...items],
+    get: (id) => items.find((m) => m.id === id),
+
+    add(text, kind) {
+      const key = normalize(text);
+      const existing = items.find((m) => normalize(m.text) === key);
+      if (existing) return { item: existing, created: false };
+      const item: MemoryItem = { id: `m_${randomBytes(4).toString("hex")}`, text: text.trim(), kind, createdAt: stamp(), updatedAt: stamp() };
+      items.push(item);
+      save();
+      return { item, created: true };
+    },
+
+    update(id, text, kind) {
+      const item = items.find((m) => m.id === id);
+      if (!item) return undefined;
+      item.text = text.trim();
+      if (kind) item.kind = kind;
+      item.updatedAt = stamp();
+      save();
+      return item;
+    },
+
+    remove(id) {
+      const before = items.length;
+      items = items.filter((m) => m.id !== id);
+      if (items.length === before) return false;
+      save();
+      return true;
+    },
+
+    search(query, limit) {
+      const q = words(query);
+      return items
+        .map((m) => ({ m, score: [...words(m.text)].filter((w) => q.has(w)).length }))
+        .filter((x) => x.score > 0)
+        .sort((a, b) => b.score - a.score || b.m.updatedAt.localeCompare(a.m.updatedAt))
+        .slice(0, limit)
+        .map((x) => x.m);
+    },
+
+    promptBlock(limit) {
+      if (items.length === 0) return "";
+      const newest = [...items].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, limit);
+      const lines = newest.map((m) => `- [${m.id}] (${m.kind}) ${m.text}`);
+      const more = items.length > limit ? `\n(${items.length - limit} older memories not shown; use the recall tool to search them.)` : "";
+      return `What you remember from earlier sessions (stored by you; may be outdated; correct them when told otherwise):\n${lines.join("\n")}${more}`;
+    },
+  };
+}

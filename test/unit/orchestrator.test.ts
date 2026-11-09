@@ -114,3 +114,23 @@ test("system prompt lists the available tools and treats tool output as untruste
   assert.match(SYSTEM_PROMPT, /fetch_url/);
   assert.match(SYSTEM_PROMPT, /untrusted/);
 });
+
+test("memories persist across app restarts and are shown to the model", async () => {
+  const first = testApp({
+    anthropic: [
+      { reply: "", stopReason: "tool_use", toolCalls: [{ id: "t1", name: "remember", input: { text: "Michael's dog is named Rex", kind: "fact" } }] },
+      { reply: "Got it." },
+    ],
+  });
+  await first.app.orchestrator.handle(first.app.orchestrator.createSession(), "Remember my dog is Rex");
+  assert.equal(first.app.memory.list().length, 1);
+
+  // New app on the same data dir = a new session after restart.
+  const { createApp: make } = await import("../../src/app.ts");
+  const { FakeProvider } = await import("../../src/models/providers/fake.ts");
+  const anthropic = new FakeProvider("anthropic", [{ reply: "Rex." }]);
+  const second = make(first.app.config, { adapters: [anthropic], stderr: { write: () => true } });
+  await second.orchestrator.handle(second.orchestrator.createSession(), "What's my dog's name?");
+  assert.match(anthropic.calls[0]?.system ?? "", /Michael's dog is named Rex/);
+  assert.ok((anthropic.calls[0]?.system ?? "").startsWith(SYSTEM_PROMPT));
+});

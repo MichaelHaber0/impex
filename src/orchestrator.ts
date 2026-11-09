@@ -64,8 +64,14 @@ export interface OrchestratorOptions {
   limits: TaskLimits;
   tasksFile: string;
   systemPrompt?: string;
+  grants?: ReadonlySet<string>;
+  /** Long-term memory rendered for the prompt; empty string when there is none. */
+  memoryBlock?: () => string;
   now?: () => number;
 }
+
+const MEMORY_IN_PROMPT = 50;
+export { MEMORY_IN_PROMPT };
 
 export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
   const system = opts.systemPrompt ?? SYSTEM_PROMPT;
@@ -73,9 +79,13 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
     createSession: () => ({ id: randomUUID(), messages: [] }),
 
     async handle(session, text, h = {}) {
+      // Memories go after the static prompt, so the cached prefix survives until memory changes.
+      const memory = opts.memoryBlock?.() ?? "";
       const r = await runTask(
         {
-          router: opts.router, tools: opts.tools, logger: opts.logger, system,
+          router: opts.router, tools: opts.tools, logger: opts.logger,
+          system: memory ? `${system}\n\n${memory}` : system,
+          ...(opts.grants ? { grants: opts.grants } : {}),
           maxTokens: opts.maxTokens, sessionId: session.id, limits: opts.limits, tasksFile: opts.tasksFile,
           ...(opts.now ? { now: opts.now } : {}),
           ...(h.signal ? { signal: h.signal } : {}),

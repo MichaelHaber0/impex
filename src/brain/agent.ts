@@ -54,6 +54,7 @@ export interface TaskOptions {
   tasksFile: string;
   signal?: AbortSignal;
   onlyProvider?: ProviderId;
+  grants?: ReadonlySet<string>; // reversible tools allowed without asking
   onStep?: (step: StepRecord) => void;
   now?: () => number;
   fetch?: typeof globalThis.fetch;
@@ -163,7 +164,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
       newMessages.push(assistant);
       for (const call of r.toolCalls) {
         const tool = opts.tools.get(call.name);
-        const verdict = tool ? checkTool(tool) : { decision: "allow" as const }; // unknown tools fail in execute()
+        const verdict = tool ? checkTool(tool, opts.grants) : { decision: "allow" as const }; // unknown tools fail in execute()
         const t0 = now();
         const result = verdict.decision === "deny"
           ? { text: `Denied: ${verdict.reason}`, isError: true }

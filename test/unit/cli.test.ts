@@ -203,3 +203,14 @@ test("tool steps are printed as they run, before the answer", async () => {
   assert.match(o.out[0] ?? "", /^  > get_datetime \{"timezone":"UTC"\} ok/);
   assert.equal(o.out[1], "It is 2am.");
 });
+
+test("/memory lists memories or says there are none", async () => {
+  const { app, state } = cli({});
+  const o = io();
+  await processLine(app, state, "/memory", o.io);
+  assert.match(o.text(), /No memories yet/);
+  app.memory.add("Prefers short answers", "preference");
+  const o2 = io();
+  await processLine(app, state, "/memory", o2.io);
+  assert.match(o2.text(), /\[m_[0-9a-f]+\] \(preference\) Prefers short answers/);
+});

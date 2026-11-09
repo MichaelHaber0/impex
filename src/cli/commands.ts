@@ -16,7 +16,7 @@ export type Input =
   | { type: "command"; name: string; arg?: string }
   | { type: "message"; text: string };
 
-export const COMMANDS = new Set(["help", "exit", "quit", "clear", "usage", "use"]);
+export const COMMANDS = new Set(["help", "exit", "quit", "clear", "usage", "use", "memory"]);
 
 export const USAGE = [
   "Usage:",
@@ -33,6 +33,7 @@ const HELP = [
   "  /usage                calls, tokens and cost for this session and today",
   "  /use claude|groq|auto pin one provider, or go back to automatic fallback",
   "  /clear                start a new session (forget this conversation)",
+  "  /memory               list what IMPEX remembers long-term (ask it to forget or correct items)",
   "  /exit                 quit (Ctrl+C at the prompt also quits; during a reply it cancels)",
 ].join("\n");
 
@@ -113,6 +114,11 @@ export function runCommand(app: App, state: CliState, cmd: { name: string; arg?:
       state.session = app.orchestrator.createSession();
       io.out("Started a new session.");
       return "continue";
+    case "memory": {
+      const items = app.memory.list();
+      io.out(items.length ? items.map((m) => `[${m.id}] (${m.kind}) ${m.text}`).join("\n") : "No memories yet.");
+      return "continue";
+    }
     case "usage":
       io.out(usageReport(app, state));
       return "continue";

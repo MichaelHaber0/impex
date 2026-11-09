@@ -7,7 +7,9 @@ import { GroqProvider, type GroqReasoningEffort } from "./models/providers/groq.
 import { createRegistry } from "./models/registry.ts";
 import { createRouter, type Router } from "./models/router.ts";
 import { createUsageTracker, type UsageTracker } from "./models/usage.ts";
-import { createOrchestrator, type Orchestrator } from "./orchestrator.ts";
+import { createOrchestrator, MEMORY_IN_PROMPT, type Orchestrator } from "./orchestrator.ts";
+import { createMemoryStore, type MemoryStore } from "./memory/store.ts";
+import { memoryTools, MEMORY_TOOL_NAMES } from "./memory/tools.ts";
 import { createLogger, type Logger } from "./shared/logger.ts";
 import { createToolRegistry } from "./tools/registry.ts";
 import { getDatetime } from "./tools/builtin/datetime.ts";
@@ -20,6 +22,7 @@ export interface App {
   usage: UsageTracker;
   router: Router;
   logger: Logger;
+  memory: MemoryStore;
   providers: ProviderId[];
 }
 
@@ -72,12 +75,15 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     dailyBudgetUsd: config.dailyBudgetUsd,
     now,
   });
-  const tools = createToolRegistry([getDatetime, fetchUrl]);
+  const memory = createMemoryStore(path.join(config.dataDir, "memory.json"), now);
+  const tools = createToolRegistry([getDatetime, fetchUrl, ...memoryTools(memory)]);
   const orchestrator = createOrchestrator({
     router, tools, logger, maxTokens: config.maxTokens, limits: config.limits,
     tasksFile: path.join(config.dataDir, "tasks.jsonl"),
+    grants: new Set<string>(MEMORY_TOOL_NAMES), // IMPEX may edit its own memory without asking
+    memoryBlock: () => memory.promptBlock(MEMORY_IN_PROMPT),
     ...(overrides.now ? { now: overrides.now } : {}),
   });
   logger.info("app_started", { providers: registry.ids(), claudeModel: config.claude.model, groqModel: config.groq.model });
-  return { config, orchestrator, usage, router, logger, providers: registry.ids() };
+  return { config, orchestrator, usage, router, logger, memory, providers: registry.ids() };
 }
