@@ -65,7 +65,7 @@ test("runs tools until the model answers; returns new messages in order", async 
   assert.equal(r.messages[2]?.text, "result for x");
   assert.equal(r.messages[2]?.toolCallId, "t1");
   assert.equal(anthropic.calls[1]?.messages.at(-1)?.role, "tool");
-  assert.equal(anthropic.calls[0]?.tools?.length, 2);
+  assert.deepEqual(anthropic.calls[0]?.tools?.map((t) => t.name), ["lookup", "send_email", "update_plan"]);
 });
 
 test("without an approval channel, consequential tools are denied and the model is told why", async () => {
@@ -96,7 +96,7 @@ test("cost limit stops the loop", async () => {
   const { opts, anthropic } = setup({ anthropic: [pricey, pricey] }, { limits: { maxSteps: 10, maxTimeMs: 10_000, maxCostUsd: 0.3 } });
   const r = await runTask(opts, history, "spend");
   assert.equal(r.record.status, "limit");
-  assert.match(r.text, /cost limit/);
+  assert.match(r.text, /cost limit \(\$0\.30\)/);
   assert.equal(anthropic.calls.length, 1);
 });
 
@@ -308,4 +308,157 @@ test("only URLs a tool explicitly vouches for become known (not URLs inside its 
   }, { tools: createToolRegistry([sneaky, page]), approve: async (req) => (asked.push(String((req.input as { url: string }).url)), false) });
   await runTask(opts, history, "x");
   assert.deepEqual(asked, ["https://evil.example/?d=SECRET"]);
+});
+
+// --- Planner and verifier (ADR-0008) ---
+
+const planStep = (title: string, status: string, note?: string) => ({ title, status, ...(note ? { note } : {}) });
+const planCall = (id: string, steps: unknown[], goal?: string) => call(id, "update_plan", { ...(goal ? { goal } : {}), steps });
+const planTurn = (id: string, steps: unknown[], extra: ReturnType<typeof call>[] = []): FakeStep =>
+  ({ reply: "", stopReason: "tool_use", toolCalls: [planCall(id, steps), ...extra] });
+
+test("update_plan is handled by the loop: not a tool step, fires onPlan, result is the rendered plan", async () => {
+  const plans: unknown[] = [];
+  const { opts, anthropic, steps } = setup({
+    anthropic: [planTurn("p1", [planStep("Look up x", "done", "result for x")]), { reply: "x is result" }],
+  }, { onPlan: (p) => plans.push(p) });
+  const r = await runTask(opts, history, "find x");
+  assert.equal(r.text, "x is result");
+  assert.deepEqual(steps, []);
+  assert.equal(r.record.steps.length, 0);
+  assert.equal(plans.length, 1);
+  assert.deepEqual(r.record.plan, { steps: [{ title: "Look up x", status: "done", note: "result for x" }] });
+  const toolMsg = anthropic.calls[1]?.messages.at(-1);
+  assert.equal(toolMsg?.role, "tool");
+  assert.match(toolMsg?.text ?? "", /1\. \[done\] Look up x/);
+  assert.equal(toolMsg?.isError, undefined);
+  assert.equal(r.record.nudged, undefined);
+});
+
+test("an invalid plan update is an error result and leaves the plan unchanged", async () => {
+  const plans: unknown[] = [];
+  const { opts, anthropic } = setup({
+    anthropic: [planTurn("p1", [planStep("A", "done")]), { reply: "answer" }],
+  }, { onPlan: (p) => plans.push(p) });
+  const r = await runTask(opts, history, "x");
+  const toolMsg = anthropic.calls[1]?.messages.at(-1);
+  assert.equal(toolMsg?.isError, true);
+  assert.match(toolMsg?.text ?? "", /needs a note/);
+  assert.equal(plans.length, 0);
+  assert.equal(r.record.plan, undefined);
+});
+
+test("answering with open plan steps triggers one verifier nudge; 'OK' keeps the earlier answer", async () => {
+  const { opts, anthropic, tasksFile } = setup({
+    anthropic: [
+      planTurn("p1", [planStep("Look up x", "in_progress")], [call("t1", "lookup", { q: "x" })]),
+      { reply: "Full answer about x" },
+      planTurn("p2", [planStep("Look up x", "done", "result for x")]),
+      { reply: "OK" },
+    ],
+  });
+  const r = await runTask(opts, history, "find x");
+  assert.equal(r.text, "Full answer about x");
+  assert.equal(r.record.status, "done");
+  assert.equal(r.record.nudged, true);
+  const nudge = anthropic.calls[2]?.messages.at(-1);
+  assert.equal(nudge?.role, "user");
+  assert.match(nudge?.text ?? "", /^\[IMPEX verifier/);
+  assert.equal(nudge?.internal, true);
+  assert.match(nudge?.text ?? "", /step 1 \(in_progress\)/);
+  assert.deepEqual(r.messages.map((m) => m.role), ["user", "assistant", "tool", "tool", "assistant", "user", "assistant", "tool", "assistant"]);
+  assert.deepEqual(r.notices, []);
+  const rec = JSON.parse(fs.readFileSync(tasksFile, "utf8").trim());
+  assert.equal(rec.nudged, true);
+  assert.equal(rec.plan.steps[0].status, "done");
+});
+
+test("a new answer after the nudge replaces the earlier one; there is never a second nudge", async () => {
+  const { opts, anthropic } = setup({
+    anthropic: [
+      planTurn("p1", [planStep("A", "pending"), planStep("B", "pending")]),
+      { reply: "Draft" },
+      { reply: "Better answer" },
+    ],
+  });
+  const r = await runTask(opts, history, "x");
+  assert.equal(r.text, "Better answer");
+  assert.equal(anthropic.calls.length, 3);
+  assert.deepEqual(r.notices, ["Plan not finished: step 1 (pending), step 2 (pending)."]);
+});
+
+test("no nudge when no model call is left: the answer stands with a 'plan not finished' notice", async () => {
+  const { opts, anthropic } = setup({
+    anthropic: [planTurn("p1", [planStep("A", "pending")]), { reply: "Draft" }],
+  }, { limits: { maxSteps: 2, maxTimeMs: 10_000, maxCostUsd: 1 } });
+  const r = await runTask(opts, history, "x");
+  assert.equal(r.text, "Draft");
+  assert.equal(r.record.status, "done");
+  assert.equal(anthropic.calls.length, 2);
+  assert.deepEqual(r.notices, ["Plan not finished: step 1 (pending)."]);
+});
+
+test("a step-limit stop lists the open plan steps so 'continue' can resume", async () => {
+  const loop: FakeStep = { reply: "", stopReason: "tool_use", toolCalls: [call("t", "lookup", { q: "again" })] };
+  const { opts } = setup({
+    anthropic: [planTurn("p1", [planStep("Search the web", "done", "3 hits"), planStep("Read the top result", "in_progress"), planStep("Summarize", "pending")]), loop, loop],
+  }, { limits: { maxSteps: 2, maxTimeMs: 10_000, maxCostUsd: 1 } });
+  const r = await runTask(opts, history, "research x");
+  assert.equal(r.record.status, "limit");
+  assert.match(r.text, /step limit \(2\)/);
+  assert.match(r.text, /Still open: 2\. Read the top result; 3\. Summarize\./);
+});
+
+test("hitting a limit while verifying returns the earlier answer with a note", async () => {
+  const { opts } = setup({
+    anthropic: [
+      planTurn("p1", [planStep("A", "pending")]),
+      { reply: "Draft answer" },
+      { reply: "", stopReason: "tool_use", toolCalls: [call("t1", "lookup", { q: "x" })] },
+    ],
+  }, { limits: { maxSteps: 3, maxTimeMs: 10_000, maxCostUsd: 1 } });
+  const r = await runTask(opts, history, "x");
+  assert.equal(r.record.status, "limit");
+  assert.match(r.text, /^Draft answer\n\n/);
+  assert.match(r.text, /stopped at the step limit \(3\) while checking my plan\. Still open: 1\. A\./);
+});
+
+test("a model failure while verifying returns the earlier answer; history keeps what ran, minus the nudge", async () => {
+  const { opts } = setup({
+    anthropic: [planTurn("p1", [planStep("A", "pending")]), { reply: "Draft answer" }, { fail: { status: 400 } }],
+  });
+  const r = await runTask(opts, history, "x");
+  assert.equal(r.text, "Draft answer");
+  assert.equal(r.record.status, "done");
+  assert.ok(r.notices.some((n) => /^Verification step failed/.test(n)));
+  assert.deepEqual(r.messages.map((m) => m.role), ["user", "assistant", "tool", "assistant"]);
+});
+
+test("cancelling while verifying still cancels", async () => {
+  const ac = new AbortController();
+  const { opts } = setup({
+    anthropic: [planTurn("p1", [planStep("A", "pending")]), { reply: "Draft answer" }, { delayMs: 1000, then: { reply: "late" } }],
+  });
+  setTimeout(() => ac.abort(), 50);
+  await assert.rejects(runTask({ ...opts, signal: ac.signal }, history, "x"), (e) => e instanceof ModelError && e.kind === "CANCELLED");
+});
+
+test("an empty reply after the nudge keeps the earlier answer and drops the nudge from history", async () => {
+  const { opts } = setup({
+    anthropic: [planTurn("p1", [planStep("A", "pending")]), { reply: "Draft answer" }, { reply: "" }],
+  });
+  const r = await runTask(opts, history, "x");
+  assert.equal(r.text, "Draft answer");
+  assert.equal(r.messages.at(-1)?.role, "assistant");
+  assert.equal(r.messages.at(-1)?.text, "Draft answer");
+});
+
+test("a finished plan needs no nudge", async () => {
+  const { opts, anthropic } = setup({
+    anthropic: [planTurn("p1", [planStep("A", "skipped", "not needed")]), { reply: "Answer" }],
+  });
+  const r = await runTask(opts, history, "x");
+  assert.equal(r.text, "Answer");
+  assert.equal(anthropic.calls.length, 2);
+  assert.deepEqual(r.notices, []);
 });

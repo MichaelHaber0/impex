@@ -2,7 +2,7 @@ import readline from "node:readline";
 import { connectMcp, createApp, type App } from "../app.ts";
 import { ConfigError, loadConfig, type Config } from "../config/index.ts";
 import { ModelError, type ApprovalRequest } from "../orchestrator.ts";
-import { COMMANDS, USAGE, formatError, formatFooter, formatStep, formatWait, parseInput, processLine, runCommand, startupLine, type CliIO, type CliState } from "./commands.ts";
+import { COMMANDS, USAGE, formatError, formatFooter, formatStep, formatWait, parseInput, planPrinter, processLine, runCommand, startupLine, type CliIO, type CliState } from "./commands.ts";
 
 export interface MainDeps extends CliIO {
   env: Record<string, string | undefined>;
@@ -55,7 +55,7 @@ async function oneShot(app: App, text: string, io: CliIO): Promise<number> {
   const onSigint = () => ac.abort();
   process.once("SIGINT", onSigint);
   try {
-    const r = await app.orchestrator.handle(state.session, text, { signal: ac.signal, onStep: (s) => io.err(formatStep(s)), onWait: (p, ms) => io.err(formatWait(p, ms)) });
+    const r = await app.orchestrator.handle(state.session, text, { signal: ac.signal, onStep: (s) => io.err(formatStep(s)), onPlan: planPrinter(io.err), onWait: (p, ms) => io.err(formatWait(p, ms)) });
     // stdout carries only the answer, so one-shot output can be piped; the rest goes to stderr.
     if (r.text) io.out(r.text);
     for (const n of r.notices) io.err(`! ${n}`);

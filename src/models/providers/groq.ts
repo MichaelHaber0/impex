@@ -17,15 +17,18 @@ export interface GroqProviderOptions {
 
 const size = (m: ChatMessage) => m.text.length + JSON.stringify(m.toolCalls ?? "").length;
 
+/** A turn Michael wrote (not one IMPEX inserted, like the verifier's nudge, which needs the turns before it). */
+const isTurnStart = (m: ChatMessage) => m.role === "user" && !m.internal;
+
 /** Newest messages within budget, starting at a user message (so no tool result loses its call). */
 export function fitHistory(messages: ChatMessage[], maxChars: number): ChatMessage[] {
   let start = messages.length;
   let total = 0;
   while (start > 0 && total + size(messages[start - 1]!) <= maxChars) total += size(messages[--start]!);
-  while (start < messages.length && messages[start]!.role !== "user") start++;
+  while (start < messages.length && !isTurnStart(messages[start]!)) start++;
   if (start >= messages.length) {
     // Even the last turn doesn't fit: keep from the newest user message anyway.
-    const lastUser = messages.map((m) => m.role).lastIndexOf("user");
+    const lastUser = messages.findLastIndex(isTurnStart);
     return lastUser >= 0 ? messages.slice(lastUser) : messages;
   }
   return messages.slice(start);

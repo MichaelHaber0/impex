@@ -1,5 +1,5 @@
 import type { App } from "../app.ts";
-import { ModelError, PROVIDER_NAMES, type ProviderId, type Reply, type Session, type StepRecord, type ApprovalRequest } from "../orchestrator.ts";
+import { ModelError, PROVIDER_NAMES, type ProviderId, type Reply, type Session, type StepRecord, type ApprovalRequest, type Plan, type PlanStep } from "../orchestrator.ts";
 
 export interface CliState {
   session: Session;
@@ -58,6 +58,28 @@ export function formatFooter(r: Reply): string {
 
 export function formatWait(provider: ProviderId, ms: number): string {
   return `  ... ${PROVIDER_NAMES[provider]} is rate-limited; waiting ${Math.ceil(ms / 1000)}s (Ctrl+C to cancel)`;
+}
+
+const PLAN_MARK: Record<PlanStep["status"], string> = { pending: " ", in_progress: ">", done: "x", skipped: "-", failed: "!" };
+
+/** Plan lines printed as the plan changes: everything the first time, then only new or changed steps. */
+export function formatPlanUpdate(prev: Plan | undefined, next: Plan): string[] {
+  const lines = !prev && next.goal ? [`  plan: ${next.goal}`] : [];
+  next.steps.forEach((s, i) => {
+    const p = prev?.steps[i];
+    if (p && p.title === s.title && p.status === s.status && p.note === s.note) return;
+    lines.push(`  plan: [${PLAN_MARK[s.status]}] ${i + 1}. ${s.title}${s.note ? ` - ${s.note}` : ""}`);
+  });
+  return lines;
+}
+
+/** Prints plan changes during one task. */
+export function planPrinter(print: (line: string) => void): (plan: Plan) => void {
+  let prev: Plan | undefined;
+  return (plan) => {
+    for (const line of formatPlanUpdate(prev, plan)) print(line);
+    prev = plan;
+  };
 }
 
 /** One line per tool call, printed as it happens: `  > fetch_url {"url":"..."} ok 0.4s` */
@@ -208,6 +230,7 @@ export async function processLine(
       ...(signal ? { signal } : {}),
       ...(state.only ? { onlyProvider: state.only } : {}),
       onStep: (s) => io.out(formatStep(s)),
+      onPlan: planPrinter(io.out),
       onWait: (p, ms) => io.out(formatWait(p, ms)),
       ...(approve ? { approve } : {}),
     });

@@ -9,6 +9,8 @@ import type { Router } from "../models/router.ts";
 import type { ChatMessage, ModelResponse, ProviderId, StopReason, TokenCounts } from "../models/types.ts";
 import type { Logger } from "../shared/logger.ts";
 import type { Risk, ToolRegistry } from "../tools/registry.ts";
+import { PLAN_TOOL, applyPlanUpdate, type Plan } from "./plan.ts";
+import { checkCompletion, describeOpen, isAck, nudgeText } from "./verifier.ts";
 
 export const PROVIDER_NAMES: Record<ProviderId, string> = { anthropic: "Claude", groq: "Groq" };
 
@@ -48,6 +50,8 @@ export interface TaskRecord {
   tokens: { input: number; output: number };
   costUsd: number;
   steps: StepRecord[];
+  plan?: Plan; // the plan as it stood at the end
+  nudged?: boolean; // the verifier sent the model back once
   error?: string;
 }
 
@@ -65,6 +69,7 @@ export interface TaskOptions {
   grants?: ReadonlySet<string>; // reversible tools allowed without asking
   approve?: (req: ApprovalRequest) => Promise<boolean>; // the interface asks Michael
   onStep?: (step: StepRecord) => void;
+  onPlan?: (plan: Plan) => void; // after each accepted update_plan
   onWait?: (provider: ProviderId, ms: number) => void;
   /** Called with every finished task record (done, limit, failed or cancelled). */
   onRecord?: (record: TaskRecord) => void;
@@ -98,6 +103,7 @@ export function noticesFor(r: ModelResponse): string[] {
 }
 
 const NEVER = new AbortController().signal;
+const MAX_NUDGES = 1; // verifier turns per task
 
 function urlsIn(text: string): string[] {
   return (text.match(/https?:\/\/[^\s<>"')\]]+/g) ?? []).map((u) => u.replace(/[.,;:!?]+$/, ""));
@@ -119,7 +125,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
   const started = now();
   const signal = opts.signal ?? NEVER;
   const toolCtx = { signal, now, fetch: opts.fetch ?? globalThis.fetch };
-  const specs = opts.tools.specs();
+  const specs = [...opts.tools.specs(), PLAN_TOOL];
   const newMessages: ChatMessage[] = [{ role: "user", text: objective }];
   const notices: string[] = [];
   const tokens: TokenCounts = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -148,19 +154,33 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
   };
 
   let last: ModelResponse | undefined;
+  let plan: Plan | undefined;
+  let nudges = 0;
+  let draft: string | undefined; // the answer given before the verifier's nudge
+  let nudge: ChatMessage | undefined;
+  const openSteps = () => {
+    const c = checkCompletion(plan);
+    return c.ok ? [] : c.open;
+  };
+  // Titles are shown to Michael only; they never go back to the model in IMPEX's voice.
+  const stillOpen = (open: number[]) => open.length ? ` Still open: ${open.map((n) => `${n}. ${plan?.steps[n - 1]?.title ?? ""}`).join("; ")}.` : "";
+  const limitReached = () =>
+    record.modelCalls >= opts.limits.maxSteps ? `step limit (${opts.limits.maxSteps})`
+    : now() - started >= opts.limits.maxTimeMs ? `time limit (${Math.round(opts.limits.maxTimeMs / 1000)}s)`
+    : record.costUsd >= opts.limits.maxCostUsd ? `cost limit ($${opts.limits.maxCostUsd.toFixed(2)})`
+    : undefined;
   let tainted = false; // set once a tool returns third-party text (web, MCP)
   const knownUrls = new Set(urlsIn(objective)); // safe to fetch even when tainted
   try {
     for (;;) {
       if (signal.aborted) throw new ModelError("CANCELLED", "Cancelled.");
-      const limitHit =
-        record.modelCalls >= opts.limits.maxSteps ? `step limit (${opts.limits.maxSteps})`
-        : now() - started >= opts.limits.maxTimeMs ? `time limit (${Math.round(opts.limits.maxTimeMs / 1000)}s)`
-        : record.costUsd >= opts.limits.maxCostUsd ? `cost limit ($${opts.limits.maxCostUsd.toFixed(2)})`
-        : undefined;
+      const limitHit = limitReached();
       if (limitHit && last) {
         finish("limit");
-        const text = `Stopped: reached the ${limitHit} before finishing. Ask me to continue, or narrow the request.`;
+        const left = stillOpen(openSteps());
+        const text = draft !== undefined
+          ? `${draft}\n\n(Note: I stopped at the ${limitHit} while checking my plan.${left})`
+          : `Stopped: reached the ${limitHit} before finishing.${left} Ask me to continue, or narrow the request.`;
         return { text, messages: newMessages, record, notices, last, stopReason: "limit", tokens, costUsd: record.costUsd, latencyMs: now() - started };
       }
 
@@ -196,15 +216,41 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         // Final answer. Refused and empty turns stay out of history (Claude rejects empty assistant
         // turns); if nothing else happened in this task, leave the session untouched so the user can rephrase.
         const keep = r.stopReason !== "refusal" && !isEmpty(r);
+        const open = openSteps();
+        if (open.length && plan && keep && r.stopReason === "end" && nudges < MAX_NUDGES && !limitReached()) {
+          // VERIFY: the plan still has open steps. Send the model back once; keep this answer as the draft.
+          newMessages.push(assistant);
+          draft = r.text;
+          nudges += 1;
+          record.nudged = true;
+          nudge = { role: "user", text: nudgeText(open, plan), internal: true };
+          newMessages.push(nudge);
+          continue;
+        }
         if (keep) newMessages.push(assistant);
-        const messages = keep || record.steps.length > 0 ? newMessages : [];
+        else if (nudge && newMessages.at(-1) === nudge) newMessages.pop(); // no reply to the nudge: drop it
+        const text = draft !== undefined && (!keep || isAck(r.text)) ? draft : r.text;
+        if (open.length && plan) notices.push(`Plan not finished: ${describeOpen(open, plan)}.`);
+        const messages = keep || record.steps.length > 0 || draft !== undefined ? newMessages : [];
         finish("done");
-        return { text: r.text, messages, record, notices, last: r, stopReason: r.stopReason, tokens, costUsd: record.costUsd, latencyMs: now() - started };
+        return { text, messages, record, notices, last: r, stopReason: r.stopReason, tokens, costUsd: record.costUsd, latencyMs: now() - started };
       }
 
       newMessages.push(assistant);
       for (const call of r.toolCalls) {
         if (signal.aborted) throw new ModelError("CANCELLED", "Cancelled.");
+        if (call.name === PLAN_TOOL.name) {
+          // Bookkeeping inside the task: no governor, not a tool step.
+          const u = applyPlanUpdate(plan, call.input);
+          if (u.ok) {
+            plan = u.plan;
+            record.plan = plan;
+            opts.onPlan?.(plan);
+          }
+          opts.logger.info("plan_update", { ok: u.ok, steps: u.ok ? u.plan.steps.length : undefined });
+          newMessages.push({ role: "tool", text: u.ok ? u.text : u.error, toolCallId: call.id, ...(u.ok ? {} : { isError: true }) });
+          continue;
+        }
         const tool = opts.tools.get(call.name);
         const valid = opts.tools.validate(call); // never ask Michael about a call that can't run
         const verdict = tool && valid.ok ? checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls }) : { decision: "allow" as const };
@@ -242,6 +288,17 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
     }
   } catch (e) {
     const cancelled = signal.aborted || (e instanceof ModelError && e.kind === "CANCELLED");
+    if (draft !== undefined && last && !cancelled) {
+      // The verification turn failed, not the task: the earlier answer stands.
+      const detail = opts.logger.redact((e instanceof Error ? e.message : String(e)).split("\n")[0]!.slice(0, 200));
+      notices.push(`Verification step failed: ${detail}`);
+      const left = openSteps();
+      if (left.length && plan) notices.push(`Plan not finished: ${describeOpen(left, plan)}.`);
+      finish("done", detail);
+      const messages = pairUp(newMessages);
+      if (nudge && messages.at(-1) === nudge) messages.pop();
+      return { text: draft, messages, record, notices, last, stopReason: "end", tokens, costUsd: record.costUsd, latencyMs: now() - started };
+    }
     finish(cancelled ? "cancelled" : "failed", e instanceof Error ? e.message : String(e));
     const err = cancelled && !(e instanceof ModelError && e.kind === "CANCELLED") ? new ModelError("CANCELLED", "Cancelled.") : e;
     // Actions that already ran must stay in history, or the model may plan to repeat them.

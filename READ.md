@@ -285,6 +285,7 @@ npm start -- "question"     # one answer, then exit (answer on stdout)
 **What IMPEX can do now**
 - Answer with Claude (`claude-opus-5-5`); if Claude is unavailable, Groq (`openai/gpt-oss-120b`) answers and a `!` line says why.
 - Use tools in a bounded loop (plan → act → check): `get_datetime`, `web_search` + `fetch_url` (research the public web and cite sources), long-term memory (`remember` / `recall` / `forget`), plus any MCP server you allow in `impex.mcp.json` (see `impex.mcp.example.json`).
+- Plan multi-step work and check it: for anything with several steps or an action, IMPEX writes a plan (`update_plan`), shows it as it changes (`  plan: [x] 1. ...`), and is sent back once if it tries to finish with steps still open. A task stopped by a limit lists what is left, so "continue" picks it up.
 - Remember facts and preferences across sessions (`data/memory.json`), and save every conversation so you can `/resume` it later.
 - Serve the same agent over a local HTTP API (`npm run serve`, needs `IMPEX_API_TOKEN`) — the base for WhatsApp/email later.
 - Talk to IMPEX from your phone on Telegram (`npm run telegram`): create a bot with @BotFather, put `TELEGRAM_BOT_TOKEN` in `.env`, message the bot once to learn your chat id, add it to `IMPEX_TELEGRAM_CHAT_IDS`, restart. Approvals arrive as "Reply yes or no".
@@ -296,7 +297,7 @@ npm start -- "question"     # one answer, then exit (answer on stdout)
 
 Each reply ends with a footer like `[claude-opus-5-5 | 1 tool | 1200->300 tok | $0.0108 | 3.1s]`. Tool calls print as they run (`  > fetch_url {...} ok 0.4s`).
 
-**Limits and costs:** `IMPEX_DAILY_BUDGET_USD` (default $5/day), per task `IMPEX_TASK_BUDGET_USD` ($0.50), `IMPEX_MAX_STEPS` (8 model calls), `IMPEX_TASK_TIMEOUT_MS` (5 min). All settings: `.env.example`.
+**Limits and costs:** `IMPEX_DAILY_BUDGET_USD` (default $5/day), per task `IMPEX_TASK_BUDGET_USD` ($0.50), `IMPEX_MAX_STEPS` (12 model calls), `IMPEX_TASK_TIMEOUT_MS` (5 min). All settings: `.env.example`.
 
 **Files:** `data/usage.jsonl` (every model call), `data/tasks.jsonl` (every task and its tool steps), `data/log.jsonl` (events), `data/memory.json` (long-term memory), `data/sessions/` (saved conversations).
 

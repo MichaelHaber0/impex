@@ -21,7 +21,7 @@ IMPEX Glasses, IMPEX Energy, IMPEX FEEL are hardware products — out of
 scope for this repo. This repo is software-only (IMPEX Core).
 
 ## Status
-Built: model router (Claude → Groq, retries, rate-limit waits, budgets), agent loop with tools (datetime, web_search, fetch_url, memory, scheduler, MCP), governor (allow/ask, taint tracking), approvals (REPL y/N, Telegram yes/no), long-term memory + saved sessions + deterministic lessons, interfaces: CLI, local HTTP API, Telegram bot, scheduled tasks. Not yet: WhatsApp/email, live-verified Claude call (no key during build), explicit planner/verifier.
+Built: model router (Claude → Groq, retries, rate-limit waits, budgets), agent loop with planner (`update_plan`) and deterministic verifier (ADR-0008) and tools (datetime, web_search, fetch_url, memory, scheduler, MCP), governor (allow/ask, taint tracking), approvals (REPL y/N, Telegram yes/no), long-term memory + saved sessions + deterministic lessons, interfaces: CLI, local HTTP API, Telegram bot, scheduled tasks. Not yet: WhatsApp/email, live-verified Claude call (no key during build), model-graded verification.
 
 ## Conventions
 - Node.js ≥ 24 running TypeScript directly (type stripping) — no build step. ESM, `strict`, `erasableSyntaxOnly`: no enums/namespaces/parameter properties. Imports use `.ts` extensions; type-only imports use `import type`.

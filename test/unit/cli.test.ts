@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { formatError, formatFooter, parseInput, processLine, type CliState } from "../../src/cli/commands.ts";
+import { formatError, formatFooter, formatPlanUpdate, parseInput, processLine, type CliState } from "../../src/cli/commands.ts";
 import { main, repl } from "../../src/cli/main.ts";
 import { PassThrough, Readable } from "node:stream";
 import { createApp } from "../../src/app.ts";
@@ -310,4 +310,28 @@ test("/schedule lists scheduled tasks", async () => {
   const o2 = io();
   await processLine(app, state, "/schedule", o2.io);
   assert.match(o2.text(), /Weekly review/);
+});
+
+test("formatPlanUpdate prints the whole first plan, then only new or changed steps", () => {
+  const first = { goal: "Answer X", steps: [{ title: "Search", status: "in_progress" as const }, { title: "Summarize", status: "pending" as const }] };
+  assert.deepEqual(formatPlanUpdate(undefined, first), ["  plan: Answer X", "  plan: [>] 1. Search", "  plan: [ ] 2. Summarize"]);
+  const next = { goal: "Answer X", steps: [
+    { title: "Search", status: "done" as const, note: "3 hits" }, { title: "Summarize", status: "pending" as const },
+    { title: "Check dates", status: "skipped" as const, note: "not needed" }, { title: "Fetch", status: "failed" as const, note: "HTTP 403" },
+  ] };
+  assert.deepEqual(formatPlanUpdate(first, next), ["  plan: [x] 1. Search - 3 hits", "  plan: [-] 3. Check dates - not needed", "  plan: [!] 4. Fetch - HTTP 403"]);
+  assert.deepEqual(formatPlanUpdate(next, next), []);
+});
+
+test("plan updates are printed as they happen, before the answer", async () => {
+  const { app, state } = cli({
+    anthropic: [
+      { reply: "", stopReason: "tool_use", toolCalls: [{ id: "p1", name: "update_plan", input: { steps: [{ title: "Check the time", status: "done", note: "2am" }] } }] },
+      { reply: "It is 2am." },
+    ],
+  });
+  const o = io();
+  await processLine(app, state, "time?", o.io);
+  assert.equal(o.out[0], "  plan: [x] 1. Check the time - 2am");
+  assert.equal(o.out[1], "It is 2am.");
 });

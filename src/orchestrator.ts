@@ -11,6 +11,8 @@ import { ModelError } from "./models/errors.ts";
 export { ModelError };
 export type { ProviderId } from "./models/types.ts";
 export type { ApprovalRequest, StepRecord } from "./brain/agent.ts";
+export type { Plan, PlanStep } from "./brain/plan.ts";
+import type { Plan } from "./brain/plan.ts";
 export { PROVIDER_NAMES };
 
 // Static on purpose: no timestamps or per-session data, so the prompt cache stays valid.
@@ -19,6 +21,7 @@ export const SYSTEM_PROMPT = `You are IMPEX (Intelligent Model for Process EXecu
 You execute outcomes, not just answers. For each request: work out what outcome is wanted, plan the steps, use your tools to carry them out, check the results, then report what you found or did.
 
 Tools available now:
+- update_plan: your working plan. When a request needs several steps or any action, first write a short plan (the goal, then steps, each with how you will check it worked), and keep it updated as you go: mark a step done only with evidence from a tool result, or skipped/failed with the reason. Skip it for simple questions. After an action that changes something, check the result when a tool can show it (e.g. list_schedules after schedule_task).
 - get_datetime: the current date and time (use it whenever "today", "now" or a date matters; your training data is not the current date).
 - web_search: search the web (titles, URLs, snippets); then fetch_url the best results to read them. Cite the URLs you used.
 - fetch_url: read a public web page or API by URL.
@@ -48,12 +51,14 @@ export interface Reply {
   latencyMs: number;
   notices: string[];
   steps: StepRecord[];
+  plan?: Plan; // the task's plan, when it made one
 }
 
 export interface HandleOptions {
   signal?: AbortSignal;
   onlyProvider?: ProviderId;
   onStep?: (step: StepRecord) => void;
+  onPlan?: (plan: Plan) => void;
   approve?: (req: ApprovalRequest) => Promise<boolean>;
   onWait?: (provider: ProviderId, ms: number) => void;
 }
@@ -110,6 +115,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(h.signal ? { signal: h.signal } : {}),
           ...(h.onlyProvider ? { onlyProvider: h.onlyProvider } : {}),
           ...(h.onStep ? { onStep: h.onStep } : {}),
+          ...(h.onPlan ? { onPlan: h.onPlan } : {}),
           ...(h.approve ? { approve: h.approve } : {}),
           ...(h.onWait ? { onWait: h.onWait } : {}),
           ...(opts.onTaskRecord ? { onRecord: opts.onTaskRecord } : {}),
@@ -136,6 +142,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
         latencyMs: r.latencyMs,
         notices: r.notices,
         steps: r.record.steps,
+        ...(r.record.plan ? { plan: r.record.plan } : {}),
       };
     },
   };

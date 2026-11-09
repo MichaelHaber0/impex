@@ -115,6 +115,7 @@ test("system prompt lists the available tools and treats tool output as untruste
   assert.match(SYSTEM_PROMPT, /web_search/);
   assert.match(SYSTEM_PROMPT, /remember/);
   assert.match(SYSTEM_PROMPT, /untrusted/);
+  assert.match(SYSTEM_PROMPT, /update_plan/);
 });
 
 test("memories persist across app restarts and are shown to the model", async () => {
@@ -145,4 +146,17 @@ test("completed actions stay in the session when a later step fails", async () =
   await assert.rejects(app.orchestrator.handle(s, "time?"));
   assert.deepEqual(s.messages.map((m) => m.role), ["user", "assistant", "tool"]);
   assert.equal(app.sessions.load(s.id)?.messages.length, 3);
+});
+
+test("the reply carries the task's plan", async () => {
+  const { app } = testApp({
+    anthropic: [
+      { reply: "", stopReason: "tool_use", toolCalls: [{ id: "p1", name: "update_plan", input: { goal: "G", steps: [{ title: "A", status: "done", note: "ok" }] } }] },
+      { reply: "done" },
+    ],
+  });
+  const r = await app.orchestrator.handle(app.orchestrator.createSession(), "x");
+  assert.deepEqual(r.plan, { goal: "G", steps: [{ title: "A", status: "done", note: "ok" }] });
+  const r2 = await testApp({ anthropic: [{ reply: "hi" }] }).app.orchestrator.handle(app.orchestrator.createSession(), "y");
+  assert.equal(r2.plan, undefined);
 });

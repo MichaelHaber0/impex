@@ -97,7 +97,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   // URL-safe only: redaction runs on JSON text, where quotes/backslashes would be escaped and missed.
   if (apiToken && !/^[A-Za-z0-9_.~-]+$/.test(apiToken)) problems.push("IMPEX_API_TOKEN: expected letters, digits, _ . ~ - only");
   const logLevel = read("IMPEX_LOG_LEVEL", "info");
-  const maxSteps = read("IMPEX_MAX_STEPS", 8);
+  const maxSteps = read("IMPEX_MAX_STEPS", 12);
   const maxTimeMs = read("IMPEX_TASK_TIMEOUT_MS", 300_000);
   const maxCostUsd = read("IMPEX_TASK_BUDGET_USD", 0.5);
 

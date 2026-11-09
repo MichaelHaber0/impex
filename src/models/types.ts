@@ -25,6 +25,7 @@ export interface ChatMessage {
   toolCalls?: ToolCall[]; // assistant: tools it asked to run
   toolCallId?: string; // tool: which call this result answers
   isError?: boolean; // tool: the call failed
+  internal?: boolean; // user: written by IMPEX itself (e.g. the verifier), not by Michael
 }
 
 export interface TokenCounts {

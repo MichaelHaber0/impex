@@ -184,3 +184,22 @@ test("the newest user message is always kept, even if it alone is over budget", 
   const sent = s.captured[0]!.body.messages as Array<{ role: string; content: string }>;
   assert.deepEqual(sent.map((m) => m.role), ["system", "user"]);
 });
+
+test("trimming never starts at an internal turn (the verifier's nudge): it keeps from Michael's message", async () => {
+  const s = stub(200, okBody());
+  const big = "x".repeat(3000);
+  const p = new GroqProvider({ apiKey: "gsk_test", timeoutMs: 5000, fetch: s.fetch, maxHistoryChars: 2000 });
+  await p.complete(req({
+    messages: [
+      { role: "user", text: "the objective" },
+      { role: "assistant", text: "", toolCalls: [{ id: "t1", name: "get_datetime", input: {} }] },
+      { role: "tool", text: `now ${big}`, toolCallId: "t1" },
+      { role: "assistant", text: "draft" },
+      { role: "user", text: "[IMPEX verifier] finish step 2", internal: true },
+    ],
+  }));
+  const sent = s.captured[0]!.body.messages as Array<{ role: string; content: string }>;
+  assert.equal(sent[1]?.content, "the objective");
+  assert.equal(sent.length, 6);
+  assert.ok(!sent.some((m) => "internal" in m));
+});
