@@ -16,11 +16,39 @@ function riskOf(info: McpToolInfo, cfg: McpServerConfig): Risk {
   return "consequential";
 }
 
-export async function mcpTools(server: string, client: McpClient, cfg: McpServerConfig): Promise<Tool<Record<string, unknown>>[]> {
+/** Claude rejects the whole request if any tool schema is not a plain object schema. */
+function schemaProblem(schema: Record<string, unknown> | undefined): string | undefined {
+  if (!schema) return undefined;
+  if (schema.type !== "object") return "input schema must be a JSON Schema object (type: object)";
+  const combo = ["oneOf", "anyOf", "allOf"].find((k) => k in schema);
+  return combo ? `top-level ${combo} is not supported` : undefined;
+}
+
+export async function mcpTools(
+  server: string,
+  client: McpClient,
+  cfg: McpServerConfig,
+  onSkip: (tool: string, reason: string) => void = () => {},
+): Promise<Tool<Record<string, unknown>>[]> {
   const listed = await client.listTools();
   const allowed = cfg.allowedTools ? new Set(cfg.allowedTools) : undefined;
+  const seen = new Set<string>();
   return listed
     .filter((info) => !allowed || allowed.has(info.name))
+    .filter((info) => {
+      const problem = schemaProblem(info.inputSchema);
+      if (problem) {
+        onSkip(info.name, problem);
+        return false;
+      }
+      const name = `${safe(server)}__${safe(info.name)}`.slice(0, 64);
+      if (seen.has(name)) {
+        onSkip(info.name, `name collides with another tool as ${name}`);
+        return false;
+      }
+      seen.add(name);
+      return true;
+    })
     .map((info) => ({
       name: `${safe(server)}__${safe(info.name)}`.slice(0, 64),
       description: `[MCP: ${server}] ${info.description ?? info.annotations?.title ?? info.name}`.slice(0, 1024),

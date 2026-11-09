@@ -77,3 +77,9 @@ test("concurrent requests on one session are serialized and both turns are kept"
   assert.deepEqual(anthropic.calls[2]?.messages.map((m) => m.text), ["a", "one", "b", "two", "c"]);
   assert.equal(app.sessions.load(first.session)?.messages.length, 6);
 });
+
+test("an oversized body is a 413", async (t) => {
+  const { base } = await server({}, t);
+  const res = await fetch(`${base}/v1/messages`, { method: "POST", headers: { authorization: `Bearer ${TOKEN}` }, body: "x".repeat(70_000) });
+  assert.equal(res.status, 413);
+});

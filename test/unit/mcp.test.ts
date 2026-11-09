@@ -16,7 +16,7 @@ test("connects, lists tools across pages, calls a tool", async (t) => {
   const client = await McpClient.connect("fake", cfg(), { timeoutMs: 5000 });
   t.after(() => client.close());
   const tools = await client.listTools();
-  assert.deepEqual(tools.map((x) => x.name), ["echo", "delete_thing", "fail", "slow"]);
+  assert.deepEqual(tools.map((x) => x.name), ["echo", "delete_thing", "fail", "weird", "slow"]);
   assert.deepEqual(await client.callTool("echo", { text: "hi" }, ctx.signal), { text: "echo: hi", isError: false });
   assert.deepEqual(await client.callTool("fail", {}, ctx.signal), { text: "it broke", isError: true });
   await assert.rejects(client.callTool("nope", {}, ctx.signal), /Unknown tool nope/);
@@ -101,4 +101,48 @@ test("MCP servers do not inherit IMPEX secrets from the environment", async (t) 
   assert.equal(env.IMPEX_API_TOKEN, undefined);
   assert.equal(env.ALLOWED, "yes");
   assert.ok(env.PATH || env.Path, "PATH is kept so servers can find their tools");
+});
+
+// --- Windows spawning and robustness (review I5 + minors) ---
+const ARGS = ["a b", "x&echo INJECTED", 'q"uote', "100%", "C:\dir with space\\"];
+
+test("arguments with spaces, & and quotes reach the server intact (.exe command)", async (t) => {
+  const client = await McpClient.connect("fake", { command: "node", args: [SERVER, ...ARGS] }, { timeoutMs: 5000 });
+  t.after(() => client.close());
+  assert.deepEqual(JSON.parse((await client.callTool("argv", {}, ctx.signal)).text), ARGS);
+});
+
+test("arguments reach the server intact through a .cmd shim (like npx)", { skip: process.platform !== "win32" && "Windows only" }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex shim "));
+  const shim = path.join(dir, "fake-server.cmd");
+  fs.writeFileSync(shim, `@"${process.execPath}" "${SERVER}" %*\r\n`);
+  const client = await McpClient.connect("fake", { command: shim, args: ARGS }, { timeoutMs: 5000 });
+  t.after(() => client.close());
+  assert.deepEqual(JSON.parse((await client.callTool("argv", {}, ctx.signal)).text), ARGS);
+});
+
+test("a crashing server's stderr is included in the error", async () => {
+  await assert.rejects(McpClient.connect("dead", cfg({ FAKE_MCP_MODE: "crash-on-init" }), { timeoutMs: 5000 }), /Cannot find module 'left-pad'/);
+});
+
+test("responses with string ids are matched", async (t) => {
+  const client = await McpClient.connect("fake", cfg({ FAKE_MCP_MODE: "string-ids" }), { timeoutMs: 2000 });
+  t.after(() => client.close());
+  assert.equal((await client.callTool("echo", { text: "s" }, ctx.signal)).text, "echo: s");
+});
+
+test("tools with schemas Claude would reject are skipped, with a reason", async (t) => {
+  const client = await McpClient.connect("fake", cfg(), { timeoutMs: 5000 });
+  t.after(() => client.close());
+  const skipped: string[] = [];
+  const tools = await mcpTools("fake", client, cfg(), (name, why) => skipped.push(`${name}: ${why}`));
+  assert.ok(!tools.some((x) => x.name === "fake__weird"));
+  assert.match(skipped.join(), /weird: .*object/);
+});
+
+test("a missing ${VAR} is reported by name for that server", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-mcpcfg-"));
+  const f = path.join(dir, "c.json");
+  fs.writeFileSync(f, JSON.stringify({ servers: { gh: { command: "npx", env: { TOKEN: "${GITHUB_TOKEN}" } } } }));
+  assert.deepEqual(loadMcpConfig(f, {}).gh?.missingEnv, ["GITHUB_TOKEN"]);
 });

@@ -3,6 +3,7 @@
 // See docs/decisions/0004-mcp-client.md for why this is not the official SDK (yet).
 import { spawn, type ChildProcess } from "node:child_process";
 import readline from "node:readline";
+import { planSpawn } from "./spawn.ts";
 
 export const MCP_PROTOCOL_VERSION = "2025-06-18";
 
@@ -15,6 +16,8 @@ export interface McpServerConfig {
   allowedTools?: string[];
   readOnlyTools?: string[];
   trustAnnotations?: boolean;
+  /** ${VAR}s in env that were not set; the server is not started. */
+  missingEnv?: string[];
 }
 
 export interface McpToolInfo {
@@ -67,17 +70,26 @@ export class McpClient {
       for (const p of this.pending.values()) p.reject(new Error(`MCP server "${name}" ${why}`));
       this.pending.clear();
     };
-    child.on("exit", (code, sig) => fail(`exited (${sig ?? `code ${code}`})`));
+    child.on("exit", (code, sig) => {
+      const tail = this.stderrTail.trim().split("\n").slice(-3).join(" | ").slice(-300);
+      fail(`exited (${sig ?? `code ${code}`})${tail ? `: ${tail}` : ""}`);
+    });
+    // Writing to a server that just died must not crash IMPEX.
+    child.stdin?.on("error", (e) => fail(`stopped accepting input (${e.message})`));
     child.on("error", (e) => fail(`failed to start: ${e.message}`));
   }
 
   static async connect(name: string, cfg: McpServerConfig, opts: { timeoutMs: number }): Promise<McpClient> {
-    const child = spawn(cfg.command, cfg.args ?? [], {
+    if (cfg.missingEnv?.length) {
+      throw new Error(`MCP server "${name}" needs ${cfg.missingEnv.join(", ")} (referenced in impex.mcp.json but not set in the environment or .env).`);
+    }
+    const env = { ...baseEnv(), ...cfg.env };
+    const plan = planSpawn(cfg.command, cfg.args ?? [], env);
+    const child = spawn(plan.file, plan.args, {
       cwd: cfg.cwd,
-      env: { ...baseEnv(), ...cfg.env },
+      env,
       stdio: ["pipe", "pipe", "pipe"],
-      // On Windows, commands like "npx" are .cmd shims that need a shell.
-      shell: process.platform === "win32" && !/\.(exe|com)$/i.test(cfg.command) && !cfg.command.includes("\\"),
+      windowsVerbatimArguments: plan.windowsVerbatimArguments,
       windowsHide: true,
     });
     const client = new McpClient(name, child);
@@ -126,7 +138,8 @@ export class McpClient {
   }
 
   private send(msg: object): void {
-    this.child.stdin?.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\n");
+    if (this.exited || !this.child.stdin?.writable) return;
+    this.child.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\n");
   }
 
   private notify(method: string, params?: object): void {
@@ -144,6 +157,7 @@ export class McpClient {
       };
       const timer = setTimeout(() => {
         cleanup();
+        this.notify("notifications/cancelled", { requestId: id, reason: "timed out" });
         reject(new Error(`MCP server "${this.name}" timed out on ${method} after ${timeoutMs}ms`));
       }, timeoutMs);
       const onAbort = () => {
@@ -175,7 +189,7 @@ export class McpClient {
       else this.send({ id: msg.id, error: { code: -32601, message: `Method not supported by IMPEX: ${msg.method}` } });
       return;
     }
-    const p = typeof msg.id === "number" ? this.pending.get(msg.id) : undefined;
+    const p = msg.id === undefined ? undefined : this.pending.get(Number(msg.id)); // some servers echo ids as strings
     if (!p) return;
     if (msg.error) p.reject(new Error(`MCP error ${msg.error.code}: ${msg.error.message}`));
     else p.resolve(msg.result);

@@ -37,7 +37,7 @@ function readBody(req: http.IncomingMessage): Promise<string> {
       size += c.length;
       if (size > MAX_BODY) {
         reject(new Error("too large"));
-        req.destroy();
+        req.pause(); // stop reading; the 413 is still sent
       } else chunks.push(c);
     });
     req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
@@ -64,7 +64,8 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         const p = body.safeParse(JSON.parse(await readBody(req)));
         if (!p.success) return send(res, 400, { error: p.error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; ") });
         parsed = p.data;
-      } catch {
+      } catch (e) {
+        if (e instanceof Error && e.message === "too large") return send(res, 413, { error: `Body larger than ${MAX_BODY} bytes.` });
         return send(res, 400, { error: "Body must be JSON: {\"text\": \"...\", \"session\"?: \"...\"}." });
       }
 

@@ -21,8 +21,12 @@ const file = z
   .strict();
 
 /** Expand ${VAR} from the environment so secrets stay in .env, not in this file. */
-function expand(value: string, env: Record<string, string | undefined>): string {
-  return value.replace(/\$\{(\w+)\}/g, (_, name: string) => env[name] ?? "");
+function expand(value: string, env: Record<string, string | undefined>, missing: string[]): string {
+  return value.replace(/\$\{(\w+)\}/g, (_, name: string) => {
+    const v = env[name];
+    if (v === undefined || v === "") missing.push(name);
+    return v ?? "";
+  });
 }
 
 export function loadMcpConfig(path: string, env: Record<string, string | undefined> = process.env): Record<string, McpServerConfig> {
@@ -47,7 +51,9 @@ export function loadMcpConfig(path: string, env: Record<string, string | undefin
     if (cfg.allowedTools) c.allowedTools = cfg.allowedTools;
     if (cfg.readOnlyTools) c.readOnlyTools = cfg.readOnlyTools;
     if (cfg.trustAnnotations !== undefined) c.trustAnnotations = cfg.trustAnnotations;
-    if (cfg.env) c.env = Object.fromEntries(Object.entries(cfg.env).map(([k, v]) => [k, expand(v, env)]));
+    const missing: string[] = [];
+    if (cfg.env) c.env = Object.fromEntries(Object.entries(cfg.env).map(([k, v]) => [k, expand(v, env, missing)]));
+    if (missing.length) c.missingEnv = missing;
     out[name] = c;
   }
   return out;

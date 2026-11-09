@@ -93,7 +93,8 @@ export async function repl(
     if (inFlight) inFlight.abort();
     else if (rl.line.length > 0) {
       // Half-typed line: discard it (like a shell) instead of quitting.
-      rl.write(null, { ctrl: true, name: "u" });
+      rl.write(null, { ctrl: true, name: "e" }); // to end of line,
+      rl.write(null, { ctrl: true, name: "u" }); // then delete everything before the cursor
       io.out("");
       rl.prompt();
     } else rl.close();
@@ -111,6 +112,7 @@ export async function repl(
           if (closed || ac.signal.aborted) return resolve(false);
           io.out(`  ? IMPEX wants to run ${req.tool} (${req.risk.replace("_", "-")}): ${JSON.stringify(req.input)}`);
           ac.signal.addEventListener("abort", () => resolve(false), { once: true });
+          rl.once("close", () => resolve(false)); // Ctrl+D / end of input = no
           rl.question("    Allow? [y/N] ", { signal: ac.signal }, (answer) => resolve(/^\s*y(es)?\s*$/i.test(answer)));
         });
       const next = await processLine(app, state, line, io, ac.signal, approve);

@@ -3,15 +3,23 @@
 import readline from "node:readline";
 
 const mode = process.env.FAKE_MCP_MODE ?? "normal";
-if (mode === "crash-on-init") process.exit(3);
+if (mode === "crash-on-init") {
+  process.stderr.write("boom: Cannot find module 'left-pad'\n");
+  process.exit(3);
+}
 
-const send = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\n");
+// "string-ids" mode echoes request ids back as strings, as some servers do.
+const send = (msg) => {
+  const out = mode === "string-ids" && typeof msg.id === "number" ? { ...msg, id: String(msg.id) } : msg;
+  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...out }) + "\n");
+};
 process.stderr.write("fake server starting\n");
 
 const tools = [
   { name: "echo", description: "Echo text back", inputSchema: { type: "object", properties: { text: { type: "string" } }, required: ["text"] }, annotations: { readOnlyHint: true } },
   { name: "delete_thing", description: "Delete a thing", inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
   { name: "fail", description: "Always fails", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } },
+  { name: "weird", description: "Bad top-level schema", inputSchema: { anyOf: [{ type: "object" }, { type: "string" }] } },
   { name: "slow", description: "Takes 5 seconds", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } },
 ];
 
@@ -29,7 +37,7 @@ rl.on("line", (line) => {
     case "tools/list":
       // Two pages, to exercise pagination.
       return msg.params?.cursor === "page2"
-        ? reply({ tools: tools.slice(2) })
+        ? reply({ tools: tools.slice(2) }) // includes "weird", which IMPEX must skip
         : reply({ tools: tools.slice(0, 2), nextCursor: "page2" });
     case "tools/call": {
       const { name, arguments: args } = msg.params;

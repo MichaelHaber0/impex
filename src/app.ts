@@ -126,7 +126,7 @@ export async function connectMcp(app: App, configFile: string, opts: { timeoutMs
       try {
         const client = await McpClient.connect(name, cfg, { timeoutMs: opts.timeoutMs ?? 20_000 });
         app.onClose(() => client.close());
-        const tools = await mcpTools(name, client, cfg);
+        const tools = await mcpTools(name, client, cfg, (tool, why) => app.logger.warn("mcp_tool_skipped", { server: name, tool, reason: why }));
         app.tools.add(tools);
         status.connected.push({ name, tools: tools.length });
         app.logger.info("mcp_connected", { server: name, tools: tools.length });
