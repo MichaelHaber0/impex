@@ -127,3 +127,13 @@ test("Gmail settings: all three connect it; client id+secret alone warn to run g
   assert.equal(none.secrets.gmail, undefined);
   assert.ok(!none.warnings.some((w) => /Gmail/.test(w)));
 });
+
+test("email interface settings: address and allowlist are validated and lowercased", () => {
+  const c = loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_EMAIL_ADDRESS: "Me+Bot@Gmail.com", IMPEX_EMAIL_ALLOW: "sales@x.com, B@Y.org" });
+  assert.deepEqual(c.email, { address: "me+bot@gmail.com", allow: ["sales@x.com", "b@y.org"] });
+  assert.throws(() => loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_EMAIL_ALLOW: "a@bcom" }), /IMPEX_EMAIL_ALLOW/);
+  assert.deepEqual(loadConfig({ GROQ_API_KEY: "gsk_x" }).email, { allow: [] });
+  const e = errorOf(() => loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_EMAIL_ADDRESS: "nope", IMPEX_EMAIL_ALLOW: "a@x.com, bad" }));
+  assert.match(e.message, /IMPEX_EMAIL_ADDRESS/);
+  assert.match(e.message, /IMPEX_EMAIL_ALLOW/);
+});

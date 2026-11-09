@@ -205,3 +205,23 @@ test("message ids are path-escaped", async () => {
   await gmail.markRead("../../drafts");
   assert.equal(s.api()[0]!.url.pathname, "/gmail/v1/users/me/messages/..%2F..%2Fdrafts/modify");
 });
+
+test("read keeps labels and only the topmost Authentication-Results (a sender can add fake ones below)", async () => {
+  const s = stub((c) => tokenOk(c) ?? { json: {
+    id: "m1", threadId: "t1", labelIds: ["INBOX", "SENT"],
+    payload: { mimeType: "text/plain", body: { data: b64url("hi") }, headers: [
+      { name: "Authentication-Results", value: "mx.google.com; dkim=fail; spf=fail; dmarc=fail (p=REJECT) header.from=bank.com" },
+      { name: "Authentication-Results", value: "mx.google.com; dkim=pass; spf=pass; dmarc=pass header.from=bank.com" },
+    ] },
+  } });
+  const m = await createGmailClient(CREDS, { fetch: s.fetch }).read("m1");
+  assert.match(m.authResults ?? "", /dmarc=fail/);
+  assert.deepEqual(m.labels, ["INBOX", "SENT"]);
+});
+
+test("buildRawMessage adds From and Reply-To when given", () => {
+  const raw = buildRawMessage({ from: "IMPEX <michael@gmail.com>", replyToAddress: "michael+impex@gmail.com", to: "michael@gmail.com", subject: "Re: x", body: "y" });
+  assert.match(raw, /^From: IMPEX <michael@gmail\.com>$/m);
+  assert.match(raw, /^Reply-To: michael\+impex@gmail\.com$/m);
+  assert.throws(() => buildRawMessage({ from: "x\r\nBcc: e@v.il", to: "a@b.co", subject: "s", body: "b" }), /line break/);
+});

@@ -1,6 +1,7 @@
 // Gmail over its REST API with plain fetch: no dependency (ADR-0009).
 // OAuth 2: a long-lived refresh token (from `npm run gmail:auth`) buys short-lived access tokens.
 // Secrets (client secret, refresh token, access tokens) never appear in errors.
+import { isEmailAddress } from "../shared/address.ts";
 import { htmlToText } from "../shared/html.ts";
 
 export interface GmailCredentials {
@@ -44,9 +45,13 @@ export interface Mail extends Omit<MailSummary, "snippet"> {
   authResults?: string;
   text: string;
   attachments: string[];
+  /** Gmail labels, e.g. SENT for mail the account itself sent (outsiders cannot set it). */
+  labels: string[];
 }
 
 export interface OutgoingMail {
+  from?: string; // e.g. "IMPEX <michael@gmail.com>" (the account's own address)
+  replyToAddress?: string; // Reply-To header
   to: string;
   cc?: string;
   subject: string;
@@ -127,7 +132,6 @@ function encodeWords(text: string): string {
   return chunks.map((c) => `=?UTF-8?B?${Buffer.from(c).toString("base64")}?=`).join("\r\n ");
 }
 
-const ADDR = /^[^\s<>@,;"]+@[^\s<>@,;"]+\.[^\s<>@,;"]+$/;
 
 function addressList(name: string, value: string): string {
   noBreak(name, value);
@@ -135,7 +139,7 @@ function addressList(name: string, value: string): string {
     const a = raw.trim();
     const named = a.match(/^(.*?)\s*<([^<>]+)>$/);
     const addr = named ? named[2]!.trim() : a;
-    if (!ADDR.test(addr)) throw new Error(`${name}: "${a}" is not an email address.`);
+    if (!isEmailAddress(addr)) throw new Error(`${name}: "${a}" is not an email address.`);
     if (!named) return addr;
     const display = named[1]!.replace(/^"|"$/g, "").trim();
     return display ? `${encodeWords(display)} <${addr}>` : addr;
@@ -145,7 +149,9 @@ function addressList(name: string, value: string): string {
 const MSG_ID = /^<[^<>\s]+>$/;
 
 export function buildRawMessage(mail: OutgoingMail): string {
-  const lines = [`To: ${addressList("to", mail.to)}`];
+  const lines = mail.from ? [`From: ${addressList("from", mail.from)}`] : [];
+  lines.push(`To: ${addressList("to", mail.to)}`);
+  if (mail.replyToAddress) lines.push(`Reply-To: ${addressList("reply-to", mail.replyToAddress)}`);
   if (mail.cc?.trim()) lines.push(`Cc: ${addressList("cc", mail.cc)}`);
   lines.push(`Subject: ${encodeWords(noBreak("subject", mail.subject))}`);
   const r = mail.replyTo;
@@ -255,7 +261,7 @@ export function createGmailClient(creds: GmailCredentials, opts: GmailOptions = 
         ...(opt("Message-ID") ? { messageId: opt("Message-ID")! } : {}),
         ...(opt("References") ? { references: opt("References")! } : {}),
         ...(opt("Authentication-Results") ? { authResults: opt("Authentication-Results")! } : {}),
-        text, attachments, unread: m.labelIds?.includes("UNREAD") ?? false,
+        text, attachments, unread: m.labelIds?.includes("UNREAD") ?? false, labels: m.labelIds ?? [],
       };
     },
 

@@ -1,6 +1,7 @@
 import path from "node:path";
 import { z } from "zod";
 import { DEFAULT_CLAUDE_MODEL, DEFAULT_GROQ_MODEL, findModel, modelIds } from "../models/catalog.ts";
+import { isEmailAddress } from "../shared/address.ts";
 
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export const LOG_LEVELS = ["debug", "info", "warn", "error"] as const;
@@ -19,6 +20,8 @@ export interface Config {
     gmail?: { clientId: string; clientSecret: string; refreshToken: string };
   };
   telegramChats: number[];
+  /** Email interface (npm run email): IMPEX's address (default <account>+impex@…) and allowed senders (default: the account). */
+  email: { address?: string; allow: string[] };
   apiPort: number;
   claude: { model: string; effort: Effort };
   groq: { model: string };
@@ -108,6 +111,11 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const gmailClientId = clean(env.GMAIL_CLIENT_ID);
   const gmailClientSecret = clean(env.GMAIL_CLIENT_SECRET);
   const gmailRefreshToken = clean(env.GMAIL_REFRESH_TOKEN);
+  const isAddr = isEmailAddress;
+  const emailAddress = clean(env.IMPEX_EMAIL_ADDRESS)?.toLowerCase();
+  if (emailAddress && !isAddr(emailAddress)) problems.push("IMPEX_EMAIL_ADDRESS: expected an email address");
+  const emailAllow = (clean(env.IMPEX_EMAIL_ALLOW) ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+  if (emailAllow.some((a) => !isAddr(a))) problems.push("IMPEX_EMAIL_ALLOW: expected comma-separated email addresses");
   const logLevel = read("IMPEX_LOG_LEVEL", "info");
   const maxSteps = read("IMPEX_MAX_STEPS", 12);
   const maxTimeMs = read("IMPEX_TASK_TIMEOUT_MS", 300_000);
@@ -154,6 +162,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     mcpConfigFile: path.resolve(mcpConfigFile),
     apiPort,
     telegramChats: Object.freeze(telegramChats) as number[],
+    email: Object.freeze({ ...(emailAddress ? { address: emailAddress } : {}), allow: Object.freeze(emailAllow) as string[] }),
     limits: Object.freeze({ maxSteps, maxTimeMs, maxCostUsd }),
     logLevel,
     warnings: Object.freeze(warnings) as string[],

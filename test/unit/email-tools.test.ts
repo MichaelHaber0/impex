@@ -100,3 +100,11 @@ test("Gmail secrets are redacted from logs", async () => {
   assert.doesNotMatch(log, /TOPSECRET|REFRESHSECRET/);
   assert.ok(app.tools.get("email_search"), "real client is created from config");
 });
+
+test("a custom IMPEX address (IMPEX_EMAIL_ADDRESS) is refused as a recipient too", async () => {
+  const f = fakeGmail();
+  const tools = createToolRegistry(emailTools(f.gmail, { selfAddress: "bot@corp.com" }));
+  const r = await tools.execute({ id: "c", name: "email_draft", input: { to: "Bot <BOT@corp.com>", subject: "s", body: "b" } }, ctx);
+  assert.equal(r.isError, true);
+  assert.equal(f.calls.drafts.length, 0);
+});

@@ -16,8 +16,13 @@ const outgoing = z.object({
 
 type Outgoing = z.infer<typeof outgoing>;
 
-export function emailTools(gmail: GmailClient): Tool<any>[] {
+/** `selfAddress`: IMPEX's own address when set explicitly (IMPEX_EMAIL_ADDRESS); +impex addresses are always refused. */
+export function emailTools(gmail: GmailClient, opts: { selfAddress?: string } = {}): Tool<any>[] {
+  const self = opts.selfAddress?.toLowerCase();
   async function compose(input: Outgoing, signal: AbortSignal): Promise<OutgoingMail> {
+    // Mail to IMPEX's own inbox would come back as a command from Michael's own account (ADR-0010).
+    const recipients = `${input.to},${input.cc ?? ""}`.toLowerCase();
+    if (/\+impex@/.test(recipients) || (self && recipients.includes(self))) throw new Error("Refused: that is IMPEX's own inbox (a +impex address); mail there would act as a command.");
     const mail: OutgoingMail = { to: input.to, subject: input.subject, body: input.body, ...(input.cc ? { cc: input.cc } : {}) };
     if (input.replyTo) {
       const orig = await gmail.read(input.replyTo, signal);

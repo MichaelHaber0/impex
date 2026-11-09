@@ -11,6 +11,7 @@
     "start": "node src/cli/index.ts",
     "serve": "node src/cli/serve.ts",
     "telegram": "node src/cli/telegram.ts",
+    "email": "node src/cli/email.ts",
     "gmail:auth": "node src/cli/gmail-auth.ts",
     "test": "node --test \"test/unit/**/*.test.ts\"",
     "test:live": "node --test \"test/live/**/*.live.test.ts\"",

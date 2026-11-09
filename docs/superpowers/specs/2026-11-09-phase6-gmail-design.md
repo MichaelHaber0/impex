@@ -49,12 +49,14 @@ Scope: `https://www.googleapis.com/auth/gmail.modify` (read, label, draft, send;
 System prompt: the email tools exist only when Gmail is connected; sending always needs Michael's yes;
 prefer a draft when Michael didn't clearly ask to send.
 
-## 5. Email interface (increment 2)
-- `npm run email`: every 60 s, search `is:unread to:<IMPEX_EMAIL_ADDRESS>` (default
-  `<account>+impex@gmail.com`, plus-addressing into the same inbox).
-- Sender must be in `IMPEX_EMAIL_ALLOW` **and** pass Gmail's `Authentication-Results` (`dkim=pass` or
-  `spf=pass` for the From domain); From alone is spoofable. Others are marked read and ignored (logged).
-- One session per thread (`data/email.json`), reply in-thread, mark read after replying.
+## 5. Email interface (increment 2, ADR-0010)
+- `npm run email`: every 60 s, search `to:<IMPEX_EMAIL_ADDRESS> after:<last poll - 10 min>` (default
+  address `<account>+impex@gmail.com`, plus-addressing into the same inbox); handled ids are remembered.
+- Sender must be in `IMPEX_EMAIL_ALLOW` (default: the account) **and** authentic: Gmail's `SENT` label
+  (sent by the account itself) or `dmarc=pass` in the topmost `Authentication-Results` (added by Gmail;
+  lower ones can be forged). Others are ignored (logged, left unread).
+- One session per thread (`data/email.json`), reply in-thread from `IMPEX <account>` with Reply-To set
+  to IMPEX's address, mark read after replying. Email tools refuse IMPEX's own address as a recipient.
 - Approvals: no interactive channel in email v1 → consequential actions are denied (like the HTTP
   API); IMPEX says what it would have done.
 - Scheduled jobs keep running from the Telegram bot only.
