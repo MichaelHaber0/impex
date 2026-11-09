@@ -52,8 +52,11 @@ function noticesFor(r: ModelResponse): string[] {
     .map((a) => `${PROVIDER_NAMES[a.provider]} unavailable (${why(a)}) - answered by ${r.provider}/${r.model}`);
   if (r.stopReason === "max_tokens") notices.push("Reply cut off at the token limit (IMPEX_MAX_TOKENS).");
   if (r.stopReason === "refusal") notices.push(`${PROVIDER_NAMES[r.provider]} declined this request.`);
+  else if (isEmpty(r)) notices.push(`${PROVIDER_NAMES[r.provider]} returned an empty reply.`);
   return notices;
 }
+
+const isEmpty = (r: ModelResponse) => r.text.trim() === "";
 
 export function createOrchestrator(opts: { router: Router; maxTokens: number; systemPrompt?: string }): Orchestrator {
   const system = opts.systemPrompt ?? SYSTEM_PROMPT;
@@ -70,8 +73,9 @@ export function createOrchestrator(opts: { router: Router; maxTokens: number; sy
         ...(handleOpts.signal ? { signal: handleOpts.signal } : {}),
         ...(handleOpts.onlyProvider ? { onlyProvider: handleOpts.onlyProvider } : {}),
       });
-      // Append-only history; a refused turn is left out so the user can rephrase cleanly.
-      if (r.stopReason !== "refusal") {
+      // Append-only history. Refused and empty turns are left out: the user can rephrase, and
+      // Claude rejects empty assistant messages, which would break the rest of the session.
+      if (r.stopReason !== "refusal" && !isEmpty(r)) {
         session.messages.push(user, { role: "assistant", text: r.text, native: { provider: r.provider, content: r.native } });
       }
       return {

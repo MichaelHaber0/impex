@@ -7,7 +7,7 @@ const idle = () => ({ timeout: new AbortController().signal });
 test("HTTP status classification table", () => {
   const table: Array<[number, string]> = [
     [429, "RATE_LIMIT"], [529, "OVERLOADED"], [500, "SERVER"], [503, "SERVER"], [409, "SERVER"],
-    [408, "TIMEOUT"], [401, "AUTH"], [403, "CONFIG"], [404, "CONFIG"],
+    [408, "TIMEOUT"], [401, "AUTH"], [402, "CONFIG"], [403, "CONFIG"], [404, "CONFIG"],
     [400, "BAD_REQUEST"], [413, "BAD_REQUEST"], [422, "BAD_REQUEST"], [418, "UNKNOWN"],
   ];
   for (const [status, kind] of table) {

@@ -192,3 +192,37 @@ test("adapter warnings are logged at warn", async () => {
 test("registry rejects duplicate provider ids", () => {
   assert.throws(() => createRegistry([new FakeProvider("groq", []), new FakeProvider("groq", [])]), /Duplicate provider/);
 });
+
+test("billing error (402) disables Claude and falls back", async () => {
+  const { router } = setup({ anthropic: [{ fail: { status: 402 } }], groq: [{ reply: "g" }] });
+  const r = await router.complete(req());
+  assert.equal(r.provider, "groq");
+  assert.equal(router.providerStatus().anthropic, "disabled");
+});
+
+test("a bookkeeping failure after a successful call does not discard the reply", async () => {
+  const { router, usage, groq } = setup({ anthropic: [{ reply: "paid answer" }], groq: [{ reply: "unused" }] });
+  usage.record = () => {
+    throw new Error("EBUSY: resource busy");
+  };
+  const r = await router.complete(req());
+  assert.equal(r.text, "paid answer");
+  assert.equal(r.attempts.at(-1)?.outcome, "ok");
+  assert.equal(groq?.calls.length, 0);
+});
+
+test("when every provider is cooling down (no explicit Retry-After), the soonest one is tried", async () => {
+  const { router, clock } = setup({ groq: [{ fail: { status: 500 } }, { reply: "recovered" }] });
+  await assert.rejects(router.complete(req()));
+  clock.t += 1_000;
+  const r = await router.complete(req());
+  assert.equal(r.text, "recovered");
+});
+
+test("an explicit Retry-After is still honored when every provider is cooling", async () => {
+  const { router, groq, clock } = setup({ groq: [{ fail: { status: 429, retryAfterMs: 60_000 } }, { reply: "never" }] });
+  await assert.rejects(router.complete(req()));
+  clock.t += 1_000;
+  await assert.rejects(router.complete(req()), (e) => e instanceof ModelError && e.kind === "ALL_PROVIDERS_FAILED");
+  assert.equal(groq?.calls.length, 1);
+});

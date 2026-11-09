@@ -72,7 +72,7 @@ function kindForStatus(status: number): ErrorKind {
   if (status === 529) return "OVERLOADED";
   if (status === 408) return "TIMEOUT";
   if (status === 401) return "AUTH";
-  if (status === 403 || status === 404) return "CONFIG";
+  if (status === 402 || status === 403 || status === 404) return "CONFIG"; // 402 = billing (out of credit)
   if (status === 400 || status === 413 || status === 422) return "BAD_REQUEST";
   if (status === 409 || (status >= 500 && status <= 599)) return "SERVER";
   return "UNKNOWN";

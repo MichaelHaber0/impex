@@ -47,10 +47,16 @@ function clean(value: string | undefined): string | undefined {
   return v ? v : undefined;
 }
 
+// Placeholder values like "sk-ant-your-key-here" count as unset, not as a key to try.
+function cleanKey(value: string | undefined): string | undefined {
+  const v = clean(value);
+  return v && !/your[-_]?key/i.test(v) ? v : undefined;
+}
+
 export function loadConfig(env: Record<string, string | undefined>): Config {
   const problems: string[] = [];
-  const anthropicApiKey = clean(env.ANTHROPIC_API_KEY);
-  const groqApiKey = clean(env.GROQ_API_KEY);
+  const anthropicApiKey = cleanKey(env.ANTHROPIC_API_KEY);
+  const groqApiKey = cleanKey(env.GROQ_API_KEY);
 
   if (!anthropicApiKey && !groqApiKey) {
     problems.push("No model provider key set: set ANTHROPIC_API_KEY and/or GROQ_API_KEY.");

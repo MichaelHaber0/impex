@@ -78,3 +78,9 @@ test("config is frozen", () => {
   assert.ok(Object.isFrozen(c));
   assert.ok(Object.isFrozen(c.secrets));
 });
+
+test(".env.example placeholder keys are treated as unset", () => {
+  const c = loadConfig({ ANTHROPIC_API_KEY: "sk-ant-your-key-here", GROQ_API_KEY: "gsk_x" });
+  assert.equal(c.secrets.anthropicApiKey, undefined);
+  assert.match(c.warnings[0] ?? "", /ANTHROPIC_API_KEY/);
+});

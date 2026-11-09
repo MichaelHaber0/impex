@@ -83,3 +83,11 @@ test("log lines are not echoed to the terminal unless IMPEX_LOG_LEVEL=debug", as
   assert.ok(!seen.join("").includes("quiet_warning"));
   assert.ok(seen.join("").includes("loud_warning"));
 });
+
+test("empty reply is not added to the session and gets a notice", async () => {
+  const { app } = testApp({ anthropic: [{ fail: { status: 429 } }], groq: [{ reply: "" }] });
+  const s = app.orchestrator.createSession();
+  const r = await app.orchestrator.handle(s, "hi");
+  assert.ok(r.notices.includes("Groq returned an empty reply."));
+  assert.equal(s.messages.length, 0);
+});
