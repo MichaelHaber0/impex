@@ -185,3 +185,17 @@ test("non-native tool calls become tool_use blocks; consecutive tool results mer
     ] },
   ]);
 });
+
+test("Haiku 5.5 has no server-side refusal fallback: no fallbacks parameter, no fallback beta", async () => {
+  const haiku = findModel("anthropic", "claude-haiku-5-5")!;
+  const s = stub(200, okBody({ model: "claude-haiku-5-5" }));
+  await provider(s.fetch).complete(req({ model: haiku }));
+  const { body, headers } = s.captured[0]!;
+  assert.equal(body.model, "claude-haiku-5-5");
+  assert.equal(body.fallbacks, undefined);
+  assert.doesNotMatch(headers.get("anthropic-beta") ?? "", /server-side-fallback/);
+  const sonnet = findModel("anthropic", "claude-sonnet-5-5")!;
+  const s2 = stub(200, okBody({ model: "claude-sonnet-5-5" }));
+  await provider(s2.fetch).complete(req({ model: sonnet }));
+  assert.equal(s2.captured[0]!.body.fallbacks, "default");
+});

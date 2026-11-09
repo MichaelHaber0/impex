@@ -13,6 +13,24 @@ export const CATALOG: readonly CatalogEntry[] = Object.freeze([
     pricesCheckedOn: "2026-11-09",
   },
   {
+    // Cheaper Claude tiers, selectable with IMPEX_CLAUDE_MODEL (Opus 5.5 stays the default).
+    // Cache writes are 1.25x input (5-minute TTL), cache reads 0.1x input.
+    provider: "anthropic",
+    id: "claude-sonnet-5-5",
+    maxOutputTokens: 128_000,
+    priceUsdPerMTok: { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 },
+    pricesCheckedOn: "2026-11-09",
+  },
+  {
+    provider: "anthropic",
+    id: "claude-haiku-5-5",
+    maxOutputTokens: 128_000,
+    priceUsdPerMTok: { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
+    longPrompt: { aboveTokens: 100_000, priceUsdPerMTok: { input: 0.5, output: 2.5, cacheRead: 0.05, cacheWrite: 0.625 } },
+    serverFallback: false, // Haiku 5.5 has no server-side refusal fallback
+    pricesCheckedOn: "2026-11-09",
+  },
+  {
     // Chosen from Groq's live model list on 2026-11-09 (see docs/decisions/0002).
     // Free tier: recorded as $0; rate limits apply.
     provider: "groq",

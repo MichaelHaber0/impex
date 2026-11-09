@@ -111,3 +111,13 @@ test("price uses the catalog entry, or the primary with estimated=true for unkno
   assert.deepEqual(usage.price("claude-opus-5-5", opus), { entry: opus, estimated: false });
   assert.deepEqual(usage.price("claude-some-fallback", opus), { entry: opus, estimated: true });
 });
+
+test("Sonnet 5.5 and Haiku 5.5 are in the catalog; Haiku's price rises for prompts over 100K tokens", () => {
+  const sonnet = findModel("anthropic", "claude-sonnet-5-5")!;
+  assert.deepEqual(sonnet.priceUsdPerMTok, { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 });
+  const haiku = findModel("anthropic", "claude-haiku-5-5")!;
+  const small = computeCost({ input: 50_000, output: 1_000_000, cacheRead: 0, cacheWrite: 0 }, haiku);
+  assert.equal(small.toFixed(4), (0.05 * 0.1 + 0.5).toFixed(4)); // 50K in at $0.10/M + 1M out at $0.50/M
+  const big = computeCost({ input: 60_000, output: 1_000_000, cacheRead: 50_000, cacheWrite: 0 }, haiku); // 110K-token prompt
+  assert.equal(big.toFixed(4), (0.06 * 0.5 + 2.5 + 0.05 * 0.05).toFixed(4));
+});

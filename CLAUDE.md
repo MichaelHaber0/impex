@@ -33,4 +33,4 @@ Built: model router (Claude → Groq, retries, rate-limit waits, budgets), agent
 - Runtime deps: `@anthropic-ai/sdk`, `groq-sdk`, `zod` only. Add one only with an ADR.
 - Security model (READ.md §7): anything reading third-party text (web, MCP) sets `untrustedOutput` → taints the task (grants suspended; risky inputs ask). Never put raw tool output or model-written text into the system prompt. MCP children get a minimal env.
 - New tools: zod input schema + honest `risk` (`read_only` | `reversible` | `consequential`). Anything that sends, deletes, pays or changes external state is `consequential`.
-- Claude model default `claude-opus-5-5`; Groq default `openai/gpt-oss-120b`. Models are added via `src/models/catalog.ts`.
+- Claude model default `claude-opus-5-5` (catalog also has `claude-sonnet-5-5`, `claude-haiku-5-5`); Groq default `openai/gpt-oss-120b`. Models are added via `src/models/catalog.ts` (prices, optional long-prompt tier, `serverFallback`).

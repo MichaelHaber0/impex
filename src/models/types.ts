@@ -40,6 +40,10 @@ export interface CatalogEntry {
   id: string;
   maxOutputTokens: number;
   priceUsdPerMTok: { input: number; output: number; cacheRead: number; cacheWrite: number };
+  /** Prices for prompts (input + cache read + cache write) above `aboveTokens`, e.g. Haiku 5.5 over 100K. */
+  longPrompt?: { aboveTokens: number; priceUsdPerMTok: { input: number; output: number; cacheRead: number; cacheWrite: number } };
+  /** Claude: whether the model accepts the server-side refusal fallback (`fallbacks: "default"`). Default true. */
+  serverFallback?: boolean;
   pricesCheckedOn: string; // ISO date
 }
 

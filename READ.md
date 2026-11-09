@@ -302,6 +302,8 @@ npm run agent               # always on: every interface you configured (Telegra
 
 Each reply ends with a footer like `[claude-opus-5-5 | 1 tool | 1200->300 tok | $0.0108 | 3.1s]`. Tool calls print as they run (`  > fetch_url {...} ok 0.4s`).
 
+**Models:** Claude Opus 5.5 by default; set `IMPEX_CLAUDE_MODEL=claude-sonnet-5-5` or `claude-haiku-5-5` for cheaper runs (costs in the footer and `/usage` follow the model's prices).
+
 **Limits and costs:** `IMPEX_DAILY_BUDGET_USD` (default $5/day), per task `IMPEX_TASK_BUDGET_USD` ($0.50), `IMPEX_MAX_STEPS` (12 model calls), `IMPEX_TASK_TIMEOUT_MS` (5 min). All settings: `.env.example`.
 
 **Files:** `data/usage.jsonl` (every model call), `data/tasks.jsonl` (every task and its tool steps), `data/log.jsonl` (events), `data/memory.json` (long-term memory), `data/sessions/` (saved conversations).

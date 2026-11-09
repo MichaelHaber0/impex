@@ -20,7 +20,8 @@ export interface UsageTracker {
 }
 
 export function computeCost(tokens: TokenCounts, entry: CatalogEntry): number {
-  const p = entry.priceUsdPerMTok;
+  const prompt = tokens.input + tokens.cacheRead + tokens.cacheWrite;
+  const p = entry.longPrompt && prompt > entry.longPrompt.aboveTokens ? entry.longPrompt.priceUsdPerMTok : entry.priceUsdPerMTok;
   const micro = tokens.input * p.input + tokens.output * p.output + tokens.cacheRead * p.cacheRead + tokens.cacheWrite * p.cacheWrite;
   return micro / 1_000_000;
 }

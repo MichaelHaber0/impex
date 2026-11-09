@@ -88,8 +88,8 @@ export class AnthropicProvider implements ProviderAdapter {
           output_config: { effort: this.effort },
           cache_control: { type: "ephemeral" },
           // Server-side refusal fallback: a safety decline is retried on another Claude model in the same call.
-          fallbacks: "default",
-          betas: ["server-side-fallback-2026-07-01"],
+          // Not every model has one (Haiku 5.5 doesn't); there a refusal is reported as a refusal.
+          ...(req.model.serverFallback === false ? {} : { fallbacks: "default" as const, betas: ["server-side-fallback-2026-07-01"] }),
         },
         { signal: req.signal },
       );
