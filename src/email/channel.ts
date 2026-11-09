@@ -134,9 +134,9 @@ export function createEmailChannel(app: App, opts: EmailChannelOptions): EmailCh
     for (const summary of [...found].reverse()) { // oldest first
       if (opts.signal.aborted) break;
       if (processed.has(summary.id)) continue;
-      processed.add(summary.id); // before handling: a crash must not cause a retry loop
+      const mail = await opts.gmail.read(summary.id, opts.signal); // a failure here is retried next poll
+      processed.add(summary.id); // before acting: a crash mid-task must not run it again
       save();
-      const mail = await opts.gmail.read(summary.id, opts.signal);
       const sender = senderAddress(mail.from);
       const reason = !opts.allow.has(sender) ? "sender not allowed" : !isAuthentic(mail) ? "sender not authenticated" : undefined;
       if (reason) {

@@ -125,3 +125,20 @@ test("email tools refuse to write to IMPEX's own +impex inbox (no self-commands)
     assert.match(r.text, /IMPEX's own inbox/);
   }
 });
+
+test("a transient failure reading a message is retried on the next poll", async () => {
+  const { channel, gmail, anthropic, calls } = setup([mail()], [{ reply: "4." }]);
+  const realRead = gmail.read;
+  let failOnce = true;
+  gmail.read = async (id, signal) => {
+    if (failOnce) {
+      failOnce = false;
+      throw new Error("Gmail read request failed: ECONNRESET");
+    }
+    return realRead(id, signal);
+  };
+  await assert.rejects(channel.pollOnce(), /ECONNRESET/);
+  assert.equal(await channel.pollOnce(), 1);
+  assert.equal(anthropic.calls.length, 1);
+  assert.equal(calls.sent.length, 1);
+});
