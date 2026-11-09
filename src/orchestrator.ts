@@ -69,6 +69,8 @@ export interface OrchestratorOptions {
   tasksFile: string;
   systemPrompt?: string;
   grants?: ReadonlySet<string>;
+  /** Called after each successful turn (e.g. to persist the session). */
+  onSessionUpdated?: (session: Session) => void;
   /** Long-term memory rendered for the prompt; empty string when there is none. */
   memoryBlock?: () => string;
   now?: () => number;
@@ -101,6 +103,11 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
         text,
       );
       session.messages.push(...r.messages); // append-only; failures leave the session unchanged
+      try {
+        opts.onSessionUpdated?.(session);
+      } catch (e) {
+        opts.logger.error("session_save_failed", { detail: e instanceof Error ? e.message : String(e) });
+      }
       return {
         text: r.text,
         provider: r.last.provider,

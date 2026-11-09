@@ -1,0 +1,71 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { createSessionStore } from "../../src/memory/sessions.ts";
+import { testApp } from "./helpers.ts";
+import { processLine, type CliState } from "../../src/cli/commands.ts";
+
+const dir = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "impex-sess-")), "sessions");
+
+test("save and load round-trip, including native content", () => {
+  let t = 1_000;
+  const store = createSessionStore(dir(), () => t);
+  const s = { id: "abc-123", messages: [{ role: "user" as const, text: "hello there" }, { role: "assistant" as const, text: "hi", native: { provider: "anthropic" as const, content: [{ type: "text", text: "hi" }] } }] };
+  store.save(s);
+  t = 2_000;
+  assert.deepEqual(store.load("abc-123"), s);
+});
+
+test("list is newest first with a title from the first user message; empty sessions are not saved", () => {
+  let t = 1_000;
+  const store = createSessionStore(dir(), () => t);
+  store.save({ id: "old", messages: [{ role: "user", text: "first conversation about cats" }] });
+  t = 5_000;
+  store.save({ id: "new", messages: [{ role: "user", text: "x".repeat(100) }] });
+  store.save({ id: "empty", messages: [] });
+  const list = store.list(10);
+  assert.deepEqual(list.map((s) => s.id), ["new", "old"]);
+  assert.equal(list[1]?.title, "first conversation about cats");
+  assert.equal(list[0]?.title.length, 60);
+  assert.equal(list[0]?.messages, 1);
+});
+
+test("find by id prefix; ambiguous or missing returns undefined", () => {
+  const store = createSessionStore(dir());
+  store.save({ id: "aaa-1", messages: [{ role: "user", text: "a" }] });
+  store.save({ id: "aab-2", messages: [{ role: "user", text: "b" }] });
+  assert.equal(store.find("aaa")?.id, "aaa-1");
+  assert.equal(store.find("aa"), undefined);
+  assert.equal(store.find("zzz"), undefined);
+});
+
+test("unreadable session files are skipped in the list", () => {
+  const d = dir();
+  const store = createSessionStore(d);
+  store.save({ id: "good", messages: [{ role: "user", text: "ok" }] });
+  fs.writeFileSync(path.join(d, "bad.json"), "{nope");
+  assert.deepEqual(store.list(10).map((s) => s.id), ["good"]);
+});
+
+test("conversations are saved after each reply and can be resumed after a restart", async () => {
+  const first = testApp({ anthropic: [{ reply: "Nice to meet you, Michael." }] });
+  const state: CliState = { session: first.app.orchestrator.createSession() };
+  await processLine(first.app, state, "Hi, I'm Michael.", { out: () => {}, err: () => {} });
+
+  const { createApp } = await import("../../src/app.ts");
+  const { FakeProvider } = await import("../../src/models/providers/fake.ts");
+  const anthropic = new FakeProvider("anthropic", [{ reply: "You said you're Michael." }]);
+  const second = createApp(first.app.config, { adapters: [anthropic], stderr: { write: () => true } });
+  const s2: CliState = { session: second.orchestrator.createSession() };
+  const out: string[] = [];
+  const io = { out: (s: string) => void out.push(s), err: (s: string) => void out.push(s) };
+
+  await processLine(second, s2, "/sessions", io);
+  assert.match(out.join("\n"), /Hi, I'm Michael\./);
+  await processLine(second, s2, "/resume", io);
+  assert.match(out.join("\n"), /Resumed .*2 messages/);
+  await processLine(second, s2, "What did I say?", io);
+  assert.deepEqual(anthropic.calls[0]?.messages.map((m) => m.text), ["Hi, I'm Michael.", "Nice to meet you, Michael.", "What did I say?"]);
+});

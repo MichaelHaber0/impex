@@ -16,7 +16,7 @@ export type Input =
   | { type: "command"; name: string; arg?: string }
   | { type: "message"; text: string };
 
-export const COMMANDS = new Set(["help", "exit", "quit", "clear", "usage", "use", "memory", "tools"]);
+export const COMMANDS = new Set(["help", "exit", "quit", "clear", "usage", "use", "memory", "tools", "sessions", "resume"]);
 
 export const USAGE = [
   "Usage:",
@@ -35,6 +35,8 @@ const HELP = [
   "  /clear                start a new session (forget this conversation)",
   "  /memory               list what IMPEX remembers long-term (ask it to forget or correct items)",
   "  /tools                list the tools IMPEX can use and whether they ask first",
+  "  /sessions             list recent conversations",
+  "  /resume [id]          continue a saved conversation (default: the most recent other one)",
   "  /exit                 quit (Ctrl+C at the prompt also quits; during a reply it cancels)",
 ].join("\n");
 
@@ -124,6 +126,22 @@ export function runCommand(app: App, state: CliState, cmd: { name: string; arg?:
           return `${s.name.padEnd(width)}  ${policy}`;
         }).join("\n"),
       );
+      return "continue";
+    }
+    case "sessions": {
+      const list = app.sessions.list(10);
+      io.out(list.length ? list.map((s) => `${s.id.slice(0, 8)}  ${s.updatedAt.slice(0, 16).replace("T", " ")}  ${String(s.messages).padStart(3)} msgs  ${s.title}`).join("\n") : "No saved conversations yet.");
+      return "continue";
+    }
+    case "resume": {
+      const target = cmd.arg ? app.sessions.find(cmd.arg) : app.sessions.list(10).find((s) => s.id !== state.session.id);
+      const loaded = target && app.sessions.load(target.id);
+      if (!loaded) {
+        io.out(cmd.arg ? `No single saved conversation matches "${cmd.arg}" (see /sessions).` : "No other saved conversation to resume.");
+        return "continue";
+      }
+      state.session = loaded;
+      io.out(`Resumed ${loaded.id.slice(0, 8)} (${loaded.messages.length} messages): ${target.title}`);
       return "continue";
     }
     case "memory": {
