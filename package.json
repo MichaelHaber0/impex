@@ -9,6 +9,7 @@
   },
   "scripts": {
     "start": "node src/cli/index.ts",
+    "serve": "node src/cli/serve.ts",
     "test": "node --test \"test/unit/**/*.test.ts\"",
     "test:live": "node --test \"test/live/**/*.live.test.ts\"",
     "typecheck": "tsc --noEmit"

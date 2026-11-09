@@ -95,3 +95,10 @@ test("task limits: defaults and validation", () => {
 test("MCP config path defaults to ./impex.mcp.json", () => {
   assert.match(loadConfig({ GROQ_API_KEY: "gsk_x" }).mcpConfigFile, /impex\.mcp\.json$/);
 });
+
+test("API settings: port default 7700; token is a secret", () => {
+  const c = loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_API_TOKEN: " abcdefghijklmnopqrstuvwxyz123 " });
+  assert.equal(c.apiPort, 7700);
+  assert.equal(c.secrets.apiToken, "abcdefghijklmnopqrstuvwxyz123");
+  assert.match(errorOf(() => loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_API_PORT: "99999" })).message, /IMPEX_API_PORT/);
+});

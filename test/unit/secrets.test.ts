@@ -38,3 +38,11 @@ test("no key value reaches logs, usage, stderr, replies or errors", async () => 
   }
   assert.ok(stderr.length > 0, "warnings were echoed to stderr");
 });
+
+test("the API token is redacted like the provider keys", async () => {
+  const { createApp } = await import("../../src/app.ts");
+  const { testConfig } = await import("./helpers.ts");
+  const token = "apitoken-SECRET-0123456789abcdef";
+  const app = createApp(testConfig({ IMPEX_API_TOKEN: token }), { adapters: [], stderr: { write: () => true } });
+  assert.equal(app.logger.redact(`x ${token} y`), "x [REDACTED] y");
+});
