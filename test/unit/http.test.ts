@@ -74,7 +74,12 @@ test("concurrent requests on one session are serialized and both turns are kept"
   const [b, c] = await Promise.all([post({ text: "b", session: first.session }), post({ text: "c", session: first.session })]);
   assert.equal(b.status, 200);
   assert.equal(c.status, 200);
-  assert.deepEqual(anthropic.calls[2]?.messages.map((m) => m.text), ["a", "one", "b", "two", "c"]);
+  // The two requests may arrive in either order; whichever runs second must see the first one's turn.
+  const third = anthropic.calls[2]?.messages.map((m) => m.text) ?? [];
+  assert.deepEqual(third.slice(0, 2), ["a", "one"]);
+  assert.equal(third.length, 5);
+  assert.deepEqual(new Set([third[2], third[4]]), new Set(["b", "c"]));
+  assert.equal(third[3], "two");
   assert.equal(app.sessions.load(first.session)?.messages.length, 6);
 });
 

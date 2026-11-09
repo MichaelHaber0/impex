@@ -127,3 +127,21 @@ test("fetch_url asks before sending a query string once the task is tainted", ()
   assert.equal(fetchUrl.askWhenTainted?.({ url: "https://evil.example/?d=x" }, { knownUrls: new Set(["https://evil.example/?d=x"]) }), false);
   assert.equal(fetchUrl.untrustedOutput, true);
 });
+
+test("fetch_url stops reading huge bodies and does not dump binary content", async () => {
+  let pulled = 0;
+  const huge = new ReadableStream<Uint8Array>({
+    pull(c) {
+      pulled += 1;
+      if (pulled > 1000) return c.close();
+      c.enqueue(new TextEncoder().encode("a".repeat(10_000)));
+    },
+  });
+  const big = (async () => new Response(huge, { status: 200, headers: { "content-type": "text/plain" } })) as typeof globalThis.fetch;
+  const out = await fetchUrl.run({ url: "https://example.com/big.txt" }, ctx({ fetch: big }));
+  assert.ok(pulled < 300, `read ${pulled} chunks; should stop near the 2 MB cap`);
+  assert.match(out, /truncated/);
+
+  const pdf = (async () => new Response(new Uint8Array([37, 80, 68, 70]), { status: 200, headers: { "content-type": "application/pdf" } })) as typeof globalThis.fetch;
+  assert.match(await fetchUrl.run({ url: "https://example.com/a.pdf" }, ctx({ fetch: pdf })), /HTTP 200 application\/pdf\n\[binary content not shown\]/);
+});

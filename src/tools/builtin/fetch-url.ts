@@ -10,6 +10,24 @@ const input = z
 
 const FETCH_TIMEOUT_MS = 15_000;
 const MAX_REDIRECTS = 5;
+const MAX_BYTES = 2 * 1024 * 1024; // never buffer more than this, whatever the page size
+
+async function readCapped(res: Response, maxBytes: number): Promise<{ text: string; cut: boolean }> {
+  if (!res.body) return { text: "", cut: false };
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return { text: Buffer.concat(chunks).toString("utf8"), cut: false };
+    chunks.push(value);
+    size += value.length;
+    if (size >= maxBytes) {
+      await reader.cancel();
+      return { text: Buffer.concat(chunks).subarray(0, maxBytes).toString("utf8"), cut: true };
+    }
+  }
+}
 
 /** Refuse the local machine and private networks: the agent browses the public web only. */
 export function isBlockedHost(hostname: string): boolean {
@@ -99,9 +117,14 @@ export const fetchUrl: Tool<z.infer<typeof input>> = {
     }
     if (!res) throw new Error("No response.");
     const type = res.headers.get("content-type") ?? "unknown";
-    const body = await res.text();
+    const head = `HTTP ${res.status} ${type.split(";")[0]}`;
+    if (!/^(text\/|application\/(json|xml|xhtml\+xml|rss\+xml|atom\+xml|javascript|ld\+json))|unknown/i.test(type)) {
+      await res.body?.cancel();
+      return `${head}\n[binary content not shown]`;
+    }
+    const { text: body, cut } = await readCapped(res, MAX_BYTES);
     const text = /html/i.test(type) ? htmlToText(body) : body.trim();
     const clipped = text.length > maxChars ? `${text.slice(0, maxChars)}\n[truncated: ${text.length - maxChars} more characters]` : text;
-    return `HTTP ${res.status} ${type.split(";")[0]}\n${clipped}`;
+    return `${head}\n${clipped}${cut && text.length <= maxChars ? "\n[truncated: page larger than 2 MB]" : ""}`;
   },
 };

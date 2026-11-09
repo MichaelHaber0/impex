@@ -102,3 +102,7 @@ test("API settings: port default 7700; token is a secret", () => {
   assert.equal(c.secrets.apiToken, "abcdefghijklmnopqrstuvwxyz123");
   assert.match(errorOf(() => loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_API_PORT: "99999" })).message, /IMPEX_API_PORT/);
 });
+
+test("API token must be URL-safe characters (so redaction can always find it)", () => {
+  assert.match(errorOf(() => loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_API_TOKEN: 'abc"def\ghijklmnopqrstuvwxyz' })).message, /IMPEX_API_TOKEN/);
+});

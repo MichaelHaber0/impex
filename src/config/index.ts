@@ -89,6 +89,8 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const mcpConfigFile = read("IMPEX_MCP_CONFIG", "./impex.mcp.json");
   const apiPort = read("IMPEX_API_PORT", 7700);
   const apiToken = clean(env.IMPEX_API_TOKEN);
+  // URL-safe only: redaction runs on JSON text, where quotes/backslashes would be escaped and missed.
+  if (apiToken && !/^[A-Za-z0-9_.~-]+$/.test(apiToken)) problems.push("IMPEX_API_TOKEN: expected letters, digits, _ . ~ - only");
   const logLevel = read("IMPEX_LOG_LEVEL", "info");
   const maxSteps = read("IMPEX_MAX_STEPS", 8);
   const maxTimeMs = read("IMPEX_TASK_TIMEOUT_MS", 300_000);
