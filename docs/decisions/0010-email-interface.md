@@ -9,6 +9,8 @@
 - Approvals by reply: IMPEX sends "IMPEX wants to run … Reply yes or no." in the thread and checks for Michael's next authentic message in that thread (every 20 s, up to 10 minutes). Only a clear yes (first line, quoted text stripped) approves; anything else or silence declines. Mail in other threads that arrives meanwhile is left for the main loop.
 - The email tools refuse IMPEX's own address as a recipient (any `+impex@` address and `IMPEX_EMAIL_ADDRESS`): a message sent there from the account would carry the `SENT` label and act as a command from Michael.
 
+- One reader: `scan()` is the only code that takes mail from the inbox (ids listed with one API call, up to 200 per scan, oldest first). Each new authentic message goes to the approval waiting on its thread, or into the command queue; never both. A reply that arrives after an approval timed out continues that conversation.
+
 ## Consequences
 - Not live-verified (no Gmail credentials during the build); Gmail's `to:` matching of plus-addresses and its `Authentication-Results` placement are taken from Gmail's documented behavior.
 - Scheduled tasks still run only from the Telegram bot.

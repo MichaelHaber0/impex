@@ -11,7 +11,7 @@ READ.md names WhatsApp first among messaging platforms. The official route is Me
 - **Who is served:** only messages for our `WHATSAPP_PHONE_NUMBER_ID` from numbers in `IMPEX_WHATSAPP_NUMBERS`; strangers are logged and get no reply. Message ids are de-duplicated (Meta redelivers).
 - Conversation handling is the shared chat hub (`src/chat/hub.ts`, extracted from the Telegram bot): one session per number, `/new`, messages in order, approvals by "Reply yes or no".
 - Outbound: `POST graph.facebook.com/<WHATSAPP_API_VERSION, default v24.0>/<phone number id>/messages`; the token is scrubbed from errors and all WhatsApp secrets are redacted from logs.
-- Runs alone (`npm run whatsapp`) or inside `npm run agent`. Scheduled tasks are not delivered over WhatsApp (outside the 24-hour customer-service window Meta only allows template messages).
+- Runs alone (`npm run whatsapp`) or inside `npm run agent`. Scheduled results go over WhatsApp only when neither Telegram nor email is set up, and only best effort (outside the 24-hour customer-service window Meta only allows template messages; see ADR-0012).
 
 ## Consequences
 - Setup is heavier than Telegram: a Meta developer app with the WhatsApp product, a permanent access token, the app secret, and a tunnel that stays up.

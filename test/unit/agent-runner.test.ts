@@ -149,3 +149,33 @@ test("HTTP API only: says that scheduled tasks will not run", async () => {
   const path = await import("node:path");
   assert.match(fs.readFileSync(path.join(dataDir, "log.jsonl"), "utf8"), /schedule_not_running/);
 });
+
+test("collectParts: a Gmail problem at start-up only drops email; the other interfaces still start", async () => {
+  const { collectParts } = await import("../../src/cli/boot.ts");
+  const g = fakeGmail({ inbox: [], address: ME });
+  g.gmail.profile = async () => { throw new Error("Gmail sign-in failed: invalid_grant"); };
+  const env = { TELEGRAM_BOT_TOKEN: "123:abc", IMPEX_TELEGRAM_CHAT_IDS: "111", IMPEX_API_TOKEN: "t".repeat(32) };
+  const { app } = testApp({}, env, { gmail: g.gmail });
+  const warnings: string[] = [];
+  const { parts } = await collectParts(app, new AbortController().signal, (w) => void warnings.push(w));
+  assert.ok(parts.telegram && parts.http);
+  assert.equal(parts.email, undefined);
+  assert.match(warnings.join("\n"), /Email not started: Gmail sign-in failed: invalid_grant/);
+});
+
+test("collectParts: builds every configured interface and explains how to reach them", async () => {
+  const { collectParts } = await import("../../src/cli/boot.ts");
+  const g = fakeGmail({ inbox: [], address: "Michael@Gmail.com" });
+  const env = {
+    WHATSAPP_TOKEN: "EAAG", WHATSAPP_PHONE_NUMBER_ID: "1", WHATSAPP_APP_SECRET: "s", WHATSAPP_VERIFY_TOKEN: "v", IMPEX_WHATSAPP_NUMBERS: "972501234567",
+  };
+  const { app } = testApp({}, env, { gmail: g.gmail });
+  const warnings: string[] = [];
+  const { parts, notes } = await collectParts(app, new AbortController().signal, (w) => void warnings.push(w));
+  assert.ok(parts.email && parts.whatsapp);
+  assert.equal(parts.telegram, undefined);
+  assert.deepEqual([...parts.whatsapp.allowed], ["972501234567"]);
+  assert.match(notes.join("\n"), /write to michael\+impex@gmail\.com/);
+  assert.match(notes.join("\n"), /\/whatsapp\/webhook/);
+  assert.deepEqual(warnings, []);
+});
