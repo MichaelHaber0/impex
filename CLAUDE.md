@@ -21,7 +21,7 @@ IMPEX Glasses, IMPEX Energy, IMPEX FEEL are hardware products — out of
 scope for this repo. This repo is software-only (IMPEX Core).
 
 ## Status
-Built: Phase 1 (config, model router Claude → Groq, usage/cost, CLI), Phase 2 (agent loop with tools, limits, task records), early Phase 3 (governor allow/ask, REPL approvals, MCP stdio client) and early Phase 4 (long-term memory). Not yet: messaging interfaces, experience-based learning, explicit planner/verifier.
+Built: model router (Claude → Groq, retries, rate-limit waits, budgets), agent loop with tools (datetime, web_search, fetch_url, memory, scheduler, MCP), governor (allow/ask, taint tracking), approvals (REPL y/N, Telegram yes/no), long-term memory + saved sessions + deterministic lessons, interfaces: CLI, local HTTP API, Telegram bot, scheduled tasks. Not yet: WhatsApp/email, live-verified Claude call (no key during build), explicit planner/verifier.
 
 ## Conventions
 - Node.js ≥ 24 running TypeScript directly (type stripping) — no build step. ESM, `strict`, `erasableSyntaxOnly`: no enums/namespaces/parameter properties. Imports use `.ts` extensions; type-only imports use `import type`.
@@ -31,5 +31,6 @@ Built: Phase 1 (config, model router Claude → Groq, usage/cost, CLI), Phase 2 
 - Model calls go through the router only. SDK clients use `maxRetries: 0`; the router decides retries and fallback.
 - Never log prompt/reply content or key values. Logs: `data/log.jsonl`; usage: `data/usage.jsonl`.
 - Runtime deps: `@anthropic-ai/sdk`, `groq-sdk`, `zod` only. Add one only with an ADR.
+- Security model (READ.md §7): anything reading third-party text (web, MCP) sets `untrustedOutput` → taints the task (grants suspended; risky inputs ask). Never put raw tool output or model-written text into the system prompt. MCP children get a minimal env.
 - New tools: zod input schema + honest `risk` (`read_only` | `reversible` | `consequential`). Anything that sends, deletes, pays or changes external state is `consequential`.
 - Claude model default `claude-opus-5-5`; Groq default `openai/gpt-oss-120b`. Models are added via `src/models/catalog.ts`.
