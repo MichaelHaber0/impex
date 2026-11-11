@@ -2,14 +2,64 @@
   "servers": {
     "files": {
       "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-filesystem", "C:/Users/Mikej/Documents/impex-workspace"],
-      "allowedTools": ["read_text_file", "list_directory", "search_files", "write_file"],
-      "readOnlyTools": ["read_text_file", "list_directory", "search_files"]
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-filesystem",
+        "C:/Users/Mikej/Documents/impex-workspace"
+      ],
+      "allowedTools": [
+        "read_text_file",
+        "list_directory",
+        "search_files",
+        "write_file"
+      ],
+      "readOnlyTools": [
+        "read_text_file",
+        "list_directory",
+        "search_files"
+      ]
     },
     "github": {
       "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-github"],
-      "env": { "GITHUB_PERSONAL_ACCESS_TOKEN": "${GITHUB_TOKEN}" }
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-github"
+      ],
+      "env": {
+        "GITHUB_PERSONAL_ACCESS_TOKEN": "${GITHUB_TOKEN}"
+      }
+    },
+    "browser": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@playwright/mcp@latest",
+        "--browser",
+        "chrome",
+        "--user-data-dir",
+        "./data/browser-profile"
+      ],
+      "allowedTools": [
+        "browser_navigate",
+        "browser_navigate_back",
+        "browser_snapshot",
+        "browser_click",
+        "browser_type",
+        "browser_fill_form",
+        "browser_press_key",
+        "browser_select_option",
+        "browser_tabs",
+        "browser_wait_for",
+        "browser_close"
+      ],
+      "readOnlyTools": [
+        "browser_snapshot",
+        "browser_wait_for"
+      ],
+      "reversibleTools": [
+        "browser_navigate_back",
+        "browser_close"
+      ]
     }
   }
 }

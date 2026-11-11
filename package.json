@@ -15,6 +15,8 @@
     "email": "node src/cli/email.ts",
     "whatsapp": "node src/cli/whatsapp.ts",
     "mcp": "node src/cli/mcp.ts",
+    "app": "node src/cli/app.ts",
+    "setup:desktop": "node src/cli/desktop-setup.ts",
     "notify": "node src/cli/notify.ts",
     "gmail:auth": "node src/cli/gmail-auth.ts",
     "test": "node --test \"test/unit/**/*.test.ts\"",

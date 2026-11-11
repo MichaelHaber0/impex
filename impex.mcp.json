@@ -1,10 +1,36 @@
 {
   "servers": {
-    "files": {
+    "browser": {
       "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-filesystem", "./workspace"],
-      "allowedTools": ["read_text_file", "read_multiple_files", "list_directory", "directory_tree", "search_files", "get_file_info", "write_file", "edit_file", "create_directory"],
-      "readOnlyTools": ["read_text_file", "read_multiple_files", "list_directory", "directory_tree", "search_files", "get_file_info"]
+      "args": [
+        "-y",
+        "@playwright/mcp@latest",
+        "--browser",
+        "chrome",
+        "--user-data-dir",
+        "./data/browser-profile"
+      ],
+      "allowedTools": [
+        "browser_navigate",
+        "browser_navigate_back",
+        "browser_snapshot",
+        "browser_click",
+        "browser_type",
+        "browser_fill_form",
+        "browser_press_key",
+        "browser_select_option",
+        "browser_tabs",
+        "browser_wait_for",
+        "browser_close"
+      ],
+      "readOnlyTools": [
+        "browser_snapshot",
+        "browser_wait_for"
+      ],
+      "reversibleTools": [
+        "browser_navigate_back",
+        "browser_close"
+      ]
     }
   }
 }

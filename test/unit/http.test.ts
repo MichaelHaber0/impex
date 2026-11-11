@@ -88,3 +88,88 @@ test("an oversized body is a 413", async (t) => {
   const res = await fetch(`${base}/v1/messages`, { method: "POST", headers: { authorization: `Bearer ${TOKEN}` }, body: "x".repeat(70_000) });
   assert.equal(res.status, 413);
 });
+
+// --- chat window and approvals (ADR-0018) ---
+import { z } from "zod";
+
+async function approvalServer(t: { after(fn: () => unknown): void }, calls: number, approvalTimeoutMs?: number) {
+  let sent = 0;
+  const tool = { name: "send_note", description: "Send", risk: "consequential" as const, input: z.object({ to: z.string() }).strict(), run: async () => (sent++, "sent") };
+  const steps: FakeStep[] = [];
+  for (let i = 0; i < calls; i++) steps.push({ reply: "", stopReason: "tool_use", toolCalls: [{ id: `t${i}`, name: "send_note", input: { to: "mom" } }] });
+  steps.push({ reply: "Done." });
+  const ta = testApp({ anthropic: steps }, {}, { extraTools: [tool] });
+  const srv = await startHttpServer(ta.app, { token: TOKEN, port: 0, ...(approvalTimeoutMs ? { approvalTimeoutMs } : {}) });
+  t.after(() => srv.close());
+  const base = `http://127.0.0.1:${srv.port}`;
+  const headers = { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" };
+  const post = (path: string, body: unknown) => fetch(base + path, { method: "POST", headers, body: JSON.stringify(body) });
+  const pending = async () => {
+    for (let i = 0; i < 200; i++) {
+      const list = ((await (await fetch(`${base}/v1/approvals`, { headers })).json()) as { pending: Array<{ id: string; tool: string; input: unknown; risk: string }> }).pending;
+      if (list.length) return list;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    throw new Error("no approval appeared");
+  };
+  return { base, post, pending, sent: () => sent };
+}
+
+test("the chat window is served without a token and carries no secret", async (t) => {
+  const { base } = await server({}, t);
+  const res = await fetch(base + "/");
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get("content-type") ?? "", /text\/html/);
+  assert.match(res.headers.get("content-security-policy") ?? "", /default-src 'none'/);
+  const html = await res.text();
+  assert.match(html, /<title>IMPEX<\/title>/);
+  assert.equal(html.includes(TOKEN), false);
+});
+
+test("approvals need the token", async (t) => {
+  const { base } = await server({}, t);
+  assert.equal((await fetch(`${base}/v1/approvals`)).status, 401);
+  assert.equal((await fetch(`${base}/v1/approvals`, { method: "POST", body: "{}" })).status, 401);
+});
+
+test("without interactive, a consequential action is still denied", async (t) => {
+  const s = await approvalServer(t, 1);
+  const res = await s.post("/v1/messages", { text: "send" });
+  assert.equal(res.status, 200);
+  assert.equal(s.sent(), 0);
+});
+
+test("interactive: the action waits for a yes in the chat window, then runs", async (t) => {
+  const s = await approvalServer(t, 1);
+  const reply = s.post("/v1/messages", { text: "send", interactive: true });
+  const [p] = await s.pending();
+  assert.equal(p?.tool, "send_note");
+  assert.deepEqual(p?.input, { to: "mom" });
+  assert.equal(s.sent(), 0);
+  assert.equal((await s.post("/v1/approvals", { id: p!.id, approve: true })).status, 200);
+  assert.equal((await s.post("/v1/approvals", { id: p!.id, approve: true })).status, 404); // answered once
+  const body = (await (await reply).json()) as { reply: { text: string } };
+  assert.equal(body.reply.text, "Done.");
+  assert.equal(s.sent(), 1);
+});
+
+test("interactive: no declines, and so does silence", async (t) => {
+  const s = await approvalServer(t, 1);
+  const reply = s.post("/v1/messages", { text: "send", interactive: true });
+  const [p] = await s.pending();
+  await s.post("/v1/approvals", { id: p!.id, approve: false });
+  await reply;
+  assert.equal(s.sent(), 0);
+  const quiet = await approvalServer(t, 1, 30);
+  await quiet.post("/v1/messages", { text: "send", interactive: true });
+  assert.equal(quiet.sent(), 0);
+});
+
+test("'yes, always' covers that tool for the rest of the task only", async (t) => {
+  const s = await approvalServer(t, 3);
+  const reply = s.post("/v1/messages", { text: "send three", interactive: true });
+  const [p] = await s.pending();
+  await s.post("/v1/approvals", { id: p!.id, approve: true, remember: true });
+  await reply;
+  assert.equal(s.sent(), 3);
+});

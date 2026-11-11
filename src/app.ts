@@ -29,6 +29,7 @@ import { fetchUrl } from "./tools/builtin/fetch-url.ts";
 import { webSearch } from "./tools/builtin/web-search.ts";
 import { calculate } from "./tools/builtin/calculate.ts";
 import { getWeather } from "./tools/builtin/weather.ts";
+import { pcTools } from "./tools/builtin/pc.ts";
 import { createGmailClient, type GmailClient } from "./email/gmail.ts";
 import { emailTools } from "./email/tools.ts";
 import type { CatalogEntry, ProviderAdapter, ProviderId } from "./models/types.ts";
@@ -156,7 +157,11 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const memory = createMemoryStore(path.join(config.dataDir, "memory.json"), now);
   const skills = createSkillStore(path.join(config.dataDir, "skills.json"), now);
   const schedule = createSchedule(path.join(config.dataDir, "schedule.json"), now);
-  const tools = createToolRegistry([getDatetime, calculate, getWeather, webSearch, fetchUrl,...memoryTools(memory), ...skillTools(skills), ...scheduleTools(schedule), ...(gmail ? emailTools(gmail, config.email.address ? { selfAddress: config.email.address } : {}) : []), ...(overrides.extraTools ?? [])]);
+  // PC control (ADR-0018): Windows only, and only when Michael switched it on.
+  const pc = config.pcControl && process.platform === "win32"
+    ? pcTools({ workspace: path.resolve("workspace"), shotsDir: path.join(config.dataDir, "screenshots") })
+    : [];
+  const tools = createToolRegistry([getDatetime, calculate, getWeather, webSearch, fetchUrl,...memoryTools(memory), ...skillTools(skills), ...scheduleTools(schedule), ...(gmail ? emailTools(gmail, config.email.address ? { selfAddress: config.email.address } : {}) : []), ...pc, ...(overrides.extraTools ?? [])]);
   // The sub-agent borrows the registry's read-only tools at call time, so it is added after the registry exists.
   tools.add([delegateTool({ router, tools, logger, tasksFile, limits: config.limits, maxTokens: config.maxTokens })]);
   const experience = createExperience(tasksFile, (name) => tools.get(name) !== undefined);

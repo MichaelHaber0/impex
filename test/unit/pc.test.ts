@@ -1,0 +1,123 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { checkTool } from "../../src/governor.ts";
+import { createToolRegistry } from "../../src/tools/registry.ts";
+import { isInside, isSensitivePath, pcTools, psQuote, sendKeysLiteral, type PcExec } from "../../src/tools/builtin/pc.ts";
+import { testApp } from "./helpers.ts";
+
+function setup(reply: { stdout?: string; stderr?: string; code?: number | null } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-pc-"));
+  const scripts: string[] = [];
+  const exec: PcExec = async (script) => {
+    scripts.push(script);
+    return { stdout: reply.stdout ?? "", stderr: reply.stderr ?? "", code: reply.code === undefined ? 0 : reply.code };
+  };
+  const tools = pcTools({ workspace: path.join(dir, "workspace"), shotsDir: path.join(dir, "shots"), exec, now: () => 42 });
+  const registry = createToolRegistry(tools);
+  const ctx = { signal: new AbortController().signal, now: () => 42, fetch: globalThis.fetch };
+  const call = (name: string, input: unknown) => registry.execute({ id: "1", name, input }, ctx);
+  const verdict = (name: string, input: unknown, extra: { tainted?: boolean } = {}) => checkTool(registry.get(name)!, new Set(), { input, ...extra }).decision;
+  return { dir, scripts, call, verdict };
+}
+
+test("run_command always asks and reports exit code, output and stderr", async () => {
+  const { call, verdict, scripts } = setup({ stdout: "hello\n", stderr: "warn", code: 3 });
+  assert.equal(verdict("run_command", { command: "dir" }), "ask");
+  const r = await call("run_command", { command: "echo hello" });
+  assert.equal(r.isError, false);
+  assert.equal(r.text, "exit code 3\nhello\nstderr:\nwarn");
+  assert.deepEqual(scripts, ["echo hello"]);
+});
+
+test("read_file runs freely for ordinary files and asks for secrets", async () => {
+  const { dir, call, verdict } = setup();
+  const file = path.join(dir, "notes.txt");
+  fs.writeFileSync(file, "abc");
+  assert.equal(verdict("read_file", { path: file }), "allow");
+  assert.equal((await call("read_file", { path: file })).text, "abc");
+  for (const p of [path.join(dir, ".env"), "C:\\Users\\x\\.ssh\\id_rsa", "C:\\a\\server.pem", "C:\\Chrome\\Default\\Login Data"]) {
+    assert.equal(verdict("read_file", { path: p }), "ask", p);
+  }
+  assert.equal(isSensitivePath("C:\\code\\environment.ts"), false);
+});
+
+test("read_file truncates long files and names binary ones", async () => {
+  const { dir, call } = setup();
+  fs.writeFileSync(path.join(dir, "long.txt"), "x".repeat(50));
+  assert.match((await call("read_file", { path: path.join(dir, "long.txt"), max_chars: 10 })).text, /^x{10}\n\[truncated: file is 50 bytes\]$/);
+  fs.writeFileSync(path.join(dir, "bin.dat"), Buffer.from([1, 0, 2]));
+  assert.match((await call("read_file", { path: path.join(dir, "bin.dat") })).text, /binary file \(3 bytes\)/);
+});
+
+test("write_file is reversible inside the workspace and consequential outside", async () => {
+  const { dir, call, verdict } = setup();
+  const inside = path.join(dir, "workspace", "sub", "a.txt");
+  assert.equal(checkTool(pcTools({ workspace: path.join(dir, "workspace"), shotsDir: dir })[2]!, new Set(["write_file"]), { input: { path: inside, content: "x" } }).decision, "allow");
+  assert.equal(verdict("write_file", { path: path.join(dir, "outside.txt"), content: "x" }), "ask");
+  assert.equal(isInside(path.join(dir, "workspace"), path.join(dir, "workspace", "..", "escape.txt")), false);
+  await call("write_file", { path: inside, content: "one" });
+  await call("write_file", { path: inside, content: "two", append: true });
+  assert.equal(fs.readFileSync(inside, "utf8"), "onetwo");
+});
+
+test("list_dir marks folders and sizes", async () => {
+  const { dir, call } = setup();
+  fs.mkdirSync(path.join(dir, "folder"));
+  fs.writeFileSync(path.join(dir, "f.txt"), "12345");
+  const text = (await call("list_dir", { path: dir })).text;
+  assert.match(text, /folder\//);
+  assert.match(text, /f\.txt \(5 bytes\)/);
+});
+
+test("open_app quotes its target and asks once the task is tainted", async () => {
+  const { call, verdict, scripts } = setup();
+  assert.equal(verdict("open_app", { target: "https://x.test/?q=secret" }, { tainted: true }), "ask");
+  await call("open_app", { target: "it's.txt", args: ["a b"] });
+  assert.equal(scripts[0], "Start-Process -FilePath 'it''s.txt' -ArgumentList 'a b'");
+});
+
+test("keyboard types text literally, needs exactly one of text or keys, and asks", async () => {
+  const { call, verdict, scripts } = setup();
+  assert.equal(verdict("keyboard", { text: "hi" }), "ask");
+  await call("keyboard", { text: "50% (a+b)\nok" });
+  assert.match(scripts[0]!, /SendWait\('50\{%\} \{\(\}a\{\+\}b\{\)\}\{ENTER\}ok'\)/);
+  assert.equal((await call("keyboard", {})).isError, true);
+  assert.equal((await call("keyboard", { text: "a", keys: "^c" })).isError, true);
+  assert.equal(sendKeysLiteral("{x}"), "{{}x{}}");
+  assert.equal(psQuote("a'b"), "'a''b'");
+});
+
+test("mouse clicks ask; a failed PowerShell call is an error result", async () => {
+  const ok = setup();
+  assert.equal(ok.verdict("mouse", { x: 1, y: 2, action: "click" }), "ask");
+  await ok.call("mouse", { x: 10, y: 20, action: "double_click" });
+  assert.match(ok.scripts[0]!, /SetCursorPos\(10,20\)/);
+  assert.equal(ok.scripts[0]!.match(/mouse_event\(2,/g)?.length, 2);
+  const bad = setup({ code: 1, stderr: "boom" });
+  const r = await bad.call("focus_window", { title: "x" });
+  assert.equal(r.isError, true);
+  assert.match(r.text, /boom/);
+});
+
+test("screenshot saves under the screenshots folder and runs without asking", async () => {
+  const { dir, call, verdict, scripts } = setup({ stdout: "1920x1080" });
+  assert.equal(verdict("screenshot", {}), "allow");
+  const r = await call("screenshot", {});
+  assert.equal(r.text, `Saved ${path.join(dir, "shots", "screen-42.png")} (1920x1080).`);
+  assert.match(scripts[0]!, /CopyFromScreen/);
+});
+
+test("PC tools exist only when IMPEX_PC_CONTROL=on (and only on Windows)", () => {
+  assert.equal(testApp({}).app.tools.get("run_command"), undefined);
+  const on = testApp({}, { IMPEX_PC_CONTROL: "on" }).app.tools.get("run_command");
+  assert.equal(on !== undefined, process.platform === "win32");
+});
+
+test("desktop setup adds only the settings that are missing", async () => {
+  const { missingSettings } = await import("../../src/cli/desktop-setup.ts");
+  assert.deepEqual(missingSettings({}, () => "tok"), ["IMPEX_API_TOKEN=tok", "IMPEX_PC_CONTROL=on"]);
+  assert.deepEqual(missingSettings({ IMPEX_API_TOKEN: "mine", IMPEX_PC_CONTROL: "off" }, () => "tok"), []);
+});

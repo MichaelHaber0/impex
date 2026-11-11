@@ -65,7 +65,7 @@ export async function collectParts(app: App, signal: AbortSignal, warn: (line: s
 }
 
 /** Run the configured interfaces (or just `only`) until Ctrl+C. Sets the exit code on a fatal error. */
-export async function runInterfaces(only?: InterfaceName): Promise<void> {
+export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (app: App) => void } = {}): Promise<void> {
   loadEnvFile(".env");
   let app: App | undefined;
   const ac = new AbortController();
@@ -97,6 +97,7 @@ export async function runInterfaces(only?: InterfaceName): Promise<void> {
     console.error(`IMPEX is running: ${running.join("; ")}.${autonomyNote(a)} Ctrl+C to stop.`);
     const label: Record<InterfaceName, string> = { telegram: "Telegram", email: "Email", whatsapp: "WhatsApp", http: "HTTP API" };
     for (const n of all.notes) if (!only || n.startsWith(label[only])) console.error(n);
+    hooks.onRunning?.(a);
     await done;
   } catch (e) {
     console.error(e instanceof ConfigError ? e.message : `Fatal: ${e instanceof Error ? e.message : String(e)}`);

@@ -43,6 +43,8 @@ export interface Config {
   limits: { maxSteps: number; maxTimeMs: number; maxCostUsd: number };
   /** Summarize the older part of a conversation once its history exceeds this many characters (ADR-0017). */
   compactChars: number;
+  /** PC control tools (ADR-0018): IMPEX_PC_CONTROL=on. Off by default. */
+  pcControl: boolean;
   logLevel: LogLevel;
   warnings: string[];
 }
@@ -71,6 +73,7 @@ const FIELDS = {
   IMPEX_WHATSAPP_HOST: { schema: z.enum(["127.0.0.1", "0.0.0.0"]), expected: "127.0.0.1 (this computer only) | 0.0.0.0 (cloud host)" },
   WHATSAPP_API_VERSION: { schema: z.string().regex(/^v\d+\.\d+$/), expected: "a Graph API version like v24.0" },
   IMPEX_LOG_LEVEL: { schema: z.enum(LOG_LEVELS), expected: LOG_LEVELS.join(" | ") },
+  IMPEX_PC_CONTROL: { schema: z.enum(["on", "off"]), expected: "on | off" },
   IMPEX_AUTONOMY: { schema: z.enum(AUTONOMY_LEVELS), expected: AUTONOMY_LEVELS.join(" | ") },
   IMPEX_COMPACT_CHARS: { schema: int(10_000, 2_000_000), expected: "an integer from 10000 to 2000000" },
   IMPEX_MAX_STEPS: { schema: int(1, 50), expected: "an integer from 1 to 50" },
@@ -152,6 +155,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const grantsRemove = toolList("IMPEX_ASK");
   const logLevel = read("IMPEX_LOG_LEVEL", "info");
   const autonomy = read("IMPEX_AUTONOMY", "ask");
+  const pcControl = read("IMPEX_PC_CONTROL", "off") === "on";
   const maxSteps = read("IMPEX_MAX_STEPS", 12);
   const compactChars = read("IMPEX_COMPACT_CHARS", 120_000);
   const maxTimeMs = read("IMPEX_TASK_TIMEOUT_MS", 300_000);
@@ -209,6 +213,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     email: Object.freeze({ ...(emailAddress ? { address: emailAddress } : {}), allow: Object.freeze(emailAllow) as string[] }),
     limits: Object.freeze({ maxSteps, maxTimeMs, maxCostUsd }),
     compactChars,
+    pcControl,
     logLevel,
     warnings: Object.freeze(warnings) as string[],
   });

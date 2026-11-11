@@ -310,3 +310,23 @@ LIMITS TO KNOW
   Where your data lives (folder data/): memory.json (what it remembers),
   sessions/ (conversations), schedule.json (scheduled tasks), tasks.jsonl (task
   history), usage.jsonl (cost per call), log.jsonl (events).
+
+
+THE DESKTOP APP (added 2026-11-11)
+----------------------------------
+Double-click IMPEX on the desktop. A small black window appears minimized in the taskbar (that is IMPEX running;
+close it to stop IMPEX) and the chat window opens. Type what you want done.
+
+When IMPEX wants to do something that changes your computer or a website (run a command, click, type, write a
+file outside its workspace folder) a yellow box asks first: Yes, No, or "Yes, always for this tool in this task".
+
+What it can do on this PC: run PowerShell commands, read/write/list files anywhere, open programs and web pages,
+switch windows, type and click, and drive its own Chrome window (fill in forms, sign up for things). When a site
+asks for a password or a CAPTCHA, type it yourself in that Chrome window; IMPEX never stores passwords.
+
+Start with Windows:        npm run setup:desktop -- --autostart
+Stop starting with Windows: npm run setup:desktop -- --no-autostart
+Turn PC control off:       set IMPEX_PC_CONTROL=off in .env
+
+Speed: on the free Groq models IMPEX can make about one step a minute and big web pages may not fit.
+Add Anthropic credit for fast, reliable browser work.
