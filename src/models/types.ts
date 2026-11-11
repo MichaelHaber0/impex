@@ -1,3 +1,4 @@
+import type { Effort } from "../config/index.ts";
 import type { ErrorKind } from "./errors.ts";
 
 export type ProviderId = "anthropic" | "groq";
@@ -66,6 +67,8 @@ export interface AdapterRequest {
   maxTokens: number; // already clamped to model.maxOutputTokens
   signal: AbortSignal; // user signal combined with the timeout
   tools?: ToolSpec[];
+  /** Reasoning effort for this call (credit-aware policy); adapters fall back to their configured default. */
+  effort?: Effort;
 }
 
 export interface AdapterResult {

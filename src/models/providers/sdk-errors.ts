@@ -25,9 +25,27 @@ export function fromSdkError(e: unknown, sdk: SdkErrorClasses): unknown {
     const retryAfterMs = parseRetryAfter(api.headers, Date.now());
     if (retryAfterMs !== undefined) opts.retryAfterMs = retryAfterMs;
     if (api.requestID) opts.requestId = api.requestID;
-    return new ProviderFailure(apiMessage(api.error) ?? e.message, opts, cause);
+    const message = apiMessage(api.error) ?? e.message;
+    if (isBilling(api.status, apiType(api.error) ?? (api as { type?: unknown }).type, message)) opts.billing = true;
+    return new ProviderFailure(message, opts, cause);
   }
   return e;
+}
+
+/** The error type inside an API error body, e.g. Anthropic `{error:{type:"billing_error"}}`. */
+function apiType(body: unknown): string | undefined {
+  const b = body as { error?: { type?: unknown }; type?: unknown } | undefined;
+  const type = b?.error?.type ?? b?.type;
+  return typeof type === "string" ? type : undefined;
+}
+
+/**
+ * Out of credit. Normally a 402 or type `billing_error`; Anthropic also reports an empty credit balance as a
+ * plain 400 `invalid_request_error` whose only distinguishing mark is its message, so that one text is matched.
+ */
+function isBilling(status: number | undefined, type: unknown, message: string): boolean {
+  if (status === 402 || type === "billing_error") return true;
+  return status === 400 && /credit balance is too low/i.test(message);
 }
 
 /** The human message inside an API error body: Anthropic `{error:{message}}`, Groq `{error:{message}}` or `{message}`. */

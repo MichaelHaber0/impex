@@ -85,7 +85,7 @@ export class AnthropicProvider implements ProviderAdapter {
           ...(req.tools?.length
             ? { tools: req.tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.inputSchema as Anthropic.Beta.Messages.BetaTool.InputSchema })) }
             : {}),
-          output_config: { effort: this.effort },
+          output_config: { effort: req.effort ?? this.effort },
           cache_control: { type: "ephemeral" },
           // Server-side refusal fallback: a safety decline is retried on another Claude model in the same call.
           // Not every model has one (Haiku 5.5 doesn't); there a refusal is reported as a refusal.

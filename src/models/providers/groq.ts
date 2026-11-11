@@ -1,3 +1,4 @@
+import type { Effort } from "../../config/index.ts";
 import Groq from "groq-sdk";
 import { fromSdkError } from "./sdk-errors.ts";
 import type { AdapterRequest, AdapterResult, ChatMessage, ProviderAdapter, StopReason } from "../types.ts";
@@ -5,6 +6,8 @@ import type { AdapterRequest, AdapterResult, ChatMessage, ProviderAdapter, StopR
 type MessageParam = Groq.Chat.Completions.ChatCompletionMessageParam;
 
 export type GroqReasoningEffort = "low" | "medium" | "high";
+/** IMPEX's effort levels on Groq's three. */
+export const GROQ_EFFORT: Record<Effort, GroqReasoningEffort> = { low: "low", medium: "medium", high: "high", xhigh: "high", max: "high" };
 
 export interface GroqProviderOptions {
   apiKey: string;
@@ -82,7 +85,8 @@ export class GroqProvider implements ProviderAdapter {
       { role: "system", content: req.system },
       ...fitHistory(req.messages, this.maxHistoryChars).map(toParam),
     ];
-    const reasoning = this.reasoningEffort && req.model.id.startsWith("openai/gpt-oss") ? { reasoning_effort: this.reasoningEffort } : {};
+    const effort = req.effort ? GROQ_EFFORT[req.effort] : this.reasoningEffort;
+    const reasoning = effort && req.model.id.startsWith("openai/gpt-oss") ? { reasoning_effort: effort } : {};
     const tools = req.tools?.length
       ? { tools: req.tools.map((t) => ({ type: "function" as const, function: { name: t.name, description: t.description, parameters: t.inputSchema } })) }
       : {};

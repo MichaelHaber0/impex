@@ -34,7 +34,10 @@ export function resolveCommand(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
 ): string | undefined {
-  const exts = platform === "win32" ? ["", ...(env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean)] : [""];
+  // Windows: a bare name means name + PATHEXT. The extension-less file next to it (Node ships a
+  // shell script called `npx` beside `npx.cmd`) is not runnable there, so it is only a last resort.
+  const pathext = (env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean);
+  const exts = platform !== "win32" ? [""] : path.extname(command) ? ["", ...pathext] : [...pathext, ""];
   const hasDir = command.includes("/") || command.includes("\\");
   const dirs = hasDir ? [""] : (env.PATH ?? env.Path ?? "").split(path.delimiter).filter(Boolean);
   for (const dir of dirs) {

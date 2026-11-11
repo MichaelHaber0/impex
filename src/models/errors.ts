@@ -8,6 +8,7 @@ export type ErrorKind =
   | "NETWORK"
   | "AUTH"
   | "CONFIG"
+  | "BILLING" // the provider account is out of credit
   | "BAD_REQUEST"
   | "CANCELLED"
   | "UNKNOWN"
@@ -24,10 +25,12 @@ export class ProviderFailure extends Error {
   readonly retryAfterMs: number | undefined;
   readonly requestId: string | undefined;
   readonly transport: Transport | undefined;
+  /** The provider said the account is out of credit (set by the adapter from the error's type). */
+  readonly billing: boolean;
 
   constructor(
     message: string,
-    opts: { status?: number; retryAfterMs?: number; requestId?: string; transport?: Transport } = {},
+    opts: { status?: number; retryAfterMs?: number; requestId?: string; transport?: Transport; billing?: boolean } = {},
     options?: { cause?: unknown },
   ) {
     super(message, options);
@@ -36,6 +39,7 @@ export class ProviderFailure extends Error {
     this.retryAfterMs = opts.retryAfterMs;
     this.requestId = opts.requestId;
     this.transport = opts.transport;
+    this.billing = opts.billing ?? false;
   }
 }
 
@@ -74,7 +78,8 @@ function kindForStatus(status: number): ErrorKind {
   if (status === 529) return "OVERLOADED";
   if (status === 408) return "TIMEOUT";
   if (status === 401) return "AUTH";
-  if (status === 402 || status === 403 || status === 404) return "CONFIG"; // 402 = billing (out of credit)
+  if (status === 402) return "BILLING";
+  if (status === 403 || status === 404) return "CONFIG";
   if (status === 400 || status === 413 || status === 422) return "BAD_REQUEST";
   if (status === 409 || (status >= 500 && status <= 599)) return "SERVER";
   return "UNKNOWN";
@@ -99,6 +104,7 @@ export function classifyError(
   else if (pf?.transport === "timeout") kind = "TIMEOUT";
   else if (pf?.transport === "connection") kind = "NETWORK";
   else if (pf?.transport === "abort") kind = "CANCELLED";
+  else if (pf?.billing) kind = "BILLING";
   else if (pf?.status !== undefined) kind = kindForStatus(pf.status);
   else kind = "UNKNOWN";
 
@@ -112,6 +118,7 @@ export function routerAction(kind: ErrorKind): "cooldown" | "disable" | "stop" {
     case "SERVER":
     case "TIMEOUT":
     case "NETWORK":
+    case "BILLING": // not "disable": credit can be topped up while IMPEX keeps running
       return "cooldown";
     case "AUTH":
     case "CONFIG":
@@ -122,9 +129,11 @@ export function routerAction(kind: ErrorKind): "cooldown" | "disable" | "stop" {
 }
 
 const MAX_COOLDOWN_MS = 300_000;
+const BILLING_RETRY_MS = 30 * 60_000; // out of credit: use the other models, look again in half an hour
 
 export function cooldownMs(e: ModelError): number {
   if (e.kind === "RATE_LIMIT") return Math.min(e.retryAfterMs ?? 30_000, MAX_COOLDOWN_MS);
+  if (e.kind === "BILLING") return BILLING_RETRY_MS;
   return 15_000;
 }
 

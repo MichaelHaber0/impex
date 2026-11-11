@@ -60,7 +60,7 @@ test("model failure is a 502 with the attempts", async (t) => {
   assert.equal(res.status, 502);
   const body = (await res.json()) as { error: string; kind: string; attempts: unknown[] };
   assert.equal(body.kind, "ALL_PROVIDERS_FAILED");
-  assert.equal(body.attempts.length, 2);
+  assert.equal(body.attempts.length, 4); // Claude, then Groq's three free models (the last two skipped: key rejected)
 });
 
 test("refuses to start with a short token", async () => {

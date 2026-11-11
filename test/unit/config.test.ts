@@ -14,8 +14,8 @@ function errorOf(fn: () => unknown): ConfigError {
 
 test("defaults applied", () => {
   const c = loadConfig({ GROQ_API_KEY: "gsk_x" });
-  assert.equal(c.claude.model, "claude-opus-5-5");
-  assert.equal(c.claude.effort, "low");
+  assert.equal(c.claude.model, "auto");
+  assert.equal(c.claude.effort, "auto");
   assert.equal(c.maxTokens, 16000);
   assert.equal(c.timeoutMs, 120000);
   assert.equal(c.dailyBudgetUsd, 5);

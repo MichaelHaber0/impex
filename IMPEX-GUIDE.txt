@@ -147,6 +147,9 @@ TERMINAL COMMANDS
   /tools             every tool and whether it asks first
   /tasks             recent tasks, plan progress, which ones are unfinished
   /memory            what IMPEX remembers about you
+  /status            everything at a glance: models, budget, autonomy, interfaces
+  /find <words>      search memory and saved conversations
+  /export            save this conversation as Markdown in data/exports
   /sessions          saved conversations
   /resume [id]       continue a saved conversation
   /lessons           what it learned from repeated tool failures
@@ -180,16 +183,29 @@ THE HTTP API
   Body:    {"text": "your message", "session": "<id from an earlier reply, optional>"}
   GET /health needs no token. It only listens on this computer.
 
+FILES
+  IMPEX can read, search and (after asking) write files in the workspace folder
+  inside impex-core, through the "files" server in impex.mcp.json. Put a document
+  there and ask about it, or say "save that as notes.txt".
+
+USING IMPEX FROM CLAUDE CODE OR CLAUDE DESKTOP
+  IMPEX can be an MCP server. In Claude Code run once:
+      claude mcp add impex -- node <path to impex-core>/src/cli/mcp.ts
+  Claude then has impex_ask (give IMPEX a task), impex_memory, impex_tasks and
+  impex_status. Do not use it while "npm run agent" is running.
+
 
 ==============================================================================
 3. SETTINGS WORTH KNOWING  (all in .env; full list in .env.example)
 ==============================================================================
 
-  IMPEX_CLAUDE_MODEL       claude-opus-5-5 (default), claude-sonnet-5-5 (about half
-                           the price), claude-haiku-5-5 (cheapest)
-  IMPEX_CLAUDE_EFFORT      low (default) | medium | high | xhigh | max
+  IMPEX_CLAUDE_MODEL       auto (default): Opus while most of today's budget is left,
+                           then Sonnet, then Haiku, then Groq's free models.
+                           Or always one: claude-opus-5-5, claude-sonnet-5-5 (about
+                           half the price), claude-haiku-5-5 (cheapest)
+  IMPEX_CLAUDE_EFFORT      auto (default) | low | medium | high | xhigh | max
                            higher = more careful and more expensive
-  IMPEX_DAILY_BUDGET_USD   5.00   IMPEX stops calling paid models past this per day
+  IMPEX_DAILY_BUDGET_USD   5.00   past this per day only the free Groq models answer
   IMPEX_TASK_BUDGET_USD    0.50   per task
   IMPEX_MAX_STEPS          12     model calls per task
   IMPEX_TASK_TIMEOUT_MS    300000 (5 minutes) per task

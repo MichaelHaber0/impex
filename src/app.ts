@@ -1,9 +1,9 @@
 // Composition root: the only module that knows about concrete providers.
 import path from "node:path";
 import type { Config, Effort } from "./config/index.ts";
-import { findModel } from "./models/catalog.ts";
+import { AUTO, autoTier, findModel, freeModels } from "./models/catalog.ts";
 import { AnthropicProvider } from "./models/providers/anthropic.ts";
-import { GroqProvider, type GroqReasoningEffort } from "./models/providers/groq.ts";
+import { GROQ_EFFORT, GroqProvider } from "./models/providers/groq.ts";
 import { createRegistry } from "./models/registry.ts";
 import { createRouter, type Router } from "./models/router.ts";
 import { createUsageTracker, type UsageTracker } from "./models/usage.ts";
@@ -24,6 +24,8 @@ import { mcpTools } from "./mcp/tools.ts";
 import { getDatetime } from "./tools/builtin/datetime.ts";
 import { fetchUrl } from "./tools/builtin/fetch-url.ts";
 import { webSearch } from "./tools/builtin/web-search.ts";
+import { calculate } from "./tools/builtin/calculate.ts";
+import { getWeather } from "./tools/builtin/weather.ts";
 import { createGmailClient, type GmailClient } from "./email/gmail.ts";
 import { emailTools } from "./email/tools.ts";
 import type { CatalogEntry, ProviderAdapter, ProviderId } from "./models/types.ts";
@@ -41,6 +43,8 @@ export interface App {
   recentTasks(limit: number): TaskRecord[];
   schedule: Schedule;
   tools: ToolRegistry;
+  /** The Claude model and effort the next call will use, and how much of today's budget is left. */
+  modelPlan(): ModelPlan;
   grants: ReadonlySet<string>;
   providers: ProviderId[];
   /** Michael's Gmail, when connected (GMAIL_* settings). */
@@ -60,16 +64,27 @@ export interface AppOverrides {
   gmail?: GmailClient;
 }
 
-const GROQ_EFFORT: Record<Effort, GroqReasoningEffort> = { low: "low", medium: "medium", high: "high", xhigh: "high", max: "high" };
+/** What the next model call will use (ADR-0015). */
+export interface ModelPlan {
+  /** true when IMPEX picks the Claude model by remaining credit (IMPEX_CLAUDE_MODEL=auto). */
+  auto: boolean;
+  /** undefined when only the free models are in use. */
+  model: string | undefined;
+  effort: Effort;
+  /** Share of today's budget still unspent, 0..1. */
+  budgetLeft: number;
+}
 
 function realAdapters(config: Config): ProviderAdapter[] {
   const adapters: ProviderAdapter[] = [];
   const { anthropicApiKey, groqApiKey } = config.secrets;
+  // The router passes the effort for each call; this is only the adapters' own default.
+  const effort: Effort = config.claude.effort === "auto" ? "low" : config.claude.effort;
   if (anthropicApiKey) {
-    adapters.push(new AnthropicProvider({ apiKey: anthropicApiKey, effort: config.claude.effort, timeoutMs: config.timeoutMs }));
+    adapters.push(new AnthropicProvider({ apiKey: anthropicApiKey, effort, timeoutMs: config.timeoutMs }));
   }
   if (groqApiKey) {
-    adapters.push(new GroqProvider({ apiKey: groqApiKey, reasoningEffort: GROQ_EFFORT[config.claude.effort], timeoutMs: config.timeoutMs }));
+    adapters.push(new GroqProvider({ apiKey: groqApiKey, reasoningEffort: GROQ_EFFORT[effort], timeoutMs: config.timeoutMs }));
   }
   return adapters;
 }
@@ -98,8 +113,23 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   });
   const usage = createUsageTracker({ file: path.join(config.dataDir, "usage.jsonl"), logger, now });
   const registry = createRegistry(overrides.adapters ?? realAdapters(config));
+  const autoModel = config.claude.model === AUTO;
+  function modelPlan(): ModelPlan {
+    const budgetLeft = Math.min(1, Math.max(0, 1 - usage.todaySpentUsd() / config.dailyBudgetUsd));
+    const tier = autoTier(budgetLeft);
+    return {
+      auto: autoModel,
+      model: autoModel ? tier?.model : config.claude.model,
+      effort: config.claude.effort === "auto" ? (tier?.effort ?? "low") : config.claude.effort,
+      budgetLeft,
+    };
+  }
+  // Groq: the chosen model first, then the other free ones, so one rate-limited model is not the end of the road.
+  const groqChain = [entry("groq", config.groq.model), ...freeModels("groq").filter((m) => m.id !== config.groq.model)];
   const router = createRouter({
-    candidates: [entry("anthropic", config.claude.model), entry("groq", config.groq.model)],
+    candidates: () => [entry("anthropic", modelPlan().model ?? "claude-haiku-5-5"), ...groqChain],
+    effort: () => modelPlan().effort,
+    holdPaid: () => (autoModel && !modelPlan().model ? "saving the last of today's budget" : undefined),
     registry,
     usage,
     logger,
@@ -120,7 +150,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const sessions = createSessionStore(path.join(config.dataDir, "sessions"), now);
   const memory = createMemoryStore(path.join(config.dataDir, "memory.json"), now);
   const schedule = createSchedule(path.join(config.dataDir, "schedule.json"), now);
-  const tools = createToolRegistry([getDatetime, webSearch, fetchUrl, ...memoryTools(memory), ...scheduleTools(schedule), ...(gmail ? emailTools(gmail, config.email.address ? { selfAddress: config.email.address } : {}) : []), ...(overrides.extraTools ?? [])]);
+  const tools = createToolRegistry([getDatetime, calculate, getWeather, webSearch, fetchUrl,...memoryTools(memory), ...scheduleTools(schedule), ...(gmail ? emailTools(gmail, config.email.address ? { selfAddress: config.email.address } : {}) : []), ...(overrides.extraTools ?? [])]);
   const experience = createExperience(tasksFile, (name) => tools.get(name) !== undefined);
   const orchestrator = createOrchestrator({
     router, tools, logger, maxTokens: config.maxTokens, limits: config.limits,
@@ -136,7 +166,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   logger.info("app_started", { providers: registry.ids(), claudeModel: config.claude.model, groqModel: config.groq.model });
   const closers: Array<() => void> = [];
   return {
-    config, orchestrator, usage, router, logger, memory, sessions, experience, schedule, tools, grants, providers: registry.ids(),
+    config, orchestrator, usage, router, logger, memory, sessions, experience, schedule, tools, modelPlan, grants, providers: registry.ids(),
     ...(gmail ? { gmail } : {}),
     recentTasks: (limit) => recentTasks(tasksFile, limit),
     onClose: (fn) => void closers.push(fn),

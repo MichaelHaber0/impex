@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import type { App } from "../app.ts";
 import { isUnfinished } from "../memory/tasks.ts";
 import { ModelError, PROVIDER_NAMES, type ProviderId, type Reply, type Session, type StepRecord, type ApprovalRequest, type Plan, type PlanStep } from "../orchestrator.ts";
@@ -17,7 +19,7 @@ export type Input =
   | { type: "command"; name: string; arg?: string }
   | { type: "message"; text: string };
 
-export const COMMANDS = new Set(["help", "exit", "quit", "clear", "usage", "use", "memory", "tools", "sessions", "resume", "lessons", "schedule", "tasks"]);
+export const COMMANDS = new Set(["help", "exit", "quit", "clear", "usage", "use", "memory", "tools", "sessions", "resume", "lessons", "schedule", "tasks", "status", "export", "find"]);
 
 export const USAGE = [
   "Usage:",
@@ -32,6 +34,9 @@ const HELP = [
   "Commands:",
   "  /help                 show this list",
   "  /usage                calls, tokens and cost for this session and today",
+  "  /status               everything at a glance: models, budget, autonomy, interfaces, tools, memory",
+  "  /find <words>         search long-term memory and saved conversations",
+  "  /export               save this conversation as a Markdown file in data/exports",
   "  /use claude|groq|auto pin one provider, or go back to automatic fallback",
   "  /clear                start a new session (forget this conversation)",
   "  /memory               list what IMPEX remembers long-term (ask it to forget or correct items)",
@@ -124,8 +129,64 @@ function usageReport(app: App, state: CliState): string {
     `Session: ${line(s)}`,
     `Today: ${line(t)} of $${budget.toFixed(2)} budget ($${Math.max(0, budget - t.costUsd).toFixed(4)} left)`,
     `Providers: ${health}`,
+    `Claude model: ${claudeLabel(app)}, effort ${app.modelPlan().effort}`,
     `Mode: ${state.only ? `${PROVIDER_NAMES[state.only]} only` : "auto (Claude, then Groq)"}`,
   ].join("\n");
+}
+
+/** The Claude model in use; in auto mode, the one today's remaining budget selects (ADR-0015). */
+function claudeLabel(app: App): string {
+  const plan = app.modelPlan();
+  if (!plan.auto) return plan.model ?? "";
+  return plan.model ? `auto: ${plan.model}` : "auto: resting, free models only";
+}
+
+/** Everything at a glance (/status, and the MCP server's impex_status). Never includes key values. */
+export function statusReport(app: App): string {
+  const { config } = app;
+  const plan = app.modelPlan();
+  const health = app.router.providerStatus();
+  const providers = app.providers.map((p) => `${PROVIDER_NAMES[p]} ${health[p] ?? "ok"} (${p === "anthropic" ? claudeLabel(app) : config.groq.model})`);
+  const spent = app.usage.todaySpentUsd();
+  const onOff = (on: boolean) => (on ? "on" : "not set up");
+  const specs = app.tools.specs();
+  const mcpTools = specs.filter((s) => s.name.includes("__")).length;
+  return [
+    `Providers: ${providers.join(", ") || "none"}`,
+    `Effort: ${plan.effort}${config.claude.effort === "auto" ? " (auto)" : ""}`,
+    `Budget: $${spent.toFixed(4)} of $${config.dailyBudgetUsd.toFixed(2)} spent today (${Math.round(plan.budgetLeft * 100)}% left); $${config.limits.maxCostUsd.toFixed(2)} per task`,
+    `Autonomy: ${config.autonomy}`,
+    `Interfaces: Telegram ${onOff(Boolean(config.secrets.telegramToken))}, Email ${onOff(Boolean(app.gmail))}, WhatsApp ${onOff(Boolean(config.secrets.whatsapp))}, HTTP API ${onOff(Boolean(config.secrets.apiToken))}`,
+    `Tools: ${specs.length}${mcpTools ? ` (${mcpTools} from MCP servers)` : ""}`,
+    `Memory: ${plural(app.memory.list().length, "item")} | Schedule: ${plural(app.schedule.list().length, "job")} | Unfinished tasks: ${app.recentTasks(50).filter(isUnfinished).length}`,
+  ].join("\n");
+}
+
+/** The conversation as Markdown: what Michael and IMPEX said (tool traffic and internal notes left out). */
+export function sessionMarkdown(session: Session): string {
+  const turns = session.messages.filter((m) => m.role !== "tool" && !m.internal && m.text.trim());
+  return [`# IMPEX conversation ${session.id}`, ...turns.map((m) => `**${m.role === "user" ? "Michael" : "IMPEX"}:**\n\n${m.text.trim()}`)].join("\n\n") + "\n";
+}
+
+const snippet = (s: string, n = 100) => {
+  const flat = s.replace(/\s+/g, " ").trim();
+  return flat.length > n ? `${flat.slice(0, n - 3)}...` : flat;
+};
+
+/** /find: long-term memory by relevance, saved conversations by exact words. */
+function findReport(app: App, query: string): string {
+  const lines: string[] = [];
+  for (const m of app.memory.search(query, 5)) lines.push(`memory [${m.id}] (${m.kind}) ${snippet(m.text)}`);
+  let shown = 0;
+  for (const s of app.sessions.list(200)) {
+    if (shown >= 10) break;
+    const hit = app.sessions.load(s.id)?.messages.find((m) => m.role !== "tool" && !m.internal && m.text.toLowerCase().includes(query));
+    if (!hit) continue;
+    const at = Math.max(0, hit.text.toLowerCase().indexOf(query) - 30);
+    lines.push(`session ${s.id.slice(0, 8)}  ${s.updatedAt.slice(0, 10)}  ${at ? "..." : ""}${snippet(hit.text.slice(at))}`);
+    shown++;
+  }
+  return lines.length ? [...lines, ...(shown ? ["Continue a conversation with /resume <id>."] : [])].join("\n") : `Nothing found for "${query}".`;
 }
 
 /** " Autonomy: full (nothing asks first)." when Michael raised it; empty at the default. */
@@ -135,7 +196,7 @@ export function autonomyNote(app: App): string {
 }
 
 export function startupLine(app: App): string {
-  const models: Record<ProviderId, string> = { anthropic: app.config.claude.model, groq: app.config.groq.model };
+  const models: Record<ProviderId, string> = { anthropic: claudeLabel(app), groq: app.config.groq.model };
   const providers = app.providers.map((p) => `${PROVIDER_NAMES[p]} (${models[p]})`).join(", ");
   const spent = app.usage.todaySpentUsd();
   return `IMPEX ready. Providers: ${providers}. Today: ${spent.toFixed(4)} of ${app.config.dailyBudgetUsd.toFixed(2)}.${autonomyNote(app)} Type /help for commands.`;
@@ -220,6 +281,24 @@ export function runCommand(app: App, state: CliState, cmd: { name: string; arg?:
     case "usage":
       io.out(usageReport(app, state));
       return "continue";
+    case "status":
+      io.out(statusReport(app));
+      return "continue";
+    case "find":
+      io.out(cmd.arg ? findReport(app, cmd.arg) : "Usage: /find <words>");
+      return "continue";
+    case "export": {
+      if (!state.session.messages.length) {
+        io.out("Nothing to export yet.");
+        return "continue";
+      }
+      const dir = path.join(app.config.dataDir, "exports");
+      fs.mkdirSync(dir, { recursive: true });
+      const file = path.join(dir, `${state.session.id.slice(0, 8)}.md`);
+      fs.writeFileSync(file, sessionMarkdown(state.session), "utf8");
+      io.out(`Saved ${file}`);
+      return "continue";
+    }
     case "use": {
       if (cmd.arg === "auto") {
         delete state.only;

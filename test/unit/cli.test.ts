@@ -136,7 +136,8 @@ function mainDeps(scripts: { anthropic?: ConstructorParameters<typeof FakeProvid
   return {
     o,
     deps: {
-      env: { ANTHROPIC_API_KEY: FAKE_ANTHROPIC_KEY, GROQ_API_KEY: FAKE_GROQ_KEY, IMPEX_DATA_DIR: dataDir },
+      // IMPEX_MCP_CONFIG: never the project's real impex.mcp.json (it would start servers through npx).
+      env: { ANTHROPIC_API_KEY: FAKE_ANTHROPIC_KEY, GROQ_API_KEY: FAKE_GROQ_KEY, IMPEX_DATA_DIR: dataDir, IMPEX_MCP_CONFIG: path.join(dataDir, "no-mcp.json") },
       out: o.io.out,
       err: o.io.err,
       makeApp: (config: Parameters<typeof createApp>[0]) =>

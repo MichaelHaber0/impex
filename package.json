@@ -14,6 +14,7 @@
     "telegram": "node src/cli/telegram.ts",
     "email": "node src/cli/email.ts",
     "whatsapp": "node src/cli/whatsapp.ts",
+    "mcp": "node src/cli/mcp.ts",
     "gmail:auth": "node src/cli/gmail-auth.ts",
     "test": "node --test \"test/unit/**/*.test.ts\"",
     "test:live": "node --test \"test/live/**/*.live.test.ts\"",

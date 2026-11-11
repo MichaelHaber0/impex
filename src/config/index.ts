@@ -1,6 +1,6 @@
 import path from "node:path";
 import { z } from "zod";
-import { DEFAULT_CLAUDE_MODEL, DEFAULT_GROQ_MODEL, findModel, modelIds } from "../models/catalog.ts";
+import { AUTO, DEFAULT_GROQ_MODEL, findModel, modelIds } from "../models/catalog.ts";
 import { isEmailAddress } from "../shared/address.ts";
 import { AUTONOMY_LEVELS, type Autonomy } from "../governor.ts";
 
@@ -32,7 +32,8 @@ export interface Config {
   /** Autonomy (READ.md §7): reversible tools that may run without asking (add) or must always ask (remove). */
   grants: { add: string[]; remove: string[] };
   apiPort: number;
-  claude: { model: string; effort: Effort };
+  /** "auto" (default) = chosen by remaining credit (ADR-0015); anything else is used exactly as given. */
+  claude: { model: string; effort: Effort | "auto" };
   groq: { model: string };
   maxTokens: number;
   timeoutMs: number;
@@ -56,7 +57,7 @@ const int = (min: number, max: number) => z.coerce.number().int().min(min).max(m
 // Each entry: schema + the human-readable expected format (never echoes the value).
 const FIELDS = {
   IMPEX_CLAUDE_MODEL: { schema: z.string(), expected: "a model id" },
-  IMPEX_CLAUDE_EFFORT: { schema: z.enum(EFFORTS), expected: EFFORTS.join(" | ") },
+  IMPEX_CLAUDE_EFFORT: { schema: z.enum(["auto", ...EFFORTS]), expected: ["auto", ...EFFORTS].join(" | ") },
   IMPEX_GROQ_MODEL: { schema: z.string(), expected: "a model id" },
   IMPEX_MAX_TOKENS: { schema: int(1, 128_000), expected: "an integer from 1 to 128000" },
   IMPEX_TIMEOUT_MS: { schema: int(1_000, 600_000), expected: "an integer from 1000 to 600000" },
@@ -104,8 +105,8 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     return fallback;
   }
 
-  const claudeModel = read("IMPEX_CLAUDE_MODEL", DEFAULT_CLAUDE_MODEL);
-  const effort = read("IMPEX_CLAUDE_EFFORT", "low");
+  const claudeModel = read("IMPEX_CLAUDE_MODEL", AUTO);
+  const effort = read("IMPEX_CLAUDE_EFFORT", "auto");
   const groqModel = read("IMPEX_GROQ_MODEL", DEFAULT_GROQ_MODEL);
   const maxTokens = read("IMPEX_MAX_TOKENS", 16_000);
   const timeoutMs = read("IMPEX_TIMEOUT_MS", 120_000);
@@ -150,8 +151,8 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const maxTimeMs = read("IMPEX_TASK_TIMEOUT_MS", 300_000);
   const maxCostUsd = read("IMPEX_TASK_BUDGET_USD", 0.5);
 
-  if (!findModel("anthropic", claudeModel)) {
-    problems.push(`IMPEX_CLAUDE_MODEL: expected one of ${modelIds("anthropic").join(", ")}`);
+  if (claudeModel !== AUTO && !findModel("anthropic", claudeModel)) {
+    problems.push(`IMPEX_CLAUDE_MODEL: expected one of ${[AUTO, ...modelIds("anthropic")].join(", ")}`);
   }
   if (!findModel("groq", groqModel)) {
     problems.push(`IMPEX_GROQ_MODEL: expected one of ${modelIds("groq").join(", ")}`);

@@ -46,7 +46,7 @@ Build IMPEX as a modular system with one central execution engine.
 - `models.ts` — Model providers, routing, and fallback management. *(Built as the `src/models/` folder — catalog, registry, router, usage, provider adapters. See `docs/decisions/0002-model-provider-registry.md`.)*
 - `orchestrator.ts` — Coordinates the execution cycle and internal modules.
 
-Implemented so far (Phases 1–6): `src/config/`, `src/shared/`, `src/models/` (registry, router, catalog), `src/orchestrator.ts`, `src/app.ts` (composition root — the only place concrete providers are wired), `src/brain/` (`agent.ts` loop, `plan.ts` planner, `verifier.ts`), `src/governor.ts`, `src/tools/`, `src/mcp/`, `src/memory/` (long-term memory, sessions, lessons, task history), `src/scheduler/`, and the interfaces: `src/cli/`, `src/http/`, `src/telegram/`, `src/whatsapp/`, `src/email/` (Gmail tools and the email interface), with `src/chat/hub.ts` shared by the chat interfaces. State (`state.ts` in the list above) lives in `src/memory/sessions.ts` and `data/tasks.jsonl`.
+Implemented so far (Phases 1–7): `src/config/`, `src/shared/`, `src/models/` (registry, router, catalog), `src/orchestrator.ts`, `src/app.ts` (composition root — the only place concrete providers are wired), `src/brain/` (`agent.ts` loop, `plan.ts` planner, `verifier.ts`), `src/governor.ts`, `src/tools/`, `src/mcp/`, `src/memory/` (long-term memory, sessions, lessons, task history), `src/scheduler/`, and the interfaces: `src/cli/`, `src/http/`, `src/telegram/`, `src/whatsapp/`, `src/email/` (Gmail tools and the email interface), with `src/chat/hub.ts` shared by the chat interfaces. State (`state.ts` in the list above) lives in `src/memory/sessions.ts` and `data/tasks.jsonl`.
 
 ### Execution cycle
 
@@ -285,7 +285,7 @@ npm start -- "question"     # one answer, then exit (answer on stdout)
 ```
 
 - `ANTHROPIC_API_KEY` (console.anthropic.com) makes Claude the brain. `GROQ_API_KEY` (console.groq.com, free) is the fallback; with only a Groq key IMPEX runs on Groq.
-- Default model: Claude Opus 5.5. Cheaper: `IMPEX_CLAUDE_MODEL=claude-sonnet-5-5` or `claude-haiku-5-5`.
+- Model: chosen automatically by what is left of today's budget: Opus 5.5 first, then Sonnet 5.5, then Haiku 5.5, then Groq's free models (so IMPEX keeps answering when the budget or your API credit runs out). To always use one model: `IMPEX_CLAUDE_MODEL=claude-sonnet-5-5` (or `claude-opus-5-5`, `claude-haiku-5-5`).
 
 ## 2. Always-on agent
 
@@ -301,12 +301,13 @@ Run `npm run agent` **or** a single interface (`npm run telegram`, `npm run emai
 | **Gmail tools + email** | `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET` (Google Cloud: enable the Gmail API, OAuth consent screen External and **published**, OAuth client of type Desktop app), then `npm run gmail:auth` and paste the `GMAIL_REFRESH_TOKEN=...` line it prints. | IMPEX can search, read, draft and send your mail. Email `<you>+impex@gmail.com` and it answers by reply; reply again to continue. |
 | **WhatsApp** | Meta developer app with the WhatsApp product: `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_APP_SECRET`, a random `WHATSAPP_VERIFY_TOKEN`, your number in `IMPEX_WHATSAPP_NUMBERS`. Run `cloudflared tunnel --url http://127.0.0.1:7701` and register `<tunnel URL>/whatsapp/webhook` (same verify token, subscribe to `messages`) in the app. | Message the WhatsApp number. |
 | **HTTP API** | `IMPEX_API_TOKEN` (24+ random characters). | `POST http://127.0.0.1:7700/v1/messages` with `Authorization: Bearer <token>` and `{"text": "...", "session": "<optional id from a previous reply>"}`. `GET /health` needs no token. No approvals here: actions that need one are refused. |
-| **Other apps (MCP)** | Copy `impex.mcp.example.json` to `impex.mcp.json` and list the MCP servers IMPEX may start. | Their tools appear in `/tools` as `server__tool`. |
+| **Other apps (MCP)** | `impex.mcp.json` lists the MCP servers IMPEX may start (more examples: `impex.mcp.example.json`). It ships with a `files` server limited to the `workspace/` folder. | Their tools appear in `/tools` as `server__tool`. "Save that as notes.txt" writes into `workspace/` (after asking). |
+| **From Claude Code / Claude Desktop** | Register IMPEX as an MCP server: `claude mcp add impex -- node <path to impex-core>/src/cli/mcp.ts` (Claude Desktop: the same command and argument in its MCP settings). | Claude gets `impex_ask`, `impex_memory`, `impex_tasks`, `impex_status`. No approvals here, as with the HTTP API. |
 
 ## 3. What IMPEX does
 
 - **Plans and checks its work.** For anything with several steps or an action it writes a plan (`  plan: [x] 1. ...` in the CLI), keeps it updated, and is sent back once if it tries to finish with steps open. A task stopped by a limit lists what is left; say "continue".
-- **Tools:** current date/time, web search and page reading (with sources), long-term memory, scheduled tasks, Gmail, and any MCP server you allow.
+- **Tools:** current date/time, exact arithmetic (`calculate`), weather and forecast (`get_weather`), files in `workspace/`, web search and page reading (with sources), long-term memory, scheduled tasks, Gmail, and any MCP server you allow.
 - **Remembers.** "Remember that I prefer short answers" is kept across sessions (`/memory`). Every conversation is saved (`/sessions`, `/resume`).
 - **Schedules.** "Every morning at 8, summarize the tech news." You approve each new schedule; results arrive on Telegram, else by email, else on WhatsApp, while the agent is running.
 - **Autonomy level.** `IMPEX_AUTONOMY=ask` confirms before actions (default), `auto` acts without asking unless the task read web or email content, `full` never asks. The start-up line and `/tools` show the level.
@@ -316,13 +317,13 @@ Run `npm run agent` **or** a single interface (`npm run telegram`, `npm run emai
 
 ## 4. Commands (CLI)
 
-`/help`, `/usage` (calls, tokens, cost, budget), `/tools` (every tool and whether it asks), `/tasks` (recent tasks, unfinished ones), `/memory`, `/sessions`, `/resume [id]`, `/lessons`, `/schedule`, `/use claude|groq|auto`, `/clear`, `/exit`. Ctrl+C cancels a reply in progress; at the prompt it quits.
+`/help`, `/status` (models, budget, autonomy, interfaces, tools, memory at a glance), `/usage` (calls, tokens, cost, budget, model in use), `/find <words>` (search memory and saved conversations), `/export` (save the conversation as Markdown in `data/exports`), `/tools` (every tool and whether it asks), `/tasks` (recent tasks, unfinished ones), `/memory`, `/sessions`, `/resume [id]`, `/lessons`, `/schedule`, `/use claude|groq|auto`, `/clear`, `/exit`. Ctrl+C cancels a reply in progress; at the prompt it quits.
 
 Each reply ends with a footer like `[claude-opus-5-5 | 1 tool | 1200->300 tok | $0.0108 | 3.1s]`. Tool calls print as they run (`  > fetch_url {...} ok 0.4s`).
 
 ## 5. Limits, costs and autonomy
 
-- `IMPEX_DAILY_BUDGET_USD` (default $5/day), per task `IMPEX_TASK_BUDGET_USD` ($0.50), `IMPEX_MAX_STEPS` (12 model calls), `IMPEX_TASK_TIMEOUT_MS` (5 min).
+- `IMPEX_DAILY_BUDGET_USD` (default $5/day; once spent, only the free Groq models answer), per task `IMPEX_TASK_BUDGET_USD` ($0.50), `IMPEX_MAX_STEPS` (12 model calls), `IMPEX_TASK_TIMEOUT_MS` (5 min).
 - `IMPEX_GRANTS` lists reversible tools IMPEX may use without asking (e.g. `schedule_task`, or an MCP tool you marked `reversibleTools` because its effect can be undone); `IMPEX_ASK` lists tools that must always ask. Consequential actions always ask.
 - Who can command IMPEX: Telegram chat ids in `IMPEX_TELEGRAM_CHAT_IDS`; WhatsApp numbers in `IMPEX_WHATSAPP_NUMBERS`; by email only your own account, or addresses in `IMPEX_EMAIL_ALLOW` that pass Gmail's DMARC check.
 

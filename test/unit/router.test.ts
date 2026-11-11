@@ -193,11 +193,11 @@ test("registry rejects duplicate provider ids", () => {
   assert.throws(() => createRegistry([new FakeProvider("groq", []), new FakeProvider("groq", [])]), /Duplicate provider/);
 });
 
-test("billing error (402) disables Claude and falls back", async () => {
+test("billing error (402) rests Claude (credit can be topped up) and falls back", async () => {
   const { router } = setup({ anthropic: [{ fail: { status: 402 } }], groq: [{ reply: "g" }] });
   const r = await router.complete(req());
   assert.equal(r.provider, "groq");
-  assert.equal(router.providerStatus().anthropic, "disabled");
+  assert.equal(router.providerStatus().anthropic, "cooling");
 });
 
 test("a bookkeeping failure after a successful call does not discard the reply", async () => {

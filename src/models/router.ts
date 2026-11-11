@@ -2,6 +2,8 @@ import { classifyError, cooldownMs, ModelError, routerAction, type ErrorKind } f
 import { computeCost, type UsageTracker } from "./usage.ts";
 import type { Logger } from "../shared/logger.ts";
 import type { Registry } from "./registry.ts";
+import { isFree } from "./catalog.ts";
+import type { Effort } from "../config/index.ts";
 import type { Attempt, CatalogEntry, ModelRequest, ModelResponse, ProviderId } from "./types.ts";
 
 export type ProviderHealth = "ok" | "disabled" | "cooling";
@@ -12,7 +14,12 @@ export interface Router {
 }
 
 export interface RouterOptions {
-  candidates: CatalogEntry[]; // fallback order
+  /** Fallback order. A function is asked before every call (credit-aware choice, ADR-0015). */
+  candidates: CatalogEntry[] | (() => CatalogEntry[]);
+  /** Reasoning effort for the next call; adapters use their own default when this returns nothing. */
+  effort?: () => Effort | undefined;
+  /** A reason to leave paid models alone although budget remains (ignored when no free model is enabled). */
+  holdPaid?: () => string | undefined;
   registry: Registry;
   usage: UsageTracker;
   logger: Logger;
@@ -57,6 +64,16 @@ export function createRouter(opts: RouterOptions): Router {
     if (!s) states.set(id, (s = { cooldownUntil: 0, hardCooldown: false }));
     return s;
   };
+  const listCandidates = () => (typeof opts.candidates === "function" ? opts.candidates() : opts.candidates);
+  // Rate limits are per model (each free Groq model has its own allowance), so a 429 rests that model only.
+  const modelCooldowns = new Map<string, { until: number; hard: boolean }>();
+  const key = (e: CatalogEntry) => `${e.provider}/${e.id}`;
+  /** When this candidate may be tried again: the later of its provider's and its own cooldown. */
+  const cool = (e: CatalogEntry): { until: number; hard: boolean } => {
+    const s = state(e.provider);
+    const m = modelCooldowns.get(key(e));
+    return m && m.until > s.cooldownUntil ? m : { until: s.cooldownUntil, hard: s.hardCooldown };
+  };
 
   /** Bookkeeping must never discard a reply that was already paid for. */
   function safely(what: string, fn: () => void): void {
@@ -79,6 +96,7 @@ export function createRouter(opts: RouterOptions): Router {
     const timeout = AbortSignal.timeout(opts.timeoutMs);
     const signal = req.signal ? AbortSignal.any([req.signal, timeout]) : timeout;
     const start = now();
+    const effort = opts.effort?.();
 
     let result;
     try {
@@ -89,6 +107,7 @@ export function createRouter(opts: RouterOptions): Router {
         maxTokens: Math.min(req.maxTokens, entry.maxOutputTokens),
         signal,
         ...(req.tools ? { tools: req.tools } : {}),
+        ...(effort ? { effort } : {}),
       });
     } catch (e) {
       const err = classifyError(e, entry.provider, req.signal ? { user: req.signal, timeout } : { timeout });
@@ -103,9 +122,13 @@ export function createRouter(opts: RouterOptions): Router {
       const action = routerAction(err.kind);
       if (action === "cooldown") {
         const ms = cooldownMs(err);
-        s.cooldownUntil = now() + ms;
-        s.hardCooldown = err.kind === "RATE_LIMIT" && err.retryAfterMs !== undefined;
-        safely("log", () => logger.warn("provider_cooldown", { provider: entry.provider, ms }));
+        if (err.kind === "RATE_LIMIT") {
+          modelCooldowns.set(key(entry), { until: now() + ms, hard: err.retryAfterMs !== undefined });
+        } else {
+          s.cooldownUntil = now() + ms;
+          s.hardCooldown = false;
+        }
+        safely("log", () => logger.warn("provider_cooldown", { provider: entry.provider, model: entry.id, ms }));
         return null;
       }
       if (action === "disable") {
@@ -119,6 +142,7 @@ export function createRouter(opts: RouterOptions): Router {
 
     s.cooldownUntil = 0;
     s.hardCooldown = false;
+    modelCooldowns.delete(key(entry));
     const latencyMs = now() - start;
     const price = usage.price(result.model, entry);
     const response: ModelResponse = {
@@ -142,31 +166,45 @@ export function createRouter(opts: RouterOptions): Router {
   }
 
   async function complete(req: ModelRequest): Promise<ModelResponse> {
-    const spent = usage.todaySpentUsd();
-    if (spent >= opts.dailyBudgetUsd) {
-      throw new ModelError(
-        "BUDGET",
-        `Daily budget of $${opts.dailyBudgetUsd.toFixed(2)} reached ($${spent.toFixed(4)} spent today). Raise IMPEX_DAILY_BUDGET_USD to continue.`,
-      );
-    }
-
-    let candidates = opts.candidates.filter((c) => opts.registry.has(c.provider));
+    let candidates = listCandidates().filter((c) => opts.registry.has(c.provider));
     if (req.onlyProvider) candidates = candidates.filter((c) => c.provider === req.onlyProvider);
+
+    // Out of budget: paid models rest and the free ones carry on (ADR-0015). With no free model, stop.
+    const spent = usage.todaySpentUsd();
+    const free = candidates.filter(isFree);
+    let hold: string | undefined;
+    if (spent >= opts.dailyBudgetUsd) {
+      if (free.length === 0) {
+        throw new ModelError(
+          "BUDGET",
+          `Daily budget of $${opts.dailyBudgetUsd.toFixed(2)} reached ($${spent.toFixed(4)} spent today). Raise IMPEX_DAILY_BUDGET_USD to continue.`,
+        );
+      }
+      hold = "daily budget reached";
+    } else if (free.length > 0) {
+      hold = opts.holdPaid?.();
+    }
     if (candidates.length === 0) {
       const which = req.onlyProvider ? `Provider "${req.onlyProvider}" is not enabled.` : "No model provider is enabled.";
       throw new ModelError("NO_PROVIDER", which);
     }
+    const usable = hold ? free : candidates;
 
     const attempts: Attempt[] = [];
     for (const entry of candidates) {
       const s = state(entry.provider);
       const base = { provider: entry.provider, model: entry.id } as const;
+      if (hold && !isFree(entry)) {
+        attempts.push({ ...base, outcome: "skipped", detail: hold, latencyMs: 0 });
+        continue;
+      }
       if (s.disabled) {
         attempts.push({ ...base, outcome: "skipped", detail: `disabled after ${s.disabled}`, latencyMs: 0 });
         continue;
       }
-      if (s.cooldownUntil > now()) {
-        const secs = Math.ceil((s.cooldownUntil - now()) / 1000);
+      const until = cool(entry).until;
+      if (until > now()) {
+        const secs = Math.ceil((until - now()) / 1000);
         attempts.push({ ...base, outcome: "skipped", detail: `cooling down for ${secs}s`, latencyMs: 0 });
         continue;
       }
@@ -178,15 +216,15 @@ export function createRouter(opts: RouterOptions): Router {
       if (r) return r;
     }
 
+    const waiting = (hard: boolean) =>
+      usable
+        .filter((c) => !state(c.provider).disabled && cool(c).hard === hard && cool(c).until > now())
+        .sort((a, b) => cool(a).until - cool(b).until)[0];
+
     // Everything was skipped for a short, self-imposed cooldown: rather than failing without
-    // trying anything, try the provider that frees up first. A server-given Retry-After is honored.
+    // trying anything, try the model that frees up first. A server-given Retry-After is honored.
     if (attempts.every((a) => a.outcome === "skipped")) {
-      const soonest = candidates
-        .filter((c) => {
-          const s = state(c.provider);
-          return !s.disabled && !s.hardCooldown && s.cooldownUntil > now();
-        })
-        .sort((a, b) => state(a.provider).cooldownUntil - state(b.provider).cooldownUntil)[0];
+      const soonest = waiting(false);
       if (soonest) {
         const r = await attempt(soonest, req, attempts);
         if (r) return r;
@@ -195,10 +233,8 @@ export function createRouter(opts: RouterOptions): Router {
 
     // Every provider is rate-limited (e.g. Groq's free tier per-minute cap). If one will be
     // free again soon, wait for it rather than failing a task halfway through.
-    const nextFree = candidates
-      .filter((c) => !state(c.provider).disabled && state(c.provider).hardCooldown && state(c.provider).cooldownUntil > now())
-      .sort((a, b) => state(a.provider).cooldownUntil - state(b.provider).cooldownUntil)[0];
-    const waitMs = nextFree ? state(nextFree.provider).cooldownUntil - now() : Infinity;
+    const nextFree = waiting(true);
+    const waitMs = nextFree ? cool(nextFree).until - now() : Infinity;
     if (nextFree && waitMs <= maxWait) {
       safely("log", () => logger.warn("rate_limit_wait", { provider: nextFree.provider, ms: waitMs }));
       req.onWait?.(nextFree.provider, waitMs);
@@ -211,10 +247,11 @@ export function createRouter(opts: RouterOptions): Router {
 
   function providerStatus() {
     const out: Partial<Record<ProviderId, ProviderHealth>> = {};
-    for (const c of opts.candidates) {
+    for (const c of listCandidates()) {
       if (!opts.registry.has(c.provider)) continue;
-      const s = state(c.provider);
-      out[c.provider] = s.disabled ? "disabled" : s.cooldownUntil > now() ? "cooling" : "ok";
+      // A provider is cooling only while every one of its models is.
+      const health: ProviderHealth = state(c.provider).disabled ? "disabled" : cool(c).until > now() ? "cooling" : "ok";
+      if (out[c.provider] === undefined || health !== "cooling") out[c.provider] = health;
     }
     return out;
   }

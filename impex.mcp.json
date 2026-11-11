@@ -1,0 +1,10 @@
+{
+  "servers": {
+    "files": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "./workspace"],
+      "allowedTools": ["read_text_file", "read_multiple_files", "list_directory", "directory_tree", "search_files", "get_file_info", "write_file", "edit_file", "create_directory"],
+      "readOnlyTools": ["read_text_file", "read_multiple_files", "list_directory", "directory_tree", "search_files", "get_file_info"]
+    }
+  }
+}
