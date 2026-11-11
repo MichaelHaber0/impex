@@ -16,6 +16,9 @@ import type { TaskRecord } from "./brain/agent.ts";
 import { createSchedule, type Schedule } from "./scheduler/store.ts";
 import { scheduleTools, SCHEDULE_GRANTED } from "./scheduler/tools.ts";
 import { memoryTools, MEMORY_TOOL_NAMES } from "./memory/tools.ts";
+import { createSkillStore, skillTools, type SkillStore } from "./memory/skills.ts";
+import { delegateTool } from "./brain/delegate.ts";
+import fs from "node:fs";
 import { createLogger, type Logger } from "./shared/logger.ts";
 import { createToolRegistry, type Tool, type ToolRegistry } from "./tools/registry.ts";
 import { McpClient } from "./mcp/client.ts";
@@ -37,6 +40,8 @@ export interface App {
   router: Router;
   logger: Logger;
   memory: MemoryStore;
+  /** Saved procedures (data/skills.json). */
+  skills: SkillStore;
   sessions: SessionStore;
   experience: Experience;
   /** Task history, newest first (data/tasks.jsonl). */
@@ -137,7 +142,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     dailyBudgetUsd: config.dailyBudgetUsd,
     now,
     retry: { attempts: 1, delayMs: 1000 },
-    maxRateLimitWaitMs: 30_000,
+    maxRateLimitWaitMs: 90_000, // Groq's free allowance is per minute: one full window, with room for a second try
     ...(overrides.sleep ? { sleep: overrides.sleep } : {}),
   });
   const gmail = overrides.gmail ?? (config.secrets.gmail ? createGmailClient(config.secrets.gmail) : undefined);
@@ -149,8 +154,11 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const tasksFile = path.join(config.dataDir, "tasks.jsonl");
   const sessions = createSessionStore(path.join(config.dataDir, "sessions"), now);
   const memory = createMemoryStore(path.join(config.dataDir, "memory.json"), now);
+  const skills = createSkillStore(path.join(config.dataDir, "skills.json"), now);
   const schedule = createSchedule(path.join(config.dataDir, "schedule.json"), now);
-  const tools = createToolRegistry([getDatetime, calculate, getWeather, webSearch, fetchUrl,...memoryTools(memory), ...scheduleTools(schedule), ...(gmail ? emailTools(gmail, config.email.address ? { selfAddress: config.email.address } : {}) : []), ...(overrides.extraTools ?? [])]);
+  const tools = createToolRegistry([getDatetime, calculate, getWeather, webSearch, fetchUrl,...memoryTools(memory), ...skillTools(skills), ...scheduleTools(schedule), ...(gmail ? emailTools(gmail, config.email.address ? { selfAddress: config.email.address } : {}) : []), ...(overrides.extraTools ?? [])]);
+  // The sub-agent borrows the registry's read-only tools at call time, so it is added after the registry exists.
+  tools.add([delegateTool({ router, tools, logger, tasksFile, limits: config.limits, maxTokens: config.maxTokens })]);
   const experience = createExperience(tasksFile, (name) => tools.get(name) !== undefined);
   const orchestrator = createOrchestrator({
     router, tools, logger, maxTokens: config.maxTokens, limits: config.limits,
@@ -160,13 +168,21 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     grants, // IMPEX may edit its own memory without asking
     autonomy: config.autonomy,
     memoryBlock: () => memory.promptBlock(MEMORY_IN_PROMPT),
+    skillsBlock: () => skills.promptBlock(30),
+    compactAboveChars: config.compactChars,
+    onCompact: (id, replaced) => {
+      // Nothing is lost: the full conversation is kept beside the sessions before the summary replaces it.
+      const dir = path.join(config.dataDir, "sessions", "archive");
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, `${id}-${now()}.json`), JSON.stringify({ id, messages: replaced }), "utf8");
+    },
     onSessionUpdated: (s) => sessions.save(s),
     ...(overrides.now ? { now: overrides.now } : {}),
   });
   logger.info("app_started", { providers: registry.ids(), claudeModel: config.claude.model, groqModel: config.groq.model });
   const closers: Array<() => void> = [];
   return {
-    config, orchestrator, usage, router, logger, memory, sessions, experience, schedule, tools, modelPlan, grants, providers: registry.ids(),
+    config, orchestrator, usage, router, logger, memory, skills, sessions, experience, schedule, tools, modelPlan, grants, providers: registry.ids(),
     ...(gmail ? { gmail } : {}),
     recentTasks: (limit) => recentTasks(tasksFile, limit),
     onClose: (fn) => void closers.push(fn),

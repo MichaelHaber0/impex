@@ -9,6 +9,7 @@ export type ErrorKind =
   | "AUTH"
   | "CONFIG"
   | "BILLING" // the provider account is out of credit
+  | "BAD_OUTPUT" // the model produced something the provider could not use (e.g. a malformed tool call)
   | "BAD_REQUEST"
   | "CANCELLED"
   | "UNKNOWN"
@@ -27,10 +28,12 @@ export class ProviderFailure extends Error {
   readonly transport: Transport | undefined;
   /** The provider said the account is out of credit (set by the adapter from the error's type). */
   readonly billing: boolean;
+  /** The provider rejected what the model itself generated (a malformed tool call), not our request. */
+  readonly badOutput: boolean;
 
   constructor(
     message: string,
-    opts: { status?: number; retryAfterMs?: number; requestId?: string; transport?: Transport; billing?: boolean } = {},
+    opts: { status?: number; retryAfterMs?: number; requestId?: string; transport?: Transport; billing?: boolean; badOutput?: boolean } = {},
     options?: { cause?: unknown },
   ) {
     super(message, options);
@@ -40,6 +43,7 @@ export class ProviderFailure extends Error {
     this.requestId = opts.requestId;
     this.transport = opts.transport;
     this.billing = opts.billing ?? false;
+    this.badOutput = opts.badOutput ?? false;
   }
 }
 
@@ -105,14 +109,17 @@ export function classifyError(
   else if (pf?.transport === "connection") kind = "NETWORK";
   else if (pf?.transport === "abort") kind = "CANCELLED";
   else if (pf?.billing) kind = "BILLING";
+  else if (pf?.badOutput) kind = "BAD_OUTPUT";
   else if (pf?.status !== undefined) kind = kindForStatus(pf.status);
   else kind = "UNKNOWN";
 
   return new ModelError(kind, message, fields);
 }
 
-export function routerAction(kind: ErrorKind): "cooldown" | "disable" | "stop" {
+export function routerAction(kind: ErrorKind): "cooldown" | "disable" | "next" | "stop" {
   switch (kind) {
+    case "BAD_OUTPUT": // a slip of that model on this turn: nobody rests, another try or another model may get it right
+      return "next";
     case "RATE_LIMIT":
     case "OVERLOADED":
     case "SERVER":

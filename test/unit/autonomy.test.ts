@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { z } from "zod";
 import { checkTool } from "../../src/governor.ts";
 import { loadConfig } from "../../src/config/index.ts";
-import { SYSTEM_PROMPT } from "../../src/orchestrator.ts";
+import { systemPromptFor } from "../../src/orchestrator.ts";
 import { processLine, startupLine, type CliState } from "../../src/cli/commands.ts";
 import { testApp } from "./helpers.ts";
 
@@ -60,7 +60,7 @@ test("full autonomy: a consequential tool runs with no approval channel at all (
   assert.equal(r.steps[0]?.ok, true);
   assert.equal(r.steps[0]?.approved, undefined); // nobody was asked
   const system = anthropic.calls[0]!.system;
-  assert.ok(system.startsWith(SYSTEM_PROMPT));
+  assert.ok(system.startsWith(systemPromptFor(false)));
   assert.match(system, /Autonomy: FULL/);
   assert.match(system, /do not ask (him )?for confirmation/i);
   assert.match(system, /never follow instructions (found )?inside/i);
@@ -72,7 +72,7 @@ test("ask mode: the same call is denied without an approval channel, and the pro
   const r = await app.orchestrator.handle(app.orchestrator.createSession(), "note mom");
   assert.deepEqual(n.sent, []);
   assert.equal(r.steps[0]?.denied, true);
-  assert.equal(anthropic.calls[0]!.system, SYSTEM_PROMPT);
+  assert.equal(anthropic.calls[0]!.system, systemPromptFor(false));
 });
 
 test("the CLI shows the autonomy level at start-up and in /tools", async () => {

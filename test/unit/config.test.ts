@@ -149,7 +149,9 @@ test("WhatsApp settings: all four secrets connect it; numbers are normalized to 
   const env = { GROQ_API_KEY: "gsk_x", WHATSAPP_TOKEN: "EAAG", WHATSAPP_PHONE_NUMBER_ID: "1111", WHATSAPP_APP_SECRET: "sec", WHATSAPP_VERIFY_TOKEN: "ver", IMPEX_WHATSAPP_NUMBERS: "+972 50-123-4567, 15551234567" };
   const c = loadConfig(env);
   assert.deepEqual(c.secrets.whatsapp, { token: "EAAG", phoneNumberId: "1111", appSecret: "sec", verifyToken: "ver" });
-  assert.deepEqual(c.whatsapp, { numbers: ["972501234567", "15551234567"], port: 7701, version: "v24.0" });
+  assert.deepEqual(c.whatsapp, { numbers: ["972501234567", "15551234567"], port: 7701, host: "127.0.0.1", version: "v24.0" });
+  assert.equal(loadConfig({ ...env, IMPEX_WHATSAPP_HOST: "0.0.0.0" }).whatsapp.host, "0.0.0.0");
+  assert.throws(() => loadConfig({ ...env, IMPEX_WHATSAPP_HOST: "example.com" }), /IMPEX_WHATSAPP_HOST/);
   const partial = loadConfig({ GROQ_API_KEY: "gsk_x", WHATSAPP_TOKEN: "EAAG" });
   assert.equal(partial.secrets.whatsapp, undefined);
   assert.ok(partial.warnings.some((w) => /WhatsApp not connected/.test(w)));

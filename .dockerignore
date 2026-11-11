@@ -1,0 +1,9 @@
+.env
+.git
+node_modules
+data
+workspace
+.superpowers
+*.exe
+test
+docs

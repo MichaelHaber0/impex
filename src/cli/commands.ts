@@ -19,7 +19,7 @@ export type Input =
   | { type: "command"; name: string; arg?: string }
   | { type: "message"; text: string };
 
-export const COMMANDS = new Set(["help", "exit", "quit", "clear", "usage", "use", "memory", "tools", "sessions", "resume", "lessons", "schedule", "tasks", "status", "export", "find"]);
+export const COMMANDS = new Set(["help", "exit", "quit", "clear", "usage", "use", "memory", "tools", "sessions", "resume", "lessons", "schedule", "tasks", "status", "export", "find", "skills"]);
 
 export const USAGE = [
   "Usage:",
@@ -40,6 +40,7 @@ const HELP = [
   "  /use claude|groq|auto pin one provider, or go back to automatic fallback",
   "  /clear                start a new session (forget this conversation)",
   "  /memory               list what IMPEX remembers long-term (ask it to forget or correct items)",
+  "  /skills               procedures IMPEX saved for tasks that come up again",
   "  /tools                list the tools IMPEX can use and whether they ask first",
   "  /sessions             list recent conversations",
   "  /lessons              what IMPEX learned from repeated tool failures",
@@ -158,7 +159,7 @@ export function statusReport(app: App): string {
     `Autonomy: ${config.autonomy}`,
     `Interfaces: Telegram ${onOff(Boolean(config.secrets.telegramToken))}, Email ${onOff(Boolean(app.gmail))}, WhatsApp ${onOff(Boolean(config.secrets.whatsapp))}, HTTP API ${onOff(Boolean(config.secrets.apiToken))}`,
     `Tools: ${specs.length}${mcpTools ? ` (${mcpTools} from MCP servers)` : ""}`,
-    `Memory: ${plural(app.memory.list().length, "item")} | Schedule: ${plural(app.schedule.list().length, "job")} | Unfinished tasks: ${app.recentTasks(50).filter(isUnfinished).length}`,
+    `Memory: ${plural(app.memory.list().length, "item")} | Skills: ${app.skills.list().length} | Schedule: ${plural(app.schedule.list().length, "job")} | Unfinished tasks: ${app.recentTasks(50).filter(isUnfinished).length}`,
   ].join("\n");
 }
 
@@ -281,6 +282,11 @@ export function runCommand(app: App, state: CliState, cmd: { name: string; arg?:
     case "usage":
       io.out(usageReport(app, state));
       return "continue";
+    case "skills": {
+      const list = app.skills.list();
+      io.out(list.length ? list.map((s) => `${s.name}  (used ${s.uses}x)  ${s.description}`).join("\n") : 'No skills yet. After a task goes well, say "save that as a skill".');
+      return "continue";
+    }
     case "status":
       io.out(statusReport(app));
       return "continue";

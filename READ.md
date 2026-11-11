@@ -304,10 +304,22 @@ Run `npm run agent` **or** a single interface (`npm run telegram`, `npm run emai
 | **Other apps (MCP)** | `impex.mcp.json` lists the MCP servers IMPEX may start (more examples: `impex.mcp.example.json`). It ships with a `files` server limited to the `workspace/` folder. | Their tools appear in `/tools` as `server__tool`. "Save that as notes.txt" writes into `workspace/` (after asking). |
 | **From Claude Code / Claude Desktop** | Register IMPEX as an MCP server: `claude mcp add impex -- node <path to impex-core>/src/cli/mcp.ts` (Claude Desktop: the same command and argument in its MCP settings). | Claude gets `impex_ask`, `impex_memory`, `impex_tasks`, `impex_status`. No approvals here, as with the HTTP API. |
 
+### Running in the cloud (PC off)
+
+The `Dockerfile` runs `npm run agent` on any container host (Railway, Fly.io, a VPS with Docker). Not yet tested on a real host.
+
+1. Create the service from this folder and give it a persistent volume mounted at `/data` (memory, sessions, schedule, usage and `workspace/` live there).
+2. Enter the settings from your `.env` as the host's environment variables (`.env` itself is never uploaded).
+3. For WhatsApp, point the host's public HTTPS address at port `7701` and register `https://<that address>/whatsapp/webhook` in the Meta app. No cloudflared tunnel is needed there.
+4. Stop `npm run agent` on the PC: only one copy may run.
+
 ## 3. What IMPEX does
 
 - **Plans and checks its work.** For anything with several steps or an action it writes a plan (`  plan: [x] 1. ...` in the CLI), keeps it updated, and is sent back once if it tries to finish with steps open. A task stopped by a limit lists what is left; say "continue".
 - **Tools:** current date/time, exact arithmetic (`calculate`), weather and forecast (`get_weather`), files in `workspace/`, web search and page reading (with sources), long-term memory, scheduled tasks, Gmail, and any MCP server you allow.
+- **Keeps long conversations short.** Past a size limit the older part is summarized (the full copy stays in `data/sessions/archive`), so long chats stay fast and cheap.
+- **Learns procedures.** After a task goes well, say "save that as a skill": next time it follows the saved steps (`/skills`).
+- **Delegates research.** For broad reading it can hand a piece to a sub-agent with a fresh context and get back a short report.
 - **Remembers.** "Remember that I prefer short answers" is kept across sessions (`/memory`). Every conversation is saved (`/sessions`, `/resume`).
 - **Schedules.** "Every morning at 8, summarize the tech news." You approve each new schedule; results arrive on Telegram, else by email, else on WhatsApp, while the agent is running.
 - **Autonomy level.** `IMPEX_AUTONOMY=ask` confirms before actions (default), `auto` acts without asking unless the task read web or email content, `full` never asks. The start-up line and `/tools` show the level.
@@ -317,7 +329,7 @@ Run `npm run agent` **or** a single interface (`npm run telegram`, `npm run emai
 
 ## 4. Commands (CLI)
 
-`/help`, `/status` (models, budget, autonomy, interfaces, tools, memory at a glance), `/usage` (calls, tokens, cost, budget, model in use), `/find <words>` (search memory and saved conversations), `/export` (save the conversation as Markdown in `data/exports`), `/tools` (every tool and whether it asks), `/tasks` (recent tasks, unfinished ones), `/memory`, `/sessions`, `/resume [id]`, `/lessons`, `/schedule`, `/use claude|groq|auto`, `/clear`, `/exit`. Ctrl+C cancels a reply in progress; at the prompt it quits.
+`/help`, `/status` (models, budget, autonomy, interfaces, tools, memory at a glance), `/usage` (calls, tokens, cost, budget, model in use), `/find <words>` (search memory and saved conversations), `/skills` (saved procedures), `/export` (save the conversation as Markdown in `data/exports`), `/tools` (every tool and whether it asks), `/tasks` (recent tasks, unfinished ones), `/memory`, `/sessions`, `/resume [id]`, `/lessons`, `/schedule`, `/use claude|groq|auto`, `/clear`, `/exit`. Ctrl+C cancels a reply in progress; at the prompt it quits.
 
 Each reply ends with a footer like `[claude-opus-5-5 | 1 tool | 1200->300 tok | $0.0108 | 3.1s]`. Tool calls print as they run (`  > fetch_url {...} ok 0.4s`).
 
@@ -333,4 +345,4 @@ Each reply ends with a footer like `[claude-opus-5-5 | 1 tool | 1200->300 tok | 
 
 **Windows notes:** use `npm start --silent -- "..."` to hide npm's own error banner. In Git Bash, a leading `/` in an argument is rewritten into a path; use `//tools` there (PowerShell is fine).
 
-Development: `npm test` (offline, free), `npm run test:live` (real APIs; skips what has no key), `npm run typecheck`. Decisions: `docs/decisions/`.
+Development: `npm test` (offline, free), `npm run eval` (real tasks against the real model, checked automatically; add a case when IMPEX gets something wrong), `npm run test:live` (real APIs; skips what has no key), `npm run typecheck`. Decisions: `docs/decisions/`.

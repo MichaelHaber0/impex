@@ -149,6 +149,8 @@ TERMINAL COMMANDS
   /memory            what IMPEX remembers about you
   /status            everything at a glance: models, budget, autonomy, interfaces
   /find <words>      search memory and saved conversations
+  /skills            procedures IMPEX saved (say "save that as a skill" after a
+                     task goes well; it asks before saving)
   /export            save this conversation as Markdown in data/exports
   /sessions          saved conversations
   /resume [id]       continue a saved conversation

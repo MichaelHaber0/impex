@@ -24,7 +24,7 @@ export interface Config {
   };
   telegramChats: number[];
   /** WhatsApp interface: allowed sender numbers (digits), local webhook port, Graph API version. */
-  whatsapp: { numbers: string[]; port: number; version: string };
+  whatsapp: { numbers: string[]; port: number; host: string; version: string };
   /** Email interface (npm run email): IMPEX's address (default <account>+impex@…) and allowed senders (default: the account). */
   email: { address?: string; allow: string[] };
   /** How much IMPEX may do without asking (ADR-0014): ask (default) | auto | full. */
@@ -41,6 +41,8 @@ export interface Config {
   dataDir: string;
   mcpConfigFile: string;
   limits: { maxSteps: number; maxTimeMs: number; maxCostUsd: number };
+  /** Summarize the older part of a conversation once its history exceeds this many characters (ADR-0017). */
+  compactChars: number;
   logLevel: LogLevel;
   warnings: string[];
 }
@@ -66,9 +68,11 @@ const FIELDS = {
   IMPEX_MCP_CONFIG: { schema: z.string(), expected: "a file path" },
   IMPEX_API_PORT: { schema: int(1, 65_535), expected: "a port number from 1 to 65535" },
   IMPEX_WHATSAPP_PORT: { schema: int(1, 65_535), expected: "a port number from 1 to 65535" },
+  IMPEX_WHATSAPP_HOST: { schema: z.enum(["127.0.0.1", "0.0.0.0"]), expected: "127.0.0.1 (this computer only) | 0.0.0.0 (cloud host)" },
   WHATSAPP_API_VERSION: { schema: z.string().regex(/^v\d+\.\d+$/), expected: "a Graph API version like v24.0" },
   IMPEX_LOG_LEVEL: { schema: z.enum(LOG_LEVELS), expected: LOG_LEVELS.join(" | ") },
   IMPEX_AUTONOMY: { schema: z.enum(AUTONOMY_LEVELS), expected: AUTONOMY_LEVELS.join(" | ") },
+  IMPEX_COMPACT_CHARS: { schema: int(10_000, 2_000_000), expected: "an integer from 10000 to 2000000" },
   IMPEX_MAX_STEPS: { schema: int(1, 50), expected: "an integer from 1 to 50" },
   IMPEX_TASK_TIMEOUT_MS: { schema: int(5_000, 3_600_000), expected: "an integer from 5000 to 3600000" },
   IMPEX_TASK_BUDGET_USD: { schema: z.coerce.number().positive(), expected: "a number greater than 0" },
@@ -142,12 +146,14 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const waNumbers = (clean(env.IMPEX_WHATSAPP_NUMBERS) ?? "").split(",").map((s) => s.replace(/[\s+()-]/g, "")).filter(Boolean);
   if (waNumbers.some((x) => !/^\d{6,15}$/.test(x))) problems.push("IMPEX_WHATSAPP_NUMBERS: expected comma-separated phone numbers with country code");
   const waPort = read("IMPEX_WHATSAPP_PORT", 7701);
+  const waHost = read("IMPEX_WHATSAPP_HOST", "127.0.0.1");
   const waVersion = read("WHATSAPP_API_VERSION", "v24.0");
   const grantsAdd = toolList("IMPEX_GRANTS");
   const grantsRemove = toolList("IMPEX_ASK");
   const logLevel = read("IMPEX_LOG_LEVEL", "info");
   const autonomy = read("IMPEX_AUTONOMY", "ask");
   const maxSteps = read("IMPEX_MAX_STEPS", 12);
+  const compactChars = read("IMPEX_COMPACT_CHARS", 120_000);
   const maxTimeMs = read("IMPEX_TASK_TIMEOUT_MS", 300_000);
   const maxCostUsd = read("IMPEX_TASK_BUDGET_USD", 0.5);
 
@@ -197,11 +203,12 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     mcpConfigFile: path.resolve(mcpConfigFile),
     apiPort,
     telegramChats: Object.freeze(telegramChats) as number[],
-    whatsapp: Object.freeze({ numbers: Object.freeze(waNumbers) as string[], port: waPort, version: waVersion }),
+    whatsapp: Object.freeze({ numbers: Object.freeze(waNumbers) as string[], port: waPort, host: waHost, version: waVersion }),
     autonomy,
     grants: Object.freeze({ add: Object.freeze(grantsAdd) as string[], remove: Object.freeze(grantsRemove) as string[] }),
     email: Object.freeze({ ...(emailAddress ? { address: emailAddress } : {}), allow: Object.freeze(emailAllow) as string[] }),
     limits: Object.freeze({ maxSteps, maxTimeMs, maxCostUsd }),
+    compactChars,
     logLevel,
     warnings: Object.freeze(warnings) as string[],
   });

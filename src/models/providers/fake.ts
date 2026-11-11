@@ -4,7 +4,7 @@ import type { AdapterRequest, AdapterResult, ProviderAdapter, ProviderId, StopRe
 /** Scriptable test double. Each call consumes one step. */
 export type FakeStep =
   | { reply: string; tokens?: Partial<TokenCounts>; model?: string; stopReason?: StopReason; warnings?: string[]; toolCalls?: ToolCall[]; native?: unknown }
-  | { fail: { status?: number; retryAfterMs?: number; transport?: Exclude<Transport, "abort">; message?: string } }
+  | { fail: { status?: number; retryAfterMs?: number; transport?: Exclude<Transport, "abort">; message?: string; badOutput?: boolean } }
   | { crash: string } // simulates a bug in adapter code (plain TypeError)
   | { delayMs: number; then: FakeStep };
 

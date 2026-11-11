@@ -49,7 +49,7 @@ export async function collectParts(app: App, signal: AbortSignal, warn: (line: s
     parts.whatsapp = {
       api: createWhatsAppApi({ token: wa.token, phoneNumberId: wa.phoneNumberId, version: config.whatsapp.version }),
       appSecret: wa.appSecret, verifyToken: wa.verifyToken, phoneNumberId: wa.phoneNumberId,
-      allowed: new Set(config.whatsapp.numbers), port: config.whatsapp.port,
+      allowed: new Set(config.whatsapp.numbers), port: config.whatsapp.port, host: config.whatsapp.host,
     };
     notes.push(
       `WhatsApp: expose the webhook with a public HTTPS tunnel (e.g. cloudflared tunnel --url http://127.0.0.1:${config.whatsapp.port}) ` +
@@ -70,6 +70,7 @@ export async function runInterfaces(only?: InterfaceName): Promise<void> {
   let app: App | undefined;
   const ac = new AbortController();
   process.once("SIGINT", () => ac.abort());
+  process.once("SIGTERM", () => ac.abort()); // how a container host or service manager asks us to stop
   try {
     const config = loadConfig(process.env);
     app = createApp(config);

@@ -27,9 +27,19 @@ export function fromSdkError(e: unknown, sdk: SdkErrorClasses): unknown {
     if (api.requestID) opts.requestId = api.requestID;
     const message = apiMessage(api.error) ?? e.message;
     if (isBilling(api.status, apiType(api.error) ?? (api as { type?: unknown }).type, message)) opts.billing = true;
+    else if (api.status === 400 && BAD_TOOL_CALL.test(`${apiCode(api.error) ?? ""} ${message}`)) opts.badOutput = true;
     return new ProviderFailure(message, opts, cause);
   }
   return e;
+}
+
+// Groq answers 400 `tool_use_failed` when the model's own tool call was not valid JSON or did not match the schema.
+const BAD_TOOL_CALL = /tool_use_failed|failed to (parse|call) (a )?(tool|function)|tool call validation failed/i;
+
+function apiCode(body: unknown): string | undefined {
+  const b = body as { error?: { code?: unknown }; code?: unknown } | undefined;
+  const code = b?.error?.code ?? b?.code;
+  return typeof code === "string" ? code : undefined;
 }
 
 /** The error type inside an API error body, e.g. Anthropic `{error:{type:"billing_error"}}`. */

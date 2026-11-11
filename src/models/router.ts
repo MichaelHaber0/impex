@@ -33,7 +33,7 @@ export interface RouterOptions {
   maxRateLimitWaitMs?: number;
 }
 
-const RETRYABLE: ReadonlySet<ErrorKind> = new Set(["OVERLOADED", "SERVER", "NETWORK"]);
+const RETRYABLE: ReadonlySet<ErrorKind> = new Set(["OVERLOADED", "SERVER", "NETWORK", "BAD_OUTPUT"]);
 
 function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -126,11 +126,12 @@ export function createRouter(opts: RouterOptions): Router {
           modelCooldowns.set(key(entry), { until: now() + ms, hard: err.retryAfterMs !== undefined });
         } else {
           s.cooldownUntil = now() + ms;
-          s.hardCooldown = false;
+          s.hardCooldown = err.kind === "BILLING"; // an empty account is not worth an early retry
         }
         safely("log", () => logger.warn("provider_cooldown", { provider: entry.provider, model: entry.id, ms }));
         return null;
       }
+      if (action === "next") return null;
       if (action === "disable") {
         s.disabled = err.kind;
         safely("log", () => logger.warn("provider_disabled", { provider: entry.provider, reason: err.kind }));
@@ -233,14 +234,24 @@ export function createRouter(opts: RouterOptions): Router {
 
     // Every provider is rate-limited (e.g. Groq's free tier per-minute cap). If one will be
     // free again soon, wait for it rather than failing a task halfway through.
-    const nextFree = waiting(true);
-    const waitMs = nextFree ? cool(nextFree).until - now() : Infinity;
-    if (nextFree && waitMs <= maxWait) {
-      safely("log", () => logger.warn("rate_limit_wait", { provider: nextFree.provider, ms: waitMs }));
+    // A model can be limited again right after its wait (the free allowance is per minute), so keep
+    // going to whichever frees up next until the total waiting allowance is used.
+    for (let waited = 0; ; ) {
+      const nextFree = waiting(true);
+      const waitMs = nextFree ? Math.max(0, cool(nextFree).until - now()) : Infinity;
+      if (!nextFree || waited + waitMs > maxWait) break;
+      safely("log", () => logger.warn("rate_limit_wait", { provider: nextFree.provider, model: nextFree.id, ms: waitMs }));
       req.onWait?.(nextFree.provider, waitMs);
       await sleep(waitMs, req.signal);
+      waited += Math.max(waitMs, 1); // always advances, so the loop ends
+      const before = attempts.length;
       const r = await attempt(nextFree, req, attempts);
       if (r) return r;
+      const kind = attempts[before]?.errorKind;
+      if (kind === "BAD_OUTPUT") {
+        const again = await attempt(nextFree, req, attempts); // the model slipped: one more go while it is free
+        if (again) return again;
+      } else if (kind !== "RATE_LIMIT") break; // a different failure: waiting will not fix it
     }
     throw new ModelError("ALL_PROVIDERS_FAILED", "All model providers failed.", { attempts });
   }
