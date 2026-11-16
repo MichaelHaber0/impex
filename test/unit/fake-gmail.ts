@@ -13,6 +13,7 @@ export function fakeGmail(opts: { inbox?: Mail[]; address?: string } = {}) {
   const inbox = opts.inbox ?? [original];
   const calls: { search: Array<[string, number]>; sent: OutgoingMail[]; drafts: OutgoingMail[]; read: string[]; markRead: string[] } = { search: [], sent: [], drafts: [], read: [], markRead: [] };
   const gmail: GmailClient = {
+    token: async () => "fake-token",
     async listIds(q, max) {
       calls.search.push([q, max]);
       return inbox.slice(0, max).map((m) => m.id);

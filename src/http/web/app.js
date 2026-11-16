@@ -337,7 +337,7 @@ async function sendMessage(text, opts = {}) {
   const images = S.images.splice(0);
   renderShots();
   setBusy(true);
-  addUser(text, images);
+  if (!opts.hidden) addUser(text, images);
   const view = addAssistant();
   const ac = new AbortController();
   S.abort = ac;
@@ -385,7 +385,7 @@ async function sendMessage(text, opts = {}) {
     }
     if (!reply) throw new Error("The connection to IMPEX ended before it answered.");
     await view.finish(reply);
-    if (opts.spoken || (S.info && S.info.settings.speakReplies)) say(reply.text);
+    if (!opts.silent && (opts.spoken || (S.info && S.info.settings.speakReplies))) say(reply.text);
   } catch (e) {
     if (ac.signal.aborted) view.fail("Stopped.");
     else if (e.status === 401) view.fail("Not signed in. Close this window and open IMPEX from its desktop icon.");
@@ -1088,7 +1088,7 @@ async function renderView(view) {
     };
     const wake = el("input");
     wake.type = "text";
-    wake.value = (i.settings.wakeWords || ["impex", "jarvis"]).join(", ");
+    wake.value = (i.settings.wakeWords || ["impex"]).join(", ");
     wake.style.maxWidth = "220px";
     wake.onchange = async () => {
       const words = wake.value.split(",").map((w) => w.trim().toLowerCase()).filter(Boolean);
@@ -1172,6 +1172,21 @@ async function glass() {
     if (!res.ok) return;
     wall = URL.createObjectURL(await res.blob());
     document.documentElement.style.setProperty("--wall", 'url("' + wall + '")');
+    // Readable on any wallpaper: measure how bright it is and switch the text to light on a dark one.
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const c = document.createElement("canvas");
+        c.width = c.height = 24;
+        const g = c.getContext("2d");
+        g.drawImage(img, 0, 0, 24, 24);
+        const d = g.getImageData(0, 0, 24, 24).data;
+        let sum = 0;
+        for (let i = 0; i < d.length; i += 4) sum += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+        document.documentElement.dataset.wall = sum / (d.length / 4) / 255 < 0.5 ? "dark" : "light";
+      } catch { /* keep the default */ }
+    };
+    img.src = wall;
   } catch { /* no wallpaper: the soft gradient stays */ }
 }
 
@@ -1396,11 +1411,13 @@ mic.addEventListener("click", async () => {
 });
 
 function orbState(label, text) {
-  const orb = $("voice-orb");
-  if (!orb) return;
-  orb.classList.toggle("is-speaking", V.speaking);
-  orb.classList.toggle("is-busy", S.busy && !V.speaking);
-  orb.classList.toggle("is-listening", V.hands && !S.busy && !V.speaking);
+  const listening = (V.hands || V.wake) && !S.busy && !V.speaking;
+  for (const orb of document.querySelectorAll(".orb")) {
+    orb.classList.toggle("is-speaking", V.speaking);
+    orb.classList.toggle("is-busy", S.busy && !V.speaking);
+    orb.classList.toggle("is-listening", listening);
+  }
+  if (!$("voice-orb")) return;
   if (label) $("voice-state").textContent = label;
   if (text !== undefined) $("voice-text").textContent = clip(text, 260);
 }
@@ -1408,7 +1425,7 @@ function orbState(label, text) {
 function wakeWords() {
   const custom = S.info && S.info.settings.wakeWords;
   // Whisper spells the name its own way now and then.
-  return custom && custom.length ? custom : ["impex", "impacts", "im pex", "m pex", "imp ex", "jarvis"];
+  return custom && custom.length ? custom : ["impex", "impacts", "im pex", "m pex", "imp ex"];
 }
 /** The request after the wake word, or undefined when he was not talking to IMPEX. */
 function afterWake(text) {
@@ -1475,7 +1492,7 @@ $("voice-close").addEventListener("click", stopHandsFree);
 // ---------------------------------------------------------------- start
 applyTheme();
 greet();
-if (store.get("impex.side") !== "1" || matchMedia("(max-width: 760px)").matches) $("app").classList.add("is-collapsed"); // the sidebar waits behind ☰ until asked for
+if (store.get("impex.side") === "0" || matchMedia("(max-width: 760px)").matches) $("app").classList.add("is-collapsed");
 if (window.speechSynthesis) speechSynthesis.onvoiceschanged = () => { if (S.view === "settings") renderView("settings"); };
 
 if (!token) {
@@ -1491,16 +1508,21 @@ if (!token) {
   // Offline wake word: the server listens; the window only asks whether it heard the name.
   let wakeSeen = -1;
   const onWake = async () => {
-    if (S.busy || V.hands || V.speaking) return;
+    if (V.hands || V.speaking || V.wake) return;
+    beep();
     $("voice").hidden = false;
+    V.wake = true;
     orbState("Listening", "");
     try {
       const heard = await listenOnce({ pause: 1000, patience: 7000 });
+      V.wake = false;
       const request = afterWake(heard) ?? heard;
       $("voice").hidden = true;
-      if (request && request.trim()) await sendMessage(request, { spoken: true });
-      else await say("Yes?");
-    } catch (e) { $("voice").hidden = true; toast(e.message, 4000); }
+      if (request && request.trim()) { V.talked = (V.talked || 0) + 1; V.lastTalk = Date.now(); queueVoice(request); }
+      else if (V.talked) voiceSummary();
+      // nothing said: the listening view simply closes
+    } catch (e) { V.wake = false; $("voice").hidden = true; toast(e.message, 4000); }
+    orbState();
   };
   setInterval(async () => {
     if (!S.info || S.info.settings.alwaysListen !== true) return;
@@ -1513,6 +1535,7 @@ if (!token) {
   }, 900);
   if (/[#&]wake=1/.test(location.hash)) setTimeout(onWake, 1200);
   const autoListen = async () => {
+    return; // only the offline wake word opens listening now (say IMPEX); the browser never records by itself
     if (S.wakeOffline) return; // the server listens offline; no recording here
     if (!S.info || S.info.settings.alwaysListen !== true || !$("voice").hidden || $("handsfree").hidden) return;
     try {
@@ -1546,3 +1569,133 @@ document.querySelector(".main").addEventListener("click", (e) => {
   if (matchMedia("(max-width: 760px)").matches && !$("app").classList.contains("is-collapsed") && !e.target.closest("#expand")) $("app").classList.add("is-collapsed");
 });
 $("chats").addEventListener("click", () => { if (matchMedia("(max-width: 760px)").matches) $("app").classList.add("is-collapsed"); });
+
+
+// ---------------------------------------------------------------- one dashboard (2026-11-16)
+// The chat is the dashboard. Goals, automations, connections, models, memory and preferences are sections of
+// Settings, switched with the tabs at the top; the sidebar holds only new chat, recent chats and Settings.
+const SECTIONS = [["settings", "General"], ["models", "Models"], ["connections", "Connections"], ["automations", "Automations"], ["goals", "Goals"], ["knowledge", "Memory & skills"]];
+const renderSection = renderView;
+renderView = async function (view) {
+  await renderSection(view);
+  const page = $("view-" + view).querySelector(".page");
+  if (!page || page.querySelector(".settings-head")) return;
+  const bar = el("div", "tabs");
+  bar.setAttribute("role", "tablist");
+  for (const [v, label] of SECTIONS) {
+    const t = el("button", "tab" + (v === view ? " is-on" : ""), label);
+    t.type = "button";
+    t.setAttribute("role", "tab");
+    t.setAttribute("aria-selected", String(v === view));
+    t.onclick = () => show(v);
+    bar.appendChild(t);
+  }
+  const back = el("button", "btn sm back", view === "settings" ? "← Chat" : "← Settings");
+  back.type = "button";
+  back.onclick = () => show(view === "settings" ? "chat" : "settings");
+  const head = el("div", "settings-head");
+  head.append(back, bar);
+  page.prepend(head);
+};
+document.querySelectorAll(".nav-item").forEach((n) => { if (n.dataset.view === "settings") n.lastChild && n.dataset && (n.title = "Settings: models, connections, automations, goals, memory"); });
+
+// Recent chats open and close under their label; the choice is remembered.
+(() => {
+  const side = $("side");
+  const label = side.querySelector(".side-label");
+  if (!label) return;
+  if (store.get("impex.recent") === "1") side.classList.add("recent-open");
+  label.setAttribute("role", "button");
+  label.tabIndex = 0;
+  const toggle = () => { side.classList.toggle("recent-open"); store.set("impex.recent", side.classList.contains("recent-open") ? "1" : "0"); };
+  label.addEventListener("click", toggle);
+  label.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } });
+  const grow = document.createElement("div");
+  grow.className = "spacer-grow";
+  side.querySelector(".chats").after(grow);
+})();
+// The space scene is the background: the desktop wallpaper is no longer fetched for it.
+document.documentElement.dataset.wall = "light";
+
+// ---------------------------------------------------------------- settings are the chat (2026-11-16)
+// Everything is done by talking to IMPEX: connecting a service (its sign-in page pops up), schedules, goals,
+// models, memory and skills all still work, they just have no page. Settings keeps one thing: Restart.
+// Autonomy (act without asking), voice replies and "listen for my name" are fixed on.
+const renderDashboardSection = renderView;
+renderView = async function (view) {
+  if (view !== "settings") return show("chat");
+  await renderDashboardSection("settings");
+  const root = $("view-settings");
+  const page = root.querySelector(".page");
+  if (!page) return;
+  const restart = [...page.querySelectorAll(".set")].find((s) => /Restart/.test(s.querySelector(".name")?.textContent || ""));
+  page.textContent = "";
+  const back = el("button", "btn sm back", "← Chat");
+  back.type = "button";
+  back.onclick = () => show("chat");
+  page.append(back, el("h2", "", "Settings"), el("p", "lead", "Everything else is done in the chat: just ask IMPEX. Connecting a service opens its sign-in page for you."));
+  if (restart) page.appendChild(restart);
+};
+// The fixed choices, set once on the server (they are remembered there).
+(async () => {
+  try {
+    const s = (await api("/v1/settings")).settings || {};
+    const want = { autonomy: "full", alwaysListen: true, speakReplies: true, speakNotifications: true, wakeWords: ["impex"] };
+    const missing = Object.fromEntries(Object.entries(want).filter(([k, v]) => JSON.stringify(s[k]) !== JSON.stringify(v)));
+    if (Object.keys(missing).length) { await api("/v1/settings", missing); refreshState(); }
+  } catch { /* the server will be asked again next time the window opens */ }
+})();
+
+// Keep every orb in step with IMPEX (speaking starts and stops inside the voice code).
+setInterval(() => orbState(), 250);
+
+// When a voice conversation ends (nothing said after the name, or two quiet minutes), IMPEX writes a summary of it
+// with the important points and links, shows it here and sends it to Michael's phone.
+async function voiceSummary() {
+  if (!V.talked || S.busy) return;
+  V.talked = 0;
+  await sendMessage("Michael has finished talking with you by voice. Write a short summary of that voice conversation: what he asked, what you did and the results, decisions, anything still open, and every link or address that came up. Then send the same summary to him with notify_michael so it reaches his phone.", { hidden: true, silent: true });
+}
+setInterval(() => { if (V.talked && Date.now() - (V.lastTalk || 0) > 120000 && !S.busy && !V.speaking) voiceSummary(); }, 15000);
+
+// Spoken requests run one after another in the background; their messages stay out of the chat (only the spoken
+// answer is heard). The conversation's summary is what appears in the chat afterwards.
+V.queue = [];
+function queueVoice(request) {
+  V.queue.push(request);
+  if (!V.draining) drainVoice();
+}
+async function drainVoice() {
+  V.draining = true;
+  while (V.queue.length) {
+    while (S.busy) await sleep(300);
+    const request = V.queue.shift();
+    const box = $("msgs");
+    const before = box.childElementCount;
+    await sendMessage(request, { spoken: true, hidden: true });
+    for (const node of [...box.children].slice(before)) node.remove();
+    V.lastTalk = Date.now();
+  }
+  V.draining = false;
+}
+
+// A short, clean two-note chime when IMPEX hears its name.
+function beep() {
+  try {
+    const ctx = V.beepCtx || (V.beepCtx = new AudioContext());
+    if (ctx.state === "suspended") ctx.resume();
+    const t = ctx.currentTime;
+    for (const [f, at] of [[880, 0], [1318.5, 0.09]]) {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = "sine";
+      o.frequency.value = f;
+      g.gain.setValueAtTime(0, t + at);
+      g.gain.linearRampToValueAtTime(0.18, t + at + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + at + 0.16);
+      o.connect(g).connect(ctx.destination);
+      o.start(t + at);
+      o.stop(t + at + 0.18);
+    }
+  } catch { /* no sound device */ }
+}

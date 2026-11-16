@@ -29,7 +29,7 @@ function openWindow(): void {
   const url = `${base}/#token=${token}`; // after "#": never sent over the network
   const browser = appBrowser();
   const child = browser
-    ? spawn(browser, [`--app=${url}`, "--window-size=1180,820"], { detached: true, stdio: "ignore" })
+    ? spawn(browser, [`--app=${url}`, "--window-size=1180,820", "--autoplay-policy=no-user-gesture-required"], { detached: true, stdio: "ignore" })
     : spawn("rundll32.exe", ["url.dll,FileProtocolHandler", url], { detached: true, stdio: "ignore" });
   child.on("error", () => console.error(`Could not open a browser. Open ${base}/ yourself.`));
   child.unref();

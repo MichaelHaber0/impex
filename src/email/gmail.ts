@@ -60,6 +60,8 @@ export interface OutgoingMail {
 }
 
 export interface GmailClient {
+  /** A current access token for Google APIs (Drive uses the same sign-in). */
+  token(signal?: AbortSignal): Promise<string>;
   /** Ids of matching messages, newest first: one API call per 100 (no per-message fetch). */
   listIds(query: string, max: number, signal?: AbortSignal): Promise<string[]>;
   search(query: string, max: number, signal?: AbortSignal): Promise<MailSummary[]>;
@@ -70,7 +72,7 @@ export interface GmailClient {
   profile(signal?: AbortSignal): Promise<{ emailAddress: string }>;
 }
 
-export const GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.modify";
+export const GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/calendar.events";
 export const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const API = "https://gmail.googleapis.com/gmail/v1/users/me";
 
@@ -266,6 +268,7 @@ export function createGmailClient(creds: GmailCredentials, opts: GmailOptions = 
   const msgPath = (id: string) => `/messages/${encodeURIComponent(id)}`;
 
   return {
+    token: accessToken,
     async listIds(query, max, signal) {
       const ids: string[] = [];
       let pageToken: string | undefined;

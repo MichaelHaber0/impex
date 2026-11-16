@@ -1,0 +1,178 @@
+// More connections (ADR-0041): Spotify on this PC, Google Drive through the same Google sign-in as Gmail, and
+// asking ChatGPT or Claude directly for a second opinion.
+import { z } from "zod";
+import type { Tool } from "../registry.ts";
+import { psQuote, type PcExec } from "./pc.ts";
+
+// ---- Spotify: the Windows media keys reach the Spotify app (and any player); search opens Spotify's own results.
+const KEYS = { play_pause: 0xb3, next: 0xb0, previous: 0xb1, volume_up: 0xaf, volume_down: 0xae, mute: 0xad } as const;
+
+export function spotifyTools(exec: PcExec): Tool<any>[] {
+  const input = z.object({
+    action: z.enum(["play_pause", "next", "previous", "volume_up", "volume_down", "mute", "search", "open"]),
+    query: z.string().max(200).optional().describe("For search: a song, artist, album or playlist."),
+  }).strict();
+  const spotify: Tool<z.infer<typeof input>> = {
+    name: "spotify",
+    description: "Control Spotify on this PC: play or pause, next, previous, volume, or search for a song, artist or playlist (opens Spotify on the results; then press play_pause or click the first result).",
+    risk: "reversible",
+    group: "pc",
+    input,
+    async run(i, ctx) {
+      let script: string;
+      if (i.action === "search" || i.action === "open") {
+        const uri = i.action === "search" && i.query ? `spotify:search:${encodeURIComponent(i.query)}` : "spotify:";
+        script = `Start-Process ${psQuote(uri)}`;
+      } else {
+        const k = KEYS[i.action];
+        script = `Add-Type -Name MK -Namespace ImpexMedia -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e);'; [ImpexMedia.MK]::keybd_event(${k},0,0,[UIntPtr]::Zero); [ImpexMedia.MK]::keybd_event(${k},0,2,[UIntPtr]::Zero)`;
+      }
+      const r = await exec(script, { signal: ctx.signal, timeoutMs: 20_000 });
+      if (r.code !== 0) throw new Error((r.stderr || "Spotify did not respond").trim().slice(0, 300));
+      return i.action === "search" ? `Opened Spotify searching for "${i.query}".` : `Done: ${i.action.replace("_", " ")}.`;
+    },
+  };
+  return [spotify];
+}
+
+// ---- Google Drive, read-only, with the Gmail sign-in (its scope now includes drive.readonly).
+export function driveTools(token: (signal?: AbortSignal) => Promise<string>): Tool<any>[] {
+  const api = async (url: string, signal: AbortSignal) => {
+    const res = await fetch(url, { headers: { authorization: `Bearer ${await token(signal)}` }, signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) });
+    if (res.status === 403) throw new Error("Google Drive refused: run npm run gmail:auth again so the sign-in includes Drive.");
+    if (!res.ok) throw new Error(`Google Drive answered HTTP ${res.status}.`);
+    return res;
+  };
+  const searchInput = z.object({ query: z.string().min(1).max(200), max_results: z.number().int().min(1).max(25).optional() }).strict();
+  const search: Tool<z.infer<typeof searchInput>> = {
+    name: "drive_search",
+    description: "Search Michael's Google Drive by file name and content. Returns names, types, dates, ids and links.",
+    risk: "read_only",
+    group: "email",
+    untrustedOutput: true,
+    input: searchInput,
+    async run(i, ctx) {
+      const q = i.query.replace(/['\\]/g, " ");
+      const url = `https://www.googleapis.com/drive/v3/files?pageSize=${i.max_results ?? 10}&fields=files(id,name,mimeType,modifiedTime,webViewLink)&q=${encodeURIComponent(`(name contains '${q}' or fullText contains '${q}') and trashed = false`)}`;
+      const data = (await (await api(url, ctx.signal)).json()) as { files?: Array<{ id: string; name: string; mimeType: string; modifiedTime: string; webViewLink?: string }> };
+      const files = data.files ?? [];
+      return files.length ? files.map((f) => `- ${f.name} (${f.mimeType.split(".").pop()}, ${f.modifiedTime.slice(0, 10)}) id ${f.id}${f.webViewLink ? ` ${f.webViewLink}` : ""}`).join("\n") : `Nothing in Drive matches "${i.query}".`;
+    },
+  };
+  const readInput = z.object({ id: z.string().min(5).max(200).regex(/^[\w-]+$/) }).strict();
+  const read: Tool<z.infer<typeof readInput>> = {
+    name: "drive_read",
+    description: "Read a Google Drive file by id: Docs as text, Sheets as CSV, Slides as text, plain text files as they are.",
+    risk: "read_only",
+    group: "email",
+    untrustedOutput: true,
+    input: readInput,
+    async run(i, ctx) {
+      const meta = (await (await api(`https://www.googleapis.com/drive/v3/files/${i.id}?fields=name,mimeType`, ctx.signal)).json()) as { name: string; mimeType: string };
+      const exportAs: Record<string, string> = { "application/vnd.google-apps.document": "text/plain", "application/vnd.google-apps.spreadsheet": "text/csv", "application/vnd.google-apps.presentation": "text/plain" };
+      const url = exportAs[meta.mimeType]
+        ? `https://www.googleapis.com/drive/v3/files/${i.id}/export?mimeType=${encodeURIComponent(exportAs[meta.mimeType]!)}`
+        : /^text\/|json|xml|csv/.test(meta.mimeType) ? `https://www.googleapis.com/drive/v3/files/${i.id}?alt=media` : undefined;
+      if (!url) return `${meta.name} is a ${meta.mimeType} file; it cannot be read as text here.`;
+      const text = await (await api(url, ctx.signal)).text();
+      return `${meta.name}\n${text.length > 18_000 ? `${text.slice(0, 18_000)}\n[truncated]` : text}`;
+    },
+  };
+  return [search, read];
+}
+
+// ---- Ask ChatGPT (OpenAI API key) or Claude (Anthropic, through IMPEX's own router) for a second opinion.
+export function assistantTools(o: { openaiApiKey?: string; askClaude?: (question: string, signal: AbortSignal) => Promise<string> }): Tool<any>[] {
+  const input = z.object({ question: z.string().min(2).max(8000).describe("The full question, with the context it needs.") }).strict();
+  const tools: Tool<any>[] = [];
+  if (o.openaiApiKey) {
+    let model: string | undefined;
+    const chatgpt: Tool<z.infer<typeof input>> = {
+      name: "ask_chatgpt",
+      description: "Ask ChatGPT (OpenAI) a question for a second opinion or a different take. Uses Michael's OpenAI API key, paid per use.",
+      risk: "reversible",
+      group: "world",
+      input,
+      async run(i, ctx) {
+        const headers = { authorization: `Bearer ${o.openaiApiKey}`, "content-type": "application/json" };
+        if (!model) {
+          try {
+            const ids = (((await (await fetch("https://api.openai.com/v1/models", { headers, signal: ctx.signal })).json()) as { data?: Array<{ id: string }> }).data ?? []).map((m) => m.id);
+            model = ids.filter((id) => /^gpt-[\d.]+(-mini)?$/.test(id)).sort().reverse().find((id) => id.endsWith("-mini")) ?? ids.find((id) => /^gpt-/.test(id)) ?? "gpt-4o-mini";
+          } catch {
+            model = "gpt-4o-mini";
+          }
+        }
+        const res = await fetch("https://api.openai.com/v1/chat/completions", { method: "POST", headers, body: JSON.stringify({ model, messages: [{ role: "user", content: i.question }] }), signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(120_000)]) });
+        const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } };
+        if (!res.ok) throw new Error(`OpenAI: ${data.error?.message ?? `HTTP ${res.status}`}`.slice(0, 300));
+        return `ChatGPT (${model}) says:\n${data.choices?.[0]?.message?.content ?? "(no answer)"}`;
+      },
+    };
+    tools.push(chatgpt);
+  }
+  if (o.askClaude) {
+    const ask = o.askClaude;
+    const claude: Tool<z.infer<typeof input>> = {
+      name: "ask_claude",
+      description: "Ask Claude (Anthropic) directly for a second opinion, a careful review or a hard reasoning question. Paid per use from the Anthropic account.",
+      risk: "reversible",
+      group: "world",
+      input,
+      run: async (i, ctx) => `Claude says:\n${await ask(i.question, ctx.signal)}`,
+    };
+    tools.push(claude);
+  }
+  return tools;
+}
+
+// ---- Google Calendar (the same Google sign-in): read the next days, and add events.
+export function googleCalendarTools(token: (signal?: AbortSignal) => Promise<string>): Tool<any>[] {
+  const api = async (url: string, signal: AbortSignal, init: RequestInit = {}) => {
+    const res = await fetch(url, { ...init, headers: { authorization: `Bearer ${await token(signal)}`, "content-type": "application/json" }, signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) });
+    if (res.status === 403) throw new Error("Google Calendar refused: run npm run gmail:auth again so the sign-in includes Calendar.");
+    if (!res.ok) throw new Error(`Google Calendar answered HTTP ${res.status}.`);
+    return res.json() as Promise<any>;
+  };
+  const listInput = z.object({ days: z.number().int().min(1).max(60).optional() }).strict();
+  const list: Tool<z.infer<typeof listInput>> = {
+    name: "google_calendar_events",
+    description: "Michael's Google Calendar: his events from now for the next days (default 7), with times, places and links.",
+    risk: "read_only",
+    group: "schedule",
+    untrustedOutput: true,
+    input: listInput,
+    async run(i, ctx) {
+      const from = new Date(ctx.now());
+      const to = new Date(from.getTime() + (i.days ?? 7) * 86_400_000);
+      const data = await api(`https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&orderBy=startTime&maxResults=60&timeMin=${from.toISOString()}&timeMax=${to.toISOString()}`, ctx.signal);
+      const items = (data.items ?? []) as Array<{ summary?: string; location?: string; htmlLink?: string; start?: { dateTime?: string; date?: string } }>;
+      return items.length ? items.map((e) => `- ${e.start?.dateTime ?? `${e.start?.date} (all day)`}: ${e.summary ?? "(no title)"}${e.location ? ` @ ${e.location}` : ""}`).join("\n") : `No events in the next ${i.days ?? 7} days.`;
+    },
+  };
+  const addInput = z.object({
+    title: z.string().min(1).max(200),
+    start: z.string().describe("ISO date-time with time zone, e.g. 2026-11-20T15:00:00-05:00, or a date 2026-11-20 for all day."),
+    end: z.string().optional().describe("Same format; default one hour after start."),
+    location: z.string().max(300).optional(),
+    description: z.string().max(4000).optional(),
+    attendees: z.array(z.string().email()).max(30).optional().describe("Guests to invite: Google emails them an invitation."),
+  }).strict();
+  const add: Tool<z.infer<typeof addInput>> = {
+    name: "google_calendar_add",
+    description: "Add an event to Michael's Google Calendar. With attendees, Google sends them invitations.",
+    risk: "reversible",
+    riskFor: (i) => (i.attendees?.length ? "consequential" : "reversible"),
+    group: "schedule",
+    input: addInput,
+    async run(i, ctx) {
+      const allDay = /^\d{4}-\d{2}-\d{2}$/.test(i.start);
+      const end = i.end ?? (allDay ? i.start : new Date(new Date(i.start).getTime() + 3_600_000).toISOString());
+      const when = (v: string) => (allDay ? { date: v } : { dateTime: v });
+      const body = { summary: i.title, start: when(i.start), end: when(end), ...(i.location ? { location: i.location } : {}), ...(i.description ? { description: i.description } : {}), ...(i.attendees?.length ? { attendees: i.attendees.map((email) => ({ email })) } : {}) };
+      const e = await api(`https://www.googleapis.com/calendar/v3/calendars/primary/events${i.attendees?.length ? "?sendUpdates=all" : ""}`, ctx.signal, { method: "POST", body: JSON.stringify(body) });
+      return `Added "${i.title}" to Google Calendar: ${e.htmlLink ?? ""}`;
+    },
+  };
+  return [list, add];
+}

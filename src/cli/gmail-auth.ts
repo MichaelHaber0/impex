@@ -29,8 +29,11 @@ try {
   const code = await lb.code;
   const refreshToken = await exchangeCode({ clientId, clientSecret, code, verifier, redirectUri: lb.redirectUri });
   const { emailAddress } = await createGmailClient({ clientId, clientSecret, refreshToken }).profile();
-  console.error(`\nConnected to ${emailAddress}. Add this line to .env (keep it secret), then restart IMPEX:\n`);
-  console.log(`GMAIL_REFRESH_TOKEN=${refreshToken}`);
+  const fs = await import("node:fs");
+  const text = fs.existsSync(".env") ? fs.readFileSync(".env", "utf8") : "";
+  const line = `GMAIL_REFRESH_TOKEN=${refreshToken}`;
+  fs.writeFileSync(".env", /^GMAIL_REFRESH_TOKEN=.*$/m.test(text) ? text.replace(/^GMAIL_REFRESH_TOKEN=.*$/m, line) : `${text}${text.endsWith("\n") || !text ? "" : "\r\n"}${line}\r\n`, "utf8");
+  console.error(`\nConnected to ${emailAddress}: Gmail, Google Drive and Google Calendar. The sign-in is saved in .env. Restart IMPEX to use it.`);
 } catch (e) {
   console.error(e instanceof Error ? e.message : String(e));
   process.exitCode = 1;

@@ -8,7 +8,7 @@ export interface VoiceOptions {
   elevenLabsApiKey?: string;
   elevenLabsVoiceId?: string;
   /** Piper, the open-source voice that runs on this PC (data/piper): free, unlimited, nothing leaves the computer. Used first when present. */
-  piper?: { exe: string; model: string | (() => string); pre?: string[] };
+  piper?: { exe: string; model: string | (() => string); pre?: string[]; serveUrl?: string };
   sttModel: string;
   ttsModel: string;
   ttsVoice: string;
@@ -71,7 +71,20 @@ export function createVoice(o: VoiceOptions): Voice {
   }
 
   /** Speak with Piper: the text goes in on stdin, a WAV file comes out. */
+  let lastMime = "audio/wav";
   async function piperSpeak(text: string, signal: AbortSignal): Promise<Buffer> {
+    lastMime = "audio/wav";
+    if (o.piper!.serveUrl) {
+      try {
+        const res = await fetch(o.piper!.serveUrl, { method: "POST", body: text.replace(/\s+/g, " ").slice(0, MAX_SPEAK_CHARS), signal: AbortSignal.any([signal, AbortSignal.timeout(45_000)]) });
+        if (res.ok) {
+          lastMime = res.headers.get("content-type") ?? "audio/wav";
+          return Buffer.from(await res.arrayBuffer());
+        }
+      } catch {
+        if (signal.aborted) throw new Error("aborted");
+      }
+    }
     const { spawn } = await import("node:child_process");
     const fsp = await import("node:fs/promises");
     const os = await import("node:os");
@@ -128,7 +141,7 @@ export function createVoice(o: VoiceOptions): Voice {
       const sig = signal ?? AbortSignal.timeout(60_000);
       if (which === "piper") {
         try {
-          return { audio: await piperSpeak(text, sig), mime: "audio/wav" };
+          { const audio = await piperSpeak(text, sig); return { audio, mime: lastMime }; }
         } catch (e) {
           throw new VoiceError(`The local voice failed: ${e instanceof Error ? e.message : String(e)}`);
         }

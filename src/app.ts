@@ -49,6 +49,8 @@ import { WORLD_DESCRIPTION, WORLD_GROUP, worldTools } from "./tools/builtin/worl
 import { LIBRARY_DESCRIPTION, LIBRARY_GROUP, libraryTools } from "./tools/builtin/library.ts";
 import { imageTools } from "./tools/builtin/image.ts";
 import { officeTools } from "./tools/builtin/office.ts";
+import { assistantTools, driveTools, googleCalendarTools, spotifyTools } from "./tools/builtin/extras.ts";
+import { githubTools } from "./tools/builtin/github.ts";
 import { powershell } from "./tools/builtin/pc.ts";
 import { CODE_DESCRIPTION, CODE_GRANTED, CODE_GROUP, codeTools, type GitRunner } from "./tools/builtin/code.ts";
 import { createJournal, type Journal } from "./self/journal.ts";
@@ -61,6 +63,7 @@ import { createInbox, type Inbox } from "./notify/inbox.ts";
 import { createNotifier, type Notifier } from "./notify/notifier.ts";
 import { createApprovalDesk, type ApprovalDesk } from "./notify/approvals.ts";
 import { createSmsChannel } from "./notify/sms.ts";
+import { createNtfyChannel } from "./notify/ntfy.ts";
 import { NOTIFY_TOOL, notifyTools } from "./notify/tools.ts";
 import { createVoice, type Voice } from "./voice/voice.ts";
 import { createConnections, type Connections } from "./connections/manager.ts";
@@ -268,7 +271,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     config.secrets.anthropicApiKey, config.secrets.groqApiKey, config.secrets.apiToken, config.secrets.telegramToken,
     config.secrets.gmailClient?.clientSecret, config.secrets.gmail?.refreshToken,
     config.secrets.whatsapp?.token, config.secrets.whatsapp?.appSecret, config.secrets.whatsapp?.verifyToken,
-    config.secrets.customApiKey, config.secrets.twilio?.authToken, config.secrets.elevenLabsApiKey,
+    config.secrets.customApiKey, config.secrets.openaiApiKey, config.secrets.twilio?.authToken, config.secrets.elevenLabsApiKey,
     ...config.freeProviders.map((p) => p.apiKey),
   ].filter((s): s is string => Boolean(s));
   const now = overrides.now ?? Date.now;
@@ -418,6 +421,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   if (config.sms && config.secrets.twilio) {
     notifier.addChannel(createSmsChannel({ ...config.secrets.twilio, ...config.sms, ...(overrides.fetch ? { fetch: overrides.fetch } : {}) }));
   }
+  if (config.ntfyTopic) notifier.addChannel(createNtfyChannel({ topic: config.ntfyTopic, ...(overrides.fetch ? { fetch: overrides.fetch } : {}) }));
   const approvals = createApprovalDesk({ now });
   const askMichael = (req: ApprovalRequest, context: string): Promise<boolean> => {
     if (notifier.canAsk()) return notifier.ask(req, context);
@@ -437,7 +441,16 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // IMPEX's own voice (ADR-0039): Kokoro with a blended original voice, when installed in data/kokoro; else Piper.
   const kokoroPy = path.join(config.dataDir, "kokoro", "venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
   const kokoroScript = path.join(config.dataDir, "kokoro", "speak.py");
-  const kokoro = fs.existsSync(kokoroPy) && fs.existsSync(kokoroScript) ? { exe: kokoroPy, pre: [kokoroScript], model: "blend" } : undefined;
+  const kokoroOn = fs.existsSync(kokoroPy) && fs.existsSync(kokoroScript);
+  const kokoroPort = Number(process.env.IMPEX_KOKORO_PORT) || 7790;
+  if (kokoroOn && !overrides.pcExec && process.env.NODE_ENV !== "test") {
+    void import("node:child_process").then(({ spawn }) => {
+      const child = spawn(kokoroPy, [kokoroScript, "--serve", String(kokoroPort)], { windowsHide: true, stdio: "ignore" });
+      child.on("error", () => {});
+      process.once("exit", () => child.kill());
+    });
+  }
+  const kokoro = kokoroOn ? { exe: kokoroPy, pre: [kokoroScript], model: "blend", serveUrl: `http://127.0.0.1:${kokoroPort}/` } : undefined;
   const piper = !config.voice.enabled || overrides.fetch ? undefined : kokoro ?? (fs.existsSync(piperExe) && fs.existsSync(piperModel) ? { exe: piperExe, model: voiceFile } : undefined);
   const voice = createVoice({
     ...(piper ? { piper } : {}),
@@ -500,7 +513,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const grants: ReadonlySet<string> = new Set<string>(
     [
       ...MEMORY_TOOL_NAMES, ...SCHEDULE_GRANTED, ...GOALS_GRANTED, ...CONNECTIONS_GRANTED, ...MODELS_GRANTED, NOTIFY_TOOL, "learn_lesson", "forget_lesson",
-      "generate_image", ...(pcOn ? [...PC_GRANTED, ...CODE_GRANTED] : []), ...(journal ? SELF_GRANTED : []), ...config.grants.add,
+      "generate_image", "spotify", "ask_chatgpt", "ask_claude", "github_search", "install_repo", ...(pcOn ? [...PC_GRANTED, ...CODE_GRANTED] : []), ...(journal ? SELF_GRANTED : []), ...config.grants.add,
     ].filter((t) => !config.grants.remove.includes(t)),
   );
   const tools = createToolRegistry([
@@ -511,6 +524,14 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...libraryTools({ reposDir: path.resolve("workspace", "repos"), dataDir: config.dataDir, now }),
     ...(config.selfImprove ? insightTools(insights) : []),
     ...(gmail ? emailTools(gmail, config.email.address ? { selfAddress: config.email.address } : {}) : []),
+    ...(gmail ? driveTools((signal) => gmail.token(signal)) : []),
+    ...(gmail ? googleCalendarTools((signal) => gmail.token(signal)) : []),
+    ...(pcOn ? spotifyTools(overrides.pcExec ?? powershell) : []),
+    ...(pcOn ? githubTools({ reposDir: path.resolve("workspace", "repos"), exec: overrides.pcExec ?? powershell }) : []),
+    ...assistantTools({
+      ...(config.secrets.openaiApiKey ? { openaiApiKey: config.secrets.openaiApiKey } : {}),
+      ...(config.secrets.anthropicApiKey ? { askClaude: async (question: string, signal: AbortSignal) => (await router.complete({ system: "You are Claude, asked a question by IMPEX, Michael's personal agent. Answer directly and well.", messages: [{ role: "user", text: question }], maxTokens: 4000, sessionId: "ask-claude", onlyProvider: "anthropic", signal })).text } : {}),
+    }),
     ...pc, ...code, ...selfEdit, ...(customTools?.tools ?? []), ...(overrides.extraTools ?? []),
   ]);
   tools.describeGroup(CODE_GROUP, CODE_DESCRIPTION);

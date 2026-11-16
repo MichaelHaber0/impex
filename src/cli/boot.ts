@@ -134,7 +134,7 @@ function wakeWord(a: App, port: number): void {
   const check = () => {
     const on = a.settings.get().alwaysListen === true;
     if (on && !listener) {
-      const words = a.settings.get().wakeWords ?? ["impex", "jarvis"];
+      const words = a.settings.get().wakeWords ?? ["impex"];
       listener = startWakeListener({
         words: [...words, ...words.map((w) => `hey ${w}`)],
         onWake: () => {
@@ -162,7 +162,7 @@ function openWindow(port: number, token: string): void {
   const roots = [process.env["ProgramFiles(x86)"], process.env.ProgramFiles, process.env.LOCALAPPDATA].filter((r): r is string => Boolean(r));
   const edge = roots.map((r) => path.join(r, "Microsoft", "Edge", "Application", "msedge.exe")).find((p) => fs.existsSync(p));
   const url = `http://127.0.0.1:${port}/#token=${token}&wake=1`;
-  const child = edge ? spawn(edge, [`--app=${url}`, "--window-size=1180,820"], { detached: true, stdio: "ignore" }) : spawn("rundll32.exe", ["url.dll,FileProtocolHandler", url], { detached: true, stdio: "ignore" });
+  const child = edge ? spawn(edge, [`--app=${url}`, "--window-size=1180,820", "--autoplay-policy=no-user-gesture-required"], { detached: true, stdio: "ignore" }) : spawn("rundll32.exe", ["url.dll,FileProtocolHandler", url], { detached: true, stdio: "ignore" });
   child.on("error", () => {});
   child.unref();
 }

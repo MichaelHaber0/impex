@@ -333,7 +333,7 @@ details.trace summary:hover { color: var(--text); }
   .hello { padding-top: 7vh; }
 }
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+  *:not(.orb), *:not(.orb)::before, *:not(.orb)::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }
 
 /* Graphics pass: a warm glow behind the greeting, a finer light edge on glass panels, livelier buttons. */
@@ -452,7 +452,6 @@ details.trace summary:hover { color: var(--text); }
 :root[data-skin="glass"] .shimmer::after { background-image: linear-gradient(90deg, var(--faint), var(--text), var(--faint)); font-weight: 500; letter-spacing: 0; text-transform: none; }
 
 @keyframes fade { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
-@media (prefers-reduced-motion: reduce) { :root[data-skin="glass"] * { animation-duration: .01ms !important; transition-duration: .01ms !important; } }
 
 /* phone (iPhone and others): the sidebar is a drawer over the conversation; safe areas respected */
 @media (max-width: 760px) {
@@ -489,3 +488,231 @@ details.trace summary:hover { color: var(--text); }
 :root[data-skin="glass"] .send { background: var(--accent); color: #fff; }
 :root[data-skin="glass"] .top { justify-content: space-between; }
 @media (max-width: 760px) { :root[data-skin="glass"] #greeting { font-size: 30px; } :root[data-skin="glass"] .hello { margin-top: 12vh; } }
+
+/* ===== One dashboard, clear glass (2026-11-16). Layout from current AI chat practice: a history rail on the left,
+   the conversation in a centre column of about 760px with the composer docked at the bottom, flat messages,
+   everything else one click away in Settings. Every surface is thin frosted glass over the desktop wallpaper. ===== */
+:root[data-skin="glass"] { --side: rgba(255, 255, 255, .10); --panel: rgba(255, 255, 255, .14); --raised: rgba(255, 255, 255, .26); --tint: transparent; --user: rgba(255, 255, 255, .22); --rim: rgba(255, 255, 255, .45); --glass: blur(30px) saturate(1.6); }
+@media (prefers-color-scheme: dark) { :root[data-skin="glass"] { --side: rgba(0, 0, 0, .18); --panel: rgba(0, 0, 0, .22); --raised: rgba(0, 0, 0, .34); --user: rgba(255, 255, 255, .08); --rim: rgba(255, 255, 255, .12); } }
+:root[data-skin="glass"], :root[data-skin="glass"] body { background: transparent !important; }
+:root[data-skin="glass"] body::before { display: block !important; position: fixed; inset: -40px; z-index: -1; background-size: cover !important; filter: blur(2px) saturate(1.1); }
+:root[data-skin="glass"] *:where(.side, .main, .composer, .item, .tile, .set, .card, .report, .plan, .chip, .tabs, .pill, .bubble) { -webkit-backdrop-filter: var(--glass) !important; backdrop-filter: var(--glass) !important; }
+
+/* placement */
+:root[data-skin="glass"] .app { padding: 12px; gap: 12px; grid-template-columns: 260px minmax(0, 1fr); box-sizing: border-box; height: 100dvh; }
+:root[data-skin="glass"] .app.is-collapsed { grid-template-columns: 0 minmax(0, 1fr); gap: 0; }
+:root[data-skin="glass"] .side { border: 1px solid var(--rim); border-radius: 22px; background: var(--side); }
+:root[data-skin="glass"] .main { border: 1px solid var(--rim); border-radius: 22px; background: var(--tint); overflow: hidden; }
+:root[data-skin="glass"] .side .nav { order: 8; margin-top: 4px; }
+:root[data-skin="glass"] .side .chats { order: 6; flex: 1; min-height: 0; }
+:root[data-skin="glass"] .side .side-label { order: 5; }
+:root[data-skin="glass"] .side .side-foot { order: 9; }
+:root[data-skin="glass"] .nav-item:not([data-view="settings"]) { display: none !important; }
+:root[data-skin="glass"] .nav-item[data-view="settings"] { border-top: 1px solid var(--line); border-radius: 0 0 10px 10px; padding-top: 12px; }
+:root[data-skin="glass"] .msgs, :root[data-skin="glass"] .page, :root[data-skin="glass"] .composer, :root[data-skin="glass"] .hello { width: min(760px, 100%); }
+
+/* flat messages: yours in a light pane, IMPEX's on the glass itself */
+:root[data-skin="glass"] .bubble { background: var(--user); border: 1px solid var(--rim); border-radius: 16px; }
+:root[data-skin="glass"] .composer { background: var(--panel); border: 1px solid var(--rim); border-radius: 22px; box-shadow: 0 12px 40px -14px rgba(0, 0, 0, .3); }
+:root[data-skin="glass"] .chip { background: var(--panel); border: 1px solid var(--rim); }
+:root[data-skin="glass"] .item, :root[data-skin="glass"] .tile, :root[data-skin="glass"] .set, :root[data-skin="glass"] .card, :root[data-skin="glass"] .report, :root[data-skin="glass"] .plan { background: var(--panel); border: 1px solid var(--rim); }
+
+/* settings: one place, tabs across the top */
+:root[data-skin="glass"] .settings-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 6px 0 18px; position: sticky; top: 0; z-index: 3; padding: 8px 0; }
+:root[data-skin="glass"] .settings-head .back { border-radius: 999px; }
+:root[data-skin="glass"] .tabs { display: flex; gap: 2px; padding: 3px; border-radius: 999px; background: var(--panel); border: 1px solid var(--rim); overflow-x: auto; scrollbar-width: none; }
+:root[data-skin="glass"] .tab { border-radius: 999px; padding: 6px 13px; font-size: 13px; white-space: nowrap; color: var(--dim); transition: background-color .2s var(--ease), color .2s; }
+:root[data-skin="glass"] .tab.is-on { background: var(--raised); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgba(0, 0, 0, .08); }
+:root[data-skin="glass"] .page { animation: fade .3s var(--ease); }
+
+@media (max-width: 760px) {
+  :root[data-skin="glass"] .app, :root[data-skin="glass"] .app.is-collapsed { padding: 0; gap: 0; grid-template-columns: 1fr; }
+  :root[data-skin="glass"] .main { border-radius: 0; border: 0; }
+  :root[data-skin="glass"] .side { border-radius: 0 22px 22px 0; }
+  :root[data-skin="glass"] .settings-head { flex-direction: column; align-items: stretch; }
+}
+
+/* A dark wallpaper: light text on smoky glass (set by the window from the wallpaper's brightness). */
+:root[data-skin="glass"][data-wall="dark"] { --side: rgba(10, 10, 12, .30); --panel: rgba(10, 10, 12, .34); --raised: rgba(255, 255, 255, .14); --tint: rgba(10, 10, 12, .22); --user: rgba(255, 255, 255, .12); --rim: rgba(255, 255, 255, .16);
+  --text: #f4f3ef; --dim: #c9c7c0; --faint: #9a988f; --line: rgba(255, 255, 255, .10); --line-2: rgba(255, 255, 255, .18); color-scheme: dark; }
+:root[data-skin="glass"][data-wall="dark"] .new-chat { background: #f4f3ef; color: #141413; }
+:root[data-skin="glass"][data-wall="light"] { --tint: rgba(255, 255, 255, .18); }
+:root[data-skin="glass"][data-wall="dark"] .btn.go, :root[data-skin="glass"][data-wall="dark"] .btn { color: #141413; background: #f4f3ef; }
+:root[data-skin="glass"][data-wall="dark"] .btn.sm:not(.go) { color: var(--text); background: var(--raised); }
+
+/* ===== Deep space (2026-11-16). An original space scene drawn in CSS (no picture, nothing downloaded): a dark sky,
+   two soft nebulae and three layers of stars that drift slowly and twinkle. The glass sits on top, light text,
+   a periwinkle accent that glows. ===== */
+:root[data-skin="glass"], :root[data-skin="glass"][data-wall] {
+  --side: rgba(14, 16, 34, .34); --panel: rgba(20, 24, 52, .34); --raised: rgba(255, 255, 255, .12); --tint: rgba(8, 10, 24, .18);
+  --user: rgba(124, 140, 255, .16); --rim: rgba(180, 190, 255, .16);
+  --text: #eef0ff; --dim: #b8bde0; --faint: #8288b0; --line: rgba(190, 200, 255, .10); --line-2: rgba(190, 200, 255, .20);
+  --accent: #8c9bff; --accent-2: #b2a4ff; --accent-soft: rgba(140, 155, 255, .18); --accent-ink: #0b0d1f;
+  --ok: #6ee7b7; --warn: #fbbf77; --bad: #ff8fa3;
+  --glass: blur(26px) saturate(1.5);
+  color-scheme: dark;
+}
+:root[data-skin="glass"] body::before {
+  display: block !important; content: ""; position: fixed; inset: 0; z-index: -2; filter: none;
+  background:
+    radial-gradient(60% 50% at 78% 18%, rgba(124, 92, 255, .38), transparent 70%),
+    radial-gradient(55% 45% at 14% 82%, rgba(0, 170, 200, .28), transparent 70%),
+    radial-gradient(40% 35% at 55% 60%, rgba(255, 110, 180, .12), transparent 70%),
+    radial-gradient(120% 90% at 50% 40%, #0d1030, #04050f 75%) !important;
+  background-size: cover !important;
+  animation: nebula 40s ease-in-out infinite alternate;
+}
+:root[data-skin="glass"] body::after {
+  display: block !important; content: ""; position: fixed; inset: -50%; z-index: -1; pointer-events: none;
+  background-image:
+    radial-gradient(1px 1px at 20px 30px, #fff, transparent), radial-gradient(1px 1px at 120px 80px, rgba(255,255,255,.8), transparent),
+    radial-gradient(1.5px 1.5px at 60px 150px, #fff, transparent), radial-gradient(1px 1px at 170px 190px, rgba(200,210,255,.9), transparent),
+    radial-gradient(1px 1px at 90px 40px, rgba(255,255,255,.6), transparent), radial-gradient(2px 2px at 260px 120px, rgba(180,200,255,.9), transparent),
+    radial-gradient(1px 1px at 330px 260px, rgba(255,255,255,.7), transparent), radial-gradient(1.5px 1.5px at 410px 60px, #fff, transparent);
+  background-size: 200px 200px, 250px 250px, 300px 300px, 230px 230px, 170px 170px, 420px 420px, 380px 380px, 460px 460px;
+  animation: drift 160s linear infinite, twinkle 6s ease-in-out infinite alternate;
+  opacity: .85;
+}
+@keyframes drift { to { transform: translate3d(-200px, -120px, 0); } }
+@keyframes twinkle { from { opacity: .55; } to { opacity: .95; } }
+@keyframes nebula { to { filter: hue-rotate(18deg) saturate(1.15); } }
+:root[data-skin="glass"] .new-chat { background: linear-gradient(135deg, #8c9bff, #b2a4ff); color: #0b0d1f; box-shadow: 0 8px 24px -10px rgba(140, 155, 255, .8); }
+:root[data-skin="glass"] .send { background: linear-gradient(135deg, #8c9bff, #b2a4ff) !important; color: #0b0d1f !important; box-shadow: 0 0 18px -4px rgba(140, 155, 255, .8); }
+:root[data-skin="glass"] .orb { background: radial-gradient(circle at 32% 28%, #ffffff, #c9d0ff 25%, #7c8cff 55%, #3b2a8f 85%, #1a1446 100%) !important; }
+:root[data-skin="glass"] .hello .orb-lg { box-shadow: 0 0 60px -6px rgba(140, 155, 255, .75), 0 0 140px -20px rgba(178, 164, 255, .6) !important; }
+:root[data-skin="glass"] #greeting { text-shadow: 0 2px 24px rgba(10, 12, 40, .6); }
+:root[data-skin="glass"] .btn.go, :root[data-skin="glass"] .btn { background: linear-gradient(135deg, #8c9bff, #b2a4ff); color: #0b0d1f; border: 0; }
+:root[data-skin="glass"] .btn.sm:not(.go) { background: var(--raised); color: var(--text); border: 1px solid var(--rim); }
+:root[data-skin="glass"] .switch[aria-checked="true"] { background: linear-gradient(135deg, #8c9bff, #b2a4ff); }
+:root[data-skin="glass"] .badge.ok { background: rgba(110, 231, 183, .14); color: #6ee7b7; }
+:root[data-skin="glass"] .meter > i { background: linear-gradient(90deg, #8c9bff, #b2a4ff); }
+:root[data-skin="glass"] .tab.is-on { background: linear-gradient(135deg, rgba(140, 155, 255, .35), rgba(178, 164, 255, .3)); color: #fff; }
+
+/* recent chats: a dropdown under its label, closed until opened */
+:root[data-skin="glass"] .side-label { cursor: pointer; user-select: none; display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; margin: 10px 0 2px; border-radius: 8px; transition: background-color .15s; }
+:root[data-skin="glass"] .side-label:hover { background: var(--raised); color: var(--text); }
+:root[data-skin="glass"] .side-label::after { content: "›"; font-size: 15px; transition: transform .25s var(--ease); }
+:root[data-skin="glass"] .side.recent-open .side-label::after { transform: rotate(90deg); }
+:root[data-skin="glass"] .side .chats { display: block; max-height: 0; overflow: hidden; opacity: 0; transition: max-height .35s var(--ease), opacity .25s; flex: 0 1 auto; }
+:root[data-skin="glass"] .side.recent-open .chats { max-height: 60vh; overflow-y: auto; opacity: 1; }
+:root[data-skin="glass"] .side .chat-link { display: block; width: 100%; }
+:root[data-skin="glass"] .side .spacer-grow { flex: 1; }
+
+/* settings: grouped glass cards with clear rows */
+:root[data-skin="glass"] .page h2 { font-size: 30px; font-weight: 600; letter-spacing: -.02em; }
+:root[data-skin="glass"] .page h3 { color: var(--accent-2); margin-top: 28px; }
+:root[data-skin="glass"] .set { border-radius: 16px; padding: 14px 18px; margin-bottom: 8px; transition: background-color .2s, border-color .2s, transform .2s var(--ease); }
+:root[data-skin="glass"] .set:hover { background: var(--raised); border-color: rgba(180, 190, 255, .3); }
+:root[data-skin="glass"] .tile { border-radius: 18px; }
+:root[data-skin="glass"] .tile:hover { transform: translateY(-2px); border-color: rgba(180, 190, 255, .35); }
+:root[data-skin="glass"] .field input, :root[data-skin="glass"] .set select, :root[data-skin="glass"] .set input[type="text"] { background: rgba(255, 255, 255, .06); border: 1px solid var(--rim); color: var(--text); border-radius: 10px; }
+:root[data-skin="glass"] select option { background: #141735; color: #eef0ff; }
+@media (prefers-reduced-motion: reduce) { :root[data-skin="glass"] body::before, :root[data-skin="glass"] body::after { animation: none; } }
+:root[data-skin="glass"] .side .spacer-grow { order: 7; }
+
+/* ===== Frosted light (2026-11-16, from Michael's reference picture). A pale lavender-grey to sage wash, large
+   panes of milky frosted glass with a bright rim, thin wide type in charcoal, hairline dividers, and soft dark
+   orbs and clear glass droplets floating in the background. ===== */
+:root[data-skin="glass"], :root[data-skin="glass"][data-wall] {
+  --side: rgba(255, 255, 255, .34); --panel: rgba(255, 255, 255, .38); --raised: rgba(255, 255, 255, .62); --tint: rgba(255, 255, 255, .26);
+  --user: rgba(255, 255, 255, .55); --rim: rgba(255, 255, 255, .8);
+  --text: #23252b; --dim: #555a64; --faint: #8b909a; --line: rgba(35, 37, 43, .12); --line-2: rgba(35, 37, 43, .2);
+  --accent: #23252b; --accent-2: #23252b; --accent-soft: rgba(35, 37, 43, .08); --accent-ink: #fff;
+  --ok: #3f7d4e; --warn: #9a6a1c; --bad: #b53a3a;
+  --glass: blur(24px) saturate(1.15);
+  --serif: "Helvetica Neue", "Segoe UI Variable Display", "Segoe UI", Arial, sans-serif;
+  color-scheme: light;
+}
+:root[data-skin="glass"] body::before {
+  background: linear-gradient(115deg, #c9ccdc 0%, #e4e6ec 38%, #eef0f0 55%, #dfe7dc 80%, #cfdcc8 100%) !important;
+  animation: none !important;
+}
+:root[data-skin="glass"] body::after {
+  inset: 0 !important; opacity: 1 !important;
+  background-image:
+    radial-gradient(circle at 87% 22%, rgba(20, 20, 24, .85) 0, rgba(20, 20, 24, .45) 3.5%, transparent 8%),
+    radial-gradient(circle at 10% 82%, rgba(20, 20, 24, .8) 0, rgba(20, 20, 24, .4) 4%, transparent 9%),
+    radial-gradient(circle at 70% 14%, rgba(20, 20, 24, .5) 0, transparent 3.5%),
+    radial-gradient(circle at 8% 36%, rgba(255, 255, 255, .95) 0, rgba(235, 238, 245, .7) 4%, rgba(160, 165, 180, .35) 6.4%, transparent 7%),
+    radial-gradient(circle at 92% 64%, rgba(255, 255, 255, .95) 0, rgba(225, 235, 240, .7) 3.6%, rgba(150, 160, 175, .35) 5.8%, transparent 6.4%) !important;
+  background-size: 100% 100% !important;
+  filter: blur(6px);
+  animation: float 18s ease-in-out infinite alternate !important;
+}
+@keyframes float { to { transform: translate3d(0, -14px, 0); } }
+:root[data-skin="glass"] .side, :root[data-skin="glass"] .main, :root[data-skin="glass"] .composer, :root[data-skin="glass"] .item, :root[data-skin="glass"] .tile, :root[data-skin="glass"] .set, :root[data-skin="glass"] .card, :root[data-skin="glass"] .report, :root[data-skin="glass"] .plan, :root[data-skin="glass"] .tabs, :root[data-skin="glass"] .chip, :root[data-skin="glass"] .pill, :root[data-skin="glass"] .bubble {
+  border: 1px solid var(--rim) !important; box-shadow: 0 24px 60px -24px rgba(40, 45, 60, .28), inset 0 1px 0 rgba(255, 255, 255, .95) !important;
+}
+:root[data-skin="glass"] .side, :root[data-skin="glass"] .main { border-radius: 28px; }
+:root[data-skin="glass"] #greeting { font: 300 52px/1.05 var(--serif); letter-spacing: -.04em; text-shadow: none; color: #23252b; }
+:root[data-skin="glass"] .page h2 { font: 300 40px/1.1 var(--serif); letter-spacing: -.035em; }
+:root[data-skin="glass"] .page h3, :root[data-skin="glass"] .side-label { color: #23252b; font-weight: 400; letter-spacing: .12em; text-transform: uppercase; font-size: 11.5px; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+:root[data-skin="glass"] .hello .chips { border-top: 1px solid var(--line); padding-top: 22px; }
+:root[data-skin="glass"] .chip { text-transform: uppercase; letter-spacing: .08em; font-size: 12px; color: #23252b; background: rgba(255, 255, 255, .3); }
+:root[data-skin="glass"] .orb { background: radial-gradient(circle at 32% 26%, #ffffff 0, #f2f4f8 22%, #c7ccd8 58%, #8d94a6 88%, #6e7588 100%) !important; }
+:root[data-skin="glass"] .hello .orb-lg { box-shadow: 0 18px 36px -12px rgba(40, 45, 60, .45), inset 0 -6px 12px rgba(80, 88, 104, .25) !important; }
+:root[data-skin="glass"] .new-chat, :root[data-skin="glass"] .send, :root[data-skin="glass"] .btn, :root[data-skin="glass"] .btn.go { background: #23252b !important; color: #fff !important; box-shadow: 0 10px 24px -10px rgba(35, 37, 43, .55) !important; border: 0 !important; }
+:root[data-skin="glass"] .btn.sm:not(.go) { background: rgba(255, 255, 255, .5) !important; color: #23252b !important; border: 1px solid var(--rim) !important; box-shadow: none !important; }
+:root[data-skin="glass"] .send { border-radius: 50%; }
+:root[data-skin="glass"] .tab.is-on { background: #fff; color: #23252b; box-shadow: 0 2px 8px rgba(40, 45, 60, .12); }
+:root[data-skin="glass"] .switch[aria-checked="true"] { background: #23252b; }
+:root[data-skin="glass"] .meter > i { background: #23252b; }
+:root[data-skin="glass"] .field input, :root[data-skin="glass"] .set select, :root[data-skin="glass"] .set input[type="text"] { background: rgba(255, 255, 255, .5); color: #23252b; border: 1px solid var(--rim); }
+:root[data-skin="glass"] select option { background: #fff; color: #23252b; }
+:root[data-skin="glass"] .orb.is-busy::after { border-top-color: #23252b; }
+:root[data-skin="glass"] .shimmer::after { background-image: linear-gradient(90deg, #8b909a, #23252b, #8b909a); }
+
+/* Settings are the chat: no section tabs, no status line. */
+:root[data-skin="glass"] .settings-head, :root[data-skin="glass"] .status, :root[data-skin="glass"] .side-foot { display: none !important; }
+:root[data-skin="glass"] #view-settings .back { margin: 8px 0 6px; }
+
+/* ===== The orb is alive (2026-11-16). It always turns slowly: a glass bead with a swirling core and a spinning
+   ring of light. Listening to you: it lights up cyan and sends out ripples. Thinking: violet, the ring races.
+   Speaking back: it glows warm gold and pulses with the voice. No buttons: say "IMPEX" and it opens; say nothing
+   and it closes. ===== */
+:root[data-skin="glass"] #handsfree, :root[data-skin="glass"] #voice-close { display: none !important; }
+:root[data-skin="glass"] .orb { position: relative; isolation: isolate; overflow: visible;
+  background: radial-gradient(circle at 32% 26%, #ffffff 0, #eef1f8 20%, #b9c1d4 55%, #7d869c 85%, #5f677c 100%) !important;
+  animation: orb-float 6s ease-in-out infinite; transition: box-shadow .5s var(--ease), filter .5s; }
+:root[data-skin="glass"] .orb::before { content: ""; display: block !important; position: absolute; inset: 12%; border-radius: 50%; z-index: -1;
+  background: conic-gradient(from 0deg, rgba(255,255,255,0), rgba(140,170,255,.55), rgba(255,255,255,0) 40%, rgba(255,160,220,.45), rgba(255,255,255,0) 80%);
+  filter: blur(4px); mix-blend-mode: soft-light; animation: spin 7s linear infinite; }
+:root[data-skin="glass"] .orb::after { content: ""; display: block !important; position: absolute; inset: -14%; border-radius: 50%; border: 0 !important;
+  background: conic-gradient(from 0deg, transparent 0 62%, rgba(150,160,190,.0) 66%, rgba(150,160,190,.75) 92%, #fff 100%) !important;
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px)); mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px));
+  opacity: .9; animation: spin 4s linear infinite; }
+:root[data-skin="glass"] .orb-xs::after, :root[data-skin="glass"] .orb-xs::before { display: none !important; }
+@keyframes orb-float { 0%, 100% { transform: translateY(0) scale(1); } 50% { transform: translateY(-3px) scale(1.03); } }
+@keyframes orb-ripple { from { box-shadow: 0 0 0 0 var(--ripple), 0 0 40px 6px var(--glow); } to { box-shadow: 0 0 0 28px transparent, 0 0 60px 10px var(--glow); } }
+@keyframes orb-voice { 0%, 100% { transform: scale(1); } 25% { transform: scale(1.07); } 50% { transform: scale(.98); } 75% { transform: scale(1.05); } }
+@keyframes orb-think { 0%, 100% { filter: hue-rotate(0deg) brightness(1); } 50% { filter: hue-rotate(25deg) brightness(1.15); } }
+
+/* listening: cyan */
+:root[data-skin="glass"] .orb.is-listening { --glow: rgba(56, 214, 255, .75); --ripple: rgba(56, 214, 255, .55);
+  background: radial-gradient(circle at 32% 26%, #ffffff 0, #c9f5ff 22%, #38d6ff 55%, #0a7fb8 90%) !important;
+  animation: orb-ripple 1.3s ease-out infinite; }
+:root[data-skin="glass"] .orb.is-listening::after { background: conic-gradient(from 0deg, transparent 0 55%, rgba(56,214,255,.9) 90%, #fff 100%) !important; animation-duration: 1.6s; }
+/* thinking: violet */
+:root[data-skin="glass"] .orb.is-busy { box-shadow: 0 0 46px 6px rgba(150, 110, 255, .6) !important;
+  background: radial-gradient(circle at 32% 26%, #ffffff 0, #e2d6ff 22%, #9a7bff 58%, #4b2bb0 92%) !important;
+  animation: orb-think 1.6s ease-in-out infinite, orb-float 3s ease-in-out infinite; }
+:root[data-skin="glass"] .orb.is-busy::after { background: conic-gradient(from 0deg, transparent 0 50%, rgba(170,140,255,.95) 88%, #fff 100%) !important; animation-duration: .8s; }
+:root[data-skin="glass"] .orb.is-busy::before { animation-duration: 1.8s; }
+/* speaking: warm gold */
+:root[data-skin="glass"] .orb.is-speaking { box-shadow: 0 0 52px 10px rgba(255, 184, 77, .7) !important;
+  background: radial-gradient(circle at 32% 26%, #ffffff 0, #ffe9bf 22%, #ffb84d 58%, #c9711a 92%) !important;
+  animation: orb-voice .55s ease-in-out infinite; }
+:root[data-skin="glass"] .orb.is-speaking::after { background: conic-gradient(from 0deg, transparent 0 55%, rgba(255,200,110,.95) 90%, #fff 100%) !important; animation-duration: 1.2s; }
+
+/* the listening view: the big orb with its state, no close button, it fades away by itself */
+:root[data-skin="glass"] .voice { background: rgba(240, 242, 248, .35); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); animation: fade .3s var(--ease); }
+:root[data-skin="glass"] .voice .orb-xl { width: 180px; height: 180px; }
+:root[data-skin="glass"] .voice-state { font: 300 26px/1.2 var(--serif); letter-spacing: -.02em; color: var(--text); margin-top: 26px; }
+/* The orb keeps moving even with reduced motion: Michael asked for it. */
+
+
+/* The typeface: Space Grotesk (SIL Open Font License), served by IMPEX itself. Simple, geometric, a little futuristic. */
+@font-face { font-family: "Space Grotesk"; src: url("/font.woff2") format("woff2"); font-weight: 300 700; font-display: swap; }
+:root[data-skin="glass"] { --serif: "Space Grotesk", "Segoe UI", system-ui, sans-serif; --sans: "Space Grotesk", "Segoe UI", system-ui, sans-serif; }
+:root[data-skin="glass"] body, :root[data-skin="glass"] button, :root[data-skin="glass"] textarea, :root[data-skin="glass"] input, :root[data-skin="glass"] select { font-family: var(--sans); }
+:root[data-skin="glass"] #greeting { font-weight: 400; letter-spacing: -.035em; }

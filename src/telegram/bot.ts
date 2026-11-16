@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 // Telegram interface: IMPEX on your phone, on the same engine as the CLI (READ.md §8).
 // - Only allowlisted chat ids are served; strangers are told their chat id (for setup) and nothing else.
 // - One conversation per chat, persisted (data/telegram.json maps chat -> session); /new starts over.
@@ -27,6 +28,8 @@ export interface TelegramApi {
   sendMessage(chatId: number, text: string): Promise<void>;
   /** Download a file Michael sent (a voice note). */
   getFile?(fileId: string, signal?: AbortSignal): Promise<{ data: Buffer; path: string }>;
+  /** Send a voice note (OGG/Opus). */
+  sendVoice?(chatId: number, ogg: Buffer): Promise<void>;
 }
 
 export function createTelegramApi(token: string, fetchFn: typeof globalThis.fetch = globalThis.fetch): TelegramApi {
@@ -51,6 +54,19 @@ export function createTelegramApi(token: string, fetchFn: typeof globalThis.fetc
     getUpdates: (offset, timeoutSec, signal) => call<TgUpdate[]>("getUpdates", { offset, timeout: timeoutSec, allowed_updates: ["message"] }, signal),
     sendMessage: async (chatId, text) => {
       await call("sendMessage", { chat_id: chatId, text });
+    },
+    async sendVoice(chatId, ogg) {
+      const form = new FormData();
+      form.append("chat_id", String(chatId));
+      form.append("voice", new Blob([new Uint8Array(ogg)], { type: "audio/ogg" }), "impex.ogg");
+      let res: Response;
+      try {
+        res = await fetchFn(`https://api.telegram.org/bot${token}/sendVoice`, { method: "POST", body: form, signal: AbortSignal.timeout(60_000) });
+      } catch (e) {
+        throw new Error(scrub(`Telegram sendVoice request failed: ${e instanceof Error ? e.message : String(e)}`));
+      }
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; description?: string };
+      if (!data.ok) throw new Error(scrub(`Telegram sendVoice failed: ${data.description ?? `HTTP ${res.status}`}`));
     },
     async getFile(fileId, signal) {
       const info = await call<{ file_path?: string; file_size?: number }>("getFile", { file_id: fileId }, signal);
@@ -81,9 +97,37 @@ const FATAL = /unauthorized|not found|\b401\b|\b404\b/i; // bad token: retrying 
 
 export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> {
   const logErr = (event: string, e: unknown) => app.logger.error(event, { detail: e instanceof Error ? e.message : String(e) });
+  const spokenChats = new Set<number>();
+  const voiceTalk = new Map<number, number>(); // chat -> when Michael last spoke
+  const summaryTimer = setInterval(() => {
+    for (const [chat, at] of voiceTalk) {
+      if (Date.now() - at < 180_000) continue;
+      voiceTalk.delete(chat);
+      hub.onMessage(chat, "Michael has finished talking with you by voice notes. Write him a short summary of that voice conversation: what he asked, what you did and the results, decisions, anything still open, and every link or address that came up.");
+    }
+  }, 30_000);
+  summaryTimer.unref();
+  opts.signal.addEventListener("abort", () => clearInterval(summaryTimer), { once: true });
+  /** Speak a reply and send it as a voice note: the speech engine gives WAV, ffmpeg makes it OGG/Opus. */
+  async function speakTo(chat: number, text: string): Promise<void> {
+    const plain = text.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/https?:\/\/\S+/g, "the link").replace(/[*_#`>|]/g, "").slice(0, 900);
+    const { audio } = await app.voice.speak(plain, opts.signal);
+    await opts.api.sendVoice!(chat, await toOgg(audio));
+  }
   const hub = createChatHub<number>(app, {
     name: "telegram", signal: opts.signal, mapFile: path.join(app.config.dataDir, "telegram.json"),
-    sendOne: (chat, text) => opts.api.sendMessage(chat, text),
+    sendOne: async (chat, text) => {
+      // Michael spoke: the answer is spoken back as a voice note only; text only if speaking fails (ADR-0040).
+      if (spokenChats.delete(chat) && opts.api.sendVoice && app.voice.speechEngine()) {
+        try {
+          await speakTo(chat, text);
+          return;
+        } catch (e) {
+          logErr("telegram_voice_reply_failed", e);
+        }
+      }
+      await opts.api.sendMessage(chat, text);
+    },
   });
   const send = hub.send;
   const strangersTold = new Set<number>();
@@ -106,7 +150,9 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
       const type = mime ?? (file.path.endsWith(".oga") || file.path.endsWith(".ogg") ? "audio/ogg" : "audio/mpeg");
       const text = await app.voice.transcribe(file.data, type, opts.signal);
       if (!text) return void (await send(chat, "I could not make out any words in that recording."));
-      await send(chat, `Heard: ${text}`);
+      if (!(opts.api.sendVoice && app.voice.speechEngine())) await send(chat, `Heard: ${text}`);
+      spokenChats.add(chat);
+      voiceTalk.set(chat, Date.now());
       hub.onMessage(chat, text);
     } catch (e) {
       logErr("telegram_voice_failed", e);
@@ -169,4 +215,15 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
   await hub.idle();
   await scheduleRun;
   leave?.();
+}
+
+function toOgg(audio: Buffer): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const ff = spawn("ffmpeg", ["-loglevel", "error", "-i", "pipe:0", "-c:a", "libopus", "-b:a", "32k", "-f", "ogg", "pipe:1"], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+    const out: Buffer[] = [];
+    ff.stdout.on("data", (c: Buffer) => out.push(c));
+    ff.on("error", reject);
+    ff.on("close", (code) => (code === 0 && out.length ? resolve(Buffer.concat(out)) : reject(new Error(`ffmpeg exit ${code}`))));
+    ff.stdin.end(audio);
+  });
 }

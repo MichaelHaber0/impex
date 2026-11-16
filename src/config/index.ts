@@ -24,6 +24,8 @@ export interface Config {
     whatsapp?: { token: string; phoneNumberId: string; appSecret: string; verifyToken: string };
     /** Key for the custom OpenAI-compatible provider; a local server needs none. */
     customApiKey?: string;
+    /** OpenAI, for ask_chatgpt (ADR-0041). */
+    openaiApiKey?: string;
     /** Twilio account for outbound SMS (ADR-0020). */
     twilio?: { accountSid: string; authToken: string };
     elevenLabsApiKey?: string;
@@ -40,6 +42,8 @@ export interface Config {
   switchAt: number;
   /** Michael's calendar as a private iCal address (IMPEX_CALENDAR_ICS). */
   calendarIcs?: string;
+  /** A private ntfy topic: free push notifications to Michael's phone (IMPEX_NTFY_TOPIC). */
+  ntfyTopic?: string;
   /** When every model is at its limit, how long one model call may wait for the first to free up (IMPEX_MAX_WAIT_MIN, default 15). */
   maxWaitMs: number;
   /** The order in which the free providers are tried (IMPEX_MODEL_ORDER); Claude is always first while it has budget. */
@@ -127,6 +131,7 @@ const FIELDS = {
   IMPEX_STT_MODEL: { schema: z.string().min(1).max(100), expected: "a speech-to-text model id" },
   IMPEX_TTS_MODEL: { schema: z.string().min(1).max(100), expected: "a text-to-speech model id" },
   IMPEX_CALENDAR_ICS: { schema: z.string().regex(/^https:\/\/\S+$/), expected: "your calendar's private iCal (https) address" },
+  IMPEX_NTFY_TOPIC: { schema: z.string().regex(/^[\w-]{12,64}$/), expected: "a long random topic name (letters, digits, - and _)" },
   IMPEX_KEYLESS: { schema: z.enum(["on", "off"]), expected: "on | off" },
   IMPEX_DISCOVER: { schema: z.enum(["on", "off"]), expected: "on | off" },
   IMPEX_SWITCH_AT: { schema: int(50, 100), expected: "an integer from 50 to 100 (percent)" },
@@ -151,6 +156,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const problems: string[] = [];
   const anthropicApiKey = cleanKey(env.ANTHROPIC_API_KEY);
   const groqApiKey = cleanKey(env.GROQ_API_KEY);
+  const openaiApiKey = cleanKey(env.OPENAI_API_KEY);
 
   // A free provider is on when its key is there; Ollama (no key) when a model is named for it.
   // The keyless ones (open endpoints, ADR-0028) are on unless Michael switched them off.
@@ -232,6 +238,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const maxWaitMs = read("IMPEX_MAX_WAIT_MIN", 15) * 60_000;
   const switchAt = read("IMPEX_SWITCH_AT", 90) / 100;
   const calendarIcs = read("IMPEX_CALENDAR_ICS", "");
+  const ntfyTopic = read("IMPEX_NTFY_TOPIC", "");
   const maxTimeMs = read("IMPEX_TASK_TIMEOUT_MS", 1_800_000);
   const maxCostUsd = read("IMPEX_TASK_BUDGET_USD", 0.5);
   const customUrl = read("IMPEX_CUSTOM_BASE_URL", "");
@@ -296,6 +303,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     secrets.whatsapp = Object.freeze({ token: wa.token, phoneNumberId: wa.phoneNumberId, appSecret: wa.appSecret, verifyToken: wa.verifyToken });
   }
   if (customApiKey) secrets.customApiKey = customApiKey;
+  if (openaiApiKey) secrets.openaiApiKey = openaiApiKey;
   if (elevenLabsApiKey) secrets.elevenLabsApiKey = elevenLabsApiKey;
   if (twilioSid && twilioToken) secrets.twilio = Object.freeze({ accountSid: twilioSid, authToken: twilioToken });
   if (gmailClientId && gmailClientSecret) {
@@ -329,6 +337,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     maxWaitMs,
     switchAt,
     ...(calendarIcs ? { calendarIcs } : {}),
+    ...(ntfyTopic ? { ntfyTopic } : {}),
     // Whatever Michael listed comes first, in his order; the rest follow in the default order.
     modelOrder: Object.freeze([...modelOrder, ...DEFAULT_ORDER.filter((id) => !modelOrder.includes(id))]) as string[],
     desktopNotify,
