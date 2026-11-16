@@ -117,7 +117,7 @@ test("non-text messages get a short explanation", async () => {
   try {
     await s.post(message({ type: "image" }));
     await settle(() => s.sent.length > 0);
-    assert.deepEqual(s.sent, [{ to: ME, text: "I can only read text messages for now." }]);
+    assert.deepEqual(s.sent, [{ to: ME, text: "I can't open that kind of message. Send text, a voice note, a photo or a file." }]);
   } finally {
     await s.stop();
   }

@@ -20,6 +20,10 @@ export interface TgUpdate {
     /** A voice note or an audio file: transcribed when speech-to-text is available (ADR-0022). */
     voice?: { file_id: string; duration?: number; mime_type?: string };
     audio?: { file_id: string; duration?: number; mime_type?: string };
+    caption?: string;
+    photo?: Array<{ file_id: string; width: number; height: number; file_size?: number }>;
+    document?: { file_id: string; file_name?: string; mime_type?: string; file_size?: number };
+    video?: { file_id: string; file_name?: string; mime_type?: string };
   };
 }
 
@@ -30,6 +34,12 @@ export interface TelegramApi {
   getFile?(fileId: string, signal?: AbortSignal): Promise<{ data: Buffer; path: string }>;
   /** Send a voice note (OGG/Opus). */
   sendVoice?(chatId: number, ogg: Buffer): Promise<void>;
+  /** Send a picture or document from this computer. */
+  sendFile?(chatId: number, file: string, caption?: string): Promise<void>;
+  /** Show "typing..." for a few seconds. */
+  typing?(chatId: number): Promise<void>;
+  /** The command menu shown next to the message box. */
+  setCommands?(): Promise<void>;
 }
 
 export function createTelegramApi(token: string, fetchFn: typeof globalThis.fetch = globalThis.fetch): TelegramApi {
@@ -67,6 +77,35 @@ export function createTelegramApi(token: string, fetchFn: typeof globalThis.fetc
       }
       const data = (await res.json().catch(() => ({}))) as { ok?: boolean; description?: string };
       if (!data.ok) throw new Error(scrub(`Telegram sendVoice failed: ${data.description ?? `HTTP ${res.status}`}`));
+    },
+    async sendFile(chatId, file, caption) {
+      const fsm = await import("node:fs");
+      const data = fsm.readFileSync(file);
+      const photo = /\.(png|jpe?g|webp)$/i.test(file) && data.length < 10 * 1024 * 1024;
+      const form = new FormData();
+      form.append("chat_id", String(chatId));
+      if (caption) form.append("caption", caption.slice(0, 1000));
+      form.append(photo ? "photo" : "document", new Blob([new Uint8Array(data)]), path.basename(file));
+      let res: Response;
+      try {
+        res = await fetchFn(`https://api.telegram.org/bot${token}/${photo ? "sendPhoto" : "sendDocument"}`, { method: "POST", body: form, signal: AbortSignal.timeout(120_000) });
+      } catch (e) {
+        throw new Error(scrub(`Telegram file send failed: ${e instanceof Error ? e.message : String(e)}`));
+      }
+      const out = (await res.json().catch(() => ({}))) as { ok?: boolean; description?: string };
+      if (!out.ok) throw new Error(scrub(`Telegram file send failed: ${out.description ?? `HTTP ${res.status}`}`));
+    },
+    typing: async (chatId) => {
+      await call("sendChatAction", { chat_id: chatId, action: "typing" });
+    },
+    setCommands: async () => {
+      await call("setMyCommands", { commands: [
+        { command: "new", description: "Start a fresh conversation" },
+        { command: "chats", description: "Recent conversations" },
+        { command: "stop", description: "Stop what IMPEX is doing" },
+        { command: "restart", description: "Restart IMPEX" },
+        { command: "help", description: "What IMPEX can do here" },
+      ] });
     },
     async getFile(fileId, signal) {
       const info = await call<{ file_path?: string; file_size?: number }>("getFile", { file_id: fileId }, signal);
@@ -128,7 +167,32 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
       }
       await opts.api.sendMessage(chat, text);
     },
+    ...(opts.api.sendFile ? { sendFile: (chat: number, file: string, caption?: string) => opts.api.sendFile!(chat, file, caption) } : {}),
+    ...(opts.api.typing ? { typing: (chat: number) => opts.api.typing!(chat) } : {}),
   });
+  void opts.api.setCommands?.().catch((e) => logErr("telegram_commands_failed", e));
+  const inbox = path.join(path.resolve("workspace"), "inbox");
+  /** A photo is shown to the model; any other file is saved to workspace/inbox and its path handed to IMPEX. */
+  async function received(chat: number, m: NonNullable<TgUpdate["message"]>): Promise<void> {
+    try {
+      const fsm = await import("node:fs");
+      const photo = m.photo?.length ? m.photo[m.photo.length - 1]! : undefined;
+      const doc = m.document ?? m.video;
+      const fileId = photo?.file_id ?? doc!.file_id;
+      const file = await opts.api.getFile!(fileId, opts.signal);
+      const mime = photo ? "image/jpeg" : (doc?.mime_type ?? "");
+      fsm.mkdirSync(inbox, { recursive: true });
+      const name = (doc && "file_name" in doc && doc.file_name ? doc.file_name : path.basename(file.path)).replace(/[^\w.\- ]/g, "_");
+      const saved = path.join(inbox, `${Date.now().toString(36)}-${name}`);
+      fsm.writeFileSync(saved, file.data);
+      const image = /^image\/(png|jpeg|webp|gif)$/.test(mime) && file.data.length < 5 * 1024 * 1024
+        ? { mediaType: mime as "image/png" | "image/jpeg" | "image/webp" | "image/gif", data: file.data.toString("base64") } : undefined;
+      hub.onMessage(chat, m.caption?.trim() ?? "", { ...(image ? { images: [image] } : {}), files: [saved] });
+    } catch (e) {
+      logErr("telegram_file_failed", e);
+      await send(chat, `I could not get that file: ${app.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200)}`);
+    }
+  }
   const send = hub.send;
   const strangersTold = new Set<number>();
 
@@ -206,7 +270,8 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
       if (!text) {
         const sound = m.voice ?? m.audio;
         if (sound && opts.api.getFile && app.voice.canTranscribe()) void heard(chat, sound.file_id, sound.mime_type);
-        else void send(chat, sound ? "I cannot listen to voice messages in this setup (speech-to-text needs GROQ_API_KEY). Please type it." : "I can only read text and voice messages for now.");
+        else if ((m.photo?.length || m.document || m.video) && opts.api.getFile) void received(chat, m);
+        else void send(chat, sound ? "I cannot listen to voice messages in this setup (speech-to-text needs GROQ_API_KEY). Please type it." : "I can't open that kind of message. Send text, a voice note, a photo or a file.");
         continue;
       }
       hub.onMessage(chat, text);

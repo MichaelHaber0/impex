@@ -2,6 +2,8 @@
 // messages handled in order, /start and /new, and approvals asked in the chat ("Reply yes or no").
 // Interfaces only receive messages, check who is allowed, and send text.
 import fs from "node:fs";
+import path from "node:path";
+import type { ImagePart } from "../models/types.ts";
 import type { App } from "../app.ts";
 import { formatError } from "../cli/commands.ts";
 import type { ApprovalRequest } from "../orchestrator.ts";
@@ -16,11 +18,46 @@ export interface ChatHubOptions<K extends string | number> {
   name: string;
   maxLength?: number;
   approvalTimeoutMs?: number;
+  /** Send a file IMPEX made or found (a picture, a document) into the chat. */
+  sendFile?: (chat: K, file: string, caption?: string) => Promise<void>;
+  /** Show "typing..." while IMPEX works (repeated every few seconds). */
+  typing?: (chat: K) => Promise<void>;
+}
+
+/** What came with a message besides its text. */
+export interface Attachments {
+  images?: ImagePart[];
+  /** Files Michael sent, already saved on this computer. */
+  files?: string[];
+}
+
+const HELP = [
+  "IMPEX here: everything the window does works in this chat.",
+  "Send text, voice notes, photos (I can see them) or files (I save and use them).",
+  "/new  start a fresh conversation",
+  "/chats  your recent conversations; /switch 2 to continue one",
+  "/stop  stop what I'm doing now",
+  "/restart  restart IMPEX",
+  "/help  this list",
+].join("\n");
+
+const SENDABLE = /\.(png|jpe?g|gif|webp|pdf|docx?|xlsx?|pptx?|csv|txt|md|zip|mp3|wav|ogg|mp4|html?|json|ics)$/i;
+/** Files a reply points at that exist on this computer: sent along so Michael gets them, not just their path. */
+export function filesIn(text: string, exists: (p: string) => boolean = fs.existsSync): string[] {
+  const found = new Set<string>();
+  for (const m of text.matchAll(/(?:[A-Za-z]:[\\/]|\/)(?:[^\s"'<>|*?`()\[\]]+[\\/])*[^\s"'<>|*?`()\[\]]+/g)) {
+    const p = m[0].replace(/[.,;:!]+$/, "");
+    // Never IMPEX's own state or anything that looks like a secret, even though the chat is Michael's own.
+    if (/[\\/]data[\\/](?!screenshots[\\/])|[\\/](\.git|node_modules)[\\/]|key|secret|token|credential|password|\.env/i.test(p.replace(/^.*impex-core/i, "")) && /impex-core/i.test(p)) continue;
+    if (/(secret|token|credential|password|\.env)/i.test(path.basename(p))) continue;
+    if (SENDABLE.test(p) && exists(p)) found.add(path.normalize(p));
+  }
+  return [...found].slice(0, 5);
 }
 
 export interface ChatHub<K extends string | number> {
   /** A message from an allowed chat. */
-  onMessage(chat: K, text: string): void;
+  onMessage(chat: K, text: string, attachments?: Attachments): void;
   send(chat: K, text: string): Promise<void>;
   askApproval(chat: K, req: ApprovalRequest): Promise<boolean>;
   /** Resolves when every chat's queue is done. */
@@ -43,8 +80,11 @@ export function splitMessage(text: string, limit = 4096): string[] {
   return parts.length ? parts : ["(empty reply)"];
 }
 
+interface Item { text: string; attachments?: Attachments }
 interface ChatState {
-  inbox: string[];
+  inbox: Item[];
+  /** Stops the task now running (/stop). */
+  abort: AbortController | undefined;
   waiter: ((text: string) => void) | undefined;
   running: Promise<void> | undefined;
   approvals: Promise<unknown>; // tail of this chat's approval questions
@@ -79,7 +119,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
   const chats = new Map<K, ChatState>();
   const stateOf = (chat: K): ChatState => {
     let s = chats.get(chat);
-    if (!s) chats.set(chat, (s = { inbox: [], waiter: undefined, running: undefined, approvals: Promise.resolve() }));
+    if (!s) chats.set(chat, (s = { inbox: [], abort: undefined, waiter: undefined, running: undefined, approvals: Promise.resolve() }));
     return s;
   };
 
@@ -121,13 +161,31 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     return answer;
   }
 
-  async function process(chat: K, text: string): Promise<void> {
-    if (text === "/start") return send(chat, "IMPEX here. Send me anything. /new starts a fresh conversation.");
+  async function process(chat: K, item: Item): Promise<void> {
+    const { text, attachments } = item;
+    const cmd = text.trim().toLowerCase();
+    if (cmd === "/start" || cmd === "/help") return send(chat, HELP);
     const key = String(chat);
-    if (text === "/new") {
+    if (cmd === "/new") {
       delete sessionOf[key];
       saveMap();
       return send(chat, "Started a new conversation.");
+    }
+    if (cmd === "/chats") {
+      const list = app.sessions.list(10);
+      return send(chat, list.length ? `Recent conversations (reply /switch N):\n${list.map((s, n) => `${n + 1}. ${s.title || "(untitled)"}  ·  ${s.updatedAt.slice(0, 10)}${s.id === sessionOf[key] ? "  (this one)" : ""}`).join("\n")}` : "No conversations yet.");
+    }
+    const sw = /^\/switch\s+(\d+)$/.exec(cmd);
+    if (sw) {
+      const s = app.sessions.list(10)[Number(sw[1]) - 1];
+      if (!s) return send(chat, "No conversation with that number. Send /chats to see them.");
+      sessionOf[key] = s.id;
+      saveMap();
+      return send(chat, `Continuing "${s.title || "(untitled)"}".`);
+    }
+    if (cmd === "/restart") {
+      const started = app.restart("Restarted from chat.");
+      return send(chat, started ? "Restarting IMPEX. I'll be back in about 20 seconds." : "IMPEX cannot restart itself in this mode.");
     }
     const id = sessionOf[key];
     const existing = id ? app.sessions.load(id) : undefined;
@@ -136,22 +194,44 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       sessionOf[key] = session.id;
       saveMap();
     }
+    const state = stateOf(chat);
+    const stop = new AbortController();
+    state.abort = stop;
+    const typing = opts.typing ? setInterval(() => void opts.typing!(chat).catch(() => {}), 4500) : undefined;
+    void opts.typing?.(chat).catch(() => {});
+    const files = attachments?.files?.length ? `\n\n(Michael sent ${attachments.files.length === 1 ? "a file" : "files"}, saved at: ${attachments.files.join(", ")})` : "";
     try {
-      const reply = await app.orchestrator.handle(session, text, { signal: opts.signal, approve: (req) => askApproval(chat, req) });
+      const reply = await app.orchestrator.handle(session, (text || (attachments?.images?.length ? "(a picture)" : "(a file)")) + files, {
+        signal: AbortSignal.any([opts.signal, stop.signal]),
+        approve: (req) => askApproval(chat, req),
+        ...(attachments?.images?.length ? { images: attachments.images } : {}),
+      });
       const notices = reply.notices.map((n) => `! ${n}`).join("\n");
-      await send(chat, [reply.text, notices].filter(Boolean).join("\n\n") || "(no reply)");
+      const body = [reply.text, notices].filter(Boolean).join("\n\n") || "(no reply)";
+      await send(chat, body);
+      if (opts.sendFile) for (const f of filesIn(reply.text)) await opts.sendFile(chat, f).catch((e) => logErr("file_send_failed", e));
     } catch (e) {
-      await send(chat, app.logger.redact(formatError(e)));
+      await send(chat, stop.signal.aborted ? "Stopped." : app.logger.redact(formatError(e)));
+    } finally {
+      if (typing) clearInterval(typing);
+      state.abort = undefined;
     }
   }
 
   return {
     send,
     askApproval,
-    onMessage(chat, text) {
+    onMessage(chat, text, attachments) {
       const state = stateOf(chat);
-      if (state.waiter) return state.waiter(text); // answer to the approval question just asked
-      state.inbox.push(text);
+      if (text.trim().toLowerCase() === "/stop") {
+        state.inbox.length = 0;
+        if (state.waiter) state.waiter("no");
+        if (state.abort) state.abort.abort();
+        else void send(chat, "Nothing is running.");
+        return;
+      }
+      if (state.waiter && !attachments) return state.waiter(text); // answer to the approval question just asked
+      state.inbox.push({ text, ...(attachments ? { attachments } : {}) });
       if (state.running) return; // the running loop picks it up next
       const s = state;
       s.running = (async () => {

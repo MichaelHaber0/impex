@@ -14,12 +14,52 @@ import type { ApprovalRequest } from "../orchestrator.ts";
 
 export interface WhatsAppApi {
   sendText(to: string, text: string): Promise<void>;
+  /** Download a picture, voice note or file Michael sent (by its media id). */
+  getMedia?(id: string): Promise<{ data: Buffer; mime: string }>;
+  /** Send a picture or document from this computer. */
+  sendFile?(to: string, file: string, caption?: string): Promise<void>;
 }
 
 export function createWhatsAppApi(o: { token: string; phoneNumberId: string; version: string; fetch?: typeof globalThis.fetch }): WhatsAppApi {
   const fetchFn = o.fetch ?? globalThis.fetch;
   const scrub = (s: string) => s.split(o.token).join("[REDACTED]");
+  const graph = `https://graph.facebook.com/${o.version}`;
+  const auth = { authorization: `Bearer ${o.token}` };
+  const check = async (res: Response, what: string) => {
+    if (res.ok) return;
+    const data = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
+    throw new Error(scrub(`WhatsApp ${what} failed: HTTP ${res.status}${data.error?.message ? ` ${data.error.message}` : ""}`));
+  };
   return {
+    async getMedia(id) {
+      const meta = await fetchFn(`${graph}/${encodeURIComponent(id)}`, { headers: auth });
+      await check(meta, "media lookup");
+      const info = (await meta.json()) as { url?: string; mime_type?: string; file_size?: number };
+      if (!info.url) throw new Error("WhatsApp gave no address for that file.");
+      if ((info.file_size ?? 0) > 25 * 1024 * 1024) throw new Error("That file is larger than 25 MB.");
+      const res = await fetchFn(info.url, { headers: auth });
+      await check(res, "media download");
+      return { data: Buffer.from(await res.arrayBuffer()), mime: info.mime_type ?? "application/octet-stream" };
+    },
+    async sendFile(to, file, caption) {
+      const fsm = await import("node:fs");
+      const data = fsm.readFileSync(file);
+      const image = /\.(png|jpe?g)$/i.test(file) && data.length < 5 * 1024 * 1024;
+      const mime = image ? (/\.png$/i.test(file) ? "image/png" : "image/jpeg") : "application/octet-stream";
+      const form = new FormData();
+      form.append("messaging_product", "whatsapp");
+      form.append("type", mime);
+      form.append("file", new Blob([new Uint8Array(data)], { type: mime }), path.basename(file));
+      const up = await fetchFn(`${graph}/${encodeURIComponent(o.phoneNumberId)}/media`, { method: "POST", headers: auth, body: form });
+      await check(up, "upload");
+      const { id } = (await up.json()) as { id: string };
+      const media = { id, ...(caption ? { caption: caption.slice(0, 1000) } : {}), ...(image ? {} : { filename: path.basename(file) }) };
+      const res = await fetchFn(`${graph}/${encodeURIComponent(o.phoneNumberId)}/messages`, {
+        method: "POST", headers: { ...auth, "content-type": "application/json" },
+        body: JSON.stringify({ messaging_product: "whatsapp", to, type: image ? "image" : "document", [image ? "image" : "document"]: media }),
+      });
+      await check(res, "file send");
+    },
     async sendText(to, text) {
       let res: Response;
       try {
@@ -71,14 +111,39 @@ function sameText(a: string, b: string): boolean {
   return x.length === y.length && timingSafeEqual(x, y);
 }
 
-interface WaMessage { from?: string; id?: string; type?: string; text?: { body?: string } }
+interface WaMedia { id?: string; mime_type?: string; caption?: string; filename?: string }
+interface WaMessage { from?: string; id?: string; type?: string; text?: { body?: string }; image?: WaMedia; document?: WaMedia; audio?: WaMedia; video?: WaMedia }
 interface WaPayload { entry?: Array<{ changes?: Array<{ value?: { metadata?: { phone_number_id?: string }; messages?: WaMessage[] } }> }> }
 
 export async function startWhatsApp(app: App, opts: WhatsAppOptions): Promise<WhatsAppServer> {
   const hub = createChatHub<string>(app, {
     name: "whatsapp", signal: opts.signal, mapFile: path.join(app.config.dataDir, "whatsapp.json"),
     sendOne: (to, text) => opts.api.sendText(to, text),
+    ...(opts.api.sendFile ? { sendFile: (to: string, file: string, caption?: string) => opts.api.sendFile!(to, file, caption) } : {}),
   });
+  /** A voice note becomes text; a photo is shown to the model; any other file is saved to workspace/inbox. */
+  async function received(from: string, m: WaMessage): Promise<void> {
+    const media = m.image ?? m.document ?? m.audio ?? m.video;
+    try {
+      const { data, mime } = await opts.api.getMedia!(media!.id!);
+      if (m.type === "audio") {
+        if (!app.voice.canTranscribe()) return void (await hub.send(from, "I cannot listen to voice notes in this setup. Please type it."));
+        const text = await app.voice.transcribe(data, mime.split(";")[0]!, opts.signal);
+        return text ? hub.onMessage(from, text) : void (await hub.send(from, "I could not make out any words in that recording."));
+      }
+      const fsm = await import("node:fs");
+      const inbox = path.join(path.resolve("workspace"), "inbox");
+      fsm.mkdirSync(inbox, { recursive: true });
+      const ext = mime.split("/")[1]?.split(";")[0]?.replace("jpeg", "jpg") ?? "bin";
+      const saved = path.join(inbox, `${Date.now().toString(36)}-${(media!.filename ?? `file.${ext}`).replace(/[^\w.\- ]/g, "_")}`);
+      fsm.writeFileSync(saved, data);
+      const image = /^image\/(png|jpeg|webp)$/.test(mime) && data.length < 5 * 1024 * 1024 ? { mediaType: mime as "image/png" | "image/jpeg" | "image/webp", data: data.toString("base64") } : undefined;
+      hub.onMessage(from, media!.caption?.trim() ?? "", { ...(image ? { images: [image] } : {}), files: [saved] });
+    } catch (e) {
+      app.logger.warn("whatsapp_media_failed", { detail: e instanceof Error ? e.message : String(e) });
+      await hub.send(from, "I could not get that file. Please try again.");
+    }
+  }
   const seen = new Set<string>(); // Meta redelivers webhooks; handle each message id once
 
   function handle(payload: WaPayload): void {
@@ -96,7 +161,8 @@ export async function startWhatsApp(app: App, opts: WhatsAppOptions): Promise<Wh
           }
           const text = m.type === "text" ? m.text?.body?.trim() : undefined;
           if (!text) {
-            void hub.send(m.from, "I can only read text messages for now.");
+            if ((m.image ?? m.document ?? m.audio ?? m.video)?.id && opts.api.getMedia) void received(m.from, m);
+            else void hub.send(m.from, "I can't open that kind of message. Send text, a voice note, a photo or a file.");
             continue;
           }
           hub.onMessage(m.from, text);
