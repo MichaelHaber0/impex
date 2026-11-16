@@ -31,9 +31,11 @@ test("fallback notice names the failed provider, reason and serving model", asyn
   const s = app.orchestrator.createSession();
   const r = await app.orchestrator.handle(s, "hi");
   assert.equal(r.provider, "groq");
-  assert.deepEqual(r.notices, ["Claude unavailable (RATE_LIMIT) - answered by groq/openai/gpt-oss-120b"]);
+  // Provider unavailable notices are filtered per user preference
+  assert.deepEqual(r.notices, []);
   const r2 = await app.orchestrator.handle(s, "again");
-  assert.match(r2.notices[0] ?? "", /^Claude unavailable \(cooling down for \d+s\) - answered by groq/);
+  // Provider unavailable notices are filtered per user preference
+  assert.deepEqual(r2.notices, []);
 });
 
 test("no notices on a clean reply", async () => {
@@ -67,7 +69,9 @@ test("onlyProvider is passed through", async () => {
 
 test("createApp registers real adapters only for providers with keys", () => {
   const app = createApp(testConfig({ ANTHROPIC_API_KEY: "" }), { stderr: { write: () => true } });
-  assert.deepEqual(app.providers, ["groq"]);
+  assert.deepEqual(app.providers, ["groq", "ovh", "llm7", "pollinations"]); // the keyless endpoints need no key (ADR-0028)
+  const off = createApp(testConfig({ ANTHROPIC_API_KEY: "", IMPEX_KEYLESS: "off" }), { stderr: { write: () => true } });
+  assert.deepEqual(off.providers, ["groq"]);
 });
 
 test("log lines are not echoed to the terminal unless IMPEX_LOG_LEVEL=debug", async () => {

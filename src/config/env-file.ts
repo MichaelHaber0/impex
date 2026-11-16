@@ -10,6 +10,9 @@ function decode(buf: Buffer): string {
   return buf.toString("utf8");
 }
 
+/** Names this process took from .env or the key store, not from its real environment: a restarted IMPEX reads those files afresh (ADR-0029). */
+export const LOADED_FROM_FILES = new Set<string>();
+
 /**
  * Load variables from a .env file into `env`. Variables already set (e.g. in the shell) win.
  * Returns false when the file does not exist.
@@ -18,7 +21,10 @@ export function loadEnvFile(file: string, env: Record<string, string | undefined
   if (!fs.existsSync(file)) return false;
   const parsed = parseEnv(decode(fs.readFileSync(file)));
   for (const [key, value] of Object.entries(parsed)) {
-    if (env[key] === undefined && value !== undefined) env[key] = value;
+    if (env[key] === undefined && value !== undefined) {
+      env[key] = value;
+      if (env === process.env) LOADED_FROM_FILES.add(key);
+    }
   }
   return true;
 }

@@ -1,0 +1,60 @@
+// The desktop inbox (ADR-0020): everything IMPEX says on its own initiative (scheduled results, goal reports,
+// notify_michael) is kept here, so the chat window can show it whether or not a phone channel is set up.
+// Stored in data/inbox.json; ids only ever grow, so a window asks for "everything after the last one I showed".
+import fs from "node:fs";
+import path from "node:path";
+
+export type InboxKind = "message" | "result" | "alert";
+
+export interface InboxItem {
+  id: number;
+  ts: string;
+  kind: InboxKind;
+  title?: string;
+  text: string;
+  /** The conversation this came from, so Michael can open it and reply. */
+  session?: string;
+}
+
+export interface Inbox {
+  add(item: { kind: InboxKind; text: string; title?: string; session?: string }): InboxItem;
+  /** Items with an id greater than `id`, oldest first. */
+  after(id: number, limit?: number): InboxItem[];
+  latestId(): number;
+}
+
+const KEEP = 200;
+const MAX_TEXT = 20_000;
+
+export function createInbox(file: string, now: () => number = Date.now): Inbox {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  let items: InboxItem[] = [];
+  let last = 0;
+  try {
+    const data = JSON.parse(fs.readFileSync(file, "utf8")) as { last?: number; items?: InboxItem[] };
+    if (Array.isArray(data.items)) items = data.items.filter((i) => i && typeof i.id === "number" && typeof i.text === "string");
+    last = Math.max(Number(data.last) || 0, ...items.map((i) => i.id));
+  } catch {
+    // missing or unreadable: start empty
+  }
+  const persist = () => {
+    const tmp = `${file}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify({ last, items }), "utf8");
+    fs.renameSync(tmp, file);
+  };
+  return {
+    add({ kind, text, title, session }) {
+      const item: InboxItem = {
+        id: ++last, ts: new Date(now()).toISOString(), kind, text: text.slice(0, MAX_TEXT),
+        ...(title ? { title: title.slice(0, 200) } : {}),
+        ...(session ? { session } : {}),
+      };
+      items.push(item);
+      items = items.slice(-KEEP);
+      persist();
+      return item;
+    },
+    after: (id, limit = 50) => items.filter((i) => i.id > id).slice(-limit),
+    latestId: () => last,
+  };
+}

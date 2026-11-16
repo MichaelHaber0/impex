@@ -16,7 +16,14 @@ export interface McpServerConfig {
   allowedTools?: string[];
   readOnlyTools?: string[];
   reversibleTools?: string[];
+  /** Tools load on demand; the text describes the group (ADR-0019). */
+  deferred?: string;
   trustAnnotations?: boolean;
+  /**
+   * Sites whose pages are not treated as untrusted text (ADR-0030): a result that shows only pages on these
+   * hosts does not taint the task. For a browser server: the sign-in and key pages of services Michael uses.
+   */
+  trustedHosts?: string[];
   /** ${VAR}s in env that were not set; the server is not started. */
   missingEnv?: string[];
 }

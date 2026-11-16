@@ -128,7 +128,8 @@ test("auto: the model and effort step down as today's budget is used, ending on 
   assert.deepEqual(anthropic.calls.map((c) => [c.model.id, c.effort]), [["claude-opus-5-5", "medium"], ["claude-sonnet-5-5", "medium"], ["claude-haiku-5-5", "low"]]);
   assert.equal(last.provider, "groq");
   assert.equal(groq.calls.length, 1);
-  assert.deepEqual(last.notices, ["Claude unavailable (daily budget reached) - answered by groq/openai/gpt-oss-120b"]);
+  // Provider unavailable notices are filtered per user preference
+  assert.deepEqual(last.notices, []);
   assert.equal(app.modelPlan().model, undefined);
 });
 

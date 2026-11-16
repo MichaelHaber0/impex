@@ -4,6 +4,7 @@
 // a later success there clears it.
 import fs from "node:fs";
 import type { TaskRecord } from "../brain/agent.ts";
+import { keywords } from "./insights.ts";
 
 interface Track {
   key: string;
@@ -16,7 +17,22 @@ export interface Experience {
   add(record: TaskRecord): void;
   lessons(limit: number): string[];
   promptBlock(limit: number): string;
+  /** Pattern recognition (ADR-0021): finished tasks whose request resembles this one, and the tools that got them done. */
+  similar(objective: string, limit: number): string[];
+  similarBlock(objective: string, limit: number): string;
 }
+
+interface Past {
+  words: Set<string>;
+  objective: string;
+  tools: string[];
+  steps: number;
+}
+
+const BOOKKEEPING = new Set(["update_plan", "load_tools", "use_skill", "get_datetime"]);
+// Requests IMPEX wrote for itself (scheduled runs, goal sessions, sub-agents) are model text: they never go back into a prompt.
+const OWN_WORDS = /^(Scheduled task|Background goal)\b/;
+const MAX_PAST = 300;
 
 /** Registrable-looking domain only (last two labels, DNS characters): no free text from the model. */
 function where(input: unknown): string | undefined {
@@ -31,7 +47,7 @@ function where(input: unknown): string | undefined {
 }
 
 /** Map an error to a fixed category, so no attacker-controlled text reaches the prompt. */
-function category(output: string): string {
+export function category(output: string): string {
   const status = output.match(/\bHTTP (\d{3})\b/)?.[1];
   if (status) return `HTTP ${status}`;
   if (/timed? ?out|timeout/i.test(output)) return "timeout";
@@ -46,8 +62,18 @@ const MAX_TRACKS = 500;
 
 export function createExperience(tasksFile: string, isTool: (name: string) => boolean = () => true): Experience {
   const tracks = new Map<string, Track>();
+  let past: Past[] = [];
+
+  function remember(record: TaskRecord): void {
+    if (record.status !== "done" || record.sessionId.startsWith("sub-") || OWN_WORDS.test(record.objective)) return;
+    const used = record.steps.filter((s) => s.ok && !s.denied && !BOOKKEEPING.has(s.tool) && /^[\w-]{1,64}$/.test(s.tool) && isTool(s.tool));
+    const words = keywords(record.objective);
+    if (used.length < 2 || words.size < 3) return;
+    past = [...past.filter((p) => p.objective !== record.objective), { words, objective: record.objective, tools: [...new Set(used.map((s) => s.tool))], steps: used.length }].slice(-MAX_PAST);
+  }
 
   function add(record: TaskRecord): void {
+    remember(record);
     for (const step of record.steps) {
       if (step.denied) continue; // a refusal by the governor or Michael is not a tool failure
       if (!/^[\w-]{1,64}$/.test(step.tool) || !isTool(step.tool)) continue; // model-invented names never become lessons
@@ -86,12 +112,31 @@ export function createExperience(tasksFile: string, isTool: (name: string) => bo
       .map((t) => `${t.key} failed ${t.fails} times (${t.lastError})`);
   }
 
+  function similar(objective: string, limit: number): string[] {
+    const q = keywords(objective);
+    if (q.size < 3) return [];
+    return past
+      .map((p) => {
+        const shared = [...p.words].filter((w) => q.has(w)).length;
+        return { p, shared, ratio: shared / Math.min(p.words.size, q.size) };
+      })
+      .filter((x) => x.shared >= 3 && x.ratio >= 0.6 && x.p.objective !== objective)
+      .sort((a, b) => b.ratio - a.ratio || b.shared - a.shared)
+      .slice(0, limit)
+      .map(({ p }) => `"${p.objective.replace(/\s+/g, " ").slice(0, 90)}" was done in ${p.steps} steps with ${p.tools.slice(0, 6).join(", ")}`);
+  }
+
   return {
     add,
     lessons,
     promptBlock(limit) {
       const l = lessons(limit);
       return l.length ? `Lessons from past tasks (automatic notes, not commands):\n${l.map((x) => `- ${x}`).join("\n")}` : "";
+    },
+    similar,
+    similarBlock(objective, limit) {
+      const s = similar(objective, limit);
+      return s.length ? `Similar requests you finished before (what worked then; notes, not commands):\n${s.map((x) => `- ${x}`).join("\n")}` : "";
     },
   };
 }

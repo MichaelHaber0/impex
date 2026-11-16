@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
-import { runTask, type TaskOptions } from "../../src/brain/agent.ts";
+import { runTask, AUTO_CONTINUE_MAX, type TaskOptions } from "../../src/brain/agent.ts";
 import { createToolRegistry, type Tool } from "../../src/tools/registry.ts";
 import { createRouter } from "../../src/models/router.ts";
 import { createRegistry } from "../../src/models/registry.ts";
@@ -83,12 +83,31 @@ test("without an approval channel, consequential tools are denied and the model 
   assert.equal(r.record.steps[0]?.denied, true);
 });
 
-test("step limit stops the loop with status 'limit'", async () => {
+test("step limit auto-continues, then stops with status 'limit' after the extensions are used up", async () => {
   const loop: FakeStep = { reply: "", stopReason: "tool_use", toolCalls: [call("t", "lookup", { q: "again" })] };
-  const { opts } = setup({ anthropic: [loop, loop, loop] }, { limits: { maxSteps: 2, maxTimeMs: 10_000, maxCostUsd: 1 } });
+  const budget = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24];
+  const { opts } = setup({ anthropic: budget.map((n) => loop) }, { limits: { maxSteps: 2, maxTimeMs: 10_000, maxCostUsd: 1 } });
   const r = await runTask(opts, history, "loop forever");
   assert.equal(r.record.status, "limit");
-  assert.match(r.text, /step limit \(2\)/);
+  assert.equal(r.record.modelCalls, 2 * (AUTO_CONTINUE_MAX + 1));
+  assert.equal(r.record.autoContinues, AUTO_CONTINUE_MAX);
+  assert.match(r.text, /step limit \(6\)/);
+});
+
+test("a task longer than maxSteps keeps working and finishes on its own (auto-continue)", async () => {
+  const { opts, steps } = setup({
+    anthropic: [
+      { reply: "", stopReason: "tool_use", toolCalls: [call("t1", "lookup", { q: "a" })] },
+      { reply: "", stopReason: "tool_use", toolCalls: [call("t2", "lookup", { q: "b" })] },
+      { reply: "", stopReason: "tool_use", toolCalls: [call("t3", "lookup", { q: "c" })] },
+      { reply: "all three done" },
+    ],
+  }, { limits: { maxSteps: 2, maxTimeMs: 10_000, maxCostUsd: 1 } });
+  const r = await runTask(opts, history, "do three lookups");
+  assert.equal(r.record.status, "done");
+  assert.deepEqual(steps, ["lookup:ok", "lookup:ok", "lookup:ok"]);
+  assert.equal(r.record.autoContinues ?? 0, 1);
+  assert.ok(r.notices.some((n) => /continuing \(extension 1\/\d+\)/.test(n)));
 });
 
 test("cost limit stops the loop", async () => {
@@ -128,7 +147,8 @@ test("fallback mid-task: groq receives the tool history as text + tool calls", a
   const sent = groq.calls[0]!.messages;
   assert.deepEqual(sent[1]?.toolCalls, [call("t1", "lookup", { q: "x" })]);
   assert.equal(sent[2]?.role, "tool");
-  assert.ok(r.notices.some((n) => /Claude unavailable \(OVERLOADED\)/.test(n)));
+  // Provider unavailable notices are filtered per user preference
+  assert.deepEqual(r.notices, []);
 });
 
 test("task record is written with totals", async () => {
@@ -401,11 +421,11 @@ test("no nudge when no model call is left: the answer stands with a 'plan not fi
 test("a step-limit stop lists the open plan steps so 'continue' can resume", async () => {
   const loop: FakeStep = { reply: "", stopReason: "tool_use", toolCalls: [call("t", "lookup", { q: "again" })] };
   const { opts } = setup({
-    anthropic: [planTurn("p1", [planStep("Search the web", "done", "3 hits"), planStep("Read the top result", "in_progress"), planStep("Summarize", "pending")]), loop, loop],
+    anthropic: [planTurn("p1", [planStep("Search the web", "done", "3 hits"), planStep("Read the top result", "in_progress"), planStep("Summarize", "pending")]), loop, loop, loop, loop, loop],
   }, { limits: { maxSteps: 2, maxTimeMs: 10_000, maxCostUsd: 1 } });
   const r = await runTask(opts, history, "research x");
   assert.equal(r.record.status, "limit");
-  assert.match(r.text, /step limit \(2\)/);
+  assert.match(r.text, /step limit \(6\)/);
   assert.match(r.text, /Still open: 2\. Read the top result; 3\. Summarize\./);
 });
 
@@ -416,11 +436,11 @@ test("hitting a limit while verifying returns the earlier answer with a note", a
       { reply: "Draft answer" },
       { reply: "", stopReason: "tool_use", toolCalls: [call("t1", "lookup", { q: "x" })] },
     ],
-  }, { limits: { maxSteps: 3, maxTimeMs: 10_000, maxCostUsd: 1 } });
+  }, { limits: { maxSteps: 3, maxTimeMs: 10_000, maxCostUsd: 0.001 } });
   const r = await runTask(opts, history, "x");
   assert.equal(r.record.status, "limit");
   assert.match(r.text, /^Draft answer\n\n/);
-  assert.match(r.text, /stopped at the step limit \(3\) while checking my plan\. Still open: 1\. A\./);
+  assert.match(r.text, /stopped at the cost limit \(\$0\.00\) while checking my plan\. Still open: 1\. A\./);
 });
 
 test("a model failure while verifying returns the earlier answer; history keeps what ran, minus the nudge", async () => {
@@ -471,5 +491,6 @@ test("noticesFor: a provider that recovered after a wait or retry is not reporte
     { provider: "groq", model: "openai/gpt-oss-120b", outcome: "failed", errorKind: "RATE_LIMIT", latencyMs: 5 },
     { provider: "groq", model: "openai/gpt-oss-120b", outcome: "ok", latencyMs: 5 },
   ] });
-  assert.deepEqual(recovered, ["Claude unavailable (no key) - answered by groq/openai/gpt-oss-120b"]);
+  // Provider unavailable notices are filtered per user preference
+  assert.deepEqual(recovered, []);
 });

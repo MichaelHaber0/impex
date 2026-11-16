@@ -346,3 +346,10 @@ Each reply ends with a footer like `[claude-opus-5-5 | 1 tool | 1200->300 tok | 
 **Windows notes:** use `npm start --silent -- "..."` to hide npm's own error banner. In Git Bash, a leading `/` in an argument is rewritten into a path; use `//tools` there (PowerShell is fine).
 
 Development: `npm test` (offline, free), `npm run eval` (real tasks against the real model, checked automatically; add a case when IMPEX gets something wrong), `npm run test:live` (real APIs; skips what has no key), `npm run typecheck`. Decisions: `docs/decisions/`.
+
+## 6b. Models, code and itself (ADR-0028 to 0030)
+IMPEX learns each model's limits from the provider's own replies (`data/model-limits.json`), skips a model that has no room, and waits when every model rests (`IMPEX_MAX_WAIT_MIN`). Each provider gives several models; three keyless endpoints are the last resort (`IMPEX_KEYLESS`). The Models page shows all of it and takes a pasted key. The `code` tools make it a software engineer on any project; with `IMPEX_SELF_IMPROVE=on` it can change its own source: journal, `self_check`, `self_restart` with rollback, `self_undo`. `trustedHosts` in `impex.mcp.json` names the sites whose pages do not taint a task.
+
+## 7. Version 1.0
+
+`npm run doctor` checks the whole setup. `npm run app` opens the chat website (conversations, live plan and steps, approvals, pictures, voice and hands-free mode, goals, automations, connections, memory and skills, settings). IMPEX now messages Michael first (inbox, Windows notification, Telegram/WhatsApp/SMS/email), works on background goals across many sessions, learns lessons from failures and corrections, reads and operates windows by control name, connects itself to hosted MCP services with their own sign-in (Higgsfield, Notion, Linear, Slack, Canva, Stripe, Context7, or anything in the MCP registry), and can use a third, OpenAI-compatible model provider. Decisions: `docs/decisions/0020-jarvis-release.md`. New settings: the last block of `.env.example`.

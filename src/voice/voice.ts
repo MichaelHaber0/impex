@@ -1,0 +1,158 @@
+// Speech on the server (ADR-0022): transcription with Groq's Whisper, and a spoken voice from ElevenLabs or
+// Groq's Orpheus when Michael has set one up. Plain fetch, no SDK. The chat window and Telegram voice notes
+// use this; when no speech service is available the window falls back to the browser's own voice.
+import type { Logger } from "../shared/logger.ts";
+
+export interface VoiceOptions {
+  groqApiKey?: string;
+  elevenLabsApiKey?: string;
+  elevenLabsVoiceId?: string;
+  /** Piper, the open-source voice that runs on this PC (data/piper): free, unlimited, nothing leaves the computer. Used first when present. */
+  piper?: { exe: string; model: string | (() => string); pre?: string[] };
+  sttModel: string;
+  ttsModel: string;
+  ttsVoice: string;
+  logger: Logger;
+  fetch?: typeof globalThis.fetch;
+}
+
+export type SpeechEngine = "elevenlabs" | "groq" | "piper";
+
+export interface Voice {
+  canTranscribe(): boolean;
+  /** The service that would speak, if any is usable right now. */
+  speechEngine(): SpeechEngine | undefined;
+  /** Why server speech is unavailable although a key exists (e.g. the model's terms are not accepted). */
+  speechProblem(): string | undefined;
+  transcribe(audio: Buffer, mime: string, signal?: AbortSignal): Promise<string>;
+  speak(text: string, signal?: AbortSignal): Promise<{ audio: Buffer; mime: string }>;
+}
+
+export class VoiceError extends Error {
+  readonly status: number;
+  constructor(message: string, status = 502) {
+    super(message);
+    this.name = "VoiceError";
+    this.status = status;
+  }
+}
+
+const EXT: Record<string, string> = { "audio/webm": "webm", "audio/ogg": "ogg", "audio/wav": "wav", "audio/x-wav": "wav", "audio/mpeg": "mp3", "audio/mp4": "m4a", "audio/x-m4a": "m4a", "audio/flac": "flac" };
+/** One request to Groq's Orpheus may carry this much text; longer text is spoken in pieces by the caller. */
+export const MAX_SPEAK_CHARS = 200;
+const MAX_AUDIO_BYTES = 24 * 1024 * 1024; // the transcription API's own limit is 25 MB
+
+// What Whisper writes when it is given silence or noise. Never treat these as something Michael said.
+const PHANTOM = /^\W*(thank you( very much)?( for watching)?|thanks( for watching)?|you|bye|okay|ok|\.+|subtitles by.*|subs by.*|please subscribe.*|so|um+|uh+|hmm+)\W*$/i;
+
+/** A transcript with nothing in it but one of Whisper's usual inventions for silence. */
+export function isPhantom(text: string): boolean {
+  return text.trim().length < 2 || PHANTOM.test(text.trim());
+}
+
+export function createVoice(o: VoiceOptions): Voice {
+  const fetchFn = o.fetch ?? globalThis.fetch;
+  const scrub = (s: string) => o.logger.redact(s);
+  let problem: string | undefined;
+
+  async function fail(what: string, res: Response): Promise<never> {
+    const raw = await res.text().catch(() => "");
+    let message = raw.slice(0, 300);
+    let code = "";
+    try {
+      const body = JSON.parse(raw) as { error?: { message?: string; code?: string }; detail?: { message?: string; status?: string } };
+      message = body.error?.message ?? body.detail?.message ?? message;
+      code = body.error?.code ?? body.detail?.status ?? "";
+    } catch {
+      // not JSON: use the text
+    }
+    if (code === "model_terms_required") problem = "The speech model's terms have not been accepted in the Groq console yet.";
+    throw new VoiceError(scrub(`${what} failed: ${message || `HTTP ${res.status}`}`), res.status === 429 ? 429 : 502);
+  }
+
+  /** Speak with Piper: the text goes in on stdin, a WAV file comes out. */
+  async function piperSpeak(text: string, signal: AbortSignal): Promise<Buffer> {
+    const { spawn } = await import("node:child_process");
+    const fsp = await import("node:fs/promises");
+    const os = await import("node:os");
+    const path = await import("node:path");
+    const out = path.join(os.tmpdir(), `impex-say-${Date.now()}-${Math.random().toString(36).slice(2)}.wav`);
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn(o.piper!.exe, [...(o.piper!.pre ?? []), "-m", typeof o.piper!.model === "function" ? o.piper!.model() : o.piper!.model, "-f", out, "--length_scale", "1.08", "--sentence_silence", "0.25"], { windowsHide: true, stdio: ["pipe", "ignore", "ignore"] });
+      const stop = () => child.kill();
+      signal.addEventListener("abort", stop, { once: true });
+      child.on("error", reject);
+      child.on("close", (code) => (signal.removeEventListener("abort", stop), code === 0 ? resolve() : reject(new Error(`piper exit code ${code}`))));
+      child.stdin.end(text.replace(/\s+/g, " ").slice(0, MAX_SPEAK_CHARS), "utf8");
+    });
+    try {
+      return await fsp.readFile(out);
+    } finally {
+      void fsp.rm(out, { force: true });
+    }
+  }
+
+  const engine = (): SpeechEngine | undefined => (o.piper ? "piper" : o.elevenLabsApiKey && o.elevenLabsVoiceId ? "elevenlabs" : o.groqApiKey && !problem ? "groq" : undefined);
+
+  return {
+    canTranscribe: () => Boolean(o.groqApiKey),
+    speechEngine: engine,
+    speechProblem: () => problem,
+
+    async transcribe(audio, mime, signal) {
+      if (!o.groqApiKey) throw new VoiceError("Speech-to-text needs GROQ_API_KEY.", 501);
+      if (audio.length === 0) return "";
+      if (audio.length > MAX_AUDIO_BYTES) throw new VoiceError("That recording is too long (over 24 MB).", 413);
+      const type = mime.split(";")[0]!.trim().toLowerCase();
+      const form = new FormData();
+      form.append("file", new Blob([new Uint8Array(audio)], { type }), `speech.${EXT[type] ?? "webm"}`);
+      form.append("model", o.sttModel);
+      form.append("response_format", "json");
+      form.append("prompt", "IMPEX"); // spelling hint for the one word Whisper cannot know
+      let res: Response;
+      try {
+        res = await fetchFn("https://api.groq.com/openai/v1/audio/transcriptions", {
+          method: "POST", headers: { authorization: `Bearer ${o.groqApiKey}` }, body: form, signal: signal ?? AbortSignal.timeout(60_000),
+        });
+      } catch (e) {
+        throw new VoiceError(scrub(`Speech-to-text request failed: ${e instanceof Error ? e.message : String(e)}`));
+      }
+      if (!res.ok) return fail("Speech-to-text", res);
+      const text = ((await res.json()) as { text?: string }).text?.trim() ?? "";
+      return isPhantom(text) ? "" : text;
+    },
+
+    async speak(text, signal) {
+      const which = engine();
+      if (!which) throw new VoiceError(problem ?? "No speech service is set up (ELEVENLABS_API_KEY + ELEVENLABS_VOICE_ID, or GROQ_API_KEY).", 501);
+      const sig = signal ?? AbortSignal.timeout(60_000);
+      if (which === "piper") {
+        try {
+          return { audio: await piperSpeak(text, sig), mime: "audio/wav" };
+        } catch (e) {
+          throw new VoiceError(`The local voice failed: ${e instanceof Error ? e.message : String(e)}`);
+        }
+      }
+      let res: Response;
+      try {
+        res = which === "elevenlabs"
+          ? await fetchFn(`https://api.elevenlabs.io/v1/text-to-speech/${o.elevenLabsVoiceId}`, {
+              method: "POST",
+              headers: { "xi-api-key": o.elevenLabsApiKey!, "content-type": "application/json", accept: "audio/mpeg" },
+              body: JSON.stringify({ text: text.slice(0, 2500) }),
+              signal: sig,
+            })
+          : await fetchFn("https://api.groq.com/openai/v1/audio/speech", {
+              method: "POST",
+              headers: { authorization: `Bearer ${o.groqApiKey}`, "content-type": "application/json" },
+              body: JSON.stringify({ model: o.ttsModel, voice: o.ttsVoice, input: text.slice(0, MAX_SPEAK_CHARS), response_format: "wav" }),
+              signal: sig,
+            });
+      } catch (e) {
+        throw new VoiceError(scrub(`Speech request failed: ${e instanceof Error ? e.message : String(e)}`));
+      }
+      if (!res.ok) return fail("Speech", res);
+      return { audio: Buffer.from(await res.arrayBuffer()), mime: which === "elevenlabs" ? "audio/mpeg" : "audio/wav" };
+    },
+  };
+}

@@ -1,0 +1,42 @@
+// Provider keys Michael pasted on the Models page (ADR-0028), kept beside the other state in
+// data/model-keys.json so he never has to edit .env for a free provider. Like connection tokens they are
+// stored unencrypted on this PC; only names on a fixed list are accepted, and a value set in .env wins.
+import fs from "node:fs";
+import path from "node:path";
+import { KEY_NAMES } from "../models/free-providers.ts";
+import { LOADED_FROM_FILES } from "./env-file.ts";
+
+const FILE = "model-keys.json";
+
+function read(dataDir: string): Record<string, string> {
+  try {
+    const data = JSON.parse(fs.readFileSync(path.join(dataDir, FILE), "utf8")) as Record<string, unknown>;
+    return Object.fromEntries(Object.entries(data).filter((e): e is [string, string] => KEY_NAMES.includes(e[0]) && typeof e[1] === "string" && e[1].length > 0));
+  } catch {
+    return {};
+  }
+}
+
+/** Put the stored keys into `env` (call right after the .env file is loaded). Returns the names that were added. */
+export function loadStoredKeys(env: Record<string, string | undefined> = process.env): string[] {
+  const dataDir = path.resolve(env.IMPEX_DATA_DIR?.trim() || "data");
+  const added: string[] = [];
+  for (const [name, value] of Object.entries(read(dataDir))) {
+    if (!env[name]?.trim()) {
+      env[name] = value;
+      if (env === process.env) LOADED_FROM_FILES.add(name);
+      added.push(name);
+    }
+  }
+  return added;
+}
+
+export function storeKey(dataDir: string, name: string, value: string): void {
+  if (!KEY_NAMES.includes(name)) throw new Error(`Not a provider key: ${name}`);
+  const all = { ...read(dataDir), [name]: value };
+  fs.mkdirSync(dataDir, { recursive: true });
+  const file = path.join(dataDir, FILE);
+  const tmp = `${file}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(all, null, 1), { encoding: "utf8", mode: 0o600 });
+  fs.renameSync(tmp, file);
+}

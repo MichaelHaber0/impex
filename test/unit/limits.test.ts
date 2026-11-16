@@ -1,0 +1,388 @@
+// ADR-0028: IMPEX learns each model's allowance and never stops for a rate limit while another model has room.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { loadConfig } from "../../src/config/index.ts";
+import { loadStoredKeys, storeKey } from "../../src/config/keys.ts";
+import { createApp } from "../../src/app.ts";
+import { findModel } from "../../src/models/catalog.ts";
+import { ModelError } from "../../src/models/errors.ts";
+import { FREE_PROVIDERS, freeProvider, groqChatModels, pickModels, strength } from "../../src/models/free-providers.ts";
+import { createLedger, parseDuration, parseRateHeaders, parseRateMessage } from "../../src/models/limits.ts";
+import { FakeProvider, type FakeStep } from "../../src/models/providers/fake.ts";
+import { OpenAiCompatProvider } from "../../src/models/providers/openai-compat.ts";
+import { createRegistry } from "../../src/models/registry.ts";
+import { createRouter } from "../../src/models/router.ts";
+import { parseFreeList, renderModels } from "../../src/models/tools.ts";
+import { createUsageTracker } from "../../src/models/usage.ts";
+import { groupsFor } from "../../src/brain/intent.ts";
+import { createLogger } from "../../src/shared/logger.ts";
+import type { CatalogEntry } from "../../src/models/types.ts";
+import { testApp, testConfig } from "./helpers.ts";
+
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "impex-limits-"));
+const json = (body: unknown, status = 200, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
+
+test("durations: the forms providers use for 'come back in'", () => {
+  assert.equal(parseDuration("1m26.4s"), 86_400);
+  assert.equal(parseDuration("735ms"), 735);
+  assert.equal(parseDuration("6s"), 6_000);
+  assert.equal(parseDuration("2h3m"), 7_380_000);
+  assert.equal(parseDuration("59"), 59_000); // plain seconds
+  assert.equal(parseDuration("1741305600000", 1741305540000), 60_000); // a point in time, in ms
+  assert.equal(parseDuration("1741305600", 1741305540000), 60_000); // and in seconds
+  assert.equal(parseDuration("soon"), undefined);
+});
+
+test("rate headers: Groq, Cerebras, OVH and OpenRouter dialects become one shape", () => {
+  // Groq (as its API answered on 2026-11-15): requests are per day, tokens per minute.
+  const groq = parseRateHeaders(new Headers({
+    "x-ratelimit-limit-requests": "1000", "x-ratelimit-limit-tokens": "8000", "x-ratelimit-remaining-requests": "999",
+    "x-ratelimit-remaining-tokens": "7902", "x-ratelimit-reset-requests": "1m26.4s", "x-ratelimit-reset-tokens": "735ms",
+  }), { requests: "day" });
+  assert.deepEqual(groq, { limits: { rpd: 1000, tpm: 8000 }, left: { rpd: { remaining: 999, resetMs: 86_400 }, tpm: { remaining: 7902, resetMs: 735 } } });
+  const cerebras = parseRateHeaders({ "x-ratelimit-limit-requests-day": "14400", "x-ratelimit-remaining-requests-day": "14000", "x-ratelimit-reset-requests-day": "3600.5", "x-ratelimit-limit-tokens-minute": "60000", "x-ratelimit-remaining-tokens-minute": "1000", "x-ratelimit-reset-tokens-minute": "12" });
+  assert.deepEqual(cerebras?.limits, { rpd: 14400, tpm: 60000 });
+  assert.deepEqual(cerebras?.left?.tpm, { remaining: 1000, resetMs: 12_000 });
+  // OVH says the same allowance twice, once labelled.
+  const ovh = parseRateHeaders({ "x-ratelimit-remaining-minute": "0", "x-ratelimit-limit-minute": "2", "ratelimit-remaining": "0", "ratelimit-limit": "2", "ratelimit-reset": "59" });
+  assert.deepEqual(ovh, { limits: { rpm: 2 }, left: { rpm: { remaining: 0, resetMs: 59_000 } } });
+  // OpenRouter: a time far away means the daily allowance.
+  const now = Date.UTC(2026, 10, 15, 12);
+  const or = parseRateHeaders({ "X-RateLimit-Limit": "50", "X-RateLimit-Remaining": "0", "X-RateLimit-Reset": String(now + 6 * 3_600_000) }, { now });
+  assert.deepEqual(or, { limits: { rpd: 50 }, left: { rpd: { remaining: 0, resetMs: 6 * 3_600_000 } } });
+  assert.equal(parseRateHeaders({ "content-type": "application/json" }), undefined);
+});
+
+test("rate messages: which allowance ran out, how big it is, when to come back", () => {
+  assert.deepEqual(
+    parseRateMessage("Rate limit reached for model `openai/gpt-oss-120b` in organization `org_x` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 7405, Requested 1890. Please try again in 9.71s."),
+    { meter: "tpm", limit: 8000, retryAfterMs: 9_710 },
+  );
+  assert.deepEqual(parseRateMessage("Rate limit reached ... on requests per day (RPD): Limit 1000, Used 1000, Requested 1. Please try again in 1m26.4s."), { meter: "rpd", limit: 1000, retryAfterMs: 86_400 });
+  const gemini = parseRateMessage('Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 50. Please retry in 34.5s. {"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier", "retryDelay": "34s"}');
+  assert.deepEqual(gemini, { meter: "rpd", limit: 50, retryAfterMs: 34_500 });
+  assert.equal(parseRateMessage("quotaId: GenerateContentInputTokensPerModelPerMinute-FreeTier").meter, "tpm");
+  assert.equal(parseRateMessage("Rate limit exceeded: free-models-per-day. Add 10 credits to unlock 1000 free model requests per day").meter, "rpd");
+  assert.equal(parseRateMessage("Free limit reached: 1 reply every 45 seconds per IP. Retry after 44s, or get unlimited replies").retryAfterMs, 44_000);
+  assert.deepEqual(parseRateMessage("Too many requests"), {});
+});
+
+test("ledger: a token bucket refills steadily, so the wait is exactly what the request needs", () => {
+  const clock = { t: 1_000_000 };
+  const ledger = createLedger({ now: () => clock.t });
+  // 8,000 a minute, 2,000 left, full again in 45 s (as Groq reports it).
+  ledger.begin("groq/a", 100);
+  ledger.settled("groq/a", { tokens: 6_000, rate: { limits: { tpm: 8000, rpd: 1000 }, left: { tpm: { remaining: 2000, resetMs: 45_000 }, rpd: { remaining: 999, resetMs: 86_400 } } } });
+  assert.equal(ledger.waitMs("groq/a", 1_500), 0); // fits in what is left
+  assert.equal(ledger.waitMs("groq/a", 5_000), 22_500); // half of the missing 6,000 is back after half the reset
+  clock.t += 22_500;
+  assert.equal(ledger.waitMs("groq/a", 5_000), 0);
+  assert.equal(ledger.waitMs("groq/a", 9_000), Infinity); // more than a whole minute of this model: never
+  // What was sent is counted before the reply comes back, so two calls in a row see each other.
+  clock.t += 60_000;
+  ledger.begin("groq/a", 5_000);
+  assert.ok(ledger.waitMs("groq/a", 5_000) === 0, "the gauge had refilled to 8,000; 3,000 are left but the reset is over");
+});
+
+test("ledger: with no gauge from the provider it goes by its own count against the known limit", () => {
+  const clock = { t: 5_000_000 };
+  const ledger = createLedger({ now: () => clock.t, defaults: (key) => (key.startsWith("ovh/") ? { limits: { rpm: 2 } } : undefined) });
+  assert.equal(ledger.waitMs("ovh/m", 100), 0);
+  ledger.begin("ovh/m", 100);
+  clock.t += 10_000;
+  ledger.begin("ovh/m", 100);
+  assert.equal(ledger.waitMs("ovh/m", 100), 50_000); // two a minute: the first leaves the window in 50 s
+  assert.equal(ledger.waitMs("ovh/other", 100), 0); // each model has its own allowance
+  clock.t += 50_000;
+  assert.equal(ledger.waitMs("ovh/m", 100), 0);
+});
+
+test("ledger: a refusal is read, obeyed, and remembered across a restart", () => {
+  const file = path.join(tmp(), "model-limits.json");
+  const clock = { t: Date.UTC(2026, 10, 15, 12) };
+  const a = createLedger({ file, now: () => clock.t });
+  const rest = a.limited("groq/a", { message: "Rate limit reached on tokens per day (TPD): Limit 200000, Used 199000, Requested 5000. Please try again in 28m48s." });
+  assert.deepEqual(rest, { ms: 1_728_000, hard: true, window: "day" });
+  assert.equal(a.waitMs("groq/a", 10), 1_728_000);
+  // A new process: the daily limit and the rest are still known, so the model is not asked in vain.
+  clock.t += 60_000;
+  const b = createLedger({ file, now: () => clock.t });
+  assert.equal(b.waitMs("groq/a", 10), 1_668_000);
+  const row = b.snapshot().find((m) => m.key === "groq/a")!;
+  assert.equal(row.limits.tpd, 200_000);
+  assert.equal(row.why, "daily allowance used up");
+  // Out for the day and nobody said until when: look again in an hour. A minute limit with no time is IMPEX's own short pause.
+  assert.deepEqual(a.limited("or/x", { message: "Rate limit exceeded: free-models-per-day" }), { ms: 3_600_000, hard: true, window: "day" });
+  assert.deepEqual(a.limited("x/y", { message: "Too many requests" }), { ms: 30_000, hard: false, window: "minute" });
+  assert.equal(a.waitMs("x/y", 10), 0); // the router keeps that one and may try again early
+  assert.equal(a.limited("x/y", {}).ms, 60_000); // and backs off when it happens again
+});
+
+test("ledger: it learns how a model counts tokens, and sizes requests to a share of its minute", () => {
+  const ledger = createLedger({ defaults: () => ({ charsPerToken: 2.7 }) });
+  assert.equal(ledger.budgetChars("groq/a"), undefined); // nothing known yet: the adapter's own default applies
+  ledger.begin("groq/a", 1000);
+  ledger.settled("groq/a", { tokens: 5200, promptTokens: 5000, chars: 15_000, rate: { limits: { tpm: 8000 } } });
+  assert.equal(ledger.snapshot()[0]!.charsPerToken, 3); // first real measurement replaces the guess
+  assert.equal(ledger.budgetChars("groq/a"), 16_800); // 70% of 8,000 tokens at 3 characters each
+  assert.equal(ledger.estimate("groq/a", 6_000), 2_000);
+  // A 413 means the request was still too big: the next one is fitted smaller.
+  ledger.tooLarge("groq/a", 16_800);
+  assert.equal(ledger.budgetChars("groq/a"), 13_440);
+  // A model that refuses while the arithmetic says it has room refills all at once: wait for its full reset.
+  const clock = { t: 0 };
+  const strict = createLedger({ now: () => clock.t });
+  strict.begin("ovh/m", 10);
+  strict.settled("ovh/m", { tokens: 10, rate: { limits: { rpm: 2 }, left: { rpm: { remaining: 0, resetMs: 60_000 } } } });
+  assert.equal(strict.waitMs("ovh/m", 10), 30_000);
+  clock.t = 30_000;
+  strict.limited("ovh/m", { retryAfterMs: 30_000, rate: { left: { rpm: { remaining: 0, resetMs: 30_000 } } } });
+  clock.t = 60_001;
+  strict.begin("ovh/m", 10);
+  strict.settled("ovh/m", { tokens: 10, rate: { left: { rpm: { remaining: 0, resetMs: 60_000 } } } });
+  assert.equal(strict.waitMs("ovh/m", 10), 60_000);
+});
+
+const entryOf = (provider: CatalogEntry["provider"], id: string): CatalogEntry => ({ provider, id, maxOutputTokens: 4096, priceUsdPerMTok: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, pricesCheckedOn: "test" });
+const req = () => ({ system: "s".repeat(400), messages: [{ role: "user" as const, text: "hi" }], maxTokens: 100, sessionId: "s" });
+
+function routerWith(scripts: Partial<Record<"groq" | "ovh" | "llm7", FakeStep[]>>, candidates: CatalogEntry[], maxWait = 600_000) {
+  const dir = tmp();
+  const clock = { t: Date.UTC(2026, 10, 15, 12) };
+  const waits: number[] = [];
+  const logger = createLogger({ file: path.join(dir, "log.jsonl"), level: "debug", secrets: [] });
+  const usage = createUsageTracker({ file: path.join(dir, "usage.jsonl"), logger, now: () => clock.t });
+  const fakes = Object.fromEntries(Object.entries(scripts).map(([id, steps]) => [id, new FakeProvider(id as "groq", steps!)])) as Record<string, FakeProvider>;
+  const ledger = createLedger({ file: path.join(dir, "model-limits.json"), now: () => clock.t });
+  const router = createRouter({
+    candidates, usage, logger, ledger, now: () => clock.t, timeoutMs: 1000, dailyBudgetUsd: 5, registry: createRegistry(Object.values(fakes)),
+    maxRateLimitWaitMs: maxWait, sleep: async (ms) => void (waits.push(ms), (clock.t += ms)),
+  });
+  return { router, fakes, waits, clock, ledger };
+}
+
+test("router: a model that is out of allowance is skipped, not asked and refused", async () => {
+  const a = entryOf("groq", "a");
+  const b = entryOf("groq", "b");
+  const { router, fakes, waits } = routerWith({ groq: [
+    { reply: "one", rate: { limits: { tpm: 8000 }, left: { tpm: { remaining: 10, resetMs: 50_000 } } } },
+    { reply: "two" },
+  ] }, [a, b]);
+  assert.equal((await router.complete(req())).text, "one");
+  const r = await router.complete(req()); // a has 10 tokens left: b answers, and a was never called
+  assert.equal(r.text, "two");
+  assert.deepEqual(fakes.groq!.calls.map((c) => c.model.id), ["a", "b"]);
+  assert.deepEqual(r.attempts.map((x) => x.outcome), ["skipped", "ok"]);
+  assert.deepEqual(waits, []);
+  assert.equal(router.models().find((m) => m.model === "a")!.state, "ready"); // for a small request it still has room
+});
+
+test("router: when every model is at its limit it waits for the first to free up, then goes on", async () => {
+  const a = entryOf("groq", "a");
+  const o = entryOf("ovh", "o");
+  const { router, fakes, waits } = routerWith({
+    groq: [{ fail: { status: 429, message: "Rate limit reached on tokens per minute (TPM): Limit 8000, Used 8000, Requested 500. Please try again in 40s." } }, { reply: "back" }],
+    ovh: [{ fail: { status: 429, retryAfterMs: 55_000 } }],
+  }, [a, o]);
+  const r = await router.complete(req());
+  assert.equal(r.text, "back");
+  assert.deepEqual(waits, [40_000]); // the sooner of the two
+  assert.equal(fakes.groq!.calls.length, 2);
+  assert.equal(fakes.ovh!.calls.length, 1);
+});
+
+test("router: when the wait would be longer than allowed, the error says when a model is back", async () => {
+  const a = entryOf("groq", "a");
+  const { router } = routerWith({ groq: [{ fail: { status: 429, message: "on requests per day (RPD): Limit 1000, Used 1000. Please try again in 3h" } }] }, [a], 60_000);
+  await assert.rejects(router.complete(req()), (e: unknown) => {
+    assert.ok(e instanceof ModelError && e.kind === "ALL_PROVIDERS_FAILED");
+    assert.equal(e.retryAfterMs, 10_800_000);
+    assert.match(e.message, /first is free again in about 180 minutes/);
+    return true;
+  });
+  assert.equal(router.models()[0]!.state, "resting");
+});
+
+test("router: a model its provider no longer serves is dropped alone; the provider's other models go on", async () => {
+  const gone = entryOf("groq", "retired");
+  const live = entryOf("groq", "live");
+  const { router, fakes } = routerWith({ groq: [{ fail: { status: 404, message: "The model `retired` has been decommissioned" } }, { reply: "ok" }, { reply: "again" }] }, [gone, live]);
+  assert.equal((await router.complete(req())).text, "ok");
+  assert.equal((await router.complete(req())).text, "again");
+  assert.deepEqual(fakes.groq!.calls.map((c) => c.model.id), ["retired", "live", "live"]);
+  assert.equal(router.providerStatus().groq, "ok");
+  assert.deepEqual(router.models().map((m) => [m.model, m.state]), [["retired", "off"], ["live", "ready"]]);
+});
+
+test("router: the request is fitted to what the ledger learned, and a 413 makes the next one smaller", async () => {
+  const a = entryOf("groq", "a");
+  const b = entryOf("groq", "b");
+  const { router, fakes, ledger } = routerWith({ groq: [
+    { reply: "first", tokens: { input: 1000 }, sentChars: 3000, rate: { limits: { tpm: 8000 } } },
+    { fail: { status: 413, message: "Request too large" } },
+    { reply: "by b" },
+  ] }, [a, b]);
+  await router.complete(req());
+  assert.equal(fakes.groq!.calls[0]!.budgetChars, undefined); // nothing known on the first call
+  await router.complete(req());
+  assert.equal(fakes.groq!.calls[1]!.budgetChars, 16_800); // 70% of 8,000 tokens at the measured 3 characters each
+  assert.equal(fakes.groq!.calls[2]!.model.id, "b");
+  assert.ok(ledger.budgetChars("groq/a")! < 4_001, "a's requests are fitted under what was just refused");
+});
+
+test("free providers: the best few models are taken from a list IMPEX has never seen", () => {
+  const openrouter = freeProvider("openrouter")!;
+  // The free models OpenRouter listed on 2026-11-15.
+  const ids = ["inclusionai/ling-3.2-flash:free", "liquid/lfm-3-1.7b:free", "nvidia/nemotron-3.5-super-vl:free", "cohere/north-mini-code:free", "nvidia/nemotron-3-ultra-550b-a55b:free", "google/gemma-4-26b-a4b-it:free", "google/gemma-4-31b-it:free", "openai/gpt-9:paid", "x/embed-large:free"];
+  const picked = pickModels(openrouter, ids, 5);
+  assert.equal(picked.length, 5);
+  assert.equal(picked[0], "nvidia/nemotron-3-ultra-550b-a55b:free"); // the biggest first
+  assert.ok(!picked.includes("openai/gpt-9:paid") && !picked.includes("x/embed-large:free") && !picked.includes("liquid/lfm-3-1.7b:free"));
+  assert.ok(strength("qwen3.5-397b") > strength("gemma-4-31b") && strength("gemma-4-31b") > strength("lfm-3-1.7b"));
+  assert.deepEqual(pickModels(freeProvider("gemini")!, ["models/gemini-3.1-flash", "models/gemini-3.1-flash-lite", "models/gemini-2.5-flash", "models/gemma-3-27b-it"]), ["gemini-3.1-flash", "gemini-3.1-flash-lite", "gemini-2.5-flash"]);
+  // Groq's list as it was on 2026-11-15: speech, safety and tiny models stay out.
+  const groq = groqChatModels([
+    { id: "allam-2-7b", context_window: 4096 }, { id: "canopylabs/orpheus-v1-english", context_window: 4000 }, { id: "meta-llama/llama-prompt-guard-2-86m", context_window: 512 },
+    { id: "openai/gpt-oss-120b", context_window: 131072, max_completion_tokens: 65536 }, { id: "openai/gpt-oss-safeguard-20b", context_window: 131072 },
+    { id: "qwen/qwen3.8-27b", context_window: 131072, max_completion_tokens: 16384 }, { id: "whisper-large-v3", context_window: 448 }, { id: "new/model-70b", context_window: 131072, active: false },
+  ]);
+  assert.deepEqual(groq, [{ id: "openai/gpt-oss-120b", maxOutputTokens: 65536 }, { id: "qwen/qwen3.8-27b", maxOutputTokens: 16384 }]);
+  // LLM7 answers without a key only on its open tier.
+  const llm7 = freeProvider("llm7")!;
+  assert.equal(llm7.usable!({ id: "glm-5.3-flash", tier: "turbo", model_type: "chat", tools_calling: true, usage_based_only: false }), true);
+  assert.equal(llm7.usable!({ id: "claude-opus-5-5", tier: "pro", model_type: "chat", tools_calling: true, usage_based_only: true }), false);
+});
+
+test("keyless endpoints are on by default, tried last, and one switch turns them off", () => {
+  const c = loadConfig({ GROQ_API_KEY: "gsk_x" });
+  assert.equal(c.keyless, true);
+  assert.deepEqual(c.freeProviders.map((p) => p.id), ["ovh", "llm7", "pollinations"]);
+  assert.deepEqual(c.modelOrder.slice(-3), ["ovh", "llm7", "pollinations"]);
+  assert.equal(c.maxWaitMs, 15 * 60_000);
+  const off = loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_KEYLESS: "off", IMPEX_MAX_WAIT_MIN: "2" });
+  assert.deepEqual(off.freeProviders, []);
+  assert.equal(off.maxWaitMs, 120_000);
+  // They are a fallback, not a setup: IMPEX still asks for one real key.
+  assert.throws(() => loadConfig({}), /No model provider key set/);
+  assert.ok(FREE_PROVIDERS.filter((p) => p.keyless).every((p) => p.baseUrl.startsWith("https://")));
+});
+
+test("a free tier that is used up for now is a rate limit, whatever status it comes with", async () => {
+  const provider = new OpenAiCompatProvider({
+    id: "pollinations", baseUrl: "https://text.pollinations.ai/openai",
+    fetch: (async () => json({ status: 402, success: false, error: { code: "FREE_LIMIT", message: "Free limit reached: 1 reply every 45 seconds per IP. Retry after 44s, or get unlimited replies" } }, 402)) as typeof fetch,
+  });
+  const dir = tmp();
+  const logger = createLogger({ file: path.join(dir, "log.jsonl"), level: "debug", secrets: [] });
+  const router = createRouter({ candidates: [entryOf("pollinations", "openai-fast")], usage: createUsageTracker({ file: path.join(dir, "u.jsonl"), logger }), logger, timeoutMs: 1000, dailyBudgetUsd: 5, registry: createRegistry([provider]) });
+  await assert.rejects(router.complete(req()), (e: unknown) => e instanceof ModelError && e.kind === "ALL_PROVIDERS_FAILED" && e.attempts[0]!.errorKind === "RATE_LIMIT" && e.retryAfterMs !== undefined && e.retryAfterMs > 43_000 && e.retryAfterMs <= 44_000);
+});
+
+test("the OpenAI-compatible adapter reports the allowance from the reply's headers and what it sent", async () => {
+  const provider = new OpenAiCompatProvider({
+    id: "ovh", baseUrl: "https://example.test/v1",
+    fetch: (async () => json({ model: "m", choices: [{ finish_reason: "stop", message: { content: "hi" } }], usage: { prompt_tokens: 12, completion_tokens: 3 } }, 200, { "x-ratelimit-limit-minute": "2", "x-ratelimit-remaining-minute": "1", "ratelimit-reset": "42" })) as typeof fetch,
+  });
+  const r = await provider.complete({ model: entryOf("ovh", "m"), system: "sys", messages: [{ role: "user", text: "hello" }], maxTokens: 50, signal: new AbortController().signal, budgetChars: 8_000 });
+  assert.deepEqual(r.rate, { limits: { rpm: 2 }, left: { rpm: { remaining: 1, resetMs: 42_000 } } });
+  assert.equal(r.sentChars, "sys".length + "hello".length + 2);
+});
+
+test("a key pasted on the Models page is checked, switches the provider on at once, and is kept out of sight", async () => {
+  const urls: string[] = [];
+  const fetchFn = (async (url: string, init?: RequestInit) => {
+    urls.push(String(url));
+    const auth = String((init?.headers as Record<string, string> | undefined)?.authorization ?? "");
+    if (String(url).endsWith("/models")) return auth.endsWith("good-gemini-key-123") ? json({ data: [{ id: "models/gemini-3.1-flash" }, { id: "models/gemini-3.1-flash-lite" }] }) : json({ error: "bad key" }, 401);
+    return json({}, 404);
+  }) as typeof fetch;
+  const { app, dataDir } = testApp({}, {}, { fetch: fetchFn });
+  assert.equal(app.providers.includes("gemini"), false);
+  assert.deepEqual(await app.addKey("gemini", "wrong-key-000000"), { ok: false, error: "The provider refused that key. Copy it again from its page." });
+  assert.equal((await app.addKey("nope", "good-gemini-key-123")).ok, false);
+  assert.deepEqual(await app.addKey("gemini", " good-gemini-key-123 "), { ok: true, models: ["gemini-3.1-flash", "gemini-3.1-flash-lite"] });
+  assert.equal(app.providers.includes("gemini"), true);
+  assert.deepEqual(app.models().filter((m) => m.provider === "gemini").map((m) => m.model), ["gemini-3.1-flash", "gemini-3.1-flash-lite"]);
+  assert.equal(app.logger.redact("key good-gemini-key-123 here"), "key [REDACTED] here");
+  assert.equal(JSON.stringify(app.modelProviders()).includes("good-gemini-key"), false);
+  // It is there again after a restart: loaded wherever .env is, and .env wins when both name a key.
+  const env: Record<string, string | undefined> = { IMPEX_DATA_DIR: dataDir };
+  assert.deepEqual(loadStoredKeys(env), ["GEMINI_API_KEY"]);
+  assert.equal(env.GEMINI_API_KEY, "good-gemini-key-123");
+  assert.deepEqual(loadStoredKeys({ IMPEX_DATA_DIR: dataDir, GEMINI_API_KEY: "from-env" }), []);
+  assert.throws(() => storeKey(dataDir, "IMPEX_AUTONOMY", "full"), /Not a provider key/);
+  app.close();
+});
+
+test("the model tools tell IMPEX what is in its rotation and where more free models are", async () => {
+  const { app } = testApp({ groq: [] });
+  const text = renderModels(app.models(), app.modelProviders());
+  assert.match(text, /Models in the rotation.*\(4 of 4 ready\)/);
+  assert.match(text, /1\. Claude claude-opus-5-5 \(paid\): ready/);
+  assert.match(text, /2\. Groq openai\/gpt-oss-120b: ready/);
+  assert.match(text, /Not switched on[\s\S]*Gemini: free with a Google account/);
+  assert.deepEqual(groupsFor("which models are you using and what is your rate limit", app.tools.groups()), ["models"]);
+  const list = parseFreeList("# Title\n## Provider APIs\n### [Aion Labs](https://www.aionlabs.ai/app/api-keys/) x\n[Permalink: x](y)\n\nPermanent free tier. 15 RPM.\n\nBase URL: `https://api.aionlabs.ai/v1`\n\n| Model | Context |\n### [Groq](https://console.groq.com/keys)\nFast.\n## Notes\nnot a provider\n");
+  assert.deepEqual(list, [
+    { name: "Aion Labs", url: "https://www.aionlabs.ai/app/api-keys/", about: "Permanent free tier. 15 RPM. Base URL: https://api.aionlabs.ai/v1" },
+    { name: "Groq", url: "https://console.groq.com/keys", about: "Fast." },
+  ]);
+  const find = app.tools.get("find_free_models")!;
+  assert.equal(find.untrustedOutput, true);
+  const out = await find.run({}, { signal: new AbortController().signal, now: Date.now, fetch: (async () => new Response("### [Groq](https://console.groq.com/keys)\nFast.\n### [Gemini](https://aistudio.google.com)\nBig.\n### [Zed AI](https://zed.example)\nNew.\n")) as typeof fetch });
+  const body = typeof out === "string" ? out : out.text;
+  assert.match(body, /- Groq \[in use\]/);
+  assert.match(body, /- Gemini \[supported: add its key on the Models page\]/);
+  assert.match(body, /- Zed AI \[not supported yet\]/);
+  app.close();
+});
+
+test("time spent waiting for a model's allowance is not the task's own time", async () => {
+  // The first call succeeds only after a long wait; with the wait counted the 5-minute task limit would end the task.
+  const config = testConfig({ ANTHROPIC_API_KEY: "", IMPEX_KEYLESS: "off" });
+  const groq = new FakeProvider("groq", [
+    { fail: { status: 429, retryAfterMs: 400_000 } }, { fail: { status: 429, retryAfterMs: 400_000 } }, { fail: { status: 429, retryAfterMs: 400_000 } },
+    { reply: "", toolCalls: [{ id: "c1", name: "get_datetime", input: {} }], stopReason: "tool_use" },
+    { reply: "done after the wait" },
+  ]);
+  const clock = { t: Date.UTC(2026, 10, 15, 12) };
+  const app = createApp(config, { adapters: [groq], now: () => clock.t, sleep: async (ms) => void (clock.t += ms), stderr: { write: () => true } });
+  const reply = await app.orchestrator.handle(app.orchestrator.createSession(), "what time is it");
+  assert.equal(reply.text, "done after the wait");
+  assert.equal(reply.status, "done");
+  app.close();
+});
+
+test("a model that hangs is given up on quickly and left alone for a while; its provider's other models carry on", async () => {
+  const slow: CatalogEntry = { ...entryOf("ovh", "slow"), timeoutMs: 30 };
+  const fine = entryOf("ovh", "fine");
+  const { router, fakes } = routerWith({ ovh: [{ delayMs: 5_000, then: { reply: "too late" } }, { reply: "from the other model" }, { reply: "again" }] }, [slow, fine]);
+  const started = Date.now();
+  const r = await router.complete(req());
+  assert.equal(r.text, "from the other model");
+  assert.ok(Date.now() - started < 900, "the hung call was cut at its own short limit, not the general one");
+  assert.equal(r.attempts[0]!.errorKind, "TIMEOUT");
+  assert.equal(router.models().find((m) => m.model === "slow")!.state, "resting");
+  assert.deepEqual(fakes.ovh!.calls.map((c) => c.model.id), ["slow", "fine"]);
+});
+
+test("'out for the day, retry in a minute' said again and again: the rest grows instead of probing every minute", () => {
+  const clock = { t: Date.UTC(2026, 10, 15, 12) };
+  const ledger = createLedger({ now: () => clock.t });
+  const message = "Daily token quota exceeded. Retry after 60 seconds.";
+  assert.deepEqual(ledger.limited("llm7/x", { message }), { ms: 60_000, hard: true, window: "day" }); // the first time it is believed
+  clock.t += 60_000;
+  assert.equal(ledger.limited("llm7/x", { message }).ms, 300_000);
+  clock.t += 300_000;
+  assert.equal(ledger.limited("llm7/x", { message }).ms, 600_000);
+  for (let i = 0; i < 6; i++) ledger.limited("llm7/x", { message });
+  assert.equal(ledger.limited("llm7/x", { message }).ms, 3_600_000); // never more than an hour between looks
+  // A long wait the provider states is kept as it is, and an answer resets the count.
+  assert.equal(ledger.limited("llm7/y", { message: "Daily token quota exceeded. Retry after 83051 seconds." }).ms, 83_051_000);
+  ledger.begin("llm7/x", 10);
+  ledger.settled("llm7/x", { tokens: 10 });
+  assert.equal(ledger.limited("llm7/x", { message }).ms, 60_000);
+});

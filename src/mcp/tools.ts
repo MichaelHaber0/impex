@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Risk, Tool } from "../tools/registry.ts";
-import type { McpClient, McpServerConfig, McpToolInfo } from "./client.ts";
+import type { McpServerConfig, McpToolInfo } from "./client.ts";
+import type { McpConnection } from "./http.ts";
 
 const safe = (s: string) => s.replace(/[^a-zA-Z0-9_-]/g, "_");
 
@@ -9,7 +10,29 @@ const safe = (s: string) => s.replace(/[^a-zA-Z0-9_-]/g, "_");
  * consequential (asks first). The config can mark tools read-only or reversible by name (readOnlyTools, reversibleTools), trust
  * the server's readOnlyHint (trustAnnotations), or set one risk for the whole server.
  */
-function riskOf(info: McpToolInfo, cfg: McpServerConfig): Risk {
+export type McpToolPolicy = Pick<McpServerConfig, "risk" | "allowedTools" | "readOnlyTools" | "reversibleTools" | "deferred" | "trustAnnotations" | "trustedHosts">;
+
+/**
+ * Whether a browser result shows only pages on trusted sites: it names at least one page address, and every
+ * address it names is https on a trusted host (or a subdomain of one). The address line comes first in a
+ * result, before any page content, so a page cannot pass by writing a trusted address into its own text:
+ * its real address is listed too, and one untrusted address is enough to fail.
+ */
+export function onTrustedSites(text: string, hosts: readonly string[]): boolean {
+  const urls = [...text.matchAll(/^[ \t>*-]*Page URL:[ \t]*(\S+)/gim)].map((m) => m[1]!);
+  if (urls.length === 0 || hosts.length === 0) return false;
+  return urls.every((raw) => {
+    try {
+      const u = new URL(raw);
+      const host = u.hostname.toLowerCase();
+      return u.protocol === "https:" && hosts.some((h) => host === h || host.endsWith(`.${h}`));
+    } catch {
+      return false;
+    }
+  });
+}
+
+function riskOf(info: McpToolInfo, cfg: McpToolPolicy): Risk {
   if (cfg.risk) return cfg.risk;
   if (cfg.readOnlyTools?.includes(info.name)) return "read_only";
   if (cfg.reversibleTools?.includes(info.name)) return "reversible"; // asks unless granted (IMPEX_GRANTS)
@@ -27,8 +50,8 @@ function schemaProblem(schema: Record<string, unknown> | undefined): string | un
 
 export async function mcpTools(
   server: string,
-  client: McpClient,
-  cfg: McpServerConfig,
+  client: McpConnection,
+  cfg: McpToolPolicy | McpServerConfig,
   onSkip: (tool: string, reason: string) => void = () => {},
 ): Promise<Tool<Record<string, unknown>>[]> {
   const listed = await client.listTools();
@@ -54,7 +77,9 @@ export async function mcpTools(
       name: `${safe(server)}__${safe(info.name)}`.slice(0, 64),
       description: `[MCP: ${server}] ${info.description ?? info.annotations?.title ?? info.name}`.slice(0, 1024),
       risk: riskOf(info, cfg),
+      ...(cfg.deferred ? { group: safe(server) } : {}),
       untrustedOutput: true,
+      ...(cfg.trustedHosts?.length ? { trustedResult: (text: string) => onTrustedSites(text, cfg.trustedHosts!) } : {}),
       // The server validates arguments against its own schema; we only require an object.
       input: z.record(z.string(), z.unknown()),
       jsonSchema: info.inputSchema ?? { type: "object", properties: {} },

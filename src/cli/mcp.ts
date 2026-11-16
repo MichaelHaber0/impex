@@ -3,11 +3,13 @@
 import path from "node:path";
 import { connectMcp, createApp, type App } from "../app.ts";
 import { loadEnvFile } from "../config/env-file.ts";
+import { loadStoredKeys } from "../config/keys.ts";
 import { ConfigError, loadConfig } from "../config/index.ts";
 import { serveMcp } from "../mcp/server.ts";
 
 process.chdir(path.resolve(import.meta.dirname, "../.."));
 loadEnvFile(".env");
+loadStoredKeys();
 let app: App | undefined;
 try {
   const config = loadConfig(process.env);

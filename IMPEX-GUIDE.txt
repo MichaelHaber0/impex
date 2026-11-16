@@ -7,6 +7,24 @@ Decisions and their reasons are in docs/decisions/ (ADR-0008 to ADR-0013 are fro
 0. CURRENT MODE: FULL AUTONOMY (you asked for no restrictions)
 ==============================================================================
 
+NEW ON 15 NOVEMBER (details: docs/decisions/0028-models-coding-self-edit.md)
+- Models page in the window: every model IMPEX thinks with, which are ready or resting, and what it has
+  learned about each one's limits. To add a free brain, open the provider's page, make a key, paste it there.
+  Gemini (aistudio.google.com/apikey) is the best one to add first.
+- It no longer stops for a usage limit: it moves to the next model, and when all are resting it waits for
+  the first one. Three endpoints that need no key are used last; IMPEX_KEYLESS=off in .env removes them.
+- It switches models by itself as they are used: at 90% of a model's minute or day the next one takes over,
+  the reply says so, and the Models page shows a usage bar for each. IMPEX_SWITCH_AT in .env changes the 90.
+- "Fix the bug in ...", "build me ...", "review this code": it works like a software engineer (search, read,
+  edit, run the tests).
+- "Change yourself so that ...", "add ... to IMPEX": it edits its own code, checks it (typecheck, all tests,
+  a test start), restarts itself and tells you. "Undo your last change" puts the old code back. If a change
+  does not start, the old code comes back by itself.
+- "Get me a Gemini API key": it opens the provider's page in its browser and signs in with Google. Passwords,
+  phone codes, robot checks and cards are always your step; it stops and asks.
+- Settings: "Send dictation by itself" for Wispr Flow or Windows voice typing (Win+H), and a Restart button.
+- Long pages scroll now, with a scrollbar.
+
 Your .env now has  IMPEX_AUTONOMY=full  and  IMPEX_MAX_STEPS=25.
 IMPEX acts without asking: it sends and drafts email, creates schedules and uses
 MCP tools straight away, in every interface. Give it short instructions; it is
@@ -330,3 +348,75 @@ Turn PC control off:       set IMPEX_PC_CONTROL=off in .env
 
 Speed: on the free Groq models IMPEX can make about one step a minute and big web pages may not fit.
 Add Anthropic credit for fast, reliable browser work.
+
+
+SELF-IMPROVEMENT (added 2026-11-11)
+-----------------------------------
+- After a task with several steps, IMPEX may show a box: "IMPEX learned a procedure it could reuse". Press
+  "Save as a skill" to keep it or "Discard". Nothing is kept without you.
+- IMPEX can write small tools for itself (scripts). It shows you the code and asks before creating one and
+  before each run. They live in data	ools.
+- The "Improve yourself" button makes IMPEX review what went wrong lately, research other AI agents and models
+  on the web, and upgrade its skills and tools. Changes to its own program go on a separate git branch named
+  self-improve/... for you to review; it never changes main by itself.
+- Turn all of this off: set IMPEX_SELF_IMPROVE=off in .env.
+
+
+==============================================================================
+VERSION 1.0 (added 2026-11-15) - WHAT IS NEW AND HOW TO USE IT
+==============================================================================
+Section 0 above is out of date: autonomy is now switched in the IMPEX window (Settings), not in .env.
+
+FIRST: run   npm run doctor
+  It checks everything and tells you in plain words what works and what to fix. It never shows a key.
+  Right now it will tell you three things:
+  1. Your Telegram and WhatsApp values in .env sit on lines that still start with "#", so IMPEX ignores them.
+     Delete the "# " at the start of those lines and IMPEX can text your phone.
+  2. The Claude account has no credit. IMPEX runs on the free Groq models: it works, but it is slower, weaker,
+     and cannot see pictures. Adding credit at console.anthropic.com is the single biggest upgrade.
+  3. The studio voice needs its terms accepted once in the Groq console (the doctor prints the link).
+
+THE WINDOW (double-click IMPEX, or: npm run app)
+  Chat           Type, paste or drop a picture, or click the microphone and talk. While IMPEX works you see its
+                 plan and every step. A yellow card asks before anything that changes something:
+                 Allow / Always allow this tool in this task / Allow everything in this task / Deny.
+  Hands-free     The wave button (top right). Say "IMPEX, ..." or "Jarvis, ...". "Stop listening" or Esc ends it.
+  Goals          Work that takes hours. Say: "Work on this in the background until it is done: ...".
+                 IMPEX works in sessions on its own and messages you when it is done or needs you.
+  Automations    One click: morning briefing, evening recap, weekly self-improvement. Or just ask:
+                 "every Friday at 4 summarize my week", "tell me when the price drops under 100" (a watch only
+                 messages you when something changed).
+  Connections    Higgsfield, Notion, Linear, Slack, Canva, Stripe, Context7, or any hosted MCP address.
+                 Press Connect, sign in on the service's own page, done. You can also just say
+                 "connect to Notion": IMPEX finds the connector and connects itself; you only sign in.
+  Memory & skills  What it knows about you, its 16 procedures, the lessons it took from mistakes, and history.
+  Settings       Autonomy (asks first / acts until it read outside text / never asks), voice, theme, status.
+
+WHAT ELSE IT CAN DO NOW
+  - Message you first: reminders, scheduled results, goal reports, anything it was told to watch. They appear in
+    the window and as a Windows notification; on your phone once Telegram, WhatsApp or SMS (Twilio) is set up.
+  - Learn: after a task that failed or that you corrected ("no, that's wrong"), it writes itself a lesson and
+    uses it next time. /lessons in the terminal, or the Lessons tab, shows them; delete any you disagree with.
+  - Work your PC properly: it reads a window's buttons and fields by name and clicks or fills them, finds files,
+    uses the clipboard, speaks aloud. With Claude credit it can also look at screenshots.
+  - Use another model: IMPEX_CUSTOM_* in .env takes any OpenAI-compatible service or a local Ollama.
+
+NEW TERMINAL COMMANDS:  /goals   /connections   /inbox   (and /lessons now shows learned lessons)
+
+NOT TESTED AGAINST THE REAL SERVICE: Claude and seeing pictures (no credit), the studio voice, Twilio SMS,
+ElevenLabs, finishing a sign-in to Higgsfield or Notion (the flow reaches their sign-in page), Telegram voice notes.
+
+MORE FREE BRAINS (added 2026-11-15)
+  IMPEX is only as smart as the model behind it, and the free Groq models are small. Each line below is a free
+  key you can add to .env; IMPEX then picks that provider's best model by itself and uses it before Groq:
+    GEMINI_API_KEY      aistudio.google.com/apikey   the best free upgrade: large context, and it sees pictures
+    CEREBRAS_API_KEY    cloud.cerebras.ai            very fast open models
+    MISTRAL_API_KEY     console.mistral.ai           the free Experiment plan
+    OPENROUTER_API_KEY  openrouter.ai/keys           only its free models are used
+    NVIDIA_API_KEY      build.nvidia.com             open models
+  Running a model on this PC (Ollama) is supported, but this PC is too small for a useful one.
+  npm run doctor shows which are on and which model each uses.
+
+THE LOOK
+  The window is glass over your desktop wallpaper, in warm paper and clay colours. Settings > Look turns the
+  glass off (solid paper) or switches light and dark.

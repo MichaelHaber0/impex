@@ -1,0 +1,175 @@
+// The sign-in a hosted MCP server asks for (ADR-0024): OAuth 2.1 with PKCE, as the MCP authorization spec
+// describes it. IMPEX finds the server's sign-in addresses, registers itself as a client, sends Michael to
+// the service's own sign-in page in his browser, and receives the result on this computer
+// (http://127.0.0.1:<port>/oauth/callback). IMPEX never sees his password; it keeps only the tokens the
+// service hands back, in data/connections.json.
+import { createHash, randomBytes } from "node:crypto";
+import { isAllowedRemote } from "./http.ts";
+
+export interface AuthServer {
+  authorizationEndpoint: string;
+  tokenEndpoint: string;
+  registrationEndpoint?: string;
+  scopes?: string[];
+  /** The address the tokens are for (RFC 8707). */
+  resource: string;
+}
+
+export interface OAuthClient {
+  clientId: string;
+  clientSecret?: string;
+}
+
+export interface Tokens {
+  accessToken: string;
+  refreshToken?: string;
+  /** Epoch milliseconds; undefined when the server gave no lifetime. */
+  expiresAt?: number;
+}
+
+type Fetch = typeof globalThis.fetch;
+
+async function getJson(fetchFn: Fetch, url: string): Promise<Record<string, unknown> | undefined> {
+  if (!isAllowedRemote(url)) return undefined;
+  try {
+    const res = await fetchFn(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(15_000) });
+    if (!res.ok) return undefined;
+    const data = (await res.json()) as unknown;
+    return data && typeof data === "object" ? (data as Record<string, unknown>) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const str = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined);
+
+/** Where to sign in for the MCP server at `mcpUrl`. `hint`: the resource_metadata address from its 401. */
+export async function discoverAuth(mcpUrl: string, fetchFn: Fetch = globalThis.fetch, hint?: string): Promise<AuthServer> {
+  const u = new URL(mcpUrl);
+  const path = u.pathname.replace(/\/+$/, "");
+  // 1. The protected-resource document names the authorization server.
+  let issuer = u.origin;
+  let resource = mcpUrl;
+  let scopes: string[] | undefined;
+  for (const candidate of [hint, `${u.origin}/.well-known/oauth-protected-resource${path}`, `${u.origin}/.well-known/oauth-protected-resource`]) {
+    const doc = candidate ? await getJson(fetchFn, candidate) : undefined;
+    const servers = doc?.authorization_servers;
+    if (doc && Array.isArray(servers) && typeof servers[0] === "string") {
+      issuer = servers[0];
+      resource = str(doc.resource) ?? mcpUrl;
+      if (Array.isArray(doc.scopes_supported)) scopes = doc.scopes_supported.filter((s): s is string => typeof s === "string");
+      break;
+    }
+  }
+  // 2. The authorization server's own metadata. The MCP server's origin is tried too: several services
+  //    front a third-party identity provider with their own endpoints (and registration) there.
+  const tried = new Set<string>();
+  for (const base of [u.origin, issuer]) {
+    const b = new URL(base);
+    const p = b.pathname.replace(/\/+$/, "");
+    for (const candidate of [`${b.origin}/.well-known/oauth-authorization-server${p}`, `${b.origin}/.well-known/openid-configuration${p}`, `${b.origin}${p}/.well-known/openid-configuration`]) {
+      if (tried.has(candidate)) continue;
+      tried.add(candidate);
+      const doc = await getJson(fetchFn, candidate);
+      const authorizationEndpoint = str(doc?.authorization_endpoint);
+      const tokenEndpoint = str(doc?.token_endpoint);
+      if (!doc || !authorizationEndpoint || !tokenEndpoint || !isAllowedRemote(authorizationEndpoint) || !isAllowedRemote(tokenEndpoint)) continue;
+      const registrationEndpoint = str(doc.registration_endpoint);
+      if (!scopes && Array.isArray(doc.scopes_supported)) scopes = doc.scopes_supported.filter((s): s is string => typeof s === "string");
+      return {
+        authorizationEndpoint, tokenEndpoint, resource,
+        ...(registrationEndpoint && isAllowedRemote(registrationEndpoint) ? { registrationEndpoint } : {}),
+        ...(scopes?.length ? { scopes } : {}),
+      };
+    }
+  }
+  // 3. Servers from before the metadata documents: fixed paths on the MCP server's origin.
+  return { authorizationEndpoint: `${u.origin}/authorize`, tokenEndpoint: `${u.origin}/token`, registrationEndpoint: `${u.origin}/register`, resource };
+}
+
+/** Register IMPEX with the service as a public client (RFC 7591). */
+export async function registerClient(auth: AuthServer, redirectUri: string, fetchFn: Fetch = globalThis.fetch): Promise<OAuthClient> {
+  if (!auth.registrationEndpoint) {
+    throw new Error("This service does not let new apps register themselves, so IMPEX cannot sign in to it on its own. It needs an app the service has approved, or an API key.");
+  }
+  let res: Response;
+  try {
+    res = await fetchFn(auth.registrationEndpoint, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({
+        client_name: "IMPEX",
+        redirect_uris: [redirectUri],
+        grant_types: ["authorization_code", "refresh_token"],
+        response_types: ["code"],
+        token_endpoint_auth_method: "none",
+      }),
+      signal: AbortSignal.timeout(20_000),
+    });
+  } catch (e) {
+    throw new Error(`Could not register with the service: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  const clientId = str(data.client_id);
+  if (!res.ok || !clientId) throw new Error(`The service refused to register IMPEX: ${str(data.error_description) ?? str(data.error) ?? `HTTP ${res.status}`}`);
+  const clientSecret = str(data.client_secret);
+  return { clientId, ...(clientSecret ? { clientSecret } : {}) };
+}
+
+export interface Pkce {
+  verifier: string;
+  challenge: string;
+}
+
+export function pkce(): Pkce {
+  const verifier = randomBytes(48).toString("base64url");
+  return { verifier, challenge: createHash("sha256").update(verifier).digest("base64url") };
+}
+
+/** The page Michael signs in on. `state` ties the answer back to this attempt. */
+export function authorizationUrl(auth: AuthServer, client: OAuthClient, o: { redirectUri: string; challenge: string; state: string }): string {
+  const url = new URL(auth.authorizationEndpoint);
+  url.searchParams.set("response_type", "code");
+  url.searchParams.set("client_id", client.clientId);
+  url.searchParams.set("redirect_uri", o.redirectUri);
+  url.searchParams.set("code_challenge", o.challenge);
+  url.searchParams.set("code_challenge_method", "S256");
+  url.searchParams.set("state", o.state);
+  url.searchParams.set("resource", auth.resource);
+  if (auth.scopes?.length) url.searchParams.set("scope", auth.scopes.join(" "));
+  return url.toString();
+}
+
+async function tokenRequest(auth: AuthServer, client: OAuthClient, form: Record<string, string>, fetchFn: Fetch, now: () => number): Promise<Tokens> {
+  const body = new URLSearchParams({ ...form, client_id: client.clientId, resource: auth.resource });
+  let res: Response;
+  try {
+    res = await fetchFn(auth.tokenEndpoint, {
+      method: "POST",
+      headers: {
+        "content-type": "application/x-www-form-urlencoded", accept: "application/json",
+        ...(client.clientSecret ? { authorization: `Basic ${Buffer.from(`${encodeURIComponent(client.clientId)}:${encodeURIComponent(client.clientSecret)}`).toString("base64")}` } : {}),
+      },
+      body: body.toString(),
+      signal: AbortSignal.timeout(20_000),
+    });
+  } catch (e) {
+    throw new Error(`The sign-in service could not be reached: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  const accessToken = str(data.access_token);
+  if (!res.ok || !accessToken) throw new Error(`Sign-in was not accepted: ${str(data.error_description) ?? str(data.error) ?? `HTTP ${res.status}`}`);
+  const refreshToken = str(data.refresh_token);
+  const lifetime = Number(data.expires_in);
+  return { accessToken, ...(refreshToken ? { refreshToken } : {}), ...(Number.isFinite(lifetime) && lifetime > 0 ? { expiresAt: now() + lifetime * 1000 } : {}) };
+}
+
+export function exchangeCode(auth: AuthServer, client: OAuthClient, o: { code: string; verifier: string; redirectUri: string }, fetchFn: Fetch = globalThis.fetch, now: () => number = Date.now): Promise<Tokens> {
+  return tokenRequest(auth, client, { grant_type: "authorization_code", code: o.code, code_verifier: o.verifier, redirect_uri: o.redirectUri }, fetchFn, now);
+}
+
+/** A new access token from the refresh token. The old refresh token is kept when the server sends no new one. */
+export async function refreshTokens(auth: AuthServer, client: OAuthClient, refreshToken: string, fetchFn: Fetch = globalThis.fetch, now: () => number = Date.now): Promise<Tokens> {
+  const t = await tokenRequest(auth, client, { grant_type: "refresh_token", refresh_token: refreshToken }, fetchFn, now);
+  return t.refreshToken ? t : { ...t, refreshToken };
+}

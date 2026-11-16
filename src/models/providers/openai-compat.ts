@@ -1,0 +1,173 @@
+﻿// A third provider slot for any OpenAI-compatible chat API (ADR-0020): Gemini's OpenAI endpoint, OpenRouter,
+// Cerebras, Mistral, OpenAI itself, or a local Ollama. Plain fetch, no SDK, so no new dependency.
+// Configured entirely from .env (IMPEX_CUSTOM_*); the router treats it like any other provider.
+import { parseRetryAfter, ProviderFailure } from "../errors.ts";
+import type { AdapterRequest, AdapterResult, ChatMessage, ProviderAdapter, ProviderId, StopReason, ToolCall } from "../types.ts";
+import { fitToBudget } from "./fit.ts";
+import { parseRateHeaders } from "../limits.ts";
+
+export interface OpenAiCompatOptions {
+  /** Everything before /chat/completions, e.g. https://openrouter.ai/api/v1 or http://localhost:11434/v1 */
+  baseUrl: string;
+  apiKey?: string;
+  fetch?: typeof globalThis.fetch;
+  /** Send only the newest history that fits. */
+  maxHistoryChars?: number;
+  /** Which provider slot this endpoint fills (default "custom"). */
+  id?: ProviderId;
+  /** Disable parallel tool calls (required by some providers like OVHcloud). Default: true. */
+  parallelToolCalls?: boolean;
+}
+
+type Part = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
+interface WireMessage {
+  role: "system" | "user" | "assistant" | "tool";
+  content: string | Part[] | null;
+  tool_call_id?: string;
+  tool_calls?: Array<{ id: string; type: "function"; function: { name: string; arguments: string } }>;
+}
+
+const STOP: Record<string, StopReason> = { stop: "end", length: "max_tokens", content_filter: "refusal", tool_calls: "tool_use", function_call: "tool_use" };
+const BAD_TOOL_CALL = /tool_use_failed|failed to (parse|call) (a )?(tool|function)|tool call validation failed|malformed function call|thought_signature/i;
+const FREE_LIMIT = /free[_ ]limit|retry after \d/i;
+const OUT_OF_CREDIT = /insufficient[_ ]quota|credit balance|billing|payment required/i;
+
+const imageParts = (m: ChatMessage): Part[] => (m.images ?? []).map((i) => ({ type: "image_url", image_url: { url: `data:${i.mediaType};base64,${i.data}` } }));
+
+/** Neutral history as OpenAI chat messages. A tool result cannot carry a picture there, so its pictures follow in a user turn. */
+export function toWire(system: string, messages: ChatMessage[]): WireMessage[] {
+  const out: WireMessage[] = [{ role: "system", content: system }];
+  for (const m of messages) {
+    if (m.role === "tool") {
+      out.push({ role: "tool", tool_call_id: m.toolCallId ?? "", content: m.text });
+      if (m.images?.length) out.push({ role: "user", content: [{ type: "text", text: "(The picture returned by the tool call above.)" }, ...imageParts(m)] });
+    } else if (m.role === "assistant") {
+      out.push(m.toolCalls?.length
+        ? {
+            role: "assistant", content: m.text || null,
+            tool_calls: m.toolCalls.map((c) => ({ id: c.id, type: "function" as const, function: { name: c.name, arguments: typeof c.input === "string" ? c.input : JSON.stringify(c.input ?? {}) } })),
+          }
+        : { role: "assistant", content: m.text });
+    } else {
+      out.push({ role: "user", content: m.images?.length ? [{ type: "text", text: m.text || "(image)" }, ...imageParts(m)] : m.text });
+    }
+  }
+  return out;
+}
+
+function parseArgs(raw: unknown): unknown {
+  if (typeof raw !== "string") return raw ?? {}; // some servers (Ollama) send an object already
+  try {
+    return JSON.parse(raw || "{}");
+  } catch {
+    return raw; // invalid JSON: the tool layer rejects it and tells the model
+  }
+}
+
+interface WireResponse {
+  model?: string;
+  choices?: Array<{
+    finish_reason?: string | null;
+    message?: { content?: string | Array<{ text?: string }> | null; tool_calls?: Array<{ id?: string; function?: { name?: string; arguments?: unknown } }> };
+  }>;
+  usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } };
+  error?: { message?: unknown; code?: unknown; type?: unknown } | string;
+}
+
+export class OpenAiCompatProvider implements ProviderAdapter {
+  readonly id: ProviderId;
+  private readonly url: string;
+  private readonly apiKey: string | undefined;
+  private readonly fetchFn: typeof globalThis.fetch;
+  private readonly maxHistoryChars: number;
+  readonly maxRequestChars: number;
+  private readonly tokenParam: "max_tokens" | "max_completion_tokens";
+  private readonly parallelToolCalls: boolean;
+
+  constructor(opts: OpenAiCompatOptions) {
+    this.id = opts.id ?? "custom";
+    const base = opts.baseUrl.replace(/\/+$/, "");
+    this.url = `${base}/chat/completions`;
+    this.apiKey = opts.apiKey;
+    this.fetchFn = opts.fetch ?? globalThis.fetch;
+    this.maxHistoryChars = opts.maxHistoryChars ?? 200_000;
+    this.maxRequestChars = this.maxHistoryChars;
+    this.parallelToolCalls = opts.parallelToolCalls ?? true;
+    // OpenAI's own newer models reject max_tokens; everyone else still expects it.
+    this.tokenParam = /(^|\.)openai\.com$/i.test(new URL(base).hostname) ? "max_completion_tokens" : "max_tokens";
+  }
+
+  async complete(req: AdapterRequest): Promise<AdapterResult> {
+    // Fitted to what this model takes: its provider's ceiling, or less when the ledger learned a smaller allowance (ADR-0028).
+    const fitted = fitToBudget(req.system, req.messages, req.tools, Math.min(this.maxHistoryChars, req.budgetChars ?? Infinity));
+    const body = {
+      model: req.model.id,
+      messages: toWire(req.system, fitted.messages),
+      [this.tokenParam]: req.maxTokens,
+      ...(fitted.tools.length
+        ? { tools: fitted.tools.map((t) => ({ type: "function" as const, function: { name: t.name, description: t.description, parameters: t.inputSchema } })), ...(this.parallelToolCalls ? { parallel_tool_calls: true } : {}) }
+        : {}),
+    };
+    let res: Response;
+    try {
+      res = await this.fetchFn(this.url, {
+        method: "POST",
+        headers: { "content-type": "application/json", ...(this.apiKey ? { authorization: `Bearer ${this.apiKey}` } : {}) },
+        body: JSON.stringify(body),
+        signal: req.signal,
+      });
+    } catch (e) {
+      const aborted = req.signal.aborted || (e instanceof Error && (e.name === "AbortError" || e.name === "TimeoutError"));
+      throw new ProviderFailure(e instanceof Error ? e.message : String(e), { transport: aborted ? "abort" : "connection" }, { cause: e });
+    }
+    const raw = await res.text();
+    const rate = parseRateHeaders(res.headers);
+    let data: WireResponse;
+    try {
+      data = JSON.parse(raw) as WireResponse;
+    } catch {
+      data = {};
+    }
+    if (!res.ok || data.error) {
+      const err = data.error;
+      const message = (typeof err === "string" ? err : typeof err?.message === "string" ? err.message : "") || raw.slice(0, 300) || `HTTP ${res.status}`;
+      const code = typeof err === "object" && err ? `${String(err.code ?? "")} ${String(err.type ?? "")}` : "";
+      // A free tier that is used up for now is a rate limit, whatever status it comes with (Pollinations answers 402 FREE_LIMIT).
+      const freeLimit = res.status === 402 && FREE_LIMIT.test(`${code} ${message}`);
+      const tooLong = res.status === 400 && /context length|context window|too many tokens|reduce the length|maximum.{0,20}tokens/i.test(message);
+      const status = res.ok ? 400 : freeLimit ? 429 : tooLong ? 413 : res.status;
+      const retryAfterMs = parseRetryAfter(res.headers, Date.now());
+      throw new ProviderFailure(message, {
+        status,
+        ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
+        ...(rate ? { rate } : {}),
+        ...(status === 402 || (status !== 429 && OUT_OF_CREDIT.test(`${code} ${message}`)) ? { billing: true } : {}),
+        ...(status === 400 && BAD_TOOL_CALL.test(`${code} ${message}`) ? { badOutput: true } : {}),
+      });
+    }
+    const choice = data.choices?.[0];
+    const content = choice?.message?.content;
+    const text = typeof content === "string" ? content : Array.isArray(content) ? content.map((p) => p.text ?? "").join("") : "";
+    const toolCalls: ToolCall[] = (choice?.message?.tool_calls ?? [])
+      .filter((c) => c.function?.name)
+      .map((c, i) => ({ id: c.id || `call_${Date.now().toString(36)}_${i}`, name: c.function!.name!, input: parseArgs(c.function!.arguments) }));
+    const finish = String(choice?.finish_reason ?? "stop");
+    const stopReason: StopReason = toolCalls.length ? "tool_use" : STOP[finish] ?? "end";
+    const cached = data.usage?.prompt_tokens_details?.cached_tokens ?? 0;
+    return {
+      ...(toolCalls.length ? { toolCalls } : {}),
+      text,
+      model: data.model ?? req.model.id,
+      stopReason,
+      ...(STOP[finish] || toolCalls.length ? {} : { warnings: [`unmapped finish_reason "${finish}" treated as end`] }),
+      tokens: { input: Math.max(0, (data.usage?.prompt_tokens ?? 0) - cached), output: data.usage?.completion_tokens ?? 0, cacheRead: cached, cacheWrite: 0 },
+      native: choice?.message ?? null,
+      sentChars: fitted.chars,
+      ...(rate ? { rate } : {}),
+    };
+  }
+}
+
+
+
+

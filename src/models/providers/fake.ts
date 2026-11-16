@@ -1,10 +1,11 @@
 import { ProviderFailure, type Transport } from "../errors.ts";
+import type { RateInfo } from "../limits.ts";
 import type { AdapterRequest, AdapterResult, ProviderAdapter, ProviderId, StopReason, TokenCounts, ToolCall } from "../types.ts";
 
 /** Scriptable test double. Each call consumes one step. */
 export type FakeStep =
-  | { reply: string; tokens?: Partial<TokenCounts>; model?: string; stopReason?: StopReason; warnings?: string[]; toolCalls?: ToolCall[]; native?: unknown }
-  | { fail: { status?: number; retryAfterMs?: number; transport?: Exclude<Transport, "abort">; message?: string; badOutput?: boolean } }
+  | { reply: string; tokens?: Partial<TokenCounts>; model?: string; stopReason?: StopReason; warnings?: string[]; toolCalls?: ToolCall[]; native?: unknown; rate?: RateInfo; sentChars?: number }
+  | { fail: { status?: number; retryAfterMs?: number; transport?: Exclude<Transport, "abort">; message?: string; badOutput?: boolean; rate?: RateInfo } }
   | { crash: string } // simulates a bug in adapter code (plain TypeError)
   | { delayMs: number; then: FakeStep };
 
@@ -52,6 +53,8 @@ export class FakeProvider implements ProviderAdapter {
       native: step.native ?? [{ type: "text", text: step.reply }],
       ...(step.warnings ? { warnings: step.warnings } : {}),
       ...(step.toolCalls ? { toolCalls: step.toolCalls } : {}),
+      ...(step.rate ? { rate: step.rate } : {}),
+      ...(step.sentChars !== undefined ? { sentChars: step.sentChars } : {}),
     };
   }
 }

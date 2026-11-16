@@ -6,13 +6,20 @@ import { randomUUID } from "node:crypto";
 import { checkTool, type Autonomy } from "../governor.ts";
 import { ModelError } from "../models/errors.ts";
 import type { Router } from "../models/router.ts";
-import type { ChatMessage, ModelResponse, ProviderId, StopReason, TokenCounts } from "../models/types.ts";
+import type { ChatMessage, ImagePart, ModelResponse, ProviderId, StopReason, TokenCounts, ToolCall, ToolSpec } from "../models/types.ts";
 import type { Logger } from "../shared/logger.ts";
-import type { Risk, ToolRegistry } from "../tools/registry.ts";
+import type { Risk, ToolGroup, ToolRegistry } from "../tools/registry.ts";
 import { PLAN_TOOL, applyPlanUpdate, type Plan } from "./plan.ts";
 import { checkCompletion, describeOpen, isAck, nudgeText } from "./verifier.ts";
 
-export const PROVIDER_NAMES: Record<ProviderId, string> = { anthropic: "Claude", groq: "Groq" };
+/** `custom` is renamed at start-up to whatever IMPEX_CUSTOM_NAME says (app.ts). */
+export const PROVIDER_NAMES: Record<ProviderId, string> = {
+  anthropic: "Claude", groq: "Groq", custom: "Custom", gemini: "Gemini", cerebras: "Cerebras", mistral: "Mistral", openrouter: "OpenRouter", nvidia: "NVIDIA", ollama: "Ollama",
+  ovh: "OVHcloud", llm7: "LLM7", pollinations: "Pollinations",
+};
+
+// Max number of automatic step‑budget extensions before we finally stop and tell Michael.
+export const AUTO_CONTINUE_MAX = 2;
 
 export interface TaskLimits {
   maxSteps: number; // model calls per task
@@ -50,8 +57,13 @@ export interface TaskRecord {
   tokens: { input: number; output: number };
   costUsd: number;
   steps: StepRecord[];
+  /** The models that answered, provider/model, in order (ADR-0036). */
+  models?: string[];
   plan?: Plan; // the plan as it stood at the end
   nudged?: boolean; // the verifier sent the model back once
+  autoContinues?: number; // times the step budget auto-extended so the task kept working (Michael prefers it to)
+  /** The task read third-party text (web, MCP, the PC): what it learned is not saved without Michael (ADR-0021). */
+  tainted?: boolean;
   error?: string;
 }
 
@@ -74,6 +86,10 @@ export interface TaskOptions {
   onWait?: (provider: ProviderId, ms: number) => void;
   /** Called with every finished task record (done, limit, failed or cancelled). */
   onRecord?: (record: TaskRecord) => void;
+  /** Tool groups to load before the first model call, worked out from Michael's words (ADR-0021). */
+  preload?: (objective: string) => string[];
+  /** Pictures Michael attached to this request. */
+  images?: ImagePart[];
   now?: () => number;
   fetch?: typeof globalThis.fetch;
 }
@@ -97,10 +113,12 @@ export function noticesFor(r: ModelResponse): string[] {
   const notices = r.attempts
     .filter((a) => a.outcome !== "ok" && a.provider !== r.provider) // the answering provider recovered (retry, rate-limit wait)
     .map((a) => `${PROVIDER_NAMES[a.provider]} unavailable (${a.outcome === "skipped" ? (a.detail ?? "skipped") : (a.errorKind ?? "failed")}) - answered by ${r.provider}/${r.model}`);
+  if (r.switched) notices.push(r.switched);
   if (r.stopReason === "max_tokens") notices.push("Reply cut off at the token limit (IMPEX_MAX_TOKENS).");
   if (r.stopReason === "refusal") notices.push(`${PROVIDER_NAMES[r.provider]} declined this request.`);
   else if (r.stopReason !== "tool_use" && isEmpty(r)) notices.push(`${PROVIDER_NAMES[r.provider]} returned an empty reply.`);
-  return notices;
+  // Filter out provider unavailable/cooling-down/switched notices per user preference
+  return notices.filter((n) => !/ unavailable \(|^Switched to /.test(n));
 }
 
 const NEVER = new AbortController().signal;
@@ -121,13 +139,94 @@ function pairUp(messages: ChatMessage[]): ChatMessage[] {
   return out;
 }
 
+export const IMAGE_GONE = "[A picture was attached here at the time; it is no longer available.]";
+const MAX_LIVE_IMAGES = 2; // pictures are expensive: only the newest stay in front of the model
+
+const dropImage = (m: ChatMessage): ChatMessage => {
+  const { images: _gone, ...rest } = m;
+  return { ...rest, text: m.text ? `${m.text}\n${IMAGE_GONE}` : IMAGE_GONE };
+};
+
+/** History never keeps pictures: sessions stay small and nothing private is written to disk as an image. */
+export function withoutPictures(messages: ChatMessage[]): ChatMessage[] {
+  return messages.map((m) => (m.images?.length ? dropImage(m) : m));
+}
+
+/** For the next model call: only the messages carrying the newest pictures keep them. */
+function newestPictures(messages: ChatMessage[]): ChatMessage[] {
+  let left = MAX_LIVE_IMAGES;
+  const out = [...messages];
+  for (let i = out.length - 1; i >= 0; i--) {
+    const m = out[i]!;
+    if (!m.images?.length) continue;
+    if (left > 0) left -= 1;
+    else out[i] = dropImage(m);
+  }
+  return out;
+}
+
+/**
+ * Every model call re-sends the whole task so far. In a coding task that is file after file of tool output, and
+ * on the free tiers it used up each model's daily allowance in a few tasks (one task sent 518,000 tokens).
+ * Only the newest results go in full; older ones keep their first lines, and the model can call the tool again.
+ */
+const KEEP_FULL = 4;
+const KEEP_HEAD = 700;
+export const SHORTENED = "[Shortened to save tokens: this is an older result. Call the tool again if you need the rest.]";
+export function keepRecentResults(messages: ChatMessage[]): ChatMessage[] {
+  const results = messages.flatMap((m, i) => (m.role === "tool" ? [i] : []));
+  const old = new Set(results.slice(0, -KEEP_FULL));
+  if (old.size === 0) return messages;
+  return messages.map((m, i) => (old.has(i) && m.text.length > KEEP_HEAD + SHORTENED.length ? { ...m, text: `${m.text.slice(0, KEEP_HEAD)}\n${SHORTENED}` } : m));
+}
+
+const SMALL_TALK = /^(hi|hey|hello|yo|hiya|thanks|thank you|thx|ok|okay|cool|nice|great|good (morning|afternoon|evening|night)|how are you)( impex| jarvis)?[!. ]*$/i;
+const REPEAT_LIMIT = 2; // identical failing calls allowed before the loop refuses to run another
+
+/** A tool's own judgement of its input; when that judgement throws, assume the cautious answer. */
+function safeBool(fn: () => boolean): boolean {
+  try {
+    return fn();
+  } catch {
+    return true;
+  }
+}
+
+export const LOAD_TOOLS = "load_tools";
+
+function loadToolsSpec(groups: ToolGroup[]): ToolSpec {
+  return {
+    name: LOAD_TOOLS,
+    description:
+      "Load a group of extra tools before you need them; they are not available until loaded. Groups: " +
+      groups.map((g) => `${g.name} (${g.description || g.tools.join(", ")})`).join("; "),
+    inputSchema: { type: "object", properties: { group: { type: "string", enum: groups.map((g) => g.name) } }, required: ["group"], additionalProperties: false },
+  };
+}
+
 export async function runTask(opts: TaskOptions, history: ChatMessage[], objective: string): Promise<TaskResult> {
   const now = opts.now ?? Date.now;
   const started = now();
   const signal = opts.signal ?? NEVER;
   const toolCtx = { signal, now, fetch: opts.fetch ?? globalThis.fetch };
-  const specs = [...opts.tools.specs(), PLAN_TOOL];
-  const newMessages: ChatMessage[] = [{ role: "user", text: objective }];
+  // Tool groups load on demand (ADR-0019): a group stays loaded for the rest of the conversation once
+  // the model asked for it or used one of its tools, which is read back from the history.
+  const active = new Set<string>();
+  const activate = (call: ToolCall): boolean => {
+    const g = call.name === LOAD_TOOLS ? (call.input as { group?: unknown } | null)?.group : opts.tools.groupOf(call.name);
+    if (typeof g !== "string" || active.has(g) || !opts.tools.groups().some((x) => x.name === g)) return false;
+    active.add(g);
+    return true;
+  };
+  for (const m of history) for (const c of m.toolCalls ?? []) activate(c);
+  for (const g of opts.preload?.(objective) ?? []) if (opts.tools.groups().some((x) => x.name === g)) active.add(g);
+  const buildSpecs = () => {
+    const groups = opts.tools.groups();
+    return [...opts.tools.specsFor(active), PLAN_TOOL, ...(groups.length ? [loadToolsSpec(groups)] : [])];
+  };
+  let specs = buildSpecs();
+  const newMessages: ChatMessage[] = [{ role: "user", text: objective, ...(opts.images?.length ? { images: opts.images } : {}) }];
+  const failedCalls = new Map<string, number>(); // "tool input" -> times it failed in this task
   const notices: string[] = [];
   const tokens: TokenCounts = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
   const record: TaskRecord = {
@@ -155,6 +254,8 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
   };
 
   let last: ModelResponse | undefined;
+  // Time spent waiting for a model's allowance is not the task's own time: a rate limit must not end a task (ADR-0028).
+  let waitedMs = 0;
   let plan: Plan | undefined;
   let nudges = 0;
   let draft: string | undefined; // the answer given before the verifier's nudge
@@ -165,42 +266,67 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
   };
   // Titles are shown to Michael only; they never go back to the model in IMPEX's voice.
   const stillOpen = (open: number[]) => open.length ? ` Still open: ${open.map((n) => `${n}. ${plan?.steps[n - 1]?.title ?? ""}`).join("; ")}.` : "";
+  // The step budget grows when the task auto-continues (Michael prefers that to being asked).
+  let stepBudget = opts.limits.maxSteps;
   const limitReached = () =>
-    record.modelCalls >= opts.limits.maxSteps ? `step limit (${opts.limits.maxSteps})`
-    : now() - started >= opts.limits.maxTimeMs ? `time limit (${Math.round(opts.limits.maxTimeMs / 1000)}s)`
+    record.modelCalls >= stepBudget ? `step limit (${stepBudget})`
+    : now() - started - waitedMs >= opts.limits.maxTimeMs ? `time limit (${Math.round(opts.limits.maxTimeMs / 1000)}s)`
     : record.costUsd >= opts.limits.maxCostUsd ? `cost limit ($${opts.limits.maxCostUsd.toFixed(2)})`
     : undefined;
   let tainted = false; // set once a tool returns third-party text (web, MCP)
   const knownUrls = new Set(urlsIn(objective)); // safe to fetch even when tainted
+  let autoContinues = 0; // step-budget extensions used; time and cost remain hard stops
   try {
     for (;;) {
       if (signal.aborted) throw new ModelError("CANCELLED", "Cancelled.");
       const limitHit = limitReached();
       if (limitHit && last) {
+        // Michael does not want to be asked to continue: when the step budget runs out mid-task,
+        // extend it a few times and keep working; only after that, or on an unextended hard limit, stop.
+        if (limitHit.startsWith("step limit") && autoContinues < AUTO_CONTINUE_MAX) {
+          autoContinues += 1;
+          stepBudget += opts.limits.maxSteps;
+          record.autoContinues = autoContinues;
+          opts.logger.info("task_auto_continue", { taskId: record.id, steps: record.modelCalls, extension: autoContinues });
+          notices.push(`Step budget reached, continuing (extension ${autoContinues}/${AUTO_CONTINUE_MAX}).`);
+          continue;
+        }
         finish("limit");
         const left = stillOpen(openSteps());
         const text = draft !== undefined
           ? `${draft}\n\n(Note: I stopped at the ${limitHit} while checking my plan.${left})`
-          : `Stopped: reached the ${limitHit} before finishing.${left} Ask me to continue, or narrow the request.`;
-        return { text, messages: newMessages, record, notices, last, stopReason: "limit", tokens, costUsd: record.costUsd, latencyMs: now() - started };
+          : `Stopped: reached the ${limitHit} before finishing.${left} Raise the limit and I will pick it up where I left off.`;
+        return { text, messages: withoutPictures(newMessages), record, notices, last, stopReason: "limit", tokens, costUsd: record.costUsd, latencyMs: now() - started };
       }
 
+      specs = buildSpecs(); // a tool group can appear while the task runs (a service IMPEX just connected)
       const r = await opts.router.complete({
         system: opts.system,
-        messages: [...history, ...newMessages],
+        messages: newestPictures([...history, ...keepRecentResults(newMessages)]),
         maxTokens: opts.maxTokens,
         sessionId: opts.sessionId,
-        tools: specs,
+        ...(active.has("code") || active.has("self") ? { task: "code" as const } : {}),
+        // A greeting or a thanks needs no tools: answering it without the tool list costs a fraction (ADR-0036).
+        ...(record.modelCalls === 0 && SMALL_TALK.test(objective.trim()) ? {} : { tools: specs }),
         ...(opts.signal ? { signal: opts.signal } : {}),
         ...(opts.onlyProvider ? { onlyProvider: opts.onlyProvider } : {}),
-        ...(opts.onWait ? { onWait: opts.onWait } : {}),
+        onWait: (provider, ms) => {
+          waitedMs += ms;
+          opts.onWait?.(provider, ms);
+        },
       });
       last = r;
       record.modelCalls += 1;
+      if (!(record.models ??= []).includes(`${r.provider}/${r.model}`)) record.models.push(`${r.provider}/${r.model}`);
       record.costUsd += r.costUsd;
       tokens.input += r.tokens.input;
       tokens.output += r.tokens.output;
-      for (const n of noticesFor(r)) if (!notices.includes(n)) notices.push(n);
+      // One line per provider that could not answer, however many calls it missed.
+      for (const n of noticesFor(r)) {
+        const provider = / unavailable /.test(n) ? n.split(" unavailable ")[0] : undefined;
+        const switchSaid = n.startsWith("Switched to ") && notices.some((x) => x.startsWith("Switched to ")); // once per task is enough
+        if (!notices.includes(n) && !switchSaid && !(provider && notices.some((x) => x.startsWith(`${provider} unavailable `)))) notices.push(n);
+      }
 
       const wantsTools = r.stopReason === "tool_use" && Boolean(r.toolCalls?.length);
       // A reply cut off mid tool call (max_tokens etc.) must not keep a tool_use without a result:
@@ -232,12 +358,35 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         else if (nudge && newMessages.at(-1) === nudge) newMessages.pop(); // no reply to the nudge: drop it
         const text = draft !== undefined && (!keep || isAck(r.text)) ? draft : r.text;
         if (open.length && plan) notices.push(`Plan not finished: ${describeOpen(open, plan)}.`);
-        const messages = keep || record.steps.length > 0 || draft !== undefined ? newMessages : [];
+        const messages = keep || record.steps.length > 0 || draft !== undefined ? withoutPictures(newMessages) : [];
         finish("done");
         return { text, messages, record, notices, last: r, stopReason: r.stopReason, tokens, costUsd: record.costUsd, latencyMs: now() - started };
       }
 
       newMessages.push(assistant);
+      // A turn made only of read-only calls runs them side by side (ADR-0027): several pages, or several
+      // sub-agents, in the time of one. Every call was written before any result was seen, so checking them
+      // all against the task's state at the start of the turn is sound. Results are still recorded in order.
+      const lane = new Map<string, ReturnType<ToolRegistry["execute"]>>();
+      const readOnly = (call: ToolCall): boolean => {
+        if (call.name === PLAN_TOOL.name || call.name === LOAD_TOOLS) return false;
+        const tool = opts.tools.get(call.name);
+        const valid = opts.tools.validate(call);
+        if (!tool || !valid.ok || (failedCalls.get(`${call.name} ${JSON.stringify(call.input)}`) ?? 0) >= REPEAT_LIMIT) return false;
+        let risk = tool.risk;
+        try {
+          if (tool.riskFor) risk = tool.riskFor(valid.input);
+        } catch {
+          return false;
+        }
+        return risk === "read_only" && checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) }).decision === "allow";
+      };
+      if (r.toolCalls.length > 1 && r.toolCalls.every(readOnly)) {
+        for (const call of r.toolCalls) {
+          if (activate(call)) specs = buildSpecs();
+          lane.set(call.id, opts.tools.execute(call, toolCtx));
+        }
+      }
       for (const call of r.toolCalls) {
         if (signal.aborted) throw new ModelError("CANCELLED", "Cancelled.");
         if (call.name === PLAN_TOOL.name) {
@@ -252,13 +401,35 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
           newMessages.push({ role: "tool", text: u.ok ? u.text : u.error, toolCallId: call.id, ...(u.ok ? {} : { isError: true }) });
           continue;
         }
+        if (call.name === LOAD_TOOLS) {
+          const g = (call.input as { group?: unknown } | null)?.group;
+          const group = opts.tools.groups().find((x) => x.name === g);
+          if (group && activate(call)) specs = buildSpecs();
+          const step: StepRecord = { tool: LOAD_TOOLS, input: call.input, ok: Boolean(group), output: "", latencyMs: 0 };
+          record.steps.push(step);
+          opts.onStep?.(step);
+          newMessages.push(group
+            ? { role: "tool", text: `Loaded ${group.name}. You can now call: ${group.tools.join(", ")}.`, toolCallId: call.id }
+            : { role: "tool", text: `No tool group named ${String(g)}. Groups: ${opts.tools.groups().map((x) => x.name).join(", ")}.`, toolCallId: call.id, isError: true });
+          continue;
+        }
+        if (activate(call)) specs = buildSpecs(); // called from memory of an earlier turn: keep its group loaded
         const tool = opts.tools.get(call.name);
         const valid = opts.tools.validate(call); // never ask Michael about a call that can't run
-        const verdict = tool && valid.ok ? checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) }) : { decision: "allow" as const };
+        const started = lane.get(call.id); // already running with the rest of this turn's read-only calls
+        const verdict = !started && tool && valid.ok ? checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) }) : { decision: "allow" as const };
         const t0 = now();
         let approved: boolean | undefined;
-        let result: { text: string; isError: boolean; urls?: string[] };
-        if (!valid.ok) {
+        let result: { text: string; isError: boolean; urls?: string[]; images?: ImagePart[] };
+        // Debugging discipline (ADR-0021): the same call that already failed twice is not run a third time.
+        const signature = `${call.name} ${JSON.stringify(call.input)}`;
+        const failedBefore = failedCalls.get(signature) ?? 0;
+        if (failedBefore >= REPEAT_LIMIT) {
+          result = {
+            text: `Not run: this exact call has already failed ${failedBefore} times in this task. Do not send it again. Read the earlier error, find the cause, and take a different approach: other input, another tool, or tell Michael what is blocking you.`,
+            isError: true,
+          };
+        } else if (!valid.ok) {
           result = { text: valid.error, isError: true };
         } else if (verdict.decision === "ask" && tool) {
           if (!opts.approve) result = { text: `Denied: ${verdict.reason} No approval channel is available here.`, isError: true };
@@ -270,9 +441,13 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
               : { text: "Michael declined this action. Do not retry it; ask what he wants instead.", isError: true };
           }
         } else {
-          result = await opts.tools.execute(call, toolCtx);
+          result = await (started ?? opts.tools.execute(call, toolCtx));
         }
-        const denied = verdict.decision === "ask" && approved !== true;
+        const denied = failedBefore < REPEAT_LIMIT && verdict.decision === "ask" && approved !== true;
+        if (result.isError && !denied && failedBefore < REPEAT_LIMIT) {
+          failedCalls.set(signature, failedBefore + 1);
+          if (failedBefore + 1 === REPEAT_LIMIT) result = { ...result, text: `${result.text}\n[This exact call has now failed ${REPEAT_LIMIT} times. Change the approach before trying again; it will not be run a third time.]` };
+        }
         const step: StepRecord = {
           tool: call.name, input: call.input, ok: !result.isError,
           ...(denied ? { denied: true } : {}),
@@ -280,11 +455,14 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
           output: result.text.slice(0, 500), latencyMs: now() - t0,
         };
         record.steps.push(step);
-        if (tool?.untrustedOutput && approved !== false && valid.ok) tainted = true;
+        if (tool?.untrustedOutput && approved !== false && valid.ok && failedBefore < REPEAT_LIMIT && (tool.untrustedFor ? safeBool(() => tool.untrustedFor!(valid.input)) : true) && !(tool.trustedResult && !result.isError && !safeBool(() => !tool.trustedResult!(result.text)))) {
+          tainted = true;
+          record.tainted = true;
+        }
         if (tool?.vouchesForUrls && !result.isError) for (const u of (result as { urls?: string[] }).urls ?? []) knownUrls.add(u);
         opts.logger.info("tool_call", { tool: call.name, ok: step.ok, denied: step.denied, latencyMs: step.latencyMs });
         opts.onStep?.(step);
-        newMessages.push({ role: "tool", text: result.text, toolCallId: call.id, ...(result.isError ? { isError: true } : {}) });
+        newMessages.push({ role: "tool", text: result.text, toolCallId: call.id, ...(result.isError ? { isError: true } : {}), ...(result.images?.length ? { images: result.images } : {}) });
       }
     }
   } catch (e) {
@@ -296,14 +474,14 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
       const left = openSteps();
       if (left.length && plan) notices.push(`Plan not finished: ${describeOpen(left, plan)}.`);
       finish("done", detail);
-      const messages = pairUp(newMessages);
+      const messages = withoutPictures(pairUp(newMessages));
       if (nudge && messages.at(-1) === nudge) messages.pop();
       return { text: draft, messages, record, notices, last, stopReason: "end", tokens, costUsd: record.costUsd, latencyMs: now() - started };
     }
     finish(cancelled ? "cancelled" : "failed", e instanceof Error ? e.message : String(e));
     const err = cancelled && !(e instanceof ModelError && e.kind === "CANCELLED") ? new ModelError("CANCELLED", "Cancelled.") : e;
     // Actions that already ran must stay in history, or the model may plan to repeat them.
-    if (record.steps.length > 0 && err instanceof ModelError) err.completed = pairUp(newMessages);
+    if (record.steps.length > 0 && err instanceof ModelError) err.completed = withoutPictures(pairUp(newMessages));
     throw err;
   }
 }

@@ -1,4 +1,5 @@
 import type { Attempt, ChatMessage, ProviderId } from "./types.ts";
+import type { RateInfo } from "./limits.ts";
 
 export type ErrorKind =
   | "RATE_LIMIT"
@@ -11,6 +12,7 @@ export type ErrorKind =
   | "BILLING" // the provider account is out of credit
   | "BAD_OUTPUT" // the model produced something the provider could not use (e.g. a malformed tool call)
   | "BAD_REQUEST"
+  | "TOO_LARGE" // the request is bigger than this model takes: another model may take it
   | "CANCELLED"
   | "UNKNOWN"
   // Router-level outcomes
@@ -30,10 +32,12 @@ export class ProviderFailure extends Error {
   readonly billing: boolean;
   /** The provider rejected what the model itself generated (a malformed tool call), not our request. */
   readonly badOutput: boolean;
+  /** What the refusal's headers said about the allowance (ADR-0028). */
+  readonly rate: RateInfo | undefined;
 
   constructor(
     message: string,
-    opts: { status?: number; retryAfterMs?: number; requestId?: string; transport?: Transport; billing?: boolean; badOutput?: boolean } = {},
+    opts: { status?: number; retryAfterMs?: number; requestId?: string; transport?: Transport; billing?: boolean; badOutput?: boolean; rate?: RateInfo } = {},
     options?: { cause?: unknown },
   ) {
     super(message, options);
@@ -44,6 +48,7 @@ export class ProviderFailure extends Error {
     this.transport = opts.transport;
     this.billing = opts.billing ?? false;
     this.badOutput = opts.badOutput ?? false;
+    this.rate = opts.rate;
   }
 }
 
@@ -53,6 +58,7 @@ export interface ModelErrorFields {
   retryAfterMs?: number;
   requestId?: string;
   attempts?: Attempt[];
+  rate?: RateInfo;
 }
 
 export class ModelError extends Error {
@@ -61,6 +67,7 @@ export class ModelError extends Error {
   readonly status: number | undefined;
   readonly retryAfterMs: number | undefined;
   readonly requestId: string | undefined;
+  readonly rate: RateInfo | undefined;
   attempts: Attempt[];
   /** Messages from steps that already ran before a task failed; callers keep them in history. */
   completed?: ChatMessage[];
@@ -73,6 +80,7 @@ export class ModelError extends Error {
     this.status = fields.status;
     this.retryAfterMs = fields.retryAfterMs;
     this.requestId = fields.requestId;
+    this.rate = fields.rate;
     this.attempts = fields.attempts ?? [];
   }
 }
@@ -84,7 +92,8 @@ function kindForStatus(status: number): ErrorKind {
   if (status === 401) return "AUTH";
   if (status === 402) return "BILLING";
   if (status === 403 || status === 404) return "CONFIG";
-  if (status === 400 || status === 413 || status === 422) return "BAD_REQUEST";
+  if (status === 413) return "TOO_LARGE";
+  if (status === 400 || status === 422) return "BAD_REQUEST";
   if (status === 409 || (status >= 500 && status <= 599)) return "SERVER";
   return "UNKNOWN";
 }
@@ -101,6 +110,7 @@ export function classifyError(
   if (pf?.status !== undefined) fields.status = pf.status;
   if (pf?.retryAfterMs !== undefined) fields.retryAfterMs = pf.retryAfterMs;
   if (pf?.requestId !== undefined) fields.requestId = pf.requestId;
+  if (pf?.rate !== undefined) fields.rate = pf.rate;
 
   let kind: ErrorKind;
   if (signals.user?.aborted) kind = "CANCELLED";
@@ -119,6 +129,7 @@ export function classifyError(
 export function routerAction(kind: ErrorKind): "cooldown" | "disable" | "next" | "stop" {
   switch (kind) {
     case "BAD_OUTPUT": // a slip of that model on this turn: nobody rests, another try or another model may get it right
+    case "TOO_LARGE": // too big for this model only (the free ones differ in what they take)
       return "next";
     case "RATE_LIMIT":
     case "OVERLOADED":

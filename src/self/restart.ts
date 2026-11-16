@@ -1,0 +1,86 @@
+// IMPEX restarting itself (ADR-0029). The running process cannot start its successor on the same port, so
+// it hands over to a small helper (src/cli/relaunch.ts): the helper waits for this process to end, starts
+// the program again, and checks that it answers. When it does not, the helper puts the previous source
+// files back from the undo journal and starts that instead. A marker file tells the new process what to
+// report to Michael.
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { LOADED_FROM_FILES } from "../config/env-file.ts";
+
+export interface RestartJob {
+  pid: number;
+  port: number;
+  /** The script this process was started with, and its arguments. */
+  entry: string;
+  args: string[];
+  root: string;
+  dataDir: string;
+  /** The open change set of the undo journal. */
+  currentSet: string;
+  env: Record<string, string>;
+}
+
+export interface UpdateMarker {
+  note: string;
+  at: string;
+  /** The new code did not start and the previous files were put back. */
+  rolledBack?: boolean;
+  restored?: string[];
+}
+
+const MARKER = "self-update.json";
+
+export function writeMarker(dataDir: string, marker: UpdateMarker): void {
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.writeFileSync(path.join(dataDir, MARKER), JSON.stringify(marker, null, 1), "utf8");
+}
+
+/** The marker a restart left, removed as it is read. */
+export function takeMarker(dataDir: string): UpdateMarker | undefined {
+  const file = path.join(dataDir, MARKER);
+  try {
+    const m = JSON.parse(fs.readFileSync(file, "utf8")) as UpdateMarker;
+    fs.rmSync(file, { force: true });
+    return typeof m?.note === "string" ? m : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** This process's environment without what was read from .env and the key store: the successor reads those files afresh. */
+export function cleanEnv(env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(env)) if (v !== undefined && !LOADED_FROM_FILES.has(k) && k !== "IMPEX_RELAUNCH") out[k] = v;
+  return out;
+}
+
+/**
+ * Keep a copy of the restart helper as it is in the code that is running now. A later change to IMPEX's own
+ * code could break the helper itself; the copy from the last good start still knows the way back.
+ */
+export function installHelper(root: string, dataDir: string): string | undefined {
+  try {
+    const dir = path.join(dataDir, "self-backups", "helper");
+    for (const rel of ["cli/relaunch.ts", "self/journal.ts"]) {
+      const to = path.join(dir, rel);
+      fs.mkdirSync(path.dirname(to), { recursive: true });
+      fs.copyFileSync(path.join(root, "src", rel), to);
+    }
+    // Node runs these .ts files as modules only when a package.json beside them says so.
+    fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ type: "module", private: true }), "utf8");
+    return path.join(dir, "cli", "relaunch.ts");
+  } catch {
+    return undefined;
+  }
+}
+
+/** Start the helper, detached: it outlives this process. */
+export function startRelauncher(job: RestartJob, helper?: string): void {
+  const child = spawn(process.execPath, [helper && fs.existsSync(helper) ? helper : path.join(job.root, "src", "cli", "relaunch.ts")], {
+    cwd: job.root, detached: true, stdio: "ignore", windowsHide: true,
+    env: { ...job.env, IMPEX_RELAUNCH: JSON.stringify(job) },
+  });
+  child.on("error", () => {});
+  child.unref();
+}

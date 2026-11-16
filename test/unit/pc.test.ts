@@ -76,7 +76,10 @@ test("open_app quotes its target and asks once the task is tainted", async () =>
   const { call, verdict, scripts } = setup();
   assert.equal(verdict("open_app", { target: "https://x.test/?q=secret" }, { tainted: true }), "ask");
   await call("open_app", { target: "it's.txt", args: ["a b"] });
-  assert.equal(scripts[0], "Start-Process -FilePath 'it''s.txt' -ArgumentList 'a b'");
+  assert.ok(scripts[0]!.startsWith("$t = 'it''s.txt';"));
+  assert.ok(scripts[0]!.endsWith("Start-Process -FilePath $t -ArgumentList 'a b'"));
+  // A bare program name is resolved to the real program first (a stray file of that name on PATH is not opened).
+  assert.ok(scripts[0]!.includes("Get-Command $t -CommandType Application"));
 });
 
 test("keyboard types text literally, needs exactly one of text or keys, and asks", async () => {
@@ -103,10 +106,11 @@ test("mouse clicks ask; a failed PowerShell call is an error result", async () =
 });
 
 test("screenshot saves under the screenshots folder and runs without asking", async () => {
-  const { dir, call, verdict, scripts } = setup({ stdout: "1920x1080" });
+  const { dir, call, verdict, scripts } = setup({ stdout: "1920x1080 0 0 1920x1080" });
   assert.equal(verdict("screenshot", {}), "allow");
   const r = await call("screenshot", {});
-  assert.equal(r.text, `Saved ${path.join(dir, "shots", "screen-42.png")} (1920x1080).`);
+  assert.ok(r.text.startsWith(`Saved ${path.join(dir, "shots", "screen-42.png")} (1920x1080).`));
+  assert.match(r.text, /cannot see pictures: use screen_read/);
   assert.match(scripts[0]!, /CopyFromScreen/);
 });
 
@@ -118,6 +122,6 @@ test("PC tools exist only when IMPEX_PC_CONTROL=on (and only on Windows)", () =>
 
 test("desktop setup adds only the settings that are missing", async () => {
   const { missingSettings } = await import("../../src/cli/desktop-setup.ts");
-  assert.deepEqual(missingSettings({}, () => "tok"), ["IMPEX_API_TOKEN=tok", "IMPEX_PC_CONTROL=on"]);
-  assert.deepEqual(missingSettings({ IMPEX_API_TOKEN: "mine", IMPEX_PC_CONTROL: "off" }, () => "tok"), []);
+  assert.deepEqual(missingSettings({}, () => "tok"), ["IMPEX_API_TOKEN=tok", "IMPEX_PC_CONTROL=on", "IMPEX_SELF_IMPROVE=on"]);
+  assert.deepEqual(missingSettings({ IMPEX_API_TOKEN: "mine", IMPEX_PC_CONTROL: "off", IMPEX_SELF_IMPROVE: "off" }, () => "tok"), []);
 });

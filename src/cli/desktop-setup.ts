@@ -15,6 +15,7 @@ export function missingSettings(current: Record<string, string | undefined>, new
   const lines: string[] = [];
   if (!current.IMPEX_API_TOKEN?.trim()) lines.push(`IMPEX_API_TOKEN=${newToken()}`);
   if (!current.IMPEX_PC_CONTROL?.trim()) lines.push("IMPEX_PC_CONTROL=on");
+  if (!current.IMPEX_SELF_IMPROVE?.trim()) lines.push("IMPEX_SELF_IMPROVE=on");
   return lines;
 }
 

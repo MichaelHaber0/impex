@@ -1,4 +1,5 @@
 import { parseRetryAfter, ProviderFailure } from "../errors.ts";
+import type { RateInfo } from "../limits.ts";
 
 type ErrorClass = abstract new (...args: never[]) => Error;
 
@@ -11,7 +12,7 @@ export interface SdkErrorClasses {
 }
 
 /** Convert an SDK error into a ProviderFailure; anything else (e.g. a bug) is returned unchanged. */
-export function fromSdkError(e: unknown, sdk: SdkErrorClasses): unknown {
+export function fromSdkError(e: unknown, sdk: SdkErrorClasses, rateOf?: (headers: Headers | undefined) => RateInfo | undefined): unknown {
   if (!(e instanceof Error)) return e;
   const cause = { cause: e };
   const is = (C: ErrorClass): boolean => e instanceof C; // boolean helper: avoids over-narrowing `e`
@@ -25,6 +26,8 @@ export function fromSdkError(e: unknown, sdk: SdkErrorClasses): unknown {
     const retryAfterMs = parseRetryAfter(api.headers, Date.now());
     if (retryAfterMs !== undefined) opts.retryAfterMs = retryAfterMs;
     if (api.requestID) opts.requestId = api.requestID;
+    const rate = rateOf?.(api.headers);
+    if (rate) opts.rate = rate;
     const message = apiMessage(api.error) ?? e.message;
     if (isBilling(api.status, apiType(api.error) ?? (api as { type?: unknown }).type, message)) opts.billing = true;
     else if (api.status === 400 && BAD_TOOL_CALL.test(`${apiCode(api.error) ?? ""} ${message}`)) opts.badOutput = true;

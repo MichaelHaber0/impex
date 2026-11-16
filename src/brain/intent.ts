@@ -1,0 +1,41 @@
+// Tool groups load on demand (ADR-0019), which costs a whole model call each time. When Michael's own words
+// already say which group the task needs, load it up front (ADR-0021): on the free models, where a call can
+// mean a minute's wait, that turn is worth saving. Deterministic: a word list per group, nothing learned.
+import type { ToolGroup } from "../tools/registry.ts";
+
+const HINTS: Record<string, RegExp> = {
+  pc: /\b(files?|folders?|directory|desktop|downloads?|documents|open|launch|start|run|install|uninstall|apps?|programs?|windows?|click|type|press|screenshot|screen|pc|computer|laptop|powershell|command|terminal|clipboard|process(es)?|shut ?down|restart|volume|wi-?fi|bluetooth|settings|delete|rename|move|copy|notepad|chrome|edge|excel|word|spotify|say|speak|aloud|read (it |this )?out)\b/i,
+  browser: /\b(browser|browse|websites?|web ?sites?|web ?pages?|sign ?up|log ?in|login|register|fill (in|out)|forms?|book|order|buy|purchase|checkout|cart|youtube|google|amazon|ebay|linkedin|twitter|facebook|instagram|reddit|online)\b/i,
+  toolmaker: /\b((create|write|make|build)\s+(yourself\s+)?(a\s+|your own\s+)?(new\s+)?(tool|script)|custom tool|your own tools?|run_tool|create_tool)\b/i,
+  goals: /\b(goals?|missions?|projects?|in the background|background|keep working|keep going|overnight|until (it'?s |it is )?(done|finished)|on your own|autonomous(ly)?|long[- ]running|while i('m| am) (away|asleep|out|gone))\b/i,
+  learning: /\b(lessons?|learn(ed|ing)?|mistakes?|improve yourself|self[- ]improve|post-?mortem|what went wrong|get better)\b/i,
+  connections: /\b(connect(ion|or|ed)?s?|integrat\w*|hook (it |this )?up|plug ?ins?|mcp|link (my|your|it)|sign in to|notion|slack|linear|canva|stripe|higgsfield|github|jira|asana|trello|discord|dropbox|figma|spotify|hubspot|salesforce|shopify|airtable|zapier)\b/i,
+  world: /\b(draw|image of|picture of|generate an? (image|picture|logo)|make an? (image|picture|logo)|wikipedia|wiki|news|headlines?|exchange rate|currenc(y|ies)|convert \d|usd|eur|ils|shekels?|dollars?|euros?|rss|feed|who (is|was)|what (is|was) (a|an|the)\b|encyclop\w*)\b/i,
+  models: /\b(models?|providers?|rate[- ]?limits?|quota|free (tier|api|llm)s?|groq|gemini|openrouter|cerebras|mistral|ollama|llms?|out of (credits?|usage|tokens)|token (usage|limit)s?|usage limits?|api[- ]?keys?|free (models?|brains?))\b/i,
+  code: /\b(cod(e|ing)|program(s|ming)?|scripts?|functions?|bugs?|debug\w*|compil\w*|refactor\w*|repo(sitory|s)?|git(hub)?|commits?|pull requests?|typescript|javascript|python|java|c\+\+|c#|rust|golang|html|css|react|next\.?js|node(\.?js)?|npm|pip|sql|apis?|endpoints?|unit tests?|test suite|lint\w*|stack ?trace|exceptions?|implement\w*|web ?(site|page|app)s?|front[- ]?end|back[- ]?end|database|algorithms?|regex\w*|json|yaml|docker|deploy\w*|software|developer|source)\b/i,
+  self: /\b(your(self| own)? ?(code|source|program|software)|(edit|change|improve|update|upgrade|modify|fix|rewrite|extend|patch|restart|rebuild) (yourself|impex)|(edit|change|improve|update|upgrade|modify|fix|rewrite|extend) your (own )?(code|source|ui|interface|website|window|tools?|prompt|design|look)|self[- ]?(edit|update|modif\w+|upgrade|improve\w*)|impex('s)? (code|source|ui|repo|window|website)|to (yourself|impex)\b|undo (your|the) (last )?(change|update|edit)s?)\b/i,
+  library: /\b(skill library|find a skill|search (the )?skills|plugins?|last time|earlier conversation|past conversations?|we (discussed|talked about)|what did (i|we) (say|ask|decide)|remember when|do you remember)\b/i,
+  schedule: /\b(calendar|my (day|week|schedule|meetings?)|meetings?|appointments?|events?|remind(er)?s?|schedul\w*|every (day|morning|evening|night|hour|week|weekday|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d+ ?(min|minutes?|hours?))|tomorrow|tonight|daily|weekly|hourly|alarm|timer|later today|in \d+ ?(min|minutes?|hours?|days?)|at \d{1,2}(:\d{2})? ?(am|pm)?|watch|monitor|keep an eye|let me know when|tell me when|notify me|alert me|cancel (the|my)|briefing)\b/i,
+};
+
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Words that mean a group is wanted, for groups that appear at run time (a connection Michael added). */
+export function registerHint(group: string, words: string[]): void {
+  const list = words.map((w) => w.trim().toLowerCase()).filter((w) => w.length >= 3);
+  if (list.length) HINTS[group] = new RegExp(`\\b(${list.map(escape).join("|")})\\b`, "i");
+}
+
+// A group that cannot work without another: changing IMPEX's own code needs the coding tools.
+const NEEDS: Record<string, string[]> = { self: ["code"] };
+
+/** The groups whose tools this request will clearly need. Unknown groups (any MCP server) match by their own name. */
+export function groupsFor(text: string, groups: ToolGroup[]): string[] {
+  const t = text.slice(0, 2000);
+  const names = new Set(groups.map((g) => g.name));
+  const wanted = groups
+    .filter((g) => (HINTS[g.name] ? HINTS[g.name]!.test(t) : new RegExp(`\\b${escape(g.name)}\\b`, "i").test(t)))
+    .map((g) => g.name);
+  for (const g of [...wanted]) for (const also of NEEDS[g] ?? []) if (names.has(also) && !wanted.includes(also)) wanted.push(also);
+  return wanted;
+}

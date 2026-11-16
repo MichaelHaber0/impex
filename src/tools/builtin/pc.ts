@@ -5,7 +5,9 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import type { Risk, Tool } from "../registry.ts";
+import type { Risk, Tool, ToolOutput } from "../registry.ts";
+import { LOADED_FROM_FILES } from "../../config/env-file.ts";
+import { renderScreen, screenActScript, screenReadScript } from "./screen.ts";
 
 export interface PcExecResult {
   stdout: string;
@@ -14,6 +16,9 @@ export interface PcExecResult {
 }
 export type PcExec = (script: string, opts: { signal: AbortSignal; timeoutMs: number; cwd?: string }) => Promise<PcExecResult>;
 
+export const PC_GROUP = "pc";
+export const PC_GROUP_DESCRIPTION = "this Windows PC: commands, files, apps, reading and operating windows, keyboard, mouse, clipboard, screenshots, speech";
+
 export interface PcOptions {
   /** Files inside this folder are IMPEX's own: writing there is reversible, elsewhere consequential. */
   workspace: string;
@@ -21,18 +26,20 @@ export interface PcOptions {
   shotsDir: string;
   exec?: PcExec;
   now?: () => number;
+  /** A model that can look at pictures is available: screenshots are then attached, not only saved. */
+  canSee?: () => boolean;
 }
 
 const MAX_CAPTURE = 200_000;
 
-/** Run a PowerShell script without a shell or quoting: the script travels base64-encoded. */
-export const powershell: PcExec = (script, { signal, timeoutMs, cwd }) =>
-  new Promise((resolve, reject) => {
-    const encoded = Buffer.from(`$ProgressPreference='SilentlyContinue';${script}`, "utf16le").toString("base64");
-    const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded], {
-      windowsHide: true,
-      ...(cwd ? { cwd } : {}),
-    });
+/** Run a program without a shell, capturing its output. Rejects on timeout or cancellation. */
+export function runProcess(
+  file: string,
+  args: string[],
+  { signal, timeoutMs, cwd, env }: { signal: AbortSignal; timeoutMs: number; cwd?: string; env?: Record<string, string> },
+): Promise<PcExecResult> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(file, args, { windowsHide: true, ...(cwd ? { cwd } : {}), ...(env ? { env } : {}) });
     let stdout = "";
     let stderr = "";
     let timedOut = false;
@@ -56,6 +63,26 @@ export const powershell: PcExec = (script, { signal, timeoutMs, cwd }) =>
       else resolve({ stdout, stderr, code });
     });
   });
+}
+
+/**
+ * The environment for programs IMPEX starts (ADR-0035): its own, minus every key, token, password and secret and
+ * everything read from .env, so code IMPEX writes or runs cannot read or leak them.
+ */
+export function childEnv(env: NodeJS.ProcessEnv = process.env, fromFiles: ReadonlySet<string> = LOADED_FROM_FILES): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(env)) {
+    if (v === undefined || fromFiles.has(k) || /KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH|COOKIE|SESSION/i.test(k) || k.startsWith("IMPEX_")) continue;
+    out[k] = v;
+  }
+  return out;
+}
+
+/** Run a PowerShell script without a shell or quoting: the script travels base64-encoded. */
+export const powershell: PcExec = (script, opts) => {
+  const encoded = Buffer.from(`$ProgressPreference='SilentlyContinue';${script}`, "utf16le").toString("base64");
+  return runProcess("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded], { env: childEnv(), ...opts });
+};
 
 /** A PowerShell single-quoted string literal. */
 export function psQuote(s: string): string {
@@ -192,7 +219,12 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
     input: openInput,
     async run({ target, args }, ctx) {
       const list = args?.length ? ` -ArgumentList ${args.map(psQuote).join(",")}` : "";
-      await run(exec, `Start-Process -FilePath ${psQuote(target)}${list}`, ctx.signal);
+      // A bare name must mean the program. Without this, an extensionless file of the same name on PATH
+      // (Git for Windows ships a "notepad" script) makes Windows ask what to open it with.
+      const resolve =
+        `$t = ${psQuote(target)}; if ($t -notmatch '[\\\\/:.]') { $c = Get-Command $t -CommandType Application -ErrorAction SilentlyContinue | ` +
+        "Where-Object { $_.Extension -match '^\\.(exe|com|bat|cmd)$' } | Select-Object -First 1; if ($c) { $t = $c.Source } };";
+      await run(exec, `${resolve} Start-Process -FilePath $t${list}`, ctx.signal);
       return `Opened ${target}.`;
     },
   };
@@ -239,42 +271,259 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
     },
   };
 
+  // The picture the model last looked at is smaller than the screen: this maps its pixels back (ADR-0023).
+  let shot: { left: number; top: number; scale: number } | undefined;
+
   const mouseInput = z.object({
     x: z.number().int().min(0).max(20_000),
     y: z.number().int().min(0).max(20_000),
     action: z.enum(["move", "click", "double_click", "right_click"]),
+    space: z.enum(["screen", "image"]).optional().describe('"screen" (default): real screen pixels, as screen_read reports them. "image": pixels of the last screenshot picture you were shown.'),
   }).strict();
   const mouse: Tool<z.infer<typeof mouseInput>> = {
     name: "mouse",
-    description: "Move the mouse to screen pixel (x, y) and optionally click there.",
+    description: "Move the mouse to a point and optionally click there. Prefer screen_act, which clicks a control by its name; use this for things that have no name.",
     risk: "consequential",
     riskFor: (i): Risk => (i.action === "move" ? "reversible" : "consequential"),
     input: mouseInput,
-    async run({ x, y, action }, ctx) {
+    async run({ x, y, action, space }, ctx) {
+      if (space === "image" && !shot) throw new Error('No screenshot picture has been shown in this session; take a screenshot first or use space "screen".');
+      const px = space === "image" && shot ? Math.round(shot.left + x * shot.scale) : x;
+      const py = space === "image" && shot ? Math.round(shot.top + y * shot.scale) : y;
       const clicks = { move: "", click: press(2, 4), double_click: press(2, 4) + press(2, 4), right_click: press(8, 16) }[action];
-      await run(exec, `${MOUSE_TYPE}[void][Impex.M]::SetCursorPos(${x},${y});${clicks}`, ctx.signal);
-      return `${action} at (${x}, ${y}).`;
+      await run(exec, `${DPI_AWARE}${MOUSE_TYPE}[void][Impex.M]::SetCursorPos(${px},${py});${clicks}`, ctx.signal);
+      return `${action} at (${px}, ${py}).`;
     },
   };
 
+  const MAX_VIEW = 1280; // widest picture sent to the model; larger screens are scaled down
   const screenshot: Tool<z.infer<typeof none>> = {
     name: "screenshot",
-    description: "Save a picture of the whole screen to a PNG file and return its path and size. IMPEX cannot look at the picture itself; use list_windows or the browser tools to read what is on screen.",
+    description:
+      "Take a picture of the whole screen. It is saved as a PNG file; when the model answering can see images you are also shown it. " +
+      "To read text and find buttons, screen_read is faster and exact; use a screenshot for things that have no names (pictures, canvases, games).",
+    risk: "read_only",
+    untrustedOutput: true, // what is on screen includes web pages and documents
+    input: none,
+    async run(_i, ctx): Promise<string | ToolOutput> {
+      fs.mkdirSync(opts.shotsDir, { recursive: true });
+      const stamp = now();
+      const file = path.join(opts.shotsDir, `screen-${stamp}.png`);
+      const view = path.join(opts.shotsDir, `screen-${stamp}.jpg`);
+      const see = opts.canSee?.() ?? false;
+      const out = await run(
+        exec,
+        `${DPI_AWARE}Add-Type -AssemblyName System.Windows.Forms,System.Drawing;$b=[System.Windows.Forms.SystemInformation]::VirtualScreen;` +
+          "$bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height;$g=[System.Drawing.Graphics]::FromImage($bmp);" +
+          `$g.CopyFromScreen($b.Left,$b.Top,0,0,$bmp.Size);$bmp.Save(${psQuote(file)},[System.Drawing.Imaging.ImageFormat]::Png);$g.Dispose();` +
+          (see
+            ? `$k=[Math]::Min(1.0, ${MAX_VIEW} / $b.Width);$w=[int]($b.Width*$k);$h=[int]($b.Height*$k);$s=New-Object System.Drawing.Bitmap $bmp,$w,$h;` +
+              "$enc=[System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' };" +
+              "$ep=New-Object System.Drawing.Imaging.EncoderParameters 1;$ep.Param[0]=New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality, [long]70);" +
+              `$s.Save(${psQuote(view)},$enc,$ep);$s.Dispose();`
+            : "$w=$b.Width;$h=$b.Height;") +
+          '$bmp.Dispose();"$($b.Width)x$($b.Height) $($b.Left) $($b.Top) $($w)x$($h)"',
+        ctx.signal,
+      );
+      const [size = "", left = "0", top = "0", viewSize = ""] = out.split(/\s+/);
+      if (!see || !fs.existsSync(view)) return `Saved ${file} (${size}). The model answering cannot see pictures: use screen_read to read what is on screen.`;
+      const data = fs.readFileSync(view).toString("base64");
+      fs.rmSync(view, { force: true });
+      const screenWidth = Number(size.split("x")[0]) || 1;
+      const viewWidth = Number(viewSize.split("x")[0]) || screenWidth;
+      shot = { left: Number(left) || 0, top: Number(top) || 0, scale: screenWidth / viewWidth };
+      return {
+        text: `Saved ${file} (${size}). The attached picture is the screen at ${viewSize}. To click something you see in it, call mouse with space "image" and the picture's pixel coordinates.`,
+        images: [{ mediaType: "image/jpeg", data }],
+      };
+    },
+  };
+
+  const readScreenInput = z.object({
+    window: z.string().min(1).max(200).optional().describe("Part of the window's title (see list_windows). Default: the window in front, which is often IMPEX's own chat window."),
+  }).strict();
+  const MAX_CONTROLS = 150;
+  const screenRead: Tool<z.infer<typeof readScreenInput>> = {
+    name: "screen_read",
+    description:
+      "Read a window as text: its buttons, fields, links, menus and labels, each with its name, position and (for fields) current text. " +
+      "This is how you see an app without a picture. Do it before acting and again afterwards to confirm the result.",
+    risk: "read_only",
+    untrustedOutput: true, // window contents come from web pages and documents
+    input: readScreenInput,
+    async run({ window }, ctx) {
+      return renderScreen(await run(exec, screenReadScript(window, MAX_CONTROLS), ctx.signal, 45_000), MAX_CONTROLS);
+    },
+  };
+
+  const actInput = z.object({
+    window: z.string().min(1).max(200).optional().describe("Part of the window's title. Default: the window in front."),
+    action: z.enum(["click", "set_text", "focus"]),
+    name: z.string().min(1).max(200).describe("The control's name as screen_read shows it (or part of it)."),
+    kind: z.string().regex(/^[A-Za-z]{2,20}$/).optional().describe('Only controls of this kind, e.g. "Button", "Edit", "Hyperlink", "MenuItem".'),
+    nth: z.number().int().min(1).max(50).optional().describe("Which one, when several controls share the name (1 = first)."),
+    text: z.string().max(5000).optional().describe("set_text: the text to put in the field (replaces what is there)."),
+  }).strict().refine((i) => i.action !== "set_text" || i.text !== undefined, "set_text needs text");
+  const screenAct: Tool<z.infer<typeof actInput>> = {
+    name: "screen_act",
+    description: "Operate one control in a window by its name: click a button, link or menu item, tick a box, or replace the text of a field. More reliable than clicking by position.",
+    risk: "consequential",
+    riskFor: (i): Risk => (i.action === "focus" ? "reversible" : "consequential"),
+    untrustedOutput: true,
+    input: actInput,
+    async run(i, ctx) {
+      return run(exec, screenActScript({ action: i.action, name: i.name, ...(i.window ? { window: i.window } : {}), ...(i.kind ? { kind: i.kind } : {}), ...(i.nth ? { nth: i.nth } : {}), ...(i.text !== undefined ? { text: i.text } : {}) }), ctx.signal, 45_000);
+    },
+  };
+
+  const speakInput = z.object({ text: z.string().min(1).max(1500).describe("What to say, in plain words.") }).strict();
+  const speak: Tool<z.infer<typeof speakInput>> = {
+    name: "speak",
+    description: "Say something out loud through the PC's speakers (for when Michael asked to be told aloud, or is not looking at the screen).",
+    risk: "reversible",
+    input: speakInput,
+    async run({ text }, ctx) {
+      await run(exec, speakScript(text), ctx.signal, 120_000);
+      return `Said aloud (${text.length} characters).`;
+    },
+  };
+
+  const clipInput = z.object({ action: z.enum(["read", "write"]), text: z.string().max(100_000).optional() }).strict().refine((i) => i.action !== "write" || i.text !== undefined, "write needs text");
+  const clipboard: Tool<z.infer<typeof clipInput>> = {
+    name: "clipboard",
+    description: "Read the text on the Windows clipboard, or put text on it for Michael to paste.",
+    risk: "reversible",
+    untrustedOutput: true, // whatever was copied last, from anywhere
+    input: clipInput,
+    async run({ action, text }, ctx) {
+      if (action === "write") {
+        await run(exec, `Set-Clipboard -Value ${psQuote(text ?? "")}`, ctx.signal);
+        return `Put ${text?.length ?? 0} characters on the clipboard.`;
+      }
+      const out = await run(exec, "Get-Clipboard -Raw", ctx.signal);
+      return out ? out.slice(0, 20_000) : "The clipboard holds no text.";
+    },
+  };
+
+  const sysInfo: Tool<z.infer<typeof none>> = {
+    name: "system_info",
+    description: "This PC at a glance: Windows version, uptime, processor load, memory, free disk space, battery and network.",
     risk: "read_only",
     input: none,
     async run(_i, ctx) {
-      fs.mkdirSync(opts.shotsDir, { recursive: true });
-      const file = path.join(opts.shotsDir, `screen-${now()}.png`);
-      const size = await run(
-        exec,
-        "Add-Type -AssemblyName System.Windows.Forms,System.Drawing;$b=[System.Windows.Forms.SystemInformation]::VirtualScreen;" +
-          "$bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height;$g=[System.Drawing.Graphics]::FromImage($bmp);" +
-          `$g.CopyFromScreen($b.Left,$b.Top,0,0,$bmp.Size);$bmp.Save(${psQuote(file)},[System.Drawing.Imaging.ImageFormat]::Png);$g.Dispose();$bmp.Dispose();"$($b.Width)x$($b.Height)"`,
-        ctx.signal,
-      );
-      return `Saved ${file} (${size}).`;
+      return run(exec, SYSTEM_INFO, ctx.signal, 45_000);
     },
   };
 
-  return [runCommand, readFile, writeFile, listDir, openApp, listWindows, focusWindow, keyboard, mouse, screenshot];
+  const findInput = z.object({
+    folder: z.string().min(1).max(500).describe("Where to look (searched with its subfolders)."),
+    name: z.string().max(200).optional().describe('Part of the file name, or a pattern with * (e.g. "*.pdf", "invoice").'),
+    contains: z.string().min(2).max(200).optional().describe("Only text files containing these words (slower)."),
+    max_results: z.number().int().min(1).max(200).optional(),
+  }).strict().refine((i) => Boolean(i.name) || Boolean(i.contains), "give name or contains");
+  const findFiles: Tool<z.infer<typeof findInput>> = {
+    name: "find_files",
+    description: "Find files on the PC by name and, optionally, by words inside them. Returns paths with size and date, newest first.",
+    risk: "read_only",
+    untrustedOutput: true, // file names and matching lines can come from anywhere
+    input: findInput,
+    async run({ folder, name, contains, max_results }, ctx) {
+      return findFilesIn(path.resolve(folder), { ...(name ? { name } : {}), ...(contains ? { contains } : {}), max: max_results ?? 40, signal: ctx.signal, now });
+    },
+  };
+
+  return [runCommand, readFile, writeFile, listDir, findFiles, openApp, listWindows, focusWindow, screenRead, screenAct, keyboard, mouse, screenshot, clipboard, speak, sysInfo].map((t) => ({ ...t, group: PC_GROUP }));
+}
+
+/** Tools in the PC group that are harmless to run without asking. */
+export const PC_GRANTED = ["speak"] as const;
+
+const DPI_AWARE = "Add-Type -Name D -Namespace ImpexDpi -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware();';[void][ImpexDpi.D]::SetProcessDPIAware();";
+
+function speakScript(text: string): string {
+  const plain = text.replace(/https?:\/\/\S+/g, " link ").replace(/[*_`#>|~]/g, "").replace(/\s+/g, " ").trim();
+  return `Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Speak(${psQuote(plain)}); $s.Dispose()`;
+}
+
+const SYSTEM_INFO =
+  "$os = Get-CimInstance Win32_OperatingSystem; $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1;" +
+  "\"Windows: $($os.Caption) $($os.Version)\"; \"Computer: $env:COMPUTERNAME, user $env:USERNAME\";" +
+  "$up = (Get-Date) - $os.LastBootUpTime; \"Up for: $([int]$up.TotalDays) days $($up.Hours) hours\";" +
+  "\"Processor: $($cpu.Name.Trim()), load $($cpu.LoadPercentage)%\";" +
+  "\"Memory: $([math]::Round(($os.TotalVisibleMemorySize - $os.FreePhysicalMemory) / 1MB, 1)) of $([math]::Round($os.TotalVisibleMemorySize / 1MB, 1)) GB in use\";" +
+  "Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object { \"Disk $($_.DeviceID) $([math]::Round($_.FreeSpace / 1GB, 1)) GB free of $([math]::Round($_.Size / 1GB, 1)) GB\" };" +
+  "$bat = Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1; if ($bat) { \"Battery: $($bat.EstimatedChargeRemaining)%$(if ($bat.BatteryStatus -eq 2) { ', charging' } else { '' })\" } else { 'Battery: none (desktop PC)' };" +
+  "$ip = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -notmatch '^(127|169\\.254)\\.' } | Select-Object -First 1; \"Network: $(if ($ip) { \"$($ip.InterfaceAlias) $($ip.IPAddress)\" } else { 'not connected' })\"";
+
+const SKIP_DIRS = new Set(["node_modules", ".git", "$recycle.bin", "system volume information", "appdata", "windows", "programdata"]);
+
+/** A file-name pattern with * as a wildcard; plain text means "contains". */
+function nameMatcher(pattern: string): (name: string) => boolean {
+  const p = pattern.toLowerCase();
+  if (!p.includes("*")) return (n) => n.toLowerCase().includes(p);
+  const re = new RegExp(`^${p.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`);
+  return (n) => re.test(n.toLowerCase());
+}
+
+export async function findFilesIn(
+  root: string,
+  o: { name?: string; contains?: string; max: number; signal: AbortSignal; now: () => number; maxMs?: number },
+): Promise<string> {
+  const started = o.now();
+  const matches = o.name ? nameMatcher(o.name) : () => true;
+  const needle = o.contains?.toLowerCase();
+  const hits: Array<{ file: string; size: number; mtime: number; line?: string }> = [];
+  let scanned = 0;
+  let stopped = "";
+  const queue: Array<{ dir: string; depth: number }> = [{ dir: root, depth: 0 }];
+  if (!fs.existsSync(root)) throw new Error(`No such folder: ${root}`);
+  while (queue.length && !stopped) {
+    const { dir, depth } = queue.shift()!;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue; // no permission: skip the folder
+    }
+    for (const e of entries) {
+      if (o.signal.aborted) throw new Error("cancelled");
+      if (o.now() - started > (o.maxMs ?? 15_000)) stopped = "the time limit";
+      else if (hits.length >= o.max * 5) stopped = "enough matches";
+      if (stopped) break;
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) {
+        if (depth < 8 && !SKIP_DIRS.has(e.name.toLowerCase()) && !e.name.startsWith(".")) queue.push({ dir: full, depth: depth + 1 });
+        continue;
+      }
+      if (!e.isFile() || !matches(e.name)) continue;
+      scanned++;
+      let st: fs.Stats;
+      try {
+        st = fs.statSync(full);
+      } catch {
+        continue;
+      }
+      if (!needle) {
+        hits.push({ file: full, size: st.size, mtime: st.mtimeMs });
+        continue;
+      }
+      if (st.size > 2_000_000 || isSensitivePath(full)) continue; // big or secret files are not opened
+      try {
+        const buf = fs.readFileSync(full);
+        if (buf.includes(0)) continue; // binary
+        const text = buf.toString("utf8");
+        const at = text.toLowerCase().indexOf(needle);
+        if (at < 0) continue;
+        const line = text.slice(Math.max(0, text.lastIndexOf("\n", at) + 1), at + 160).split("\n")[0]!.trim().slice(0, 160);
+        hits.push({ file: full, size: st.size, mtime: st.mtimeMs, line });
+      } catch {
+        // unreadable: skip
+      }
+    }
+  }
+  if (hits.length === 0) return `Nothing found in ${root}${stopped === "the time limit" ? " before the time limit; try a smaller folder" : ""}.`;
+  hits.sort((a, b) => b.mtime - a.mtime);
+  const lines = hits.slice(0, o.max).map((h) => `${h.file} (${h.size} bytes, ${new Date(h.mtime).toISOString().slice(0, 10)})${h.line ? `\n   ${h.line}` : ""}`);
+  const more = hits.length > o.max ? `\n[${hits.length - o.max} more matches not shown]` : "";
+  return `${lines.join("\n")}${more}${stopped === "the time limit" ? "\n[stopped at the time limit: there may be more]" : ""}\n(${scanned} files checked)`;
 }

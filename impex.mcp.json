@@ -30,6 +30,18 @@
       "reversibleTools": [
         "browser_navigate_back",
         "browser_close"
+      ],
+      "deferred": "control a real Chrome browser: open pages, read them, click, type, fill in forms, sign up for things",
+      "trustedHosts": [
+        "accounts.google.com",
+        "aistudio.google.com",
+        "console.groq.com",
+        "cloud.cerebras.ai",
+        "console.mistral.ai",
+        "auth.mistral.ai",
+        "openrouter.ai",
+        "build.nvidia.com",
+        "token.llm7.io"
       ]
     }
   }

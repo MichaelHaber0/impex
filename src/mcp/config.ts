@@ -13,7 +13,10 @@ const server = z
     allowedTools: z.array(z.string()).optional(),
     readOnlyTools: z.array(z.string()).optional(),
     reversibleTools: z.array(z.string()).optional(),
+    /** Load this server's tools only when the model asks (load_tools); the text tells it what the group is for. */
+    deferred: z.string().min(1).max(200).optional(),
     trustAnnotations: z.boolean().optional(),
+    trustedHosts: z.array(z.string().regex(/^[a-z0-9.-]{3,100}$/i, "a host name like console.groq.com")).max(60).optional(),
   })
   .strict();
 
@@ -52,7 +55,9 @@ export function loadMcpConfig(path: string, env: Record<string, string | undefin
     if (cfg.allowedTools) c.allowedTools = cfg.allowedTools;
     if (cfg.readOnlyTools) c.readOnlyTools = cfg.readOnlyTools;
     if (cfg.reversibleTools) c.reversibleTools = cfg.reversibleTools;
+    if (cfg.deferred) c.deferred = cfg.deferred;
     if (cfg.trustAnnotations !== undefined) c.trustAnnotations = cfg.trustAnnotations;
+    if (cfg.trustedHosts?.length) c.trustedHosts = cfg.trustedHosts.map((h) => h.toLowerCase());
     const missing: string[] = [];
     if (cfg.env) c.env = Object.fromEntries(Object.entries(cfg.env).map(([k, v]) => [k, expand(v, env, missing)]));
     if (missing.length) c.missingEnv = missing;

@@ -77,7 +77,9 @@ test("/status and the start-up line show the model in use, budget, autonomy, int
   assert.match(s, /Budget: \$0\.0000 of \$5\.00 spent today \(100% left\); \$0\.50 per task/);
   assert.match(s, /Autonomy: ask/);
   assert.match(s, /Interfaces: Telegram on, Email not set up, WhatsApp not set up, HTTP API not set up/);
-  assert.match(s, /Memory: 1 item \| Skills: 0 \| Schedule: 0 jobs \| Unfinished tasks: 0/);
+  assert.match(s, /Memory: 1 item \| Skills: 0 \| Lessons: 0 \| Schedule: 0 jobs \| Goals: 0 active \| Unfinished tasks: 0/);
+  assert.match(s, /Connections: none \| Reaches you on: the IMPEX window/);
+  assert.match(s, /Voice: hears you \(Whisper\), speaks with groq \| Vision: can see pictures/);
   assert.doesNotMatch(s, /secret|SECRET/);
   assert.match(startupLine(app), /Claude \(auto: claude-opus-5-5\)/);
   assert.match(startupLine(testApp({}, { IMPEX_CLAUDE_MODEL: "claude-haiku-5-5" }).app), /Claude \(claude-haiku-5-5\)/);

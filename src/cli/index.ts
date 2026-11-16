@@ -1,11 +1,13 @@
 // Entry point: npm start            -> interactive REPL
 //              npm start -- "text"  -> one-shot answer
 import { loadEnvFile } from "../config/env-file.ts";
+import { loadStoredKeys } from "../config/keys.ts";
 import { redact } from "../shared/logger.ts";
 import { main } from "./main.ts";
 
 // Optional .env in the working directory; variables already set in the shell take precedence.
 loadEnvFile(".env");
+loadStoredKeys();
 
 try {
   process.exitCode = await main(process.argv.slice(2), {

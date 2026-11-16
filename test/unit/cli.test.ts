@@ -111,8 +111,9 @@ test("a message prints the reply, notices and footer", async () => {
   const { app, state } = cli({ anthropic: [{ fail: { status: 529 } }, { fail: { status: 529 } }], groq: [{ reply: "from groq" }] });
   const o = io();
   assert.equal(await processLine(app, state, "hi", o.io), "continue");
-  assert.deepEqual(o.out.slice(0, 2), ["from groq", "! Claude unavailable (OVERLOADED) - answered by groq/openai/gpt-oss-120b"]);
-  assert.match(o.out[2] ?? "", /^\[openai\/gpt-oss-120b \| 10->20 tok \| \$0\.0000 \| \d+\.\ds\]$/);
+  // Provider unavailable notices are filtered per user preference
+  assert.equal(o.out[0], "from groq");
+  assert.match(o.out[1] ?? "", /^\[openai\/gpt-oss-120b \| 10->20 tok \| \$0\.0000 \| \d+\.\ds\]$/);
 });
 
 test("a failed message prints one line per attempt and continues", async () => {
@@ -343,6 +344,10 @@ test("/tasks lists recent tasks, newest first, and points out unfinished ones", 
       { reply: "4." },
       { reply: "", stopReason: "tool_use", toolCalls: [{ id: "p1", name: "update_plan", input: { steps: [{ title: "Search", status: "done", note: "ok" }, { title: "Summarize", status: "pending" }] } }] },
       { reply: "", stopReason: "tool_use", toolCalls: [{ id: "t1", name: "get_datetime", input: {} }] },
+      { reply: "", stopReason: "tool_use", toolCalls: [{ id: "t2", name: "get_datetime", input: {} }] },
+      { reply: "", stopReason: "tool_use", toolCalls: [{ id: "t3", name: "get_datetime", input: {} }] },
+      { reply: "", stopReason: "tool_use", toolCalls: [{ id: "t4", name: "get_datetime", input: {} }] },
+      { reply: "", stopReason: "tool_use", toolCalls: [{ id: "t5", name: "get_datetime", input: {} }] },
     ],
   }, { IMPEX_MAX_STEPS: "2" });
   const empty = io();

@@ -1,7 +1,19 @@
 import type { Effort } from "../config/index.ts";
 import type { ErrorKind } from "./errors.ts";
+import { type TaskComplexity } from "./catalog.ts";
 
-export type ProviderId = "anthropic" | "groq";
+import type { RateInfo } from "./limits.ts";
+
+export type ProviderId =
+  | "anthropic" | "groq" | "custom" | "gemini" | "cerebras" | "mistral" | "openrouter" | "nvidia" | "ollama"
+  // Open endpoints that need no key (ADR-0028): the last resort when every keyed model is resting.
+  | "ovh" | "llm7" | "pollinations";
+
+/** A picture the model can look at (a screenshot, something Michael attached). `data` is base64. */
+export interface ImagePart {
+  mediaType: "image/png" | "image/jpeg" | "image/webp" | "image/gif";
+  data: string;
+}
 export type StopReason = "end" | "max_tokens" | "refusal" | "tool_use";
 
 /** A tool the model may call. `inputSchema` is JSON Schema (object). */
@@ -27,6 +39,8 @@ export interface ChatMessage {
   toolCallId?: string; // tool: which call this result answers
   isError?: boolean; // tool: the call failed
   internal?: boolean; // user: written by IMPEX itself (e.g. the verifier), not by Michael
+  /** user / tool: pictures for models that can see. Never saved with the session (ADR-0020). */
+  images?: ImagePart[];
 }
 
 export interface TokenCounts {
@@ -45,6 +59,12 @@ export interface CatalogEntry {
   longPrompt?: { aboveTokens: number; priceUsdPerMTok: { input: number; output: number; cacheRead: number; cacheWrite: number } };
   /** Claude: whether the model accepts the server-side refusal fallback (`fallbacks: "default"`). Default true. */
   serverFallback?: boolean;
+  /** The model accepts images. Default false. */
+  vision?: boolean;
+  /** How long one call to this model may take before the next model is tried (default: IMPEX_TIMEOUT_MS). */
+  timeoutMs?: number;
+  /** Found in the provider's own model list at start-up, not in the catalog. */
+  discovered?: boolean;
   pricesCheckedOn: string; // ISO date
 }
 
@@ -55,7 +75,15 @@ export interface ModelRequest {
   sessionId: string;
   signal?: AbortSignal; // user cancellation
   onlyProvider?: ProviderId; // CLI /use override
+  /** What the call is for. "code": the free models known to be strong at software work are tried first (ADR-0033). */
+  task?: "code";
+  /** For "code": how well each model did on past coding tasks (provider/model -> score), higher first. */
+  codeScore?: (key: string) => number;
   tools?: ToolSpec[];
+  /** Task complexity for model selection: simple/normal/complex (affects tier choice). */
+  taskComplexity?: TaskComplexity;
+  /** Per-task budget in USD (optional): the router will prefer models that fit within this budget. */
+  taskBudgetUsd?: number;
   /** Told when the router pauses for a provider's rate limit. */
   onWait?: (provider: ProviderId, ms: number) => void;
 }
@@ -69,6 +97,8 @@ export interface AdapterRequest {
   tools?: ToolSpec[];
   /** Reasoning effort for this call (credit-aware policy); adapters fall back to their configured default. */
   effort?: Effort;
+  /** The most this request should weigh for this model, from what the ledger learned about its allowance (ADR-0028). */
+  budgetChars?: number;
 }
 
 export interface AdapterResult {
@@ -79,10 +109,16 @@ export interface AdapterResult {
   native: unknown;
   warnings?: string[]; // non-fatal oddities; the router logs each at warn
   toolCalls?: ToolCall[];
+  /** What the reply's headers said about the model's allowance. */
+  rate?: RateInfo;
+  /** How many characters the request weighed as sent (prompt, tools and conversation). */
+  sentChars?: number;
 }
 
 export interface ProviderAdapter {
   readonly id: ProviderId;
+  /** The most one request to this provider is made to weigh when nothing better is known. */
+  readonly maxRequestChars?: number;
   complete(req: AdapterRequest): Promise<AdapterResult>;
 }
 
@@ -101,4 +137,6 @@ export interface ModelResponse extends AdapterResult {
   priceEstimated: boolean;
   latencyMs: number;
   attempts: Attempt[]; // every attempt in order, including the successful one
+  /** Set when a model was passed over because of how much of its allowance it has used (ADR-0031): one sentence for Michael. */
+  switched?: string;
 }

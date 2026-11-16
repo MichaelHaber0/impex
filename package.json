@@ -1,6 +1,6 @@
 {
   "name": "impex-core",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "IMPEX Core - Intelligent Model for Process EXecution. You dream. IMPEX builds.",
   "private": true,
   "type": "module",
@@ -17,12 +17,14 @@
     "mcp": "node src/cli/mcp.ts",
     "app": "node src/cli/app.ts",
     "setup:desktop": "node src/cli/desktop-setup.ts",
+    "doctor": "node src/cli/doctor.ts",
     "notify": "node src/cli/notify.ts",
     "gmail:auth": "node src/cli/gmail-auth.ts",
     "test": "node --test \"test/unit/**/*.test.ts\"",
     "eval": "node evals/run.ts",
     "test:live": "node --test \"test/live/**/*.live.test.ts\"",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "sync": "node src/cli/sync.ts"
   },
   "author": "Michael Haber",
   "license": "UNLICENSED",

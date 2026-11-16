@@ -1,0 +1,104 @@
+// Documents and the calendar (ADR-0036).
+// - read_document: the text of Word, Excel and PowerPoint files (they are zip archives of XML: PowerShell's .NET
+//   zip reader opens them, no Office needed) and of PDFs when pdftotext or Word is available.
+// - calendar: Michael's events from his calendar's private iCal address (Google, Outlook and Apple all give one),
+//   set as IMPEX_CALENDAR_ICS. Read-only, no sign-in, no new dependency.
+import path from "node:path";
+import { z } from "zod";
+import type { Risk, Tool } from "../registry.ts";
+import { isSensitivePath, psQuote, type PcExec } from "./pc.ts";
+
+const DOC_SCRIPT = (file: string) => `
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$f = ${psQuote(file)}
+$ext = [IO.Path]::GetExtension($f).ToLower()
+if ($ext -eq '.pdf') {
+  $t = Get-Command pdftotext -ErrorAction SilentlyContinue
+  if ($t) { & $t.Source -layout $f - ; exit }
+  try { $w = New-Object -ComObject Word.Application; $w.Visible = $false; $d = $w.Documents.Open($f, $false, $true); $d.Content.Text; $d.Close($false); $w.Quit(); exit } catch { 'This PDF cannot be read here: install pdftotext (Xpdf tools) or Microsoft Word.'; exit 1 }
+}
+$z = [IO.Compression.ZipFile]::OpenRead($f)
+try {
+  $parts = $z.Entries | Where-Object { $_.FullName -match '^(word/document|word/header\\d*|word/footer\\d*|ppt/slides/slide\\d+|xl/sharedStrings|xl/worksheets/sheet\\d+)\\.xml$' } | Sort-Object { [int]([regex]::Match($_.FullName, '\\d+').Value + '0') }
+  foreach ($e in $parts) {
+    $r = New-Object IO.StreamReader($e.Open()); $x = $r.ReadToEnd(); $r.Close()
+    $x = $x -replace '</w:p>|</a:p>|</row>', [Environment]::NewLine -replace '<w:tab/>|</c>', ' ' -replace '<[^>]+>', ''
+    "== $($e.FullName)"; [Net.WebUtility]::HtmlDecode($x)
+  }
+} finally { $z.Dispose() }`;
+
+/** Events of an iCalendar file: start, end, title, place. Times are kept as the calendar gives them. */
+export function parseIcs(text: string): Array<{ start: Date; end?: Date; title: string; where?: string; allDay: boolean }> {
+  const unfolded = text.replace(/\r?\n[ \t]/g, "");
+  const out: Array<{ start: Date; end?: Date; title: string; where?: string; allDay: boolean }> = [];
+  for (const block of unfolded.split("BEGIN:VEVENT").slice(1)) {
+    const body = block.split("END:VEVENT")[0]!;
+    const get = (k: string) => new RegExp(`^${k}(;[^:\\r\\n]*)?:(.*)$`, "m").exec(body);
+    const toDate = (m: RegExpExecArray | null) => {
+      if (!m) return undefined;
+      const v = m[2]!.trim();
+      const d = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z)?)?$/.exec(v);
+      if (!d) return undefined;
+      const [, y, mo, da, h = "0", mi = "0", s = "0", z] = d;
+      return z ? new Date(Date.UTC(+y!, +mo! - 1, +da!, +h, +mi, +s)) : new Date(+y!, +mo! - 1, +da!, +h, +mi, +s);
+    };
+    const start = toDate(get("DTSTART"));
+    if (!start) continue;
+    const end = toDate(get("DTEND"));
+    const unescape = (s: string | undefined) => s?.replace(/\\n/g, " ").replace(/\\([,;\\])/g, "$1").trim();
+    out.push({ start, ...(end ? { end } : {}), title: unescape(get("SUMMARY")?.[2]) || "(no title)", ...(get("LOCATION")?.[2] ? { where: unescape(get("LOCATION")![2])! } : {}), allDay: !/T/.test(get("DTSTART")![2]!) });
+  }
+  return out.sort((a, b) => a.start.getTime() - b.start.getTime());
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function officeTools(opts: { exec?: PcExec; calendarIcs?: string }): Tool<any>[] {
+  const tools: Tool<any>[] = [];
+  if (opts.exec) {
+    const exec = opts.exec;
+    const docInput = z.object({ path: z.string().min(1).max(500).describe("A .docx, .xlsx, .pptx or .pdf file.") }).strict();
+    const readDocument: Tool<z.infer<typeof docInput>> = {
+      name: "read_document",
+      description: "Read the text of a Word, Excel, PowerPoint or PDF file on this PC. To create such files, write a script with the code tools.",
+      risk: "read_only",
+      riskFor: (i): Risk => (isSensitivePath(i.path) ? "consequential" : "read_only"),
+      group: "pc",
+      untrustedOutput: true,
+      input: docInput,
+      async run(i, ctx) {
+        const file = path.resolve(i.path);
+        if (!/\.(docx|xlsx|pptx|pdf)$/i.test(file)) throw new Error("read_document reads .docx, .xlsx, .pptx and .pdf files; use read_file for text files.");
+        const r = await exec(DOC_SCRIPT(file), { signal: ctx.signal, timeoutMs: 90_000 });
+        const text = r.stdout.replace(/\n{3,}/g, "\n\n").trim();
+        if (r.code !== 0 && !text) throw new Error((r.stderr || "could not read the file").trim().slice(0, 400));
+        return text.length > 18_000 ? `${text.slice(0, 18_000)}\n[truncated]` : text || "The document has no text.";
+      },
+    };
+    tools.push(readDocument);
+  }
+  if (opts.calendarIcs) {
+    const ics = opts.calendarIcs;
+    const calInput = z.object({ days: z.number().int().min(1).max(60).optional().describe("How many days ahead, from today. Default 7.") }).strict();
+    const calendar: Tool<z.infer<typeof calInput>> = {
+      name: "calendar",
+      description: "Michael's calendar: his events from today for the next days (default 7), with times and places. Read-only.",
+      risk: "read_only",
+      group: "schedule",
+      untrustedOutput: true, // invitations are written by other people
+      input: calInput,
+      async run(i, ctx) {
+        const res = await ctx.fetch(ics, { signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(30_000)]) });
+        if (!res.ok) throw new Error(`The calendar address answered HTTP ${res.status}.`);
+        const from = new Date(ctx.now());
+        from.setHours(0, 0, 0, 0);
+        const to = new Date(from.getTime() + (i.days ?? 7) * 86_400_000);
+        const events = parseIcs(await res.text()).filter((e) => (e.end ?? e.start) >= from && e.start < to);
+        if (!events.length) return `No events in the next ${i.days ?? 7} days.`;
+        const fmt = (d: Date) => d.toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+        return events.slice(0, 80).map((e) => `- ${e.allDay ? `${e.start.toDateString()} (all day)` : fmt(e.start)}: ${e.title}${e.where ? ` @ ${e.where}` : ""}`).join("\n");
+      },
+    };
+    tools.push(calendar);
+  }
+  return tools;
+}

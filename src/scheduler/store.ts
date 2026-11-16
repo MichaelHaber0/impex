@@ -14,22 +14,32 @@ export interface Job {
   nextRunAt: string;
   chatId?: number; // where to deliver results (Telegram); default: the first allowed chat
   createdAt: string;
+  /** Repeat every this many milliseconds instead of `repeat` (ADR-0020), e.g. a check every 15 minutes. */
+  everyMs?: number;
+  /** A watch: Michael is told only when the run has something new (the reply is not NO_UPDATE). */
+  quiet?: boolean;
+  /** What the last run reported (clipped), so a watch can tell what changed. */
+  lastResult?: string;
 }
 
 /** The next run after `now` for a job last due at `at`; undefined for one-off jobs. Missed runs are skipped. */
-export function nextRun(at: number, repeat: Repeat, now: number): number | undefined {
-  if (repeat === "none") return undefined;
-  const step = STEP[repeat];
+export function nextRun(at: number, repeat: Repeat, now: number, everyMs?: number): number | undefined {
+  const step = everyMs ?? (repeat === "none" ? undefined : STEP[repeat]);
+  if (!step) return undefined;
   return at + (Math.floor((now - at) / step) + 1) * step;
 }
 
 export interface Schedule {
-  add(job: { objective: string; at: number; repeat: Repeat; chatId?: number }): Job;
+  add(job: { objective: string; at: number; repeat: Repeat; chatId?: number; everyMs?: number; quiet?: boolean }): Job;
   list(): Job[];
   due(): Job[];
   complete(id: string): void;
   cancel(id: string): boolean;
+  /** Keep what a run reported, for the job's next run. A job that no longer exists is ignored. */
+  setResult(id: string, text: string): void;
 }
+
+const MAX_RESULT = 600;
 
 export function createSchedule(file: string, now: () => number = Date.now): Schedule {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -49,13 +59,15 @@ export function createSchedule(file: string, now: () => number = Date.now): Sche
   };
 
   return {
-    add({ objective, at, repeat, chatId }) {
+    add({ objective, at, repeat, chatId, everyMs, quiet }) {
       const job: Job = {
         id: `j_${randomBytes(4).toString("hex")}`,
         objective,
         repeat,
         nextRunAt: new Date(at).toISOString(),
         ...(chatId !== undefined ? { chatId } : {}),
+        ...(everyMs ? { everyMs } : {}),
+        ...(quiet ? { quiet: true } : {}),
         createdAt: new Date(now()).toISOString(),
       };
       jobs.push(job);
@@ -67,7 +79,7 @@ export function createSchedule(file: string, now: () => number = Date.now): Sche
     complete(id) {
       const job = jobs.find((j) => j.id === id);
       if (!job) return;
-      const next = nextRun(Date.parse(job.nextRunAt), job.repeat, now());
+      const next = nextRun(Date.parse(job.nextRunAt), job.repeat, now(), job.everyMs);
       if (next === undefined) jobs = jobs.filter((j) => j.id !== id);
       else job.nextRunAt = new Date(next).toISOString();
       save();
@@ -79,5 +91,20 @@ export function createSchedule(file: string, now: () => number = Date.now): Sche
       save();
       return true;
     },
+    setResult(id, text) {
+      const job = jobs.find((j) => j.id === id);
+      if (!job) return;
+      job.lastResult = text.replace(/\s+/g, " ").trim().slice(0, MAX_RESULT);
+      save();
+    },
   };
+}
+
+/** How a job repeats, in words. */
+export function describeRepeat(job: Pick<Job, "repeat" | "everyMs">): string {
+  if (job.everyMs) {
+    const min = Math.round(job.everyMs / 60_000);
+    return min % 1440 === 0 ? `every ${min / 1440} day${min === 1440 ? "" : "s"}` : min % 60 === 0 ? `every ${min / 60} hour${min === 60 ? "" : "s"}` : `every ${min} minutes`;
+  }
+  return job.repeat === "none" ? "once" : job.repeat;
 }

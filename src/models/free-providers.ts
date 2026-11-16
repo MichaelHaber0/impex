@@ -1,0 +1,218 @@
+// Free and open-model providers IMPEX can use besides Claude and Groq (ADR-0027, ADR-0028). Each speaks the
+// OpenAI chat API, so one adapter serves them all. A keyed provider is switched on by its key (.env, or
+// pasted on the Models page); the keyless ones are open endpoints that need nothing and are tried last.
+// Model ids change every few months, so they are not hard-coded as truth: IMPEX asks each provider for its
+// model list (at start-up and every few hours) and takes the best few. Each model has its own allowance,
+// so more models means more room. Free limits are the providers' own and change without notice: the
+// ledger (limits.ts) learns the real ones from the replies.
+import type { Limits } from "./limits.ts";
+import type { ProviderId } from "./types.ts";
+
+export type FreeProviderId = Exclude<ProviderId, "anthropic" | "groq" | "custom">;
+
+export interface FreeProvider {
+  id: FreeProviderId;
+  name: string;
+  /** The .env name of its key. Ollama runs on this PC and needs none; neither do the keyless ones. */
+  keyEnv?: string;
+  /** An open endpoint that needs no key or account (ADR-0028). Tried after everything else. */
+  keyless?: boolean;
+  baseUrl: string;
+  /** Where Michael gets a key, and what the free tier gives. */
+  keyUrl: string;
+  free: string;
+  /** Used until the model list has been read, and when it cannot be. */
+  fallbackModel: string;
+  /** Best first. Among several matches of one pattern the highest version wins. */
+  prefer: RegExp[];
+  /** Never chosen: embeddings, speech, image and safety models, and tiny ones. */
+  avoid: RegExp;
+  /** Which entries of its model list can be used at all (the free tier, chat, tool calls). */
+  usable?: (m: Record<string, unknown>) => boolean;
+  /** How many of its models join the rotation. */
+  count: number;
+  vision: boolean;
+  /** The most one request may weigh in characters (prompt, tools and conversation). */
+  requestChars: number;
+  maxOutputTokens: number;
+  /** How long one call may take. The open endpoints sometimes hang; a short limit moves on to the next model. */
+  timeoutMs?: number;
+  /** What is known of its allowance before the first reply (the ledger corrects it). */
+  limits?: Limits;
+}
+
+const NOT_CHAT = /embed|bge-|whisper|tts|speech|audio|image|imagen|veo|video|guard|moderation|rerank|ocr|vision-preview|learnlm|aqa|live|native-audio|robotics|computer-use/i;
+
+export const FREE_PROVIDERS: readonly FreeProvider[] = [
+  {
+    id: "gemini", name: "Gemini", keyEnv: "GEMINI_API_KEY",
+    baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+    keyUrl: "aistudio.google.com/apikey", free: "free with a Google account: the Flash models, 1M-token context, sees pictures. The best free brain for IMPEX",
+    fallbackModel: "gemini-2.5-flash",
+    prefer: [/^gemini-[\d.]+-flash$/, /^gemini-[\d.]+-flash-preview/, /^gemini-flash-latest$/, /^gemini-[\d.]+-flash-lite$/, /^gemini-.*flash/],
+    avoid: new RegExp(`${NOT_CHAT.source}|gemma|nano|exp-`, "i"),
+    count: 6, vision: true, requestChars: 400_000, maxOutputTokens: 16_384,
+  },
+  {
+    id: "cerebras", name: "Cerebras", keyEnv: "CEREBRAS_API_KEY",
+    baseUrl: "https://api.cerebras.ai/v1",
+    keyUrl: "cloud.cerebras.ai", free: "open models at very high speed; the free allowance is about 1M tokens a day",
+    fallbackModel: "gpt-oss-120b",
+    prefer: [/qwen-?3.*coder/, /gpt-oss-120b/, /qwen-?3.*(235b|480b|coder)/, /llama-?4/, /llama-?3\.3-70b/, /llama.*70b/, /qwen/],
+    avoid: NOT_CHAT,
+    count: 8, vision: false, requestChars: 110_000, maxOutputTokens: 8_192,
+  },
+  {
+    id: "mistral", name: "Mistral", keyEnv: "MISTRAL_API_KEY",
+    baseUrl: "https://api.mistral.ai/v1",
+    keyUrl: "console.mistral.ai (the free Experiment plan)", free: "free Experiment plan: about 1B tokens a month at a low request rate",
+    fallbackModel: "mistral-small-latest",
+    prefer: [/^mistral-large-latest$/, /^mistral-medium-latest$/, /^mistral-small-latest$/, /^mistral-large/, /^mistral-small/],
+    avoid: new RegExp(`${NOT_CHAT.source}|codestral|ministral|pixtral|saba`, "i"),
+    count: 10, vision: false, requestChars: 200_000, maxOutputTokens: 8_192,
+  },
+  {
+    id: "openrouter", name: "OpenRouter", keyEnv: "OPENROUTER_API_KEY",
+    baseUrl: "https://openrouter.ai/api/v1",
+    keyUrl: "openrouter.ai/keys", free: "many free models (ids end in :free): 20 requests a minute, 50 a day (1,000 a day after a one-time $10 top-up)",
+    fallbackModel: "openrouter/free",
+    prefer: [/(coder|codestral|devstral).*:free$/, /gpt-oss-120b:free$/, /deepseek.*:free$/, /qwen.*(coder|235b|max).*:free$/, /(ultra|large).*:free$/],
+    avoid: new RegExp(`${NOT_CHAT.source}|^(?!.*:free$)(?!openrouter/free$)`, "i"), // only the free ones (and its own free router), ever
+    // A refused call still counts against the day there, so only models that take tools are listed.
+    usable: (m) => !Array.isArray(m.supported_parameters) || m.supported_parameters.includes("tools"),
+    count: 30, vision: false, requestChars: 200_000, maxOutputTokens: 8_192,
+    limits: { rpm: 20 },
+  },
+  {
+    id: "nvidia", name: "NVIDIA", keyEnv: "NVIDIA_API_KEY",
+    baseUrl: "https://integrate.api.nvidia.com/v1",
+    keyUrl: "build.nvidia.com", free: "free developer access to open models: about 40 requests a minute",
+    fallbackModel: "meta/llama-3.3-70b-instruct",
+    prefer: [/qwen.*coder/, /(devstral|codestral)/, /openai\/gpt-oss-120b/, /qwen.*(coder|235b)/, /deepseek.*v\d/, /meta\/llama-4/, /meta\/llama-3\.3-70b-instruct/, /nemotron.*(ultra|super)/, /llama.*70b/],
+    avoid: NOT_CHAT,
+    count: 60, vision: false, requestChars: 110_000, maxOutputTokens: 8_192,
+  },
+  {
+    id: "ollama", name: "Ollama",
+    baseUrl: "http://127.0.0.1:11434/v1",
+    keyUrl: "ollama.com (install it, then: ollama pull qwen3)", free: "open models running on this PC: no key, no limits, nothing leaves the computer; speed depends on the graphics card",
+    fallbackModel: "qwen3",
+    prefer: [/^gpt-oss/, /^qwen3/, /^qwen2\.5/, /^llama3\.[123]/, /^mistral/, /^deepseek/, /^gemma3/],
+    avoid: NOT_CHAT,
+    // Ollama's own default context is small; a request far over it is cut silently, so stay modest.
+    count: 1, vision: false, requestChars: 28_000, maxOutputTokens: 4_096,
+  },
+  // The keyless ones (checked live 2026-11-15: all three answered a tool call without a key).
+  {
+    id: "ovh", name: "OVHcloud AI Endpoints", keyless: true,
+    baseUrl: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1",
+    keyUrl: "nothing to do: open to everyone", free: "no key: open models hosted in the EU, 2 requests a minute for each model",
+    fallbackModel: "gpt-oss-120b",
+    prefer: [/^gpt-oss-120b$/i, /^qwen3\.\d+-\d+b$/i, /llama-3_3-70b/i, /mistral-small/i, /^gpt-oss-20b$/i, /qwen3.*(397b|235b|480b)/i],
+    avoid: new RegExp(`${NOT_CHAT.source}|-vl-|coder-?\\d*b?-?fim`, "i"),
+    usable: (m) => Number(m.context_length) >= 32_000,
+    count: 10, vision: false, requestChars: 60_000, maxOutputTokens: 8_192, timeoutMs: 45_000,
+    limits: { rpm: 2 },
+  },
+  {
+    id: "llm7", name: "LLM7", keyless: true, keyEnv: "LLM7_API_KEY",
+    baseUrl: "https://api.llm7.io/v1",
+    keyUrl: "nothing to do (a free token from token.llm7.io raises its limits)", free: "no key: a gateway whose open tier serves a few fast models",
+    fallbackModel: "glm-5.3-flash",
+    prefer: [/codestral/i, /deepseek/i, /glm/i, /qwen/i, /gpt-oss/i, /mistral/i],
+    avoid: NOT_CHAT,
+    // Without a key only the "turbo" tier answers.
+    usable: (m) => m.tier === "turbo" && m.model_type === "chat" && m.tools_calling !== false && m.usage_based_only !== true,
+    count: 8, vision: false, requestChars: 60_000, maxOutputTokens: 8_192, timeoutMs: 45_000,
+  },
+  {
+    id: "pollinations", name: "Pollinations", keyless: true,
+    baseUrl: "https://text.pollinations.ai/openai",
+    keyUrl: "nothing to do: open to everyone", free: "no key: one reply every 45 seconds, an open model",
+    fallbackModel: "openai-fast",
+    prefer: [/^openai-fast$/, /^openai/],
+    avoid: NOT_CHAT,
+    count: 1, vision: false, requestChars: 24_000, maxOutputTokens: 4_096, timeoutMs: 60_000,
+    limits: { rpm: 1 },
+  },
+];
+
+export const freeProvider = (id: string): FreeProvider | undefined => FREE_PROVIDERS.find((p) => p.id === id);
+/** The keys Michael may add from the Models page: one per keyed provider, plus the two built-in ones. */
+export const KEY_NAMES: readonly string[] = ["GROQ_API_KEY", "ANTHROPIC_API_KEY", ...FREE_PROVIDERS.flatMap((p) => (p.keyEnv ? [p.keyEnv] : []))];
+
+/** The numbers in a model id, for "newest first": gemini-2.5-flash -> [2.5], llama-3.3-70b -> [3.3, 70]. */
+const versions = (id: string) => (id.match(/\d+(\.\d+)?/g) ?? []).map(Number);
+function newer(a: string, b: string): number {
+  const x = versions(a);
+  const y = versions(b);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (y[i] ?? 0) - (x[i] ?? 0);
+  return a.length - b.length; // the plain name before its dated or tuned variants
+}
+
+/**
+ * A rough rank for a model IMPEX has never heard of, from its name alone: its size in billions of parameters
+ * when the id says it, up for "ultra/large/pro", down for "mini/nano/flash". Good enough to put a 550B model
+ * before a 2B one when a provider's list changes overnight.
+ */
+export function strength(id: string): number {
+  const sizes = [...id.matchAll(/(\d+(?:\.\d+)?)b\b/gi)].map((m) => Number(m[1]));
+  let s = sizes.length ? Math.min(Math.max(...sizes), 600) : 40; // no size in the name: taken as mid-sized
+  if (/ultra|large|pro\b|max|super|opus/i.test(id)) s += 30;
+  if (/nano|mini|tiny|small|lite|lightning|flash|instant|edge/i.test(id)) s -= 20;
+  if (/coder|code/i.test(id)) s += 5;
+  return s;
+}
+
+/** The best `n` models of `ids` for this provider, best first: the preferred families, then the strongest of the rest. */
+export function pickModels(p: FreeProvider, ids: string[], n: number = p.count): string[] {
+  const usable = [...new Set(ids.map((id) => id.replace(/^models\//, "")).filter((id) => !p.avoid.test(id)))];
+  const out: string[] = [];
+  for (const pattern of p.prefer) {
+    if (out.length >= n) break;
+    const hit = usable.filter((id) => pattern.test(id) && !out.includes(id)).sort(newer)[0];
+    if (hit) out.push(hit);
+  }
+  if (out.length < n) {
+    const rank = new Map(usable.map((id, i) => [id, i]));
+    const rest = usable.filter((id) => !out.includes(id)).sort((a, b) => strength(b) - strength(a) || rank.get(a)! - rank.get(b)!);
+    out.push(...rest.slice(0, n - out.length));
+  }
+  return out;
+}
+
+/** The best model of `ids` for this provider, or undefined when none is suitable. */
+export function pickModel(p: FreeProvider, ids: string[]): string | undefined {
+  return pickModels(p, ids, 1)[0];
+}
+
+/** A provider's model list as it sends it: `{data:[...]}` (OpenAI), `{models:[...]}` (Gemini, Ollama) or a bare array. */
+export async function listModelRecords(baseUrl: string, apiKey: string | undefined, fetchFn: typeof globalThis.fetch = globalThis.fetch): Promise<Array<Record<string, unknown>>> {
+  const res = await fetchFn(`${baseUrl.replace(/\/+$/, "")}/models`, {
+    headers: { accept: "application/json", ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}) },
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const body = (await res.json()) as unknown;
+  const list = Array.isArray(body) ? body : ((body as { data?: unknown }).data ?? (body as { models?: unknown }).models);
+  return Array.isArray(list) ? list.filter((m): m is Record<string, unknown> => Boolean(m) && typeof m === "object") : [];
+}
+
+/** The model ids a provider offers. `usable` leaves out what cannot be used (a paid tier, no tool calls). */
+export async function listModels(
+  baseUrl: string, apiKey: string | undefined, fetchFn: typeof globalThis.fetch = globalThis.fetch,
+  // By default: for a list that says which parameters a model takes (OpenRouter), only models that can call tools.
+  usable: (m: Record<string, unknown>) => boolean = (m) => !Array.isArray(m.supported_parameters) || m.supported_parameters.includes("tools"),
+): Promise<string[]> {
+  const records = await listModelRecords(baseUrl, apiKey, fetchFn);
+  return records.filter(usable).flatMap((m) => (typeof m.id === "string" ? [m.id] : typeof m.name === "string" ? [m.name] : []));
+}
+
+export const GROQ_BASE_URL = "https://api.groq.com/openai/v1";
+
+/** Groq's chat models that are worth a place in the rotation, from its own list: big enough to hold a task, and not a speech or safety model. */
+export function groqChatModels(records: Array<Record<string, unknown>>): Array<{ id: string; maxOutputTokens: number }> {
+  return records
+    .filter((m) => typeof m.id === "string" && m.active !== false && !NOT_CHAT.test(m.id) && !/safeguard|allam|compound|orpheus|playai/i.test(m.id) && Number(m.context_window) >= 32_000)
+    .map((m) => ({ id: m.id as string, maxOutputTokens: Math.max(1_024, Math.min(Number(m.max_completion_tokens) || 8_192, 65_536)) }));
+}

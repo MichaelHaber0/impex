@@ -1,0 +1,297 @@
+// The chat website and the API behind it (ADR-0026).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { z } from "zod";
+import { nextAt, startHttpServer } from "../../src/http/server.ts";
+import type { FakeStep } from "../../src/models/providers/fake.ts";
+import type { AppOverrides } from "../../src/app.ts";
+import { testApp } from "./helpers.ts";
+
+const TOKEN = "t".repeat(32);
+const toolCall = (id: string, name: string, input: unknown): FakeStep => ({ reply: "", stopReason: "tool_use", toolCalls: [{ id, name, input }] });
+
+async function server(scripts: { anthropic?: FakeStep[]; groq?: FakeStep[] }, t: { after(fn: () => unknown): void }, env: Record<string, string> = {}, extra: AppOverrides = {}) {
+  const ta = testApp(scripts, env, extra);
+  const srv = await startHttpServer(ta.app, { token: TOKEN, port: 0 });
+  t.after(() => srv.close());
+  const base = `http://127.0.0.1:${srv.port}`;
+  const headers = { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" };
+  const get = async (path: string) => {
+    const res = await fetch(base + path, { headers });
+    return { status: res.status, data: (await res.json()) as any }; // eslint-disable-line @typescript-eslint/no-explicit-any
+  };
+  const post = async (path: string, body: unknown) => {
+    const res = await fetch(base + path, { method: "POST", headers, body: JSON.stringify(body) });
+    return { status: res.status, data: (await res.json()) as any }; // eslint-disable-line @typescript-eslint/no-explicit-any
+  };
+  return { ...ta, base, get, post, headers };
+}
+
+test("the website is three files and an icon, served with a policy that lets nothing else run", async (t) => {
+  const { base } = await server({}, t);
+  const page = await fetch(`${base}/`);
+  assert.equal(page.status, 200);
+  assert.match(page.headers.get("content-type") ?? "", /text\/html/);
+  const csp = page.headers.get("content-security-policy") ?? "";
+  assert.match(csp, /default-src 'none'/);
+  assert.match(csp, /script-src 'self'(;|$)/); // no inline script, nothing from another site
+  assert.equal(page.headers.get("x-frame-options"), "DENY");
+  const html = await page.text();
+  assert.match(html, /<title>IMPEX<\/title>/);
+  assert.equal(/<script(?![^>]*src=)/.test(html), false);
+  assert.equal(/https?:\/\//.test(html.replace(/http:\/\/www\.w3\.org\/\S+/g, "")), false); // it loads nothing from the internet
+  for (const [file, type] of [["/app.js", "text/javascript"], ["/app.css", "text/css"], ["/icon.svg", "image/svg+xml"]] as const) {
+    const res = await fetch(base + file);
+    assert.equal(res.status, 200, file);
+    assert.ok((res.headers.get("content-type") ?? "").includes(type), file);
+  }
+  assert.equal((await fetch(`${base}/app.js`)).headers.get("x-content-type-options"), "nosniff");
+  assert.equal((await fetch(`${base}/../.env`)).status, 404);
+  assert.equal((await fetch(`${base}/v1/state`)).status, 401); // the page holds no secret; the API needs the token
+});
+
+test("the address the server answers on is where a connection's sign-in comes back to", async (t) => {
+  const { app, base } = await server({}, t);
+  assert.equal(app.localUrl(), base);
+  const res = await fetch(`${base}/oauth/callback?state=unknown&code=x`);
+  assert.equal(res.status, 400);
+  assert.match(await res.text(), /Not connected[\s\S]*This sign-in link has expired/);
+});
+
+test("state: what the window shows about IMPEX, and it marks the window as open", async (t) => {
+  const { get, app } = await server({}, t, { IMPEX_SELF_IMPROVE: "on" });
+  assert.equal(app.windowOpen(), false);
+  const { status, data } = await get("/v1/state");
+  assert.equal(status, 200);
+  assert.equal(app.windowOpen(), true);
+  assert.deepEqual(data.providers.map((p: { name: string }) => p.name), ["Claude", "Groq"]);
+  assert.equal(data.autonomy, "ask");
+  assert.deepEqual(data.voice, { transcribe: true, speech: "groq", problem: null, chunk: 200 });
+  assert.equal(data.vision, true);
+  assert.equal(data.counts.skills, 31);
+  assert.ok(data.counts.lessons > 10);
+  assert.match(data.report, /^Providers: Claude ok/);
+  assert.equal(JSON.stringify(data).includes("SECRET"), false);
+});
+
+test("a streamed message reports the plan and each step as it happens, then the reply", async (t) => {
+  const { base, headers } = await server({
+    anthropic: [
+      toolCall("1", "update_plan", { goal: "Know the time", steps: [{ title: "Look at the clock", status: "in_progress" }] }),
+      toolCall("2", "get_datetime", {}),
+      { reply: "It is **noon**." },
+    ],
+  }, t);
+  const res = await fetch(`${base}/v1/messages`, { method: "POST", headers, body: JSON.stringify({ text: "what time is it?", stream: true }) });
+  assert.match(res.headers.get("content-type") ?? "", /application\/x-ndjson/);
+  const events = (await res.text()).trim().split("\n").map((l) => JSON.parse(l) as { type: string; [k: string]: any }); // eslint-disable-line @typescript-eslint/no-explicit-any
+  assert.deepEqual(events.map((e) => e.type), ["session", "plan", "step", "reply"]);
+  assert.match(events[0]!.session, /^[\w-]{8,}$/);
+  assert.equal(events[1]!.plan.goal, "Know the time");
+  assert.deepEqual([events[2]!.step.tool, events[2]!.step.ok], ["get_datetime", true]);
+  assert.equal(events[3]!.reply.text, "It is **noon**.");
+  assert.equal(events[3]!.session, events[0]!.session);
+});
+
+test("a streamed failure arrives as an error event, not a broken connection", async (t) => {
+  const { base, headers } = await server({ anthropic: [{ fail: { status: 401 } }], groq: [{ fail: { status: 401 } }] }, t);
+  const res = await fetch(`${base}/v1/messages`, { method: "POST", headers, body: JSON.stringify({ text: "hi", stream: true }) });
+  assert.equal(res.status, 200);
+  const last = JSON.parse((await res.text()).trim().split("\n").at(-1)!) as { type: string; kind: string; attempts: unknown[] };
+  assert.deepEqual([last.type, last.kind], ["error", "ALL_PROVIDERS_FAILED"]);
+  assert.equal(last.attempts.length, 4);
+});
+
+test("a message may carry pictures (and only then be large); a spoken one is answered for the ear", async (t) => {
+  const { post, anthropic, base, headers } = await server({ anthropic: [{ reply: "A cat." }, { reply: "Sunny." }] }, t);
+  const data = Buffer.alloc(90_000, 1).toString("base64");
+  const withPicture = await post("/v1/messages", { text: "what is this?", images: [{ mediaType: "image/png", data }] });
+  assert.equal(withPicture.status, 200);
+  assert.equal(anthropic.calls[0]!.messages[0]!.images?.[0]?.data.length, data.length);
+  assert.equal((await post("/v1/messages", { text: "x", images: [{ mediaType: "image/bmp", data }] })).status, 400);
+  const big = await fetch(`${base}/v1/messages`, { method: "POST", headers, body: JSON.stringify({ text: "x", pad: "y".repeat(70_000) }) });
+  assert.equal(big.status, 413);
+  await post("/v1/messages", { text: "what is the weather?", spoken: true });
+  assert.match(anthropic.calls[1]!.system, /your reply will be read aloud/);
+  assert.equal(anthropic.calls[0]!.system.includes("read aloud"), false);
+});
+
+test("approvals: allow once, always for a tool, or everything in the task", async (t) => {
+  const ask = { name: "poke", description: "Poke", risk: "consequential" as const, input: z.object({ n: z.number() }).strict(), run: async () => "poked" };
+  const prod = { ...ask, name: "prod" };
+  const { post, get, app } = await server(
+    { anthropic: [toolCall("1", "poke", { n: 1 }), toolCall("2", "poke", { n: 2 }), toolCall("3", "prod", { n: 3 }), toolCall("4", "prod", { n: 4 }), { reply: "Done." }] },
+    t, {}, { extraTools: [ask, prod] },
+  );
+  const reply = post("/v1/messages", { text: "poke it", interactive: true });
+  const next = async () => {
+    for (let i = 0; i < 200; i++) {
+      const { data } = await get("/v1/approvals");
+      if (data.pending.length) return data.pending[0] as { id: string; tool: string; input: { n: number } };
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    throw new Error("no approval was asked");
+  };
+  const first = await next();
+  assert.deepEqual([first.tool, first.input.n], ["poke", 1]);
+  assert.equal((await post("/v1/approvals", { id: first.id, approve: true, remember: true })).status, 200);
+  const third = await next(); // the second poke did not ask
+  assert.deepEqual([third.tool, third.input.n], ["prod", 3]);
+  assert.equal((await post("/v1/approvals", { id: third.id, approve: true, all: true })).status, 200);
+  const done = await reply; // the fourth call did not ask either
+  assert.equal(done.data.reply.text, "Done.");
+  assert.deepEqual(done.data.reply.steps.map((s: { ok: boolean }) => s.ok), [true, true, true, true]);
+  assert.equal((await post("/v1/approvals", { id: first.id, approve: true })).status, 404);
+  assert.equal(app.approvals.list().length, 0);
+});
+
+test("the inbox hands a window what IMPEX said on its own since the last message it showed", async (t) => {
+  const { get, app } = await server({}, t);
+  assert.deepEqual((await get("/v1/inbox?after=0")).data, { items: [], latest: 0 });
+  await app.notifier.notify("The download finished.", { title: "Goal finished: Downloads", kind: "result", session: "s-1" });
+  await app.notifier.notify("Stand up.");
+  const { data } = await get("/v1/inbox?after=0");
+  assert.deepEqual(data.items.map((i: { id: number; title?: string; text: string }) => [i.id, i.title, i.text]), [[1, "Goal finished: Downloads", "The download finished."], [2, undefined, "Stand up."]]);
+  assert.equal((await get("/v1/inbox?after=1")).data.items.length, 1);
+  assert.equal((await get("/v1/inbox?after=2")).data.items.length, 0);
+});
+
+test("conversations can be listed and reopened: what was said, without tool traffic", async (t) => {
+  const { post, get } = await server({ anthropic: [toolCall("1", "get_datetime", {}), { reply: "It is noon." }] }, t);
+  const sent = await post("/v1/messages", { text: "what time is it?" });
+  const list = await get("/v1/sessions");
+  assert.deepEqual(list.data.sessions.map((s: { id: string; title: string }) => [s.id, s.title]), [[sent.data.session, "what time is it?"]]);
+  const one = await get(`/v1/sessions/${sent.data.session}`);
+  assert.deepEqual(one.data.messages, [{ role: "user", text: "what time is it?" }, { role: "assistant", text: "It is noon." }]);
+  assert.equal((await get("/v1/sessions/nope")).status, 404);
+  assert.equal((await get("/v1/sessions/..%2F..%2Fsecret")).status, 404);
+});
+
+test("overview and manage: Michael's own changes from the window need no model and no approval", async (t) => {
+  const { get, post, app } = await server({}, t, { IMPEX_SELF_IMPROVE: "on" });
+  const memory = app.memory.add("Michael lives in Jerusalem", "fact").item;
+  const goal = app.goals.add({ title: "Archive", objective: "Index the archive folder", maxRounds: 3 });
+  const lesson = app.insights.add({ when: "a thing happens often", advice: "Do the careful thing every time.", source: "self" }).insight;
+  let o = (await get("/v1/overview")).data;
+  assert.equal(o.memory[0].text, "Michael lives in Jerusalem");
+  assert.equal(o.goals[0].title, "Archive");
+  assert.equal(o.skills.length, 31);
+  assert.ok(o.catalog.some((c: { id: string }) => c.id === "higgsfield"));
+  assert.ok(o.groups.some((g: { name: string }) => g.name === "connections"));
+
+  // a preset schedule: switched on once, with its next run at the hour asked for
+  const on = await post("/v1/manage", { kind: "schedule", action: "add", preset: "morning-briefing", hour: 7 });
+  assert.equal(on.status, 200);
+  assert.equal(new Date(on.data.next).getHours(), 7);
+  assert.equal((await post("/v1/manage", { kind: "schedule", action: "add", preset: "morning-briefing" })).data.already, true);
+  assert.equal(app.schedule.list().length, 1);
+  assert.match(app.schedule.list()[0]!.objective, /morning-briefing skill/);
+  assert.equal((await post("/v1/manage", { kind: "schedule", action: "cancel", id: on.data.id })).status, 200);
+  assert.equal(app.schedule.list().length, 0);
+  assert.equal((await post("/v1/manage", { kind: "schedule", action: "add", preset: "evening-recap" })).status, 200);
+  assert.equal(app.schedule.list()[0]?.quiet, true);
+
+  assert.equal((await post("/v1/manage", { kind: "goal", action: "cancel", id: goal.id })).status, 200);
+  assert.equal(app.goals.get(goal.id)?.status, "cancelled");
+  assert.equal((await post("/v1/manage", { kind: "goal", action: "resume", id: goal.id })).status, 200);
+  assert.equal(app.goals.get(goal.id)?.status, "active");
+  assert.equal((await post("/v1/manage", { kind: "goal", action: "delete", id: goal.id })).status, 200);
+  assert.equal((await post("/v1/manage", { kind: "memory", action: "delete", id: memory.id })).status, 200);
+  assert.equal((await post("/v1/manage", { kind: "lesson", action: "delete", id: lesson.id })).status, 200);
+  assert.equal((await post("/v1/manage", { kind: "skill", action: "delete", id: "tidy-a-folder" })).status, 200);
+  o = (await get("/v1/overview")).data;
+  assert.deepEqual([o.memory.length, o.goals.length, o.skills.length], [0, 0, 30]);
+  assert.equal((await post("/v1/manage", { kind: "memory", action: "delete", id: "m_missing" })).status, 404);
+  assert.equal((await post("/v1/manage", { kind: "memory", action: "resume", id: "x" })).status, 400);
+  assert.equal((await post("/v1/manage", { kind: "nonsense", action: "delete" })).status, 400);
+  assert.equal((await post("/v1/manage", { kind: "connection", action: "add", name: "x", url: "http://insecure.test/mcp" })).status, 400);
+});
+
+test("settings: the autonomy switch in the window takes effect on the next task and is written down", async (t) => {
+  const { get, post, app, dataDir } = await server({ anthropic: [toolCall("1", "schedule_task", { objective: "say hi", at: "2030-01-01T08:00:00+00:00" }), { reply: "Scheduled." }] }, t);
+  assert.deepEqual((await get("/v1/settings")).data, { settings: {}, autonomy: "ask", levels: ["ask", "auto", "full"] });
+  assert.equal((await post("/v1/settings", { autonomy: "everything" })).status, 400);
+  assert.equal((await post("/v1/settings", [1, 2])).status, 400);
+  const set = await post("/v1/settings", { autonomy: "full", speakReplies: true, wakeWords: ["jarvis"] });
+  assert.deepEqual(set.data, { settings: { autonomy: "full", speakReplies: true, wakeWords: ["jarvis"] }, autonomy: "full" });
+  const reply = await post("/v1/messages", { text: "schedule it" }); // not interactive: only full autonomy lets this run
+  assert.equal(reply.data.reply.steps[0].ok, true);
+  assert.equal(app.schedule.list().length, 1);
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  assert.match(fs.readFileSync(path.join(dataDir, "log.jsonl"), "utf8"), /autonomy_changed/);
+  assert.equal((await post("/v1/settings", { autonomy: null })).data.autonomy, "ask");
+});
+
+test("voice endpoints: a recording comes back as text, text as sound, and a missing service says so", async (t) => {
+  const calls: string[] = [];
+  const { base, headers } = await server({}, t, {}, {
+    fetch: (async (url: string) => {
+      calls.push(url);
+      return url.includes("transcriptions") ? new Response(JSON.stringify({ text: "open the report" }), { status: 200 }) : new Response(Buffer.from("WAVDATA"), { status: 200 });
+    }) as typeof fetch,
+  });
+  const heard = await fetch(`${base}/v1/voice/transcribe`, { method: "POST", headers: { authorization: headers.authorization, "content-type": "audio/webm" }, body: Buffer.from("recording") });
+  assert.deepEqual(await heard.json(), { text: "open the report" });
+  const said = await fetch(`${base}/v1/voice/speak`, { method: "POST", headers, body: JSON.stringify({ text: "Good evening." }) });
+  assert.equal(said.headers.get("content-type"), "audio/wav");
+  assert.equal(Buffer.from(await said.arrayBuffer()).toString(), "WAVDATA");
+  assert.equal((await fetch(`${base}/v1/voice/speak`, { method: "POST", headers, body: JSON.stringify({ text: "" }) })).status, 400);
+  assert.equal((await fetch(`${base}/v1/voice/transcribe`, { method: "POST", body: "x" })).status, 401);
+
+  const off = await server({}, t, { IMPEX_VOICE: "off" });
+  const none = await fetch(`${off.base}/v1/voice/transcribe`, { method: "POST", headers: { authorization: headers.authorization, "content-type": "audio/webm" }, body: Buffer.from("recording") });
+  assert.equal(none.status, 501);
+});
+
+test("many wrong tokens are answered slowly; the right one still works at once", async (t) => {
+  const { base, get } = await server({}, t);
+  const wrong = () => fetch(`${base}/v1/state`, { headers: { authorization: "Bearer nope" } });
+  await Promise.all(Array.from({ length: 21 }, wrong));
+  const started = Date.now();
+  assert.equal((await wrong()).status, 401);
+  assert.ok(Date.now() - started >= 1400, "the 22nd wrong guess waits");
+  const ok = Date.now();
+  assert.equal((await get("/v1/state")).status, 200);
+  assert.ok(Date.now() - ok < 1000);
+});
+
+test("the next run of a daily preset is the coming occurrence of that hour", () => {
+  const morning = new Date(2026, 10, 14, 6, 30).getTime();
+  assert.equal(new Date(nextAt(8, morning)).toISOString(), new Date(2026, 10, 14, 8, 0).toISOString());
+  const evening = new Date(2026, 10, 14, 20, 0).getTime();
+  assert.equal(new Date(nextAt(8, evening)).toISOString(), new Date(2026, 10, 15, 8, 0).toISOString());
+});
+
+test("models: the window sees the rotation and can add a free provider's key, which never comes back", async (t) => {
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  const fetchFn = (async (url: string, init?: RequestInit) => {
+    const auth = String((init?.headers as Record<string, string> | undefined)?.authorization ?? "");
+    if (String(url).includes("cerebras") && auth.endsWith("csk-good-key-0001")) return json({ data: [{ id: "gpt-oss-120b" }, { id: "llama-3.3-70b" }] });
+    return json({ error: "no" }, 401);
+  }) as typeof fetch;
+  const { get, post, dataDir } = await server({}, t, {}, { fetch: fetchFn });
+  const before = (await get("/v1/models")).data;
+  assert.deepEqual(before.models.map((m: { model: string; state: string }) => [m.model, m.state]), [["claude-opus-5-5", "ready"], ["openai/gpt-oss-120b", "ready"], ["qwen/qwen3.8-27b", "ready"], ["openai/gpt-oss-20b", "ready"]]);
+  assert.equal(before.maxWaitMin, 15);
+  assert.equal(before.providers.find((p: { id: string }) => p.id === "cerebras").on, false);
+  assert.equal(before.providers.find((p: { id: string }) => p.id === "ovh").keyless, true);
+  const bad = await post("/v1/models/key", { provider: "cerebras", key: "csk-wrong-key-0000" });
+  assert.equal(bad.status, 400);
+  assert.match(bad.data.error, /refused that key/);
+  assert.equal((await post("/v1/models/key", { provider: "cerebras" })).status, 400);
+  const good = await post("/v1/models/key", { provider: "cerebras", key: "csk-good-key-0001" });
+  assert.deepEqual(good.data, { ok: true, models: ["gpt-oss-120b", "llama-3.3-70b"] });
+  const after = (await get("/v1/models")).data;
+  assert.equal(after.providers.find((p: { id: string }) => p.id === "cerebras").on, true);
+  // Cerebras comes before Groq in the default order.
+  assert.deepEqual(after.models.slice(0, 4).map((m: { provider: string }) => m.provider), ["anthropic", "cerebras", "cerebras", "groq"]);
+  assert.equal(JSON.stringify(after).includes("csk-good-key"), false);
+  assert.equal(JSON.stringify((await get("/v1/state")).data).includes("csk-good-key"), false);
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  assert.match(fs.readFileSync(path.join(dataDir, "model-keys.json"), "utf8"), /CEREBRAS_API_KEY/);
+  assert.equal(fs.readFileSync(path.join(dataDir, "log.jsonl"), "utf8").includes("csk-good-key"), false);
+  assert.equal((await post("/v1/models/refresh", {})).status, 200);
+  assert.equal((await post("/v1/settings", { dictationSend: true })).data.settings.dictationSend, true);
+});

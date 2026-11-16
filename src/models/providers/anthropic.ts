@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { fromSdkError } from "./sdk-errors.ts";
 import type { Effort } from "../../config/index.ts";
-import type { AdapterRequest, AdapterResult, ChatMessage, ProviderAdapter, StopReason } from "../types.ts";
+import type { AdapterRequest, AdapterResult, ChatMessage, ImagePart, ProviderAdapter, StopReason } from "../types.ts";
 
 type BetaMessageParam = Anthropic.Beta.Messages.BetaMessageParam;
 type BetaContentBlockParam = Anthropic.Beta.Messages.BetaContentBlockParam;
@@ -35,17 +35,19 @@ function assistantParam(m: ChatMessage): BetaMessageParam {
   return { role: "assistant", content };
 }
 
+const imageBlock = (i: ImagePart) => ({ type: "image" as const, source: { type: "base64" as const, media_type: i.mediaType, data: i.data } });
+
 /** Map neutral history to Claude messages; consecutive tool results become one user turn. */
 function toParams(messages: ChatMessage[]): BetaMessageParam[] {
   const out: BetaMessageParam[] = [];
   for (const m of messages) {
     if (m.role === "assistant") out.push(assistantParam(m));
-    else if (m.role === "user") out.push({ role: "user", content: m.text });
+    else if (m.role === "user") out.push({ role: "user", content: m.images?.length ? [...m.images.map(imageBlock), { type: "text", text: m.text || "(image)" }] : m.text });
     else {
       const block: BetaContentBlockParam = {
         type: "tool_result",
         tool_use_id: m.toolCallId ?? "",
-        content: m.text,
+        content: m.images?.length ? [{ type: "text", text: m.text }, ...m.images.map(imageBlock)] : m.text,
         ...(m.isError ? { is_error: true } : {}),
       };
       const prev = out.at(-1);

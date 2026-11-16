@@ -1,0 +1,19 @@
+{
+ "name": "IMPEX",
+ "short_name": "IMPEX",
+ "description": "You dream. IMPEX builds.",
+ "start_url": "/",
+ "scope": "/",
+ "display": "standalone",
+ "orientation": "portrait",
+ "background_color": "#f5f1ea",
+ "theme_color": "#d97757",
+ "icons": [
+  {
+   "src": "/icon.svg",
+   "sizes": "any",
+   "type": "image/svg+xml",
+   "purpose": "any maskable"
+  }
+ ]
+}

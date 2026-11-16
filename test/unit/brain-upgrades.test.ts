@@ -139,7 +139,7 @@ test("skill tools: saving asks first, use_skill loads the steps, and the model s
   const out: string[] = [];
   const state: CliState = { session };
   await processLine(app, state, "/skills", { out: (s) => void out.push(s), err: () => {} });
-  assert.match(out.join("\n"), /news-digest {2}\(used 1x\) {2}Weekly tech news summary for Michael/);
+  assert.match(out.join("\n"), /news-digest {2}\(used 1x, 1 ok \/ 0 failed\) {2}Weekly tech news summary for Michael/);
 });
 
 test("delegate: a sub-agent with a fresh context and read-only tools does the task and returns a report", async () => {

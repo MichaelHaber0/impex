@@ -1,0 +1,1548 @@
+// IMPEX chat website (ADR-0026). Plain JavaScript, no framework and nothing loaded from anywhere else.
+// It talks to the local API with the token the launcher passed after "#", which a browser never sends on.
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+};
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { if (v === null || v === undefined) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* private mode */ } },
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const clip = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
+
+// ---------------------------------------------------------------- sign-in
+const fromHash = new URLSearchParams(location.hash.slice(1)).get("token");
+if (fromHash) {
+  store.set("impex.token", fromHash);
+  history.replaceState(null, "", location.pathname);
+}
+const token = store.get("impex.token");
+
+const S = {
+  session: store.get("impex.session"),
+  busy: false,
+  abort: null,
+  view: "chat",
+  info: null, // /v1/state
+  over: null, // /v1/overview
+  inboxSeen: Number(store.get("impex.inbox") || 0),
+  cards: new Map(), // approval id -> element
+  proposals: new Set(),
+  images: [],
+  tab: "memory",
+};
+
+async function api(path, body, opts = {}) {
+  const res = await fetch(path, {
+    method: opts.method || (body !== undefined ? "POST" : "GET"),
+    headers: { authorization: "Bearer " + token, ...(body !== undefined ? { "content-type": "application/json" } : {}) },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    ...(opts.signal ? { signal: opts.signal } : {}),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.error || "HTTP " + res.status), { status: res.status, data });
+  return data;
+}
+
+function toast(text, ms = 3200) {
+  const t = el("div", "toast", text);
+  $("toasts").appendChild(t);
+  setTimeout(() => {
+    t.classList.add("is-leaving");
+    setTimeout(() => t.remove(), 320);
+  }, ms);
+}
+
+// ---------------------------------------------------------------- markdown (everything is escaped before any tag is added)
+const escapeHtml = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+function inline(raw) {
+  const codes = [];
+  let s = escapeHtml(raw).replace(/`([^`\n]+)`/g, (_, c) => {
+    codes.push(c);
+    return "\u0001" + (codes.length - 1) + "\u0001";
+  });
+  s = s
+    .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[\s(])\*([^*\s][^*\n]*)\*(?=[\s).,!?:;]|$)/g, "$1<em>$2</em>")
+    .replace(/(^|[\s(])_([^_\s][^_\n]*)_(?=[\s).,!?:;]|$)/g, "$1<em>$2</em>")
+    .replace(/~~([^~\n]+)~~/g, "<del>$1</del>");
+  const links = [];
+  const keep = (html) => {
+    links.push(html);
+    return "\u0002" + (links.length - 1) + "\u0002";
+  };
+  const anchor = (url, label) => keep('<a href="' + url + '" target="_blank" rel="noopener noreferrer">' + label + "</a>");
+  s = s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => anchor(url, label));
+  s = s.replace(/(^|[\s(])(https?:\/\/[^\s<)]*[^\s<).,!?:;])/g, (_, pre, url) => pre + anchor(url, url));
+  return s.replace(/\u0002(\d+)\u0002/g, (_, i) => links[i]).replace(/\u0001(\d+)\u0001/g, (_, i) => "<code>" + codes[i] + "</code>");
+}
+
+const LIST = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
+const starts = (line) => /^\s*```/.test(line) || /^#{1,3}\s/.test(line) || /^\s*>/.test(line) || LIST.test(line);
+
+function md(src) {
+  const lines = String(src).replace(/\r\n?/g, "\n").split("\n");
+  const out = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (/^\s*```/.test(line)) {
+      const buf = [];
+      i++;
+      while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) buf.push(lines[i++]);
+      i++;
+      out.push('<pre><button type="button" class="copy">Copy</button><code>' + escapeHtml(buf.join("\n")) + "</code></pre>");
+      continue;
+    }
+    if (!line.trim()) { i++; continue; }
+    const h = /^(#{1,3})\s+(.*)$/.exec(line);
+    if (h) { out.push("<h" + h[1].length + ">" + inline(h[2]) + "</h" + h[1].length + ">"); i++; continue; }
+    if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) { out.push("<hr>"); i++; continue; }
+    if (/^\s*>/.test(line)) {
+      const buf = [];
+      while (i < lines.length && /^\s*>/.test(lines[i])) buf.push(lines[i++].replace(/^\s*>\s?/, ""));
+      out.push("<blockquote>" + md(buf.join("\n")) + "</blockquote>");
+      continue;
+    }
+    if (/^\s*\|.*\|\s*$/.test(line) && i + 1 < lines.length && /^\s*\|?\s*:?-{2,}[\s:|-]*$/.test(lines[i + 1])) {
+      const cells = (row) => row.trim().replace(/^\||\|$/g, "").split("|").map((c) => inline(c.trim()));
+      const head = cells(line);
+      i += 2;
+      const rows = [];
+      while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) rows.push(cells(lines[i++]));
+      out.push("<table><thead><tr>" + head.map((c) => "<th>" + c + "</th>").join("") + "</tr></thead><tbody>" +
+        rows.map((r) => "<tr>" + r.map((c) => "<td>" + c + "</td>").join("") + "</tr>").join("") + "</tbody></table>");
+      continue;
+    }
+    const li = LIST.exec(line);
+    if (li) {
+      const ordered = /\d/.test(li[2]);
+      const items = [];
+      while (i < lines.length) {
+        const m = LIST.exec(lines[i]);
+        if (m && /\d/.test(m[2]) === ordered) { items.push(m[3]); i++; }
+        else if (items.length && lines[i].trim() && /^\s{2,}/.test(lines[i]) && !LIST.test(lines[i])) { items[items.length - 1] += "\n" + lines[i].trim(); i++; }
+        else break;
+      }
+      const tag = ordered ? "ol" : "ul";
+      out.push("<" + tag + ">" + items.map((t) => "<li>" + inline(t).replace(/\n/g, "<br>") + "</li>").join("") + "</" + tag + ">");
+      continue;
+    }
+    const buf = [line];
+    i++;
+    while (i < lines.length && lines[i].trim() && !starts(lines[i])) buf.push(lines[i++]);
+    out.push("<p>" + inline(buf.join("\n")).replace(/\n/g, "<br>") + "</p>");
+  }
+  return out.join("");
+}
+
+/** What is worth reading aloud: the words, without markup, code or web addresses. */
+function speakable(text) {
+  return String(text)
+    .replace(/```[\s\S]*?```/g, " (code omitted) ")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/https?:\/\/\S+/g, " (link) ")
+    .replace(/^[#>\-*\s]+/gm, "")
+    .replace(/[*_~|]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+// ---------------------------------------------------------------- thread
+const thread = $("thread");
+const msgs = $("msgs");
+const nearBottom = () => thread.scrollHeight - thread.scrollTop - thread.clientHeight < 140;
+function toBottom(force) {
+  if (force || nearBottom()) thread.scrollTop = thread.scrollHeight;
+}
+thread.addEventListener("scroll", () => { $("jump").hidden = nearBottom(); });
+$("jump").addEventListener("click", () => thread.scrollTo({ top: thread.scrollHeight, behavior: "smooth" }));
+
+function showHello(show) {
+  $("hello").classList.toggle("is-gone", !show);
+}
+
+function addUser(text, images) {
+  showHello(false);
+  const m = el("div", "msg me");
+  const b = el("div", "bubble");
+  for (const img of images || []) {
+    const i = el("img");
+    i.src = "data:" + img.mediaType + ";base64," + img.data;
+    i.alt = "Attached picture";
+    b.appendChild(i);
+  }
+  b.appendChild(document.createTextNode(text));
+  m.appendChild(b);
+  msgs.appendChild(m);
+  toBottom(true);
+}
+
+/** An IMPEX message: first a live view of the work (plan, steps), then the answer typed out. */
+function addAssistant(opts = {}) {
+  showHello(false);
+  const m = el("div", "msg it");
+  const orb = el("span", "orb orb-sm");
+  const body = el("div", "body");
+  m.append(orb, body);
+  if (opts.tag) body.appendChild(el("div", "tag", opts.tag));
+  const work = el("div", "work");
+  const label = el("span", "shimmer", "Thinking");
+  const wait = el("span", "", "");
+  work.append(label, wait);
+  const plan = el("div", "plan");
+  plan.hidden = true;
+  const trace = el("details", "trace");
+  trace.open = true;
+  trace.hidden = true;
+  const summary = el("summary", "", "");
+  const steps = el("div", "steps");
+  trace.append(summary, steps);
+  const text = el("div", "md");
+  body.append(work, plan, trace, text);
+  msgs.appendChild(m);
+  if (opts.working !== false) orb.classList.add("is-busy");
+  else work.hidden = true;
+  toBottom(true);
+  let count = 0;
+
+  const api_ = {
+    el: m,
+    step(s) {
+      count++;
+      trace.hidden = false;
+      const row = el("div", "step " + (s.ok ? "ok" : "bad"));
+      const arg = typeof s.input === "object" && s.input ? JSON.stringify(s.input) : String(s.input ?? "");
+      row.append(el("span", "mark", s.denied ? "–" : s.ok ? "✓" : "✗"), el("span", "what", s.tool), el("span", "arg", clip(arg === "{}" ? "" : arg, 140)));
+      if (!s.ok && s.output) row.title = s.output;
+      steps.appendChild(row);
+      label.textContent = "Working";
+      summary.textContent = count + (count === 1 ? " step" : " steps");
+      toBottom();
+    },
+    plan(p) {
+      plan.hidden = false;
+      plan.textContent = "";
+      if (p.goal) plan.appendChild(el("div", "goal", p.goal));
+      if (p.approach) plan.appendChild(el("div", "how", p.approach));
+      for (const st of p.steps) {
+        const row = el("div", "plan-step " + st.status);
+        const mark = st.status === "done" ? "✓" : st.status === "failed" ? "!" : st.status === "skipped" ? "–" : "";
+        const t = el("div");
+        t.appendChild(el("div", "", st.title));
+        if (st.note) t.appendChild(el("div", "note", st.note));
+        row.append(el("span", "box", mark), t);
+        plan.appendChild(row);
+      }
+      label.textContent = "Working";
+      toBottom();
+    },
+    wait(provider, ms) {
+      wait.textContent = " · " + provider + " is busy, waiting " + Math.ceil(ms / 1000) + "s";
+      setTimeout(() => { wait.textContent = ""; }, ms);
+    },
+    async finish(reply, o = {}) {
+      orb.classList.remove("is-busy");
+      work.remove();
+      trace.open = false;
+      const full = reply.text || "(no reply)";
+      if (o.instant) text.innerHTML = md(full);
+      else await typeOut(text, full);
+      for (const n of reply.notices || []) body.appendChild(el("div", "notice", n));
+      const meta = el("div", "meta");
+      const bits = [];
+      if (reply.model) bits.push(reply.model);
+      if (reply.steps && reply.steps.length) bits.push(reply.steps.length + (reply.steps.length === 1 ? " step" : " steps"));
+      if (typeof reply.costUsd === "number") bits.push(reply.costUsd ? "$" + reply.costUsd.toFixed(4) : "free");
+      if (typeof reply.latencyMs === "number") bits.push((reply.latencyMs / 1000).toFixed(1) + "s");
+      meta.appendChild(el("span", "", bits.join(" · ")));
+      meta.appendChild(el("span", "sep"));
+      meta.appendChild(iconButton("Copy", "M8 8h11v11H8zM5 16V5h11", async () => {
+        try { await navigator.clipboard.writeText(full); toast("Copied"); } catch { toast("Could not copy"); }
+      }));
+      meta.appendChild(iconButton("Read aloud", "M5 10v4h3l4 4V6L8 10zM16 9a4 4 0 0 1 0 6", () => say(full)));
+      body.appendChild(meta);
+      if (reply.stopReason === "limit") {
+        const more = el("button", "btn sm", "Continue");
+        more.type = "button";
+        more.onclick = () => { more.remove(); sendMessage("continue"); };
+        body.appendChild(more);
+      }
+      toBottom();
+    },
+    fail(message) {
+      orb.classList.remove("is-busy");
+      work.remove();
+      trace.open = false;
+      body.appendChild(el("div", "err", message));
+      toBottom();
+    },
+  };
+  return api_;
+}
+
+function iconButton(title, path, onClick) {
+  const b = el("button", "icon-btn");
+  b.type = "button";
+  b.title = title;
+  b.setAttribute("aria-label", title);
+  b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + path + '"/></svg>';
+  b.onclick = onClick;
+  return b;
+}
+
+/** Type the answer out quickly: long answers take about a second and a half, short ones a blink. */
+async function typeOut(node, full) {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches || full.length < 12) {
+    node.innerHTML = md(full);
+    return;
+  }
+  const per = Math.max(3, Math.ceil(full.length / 85));
+  node.classList.add("caret");
+  for (let n = per; n < full.length; n += per) {
+    node.innerHTML = md(full.slice(0, n));
+    toBottom();
+    await new Promise((r) => requestAnimationFrame(r));
+  }
+  node.classList.remove("caret");
+  node.innerHTML = md(full);
+}
+
+msgs.addEventListener("click", async (e) => {
+  const b = e.target.closest(".copy");
+  if (!b) return;
+  try {
+    await navigator.clipboard.writeText(b.parentElement.querySelector("code").textContent);
+    b.textContent = "Copied";
+    setTimeout(() => { b.textContent = "Copy"; }, 1400);
+  } catch { /* clipboard blocked */ }
+});
+
+// ---------------------------------------------------------------- sending
+function setBusy(on) {
+  S.busy = on;
+  document.body.classList.toggle("is-busy", on);
+  $("send").title = on ? "Stop" : "Send";
+  $("send").setAttribute("aria-label", on ? "Stop" : "Send");
+}
+
+async function sendMessage(text, opts = {}) {
+  if (S.busy || !token) return;
+  const images = S.images.splice(0);
+  renderShots();
+  setBusy(true);
+  addUser(text, images);
+  const view = addAssistant();
+  const ac = new AbortController();
+  S.abort = ac;
+  let reply;
+  try {
+    const run = async (session) => {
+      const res = await fetch("/v1/messages", {
+        method: "POST",
+        headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+        body: JSON.stringify({ text, interactive: true, stream: true, ...(session ? { session } : {}), ...(images.length ? { images } : {}), ...(opts.spoken ? { spoken: true } : {}) }),
+        signal: ac.signal,
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw Object.assign(new Error(data.error || "HTTP " + res.status), { status: res.status });
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        let nl;
+        while ((nl = buf.indexOf("\n")) >= 0) {
+          const line = buf.slice(0, nl);
+          buf = buf.slice(nl + 1);
+          if (!line.trim()) continue;
+          const ev = JSON.parse(line);
+          if (ev.type === "session") { S.session = ev.session; store.set("impex.session", S.session); }
+          else if (ev.type === "step") view.step(ev.step);
+          else if (ev.type === "plan") view.plan(ev.plan);
+          else if (ev.type === "wait") view.wait(ev.provider, ev.ms);
+          else if (ev.type === "reply") reply = ev.reply;
+          else if (ev.type === "error") throw Object.assign(new Error(ev.error), { kind: ev.kind, attempts: ev.attempts });
+        }
+      }
+    };
+    try {
+      await run(S.session);
+    } catch (e) {
+      if (e.status !== 404 || !S.session) throw e;
+      S.session = null; // the saved conversation is gone: start a new one
+      await run(null);
+    }
+    if (!reply) throw new Error("The connection to IMPEX ended before it answered.");
+    await view.finish(reply);
+    if (opts.spoken || (S.info && S.info.settings.speakReplies)) say(reply.text);
+  } catch (e) {
+    if (ac.signal.aborted) view.fail("Stopped.");
+    else if (e.status === 401) view.fail("Not signed in. Close this window and open IMPEX from its desktop icon.");
+    else {
+      const tried = (e.attempts || []).filter((a) => a.outcome !== "ok").map((a) => "  " + a.provider + " (" + a.model + "): " + (a.detail || a.errorKind || a.outcome)).join("\n");
+      view.fail(e.message + (tried ? "\n" + tried : ""));
+    }
+  } finally {
+    S.abort = null;
+    setBusy(false);
+    $("box").focus();
+    loadChats();
+    refreshState();
+    // Reflection runs after the reply: look for what it learned now and a little later.
+    showProposals();
+    setTimeout(showProposals, 20000);
+    setTimeout(showProposals, 90000);
+  }
+}
+
+const box = $("box");
+function grow() {
+  box.style.height = "auto";
+  box.style.height = Math.min(box.scrollHeight, 220) + "px";
+}
+box.addEventListener("input", grow);
+
+// Dictation: text that arrives all at once (Wispr Flow pastes what you said; Windows voice typing inserts whole
+// phrases) lands in the message box wherever the focus is and, when Michael switched that on, is sent after a short pause.
+let dictation = 0;
+function dictated() {
+  clearTimeout(dictation);
+  if (!S.info || !S.info.settings.dictationSend) return;
+  dictation = setTimeout(() => { if (!S.busy && box.value.trim() && S.view === "chat") $("form").requestSubmit(); }, 1600);
+}
+box.addEventListener("input", (e) => {
+  const burst = e.inputType === "insertFromPaste" || e.inputType === "insertFromDrop" || (typeof e.data === "string" && e.data.length > 6);
+  if (burst) dictated();
+  else clearTimeout(dictation); // typing by hand: Michael sends it himself
+});
+document.addEventListener("paste", (e) => {
+  const t = e.target;
+  if (S.view !== "chat" || (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable))) return;
+  const text = e.clipboardData ? e.clipboardData.getData("text") : "";
+  if (!text) return;
+  e.preventDefault();
+  box.focus();
+  box.setRangeText(text, box.selectionStart, box.selectionEnd, "end");
+  grow();
+  dictated();
+});
+window.addEventListener("focus", () => { if (S.view === "chat" && document.activeElement === document.body) box.focus(); });
+box.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    $("form").requestSubmit();
+  }
+});
+$("form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  if (S.busy) { if (S.abort) S.abort.abort(); return; }
+  const text = box.value.trim();
+  if (!text && !S.images.length) return;
+  box.value = "";
+  grow();
+  sendMessage(text || "What is in this picture?");
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  if (!$("voice").hidden) stopHandsFree();
+  else if (S.busy && S.abort) S.abort.abort();
+  stopSpeaking();
+});
+
+// ---------------------------------------------------------------- pictures
+function renderShots() {
+  const shots = $("shots");
+  shots.textContent = "";
+  shots.hidden = S.images.length === 0;
+  S.images.forEach((img, i) => {
+    const s = el("div", "shot");
+    const im = el("img");
+    im.src = "data:" + img.mediaType + ";base64," + img.data;
+    im.alt = "Picture to send";
+    const x = el("button", "", "×");
+    x.type = "button";
+    x.setAttribute("aria-label", "Remove picture");
+    x.onclick = () => { S.images.splice(i, 1); renderShots(); };
+    s.append(im, x);
+    shots.appendChild(s);
+  });
+  $("hint").textContent = S.images.length && S.info && !S.info.vision ? "The model answering right now cannot see pictures" : "";
+}
+
+/** Shrink a picture to what a model can use (long edge 1568 px) and keep it as JPEG. */
+function addPicture(file) {
+  if (!file || !file.type.startsWith("image/") || S.images.length >= 4) return;
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  img.onload = () => {
+    const k = Math.min(1, 1568 / Math.max(img.width, img.height));
+    const c = document.createElement("canvas");
+    c.width = Math.round(img.width * k);
+    c.height = Math.round(img.height * k);
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    S.images.push({ mediaType: "image/jpeg", data: c.toDataURL("image/jpeg", 0.85).split(",")[1] });
+    URL.revokeObjectURL(url);
+    renderShots();
+  };
+  img.onerror = () => URL.revokeObjectURL(url);
+  img.src = url;
+}
+$("file").addEventListener("change", (e) => { for (const f of e.target.files) addPicture(f); e.target.value = ""; });
+box.addEventListener("paste", (e) => { for (const item of e.clipboardData?.items || []) if (item.type.startsWith("image/")) addPicture(item.getAsFile()); });
+const form = $("form");
+form.addEventListener("dragover", (e) => { e.preventDefault(); form.classList.add("is-drop"); });
+form.addEventListener("dragleave", () => form.classList.remove("is-drop"));
+form.addEventListener("drop", (e) => { e.preventDefault(); form.classList.remove("is-drop"); for (const f of e.dataTransfer.files) addPicture(f); });
+
+// ---------------------------------------------------------------- approvals, proposals, inbox
+function approvalCard(p) {
+  const card = el("div", "card ask");
+  card.appendChild(el("h4", "", "IMPEX wants to run " + p.tool));
+  card.appendChild(el("p", "why", (p.context ? "For " + p.context + ". " : "") + p.reason));
+  card.appendChild(el("pre", "", JSON.stringify(p.input, null, 2)));
+  const row = el("div", "row");
+  const answer = async (approve, extra, said) => {
+    row.querySelectorAll("button").forEach((b) => { b.disabled = true; });
+    try { await api("/v1/approvals", { id: p.id, approve, ...extra }); } catch { /* already answered or timed out */ }
+    S.cards.delete(p.id);
+    card.replaceChildren(el("div", "why", said + " " + p.tool));
+    setTimeout(() => card.remove(), 2600);
+  };
+  const add = (label, cls, fn) => {
+    const b = el("button", "btn " + cls, label);
+    b.type = "button";
+    b.onclick = fn;
+    row.appendChild(b);
+  };
+  add("Allow", "go", () => answer(true, {}, "Allowed"));
+  add("Always allow " + p.tool + " in this task", "", () => answer(true, { remember: true }, "Allowed for this task:"));
+  add("Allow everything in this task", "", () => answer(true, { all: true }, "Allowed everything in this task, starting with"));
+  add("Deny", "no", () => answer(false, {}, "Denied"));
+  card.appendChild(row);
+  showHello(false);
+  msgs.appendChild(card);
+  toBottom(true);
+  if (document.hidden) toast("IMPEX is waiting for your approval");
+  return card;
+}
+
+async function pollApprovals() {
+  for (;;) {
+    if (token) {
+      try {
+        const { pending } = await api("/v1/approvals");
+        const ids = new Set(pending.map((p) => p.id));
+        for (const p of pending) if (!S.cards.has(p.id)) S.cards.set(p.id, approvalCard(p));
+        for (const [id, card] of S.cards) if (!ids.has(id)) { card.remove(); S.cards.delete(id); }
+      } catch { /* IMPEX is restarting */ }
+    }
+    await sleep(S.busy ? 900 : 3000);
+  }
+}
+
+async function showProposals() {
+  let list = [];
+  try { list = (await api("/v1/proposals")).proposals; } catch { return; }
+  for (const p of list) {
+    if (S.proposals.has(p.id)) continue;
+    S.proposals.add(p.id);
+    const lesson = p.kind === "lesson";
+    const card = el("div", "card");
+    card.appendChild(el("h4", "", lesson ? "IMPEX learned a lesson" : "IMPEX learned a procedure it could reuse: " + p.name));
+    card.appendChild(el("p", "why", lesson ? "When " + p.description : p.description));
+    card.appendChild(el("pre", "", p.steps));
+    const row = el("div", "row");
+    const decide = async (accept) => {
+      try { await api("/v1/proposals", { id: p.id, accept }); } catch { /* gone */ }
+      card.replaceChildren(el("div", "why", (accept ? "Saved: " : "Discarded: ") + (lesson ? "the lesson" : p.name)));
+      setTimeout(() => card.remove(), 2600);
+    };
+    const keep = el("button", "btn go", lesson ? "Keep the lesson" : "Save as a skill");
+    keep.type = "button";
+    keep.onclick = () => decide(true);
+    const drop = el("button", "btn", "Discard");
+    drop.type = "button";
+    drop.onclick = () => decide(false);
+    row.append(keep, drop);
+    card.appendChild(row);
+    msgs.appendChild(card);
+    toBottom();
+  }
+}
+
+async function pollInbox() {
+  for (;;) {
+    if (token) {
+      try {
+        const { items, latest } = await api("/v1/inbox?after=" + S.inboxSeen);
+        if (latest < S.inboxSeen) S.inboxSeen = 0; // a fresh data folder
+        for (const item of items) {
+          S.inboxSeen = Math.max(S.inboxSeen, item.id);
+          const view = addAssistant({ working: false, tag: item.title || (item.kind === "alert" ? "Alert from IMPEX" : "IMPEX, on its own") });
+          await view.finish({ text: item.text }, { instant: false });
+          if (S.view !== "chat" || document.hidden) toast(clip((item.title ? item.title + ": " : "") + item.text.replace(/\s+/g, " "), 120), 6000);
+          if (S.info && S.info.settings.speakReplies) say(item.text);
+        }
+        store.set("impex.inbox", String(S.inboxSeen));
+      } catch { /* IMPEX is restarting */ }
+    }
+    await sleep(4000);
+  }
+}
+
+// ---------------------------------------------------------------- chats, state
+async function loadChats() {
+  let list = [];
+  try { list = (await api("/v1/sessions")).sessions; } catch { return; }
+  const box_ = $("chats");
+  box_.textContent = "";
+  for (const s of list) {
+    const b = el("button", "chat-link" + (s.id === S.session ? " is-on" : ""), s.title || "Untitled");
+    b.type = "button";
+    b.title = s.title;
+    b.onclick = () => openChat(s.id, s.title);
+    box_.appendChild(b);
+  }
+  const mine = list.find((s) => s.id === S.session);
+  $("title").textContent = mine ? mine.title : "";
+}
+
+async function openChat(id, title) {
+  if (S.busy) return;
+  show("chat");
+  try {
+    const data = await api("/v1/sessions/" + encodeURIComponent(id));
+    S.session = id;
+    store.set("impex.session", id);
+    msgs.textContent = "";
+    S.cards.clear();
+    showHello(data.messages.length === 0);
+    for (const m of data.messages) {
+      if (m.role === "user") addUser(m.text);
+      else await addAssistant({ working: false }).finish({ text: m.text }, { instant: true });
+    }
+    $("title").textContent = title || "";
+    toBottom(true);
+    loadChats();
+  } catch {
+    toast("That conversation could not be opened");
+  }
+}
+
+function newChat() {
+  if (S.busy) return;
+  S.session = null;
+  store.set("impex.session", null);
+  msgs.textContent = "";
+  S.cards.clear();
+  showHello(true);
+  $("title").textContent = "";
+  show("chat");
+  loadChats();
+  box.focus();
+}
+
+const AUTONOMY = {
+  ask: ["Asks first", "IMPEX asks before anything that changes your PC, sends something or cannot be undone."],
+  auto: ["Acts, asks after reading the web", "IMPEX acts without asking, until a task has read web pages, email or other outside text; from then on it asks."],
+  full: ["Acts without asking", "Nothing asks first. A web page or email with hidden instructions could then make IMPEX act: only its own judgment stands in the way."],
+};
+
+async function refreshState() {
+  if (!token) return;
+  try {
+    S.info = await api("/v1/state");
+  } catch (e) {
+    $("status-dot").className = "dot bad";
+    $("status-text").textContent = e.status === 401 ? "Not signed in" : "IMPEX is not running";
+    return;
+  }
+  const i = S.info;
+  const up = i.providers.filter((p) => p.health === "ok");
+  $("status-dot").className = "dot " + (up.length ? "ok" : "bad");
+  const names = (up.length ? up : i.providers).map((p) => p.name).join(", ");
+  // The model that answers next; it changes by itself as each one's allowance is used.
+  $("status-text").textContent = i.current && up.length ? "On " + i.current.name + " · " + i.current.model.split("/").pop() : (up.length ? "Running on " : "Waiting for ") + names;
+  $("status").title = "Ready: " + names + ". Click for every model and its usage.";
+  const pill = $("autonomy");
+  pill.textContent = AUTONOMY[i.autonomy][0];
+  pill.classList.toggle("is-full", i.autonomy === "full");
+  const notes = [];
+  notes.push(i.budget.dailyUsd ? "$" + i.budget.spentUsd.toFixed(2) + " of $" + i.budget.dailyUsd.toFixed(2) + " used today" : "");
+  if (i.pcControl) notes.push("can control this PC");
+  const phone = i.channels.filter((c) => c !== "desktop");
+  if (phone.length) notes.push("reaches you on " + phone.join(", "));
+  $("fine").textContent = notes.filter(Boolean).join(" · ");
+  const badge = (id, n) => { $(id).hidden = !n; $(id).textContent = n; };
+  badge("n-goals", i.counts.goals);
+  badge("n-schedules", i.counts.schedules);
+  badge("n-connections", i.counts.connections);
+  $("mic").hidden = !(i.voice.transcribe || "webkitSpeechRecognition" in window || "SpeechRecognition" in window);
+  $("handsfree").hidden = $("mic").hidden;
+  if (!$("chips").childElementCount) renderChips();
+  applyTheme();
+}
+
+function renderChips() {
+  const i = S.info || {};
+  const ideas = [
+    ["Brief me on my day", "Brief me on my day."],
+    ["What can you do?", "What can you do for me? Group it by kind and keep it short."],
+    ["Research something", "Research this for me and compare the options: "],
+    ["Remind me…", "Remind me to "],
+  ];
+  if (i.pcControl) ideas.push(["Find a file on my PC", "Find the file on my PC about "]);
+  ideas.push(["Connect a service", "Which services can you connect to? Connect to "]);
+  if (i.selfImprove) ideas.push(["Improve yourself", "Improve yourself: follow your improve-yourself skill."]);
+  const chips = $("chips");
+  for (const [label, text] of ideas) {
+    const c = el("button", "chip", label);
+    c.type = "button";
+    c.onclick = () => {
+      if (/[.?]$/.test(text)) sendMessage(text);
+      else { box.value = text; grow(); box.focus(); }
+    };
+    chips.appendChild(c);
+  }
+}
+
+function greet() {
+  const h = new Date().getHours();
+  $("greeting").textContent = (h < 5 ? "Still up, Michael?" : h < 12 ? "Good morning, Michael" : h < 18 ? "Good afternoon, Michael" : "Good evening, Michael");
+}
+
+// ---------------------------------------------------------------- views
+function show(view) {
+  S.view = view;
+  document.querySelectorAll(".view").forEach((v) => v.classList.toggle("is-on", v.id === "view-" + view));
+  document.querySelectorAll(".nav-item").forEach((n) => n.classList.toggle("is-on", n.dataset.view === view));
+  if (matchMedia("(max-width: 760px)").matches) $("app").classList.add("is-collapsed");
+  if (view !== "chat") renderView(view);
+}
+document.querySelectorAll(".nav-item").forEach((n) => n.addEventListener("click", () => show(n.dataset.view)));
+$("new").addEventListener("click", newChat);
+$("brand").addEventListener("click", (e) => { e.preventDefault(); newChat(); });
+$("collapse").addEventListener("click", () => { $("app").classList.add("is-collapsed"); store.set("impex.side", "0"); });
+$("expand").addEventListener("click", () => { $("app").classList.remove("is-collapsed"); store.set("impex.side", "1"); });
+$("autonomy").addEventListener("click", () => show("settings"));
+$("status").addEventListener("click", () => show("models"));
+
+const when = (iso) => {
+  const d = new Date(iso);
+  return isNaN(d) ? "" : d.toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+};
+
+function pageHead(root, title, lead) {
+  root.textContent = "";
+  const page = el("div", "page");
+  page.appendChild(el("h2", "", title));
+  page.appendChild(el("p", "lead", lead));
+  root.appendChild(page);
+  return page;
+}
+
+function item(name, desc, small, badge, actions) {
+  const it = el("div", "item");
+  const grow_ = el("div", "grow");
+  const n = el("div", "name", name);
+  if (badge) n.appendChild(el("span", "badge " + (badge[1] || ""), badge[0]));
+  grow_.appendChild(n);
+  if (desc) grow_.appendChild(el("div", "desc", desc));
+  if (small) grow_.appendChild(el("div", "small", small));
+  it.appendChild(grow_);
+  const row = el("div", "row");
+  for (const [label, cls, fn] of actions || []) {
+    const b = el("button", "btn sm " + cls, label);
+    b.type = "button";
+    b.onclick = () => fn(it, b);
+    row.appendChild(b);
+  }
+  if (row.childElementCount) it.appendChild(row);
+  return it;
+}
+
+/** Run one of Michael's own changes, then show the page again. */
+async function manage(body, done) {
+  try {
+    const r = await api("/v1/manage", body);
+    if (done) toast(done);
+    await renderView(S.view);
+    refreshState();
+    return r;
+  } catch (e) {
+    toast(e.message, 5000);
+    return undefined;
+  }
+}
+const leave = (node, fn) => { node.classList.add("is-leaving"); setTimeout(fn, 240); };
+
+async function renderView(view) {
+  const root = $("view-" + view);
+  try { S.over = await api("/v1/overview"); } catch { root.textContent = ""; root.appendChild(el("div", "page empty", "IMPEX is not answering.")); return; }
+  const o = S.over;
+  if (S.view !== view) return;
+
+  if (view === "goals") {
+    const page = pageHead(root, "Goals", "Long work IMPEX keeps at by itself, one work session after another, until it is done or needs you.");
+    const list = el("div", "list");
+    for (const g of o.goals) {
+      const tone = { active: ["working", "acc"], blocked: ["needs you", "warn"], done: ["done", "ok"], failed: ["stopped", "bad"], cancelled: ["cancelled", ""] }[g.status] || [g.status, ""];
+      const acts = [];
+      if (g.sessionId) acts.push(["Open", "", () => openChat(g.sessionId, g.title)]);
+      if (g.status === "active") acts.push(["Cancel", "no", () => manage({ kind: "goal", action: "cancel", id: g.id }, "Goal cancelled")]);
+      else {
+        if (g.status !== "done") acts.push(["Resume", "", () => manage({ kind: "goal", action: "resume", id: g.id }, "Goal resumed")]);
+        acts.push(["Remove", "", (node) => leave(node, () => manage({ kind: "goal", action: "delete", id: g.id }))]);
+      }
+      list.appendChild(item(g.title, g.status === "blocked" && g.needs ? g.needs : clip(g.notes || g.objective, 320), "Session " + g.rounds + " of " + g.maxRounds + " · $" + g.costUsd.toFixed(2) + " · updated " + when(g.updatedAt), tone, acts));
+    }
+    page.appendChild(o.goals.length ? list : el("div", "empty", "No goals yet. Give IMPEX something big and tell it to keep working in the background."));
+    const start = el("button", "btn go", "Start a goal");
+    start.type = "button";
+    start.onclick = () => { show("chat"); box.value = "Work on this in the background until it is done: "; grow(); box.focus(); };
+    page.appendChild(el("h3", "", "New"));
+    page.appendChild(start);
+  }
+
+  if (view === "automations") {
+    const page = pageHead(root, "Automations", "Things IMPEX does on a schedule and messages you about. Ask in chat for anything else: “every Friday at 4…”, “tell me when…”.");
+    const presets = [
+      ["morning-briefing", "Morning briefing", "Every day at 8:00: weather, your schedule, mail that needs you, three headlines.", "Give Michael his morning briefing"],
+      ["evening-recap", "Evening recap", "Every day at 21:00: what is waiting on you and what runs tomorrow. Silent when there is nothing.", "Evening recap for Michael"],
+      ["weekly-improve", "Weekly self-improvement", "Once a week at 3:00: IMPEX studies its mistakes and other agents, then upgrades its skills and lessons.", "Improve yourself"],
+      ["news-watch", "News watch", "Every day at 12:00: only stories that are new on the topics you follow. Silent when there is nothing new.", "News watch for Michael"],
+      ["model-health", "Model health", "Every day at 9:00: tells you when too few free models are working and what to do.", "Model health check"],
+    ];
+    const grid = el("div", "grid");
+    for (const [id, name, desc, marker] of presets) {
+      const on = o.schedules.find((j) => j.objective.startsWith(marker));
+      const tile = el("div", "tile");
+      const head = el("div", "name", name);
+      if (on) head.appendChild(el("span", "badge ok", "on"));
+      tile.append(head, el("div", "desc", desc + (on ? " Next: " + when(on.next) + "." : "")));
+      const b = el("button", "btn sm" + (on ? "" : " go"), on ? "Turn off" : "Turn on");
+      b.type = "button";
+      b.onclick = () => (on ? manage({ kind: "schedule", action: "cancel", id: on.id }, name + " is off") : manage({ kind: "schedule", action: "add", preset: id }, name + " is on"));
+      tile.appendChild(b);
+      grid.appendChild(tile);
+    }
+    page.appendChild(grid);
+    page.appendChild(el("h3", "", "Everything scheduled"));
+    const list = el("div", "list");
+    for (const j of o.schedules) {
+      list.appendChild(item(clip(j.objective, 160), "", "Next " + when(j.next) + " · " + j.repeat, j.quiet ? ["watch", "acc"] : null,
+        [["Cancel", "no", (node) => leave(node, () => manage({ kind: "schedule", action: "cancel", id: j.id }))]]));
+    }
+    page.appendChild(o.schedules.length ? list : el("div", "empty", "Nothing is scheduled."));
+  }
+
+  if (view === "connections") {
+    const page = pageHead(root, "Connections", "Outside services IMPEX can use. It can also connect by itself when a task needs one: you only sign in.");
+    const list = el("div", "list");
+    for (const c of o.connections) {
+      const tone = c.status === "connected" ? [c.tools + " tools", "ok"] : c.status === "sign_in" ? ["sign in needed", "warn"] : ["not working", "bad"];
+      const acts = [];
+      if (c.status === "sign_in" && c.signInUrl) acts.push(["Sign in", "go", () => window.open(c.signInUrl, "_blank", "noopener")]);
+      if (c.status !== "connected") acts.push(["Try again", "", (_n, b) => { b.disabled = true; manage({ kind: "connection", action: "reconnect", id: c.name }); }]);
+      acts.push(["Remove", "", (node) => leave(node, () => manage({ kind: "connection", action: "remove", id: c.name }))]);
+      list.appendChild(item(c.title, c.about, c.status === "error" ? c.error : c.hidden ? c.hidden + " more tools were left out to keep it small" : "", tone, acts));
+    }
+    page.appendChild(o.connections.length ? list : el("div", "empty", "Nothing connected yet."));
+    page.appendChild(el("h3", "", "Add a connection"));
+    const grid = el("div", "grid");
+    const have = new Set(o.connections.map((c) => c.name));
+    for (const c of o.catalog.filter((x) => !have.has(x.id))) {
+      const tile = el("div", "tile");
+      tile.append(el("div", "name", c.title), el("div", "desc", c.about));
+      const b = el("button", "btn sm go", "Connect");
+      b.type = "button";
+      b.onclick = async () => {
+        b.disabled = true;
+        b.textContent = "Connecting…";
+        const r = await manage({ kind: "connection", action: "add", name: c.id });
+        if (r && r.connection && r.connection.status === "sign_in") toast("Sign in to " + c.title + " in the browser tab that just opened", 7000);
+      };
+      tile.appendChild(b);
+      grid.appendChild(tile);
+    }
+    page.appendChild(grid);
+    page.appendChild(el("h3", "", "Any other connector"));
+    page.appendChild(el("p", "lead", "Paste the https address of a hosted MCP server, or just ask IMPEX in chat: “connect to …”."));
+    const f = el("div", "field");
+    const nameIn = el("input");
+    nameIn.placeholder = "Name";
+    nameIn.style.maxWidth = "180px";
+    const urlIn = el("input");
+    urlIn.placeholder = "https://…/mcp";
+    const add = el("button", "btn go", "Connect");
+    add.type = "button";
+    add.onclick = () => {
+      if (!nameIn.value.trim() || !/^https:\/\//.test(urlIn.value.trim())) return toast("Give a name and an https address");
+      manage({ kind: "connection", action: "add", name: nameIn.value.trim(), url: urlIn.value.trim() });
+    };
+    f.append(nameIn, urlIn, add);
+    page.appendChild(f);
+    if (o.connections.some((c) => c.status === "sign_in")) setTimeout(() => { if (S.view === "connections") renderView("connections"); }, 4000);
+  }
+
+  if (view === "knowledge") {
+    const page = pageHead(root, "Memory & skills", "What IMPEX knows about you, the procedures it follows, and the lessons it took from its mistakes.");
+    const tabs = el("div", "tabs");
+    for (const [id, label] of [["memory", "Memory (" + o.memory.length + ")"], ["skills", "Skills (" + o.skills.length + ")"], ["lessons", "Lessons (" + o.lessons.length + ")"], ["tasks", "History"]]) {
+      const t = el("button", "tab" + (S.tab === id ? " is-on" : ""), label);
+      t.type = "button";
+      t.onclick = () => { S.tab = id; renderView("knowledge"); };
+      tabs.appendChild(t);
+    }
+    page.appendChild(tabs);
+    const list = el("div", "list");
+    list.style.marginTop = "16px";
+    const del = (kind, id) => [["Delete", "no", (node) => leave(node, () => manage({ kind, action: "delete", id }))]];
+    if (S.tab === "memory") for (const m of o.memory) list.appendChild(item(m.text, "", m.kind + " · " + when(m.updatedAt), null, del("memory", m.id)));
+    if (S.tab === "skills") {
+      for (const s of o.skills) {
+        const it = item(s.name, s.description, "used " + s.uses + " times" + (s.wins || s.fails ? " · " + s.wins + " worked, " + s.fails + " did not" : ""), null, del("skill", s.name));
+        const d = el("details", "trace");
+        d.append(el("summary", "", "Steps"), el("div", "desc", s.steps));
+        it.querySelector(".grow").appendChild(d);
+        list.appendChild(it);
+      }
+    }
+    if (S.tab === "lessons") {
+      for (const l of o.lessons) list.appendChild(item("When " + l.when, l.advice, { michael: "from your correction", self: "from its own mistake", research: "from research", seed: "built in" }[l.source] || l.source, null, del("lesson", l.id)));
+      for (const f of o.failures) list.appendChild(item(f, "", "repeated tool failure (clears itself when it works again)"));
+    }
+    if (S.tab === "tasks") {
+      for (const t of o.tasks) {
+        const tone = t.status === "done" && !t.unfinished ? ["done", "ok"] : t.status === "failed" ? ["failed", "bad"] : [t.unfinished ? "unfinished" : t.status, "warn"];
+        list.appendChild(item(t.objective, "", when(t.at) + " · " + t.steps + " steps" + (t.costUsd ? " · $" + t.costUsd.toFixed(4) : ""), tone,
+          t.session.startsWith("sub-") ? [] : [["Open", "", () => openChat(t.session, t.objective)]]));
+      }
+    }
+    page.appendChild(list.childElementCount ? list : el("div", "empty", { memory: "Nothing remembered yet. Tell IMPEX “remember that…”.", skills: "No skills yet.", lessons: "No lessons yet.", tasks: "No tasks yet." }[S.tab]));
+  }
+
+  if (view === "models") {
+    let m;
+    try { m = await api("/v1/models"); } catch (e) { root.textContent = ""; root.appendChild(el("div", "page empty", e.message)); return; }
+    if (S.view !== view) return;
+    const page = pageHead(root, "Models", "The brains IMPEX thinks with. It uses the first one that has room, moves to the next when one reaches its limit, and waits only when every one is resting, so a limit never ends a task.");
+    const short = (n) => (n >= 10000 ? Math.round(n / 1000) + "K" : String(n));
+    const span = (ms) => (ms < 90000 ? Math.ceil(ms / 1000) + " s" : ms < 5400000 ? Math.ceil(ms / 60000) + " min" : (ms / 3600000).toFixed(1) + " h");
+    const ready = m.models.filter((x) => x.state === "ready").length;
+    const dayUsed = m.models.reduce((n, x) => n + (x.day ? x.day.tokens : 0), 0);
+    const dayCap = m.models.reduce((n, x) => n + ((x.limits && x.limits.tpd) || 0), 0);
+    const hoursIn = Math.max(1, new Date().getHours() + new Date().getMinutes() / 60);
+    const perHour = dayUsed / hoursIn;
+    const left = dayCap - dayUsed;
+    page.appendChild(el("p", "lead", "Today: " + short(dayUsed) + " tokens used" + (dayCap ? " of about " + short(dayCap) + " known daily allowance" : "") + (dayCap && perHour > 0 ? (left / perHour < 24 - hoursIn ? ". At this pace the known allowances run out in about " + Math.max(1, Math.round(left / perHour)) + " h." : ". At this pace they last the day.") : ".")));
+    page.appendChild(el("h3", "", "In the rotation: " + ready + " of " + m.models.length + " ready"));
+    const list = el("div", "list");
+    m.models.forEach((x, n) => {
+      const badge = x.state === "off" ? ["off", "bad"] : x.state !== "ready" ? ["resting " + span(x.readyInMs), "warn"] : x.next ? ["answers next", "acc"] : x.saving ? ["being saved", "warn"] : ["ready", "ok"];
+      const L = x.limits || {};
+      const lim = [L.tpm && short(L.tpm) + " tokens a minute", L.rpm && short(L.rpm) + " requests a minute", L.tpd && short(L.tpd) + " tokens a day", L.rpd && short(L.rpd) + " requests a day"].filter(Boolean).join(" · ");
+      const desc = x.state === "off" ? "Off: " + (x.reason || "disabled") + "." : (lim ? "Allows " + lim + "." : "Its limits are learned from its first replies.") + (x.why ? " Now: " + x.why + "." : "");
+      const used = (x.free ? "Free" : "Paid") + (x.vision ? " · sees pictures" : "") + (x.day.requests ? " · today " + x.day.requests + " requests, " + short(x.day.tokens) + " tokens" : " · not used today");
+      const row = item((n + 1) + ". " + x.providerName + " · " + x.model, desc, used, badge);
+      // How much of its minute and its day is used: the bar turns amber past the switching point.
+      const u = x.usage || {};
+      for (const [label, value] of [["minute", u.minute], ["day", u.day]]) {
+        if (value === undefined) continue;
+        const meter = el("div", "meter" + (value * 100 >= m.switchAt ? " hot" : ""));
+        meter.title = Math.round(value * 100) + "% of its " + label + " used";
+        const fill = el("i");
+        fill.style.width = Math.max(2, Math.round(value * 100)) + "%";
+        meter.append(fill, el("span", "", label + " " + Math.round(value * 100) + "%"));
+        row.querySelector(".grow").appendChild(meter);
+      }
+      list.appendChild(row);
+    });
+    page.appendChild(m.models.length ? list : el("div", "empty", "No model is switched on."));
+    const again = el("button", "btn sm", "Look for new models");
+    again.type = "button";
+    again.onclick = async () => {
+      again.disabled = true;
+      again.textContent = "Looking…";
+      try { await api("/v1/models/refresh", {}); toast("Model lists refreshed"); } catch (e) { toast(e.message, 5000); }
+      renderView("models");
+    };
+    page.appendChild(again);
+
+    const more = m.providers.filter((p) => !p.on && p.takesKey);
+    if (more.length) {
+      page.appendChild(el("h3", "", "Add a free brain"));
+      page.appendChild(el("p", "lead", "Each of these is free. Open its page, create a key and paste it here: IMPEX checks it, picks the best models itself and starts using them at once."));
+      const grid = el("div", "grid");
+      for (const p of more) {
+        const tile = el("div", "tile");
+        tile.append(el("div", "name", p.name), el("div", "desc", p.free.charAt(0).toUpperCase() + p.free.slice(1) + "."));
+        const site = p.keyUrl.split(" ")[0];
+        if (/^[\w.-]+\.[a-z]{2,}(\/\S*)?$/i.test(site)) {
+          const a = el("a", "small", "Get a key: " + site);
+          a.href = "https://" + site;
+          a.target = "_blank";
+          a.rel = "noopener noreferrer";
+          tile.appendChild(a);
+        }
+        const field = el("div", "field");
+        const input = el("input");
+        input.type = "password";
+        input.placeholder = "Paste the key";
+        input.autocomplete = "off";
+        input.setAttribute("aria-label", p.name + " key");
+        const add = el("button", "btn sm go", "Add");
+        add.type = "button";
+        add.onclick = async () => {
+          const key = input.value.trim();
+          if (!key) return;
+          input.value = "";
+          add.disabled = true;
+          add.textContent = "Checking…";
+          try { const r = await api("/v1/models/key", { provider: p.id, key }); toast(p.name + " is on: " + r.models.join(", "), 6000); } catch (e) { toast(e.message, 6000); }
+          renderView("models");
+          refreshState();
+        };
+        field.append(input, add);
+        tile.appendChild(field);
+        grid.appendChild(tile);
+      }
+      page.appendChild(grid);
+    }
+    page.appendChild(el("h3", "", "How it keeps going"));
+    page.appendChild(el("div", "report", [
+      "IMPEX learns each model's real limits from the provider's own replies and remembers them, so a model that is out of allowance is skipped instead of asked.",
+      "It switches by itself: when a model has used " + m.switchAt + "% of its minute or its day, the next one with more room answers, before the provider refuses. The saved rest is used when the others run out.",
+      "When every model is resting, a call waits up to " + m.maxWaitMin + " minutes for the first one to free up; background goals simply go on later.",
+      "New free models are picked up by themselves every few hours, and retired ones are dropped.",
+      m.keyless
+        ? "The no-key endpoints (OVHcloud, LLM7, Pollinations) are the last resort. They are open public services: what is sent to them leaves this PC like with any hosted model. IMPEX_KEYLESS=off in .env switches them off."
+        : "The no-key endpoints are switched off (IMPEX_KEYLESS=off).",
+    ].join("\n")));
+  }
+
+  if (view === "settings") {
+    await refreshState();
+    const i = S.info;
+    const page = pageHead(root, "Settings", "How much IMPEX does on its own, and how it talks to you.");
+    page.appendChild(el("h3", "", "Autonomy"));
+    const grid = el("div", "grid");
+    for (const level of ["ask", "auto", "full"]) {
+      const tile = el("div", "tile");
+      const head = el("div", "name", AUTONOMY[level][0]);
+      if (i.autonomy === level) head.appendChild(el("span", "badge ok", "current"));
+      tile.append(head, el("div", "desc", AUTONOMY[level][1]));
+      if (i.autonomy !== level) {
+        const b = el("button", "btn sm" + (level === "full" ? "" : " go"), "Use this");
+        b.type = "button";
+        b.onclick = async () => {
+          if (level === "full" && !confirm("With full autonomy nothing asks first, including commands on this PC. Switch it on?")) return;
+          try { await api("/v1/settings", { autonomy: level }); toast("Autonomy: " + AUTONOMY[level][0]); } catch (e) { toast(e.message); }
+          renderView("settings");
+        };
+        tile.appendChild(b);
+      }
+      grid.appendChild(tile);
+    }
+    page.appendChild(grid);
+
+    page.appendChild(el("h3", "", "Voice"));
+    const setting = (name, desc, control) => {
+      const s = el("div", "set");
+      const g = el("div", "grow");
+      g.append(el("div", "name", name), el("div", "desc", desc));
+      s.append(g, control);
+      return s;
+    };
+    const toggle = (key, value) => {
+      const sw = el("button", "switch");
+      sw.type = "button";
+      sw.setAttribute("role", "switch");
+      sw.setAttribute("aria-checked", String(Boolean(value)));
+      sw.onclick = async () => {
+        const next = sw.getAttribute("aria-checked") !== "true";
+        sw.setAttribute("aria-checked", String(next));
+        try { await api("/v1/settings", { [key]: next }); await refreshState(); } catch (e) { toast(e.message); }
+      };
+      return sw;
+    };
+    page.appendChild(setting("Read replies aloud", "IMPEX speaks every answer, not only the ones to something you said by voice.", toggle("speakReplies", i.settings.speakReplies)));
+    page.appendChild(setting("Speak notifications when this window is closed", "Messages IMPEX sends on its own are read out by the PC as well as shown as a Windows notification.", toggle("speakNotifications", i.settings.speakNotifications)));
+    const pick = el("select");
+    const voices = (window.speechSynthesis ? speechSynthesis.getVoices() : []).filter((v) => /^en/i.test(v.lang));
+    pick.appendChild(new Option("Automatic", ""));
+    for (const v of voices) pick.appendChild(new Option(v.name, v.name, false, v.name === i.settings.voiceName));
+    pick.onchange = async () => {
+      try { await api("/v1/settings", { voiceName: pick.value || null }); await refreshState(); say("This is how I sound now."); } catch (e) { toast(e.message); }
+    };
+    const wake = el("input");
+    wake.type = "text";
+    wake.value = (i.settings.wakeWords || ["impex", "jarvis"]).join(", ");
+    wake.style.maxWidth = "220px";
+    wake.onchange = async () => {
+      const words = wake.value.split(",").map((w) => w.trim().toLowerCase()).filter(Boolean);
+      try { await api("/v1/settings", { wakeWords: words.length ? words : null }); await refreshState(); toast("Wake words saved"); } catch (e) { toast(e.message, 5000); }
+    };
+    page.appendChild(setting("Listen for my name", "Start listening when this window opens, so you only have to say a wake word (\"IMPEX, what's the weather\"). Short recordings go to the speech service while it listens.", toggle("alwaysListen", i.settings.alwaysListen === true)));
+    const style = el("select");
+    for (const [v, label] of [["ship", "Ship's computer (calm, female)"], ["classic", "Classic (male)"]]) style.appendChild(new Option(label, v, false, (i.settings.voiceStyle || "ship") === v));
+    style.onchange = async () => {
+      try { await api("/v1/settings", { voiceStyle: style.value, voiceName: null }); await refreshState(); say("Good day. All systems are running."); } catch (e) { toast(e.message); }
+    };
+    const pv = el("select");
+    for (const [v, label] of [["alan", "Alan (British, calm)"], ["ryan", "Ryan (American, highest quality)"], ["northern", "Northern English (male)"]]) pv.appendChild(new Option(label, v, false, (i.settings.piperVoice || "alan") === v));
+    pv.onchange = async () => { try { await api("/v1/settings", { piperVoice: pv.value }); await refreshState(); say("Good evening. All systems are online."); } catch (e) { toast(e.message); } };
+    page.appendChild(setting("Wake words", "In hands-free mode IMPEX answers when what you say starts with one of these.", wake));
+    page.appendChild(setting("Send dictation by itself", "For Wispr Flow and Windows voice typing (Win+H): what you dictate into this window goes into the message box and is sent after a short pause, so you never touch the keyboard. Typing by hand is not affected.", toggle("dictationSend", i.settings.dictationSend)));
+
+    const theme = el("select");
+    for (const [v, label] of [["", "Match Windows"], ["light", "Light"], ["dark", "Dark"]]) theme.appendChild(new Option(label, v, false, (store.get("impex.theme") || "") === v));
+    theme.onchange = () => { store.set("impex.theme", theme.value || null); applyTheme(); };
+    const skin = el("select");
+    for (const [v, label] of [["glass", "Glass (clean, see-through)"], ["hud", "Console (dark, cyan)"], ["classic", "Classic (paper)"]]) skin.appendChild(new Option(label, v, false, (store.get("impex.skin3") || "glass") === v));
+    skin.onchange = () => { store.set("impex.skin3", skin.value); applyTheme(); };
+    const glassSwitch = el("button", "switch");
+    glassSwitch.type = "button";
+    glassSwitch.setAttribute("role", "switch");
+    glassSwitch.setAttribute("aria-checked", String(store.get("impex.glass") !== "0"));
+    glassSwitch.onclick = () => {
+      const next = glassSwitch.getAttribute("aria-checked") !== "true";
+      glassSwitch.setAttribute("aria-checked", String(next));
+      store.set("impex.glass", next ? null : "0");
+      glass();
+    };
+
+    page.appendChild(el("h3", "", "Status"));
+    page.appendChild(el("div", "report", i.report));
+    const restart = el("button", "btn sm", "Restart IMPEX");
+    restart.type = "button";
+    restart.onclick = async () => {
+      if (!confirm("Restart IMPEX now? Work in progress is interrupted for a few seconds; this window reconnects by itself.")) return;
+      try { const r = await api("/v1/restart", {}); toast(r.message, 8000); } catch (e) { toast(e.message, 6000); }
+    };
+    page.appendChild(setting("Restart", "Start IMPEX again, for example after changing .env. It is also how IMPEX starts running a change it made to its own code.", restart));
+  }
+}
+
+function applyTheme() {
+  const t = store.get("impex.theme");
+  if (t) document.documentElement.dataset.theme = t;
+  else delete document.documentElement.dataset.theme;
+  // The look: "hud" (the dark console, default) or "classic" (paper).
+  const skin = store.get("impex.skin3") || "glass";
+  if (skin === "classic") delete document.documentElement.dataset.skin;
+  else document.documentElement.dataset.skin = skin;
+  glass();
+}
+
+// Glass: the window's surfaces are translucent over the desktop wallpaper, which is drawn where the real
+// one is behind the window (a browser window cannot be truly see-through, so the wallpaper is fetched).
+let wall; // undefined = not asked yet, null = none, else an object URL
+function place() {
+  const css = document.documentElement.style;
+  const frame = Math.max(0, (window.outerWidth - window.innerWidth) / 2);
+  // Where the browser does not say how big the screen is, the picture simply fills the window.
+  const known = screen.width > 0 && screen.height > 0;
+  css.setProperty("--sx", String(known ? Math.round((window.screenX || 0) - (screen.availLeft || 0) + frame) : 0));
+  css.setProperty("--sy", String(known ? Math.round((window.screenY || 0) - (screen.availTop || 0) + Math.max(0, window.outerHeight - window.innerHeight - frame)) : 0));
+  css.setProperty("--sw", String(known ? screen.width : window.innerWidth));
+  css.setProperty("--sh", String(known ? screen.height : window.innerHeight));
+}
+async function glass() {
+  const on = store.get("impex.glass") !== "0";
+  document.documentElement.classList.toggle("no-glass", !on);
+  if (!on || !token) return;
+  place();
+  if (wall !== undefined) return;
+  wall = null;
+  setInterval(place, 500); // follow the window as it is moved
+  try {
+    const res = await fetch("/v1/wallpaper", { headers: { authorization: "Bearer " + token } });
+    if (!res.ok) return;
+    wall = URL.createObjectURL(await res.blob());
+    document.documentElement.style.setProperty("--wall", 'url("' + wall + '")');
+  } catch { /* no wallpaper: the soft gradient stays */ }
+}
+
+// ---------------------------------------------------------------- voice: speaking
+const V = { stream: null, ctx: null, analyser: null, rec: null, hands: false, speaking: false, cancel: 0, audio: null, awakeUntil: 0 };
+
+function sentences(text, max) {
+  const out = [];
+  let cur = "";
+  for (const part of text.split(/(?<=[.!?…])\s+/)) {
+    if ((cur + " " + part).trim().length <= max) cur = (cur + " " + part).trim();
+    else {
+      if (cur) out.push(cur);
+      cur = part;
+      while (cur.length > max) {
+        const cut = cur.lastIndexOf(" ", max);
+        out.push(cur.slice(0, cut > 40 ? cut : max));
+        cur = cur.slice(cut > 40 ? cut + 1 : max);
+      }
+    }
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+function pickVoice() {
+  const all = window.speechSynthesis ? speechSynthesis.getVoices() : [];
+  const wanted = S.info && S.info.settings.voiceName;
+  // The ship's-computer voice: the best calm female voice this browser has. Edge's "Natural" voices are the
+  // high-quality free ones; Chrome has Google UK English Female.
+  if (!wanted && (!S.info || S.info.settings.voiceStyle !== "classic")) {
+    const ship = all.find((v) => /(Sonia|Libby|Maisie).*(Natural|Online)/i.test(v.name))
+      || all.find((v) => /(Ava|Emma|Aria|Jenny|Michelle).*(Natural|Online)/i.test(v.name))
+      || all.find((v) => /Google UK English Female/i.test(v.name))
+      || all.find((v) => /en-GB/i.test(v.lang) && /female|hazel|susan|libby|sonia/i.test(v.name))
+      || all.find((v) => /^en/i.test(v.lang) && /female|zira|samantha|hazel|susan/i.test(v.name));
+    if (ship) return ship;
+  }
+  return all.find((v) => v.name === wanted)
+    || all.find((v) => /Google UK English Male/i.test(v.name))
+    || all.find((v) => /(Ryan|George|Thomas).*(Natural|Online)/i.test(v.name))
+    || all.find((v) => /en-GB/i.test(v.lang) && /male|ryan|george|daniel/i.test(v.name))
+    || all.find((v) => /(Guy|Andrew|Davis|Brian).*(Natural|Online)/i.test(v.name))
+    || all.find((v) => /en-GB/i.test(v.lang))
+    || all.find((v) => /^en/i.test(v.lang));
+}
+
+function stopSpeaking() {
+  V.cancel++;
+  if (window.speechSynthesis) speechSynthesis.cancel();
+  if (V.audio) { V.audio.pause(); V.audio = null; }
+  V.speaking = false;
+  orbState();
+}
+
+function sayBrowser(plain, ticket) {
+  return new Promise((resolve) => {
+    if (!window.speechSynthesis) return resolve();
+    const parts = sentences(plain, 220);
+    let n = 0;
+    const next = () => {
+      if (ticket !== V.cancel || n >= parts.length) return resolve();
+      const u = new SpeechSynthesisUtterance(parts[n++]);
+      const v = pickVoice();
+      if (v) u.voice = v;
+      const ship = !S.info || S.info.settings.voiceStyle !== "classic";
+      u.rate = ship ? 0.96 : 1.04; // measured and unhurried
+      u.pitch = ship ? 0.92 : 1;
+      u.onend = next;
+      u.onerror = next;
+      speechSynthesis.speak(u);
+    };
+    next();
+  });
+}
+
+async function sayServer(plain, ticket) {
+  for (const part of sentences(plain, (S.info && S.info.voice.chunk) || 200)) {
+    if (ticket !== V.cancel) return;
+    const res = await fetch("/v1/voice/speak", { method: "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json" }, body: JSON.stringify({ text: part }) });
+    if (!res.ok) throw new Error("speech unavailable");
+    const url = URL.createObjectURL(await res.blob());
+    await new Promise((resolve) => {
+      const a = new Audio(url);
+      V.audio = a;
+      a.onended = a.onerror = resolve;
+      a.play().catch(resolve);
+    });
+    URL.revokeObjectURL(url);
+  }
+}
+
+/** Read text aloud: the studio voice when the server has one, else the browser's. */
+async function say(text) {
+  const plain = clip(speakable(text), 1200);
+  if (!plain) return;
+  stopSpeaking();
+  const ticket = V.cancel;
+  V.speaking = true;
+  orbState("Speaking", plain);
+  try {
+    if (S.info && S.info.voice.speech) await sayServer(plain, ticket);
+    else await sayBrowser(plain, ticket);
+  } catch {
+    if (S.info) S.info.voice.speech = null; // do not try the server again this session
+    await sayBrowser(plain, ticket);
+  }
+  if (ticket === V.cancel) {
+    V.speaking = false;
+    V.awakeUntil = Date.now() + 30000; // a reply invites an answer: no wake word needed for a moment
+    orbState();
+  }
+}
+
+// ---------------------------------------------------------------- voice: listening
+async function microphone() {
+  if (!V.stream) {
+    V.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    V.ctx = new AudioContext();
+    V.analyser = V.ctx.createAnalyser();
+    V.analyser.fftSize = 1024;
+    V.ctx.createMediaStreamSource(V.stream).connect(V.analyser);
+  }
+  if (V.ctx.state === "suspended") await V.ctx.resume();
+  return V.stream;
+}
+function releaseMicrophone() {
+  if (V.stream) V.stream.getTracks().forEach((t) => t.stop());
+  if (V.ctx) V.ctx.close().catch(() => {});
+  V.stream = V.ctx = V.analyser = null;
+}
+function level() {
+  if (!V.analyser) return 0;
+  const buf = new Float32Array(V.analyser.fftSize);
+  V.analyser.getFloatTimeDomainData(buf);
+  let sum = 0;
+  for (const x of buf) sum += x * x;
+  return Math.sqrt(sum / buf.length);
+}
+function startRecording() {
+  const mime = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"].find((m) => MediaRecorder.isTypeSupported(m));
+  const rec = new MediaRecorder(V.stream, mime ? { mimeType: mime } : {});
+  const chunks = [];
+  rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+  rec.start();
+  V.rec = rec;
+  return () => new Promise((resolve) => {
+    rec.onstop = () => resolve(new Blob(chunks, { type: rec.mimeType || "audio/webm" }));
+    try { rec.stop(); } catch { resolve(new Blob()); }
+    V.rec = null;
+  });
+}
+async function transcribe(blob) {
+  if (blob.size < 1200) return "";
+  const res = await fetch("/v1/voice/transcribe", { method: "POST", headers: { authorization: "Bearer " + token, "content-type": blob.type || "audio/webm" }, body: blob });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "Could not transcribe");
+  return (data.text || "").trim();
+}
+const serverEars = () => Boolean(S.info && S.info.voice.transcribe);
+
+/** One utterance through the browser's own recognizer (when the server has no speech-to-text). */
+function browserListen() {
+  return new Promise((resolve, reject) => {
+    const R = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!R) return reject(new Error("This browser cannot listen. Add GROQ_API_KEY for speech-to-text."));
+    const r = new R();
+    r.lang = navigator.language || "en-US";
+    r.interimResults = false;
+    let text = "";
+    r.onresult = (e) => { text = e.results[0][0].transcript; };
+    r.onerror = (e) => (e.error === "no-speech" || e.error === "aborted" ? resolve("") : reject(new Error("Microphone: " + e.error)));
+    r.onend = () => resolve(text.trim());
+    V.rec = { stop: () => r.stop() };
+    r.start();
+  });
+}
+
+/** Record until Michael stops talking (or `stop` is called); returns the words. */
+async function listenOnce(o = {}) {
+  if (!serverEars()) return browserListen();
+  await microphone();
+  const finish = startRecording();
+  const started = Date.now();
+  let spoke = 0;
+  let quiet = 0;
+  let floor = 0.01;
+  while (V.rec) {
+    await sleep(60);
+    const l = level();
+    const loud = l > Math.max(0.018, floor * 3);
+    if (loud) { spoke += 60; quiet = 0; } else { quiet += 60; floor = floor * 0.95 + l * 0.05; }
+    if (o.onLevel) o.onLevel(l);
+    if (spoke > 250 && quiet > (o.pause || 1300)) break; // he finished a sentence
+    if (!spoke && Date.now() - started > (o.patience || 8000)) break; // nobody spoke
+    if (Date.now() - started > 45000) break;
+  }
+  const blob = await finish();
+  return spoke > 250 ? transcribe(blob) : "";
+}
+
+const mic = $("mic");
+mic.addEventListener("click", async () => {
+  if (V.rec) { V.rec.stop(); V.rec = null; return; } // second click: done talking
+  if (S.busy) return;
+  stopSpeaking();
+  try {
+    mic.classList.add("is-rec");
+    $("hint").textContent = "Listening… click the microphone when you are done";
+    const text = await listenOnce();
+    $("hint").textContent = "";
+    mic.classList.remove("is-rec");
+    if (!V.hands) releaseMicrophone();
+    if (text) sendMessage(text, { spoken: true });
+    else toast("I did not catch anything");
+  } catch (e) {
+    mic.classList.remove("is-rec");
+    $("hint").textContent = "";
+    releaseMicrophone();
+    toast(e.name === "NotAllowedError" ? "Allow the microphone for this window to talk to IMPEX" : e.message, 5000);
+  }
+});
+
+function orbState(label, text) {
+  const orb = $("voice-orb");
+  if (!orb) return;
+  orb.classList.toggle("is-speaking", V.speaking);
+  orb.classList.toggle("is-busy", S.busy && !V.speaking);
+  orb.classList.toggle("is-listening", V.hands && !S.busy && !V.speaking);
+  if (label) $("voice-state").textContent = label;
+  if (text !== undefined) $("voice-text").textContent = clip(text, 260);
+}
+
+function wakeWords() {
+  const custom = S.info && S.info.settings.wakeWords;
+  // Whisper spells the name its own way now and then.
+  return custom && custom.length ? custom : ["impex", "impacts", "im pex", "m pex", "imp ex", "jarvis"];
+}
+/** The request after the wake word, or undefined when he was not talking to IMPEX. */
+function afterWake(text) {
+  const t = text.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
+  for (const w of wakeWords()) {
+    const at = t.indexOf(w);
+    if (at >= 0 && at <= 14) {
+      const rest = t.slice(at + w.length).trim();
+      const original = text.slice(Math.max(0, text.length - rest.length - 2)).replace(/^[\s,.!?:;-]+/, "");
+      return rest ? original : "";
+    }
+  }
+  return undefined;
+}
+
+async function handsFree() {
+  if (V.hands) return stopHandsFree();
+  try {
+    if (serverEars()) await microphone();
+  } catch (e) {
+    return toast(e.name === "NotAllowedError" ? "Allow the microphone for this window to talk to IMPEX" : e.message, 5000);
+  }
+  V.hands = true;
+  $("voice").hidden = false;
+  $("handsfree").classList.add("is-on");
+  $("voice-tip").textContent = "Say “" + (wakeWords()[0][0].toUpperCase() + wakeWords()[0].slice(1)) + "” and what you need. “Stop listening” ends it. Esc closes.";
+  V.awakeUntil = Date.now() + 12000;
+  orbState("Listening", "");
+  while (V.hands) {
+    if (S.busy || V.speaking) { orbState(V.speaking ? "Speaking" : "Working"); await sleep(250); continue; }
+    orbState(Date.now() < V.awakeUntil ? "Listening" : "Waiting for “" + wakeWords()[0] + "”");
+    let heard = "";
+    try {
+      heard = await listenOnce({ pause: 1000, patience: 6000 });
+    } catch (e) {
+      toast(e.message, 5000);
+      break;
+    }
+    if (!V.hands) break;
+    if (!heard) continue;
+    if (/^\W*(stop listening|goodbye|that is all|that's all|go to sleep)\W*$/i.test(heard)) break;
+    const awake = Date.now() < V.awakeUntil;
+    const rest = afterWake(heard);
+    if (rest === undefined && !awake) continue; // he was talking to someone else
+    const request = rest === undefined ? heard : rest;
+    if (!request) { V.awakeUntil = Date.now() + 12000; await say("Yes?"); continue; }
+    orbState("Working", request);
+    await sendMessage(request, { spoken: true });
+    V.awakeUntil = Date.now() + 30000;
+  }
+  stopHandsFree();
+}
+function stopHandsFree() {
+  V.hands = false;
+  if (V.rec) { try { V.rec.stop(); } catch { /* already stopped */ } V.rec = null; }
+  releaseMicrophone();
+  stopSpeaking();
+  $("voice").hidden = true;
+  $("handsfree").classList.remove("is-on");
+}
+$("handsfree").addEventListener("click", handsFree);
+$("voice-close").addEventListener("click", stopHandsFree);
+
+// ---------------------------------------------------------------- start
+applyTheme();
+greet();
+if (store.get("impex.side") !== "1" || matchMedia("(max-width: 760px)").matches) $("app").classList.add("is-collapsed"); // the sidebar waits behind ☰ until asked for
+if (window.speechSynthesis) speechSynthesis.onvoiceschanged = () => { if (S.view === "settings") renderView("settings"); };
+
+if (!token) {
+  showHello(false);
+  addAssistant({ working: false }).fail("Not signed in. Open IMPEX from its desktop icon (or run: npm run app).");
+  $("status-text").textContent = "Not signed in";
+  $("status-dot").className = "dot bad";
+} else {
+  refreshState();
+  setInterval(refreshState, 20000);
+  // "Just say IMPEX": start listening for the wake word by itself. A browser needs one click or key press in the
+  // window before it may use the microphone, so it starts at once when allowed and otherwise on the first one.
+  // Offline wake word: the server listens; the window only asks whether it heard the name.
+  let wakeSeen = -1;
+  const onWake = async () => {
+    if (S.busy || V.hands || V.speaking) return;
+    $("voice").hidden = false;
+    orbState("Listening", "");
+    try {
+      const heard = await listenOnce({ pause: 1000, patience: 7000 });
+      const request = afterWake(heard) ?? heard;
+      $("voice").hidden = true;
+      if (request && request.trim()) await sendMessage(request, { spoken: true });
+      else await say("Yes?");
+    } catch (e) { $("voice").hidden = true; toast(e.message, 4000); }
+  };
+  setInterval(async () => {
+    if (!S.info || S.info.settings.alwaysListen !== true) return;
+    try {
+      const w = await api("/v1/wake");
+      if (wakeSeen >= 0 && w.count > wakeSeen) onWake();
+      wakeSeen = w.count;
+      S.wakeOffline = w.offline;
+    } catch { /* not running */ }
+  }, 900);
+  if (/[#&]wake=1/.test(location.hash)) setTimeout(onWake, 1200);
+  const autoListen = async () => {
+    if (S.wakeOffline) return; // the server listens offline; no recording here
+    if (!S.info || S.info.settings.alwaysListen !== true || !$("voice").hidden || $("handsfree").hidden) return;
+    try {
+      const p = navigator.permissions ? await navigator.permissions.query({ name: "microphone" }) : null;
+      if (p && p.state === "denied") return;
+    } catch { /* not supported: just try */ }
+    handsFree();
+  };
+  setTimeout(autoListen, 1500);
+  document.addEventListener("pointerdown", () => { if ($("voice").hidden) autoListen(); }, { once: true });
+  loadChats();
+  pollApprovals();
+  pollInbox();
+  showProposals();
+  if (S.session) {
+    api("/v1/sessions/" + encodeURIComponent(S.session)).then(async (data) => {
+      if (S.busy || msgs.childElementCount) return;
+      showHello(data.messages.length === 0);
+      for (const m of data.messages.slice(-40)) {
+        if (m.role === "user") addUser(m.text);
+        else await addAssistant({ working: false }).finish({ text: m.text }, { instant: true });
+      }
+      toBottom(true);
+    }).catch(() => { S.session = null; store.set("impex.session", null); });
+  }
+  box.focus();
+}
+
+// Phone: tapping the conversation or opening a chat closes the drawer.
+document.querySelector(".main").addEventListener("click", (e) => {
+  if (matchMedia("(max-width: 760px)").matches && !$("app").classList.contains("is-collapsed") && !e.target.closest("#expand")) $("app").classList.add("is-collapsed");
+});
+$("chats").addEventListener("click", () => { if (matchMedia("(max-width: 760px)").matches) $("app").classList.add("is-collapsed"); });

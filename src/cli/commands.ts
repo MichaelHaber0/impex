@@ -1,7 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { App } from "../app.ts";
+import { describeConnection } from "../connections/tools.ts";
+import { describeGoal } from "../goals/tools.ts";
 import { isUnfinished } from "../memory/tasks.ts";
+import { describeRepeat } from "../scheduler/store.ts";
 import { ModelError, PROVIDER_NAMES, type ProviderId, type Reply, type Session, type StepRecord, type ApprovalRequest, type Plan, type PlanStep } from "../orchestrator.ts";
 
 export interface CliState {
@@ -19,7 +22,7 @@ export type Input =
   | { type: "command"; name: string; arg?: string }
   | { type: "message"; text: string };
 
-export const COMMANDS = new Set(["help", "exit", "quit", "clear", "usage", "use", "memory", "tools", "sessions", "resume", "lessons", "schedule", "tasks", "status", "export", "find", "skills"]);
+export const COMMANDS = new Set(["help", "exit", "quit", "clear", "usage", "use", "memory", "tools", "sessions", "resume", "lessons", "schedule", "tasks", "status", "export", "find", "skills", "goals", "connections", "inbox"]);
 
 export const USAGE = [
   "Usage:",
@@ -28,7 +31,7 @@ export const USAGE = [
   "  npm start -- /usage       run one command",
 ].join("\n");
 
-const USE_TARGETS: Record<string, ProviderId> = { claude: "anthropic", groq: "groq" };
+const USE_TARGETS: Record<string, ProviderId> = { claude: "anthropic", groq: "groq", custom: "custom", gemini: "gemini", cerebras: "cerebras", mistral: "mistral", openrouter: "openrouter", nvidia: "nvidia", ollama: "ollama" };
 
 const HELP = [
   "Commands:",
@@ -43,9 +46,12 @@ const HELP = [
   "  /skills               procedures IMPEX saved for tasks that come up again",
   "  /tools                list the tools IMPEX can use and whether they ask first",
   "  /sessions             list recent conversations",
-  "  /lessons              what IMPEX learned from repeated tool failures",
+  "  /lessons              what IMPEX learned from its mistakes, your corrections and repeated tool failures",
   "  /tasks                recent tasks and which ones are unfinished",
   "  /schedule             list scheduled tasks (they run while `npm run agent` or `npm run telegram` is running)",
+  "  /goals                background goals IMPEX is working on by itself",
+  "  /connections          outside services IMPEX is connected to",
+  "  /inbox                the latest messages IMPEX sent you on its own",
   "  /resume [id]          continue a saved conversation (default: the most recent other one)",
   "  /exit                 quit (Ctrl+C at the prompt also quits; during a reply it cancels)",
 ].join("\n");
@@ -147,7 +153,7 @@ export function statusReport(app: App): string {
   const { config } = app;
   const plan = app.modelPlan();
   const health = app.router.providerStatus();
-  const providers = app.providers.map((p) => `${PROVIDER_NAMES[p]} ${health[p] ?? "ok"} (${p === "anthropic" ? claudeLabel(app) : config.groq.model})`);
+  const providers = app.providers.map((p) => `${PROVIDER_NAMES[p]} ${health[p] ?? "ok"} (${p === "anthropic" ? claudeLabel(app) : app.modelOf(p)})`);
   const spent = app.usage.todaySpentUsd();
   const onOff = (on: boolean) => (on ? "on" : "not set up");
   const specs = app.tools.specs();
@@ -156,10 +162,12 @@ export function statusReport(app: App): string {
     `Providers: ${providers.join(", ") || "none"}`,
     `Effort: ${plan.effort}${config.claude.effort === "auto" ? " (auto)" : ""}`,
     `Budget: $${spent.toFixed(4)} of $${config.dailyBudgetUsd.toFixed(2)} spent today (${Math.round(plan.budgetLeft * 100)}% left); $${config.limits.maxCostUsd.toFixed(2)} per task`,
-    `Autonomy: ${config.autonomy}`,
+    `Autonomy: ${app.autonomy()}${app.autonomy() !== config.autonomy ? " (set in the IMPEX window)" : ""}`,
     `Interfaces: Telegram ${onOff(Boolean(config.secrets.telegramToken))}, Email ${onOff(Boolean(app.gmail))}, WhatsApp ${onOff(Boolean(config.secrets.whatsapp))}, HTTP API ${onOff(Boolean(config.secrets.apiToken))}`,
     `Tools: ${specs.length}${mcpTools ? ` (${mcpTools} from MCP servers)` : ""}`,
-    `Memory: ${plural(app.memory.list().length, "item")} | Skills: ${app.skills.list().length} | Schedule: ${plural(app.schedule.list().length, "job")} | Unfinished tasks: ${app.recentTasks(50).filter(isUnfinished).length}`,
+    `Memory: ${plural(app.memory.list().length, "item")} | Skills: ${app.skills.list().length} | Lessons: ${app.insights.list().length} | Schedule: ${plural(app.schedule.list().length, "job")} | Goals: ${app.goals.list().filter((g) => g.status === "active").length} active | Unfinished tasks: ${app.recentTasks(50).filter(isUnfinished).length}`,
+    `Connections: ${app.connections.list().map((c) => `${c.name} (${c.status === "connected" ? `${c.tools} tools` : c.status === "sign_in" ? "needs sign-in" : "error"})`).join(", ") || "none"} | Reaches you on: ${["the IMPEX window", ...app.notifier.channels()].join(", ")}`,
+    `Voice: ${app.voice.canTranscribe() ? "hears you (Whisper)" : "browser only"}${app.voice.speechEngine() ? `, speaks with ${app.voice.speechEngine()}` : ""} | Vision: ${app.router.canSee() ? "can see pictures" : "no model that sees pictures is available"}`,
   ].join("\n");
 }
 
@@ -197,8 +205,7 @@ export function autonomyNote(app: App): string {
 }
 
 export function startupLine(app: App): string {
-  const models: Record<ProviderId, string> = { anthropic: claudeLabel(app), groq: app.config.groq.model };
-  const providers = app.providers.map((p) => `${PROVIDER_NAMES[p]} (${models[p]})`).join(", ");
+  const providers = app.providers.map((p) => `${PROVIDER_NAMES[p]} (${p === "anthropic" ? claudeLabel(app) : app.modelOf(p)})`).join(", ");
   const spent = app.usage.todaySpentUsd();
   return `IMPEX ready. Providers: ${providers}. Today: ${spent.toFixed(4)} of ${app.config.dailyBudgetUsd.toFixed(2)}.${autonomyNote(app)} Type /help for commands.`;
 }
@@ -250,12 +257,29 @@ export function runCommand(app: App, state: CliState, cmd: { name: string; arg?:
     }
     case "schedule": {
       const jobs = app.schedule.list();
-      io.out(jobs.length ? jobs.map((j) => `[${j.id}] next ${j.nextRunAt} (${j.repeat}): ${j.objective}`).join("\n") : "No scheduled tasks.");
+      io.out(jobs.length ? jobs.map((j) => `[${j.id}] next ${j.nextRunAt} (${describeRepeat(j)}${j.quiet ? ", watch" : ""}): ${j.objective}`).join("\n") : "No scheduled tasks.");
       return "continue";
     }
     case "lessons": {
-      const l = app.experience.lessons(20);
-      io.out(l.length ? l.map((x) => `- ${x}`).join("\n") : "No lessons yet (a tool has to fail in the same place twice).");
+      const learned = app.insights.list().slice(0, 30).map((i) => `- [${i.id}] (${i.source}) When ${i.when}: ${i.advice}`);
+      const failures = app.experience.lessons(20).map((x) => `- ${x}`);
+      const out = [...(learned.length ? ["Lessons learned:", ...learned] : []), ...(failures.length ? ["Repeated tool failures:", ...failures] : [])];
+      io.out(out.length ? out.join("\n") : "No lessons yet (a tool has to fail in the same place twice).");
+      return "continue";
+    }
+    case "goals": {
+      const goals = app.goals.list();
+      io.out(goals.length ? goals.map((g) => describeGoal(g)).join("\n") : 'No goals. Ask IMPEX to "work on ... in the background".');
+      return "continue";
+    }
+    case "connections": {
+      const list = app.connections.list();
+      io.out(list.length ? list.map((c) => `- ${describeConnection(c)}`).join("\n") : 'No connections yet. Ask IMPEX to "connect to Notion" (or Higgsfield, Slack, Linear...), or use Connections in the IMPEX window.');
+      return "continue";
+    }
+    case "inbox": {
+      const items = app.inbox.after(Math.max(0, app.inbox.latestId() - 10));
+      io.out(items.length ? items.map((i) => `${i.ts.slice(0, 16).replace("T", " ")}  ${i.title ? `${i.title}: ` : ""}${i.text.replace(/\s+/g, " ").slice(0, 200)}`).join("\n") : "Nothing yet: IMPEX has not messaged you on its own.");
       return "continue";
     }
     case "sessions": {
@@ -284,7 +308,7 @@ export function runCommand(app: App, state: CliState, cmd: { name: string; arg?:
       return "continue";
     case "skills": {
       const list = app.skills.list();
-      io.out(list.length ? list.map((s) => `${s.name}  (used ${s.uses}x)  ${s.description}`).join("\n") : 'No skills yet. After a task goes well, say "save that as a skill".');
+      io.out(list.length ? list.map((s) => `${s.name}  (used ${s.uses}x${s.wins || s.fails ? `, ${s.wins ?? 0} ok / ${s.fails ?? 0} failed` : ""})  ${s.description}`).join("\n") : 'No skills yet. After a task goes well, say "save that as a skill".');
       return "continue";
     }
     case "status":
@@ -313,7 +337,7 @@ export function runCommand(app: App, state: CliState, cmd: { name: string; arg?:
       }
       const target = cmd.arg ? USE_TARGETS[cmd.arg] : undefined;
       if (!target) {
-        io.out("Usage: /use claude|groq|auto");
+        io.out(`Usage: /use ${Object.keys(USE_TARGETS).filter((k) => app.providers.includes(USE_TARGETS[k]!)).join("|")}|auto`);
       } else if (!app.providers.includes(target)) {
         io.out(`${PROVIDER_NAMES[target]} is not enabled (its API key is not set).`);
       } else {

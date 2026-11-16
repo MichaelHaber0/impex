@@ -15,6 +15,8 @@ export interface PlanStep {
 
 export interface Plan {
   goal?: string;
+  /** The method (ADR-0021): which known pattern this is and the algorithm chosen for it. */
+  approach?: string;
   steps: PlanStep[];
 }
 
@@ -30,6 +32,7 @@ const Step = z.object({
 
 const PlanInput = z.object({
   goal: z.string().trim().min(1).max(300).optional().describe("What 'done' looks like for the whole objective. Kept from the previous version when omitted."),
+  approach: z.string().trim().min(1).max(300).optional().describe("Your method in one line: the pattern this matches (a skill, a lesson, a similar past task) and the algorithm you will follow. Kept when omitted."),
   steps: z.array(Step).min(1).max(MAX_PLAN_STEPS).describe("The whole plan, in order (send every step each time)"),
 }).strict().superRefine((plan, ctx) => {
   plan.steps.forEach((s, i) => {
@@ -54,7 +57,7 @@ export const PLAN_TOOL: ToolSpec = {
 };
 
 export function renderPlan(plan: Plan): string {
-  const lines = plan.goal ? [`Goal: ${plan.goal}`] : [];
+  const lines = [...(plan.goal ? [`Goal: ${plan.goal}`] : []), ...(plan.approach ? [`Approach: ${plan.approach}`] : [])];
   plan.steps.forEach((s, i) => {
     lines.push(`${i + 1}. [${s.status}] ${s.title}${s.note ? ` - ${s.note}` : ""}${s.check && OPEN_STATUSES.has(s.status) ? ` (check: ${s.check})` : ""}`);
   });
@@ -70,12 +73,13 @@ export function applyPlanUpdate(previous: Plan | undefined, input: unknown): Pla
     return { ok: false, error: `Invalid input for update_plan: ${issues}` };
   }
   const goal = parsed.data.goal ?? previous?.goal;
+  const approach = parsed.data.approach ?? previous?.approach;
   const steps: PlanStep[] = parsed.data.steps.map((s) => ({
     title: s.title, status: s.status,
     ...(s.check ? { check: s.check } : {}),
     ...(s.note ? { note: s.note } : {}),
   }));
-  const plan: Plan = { ...(goal ? { goal } : {}), steps };
+  const plan: Plan = { ...(goal ? { goal } : {}), ...(approach ? { approach } : {}), steps };
   const done = steps.filter((s) => s.status === "done").length;
   const finished = steps.every((s) => !OPEN_STATUSES.has(s.status));
   const text = `Plan updated (${done}/${steps.length} done).\n${renderPlan(plan)}${finished ? "\nAll steps are finished; give your final answer." : ""}`;

@@ -1,24 +1,39 @@
 // Composition root: the only module that knows about concrete providers.
+import { spawn } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import type { Config, Effort } from "./config/index.ts";
+import { createSettings, type SettingsStore } from "./config/settings.ts";
 import { AUTO, autoTier, findModel, freeModels } from "./models/catalog.ts";
 import { AnthropicProvider } from "./models/providers/anthropic.ts";
 import { GROQ_EFFORT, GroqProvider } from "./models/providers/groq.ts";
+import { OpenAiCompatProvider } from "./models/providers/openai-compat.ts";
+import { FREE_PROVIDERS, GROQ_BASE_URL, KEY_NAMES, freeProvider, groqChatModels, listModelRecords, pickModels, strength, type FreeProviderId } from "./models/free-providers.ts";
+import { createLedger, type Ledger, type Limits } from "./models/limits.ts";
+import { storeKey } from "./config/keys.ts";
+import { MODELS_DESCRIPTION, MODELS_GRANTED, MODELS_GROUP, modelTools } from "./models/tools.ts";
 import { createRegistry } from "./models/registry.ts";
-import { createRouter, type Router } from "./models/router.ts";
+import { createRouter, type ModelState, type Router } from "./models/router.ts";
 import { createUsageTracker, type UsageTracker } from "./models/usage.ts";
-import { createOrchestrator, MEMORY_IN_PROMPT, type Orchestrator } from "./orchestrator.ts";
+import { CODING_PROMPT, createOrchestrator, MEMORY_IN_PROMPT, SELF_CODE_PROMPT, type ApprovalRequest, type Orchestrator } from "./orchestrator.ts";
 import { createMemoryStore, type MemoryStore } from "./memory/store.ts";
 import { createSessionStore, type SessionStore } from "./memory/sessions.ts";
 import { createExperience, type Experience } from "./memory/experience.ts";
+import { createInsightStore, insightTools, LEARNING_DESCRIPTION, LEARNING_GROUP, type InsightStore } from "./memory/insights.ts";
 import { recentTasks } from "./memory/tasks.ts";
-import type { TaskRecord } from "./brain/agent.ts";
+import { PROVIDER_NAMES, type TaskRecord } from "./brain/agent.ts";
+import { groupsFor } from "./brain/intent.ts";
+import { isCorrection, proposeLesson, worthPostmortem } from "./brain/postmortem.ts";
 import { createSchedule, type Schedule } from "./scheduler/store.ts";
-import { scheduleTools, SCHEDULE_GRANTED } from "./scheduler/tools.ts";
+import { scheduleTools, SCHEDULE_DESCRIPTION, SCHEDULE_GRANTED, SCHEDULE_GROUP } from "./scheduler/tools.ts";
+import { createGoalStore, type GoalStore } from "./goals/store.ts";
+import { goalTools, GOALS_DESCRIPTION, GOALS_GRANTED, GOALS_GROUP } from "./goals/tools.ts";
 import { memoryTools, MEMORY_TOOL_NAMES } from "./memory/tools.ts";
-import { createSkillStore, skillTools, type SkillStore } from "./memory/skills.ts";
+import { createSkillStore, seedSkills, skillTools, type SkillStore } from "./memory/skills.ts";
+import { createProposalStore, type ProposalStore } from "./memory/proposals.ts";
+import { proposeSkill, worthReflecting } from "./brain/reflect.ts";
+import { createCustomTools, TOOLMAKER_DESCRIPTION, TOOLMAKER_GROUP, type CustomTools, type ScriptRunner } from "./tools/custom.ts";
 import { delegateTool } from "./brain/delegate.ts";
-import fs from "node:fs";
 import { createLogger, type Logger } from "./shared/logger.ts";
 import { createToolRegistry, type Tool, type ToolRegistry } from "./tools/registry.ts";
 import { McpClient } from "./mcp/client.ts";
@@ -29,9 +44,28 @@ import { fetchUrl } from "./tools/builtin/fetch-url.ts";
 import { webSearch } from "./tools/builtin/web-search.ts";
 import { calculate } from "./tools/builtin/calculate.ts";
 import { getWeather } from "./tools/builtin/weather.ts";
-import { pcTools } from "./tools/builtin/pc.ts";
+import { PC_GRANTED, PC_GROUP, PC_GROUP_DESCRIPTION, pcTools, type PcExec } from "./tools/builtin/pc.ts";
+import { WORLD_DESCRIPTION, WORLD_GROUP, worldTools } from "./tools/builtin/world.ts";
+import { LIBRARY_DESCRIPTION, LIBRARY_GROUP, libraryTools } from "./tools/builtin/library.ts";
+import { imageTools } from "./tools/builtin/image.ts";
+import { officeTools } from "./tools/builtin/office.ts";
+import { powershell } from "./tools/builtin/pc.ts";
+import { CODE_DESCRIPTION, CODE_GRANTED, CODE_GROUP, codeTools, type GitRunner } from "./tools/builtin/code.ts";
+import { createJournal, type Journal } from "./self/journal.ts";
+import { reloading } from "./memory/reload.ts";
+import { checkpoint } from "./self/checkpoint.ts";
+import { SELF_DESCRIPTION, SELF_GRANTED, SELF_GROUP, selfTools, type Restarter, type Runner } from "./self/tools.ts";
 import { createGmailClient, type GmailClient } from "./email/gmail.ts";
 import { emailTools } from "./email/tools.ts";
+import { createInbox, type Inbox } from "./notify/inbox.ts";
+import { createNotifier, type Notifier } from "./notify/notifier.ts";
+import { createApprovalDesk, type ApprovalDesk } from "./notify/approvals.ts";
+import { createSmsChannel } from "./notify/sms.ts";
+import { NOTIFY_TOOL, notifyTools } from "./notify/tools.ts";
+import { createVoice, type Voice } from "./voice/voice.ts";
+import { createConnections, type Connections } from "./connections/manager.ts";
+import { CONNECTIONS_DESCRIPTION, CONNECTIONS_GRANTED, CONNECTIONS_GROUP, connectionTools } from "./connections/tools.ts";
+import type { Autonomy } from "./governor.ts";
 import type { CatalogEntry, ProviderAdapter, ProviderId } from "./models/types.ts";
 
 export interface App {
@@ -43,18 +77,71 @@ export interface App {
   memory: MemoryStore;
   /** Saved procedures (data/skills.json). */
   skills: SkillStore;
+  /** Skill and lesson drafts from reflection, waiting for Michael (ADR-0019, ADR-0021). */
+  proposals: ProposalStore;
+  /** Accept or discard a draft. Returns what was saved, or undefined when the draft is gone. */
+  decideProposal(id: string, accept: boolean): { saved: boolean; kind: "skill" | "lesson" } | undefined;
+  /** Resolves when no reflection is running (for tests and a clean shutdown). */
+  settled(): Promise<void>;
   sessions: SessionStore;
   experience: Experience;
+  /** Lessons learned from mistakes, corrections and research (data/insights.json). */
+  insights: InsightStore;
   /** Task history, newest first (data/tasks.jsonl). */
   recentTasks(limit: number): TaskRecord[];
   schedule: Schedule;
+  /** Long-running background goals (data/goals.json). */
+  goals: GoalStore;
   tools: ToolRegistry;
+  /** Scripts IMPEX wrote for itself, when that is switched on. */
+  customTools?: CustomTools;
   /** The Claude model and effort the next call will use, and how much of today's budget is left. */
   modelPlan(): ModelPlan;
   grants: ReadonlySet<string>;
-  providers: ProviderId[];
+  readonly providers: ProviderId[];
+  /** The model a provider is using right now (its first, when it has several in the rotation). */
+  modelOf(provider: ProviderId): string;
+  /** Ask each provider for its model list and settle on its best few (ADR-0027, ADR-0028). Never throws. */
+  discoverModels(): Promise<Array<{ provider: ProviderId; model: string }>>;
+  /** What IMPEX has learned about each model's allowance (data/model-limits.json). */
+  ledger: Ledger;
+  /** Every model in the rotation with its state, limits and use, in the order they are tried. */
+  models(): ModelRow[];
+  /** Every provider IMPEX knows: on or off, and how to switch it on. Never includes a key. */
+  modelProviders(): ProviderRow[];
+  /** Switch a provider on with a key Michael pasted. It is checked against the provider first and kept in data/model-keys.json. */
+  addKey(provider: string, key: string): Promise<{ ok: true; models: string[] } | { ok: false; error: string }>;
   /** Michael's Gmail, when connected (GMAIL_* settings). */
   gmail?: GmailClient;
+  /** What IMPEX said on its own initiative, for the chat window (data/inbox.json). */
+  inbox: Inbox;
+  /** Reaches Michael without being asked: the inbox plus whatever channels are running. */
+  notifier: Notifier;
+  /** Questions waiting for Michael in the chat window. */
+  approvals: ApprovalDesk;
+  /** Ask Michael to approve an action of background work (a goal, a schedule): on his phone when a channel can ask, else in the chat window. */
+  askMichael(req: ApprovalRequest, context: string): Promise<boolean>;
+  /** Settings Michael changes while IMPEX runs (data/settings.json). */
+  settings: SettingsStore;
+  /** The autonomy level in force right now: the chat window's setting, else IMPEX_AUTONOMY. */
+  autonomy(): Autonomy;
+  voice: Voice;
+  /** Hosted services IMPEX is connected to (data/connections.json). */
+  connections: Connections;
+  /** The local web server's address once it is listening (sign-ins come back to it), or undefined. */
+  setLocalUrl(url: string | undefined): void;
+  localUrl(): string | undefined;
+  /** The chat window is open: called on each of its polls. */
+  windowSeen(): void;
+  windowOpen(): boolean;
+  /** IMPEX's own source code and the undo journal of its changes to it, when self-editing is on (ADR-0029). */
+  self?: { root: string; journal: Journal };
+  /** How IMPEX restarts itself, set by the interface that can do it (the local web server). */
+  setRestarter(fn: Restarter | undefined): void;
+  /** Restart IMPEX (Michael's own button in the window). Undefined where it cannot restart itself. */
+  restart(note: string): Promise<string> | undefined;
+  /** A task is running right now. */
+  busy(): boolean;
   /** Register cleanup (e.g. stopping an MCP server); run by close(). */
   onClose(fn: () => void): void;
   /** Stop child processes (MCP servers). */
@@ -68,6 +155,44 @@ export interface AppOverrides {
   extraTools?: Tool<any>[];
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   gmail?: GmailClient;
+  /** Runs self-written tools; tests pass a fake. */
+  scriptRunner?: ScriptRunner;
+  /** Runs PowerShell for the PC tools; tests pass a fake. */
+  pcExec?: PcExec;
+  /** Network access for voice, SMS and connections; tests pass a stub. */
+  fetch?: typeof globalThis.fetch;
+  /** Where IMPEX's own source is; tests point it at a throwaway folder. */
+  selfRoot?: string;
+  /** Runs node for self_check, and starts the changed program for it; tests pass fakes. */
+  selfRun?: Runner;
+  selfBoot?: (signal: AbortSignal) => Promise<{ ok: boolean; detail: string }>;
+  /** Runs git for the code tools; tests pass a fake. */
+  git?: GitRunner;
+  /** Opens a page in Michael's browser (a connection's sign-in); tests pass a recorder. */
+  openUrl?: (url: string) => void;
+}
+
+/** One model of the rotation for the Models page. */
+export interface ModelRow extends ModelState {
+  providerName: string;
+  limits: Limits;
+  minute: { requests: number; tokens: number };
+  day: { requests: number; tokens: number };
+  calls: number;
+  refusals: number;
+  why?: string;
+}
+
+export interface ProviderRow {
+  id: string;
+  name: string;
+  on: boolean;
+  keyless: boolean;
+  /** It takes a key Michael can paste on the Models page. */
+  takesKey: boolean;
+  keyUrl: string;
+  free: string;
+  models: string[];
 }
 
 /** What the next model call will use (ADR-0015). */
@@ -83,17 +208,30 @@ export interface ModelPlan {
 
 function realAdapters(config: Config): ProviderAdapter[] {
   const adapters: ProviderAdapter[] = [];
-  const { anthropicApiKey, groqApiKey } = config.secrets;
+  const { anthropicApiKey, groqApiKey, customApiKey } = config.secrets;
   // The router passes the effort for each call; this is only the adapters' own default.
   const effort: Effort = config.claude.effort === "auto" ? "low" : config.claude.effort;
   if (anthropicApiKey) {
     adapters.push(new AnthropicProvider({ apiKey: anthropicApiKey, effort, timeoutMs: config.timeoutMs }));
   }
+  if (config.custom) {
+    adapters.push(new OpenAiCompatProvider({ baseUrl: config.custom.baseUrl, maxHistoryChars: config.custom.historyChars, ...(customApiKey ? { apiKey: customApiKey } : {}) }));
+  }
   if (groqApiKey) {
     adapters.push(new GroqProvider({ apiKey: groqApiKey, reasoningEffort: GROQ_EFFORT[effort], timeoutMs: config.timeoutMs }));
   }
+  // The free and open-model providers all speak the OpenAI chat API (ADR-0027).
+  for (const p of config.freeProviders) adapters.push(freeAdapter(p));
   return adapters;
 }
+
+function freeAdapter(p: { id: FreeProviderId; baseUrl: string; apiKey?: string }, fetchFn?: typeof globalThis.fetch): ProviderAdapter {
+  const fp = freeProvider(p.id);
+  const disableParallel = fp?.id === "ovh"; // OVHcloud only supports one tool call at a time
+  return new OpenAiCompatProvider({ id: p.id, baseUrl: p.baseUrl, maxHistoryChars: fp!.requestChars, parallelToolCalls: !disableParallel, ...(p.apiKey ? { apiKey: p.apiKey } : {}), ...(fetchFn ? { fetch: fetchFn } : {}) });
+}
+
+const FREE_PRICE = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 
 function entry(provider: ProviderId, id: string): CatalogEntry {
   const e = findModel(provider, id);
@@ -101,11 +239,37 @@ function entry(provider: ProviderId, id: string): CatalogEntry {
   return e;
 }
 
+/** The custom provider's one model, described by .env instead of the catalog (ADR-0020). */
+function customEntry(c: NonNullable<Config["custom"]>): CatalogEntry {
+  return {
+    provider: "custom",
+    id: c.model,
+    maxOutputTokens: c.maxOutputTokens,
+    priceUsdPerMTok: { input: c.priceIn, output: c.priceOut, cacheRead: c.priceIn, cacheWrite: c.priceIn },
+    vision: c.vision,
+    pricesCheckedOn: "set in .env",
+  };
+}
+
+/** Open a web page in Michael's default browser. */
+function openInBrowser(url: string): void {
+  if (!/^https:\/\//i.test(url)) return;
+  const [file, args] =
+    process.platform === "win32" ? ["rundll32.exe", ["url.dll,FileProtocolHandler", url]]
+    : process.platform === "darwin" ? ["open", [url]]
+    : ["xdg-open", [url]];
+  const child = spawn(file as string, args as string[], { detached: true, stdio: "ignore" });
+  child.on("error", () => {}); // no browser: the Connections page still shows the link
+  child.unref();
+}
+
 export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const secrets = [
     config.secrets.anthropicApiKey, config.secrets.groqApiKey, config.secrets.apiToken, config.secrets.telegramToken,
     config.secrets.gmailClient?.clientSecret, config.secrets.gmail?.refreshToken,
     config.secrets.whatsapp?.token, config.secrets.whatsapp?.appSecret, config.secrets.whatsapp?.verifyToken,
+    config.secrets.customApiKey, config.secrets.twilio?.authToken, config.secrets.elevenLabsApiKey,
+    ...config.freeProviders.map((p) => p.apiKey),
   ].filter((s): s is string => Boolean(s));
   const now = overrides.now ?? Date.now;
   // Log lines always go to data/log.jsonl. They are echoed to the terminal only in debug mode;
@@ -119,6 +283,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   });
   const usage = createUsageTracker({ file: path.join(config.dataDir, "usage.jsonl"), logger, now });
   const registry = createRegistry(overrides.adapters ?? realAdapters(config));
+  if (config.custom) PROVIDER_NAMES.custom = config.custom.name;
   const autoModel = config.claude.model === AUTO;
   function modelPlan(): ModelPlan {
     const budgetLeft = Math.min(1, Math.max(0, 1 - usage.todaySpentUsd() / config.dailyBudgetUsd));
@@ -130,50 +295,327 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       budgetLeft,
     };
   }
-  // Groq: the chosen model first, then the other free ones, so one rate-limited model is not the end of the road.
-  const groqChain = [entry("groq", config.groq.model), ...freeModels("groq").filter((m) => m.id !== config.groq.model)];
+  // How each model did on coding tasks (ADR-0036): +1 for a finished task whose checks passed, -1 for a failed one.
+  const scoresFile = path.join(config.dataDir, "code-scores.json");
+  const codeScores: Record<string, number> = (() => {
+    try {
+      return JSON.parse(fs.readFileSync(scoresFile, "utf8")) as Record<string, number>;
+    } catch {
+      return {};
+    }
+  })();
+  // What each model allows and how much of it is used, learned from the providers' own replies (ADR-0028).
+  const ledger = createLedger({
+    file: path.join(config.dataDir, "model-limits.json"), now,
+    defaults: (key) => {
+      const id = key.slice(0, key.indexOf("/"));
+      // Measured: tool lists are token-dense there. Groq states its daily token allowance in no header: its published figure is the first guess.
+      if (id === "groq") return { charsPerToken: 2.7, limits: { tpd: 200_000 } };
+      const limits = freeProvider(id)?.limits;
+      return limits ? { limits } : undefined;
+    },
+  });
+  // Order: Claude, then the free providers in IMPEX_MODEL_ORDER. Each contributes every model it has for IMPEX
+  // (each model has its own allowance), so one model at its limit is never the end of the road.
+  let groqChain = [entry("groq", config.groq.model), ...freeModels("groq").filter((m) => m.id !== config.groq.model)];
+  let groqKeyAdded: string | undefined;
+  const custom = config.custom ? [customEntry(config.custom)] : [];
+  // The free providers that are on. Michael can add one while IMPEX runs (a key pasted on the Models page).
+  const freeOn: Array<{ id: FreeProviderId; baseUrl: string; apiKey?: string; model?: string }> = [...config.freeProviders];
+  // Each one's models: the one Michael fixed, else the provider's best few as found in its own list.
+  const freeChosen = new Map<string, string[]>(freeOn.map((p) => [p.id, [p.model ?? freeProvider(p.id)!.fallbackModel]]));
+  const freeEntry = (id: string): CatalogEntry[] => {
+    const p = freeProvider(id);
+    if (!p) return [];
+    return (freeChosen.get(id) ?? []).map((model) => ({ provider: p.id, id: model, maxOutputTokens: p.maxOutputTokens, priceUsdPerMTok: FREE_PRICE, vision: p.vision || /(^|[-_/])(vl|vision)([-_.]|$)|omni|gemma-?[34]|llama-?4|pixtral|qwen.*vl|kimi-vl/i.test(model), ...(p.timeoutMs ? { timeoutMs: p.timeoutMs } : {}), pricesCheckedOn: "free tier" }));
+  };
+  const afterClaude = (): CatalogEntry[] => config.modelOrder.flatMap((id) => (id === "groq" ? groqChain : id === "custom" ? custom : freeEntry(id)));
   const router = createRouter({
-    candidates: () => [entry("anthropic", modelPlan().model ?? "claude-haiku-5-5"), ...groqChain],
+    candidates: () => [entry("anthropic", modelPlan().model ?? "claude-haiku-5-5"), ...afterClaude()],
     effort: () => modelPlan().effort,
     holdPaid: () => (autoModel && !modelPlan().model ? "saving the last of today's budget" : undefined),
     registry,
     usage,
     logger,
+    ledger,
+    switchAt: config.switchAt,
+    codeScore: (k) => codeScores[k] ?? 0,
+    quickTimeoutMs: 20_000, // a model slower than this is passed over while another can answer (ADR-0032)
     timeoutMs: config.timeoutMs,
     dailyBudgetUsd: config.dailyBudgetUsd,
     now,
     retry: { attempts: 1, delayMs: 1000 },
-    maxRateLimitWaitMs: 90_000, // Groq's free allowance is per minute: one full window, with room for a second try
+    // Every model at its limit: wait for the first to free up rather than fail the task (IMPEX_MAX_WAIT_MIN).
+    maxRateLimitWaitMs: config.maxWaitMs,
     ...(overrides.sleep ? { sleep: overrides.sleep } : {}),
   });
+  // Model lists are read over the network: never in a unit test, unless it brought its own fetch.
+  const canDiscover = config.discover && (!overrides.adapters || Boolean(overrides.fetch));
+  async function discoverFree(p: (typeof freeOn)[number]): Promise<string[] | undefined> {
+    const meta = freeProvider(p.id)!;
+    if (p.model) return [p.model];
+    try {
+      const records = await listModelRecords(p.baseUrl, p.apiKey, overrides.fetch);
+      const usable = meta.usable ?? ((m: Record<string, unknown>) => !Array.isArray(m.supported_parameters) || m.supported_parameters.includes("tools"));
+      const ids = records.filter(usable).flatMap((m) => (typeof m.id === "string" ? [m.id] : typeof m.name === "string" ? [m.name] : []));
+      const best = pickModels(meta, ids);
+      if (best.length) freeChosen.set(p.id, best);
+      logger.info("models_chosen", { provider: p.id, models: freeChosen.get(p.id) });
+      return freeChosen.get(p.id);
+    } catch (e) {
+      // The list could not be read: what was chosen before stays, and a wrong id shows up as a failed call.
+      logger.warn("model_list_failed", { provider: p.id, detail: logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) });
+      return undefined;
+    }
+  }
+  /** Tell Michael, in the window, when a provider IMPEX already uses offers a model it did not have before (ADR-0031). */
+  const rotationFile = path.join(config.dataDir, "model-rotation.json");
+  function noteRotation(): void {
+    const current: Record<string, string[]> = {};
+    if (registry.has("groq")) current.groq = groqChain.map((m) => m.id);
+    for (const [id, ids] of freeChosen) if (registry.has(id as ProviderId)) current[id] = ids;
+    let before: Record<string, string[]> | undefined;
+    try {
+      before = JSON.parse(fs.readFileSync(rotationFile, "utf8")) as Record<string, string[]>;
+    } catch {
+      // first run: nothing to compare with
+    }
+    const fresh = before
+      ? Object.entries(current).flatMap(([p, ids]) => (Array.isArray(before![p]) ? ids.filter((id) => !before![p]!.includes(id)).map((id) => `${PROVIDER_NAMES[p as ProviderId]} ${id}`) : []))
+      : [];
+    try {
+      if (fresh.length) inbox.add({ kind: "message", title: "New models", text: `New in my rotation: ${fresh.join(", ")}. I use them automatically.` });
+      fs.mkdirSync(config.dataDir, { recursive: true });
+      fs.writeFileSync(rotationFile, JSON.stringify(current, null, 1), "utf8");
+    } catch (e) {
+      logger.warn("rotation_note_failed", { detail: e instanceof Error ? e.message : String(e) });
+    }
+  }
+  /** Groq's rotation from its own list: models it stopped serving leave, new ones join after the known ones. */
+  async function discoverGroq(): Promise<void> {
+    const apiKey = groqKeyAdded ?? config.secrets.groqApiKey;
+    if (!apiKey || !registry.has("groq")) return;
+    try {
+      const live = groqChatModels(await listModelRecords(GROQ_BASE_URL, apiKey, overrides.fetch));
+      if (live.length === 0) return;
+      const known = [entry("groq", config.groq.model), ...freeModels("groq").filter((m) => m.id !== config.groq.model)];
+      const kept = known.filter((m) => live.some((l) => l.id === m.id));
+      const fresh = live.filter((l) => !known.some((m) => m.id === l.id)).sort((x, y) => strength(y.id) - strength(x.id))
+        .map((l): CatalogEntry => ({ provider: "groq", id: l.id, maxOutputTokens: l.maxOutputTokens, priceUsdPerMTok: FREE_PRICE, discovered: true, pricesCheckedOn: "free tier" }));
+      groqChain = [...kept, ...fresh];
+      logger.info("models_chosen", { provider: "groq", models: groqChain.map((m) => m.id) });
+    } catch (e) {
+      logger.warn("model_list_failed", { provider: "groq", detail: logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) });
+    }
+  }
   const gmail = overrides.gmail ?? (config.secrets.gmail ? createGmailClient(config.secrets.gmail) : undefined);
+
+  // Runtime settings and the ways IMPEX reaches Michael by itself (ADR-0020).
+  const settings = createSettings(path.join(config.dataDir, "settings.json"));
+  const autonomy = (): Autonomy => settings.get().autonomy ?? config.autonomy;
+  const inbox = createInbox(path.join(config.dataDir, "inbox.json"), now);
+  const notifier = createNotifier({ inbox, logger });
+  if (config.sms && config.secrets.twilio) {
+    notifier.addChannel(createSmsChannel({ ...config.secrets.twilio, ...config.sms, ...(overrides.fetch ? { fetch: overrides.fetch } : {}) }));
+  }
+  const approvals = createApprovalDesk({ now });
+  const askMichael = (req: ApprovalRequest, context: string): Promise<boolean> => {
+    if (notifier.canAsk()) return notifier.ask(req, context);
+    // No phone channel can ask: the question waits in the chat window, and a notification says so.
+    void notifier.deliver(`IMPEX needs your approval to run ${req.tool} (${context}). Open the IMPEX window to answer.`, { title: "IMPEX needs your approval" });
+    return approvals.ask("background", req, { context });
+  };
+  let localUrl: string | undefined;
+  let windowSeenAt = -Infinity;
+  // The local open-source voice, when it has been installed into data/piper.
+  const piperExe = path.join(config.dataDir, "piper", "piper", process.platform === "win32" ? "piper.exe" : "piper");
+  const piperModel = path.join(config.dataDir, "piper", "voice.onnx");
+  const voiceFile = () => {
+    const chosen = piperModel; // one voice only (Michael, 2026-11-16)
+    return fs.existsSync(chosen) ? chosen : piperModel;
+  };
+  // IMPEX's own voice (ADR-0039): Kokoro with a blended original voice, when installed in data/kokoro; else Piper.
+  const kokoroPy = path.join(config.dataDir, "kokoro", "venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
+  const kokoroScript = path.join(config.dataDir, "kokoro", "speak.py");
+  const kokoro = fs.existsSync(kokoroPy) && fs.existsSync(kokoroScript) ? { exe: kokoroPy, pre: [kokoroScript], model: "blend" } : undefined;
+  const piper = !config.voice.enabled || overrides.fetch ? undefined : kokoro ?? (fs.existsSync(piperExe) && fs.existsSync(piperModel) ? { exe: piperExe, model: voiceFile } : undefined);
+  const voice = createVoice({
+    ...(piper ? { piper } : {}),
+    ...(config.voice.enabled && config.secrets.groqApiKey ? { groqApiKey: config.secrets.groqApiKey } : {}),
+    ...(config.voice.enabled && config.secrets.elevenLabsApiKey ? { elevenLabsApiKey: config.secrets.elevenLabsApiKey } : {}),
+    ...(config.voice.elevenLabsVoiceId ? { elevenLabsVoiceId: config.voice.elevenLabsVoiceId } : {}),
+    sttModel: config.voice.sttModel, ttsModel: config.voice.ttsModel, ttsVoice: config.voice.ttsVoice, logger,
+    ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
+  });
+
+  const tasksFile = path.join(config.dataDir, "tasks.jsonl");
+  const sessions = createSessionStore(path.join(config.dataDir, "sessions"), now);
+  // The three stores the sync shares between PC and server reload when their file changes (ADR-0037).
+  const memory = reloading(path.join(config.dataDir, "memory.json"), () => createMemoryStore(path.join(config.dataDir, "memory.json"), now));
+  const skills = reloading(path.join(config.dataDir, "skills.json"), () => createSkillStore(path.join(config.dataDir, "skills.json"), now));
+  const proposals = createProposalStore(path.join(config.dataDir, "skill-proposals.json"), now);
+  // The starter lessons and the built-in skills come with self-improvement (ADR-0021, ADR-0025).
+  const insights = reloading(path.join(config.dataDir, "insights.json"), () => createInsightStore(path.join(config.dataDir, "insights.json"), now, { seed: config.selfImprove }));
+  if (config.selfImprove) seedSkills(skills);
+  // Self-written tools run code on this computer, so they need both switches (ADR-0019).
+  const customTools = config.selfImprove && config.pcControl
+    ? createCustomTools({ dir: path.join(config.dataDir, "tools"), cwd: path.resolve("workspace"), now, ...(overrides.scriptRunner ? { runner: overrides.scriptRunner } : {}) })
+    : undefined;
+  const reflecting = new Set<Promise<void>>();
+  const schedule = createSchedule(path.join(config.dataDir, "schedule.json"), now);
+  const goals = createGoalStore(path.join(config.dataDir, "goals.json"), now);
+  // PC control (ADR-0018): Windows only, and only when Michael switched it on.
+  const pcOn = config.pcControl && process.platform === "win32";
+  const pc = pcOn
+    ? pcTools({ workspace: path.resolve("workspace"), shotsDir: path.join(config.dataDir, "screenshots"), canSee: () => router.canSee(), ...(overrides.pcExec ? { exec: overrides.pcExec } : {}) })
+    : [];
+  // Software engineering (ADR-0029): the code tools work on any project; with self-improvement on they may also
+  // change IMPEX's own source, every changed file journalled first so it can be put back.
+  const selfRoot = overrides.selfRoot ?? path.resolve(import.meta.dirname, "..");
+  const journal = pcOn && config.selfImprove ? createJournal(selfRoot, path.join(config.dataDir, "self-backups"), now) : undefined;
+  let restarter: Restarter | undefined;
+  const code = pcOn
+    ? codeTools({
+        workspace: path.resolve("workspace"), selfRoot,
+        ...(overrides.pcExec ? { exec: overrides.pcExec } : {}),
+        ...(overrides.git ? { git: overrides.git } : {}),
+        onBeforeWrite: (file) => {
+          if (!journal) throw new Error("Changing IMPEX's own code is switched off. IMPEX_SELF_IMPROVE=on in .env turns it on.");
+          if (journal.pending().length === 0) {
+            try {
+              checkpoint(selfRoot, "before a self-change", now);
+            } catch (e) {
+              logger.warn("checkpoint_failed", { detail: e instanceof Error ? e.message : String(e) });
+            }
+          }
+          journal.before(file);
+        },
+      })
+    : [];
+  const selfEdit = journal
+    ? selfTools({ root: selfRoot, journal, restarter: () => restarter, ...(overrides.selfRun ? { run: overrides.selfRun } : {}), ...(overrides.selfBoot ? { boot: overrides.selfBoot } : {}) })
+    : [];
   // Reversible tools that run without asking (until the task reads untrusted text). Consequential tools
   // always ask, whatever is listed here (governor).
   const grants: ReadonlySet<string> = new Set<string>(
-    [...MEMORY_TOOL_NAMES, ...SCHEDULE_GRANTED, ...config.grants.add].filter((t) => !config.grants.remove.includes(t)),
+    [
+      ...MEMORY_TOOL_NAMES, ...SCHEDULE_GRANTED, ...GOALS_GRANTED, ...CONNECTIONS_GRANTED, ...MODELS_GRANTED, NOTIFY_TOOL, "learn_lesson", "forget_lesson",
+      "generate_image", ...(pcOn ? [...PC_GRANTED, ...CODE_GRANTED] : []), ...(journal ? SELF_GRANTED : []), ...config.grants.add,
+    ].filter((t) => !config.grants.remove.includes(t)),
   );
-  const tasksFile = path.join(config.dataDir, "tasks.jsonl");
-  const sessions = createSessionStore(path.join(config.dataDir, "sessions"), now);
-  const memory = createMemoryStore(path.join(config.dataDir, "memory.json"), now);
-  const skills = createSkillStore(path.join(config.dataDir, "skills.json"), now);
-  const schedule = createSchedule(path.join(config.dataDir, "schedule.json"), now);
-  // PC control (ADR-0018): Windows only, and only when Michael switched it on.
-  const pc = config.pcControl && process.platform === "win32"
-    ? pcTools({ workspace: path.resolve("workspace"), shotsDir: path.join(config.dataDir, "screenshots") })
-    : [];
-  const tools = createToolRegistry([getDatetime, calculate, getWeather, webSearch, fetchUrl,...memoryTools(memory), ...skillTools(skills), ...scheduleTools(schedule), ...(gmail ? emailTools(gmail, config.email.address ? { selfAddress: config.email.address } : {}) : []), ...pc, ...(overrides.extraTools ?? [])]);
+  const tools = createToolRegistry([
+    getDatetime, calculate, getWeather, webSearch, fetchUrl, ...memoryTools(memory), ...skillTools(skills), ...notifyTools(notifier),
+    ...scheduleTools(schedule), ...goalTools(goals, { maxRounds: config.goals.maxRounds }), ...worldTools(),
+    ...imageTools(path.resolve("workspace")),
+    ...officeTools({ ...(pcOn ? { exec: overrides.pcExec ?? powershell } : {}), ...(config.calendarIcs ? { calendarIcs: config.calendarIcs } : {}) }),
+    ...libraryTools({ reposDir: path.resolve("workspace", "repos"), dataDir: config.dataDir, now }),
+    ...(config.selfImprove ? insightTools(insights) : []),
+    ...(gmail ? emailTools(gmail, config.email.address ? { selfAddress: config.email.address } : {}) : []),
+    ...pc, ...code, ...selfEdit, ...(customTools?.tools ?? []), ...(overrides.extraTools ?? []),
+  ]);
+  tools.describeGroup(CODE_GROUP, CODE_DESCRIPTION);
+  tools.describeGroup(SELF_GROUP, SELF_DESCRIPTION);
+  tools.describeGroup(PC_GROUP, PC_GROUP_DESCRIPTION);
+  tools.describeGroup(TOOLMAKER_GROUP, TOOLMAKER_DESCRIPTION);
+  tools.describeGroup(SCHEDULE_GROUP, SCHEDULE_DESCRIPTION);
+  tools.describeGroup(GOALS_GROUP, GOALS_DESCRIPTION);
+  tools.describeGroup(WORLD_GROUP, WORLD_DESCRIPTION);
+  tools.describeGroup(LIBRARY_GROUP, LIBRARY_DESCRIPTION);
+  tools.describeGroup(LEARNING_GROUP, LEARNING_DESCRIPTION);
+  tools.describeGroup(CONNECTIONS_GROUP, CONNECTIONS_DESCRIPTION);
+  tools.describeGroup(MODELS_GROUP, MODELS_DESCRIPTION);
   // The sub-agent borrows the registry's read-only tools at call time, so it is added after the registry exists.
   tools.add([delegateTool({ router, tools, logger, tasksFile, limits: config.limits, maxTokens: config.maxTokens })]);
+  const connections = createConnections({
+    file: path.join(config.dataDir, "connections.json"), tools, logger, now,
+    redirectUri: () => (localUrl ? `${localUrl}/oauth/callback` : undefined),
+    openUrl: overrides.openUrl ?? openInBrowser,
+    ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
+  });
+  tools.add(connectionTools(connections, overrides.fetch ? { fetch: overrides.fetch } : {}));
+
   const experience = createExperience(tasksFile, (name) => tools.get(name) !== undefined);
-  const orchestrator = createOrchestrator({
+  // A tool whose output is IMPEX's own (not third-party text): its error message may be shown to the reviewer.
+  const trusted = (name: string) => {
+    const t = tools.get(name);
+    return t !== undefined && !t.untrustedOutput && !name.includes("__");
+  };
+  const lastRecord = new Map<string, TaskRecord>(); // session -> its latest task, for corrections
+  const corrected = new Map<string, { record: TaskRecord; text: string }>(); // session -> the task Michael just said was wrong
+  const background = (work: Promise<void>, what: string) => {
+    const p: Promise<void> = work
+      .catch((e: unknown) => logger.warn(`${what}_failed`, { detail: logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) }))
+      .finally(() => reflecting.delete(p));
+    reflecting.add(p);
+  };
+  /** LEARN from a task that went badly (ADR-0021). What a task that read third-party text taught waits for Michael. */
+  const postmortem = (r: TaskRecord, correction?: string) =>
+    background(
+      proposeLesson({ router, trusted }, r, insights.list().map((i) => i.when), correction).then((draft) => {
+        if (!draft) return;
+        if (!r.tainted || autonomy() === "full") {
+          if (insights.add({ ...draft, source: correction ? "michael" : "self" }).created) logger.info("lesson_learned", { from: correction ? "correction" : "failure" });
+        } else if (proposals.add({ name: `lesson-${now().toString(36)}`, description: draft.when, steps: draft.advice }, r.objective, "lesson")) {
+          logger.info("lesson_proposed", {});
+        }
+      }),
+      "postmortem",
+    );
+
+  let inFlight = 0;
+  const inner = createOrchestrator({
     router, tools, logger, maxTokens: config.maxTokens, limits: config.limits,
     tasksFile,
-    lessonsBlock: () => experience.promptBlock(5),
-    onTaskRecord: (r) => experience.add(r),
+    lessonsBlock: (objective) =>
+      [experience.promptBlock(5), ...(config.selfImprove ? [insights.promptBlock(objective, 3), experience.similarBlock(objective, 2)] : [])].filter(Boolean).join("\n\n"),
+    onUserTurn: (sessionId, text) => {
+      const previous = lastRecord.get(sessionId);
+      // Michael says the last answer was wrong: review that task once this one has answered him.
+      if (config.selfImprove && previous && isCorrection(text)) corrected.set(sessionId, { record: previous, text });
+    },
+    onTaskRecord: (r) => {
+      if (r.models?.length && r.steps.some((s) => s.tool === "run_checks" || s.tool === "self_check" || s.tool === "edit_code")) {
+        const passed = r.steps.some((s) => (s.tool === "run_checks" || s.tool === "self_check") && s.ok && /^PASSED/.test(s.output));
+        const delta = r.status === "done" && passed ? 1 : r.status === "failed" || r.status === "limit" ? -1 : 0;
+        if (delta) {
+          for (const m of r.models) codeScores[m] = Math.max(-20, Math.min(20, (codeScores[m] ?? 0) + delta));
+          try {
+            fs.writeFileSync(scoresFile, JSON.stringify(codeScores, null, 1), "utf8");
+          } catch {
+            // scores are a hint; never fail a task over them
+          }
+        }
+      }
+      experience.add(r);
+      const correction = corrected.get(r.sessionId);
+      corrected.delete(r.sessionId);
+      if (!r.sessionId.startsWith("sub-")) {
+        lastRecord.set(r.sessionId, r);
+        if (lastRecord.size > 200) lastRecord.delete(lastRecord.keys().next().value as string);
+      }
+      // A skill is judged by how the tasks that loaded it ended.
+      for (const name of new Set(r.steps.filter((s) => s.tool === "use_skill" && s.ok).map((s) => (s.input as { name?: unknown } | null)?.name))) {
+        if (typeof name === "string") skills.outcome(name, r.status === "done");
+      }
+      if (!config.selfImprove || r.sessionId.startsWith("sub-")) return;
+      // Reflection never delays or fails the reply: it runs afterwards and only ever adds a note or a proposal.
+      if (correction) postmortem(correction.record, correction.text);
+      else if (worthPostmortem(r)) postmortem(r);
+      else if (worthReflecting(r)) {
+        background(
+          proposeSkill({ router }, r, skills.list().map((s) => s.name)).then((draft) => {
+            if (draft && proposals.add(draft, r.objective)) logger.info("skill_proposed", { name: draft.name });
+          }),
+          "reflect",
+        );
+      }
+    },
     grants, // IMPEX may edit its own memory without asking
-    autonomy: config.autonomy,
-    memoryBlock: () => memory.promptBlock(MEMORY_IN_PROMPT),
-    skillsBlock: () => skills.promptBlock(30),
+    autonomy,
+    preload: (objective) => groupsFor(objective, tools.groups()),
+    groupPrompt: (groups) => (groups.includes(CODE_GROUP) || groups.includes(SELF_GROUP) ? [CODING_PROMPT, journal ? SELF_CODE_PROMPT : ""].filter(Boolean).join("\n") : ""),
+    memoryBlock: (objective) => memory.relevantBlock(objective, MEMORY_IN_PROMPT),
+    skillsBlock: (objective) => [skills.relevantBlock(objective, 4), customTools?.promptBlock() ?? ""].filter(Boolean).join("\n\n"),
     compactAboveChars: config.compactChars,
     onCompact: (id, replaced) => {
       // Nothing is lost: the full conversation is kept beside the sessions before the summary replaces it.
@@ -181,18 +623,125 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(path.join(dir, `${id}-${now()}.json`), JSON.stringify({ id, messages: replaced }), "utf8");
     },
-    onSessionUpdated: (s) => sessions.save(s),
+    onSessionUpdated: (s) => sessions.save(secrets.length ? (JSON.parse(logger.redact(JSON.stringify(s))) as typeof s) : s),
     ...(overrides.now ? { now: overrides.now } : {}),
   });
+  // Counted so a restart can wait for the task that asked for it to finish its reply.
+  const orchestrator: Orchestrator = {
+    createSession: () => inner.createSession(),
+    async handle(session, text, h) {
+      inFlight++;
+      try {
+        return await inner.handle(session, text, h);
+      } finally {
+        inFlight--;
+      }
+    },
+  };
   logger.info("app_started", { providers: registry.ids(), claudeModel: config.claude.model, groqModel: config.groq.model });
-  const closers: Array<() => void> = [];
-  return {
-    config, orchestrator, usage, router, logger, memory, skills, sessions, experience, schedule, tools, modelPlan, grants, providers: registry.ids(),
+  const closers: Array<() => void> = [() => connections.close()];
+  const app: App = {
+    config, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, goals, tools, modelPlan, grants,
+    get providers() { return registry.ids(); }, inbox, notifier, approvals, askMichael, settings, autonomy, voice, connections,
     ...(gmail ? { gmail } : {}),
+    ...(customTools ? { customTools } : {}),
+    ledger,
+    modelOf: (provider) =>
+      provider === "anthropic" ? (modelPlan().model ?? "") : provider === "groq" ? (groqChain[0]?.id ?? config.groq.model) : provider === "custom" ? (config.custom?.model ?? "") : (freeChosen.get(provider)?.[0] ?? ""),
+    async discoverModels() {
+      if (!canDiscover) return [];
+      const found: Array<{ provider: ProviderId; model: string }> = [];
+      await Promise.all([
+        discoverGroq(),
+        ...freeOn.filter((p) => !p.model && registry.has(p.id)).map(async (p) => {
+          const models = await discoverFree(p);
+          if (models?.[0]) found.push({ provider: p.id, model: models[0] });
+        }),
+      ]);
+      noteRotation();
+      return found;
+    },
+    models() {
+      const used = new Map(ledger.snapshot().map((u) => [u.key, u]));
+      return router.models().map((m) => {
+        const u = used.get(`${m.provider}/${m.model}`);
+        return {
+          ...m, providerName: PROVIDER_NAMES[m.provider],
+          limits: u?.limits ?? {}, minute: u?.minute ?? { requests: 0, tokens: 0 }, day: u?.day ?? { requests: 0, tokens: 0 },
+          calls: u?.calls ?? 0, refusals: u?.refusals ?? 0,
+          ...(u?.why ? { why: u.why } : {}),
+        };
+      });
+    },
+    modelProviders() {
+      const rows: ProviderRow[] = [
+        { id: "anthropic", name: "Claude", on: registry.has("anthropic"), keyless: false, takesKey: false, keyUrl: "console.anthropic.com (paid)", free: "the strongest brain; paid per use, set in .env", models: registry.has("anthropic") ? [modelPlan().model ?? "resting (budget)"] : [] },
+        { id: "groq", name: "Groq", on: registry.has("groq"), keyless: false, takesKey: true, keyUrl: "console.groq.com/keys", free: "free: fast open models, about 8,000 tokens a minute and 1,000 requests a day for each model", models: registry.has("groq") ? groqChain.map((m) => m.id) : [] },
+      ];
+      for (const p of FREE_PROVIDERS) {
+        const on = registry.has(p.id);
+        rows.push({ id: p.id, name: p.name, on, keyless: Boolean(p.keyless), takesKey: Boolean(p.keyEnv), keyUrl: p.keyUrl, free: p.free, models: on ? (freeChosen.get(p.id) ?? []) : [] });
+      }
+      return rows;
+    },
+    async addKey(providerId, rawKey) {
+      const key = rawKey.trim();
+      const meta = freeProvider(providerId);
+      const keyEnv = providerId === "groq" ? "GROQ_API_KEY" : meta?.keyEnv;
+      if (!keyEnv || !KEY_NAMES.includes(keyEnv)) return { ok: false, error: "That provider takes no key here." };
+      if (!/^[\w.:-]{12,400}$/.test(key)) return { ok: false, error: "That does not look like an API key." };
+      const baseUrl = providerId === "groq" ? GROQ_BASE_URL : (freeOn.find((p) => p.id === providerId)?.baseUrl ?? meta!.baseUrl);
+      // Asking for the model list costs nothing and shows at once whether the provider accepts the key.
+      try {
+        await listModelRecords(baseUrl, key, overrides.fetch);
+      } catch (e) {
+        const detail = e instanceof Error ? e.message : String(e);
+        return { ok: false, error: /HTTP 40[13]/.test(detail) ? "The provider refused that key. Copy it again from its page." : `Could not reach the provider to check the key (${detail.slice(0, 80)}). Try again.` };
+      }
+      secrets.push(key); // never in a log line or a reply
+      storeKey(config.dataDir, keyEnv, key);
+      if (providerId === "groq") {
+        groqKeyAdded = key;
+        registry.add(new GroqProvider({ apiKey: key, reasoningEffort: GROQ_EFFORT[config.claude.effort === "auto" ? "low" : config.claude.effort], timeoutMs: config.timeoutMs, ...(overrides.fetch ? { fetch: overrides.fetch } : {}) }));
+        if (config.discover) await discoverGroq();
+        logger.info("provider_added", { provider: "groq" });
+        return { ok: true, models: groqChain.map((m) => m.id) };
+      }
+      const mine = { id: meta!.id, baseUrl, apiKey: key };
+      const at = freeOn.findIndex((p) => p.id === mine.id);
+      if (at >= 0) freeOn[at] = mine;
+      else freeOn.push(mine);
+      if (!freeChosen.has(mine.id)) freeChosen.set(mine.id, [meta!.fallbackModel]);
+      registry.add(freeAdapter(mine, overrides.fetch));
+      if (config.discover) await discoverFree(mine);
+      logger.info("provider_added", { provider: mine.id });
+      return { ok: true, models: freeChosen.get(mine.id) ?? [] };
+    },
+    decideProposal(id, accept) {
+      const p = proposals.take(id);
+      if (!p) return undefined;
+      const kind = p.kind === "lesson" ? "lesson" : "skill";
+      if (accept && kind === "lesson") insights.add({ when: p.description, advice: p.steps, source: "self" });
+      else if (accept) skills.save(p.name, p.description, p.steps);
+      return { saved: accept, kind };
+    },
+    settled: async () => {
+      while (reflecting.size) await Promise.all(reflecting);
+    },
     recentTasks: (limit) => recentTasks(tasksFile, limit),
+    setLocalUrl: (url) => void (localUrl = url),
+    localUrl: () => localUrl,
+    windowSeen: () => void (windowSeenAt = now()),
+    windowOpen: () => now() - windowSeenAt < 20_000,
+    ...(journal ? { self: { root: selfRoot, journal } } : {}),
+    setRestarter: (fn) => void (restarter = fn),
+    restart: (note) => restarter?.(note),
+    busy: () => inFlight > 0,
     onClose: (fn) => void closers.push(fn),
     close: () => closers.splice(0).forEach((c) => c()),
   };
+  tools.add(modelTools({ models: () => app.models(), providers: () => app.modelProviders(), refresh: () => app.discoverModels(), addKey: (p, k) => app.addKey(p, k), maxWaitMs: config.maxWaitMs }));
+  return app;
 }
 
 export interface McpStatus {
@@ -200,17 +749,21 @@ export interface McpStatus {
   failed: Array<{ name: string; error: string }>;
 }
 
-/** Start every server in impex.mcp.json and register its tools. Failures are reported, not fatal. */
+/**
+ * Start every server in impex.mcp.json and register its tools, then reconnect the hosted connections
+ * Michael or IMPEX added earlier (data/connections.json). Failures are reported, not fatal.
+ */
 export async function connectMcp(app: App, configFile: string, opts: { timeoutMs?: number } = {}): Promise<McpStatus> {
   const servers = loadMcpConfig(configFile);
   const status: McpStatus = { connected: [], failed: [] };
-  await Promise.all(
-    Object.entries(servers).map(async ([name, cfg]) => {
+  await Promise.all([
+    ...Object.entries(servers).map(async ([name, cfg]) => {
       try {
         const client = await McpClient.connect(name, cfg, { timeoutMs: opts.timeoutMs ?? 20_000 });
         app.onClose(() => client.close());
         const tools = await mcpTools(name, client, cfg, (tool, why) => app.logger.warn("mcp_tool_skipped", { server: name, tool, reason: why }));
         app.tools.add(tools);
+        if (cfg.deferred && tools[0]?.group) app.tools.describeGroup(tools[0].group, cfg.deferred);
         status.connected.push({ name, tools: tools.length });
         app.logger.info("mcp_connected", { server: name, tools: tools.length });
       } catch (e) {
@@ -219,7 +772,14 @@ export async function connectMcp(app: App, configFile: string, opts: { timeoutMs
         app.logger.warn("mcp_failed", { server: name, detail: error });
       }
     }),
-  );
+    app.discoverModels(),
+    app.connections.connectAll().then(() => {
+      for (const c of app.connections.list()) {
+        if (c.status === "connected") status.connected.push({ name: c.name, tools: c.tools });
+        else status.failed.push({ name: c.name, error: c.status === "sign_in" ? "waiting for a sign-in" : (c.error ?? "not connected") });
+      }
+    }),
+  ]);
   status.connected.sort((a, b) => a.name.localeCompare(b.name));
   return status;
 }

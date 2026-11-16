@@ -1,0 +1,171 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>IMPEX</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#d97757">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="apple-touch-icon" href="/icon.svg">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/app.css?v=22">
+</head>
+<body>
+<div id="app" class="app">
+
+  <aside id="side" class="side" aria-label="Navigation">
+    <div class="side-head">
+      <a class="brand" href="#" id="brand" aria-label="IMPEX home"><span class="orb orb-xs" aria-hidden="true"></span><span class="brand-name">IMPEX</span></a>
+      <button class="icon-btn" id="collapse" type="button" title="Hide the sidebar" aria-label="Hide the sidebar">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 12h10M4 19h16"/></svg>
+      </button>
+    </div>
+    <button class="new-chat" id="new" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New chat</button>
+    <nav class="nav" aria-label="Sections">
+      <button type="button" data-view="chat" class="nav-item is-on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v10H9l-4 4z"/></svg>Chat</button>
+      <button type="button" data-view="goals" class="nav-item"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Goals<span class="count" id="n-goals" hidden></span></button>
+      <button type="button" data-view="automations" class="nav-item"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>Automations<span class="count" id="n-schedules" hidden></span></button>
+      <button type="button" data-view="connections" class="nav-item"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7H7a5 5 0 0 0 0 10h2M15 7h2a5 5 0 0 1 0 10h-2M8 12h8"/></svg>Connections<span class="count" id="n-connections" hidden></span></button>
+      <button type="button" data-view="models" class="nav-item"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></svg>Models</button>
+      <button type="button" data-view="knowledge" class="nav-item"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h9a4 4 0 0 1 4 4v10H9a4 4 0 0 1-4-4z"/><path d="M9 9h5M9 13h5"/></svg>Memory &amp; skills</button>
+      <button type="button" data-view="settings" class="nav-item"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg>Settings</button>
+    </nav>
+    <div class="side-label">Recent</div>
+    <div class="chats" id="chats" aria-label="Recent conversations"></div>
+    <div class="side-foot">
+      <button class="status" id="status" type="button" title="What IMPEX is running on">
+        <span class="dot" id="status-dot"></span><span id="status-text">Connectingâ€¦</span>
+      </button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="top">
+      <button class="icon-btn" id="expand" type="button" title="Show the sidebar" aria-label="Show the sidebar">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 12h16M4 19h16"/></svg>
+      </button>
+      <div class="top-title" id="title"></div>
+      <div class="top-actions">
+        <button class="pill" id="autonomy" type="button" title="How much IMPEX does without asking"></button>
+        <button class="icon-btn" id="handsfree" type="button" title="Talk to IMPEX hands-free" aria-label="Talk to IMPEX hands-free">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10v4M9 6v12M13 9v6M17 4v16M21 10v4"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <section class="view view-chat is-on" id="view-chat" aria-label="Conversation">
+      <div class="thread" id="thread">
+        <div class="hello" id="hello">
+          <span class="orb orb-lg" aria-hidden="true"></span>
+          <h1 id="greeting">Hello, Michael</h1>
+          <p class="sub">You dream. IMPEX builds.</p>
+          <div class="chips" id="chips"></div>
+        </div>
+        <div class="msgs" id="msgs"></div>
+      </div>
+      <div class="dock">
+        <div class="jump" id="jump" hidden><button type="button" class="icon-btn" aria-label="Jump to the latest message"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg></button></div>
+        <form class="composer" id="form" autocomplete="off">
+          <div class="shots" id="shots" hidden></div>
+          <textarea id="box" rows="1" placeholder="Tell IMPEX what to do" aria-label="Message IMPEX"></textarea>
+          <div class="composer-row">
+            <label class="icon-btn" title="Attach a picture" aria-label="Attach a picture">
+              <input type="file" id="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+            </label>
+            <span class="hint" id="hint"></span>
+            <button class="icon-btn mic" id="mic" type="button" title="Speak (click, talk, click again)" aria-label="Speak">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+            </button>
+            <button class="send" id="send" type="submit" title="Send" aria-label="Send">
+              <svg class="i-send" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+              <svg class="i-stop" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>
+            </button>
+          </div>
+        </form>
+        <div class="fine" id="fine"></div>
+      </div>
+    </section>
+
+    <section class="view" id="view-goals" aria-label="Goals"></section>
+    <section class="view" id="view-automations" aria-label="Automations"></section>
+    <section class="view" id="view-connections" aria-label="Connections"></section>
+    <section class="view" id="view-models" aria-label="Models"></section>
+    <section class="view" id="view-knowledge" aria-label="Memory and skills"></section>
+    <section class="view" id="view-settings" aria-label="Settings"></section>
+  </main>
+</div>
+
+<div class="voice" id="voice" hidden aria-live="polite">
+  <button class="icon-btn voice-close" id="voice-close" type="button" aria-label="Stop listening"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  <div class="voice-stage">
+    <span class="orb orb-xl" id="voice-orb" aria-hidden="true"></span>
+    <div class="voice-state" id="voice-state">Listening</div>
+    <div class="voice-text" id="voice-text"></div>
+    <div class="voice-tip" id="voice-tip"></div>
+  </div>
+</div>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<!-- Command Palette -->
+<div class="palette" id="palette" hidden role="dialog" aria-modal="true" aria-label="Command palette">
+  <div class="palette-backdrop"></div>
+  <div class="palette-panel">
+    <div class="palette-head">
+      <span class="palette-title">Command Palette</span>
+      <kbd class="palette-hint"><span class="kbd-mod">âŒ˜</span><span class="kbd-key">K</span></kbd>
+    </div>
+    <div class="palette-search">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 19a8 8 0 1 1 0-16 8 8 0 0 1 0 16zm0-2a6 6 0 1 0 0-12 6 6 0 0 0 0 12zM21 21l-6-6"/></svg>
+      <input type="text" id="palette-input" placeholder="Type a command or searchâ€¦" autocomplete="off" spellcheck="false" aria-label="Command search">
+    </div>
+    <div class="palette-results" id="palette-results" role="listbox"></div>
+    <div class="palette-footer">
+      <span class="palette-shortcuts">
+        <kbd>â†‘â†“</kbd> Navigate Â· <kbd>Enter</kbd> Select Â· <kbd>Esc</kbd> Close
+      </span>
+    </div>
+  </div>
+</div>
+
+<!-- Keyboard Shortcuts Help Modal -->
+<div class="shortcuts" id="shortcuts" hidden role="dialog" aria-modal="true" aria-label="Keyboard shortcuts">
+  <div class="shortcuts-backdrop"></div>
+  <div class="shortcuts-panel">
+    <div class="shortcuts-head">
+      <h3>Keyboard Shortcuts</h3>
+      <button class="icon-btn" id="shortcuts-close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <div class="shortcuts-body" id="shortcuts-body"></div>
+  </div>
+</div>
+
+<!-- Message Action Menu (popover) -->
+<div class="msg-menu" id="msg-menu" hidden role="menu" aria-label="Message actions">
+  <div class="msg-menu-backdrop"></div>
+  <div class="msg-menu-panel">
+    <button type="button" role="menuitem" data-action="copy">Copy message</button>
+    <button type="button" role="menuitem" data-action="copy-code">Copy code blocks</button>
+    <button type="button" role="menuitem" data-action="regenerate">Regenerate reply</button>
+    <button type="button" role="menuitem" data-action="edit">Edit & resend</button>
+    <button type="button" role="menuitem" data-action="branch">Branch from here</button>
+    <button type="button" role="menuitem" data-action="export">Export conversation</button>
+    <button type="button" role="menuitem" data-action="focus">Toggle focus mode</button>
+  </div>
+</div>
+
+<!-- Focus Mode Overlay -->
+<div class="focus-overlay" id="focus-overlay" hidden>
+  <button class="focus-exit" id="focus-exit" type="button" aria-label="Exit focus mode" title="Exit focus mode (Esc)">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    <span>Exit focus mode</span>
+  </button>
+</div>
+
+<script src="/app.js?v=22" type="module"></script>
+</body>
+</html>

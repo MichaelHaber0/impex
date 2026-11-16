@@ -1,18 +1,34 @@
-// Local HTTP API onto the same engine as the CLI. Foundation for messaging interfaces
-// (WhatsApp/email webhooks call this; they never duplicate the agent's logic). READ.md §8.
-//   GET  /health                         -> { ok, providers }
-//   POST /v1/messages {text, session?}   -> { session, reply }    (Authorization: Bearer <token>)
-//   GET  /                               -> the chat window (ui.html, ADR-0018); it holds no secrets
-//   GET  /v1/approvals                   -> { pending: [{ id, session, tool, risk, reason, input }] }
-//   POST /v1/approvals {id, approve, remember?} -> { ok }   remember: yes to this tool for the rest of that task
+// Local HTTP API onto the same engine as the CLI, and the chat website it serves (READ.md §8, ADR-0018, ADR-0026).
+// Open routes (they carry no secret):
+//   GET  /  /app.css  /app.js  /icon.svg   the chat website (src/http/web)
+//   GET  /health                           { ok, providers }
+//   GET  /oauth/callback?state&code        a connection's sign-in coming back (the state is the secret)
+// Everything under /v1 needs  Authorization: Bearer <IMPEX_API_TOKEN>:
+//   POST /v1/messages {text, session?, interactive?, stream?, images?, spoken?}  -> { session, reply }, or a line-per-event stream
+//   GET  /v1/approvals            POST /v1/approvals {id, approve, remember?, all?}
+//   GET  /v1/proposals            POST /v1/proposals {id, accept}
+//   GET  /v1/state                models, budget, autonomy, voice, channels, counts
+//   GET  /v1/inbox?after=<id>     what IMPEX said on its own initiative
+//   GET  /v1/sessions             GET /v1/sessions/<id>
+//   GET  /v1/overview             goals, schedules, memory, skills, lessons, connections, recent tasks
+//   POST /v1/manage {kind, action, ...}   Michael's own changes from the window (cancel, delete, connect...)
+//   GET  /v1/models                the rotation and providers; POST /v1/models/key {provider, key}; POST /v1/models/refresh
+//   GET  /v1/settings             POST /v1/settings {autonomy?, speakReplies?, ...}
+//   POST /v1/voice/transcribe     (audio body) -> { text }      POST /v1/voice/speak {text} -> audio
 // Binds to 127.0.0.1. Without `interactive: true` there is no approval channel: consequential actions are denied.
 import http from "node:http";
 import fs from "node:fs";
-import { randomUUID, timingSafeEqual } from "node:crypto";
+import { timingSafeEqual } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { z } from "zod";
 import type { App } from "../app.ts";
-import { ModelError, type ApprovalRequest } from "../orchestrator.ts";
+import { statusReport } from "../cli/commands.ts";
+import { CATALOG } from "../connections/catalog.ts";
+import { isUnfinished } from "../memory/tasks.ts";
+import { ModelError, PROVIDER_NAMES, type Reply } from "../orchestrator.ts";
+import { describeRepeat } from "../scheduler/store.ts";
+import { MAX_SPEAK_CHARS, VoiceError } from "../voice/voice.ts";
+import { AUTONOMY_LEVELS } from "../governor.ts";
 
 export interface HttpServer {
   port: number;
@@ -20,19 +36,33 @@ export interface HttpServer {
 }
 
 const MAX_BODY = 64 * 1024;
-const body = z.object({ text: z.string().min(1).max(20_000), session: z.string().regex(/^[\w-]+$/).optional(), interactive: z.boolean().optional() }).strict();
-const answer = z.object({ id: z.string().min(1).max(100), approve: z.boolean(), remember: z.boolean().optional() }).strict();
-const APPROVAL_TIMEOUT_MS = 10 * 60_000;
-
-interface Pending {
-  id: string;
-  session: string;
-  tool: string;
-  risk: string;
-  reason: string;
-  input: unknown;
-  done(approve: boolean, remember?: boolean): void;
-}
+const MAX_IMAGE_BODY = 12 * 1024 * 1024;
+const MAX_AUDIO_BODY = 24 * 1024 * 1024;
+const image = z.object({ mediaType: z.enum(["image/png", "image/jpeg", "image/webp", "image/gif"]), data: z.string().min(16).max(8_000_000).regex(/^[A-Za-z0-9+/=]+$/) }).strict();
+const body = z
+  .object({
+    text: z.string().min(1).max(20_000),
+    session: z.string().regex(/^[\w-]+$/).optional(),
+    interactive: z.boolean().optional(),
+    stream: z.boolean().optional(),
+    spoken: z.boolean().optional(),
+    images: z.array(image).max(4).optional(),
+  })
+  .strict();
+const answer = z.object({ id: z.string().min(1).max(100), approve: z.boolean(), remember: z.boolean().optional(), all: z.boolean().optional() }).strict();
+const decision = z.object({ id: z.string().min(1).max(100), accept: z.boolean() }).strict();
+const manage = z
+  .object({
+    kind: z.enum(["goal", "schedule", "memory", "skill", "lesson", "connection", "tool"]),
+    action: z.enum(["cancel", "resume", "delete", "add", "remove", "reconnect"]),
+    id: z.string().min(1).max(100).optional(),
+    preset: z.enum(["morning-briefing", "evening-recap", "weekly-improve", "news-watch", "model-health"]).optional(),
+    hour: z.number().int().min(0).max(23).optional(),
+    name: z.string().min(2).max(40).optional(),
+    url: z.string().url().max(300).optional(),
+  })
+  .strict();
+const speak = z.object({ text: z.string().min(1).max(2500) }).strict();
 
 function sameToken(given: string, expected: string): boolean {
   const a = Buffer.from(given);
@@ -45,108 +75,398 @@ function send(res: http.ServerResponse, status: number, data: unknown): void {
   res.end(JSON.stringify(data));
 }
 
-function readBody(req: http.IncomingMessage): Promise<string> {
+function readBody(req: http.IncomingMessage, max = MAX_BODY): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks: Buffer[] = [];
     req.on("data", (c: Buffer) => {
       size += c.length;
-      if (size > MAX_BODY) {
+      if (size > max) {
         reject(new Error("too large"));
         req.pause(); // stop reading; the 413 is still sent
       } else chunks.push(c);
     });
-    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("end", () => resolve(Buffer.concat(chunks)));
     req.on("error", reject);
   });
 }
 
-export async function startHttpServer(app: App, opts: { token: string; port: number; host?: string; approvalTimeoutMs?: number }): Promise<HttpServer> {
+const STATIC: Record<string, { file: string; type: string }> = {
+  "/": { file: "index.html", type: "text/html; charset=utf-8" },
+  "/app.css": { file: "app.css", type: "text/css; charset=utf-8" },
+  "/app.js": { file: "app.js", type: "text/javascript; charset=utf-8" },
+  "/icon.svg": { file: "icon.svg", type: "image/svg+xml" },
+  "/manifest.webmanifest": { file: "manifest.webmanifest", type: "application/manifest+json" },
+};
+// The page loads nothing from anywhere else, and nothing but its own files may run in it.
+const CSP = "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; manifest-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'";
+
+/** Schedules Michael switches on from the window: written here, not by a model. */
+const PRESETS = {
+  "morning-briefing": { hour: 8, repeat: "daily" as const, quiet: false, objective: "Give Michael his morning briefing: follow your morning-briefing skill." },
+  "evening-recap": {
+    hour: 21, repeat: "daily" as const, quiet: true,
+    objective: "Evening recap for Michael: load_tools goals and schedule, then tell him in under 120 words what is waiting on him (blocked goals, anything that failed today) and what is scheduled for tomorrow.",
+  },
+  "weekly-improve": { hour: 3, repeat: "weekly" as const, quiet: false, objective: "Improve yourself: follow your improve-yourself skill." },
+  "news-watch": { hour: 12, repeat: "daily" as const, quiet: true, objective: "News watch for Michael: load_tools world; check the news on the topics he follows (from your memory notes). Report only stories that are new since your last report, in under 100 words with links; if nothing is new, reply exactly NO_UPDATE." },
+  "model-health": { hour: 9, repeat: "daily" as const, quiet: true, objective: "Model health check: load_tools models; model_status. If fewer than five models are ready or one has failed for hours, tell Michael in two sentences what to do; otherwise reply exactly NO_UPDATE." },
+};
+
+/** The next time the clock shows `hour`:00 here. */
+export function nextAt(hour: number, now: number): number {
+  const d = new Date(now);
+  d.setHours(hour, 0, 0, 0);
+  if (d.getTime() <= now) d.setDate(d.getDate() + 1);
+  return d.getTime();
+}
+
+const page = (title: string, text: string) =>
+  `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>IMPEX</title>` +
+  `<body style="margin:0;display:grid;place-items:center;height:100vh;background:#f5f4ef;color:#1f1e1c;font:16px/1.5 system-ui,sans-serif">` +
+  `<div style="text-align:center;max-width:420px;padding:24px"><h1 style="font-weight:600;font-size:22px">${title}</h1><p>${text}</p><p style="color:#77746c">You can close this tab and go back to IMPEX.</p></div>`;
+const esc = (s: string) => s.replace(/[<>&"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+export async function startHttpServer(app: App, opts: { token: string; port: number; host?: string; approvalTimeoutMs?: number; wallpaper?: string }): Promise<HttpServer> {
   if (opts.token.length < 24) throw new Error("IMPEX_API_TOKEN must be at least 24 characters.");
   const locks = new Map<string, Promise<unknown>>(); // one request at a time per session
-  const page = fs.readFileSync(new URL("./ui.html", import.meta.url), "utf8");
-  const pending = new Map<string, Pending>();
-  /** Asks in the chat window. No answer in time, or the request ending, declines. */
-  function approver(session: string, signal: AbortSignal): (req: ApprovalRequest) => Promise<boolean> {
-    const always = new Set<string>(); // tools Michael said "yes, always" to, for this one task
-    return (req) => {
-      if (always.has(req.tool)) return Promise.resolve(true);
-      return new Promise<boolean>((resolve) => {
-        const id = randomUUID();
-        const done = (approve: boolean, remember = false) => {
-          if (!pending.delete(id)) return;
-          clearTimeout(timer);
-          if (approve && remember) always.add(req.tool);
-          resolve(approve);
-        };
-        const timer = setTimeout(() => done(false), opts.approvalTimeoutMs ?? APPROVAL_TIMEOUT_MS);
-        signal.addEventListener("abort", () => done(false), { once: true });
-        pending.set(id, { id, session, tool: req.tool, risk: req.risk, reason: req.reason, input: req.input, done });
-      });
+  const web = new URL("./web/", import.meta.url);
+  // Read on each request: the files are tiny and local, and an edit shows up on the next reload.
+  for (const f of Object.values(STATIC)) fs.accessSync(new URL(f.file, web));
+  const files = { get: (route: string) => (STATIC[route] ? { type: STATIC[route].type, data: fs.readFileSync(new URL(STATIC[route].file, web)) } : undefined) };
+  const now = () => Date.now();
+  // A wrong token is answered slowly once there have been many: guessing over a tunnel gets nowhere.
+  let failures: number[] = [];
+
+  /** Asks in the chat window, with this server's own time limit when the caller set one. */
+  const approver = (session: string, signal: AbortSignal) => {
+    const base = app.approvals.approver(session, signal);
+    if (!opts.approvalTimeoutMs) return base;
+    return (req: Parameters<typeof base>[0]) => {
+      const asked = base(req);
+      const timer = setTimeout(() => {
+        for (const p of app.approvals.list()) if (p.session === session && p.tool === req.tool) app.approvals.answer(p.id, false);
+      }, opts.approvalTimeoutMs);
+      return asked.finally(() => clearTimeout(timer));
     };
+  };
+
+  function state(): unknown {
+    const plan = app.modelPlan();
+    const health = app.router.providerStatus();
+    const spent = app.usage.todaySpentUsd();
+    const s = app.settings.get();
+    return {
+      providers: app.providers.map((p) => ({ id: p, name: PROVIDER_NAMES[p], health: health[p] ?? "ok" })),
+      model: plan.model ?? null,
+      // The model that answers the next request as things stand (ADR-0031).
+      current: (() => {
+        const m = app.models().find((x) => x.next);
+        return m ? { provider: m.provider, name: m.providerName, model: m.model } : null;
+      })(),
+      autonomy: app.autonomy(),
+      autonomyFromEnv: app.config.autonomy,
+      budget: { spentUsd: spent, dailyUsd: app.config.dailyBudgetUsd, left: plan.budgetLeft },
+      voice: { transcribe: app.voice.canTranscribe(), speech: app.voice.speechEngine() ?? null, problem: app.voice.speechProblem() ?? null, chunk: MAX_SPEAK_CHARS },
+      vision: app.router.canSee(),
+      pcControl: app.tools.groups().some((g) => g.name === "pc"),
+      email: Boolean(app.gmail),
+      selfImprove: app.config.selfImprove,
+      channels: app.notifier.channels(),
+      settings: s,
+      counts: {
+        memory: app.memory.list().length, skills: app.skills.list().length, lessons: app.insights.list().length,
+        schedules: app.schedule.list().length, goals: app.goals.list().filter((g) => g.status === "active" || g.status === "blocked").length,
+        connections: app.connections.list().length, tools: app.tools.specs().length,
+      },
+      inbox: app.inbox.latestId(),
+      report: statusReport(app),
+    };
+  }
+
+  function overview(): unknown {
+    return {
+      goals: app.goals.list().slice(0, 30),
+      schedules: app.schedule.list().map((j) => ({ id: j.id, objective: j.objective, next: j.nextRunAt, repeat: describeRepeat(j), quiet: Boolean(j.quiet) })),
+      memory: app.memory.list().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 100),
+      skills: app.skills.list().map((s) => ({ name: s.name, description: s.description, steps: s.steps, uses: s.uses, wins: s.wins ?? 0, fails: s.fails ?? 0 })),
+      lessons: app.insights.list().slice(0, 150),
+      failures: app.experience.lessons(20),
+      connections: app.connections.list(),
+      catalog: CATALOG.map((c) => ({ id: c.id, title: c.title, about: c.about, open: Boolean(c.open) })),
+      tools: app.customTools?.list() ?? [],
+      groups: app.tools.groups().map((g) => ({ name: g.name, description: g.description, tools: g.tools.length })),
+      tasks: app.recentTasks(25).map((t) => ({ id: t.id, session: t.sessionId, objective: t.objective.slice(0, 200), status: t.status, at: t.startedAt, steps: t.steps.length, costUsd: t.costUsd, unfinished: isUnfinished(t) })),
+    };
+  }
+
+  async function doManage(m: z.infer<typeof manage>): Promise<{ status: number; data: unknown }> {
+    const need = (v: string | undefined, what: string): string => {
+      if (!v) throw new Error(`${what} is required.`);
+      return v;
+    };
+    const done = (ok: boolean, missing: string) => (ok ? { status: 200, data: { ok: true } } : { status: 404, data: { error: missing } });
+    try {
+      if (m.kind === "goal") {
+        const id = need(m.id, "id");
+        if (m.action === "cancel") return done(Boolean(app.goals.update(id, { status: "cancelled" })), "No such goal.");
+        if (m.action === "resume") return done(Boolean(app.goals.resume(id)), "No such goal.");
+        if (m.action === "delete") return done(app.goals.remove(id), "No such goal.");
+      }
+      if (m.kind === "schedule") {
+        if (m.action === "cancel" || m.action === "delete") return done(app.schedule.cancel(need(m.id, "id")), "No such scheduled task.");
+        if (m.action === "add") {
+          const p = PRESETS[need(m.preset, "preset") as keyof typeof PRESETS];
+          if (app.schedule.list().some((j) => j.objective === p.objective)) return { status: 200, data: { ok: true, already: true } };
+          const job = app.schedule.add({ objective: p.objective, at: nextAt(m.hour ?? p.hour, now()), repeat: p.repeat, ...(p.quiet ? { quiet: true } : {}) });
+          return { status: 200, data: { ok: true, id: job.id, next: job.nextRunAt } };
+        }
+      }
+      if (m.kind === "memory" && m.action === "delete") return done(app.memory.remove(need(m.id, "id")), "No such memory.");
+      if (m.kind === "skill" && m.action === "delete") return done(app.skills.remove(need(m.id, "id")), "No such skill.");
+      if (m.kind === "lesson" && m.action === "delete") return done(app.insights.remove(need(m.id, "id")), "No such lesson.");
+      if (m.kind === "connection") {
+        if (m.action === "add") return { status: 200, data: { ok: true, connection: await app.connections.add({ name: need(m.name ?? m.id, "name"), ...(m.url ? { url: m.url } : {}) }) } };
+        if (m.action === "reconnect") return { status: 200, data: { ok: true, connection: await app.connections.reconnect(need(m.id, "id")) } };
+        if (m.action === "remove" || m.action === "delete") return done(app.connections.remove(need(m.id, "id")), "No such connection.");
+      }
+      return { status: 400, data: { error: `Cannot ${m.action} a ${m.kind}.` } };
+    } catch (e) {
+      return { status: 400, data: { error: app.logger.redact(e instanceof Error ? e.message : String(e)) } };
+    }
   }
 
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? "/", "http://localhost");
-      if (req.method === "GET" && url.pathname === "/health") return send(res, 200, { ok: true, providers: app.providers });
-      if (req.method === "GET" && url.pathname === "/") {
-        res.writeHead(200, {
-          "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-frame-options": "DENY", "referrer-policy": "no-referrer",
-          "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'",
-        });
-        return void res.end(page);
+      const route = url.pathname;
+      if (req.method === "GET" && route === "/health") return send(res, 200, { ok: true, providers: app.providers });
+      const file = req.method === "GET" ? files.get(route) : undefined;
+      if (file) {
+        res.writeHead(200, { "content-type": file.type, "cache-control": "no-store", "x-frame-options": "DENY", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff", "content-security-policy": CSP });
+        return void res.end(file.data);
       }
-      const approvals = url.pathname === "/v1/approvals";
-      if (url.pathname !== "/v1/messages" && !approvals) return send(res, 404, { error: "Not found." });
-      if (req.method !== "POST" && !(approvals && req.method === "GET")) return send(res, 405, { error: "Use POST." });
+      if (req.method === "GET" && route === "/oauth/callback") {
+        const r = await app.connections.finishSignIn(url.searchParams.get("state") ?? "", url.searchParams.get("code") ?? undefined, url.searchParams.get("error") ?? undefined);
+        if (r.name) void app.inbox.add({ kind: r.ok ? "message" : "alert", title: "Connections", text: r.message });
+        res.writeHead(r.ok ? 200 : 400, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'" });
+        return void res.end(page(r.ok ? "Connected" : "Not connected", esc(r.message)));
+      }
+      if (!route.startsWith("/v1/")) return send(res, 404, { error: "Not found." });
 
       const auth = req.headers.authorization ?? "";
-      if (!auth.startsWith("Bearer ") || !sameToken(auth.slice(7), opts.token)) return send(res, 401, { error: "Unauthorized." });
-
-      if (approvals && req.method === "GET") {
-        return send(res, 200, { pending: [...pending.values()].map(({ done: _done, ...p }) => p) });
+      if (!auth.startsWith("Bearer ") || !sameToken(auth.slice(7), opts.token)) {
+        failures = failures.filter((t) => now() - t < 60_000);
+        failures.push(now());
+        if (failures.length > 20) await new Promise((r) => setTimeout(r, 1500));
+        return send(res, 401, { error: "Unauthorized." });
       }
-      if (approvals) {
-        let a: z.infer<typeof answer>;
+      const get = req.method === "GET";
+      const post = req.method === "POST";
+      const json = async <T>(schema: z.ZodType<T>, hint: string, max = MAX_BODY): Promise<T | undefined> => {
         try {
-          a = answer.parse(JSON.parse(await readBody(req)));
-        } catch {
-          return send(res, 400, { error: 'Body must be JSON: {"id": "...", "approve": true|false, "remember"?: true}.' });
+          const p = schema.safeParse(JSON.parse((await readBody(req, max)).toString("utf8")));
+          if (p.success) return p.data;
+          send(res, 400, { error: p.error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; ") });
+        } catch (e) {
+          if (e instanceof Error && e.message === "too large") send(res, 413, { error: `Body larger than ${max} bytes.` });
+          else send(res, 400, { error: hint });
         }
-        const p = pending.get(a.id);
-        if (!p) return send(res, 404, { error: "No such pending approval (already answered or timed out)." });
-        p.done(a.approve, a.remember);
-        return send(res, 200, { ok: true });
-      }
+        return undefined;
+      };
 
+      if (route === "/v1/state" && get) {
+        app.windowSeen();
+        return send(res, 200, state());
+      }
+      if (route === "/v1/inbox" && get) {
+        app.windowSeen();
+        const after = Number(url.searchParams.get("after"));
+        return send(res, 200, { items: app.inbox.after(Number.isFinite(after) ? after : 0), latest: app.inbox.latestId() });
+      }
+      if (route === "/v1/overview" && get) return send(res, 200, overview());
+      if (route === "/v1/wake" && get) {
+        const { wakeCount, wakeRunning } = await import("../cli/boot.ts");
+        return send(res, 200, { count: wakeCount(), offline: wakeRunning() });
+      }
+      if (route === "/v1/wallpaper" && get) {
+        // The desktop wallpaper, for the window's glass look (ADR-0027). Windows keeps a copy here.
+        const file = opts.wallpaper ?? (process.platform === "win32" && process.env.APPDATA ? `${process.env.APPDATA}\\Microsoft\\Windows\\Themes\\TranscodedWallpaper` : "");
+        try {
+          if (!file || fs.statSync(file).size > 30 * 1024 * 1024) throw new Error("none");
+          const data = fs.readFileSync(file);
+          const type = data[0] === 0x89 ? "image/png" : data[0] === 0x42 ? "image/bmp" : "image/jpeg";
+          res.writeHead(200, { "content-type": type, "cache-control": "private, max-age=300" });
+          return void res.end(data);
+        } catch {
+          return send(res, 404, { error: "No wallpaper picture." });
+        }
+      }
+      if (route === "/v1/sessions" && get) return send(res, 200, { sessions: app.sessions.list(60) });
+      if (route.startsWith("/v1/sessions/") && get) {
+        const s = app.sessions.load(route.slice("/v1/sessions/".length));
+        if (!s) return send(res, 404, { error: "No such conversation." });
+        // What Michael and IMPEX said; tool traffic and IMPEX's notes to itself are left out.
+        const messages = s.messages.filter((m) => m.role !== "tool" && !m.internal && m.text.trim()).map((m) => ({ role: m.role, text: m.text }));
+        return send(res, 200, { id: s.id, messages });
+      }
+      if (route === "/v1/settings") {
+        if (get) return send(res, 200, { settings: app.settings.get(), autonomy: app.autonomy(), levels: AUTONOMY_LEVELS });
+        if (!post) return send(res, 405, { error: "Use GET or POST." });
+        let patch: Record<string, unknown>;
+        try {
+          patch = JSON.parse((await readBody(req)).toString("utf8")) as Record<string, unknown>;
+          if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new Error("not an object");
+        } catch {
+          return send(res, 400, { error: "Body must be a JSON object of settings." });
+        }
+        try {
+          const settings = app.settings.set(patch);
+          if ("autonomy" in patch) app.logger.warn("autonomy_changed", { level: app.autonomy() });
+          return send(res, 200, { settings, autonomy: app.autonomy() });
+        } catch (e) {
+          return send(res, 400, { error: e instanceof Error ? e.message : String(e) });
+        }
+      }
+      // Michael's own restart button (ADR-0029): the same hand-over IMPEX uses after changing its code.
+      if (route === "/v1/restart") {
+        if (!post) return send(res, 405, { error: "Use POST." });
+        const started = app.restart("Restarted from the window.");
+        if (!started) return send(res, 409, { error: "IMPEX cannot restart itself in this mode. Close it and start it again from the desktop icon." });
+        return send(res, 200, { ok: true, message: await started });
+      }
+      // The models IMPEX thinks with (ADR-0028): the rotation with what was learned about each, and adding a free provider's key.
+      if (route === "/v1/models" && get) {
+        return send(res, 200, { models: app.models(), providers: app.modelProviders(), maxWaitMin: Math.round(app.config.maxWaitMs / 60_000), switchAt: Math.round(app.config.switchAt * 100), keyless: app.config.keyless });
+      }
+      if (route === "/v1/models/refresh" && post) {
+        await app.discoverModels();
+        return send(res, 200, { models: app.models(), providers: app.modelProviders() });
+      }
+      if (route === "/v1/models/key") {
+        if (!post) return send(res, 405, { error: "Use POST." });
+        const b = await json(z.object({ provider: z.string().min(2).max(30), key: z.string().min(8).max(500) }).strict(), 'Body must be JSON: {"provider": "...", "key": "..."}.');
+        if (!b) return;
+        const r = await app.addKey(b.provider, b.key); // the key itself is never sent back or logged
+        return send(res, r.ok ? 200 : 400, r.ok ? { ok: true, models: r.models } : { error: r.error });
+      }
+      if (route === "/v1/manage") {
+        if (!post) return send(res, 405, { error: "Use POST." });
+        const m = await json(manage, 'Body must be JSON: {"kind": "...", "action": "...", "id"?: "..."}.');
+        if (!m) return;
+        const r = await doManage(m);
+        return send(res, r.status, r.data);
+      }
+      if (route === "/v1/voice/transcribe") {
+        if (!post) return send(res, 405, { error: "Use POST." });
+        let audio: Buffer;
+        try {
+          audio = await readBody(req, MAX_AUDIO_BODY);
+        } catch {
+          return send(res, 413, { error: "That recording is too long." });
+        }
+        try {
+          return send(res, 200, { text: await app.voice.transcribe(audio, req.headers["content-type"] ?? "audio/webm") });
+        } catch (e) {
+          return send(res, e instanceof VoiceError ? e.status : 502, { error: e instanceof Error ? e.message : String(e) });
+        }
+      }
+      if (route === "/v1/voice/speak") {
+        if (!post) return send(res, 405, { error: "Use POST." });
+        const s = await json(speak, 'Body must be JSON: {"text": "..."}.');
+        if (!s) return;
+        try {
+          const out = await app.voice.speak(s.text);
+          res.writeHead(200, { "content-type": out.mime, "cache-control": "no-store" });
+          return void res.end(out.audio);
+        } catch (e) {
+          return send(res, e instanceof VoiceError ? e.status : 502, { error: e instanceof Error ? e.message : String(e), problem: app.voice.speechProblem() ?? null });
+        }
+      }
+      if (route === "/v1/proposals") {
+        if (get) return send(res, 200, { proposals: app.proposals.list() });
+        if (!post) return send(res, 405, { error: "Use POST." });
+        const d = await json(decision, 'Body must be JSON: {"id": "...", "accept": true|false}.');
+        if (!d) return;
+        const r = app.decideProposal(d.id, d.accept);
+        return r ? send(res, 200, { ok: true, ...r }) : send(res, 404, { error: "No such proposal." });
+      }
+      if (route === "/v1/approvals") {
+        if (get) {
+          app.windowSeen();
+          return send(res, 200, { pending: app.approvals.list() });
+        }
+        if (!post) return send(res, 405, { error: "Use POST." });
+        const a = await json(answer, 'Body must be JSON: {"id": "...", "approve": true|false, "remember"?: true}.');
+        if (!a) return;
+        const ok = app.approvals.answer(a.id, a.approve, a.approve ? (a.all ? "task" : a.remember ? "tool" : undefined) : undefined);
+        return ok ? send(res, 200, { ok: true }) : send(res, 404, { error: "No such pending approval (already answered or timed out)." });
+      }
+      if (route !== "/v1/messages") return send(res, 404, { error: "Not found." });
+      if (!post) return send(res, 405, { error: "Use POST." });
+
+      // Only a message that carries pictures may be large.
       let parsed: z.infer<typeof body>;
       try {
-        const p = body.safeParse(JSON.parse(await readBody(req)));
+        const raw = await readBody(req, MAX_IMAGE_BODY);
+        const data = JSON.parse(raw.toString("utf8")) as { images?: unknown } | null;
+        if (raw.length > MAX_BODY && !Array.isArray(data?.images)) return send(res, 413, { error: `Body larger than ${MAX_BODY} bytes.` });
+        const p = body.safeParse(data);
         if (!p.success) return send(res, 400, { error: p.error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; ") });
         parsed = p.data;
       } catch (e) {
-        if (e instanceof Error && e.message === "too large") return send(res, 413, { error: `Body larger than ${MAX_BODY} bytes.` });
-        return send(res, 400, { error: "Body must be JSON: {\"text\": \"...\", \"session\"?: \"...\"}." });
+        if (e instanceof Error && e.message === "too large") return send(res, 413, { error: `Body larger than ${MAX_IMAGE_BODY} bytes.` });
+        const length = Number(req.headers["content-length"]);
+        if (length > MAX_BODY) return send(res, 413, { error: `Body larger than ${MAX_BODY} bytes.` });
+        return send(res, 400, { error: 'Body must be JSON: {"text": "...", "session"?: "..."}.' });
       }
-
       const fresh = parsed.session ? undefined : app.orchestrator.createSession();
       if (parsed.session && !app.sessions.load(parsed.session)) return send(res, 404, { error: `Unknown session ${parsed.session}.` });
       const sessionId = parsed.session ?? fresh!.id;
 
       const ac = new AbortController();
       res.on("close", () => !res.writableEnded && ac.abort()); // client went away: stop working
+      // A stream sends one JSON object per line as things happen; the last line is the reply or an error.
+      let ping: NodeJS.Timeout | undefined;
+      const emit = (event: object) => void (parsed.stream && !res.writableEnded && res.write(`${JSON.stringify(event)}\n`));
+      if (parsed.stream) {
+        res.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store", "x-accel-buffering": "no" });
+        emit({ type: "session", session: sessionId });
+        ping = setInterval(() => emit({ type: "ping" }), 15_000);
+      }
       const previous = locks.get(sessionId) ?? Promise.resolve();
       // Load the session only once it is our turn, so we build on the previous request's result.
-      const run = previous.catch(() => {}).then(() => {
+      const run: Promise<Reply> = previous.catch(() => {}).then(() => {
         const session = fresh ?? app.sessions.load(sessionId) ?? { id: sessionId, messages: [] };
-        return app.orchestrator.handle(session, parsed.text, { signal: ac.signal, ...(parsed.interactive ? { approve: approver(sessionId, ac.signal) } : {}) });
+        return app.orchestrator.handle(session, parsed.text, {
+          signal: ac.signal,
+          ...(parsed.interactive ? { approve: approver(sessionId, ac.signal) } : {}),
+          ...(parsed.images?.length ? { images: parsed.images } : {}),
+          ...(parsed.spoken ? { spoken: true } : {}),
+          ...(parsed.stream
+            ? {
+                onStep: (step) => emit({ type: "step", step: { tool: step.tool, ok: step.ok, denied: step.denied ?? false, input: step.input, output: step.output.slice(0, 300), latencyMs: step.latencyMs } }),
+                onPlan: (plan) => emit({ type: "plan", plan }),
+                onWait: (provider, ms) => emit({ type: "wait", provider: PROVIDER_NAMES[provider], ms }),
+              }
+            : {}),
+        });
       });
       locks.set(sessionId, run);
       try {
         const reply = await run;
-        send(res, 200, { session: sessionId, reply });
+        if (parsed.stream) {
+          emit({ type: "reply", session: sessionId, reply });
+          res.end();
+        } else send(res, 200, { session: sessionId, reply });
+      } catch (e) {
+        if (!parsed.stream) throw e;
+        const kind = e instanceof ModelError ? e.kind : "INTERNAL";
+        if (!(e instanceof ModelError)) app.logger.error("http_error", { detail: e instanceof Error ? e.message : String(e) });
+        emit({ type: "error", kind, error: e instanceof ModelError ? app.logger.redact(e.message) : "Internal error.", attempts: e instanceof ModelError ? e.attempts : [] });
+        res.end();
       } finally {
+        clearInterval(ping);
         if (locks.get(sessionId) === run) locks.delete(sessionId);
       }
     } catch (e) {
@@ -156,6 +476,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       }
       app.logger.error("http_error", { detail: e instanceof Error ? e.message : String(e) });
       if (!res.headersSent) send(res, 500, { error: "Internal error." });
+      else res.end();
     }
   });
 
@@ -164,9 +485,15 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
     server.listen(opts.port, opts.host ?? "127.0.0.1", () => resolve());
   });
   const port = (server.address() as AddressInfo).port;
+  app.setLocalUrl(`http://127.0.0.1:${port}`);
   app.logger.info("http_started", { port });
   return {
     port,
-    close: () => new Promise((resolve) => server.close(() => resolve())),
+    close: () =>
+      new Promise((resolve) => {
+        app.setLocalUrl(undefined);
+        server.close(() => resolve());
+        server.closeIdleConnections?.();
+      }),
   };
 }

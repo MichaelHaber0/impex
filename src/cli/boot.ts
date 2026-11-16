@@ -1,13 +1,23 @@
+import fs from "node:fs";
+import path from "node:path";
 // Shared start-up for the long-running entry points (agent, telegram, email, whatsapp, serve):
 // load config, build the app, work out which interfaces are configured, start them, stop on Ctrl+C.
 import { connectMcp, createApp, type App } from "../app.ts";
 import { loadEnvFile } from "../config/env-file.ts";
+import { loadStoredKeys } from "../config/keys.ts";
 import { ConfigError, loadConfig } from "../config/index.ts";
 import { createEmailChannel, impexAddress } from "../email/channel.ts";
+import { desktopChannel } from "../notify/desktop.ts";
 import { createTelegramApi } from "../telegram/bot.ts";
 import { createWhatsAppApi } from "../whatsapp/whatsapp.ts";
 import { startAgent, type AgentParts } from "./agent-runner.ts";
 import { autonomyNote } from "./commands.ts";
+import { spawn } from "node:child_process";
+import { childEnv } from "../tools/builtin/pc.ts";
+import { syncMemory, syncTarget } from "./sync.ts";
+import { startWakeListener } from "../voice/wake.ts";
+import { cleanEnv, installHelper, startRelauncher, takeMarker, writeMarker } from "../self/restart.ts";
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export type InterfaceName = "telegram" | "email" | "whatsapp" | "http";
 type Parts = Omit<AgentParts, "signal" | "onError">;
@@ -59,14 +69,137 @@ export async function collectParts(app: App, signal: AbortSignal, warn: (line: s
 
   if (config.secrets.apiToken) {
     parts.http = { token: config.secrets.apiToken, port: config.apiPort };
-    notes.push("HTTP API: POST /v1/messages (Authorization: Bearer <IMPEX_API_TOKEN>), GET /health.");
+    notes.push(`HTTP API: the chat website is at http://127.0.0.1:${config.apiPort}/ (npm run app opens it signed in); POST /v1/messages (Authorization: Bearer <IMPEX_API_TOKEN>), GET /health.`);
   }
   return { parts, notes };
+}
+
+/**
+ * Self-restart (ADR-0029): report what the last restart did, keep a known-good copy of the restart helper,
+ * and give the app the way to restart (it needs the local web server, whose /health the helper watches).
+ */
+function wireSelfRestart(a: App, self: NonNullable<App["self"]>, port: number | undefined, stop: () => void): void {
+  const { dataDir } = a.config;
+  const marker = takeMarker(dataDir);
+  if (marker?.rolledBack) {
+    void a.notifier.notify(
+      `I changed my own code ("${marker.note}") but the changed program did not start, so I put the previous code back and am running that. Restored: ${(marker.restored ?? []).join(", ") || "nothing"}.`,
+      { title: "IMPEX: update undone", kind: "result" },
+    ).catch(() => {});
+  } else if (marker) {
+    self.journal.commit(marker.note);
+    void a.notifier.notify(`I restarted and am now running my updated code: ${marker.note}\nSay "undo your last change" to put the previous code back.`, { title: "IMPEX updated itself", kind: "result" }).catch(() => {});
+  }
+  const helper = installHelper(self.root, dataDir);
+  const entry = process.argv[1];
+  if (port === undefined || !entry) return;
+  let restarting = false;
+  a.setRestarter(async (note) => {
+    if (restarting) return "A restart is already under way.";
+    restarting = true;
+    writeMarker(dataDir, { note, at: new Date().toISOString() });
+    void (async () => {
+      for (let i = 0; i < 180 && a.busy(); i++) await wait(500); // let the task that asked finish its reply
+      await wait(1_500);
+      startRelauncher({ pid: process.pid, port, entry, args: process.argv.slice(2), root: self.root, dataDir, currentSet: self.journal.current, env: cleanEnv() }, helper);
+      stop();
+      setTimeout(() => process.exit(0), 8_000).unref(); // whatever still holds the process open
+    })();
+    return "Restarting in a moment. The chat window reconnects by itself, and I will say there when I am back on the new code.";
+  });
+}
+
+/**
+ * The phone app (ADR-0035): a Cloudflare quick tunnel gives this IMPEX a public https address with no account.
+ * The address changes each time, so IMPEX sends the new sign-in link to Michael's own channels (Telegram).
+ * Everything still needs the API token; the link carries it after "#", which is never sent to any server.
+ */
+function startTunnel(a: App, port: number): void {
+  const child = spawn("cloudflared", ["tunnel", "--no-autoupdate", "--url", `http://127.0.0.1:${port}`], { stdio: ["ignore", "ignore", "pipe"], env: childEnv() });
+  child.on("error", (e) => a.logger.warn("tunnel_failed", { detail: e.message }));
+  let sent = false;
+  child.stderr.on("data", (c: Buffer) => {
+    const url = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/.exec(c.toString("utf8"))?.[0];
+    if (!url || sent) return;
+    sent = true;
+    a.logger.info("tunnel_ready", {});
+    void a.notifier.notify(`IMPEX is reachable from your phone at this link (keep it private, it signs you in):\n${url}/#token=${a.config.secrets.apiToken ?? ""}\nOpen it in Chrome or Safari and choose "Add to Home screen".`, { title: "IMPEX phone link", kind: "result" }).catch(() => {});
+  });
+  a.onClose(() => child.kill());
+}
+
+/** The offline wake word (ADR-0038): runs while "Listen for my name" is on; opens the window when it is closed. */
+function wakeWord(a: App, port: number): void {
+  let listener: ReturnType<typeof startWakeListener> | undefined;
+  const check = () => {
+    const on = a.settings.get().alwaysListen === true;
+    if (on && !listener) {
+      const words = a.settings.get().wakeWords ?? ["impex", "jarvis"];
+      listener = startWakeListener({
+        words: [...words, ...words.map((w) => `hey ${w}`)],
+        onWake: () => {
+          a.logger.info("wake_word", {});
+          if (!a.windowOpen()) openWindow(port, a.config.secrets.apiToken ?? "");
+        },
+        onError: (detail) => a.logger.warn("wake_listener_failed", { detail: detail.slice(0, 200) }),
+      });
+      wakeCount = () => listener?.count() ?? 0;
+      wakeRunning = () => listener?.running() ?? false;
+    } else if (!on && listener) {
+      listener.stop();
+      listener = undefined;
+    }
+  };
+  check();
+  const t = setInterval(check, 3_000);
+  t.unref();
+  a.onClose(() => (clearInterval(t), listener?.stop()));
+}
+export let wakeCount = (): number => 0;
+export let wakeRunning = (): boolean => false;
+
+function openWindow(port: number, token: string): void {
+  const roots = [process.env["ProgramFiles(x86)"], process.env.ProgramFiles, process.env.LOCALAPPDATA].filter((r): r is string => Boolean(r));
+  const edge = roots.map((r) => path.join(r, "Microsoft", "Edge", "Application", "msedge.exe")).find((p) => fs.existsSync(p));
+  const url = `http://127.0.0.1:${port}/#token=${token}&wake=1`;
+  const child = edge ? spawn(edge, [`--app=${url}`, "--window-size=1180,820"], { detached: true, stdio: "ignore" }) : spawn("rundll32.exe", ["url.dll,FileProtocolHandler", url], { detached: true, stdio: "ignore" });
+  child.on("error", () => {});
+  child.unref();
+}
+
+/** The whole unit suite once a night (03:30); a message only when it fails (ADR-0036). */
+function nightlyTests(a: App): void {
+  const root = path.resolve(import.meta.dirname, "../..");
+  if (!fs.existsSync(path.join(root, "test", "unit"))) return;
+  const schedule = () => {
+    const next = new Date();
+    next.setHours(3, 30, 0, 0);
+    if (next.getTime() <= Date.now()) next.setDate(next.getDate() + 1);
+    const t = setTimeout(run, next.getTime() - Date.now());
+    t.unref();
+  };
+  const run = () => {
+    const child = spawn(process.execPath, ["--test", "--test-timeout=120000", "test/unit/**/*.test.ts"], { cwd: root, env: childEnv(), windowsHide: true });
+    let out = "";
+    child.stdout.on("data", (c: Buffer) => void (out = (out + c.toString("utf8")).slice(-20_000)));
+    child.on("close", (code) => {
+      const fail = /^\W*fail (\d+)/m.exec(out)?.[1];
+      a.logger.info("nightly_tests", { code, fail });
+      if (code !== 0) {
+        const names = out.split("\n").filter((l) => /^\s*✖/.test(l)).slice(0, 8).join("\n");
+        void a.notifier.notify(`My nightly self-test found ${fail ?? "some"} failing test(s):\n${names}\nSay "fix your failing tests" to have me look.`, { title: "IMPEX self-test failed", kind: "alert" }).catch(() => {});
+      }
+      schedule();
+    });
+    child.on("error", () => schedule());
+  };
+  schedule();
 }
 
 /** Run the configured interfaces (or just `only`) until Ctrl+C. Sets the exit code on a fatal error. */
 export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (app: App) => void } = {}): Promise<void> {
   loadEnvFile(".env");
+  loadStoredKeys();
   let app: App | undefined;
   const ac = new AbortController();
   process.once("SIGINT", () => ac.abort());
@@ -76,6 +209,10 @@ export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (
     app = createApp(config);
     const a = app;
     const warn = (line: string) => console.error(`! ${line}`);
+    // A Windows notification (and, if Michael wants, a spoken one) for what IMPEX says while its window is closed.
+    if (config.desktopNotify && process.platform === "win32") {
+      a.notifier.addChannel(desktopChannel({ logger: a.logger, windowOpen: () => a.windowOpen(), speak: () => a.settings.get().speakNotifications === true }));
+    }
     for (const w of config.warnings) warn(w);
     const all = await collectParts(a, ac.signal, warn);
     let parts = all.parts;
@@ -88,6 +225,10 @@ export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (
       warn(a.logger.redact(e instanceof Error ? e.message : String(e)));
       return { connected: [], failed: [] };
     });
+    // Model lists change (new free models, retired ones): look again every six hours while IMPEX runs.
+    const rediscover = setInterval(() => void a.discoverModels().catch(() => {}), 6 * 3_600_000);
+    rediscover.unref();
+    a.onClose(() => clearInterval(rediscover));
     for (const s of mcp.connected) console.error(`MCP: ${s.name} (${s.tools} tools)`);
     for (const f of mcp.failed) warn(`MCP server ${f.name} unavailable: ${f.error}`);
     const { running, done } = await startAgent(a, {
@@ -97,6 +238,23 @@ export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (
     console.error(`IMPEX is running: ${running.join("; ")}.${autonomyNote(a)} Ctrl+C to stop.`);
     const label: Record<InterfaceName, string> = { telegram: "Telegram", email: "Email", whatsapp: "WhatsApp", http: "HTTP API" };
     for (const n of all.notes) if (!only || n.startsWith(label[only])) console.error(n);
+    if (a.self) wireSelfRestart(a, a.self, parts.http?.port, () => ac.abort());
+    if (process.env.IMPEX_TUNNEL === "on" && parts.http) startTunnel(a, parts.http.port);
+    nightlyTests(a);
+    if (process.platform === "win32" && parts.http) wakeWord(a, parts.http.port);
+    // One memory with the server (ADR-0037): merge now and every 15 minutes, when IMPEX_SYNC_HOST is set.
+    const target = syncTarget();
+    if (target) {
+      const sync = () => {
+        try {
+          a.logger.info("memory_sync", { result: syncMemory(a.config.dataDir, target).join(", ") });
+        } catch (e) {
+          a.logger.warn("memory_sync_failed", { detail: a.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) });
+        }
+      };
+      setTimeout(sync, 20_000).unref();
+      setInterval(sync, 15 * 60_000).unref();
+    }
     hooks.onRunning?.(a);
     await done;
   } catch (e) {

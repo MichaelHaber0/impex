@@ -37,7 +37,7 @@ test("email only: runs the email channel and the scheduler, which delivers resul
   app.schedule.add({ objective: "Weather in Tel Aviv?", at: Date.now() - 1000, repeat: "none" });
   const ac = new AbortController();
   const { running, done } = await startAgent(app, { email: { channel: emailParts(app, g, ac.signal) }, signal: ac.signal, scheduleEveryMs: 5 });
-  assert.deepEqual(running, ["email", "scheduled tasks (results by email)"]);
+  assert.deepEqual(running, ["email", "scheduled tasks (results by email)", "background goals"]);
   for (let i = 0; i < 200 && g.calls.sent.length === 0; i++) await new Promise((r) => setTimeout(r, 5));
   ac.abort();
   await done;
@@ -137,17 +137,26 @@ test("WhatsApp only: scheduled tasks run and the result goes to the first allowe
   assert.match(sent[0]?.text ?? "", /Scheduled: Weather\?[\s\S]*Sunny\./);
 });
 
-test("HTTP API only: says that scheduled tasks will not run", async () => {
-  const { app, dataDir } = testApp({});
+test("the chat window alone: scheduled tasks run and their results wait in the inbox (ADR-0020)", async () => {
+  const { app } = testApp({ anthropic: [{ reply: "Sunny." }] });
+  app.schedule.add({ objective: "Weather in Tel Aviv?", at: Date.now() - 1000, repeat: "none" });
   const ac = new AbortController();
-  const { running, done } = await startAgent(app, { http: { token: "t".repeat(32), port: 0 }, signal: ac.signal });
-  assert.equal(running.length, 2);
-  assert.match(running[1] ?? "", /^scheduled tasks are NOT running/);
-  ac.abort();
-  await done;
-  const fs = await import("node:fs");
-  const path = await import("node:path");
-  assert.match(fs.readFileSync(path.join(dataDir, "log.jsonl"), "utf8"), /schedule_not_running/);
+  try {
+    const { running, done } = await startAgent(app, { http: { token: "t".repeat(32), port: 0 }, signal: ac.signal, scheduleEveryMs: 5 });
+    assert.equal(running.length, 3);
+    assert.match(running[1] ?? "", /^scheduled tasks \(results in the IMPEX window\)$/);
+    assert.equal(running[2], "background goals");
+    for (let i = 0; i < 200 && app.inbox.latestId() === 0; i++) await new Promise((r) => setTimeout(r, 5));
+    ac.abort();
+    await done;
+  } finally {
+    ac.abort();
+  }
+  const [item] = app.inbox.after(0);
+  assert.equal(item?.kind, "result");
+  assert.equal(item?.title, "Scheduled: Weather in Tel Aviv?");
+  assert.match(item?.text ?? "", /Sunny\./);
+  assert.match(item?.session ?? "", /^[\w-]{8,}$/);
 });
 
 test("collectParts: a Gmail problem at start-up only drops email; the other interfaces still start", async () => {

@@ -71,6 +71,8 @@ export function createUsageTracker(opts: { file: string; logger: Logger; now?: (
   return {
     price(model, primary) {
       const entry = findModel(primary.provider, model);
+      // The custom provider has one model, priced in .env: whatever name the server reports back, that is its price.
+      if (!entry && primary.provider !== "anthropic" && primary.provider !== "groq") return { entry: primary, estimated: false };
       return entry ? { entry, estimated: false } : { entry: primary, estimated: true };
     },
 

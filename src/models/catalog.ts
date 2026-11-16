@@ -3,11 +3,31 @@ import type { CatalogEntry, ProviderId } from "./types.ts";
 export const DEFAULT_CLAUDE_MODEL = "claude-opus-5-5";
 export const DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b";
 
+/** Task complexity tier for model selection. Simple = factual/lookup, Normal = planning/coding, Complex = multi-step reasoning/architecting. */
+export type TaskComplexity = "simple" | "normal" | "complex";
+
+/**
+ * Credit-aware choice with task-complexity awareness (ADR-0015 + ADR-XXXX).
+ * `left` is the share of today's budget still unspent (1 = untouched).
+ * `complexity` shifts the tier up/down: simple prefers cheaper, complex prefers better.
+ * Returns the Claude model and effort to use, or undefined when free models only.
+ */
+export function autoTier(left: number, complexity: TaskComplexity = "normal"): { model: string; effort: "low" | "medium" } | undefined {
+  // Shift the threshold based on complexity: simple drops one tier, complex holds higher tier longer
+  const adjustedLeft = complexity === "simple" ? left - 0.2 : complexity === "complex" ? left + 0.2 : left;
+  const clamped = Math.min(1, Math.max(0, adjustedLeft));
+  
+  if (clamped >= 0.6) return { model: "claude-opus-5-5", effort: "medium" };
+  if (clamped >= 0.3) return { model: "claude-sonnet-5-5", effort: "medium" };
+  if (clamped >= 0.1) return { model: "claude-haiku-5-5", effort: "low" };
+  return undefined;
+}
 // Adding a model = adding one entry. Prices are USD per million tokens.
 export const CATALOG: readonly CatalogEntry[] = Object.freeze([
   {
     provider: "anthropic",
     id: "claude-opus-5-5",
+    vision: true,
     maxOutputTokens: 128_000,
     priceUsdPerMTok: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
     pricesCheckedOn: "2026-11-09",
@@ -17,6 +37,7 @@ export const CATALOG: readonly CatalogEntry[] = Object.freeze([
     // Cache writes are 1.25x input (5-minute TTL), cache reads 0.1x input.
     provider: "anthropic",
     id: "claude-sonnet-5-5",
+    vision: true,
     maxOutputTokens: 128_000,
     priceUsdPerMTok: { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 },
     pricesCheckedOn: "2026-11-09",
@@ -24,6 +45,7 @@ export const CATALOG: readonly CatalogEntry[] = Object.freeze([
   {
     provider: "anthropic",
     id: "claude-haiku-5-5",
+    vision: true,
     maxOutputTokens: 128_000,
     priceUsdPerMTok: { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
     longPrompt: { aboveTokens: 100_000, priceUsdPerMTok: { input: 0.5, output: 2.5, cacheRead: 0.05, cacheWrite: 0.625 } },
@@ -68,17 +90,6 @@ export function freeModels(provider: ProviderId): CatalogEntry[] {
 
 /** IMPEX_CLAUDE_MODEL / IMPEX_CLAUDE_EFFORT value that lets IMPEX choose by remaining credit. */
 export const AUTO = "auto";
-
-/**
- * Credit-aware choice (ADR-0015). `left` is the share of today's budget still unspent (1 = untouched).
- * Returns the Claude model and effort to use, or undefined when what is left should be kept: free models only.
- */
-export function autoTier(left: number): { model: string; effort: "low" | "medium" } | undefined {
-  if (left >= 0.6) return { model: "claude-opus-5-5", effort: "medium" };
-  if (left >= 0.3) return { model: "claude-sonnet-5-5", effort: "medium" };
-  if (left >= 0.1) return { model: "claude-haiku-5-5", effort: "low" };
-  return undefined;
-}
 
 export function findModel(provider: ProviderId, id: string): CatalogEntry | undefined {
   return CATALOG.find((m) => m.provider === provider && m.id === id);

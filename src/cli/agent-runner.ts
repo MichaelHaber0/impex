@@ -5,6 +5,7 @@ import type { App } from "../app.ts";
 import { ConfigError } from "../config/index.ts";
 import type { EmailChannel } from "../email/channel.ts";
 import { startHttpServer, type HttpServer } from "../http/server.ts";
+import { runGoals } from "../goals/worker.ts";
 import { runScheduler } from "../scheduler/runner.ts";
 import { runTelegramBot, type TelegramApi } from "../telegram/bot.ts";
 import { startWhatsApp, type WhatsAppOptions, type WhatsAppServer } from "../whatsapp/whatsapp.ts";
@@ -18,6 +19,8 @@ export interface AgentParts {
   /** An interface stopped with an error; the others keep running. */
   onError?: (name: string, e: unknown) => void;
   scheduleEveryMs?: number;
+  /** How often the goal worker looks for a goal that is due (default 15 s). */
+  goalsEveryMs?: number;
 }
 
 const short = (s: string) => (s.length > 60 ? `${s.slice(0, 57)}...` : s);
@@ -76,6 +79,15 @@ export async function startAgent(app: App, parts: AgentParts): Promise<{ running
     running.push(`HTTP API on http://127.0.0.1:${server.port}`);
   }
   const to = wa && parts.whatsapp ? [...parts.whatsapp.allowed][0] : undefined;
+  // How IMPEX reaches Michael unasked (ADR-0020). Telegram registers itself; these two are added here.
+  if (wa && to) {
+    const server = wa;
+    app.notifier.addChannel({ name: "whatsapp", priority: 20, kind: "push", send: (text, { title }) => server.send(to, title ? `${title}\n\n${text}` : text), ask: (req) => server.askApproval(to, req) });
+  }
+  if (parts.email) {
+    const channel = parts.email.channel;
+    app.notifier.addChannel({ name: "email", priority: 40, kind: "push", send: (text, { title }) => channel.notify(title ?? "IMPEX has a message for you", text), ask: (req, context) => channel.ask("IMPEX: approve a step of " + context, req) });
+  }
   if (parts.telegram) {
     // the Telegram bot runs the schedule
   } else if (parts.email) {
@@ -94,9 +106,24 @@ export async function startAgent(app: App, parts: AgentParts): Promise<{ running
       approve: (_job, req) => server.askApproval(to, req),
     }));
     running.push("scheduled tasks (results on WhatsApp)");
+  } else if (http) {
+    // The chat window alone: results wait in its inbox (and reach any channel the notifier has, such as SMS).
+    watch("scheduler", runScheduler(app, app.schedule, {
+      signal: parts.signal, ...sched,
+      deliver: async (job, text) => void (await app.notifier.deliver(text, { title: "Scheduled: " + short(job.objective) })),
+      approve: (job, req) => app.askMichael(req, "scheduled task \"" + short(job.objective) + "\""),
+    }));
+    running.push("scheduled tasks (results in the IMPEX window)");
   } else {
-    app.logger.warn("schedule_not_running", { detail: "no Telegram, email or WhatsApp number to deliver results to" });
-    running.push("scheduled tasks are NOT running (they need Telegram, email or WhatsApp to deliver results)");
+    app.logger.warn("schedule_not_running", { detail: "no Telegram, email, WhatsApp number or IMPEX window to deliver results to" });
+    running.push("scheduled tasks are NOT running (they need Telegram, email, WhatsApp or the IMPEX window to deliver results)");
   }
+  // Background goals (ADR-0020): one work session at a time, whichever interfaces are running.
+  watch("goals", runGoals(app, {
+    signal: parts.signal,
+    ...(parts.goalsEveryMs ? { everyMs: parts.goalsEveryMs } : {}),
+    approve: (goal, req) => app.askMichael(req, "goal \"" + short(goal.title) + "\""),
+  }));
+  running.push("background goals");
   return { running, done: Promise.all(tasks).then(() => {}) };
 }

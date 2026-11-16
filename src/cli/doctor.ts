@@ -1,0 +1,255 @@
+// npm run doctor [-- --offline]
+// Checks the whole setup and says, in plain words, what works, what does not and what to do about it:
+// the configuration, each service behind a key (asked with one small read-only call), the PC, and the data folder.
+// It never prints a key or a token, and it changes nothing.
+import fs from "node:fs";
+import path from "node:path";
+import { parseEnv } from "node:util";
+import { loadEnvFile } from "../config/env-file.ts";
+import { loadStoredKeys } from "../config/keys.ts";
+import { ConfigError, loadConfig, type Config } from "../config/index.ts";
+import { FREE_PROVIDERS, freeProvider, listModels, pickModel, pickModels } from "../models/free-providers.ts";
+
+export interface Finding {
+  level: "ok" | "warn" | "fail" | "info";
+  title: string;
+  detail?: string;
+}
+
+type Fetch = typeof globalThis.fetch;
+const MARK: Record<Finding["level"], string> = { ok: "[ok]  ", warn: "[!]   ", fail: "[x]   ", info: "[i]   " };
+
+// Settings that switch a feature on. A filled-in value on a line that still starts with "#" is the usual slip.
+const SWITCHES = /^(ANTHROPIC_API_KEY|GROQ_API_KEY|TELEGRAM_BOT_TOKEN|IMPEX_TELEGRAM_CHAT_IDS|WHATSAPP_\w+|IMPEX_WHATSAPP_NUMBERS|GMAIL_\w+|TWILIO_\w+|IMPEX_SMS_TO|ELEVENLABS_\w+|IMPEX_CUSTOM_\w+|IMPEX_AUTONOMY|IMPEX_MAX_STEPS)$/;
+
+/** Names of settings that have a real value in .env but sit on a commented-out line (and are not set elsewhere). */
+export function commentedOut(envText: string): string[] {
+  const live = parseEnv(envText.replace(/^﻿/, ""));
+  const found: string[] = [];
+  for (const line of envText.split(/\r?\n/)) {
+    const m = /^\s*#\s*([A-Z][A-Z0-9_]*)\s*=\s*(\S+)/.exec(line);
+    if (!m) continue;
+    const [, name = "", value = ""] = m;
+    // Template lines keep an explanation after "#" or a placeholder; a pasted value has neither.
+    const placeholder = value.startsWith("#") || /^(\.\.\.|<|your|xxx|changeme|auto$|ask$|low$|\d{1,5}$|\d+\.\d+$|\.\/)/i.test(value) || /^(v\d|claude-|openai\/|127\.|whisper|canopylabs|troy$|info$|on$|off$)/i.test(value);
+    if (SWITCHES.test(name) && !placeholder && !live[name]?.trim() && !found.includes(name)) found.push(name);
+  }
+  return found;
+}
+
+async function ask(fetchFn: Fetch, url: string, init: RequestInit = {}): Promise<{ status: number; body: any }> { // eslint-disable-line @typescript-eslint/no-explicit-any
+  const res = await fetchFn(url, { ...init, signal: AbortSignal.timeout(20_000) });
+  const text = await res.text();
+  let body: unknown = text;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    // not JSON
+  }
+  return { status: res.status, body };
+}
+
+const reason = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 160);
+const said = (body: any): string => String(body?.error?.message ?? body?.description ?? body?.message ?? body?.detail?.message ?? "").slice(0, 200); // eslint-disable-line @typescript-eslint/no-explicit-any
+
+/** One small read-only call per configured service. */
+export async function checkServices(config: Config, fetchFn: Fetch = globalThis.fetch): Promise<Finding[]> {
+  const out: Finding[] = [];
+  const s = config.secrets;
+  const run = async (title: string, fn: () => Promise<Finding>) => {
+    try {
+      out.push(await fn());
+    } catch (e) {
+      out.push({ level: "fail", title, detail: `Could not reach the service: ${reason(e)}` });
+    }
+  };
+
+  if (s.anthropicApiKey) {
+    await run("Claude", async () => {
+      const r = await ask(fetchFn, "https://api.anthropic.com/v1/messages", {
+        method: "POST",
+        headers: { "x-api-key": s.anthropicApiKey!, "anthropic-version": "2023-06-01", "content-type": "application/json" },
+        body: JSON.stringify({ model: "claude-haiku-5-5", max_tokens: 1, messages: [{ role: "user", content: "." }] }),
+      });
+      if (r.status === 200) return { level: "ok", title: "Claude answers (the strongest brain IMPEX has, and the one that can see pictures)" };
+      if (/credit balance/i.test(said(r.body)) || r.status === 402) {
+        return { level: "warn", title: "Claude: the account has no credit", detail: "IMPEX is running on the free models only: slower, weaker, and blind to pictures. Add credit at console.anthropic.com > Plans & Billing; nothing else needs changing." };
+      }
+      if (r.status === 401) return { level: "fail", title: "Claude: the key was rejected", detail: "Create a new key at console.anthropic.com and put it in ANTHROPIC_API_KEY." };
+      return { level: "warn", title: `Claude answered HTTP ${r.status}`, detail: said(r.body) };
+    });
+  } else out.push({ level: "info", title: "Claude is not set up (ANTHROPIC_API_KEY)", detail: "Optional, but it is the upgrade that matters most: far better reasoning, and vision." });
+
+  if (s.groqApiKey) {
+    await run("Groq", async () => {
+      const r = await ask(fetchFn, "https://api.groq.com/openai/v1/models", { headers: { authorization: `Bearer ${s.groqApiKey}` } });
+      if (r.status !== 200) return { level: "fail", title: `Groq: ${r.status === 401 ? "the key was rejected" : `HTTP ${r.status}`}`, detail: r.status === 401 ? "Create a new key at console.groq.com and put it in GROQ_API_KEY." : said(r.body) };
+      const ids: string[] = (r.body?.data ?? []).map((m: { id: string }) => m.id);
+      const missing = [config.groq.model, ...(config.voice.enabled ? [config.voice.sttModel] : [])].filter((m) => !ids.includes(m));
+      return missing.length
+        ? { level: "warn", title: "Groq answers, but a model IMPEX is set to use is gone", detail: `Not offered any more: ${missing.join(", ")}. Available: ${ids.slice(0, 12).join(", ")}.` }
+        : { level: "ok", title: `Groq answers (free models, and speech-to-text with ${config.voice.sttModel})` };
+    });
+    if (config.voice.enabled && !(s.elevenLabsApiKey && config.voice.elevenLabsVoiceId)) {
+      await run("Groq voice", async () => {
+        const r = await ask(fetchFn, "https://api.groq.com/openai/v1/audio/speech", {
+          method: "POST",
+          headers: { authorization: `Bearer ${s.groqApiKey}`, "content-type": "application/json" },
+          body: JSON.stringify({ model: config.voice.ttsModel, voice: config.voice.ttsVoice, input: "Ready.", response_format: "wav" }),
+        });
+        if (r.status === 200) return { level: "ok", title: `Studio voice works (${config.voice.ttsModel})` };
+        if (r.body?.error?.code === "model_terms_required") {
+          return { level: "info", title: "Studio voice: the model's terms are not accepted yet", detail: `IMPEX speaks with the browser's and Windows' own voices meanwhile. For the studio voice, accept the terms once at console.groq.com/playground?model=${encodeURIComponent(config.voice.ttsModel)}` };
+        }
+        return { level: "info", title: `Studio voice is not available (HTTP ${r.status})`, detail: `${said(r.body)} IMPEX uses the browser's own voice instead.` };
+      });
+    }
+  } else out.push({ level: "warn", title: "Groq is not set up (GROQ_API_KEY)", detail: "It is free (console.groq.com), keeps IMPEX answering when Claude cannot, and gives it ears." });
+
+  if (config.custom) {
+    await run("Custom model", async () => {
+      const r = await ask(fetchFn, `${config.custom!.baseUrl.replace(/\/+$/, "")}/models`, { headers: s.customApiKey ? { authorization: `Bearer ${s.customApiKey}` } : {} });
+      return r.status === 200
+        ? { level: "ok", title: `${config.custom!.name} answers (${config.custom!.model})` }
+        : { level: "fail", title: `${config.custom!.name}: HTTP ${r.status}`, detail: said(r.body) || "Check IMPEX_CUSTOM_BASE_URL and IMPEX_CUSTOM_API_KEY." };
+    });
+  }
+
+  // The free and open-model providers (ADR-0027): each is asked for its model list.
+  for (const p of config.freeProviders) {
+    const info = freeProvider(p.id)!;
+    await run(info.name, async () => {
+      const ids = await listModels(p.baseUrl, p.apiKey, fetchFn, info.usable);
+      const models = p.model ? [p.model] : pickModels(info, ids);
+      if (p.model && !ids.map((id) => id.replace(/^models\//, "")).includes(p.model)) return { level: "warn", title: `${info.name} answers, but it does not list the model set for it (${p.model})`, detail: `It offers: ${ids.slice(0, 10).join(", ")}` };
+      const how = info.keyless && !p.apiKey ? " (no key needed; used when the others are at their limit)" : "";
+      return models.length ? { level: "ok", title: `${info.name} answers${how}: IMPEX will use ${models.join(", ")}` } : { level: "warn", title: `${info.name} answers, but offers no model IMPEX can use` };
+    });
+  }
+  const unused = FREE_PROVIDERS.filter((p) => p.keyEnv && !config.freeProviders.some((f) => f.id === p.id));
+  if (unused.length) {
+    out.push({
+      level: "info", title: "More free brains you can add (paste the key on the Models page of the window, or put it in .env; IMPEX picks the models itself)",
+      detail: unused.map((p) => `${p.keyEnv}  from ${p.keyUrl}: ${p.free}`).join("\n      "),
+    });
+  }
+  if (!config.freeProviders.some((p) => p.id === "ollama")) {
+    try {
+      const r = await fetchFn("http://127.0.0.1:11434/api/tags", { signal: AbortSignal.timeout(1500) });
+      const names = r.ok ? (((await r.json()) as { models?: Array<{ name: string }> }).models ?? []).map((m) => m.name) : [];
+      const best = pickModel(freeProvider("ollama")!, names);
+      if (best) out.push({ level: "info", title: `Ollama is running on this PC with ${names.length} model${names.length === 1 ? "" : "s"}`, detail: `Add this line to .env to let IMPEX use it:  OLLAMA_MODEL=${best}` });
+    } catch {
+      // not running: nothing to say
+    }
+  }
+
+  if (s.telegramToken) {
+    await run("Telegram", async () => {
+      const r = await ask(fetchFn, `https://api.telegram.org/bot${s.telegramToken}/getMe`);
+      if (r.status !== 200 || !r.body?.ok) return { level: "fail", title: "Telegram: the bot token was rejected", detail: "Get the token again from @BotFather and put it in TELEGRAM_BOT_TOKEN." };
+      return config.telegramChats.length
+        ? { level: "ok", title: `Telegram bot @${r.body.result?.username} is ready: IMPEX can text you there and you can text it` }
+        : { level: "warn", title: `Telegram bot @${r.body.result?.username} works, but IMPEX_TELEGRAM_CHAT_IDS is empty`, detail: "Start IMPEX, message the bot once, and put the chat id it replies with in .env." };
+    });
+  }
+  if (s.whatsapp) {
+    await run("WhatsApp", async () => {
+      const r = await ask(fetchFn, `https://graph.facebook.com/${config.whatsapp.version}/${s.whatsapp!.phoneNumberId}?fields=display_phone_number`, { headers: { authorization: `Bearer ${s.whatsapp!.token}` } });
+      if (r.status !== 200) return { level: "fail", title: `WhatsApp: ${r.status === 401 || r.status === 400 ? "the access token or phone number id was rejected" : `HTTP ${r.status}`}`, detail: said(r.body) };
+      return config.whatsapp.numbers.length
+        ? { level: "ok", title: `WhatsApp number ${r.body?.display_phone_number ?? ""} is ready`, detail: "Receiving messages also needs the public webhook (see the guide); sending works within 24 hours of your last message." }
+        : { level: "warn", title: "WhatsApp works, but IMPEX_WHATSAPP_NUMBERS is empty", detail: "Put your own number there (with country code) so IMPEX knows whom to answer." };
+    });
+  }
+  if (s.twilio && config.sms) {
+    await run("SMS", async () => {
+      const r = await ask(fetchFn, `https://api.twilio.com/2010-04-01/Accounts/${s.twilio!.accountSid}.json`, {
+        headers: { authorization: `Basic ${Buffer.from(`${s.twilio!.accountSid}:${s.twilio!.authToken}`).toString("base64")}` },
+      });
+      return r.status === 200 ? { level: "ok", title: `SMS is ready: IMPEX can text ${config.sms!.to}` } : { level: "fail", title: "SMS: Twilio rejected the account id or token", detail: said(r.body) };
+    });
+  }
+  if (s.elevenLabsApiKey) {
+    await run("ElevenLabs", async () => {
+      const r = await ask(fetchFn, "https://api.elevenlabs.io/v1/user", { headers: { "xi-api-key": s.elevenLabsApiKey! } });
+      if (r.status !== 200) return { level: "fail", title: "ElevenLabs: the key was rejected" };
+      return config.voice.elevenLabsVoiceId ? { level: "ok", title: "ElevenLabs voice is ready" } : { level: "warn", title: "ElevenLabs key works, but ELEVENLABS_VOICE_ID is not set", detail: "Copy a voice id from your ElevenLabs voice library into .env." };
+    });
+  }
+  if (s.gmail) out.push({ level: "info", title: "Gmail is connected (checked when IMPEX starts; npm run test:live reads your profile)" });
+  return out;
+}
+
+/** What can be told without the network. */
+export function checkSetup(config: Config, o: { envText?: string; nodeVersion?: string; platform?: NodeJS.Platform; exists?: (p: string) => boolean } = {}): Finding[] {
+  const out: Finding[] = [];
+  const node = Number((o.nodeVersion ?? process.versions.node).split(".")[0]);
+  out.push(node >= 24 ? { level: "ok", title: `Node.js ${o.nodeVersion ?? process.versions.node}` } : { level: "fail", title: `Node.js ${o.nodeVersion ?? process.versions.node} is too old`, detail: "IMPEX needs Node.js 24 or newer (nodejs.org)." });
+  for (const name of commentedOut(o.envText ?? "")) {
+    out.push({ level: "warn", title: `${name} has a value in .env, but its line starts with "#"`, detail: 'So IMPEX ignores it. Delete the "# " at the start of that line to switch it on.' });
+  }
+  for (const w of config.warnings) if (!/ANTHROPIC_API_KEY not set|GROQ_API_KEY not set/.test(w)) out.push({ level: "warn", title: w });
+  const exists = o.exists ?? fs.existsSync;
+  const windows = (o.platform ?? process.platform) === "win32";
+  if (!config.secrets.apiToken) out.push({ level: "warn", title: "The chat window is not set up (IMPEX_API_TOKEN)", detail: "Run once: npm run setup:desktop" });
+  else out.push({ level: "ok", title: `Chat window: npm run app (or the IMPEX icon) opens http://127.0.0.1:${config.apiPort}/` });
+  if (!windows) out.push({ level: "info", title: "PC control, screen reading and desktop notifications are for Windows" });
+  else if (!config.pcControl) out.push({ level: "info", title: "PC control is off (IMPEX_PC_CONTROL=on switches it on)" });
+  else {
+    const browser = ["Google\\Chrome\\Application\\chrome.exe", "Microsoft\\Edge\\Application\\msedge.exe"].some((tail) => [process.env.ProgramFiles, process.env["ProgramFiles(x86)"], process.env.LOCALAPPDATA].some((root) => root && exists(path.join(root, tail))));
+    out.push({ level: "ok", title: "PC control is on: commands, files, apps, reading and operating windows, keyboard, mouse, speech" });
+    if (!browser) out.push({ level: "warn", title: "Neither Chrome nor Edge was found", detail: "The chat window then opens as an ordinary tab in your default browser; browser control needs Chrome." });
+  }
+  out.push({ level: config.selfImprove ? "ok" : "info", title: config.selfImprove ? "Self-improvement is on: lessons from mistakes, the skill library, reflection" : "Self-improvement is off (IMPEX_SELF_IMPROVE=on switches it on)" });
+  const auto = { ask: "asks before anything that changes something (change it in the window's Settings)", auto: "acts without asking until a task has read outside text", full: "acts without ever asking" }[config.autonomy];
+  out.push({ level: config.autonomy === "full" ? "warn" : "info", title: `Autonomy from .env: ${config.autonomy} - ${auto}` });
+  const reach = [config.secrets.telegramToken && config.telegramChats.length ? "Telegram" : "", config.secrets.whatsapp && config.whatsapp.numbers.length ? "WhatsApp" : "", config.sms ? "SMS" : "", config.secrets.gmail ? "email" : ""].filter(Boolean);
+  out.push(reach.length
+    ? { level: "ok", title: `IMPEX can message your phone on: ${reach.join(", ")}` }
+    : { level: "warn", title: "IMPEX cannot message your phone yet", detail: "Its own messages reach the chat window and a Windows notification only. Telegram is the quickest to set up (guide, step 2)." });
+  try {
+    fs.mkdirSync(config.dataDir, { recursive: true });
+    fs.accessSync(config.dataDir, fs.constants.W_OK);
+    out.push({ level: "ok", title: `Data folder: ${config.dataDir}` });
+  } catch {
+    out.push({ level: "fail", title: `The data folder cannot be written: ${config.dataDir}` });
+  }
+  return out;
+}
+
+export function render(findings: Finding[]): string {
+  return findings.map((f) => `${MARK[f.level]}${f.title}${f.detail ? `\n      ${f.detail}` : ""}`).join("\n");
+}
+
+if (import.meta.main) {
+  process.chdir(path.resolve(import.meta.dirname, "../.."));
+  const envFile = ".env";
+  const envText = fs.existsSync(envFile) ? fs.readFileSync(envFile).toString("utf8").replace(/\u0000/g, "") : "";
+  loadEnvFile(envFile);
+  loadStoredKeys();
+  let config: Config | undefined;
+  try {
+    config = loadConfig(process.env);
+  } catch (e) {
+    console.log(`${MARK.fail}${e instanceof ConfigError ? e.message : String(e)}`);
+    for (const name of commentedOut(envText)) console.log(`${MARK.warn}${name} has a value in .env, but its line starts with "#": delete the "# " to switch it on.`);
+    process.exitCode = 1;
+  }
+  if (config) {
+    const findings = checkSetup(config, { envText });
+    console.log("IMPEX doctor\n\nSetup");
+    console.log(render(findings));
+    if (process.argv.includes("--offline")) console.log("\n(Services were not checked: --offline.)");
+    else {
+      console.log("\nServices (one small read-only call each)");
+      const services = await checkServices(config);
+      console.log(render(services));
+      findings.push(...services);
+    }
+    const bad = findings.filter((f) => f.level === "fail").length;
+    const warn = findings.filter((f) => f.level === "warn").length;
+    console.log(`\n${bad ? `${bad} thing${bad === 1 ? "" : "s"} broken, ` : ""}${warn} thing${warn === 1 ? "" : "s"} to look at. Nothing was changed.`);
+    if (bad) process.exitCode = 1;
+  }
+}
