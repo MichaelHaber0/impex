@@ -90,7 +90,7 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
     fallbackModel: "meta/llama-3.3-70b-instruct",
     prefer: [/qwen.*coder/, /(devstral|codestral)/, /openai\/gpt-oss-120b/, /qwen.*(coder|235b)/, /deepseek.*v\d/, /meta\/llama-4/, /meta\/llama-3\.3-70b-instruct/, /nemotron.*(ultra|super)/, /llama.*70b/],
     avoid: NOT_CHAT,
-    count: 60, vision: false, requestChars: 110_000, maxOutputTokens: 8_192,
+    count: 60, vision: false, requestChars: 110_000, maxOutputTokens: 8_192, timeoutMs: 90_000,
   },
   {
     id: "ollama", name: "Ollama",

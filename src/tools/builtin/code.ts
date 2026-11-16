@@ -435,6 +435,27 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
       const newText = clean(i.new_text);
       if (oldText === newText) throw new Error("old_text and new_text are the same: nothing to change.");
       const count = text.split(oldText).length - 1;
+      if (count === 0 && !i.replace_all) {
+        // Free models often get indentation or trailing spaces slightly wrong. When exactly one block matches with
+        // each line's outer whitespace ignored, edit that block and keep the file's own indentation.
+        const lines = text.split(/\r?\n/);
+        const want = oldText.split(/\r?\n/).map((l) => l.trim());
+        while (want.length && !want[0]) want.shift();
+        while (want.length && !want[want.length - 1]) want.pop();
+        const hits: number[] = [];
+        if (want.length) for (let s = 0; s + want.length <= lines.length && hits.length < 2; s++) if (want.every((w, k) => lines[s + k]!.trim() === w)) hits.push(s);
+        if (hits.length === 1) {
+          guardWrite(file);
+          const s = hits[0]!;
+          const fileIndent = /^\s*/.exec(lines[s]!)![0];
+          const newLines = newText.split(/\r?\n/);
+          const theirIndent = /^\s*/.exec(newLines.find((l) => l.trim()) ?? "")![0];
+          const fixed = newText ? newLines.map((l) => (l.startsWith(theirIndent) ? fileIndent + l.slice(theirIndent.length) : l)) : [];
+          lines.splice(s, want.length, ...fixed);
+          fs.writeFileSync(file, lines.join(eol), "utf8");
+          return `Edited ${file} at line ${s + 1} (matched ignoring indentation).\n${lines.slice(Math.max(0, s - 1), s + Math.min(fixed.length, 10) + 1).map((l, k) => `${Math.max(1, s) + k}| ${l.slice(0, 200)}`).join("\n")}`;
+        }
+      }
       if (count === 0) {
         const first = oldText.split(/\r?\n/).map((l) => l.trim()).find((l) => l.length > 3) ?? "";
         const at = first ? text.split(/\r?\n/).findIndex((l) => l.includes(first)) : -1;

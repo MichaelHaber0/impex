@@ -35,7 +35,7 @@ const OUT_OF_CREDIT = /insufficient[_ ]quota|credit balance|billing|payment requ
 const imageParts = (m: ChatMessage): Part[] => (m.images ?? []).map((i) => ({ type: "image_url", image_url: { url: `data:${i.mediaType};base64,${i.data}` } }));
 
 /** Neutral history as OpenAI chat messages. A tool result cannot carry a picture there, so its pictures follow in a user turn. */
-export function toWire(system: string, messages: ChatMessage[]): WireMessage[] {
+export function toWire(system: string, messages: ChatMessage[], gemini = false): WireMessage[] {
   const out: WireMessage[] = [{ role: "system", content: system }];
   for (const m of messages) {
     if (m.role === "tool") {
@@ -45,7 +45,7 @@ export function toWire(system: string, messages: ChatMessage[]): WireMessage[] {
       out.push(m.toolCalls?.length
         ? {
             role: "assistant", content: m.text || null,
-            tool_calls: m.toolCalls.map((c) => ({ id: c.id, type: "function" as const, function: { name: c.name, arguments: typeof c.input === "string" ? c.input : JSON.stringify(c.input ?? {}) } })),
+            tool_calls: m.toolCalls.map((c) => ({ id: c.id, type: "function" as const, function: { name: c.name, arguments: typeof c.input === "string" ? c.input : JSON.stringify(c.input ?? {}) }, ...(gemini ? { extra_content: (c.extra as object | undefined) ?? { google: { thought_signature: "skip_thought_signature_validator" } } } : {}) })),
           }
         : { role: "assistant", content: m.text });
     } else {
@@ -68,7 +68,7 @@ interface WireResponse {
   model?: string;
   choices?: Array<{
     finish_reason?: string | null;
-    message?: { content?: string | Array<{ text?: string }> | null; tool_calls?: Array<{ id?: string; function?: { name?: string; arguments?: unknown } }> };
+    message?: { content?: string | Array<{ text?: string }> | null; tool_calls?: Array<{ id?: string; function?: { name?: string; arguments?: unknown }; extra_content?: unknown }> };
   }>;
   usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } };
   error?: { message?: unknown; code?: unknown; type?: unknown } | string;
@@ -102,7 +102,7 @@ export class OpenAiCompatProvider implements ProviderAdapter {
     const fitted = fitToBudget(req.system, req.messages, req.tools, Math.min(this.maxHistoryChars, req.budgetChars ?? Infinity));
     const body = {
       model: req.model.id,
-      messages: toWire(req.system, fitted.messages),
+      messages: toWire(req.system, fitted.messages, /generativelanguage.googleapis/.test(this.url)),
       [this.tokenParam]: req.maxTokens,
       ...(fitted.tools.length
         ? { tools: fitted.tools.map((t) => ({ type: "function" as const, function: { name: t.name, description: t.description, parameters: t.inputSchema } })), ...(this.parallelToolCalls ? { parallel_tool_calls: true } : {}) }
@@ -150,7 +150,7 @@ export class OpenAiCompatProvider implements ProviderAdapter {
     const text = typeof content === "string" ? content : Array.isArray(content) ? content.map((p) => p.text ?? "").join("") : "";
     const toolCalls: ToolCall[] = (choice?.message?.tool_calls ?? [])
       .filter((c) => c.function?.name)
-      .map((c, i) => ({ id: c.id || `call_${Date.now().toString(36)}_${i}`, name: c.function!.name!, input: parseArgs(c.function!.arguments) }));
+      .map((c, i) => ({ id: c.id || `call_${Date.now().toString(36)}_${i}`, name: c.function!.name!, input: parseArgs(c.function!.arguments), ...(c.extra_content ? { extra: c.extra_content } : {}) }));
     const finish = String(choice?.finish_reason ?? "stop");
     const stopReason: StopReason = toolCalls.length ? "tool_use" : STOP[finish] ?? "end";
     const cached = data.usage?.prompt_tokens_details?.cached_tokens ?? 0;

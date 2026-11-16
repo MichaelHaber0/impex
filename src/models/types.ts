@@ -27,6 +27,8 @@ export interface ToolCall {
   id: string;
   name: string;
   input: unknown; // parsed JSON; a raw string when the model produced invalid JSON
+  /** Provider data that must go back with the call next turn (Gemini's thought signature). */
+  extra?: unknown;
 }
 
 export interface ChatMessage {
