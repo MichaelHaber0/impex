@@ -1409,7 +1409,7 @@ async function say(text) {
 // ---------------------------------------------------------------- voice: listening
 async function microphone() {
   if (!V.stream) {
-    V.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    V.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1, sampleRate: 48000 } });
     V.ctx = new AudioContext();
     V.analyser = V.ctx.createAnalyser();
     V.analyser.fftSize = 1024;
@@ -1433,7 +1433,7 @@ function level() {
 }
 function startRecording() {
   const mime = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"].find((m) => MediaRecorder.isTypeSupported(m));
-  const rec = new MediaRecorder(V.stream, mime ? { mimeType: mime } : {});
+  const rec = new MediaRecorder(V.stream, { ...(mime ? { mimeType: mime } : {}), audioBitsPerSecond: 96000 });
   const chunks = [];
   rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
   rec.start();
@@ -1478,19 +1478,21 @@ async function listenOnce(o = {}) {
   const started = Date.now();
   let spoke = 0;
   let quiet = 0;
-  let floor = 0.01;
+  // The room's own noise is measured as it goes; speech is what rises clearly above it. Quiet voices count too.
+  let floor = V.floor || 0.008;
   while (V.rec) {
-    await sleep(60);
+    await sleep(50);
     const l = level();
-    const loud = l > Math.max(0.018, floor * 3);
-    if (loud) { spoke += 60; quiet = 0; } else { quiet += 60; floor = floor * 0.95 + l * 0.05; }
+    const loud = l > Math.max(0.011, floor * 2.4);
+    if (loud) { spoke += 50; quiet = 0; } else { quiet += 50; floor = floor * 0.96 + l * 0.04; }
+    V.floor = floor;
     if (o.onLevel) o.onLevel(l);
-    if (spoke > 250 && quiet > (o.pause || 1300)) break; // he finished a sentence
+    if (spoke > 200 && quiet > (o.pause || 1300)) break; // he finished a sentence
     if (!spoke && Date.now() - started > (o.patience || 8000)) break; // nobody spoke
     if (Date.now() - started > 45000) break;
   }
   const blob = await finish();
-  return spoke > 250 ? transcribe(blob) : "";
+  return spoke > 200 ? transcribe(blob) : "";
 }
 
 const mic = $("mic");
@@ -1530,7 +1532,8 @@ function orbState(label, text) {
 function wakeWords() {
   const custom = S.info && S.info.settings.wakeWords;
   // Whisper spells the name its own way now and then.
-  return custom && custom.length ? custom : ["impex", "impacts", "im pex", "m pex", "imp ex"];
+  const heardAs = ["impex", "ampex", "empex", "impax", "impacts", "im pex", "m pex", "imp ex", "in pex"];
+  return [...new Set([...(custom && custom.length ? custom : []), ...heardAs])];
 }
 /** The request after the wake word, or undefined when he was not talking to IMPEX. */
 function afterWake(text) {
@@ -1612,23 +1615,41 @@ if (!token) {
   // window before it may use the microphone, so it starts at once when allowed and otherwise on the first one.
   // Offline wake word: the server listens; the window only asks whether it heard the name.
   let wakeSeen = -1;
+  // "IMPEX" once opens a conversation: after that Michael just talks. Every time his words are caught, the chime
+  // plays. It ends when he says goodbye (or "that's all", "stop listening") or after a minute with nothing said.
+  const BYE = /^\W*(stop listening|goodbye|good bye|bye( impex)?|that is all|that's all|that will be all|thanks,? that's all|go to sleep|we're done|i'm done)\W*$/i;
   const onWake = async () => {
-    if (V.hands || V.speaking || V.wake) return;
+    if (V.hands || V.wake) return;
     beep();
     $("voice").hidden = false;
     V.wake = true;
-    orbState("Listening", "");
+    let lastHeard = Date.now();
     try {
-      const heard = await listenOnce({ pause: 1000, patience: 7000 });
-      V.wake = false;
-      const request = afterWake(heard) ?? heard;
-      $("voice").hidden = true;
-      if (request && request.trim()) { V.talked = (V.talked || 0) + 1; V.lastTalk = Date.now(); queueVoice(request); }
-      else if (V.talked) voiceSummary();
-      // nothing said: the listening view simply closes
-    } catch (e) { V.wake = false; $("voice").hidden = true; toast(e.message, 4000); }
+      while (V.wake && Date.now() - lastHeard < 60000) {
+        if (V.speaking) { orbState("Speaking"); await sleep(200); continue; } // never record IMPEX's own voice
+        orbState("Listening", "");
+        const heard = await listenOnce({ pause: 1300, patience: 12000 });
+        if (!V.wake) break;
+        if (!heard || !heard.trim()) continue;
+        if (V.speaking) continue; // caught the tail of IMPEX's own reply
+        lastHeard = Date.now();
+        if (BYE.test(heard)) { await say("Okay. Talk soon."); break; }
+        const request = afterWake(heard) ?? heard;
+        if (!request.trim()) { beep(); continue; } // just the name again: still here
+        beep(); // got it
+        orbState("Working", request);
+        V.talked = (V.talked || 0) + 1;
+        V.lastTalk = Date.now();
+        queueVoice(request);
+      }
+    } catch (e) { toast(e.message, 4000); }
+    V.wake = false;
+    $("voice").hidden = true;
     orbState();
+    if (V.talked) setTimeout(() => { if (!V.wake) voiceSummary(); }, 4000);
   };
+  // The close button ends the conversation too.
+  $("voice-close").addEventListener("click", () => { V.wake = false; if (V.rec) { try { V.rec.stop(); } catch { /* stopped */ } V.rec = null; } });
   setInterval(async () => {
     if (!S.info || S.info.settings.alwaysListen !== true) return;
     try {

@@ -44,7 +44,7 @@ test("doctor: each service is asked once and the answer is put in plain words", 
   const fetchFn = (async (url: string) => {
     urls.push(url);
     if (url.includes("anthropic.com")) return json({ error: { type: "invalid_request_error", message: "Your credit balance is too low to access the Anthropic API." } }, 400);
-    if (url.endsWith("/models")) return json({ data: [{ id: "openai/gpt-oss-120b" }, { id: "whisper-large-v3-turbo" }] });
+    if (url.endsWith("/models")) return json({ data: [{ id: "openai/gpt-oss-120b" }, { id: "whisper-large-v3-turbo" }, { id: "whisper-large-v3" }] });
     if (url.includes("/audio/speech")) return json({ error: { message: "requires terms acceptance", code: "model_terms_required" } }, 400);
     if (url.includes("api.telegram.org")) return json({ ok: true, result: { username: "impex_bot" } });
     return json({}, 404);
@@ -52,7 +52,7 @@ test("doctor: each service is asked once and the answer is put in plain words", 
   const config = testConfig({ TELEGRAM_BOT_TOKEN: "123456:SECRETTOKEN", IMPEX_TELEGRAM_CHAT_IDS: "111" });
   const out = render(await checkServices(config, fetchFn));
   assert.match(out, /\[!\] {3}Claude: the account has no credit/);
-  assert.match(out, /\[ok\] {2}Groq answers \(free models, and speech-to-text with whisper-large-v3-turbo\)/);
+  assert.match(out, /\[ok\] {2}Groq answers \(free models, and speech-to-text with whisper-large-v3\)/);
   assert.match(out, /Studio voice: the model's terms are not accepted yet/);
   assert.match(out, /\[ok\] {2}Telegram bot @impex_bot is ready/);
   assert.equal(out.includes("SECRETTOKEN"), false);

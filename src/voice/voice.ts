@@ -121,7 +121,10 @@ export function createVoice(o: VoiceOptions): Voice {
       form.append("file", new Blob([new Uint8Array(audio)], { type }), `speech.${EXT[type] ?? "webm"}`);
       form.append("model", o.sttModel);
       form.append("response_format", "json");
-      form.append("prompt", "IMPEX"); // spelling hint for the one word Whisper cannot know
+      // Spelling hints for names Whisper cannot know, and English so it never guesses another language.
+      form.append("prompt", "IMPEX, Michael. Gmail, Google Drive, Google Calendar, Telegram, WhatsApp, Spotify, GitHub, Oracle, Claude, ChatGPT.");
+      form.append("language", "en");
+      form.append("temperature", "0");
       let res: Response;
       try {
         res = await fetchFn("https://api.groq.com/openai/v1/audio/transcriptions", {

@@ -255,7 +255,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const goalRounds = read("IMPEX_GOAL_ROUNDS", 10);
   const goalBudget = read("IMPEX_GOAL_BUDGET_USD", 2);
   const voiceOn = read("IMPEX_VOICE", "on") === "on";
-  const sttModel = read("IMPEX_STT_MODEL", "whisper-large-v3-turbo");
+  const sttModel = read("IMPEX_STT_MODEL", "whisper-large-v3");
   const ttsModel = read("IMPEX_TTS_MODEL", "canopylabs/orpheus-v1-english");
   const ttsVoice = read("IMPEX_TTS_VOICE", "troy");
   const elevenLabsApiKey = cleanKey(env.ELEVENLABS_API_KEY);
