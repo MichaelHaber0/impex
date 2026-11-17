@@ -18,6 +18,8 @@ export interface WhatsAppApi {
   getMedia?(id: string): Promise<{ data: Buffer; mime: string }>;
   /** Send a picture or document from this computer. */
   sendFile?(to: string, file: string, caption?: string): Promise<void>;
+  /** A voice call (ADR-0053): pre_accept / accept with IMPEX's SDP answer, reject or terminate. */
+  callAction?(callId: string, action: "pre_accept" | "accept" | "reject" | "terminate", sdp?: string): Promise<void>;
 }
 
 export function createWhatsAppApi(o: { token: string; phoneNumberId: string; version: string; fetch?: typeof globalThis.fetch }): WhatsAppApi {
@@ -59,6 +61,13 @@ export function createWhatsAppApi(o: { token: string; phoneNumberId: string; ver
         body: JSON.stringify({ messaging_product: "whatsapp", to, type: image ? "image" : "document", [image ? "image" : "document"]: media }),
       });
       await check(res, "file send");
+    },
+    async callAction(callId, action, sdp) {
+      const res = await fetchFn(`${graph}/${encodeURIComponent(o.phoneNumberId)}/calls`, {
+        method: "POST", headers: { ...auth, "content-type": "application/json" },
+        body: JSON.stringify({ messaging_product: "whatsapp", call_id: callId, action, ...(sdp ? { session: { sdp_type: "answer", sdp } } : {}) }),
+      });
+      await check(res, `call ${action}`);
     },
     async sendText(to, text) {
       let res: Response;
@@ -113,7 +122,8 @@ function sameText(a: string, b: string): boolean {
 
 interface WaMedia { id?: string; mime_type?: string; caption?: string; filename?: string }
 interface WaMessage { from?: string; id?: string; type?: string; text?: { body?: string }; image?: WaMedia; document?: WaMedia; audio?: WaMedia; video?: WaMedia }
-interface WaPayload { entry?: Array<{ changes?: Array<{ value?: { metadata?: { phone_number_id?: string }; messages?: WaMessage[] } }> }> }
+interface WaCall { id?: string; from?: string; event?: string; direction?: string; session?: { sdp?: string; sdp_type?: string } }
+interface WaPayload { entry?: Array<{ changes?: Array<{ value?: { metadata?: { phone_number_id?: string }; messages?: WaMessage[]; calls?: WaCall[] } }> }> }
 
 export async function startWhatsApp(app: App, opts: WhatsAppOptions): Promise<WhatsAppServer> {
   const hub = createChatHub<string>(app, {
@@ -144,6 +154,44 @@ export async function startWhatsApp(app: App, opts: WhatsAppOptions): Promise<Wh
       await hub.send(from, "I could not get that file. Please try again.");
     }
   }
+  // Voice calls (ADR-0053): the call agent (data/kokoro/callagent.py) answers live; Michael's number only.
+  const callPort = Number(process.env.IMPEX_CALL_PORT) || 7792;
+  const fsx = await import("node:fs");
+  const callPy = path.join(app.config.dataDir, "kokoro", "venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
+  const callScript = path.join(app.config.dataDir, "kokoro", "callagent.py");
+  if (opts.api.callAction && fsx.existsSync(callPy) && fsx.existsSync(callScript) && process.env.NODE_ENV !== "test") {
+    const { spawn } = await import("node:child_process");
+    const agent = spawn(callPy, [callScript], { stdio: "ignore", env: { ...process.env, IMPEX_CALL_PORT: String(callPort) } });
+    agent.on("error", (e) => app.logger.warn("call_agent_failed", { detail: e.message }));
+    opts.signal.addEventListener("abort", () => agent.kill(), { once: true });
+  }
+  const answered = new Set<string>();
+  async function onCall(c: WaCall): Promise<void> {
+    if (!c.id || !opts.api.callAction) return;
+    try {
+      if (c.event === "connect" && c.direction === "USER_INITIATED") {
+        if (answered.has(c.id)) return;
+        answered.add(c.id);
+        if (!c.from || !opts.allowed.has(c.from)) {
+          app.logger.warn("whatsapp_call_stranger", {});
+          return void (await opts.api.callAction(c.id, "reject"));
+        }
+        const res = await fetch(`http://127.0.0.1:${callPort}/offer`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ call_id: c.id, sdp: c.session?.sdp ?? "" }), signal: AbortSignal.timeout(20_000) });
+        if (!res.ok) throw new Error(`call agent answered HTTP ${res.status}`);
+        const { sdp } = (await res.json()) as { sdp: string };
+        await opts.api.callAction(c.id, "pre_accept", sdp);
+        await opts.api.callAction(c.id, "accept", sdp);
+        app.logger.info("whatsapp_call_answered", {});
+      } else if (c.event === "terminate") {
+        answered.delete(c.id);
+        await fetch(`http://127.0.0.1:${callPort}/hangup`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ call_id: c.id }) }).catch(() => {});
+        app.logger.info("whatsapp_call_ended", {});
+      }
+    } catch (e) {
+      app.logger.warn("whatsapp_call_failed", { detail: e instanceof Error ? e.message : String(e) });
+      await opts.api.callAction(c.id, "terminate").catch(() => {});
+    }
+  }
   const seen = new Set<string>(); // Meta redelivers webhooks; handle each message id once
 
   function handle(payload: WaPayload): void {
@@ -151,6 +199,7 @@ export async function startWhatsApp(app: App, opts: WhatsAppOptions): Promise<Wh
       for (const change of entry.changes ?? []) {
         const value = change.value;
         if (value?.metadata?.phone_number_id !== opts.phoneNumberId) continue; // another number on the same app
+        for (const c of value.calls ?? []) void onCall(c);
         for (const m of value.messages ?? []) {
           if (!m.id || !m.from || seen.has(m.id)) continue;
           seen.add(m.id);
