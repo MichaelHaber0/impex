@@ -17,6 +17,7 @@
 //   POST /v1/voice/transcribe     (audio body) -> { text }      POST /v1/voice/speak {text} -> audio
 // Binds to 127.0.0.1. Without `interactive: true` there is no approval channel: consequential actions are denied.
 import http from "node:http";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { timingSafeEqual } from "node:crypto";
@@ -132,6 +133,18 @@ const page = (title: string, text: string) =>
   `<body style="margin:0;display:grid;place-items:center;height:100vh;background:#f5f4ef;color:#1f1e1c;font:16px/1.5 system-ui,sans-serif">` +
   `<div style="text-align:center;max-width:420px;padding:24px"><h1 style="font-weight:600;font-size:22px">${title}</h1><p>${text}</p><p style="color:#77746c">You can close this tab and go back to IMPEX.</p></div>`;
 const esc = (s: string) => s.replace(/[<>&"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+let loginFails: number[] = [];
+/** Email and password against IMPEX_LOGIN_EMAIL and IMPEX_LOGIN_HASH ("scrypt$salt$hash", base64url). */
+export function checkLogin(email: string, password: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  const want = (env.IMPEX_LOGIN_EMAIL ?? "").trim().toLowerCase();
+  const [kind, salt, hash] = (env.IMPEX_LOGIN_HASH ?? "").trim().split("$");
+  if (!want || kind !== "scrypt" || !salt || !hash || !password) return false;
+  const got = crypto.scryptSync(password, Buffer.from(salt, "base64url"), 32);
+  const expected = Buffer.from(hash, "base64url");
+  const emailOk = email.trim().toLowerCase() === want;
+  return got.length === expected.length && crypto.timingSafeEqual(got, expected) && emailOk;
+}
 
 export async function startHttpServer(app: App, opts: { token: string; port: number; host?: string; approvalTimeoutMs?: number; wallpaper?: string }): Promise<HttpServer> {
   if (opts.token.length < 24) throw new Error("IMPEX_API_TOKEN must be at least 24 characters.");
@@ -259,6 +272,21 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         return void res.end(page(r.ok ? "Connected" : "Not connected", esc(r.message)));
       }
       if (!route.startsWith("/v1/")) return send(res, 404, { error: "Not found." });
+
+      // Sign-in (ADR-0046): Michael's email and password, checked against a scrypt hash in .env, hand this browser
+      // the API key once; it is remembered there. Five wrong tries lock sign-in for 15 minutes.
+      if (route === "/v1/login" && req.method === "POST") {
+        loginFails = loginFails.filter((t) => now() - t < 15 * 60_000);
+        if (loginFails.length >= 5) return send(res, 429, { error: "Too many wrong tries. Wait 15 minutes and try again." });
+        let body: { email?: unknown; password?: unknown } = {};
+        try {
+          body = JSON.parse((await readBody(req, 4096)).toString("utf8")) as typeof body;
+        } catch { /* empty */ }
+        if (checkLogin(String(body.email ?? ""), String(body.password ?? ""))) return send(res, 200, { token: opts.token });
+        loginFails.push(now());
+        await new Promise((r) => setTimeout(r, 800));
+        return send(res, 401, { error: process.env.IMPEX_LOGIN_HASH ? "Wrong email or password." : "Sign-in with a password is not set up on this IMPEX." });
+      }
 
       const auth = req.headers.authorization ?? "";
       if (!auth.startsWith("Bearer ") || !sameToken(auth.slice(7), opts.token)) {

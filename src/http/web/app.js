@@ -21,6 +21,39 @@ if (fromHash) {
   history.replaceState(null, "", location.pathname);
 }
 const token = store.get("impex.token");
+// No key on this browser (the phone, a new PC browser): sign in once with email and password.
+function signInPage(note) {
+  store.set("impex.token", null);
+  const wrap = document.createElement("div");
+  wrap.className = "login";
+  wrap.innerHTML = `<form class="login-card" autocomplete="on">
+    <img src="/icon-512.png" alt="" width="72" height="72">
+    <h1>Sign in to IMPEX</h1>
+    <p class="login-note"></p>
+    <input id="login-email" name="email" type="email" autocomplete="username" placeholder="Email" required>
+    <input id="login-pass" name="password" type="password" autocomplete="current-password" placeholder="Password" required>
+    <button type="submit">Sign in</button>
+  </form>`;
+  wrap.querySelector(".login-note").textContent = note || "This device will stay signed in.";
+  wrap.querySelector("form").onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = wrap.querySelector("button");
+    btn.disabled = true;
+    try {
+      const res = await fetch("/v1/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: $("login-email").value, password: $("login-pass").value }) });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.token) throw new Error(data.error || "Could not sign in.");
+      store.set("impex.token", data.token);
+      location.reload();
+    } catch (err) {
+      wrap.querySelector(".login-note").textContent = err.message;
+      btn.disabled = false;
+    }
+  };
+  document.body.appendChild(wrap);
+  setTimeout(() => $("login-email").focus(), 50);
+}
+if (!token) { if (document.readyState === "loading") addEventListener("DOMContentLoaded", () => signInPage(), { once: true }); else signInPage(); }
 
 const S = {
   session: store.get("impex.session"),
@@ -695,6 +728,7 @@ async function refreshState() {
   } catch (e) {
     $("status-dot").className = "dot bad";
     $("status-text").textContent = e.status === 401 ? "Not signed in" : "IMPEX is not running";
+    if (e.status === 401 && !document.querySelector(".login")) signInPage("Please sign in again.");
     return;
   }
   const i = S.info;

@@ -716,3 +716,13 @@ details.trace summary:hover { color: var(--text); }
 :root[data-skin="glass"] { --serif: "Space Grotesk", "Segoe UI", system-ui, sans-serif; --sans: "Space Grotesk", "Segoe UI", system-ui, sans-serif; }
 :root[data-skin="glass"] body, :root[data-skin="glass"] button, :root[data-skin="glass"] textarea, :root[data-skin="glass"] input, :root[data-skin="glass"] select { font-family: var(--sans); }
 :root[data-skin="glass"] #greeting { font-weight: 400; letter-spacing: -.035em; }
+
+/* Sign-in (ADR-0046) */
+.login { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: max(16px, env(safe-area-inset-top)) 16px; background: var(--bg); }
+.login-card { width: min(360px, 100%); display: grid; gap: 12px; justify-items: center; text-align: center; padding: 32px 24px; border-radius: 22px; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 24px 60px -24px rgba(0, 0, 0, .35); }
+.login-card img { border-radius: 18px; }
+.login-card h1 { margin: 4px 0 0; font: 600 22px "Space Grotesk", system-ui, sans-serif; }
+.login-note { margin: 0 0 4px; color: var(--muted, #888); font-size: 14px; min-height: 1.3em; }
+.login-card input { width: 100%; font: inherit; font-size: 16px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line-2, #ccc); background: var(--bg); color: var(--text, inherit); }
+.login-card button { width: 100%; font: inherit; font-size: 16px; font-weight: 600; padding: 12px; border: 0; border-radius: 12px; background: var(--accent); color: var(--accent-ink); cursor: pointer; }
+.login-card button:disabled { opacity: .6; }
