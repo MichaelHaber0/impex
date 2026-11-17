@@ -31,6 +31,16 @@ export function encryptPayload(payload: Buffer, sub: PushSubscription): Buffer {
   return Buffer.concat([salt, rs, Buffer.from([asPublic.length]), asPublic, body]);
 }
 
+/** A banner that reads well on a lock screen: a short title with a fitting symbol, plain text, no markdown. */
+export function banner(title: string, body: string): { title: string; body: string } {
+  const plain = body
+    .replace(/\*\*|__|`/g, "").replace(/^#+\s*/gm, "").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/^\s*[-*•]\s+/gm, "• ").replace(/\n{2,}/g, "\n").trim();
+  const t = title.replace(/^IMPEX:?\s*/i, "").trim() || "IMPEX";
+  const icon = /starting soon|meeting|calendar/i.test(t) ? "📅" : /remind/i.test(t) ? "⏰" : /needs you|approve/i.test(t) ? "👋" : /brief|morning/i.test(t + plain.slice(0, 40)) ? "☀️" : /replied/i.test(t) ? "💬" : /fail|error|alert/i.test(t) ? "⚠️" : "✨";
+  return { title: `${icon} ${t}`.slice(0, 60), body: plain.length > 220 ? `${plain.slice(0, 217).trimEnd()}…` : plain };
+}
+
 export interface WebPush {
   publicKey: string;
   subscribe(sub: PushSubscription): void;
@@ -70,7 +80,7 @@ export function createWebPush(o: { file: string; fetch?: typeof globalThis.fetch
   }
 
   async function send(title: string, body: string) {
-    const payload = Buffer.from(JSON.stringify({ title: title.slice(0, 120), body: body.slice(0, 1500) }));
+    const payload = Buffer.from(JSON.stringify(banner(title, body)));
     let sent = 0, failed = 0;
     for (const sub of [...data.subs]) {
       try {

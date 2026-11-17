@@ -101,6 +101,8 @@ const STATIC: Record<string, { file: string; type: string }> = {
   "/console": { file: "console.html", type: "text/html; charset=utf-8" },
   "/sw.js": { file: "sw.js", type: "text/javascript; charset=utf-8" },
   "/icon-180.png": { file: "icon-180.png", type: "image/png" },
+  "/apple-touch-icon.png": { file: "icon-180.png", type: "image/png" }, // where iOS looks by default
+  "/apple-touch-icon-precomposed.png": { file: "icon-180.png", type: "image/png" },
   "/icon-512.png": { file: "icon-512.png", type: "image/png" },
   "/font.woff2": { file: "font.woff2", type: "font/woff2" }, // Space Grotesk (SIL Open Font License), served locally
   "/manifest.webmanifest": { file: "manifest.webmanifest", type: "application/manifest+json" },
