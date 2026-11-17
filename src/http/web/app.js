@@ -1764,8 +1764,13 @@ if (!token) {
     } finally { earOn = false; }
   };
   const startEar = () => { if (!S.wakeOffline) ear(); };
-  for (const ev of ["pointerdown", "keydown", "touchend"]) addEventListener(ev, startEar, { passive: true });
-  setTimeout(() => { if (!S.wakeOffline && navigator.userActivation && navigator.userActivation.hasBeenActive) ear(); }, 2500);
+  // An iPhone forgets a web app's microphone permission every time the app is opened (an iOS rule no page can
+  // change), so there IMPEX never touches the microphone on its own: only the voice button starts listening,
+  // and the question appears only when Michael wants to talk.
+  const iPhone = /iPhone|iPad|iPod/.test(navigator.userAgent);
+  if (iPhone) $("handsfree").addEventListener("click", startEar);
+  else for (const ev of ["pointerdown", "keydown", "touchend"]) addEventListener(ev, startEar, { passive: true });
+  if (!iPhone) setTimeout(() => { if (!S.wakeOffline && navigator.userActivation && navigator.userActivation.hasBeenActive) ear(); }, 2500);
   const autoListen = async () => {
     return; // only the offline wake word opens listening now (say IMPEX); the browser never records by itself
     if (S.wakeOffline) return; // the server listens offline; no recording here

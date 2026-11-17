@@ -36,7 +36,7 @@ export function banner(title: string, body: string): { title: string; body: stri
   const plain = body
     .replace(/\*\*|__|`/g, "").replace(/^#+\s*/gm, "").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
     .replace(/^\s*[-*•]\s+/gm, "• ").replace(/\n{2,}/g, "\n").trim();
-  const t = title.replace(/^IMPEX:?\s*/i, "").trim() || "IMPEX";
+  const t = title.replace(/^IMPEX:\s*/i, "").trim() || "IMPEX";
   const icon = /starting soon|meeting|calendar/i.test(t) ? "📅" : /remind/i.test(t) ? "⏰" : /needs you|approve/i.test(t) ? "👋" : /brief|morning/i.test(t + plain.slice(0, 40)) ? "☀️" : /replied/i.test(t) ? "💬" : /fail|error|alert/i.test(t) ? "⚠️" : "✨";
   return { title: `${icon} ${t}`.slice(0, 60), body: plain.length > 220 ? `${plain.slice(0, 217).trimEnd()}…` : plain };
 }
