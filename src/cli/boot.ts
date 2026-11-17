@@ -115,6 +115,8 @@ function wireSelfRestart(a: App, self: NonNullable<App["self"]>, port: number | 
  * Everything still needs the API token; the link carries it after "#", which is never sent to any server.
  */
 function startTunnel(a: App, port: number): void {
+  // A fixed public address (IMPEX_PUBLIC_URL, e.g. https://theimpex.duckdns.org) makes the quick tunnel pointless.
+  if (process.env.IMPEX_PUBLIC_URL?.trim()) return;
   const child = spawn("cloudflared", ["tunnel", "--no-autoupdate", "--url", `http://127.0.0.1:${port}`], { stdio: ["ignore", "ignore", "pipe"], env: childEnv() });
   child.on("error", (e) => a.logger.warn("tunnel_failed", { detail: e.message }));
   let sent = false;

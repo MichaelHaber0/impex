@@ -679,15 +679,25 @@ async function pollInbox() {
   for (;;) {
     if (token) {
       try {
+        const first = store.get("impex.inbox") === null;
         const { items, latest } = await api("/v1/inbox?after=" + S.inboxSeen);
         if (latest < S.inboxSeen) S.inboxSeen = 0; // a fresh data folder
-        for (const item of items) {
+        if (first) {
+          S.inboxSeen = Math.max(S.inboxSeen, latest || 0, ...items.map((i) => i.id));
+          store.set("impex.inbox", String(S.inboxSeen));
+          await sleep(4000);
+          continue;
+        }
+        const opening = !S.inboxPolled;
+        S.inboxPolled = true;
+        for (const item of items.slice(-3)) {
           S.inboxSeen = Math.max(S.inboxSeen, item.id);
           const view = addAssistant({ working: false, tag: item.title || (item.kind === "alert" ? "Alert from IMPEX" : "IMPEX, on its own") });
           await view.finish({ text: item.text }, { instant: false });
           if (S.view !== "chat" || document.hidden) toast(clip((item.title ? item.title + ": " : "") + item.text.replace(/\s+/g, " "), 120), 6000);
-          if (S.info && S.info.settings.speakReplies) say(item.text);
+          if (!opening && S.info && S.info.settings.speakReplies) say(item.text);
         }
+        for (const item of items) S.inboxSeen = Math.max(S.inboxSeen, item.id);
         store.set("impex.inbox", String(S.inboxSeen));
       } catch { /* IMPEX is restarting */ }
     }
@@ -1408,6 +1418,7 @@ async function say(text) {
 
 // ---------------------------------------------------------------- voice: listening
 async function microphone() {
+  if (V.stream && V.stream.getAudioTracks().every((t) => t.readyState === "ended")) { V.stream = null; if (V.ctx) V.ctx.close().catch(() => {}); V.ctx = V.analyser = null; }
   if (!V.stream) {
     V.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1, sampleRate: 48000 } });
     V.ctx = new AudioContext();
@@ -1506,7 +1517,7 @@ mic.addEventListener("click", async () => {
     const text = await listenOnce();
     $("hint").textContent = "";
     mic.classList.remove("is-rec");
-    if (!V.hands) releaseMicrophone();
+    // the microphone stays open for the next time (asked once)
     if (text) sendMessage(text, { spoken: true });
     else toast("I did not catch anything");
   } catch (e) {
@@ -1589,7 +1600,6 @@ async function handsFree() {
 function stopHandsFree() {
   V.hands = false;
   if (V.rec) { try { V.rec.stop(); } catch { /* already stopped */ } V.rec = null; }
-  releaseMicrophone();
   stopSpeaking();
   $("voice").hidden = true;
   $("handsfree").classList.remove("is-on");
@@ -1673,7 +1683,7 @@ if (!token) {
       while (true) {
         const idle = !S.info || S.info.settings.alwaysListen !== true || S.wakeOffline || document.hidden || V.wake || V.hands || V.speaking || S.busy;
         if (idle) {
-          if (document.hidden && V.stream && !V.wake) releaseMicrophone(); // never keep the mic when not on screen
+          // the microphone stays granted while IMPEX is open, so the phone does not ask again
           await sleep(700);
           continue;
         }
