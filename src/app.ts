@@ -64,6 +64,7 @@ import { createNotifier, type Notifier } from "./notify/notifier.ts";
 import { createApprovalDesk, type ApprovalDesk } from "./notify/approvals.ts";
 import { createSmsChannel } from "./notify/sms.ts";
 import { createNtfyChannel } from "./notify/ntfy.ts";
+import { createWebPush, type WebPush } from "./notify/webpush.ts";
 import { NOTIFY_TOOL, notifyTools } from "./notify/tools.ts";
 import { createVoice, type Voice } from "./voice/voice.ts";
 import { createConnections, type Connections } from "./connections/manager.ts";
@@ -120,6 +121,8 @@ export interface App {
   inbox: Inbox;
   /** Reaches Michael without being asked: the inbox plus whatever channels are running. */
   notifier: Notifier;
+  /** Browser notifications on the PC and the iPhone app (ADR-0045). */
+  webPush: WebPush;
   /** Questions waiting for Michael in the chat window. */
   approvals: ApprovalDesk;
   /** Ask Michael to approve an action of background work (a goal, a schedule): on his phone when a channel can ask, else in the chat window. */
@@ -421,6 +424,15 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   if (config.sms && config.secrets.twilio) {
     notifier.addChannel(createSmsChannel({ ...config.secrets.twilio, ...config.sms, ...(overrides.fetch ? { fetch: overrides.fetch } : {}) }));
   }
+  const webPush = createWebPush({ file: path.join(config.dataDir, "push.json"), ...(overrides.fetch ? { fetch: overrides.fetch } : {}), warn: (event, detail) => logger.warn(event, { detail }), onChange: () => pushOn() });
+  // The channel exists once a device has turned notifications on.
+  let pushChannel = false;
+  function pushOn() {
+    if (pushChannel || !webPush.count()) return;
+    pushChannel = true;
+    notifier.addChannel(webPush.channel());
+  }
+  pushOn();
   if (config.ntfyTopic) notifier.addChannel(createNtfyChannel({ topic: config.ntfyTopic, ...(overrides.fetch ? { fetch: overrides.fetch } : {}) }));
   const approvals = createApprovalDesk({ now });
   const askMichael = (req: ApprovalRequest, context: string): Promise<boolean> => {
@@ -663,7 +675,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const closers: Array<() => void> = [() => connections.close()];
   const app: App = {
     config, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, goals, tools, modelPlan, grants,
-    get providers() { return registry.ids(); }, inbox, notifier, approvals, askMichael, settings, autonomy, voice, connections,
+    get providers() { return registry.ids(); }, inbox, notifier, webPush, approvals, askMichael, settings, autonomy, voice, connections,
     ...(gmail ? { gmail } : {}),
     ...(customTools ? { customTools } : {}),
     ledger,

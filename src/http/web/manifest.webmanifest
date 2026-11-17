@@ -1,19 +1,32 @@
 {
  "name": "IMPEX",
  "short_name": "IMPEX",
- "description": "You dream. IMPEX builds.",
+ "description": "Michael's personal agent.",
+ "id": "/",
  "start_url": "/",
  "scope": "/",
  "display": "standalone",
- "orientation": "portrait",
- "background_color": "#f5f1ea",
- "theme_color": "#d97757",
+ "orientation": "any",
+ "background_color": "#0b0a0a",
+ "theme_color": "#0b0a0a",
  "icons": [
+  {
+   "src": "/icon-512.png",
+   "sizes": "512x512",
+   "type": "image/png",
+   "purpose": "any"
+  },
+  {
+   "src": "/icon-180.png",
+   "sizes": "180x180",
+   "type": "image/png",
+   "purpose": "any"
+  },
   {
    "src": "/icon.svg",
    "sizes": "any",
    "type": "image/svg+xml",
-   "purpose": "any maskable"
+   "purpose": "any"
   }
  ]
 }

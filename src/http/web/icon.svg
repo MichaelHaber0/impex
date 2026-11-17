@@ -1,12 +1,39 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
-    <radialGradient id="g" cx="35%" cy="30%" r="80%">
-      <stop offset="0" stop-color="#fff3a3"/>
-      <stop offset=".45" stop-color="#f5d300"/>
-      <stop offset="1" stop-color="#8a7a00"/>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#22201e"/>
+      <stop offset="1" stop-color="#0b0a0a"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#d97757" stop-opacity=".55"/>
+      <stop offset=".6" stop-color="#d97757" stop-opacity=".12"/>
+      <stop offset="1" stop-color="#d97757" stop-opacity="0"/>
     </radialGradient>
+    <radialGradient id="orb" cx="36%" cy="30%" r="78%">
+      <stop offset="0" stop-color="#fff1e8"/>
+      <stop offset=".28" stop-color="#f4b79c"/>
+      <stop offset=".62" stop-color="#d97757"/>
+      <stop offset="1" stop-color="#6e2c18"/>
+    </radialGradient>
+    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#fff" stop-opacity=".05"/>
+      <stop offset=".5" stop-color="#fff" stop-opacity=".85"/>
+      <stop offset="1" stop-color="#fff" stop-opacity=".05"/>
+    </linearGradient>
+    <clipPath id="front"><rect x="0" y="256" width="512" height="256"/></clipPath>
   </defs>
-  <rect width="64" height="64" rx="16" fill="#1c1b19"/>
-  <circle cx="32" cy="32" r="17" fill="url(#g)"/>
-  <circle cx="32" cy="32" r="23.5" fill="none" stroke="#f5d300" stroke-opacity=".5" stroke-width="1.5" stroke-dasharray="3 6"/>
+  <rect width="512" height="512" rx="114" fill="url(#tile)"/>
+  <circle cx="256" cy="256" r="220" fill="url(#glow)"/>
+  <!-- the orbit behind the sphere -->
+  <ellipse cx="256" cy="256" rx="196" ry="58" fill="none" stroke="url(#ring)" stroke-width="10" transform="rotate(-22 256 256)" opacity=".55"/>
+  <circle cx="256" cy="256" r="118" fill="url(#orb)"/>
+  <ellipse cx="222" cy="206" rx="44" ry="26" fill="#fff" opacity=".35" transform="rotate(-28 222 206)"/>
+  <!-- the orbit in front of the sphere, with its satellite -->
+  <g transform="rotate(-22 256 256)">
+    <g clip-path="url(#front)">
+      <ellipse cx="256" cy="256" rx="196" ry="58" fill="none" stroke="url(#ring)" stroke-width="10"/>
+    </g>
+  </g>
+  <circle cx="408" cy="192" r="15" fill="#fff"/>
+  <circle cx="408" cy="192" r="28" fill="#fff" opacity=".18"/>
 </svg>

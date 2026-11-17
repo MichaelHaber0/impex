@@ -98,6 +98,9 @@ const STATIC: Record<string, { file: string; type: string }> = {
   "/app.js": { file: "app.js", type: "text/javascript; charset=utf-8" },
   "/icon.svg": { file: "icon.svg", type: "image/svg+xml" },
   "/console": { file: "console.html", type: "text/html; charset=utf-8" },
+  "/sw.js": { file: "sw.js", type: "text/javascript; charset=utf-8" },
+  "/icon-180.png": { file: "icon-180.png", type: "image/png" },
+  "/icon-512.png": { file: "icon-512.png", type: "image/png" },
   "/font.woff2": { file: "font.woff2", type: "font/woff2" }, // Space Grotesk (SIL Open Font License), served locally
   "/manifest.webmanifest": { file: "manifest.webmanifest", type: "application/manifest+json" },
 };
@@ -306,6 +309,20 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         }
       }
       if (route === "/v1/sessions" && get) return send(res, 200, { sessions: app.sessions.list(60) });
+      // Notifications on this browser (ADR-0045): the key to subscribe with, the subscription, and a test.
+      if (route === "/v1/push/key" && get) return send(res, 200, { key: app.webPush.publicKey, devices: app.webPush.count() });
+      if (route === "/v1/push/subscribe" && post) {
+        try {
+          app.webPush.subscribe(JSON.parse((await readBody(req)).toString("utf8")) as never);
+        } catch (e) {
+          return send(res, 400, { error: e instanceof Error ? e.message : String(e) });
+        }
+        return send(res, 200, { ok: true, devices: app.webPush.count() });
+      }
+      if (route === "/v1/push/test" && post) {
+        const r = await app.webPush.send("IMPEX", "Notifications are on. I'll tell you here when I finish something or need you.");
+        return send(res, 200, r);
+      }
       // The console (ADR-0044): the newest lines of data/log.jsonl, already redacted when written.
       if (route === "/v1/logs" && get) {
         const q = new URL(req.url ?? "/", "http://x").searchParams;

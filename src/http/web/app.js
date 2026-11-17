@@ -36,6 +36,34 @@ const S = {
   tab: "memory",
 };
 
+// ---------------------------------------------------------------- notifications (ADR-0045)
+// The service worker shows what IMPEX pushes, even with the window closed (PC browser, iPhone Home Screen app).
+const pushOk = () => "serviceWorker" in navigator && "PushManager" in window && window.isSecureContext && typeof Notification !== "undefined";
+let swReg;
+async function swReady() {
+  if (!("serviceWorker" in navigator) || !window.isSecureContext) return undefined;
+  if (!swReg) swReg = await navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+  return swReg;
+}
+function notifyLocal(title, text) {
+  if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
+  const body = String(text || "").replace(/[*_#`>]/g, "").slice(0, 300);
+  swReady().then((r) => (r ? r.showNotification(title, { body, icon: "/icon-512.png", badge: "/icon-180.png", tag: "impex-reply" }) : new Notification(title, { body, icon: "/icon-512.png" }))).catch(() => {});
+}
+async function enablePush(test) {
+  if (!pushOk()) throw new Error(/iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone ? "On iPhone, first add IMPEX to your Home Screen (Share, then Add to Home Screen), open it from there, and turn notifications on." : "This browser can't show notifications from IMPEX.");
+  const perm = await Notification.requestPermission();
+  if (perm !== "granted") throw new Error("Notifications are blocked for IMPEX in this browser's settings.");
+  const reg = await swReady();
+  if (!reg) throw new Error("Could not start notifications in this browser.");
+  const { key } = await api("/v1/push/key");
+  const sub = (await reg.pushManager.getSubscription()) || (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: Uint8Array.from(atob(key.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0)) }));
+  await api("/v1/push/subscribe", sub.toJSON());
+  if (test) await api("/v1/push/test", {});
+}
+// Already allowed: keep this device's subscription fresh with IMPEX quietly.
+setTimeout(() => { if (pushOk() && Notification.permission === "granted" && token) enablePush(false).catch(() => {}); }, 3000);
+
 async function api(path, body, opts = {}) {
   const res = await fetch(path, {
     method: opts.method || (body !== undefined ? "POST" : "GET"),
@@ -385,6 +413,7 @@ async function sendMessage(text, opts = {}) {
     }
     if (!reply) throw new Error("The connection to IMPEX ended before it answered.");
     await view.finish(reply);
+    if (document.hidden && !opts.hidden) notifyLocal("IMPEX replied", reply.text);
     if (!opts.silent && (opts.spoken || (S.info && S.info.settings.speakReplies))) say(reply.text);
   } catch (e) {
     if (ac.signal.aborted) view.fail("Stopped.");
@@ -1132,6 +1161,12 @@ async function renderView(view) {
       try { const r = await api("/v1/restart", {}); toast(r.message, 8000); } catch (e) { toast(e.message, 6000); }
     };
     page.appendChild(setting("Restart", "Start IMPEX again, for example after changing .env. It is also how IMPEX starts running a change it made to its own code.", restart));
+    const pushBtn = el("button", "btn sm", typeof Notification !== "undefined" && Notification.permission === "granted" ? "Send a test" : "Turn on");
+    pushBtn.type = "button";
+    pushBtn.onclick = async () => {
+      try { await enablePush(true); pushBtn.textContent = "Send a test"; toast("Notifications are on for this device.", 5000); } catch (e) { toast(e.message, 9000); }
+    };
+    page.appendChild(setting("Notifications", "IMPEX tells you on this device when it finishes something, needs your OK, or has news, even with the window closed. On iPhone, add IMPEX to your Home Screen first.", pushBtn));
     const consoleBtn = el("button", "btn sm", "Open console");
     consoleBtn.type = "button";
     consoleBtn.onclick = () => window.open("/console", "impex-console", "width=1000,height=700");
