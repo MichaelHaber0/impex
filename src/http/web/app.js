@@ -97,6 +97,40 @@ async function enablePush(test) {
 // Already allowed: keep this device's subscription fresh with IMPEX quietly.
 setTimeout(() => { if (pushOk() && Notification.permission === "granted" && token) enablePush(false).catch(() => {}); }, 3000);
 
+// ---------------------------------------------------------------- pop-ups (ADR-0051)
+// IMPEX asks Michael something mid-task: a text answer, or "Done" after he did it himself (signing in on IMPEX's
+// browser). Shown on every open window; answered once.
+const shownPrompts = new Set();
+async function pollPrompts() {
+  for (;;) {
+    if (token && !document.querySelector(".login")) {
+      try {
+        const { prompts } = await api("/v1/prompts");
+        for (const p of prompts) if (!shownPrompts.has(p.id)) { shownPrompts.add(p.id); showPrompt(p); }
+        for (const box of document.querySelectorAll(".pop[data-id]")) if (!prompts.some((p) => p.id === box.dataset.id)) box.remove();
+      } catch { /* restarting */ }
+    }
+    await new Promise((r) => setTimeout(r, document.hidden ? 6000 : 2000));
+  }
+}
+function showPrompt(p) {
+  beep();
+  const wrap = document.createElement("div");
+  wrap.className = "pop";
+  wrap.dataset.id = p.id;
+  wrap.innerHTML = `<form class="pop-card"><div class="pop-title">IMPEX needs you</div><p class="pop-q"></p>${p.kind === "text" ? '<input class="pop-in" autocomplete="off">' : ""}<div class="pop-row"><button type="button" class="pop-skip">Not now</button><button type="submit" class="pop-ok">${p.kind === "text" ? "Send" : "Done"}</button></div></form>`;
+  wrap.querySelector(".pop-q").textContent = p.question;
+  const input = wrap.querySelector(".pop-in");
+  if (input && p.placeholder) input.placeholder = p.placeholder;
+  const reply = async (answer) => { wrap.remove(); try { await api("/v1/prompts", { id: p.id, answer }); } catch { /* gone */ } };
+  wrap.querySelector("form").onsubmit = (e) => { e.preventDefault(); reply(input ? input.value.trim() : "done"); };
+  wrap.querySelector(".pop-skip").onclick = () => reply(input ? "(Michael chose not to answer now)" : "(Michael could not do it now)");
+  document.body.appendChild(wrap);
+  if (input) setTimeout(() => input.focus(), 50);
+  if (document.hidden) notifyLocal("IMPEX needs you", p.question);
+}
+setTimeout(pollPrompts, 1500);
+
 async function api(path, body, opts = {}) {
   const res = await fetch(path, {
     method: opts.method || (body !== undefined ? "POST" : "GET"),

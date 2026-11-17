@@ -372,6 +372,13 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         } catch { /* no log yet */ }
         return send(res, 200, { lines });
       }
+      if (route === "/v1/prompts") {
+        if (get) return send(res, 200, { prompts: app.prompts.open() });
+        if (!post) return send(res, 405, { error: "Use GET or POST." });
+        let b: { id?: unknown; answer?: unknown } = {};
+        try { b = JSON.parse((await readBody(req, 8192)).toString("utf8")) as typeof b; } catch { /* empty */ }
+        return send(res, 200, { ok: app.prompts.answer(String(b.id ?? ""), String(b.answer ?? "").slice(0, 2000)) });
+      }
       if (route === "/v1/stop" && post) {
         let sid = "";
         try { sid = String((JSON.parse((await readBody(req, 4096)).toString("utf8")) as { session?: unknown }).session ?? ""); } catch { /* none */ }

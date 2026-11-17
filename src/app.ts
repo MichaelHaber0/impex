@@ -65,6 +65,7 @@ import { createApprovalDesk, type ApprovalDesk } from "./notify/approvals.ts";
 import { createSmsChannel } from "./notify/sms.ts";
 import { createNtfyChannel } from "./notify/ntfy.ts";
 import { createWebPush, type WebPush } from "./notify/webpush.ts";
+import { createPrompts, promptTool, type Prompts } from "./notify/prompts.ts";
 import { NOTIFY_TOOL, notifyTools } from "./notify/tools.ts";
 import { createVoice, type Voice } from "./voice/voice.ts";
 import { createConnections, type Connections } from "./connections/manager.ts";
@@ -121,6 +122,8 @@ export interface App {
   inbox: Inbox;
   /** Reaches Michael without being asked: the inbox plus whatever channels are running. */
   notifier: Notifier;
+  /** Pop-up questions for Michael that a task is waiting on (ADR-0051). */
+  prompts: Prompts;
   /** A Google access token (Gmail, Drive, Calendar) when Michael's Google account is connected. */
   googleToken?: (signal?: AbortSignal) => Promise<string>;
   /** Browser notifications on the PC and the iPhone app (ADR-0045). */
@@ -423,6 +426,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const autonomy = (): Autonomy => settings.get().autonomy ?? config.autonomy;
   const inbox = createInbox(path.join(config.dataDir, "inbox.json"), now);
   const notifier = createNotifier({ inbox, logger });
+  // A task waiting on Michael also reaches his phone, so he knows to open IMPEX.
+  const prompts = createPrompts((p) => void notifier.deliver(p.question, { title: "IMPEX needs you" }).catch(() => {}));
   if (config.sms && config.secrets.twilio) {
     notifier.addChannel(createSmsChannel({ ...config.secrets.twilio, ...config.sms, ...(overrides.fetch ? { fetch: overrides.fetch } : {}) }));
   }
@@ -527,7 +532,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const grants: ReadonlySet<string> = new Set<string>(
     [
       ...MEMORY_TOOL_NAMES, ...SCHEDULE_GRANTED, ...GOALS_GRANTED, ...CONNECTIONS_GRANTED, ...MODELS_GRANTED, NOTIFY_TOOL, "learn_lesson", "forget_lesson",
-      "generate_image", "spotify", "ask_chatgpt", "ask_claude", "github_search", "install_repo", ...(pcOn ? [...PC_GRANTED, ...CODE_GRANTED] : []), ...(journal ? SELF_GRANTED : []), ...config.grants.add,
+      "generate_image", "spotify", "ask_chatgpt", "ask_claude", "github_search", "install_repo", "ask_michael", ...(pcOn ? [...PC_GRANTED, ...CODE_GRANTED] : []), ...(journal ? SELF_GRANTED : []), ...config.grants.add,
     ].filter((t) => !config.grants.remove.includes(t)),
   );
   const tools = createToolRegistry([
@@ -542,6 +547,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...(gmail ? googleCalendarTools((signal) => gmail.token(signal)) : []),
     ...(pcOn ? spotifyTools(overrides.pcExec ?? powershell) : []),
     ...(pcOn ? githubTools({ reposDir: path.resolve("workspace", "repos"), exec: overrides.pcExec ?? powershell }) : []),
+    promptTool(prompts),
     ...assistantTools({
       ...(config.secrets.openaiApiKey ? { openaiApiKey: config.secrets.openaiApiKey } : {}),
       ...(config.secrets.anthropicApiKey ? { askClaude: async (question: string, signal: AbortSignal) => (await router.complete({ system: "You are Claude, asked a question by IMPEX, Michael's personal agent. Answer directly and well.", messages: [{ role: "user", text: question }], maxTokens: 4000, sessionId: "ask-claude", onlyProvider: "anthropic", signal })).text } : {}),
@@ -677,7 +683,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const closers: Array<() => void> = [() => connections.close()];
   const app: App = {
     config, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, goals, tools, modelPlan, grants,
-    get providers() { return registry.ids(); }, inbox, notifier, webPush, ...(gmail ? { googleToken: (signal?: AbortSignal) => gmail.token(signal) } : {}), approvals, askMichael, settings, autonomy, voice, connections,
+    get providers() { return registry.ids(); }, inbox, notifier, prompts, webPush, ...(gmail ? { googleToken: (signal?: AbortSignal) => gmail.token(signal) } : {}), approvals, askMichael, settings, autonomy, voice, connections,
     ...(gmail ? { gmail } : {}),
     ...(customTools ? { customTools } : {}),
     ledger,
