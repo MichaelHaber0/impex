@@ -285,6 +285,48 @@ function addUser(text, images) {
   toBottom(true);
 }
 
+// ---------------------------------------------------------------- reactions (ADR-0052)
+// Hold a message (or right-click it) to react with an emoji, like in Messages. IMPEX is told with your next message.
+const REACTIONS = ["❤️", "👍", "👎", "😂", "‼️", "❓"];
+function setReaction(m, emoji, who) {
+  let r = m.querySelector(".react-badge." + who);
+  if (!emoji) { if (r) r.remove(); return; }
+  if (!r) { r = el("span", "react-badge " + who); m.appendChild(r); }
+  r.textContent = emoji;
+}
+function reactPicker(m) {
+  document.querySelector(".react-pick")?.remove();
+  const bar = el("div", "react-pick");
+  const current = m.querySelector(".react-badge.me")?.textContent;
+  for (const e of REACTIONS) {
+    const b = el("button", e === current ? "on" : "", e);
+    b.type = "button";
+    b.onclick = (ev) => {
+      ev.stopPropagation();
+      bar.remove();
+      const off = e === current;
+      setReaction(m, off ? "" : e, "me");
+      if (!off && S.session) api("/v1/react", { session: S.session, emoji: e, snippet: (m.querySelector(".text, .bubble") || m).innerText.slice(0, 160) }).catch(() => {});
+      if (navigator.vibrate) navigator.vibrate(10);
+    };
+    bar.appendChild(b);
+  }
+  m.appendChild(bar);
+  setTimeout(() => addEventListener("pointerdown", function away(ev) { if (!bar.contains(ev.target)) { bar.remove(); removeEventListener("pointerdown", away); } }), 0);
+}
+(() => {
+  let timer, start;
+  msgs.addEventListener("pointerdown", (e) => {
+    const m = e.target.closest(".msg");
+    if (!m || e.target.closest(".react-pick, button, a")) return;
+    start = [e.clientX, e.clientY];
+    timer = setTimeout(() => { if (navigator.vibrate) navigator.vibrate(15); reactPicker(m); }, 450);
+  });
+  const cancel = (e) => { if (timer && (!start || e.type !== "pointermove" || Math.hypot(e.clientX - start[0], e.clientY - start[1]) > 10)) { clearTimeout(timer); timer = null; } };
+  for (const ev of ["pointerup", "pointercancel", "pointermove"]) msgs.addEventListener(ev, cancel);
+  msgs.addEventListener("contextmenu", (e) => { const m = e.target.closest(".msg"); if (m && !e.target.closest("a")) { e.preventDefault(); reactPicker(m); } });
+})();
+
 /** An IMPEX message: first a live view of the work (plan, steps), then the answer typed out. */
 function addAssistant(opts = {}) {
   showHello(false);
@@ -517,6 +559,9 @@ async function sendMessage(text, opts = {}) {
       } else throw e;
     }
     if (!reply) throw new Error("The connection to IMPEX ended before it answered.");
+    // IMPEX reacted to Michael's message: show it on his bubble, not as text.
+    const rt = /^\s*\[react:([^\]]{1,8})\]\s*/.exec(reply.text || "");
+    if (rt) { reply = { ...reply, text: reply.text.slice(rt[0].length) }; const mine = [...msgs.querySelectorAll(".msg.me")].pop(); if (mine) setReaction(mine, rt[1], "it"); }
     await view.finish(reply);
     if (document.hidden && !opts.hidden) notifyLocal("IMPEX replied", reply.text);
     if (!opts.silent && opts.spoken) say(reply.text);

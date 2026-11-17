@@ -152,6 +152,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
   if (opts.token.length < 24) throw new Error("IMPEX_API_TOKEN must be at least 24 characters.");
   const locks = new Map<string, Promise<unknown>>(); // one request at a time per session
   const running = new Map<string, AbortController>(); // session -> the request working on it
+  const reactions = new Map<string, string[]>(); // session -> reactions not yet shown to IMPEX
   const web = new URL("./web/", import.meta.url);
   // Read on each request: the files are tiny and local, and an edit shows up on the next reload.
   for (const f of Object.values(STATIC)) fs.accessSync(new URL(f.file, web));
@@ -381,6 +382,16 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         try { b = JSON.parse((await readBody(req, 8192)).toString("utf8")) as typeof b; } catch { /* empty */ }
         return send(res, 200, { ok: app.prompts.answer(String(b.id ?? ""), String(b.answer ?? "").slice(0, 2000)) });
       }
+      if (route === "/v1/react" && post) {
+        let b: { session?: unknown; emoji?: unknown; snippet?: unknown } = {};
+        try { b = JSON.parse((await readBody(req, 4096)).toString("utf8")) as typeof b; } catch { /* empty */ }
+        const sid = String(b.session ?? ""), emoji = String(b.emoji ?? "").slice(0, 8), snippet = String(b.snippet ?? "").replace(/\s+/g, " ").slice(0, 160);
+        if (!sid || !emoji) return send(res, 400, { error: "session and emoji are needed." });
+        const list = reactions.get(sid) ?? [];
+        list.push(`[Michael reacted ${emoji} to: "${snippet}"]`);
+        reactions.set(sid, list.slice(-5));
+        return send(res, 200, { ok: true });
+      }
       if (route === "/v1/stop" && post) {
         let sid = "";
         try { sid = String((JSON.parse((await readBody(req, 4096)).toString("utf8")) as { session?: unknown }).session ?? ""); } catch { /* none */ }
@@ -528,7 +539,9 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       // Load the session only once it is our turn, so we build on the previous request's result.
       const run: Promise<Reply> = previous.catch(() => {}).then(() => {
         const session = fresh ?? app.sessions.load(sessionId) ?? { id: sessionId, messages: [] };
-        return app.orchestrator.handle(session, parsed.text, {
+        const seen = reactions.get(sessionId);
+        reactions.delete(sessionId);
+        return app.orchestrator.handle(session, seen?.length ? `${seen.join("\n")}\n\n${parsed.text}` : parsed.text, {
           signal: ac.signal,
           ...(parsed.interactive ? { approve: approver(sessionId, ac.signal) } : {}),
           ...(parsed.images?.length ? { images: parsed.images } : {}),

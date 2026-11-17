@@ -125,6 +125,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
   };
 
   const send = async (chat: K, text: string) => {
+    text = text.replace(/^\s*\[react:[^\]]{1,8}\]\s*/, "");
     for (const part of splitMessage(text, opts.maxLength)) {
       try {
         await opts.sendOne(chat, part);

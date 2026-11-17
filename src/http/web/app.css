@@ -736,3 +736,16 @@ details.trace summary:hover { color: var(--text); }
 .pop-row { display: flex; gap: 8px; justify-content: flex-end; }
 .pop-row button { font: inherit; font-weight: 600; padding: 10px 16px; border-radius: 12px; border: 1px solid var(--line-2, #ccc); background: transparent; color: inherit; cursor: pointer; }
 .pop-row .pop-ok { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+
+/* Reactions (ADR-0052) */
+.msg { position: relative; -webkit-touch-callout: none; }
+.msg .bubble, .msg .text { -webkit-user-select: text; }
+.react-badge { position: absolute; top: -10px; font-size: 15px; line-height: 1; padding: 4px 6px; border-radius: 999px; background: var(--raised, #fff); border: 1px solid var(--line, #ddd); box-shadow: 0 4px 12px -4px rgba(0,0,0,.25); animation: react-pop .25s ease-out; }
+.msg.me .react-badge.me, .msg.it .react-badge.me { left: -8px; }
+.react-badge.it { right: -8px; }
+.msg.me .react-badge.it { left: auto; right: -8px; }
+.react-pick { position: absolute; z-index: 50; top: -46px; left: 50%; transform: translateX(-50%); display: flex; gap: 2px; padding: 6px 8px; border-radius: 999px; background: var(--raised, #fff); border: 1px solid var(--line, #ddd); box-shadow: 0 14px 34px -10px rgba(0,0,0,.35); animation: react-pop .18s ease-out; }
+.react-pick button { font-size: 22px; line-height: 1; padding: 6px; border: 0; border-radius: 999px; background: transparent; cursor: pointer; transition: transform .12s; }
+.react-pick button:hover, .react-pick button.on { transform: scale(1.25); background: var(--accent-soft, rgba(0,0,0,.06)); }
+@keyframes react-pop { from { transform: translateX(var(--tx, 0)) scale(.6); opacity: 0; } to { opacity: 1; } }
+.react-pick { --tx: -50%; }
