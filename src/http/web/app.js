@@ -94,6 +94,12 @@ async function enablePush(test) {
   await api("/v1/push/subscribe", sub.toJSON());
   if (test) await api("/v1/push/test", {});
 }
+// Never asked yet: the first tap asks once (an iPhone allows the question only from a tap, in the Home Screen app).
+addEventListener("pointerup", () => {
+  if (!pushOk() || Notification.permission !== "default" || !token || store.get("impex.pushAsked")) return;
+  store.set("impex.pushAsked", "1");
+  enablePush(false).then(() => toast("Notifications are on: IMPEX will show banners on this device.", 5000)).catch(() => {});
+}, { passive: true });
 // Already allowed: keep this device's subscription fresh with IMPEX quietly.
 setTimeout(() => { if (pushOk() && Notification.permission === "granted" && token) enablePush(false).catch(() => {}); }, 3000);
 
