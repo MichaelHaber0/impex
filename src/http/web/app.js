@@ -393,6 +393,29 @@ function setBusy(on) {
   $("send").setAttribute("aria-label", on ? "Stop" : "Send");
 }
 
+/** After a dropped connection: wait until IMPEX is done with this conversation, then take its last answer. */
+// Back from another app or a locked screen: a reply stream that went silent is checked at once.
+document.addEventListener("visibilitychange", () => { if (!document.hidden && S.busy && S.kick) S.kick(); });
+
+async function recoverReply(session, text, signal) {
+  for (let i = 0; i < 1200 && !signal.aborted; i++) {
+    try {
+      const s = await api("/v1/sessions/" + session);
+      if (!s.busy) {
+        const msgs = s.messages || [];
+        const mine = msgs.map((m) => m.role === "user" && m.text.trim() === text.trim()).lastIndexOf(true);
+        const answer = mine >= 0 ? msgs.slice(mine + 1).filter((m) => m.role === "assistant").pop() : undefined;
+        if (answer) return { text: answer.text, notices: [] };
+        if (i > 3) throw new Error("IMPEX stopped before it answered. Send it again.");
+      }
+    } catch (e) {
+      if (e.message && e.message.startsWith("IMPEX stopped")) throw e;
+    }
+    await new Promise((r) => setTimeout(r, document.hidden ? 5000 : 2000));
+  }
+  throw new Error("Stopped.");
+}
+
 async function sendMessage(text, opts = {}) {
   if (S.busy || !token) return;
   const images = S.images.splice(0);
@@ -419,7 +442,12 @@ async function sendMessage(text, opts = {}) {
       const decoder = new TextDecoder();
       let buf = "";
       for (;;) {
-        const { done, value } = await reader.read();
+        let dog;
+        const quiet = new Promise((_, reject) => { const lost = () => reject(Object.assign(new Error("quiet"), { lost: true })); S.kick = () => { if (Date.now() - S.lastByte > 20000) lost(); }; dog = setTimeout(lost, 40000); });
+        let got;
+        try { got = await Promise.race([reader.read(), quiet]); } catch (err) { reader.cancel().catch(() => {}); throw Object.assign(err, { lost: true }); } finally { clearTimeout(dog); }
+        S.lastByte = Date.now();
+        const { done, value } = got;
         if (done) break;
         buf += decoder.decode(value, { stream: true });
         let nl;
@@ -440,9 +468,13 @@ async function sendMessage(text, opts = {}) {
     try {
       await run(S.session);
     } catch (e) {
-      if (e.status !== 404 || !S.session) throw e;
-      S.session = null; // the saved conversation is gone: start a new one
-      await run(null);
+      if (e.status === 404 && S.session) {
+        S.session = null; // the saved conversation is gone: start a new one
+        await run(null);
+      } else if (!ac.signal.aborted && S.session && !e.status && (e.lost || e instanceof TypeError)) {
+        // The connection broke (the phone slept, the network changed): IMPEX kept working. Fetch the answer.
+        reply = await recoverReply(S.session, text, ac.signal);
+      } else throw e;
     }
     if (!reply) throw new Error("The connection to IMPEX ended before it answered.");
     await view.finish(reply);
@@ -508,7 +540,7 @@ box.addEventListener("keydown", (e) => {
 });
 $("form").addEventListener("submit", (e) => {
   e.preventDefault();
-  if (S.busy) { if (S.abort) S.abort.abort(); return; }
+  if (S.busy) { if (S.abort) (S.abort.abort(), S.session && api("/v1/stop", { session: S.session }).catch(() => {})); return; }
   const text = box.value.trim();
   if (!text && !S.images.length) return;
   box.value = "";
@@ -518,7 +550,7 @@ $("form").addEventListener("submit", (e) => {
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   if (!$("voice").hidden) stopHandsFree();
-  else if (S.busy && S.abort) S.abort.abort();
+  else if (S.busy && S.abort) (S.abort.abort(), S.session && api("/v1/stop", { session: S.session }).catch(() => {}));
   stopSpeaking();
 });
 

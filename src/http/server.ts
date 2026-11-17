@@ -149,6 +149,7 @@ export function checkLogin(email: string, password: string, env: NodeJS.ProcessE
 export async function startHttpServer(app: App, opts: { token: string; port: number; host?: string; approvalTimeoutMs?: number; wallpaper?: string }): Promise<HttpServer> {
   if (opts.token.length < 24) throw new Error("IMPEX_API_TOKEN must be at least 24 characters.");
   const locks = new Map<string, Promise<unknown>>(); // one request at a time per session
+  const running = new Map<string, AbortController>(); // session -> the request working on it
   const web = new URL("./web/", import.meta.url);
   // Read on each request: the files are tiny and local, and an edit shows up on the next reload.
   for (const f of Object.values(STATIC)) fs.accessSync(new URL(f.file, web));
@@ -371,12 +372,20 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         } catch { /* no log yet */ }
         return send(res, 200, { lines });
       }
+      if (route === "/v1/stop" && post) {
+        let sid = "";
+        try { sid = String((JSON.parse((await readBody(req, 4096)).toString("utf8")) as { session?: unknown }).session ?? ""); } catch { /* none */ }
+        const a = running.get(sid);
+        a?.abort();
+        return send(res, 200, { stopped: Boolean(a) });
+      }
       if (route.startsWith("/v1/sessions/") && get) {
         const s = app.sessions.load(route.slice("/v1/sessions/".length));
         if (!s) return send(res, 404, { error: "No such conversation." });
+        const busy = running.has(s.id);
         // What Michael and IMPEX said; tool traffic and IMPEX's notes to itself are left out.
         const messages = s.messages.filter((m) => m.role !== "tool" && !m.internal && m.text.trim()).map((m) => ({ role: m.role, text: m.text }));
-        return send(res, 200, { id: s.id, messages });
+        return send(res, 200, { id: s.id, messages, busy });
       }
       if (route === "/v1/settings") {
         if (get) return send(res, 200, { settings: app.settings.get(), autonomy: app.autonomy(), levels: AUTONOMY_LEVELS });
@@ -493,7 +502,11 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       const sessionId = parsed.session ?? fresh!.id;
 
       const ac = new AbortController();
-      res.on("close", () => !res.writableEnded && ac.abort()); // client went away: stop working
+      // A phone drops the connection when it locks or switches apps (ADR-0047): the work goes on and is saved with
+      // the conversation, where the window picks it up. Only Stop (POST /v1/stop) ends it. A client that is not
+      // streaming still ends it by leaving (it has no way to fetch the answer later).
+      res.on("close", () => !res.writableEnded && !parsed.stream && ac.abort());
+      running.set(sessionId, ac);
       // A stream sends one JSON object per line as things happen; the last line is the reply or an error.
       let ping: NodeJS.Timeout | undefined;
       const emit = (event: object) => void (parsed.stream && !res.writableEnded && res.write(`${JSON.stringify(event)}\n`));
@@ -521,6 +534,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         });
       });
       locks.set(sessionId, run);
+      void run.catch(() => {}).finally(() => { if (running.get(sessionId) === ac) running.delete(sessionId); });
       try {
         const reply = await run;
         if (parsed.stream) {
