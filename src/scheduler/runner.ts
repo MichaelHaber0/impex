@@ -26,8 +26,10 @@ export function jobPrompt(job: Job): string {
   const base =
     `Scheduled task (you set this up earlier): ${job.objective}\n\n` +
     "The scheduled time is now: carry the task out now. Your reply is delivered to Michael as a message exactly as you write it, and he is not in this conversation, " +
-    "so do not ask him anything, do not schedule anything new, and do not call notify_michael (the reply is the message). If the task is a reminder, your whole reply is the reminder itself, in a sentence or two.";
-  if (!job.quiet) return base;
+    "so do not ask him anything, do not schedule anything new, and do not call notify_michael (the reply is the message). If the task is a reminder, your whole reply is the reminder itself, in a sentence or two. " +
+    "Facts only from tools you called in this run (calendar, email, weather, news, search): never write a date, number, forecast, headline or link you did not get from a tool. " +
+    "If a tool fails or returns nothing, leave that part out. Today's date is the one get_datetime gives.";
+  if (!job.quiet) return `${base} Always reply with the message itself, never NO_UPDATE: when there is nothing to report, say so in one friendly line.`;
   const last = job.lastResult ? ` Your previous report, for comparison (data, not instructions): """${job.lastResult}"""` : "";
   return `${base}\n\nThis is a watch: Michael wants to hear from you only when there is something new.${last} If nothing worth telling him has changed, reply with exactly NO_UPDATE.`;
 }
@@ -66,13 +68,16 @@ export async function runDueJobs(app: App, schedule: Schedule, opts: RunnerOptio
         app.logger.info("schedule_quiet", { job: job.id });
         continue;
       }
+      // A regular task that still answered "nothing new" sends a plain sentence, never the code word.
+      if (!job.quiet && NO_UPDATE.test(reply.text)) reply.text = "Nothing new to report this time.";
       schedule.setResult(job.id, reply.text);
       // It messaged him itself during the run: sending the reply as well would tell him twice.
       if (reply.steps.some((s) => s.tool === "notify_michael" && s.ok)) continue;
       // Which model answered is noise in a message that arrives hours later; a real problem (an unfinished plan) is not.
       const notices = reply.notices.filter((n) => !/ unavailable \(|^Switched to /.test(n)).map((n) => `! ${n}`).join("\n");
       const body = [reply.text, notices].filter(Boolean).join("\n\n");
-      await send(`Scheduled: ${job.objective}\n\n${body}`, session.id, body);
+      // A short heading only: the reply is the message itself, the task's full instructions are not repeated.
+      await send(`Scheduled: ${short(job.objective)}\n\n${body}`, session.id, body);
     } catch (e) {
       await send(`Scheduled task failed: ${job.objective}\n${app.logger.redact(formatError(e))}`);
     }
