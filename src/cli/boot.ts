@@ -16,6 +16,7 @@ import { spawn } from "node:child_process";
 import { childEnv } from "../tools/builtin/pc.ts";
 import { syncMemory, syncTarget } from "./sync.ts";
 import { startWakeListener } from "../voice/wake.ts";
+import { startAutomations } from "../automations/index.ts";
 import { cleanEnv, installHelper, startRelauncher, takeMarker, writeMarker } from "../self/restart.ts";
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -243,6 +244,7 @@ export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (
     if (a.self) wireSelfRestart(a, a.self, parts.http?.port, () => ac.abort());
     if (process.env.IMPEX_TUNNEL === "on" && parts.http) startTunnel(a, parts.http.port);
     nightlyTests(a);
+    startAutomations(a);
     if (process.platform === "win32" && parts.http) wakeWord(a, parts.http.port);
     // One memory with the server (ADR-0037): merge now and every 15 minutes, when IMPEX_SYNC_HOST is set.
     const target = syncTarget();

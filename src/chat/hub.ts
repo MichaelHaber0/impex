@@ -36,6 +36,7 @@ const HELP = [
   "Send text, voice notes, photos (I can see them) or files (I save and use them).",
   "/new  start a fresh conversation",
   "/chats  your recent conversations; /switch 2 to continue one",
+  "/automations  what I run on a schedule for you",
   "/stop  stop what I'm doing now",
   "/restart  restart IMPEX",
   "/help  this list",
@@ -170,6 +171,13 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       delete sessionOf[key];
       saveMap();
       return send(chat, "Started a new conversation.");
+    }
+    if (cmd === "/automations" || cmd === "/schedules") {
+      const jobs = app.schedule.list();
+      const { describeRepeat } = await import("../scheduler/store.ts");
+      const lines = jobs.map((j) => `• ${j.objective.split(/\n|(?<=[.:])\s/)[0]!.slice(0, 60)}: ${describeRepeat(j)}, next ${new Date(j.nextRunAt).toLocaleString("en-US", { weekday: "short", hour: "numeric", minute: "2-digit" })}`);
+      const auto = globalThis.process.env.IMPEX_PUBLIC_URL && app.googleToken && globalThis.process.env.IMPEX_MEETING_ALERTS !== "off" ? ["• Meeting heads-up: 15 min before each calendar event"] : [];
+      return send(chat, [...lines, ...auto].length ? `What I keep up with:\n${[...lines, ...auto].join("\n")}\n\nAsk me to add, change or cancel any of these.` : "No automations yet. Tell me what to do and when, like \"every weekday at 8am, list my unread emails\".");
     }
     if (cmd === "/chats") {
       const list = app.sessions.list(10);

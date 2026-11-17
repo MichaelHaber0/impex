@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
+import { describeCron, nextCron } from "./cron.ts";
 
 export const REPEATS = ["none", "hourly", "daily", "weekly"] as const;
 export type Repeat = (typeof REPEATS)[number];
@@ -18,6 +19,8 @@ export interface Job {
   everyMs?: number;
   /** A watch: Michael is told only when the run has something new (the reply is not NO_UPDATE). */
   quiet?: boolean;
+  /** A cron schedule (ADR-0049), in local time; it decides every run after the first. */
+  cron?: string;
   /** What the last run reported (clipped), so a watch can tell what changed. */
   lastResult?: string;
 }
@@ -30,7 +33,7 @@ export function nextRun(at: number, repeat: Repeat, now: number, everyMs?: numbe
 }
 
 export interface Schedule {
-  add(job: { objective: string; at: number; repeat: Repeat; chatId?: number; everyMs?: number; quiet?: boolean }): Job;
+  add(job: { objective: string; at: number; repeat: Repeat; chatId?: number; everyMs?: number; quiet?: boolean; cron?: string }): Job;
   list(): Job[];
   due(): Job[];
   complete(id: string): void;
@@ -59,7 +62,7 @@ export function createSchedule(file: string, now: () => number = Date.now): Sche
   };
 
   return {
-    add({ objective, at, repeat, chatId, everyMs, quiet }) {
+    add({ objective, at, repeat, chatId, everyMs, quiet, cron }) {
       const job: Job = {
         id: `j_${randomBytes(4).toString("hex")}`,
         objective,
@@ -68,6 +71,7 @@ export function createSchedule(file: string, now: () => number = Date.now): Sche
         ...(chatId !== undefined ? { chatId } : {}),
         ...(everyMs ? { everyMs } : {}),
         ...(quiet ? { quiet: true } : {}),
+        ...(cron ? { cron } : {}),
         createdAt: new Date(now()).toISOString(),
       };
       jobs.push(job);
@@ -79,7 +83,7 @@ export function createSchedule(file: string, now: () => number = Date.now): Sche
     complete(id) {
       const job = jobs.find((j) => j.id === id);
       if (!job) return;
-      const next = nextRun(Date.parse(job.nextRunAt), job.repeat, now(), job.everyMs);
+      const next = job.cron ? nextCron(job.cron, Math.max(now(), Date.parse(job.nextRunAt))) : nextRun(Date.parse(job.nextRunAt), job.repeat, now(), job.everyMs);
       if (next === undefined) jobs = jobs.filter((j) => j.id !== id);
       else job.nextRunAt = new Date(next).toISOString();
       save();
@@ -101,7 +105,8 @@ export function createSchedule(file: string, now: () => number = Date.now): Sche
 }
 
 /** How a job repeats, in words. */
-export function describeRepeat(job: Pick<Job, "repeat" | "everyMs">): string {
+export function describeRepeat(job: Pick<Job, "repeat" | "everyMs" | "cron">): string {
+  if (job.cron) return describeCron(job.cron);
   if (job.everyMs) {
     const min = Math.round(job.everyMs / 60_000);
     return min % 1440 === 0 ? `every ${min / 1440} day${min === 1440 ? "" : "s"}` : min % 60 === 0 ? `every ${min / 60} hour${min === 60 ? "" : "s"}` : `every ${min} minutes`;

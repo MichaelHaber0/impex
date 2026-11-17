@@ -121,6 +121,8 @@ export interface App {
   inbox: Inbox;
   /** Reaches Michael without being asked: the inbox plus whatever channels are running. */
   notifier: Notifier;
+  /** A Google access token (Gmail, Drive, Calendar) when Michael's Google account is connected. */
+  googleToken?: (signal?: AbortSignal) => Promise<string>;
   /** Browser notifications on the PC and the iPhone app (ADR-0045). */
   webPush: WebPush;
   /** Questions waiting for Michael in the chat window. */
@@ -675,7 +677,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const closers: Array<() => void> = [() => connections.close()];
   const app: App = {
     config, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, goals, tools, modelPlan, grants,
-    get providers() { return registry.ids(); }, inbox, notifier, webPush, approvals, askMichael, settings, autonomy, voice, connections,
+    get providers() { return registry.ids(); }, inbox, notifier, webPush, ...(gmail ? { googleToken: (signal?: AbortSignal) => gmail.token(signal) } : {}), approvals, askMichael, settings, autonomy, voice, connections,
     ...(gmail ? { gmail } : {}),
     ...(customTools ? { customTools } : {}),
     ledger,
