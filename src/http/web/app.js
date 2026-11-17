@@ -479,7 +479,7 @@ async function sendMessage(text, opts = {}) {
     if (!reply) throw new Error("The connection to IMPEX ended before it answered.");
     await view.finish(reply);
     if (document.hidden && !opts.hidden) notifyLocal("IMPEX replied", reply.text);
-    if (!opts.silent && (opts.spoken || (S.info && S.info.settings.speakReplies))) say(reply.text);
+    if (!opts.silent && opts.spoken) say(reply.text);
   } catch (e) {
     if (ac.signal.aborted) view.fail("Stopped.");
     else if (e.status === 401) view.fail("Not signed in. Close this window and open IMPEX from its desktop icon.");
@@ -695,7 +695,7 @@ async function pollInbox() {
           const view = addAssistant({ working: false, tag: item.title || (item.kind === "alert" ? "Alert from IMPEX" : "IMPEX, on its own") });
           await view.finish({ text: item.text }, { instant: false });
           if (S.view !== "chat" || document.hidden) toast(clip((item.title ? item.title + ": " : "") + item.text.replace(/\s+/g, " "), 120), 6000);
-          if (!opening && S.info && S.info.settings.speakReplies) say(item.text);
+          if (!opening && V.wake) say(item.text); // only mid-conversation
         }
         for (const item of items) S.inboxSeen = Math.max(S.inboxSeen, item.id);
         store.set("impex.inbox", String(S.inboxSeen));
@@ -1378,19 +1378,43 @@ function sayBrowser(plain, ticket) {
   });
 }
 
+function audioOut() {
+  if (!V.out) { const C = window.AudioContext || window.webkitAudioContext; V.out = new C(); }
+  return V.out;
+}
+/** On the first tap: wake the audio engine and the browser's voice, so later replies may play without a tap. */
+function unlockAudio() {
+  try {
+    const ctx = audioOut();
+    if (ctx.state === "suspended") ctx.resume();
+    const b = ctx.createBuffer(1, 1, 22050);
+    const s = ctx.createBufferSource();
+    s.buffer = b; s.connect(ctx.destination); s.start(0);
+    if (window.speechSynthesis && !V.ttsUnlocked) { const u = new SpeechSynthesisUtterance(" "); u.volume = 0; speechSynthesis.speak(u); V.ttsUnlocked = true; }
+  } catch { /* no audio */ }
+}
+for (const ev of ["pointerdown", "touchend", "keydown"]) addEventListener(ev, unlockAudio, { passive: true });
+async function playAudio(blob, ticket) {
+  const ctx = audioOut();
+  if (ctx.state === "suspended") await ctx.resume().catch(() => {});
+  const buf = await ctx.decodeAudioData(await blob.arrayBuffer());
+  if (ticket !== V.cancel) return;
+  await new Promise((resolve) => {
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(ctx.destination);
+    src.onended = resolve;
+    V.audio = { pause: () => { try { src.stop(); } catch { /* ended */ } resolve(); } };
+    src.start(0);
+  });
+}
+
 async function sayServer(plain, ticket) {
   for (const part of sentences(plain, (S.info && S.info.voice.chunk) || 200)) {
     if (ticket !== V.cancel) return;
     const res = await fetch("/v1/voice/speak", { method: "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json" }, body: JSON.stringify({ text: part }) });
     if (!res.ok) throw new Error("speech unavailable");
-    const url = URL.createObjectURL(await res.blob());
-    await new Promise((resolve) => {
-      const a = new Audio(url);
-      V.audio = a;
-      a.onended = a.onerror = resolve;
-      a.play().catch(resolve);
-    });
-    URL.revokeObjectURL(url);
+    await playAudio(await res.blob(), ticket);
   }
 }
 
@@ -1808,7 +1832,7 @@ renderView = async function (view) {
 (async () => {
   try {
     const s = (await api("/v1/settings")).settings || {};
-    const want = { autonomy: "full", alwaysListen: true, speakReplies: true, speakNotifications: true, wakeWords: ["impex"] };
+    const want = { autonomy: "full", alwaysListen: true, speakReplies: false, speakNotifications: false, wakeWords: ["impex"] };
     const missing = Object.fromEntries(Object.entries(want).filter(([k, v]) => JSON.stringify(s[k]) !== JSON.stringify(v)));
     if (Object.keys(missing).length) { await api("/v1/settings", missing); refreshState(); }
   } catch { /* the server will be asked again next time the window opens */ }
@@ -1850,7 +1874,7 @@ async function drainVoice() {
 // A short, clean two-note chime when IMPEX hears its name.
 function beep() {
   try {
-    const ctx = V.beepCtx || (V.beepCtx = new AudioContext());
+    const ctx = audioOut();
     if (ctx.state === "suspended") ctx.resume();
     const t = ctx.currentTime;
     for (const [f, at] of [[880, 0], [1318.5, 0.09]]) {

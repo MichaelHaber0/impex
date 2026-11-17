@@ -112,7 +112,7 @@ test("a message may carry pictures (and only then be large); a spoken one is ans
   const big = await fetch(`${base}/v1/messages`, { method: "POST", headers, body: JSON.stringify({ text: "x", pad: "y".repeat(70_000) }) });
   assert.equal(big.status, 413);
   await post("/v1/messages", { text: "what is the weather?", spoken: true });
-  assert.match(anthropic.calls[1]!.system, /your reply will be read aloud/);
+  assert.match(anthropic.calls[1]!.system, /every word you write is spoken/);
   assert.equal(anthropic.calls[0]!.system.includes("read aloud"), false);
 });
 
