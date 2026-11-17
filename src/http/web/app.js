@@ -1618,12 +1618,14 @@ if (!token) {
   // "IMPEX" once opens a conversation: after that Michael just talks. Every time his words are caught, the chime
   // plays. It ends when he says goodbye (or "that's all", "stop listening") or after a minute with nothing said.
   const BYE = /^\W*(stop listening|goodbye|good bye|bye( impex)?|that is all|that's all|that will be all|thanks,? that's all|go to sleep|we're done|i'm done)\W*$/i;
-  const onWake = async () => {
+  const onWake = async (first) => {
     if (V.hands || V.wake) return;
     beep();
     $("voice").hidden = false;
     V.wake = true;
     let lastHeard = Date.now();
+    // "IMPEX, remind me ..." in one breath: the request after the name is the first thing to do.
+    if (first && first.trim()) { V.talked = (V.talked || 0) + 1; V.lastTalk = Date.now(); queueVoice(first); }
     try {
       while (V.wake && Date.now() - lastHeard < 60000) {
         if (V.speaking) { orbState("Speaking"); await sleep(200); continue; } // never record IMPEX's own voice
@@ -1660,6 +1662,36 @@ if (!token) {
     } catch { /* not running */ }
   }, 900);
   if (/[#&]wake=1/.test(location.hash)) setTimeout(onWake, 1200);
+  // The phone (and any device where the PC's offline listener is not running): while IMPEX is open on screen, the
+  // app itself listens for its name. A phone allows the microphone only after a tap, so it starts on the first one.
+  // Only sound that rises above the room is sent to be written down, so silence costs nothing.
+  let earOn = false;
+  const ear = async () => {
+    if (earOn) return;
+    earOn = true;
+    try {
+      while (true) {
+        const idle = !S.info || S.info.settings.alwaysListen !== true || S.wakeOffline || document.hidden || V.wake || V.hands || V.speaking || S.busy;
+        if (idle) {
+          if (document.hidden && V.stream && !V.wake) releaseMicrophone(); // never keep the mic when not on screen
+          await sleep(700);
+          continue;
+        }
+        let heard = "";
+        try { heard = await listenOnce({ pause: 800, patience: 15000 }); } catch (e) {
+          if (e && e.name === "NotAllowedError") { toast("Allow the microphone so IMPEX can hear its name", 6000); break; }
+          await sleep(2000);
+          continue;
+        }
+        if (!heard || V.wake || V.speaking) continue;
+        const rest = afterWake(heard);
+        if (rest !== undefined) onWake(rest);
+      }
+    } finally { earOn = false; }
+  };
+  const startEar = () => { if (!S.wakeOffline) ear(); };
+  for (const ev of ["pointerdown", "keydown", "touchend"]) addEventListener(ev, startEar, { passive: true });
+  setTimeout(() => { if (!S.wakeOffline && navigator.userActivation && navigator.userActivation.hasBeenActive) ear(); }, 2500);
   const autoListen = async () => {
     return; // only the offline wake word opens listening now (say IMPEX); the browser never records by itself
     if (S.wakeOffline) return; // the server listens offline; no recording here

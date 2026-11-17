@@ -49,6 +49,13 @@ export async function runDueJobs(app: App, schedule: Schedule, opts: RunnerOptio
         app.logger.error("inbox_failed", { detail: e instanceof Error ? e.message : String(e) });
       }
       await opts.deliver(job, text, sessionId);
+      // Also a notification on every device that turned them on (the iPhone app, the PC browser): a reminder
+      // must reach the lock screen, not only a chat.
+      try {
+        await app.webPush?.send(`Reminder: ${short(job.objective)}`, body);
+      } catch (e) {
+        app.logger.warn("push_failed", { detail: e instanceof Error ? e.message : String(e) });
+      }
     };
     try {
       const reply = await app.orchestrator.handle(session, jobPrompt(job), {
