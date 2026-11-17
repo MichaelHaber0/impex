@@ -155,3 +155,19 @@ test("a chosen model stays in use while budget remains (no stepping down)", asyn
   assert.deepEqual(anthropic.calls.map((c) => c.model.id), ["claude-sonnet-5-5", "claude-sonnet-5-5"]);
   assert.equal(anthropic.calls[1]?.effort, "low"); // effort is still auto: low at 20% left
 });
+
+test("an out-of-credit account stays benched longer each time it is still empty (ADR-0048)", async () => {
+  const { router, anthropic, clock } = setup({
+    anthropic: [{ fail: { status: 402, message: "billing" } }, { fail: { status: 402, message: "billing" } }, { reply: "claude" }],
+    groq: [{ reply: "g1" }, { reply: "g2" }, { reply: "g3" }, { reply: "g4" }],
+  });
+  assert.equal((await router.complete(req())).text, "g1"); // empty: the usual half hour
+  clock.t += 31 * 60_000;
+  assert.equal((await router.complete(req())).text, "g2"); // still empty: now two hours
+  assert.equal(anthropic?.calls.length, 2);
+  clock.t += 31 * 60_000;
+  assert.equal((await router.complete(req())).text, "g3"); // not asked again yet
+  assert.equal(anthropic?.calls.length, 2);
+  clock.t += 2 * 3_600_000;
+  assert.equal((await router.complete(req())).text, "claude");
+});

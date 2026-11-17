@@ -131,6 +131,40 @@ export function createRouter(opts: RouterOptions): Router {
   // A model the provider no longer serves (404) is dropped by itself; the provider's other models go on (ADR-0028).
   const modelOff = new Map<string, ErrorKind>();
   const strikes = new Map<string, number>(); // overloaded answers in a row, per model
+  const streaks = new Map<string, { kind: ErrorKind; n: number }>(); // the same failure in a row, per model
+  const recent = new Map<string, boolean[]>(); // the last outcomes per model (true = answered)
+  const BENCH: Partial<Record<ErrorKind, number[]>> = {
+    // failures in a row -> minutes on the bench (the last value repeats)
+    TIMEOUT: [0, 20, 120, 360],
+    CONFIG: [30, 360, 1440],
+    BAD_REQUEST: [0, 60, 360],
+    BAD_OUTPUT: [0, 30, 120],
+    BILLING: [0, 120, 360], // the first time: the usual half hour; then longer
+  };
+  function outcome(e: CatalogEntry, ok: boolean, kind?: ErrorKind): void {
+    const k = key(e);
+    const r = recent.get(k) ?? [];
+    r.push(ok);
+    if (r.length > 10) r.shift();
+    recent.set(k, r);
+    if (ok || !kind) return void streaks.delete(k);
+    const st = streaks.get(k);
+    const n = st && st.kind === kind ? st.n + 1 : 1;
+    streaks.set(k, { kind, n });
+    const steps = BENCH[kind];
+    const minutes = steps ? steps[Math.min(n, steps.length) - 1]! : 0;
+    if (minutes > 0) {
+      const until = now() + minutes * 60_000;
+      const cur = modelCooldowns.get(k);
+      if (!cur || cur.until < until) modelCooldowns.set(k, { until, hard: true });
+      safely("log", () => logger.warn("model_benched", { provider: e.provider, model: e.id, kind, inRow: n, minutes }));
+    }
+  }
+  /** Mostly failing lately (at least 4 tries, under half answered): tried after the others. */
+  const unreliable = (e: CatalogEntry) => {
+    const r = recent.get(key(e));
+    return Boolean(r && r.length >= 4 && r.filter(Boolean).length / r.length < 0.5);
+  };
   const key = (e: CatalogEntry) => `${e.provider}/${e.id}`;
   const offWhy = (e: CatalogEntry): ErrorKind | undefined => state(e.provider).disabled ?? modelOff.get(key(e));
   const sizes = new WeakMap<object, number>();
@@ -206,6 +240,7 @@ export function createRouter(opts: RouterOptions): Router {
         }),
       );
       const action = routerAction(err.kind);
+      if (err.kind !== "CANCELLED" && !req.signal?.aborted) safely("health", () => outcome(entry, false, err.kind));
       if (err.kind === "TOO_LARGE") {
         // Too big for this model only: it sits out a minute so the wait below turns to the models that can take it,
         // and its next request is fitted smaller.
@@ -235,6 +270,8 @@ export function createRouter(opts: RouterOptions): Router {
           strikes.set(k, n);
           ms = Math.min(ms * 2 ** (n - 1), 300_000);
           modelCooldowns.set(k, { until: now() + ms, hard: false });
+        } else if (err.kind === "BILLING" && listCandidates().filter((c) => c.provider === entry.provider).length > 1) {
+          modelCooldowns.set(k, { until: now() + ms, hard: true }); // the provider's other (free) models go on
         } else {
           s.cooldownUntil = now() + ms;
           s.hardCooldown = err.kind === "BILLING"; // an empty account is not worth an early retry
@@ -262,6 +299,7 @@ export function createRouter(opts: RouterOptions): Router {
     s.hardCooldown = false;
     modelCooldowns.delete(k);
     strikes.delete(k);
+    safely("health", () => outcome(entry, true));
     const t = result.tokens;
     safely("ledger", () =>
       ledger.settled(k, {
@@ -336,7 +374,8 @@ export function createRouter(opts: RouterOptions): Router {
     const coder = (c: CatalogEntry) => (req.task === "code" && isFree(c) && !CODE_FAMILIES.test(c.id) ? 1 : 0);
     const reorder = (hot.size && hot.size < candidates.length) || req.task === "code";
     const score = (c: CatalogEntry) => (req.task === "code" && isFree(c) ? (opts.codeScore?.(key(c)) ?? 0) : 0);
-    const order = reorder ? [...candidates].sort((a, b) => rank(a) * 2 + coder(a) - (rank(b) * 2 + coder(b)) || score(b) - score(a)) : candidates;
+    const sorted = reorder ? [...candidates].sort((a, b) => rank(a) * 2 + coder(a) - (rank(b) * 2 + coder(b)) || score(b) - score(a)) : candidates;
+    const order = [...sorted.filter((c) => !unreliable(c)), ...sorted.filter((c) => unreliable(c))];
     /** The answer came from a model further down because one before it is being saved: say so, once. */
     const noteSwitch = (r: ModelResponse, entry: CatalogEntry): ModelResponse => {
       if (hot.has(key(entry))) return r;
