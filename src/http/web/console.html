@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IMPEX Console</title>
+<style>
+  @font-face { font-family: "Space Grotesk"; src: url("/font.woff2") format("woff2"); }
+  :root { --bg: #0d1117; --panel: #161b22; --fg: #d6dde8; --muted: #7d8899; --line: #232a35; --info: #7ea4f0; --warn: #e3b341; --error: #f0716a; --ok: #6cc28a; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; background: var(--bg); color: var(--fg); font: 13px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; }
+  body { display: flex; flex-direction: column; }
+  header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 14px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  h1 { font: 600 15px "Space Grotesk", system-ui, sans-serif; margin: 0 12px 0 0; letter-spacing: .04em; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); display: inline-block; margin-right: 6px; }
+  .dot.off { background: var(--error); }
+  button, input, select { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; }
+  button { cursor: pointer; }
+  button[aria-pressed="true"] { border-color: var(--info); color: var(--info); }
+  input { flex: 1; min-width: 140px; }
+  .counts { margin-left: auto; color: var(--muted); }
+  .counts b { font-weight: 600; }
+  main { flex: 1; overflow: auto; padding: 6px 0; }
+  .row { display: grid; grid-template-columns: 76px 52px 1fr; gap: 10px; padding: 2px 14px; white-space: pre-wrap; word-break: break-word; }
+  .row:hover { background: var(--panel); }
+  .t { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .lv { font-weight: 600; text-transform: uppercase; font-size: 11px; padding-top: 1px; }
+  .info .lv { color: var(--info); } .warn .lv { color: var(--warn); } .error .lv { color: var(--error); }
+  .error { background: rgba(240, 113, 106, .07); }
+  .ev { color: var(--fg); font-weight: 600; }
+  .kv { color: var(--muted); }
+  .empty { color: var(--muted); padding: 24px 14px; }
+</style>
+</head>
+<body>
+<header>
+  <h1><span class="dot" id="dot"></span>IMPEX Console</h1>
+  <button id="all" aria-pressed="true">All</button>
+  <button id="warn" aria-pressed="false">Warnings</button>
+  <button id="error" aria-pressed="false">Errors</button>
+  <input id="q" placeholder="Filter: model, tool, event…" autocomplete="off">
+  <button id="pause" aria-pressed="false">Pause</button>
+  <button id="clear">Clear</button>
+  <span class="counts" id="counts"></span>
+</header>
+<main id="log"><div class="empty">Loading IMPEX's log…</div></main>
+<script>
+const token = (() => { try { return localStorage.getItem("impex.token"); } catch { return null; } })();
+const box = document.getElementById("log");
+let rows = [], since = "", level = "all", paused = false, cleared = "";
+const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
+const fmt = (l) => {
+  const { ts, level: lv, event, ...rest } = l;
+  const kv = Object.entries(rest).map(([k, v]) => `${k}=${typeof v === "string" ? v : JSON.stringify(v)}`).join("  ");
+  const t = ts ? new Date(ts).toLocaleTimeString([], { hour12: false }) : "";
+  return `<div class="row ${esc(lv)}"><span class="t">${t}</span><span class="lv">${esc(lv || "")}</span><span><span class="ev">${esc(event || "")}</span>  <span class="kv">${esc(kv)}</span></span></div>`;
+};
+function render() {
+  const q = document.getElementById("q").value.toLowerCase();
+  const shown = rows.filter((l) => (!cleared || l.ts > cleared) && (level === "all" || (level === "warn" ? l.level !== "info" : l.level === "error")) && (!q || JSON.stringify(l).toLowerCase().includes(q)));
+  const stick = box.scrollTop + box.clientHeight >= box.scrollHeight - 40;
+  box.innerHTML = shown.length ? shown.slice(-600).map(fmt).join("") : `<div class="empty">Nothing to show${q || level !== "all" ? " for this filter" : " yet"}.</div>`;
+  if (stick) box.scrollTop = box.scrollHeight;
+  const recent = rows.filter((l) => l.ts > new Date(Date.now() - 3600e3).toISOString());
+  document.getElementById("counts").innerHTML = `last hour: <b style="color:var(--error)">${recent.filter((l) => l.level === "error").length}</b> errors · <b style="color:var(--warn)">${recent.filter((l) => l.level === "warn").length}</b> warnings`;
+}
+async function poll() {
+  if (!paused) {
+    try {
+      const r = await fetch(`/v1/logs?limit=${since ? 400 : 800}${since ? `&since=${encodeURIComponent(since)}` : ""}`, { headers: { authorization: "Bearer " + token } });
+      if (!r.ok) throw new Error(String(r.status));
+      const { lines } = await r.json();
+      if (lines.length) { rows = rows.concat(lines).slice(-3000); since = lines[lines.length - 1].ts || since; render(); }
+      else if (!rows.length) render();
+      document.getElementById("dot").className = "dot";
+    } catch {
+      document.getElementById("dot").className = "dot off";
+      if (!rows.length) box.innerHTML = `<div class="empty">${token ? "IMPEX is not answering (it may be restarting). Retrying…" : "Open the console from IMPEX's settings so it can sign in."}</div>`;
+    }
+  }
+  setTimeout(poll, 1500);
+}
+for (const id of ["all", "warn", "error"]) document.getElementById(id).onclick = () => {
+  level = id;
+  for (const b of ["all", "warn", "error"]) document.getElementById(b).setAttribute("aria-pressed", String(b === id));
+  render();
+};
+document.getElementById("q").oninput = render;
+document.getElementById("pause").onclick = (e) => { paused = !paused; e.target.setAttribute("aria-pressed", String(paused)); e.target.textContent = paused ? "Resume" : "Pause"; };
+document.getElementById("clear").onclick = () => { cleared = rows.length ? rows[rows.length - 1].ts : ""; render(); };
+poll();
+</script>
+</body>
+</html>

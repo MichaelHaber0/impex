@@ -402,6 +402,23 @@ export function createRouter(opts: RouterOptions): Router {
       }
     }
 
+    // Michael's rule (2026-11-16): never sit waiting while another model might answer. A rest is often an estimate
+    // (the ledger's guess, a hung model's pause), and a refusal costs about a second, so before any wait every
+    // resting model not yet asked in this request gets one try, the one due back soonest first.
+    if (!req.signal?.aborted) {
+      const asked = new Set(attempts.filter((a) => a.outcome === "failed").map((a) => `${a.provider}/${a.model}`));
+      const resting = usable
+        // A provider's own "come back at" (Retry-After, a used-up allowance) and an empty account are facts, not guesses.
+        .filter((c) => !offWhy(c) && !(hold && !isFree(c)) && !asked.has(key(c)) && !coolFor(c).hard && state(c.provider).cooldownUntil <= now())
+        .sort((a, b) => coolFor(a).until - coolFor(b).until)
+        .slice(0, 20);
+      for (const c of resting) {
+        if (req.signal?.aborted) break;
+        const r = await attempt(c, req, attempts, opts.quickTimeoutMs);
+        if (r) return noteSwitch(r, c);
+      }
+    }
+
     // Every model is at its limit (e.g. the free tiers' per-minute caps). If one will be free again within the
     // waiting allowance, wait for it rather than failing a task halfway through. A model can be limited again
     // right after its wait, so keep going to whichever frees up next until the allowance is used.

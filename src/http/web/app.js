@@ -1132,6 +1132,10 @@ async function renderView(view) {
       try { const r = await api("/v1/restart", {}); toast(r.message, 8000); } catch (e) { toast(e.message, 6000); }
     };
     page.appendChild(setting("Restart", "Start IMPEX again, for example after changing .env. It is also how IMPEX starts running a change it made to its own code.", restart));
+    const consoleBtn = el("button", "btn sm", "Open console");
+    consoleBtn.type = "button";
+    consoleBtn.onclick = () => window.open("/console", "impex-console", "width=1000,height=700");
+    page.appendChild(setting("Console", "IMPEX's live log: every model it tries, every tool it runs, and every error, as it happens.", consoleBtn));
   }
 }
 

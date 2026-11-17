@@ -18,6 +18,7 @@
 // Binds to 127.0.0.1. Without `interactive: true` there is no approval channel: consequential actions are denied.
 import http from "node:http";
 import fs from "node:fs";
+import path from "node:path";
 import { timingSafeEqual } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { z } from "zod";
@@ -96,6 +97,7 @@ const STATIC: Record<string, { file: string; type: string }> = {
   "/app.css": { file: "app.css", type: "text/css; charset=utf-8" },
   "/app.js": { file: "app.js", type: "text/javascript; charset=utf-8" },
   "/icon.svg": { file: "icon.svg", type: "image/svg+xml" },
+  "/console": { file: "console.html", type: "text/html; charset=utf-8" },
   "/font.woff2": { file: "font.woff2", type: "font/woff2" }, // Space Grotesk (SIL Open Font License), served locally
   "/manifest.webmanifest": { file: "manifest.webmanifest", type: "application/manifest+json" },
 };
@@ -304,6 +306,26 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         }
       }
       if (route === "/v1/sessions" && get) return send(res, 200, { sessions: app.sessions.list(60) });
+      // The console (ADR-0044): the newest lines of data/log.jsonl, already redacted when written.
+      if (route === "/v1/logs" && get) {
+        const q = new URL(req.url ?? "/", "http://x").searchParams;
+        const since = q.get("since") ?? "";
+        const file = path.join(app.config.dataDir, "log.jsonl");
+        let lines: unknown[] = [];
+        try {
+          const size = fs.statSync(file).size;
+          const fd = fs.openSync(file, "r");
+          const len = Math.min(size, 768 * 1024);
+          const buf = Buffer.alloc(len);
+          fs.readSync(fd, buf, 0, len, size - len);
+          fs.closeSync(fd);
+          lines = buf.toString("utf8").split("\n").slice(size > len ? 1 : 0).filter(Boolean)
+            .map((l) => { try { return JSON.parse(l) as { ts?: string }; } catch { return undefined; } })
+            .filter((l): l is { ts?: string } => Boolean(l) && (!since || String(l!.ts ?? "") > since))
+            .slice(-Math.min(1000, Number(q.get("limit")) || 400));
+        } catch { /* no log yet */ }
+        return send(res, 200, { lines });
+      }
       if (route.startsWith("/v1/sessions/") && get) {
         const s = app.sessions.load(route.slice("/v1/sessions/".length));
         if (!s) return send(res, 404, { error: "No such conversation." });
