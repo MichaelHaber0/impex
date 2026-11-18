@@ -20,9 +20,9 @@
     "doctor": "node src/cli/doctor.ts",
     "notify": "node src/cli/notify.ts",
     "gmail:auth": "node src/cli/gmail-auth.ts",
-    "test": "node --test \"test/unit/**/*.test.ts\"",
-    "eval": "node evals/run.ts",
-    "test:live": "node --test \"test/live/**/*.live.test.ts\"",
+    "test": "node --import ./test/temp-sandbox.ts --test \"test/unit/**/*.test.ts\"",
+    "eval": "node --import ./test/temp-sandbox.ts evals/run.ts",
+    "test:live": "node --import ./test/temp-sandbox.ts --test \"test/live/**/*.live.test.ts\"",
     "typecheck": "tsc --noEmit",
     "sync": "node src/cli/sync.ts"
   },
