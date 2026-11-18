@@ -78,3 +78,7 @@ export function claudeFixTool(o: { root: string; dataDir: string; restart: (note
     },
   };
 }
+
+/** IMPEX itself may use Claude Code only when Michael turns it on (IMPEX_CLAUDE_FIX=on): it spends his Claude
+ *  usage. Off by default (2026-11-18): Claude Code on the server is then only for building IMPEX in a Claude session. */
+export const claudeAllowed = (): string | undefined => (process.env.IMPEX_CLAUDE_FIX === "on" ? claudeBin() : undefined);

@@ -17,7 +17,7 @@ import { childEnv } from "../tools/builtin/pc.ts";
 import { syncMemory, syncTarget } from "./sync.ts";
 import { startWakeListener } from "../voice/wake.ts";
 import { startAutomations } from "../automations/index.ts";
-import { claudeBin, runClaude } from "../self/claude.ts";
+import { claudeAllowed, runClaude } from "../self/claude.ts";
 import { cleanEnv, installHelper, startRelauncher, takeMarker, writeMarker } from "../self/restart.ts";
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -192,7 +192,7 @@ function nightlyTests(a: App): void {
       if (code !== 0) {
         const names = [...new Set(out.split("\n").filter((l) => /^\s*✖/.test(l) && !/failing tests:/.test(l)).map((l) => l.trim()))].slice(0, 8).join("\n");
         // Where Claude Code is installed and signed in (the server), Claude fixes it right away (ADR-0054).
-        if (claudeBin()) {
+        if (claudeAllowed()) {
           void (async () => {
             const details = out.slice(out.indexOf("failing tests:")).slice(0, 6000);
             const r = await runClaude(root, `The nightly unit tests fail. Find the cause of each failure and fix it.\n\n${details}`, { dataDir: a.config.dataDir });
