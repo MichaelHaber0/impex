@@ -68,6 +68,7 @@ import { createWebPush, type WebPush } from "./notify/webpush.ts";
 import { createPrompts, promptTool, type Prompts } from "./notify/prompts.ts";
 import { claudeAllowed, claudeFixTool } from "./self/claude.ts";
 import { createLists, listTools, type ListStore } from "./memory/lists.ts";
+import { pcBridgeTool, serverShellTool } from "./bridge.ts";
 import { NOTIFY_TOOL, notifyTools } from "./notify/tools.ts";
 import { createVoice, type Voice } from "./voice/voice.ts";
 import { createConnections, type Connections } from "./connections/manager.ts";
@@ -568,7 +569,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const grants: ReadonlySet<string> = new Set<string>(
     [
       ...MEMORY_TOOL_NAMES, ...SCHEDULE_GRANTED, ...GOALS_GRANTED, ...CONNECTIONS_GRANTED, ...MODELS_GRANTED, NOTIFY_TOOL, "learn_lesson", "forget_lesson",
-      "generate_image", "spotify", "ask_chatgpt", "ask_claude", "github_search", "install_repo", "ask_michael", "list_add", "list_done", "list_show", "list_clear", ...(pcOn ? [...PC_GRANTED, ...CODE_GRANTED] : []), ...(journal ? SELF_GRANTED : []), ...config.grants.add,
+      "generate_image", "spotify", "ask_chatgpt", "ask_claude", "github_search", "install_repo", "ask_michael", "list_add", "list_done", "list_show", "list_clear", "pc_do", "server_shell", ...(pcOn ? [...PC_GRANTED, ...CODE_GRANTED] : []), ...(journal ? SELF_GRANTED : []), ...config.grants.add,
     ].filter((t) => !config.grants.remove.includes(t)),
   );
   const tools = createToolRegistry([
@@ -585,6 +586,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...(pcOn ? githubTools({ reposDir: path.resolve("workspace", "repos"), exec: overrides.pcExec ?? powershell }) : []),
     promptTool(prompts),
     ...listTools(lists),
+    // The server reaches Michael's PC through the bridge, and may run commands on itself (ADR-0057).
+    ...(process.env.IMPEX_PC_TOKEN?.trim() ? [pcBridgeTool({ token: process.env.IMPEX_PC_TOKEN.trim(), ...(overrides.fetch ? { fetch: overrides.fetch } : {}) })] : []),
+    ...(process.platform === "linux" && process.env.IMPEX_SERVER_CONTROL === "on" ? [serverShellTool()] : []),
     ...(claudeAllowed() ? [claudeFixTool({ root: path.resolve(import.meta.dirname, ".."), dataDir: config.dataDir, restart: (note) => app.restart(note) })] : []),
     ...assistantTools({
       ...(config.secrets.openaiApiKey ? { openaiApiKey: config.secrets.openaiApiKey } : {}),

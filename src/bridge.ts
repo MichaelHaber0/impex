@@ -1,0 +1,86 @@
+// The bridge (ADR-0057): Michael texts the server from his phone; the server's IMPEX hands anything that needs his
+// PC (its apps, files, screen, its own browser with his sign-ins) to the PC's IMPEX through an SSH tunnel the PC opens
+// to the server (127.0.0.1:17700 on the server reaches the PC's API). Nothing is opened to the internet; the server
+// still needs the PC's API token. The server's IMPEX can also run commands on the server itself (server_shell).
+import { spawn } from "node:child_process";
+import { z } from "zod";
+import type { App } from "./app.ts";
+import type { Tool } from "./tools/registry.ts";
+import { childEnv, runProcess } from "./tools/builtin/pc.ts";
+
+export const BRIDGE_PORT = 17700;
+
+/** On the PC: keep the tunnel to the server open, and open it again when it drops (the PC slept, the Wi-Fi changed). */
+export function startBridge(a: App, localPort: number, target: { host: string; keyFile: string }): void {
+  let stopped = false;
+  let wait = 5_000;
+  const open = () => {
+    if (stopped) return;
+    const started = Date.now();
+    const child = spawn("ssh", ["-N", "-T", "-i", target.keyFile, "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=20", "-o", "ServerAliveCountMax=3", "-o", "StrictHostKeyChecking=accept-new",
+      "-R", `127.0.0.1:${BRIDGE_PORT}:127.0.0.1:${localPort}`, target.host], { stdio: "ignore", windowsHide: true });
+    a.logger.info("bridge_opening", {});
+    child.on("error", (e) => a.logger.warn("bridge_failed", { detail: e.message }));
+    child.on("close", (code) => {
+      if (stopped) return;
+      wait = Date.now() - started > 60_000 ? 5_000 : Math.min(wait * 2, 120_000); // a tunnel that held resets the wait
+      a.logger.warn("bridge_closed", { code, retryInMs: wait });
+      setTimeout(open, wait).unref();
+    });
+    a.onClose(() => { stopped = true; child.kill(); });
+  };
+  open();
+}
+
+/** On the server: do a job on Michael's PC through the bridge. */
+export function pcBridgeTool(o: { token: string; fetch?: typeof globalThis.fetch }): Tool<any> {
+  const input = z.object({
+    task: z.string().min(3).max(4000).describe("The whole job for the PC, written as a complete request, e.g. \"Open Spotify and play my Discover Weekly\" or \"In your browser, log in to Amazon and tell me when my order arrives\"."),
+  }).strict();
+  return {
+    name: "pc_do",
+    description:
+      "Do something on Michael's Windows PC: open and control apps and windows, keyboard and mouse, his files, screenshots, Spotify, and IMPEX's own browser on the PC, which keeps his sign-ins. " +
+      "The PC's IMPEX carries it out and reports back. Works whenever the PC is on; if it is off or asleep you are told so.",
+    risk: "consequential",
+    input,
+    async run(i, ctx) {
+      const f = o.fetch ?? globalThis.fetch;
+      let res: Response;
+      try {
+        res = await f(`http://127.0.0.1:${BRIDGE_PORT}/v1/messages`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${o.token}`, "content-type": "application/json" },
+          body: JSON.stringify({ text: `(Sent from Michael's phone through the server. Do it now, then reply with a short result.)\n\n${i.task}` }),
+          signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(20 * 60_000)]),
+        });
+      } catch (e) {
+        if (ctx.signal.aborted) throw e;
+        return "Michael's PC is not reachable right now (it is off, asleep or offline). Tell him, and offer to do it when the PC is back.";
+      }
+      const data = (await res.json().catch(() => ({}))) as { reply?: { text?: string; steps?: Array<{ tool: string; ok: boolean }> }; error?: string };
+      if (!res.ok) return `The PC answered with an error: ${data.error ?? `HTTP ${res.status}`}`;
+      const steps = data.reply?.steps ?? [];
+      return `The PC did it${steps.length ? ` (${steps.length} step${steps.length === 1 ? "" : "s"}${steps.some((s) => !s.ok) ? ", some failed" : ""})` : ""}:\n${data.reply?.text ?? "(no reply)"}`;
+    },
+  };
+}
+
+/** On the server: run a shell command on the server itself (ADR-0057). */
+export function serverShellTool(): Tool<any> {
+  const input = z.object({
+    command: z.string().min(1).max(4000).describe("A bash command for the Oracle server (Ubuntu). IMPEX lives in ~/impex."),
+    timeout_s: z.number().int().min(1).max(900).optional(),
+  }).strict();
+  return {
+    name: "server_shell",
+    description: "Run a command on IMPEX's own cloud server (Ubuntu, always on): check its health, logs, disk, services, install tools. IMPEX lives in ~/impex. Never print or send secrets from .env.",
+    risk: "consequential",
+    input,
+    async run(i, ctx) {
+      const r = await runProcess("bash", ["-lc", i.command], { signal: ctx.signal, timeoutMs: (i.timeout_s ?? 120) * 1000, env: childEnv() });
+      const out = `${r.stdout}${r.stderr ? `\n${r.stderr}` : ""}`.trim();
+      return `exit ${r.code}\n${out.length > 6000 ? `...${out.slice(-6000)}` : out || "(no output)"}`;
+    },
+  };
+}

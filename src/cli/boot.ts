@@ -18,6 +18,7 @@ import { syncMemory, syncTarget } from "./sync.ts";
 import { startWakeListener } from "../voice/wake.ts";
 import { startAutomations } from "../automations/index.ts";
 import { claudeAllowed, runClaude } from "../self/claude.ts";
+import { startBridge } from "../bridge.ts";
 import { cleanEnv, installHelper, startRelauncher, takeMarker, writeMarker } from "../self/restart.ts";
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -258,6 +259,8 @@ export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (
     if (process.env.IMPEX_TUNNEL === "on" && parts.http) startTunnel(a, parts.http.port);
     nightlyTests(a);
     startAutomations(a);
+    // The PC keeps a tunnel open to the server, so texts to the server can reach this PC (ADR-0057).
+    { const t = syncTarget(); if (process.platform === "win32" && t && parts.http && process.env.IMPEX_BRIDGE !== "off") startBridge(a, parts.http.port, t); }
     if (process.platform === "win32" && parts.http) wakeWord(a, parts.http.port);
     // One memory with the server (ADR-0037): merge now and every 15 minutes, when IMPEX_SYNC_HOST is set.
     const target = syncTarget();
