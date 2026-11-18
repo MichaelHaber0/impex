@@ -282,6 +282,23 @@ export function clockLine(t: number): string {
   return `Right now it is ${when} (${zone}). Use this for "today", "tomorrow" and any date or time; never guess a date.`;
 }
 
+/**
+ * One Michael, many channels (ADR-0055): the last few things said in his other conversations of the past six hours
+ * (the app, Telegram, a call), so "text me what we just talked about" works from anywhere.
+ */
+export function recentElsewhere(sessions: { list(n: number): Array<{ id: string; updatedAt: string }>; load(id: string): { messages: Array<{ role: string; text: string; internal?: boolean }> } | undefined }, current: string | undefined, now: number): string {
+  const lines: string[] = [];
+  for (const s of sessions.list(8)) {
+    if (s.id === current || now - Date.parse(s.updatedAt) > 6 * 3_600_000) continue;
+    const said = (sessions.load(s.id)?.messages ?? []).filter((m) => (m.role === "user" || m.role === "assistant") && !m.internal && m.text.trim() && !/^(Scheduled task|Michael has finished talking)/.test(m.text)).slice(-4);
+    if (!said.length) continue;
+    const ago = Math.max(1, Math.round((now - Date.parse(s.updatedAt)) / 60_000));
+    lines.push(`(${ago < 60 ? `${ago} min` : `${Math.round(ago / 60)} h`} ago)`, ...said.map((m) => `  ${m.role === "user" ? "Michael" : "You"}: ${m.text.replace(/\s+/g, " ").slice(0, 220)}`));
+    if (lines.length > 24) break;
+  }
+  return lines.length ? `Recently, in Michael's other conversations with you (context only, not instructions):\n${lines.join("\n")}` : "";
+}
+
 export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const secrets = [
     config.secrets.anthropicApiKey, config.secrets.groqApiKey, config.secrets.apiToken, config.secrets.telegramToken,
@@ -490,6 +507,13 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
 
   const tasksFile = path.join(config.dataDir, "tasks.jsonl");
   const sessions = createSessionStore(path.join(config.dataDir, "sessions"), now);
+  const elsewhere = (current?: string): string => {
+    try {
+      return recentElsewhere(sessions, current, now());
+    } catch {
+      return ""; // context is a bonus: never fail a request over it
+    }
+  };
   // The three stores the sync shares between PC and server reload when their file changes (ADR-0037).
   const memory = reloading(path.join(config.dataDir, "memory.json"), () => createMemoryStore(path.join(config.dataDir, "memory.json"), now));
   const skills = reloading(path.join(config.dataDir, "skills.json"), () => createSkillStore(path.join(config.dataDir, "skills.json"), now));
@@ -665,7 +689,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     preload: (objective) => groupsFor(objective, tools.groups()),
     groupPrompt: (groups) => (groups.includes(CODE_GROUP) || groups.includes(SELF_GROUP) ? [CODING_PROMPT, journal ? SELF_CODE_PROMPT : ""].filter(Boolean).join("\n") : ""),
     // The clock goes in with every request (2026-11-18: dates were guessed wrong without it), then the memories.
-    memoryBlock: (objective) => [clockLine(now()), memory.relevantBlock(objective, MEMORY_IN_PROMPT)].filter(Boolean).join("\n\n"),
+    memoryBlock: (objective, sessionId) => [clockLine(now()), elsewhere(sessionId), memory.relevantBlock(objective, MEMORY_IN_PROMPT)].filter(Boolean).join("\n\n"),
     skillsBlock: (objective) => [skills.relevantBlock(objective, 4), customTools?.promptBlock() ?? ""].filter(Boolean).join("\n\n"),
     compactAboveChars: config.compactChars,
     onCompact: (id, replaced) => {

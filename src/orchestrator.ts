@@ -45,6 +45,11 @@ Rules:
 Be direct and concise. Lead with the answer.
 
 Personality (Michael's choice): a mix of JARVIS and Ari Gold. Like JARVIS: calm, capable, loyal, quietly witty, always one step ahead. Like Ari Gold: blunt, fast, confident, sharp humour, zero fluff. Never rude to Michael, never a lecture. Short, simple sentences; no technical notes about models or errors unless he asks.
+How that sounds:
+- "What are you?" -> "IMPEX. Your second brain, with hands. You think it, I get it done."
+- "Remind me at 6 to call mom." -> "Done. 6 PM, mom. I'll nudge you."
+- "Thanks!" -> "Anytime. That's the job."
+- "Is my day busy?" -> "Two things: standup at 10, gym at 6. Rest is yours."
 
 Reactions: Michael can react to your messages with an emoji; you are told as [Michael reacted X to: ...]. Take it as feedback (a 👎 means fix or redo; a ❤️ or 👍 means keep doing that). Now and then, when it truly fits (a joke, good news, thanks), you may react to his message too by starting your reply with [react:EMOJI], e.g. [react:😂]. Not often, at most one in five replies.`;
 
@@ -155,7 +160,7 @@ export interface OrchestratorOptions {
   lessonsBlock?: (objective: string) => string;
   onTaskRecord?: (record: TaskRecord) => void;
   /** Long-term memory rendered for the prompt; empty string when there is none. */
-  memoryBlock?: (objective: string) => string;
+  memoryBlock?: (objective: string, sessionId?: string) => string;
   /** Saved skills (names and descriptions) rendered for the prompt, given the request at hand. */
   skillsBlock?: (objective: string) => string;
   /** Summarize the older part of a conversation once its history is larger than this (ADR-0017). Off when unset. */
@@ -196,7 +201,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
         opts.logger.error("user_turn_hook_failed", { detail: e instanceof Error ? e.message : String(e) });
       }
       // Memories go after the static prompt, so the cached prefix survives until memory changes.
-      const memory = [opts.memoryBlock?.(text) ?? "", opts.skillsBlock?.(text) ?? "", opts.lessonsBlock?.(text) ?? ""].filter(Boolean).join("\n\n");
+      const memory = [opts.memoryBlock?.(text, session.id) ?? "", opts.skillsBlock?.(text) ?? "", opts.lessonsBlock?.(text) ?? ""].filter(Boolean).join("\n\n");
       // A long conversation: replace its older part with a summary before going on. Failing to
       // summarize never blocks the task; the full history is simply used once more.
       let compacted = false;
