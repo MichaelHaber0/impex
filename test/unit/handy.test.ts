@@ -112,7 +112,7 @@ test("/find searches memory and saved conversations; /export writes the conversa
   assert.match(sessionMarkdown(st.session), /\*\*Michael:\*\*\n\nHow tall is the Eiffel Tower\?\n\n\*\*IMPEX:\*\*\n\nThe Eiffel Tower is 330 metres tall\.\n$/);
 });
 
-test("Windows: a bare command resolves to its .cmd shim, not the extension-less shell script beside it (npx)", () => {
+test("Windows: a bare command resolves to its .cmd shim, not the extension-less shell script beside it (npx)", { skip: process.platform !== "win32" }, () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-spawn-"));
   fs.writeFileSync(path.join(dir, "tool"), "#!/bin/sh\n");
   fs.writeFileSync(path.join(dir, "tool.cmd"), "@echo off\n");

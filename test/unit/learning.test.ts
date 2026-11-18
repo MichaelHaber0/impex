@@ -248,7 +248,7 @@ test("the built-in skills name only tools that exist, and only the matching ones
     assert.match(s.name, /^[a-z0-9][a-z0-9-]{1,39}$/);
     assert.ok(s.description.length <= 200, s.name);
     for (const word of s.steps.match(/\b[a-z]+_[a-z_]+\b/g) ?? []) {
-      if (process.platform === "win32" || !["run_command", "read_file", "write_file", "list_dir", "find_files", "open_app", "list_windows", "focus_window", "screen_read", "screen_act"].includes(word)) {
+      if (process.platform === "win32" || !["run_command", "read_file", "write_file", "list_dir", "find_files", "open_app", "list_windows", "focus_window", "screen_read", "screen_act", "code_search", "code_outline", "read_code", "edit_code", "write_code", "run_checks", "shell", "git", "project_memory", "self_check", "self_checkpoints", "self_info", "self_restart", "self_restore", "self_undo"].includes(word)) {
         assert.ok(known.has(word), `${s.name} mentions ${word}, which is not a tool`);
       }
     }
