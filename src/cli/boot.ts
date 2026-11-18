@@ -17,6 +17,7 @@ import { childEnv } from "../tools/builtin/pc.ts";
 import { syncMemory, syncTarget } from "./sync.ts";
 import { startWakeListener } from "../voice/wake.ts";
 import { startAutomations } from "../automations/index.ts";
+import { claudeBin, runClaude } from "../self/claude.ts";
 import { cleanEnv, installHelper, startRelauncher, takeMarker, writeMarker } from "../self/restart.ts";
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -189,7 +190,19 @@ function nightlyTests(a: App): void {
       const fail = /^\W*fail (\d+)/m.exec(out)?.[1];
       a.logger.info("nightly_tests", { code, fail });
       if (code !== 0) {
-        const names = out.split("\n").filter((l) => /^\s*✖/.test(l)).slice(0, 8).join("\n");
+        const names = [...new Set(out.split("\n").filter((l) => /^\s*✖/.test(l) && !/failing tests:/.test(l)).map((l) => l.trim()))].slice(0, 8).join("\n");
+        // Where Claude Code is installed and signed in (the server), Claude fixes it right away (ADR-0054).
+        if (claudeBin()) {
+          void (async () => {
+            const details = out.slice(out.indexOf("failing tests:")).slice(0, 6000);
+            const r = await runClaude(root, `The nightly unit tests fail. Find the cause of each failure and fix it.\n\n${details}`, { dataDir: a.config.dataDir });
+            const again = await new Promise<number | null>((done) => { const c = spawn(process.execPath, ["--test", "--test-timeout=120000", "test/unit/**/*.test.ts"], { cwd: root, env: childEnv(), windowsHide: true }); c.on("close", done); c.on("error", () => done(1)); });
+            await a.notifier.notify(`My nightly self-test found ${fail ?? "some"} failing test(s), and Claude worked on it.\n\n${r.summary.slice(-1200)}\n\n${again === 0 ? "All tests pass now; restarting on the fix." : "Some tests still fail: say \"fix your failing tests\" and I'll try again."}`, { title: again === 0 ? "IMPEX fixed itself" : "IMPEX self-test still failing", kind: "alert" }).catch(() => {});
+            if (again === 0 && r.patch) setTimeout(() => a.restart("Restarted on Claude's nightly fix."), 5000).unref();
+            schedule();
+          })();
+          return;
+        }
         void a.notifier.notify(`My nightly self-test found ${fail ?? "some"} failing test(s):\n${names}\nSay "fix your failing tests" to have me look.`, { title: "IMPEX self-test failed", kind: "alert" }).catch(() => {});
       }
       schedule();

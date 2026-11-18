@@ -66,6 +66,7 @@ import { createSmsChannel } from "./notify/sms.ts";
 import { createNtfyChannel } from "./notify/ntfy.ts";
 import { createWebPush, type WebPush } from "./notify/webpush.ts";
 import { createPrompts, promptTool, type Prompts } from "./notify/prompts.ts";
+import { claudeBin, claudeFixTool } from "./self/claude.ts";
 import { NOTIFY_TOOL, notifyTools } from "./notify/tools.ts";
 import { createVoice, type Voice } from "./voice/voice.ts";
 import { createConnections, type Connections } from "./connections/manager.ts";
@@ -548,6 +549,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...(pcOn ? spotifyTools(overrides.pcExec ?? powershell) : []),
     ...(pcOn ? githubTools({ reposDir: path.resolve("workspace", "repos"), exec: overrides.pcExec ?? powershell }) : []),
     promptTool(prompts),
+    ...(claudeBin() ? [claudeFixTool({ root: path.resolve(import.meta.dirname, ".."), dataDir: config.dataDir, restart: (note) => app.restart(note) })] : []),
     ...assistantTools({
       ...(config.secrets.openaiApiKey ? { openaiApiKey: config.secrets.openaiApiKey } : {}),
       ...(config.secrets.anthropicApiKey ? { askClaude: async (question: string, signal: AbortSignal) => (await router.complete({ system: "You are Claude, asked a question by IMPEX, Michael's personal agent. Answer directly and well.", messages: [{ role: "user", text: question }], maxTokens: 4000, sessionId: "ask-claude", onlyProvider: "anthropic", signal })).text } : {}),
