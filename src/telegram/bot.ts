@@ -103,6 +103,7 @@ export function createTelegramApi(token: string, fetchFn: typeof globalThis.fetc
         { command: "new", description: "Start a fresh conversation" },
         { command: "chats", description: "Recent conversations" },
         { command: "automations", description: "What IMPEX runs on a schedule" },
+        { command: "list", description: "Your lists (to-do, groceries...)" },
         { command: "stop", description: "Stop what IMPEX is doing" },
         { command: "restart", description: "Restart IMPEX" },
         { command: "help", description: "What IMPEX can do here" },

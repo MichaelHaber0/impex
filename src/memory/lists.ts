@@ -1,0 +1,87 @@
+// Lists (ADR-0056): Michael's to-dos, groceries and any other list, kept in data/lists.json and shared by every
+// channel ("add milk to my grocery list" on Telegram, "what's on my to-do list?" by voice, /list in a chat).
+import fs from "node:fs";
+import path from "node:path";
+import { z } from "zod";
+import type { Tool } from "../tools/registry.ts";
+
+export interface ListItem { text: string; done: boolean; added: string; due?: string }
+type Lists = Record<string, ListItem[]>;
+
+const norm = (name: string) => name.trim().toLowerCase().replace(/\s+list$/, "").replace(/[^a-z0-9 -]/g, "").trim() || "to-do";
+const ALIASES: Record<string, string> = { todo: "to-do", todos: "to-do", "to do": "to-do", tasks: "to-do", task: "to-do", grocery: "groceries", shopping: "groceries" };
+const key = (name: string) => ALIASES[norm(name)] ?? norm(name);
+
+export function createLists(file: string) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  let lists: Lists = {};
+  try { lists = JSON.parse(fs.readFileSync(file, "utf8")) as Lists; } catch { /* first use */ }
+  const save = () => { const tmp = `${file}.tmp`; fs.writeFileSync(tmp, JSON.stringify(lists, null, 2)); fs.renameSync(tmp, file); };
+  const find = (items: ListItem[], what: string) => {
+    const w = what.trim().toLowerCase();
+    const n = Number(w);
+    if (Number.isInteger(n) && n >= 1 && n <= items.length) return n - 1;
+    const exact = items.findIndex((i) => i.text.toLowerCase() === w);
+    return exact >= 0 ? exact : items.findIndex((i) => i.text.toLowerCase().includes(w));
+  };
+  return {
+    add(name: string, items: string[], due?: string) {
+      const k = key(name);
+      const list = (lists[k] ??= []);
+      const added: string[] = [];
+      for (const t of items.map((x) => x.trim()).filter(Boolean)) {
+        if (list.some((i) => !i.done && i.text.toLowerCase() === t.toLowerCase())) continue;
+        list.push({ text: t, done: false, added: new Date().toISOString(), ...(due ? { due } : {}) });
+        added.push(t);
+      }
+      save();
+      return { list: k, added };
+    },
+    done(name: string, what: string, remove = false) {
+      const k = key(name);
+      const list = lists[k] ?? [];
+      const at = find(list, what);
+      if (at < 0) return undefined;
+      const item = list[at]!;
+      if (remove) list.splice(at, 1);
+      else item.done = true;
+      save();
+      return item.text;
+    },
+    clear(name: string, onlyDone = true) {
+      const k = key(name);
+      const before = lists[k]?.length ?? 0;
+      if (onlyDone) lists[k] = (lists[k] ?? []).filter((i) => !i.done);
+      else delete lists[k];
+      save();
+      return before - (lists[k]?.length ?? 0);
+    },
+    show(name?: string): string {
+      const names = name ? [key(name)] : Object.keys(lists).filter((k) => lists[k]!.length);
+      if (!names.length) return "No lists yet.";
+      return names.map((k) => {
+        const items = lists[k] ?? [];
+        if (!items.length) return `${k}: empty`;
+        return `${k}:\n${items.map((i, n) => `${n + 1}. ${i.done ? "✓ " : ""}${i.text}${i.due ? ` (by ${i.due})` : ""}`).join("\n")}`;
+      }).join("\n\n");
+    },
+  };
+}
+export type ListStore = ReturnType<typeof createLists>;
+
+export function listTools(store: ListStore): Tool<any>[] {
+  const addIn = z.object({ list: z.string().max(40).describe('Which list, e.g. "to-do", "groceries", "movies". Default to-do.'), items: z.array(z.string().min(1).max(200)).min(1).max(30), due: z.string().max(40).optional() }).strict();
+  const doneIn = z.object({ list: z.string().max(40), item: z.string().min(1).max(200).describe("The item's text (or part of it) or its number."), remove: z.boolean().optional().describe("Delete it instead of ticking it off.") }).strict();
+  const showIn = z.object({ list: z.string().max(40).optional().describe("Leave out to show every list.") }).strict();
+  const clearIn = z.object({ list: z.string().max(40), everything: z.boolean().optional().describe("true deletes the whole list; default removes only ticked-off items.") }).strict();
+  return [
+    { name: "list_add", description: "Add items to one of Michael's lists (to-do, groceries, or any name). Shared across all his channels.", risk: "reversible", input: addIn,
+      run: async (i: z.infer<typeof addIn>) => { const r = store.add(i.list, i.items, i.due); return r.added.length ? `Added to ${r.list}: ${r.added.join(", ")}.` : `Already on ${r.list}.`; } },
+    { name: "list_done", description: "Tick off (or delete) an item on one of Michael's lists.", risk: "reversible", input: doneIn,
+      run: async (i: z.infer<typeof doneIn>) => { const t = store.done(i.list, i.item, i.remove); return t ? `${i.remove ? "Removed" : "Done"}: ${t}.` : `No "${i.item}" on that list.\n${store.show(i.list)}`; } },
+    { name: "list_show", description: "Show one of Michael's lists, or all of them.", risk: "read_only", input: showIn,
+      run: async (i: z.infer<typeof showIn>) => store.show(i.list) },
+    { name: "list_clear", description: "Clear ticked-off items from a list, or delete the whole list.", risk: "reversible", input: clearIn,
+      run: async (i: z.infer<typeof clearIn>) => `Removed ${store.clear(i.list, !i.everything)} item(s).` },
+  ] as Tool<any>[];
+}

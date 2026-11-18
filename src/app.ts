@@ -67,6 +67,7 @@ import { createNtfyChannel } from "./notify/ntfy.ts";
 import { createWebPush, type WebPush } from "./notify/webpush.ts";
 import { createPrompts, promptTool, type Prompts } from "./notify/prompts.ts";
 import { claudeAllowed, claudeFixTool } from "./self/claude.ts";
+import { createLists, listTools, type ListStore } from "./memory/lists.ts";
 import { NOTIFY_TOOL, notifyTools } from "./notify/tools.ts";
 import { createVoice, type Voice } from "./voice/voice.ts";
 import { createConnections, type Connections } from "./connections/manager.ts";
@@ -123,6 +124,8 @@ export interface App {
   inbox: Inbox;
   /** Reaches Michael without being asked: the inbox plus whatever channels are running. */
   notifier: Notifier;
+  /** Michael's lists: to-dos, groceries and others (ADR-0056). */
+  lists: ListStore;
   /** Pop-up questions for Michael that a task is waiting on (ADR-0051). */
   prompts: Prompts;
   /** A Google access token (Gmail, Drive, Calendar) when Michael's Google account is connected. */
@@ -507,6 +510,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
 
   const tasksFile = path.join(config.dataDir, "tasks.jsonl");
   const sessions = createSessionStore(path.join(config.dataDir, "sessions"), now);
+  const lists = createLists(path.join(config.dataDir, "lists.json"));
   const elsewhere = (current?: string): string => {
     try {
       return recentElsewhere(sessions, current, now());
@@ -564,7 +568,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const grants: ReadonlySet<string> = new Set<string>(
     [
       ...MEMORY_TOOL_NAMES, ...SCHEDULE_GRANTED, ...GOALS_GRANTED, ...CONNECTIONS_GRANTED, ...MODELS_GRANTED, NOTIFY_TOOL, "learn_lesson", "forget_lesson",
-      "generate_image", "spotify", "ask_chatgpt", "ask_claude", "github_search", "install_repo", "ask_michael", ...(pcOn ? [...PC_GRANTED, ...CODE_GRANTED] : []), ...(journal ? SELF_GRANTED : []), ...config.grants.add,
+      "generate_image", "spotify", "ask_chatgpt", "ask_claude", "github_search", "install_repo", "ask_michael", "list_add", "list_done", "list_show", "list_clear", ...(pcOn ? [...PC_GRANTED, ...CODE_GRANTED] : []), ...(journal ? SELF_GRANTED : []), ...config.grants.add,
     ].filter((t) => !config.grants.remove.includes(t)),
   );
   const tools = createToolRegistry([
@@ -580,6 +584,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...(pcOn ? spotifyTools(overrides.pcExec ?? powershell) : []),
     ...(pcOn ? githubTools({ reposDir: path.resolve("workspace", "repos"), exec: overrides.pcExec ?? powershell }) : []),
     promptTool(prompts),
+    ...listTools(lists),
     ...(claudeAllowed() ? [claudeFixTool({ root: path.resolve(import.meta.dirname, ".."), dataDir: config.dataDir, restart: (note) => app.restart(note) })] : []),
     ...assistantTools({
       ...(config.secrets.openaiApiKey ? { openaiApiKey: config.secrets.openaiApiKey } : {}),
@@ -717,7 +722,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const closers: Array<() => void> = [() => connections.close()];
   const app: App = {
     config, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, goals, tools, modelPlan, grants,
-    get providers() { return registry.ids(); }, inbox, notifier, prompts, webPush, ...(gmail ? { googleToken: (signal?: AbortSignal) => gmail.token(signal) } : {}), approvals, askMichael, settings, autonomy, voice, connections,
+    get providers() { return registry.ids(); }, inbox, notifier, prompts, lists, webPush, ...(gmail ? { googleToken: (signal?: AbortSignal) => gmail.token(signal) } : {}), approvals, askMichael, settings, autonomy, voice, connections,
     ...(gmail ? { gmail } : {}),
     ...(customTools ? { customTools } : {}),
     ledger,

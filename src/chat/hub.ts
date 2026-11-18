@@ -37,6 +37,7 @@ const HELP = [
   "/new  start a fresh conversation",
   "/chats  your recent conversations; /switch 2 to continue one",
   "/automations  what I run on a schedule for you",
+  "/list  your lists (to-do, groceries...); just say \"add eggs to groceries\"",
   "/stop  stop what I'm doing now",
   "/restart  restart IMPEX",
   "/help  this list",
@@ -173,6 +174,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       saveMap();
       return send(chat, "Started a new conversation.");
     }
+    if (cmd === "/list" || cmd === "/lists" || cmd === "/todo") return send(chat, app.lists.show(cmd === "/todo" ? "to-do" : undefined));
     if (cmd === "/automations" || cmd === "/schedules") {
       const jobs = app.schedule.list();
       const { describeRepeat } = await import("../scheduler/store.ts");

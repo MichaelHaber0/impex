@@ -24,7 +24,17 @@ export function trimLog(file: string, max = LOG_MAX, keep = LOG_KEEP): boolean {
   return true;
 }
 
-interface CalEvent { id: string; summary?: string; location?: string; start?: { dateTime?: string } }
+interface CalEvent { id: string; summary?: string; location?: string; description?: string; hangoutLink?: string; conferenceData?: { entryPoints?: Array<{ entryPointType?: string; uri?: string }> }; attendees?: Array<{ email?: string; displayName?: string; self?: boolean }>; start?: { dateTime?: string } }
+
+/** The heads-up text: what, when, where, who, and the link to join. */
+export function headsUpText(e: CalEvent, now: number): string {
+  const mins = Math.max(1, Math.round((Date.parse(e.start!.dateTime!) - now) / 60_000));
+  const time = new Date(e.start!.dateTime!).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  const link = e.hangoutLink ?? e.conferenceData?.entryPoints?.find((p) => p.entryPointType === "video")?.uri ?? (/(https:\/\/\S*(zoom\.us|teams\.microsoft|meet\.google)\S*)/.exec(`${e.location ?? ""} ${e.description ?? ""}`)?.[1]);
+  const who = (e.attendees ?? []).filter((a) => !a.self).map((a) => a.displayName ?? a.email?.split("@")[0]).filter(Boolean).slice(0, 4);
+  const about = (e.description ?? "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
+  return [`${e.summary ?? "An event"} at ${time}, in ${mins} min${e.location && !/^https?:/.test(e.location) ? ` · ${e.location}` : ""}.`, who.length ? `With ${who.join(", ")}.` : "", about && !link?.includes(about) ? about : "", link ? `Join: ${link}` : ""].filter(Boolean).join("\n");
+}
 
 /** Events starting within `leadMin` that have not been announced yet; marks them announced. */
 export function dueHeadsUps(events: CalEvent[], announced: Record<string, string>, now: number, leadMin: number): CalEvent[] {
@@ -68,11 +78,7 @@ export function startAutomations(app: App): void {
         if (!res.ok) throw new Error(`Google Calendar answered HTTP ${res.status}`);
         const events = ((await res.json()) as { items?: CalEvent[] }).items ?? [];
         const due = dueHeadsUps(events, state.announced, now, lead);
-        for (const e of due) {
-          const mins = Math.max(1, Math.round((Date.parse(e.start!.dateTime!) - now) / 60_000));
-          const time = new Date(e.start!.dateTime!).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-          await app.notifier.notify(`${e.summary ?? "An event"} at ${time}, in ${mins} min${e.location ? ` · ${e.location}` : ""}.`, { title: "Starting soon", kind: "message" });
-        }
+        for (const e of due) await app.notifier.notify(headsUpText(e, now), { title: "Starting soon", kind: "message" });
         // Forget announcements older than two days.
         for (const [k, at] of Object.entries(state.announced)) if (now - Date.parse(at) > 2 * 86_400_000) delete state.announced[k];
         if (due.length) fs.writeFileSync(stateFile, JSON.stringify(state, null, 2));
