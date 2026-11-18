@@ -275,6 +275,13 @@ function openInBrowser(url: string): void {
   child.unref();
 }
 
+/** "Right now it is Wednesday, November 18, 2026, 3:52 PM (America/New_York)." in IMPEX's own time zone. */
+export function clockLine(t: number): string {
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const when = new Date(t).toLocaleString("en-US", { timeZone: zone, weekday: "long", year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" });
+  return `Right now it is ${when} (${zone}). Use this for "today", "tomorrow" and any date or time; never guess a date.`;
+}
+
 export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const secrets = [
     config.secrets.anthropicApiKey, config.secrets.groqApiKey, config.secrets.apiToken, config.secrets.telegramToken,
@@ -657,7 +664,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     autonomy,
     preload: (objective) => groupsFor(objective, tools.groups()),
     groupPrompt: (groups) => (groups.includes(CODE_GROUP) || groups.includes(SELF_GROUP) ? [CODING_PROMPT, journal ? SELF_CODE_PROMPT : ""].filter(Boolean).join("\n") : ""),
-    memoryBlock: (objective) => memory.relevantBlock(objective, MEMORY_IN_PROMPT),
+    // The clock goes in with every request (2026-11-18: dates were guessed wrong without it), then the memories.
+    memoryBlock: (objective) => [clockLine(now()), memory.relevantBlock(objective, MEMORY_IN_PROMPT)].filter(Boolean).join("\n\n"),
     skillsBlock: (objective) => [skills.relevantBlock(objective, 4), customTools?.promptBlock() ?? ""].filter(Boolean).join("\n\n"),
     compactAboveChars: config.compactChars,
     onCompact: (id, replaced) => {

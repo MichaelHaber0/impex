@@ -72,7 +72,7 @@ test("ask mode: the same call is denied without an approval channel, and the pro
   const r = await app.orchestrator.handle(app.orchestrator.createSession(), "note mom");
   assert.deepEqual(n.sent, []);
   assert.equal(r.steps[0]?.denied, true);
-  assert.equal(anthropic.calls[0]!.system, systemPromptFor(false));
+  assert.equal(anthropic.calls[0]!.system.replace(/\n\nRight now it is [^\n]*/, ""), systemPromptFor(false)); // the clock line follows the prompt
 });
 
 test("the CLI shows the autonomy level at start-up and in /tools", async () => {

@@ -12,7 +12,8 @@ test("sends system prompt, history and maxTokens; appends user+assistant on succ
   assert.equal(r1.text, "one");
   await app.orchestrator.handle(s, "second");
   const call = anthropic.calls[1]!;
-  assert.equal(call.system, systemPromptFor(false));
+  assert.equal(call.system.replace(/\n\nRight now it is [^\n]*/, ""), systemPromptFor(false)); // the clock line follows the prompt
+  assert.match(call.system, /Right now it is \w+day, /);
   assert.equal(call.maxTokens, 16000);
   assert.deepEqual(call.messages.map((m) => [m.role, m.text]), [["user", "first"], ["assistant", "one"], ["user", "second"]]);
   assert.equal(s.messages.length, 4);
