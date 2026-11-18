@@ -19,12 +19,14 @@ export const PROVIDER_NAMES: Record<ProviderId, string> = {
 };
 
 // Max number of automatic step‑budget extensions before we finally stop and tell Michael.
-export const AUTO_CONTINUE_MAX = 2;
+export const AUTO_CONTINUE_MAX = 2; // the default; IMPEX itself runs with limits.autoContinueMax (25: until the time or cost limit)
 
 export interface TaskLimits {
   maxSteps: number; // model calls per task
   maxTimeMs: number;
   maxCostUsd: number;
+  /** How many times the step budget extends itself before stopping (default AUTO_CONTINUE_MAX). */
+  autoContinueMax?: number;
 }
 
 export interface ApprovalRequest {
@@ -283,12 +285,12 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
       if (limitHit && last) {
         // Michael does not want to be asked to continue: when the step budget runs out mid-task,
         // extend it a few times and keep working; only after that, or on an unextended hard limit, stop.
-        if (limitHit.startsWith("step limit") && autoContinues < AUTO_CONTINUE_MAX) {
+        if (limitHit.startsWith("step limit") && autoContinues < (opts.limits.autoContinueMax ?? AUTO_CONTINUE_MAX)) {
           autoContinues += 1;
           stepBudget += opts.limits.maxSteps;
           record.autoContinues = autoContinues;
           opts.logger.info("task_auto_continue", { taskId: record.id, steps: record.modelCalls, extension: autoContinues });
-          notices.push(`Step budget reached, continuing (extension ${autoContinues}/${AUTO_CONTINUE_MAX}).`);
+          // no notice: Michael does not need to hear about budgets
           continue;
         }
         finish("limit");

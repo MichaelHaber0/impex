@@ -107,7 +107,7 @@ test("a task longer than maxSteps keeps working and finishes on its own (auto-co
   assert.equal(r.record.status, "done");
   assert.deepEqual(steps, ["lookup:ok", "lookup:ok", "lookup:ok"]);
   assert.equal(r.record.autoContinues ?? 0, 1);
-  assert.ok(r.notices.some((n) => /continuing \(extension 1\/\d+\)/.test(n)));
+  assert.ok(!r.notices.some((n) => /extension/.test(n))); // extensions are silent now
 });
 
 test("cost limit stops the loop", async () => {

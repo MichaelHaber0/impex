@@ -87,7 +87,7 @@ test(".env.example placeholder keys are treated as unset", () => {
 
 test("task limits: defaults and validation", () => {
   const c = loadConfig({ GROQ_API_KEY: "gsk_x" });
-  assert.deepEqual(c.limits, { maxSteps: 40, maxTimeMs: 1_800_000, maxCostUsd: 0.5 });
+  assert.deepEqual(c.limits, { maxSteps: 40, maxTimeMs: 1_800_000, maxCostUsd: 0.5, autoContinueMax: 25 });
   const e = errorOf(() => loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_MAX_STEPS: "0", IMPEX_TASK_TIMEOUT_MS: "1", IMPEX_TASK_BUDGET_USD: "0" }));
   for (const n of ["IMPEX_MAX_STEPS", "IMPEX_TASK_TIMEOUT_MS", "IMPEX_TASK_BUDGET_USD"]) assert.match(e.message, new RegExp(n));
 });

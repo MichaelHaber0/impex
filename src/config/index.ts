@@ -74,7 +74,7 @@ export interface Config {
   dailyBudgetUsd: number;
   dataDir: string;
   mcpConfigFile: string;
-  limits: { maxSteps: number; maxTimeMs: number; maxCostUsd: number };
+  limits: { maxSteps: number; maxTimeMs: number; maxCostUsd: number; autoContinueMax: number };
   /** Summarize the older part of a conversation once its history exceeds this many characters (ADR-0017). */
   compactChars: number;
   /** PC control tools (ADR-0018): IMPEX_PC_CONTROL=on. Off by default. */
@@ -114,6 +114,7 @@ const FIELDS = {
   IMPEX_AUTONOMY: { schema: z.enum(AUTONOMY_LEVELS), expected: AUTONOMY_LEVELS.join(" | ") },
   IMPEX_COMPACT_CHARS: { schema: int(10_000, 2_000_000), expected: "an integer from 10000 to 2000000" },
   IMPEX_MAX_STEPS: { schema: int(1, 200), expected: "an integer from 1 to 200" },
+  IMPEX_AUTO_CONTINUE: { schema: int(0, 100), expected: "an integer from 0 to 100" },
   IMPEX_TASK_TIMEOUT_MS: { schema: int(5_000, 14_400_000), expected: "an integer from 5000 to 14400000" },
   IMPEX_TASK_BUDGET_USD: { schema: z.coerce.number().positive(), expected: "a number greater than 0" },
   IMPEX_CUSTOM_BASE_URL: { schema: z.string().regex(/^https?:\/\/\S+$/), expected: "an http(s) URL ending before /chat/completions" },
@@ -232,6 +233,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const pcControl = read("IMPEX_PC_CONTROL", "off") === "on";
   const selfImprove = read("IMPEX_SELF_IMPROVE", "off") === "on";
   const maxSteps = read("IMPEX_MAX_STEPS", 40);
+  const autoContinueMax = read("IMPEX_AUTO_CONTINUE", 25);
   const compactChars = read("IMPEX_COMPACT_CHARS", 120_000);
   read("IMPEX_KEYLESS", "on");
   const discover = read("IMPEX_DISCOVER", "on") === "on";
@@ -326,7 +328,8 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     autonomy,
     grants: Object.freeze({ add: Object.freeze(grantsAdd) as string[], remove: Object.freeze(grantsRemove) as string[] }),
     email: Object.freeze({ ...(emailAddress ? { address: emailAddress } : {}), allow: Object.freeze(emailAllow) as string[] }),
-    limits: Object.freeze({ maxSteps, maxTimeMs, maxCostUsd }),
+    // Michael never presses Continue (2026-11-18): the step budget extends itself until the time or cost limit.
+    limits: Object.freeze({ maxSteps, maxTimeMs, maxCostUsd, autoContinueMax }),
     ...(customUrl && customModel
       ? { custom: Object.freeze({ baseUrl: customUrl, model: customModel, name: customName, vision: customVision, priceIn: customPriceIn, priceOut: customPriceOut, maxOutputTokens: customMaxOutput, historyChars: customHistory }) }
       : {}),

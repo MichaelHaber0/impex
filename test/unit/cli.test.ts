@@ -349,7 +349,7 @@ test("/tasks lists recent tasks, newest first, and points out unfinished ones", 
       { reply: "", stopReason: "tool_use", toolCalls: [{ id: "t4", name: "get_datetime", input: {} }] },
       { reply: "", stopReason: "tool_use", toolCalls: [{ id: "t5", name: "get_datetime", input: {} }] },
     ],
-  }, { IMPEX_MAX_STEPS: "2" });
+  }, { IMPEX_MAX_STEPS: "2", IMPEX_AUTO_CONTINUE: "2" });
   const empty = io();
   await processLine(app, state, "/tasks", empty.io);
   assert.match(empty.text(), /No tasks yet/);
