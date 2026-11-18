@@ -137,6 +137,29 @@ function showPrompt(p) {
 }
 setTimeout(pollPrompts, 1500);
 
+// ---------------------------------------------------------------- tap to hear (ADR-0058)
+// A notification was tapped: show the whole message and say it. If the phone blocks sound until a tap, one big
+// Listen button plays it.
+async function readNotification(id) {
+  if (!id || !token) return;
+  let m;
+  try { m = await api("/v1/push/message/" + encodeURIComponent(id)); } catch { return; }
+  history.replaceState(null, "", location.pathname);
+  const view = addAssistant({ working: false, tag: m.title });
+  await view.finish({ text: m.text }, { instant: true });
+  const started = Date.now();
+  await say(m.text);
+  if (Date.now() - started < 400) {
+    const b = el("button", "btn listen-btn", "▶ Listen");
+    b.type = "button";
+    b.onclick = () => { b.remove(); unlockAudio(); say(m.text); };
+    msgs.appendChild(b);
+    toBottom(true);
+  }
+}
+if (navigator.serviceWorker) navigator.serviceWorker.addEventListener("message", (e) => { if (e.data && e.data.read) readNotification(e.data.read); });
+setTimeout(() => { const m = /[#&]read=([\w]+)/.exec(location.hash); if (m) readNotification(m[1]); }, 1200);
+
 async function api(path, body, opts = {}) {
   const res = await fetch(path, {
     method: opts.method || (body !== undefined ? "POST" : "GET"),
@@ -1813,8 +1836,8 @@ if (!token) {
   // change), so there IMPEX never touches the microphone on its own: only the voice button starts listening,
   // and the question appears only when Michael wants to talk.
   const iPhone = /iPhone|iPad|iPod/.test(navigator.userAgent);
-  if (iPhone) $("handsfree").addEventListener("click", startEar);
-  else for (const ev of ["pointerdown", "keydown", "touchend"]) addEventListener(ev, startEar, { passive: true });
+  for (const ev of ["pointerdown", "keydown", "touchend"]) addEventListener(ev, startEar, { passive: true });
+  if (iPhone && !store.get("impex.earTip")) { store.set("impex.earTip", "1"); toast("Tap once, then just say IMPEX", 5000); }
   if (!iPhone) setTimeout(() => { if (!S.wakeOffline && navigator.userActivation && navigator.userActivation.hasBeenActive) ear(); }, 2500);
   const autoListen = async () => {
     return; // only the offline wake word opens listening now (say IMPEX); the browser never records by itself

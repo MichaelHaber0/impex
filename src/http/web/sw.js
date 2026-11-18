@@ -11,7 +11,7 @@ self.addEventListener("push", (e) => {
     icon: "/icon-512.png",
     badge: "/icon-180.png",
     tag: "impex-" + Date.now(),
-    data: { url: "/" },
+    data: { url: msg.id ? "/#read=" + msg.id : "/" },
   }));
 });
 
@@ -19,8 +19,9 @@ self.addEventListener("notificationclick", (e) => {
   e.notification.close();
   e.waitUntil((async () => {
     const wins = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    const url = (e.notification.data && e.notification.data.url) || "/";
     const open = wins.find((w) => new URL(w.url).origin === self.location.origin);
-    if (open) return open.focus();
-    return self.clients.openWindow("/");
+    if (open) { await open.focus(); open.postMessage({ read: url.split("read=")[1] }); return; }
+    return self.clients.openWindow(url);
   })());
 });

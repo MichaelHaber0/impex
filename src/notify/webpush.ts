@@ -47,6 +47,8 @@ export interface WebPush {
   unsubscribe(endpoint: string): void;
   count(): number;
   send(title: string, body: string): Promise<{ sent: number; failed: number }>;
+  /** The full text of a sent notification, for "tap to hear it" (ADR-0058). */
+  message(id: string): { title: string; text: string } | undefined;
   channel(): Channel;
 }
 
@@ -79,8 +81,14 @@ export function createWebPush(o: { file: string; fetch?: typeof globalThis.fetch
     return `vapid t=${head}.${claims}.${b64u(sig)}, k=${data.publicKey}`;
   }
 
+  const recent = new Map<string, { title: string; text: string }>();
   async function send(title: string, body: string) {
-    const payload = Buffer.from(JSON.stringify(banner(title, body)));
+    const id = crypto.randomBytes(6).toString("hex");
+    recent.set(id, { title, text: body });
+    if (recent.size > 50) recent.delete(recent.keys().next().value as string);
+    const b = banner(title, body);
+    const long = body.length > 160;
+    const payload = Buffer.from(JSON.stringify({ ...b, ...(long ? { body: `${b.body.split(/(?<=[.!?])\s/)[0]!.slice(0, 140)} Tap to hear the rest.` } : {}), id }));
     let sent = 0, failed = 0;
     for (const sub of [...data.subs]) {
       try {
@@ -119,6 +127,7 @@ export function createWebPush(o: { file: string; fetch?: typeof globalThis.fetch
       save();
     },
     count: () => data.subs.length,
+    message: (id) => recent.get(id),
     send,
     channel: () => ({
       name: "webpush", priority: 5, kind: "local",

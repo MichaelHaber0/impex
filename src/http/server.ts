@@ -351,6 +351,10 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         }
         return send(res, 200, { ok: true, devices: app.webPush.count() });
       }
+      if (route.startsWith("/v1/push/message/") && get) {
+        const m = app.webPush.message(route.slice("/v1/push/message/".length));
+        return m ? send(res, 200, m) : send(res, 404, { error: "That notification is no longer kept." });
+      }
       if (route === "/v1/push/test" && post) {
         const r = await app.webPush.send("IMPEX", "Notifications are on. I'll tell you here when I finish something or need you.");
         return send(res, 200, r);
