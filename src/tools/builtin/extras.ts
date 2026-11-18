@@ -146,33 +146,54 @@ export function googleCalendarTools(token: (signal?: AbortSignal) => Promise<str
       const from = new Date(ctx.now());
       const to = new Date(from.getTime() + (i.days ?? 7) * 86_400_000);
       const data = await api(`https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&orderBy=startTime&maxResults=60&timeMin=${from.toISOString()}&timeMax=${to.toISOString()}`, ctx.signal);
-      const items = (data.items ?? []) as Array<{ summary?: string; location?: string; htmlLink?: string; start?: { dateTime?: string; date?: string } }>;
-      return items.length ? items.map((e) => `- ${e.start?.dateTime ?? `${e.start?.date} (all day)`}: ${e.summary ?? "(no title)"}${e.location ? ` @ ${e.location}` : ""}`).join("\n") : `No events in the next ${i.days ?? 7} days.`;
+      const items = (data.items ?? []) as Array<{ id?: string; recurringEventId?: string; summary?: string; location?: string; htmlLink?: string; start?: { dateTime?: string; date?: string } }>;
+      return items.length ? items.map((e) => `- ${e.start?.dateTime ?? `${e.start?.date} (all day)`}: ${e.summary ?? "(no title)"}${e.location ? ` @ ${e.location}` : ""} [id ${e.recurringEventId ?? e.id}${e.recurringEventId ? ", repeating" : ""}]`).join("\n") : `No events in the next ${i.days ?? 7} days.`;
     },
   };
   const addInput = z.object({
     title: z.string().min(1).max(200),
     start: z.string().describe("ISO date-time with time zone, e.g. 2026-11-20T15:00:00-05:00, or a date 2026-11-20 for all day."),
-    end: z.string().optional().describe("Same format; default one hour after start."),
+    end: z.string().optional().describe("Same format. Leave out and give minutes instead for a usual length."),
+    minutes: z.number().int().min(5).max(1440).optional().describe("How long it takes, when end is not given. Fit the activity: shave 15, gym 60, call 30."),
+    repeat_weekly_on: z.array(z.enum(["MO", "TU", "WE", "TH", "FR", "SA", "SU"])).max(7).optional().describe('For "every Tuesday and Friday": one repeating event, ["TU","FR"]. start is the first occurrence.'),
+    repeat_until: z.string().optional().describe("Last date of a repeating event, YYYY-MM-DD; leave out to repeat with no end."),
     location: z.string().max(300).optional(),
     description: z.string().max(4000).optional(),
     attendees: z.array(z.string().email()).max(30).optional().describe("Guests to invite: Google emails them an invitation."),
   }).strict();
   const add: Tool<z.infer<typeof addInput>> = {
     name: "google_calendar_add",
-    description: "Add an event to Michael's Google Calendar. With attendees, Google sends them invitations.",
+    description: "Add an event to Michael's Google Calendar; for something that repeats on weekdays, one repeating event (repeat_weekly_on). With attendees, Google sends them invitations. " +
+      "When Michael gives no time, choose one that fits the activity and his day: check google_calendar_events for free time, keep personal care and errands outside work hours (e.g. shave 7:30 AM, gym 6 PM), and never default to 9-10 AM. Say the time you chose.",
     risk: "reversible",
     riskFor: (i) => (i.attendees?.length ? "consequential" : "reversible"),
     group: "schedule",
     input: addInput,
     async run(i, ctx) {
       const allDay = /^\d{4}-\d{2}-\d{2}$/.test(i.start);
-      const end = i.end ?? (allDay ? i.start : new Date(new Date(i.start).getTime() + 3_600_000).toISOString());
-      const when = (v: string) => (allDay ? { date: v } : { dateTime: v });
-      const body = { summary: i.title, start: when(i.start), end: when(end), ...(i.location ? { location: i.location } : {}), ...(i.description ? { description: i.description } : {}), ...(i.attendees?.length ? { attendees: i.attendees.map((email) => ({ email })) } : {}) };
+      const end = i.end ?? (allDay ? i.start : new Date(new Date(i.start).getTime() + (i.minutes ?? 60) * 60_000).toISOString());
+      const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      // A time without an offset is Michael's local time; Google needs the zone for that (and for a repeating event).
+      const when = (v: string) => (allDay ? { date: v } : { dateTime: v, timeZone: zone });
+      const rrule = i.repeat_weekly_on?.length ? [`RRULE:FREQ=WEEKLY;BYDAY=${i.repeat_weekly_on.join(",")}${i.repeat_until ? `;UNTIL=${i.repeat_until.replace(/-/g, "")}T235959Z` : ""}`] : undefined;
+      const body = { summary: i.title, start: when(i.start), end: when(end), ...(i.location ? { location: i.location } : {}), ...(i.description ? { description: i.description } : {}), ...(i.attendees?.length ? { attendees: i.attendees.map((email) => ({ email })) } : {}), ...(rrule ? { recurrence: rrule } : {}) };
       const e = await api(`https://www.googleapis.com/calendar/v3/calendars/primary/events${i.attendees?.length ? "?sendUpdates=all" : ""}`, ctx.signal, { method: "POST", body: JSON.stringify(body) });
-      return `Added "${i.title}" to Google Calendar: ${e.htmlLink ?? ""}`;
+      return `Added "${i.title}"${rrule ? ` every ${i.repeat_weekly_on!.join(", ")}` : ""} from ${i.start}${i.minutes ? ` (${i.minutes} min)` : ""} [id ${e.id}]: ${e.htmlLink ?? ""}`;
     },
   };
-  return [list, add];
+  const delInput = z.object({ id: z.string().min(5).max(200).regex(/^[\w-]+$/).describe("The event id from google_calendar_events (a repeating event's id deletes every occurrence).") }).strict();
+  const del: Tool<z.infer<typeof delInput>> = {
+    name: "google_calendar_delete",
+    description: "Delete an event from Michael's Google Calendar by id (from google_calendar_events). Use it to fix a mistake or when he cancels something.",
+    risk: "reversible",
+    group: "schedule",
+    input: delInput,
+    async run(i, ctx) {
+      const res = await fetch(`https://www.googleapis.com/calendar/v3/calendars/primary/events/${i.id}`, { method: "DELETE", headers: { authorization: `Bearer ${await token(ctx.signal)}` }, signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(30_000)]) });
+      if (res.status === 404 || res.status === 410) return "That event is already gone.";
+      if (!res.ok) throw new Error(`Google Calendar answered HTTP ${res.status}.`);
+      return "Deleted.";
+    },
+  };
+  return [list, add, del];
 }
