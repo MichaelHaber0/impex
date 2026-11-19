@@ -14,7 +14,7 @@
 <meta name="apple-mobile-web-app-title" content="IMPEX">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/app.css?v=59">
+<link rel="stylesheet" href="/app.css?v=62">
 </head>
 <body>
 <div id="app" class="app">
@@ -53,6 +53,9 @@
       <div class="top-title" id="title"></div>
       <div class="top-actions">
         <button class="pill" id="autonomy" type="button" title="How much IMPEX does without asking"></button>
+        <button class="icon-btn" id="browser-btn" type="button" title="IMPEX's browser" aria-label="Open IMPEX's browser">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3.2 3.6 3.2 14.4 0 18M12 3c-3.2 3.6-3.2 14.4 0 18"/></svg>
+        </button>
         <button class="icon-btn" id="handsfree" type="button" title="Talk to IMPEX hands-free" aria-label="Talk to IMPEX hands-free">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10v4M9 6v12M13 9v6M17 4v16M21 10v4"/></svg>
         </button>
@@ -72,6 +75,7 @@
         <div class="jump" id="jump" hidden><button type="button" class="icon-btn" aria-label="Jump to the latest message"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg></button></div>
         <form class="composer" id="form" autocomplete="off">
           <div class="shots" id="shots" hidden></div>
+          <div class="queue-badge" id="queue-badge" hidden></div>
           <textarea id="box" rows="1" placeholder="Tell IMPEX what to do" aria-label="Message IMPEX"></textarea>
           <div class="composer-row">
             <label class="icon-btn" title="Attach a picture" aria-label="Attach a picture">
@@ -109,6 +113,19 @@
     <div class="voice-text" id="voice-text"></div>
     <div class="voice-tip" id="voice-tip"></div>
   </div>
+</div>
+
+<div class="browser" id="browser" hidden aria-label="IMPEX's browser">
+  <div class="browser-bar">
+    <button class="icon-btn" id="br-back" type="button" title="Back" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <button class="icon-btn" id="br-fwd" type="button" title="Forward" aria-label="Forward"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+    <button class="icon-btn" id="br-reload" type="button" title="Reload" aria-label="Reload"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button>
+    <form class="browser-go" id="br-form" autocomplete="off"><input id="br-url" type="text" placeholder="Search Google or type a web address" aria-label="Search Google or type a web address" enterkeyhint="go" spellcheck="false" autocapitalize="off"></form>
+    <span class="browser-where" id="br-where"></span>
+    <button class="icon-btn" id="br-close" type="button" title="Close" aria-label="Close the browser"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+  <div class="browser-stage" id="br-stage" tabindex="0" aria-label="The page: click to click, scroll to scroll, type to type"><img id="br-img" alt="" draggable="false"><div class="browser-note" id="br-note">Starting the browser…</div></div>
+  <form class="browser-type" id="br-typeform" autocomplete="off"><input id="br-type" type="text" placeholder="Type into the page (Enter sends it)" aria-label="Type into the page" enterkeyhint="send"></form>
 </div>
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
@@ -168,6 +185,6 @@
   </button>
 </div>
 
-<script src="/app.js?v=59" type="module"></script>
+<script src="/app.js?v=62" type="module"></script>
 </body>
 </html>

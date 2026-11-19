@@ -67,6 +67,8 @@ const S = {
   proposals: new Set(),
   images: [],
   tab: "memory",
+  msgQueue: [], // queued messages waiting for current run to finish
+  queueNext: false, // flag: next submit should queue instead of send/abort
 };
 
 // ---------------------------------------------------------------- notifications (ADR-0045)
@@ -491,11 +493,48 @@ msgs.addEventListener("click", async (e) => {
 });
 
 // ---------------------------------------------------------------- sending
+function updateQueueBadge() {
+  const badge = $("queue-badge");
+  if (!badge) return;
+  if (S.msgQueue.length > 0) {
+    badge.innerHTML = "";
+    badge.hidden = false;
+    S.msgQueue.forEach((item, idx) => {
+      const pill = document.createElement("div");
+      pill.className = "queue-pill";
+      pill.textContent = `${idx + 1}. ${item.text}`;
+      badge.appendChild(pill);
+    });
+    const clearBtn = document.createElement("div");
+    clearBtn.className = "queue-clear";
+    clearBtn.textContent = "Clear queue";
+    clearBtn.onclick = () => {
+      S.msgQueue = [];
+      updateQueueBadge();
+    };
+    badge.appendChild(clearBtn);
+  } else {
+    badge.innerHTML = "";
+    badge.hidden = true;
+  }
+}
+
 function setBusy(on) {
+  const wasBusy = S.busy;
   S.busy = on;
   document.body.classList.toggle("is-busy", on);
   $("send").title = on ? "Stop" : "Send";
   $("send").setAttribute("aria-label", on ? "Stop" : "Send");
+  // The current one is done: the next queued message goes, once the finished one has fully wrapped up (a spoken
+  // request removes its own bubbles from the chat, and must not take a typed one with them).
+  if (wasBusy && !on && S.msgQueue.length > 0) {
+    setTimeout(() => {
+      if (S.busy || !S.msgQueue.length) return; // something else started first; this goes when it ends
+      const next = S.msgQueue.shift();
+      updateQueueBadge();
+      sendMessage(next.text, next.opts);
+    }, 0);
+  }
 }
 
 /** After a dropped connection: wait until IMPEX is done with this conversation, then take its last answer. */
@@ -523,7 +562,7 @@ async function recoverReply(session, text, signal) {
 
 async function sendMessage(text, opts = {}) {
   if (S.busy || !token) return;
-  const images = S.images.splice(0);
+  const images = opts.images || S.images.splice(0); // a queued message keeps its own pictures
   renderShots();
   setBusy(true);
   if (!opts.hidden) addUser(text, images);
@@ -642,18 +681,36 @@ document.addEventListener("paste", (e) => {
 });
 window.addEventListener("focus", () => { if (S.view === "chat" && document.activeElement === document.body) box.focus(); });
 box.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+  if (e.key !== "Enter" || e.isComposing) return;
+  // Shift+Enter = newline (do nothing, let default behavior)
+  if (e.shiftKey) return;
+  // Ctrl/Cmd+Enter = queue message
+  if (e.ctrlKey || e.metaKey) {
     e.preventDefault();
+    S.queueNext = true;
     $("form").requestSubmit();
+    return;
   }
+  // Enter alone = send immediately
+  e.preventDefault();
+  $("form").requestSubmit();
 });
 $("form").addEventListener("submit", (e) => {
   e.preventDefault();
-  if (S.busy) { if (S.abort) (S.abort.abort(), S.session && api("/v1/stop", { session: S.session }).catch(() => {})); return; }
+  const queue = S.queueNext; // Ctrl/Cmd+Enter: line it up behind what IMPEX is doing now
+  S.queueNext = false;
+  // While IMPEX works the send button is Stop, even with an empty box (the box keeps what he typed).
+  if (S.busy && !queue) { if (S.abort) (S.abort.abort(), S.session && api("/v1/stop", { session: S.session }).catch(() => {})); return; }
   const text = box.value.trim();
   if (!text && !S.images.length) return;
   box.value = "";
   grow();
+  if (queue && S.busy) {
+    S.msgQueue.push({ text: text || "What is in this picture?", opts: { images: S.images.splice(0) } });
+    renderShots();
+    updateQueueBadge(); // it goes by itself when the current one is done
+    return;
+  }
   sendMessage(text || "What is in this picture?");
 });
 document.addEventListener("keydown", (e) => {
@@ -1466,13 +1523,16 @@ function stopSpeaking() {
   orbState();
 }
 
-function sayBrowser(plain, ticket) {
+function sayBrowser(plain, ticket, resume) {
   return new Promise((resolve) => {
     if (!window.speechSynthesis) return resolve();
-    const parts = sentences(plain, 220);
-    let n = 0;
+    const job = resume && !resume.audio ? resume : { plain, parts: sentences(plain, 220), at: 0 };
+    V.saying = job;
+    const parts = job.parts;
+    let n = job.at;
     const next = () => {
       if (ticket !== V.cancel || n >= parts.length) return resolve();
+      job.at = n;
       const u = new SpeechSynthesisUtterance(parts[n++]);
       const v = pickVoice();
       if (v) u.voice = v;
@@ -1490,6 +1550,19 @@ function sayBrowser(plain, ticket) {
 function audioOut() {
   if (!V.out) { const C = window.AudioContext || window.webkitAudioContext; V.out = new C(); }
   return V.out;
+}
+/** A meter on IMPEX's own voice: barge-in compares what the microphone hears with what IMPEX is saying. */
+function outMeter() {
+  if (!V.outMeter) { V.outMeter = audioOut().createAnalyser(); V.outMeter.fftSize = 1024; }
+  return V.outMeter;
+}
+function outLevel() {
+  if (!V.outMeter || !V.audio) return 0;
+  const buf = new Float32Array(V.outMeter.fftSize);
+  V.outMeter.getFloatTimeDomainData(buf);
+  let sum = 0;
+  for (const x of buf) sum += x * x;
+  return Math.sqrt(sum / buf.length);
 }
 /** On the first tap: wake the audio engine and the browser's voice, so later replies may play without a tap. */
 function unlockAudio() {
@@ -1512,29 +1585,36 @@ async function playAudio(blob, ticket) {
     const src = ctx.createBufferSource();
     src.buffer = buf;
     src.connect(ctx.destination);
+    src.connect(outMeter());
     src.onended = resolve;
     V.audio = { pause: () => { try { src.stop(); } catch { /* ended */ } resolve(); } };
     src.start(0);
   });
 }
 
-async function sayServer(plain, ticket) {
+async function sayServer(plain, ticket, resume) {
   // Every sentence is asked for at once, so the next one is ready the moment the current one ends (no gaps).
-  const parts = sentences(plain, (S.info && S.info.voice.chunk) || 200);
-  const audio = parts.map((part) => fetch("/v1/voice/speak", { method: "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json" }, body: JSON.stringify({ text: part }) })
-    .then((res) => { if (!res.ok) throw new Error("speech unavailable"); return res.blob(); }));
-  audio.forEach((p) => p.catch(() => {})); // a later failure is handled when its turn comes
-  for (const next of audio) {
+  let job = resume;
+  if (!job) {
+    const parts = sentences(plain, (S.info && S.info.voice.chunk) || 200);
+    const audio = parts.map((part) => fetch("/v1/voice/speak", { method: "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json" }, body: JSON.stringify({ text: part }) })
+      .then((res) => { if (!res.ok) throw new Error("speech unavailable"); return res.blob(); }));
+    audio.forEach((p) => p.catch(() => {})); // a later failure is handled when its turn comes
+    job = { plain, parts, audio, at: 0 };
+  }
+  V.saying = job; // where IMPEX is, so a false-alarm interruption can carry on from the same sentence
+  for (let i = job.at; i < job.audio.length; i++) {
     if (ticket !== V.cancel) return;
-    const blob = await next;
+    job.at = i;
+    const blob = await job.audio[i];
     V.spoke = true;
     await playAudio(blob, ticket);
   }
 }
 
-/** Read text aloud: the studio voice when the server has one, else the browser's. */
-async function say(text) {
-  const plain = clip(speakable(text), 1200);
+/** Read text aloud: the studio voice when the server has one, else the browser's. `resume` carries on an interrupted reply. */
+async function say(text, resume) {
+  const plain = resume ? resume.plain : clip(speakable(text), 1200);
   if (!plain) return;
   stopSpeaking();
   const ticket = V.cancel;
@@ -1542,8 +1622,8 @@ async function say(text) {
   orbState("Speaking", plain);
   V.spoke = false;
   try {
-    if (S.info && S.info.voice.speech) await sayServer(plain, ticket);
-    else await sayBrowser(plain, ticket);
+    if (resume ? resume.audio : S.info && S.info.voice.speech) await sayServer(plain, ticket, resume);
+    else await sayBrowser(plain, ticket, resume);
   } catch {
     // Only when IMPEX's voice never got going does the browser's voice stand in; never both.
     if (!V.spoke) await sayBrowser(plain, ticket);
@@ -1557,7 +1637,7 @@ async function say(text) {
 
 // ---------------------------------------------------------------- voice: listening
 async function microphone() {
-  if (V.stream && V.stream.getAudioTracks().every((t) => t.readyState === "ended")) { V.stream = null; if (V.src) V.src.disconnect(); V.src = V.analyser = null; }
+  if (V.stream && V.stream.getAudioTracks().every((t) => t.readyState === "ended")) { dropTap(); V.stream = null; if (V.src) V.src.disconnect(); V.src = V.analyser = null; }
   if (!V.stream) {
     const ask = navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
     V.ctx = audioOut(); // created and resumed inside the tap that started this, before any await
@@ -1573,6 +1653,7 @@ async function microphone() {
 }
 function releaseMicrophone() {
   if (V.stream) V.stream.getTracks().forEach((t) => t.stop());
+  dropTap();
   if (V.src) V.src.disconnect(); // the audio engine itself stays: it is IMPEX's voice too
   V.stream = V.src = V.analyser = null;
 }
@@ -1621,6 +1702,131 @@ function browserListen() {
     V.rec = { stop: () => r.stop() };
     r.start();
   });
+}
+
+// ---------------------------------------------------------------- barge-in (2026-11-18)
+// While IMPEX talks, the microphone keeps listening. When Michael's voice rises clearly above what is left of
+// IMPEX's own voice after echo cancellation, for a quarter of a second, IMPEX stops mid-sentence and hears him
+// out, keeping the moment he started. Nothing caught, or only IMPEX's own words: it carries on from that sentence.
+// "Stop", "wait a sec", "IMPEX, stop", "stop stop", "never mind": never a request like "stop the music".
+const HUSH = /^\W*(?:(?:hey |ok(?:ay)? )?impex\W*)?(?:(?:stop|stop talking|wait|wait a (?:sec(?:ond)?|minute|moment)|hold on|hang on|hold on a (?:sec(?:ond)?|minute|moment)|hang on a (?:sec(?:ond)?|minute|moment)|one (?:sec(?:ond)?|moment|minute)|pause|shh+|shush|quiet|be quiet|shut up|enough|ok(?:ay)?\W*stop|cancel|never ?mind|forget it|scratch that)\W*){1,3}(?:please|impex|now)?\W*$/i;
+const CANCEL = /\b(cancel|never ?mind|forget it|scratch that)\b/i;
+/** "Never mind": drop what IMPEX was about to do for the conversation, as well as what it was saying. */
+function dropVoiceWork() {
+  V.queue.length = 0;
+  if (S.busy && S.abort) { S.abort.abort(); if (S.session) api("/v1/stop", { session: S.session }).catch(() => {}); }
+}
+/** The microphone's raw sound, kept for the last second, so an interruption includes its own first syllable. */
+function pcmTap() {
+  if (V.tap) return V.tap;
+  if (!V.ctx || !V.src || !V.ctx.createScriptProcessor) return undefined;
+  const proc = V.ctx.createScriptProcessor(2048, 1, 1);
+  const tap = { rate: V.ctx.sampleRate, ring: [], ringLen: 0, capture: null, proc };
+  proc.onaudioprocess = (e) => {
+    e.outputBuffer.getChannelData(0).fill(0); // silent: it only listens
+    const d = new Float32Array(e.inputBuffer.getChannelData(0)); // a copy: the browser reuses its buffer
+    if (tap.capture) { if (tap.capture.length < 800) tap.capture.push(d); return; }
+    tap.ring.push(d);
+    tap.ringLen += d.length;
+    while (tap.ringLen > tap.rate && tap.ring.length > 1) tap.ringLen -= tap.ring.shift().length;
+  };
+  V.src.connect(proc);
+  proc.connect(V.ctx.destination); // it only runs when connected; it writes silence
+  V.tap = tap;
+  return tap;
+}
+function dropTap() {
+  if (!V.tap) return;
+  try { V.tap.proc.disconnect(); } catch { /* already gone */ }
+  V.tap = null;
+}
+/** Raw sound -> 16 kHz mono 16-bit WAV: small, and every speech-to-text service reads it. */
+function wavFrom(chunks, rate) {
+  const total = chunks.reduce((n, c) => n + c.length, 0);
+  const all = new Float32Array(total);
+  let at = 0;
+  for (const c of chunks) { all.set(c, at); at += c.length; }
+  const step = rate / 16000;
+  const n = Math.floor(total / step);
+  const v = new DataView(new ArrayBuffer(44 + n * 2));
+  const text = (p, t) => { for (let i = 0; i < t.length; i++) v.setUint8(p + i, t.charCodeAt(i)); };
+  text(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); text(8, "WAVE"); text(12, "fmt "); v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 16000, true); v.setUint32(28, 32000, true);
+  v.setUint16(32, 2, true); v.setUint16(34, 16, true); text(36, "data"); v.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) {
+    // the average of the samples each output sample stands for (a simple guard against aliasing)
+    const a = Math.floor(i * step);
+    const b = Math.max(a + 1, Math.floor((i + 1) * step));
+    let s = 0;
+    for (let j = a; j < b; j++) s += all[j];
+    const x = Math.max(-1, Math.min(1, s / (b - a)));
+    v.setInt16(44 + i * 2, x < 0 ? x * 0x8000 : x * 0x7fff, true);
+  }
+  return new Blob([v.buffer], { type: "audio/wav" });
+}
+/** True when what was "heard" is IMPEX's own reply coming back through the speaker. */
+function echoOf(heard, job) {
+  if (!job || !job.plain) return false;
+  const words = (t) => t.toLowerCase().replace(/[^\p{L}\p{N}\s']/gu, " ").split(/\s+/).filter((w) => w.length > 2);
+  const said = new Set(words(job.plain));
+  const got = words(heard);
+  return got.length >= 3 && got.filter((w) => said.has(w)).length / got.length >= 0.8;
+}
+/** While IMPEX talks: Michael's words when he talks over it (IMPEX has stopped by then), otherwise null. */
+async function bargeIn() {
+  const tap = V.stream && V.analyser ? pcmTap() : undefined;
+  if (!tap) { await sleep(200); return null; }
+  const awake = () => V.wake || V.hands;
+  let job;
+  let outs = [];
+  let leaks = [];
+  let score = 0;
+  while (V.speaking && awake()) {
+    await sleep(40);
+    if (V.saying !== job) { job = V.saying; outs = []; leaks = []; score = 0; } // another reply began: learn it afresh
+    const alarms = (job && job.falseAlarms) || 0;
+    if (alarms >= 2) continue; // its own voice set this off twice: this reply plays to the end
+    const l = level();
+    outs.push(outLevel());
+    if (outs.length > 8) outs.shift();
+    const out = Math.max(...outs); // the echo comes back a little after the sound goes out
+    // How much of IMPEX's voice still reaches the microphone after echo cancellation: the median of the last three
+    // seconds, so a moment of Michael talking does not move it. Until it is known, assume a lot.
+    if (out > 0.02) { leaks.push(l / out); if (leaks.length > 75) leaks.shift(); }
+    const leak = leaks.length >= 10 ? [...leaks].sort((x, y) => x - y)[leaks.length >> 1] : 0.5;
+    const metered = Boolean(job && job.audio); // the studio voice runs through IMPEX's meter; the browser's cannot
+    const bar = Math.max(metered ? 0.03 : 0.08, (V.floor || 0.008) * 4, out > 0.02 ? leak * out * 2.5 : 0) * (1 + alarms);
+    score = l > bar ? score + 1 : Math.max(0, score - 1);
+    if (score >= 6) break; // a quarter to half a second of him talking
+  }
+  if (score < 6 || !V.speaking || !awake()) return null;
+  tap.capture = tap.ring.slice(-Math.ceil((0.5 * tap.rate) / 2048)); // from just before he started
+  stopSpeaking();
+  orbState("Listening", "");
+  let quiet = 0;
+  let floor = V.floor || 0.008;
+  const started = Date.now();
+  while (Date.now() - started < 30000 && awake()) {
+    await sleep(50);
+    const l = level();
+    if (l > Math.max(0.011, floor * 2.4)) quiet = 0;
+    else { quiet += 50; floor = floor * 0.96 + l * 0.04; }
+    if (quiet > 950) break; // he finished
+  }
+  const chunks = tap.capture || [];
+  tap.capture = null;
+  tap.ring = [];
+  tap.ringLen = 0;
+  let heard = "";
+  try { heard = await transcribe(wavFrom(chunks, tap.rate)); } catch { /* counts as nothing heard */ }
+  if (heard && HUSH.test(heard)) return heard;
+  // Nothing he said, or only IMPEX's own words coming back: a false alarm, so IMPEX carries on from that sentence.
+  if (!heard || echoOf(heard, job)) {
+    if (job) job.falseAlarms = (job.falseAlarms || 0) + 1; // each one makes the next harder to set off
+    if (job && awake() && !V.speaking) say(null, job);
+    return null;
+  }
+  return heard;
 }
 
 /** Record until Michael stops talking (or `stop` is called); returns the words. */
@@ -1721,18 +1927,26 @@ async function handsFree() {
   V.awakeUntil = Date.now() + 12000;
   orbState("Listening", "");
   while (V.hands) {
-    if (S.busy || V.speaking) { orbState(V.speaking ? "Speaking" : "Working"); await sleep(250); continue; }
-    orbState(Date.now() < V.awakeUntil ? "Listening" : "Waiting for “" + wakeWords()[0] + "”");
     let heard = "";
-    try {
-      heard = await listenOnce({ pause: 1000, patience: 6000 });
-    } catch (e) {
-      toast(e.message, 5000);
-      break;
+    if (V.speaking) {
+      orbState("Speaking");
+      heard = (await bargeIn()) || ""; // talking over IMPEX stops it; no name needed
+      if (!heard) continue;
+      V.awakeUntil = Date.now() + 30000;
+    } else if (S.busy) { orbState("Working"); await sleep(250); continue; }
+    else {
+      orbState(Date.now() < V.awakeUntil ? "Listening" : "Waiting for “" + wakeWords()[0] + "”");
+      try {
+        heard = await listenOnce({ pause: 1000, patience: 6000 });
+      } catch (e) {
+        toast(e.message, 5000);
+        break;
+      }
     }
     if (!V.hands) break;
     if (!heard) continue;
     if (/^\W*(stop listening|goodbye|that is all|that's all|go to sleep)\W*$/i.test(heard)) break;
+    if (HUSH.test(heard)) { if (CANCEL.test(heard)) dropVoiceWork(); beep(); V.awakeUntil = Date.now() + 30000; continue; }
     const awake = Date.now() < V.awakeUntil;
     const rest = afterWake(heard);
     if (rest === undefined && !awake) continue; // he was talking to someone else
@@ -1754,7 +1968,10 @@ function stopHandsFree() {
 $("handsfree").addEventListener("click", handsFree);
 function hideVoice() { $("voice").hidden = true; V.mini = true; }
 $("voice-close").addEventListener("click", (e) => { e.stopPropagation(); hideVoice(); });
-$("voice").addEventListener("click", (e) => { if (!e.target.closest("button, a, input")) hideVoice(); });
+$("voice").addEventListener("click", (e) => {
+  if (e.target.closest("#voice-orb") && V.speaking) { stopSpeaking(); orbState("Listening", ""); return; } // tap the orb: quiet, and listening
+  if (!e.target.closest("button, a, input")) hideVoice();
+});
 
 // ---------------------------------------------------------------- start
 applyTheme();
@@ -1784,20 +2001,28 @@ if (!token) {
     beep();
     $("voice").hidden = false;
     V.mini = false;
-    $("voice-tip").textContent = "Tap anywhere to hide this. I keep talking. Say goodbye to end.";
+    $("voice-tip").textContent = "Talk over me any time and I stop and listen (or tap the orb). Tap elsewhere to hide this. Say goodbye to end.";
     V.wake = true;
     let lastHeard = Date.now();
     // "IMPEX, remind me ..." in one breath: the request after the name is the first thing to do.
     if (first && first.trim()) { V.talked = (V.talked || 0) + 1; V.lastTalk = Date.now(); queueVoice(first); }
     try {
-      while (V.wake && Date.now() - lastHeard < 60000) {
-        if (V.speaking) { orbState("Speaking"); await sleep(200); continue; } // never record IMPEX's own voice
-        orbState("Listening", "");
-        const heard = await listenOnce({ pause: 950, patience: 12000 });
+      // Open while IMPEX works or talks, then a minute after his last words or half a minute after IMPEX's.
+      while (V.wake && (S.busy || V.speaking || Date.now() - lastHeard < 60000 || Date.now() < (V.awakeUntil || 0))) {
+        let heard;
+        if (V.speaking) {
+          orbState("Speaking");
+          heard = await bargeIn(); // he talks over IMPEX: it stops mid-sentence and listens
+          if (!heard) continue;
+        } else {
+          orbState("Listening", "");
+          heard = await listenOnce({ pause: 950, patience: 12000 });
+          if (V.speaking) continue; // caught the tail of IMPEX's own reply
+        }
         if (!V.wake) break;
         if (!heard || !heard.trim()) continue;
-        if (V.speaking) continue; // caught the tail of IMPEX's own reply
         lastHeard = Date.now();
+        if (HUSH.test(heard)) { if (CANCEL.test(heard)) dropVoiceWork(); beep(); continue; } // quiet now, still listening
         if (BYE.test(heard)) { await say("Okay. Talk soon."); break; }
         const request = afterWake(heard) ?? heard;
         if (!request.trim()) { beep(); continue; } // just the name again: still here
@@ -2032,3 +2257,123 @@ function beep() {
     }
   } catch { /* no sound device */ }
 }
+
+
+// ---------------------------------------------------------------- IMPEX's browser (ADR-0063, 2026-11-19)
+// IMPEX's own Chrome, live: the page as a picture about twice a second, and Michael's clicks, scrolling and typing
+// sent back to it. It is the same Chrome IMPEX's browser tools use, so he can watch IMPEX browse and take over
+// (a sign-in, a robot check). On the phone it is the PC's Chrome while the PC is on.
+(() => {
+  const panel = $("browser");
+  if (!panel || !token) return;
+  const img = $("br-img");
+  const note = $("br-note");
+  const url = $("br-url");
+  const stage = $("br-stage");
+  const B = { open: false, size: [1280, 800], shown: null, loop: 0, typed: "", typing: null, wheeling: null };
+  const act = (a) => api("/v1/browser", a).then(() => setTimeout(frame, 150)).catch((e) => toast(e.message, 4000));
+  async function frame() {
+    if (!B.open || document.hidden) return;
+    try {
+      const res = await fetch("/v1/browser/frame", { headers: { authorization: "Bearer " + token } });
+      if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d.error || "HTTP " + res.status); }
+      const next = URL.createObjectURL(await res.blob());
+      img.src = next;
+      if (B.shown) setTimeout(((old) => () => URL.revokeObjectURL(old))(B.shown), 1000);
+      B.shown = next;
+      B.size = (res.headers.get("x-size") || "1280x800").split("x").map(Number);
+      const where = res.headers.get("x-where");
+      $("br-where").textContent = where === "pc" ? "on your PC" : where === "server" ? "on the server" : "";
+      if (document.activeElement !== url) url.value = decodeURIComponent(res.headers.get("x-url") || "");
+      note.textContent = "";
+    } catch (e) { note.textContent = e.message; }
+  }
+  async function run() {
+    const mine = ++B.loop;
+    while (B.open && mine === B.loop) {
+      await frame();
+      await sleep(document.hidden ? 2000 : 550);
+    }
+  }
+  function open() {
+    if (B.open) return;
+    B.open = true;
+    panel.hidden = false;
+    if (!B.shown) note.textContent = "Starting the browser…";
+    run();
+    stage.focus({ preventScroll: true });
+  }
+  function close() {
+    B.open = false;
+    panel.hidden = true;
+  }
+  $("browser-btn").addEventListener("click", open);
+  $("br-close").addEventListener("click", close);
+  $("br-back").addEventListener("click", () => act({ do: "back" }));
+  $("br-fwd").addEventListener("click", () => act({ do: "forward" }));
+  $("br-reload").addEventListener("click", () => act({ do: "reload" }));
+  $("br-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const to = url.value.trim();
+    if (!to) return;
+    url.blur();
+    act({ do: "go", to });
+  });
+  $("br-typeform").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const text = $("br-type").value;
+    $("br-type").value = "";
+    try {
+      if (text) await api("/v1/browser", { do: "type", text });
+      await act({ do: "key", key: "Enter" });
+    } catch (err) { toast(err.message, 4000); }
+  });
+  // A tap or click clicks the page; a drag scrolls it (a finger on the phone).
+  let down = null;
+  img.addEventListener("pointerdown", (e) => { down = { y: e.clientY, at: e.clientY, moved: false }; try { img.setPointerCapture(e.pointerId); } catch { /* fine */ } });
+  img.addEventListener("pointermove", (e) => {
+    if (!down) return;
+    const step = down.at - e.clientY;
+    if (Math.abs(down.y - e.clientY) > 10 && Math.abs(step) > 24) {
+      down.at = e.clientY;
+      down.moved = true;
+      act({ do: "scroll", dy: Math.max(-5000, Math.min(5000, Math.round(step * (B.size[0] / img.clientWidth)))) });
+    }
+  });
+  img.addEventListener("pointerup", (e) => {
+    const d = down;
+    down = null;
+    if (!d || d.moved || Math.abs(d.y - e.clientY) > 10) return;
+    const r = img.getBoundingClientRect();
+    act({ do: "click", x: Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), y: Math.max(0, Math.min(1, (e.clientY - r.top) / r.height)) });
+    stage.focus({ preventScroll: true });
+  });
+  img.addEventListener("pointercancel", () => { down = null; });
+  let wheel = 0;
+  stage.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    wheel += e.deltaY * (e.deltaMode === 1 ? 40 : 1);
+    if (B.wheeling) return;
+    B.wheeling = setTimeout(() => { B.wheeling = null; const dy = wheel; wheel = 0; if (dy) act({ do: "scroll", dy: Math.max(-5000, Math.min(5000, Math.round(dy))) }); }, 80);
+  }, { passive: false });
+  // Typing while the page has focus goes into the page (letters in batches, special keys one by one).
+  const SPECIAL = new Set(["Enter", "Backspace", "Tab", "Escape", "Delete", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown", "Home", "End"]);
+  stage.addEventListener("keydown", (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key.length === 1) {
+      e.preventDefault();
+      B.typed += e.key;
+      clearTimeout(B.typing);
+      B.typing = setTimeout(() => { const text = B.typed; B.typed = ""; if (text) act({ do: "type", text }); }, 150);
+    } else if (SPECIAL.has(e.key)) {
+      e.preventDefault();
+      e.stopPropagation(); // Escape here goes to the page, not to closing the panel
+      const flush = B.typed;
+      B.typed = "";
+      clearTimeout(B.typing);
+      (flush ? api("/v1/browser", { do: "type", text: flush }) : Promise.resolve()).then(() => act({ do: "key", key: e.key })).catch((err) => toast(err.message, 4000));
+    }
+  });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && B.open && document.activeElement !== stage) close(); });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && B.open) frame(); });
+})();

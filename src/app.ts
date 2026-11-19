@@ -38,6 +38,7 @@ import { createLogger, type Logger } from "./shared/logger.ts";
 import { createToolRegistry, type Tool, type ToolRegistry } from "./tools/registry.ts";
 import { McpClient } from "./mcp/client.ts";
 import { loadMcpConfig } from "./mcp/config.ts";
+import { createInternalBrowser, preferRemote, useInternalBrowser, type InternalBrowser } from "./browser/internal.ts";
 import { mcpTools } from "./mcp/tools.ts";
 import { dateMath, getDatetime } from "./tools/builtin/datetime.ts";
 import { fetchUrl } from "./tools/builtin/fetch-url.ts";
@@ -68,7 +69,7 @@ import { createWebPush, type WebPush } from "./notify/webpush.ts";
 import { createPrompts, promptTool, type Prompts } from "./notify/prompts.ts";
 import { claudeAllowed, claudeFixTool } from "./self/claude.ts";
 import { createLists, listTools, type ListStore } from "./memory/lists.ts";
-import { pcBridgeTool, serverShellTool } from "./bridge.ts";
+import { BRIDGE_PORT, pcBridgeTool, serverShellTool } from "./bridge.ts";
 import { NOTIFY_TOOL, notifyTools } from "./notify/tools.ts";
 import { createVoice, type Voice } from "./voice/voice.ts";
 import { createConnections, type Connections } from "./connections/manager.ts";
@@ -142,6 +143,8 @@ export interface App {
   /** The autonomy level in force right now: the chat window's setting, else IMPEX_AUTONOMY. */
   autonomy(): Autonomy;
   voice: Voice;
+  /** IMPEX's own Chrome (ADR-0063): shown live in the app's Browser panel, driven by its browser tools. */
+  browser: InternalBrowser;
   /** Hosted services IMPEX is connected to (data/connections.json). */
   connections: Connections;
   /** The local web server's address once it is listening (sign-ins come back to it), or undefined. */
@@ -165,6 +168,8 @@ export interface App {
 }
 
 export interface AppOverrides {
+  /** Tests: a stand-in for IMPEX's own browser. */
+  browser?: InternalBrowser;
   adapters?: ProviderAdapter[];
   now?: () => number;
   stderr?: { write(s: string): unknown };
@@ -726,10 +731,16 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     },
   };
   logger.info("app_started", { providers: registry.ids(), claudeModel: config.claude.model, groqModel: config.groq.model });
-  const closers: Array<() => void> = [() => connections.close()];
+  const ownBrowser = overrides.browser ?? createInternalBrowser({ dataDir: config.dataDir, logger });
+  // On the server, the Browser panel shows the PC's Chrome through the bridge while the PC is on.
+  const pcToken = process.env.IMPEX_PC_TOKEN?.trim();
+  const browser = pcToken && process.platform !== "win32" && !overrides.browser
+    ? preferRemote(ownBrowser, { base: `http://127.0.0.1:${BRIDGE_PORT}`, token: pcToken, ...(overrides.fetch ? { fetch: overrides.fetch } : {}) })
+    : ownBrowser;
+  const closers: Array<() => void> = [() => connections.close(), () => browser.close()];
   const app: App = {
     config, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, goals, tools, modelPlan, grants,
-    get providers() { return registry.ids(); }, inbox, notifier, prompts, lists, webPush, ...(gmail ? { googleToken: (signal?: AbortSignal) => gmail.token(signal) } : {}), approvals, askMichael, settings, autonomy, voice, connections,
+    get providers() { return registry.ids(); }, inbox, notifier, prompts, lists, webPush, ...(gmail ? { googleToken: (signal?: AbortSignal) => gmail.token(signal) } : {}), approvals, askMichael, settings, autonomy, voice, browser, connections,
     ...(gmail ? { gmail } : {}),
     ...(customTools ? { customTools } : {}),
     ledger,
@@ -844,8 +855,15 @@ export async function connectMcp(app: App, configFile: string, opts: { timeoutMs
   const servers = loadMcpConfig(configFile);
   const status: McpStatus = { connected: [], failed: [] };
   await Promise.all([
-    ...Object.entries(servers).map(async ([name, cfg]) => {
+    ...Object.entries(servers).map(async ([name, raw]) => {
       try {
+        // Playwright's browser server drives IMPEX's own Chrome (the one in the Browser panel), started first.
+        // If that Chrome cannot start, the browser server starts its own as before.
+        let cfg = raw;
+        const inner = "command" in raw && process.env.IMPEX_INTERNAL_BROWSER !== "off" ? useInternalBrowser(raw, app.browser.endpoint) : raw;
+        if (inner !== raw) {
+          try { await app.browser.ensure(); cfg = inner; } catch (e) { app.logger.warn("browser_failed", { detail: e instanceof Error ? e.message : String(e) }); }
+        }
         const client = await McpClient.connect(name, cfg, { timeoutMs: opts.timeoutMs ?? ("command" in cfg && cfg.command === "npx" ? 90_000 : 20_000) });
         app.onClose(() => client.close());
         const tools = await mcpTools(name, client, cfg, (tool, why) => app.logger.warn("mcp_tool_skipped", { server: name, tool, reason: why }));

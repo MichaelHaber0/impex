@@ -65,6 +65,15 @@ const manage = z
   })
   .strict();
 const speak = z.object({ text: z.string().min(1).max(2500) }).strict();
+// What Michael does in the Browser panel (ADR-0063): x and y are fractions of the page shown.
+const browserAct = z.discriminatedUnion("do", [
+  z.object({ do: z.literal("go"), to: z.string().min(1).max(2000) }).strict(),
+  z.object({ do: z.literal("click"), x: z.number().min(0).max(1), y: z.number().min(0).max(1) }).strict(),
+  z.object({ do: z.literal("type"), text: z.string().min(1).max(5000) }).strict(),
+  z.object({ do: z.literal("key"), key: z.enum(["Enter", "Backspace", "Tab", "Escape", "Delete", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown", "Home", "End"]) }).strict(),
+  z.object({ do: z.literal("scroll"), dy: z.number().min(-5000).max(5000) }).strict(),
+  z.object({ do: z.enum(["back", "forward", "reload"]) }).strict(),
+]);
 
 function sameToken(given: string, expected: string): boolean {
   const a = Buffer.from(given);
@@ -457,6 +466,27 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         if (!m) return;
         const r = await doManage(m);
         return send(res, r.status, r.data);
+      }
+      // IMPEX's own browser, live (ADR-0063): the current tab as a picture, and Michael's clicks and typing.
+      if (route === "/v1/browser/frame" && get) {
+        try {
+          const f = await app.browser.frame();
+          res.writeHead(200, { "content-type": "image/jpeg", "cache-control": "no-store", "x-url": encodeURIComponent(f.url), "x-title": encodeURIComponent(f.title.slice(0, 200)), "x-size": `${f.width}x${f.height}`, "x-where": f.where ?? "here" });
+          return void res.end(f.jpeg);
+        } catch (e) {
+          return send(res, 503, { error: e instanceof Error ? e.message : String(e) });
+        }
+      }
+      if (route === "/v1/browser") {
+        if (!post) return send(res, 405, { error: "Use POST." });
+        const a = await json(browserAct, 'Body must be JSON like {"do": "go", "to": "weather"}.');
+        if (!a) return;
+        try {
+          await app.browser.act(a);
+          return send(res, 200, { ok: true });
+        } catch (e) {
+          return send(res, 502, { error: e instanceof Error ? e.message : String(e) });
+        }
       }
       if (route === "/v1/voice/transcribe") {
         if (!post) return send(res, 405, { error: "Use POST." });

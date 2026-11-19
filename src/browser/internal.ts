@@ -1,0 +1,325 @@
+// IMPEX's own browser (ADR-0063, 2026-11-19): one Chrome that runs inside IMPEX with no window of its own. Michael
+// sees it live and uses it in the app's Browser panel (Google is the start page), and IMPEX's browser tools
+// (Playwright MCP) drive the very same Chrome over its debugging port, so he can watch IMPEX browse and take over.
+// It talks to Chrome over the DevTools protocol with Node's own WebSocket: nothing to install.
+import { spawn, type ChildProcess } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+export const HOME_PAGE = "https://www.google.com/";
+
+export type BrowserAction =
+  | { do: "go"; to: string }
+  | { do: "click"; x: number; y: number }
+  | { do: "type"; text: string }
+  | { do: "key"; key: string }
+  | { do: "scroll"; dy: number }
+  | { do: "back" }
+  | { do: "forward" }
+  | { do: "reload" };
+
+export interface BrowserFrame { jpeg: Buffer; url: string; title: string; width: number; height: number; /** Whose browser: the PC's (seen from the server) or this machine's. */ where?: "pc" | "server" }
+
+export interface InternalBrowser {
+  /** http://127.0.0.1:<port>, for Playwright's --cdp-endpoint. */
+  readonly endpoint: string;
+  /** Start Chrome if it is not running. */
+  ensure(): Promise<void>;
+  /** What the current tab shows right now. */
+  frame(): Promise<BrowserFrame>;
+  act(a: BrowserAction): Promise<void>;
+  close(): void;
+}
+
+/** What Michael typed in the address bar: a web address, or else a Google search. Only web pages open. */
+export function toUrl(input: string): string {
+  const t = input.trim();
+  if (/^https?:\/\//i.test(t)) return t;
+  if (/^about:blank$/i.test(t)) return t;
+  // A name with a dot is a web address, unless it ends like a file ("node.js", "notes.txt": those are searches).
+  if (!/\s/.test(t) && !/\.(js|ts|py|md|txt|json|exe|pdf|docx?|xlsx?|jpe?g|png|gif|zip|csv)$/i.test(t) && /^(localhost|[\p{L}\p{N}-]+(\.[\p{L}\p{N}-]+)*\.[\p{L}]{2,})(:\d+)?([/?#]\S*)?$/u.test(t)) return "https://" + t;
+  return "https://www.google.com/search?q=" + encodeURIComponent(t);
+}
+
+/** Chrome (or Edge) on Windows/macOS/Linux, or the Chromium Playwright downloaded; IMPEX_BROWSER_PATH wins. */
+export function findChrome(o: { platform?: NodeJS.Platform; env?: NodeJS.ProcessEnv; exists?: (p: string) => boolean; list?: (dir: string) => string[]; home?: string } = {}): string | undefined {
+  const platform = o.platform ?? process.platform;
+  const env = o.env ?? process.env;
+  const exists = o.exists ?? fs.existsSync;
+  const list = o.list ?? ((d: string) => { try { return fs.readdirSync(d); } catch { return []; } });
+  const home = o.home ?? os.homedir();
+  if (env.IMPEX_BROWSER_PATH && exists(env.IMPEX_BROWSER_PATH)) return env.IMPEX_BROWSER_PATH;
+  const found: string[] = [];
+  if (platform === "win32") {
+    for (const base of [env.PROGRAMFILES, env["PROGRAMFILES(X86)"], env.LOCALAPPDATA].filter(Boolean) as string[]) {
+      found.push(path.win32.join(base, "Google", "Chrome", "Application", "chrome.exe"));
+    }
+    for (const base of [env["PROGRAMFILES(X86)"], env.PROGRAMFILES].filter(Boolean) as string[]) {
+      found.push(path.win32.join(base, "Microsoft", "Edge", "Application", "msedge.exe"));
+    }
+  } else if (platform === "darwin") {
+    found.push("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium");
+  } else {
+    found.push("/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium", "/usr/bin/chromium-browser");
+    // Playwright's own downloads: the light headless shell first (a server has no screen anyway).
+    const pw = path.posix.join(home, ".cache", "ms-playwright");
+    const newest = (prefix: string) => list(pw).filter((d) => d.startsWith(prefix)).sort((a, b) => Number(b.split("-").pop()) - Number(a.split("-").pop()));
+    for (const d of newest("chromium_headless_shell-")) found.push(path.posix.join(pw, d, "chrome-headless-shell-linux64", "chrome-headless-shell"), path.posix.join(pw, d, "chrome-linux", "headless_shell"));
+    for (const d of newest("chromium-")) found.push(path.posix.join(pw, d, "chrome-linux64", "chrome"), path.posix.join(pw, d, "chrome-linux", "chrome"));
+  }
+  return found.find((p) => exists(p));
+}
+
+/**
+ * Chrome's command line: its own profile (the one IMPEX's browser always used), debugging on localhost only.
+ * Where there is a screen it is an ordinary Chrome whose window sits off-screen (Google answers it like any
+ * browser; a headless one is sent to Google's robot check). A server has no screen, so there it is headless.
+ */
+export function chromeArgs(o: { port: number; profile: string; platform?: NodeJS.Platform; headless?: boolean }): string[] {
+  const platform = o.platform ?? process.platform;
+  const headless = o.headless ?? (platform === "linux" && !process.env.DISPLAY);
+  const args = [
+    ...(headless
+      ? ["--headless=new"]
+      : ["--window-position=-2400,-2400", "--disable-features=CalculateNativeWinOcclusion", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding"]),
+    `--remote-debugging-port=${o.port}`,
+    "--remote-debugging-address=127.0.0.1",
+    `--user-data-dir=${o.profile}`,
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-background-timer-throttling",
+    "--window-size=1280,800",
+  ];
+  if (platform === "linux") args.push("--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu");
+  args.push(HOME_PAGE);
+  return args;
+}
+
+/** Point the Playwright MCP server at this browser instead of letting it start a Chrome of its own. */
+export function useInternalBrowser<T extends { command?: string; args?: string[] }>(cfg: T, endpoint: string): T {
+  const args = cfg.args;
+  if (!args || !args.some((a) => a.includes("@playwright/mcp")) || args.includes("--cdp-endpoint") || args.includes("--extension")) return cfg;
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (["--browser", "--user-data-dir", "--executable-path"].includes(a)) { i++; continue; } // value follows
+    if (/^--(browser|user-data-dir|executable-path)=/.test(a) || a === "--headless" || a === "--isolated") continue;
+    out.push(a);
+  }
+  return { ...cfg, args: [...out, "--cdp-endpoint", endpoint] };
+}
+
+// ---------------------------------------------------------------- the DevTools protocol, minimal
+class Cdp {
+  private next = 0;
+  private waiting = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void }>();
+  closed = false;
+  private ws: WebSocket;
+  private constructor(ws: WebSocket) {
+    this.ws = ws;
+    ws.addEventListener("message", (e) => {
+      let m: { id?: number; result?: unknown; error?: { message?: string } };
+      try { m = JSON.parse(String(e.data)); } catch { return; }
+      const w = m.id !== undefined ? this.waiting.get(m.id) : undefined;
+      if (!w) return;
+      this.waiting.delete(m.id!);
+      if (m.error) w.reject(new Error(m.error.message ?? "browser error"));
+      else w.resolve(m.result);
+    });
+    const gone = () => {
+      this.closed = true;
+      for (const w of this.waiting.values()) w.reject(new Error("The browser tab closed."));
+      this.waiting.clear();
+    };
+    ws.addEventListener("close", gone);
+    ws.addEventListener("error", gone);
+  }
+  static open(url: string, timeoutMs = 8000): Promise<Cdp> {
+    return new Promise((resolve, reject) => {
+      const ws = new WebSocket(url);
+      const t = setTimeout(() => { try { ws.close(); } catch { /* */ } reject(new Error("The browser did not answer.")); }, timeoutMs);
+      ws.addEventListener("open", () => { clearTimeout(t); resolve(new Cdp(ws)); }, { once: true });
+      ws.addEventListener("error", () => { clearTimeout(t); reject(new Error("Could not reach the browser.")); }, { once: true });
+    });
+  }
+  send(method: string, params: Record<string, unknown> = {}, timeoutMs = 15_000): Promise<any> {
+    if (this.closed) return Promise.reject(new Error("The browser tab closed."));
+    const id = ++this.next;
+    return new Promise((resolve, reject) => {
+      const t = setTimeout(() => { this.waiting.delete(id); reject(new Error(`The browser took too long (${method}).`)); }, timeoutMs);
+      this.waiting.set(id, { resolve: (v) => { clearTimeout(t); resolve(v); }, reject: (e) => { clearTimeout(t); reject(e); } });
+      this.ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
+  close(): void { this.closed = true; try { this.ws.close(); } catch { /* already */ } }
+}
+
+interface Target { id: string; type: string; url: string; title: string; webSocketDebuggerUrl?: string }
+
+const KEYS: Record<string, { code: string; vk: number; text?: string }> = {
+  Enter: { code: "Enter", vk: 13, text: "\r" }, Backspace: { code: "Backspace", vk: 8 }, Tab: { code: "Tab", vk: 9 },
+  Escape: { code: "Escape", vk: 27 }, Delete: { code: "Delete", vk: 46 }, ArrowUp: { code: "ArrowUp", vk: 38 },
+  ArrowDown: { code: "ArrowDown", vk: 40 }, ArrowLeft: { code: "ArrowLeft", vk: 37 }, ArrowRight: { code: "ArrowRight", vk: 39 },
+  PageUp: { code: "PageUp", vk: 33 }, PageDown: { code: "PageDown", vk: 34 }, Home: { code: "Home", vk: 36 }, End: { code: "End", vk: 35 },
+};
+
+export function createInternalBrowser(o: {
+  dataDir: string;
+  port?: number;
+  logger?: { info(event: string, detail?: Record<string, unknown>): void; warn(event: string, detail?: Record<string, unknown>): void };
+  fetch?: typeof fetch;
+}): InternalBrowser {
+  const port = o.port ?? 9333;
+  const endpoint = `http://127.0.0.1:${port}`;
+  const profile = path.resolve(o.dataDir, "browser-profile");
+  const get = o.fetch ?? fetch;
+  let child: ChildProcess | undefined;
+  let starting: Promise<void> | undefined;
+  let current: string | undefined; // the tab on show
+  const seen = new Set<string>();
+  const conns = new Map<string, Cdp>();
+
+  const alive = async () => {
+    try { return (await get(endpoint + "/json/version", { signal: AbortSignal.timeout(1500) })).ok; } catch { return false; }
+  };
+  const pages = async (): Promise<Target[]> => {
+    const res = await get(endpoint + "/json/list", { signal: AbortSignal.timeout(4000) });
+    return ((await res.json()) as Target[]).filter((t) => t.type === "page" && !t.url.startsWith("devtools://"));
+  };
+
+  async function ensure(): Promise<void> {
+    if (await alive()) return;
+    if (starting) return starting;
+    starting = (async () => {
+      const exe = findChrome();
+      if (!exe) throw new Error("IMPEX's browser needs Chrome, Edge or Chromium on this computer (or IMPEX_BROWSER_PATH).");
+      fs.mkdirSync(profile, { recursive: true });
+      child = spawn(exe, chromeArgs({ port, profile }), { stdio: "ignore", windowsHide: true });
+      child.on("error", (e) => o.logger?.warn("browser_failed", { detail: e.message }));
+      child.on("exit", (code) => { child = undefined; o.logger?.info("browser_exited", { code }); });
+      for (let i = 0; i < 60; i++) {
+        if (await alive()) { o.logger?.info("browser_started", { port }); return; }
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      throw new Error("IMPEX's browser did not start (another Chrome may be using its profile).");
+    })().finally(() => { starting = undefined; });
+    return starting;
+  }
+
+  /** The tab to show: a tab IMPEX just opened wins; otherwise the one already on show; otherwise the first. */
+  async function tab(): Promise<{ cdp: Cdp; target: Target }> {
+    await ensure();
+    let list = await pages();
+    if (!list.length) {
+      await get(endpoint + "/json/new?" + HOME_PAGE, { method: "PUT", signal: AbortSignal.timeout(4000) });
+      list = await pages();
+    }
+    const fresh = list.filter((t) => !seen.has(t.id));
+    for (const t of list) seen.add(t.id);
+    const pick = (current && fresh.length === 0 && list.find((t) => t.id === current)) || fresh[0] || list.find((t) => t.id === current) || list[0];
+    if (!pick || !pick.webSocketDebuggerUrl) throw new Error("The browser has no open tab.");
+    if (pick.id !== current) { current = pick.id; get(endpoint + "/json/activate/" + pick.id, { signal: AbortSignal.timeout(3000) }).catch(() => {}); }
+    for (const [id, c] of conns) if (c.closed || !list.some((t) => t.id === id)) { c.close(); conns.delete(id); }
+    let cdp = conns.get(pick.id);
+    if (!cdp) { cdp = await Cdp.open(pick.webSocketDebuggerUrl); conns.set(pick.id, cdp); }
+    return { cdp, target: pick };
+  }
+
+  async function size(cdp: Cdp): Promise<{ width: number; height: number }> {
+    const m = await cdp.send("Page.getLayoutMetrics");
+    const v = m.cssVisualViewport ?? m.layoutViewport ?? { clientWidth: 1280, clientHeight: 800 };
+    return { width: Math.round(v.clientWidth), height: Math.round(v.clientHeight) };
+  }
+
+  async function key(cdp: Cdp, name: string): Promise<void> {
+    const k = KEYS[name];
+    if (!k) throw new Error(`Unknown key: ${name}`);
+    await cdp.send("Input.dispatchKeyEvent", { type: k.text ? "keyDown" : "rawKeyDown", key: name, code: k.code, windowsVirtualKeyCode: k.vk, ...(k.text ? { text: k.text } : {}) });
+    await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: name, code: k.code, windowsVirtualKeyCode: k.vk });
+  }
+
+  return {
+    endpoint,
+    ensure,
+    async frame() {
+      const { cdp, target } = await tab();
+      const { width, height } = await size(cdp);
+      const shot = await cdp.send("Page.captureScreenshot", { format: "jpeg", quality: 60 });
+      return { jpeg: Buffer.from(shot.data as string, "base64"), url: target.url, title: target.title, width, height };
+    },
+    async act(a) {
+      const { cdp } = await tab();
+      switch (a.do) {
+        case "go": await cdp.send("Page.navigate", { url: toUrl(a.to) }); return;
+        case "reload": await cdp.send("Page.reload"); return;
+        case "back":
+        case "forward": {
+          const h = await cdp.send("Page.getNavigationHistory");
+          const entry = h.entries[h.currentIndex + (a.do === "back" ? -1 : 1)];
+          if (entry) await cdp.send("Page.navigateToHistoryEntry", { entryId: entry.id });
+          return;
+        }
+        case "click": {
+          const { width, height } = await size(cdp);
+          const x = Math.max(0, Math.min(1, a.x)) * width;
+          const y = Math.max(0, Math.min(1, a.y)) * height;
+          await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+          await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
+          await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
+          return;
+        }
+        case "type": await cdp.send("Input.insertText", { text: a.text }); return;
+        case "key": await key(cdp, a.key); return;
+        case "scroll": {
+          const { width, height } = await size(cdp);
+          await cdp.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: width / 2, y: height / 2, deltaX: 0, deltaY: a.dy });
+          return;
+        }
+      }
+    },
+    close() {
+      for (const c of conns.values()) c.close();
+      conns.clear();
+      if (child) { try { child.kill(); } catch { /* gone */ } child = undefined; }
+    },
+  };
+}
+
+/**
+ * On the server: the Browser panel shows the PC's Chrome through the bridge while the PC is on (an ordinary
+ * browser at home, with Michael's sign-ins), and the server's own one while it is off. IMPEX's tools on the
+ * server keep using the server's own (endpoint).
+ */
+export function preferRemote(local: InternalBrowser, o: { base: string; token: string; fetch?: typeof fetch; now?: () => number }): InternalBrowser {
+  const get = o.fetch ?? fetch;
+  const now = o.now ?? Date.now;
+  let downUntil = 0;
+  const auth = { authorization: `Bearer ${o.token}` };
+  const remote = async <T>(fn: () => Promise<T>): Promise<T | undefined> => {
+    if (now() < downUntil) return undefined;
+    try { return await fn(); } catch { downUntil = now() + 30_000; return undefined; } // the PC is off: ask again in a while
+  };
+  return {
+    endpoint: local.endpoint,
+    ensure: () => local.ensure(),
+    async frame() {
+      const f = await remote(async () => {
+        const res = await get(`${o.base}/v1/browser/frame`, { headers: auth, signal: AbortSignal.timeout(6000) });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const [w, h] = (res.headers.get("x-size") ?? "1280x800").split("x").map(Number);
+        return { jpeg: Buffer.from(await res.arrayBuffer()), url: decodeURIComponent(res.headers.get("x-url") ?? ""), title: decodeURIComponent(res.headers.get("x-title") ?? ""), width: w || 1280, height: h || 800, where: "pc" as const };
+      });
+      return f ?? { ...(await local.frame()), where: "server" as const };
+    },
+    async act(a) {
+      const done = await remote(async () => {
+        const res = await get(`${o.base}/v1/browser`, { method: "POST", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify(a), signal: AbortSignal.timeout(15_000) });
+        if (!res.ok && res.status !== 502) throw new Error(`HTTP ${res.status}`); // 502: the PC tried and its page said no
+        return true;
+      });
+      if (!done) await local.act(a);
+    },
+    close: () => local.close(),
+  };
+}

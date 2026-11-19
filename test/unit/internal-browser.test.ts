@@ -1,0 +1,100 @@
+// IMPEX's own browser (ADR-0063): address bar, finding Chrome, its command line, the Playwright hand-over, and the
+// server showing the PC's browser while the PC is on.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { chromeArgs, findChrome, preferRemote, toUrl, useInternalBrowser, type BrowserAction, type InternalBrowser } from "../../src/browser/internal.ts";
+
+test("address bar: web addresses open, anything else is a Google search, and only web pages", () => {
+  assert.equal(toUrl("https://example.com/a?b=1"), "https://example.com/a?b=1");
+  assert.equal(toUrl("example.com"), "https://example.com");
+  assert.equal(toUrl("news.ycombinator.com/item?id=1"), "https://news.ycombinator.com/item?id=1");
+  assert.equal(toUrl("localhost:7700"), "https://localhost:7700");
+  assert.equal(toUrl("weather in new york"), "https://www.google.com/search?q=weather%20in%20new%20york");
+  assert.equal(toUrl("node.js"), "https://www.google.com/search?q=node.js"); // ".js" is not a web address ending
+  assert.equal(toUrl("file:///etc/passwd"), "https://www.google.com/search?q=file%3A%2F%2F%2Fetc%2Fpasswd");
+  assert.equal(toUrl("javascript:alert(1)"), "https://www.google.com/search?q=javascript%3Aalert(1)");
+});
+
+test("finding Chrome: the override, then Chrome, then Edge on Windows; Playwright's headless shell on a server", () => {
+  const win = { PROGRAMFILES: "C:\\Program Files", "PROGRAMFILES(X86)": "C:\\Program Files (x86)", LOCALAPPDATA: "C:\\Users\\M\\AppData\\Local" };
+  const has = (...paths: string[]) => (p: string) => paths.includes(p);
+  assert.equal(findChrome({ platform: "win32", env: win, exists: has("C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe") }), "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe");
+  assert.equal(findChrome({ platform: "win32", env: win, exists: has("C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe") }), "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe");
+  assert.equal(findChrome({ platform: "win32", env: { ...win, IMPEX_BROWSER_PATH: "D:\\c.exe" }, exists: has("D:\\c.exe", "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe") }), "D:\\c.exe");
+  const shell = "/home/u/.cache/ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-linux64/chrome-headless-shell";
+  const full = "/home/u/.cache/ms-playwright/chromium-1255/chrome-linux64/chrome";
+  const dirs = () => ["chromium-1255", "chromium_headless_shell-1200", "chromium_headless_shell-1255", "ffmpeg-1013"];
+  assert.equal(findChrome({ platform: "linux", env: {}, home: "/home/u", list: dirs, exists: has(shell, full) }), shell);
+  assert.equal(findChrome({ platform: "linux", env: {}, home: "/home/u", list: dirs, exists: has(full) }), full);
+  assert.equal(findChrome({ platform: "linux", env: {}, home: "/home/u", list: () => [], exists: () => false }), undefined);
+});
+
+test("Chrome's command line: debugging on localhost only, its own profile, off-screen with a screen and headless without", () => {
+  const pc = chromeArgs({ port: 9333, profile: "C:\\impex\\data\\browser-profile", platform: "win32" });
+  assert.ok(pc.includes("--remote-debugging-port=9333"));
+  assert.ok(pc.includes("--remote-debugging-address=127.0.0.1"));
+  assert.ok(pc.includes("--user-data-dir=C:\\impex\\data\\browser-profile"));
+  assert.ok(!pc.some((a) => a.startsWith("--headless")), "an ordinary Chrome on the PC (Google answers it normally)");
+  assert.ok(pc.some((a) => a.startsWith("--window-position=-")), "its window sits off-screen");
+  assert.equal(pc.at(-1), "https://www.google.com/");
+  const server = chromeArgs({ port: 9333, profile: "/srv/p", platform: "linux", headless: true });
+  assert.ok(server.includes("--headless=new"));
+  assert.ok(server.includes("--no-sandbox"));
+});
+
+test("Playwright's browser server is pointed at IMPEX's own Chrome instead of starting one", () => {
+  const cfg = { command: "npx", args: ["-y", "@playwright/mcp@latest", "--browser", "chrome", "--user-data-dir", "./data/browser-profile"], allowedTools: ["browser_navigate"] };
+  const out = useInternalBrowser(cfg, "http://127.0.0.1:9333");
+  assert.deepEqual(out.args, ["-y", "@playwright/mcp@latest", "--cdp-endpoint", "http://127.0.0.1:9333"]);
+  assert.deepEqual(out.allowedTools, ["browser_navigate"]);
+  const other = { command: "node", args: ["server.js"] };
+  assert.equal(useInternalBrowser(other, "http://127.0.0.1:9333"), other, "other servers are left alone");
+  const already = { command: "npx", args: ["@playwright/mcp", "--cdp-endpoint", "http://x"] };
+  assert.equal(useInternalBrowser(already, "http://127.0.0.1:9333"), already);
+});
+
+function fakeLocal(log: string[]): InternalBrowser {
+  return {
+    endpoint: "http://127.0.0.1:9333",
+    ensure: async () => {},
+    frame: async () => ({ jpeg: Buffer.from("local"), url: "https://local/", title: "Local", width: 800, height: 600 }),
+    act: async (a: BrowserAction) => void log.push("local:" + a.do),
+    close: () => {},
+  };
+}
+
+test("on the server the panel shows the PC's browser while the PC is on, and its own when the PC is off", async () => {
+  const log: string[] = [];
+  let pcOn = true;
+  let t = 0;
+  const fetchFn = (async (url: string, init?: RequestInit) => {
+    if (!pcOn) throw new TypeError("fetch failed");
+    assert.equal((init?.headers as Record<string, string>).authorization, "Bearer tok");
+    if (url.endsWith("/v1/browser/frame")) {
+      return new Response(Buffer.from("pc"), { status: 200, headers: { "x-url": encodeURIComponent("https://www.google.com/search?q=a b"), "x-title": "A", "x-size": "1280x720" } });
+    }
+    log.push("pc:" + JSON.parse(String(init?.body)).do);
+    return new Response("{}", { status: 200 });
+  }) as unknown as typeof fetch;
+  const b = preferRemote(fakeLocal(log), { base: "http://127.0.0.1:17700", token: "tok", fetch: fetchFn, now: () => t });
+  const f = await b.frame();
+  assert.equal(f.where, "pc");
+  assert.equal(f.url, "https://www.google.com/search?q=a b");
+  assert.equal(f.width, 1280);
+  await b.act({ do: "back" });
+  assert.deepEqual(log, ["pc:back"]);
+
+  pcOn = false;
+  const g = await b.frame();
+  assert.equal(g.where, "server");
+  assert.equal(g.jpeg.toString(), "local");
+  await b.act({ do: "reload" });
+  assert.deepEqual(log, ["pc:back", "local:reload"]);
+
+  pcOn = true;
+  t += 10_000;
+  assert.equal((await b.frame()).where, "server", "the PC is asked again only after a pause");
+  t += 25_000;
+  assert.equal((await b.frame()).where, "pc");
+  assert.equal(b.endpoint, "http://127.0.0.1:9333", "IMPEX's own tools keep using this machine's Chrome");
+});

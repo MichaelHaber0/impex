@@ -272,6 +272,12 @@ details.trace summary:hover { color: var(--text); }
 .shots { display: flex; gap: 8px; padding: 2px 0 8px; flex-wrap: wrap; }
 .shot { position: relative; animation: pop .25s var(--ease); } .shot img { width: 64px; height: 64px; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); display: block; }
 .shot button { position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; border-radius: 50%; background: var(--text); color: var(--bg); font-size: 12px; line-height: 20px; }
+.queue-badge { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--faint); padding: 6px 10px; border-radius: 12px; background: var(--line); margin: 6px 0; max-height: 140px; overflow-y: auto; }
+.queue-badge:empty { display: none; }
+.queue-pill { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 6px; }
+.queue-pill::before { content: "•"; color: var(--text); font-weight: bold; }
+.queue-clear { font-size: 11px; color: var(--warn); cursor: pointer; align-self: flex-end; padding: 2px 6px; border-radius: 4px; margin-top: 2px; }
+.queue-clear:hover { background: var(--panel); }
 .fine { width: min(760px, 100%); margin: 6px auto 0; text-align: center; color: var(--faint); font-size: 12px; min-height: 18px; }
 .jump { position: absolute; left: 50%; top: -46px; transform: translateX(-50%); animation: rise .25s var(--ease); }
 .jump .icon-btn { background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow); border-radius: 50%; }
@@ -751,3 +757,19 @@ details.trace summary:hover { color: var(--text); }
 .react-pick { --tx: -50%; }
 
 .listen-btn { display: block; margin: 10px auto; font-size: 18px; padding: 12px 26px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); border: 0; }
+
+/* IMPEX's browser (ADR-0063): its own Chrome, live */
+.browser { position: fixed; inset: 18px; z-index: 29; display: flex; flex-direction: column; background: var(--bg); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); overflow: hidden; animation: fade .2s var(--ease); }
+.browser[hidden] { display: none; }
+.browser-bar { display: flex; align-items: center; gap: 4px; padding: 8px; border-bottom: 1px solid var(--line); }
+.browser-go { flex: 1; min-width: 0; }
+.browser-go input, .browser-type input { width: 100%; height: 36px; padding: 0 14px; border-radius: 18px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font: inherit; font-size: 16px; outline: none; }
+.browser-go input:focus, .browser-type input:focus { border-color: var(--accent); }
+.browser-where { font-size: 11px; color: var(--faint); white-space: nowrap; padding: 0 4px; }
+.browser-stage { position: relative; flex: 1; min-height: 0; overflow: auto; background: #fff; outline: none; touch-action: none; }
+.browser-stage img { display: block; width: 100%; height: auto; cursor: pointer; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.browser-stage:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+.browser-note { position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%); color: #555; font-size: 14px; text-align: center; max-width: 80%; }
+.browser-note:empty { display: none; }
+.browser-type { padding: 8px; border-top: 1px solid var(--line); }
+@media (max-width: 760px) { .browser { inset: 0; border-radius: 0; border: 0; padding-top: env(safe-area-inset-top); } .browser-where { display: none; } }
