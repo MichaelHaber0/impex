@@ -170,8 +170,16 @@ export function googleCalendarTools(token: (signal?: AbortSignal) => Promise<str
     group: "schedule",
     input: addInput,
     async run(i, ctx) {
+      const local = (v: string) => {
+        const m = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/.exec(v);
+        if (!m) return v;
+        if (m[2] === "24") { const d = new Date(`${m[1]}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + 1); return `${d.toISOString().slice(0, 10)}T00:00:00`; }
+        return `${m[1]}T${m[2]}:${m[3]}:${m[4] ?? "00"}`;
+      };
+      i = { ...i, start: local(i.start), ...(i.end ? { end: local(i.end) } : {}) };
       const allDay = /^\d{4}-\d{2}-\d{2}$/.test(i.start);
-      const end = i.end ?? (allDay ? i.start : new Date(new Date(i.start).getTime() + (i.minutes ?? 60) * 60_000).toISOString());
+      const addMin = (v: string, min: number) => { const [d, t] = v.split("T"); const [h, mi] = t!.split(":").map(Number); const total = h! * 60 + mi! + min; const day = new Date(`${d}T12:00:00Z`); day.setUTCDate(day.getUTCDate() + Math.floor(total / 1440)); const r = ((total % 1440) + 1440) % 1440; return `${day.toISOString().slice(0, 10)}T${String(Math.floor(r / 60)).padStart(2, "0")}:${String(r % 60).padStart(2, "0")}:00`; };
+      const end = i.end ?? (allDay ? i.start : addMin(i.start, i.minutes ?? 60));
       const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
       // A time without an offset is Michael's local time; Google needs the zone for that (and for a repeating event).
       const when = (v: string) => (allDay ? { date: v } : { dateTime: v, timeZone: zone });

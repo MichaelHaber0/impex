@@ -9,7 +9,7 @@ import path from "node:path";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import type { App } from "../app.ts";
-import { createChatHub } from "../chat/hub.ts";
+import { createChatHub, splitMessage } from "../chat/hub.ts";
 import type { ApprovalRequest } from "../orchestrator.ts";
 
 export interface WhatsAppApi {
@@ -103,6 +103,8 @@ export interface WhatsAppServer {
   port: number;
   /** Message a number (best effort: outside Meta's 24-hour window free-form messages are refused and logged). */
   send(to: string, text: string): Promise<void>;
+  /** Send and throw when WhatsApp refuses (for the notifier, which must know). */
+  sendStrict(to: string, text: string): Promise<void>;
   /** Ask "Reply yes or no" in that chat. */
   askApproval(to: string, req: ApprovalRequest): Promise<boolean>;
   /** Resolves when every conversation's queue is done. */
@@ -266,6 +268,7 @@ export async function startWhatsApp(app: App, opts: WhatsAppOptions): Promise<Wh
   return {
     port: (server.address() as AddressInfo).port,
     send: (to, text) => hub.send(to, text),
+    sendStrict: async (to, text) => { for (const part of splitMessage(text, 4096)) await opts.api.sendText(to, part); },
     askApproval: (to, req) => hub.askApproval(to, req),
     idle: () => hub.idle(),
     close: async () => {

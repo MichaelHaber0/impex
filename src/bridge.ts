@@ -69,8 +69,8 @@ export function pcBridgeTool(o: { token: string; fetch?: typeof globalThis.fetch
 /** On the server: run a shell command on the server itself (ADR-0057). */
 export function serverShellTool(): Tool<any> {
   const input = z.object({
-    command: z.string().min(1).max(4000).describe("A bash command for the Oracle server (Ubuntu). IMPEX lives in ~/impex."),
-    timeout_s: z.number().int().min(1).max(900).optional(),
+    command: z.string().min(1).max(40_000).describe("A bash command for the Oracle server (Ubuntu). IMPEX lives in ~/impex."),
+    timeout_s: z.number().int().min(1).max(1800).optional().describe("Default 300. IMPEX's full test suite takes about 5 minutes here."),
   }).strict();
   return {
     name: "server_shell",
@@ -78,7 +78,7 @@ export function serverShellTool(): Tool<any> {
     risk: "consequential",
     input,
     async run(i, ctx) {
-      const r = await runProcess("bash", ["-lc", i.command], { signal: ctx.signal, timeoutMs: (i.timeout_s ?? 120) * 1000, env: childEnv() });
+      const r = await runProcess("bash", ["-lc", i.command], { signal: ctx.signal, timeoutMs: (i.timeout_s ?? 300) * 1000, env: childEnv() });
       const out = `${r.stdout}${r.stderr ? `\n${r.stderr}` : ""}`.trim();
       return `exit ${r.code}\n${out.length > 6000 ? `...${out.slice(-6000)}` : out || "(no output)"}`;
     },

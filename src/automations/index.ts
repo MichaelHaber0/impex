@@ -7,6 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { App } from "../app.ts";
+import { startEmailWatch } from "./email-watch.ts";
 
 const LOG_MAX = 20 * 1024 * 1024;
 const LOG_KEEP = 8 * 1024 * 1024;
@@ -88,7 +89,14 @@ export function startAutomations(app: App): void {
     };
     void check();
     timers.push(setInterval(() => void check(), 60_000));
-    app.logger.info("automations_started", { meetingAlerts: true, leadMin: lead });
+    // Important mail becomes a banner (ADR-0059); IMPEX_EMAIL_ALERTS=off turns it off.
+    if (process.env.IMPEX_EMAIL_ALERTS !== "off") {
+      const st = state as { announced: Record<string, string>; seen?: Record<string, string> };
+      st.seen ??= {};
+      const stop = startEmailWatch(app, st as { seen: Record<string, string> }, () => { try { fs.writeFileSync(stateFile, JSON.stringify(state, null, 2)); } catch { /* next time */ } });
+      app.onClose(stop);
+    }
+    app.logger.info("automations_started", { meetingAlerts: true, leadMin: lead, emailAlerts: process.env.IMPEX_EMAIL_ALERTS !== "off" });
   }
   for (const t of timers) t.unref();
   app.onClose(() => timers.forEach(clearInterval));

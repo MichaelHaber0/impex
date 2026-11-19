@@ -82,7 +82,7 @@ export async function startAgent(app: App, parts: AgentParts): Promise<{ running
   // How IMPEX reaches Michael unasked (ADR-0020). Telegram registers itself; these two are added here.
   if (wa && to) {
     const server = wa;
-    app.notifier.addChannel({ name: "whatsapp", priority: 20, kind: "push", send: (text, { title }) => server.send(to, title ? `${title}\n\n${text}` : text), ask: (req) => server.askApproval(to, req) });
+    app.notifier.addChannel({ name: "whatsapp", priority: 20, kind: "push", send: (text, { title }) => server.sendStrict(to, title ? `${title}\n\n${text}` : text), ask: (req) => server.askApproval(to, req) });
   }
   if (parts.email) {
     const channel = parts.email.channel;

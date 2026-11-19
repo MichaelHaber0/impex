@@ -587,6 +587,7 @@ async function sendMessage(text, opts = {}) {
     if (rt) { reply = { ...reply, text: reply.text.slice(rt[0].length) }; const mine = [...msgs.querySelectorAll(".msg.me")].pop(); if (mine) setReaction(mine, rt[1], "it"); }
     await view.finish(reply);
     if (document.hidden && !opts.hidden) notifyLocal("IMPEX replied", reply.text);
+    if (opts.spoken && reply.steps && reply.steps.length) V.didWork = true;
     if (!opts.silent && opts.spoken) say(reply.text);
   } catch (e) {
     if (ac.signal.aborted) view.fail("Stopped.");
@@ -1958,7 +1959,10 @@ setInterval(() => orbState(), 250);
 // with the important points and links, shows it here and sends it to Michael's phone.
 async function voiceSummary() {
   if (!V.talked || S.busy) return;
+  const worth = V.didWork || V.talked >= 4;
   V.talked = 0;
+  V.didWork = false;
+  if (!worth) return; // small talk: nothing to summarize
   await sendMessage("Michael has finished talking with you by voice. Write a short summary of that voice conversation: what he asked, what you did and the results, decisions, anything still open, and every link or address that came up. Then send the same summary to him with notify_michael so it reaches his phone.", { hidden: true, silent: true });
 }
 setInterval(() => { if (V.talked && Date.now() - (V.lastTalk || 0) > 120000 && !S.busy && !V.speaking) voiceSummary(); }, 15000);

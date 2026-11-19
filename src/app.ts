@@ -39,7 +39,7 @@ import { createToolRegistry, type Tool, type ToolRegistry } from "./tools/regist
 import { McpClient } from "./mcp/client.ts";
 import { loadMcpConfig } from "./mcp/config.ts";
 import { mcpTools } from "./mcp/tools.ts";
-import { getDatetime } from "./tools/builtin/datetime.ts";
+import { dateMath, getDatetime } from "./tools/builtin/datetime.ts";
 import { fetchUrl } from "./tools/builtin/fetch-url.ts";
 import { webSearch } from "./tools/builtin/web-search.ts";
 import { calculate } from "./tools/builtin/calculate.ts";
@@ -575,7 +575,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ].filter((t) => !config.grants.remove.includes(t)),
   );
   const tools = createToolRegistry([
-    getDatetime, calculate, getWeather, webSearch, fetchUrl, ...memoryTools(memory), ...skillTools(skills), ...notifyTools(notifier),
+    getDatetime, dateMath, calculate, getWeather, webSearch, fetchUrl, ...memoryTools(memory), ...skillTools(skills), ...notifyTools(notifier),
     ...scheduleTools(schedule), ...goalTools(goals, { maxRounds: config.goals.maxRounds }), ...worldTools(),
     ...imageTools(path.resolve("workspace")),
     ...officeTools({ ...(pcOn ? { exec: overrides.pcExec ?? powershell } : {}), ...(config.calendarIcs ? { calendarIcs: config.calendarIcs } : {}) }),
@@ -845,7 +845,7 @@ export async function connectMcp(app: App, configFile: string, opts: { timeoutMs
   await Promise.all([
     ...Object.entries(servers).map(async ([name, cfg]) => {
       try {
-        const client = await McpClient.connect(name, cfg, { timeoutMs: opts.timeoutMs ?? 20_000 });
+        const client = await McpClient.connect(name, cfg, { timeoutMs: opts.timeoutMs ?? ("command" in cfg && cfg.command === "npx" ? 90_000 : 20_000) });
         app.onClose(() => client.close());
         const tools = await mcpTools(name, client, cfg, (tool, why) => app.logger.warn("mcp_tool_skipped", { server: name, tool, reason: why }));
         app.tools.add(tools);
