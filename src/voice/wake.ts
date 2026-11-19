@@ -4,17 +4,21 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { childEnv } from "../tools/builtin/pc.ts";
 
+// Look-alikes and everyday words: what the recognizer picks when it hears something that is not the wake word.
+export const DECOYS = ["impact", "impacts", "impress", "index", "inbox", "empty", "simplex", "complex", "in fact", "I'm back", "I'm next", "himself", "expect", "except", "export", "import", "explain", "apex", "ibex", "Vimeo", "please", "hello", "okay", "yes", "no", "thanks", "what", "where", "the", "and", "maybe", "Alexa", "Siri", "Google", "Netflix", "Kleenex", "Windex", "Rolex", "Amex", "Tim Cook", "pick up", "big text", "Michael"];
+
 const script = (words: string[], minConfidence: number) => `
 Add-Type -AssemblyName System.Speech
 $r = New-Object System.Speech.Recognition.SpeechRecognitionEngine
 $r.SetInputToDefaultAudioDevice()
 $c = New-Object System.Speech.Recognition.Choices
-$c.Add([string[]]@(${words.map((w) => `'${w.replace(/'/g, "''")}'`).join(",")}))
+$wake = @(${words.map((w) => `'${w.replace(/'/g, "''")}'`).join(",")})
+$c.Add([string[]]($wake + @(${DECOYS.map((w) => `'${w.replace(/'/g, "''")}'`).join(",")})))
 $r.LoadGrammar((New-Object System.Speech.Recognition.Grammar((New-Object System.Speech.Recognition.GrammarBuilder($c)))))
 [Console]::Out.WriteLine("READY"); [Console]::Out.Flush()
 while ($true) {
   $res = $r.Recognize([TimeSpan]::FromSeconds(20))
-  if ($res -and $res.Confidence -ge ${minConfidence}) { [Console]::Out.WriteLine("WAKE " + $res.Text); [Console]::Out.Flush() }
+  if ($res -and $res.Confidence -ge ${minConfidence} -and $wake -contains $res.Text) { [Console]::Out.WriteLine("WAKE " + $res.Text); [Console]::Out.Flush() }
 }`;
 
 export interface WakeListener {
@@ -30,7 +34,7 @@ export function startWakeListener(o: { words: string[]; onWake: (word: string) =
   let stopped = false;
   let child: ChildProcess | undefined;
   const start = () => {
-    const encoded = Buffer.from(script(o.words, o.minConfidence ?? 0.72), "utf16le").toString("base64");
+    const encoded = Buffer.from(script(o.words, o.minConfidence ?? 0.85), "utf16le").toString("base64");
     child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded], { windowsHide: true, env: childEnv() });
     let err = "";
     child.stdout!.on("data", (c: Buffer) => {

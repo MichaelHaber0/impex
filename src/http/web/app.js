@@ -1685,7 +1685,7 @@ function orbState(label, text) {
 function wakeWords() {
   const custom = S.info && S.info.settings.wakeWords;
   // Whisper spells the name its own way now and then.
-  const heardAs = ["impex", "ampex", "empex", "impax", "impacts", "im pex", "m pex", "imp ex", "in pex"];
+  const heardAs = ["impex", "ampex", "empex", "impax", "im pex", "imp ex"]; // never real words like "impacts"
   return [...new Set([...(custom && custom.length ? custom : []), ...heardAs])];
 }
 /** The request after the wake word, or undefined when he was not talking to IMPEX. */
@@ -1693,10 +1693,14 @@ function afterWake(text) {
   const t = text.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
   for (const w of wakeWords()) {
     const at = t.indexOf(w);
-    if (at >= 0 && at <= 14) {
+    // The name opens what he said ("IMPEX, ..." or "hey IMPEX ..."), not somewhere in the middle of a sentence.
+    if (at >= 0 && at <= 6 && (at === 0 || /^(hey|hi|ok|okay|yo) $/.test(t.slice(0, at)))) {
       const rest = t.slice(at + w.length).trim();
-      const original = text.slice(Math.max(0, text.length - rest.length - 2)).replace(/^[\s,.!?:;-]+/, "");
-      return rest ? original : "";
+      if (!rest) return "";
+      // The request in his own words (case, punctuation) after the name; the plain form when it cannot be found.
+      const letters = w.replace(/\s+/g, "").split("").join("[^\\p{L}]*");
+      const m = new RegExp(letters, "iu").exec(text);
+      return m ? text.slice(m.index + m[0].length).replace(/^[\s,.!?:;-]+/, "") || rest : rest;
     }
   }
   return undefined;
