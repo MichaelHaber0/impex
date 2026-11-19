@@ -1551,21 +1551,24 @@ async function say(text) {
 
 // ---------------------------------------------------------------- voice: listening
 async function microphone() {
-  if (V.stream && V.stream.getAudioTracks().every((t) => t.readyState === "ended")) { V.stream = null; if (V.ctx) V.ctx.close().catch(() => {}); V.ctx = V.analyser = null; }
+  if (V.stream && V.stream.getAudioTracks().every((t) => t.readyState === "ended")) { V.stream = null; if (V.src) V.src.disconnect(); V.src = V.analyser = null; }
   if (!V.stream) {
-    V.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1, sampleRate: 48000 } });
-    V.ctx = new AudioContext();
+    const ask = navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+    V.ctx = audioOut(); // created and resumed inside the tap that started this, before any await
+    if (V.ctx.state === "suspended") V.ctx.resume().catch(() => {});
+    V.stream = await ask;
     V.analyser = V.ctx.createAnalyser();
     V.analyser.fftSize = 1024;
-    V.ctx.createMediaStreamSource(V.stream).connect(V.analyser);
+    V.src = V.ctx.createMediaStreamSource(V.stream);
+    V.src.connect(V.analyser);
   }
-  if (V.ctx.state === "suspended") await V.ctx.resume();
+  if (V.ctx.state === "suspended") await V.ctx.resume().catch(() => {});
   return V.stream;
 }
 function releaseMicrophone() {
   if (V.stream) V.stream.getTracks().forEach((t) => t.stop());
-  if (V.ctx) V.ctx.close().catch(() => {});
-  V.stream = V.ctx = V.analyser = null;
+  if (V.src) V.src.disconnect(); // the audio engine itself stays: it is IMPEX's voice too
+  V.stream = V.src = V.analyser = null;
 }
 function level() {
   if (!V.analyser) return 0;
@@ -1832,7 +1835,11 @@ if (!token) {
       }
     } finally { earOn = false; }
   };
-  const startEar = () => { if (!S.wakeOffline) ear(); };
+  const startEar = () => {
+    if (S.wakeOffline) return;
+    if (!V.stream && serverEars()) microphone().catch((e) => { if (e && e.name === "NotAllowedError") toast("Allow the microphone so IMPEX can hear its name", 6000); });
+    ear();
+  };
   // An iPhone forgets a web app's microphone permission every time the app is opened (an iOS rule no page can
   // change), so there IMPEX never touches the microphone on its own: only the voice button starts listening,
   // and the question appears only when Michael wants to talk.
