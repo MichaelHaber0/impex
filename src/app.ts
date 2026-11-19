@@ -373,6 +373,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   };
   const afterClaude = (): CatalogEntry[] => config.modelOrder.flatMap((id) => (id === "groq" ? groqChain : id === "custom" ? custom : freeEntry(id)));
   const router = createRouter({
+    speedFile: path.join(config.dataDir, "model-speed.json"),
     candidates: () => [entry("anthropic", modelPlan().model ?? "claude-haiku-5-5"), ...afterClaude()],
     effort: () => modelPlan().effort,
     holdPaid: () => (autoModel && !modelPlan().model ? "saving the last of today's budget" : undefined),

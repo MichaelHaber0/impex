@@ -41,7 +41,7 @@ export interface FreeProvider {
   limits?: Limits;
 }
 
-const NOT_CHAT = /embed|bge-|whisper|tts|speech|audio|image|imagen|veo|video|guard|moderation|rerank|ocr|vision-preview|learnlm|aqa|live|native-audio|robotics|computer-use/i;
+const NOT_CHAT = /embed|bge-|whisper|tts|speech|audio|image|imagen|veo|video|guard|moderation|rerank|ocr|vision-preview|learnlm|aqa|live|native-audio|robotics|computer-use|lyria|music|nano-banana|genie/i;
 
 export const FREE_PROVIDERS: readonly FreeProvider[] = [
   {

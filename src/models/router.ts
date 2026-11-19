@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import { classifyError, cooldownMs, ModelError, routerAction, type ErrorKind } from "./errors.ts";
 import { computeCost, type UsageTracker } from "./usage.ts";
 import type { Logger } from "../shared/logger.ts";
@@ -38,6 +39,8 @@ export interface Router {
 }
 
 export interface RouterOptions {
+  /** Where the per-model answer speed is kept between restarts. */
+  speedFile?: string;
   /** Fallback order. A function is asked before every call (credit-aware choice, ADR-0015). */
   candidates: CatalogEntry[] | (() => CatalogEntry[]);
   /** Reasoning effort for the next call; adapters use their own default when this returns nothing. */
@@ -134,6 +137,15 @@ export function createRouter(opts: RouterOptions): Router {
   const streaks = new Map<string, { kind: ErrorKind; n: number }>(); // the same failure in a row, per model
   const recent = new Map<string, boolean[]>(); // the last outcomes per model (true = answered)
   const speed = new Map<string, number>(); // how long each model takes to answer, smoothed (ms)
+  if (opts.speedFile) {
+    try { for (const [k, v] of Object.entries(JSON.parse(fs.readFileSync(opts.speedFile, "utf8")) as Record<string, number>)) speed.set(k, v); } catch { /* first run */ }
+  }
+  let speedSaved = 0;
+  const saveSpeed = () => {
+    if (!opts.speedFile || Date.now() - speedSaved < 30_000) return;
+    speedSaved = Date.now();
+    try { fs.writeFileSync(opts.speedFile, JSON.stringify(Object.fromEntries(speed))); } catch { /* next time */ }
+  };
   const BENCH: Partial<Record<ErrorKind, number[]>> = {
     // failures in a row -> minutes on the bench (the last value repeats)
     TIMEOUT: [0, 20, 120, 360],
@@ -260,7 +272,7 @@ export function createRouter(opts: RouterOptions): Router {
           ms = rest.ms;
           modelCooldowns.set(k, { until: now() + ms, hard: rest.hard });
         } else if (err.kind === "TIMEOUT") {
-          safely("speed", () => speed.set(k, Math.max(speed.get(k) ?? 0, 30_000)));
+          safely("speed", () => { speed.set(k, Math.max(speed.get(k) ?? 0, 30_000)); saveSpeed(); });
           // A model that hung is left alone for a few minutes; its provider's other models are fine and are
           // tried next (seen live on an open endpoint, ADR-0028).
           ms = HUNG_REST_MS;
@@ -302,7 +314,7 @@ export function createRouter(opts: RouterOptions): Router {
     modelCooldowns.delete(k);
     strikes.delete(k);
     safely("health", () => outcome(entry, true));
-    safely("speed", () => { const prev = speed.get(k); speed.set(k, prev === undefined ? now() - start : prev * 0.7 + (now() - start) * 0.3); });
+    safely("speed", () => { const prev = speed.get(k); speed.set(k, prev === undefined ? now() - start : prev * 0.7 + (now() - start) * 0.3); saveSpeed(); });
     const t = result.tokens;
     safely("ledger", () =>
       ledger.settled(k, {
