@@ -1519,12 +1519,16 @@ async function playAudio(blob, ticket) {
 }
 
 async function sayServer(plain, ticket) {
-  for (const part of sentences(plain, (S.info && S.info.voice.chunk) || 200)) {
+  // Every sentence is asked for at once, so the next one is ready the moment the current one ends (no gaps).
+  const parts = sentences(plain, (S.info && S.info.voice.chunk) || 200);
+  const audio = parts.map((part) => fetch("/v1/voice/speak", { method: "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json" }, body: JSON.stringify({ text: part }) })
+    .then((res) => { if (!res.ok) throw new Error("speech unavailable"); return res.blob(); }));
+  audio.forEach((p) => p.catch(() => {})); // a later failure is handled when its turn comes
+  for (const next of audio) {
     if (ticket !== V.cancel) return;
-    const res = await fetch("/v1/voice/speak", { method: "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json" }, body: JSON.stringify({ text: part }) });
-    if (!res.ok) throw new Error("speech unavailable");
+    const blob = await next;
     V.spoke = true;
-    await playAudio(await res.blob(), ticket);
+    await playAudio(blob, ticket);
   }
 }
 
