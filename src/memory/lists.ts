@@ -65,6 +65,10 @@ export function createLists(file: string) {
         return `${k}:\n${items.map((i, n) => `${n + 1}. ${i.done ? "✓ " : ""}${i.text}${i.due ? ` (by ${i.due})` : ""}`).join("\n")}`;
       }).join("\n\n");
     },
+    items(name: string): ListItem[] {
+      const k = key(name);
+      return lists[k] ?? [];
+    },
   };
 }
 export type ListStore = ReturnType<typeof createLists>;

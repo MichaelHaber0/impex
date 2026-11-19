@@ -38,6 +38,7 @@ const HELP = [
   "/chats  your recent conversations; /switch 2 to continue one",
   "/automations  what I run on a schedule for you",
   "/list  your lists (to-do, groceries...); just say \"add eggs to groceries\"",
+  "/today  Michael's day at a glance",
   "/stop  stop what I'm doing now",
   "/restart  restart IMPEX",
   "/help  this list",
@@ -80,6 +81,60 @@ export function splitMessage(text: string, limit = 4096): string[] {
   }
   if (rest) parts.push(rest);
   return parts.length ? parts : ["(empty reply)"];
+}
+
+export interface TodayData {
+  events?: Array<{ summary?: string; start?: { dateTime?: string; date?: string } }>;
+  todos?: Array<{ text: string; done: boolean }>;
+  jobs?: Array<{ objective: string; nextRunAt: string }>;
+}
+
+export function buildTodaySummary(data: TodayData, now: number = Date.now()): string {
+  const refDate = new Date(now);
+  const isToday = (isoString?: string) => {
+    if (!isoString) return false;
+    const d = new Date(isoString);
+    return d.getFullYear() === refDate.getFullYear() &&
+           d.getMonth() === refDate.getMonth() &&
+           d.getDate() === refDate.getDate();
+  };
+
+  const eventLines = (data.events ?? []).map((e) => {
+    let timeStr = "All day";
+    if (e.start?.dateTime) {
+      timeStr = new Date(e.start.dateTime).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+    } else if (e.start?.date) {
+      timeStr = "All day";
+    }
+    return `• ${timeStr}: ${e.summary || "Event"}`;
+  });
+
+  const openTodos = (data.todos ?? []).filter((i) => !i.done);
+  const todoLines = openTodos.map((i) => `• ${i.text}`);
+
+  const todayJobs = (data.jobs ?? []).filter((j) => isToday(j.nextRunAt));
+  const jobLines = todayJobs.map((j) => {
+    const timeStr = new Date(j.nextRunAt).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+    // A job's objective can be a whole paragraph of instructions: its first sentence is the title (Claude review).
+    const title = j.objective.split(/\n|(?<=[.:!?])\s/)[0]!.replace(/[.:]$/, "").slice(0, 70);
+    return `• ${timeStr}: ${title}`;
+  });
+
+  const sections: string[] = [];
+  if (eventLines.length) {
+    sections.push(`Calendar:\n${eventLines.join("\n")}`);
+  }
+  if (todoLines.length) {
+    sections.push(`To-dos:\n${todoLines.join("\n")}`);
+  }
+  if (jobLines.length) {
+    sections.push(`Scheduled jobs:\n${jobLines.join("\n")}`);
+  }
+  if (!sections.length) {
+    return "Nothing on today. Enjoy it.";
+  }
+  const day = refDate.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
+  return `Today, ${day}\n\n${sections.join("\n\n")}`;
 }
 
 interface Item { text: string; attachments?: Attachments }
@@ -175,6 +230,31 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       return send(chat, "Started a new conversation.");
     }
     if (cmd === "/list" || cmd === "/lists" || cmd === "/todo") return send(chat, app.lists.show(cmd === "/todo" ? "to-do" : undefined));
+    if (cmd === "/today") {
+      let events: any[] = [];
+      if (app.googleToken) {
+        try {
+          const token = await app.googleToken(opts.signal);
+          if (token) {
+            const d = new Date();
+            const startOfDay = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, 0, 0).toISOString();
+            const endOfDay = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59, 999).toISOString();
+            const url = `https://www.googleapis.com/calendar/v3/calendars/primary/events?singleEvents=true&orderBy=startTime&maxResults=50&timeMin=${startOfDay}&timeMax=${endOfDay}`;
+            const res = await fetch(url, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.any([opts.signal, AbortSignal.timeout(10_000)]) });
+            if (res.ok) {
+              const data = (await res.json()) as { items?: any[] };
+              events = data.items ?? [];
+            }
+          }
+        } catch {
+          // ignore calendar fetch errors / offline
+        }
+      }
+      const todos = app.lists.items("to-do");
+      const jobs = app.schedule.list();
+      const text = buildTodaySummary({ events, todos, jobs });
+      return send(chat, text);
+    }
     if (cmd === "/automations" || cmd === "/schedules") {
       const jobs = app.schedule.list();
       const { describeRepeat } = await import("../scheduler/store.ts");
