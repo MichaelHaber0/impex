@@ -260,6 +260,7 @@ export function createRouter(opts: RouterOptions): Router {
           ms = rest.ms;
           modelCooldowns.set(k, { until: now() + ms, hard: rest.hard });
         } else if (err.kind === "TIMEOUT") {
+          safely("speed", () => speed.set(k, Math.max(speed.get(k) ?? 0, 30_000)));
           // A model that hung is left alone for a few minutes; its provider's other models are fine and are
           // tried next (seen live on an open endpoint, ADR-0028).
           ms = HUNG_REST_MS;
@@ -415,7 +416,7 @@ export function createRouter(opts: RouterOptions): Router {
       }
       // Another model that could answer right now? Then this one gets the short limit and no second try.
       const others = order.slice(order.indexOf(entry) + 1).some((c) => usable.includes(c) && !offWhy(c) && coolFor(c).until <= now());
-      const quick = opts.quickTimeoutMs && others ? opts.quickTimeoutMs : undefined;
+      const quick = opts.quickTimeoutMs && others ? (req.fast ? Math.min(8_000, opts.quickTimeoutMs) : opts.quickTimeoutMs) : undefined;
       let r = await attempt(entry, req, attempts, quick);
       const failed = () => attempts.at(-1)?.errorKind ?? "UNKNOWN";
       if (!r && failed() === "TIMEOUT" && (quick || entry.timeoutMs)) slow.push(entry);

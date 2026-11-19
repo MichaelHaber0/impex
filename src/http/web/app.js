@@ -1766,7 +1766,9 @@ if (!token) {
   // "IMPEX" once opens a conversation: after that Michael just talks. Every time his words are caught, the chime
   // plays. It ends when he says goodbye (or "that's all", "stop listening") or after a minute with nothing said.
   const BYE = /^\W*(stop listening|goodbye|good bye|bye( impex)?|that is all|that's all|that will be all|thanks,? that's all|go to sleep|we're done|i'm done)\W*$/i;
-  const onWake = async (first) => {
+  // One window per device answers its name: two open IMPEX windows used to both answer, in two voices.
+  const onWake = (first) => (navigator.locks ? navigator.locks.request("impex-voice", { ifAvailable: true }, (lock) => (lock ? onWakeHere(first) : undefined)) : onWakeHere(first));
+  const onWakeHere = async (first) => {
     if (V.hands || V.wake) return;
     beep();
     $("voice").hidden = false;
