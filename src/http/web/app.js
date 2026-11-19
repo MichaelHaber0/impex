@@ -1523,6 +1523,7 @@ async function sayServer(plain, ticket) {
     if (ticket !== V.cancel) return;
     const res = await fetch("/v1/voice/speak", { method: "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json" }, body: JSON.stringify({ text: part }) });
     if (!res.ok) throw new Error("speech unavailable");
+    V.spoke = true;
     await playAudio(await res.blob(), ticket);
   }
 }
@@ -1535,12 +1536,13 @@ async function say(text) {
   const ticket = V.cancel;
   V.speaking = true;
   orbState("Speaking", plain);
+  V.spoke = false;
   try {
     if (S.info && S.info.voice.speech) await sayServer(plain, ticket);
     else await sayBrowser(plain, ticket);
   } catch {
-    if (S.info) S.info.voice.speech = null; // do not try the server again this session
-    await sayBrowser(plain, ticket);
+    // Only when IMPEX's voice never got going does the browser's voice stand in; never both.
+    if (!V.spoke) await sayBrowser(plain, ticket);
   }
   if (ticket === V.cancel) {
     V.speaking = false;
@@ -1776,7 +1778,7 @@ if (!token) {
       while (V.wake && Date.now() - lastHeard < 60000) {
         if (V.speaking) { orbState("Speaking"); await sleep(200); continue; } // never record IMPEX's own voice
         orbState("Listening", "");
-        const heard = await listenOnce({ pause: 1300, patience: 12000 });
+        const heard = await listenOnce({ pause: 950, patience: 12000 });
         if (!V.wake) break;
         if (!heard || !heard.trim()) continue;
         if (V.speaking) continue; // caught the tail of IMPEX's own reply

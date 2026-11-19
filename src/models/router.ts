@@ -133,6 +133,7 @@ export function createRouter(opts: RouterOptions): Router {
   const strikes = new Map<string, number>(); // overloaded answers in a row, per model
   const streaks = new Map<string, { kind: ErrorKind; n: number }>(); // the same failure in a row, per model
   const recent = new Map<string, boolean[]>(); // the last outcomes per model (true = answered)
+  const speed = new Map<string, number>(); // how long each model takes to answer, smoothed (ms)
   const BENCH: Partial<Record<ErrorKind, number[]>> = {
     // failures in a row -> minutes on the bench (the last value repeats)
     TIMEOUT: [0, 20, 120, 360],
@@ -300,6 +301,7 @@ export function createRouter(opts: RouterOptions): Router {
     modelCooldowns.delete(k);
     strikes.delete(k);
     safely("health", () => outcome(entry, true));
+    safely("speed", () => { const prev = speed.get(k); speed.set(k, prev === undefined ? now() - start : prev * 0.7 + (now() - start) * 0.3); });
     const t = result.tokens;
     safely("ledger", () =>
       ledger.settled(k, {
@@ -375,7 +377,13 @@ export function createRouter(opts: RouterOptions): Router {
     const reorder = (hot.size && hot.size < candidates.length) || req.task === "code";
     const score = (c: CatalogEntry) => (req.task === "code" && isFree(c) ? (opts.codeScore?.(key(c)) ?? 0) : 0);
     const sorted = reorder ? [...candidates].sort((a, b) => rank(a) * 2 + coder(a) - (rank(b) * 2 + coder(b)) || score(b) - score(a)) : candidates;
-    const order = [...sorted.filter((c) => !unreliable(c)), ...sorted.filter((c) => unreliable(c))];
+    let order = [...sorted.filter((c) => !unreliable(c)), ...sorted.filter((c) => unreliable(c))];
+    // A spoken answer: among the free, reliable models, the quickest go first (unknown ones in the middle).
+    if (req.fast) {
+      const ms = (c: CatalogEntry) => speed.get(key(c)) ?? 3_000;
+      const quick = order.filter((c) => isFree(c) && !unreliable(c)).sort((a, b) => ms(a) - ms(b));
+      order = [...order.filter((c) => !isFree(c) && !unreliable(c)), ...quick, ...order.filter((c) => !quick.includes(c) && (isFree(c) || unreliable(c)))]; // paid Claude keeps its place
+    }
     /** The answer came from a model further down because one before it is being saved: say so, once. */
     const noteSwitch = (r: ModelResponse, entry: CatalogEntry): ModelResponse => {
       if (hot.has(key(entry))) return r;

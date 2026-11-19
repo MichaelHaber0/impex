@@ -134,8 +134,17 @@ function startTunnel(a: App, port: number): void {
 }
 
 /** The offline wake word (ADR-0038): runs while "Listen for my name" is on; opens the window when it is closed. */
+/** Seconds since the last keyboard or mouse input on this PC. */
+async function pcIdleSeconds(): Promise<number> {
+  const { powershell } = await import("../tools/builtin/pc.ts");
+  const r = await powershell(`Add-Type -Name I -Namespace Idle -MemberDefinition '[StructLayout(LayoutKind.Sequential)] public struct L { public uint s; public uint t; } [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref L l);'; $l = New-Object Idle.I+L; $l.s = 8; [void][Idle.I]::GetLastInputInfo([ref]$l); [int](([Environment]::TickCount - $l.t) / 1000)`, { signal: AbortSignal.timeout(8000), timeoutMs: 8000 });
+  const n = Number(r.stdout.trim());
+  return Number.isFinite(n) ? n : 0;
+}
+
 function wakeWord(a: App, port: number): void {
   let listener: ReturnType<typeof startWakeListener> | undefined;
+  let heard = 0; // wakes that count: Michael was at the PC
   const check = () => {
     const on = a.settings.get().alwaysListen === true;
     if (on && !listener) {
@@ -143,12 +152,16 @@ function wakeWord(a: App, port: number): void {
       listener = startWakeListener({
         words: [...words, ...words.map((w) => `hey ${w}`)],
         onWake: () => {
-          a.logger.info("wake_word", {});
-          if (!a.windowOpen()) openWindow(port, a.config.secrets.apiToken ?? "");
+          void pcIdleSeconds().then((idle) => {
+            if (idle > 600) return void a.logger.info("wake_word_ignored", { idle }); // away from the PC: the phone answers
+            heard++;
+            a.logger.info("wake_word", {});
+            if (!a.windowOpen()) openWindow(port, a.config.secrets.apiToken ?? "");
+          }).catch(() => { heard++; });
         },
         onError: (detail) => a.logger.warn("wake_listener_failed", { detail: detail.slice(0, 200) }),
       });
-      wakeCount = () => listener?.count() ?? 0;
+      wakeCount = () => heard;
       wakeRunning = () => listener?.running() ?? false;
     } else if (!on && listener) {
       listener.stop();

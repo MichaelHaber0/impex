@@ -233,6 +233,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(opts.now ? { now: opts.now } : {}),
           ...(opts.preload ? { preload: opts.preload } : {}),
           ...(h.images?.length ? { images: h.images } : {}),
+          ...(h.spoken ? { fast: true } : {}),
           ...(h.signal ? { signal: h.signal } : {}),
           ...(h.onlyProvider ? { onlyProvider: h.onlyProvider } : {}),
           ...(h.onStep ? { onStep: h.onStep } : {}),

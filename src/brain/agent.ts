@@ -70,6 +70,8 @@ export interface TaskRecord {
 }
 
 export interface TaskOptions {
+  /** Spoken: ask the fastest models (ADR-0060). */
+  fast?: boolean;
   router: Router;
   tools: ToolRegistry;
   logger: Logger;
@@ -303,6 +305,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
 
       specs = buildSpecs(); // a tool group can appear while the task runs (a service IMPEX just connected)
       const r = await opts.router.complete({
+        ...(opts.fast ? { fast: true } : {}),
         system: opts.system,
         messages: newestPictures([...history, ...keepRecentResults(newMessages)]),
         maxTokens: opts.maxTokens,

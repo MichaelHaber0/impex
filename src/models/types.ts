@@ -71,6 +71,8 @@ export interface CatalogEntry {
 }
 
 export interface ModelRequest {
+  /** Michael is waiting on a spoken answer: the fastest free models first (2026-11-19). */
+  fast?: boolean;
   system: string;
   messages: ChatMessage[];
   maxTokens: number;
