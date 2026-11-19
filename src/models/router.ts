@@ -226,7 +226,8 @@ export function createRouter(opts: RouterOptions): Router {
     const timeout = AbortSignal.timeout(limitMs === "full" ? opts.timeoutMs : Math.min(opts.timeoutMs, entry.timeoutMs ?? Infinity, limitMs ?? Infinity));
     const signal = req.signal ? AbortSignal.any([req.signal, timeout]) : timeout;
     const start = now();
-    const effort = opts.effort?.();
+    // Paid Claude follows the credit policy; the per-request level steers the free models (ADR-0061).
+    const effort = isFree(entry) ? (req.effort ?? opts.effort?.()) : (opts.effort?.() ?? req.effort);
     const w = weight(entry, req);
     safely("ledger", () => ledger.begin(k, w.tokens));
 

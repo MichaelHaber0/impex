@@ -184,6 +184,13 @@ export function keepRecentResults(messages: ChatMessage[]): ChatMessage[] {
   return messages.map((m, i) => (old.has(i) && m.text.length > KEEP_HEAD + SHORTENED.length ? { ...m, text: `${m.text.slice(0, KEEP_HEAD)}\n${SHORTENED}` } : m));
 }
 
+/** How hard to think (ADR-0061): quick for chat and anything spoken, deep for plans, code, research and anything long. */
+export function effortFor(objective: string, o: { fast?: boolean; code?: boolean }): "low" | "medium" | "high" {
+  if (o.fast || SMALL_TALK.test(objective.trim())) return "low";
+  if (o.code || objective.length > 400 || /\b(plan|research|compare|analy[sz]e|figure out|strategy|debug|fix|build|write (a|an|the)|design|why|decide|best way|step by step)\b/i.test(objective)) return "high";
+  return "medium";
+}
+
 const SMALL_TALK = /^(hi|hey|hello|yo|hiya|thanks|thank you|thx|ok|okay|cool|nice|great|good (morning|afternoon|evening|night)|how are you)( impex| jarvis)?[!. ]*$/i;
 const REPEAT_LIMIT = 2; // identical failing calls allowed before the loop refuses to run another
 
@@ -306,6 +313,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
       specs = buildSpecs(); // a tool group can appear while the task runs (a service IMPEX just connected)
       const r = await opts.router.complete({
         ...(opts.fast ? { fast: true } : {}),
+        effort: effortFor(objective, { ...(opts.fast ? { fast: true } : {}), code: active.has("code") || active.has("self") }),
         system: opts.system,
         messages: newestPictures([...history, ...keepRecentResults(newMessages)]),
         maxTokens: opts.maxTokens,

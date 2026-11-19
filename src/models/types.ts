@@ -71,6 +71,8 @@ export interface CatalogEntry {
 }
 
 export interface ModelRequest {
+  /** How hard to think for this request (ADR-0061); falls back to the global policy. */
+  effort?: import("../config/index.ts").Effort;
   /** Michael is waiting on a spoken answer: the fastest free models first (2026-11-19). */
   fast?: boolean;
   system: string;
