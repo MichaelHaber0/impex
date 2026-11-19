@@ -7,10 +7,11 @@ import type { App } from "../app.ts";
 
 export interface MailMeta { id: string; from: string; subject: string; snippet: string; date: string }
 
-const AUTOMATED = /no-?reply|do-?not-?reply|notifications?@|newsletter|mailer|bounce|marketing|promo|updates?@|digest|support@|billing@|receipts?@|alerts?@|info@|hello@|team@|news@/i;
+const AUTOMATED = /no-?reply|do-?not-?reply|notifications?@|newsletter|mailer|bounce|marketing|promo|updates?@|digest|support@|billing@|receipts?@|alerts?@|info@|hello@|team@|news@|impex|snapchat|facebookmail|linkedin|instagram|twitter|tiktok|pinterest|reddit|discord|quora|medium.com|substack/i;
 
 /** Mail worth asking the model about: from a person, not a robot. */
-export const fromAPerson = (m: MailMeta) => !AUTOMATED.test(m.from);
+// IMPEX emails Michael its own notifications: those must never come back as "important mail" (a loop).
+export const fromAPerson = (m: MailMeta, self?: string) => !AUTOMATED.test(m.from) && !/^IMPEX\b/i.test(m.subject) && !(self && m.from.toLowerCase().includes(self.toLowerCase()));
 
 export const JUDGE_PROMPT =
   "You screen Michael's new email for things he must know about now. Important: a new lead or client, someone asking to work with him or buy, money (payments, invoices, offers), a deadline or appointment, a person waiting on his answer, legal or security matters, anything urgent from someone he knows. " +
@@ -51,7 +52,7 @@ export function startEmailWatch(app: App, state: { seen: Record<string, string> 
       const now = Date.now();
       for (const [k, at] of Object.entries(state.seen)) if (now - Date.parse(at) > 4 * 86_400_000) delete state.seen[k];
       save();
-      const people = metas.filter(fromAPerson);
+      const people = metas.filter((m) => fromAPerson(m, app.config.email.address));
       if (learnOnly || !people.length) return;
       const r = await app.router.complete({
         system: JUDGE_PROMPT,

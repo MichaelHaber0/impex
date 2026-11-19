@@ -41,3 +41,9 @@ test("email watch: robots are skipped before the model; the model's JSON is read
   assert.deepEqual(parseJudgement('ok {"items":[{"id":"a","important":true,"title":"New lead"}]}').map((x) => x.id), ["a"]);
   assert.deepEqual(parseJudgement("not json"), []);
 });
+test("email watch never reports IMPEX's own mail or social notifications", () => {
+  const m = (from: string, subject = "") => ({ id: "1", from, subject, snippet: "", date: "" });
+  assert.equal(fromAPerson(m("IMPEX <mikejhaber@gmail.com>", "IMPEX has a message for you")), false);
+  assert.equal(fromAPerson(m("Michael <mikejhaber@gmail.com>", "note"), "mikejhaber@gmail.com"), false);
+  assert.equal(fromAPerson(m("Snapchat <no_reply@snapchat.com>")), false);
+});
