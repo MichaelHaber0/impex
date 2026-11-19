@@ -658,7 +658,7 @@ $("form").addEventListener("submit", (e) => {
 });
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
-  if (!$("voice").hidden) stopHandsFree();
+  if (!$("voice").hidden) hideVoice();
   else if (S.busy && S.abort) (S.abort.abort(), S.session && api("/v1/stop", { session: S.session }).catch(() => {}));
   stopSpeaking();
 });
@@ -1743,7 +1743,9 @@ function stopHandsFree() {
   $("handsfree").classList.remove("is-on");
 }
 $("handsfree").addEventListener("click", handsFree);
-$("voice-close").addEventListener("click", stopHandsFree);
+function hideVoice() { $("voice").hidden = true; V.mini = true; }
+$("voice-close").addEventListener("click", (e) => { e.stopPropagation(); hideVoice(); });
+$("voice").addEventListener("click", (e) => { if (!e.target.closest("button, a, input")) hideVoice(); });
 
 // ---------------------------------------------------------------- start
 applyTheme();
@@ -1772,6 +1774,8 @@ if (!token) {
     if (V.hands || V.wake) return;
     beep();
     $("voice").hidden = false;
+    V.mini = false;
+    $("voice-tip").textContent = "Tap anywhere to hide this. I keep talking. Say goodbye to end.";
     V.wake = true;
     let lastHeard = Date.now();
     // "IMPEX, remind me ..." in one breath: the request after the name is the first thing to do.
@@ -1801,7 +1805,7 @@ if (!token) {
     if (V.talked) setTimeout(() => { if (!V.wake) voiceSummary(); }, 4000);
   };
   // The close button ends the conversation too.
-  $("voice-close").addEventListener("click", () => { V.wake = false; if (V.rec) { try { V.rec.stop(); } catch { /* stopped */ } V.rec = null; } });
+  // (the X only hides the voice screen now: the conversation and IMPEX's voice go on)
   setInterval(async () => {
     if (!S.info || S.info.settings.alwaysListen !== true) return;
     try {
