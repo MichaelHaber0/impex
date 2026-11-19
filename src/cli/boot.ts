@@ -150,7 +150,7 @@ function wakeWord(a: App, port: number): void {
     if (on && !listener) {
       const words = a.settings.get().wakeWords ?? ["impex"];
       listener = startWakeListener({
-        words: [...words, ...words.map((w) => `hey ${w}`)],
+        words: [...words, ...words.map((w) => `hey ${w}`), ...words.map((w) => `okay ${w}`)],
         onWake: () => {
           void pcIdleSeconds().then((idle) => {
             if (idle > 600) return void a.logger.info("wake_word_ignored", { idle }); // away from the PC: the phone answers

@@ -1685,7 +1685,8 @@ function orbState(label, text) {
 function wakeWords() {
   const custom = S.info && S.info.settings.wakeWords;
   // Whisper spells the name its own way now and then.
-  const heardAs = ["impex", "ampex", "empex", "impax", "im pex", "imp ex"]; // never real words like "impacts"
+  // How Whisper writes IMPEX; never real words like "impacts".
+  const heardAs = ["impex", "ampex", "empex", "impax", "impecs", "impeks", "impexx", "imex", "im pex", "imp ex", "in pex", "em pex"];
   return [...new Set([...(custom && custom.length ? custom : []), ...heardAs])];
 }
 /** The request after the wake word, or undefined when he was not talking to IMPEX. */
@@ -1694,7 +1695,7 @@ function afterWake(text) {
   for (const w of wakeWords()) {
     const at = t.indexOf(w);
     // The name opens what he said ("IMPEX, ..." or "hey IMPEX ..."), not somewhere in the middle of a sentence.
-    if (at >= 0 && at <= 6 && (at === 0 || /^(hey|hi|ok|okay|yo) $/.test(t.slice(0, at)))) {
+    if (at >= 0 && at <= 10 && (at === 0 || /^((hey|hi|ok|okay|yo|so|um|uh|hello|alright)( |$))+$/.test(t.slice(0, at)))) {
       const rest = t.slice(at + w.length).trim();
       if (!rest) return "";
       // The request in his own words (case, punctuation) after the name; the plain form when it cannot be found.
