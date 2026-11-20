@@ -176,7 +176,7 @@ export function pickVariant(state: SalesState, rand: () => number = Math.random)
 
 // --- Prospecting ---
 
-export const KINDS = ["discount store", "dollar store", "linen store", "bedding store", "furniture store", "mattress store", "home goods store", "variety store", "general store", "department store"];
+export const KINDS = ["discount store", "dollar store", "linen store", "bedding store", "furniture store", "mattress store", "home goods store", "home decor store", "variety store", "general store", "department store"];
 export const PLACES = [
   "Brooklyn, NY", "Queens, NY", "Bronx, NY", "Newark, NJ", "Paterson, NJ", "Jersey City, NJ", "Philadelphia, PA", "Allentown, PA", "Baltimore, MD", "Washington, DC",
   "Richmond, VA", "Norfolk, VA", "Raleigh, NC", "Charlotte, NC", "Columbia, SC", "Atlanta, GA", "Savannah, GA", "Jacksonville, FL", "Orlando, FL", "Tampa, FL",
@@ -184,6 +184,57 @@ export const PLACES = [
   "Buffalo, NY", "Rochester, NY", "Hartford, CT", "Providence, RI", "Boston, MA", "Springfield, MA", "Indianapolis, IN", "Chicago, IL", "Milwaukee, WI", "St. Louis, MO",
   "Kansas City, MO", "Houston, TX", "Dallas, TX", "San Antonio, TX", "El Paso, TX", "New Orleans, LA", "Jackson, MS", "Little Rock, AR", "Oklahoma City, OK", "Phoenix, AZ",
 ];
+
+/** Centre of each place, for the OpenStreetMap search (stores within 15 km). */
+export const PLACE_COORDS: Record<string, [number, number]> = {
+  "Brooklyn, NY": [40.65, -73.95], "Queens, NY": [40.73, -73.79], "Bronx, NY": [40.84, -73.87], "Newark, NJ": [40.736, -74.172], "Paterson, NJ": [40.917, -74.172],
+  "Jersey City, NJ": [40.728, -74.078], "Philadelphia, PA": [39.953, -75.165], "Allentown, PA": [40.608, -75.49], "Baltimore, MD": [39.29, -76.612], "Washington, DC": [38.907, -77.037],
+  "Richmond, VA": [37.541, -77.436], "Norfolk, VA": [36.851, -76.286], "Raleigh, NC": [35.78, -78.639], "Charlotte, NC": [35.227, -80.843], "Columbia, SC": [34.0, -81.035],
+  "Atlanta, GA": [33.749, -84.388], "Savannah, GA": [32.081, -81.091], "Jacksonville, FL": [30.332, -81.656], "Orlando, FL": [28.538, -81.379], "Tampa, FL": [27.951, -82.457],
+  "Miami, FL": [25.762, -80.192], "Birmingham, AL": [33.519, -86.81], "Memphis, TN": [35.149, -90.049], "Nashville, TN": [36.163, -86.781], "Louisville, KY": [38.253, -85.759],
+  "Cincinnati, OH": [39.103, -84.512], "Columbus, OH": [39.961, -82.999], "Cleveland, OH": [41.499, -81.694], "Detroit, MI": [42.331, -83.046], "Pittsburgh, PA": [40.441, -79.996],
+  "Buffalo, NY": [42.886, -78.878], "Rochester, NY": [43.157, -77.615], "Hartford, CT": [41.764, -72.685], "Providence, RI": [41.824, -71.413], "Boston, MA": [42.36, -71.059],
+  "Springfield, MA": [42.101, -72.59], "Indianapolis, IN": [39.768, -86.158], "Chicago, IL": [41.878, -87.63], "Milwaukee, WI": [43.039, -87.906], "St. Louis, MO": [38.627, -90.199],
+  "Kansas City, MO": [39.1, -94.578], "Houston, TX": [29.76, -95.37], "Dallas, TX": [32.777, -96.797], "San Antonio, TX": [29.424, -98.494], "El Paso, TX": [31.762, -106.485],
+  "New Orleans, LA": [29.951, -90.072], "Jackson, MS": [32.299, -90.185], "Little Rock, AR": [34.746, -92.29], "Oklahoma City, OK": [35.468, -97.516], "Phoenix, AZ": [33.448, -112.074],
+};
+
+// OpenStreetMap shop kinds that could resell bedding, and what IMPEX calls them.
+const OSM_KINDS: Record<string, string> = {
+  bed: "mattress store", household_linen: "linen store", variety_store: "variety store", furniture: "furniture store", department_store: "department store",
+  houseware: "home goods store", discount: "discount store", general: "general store", interior_decoration: "home decor store",
+};
+
+/** Overpass asks programs to say who they are. */
+export const OSM_UA = "IMPEX/0.1 (Saunders Wholesale store finder; saunderswholesale.com)";
+
+/** Named, unbranded (independent) stores of those kinds within 15 km that list a website or an email. */
+export function overpassQuery(lat: number, lon: number): string {
+  const shops = `["shop"~"^(${Object.keys(OSM_KINDS).join("|")})$"]["name"][!"brand"][!"brand:wikidata"]`;
+  const near = `(around:15000,${lat},${lon})`;
+  return `[out:json][timeout:60];(nwr${shops}["website"]${near};nwr${shops}["contact:website"]${near};nwr${shops}["email"]${near};nwr${shops}["contact:email"]${near};);out tags 300;`;
+}
+
+export interface OsmStore { host: string; kind: string; name: string; email?: string }
+
+export function osmStores(json: unknown): OsmStore[] {
+  const out: OsmStore[] = [];
+  for (const e of ((json as { elements?: Array<{ tags?: Record<string, string> }> })?.elements ?? [])) {
+    const t = e.tags ?? {};
+    const site = t.website ?? t["contact:website"] ?? "";
+    const email = (t.email ?? t["contact:email"] ?? "").split(";")[0]!.trim().toLowerCase();
+    let host = "";
+    try {
+      host = site ? new URL(/^https?:\/\//i.test(site) ? site : `https://${site}`).hostname.replace(/^www\./, "").toLowerCase() : "";
+    } catch {
+      // a broken website tag
+    }
+    if (!host && email.includes("@") && !FREE_MAIL.test(email)) host = email.split("@")[1]!;
+    if (!host || !t.name || !OSM_KINDS[t.shop ?? ""]) continue;
+    out.push({ host, kind: OSM_KINDS[t.shop!]!, name: t.name.slice(0, 80), ...(email.includes("@") ? { email } : {}) });
+  }
+  return out;
+}
 
 /** The next search: places in turn; the store kind that gets the best answers half the time, else the next in turn. */
 export function nextQuery(state: SalesState, rand: () => number = Math.random): { query: string; kind: string; place: string } {

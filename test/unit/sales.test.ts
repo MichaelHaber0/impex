@@ -202,26 +202,41 @@ test("engine: replies — no thanks ends it, bounces suppress, simple questions 
   assert.equal(await e.checkReplies(), 0); // each message is handled once
 });
 
-test("engine: finds stores from a search and their own sites, keeping only what the model calls a fit", async () => {
+test("engine: finds independent stores near the next city on OpenStreetMap, reads their sites, keeps what the model calls a fit", async () => {
   const file = tmpFile();
-  const ddg = (url: string) => `<a class="result__a" href="//duckduckgo.com/l/?uddg=${encodeURIComponent(url)}">T</a><a class="result__snippet">s</a>`;
-  const pages: Record<string, string> = {
-    "html.duckduckgo.com": ddg("https://www.cornerlinens.com/") + ddg("https://www.yelp.com/biz/x") + ddg("https://bigchain.com/"),
-    "www.cornerlinens.com": `<title>Corner Linens | Home</title><p>Family linen shop since 1990</p><a href="/contact-us">Contact</a>`,
-    "cornerlinens.com": `<title>Corner Linens | Home</title><p>Family linen shop since 1990</p><a href="/contact-us">Contact</a>`,
-    "bigchain.com": `<title>Big Chain</title> email: press@bigchain.com`,
+  const osm = {
+    elements: [
+      { tags: { shop: "household_linen", name: "Corner Linens", website: "https://www.cornerlinens.com/" } },
+      { tags: { shop: "variety_store", name: "Big Chain", website: "bigchain.com", email: "press@bigchain.com" } },
+      { tags: { shop: "furniture", name: "On Yelp", website: "https://www.yelp.com/biz/x" } },
+      { tags: { shop: "car", name: "Not a fit", website: "https://cars.com" } },
+      { tags: { shop: "general", name: "Mail only", email: "hello@mailonly.com" } },
+    ],
   };
-  const fetchStub = (async (u: string | URL) => {
+  const pages: Record<string, string> = {
+    "cornerlinens.com": `<title>Corner Linens | Home</title><p>Family linen shop since 1990</p><a href="/contact-us">Contact</a>`,
+    "bigchain.com": `<title>Big Chain</title>`,
+  };
+  let query = "";
+  const fetchStub = (async (u: string | URL, init?: RequestInit) => {
     const url = new URL(String(u));
+    if (url.hostname === "overpass-api.de") {
+      query = new URLSearchParams(String(init?.body)).get("data") ?? "";
+      assert.match(new Headers(init?.headers).get("user-agent") ?? "", /^IMPEX/);
+      return Response.json(osm);
+    }
     if (url.pathname.startsWith("/contact")) return new Response("Write to owner@cornerlinens.com");
-    return new Response(pages[url.hostname] ?? "", { status: pages[url.hostname] ? 200 : 404 });
+    const page = pages[url.hostname.replace(/^www\./, "")];
+    return new Response(page ?? "", { status: page ? 200 : 404 });
   }) as typeof fetch;
-  const { e } = engine({ file, now: THU_10AM, fetch: fetchStub, reply: '{"items":[{"host":"cornerlinens.com","fit":true,"company":"Corner Linens","hook":"a family linen shop since 1990"},{"host":"bigchain.com","fit":false}]}' });
-  assert.equal(await e.prospect(), 1);
+  const { e } = engine({ file, now: THU_10AM, fetch: fetchStub, reply: '{"items":[{"host":"cornerlinens.com","fit":true,"company":"Corner Linens","hook":"a family linen shop since 1990"},{"host":"bigchain.com","fit":false},{"host":"mailonly.com","fit":true,"company":"Mail Only"}]}' });
+  assert.equal(await e.prospect(), 2);
+  assert.match(query, /around:15000,40\.65,-73\.95/); // the first place: Brooklyn
+  assert.match(query, /\[!"brand"\]/); // chains are left out
   const st = loadSales(file, THU_10AM);
-  assert.equal(st.leads.length, 1);
-  assert.deepEqual([st.leads[0]!.email, st.leads[0]!.company, st.leads[0]!.hook], ["owner@cornerlinens.com", "Corner Linens", "a family linen shop since 1990"]);
-  assert.ok(st.tried.includes("bigchain.com") && !st.tried.includes("yelp.com"));
+  assert.deepEqual(st.leads.map((l) => [l.email, l.company, l.kind]), [["owner@cornerlinens.com", "Corner Linens", "linen store"], ["hello@mailonly.com", "Mail Only", "general store"]]);
+  assert.equal(st.leads[0]!.hook, "a family linen shop since 1990");
+  assert.ok(st.tried.includes("bigchain.com") && !st.tried.includes("yelp.com") && !st.tried.includes("cars.com"));
   assert.equal(st.queryCursor, 1);
 });
 
@@ -249,10 +264,10 @@ test("sales tools: status reads the numbers; pause and resume write the control 
   assert.ok(groupsFor("how is the saunders outreach going?", [{ name: "sales", description: "", tools: [] }]).includes("sales"));
 });
 
-test("engine: a rate-limited search is an error to retry later; Brave's API is used when its key is set", async () => {
+test("engine: a refused search is an error to retry later; Brave's API is used when its key is set", async () => {
   const file = tmpFile();
-  const limited = engine({ file, now: THU_10AM, fetch: (async () => new Response("challenge", { status: 202 })) as typeof fetch });
-  await assert.rejects(limited.e.prospect(), /rate-limited/);
+  const limited = engine({ file, now: THU_10AM, fetch: (async () => new Response("busy", { status: 429 })) as typeof fetch });
+  await assert.rejects(limited.e.prospect(), /Overpass\) answered HTTP 429/);
   const seen: string[] = [];
   const e = createSalesEngine({
     file, braveKey: "k", maxPerDay: 25, waitingFor: [], now: () => THU_10AM, log: () => {}, notify: async () => {}, complete: async () => "{}",

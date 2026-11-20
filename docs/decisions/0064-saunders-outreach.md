@@ -17,7 +17,7 @@ Code:
 
 The steps run one at a time on timers:
 - **Find (every 90 min):**
-  1. One search for a kind of store plus a US city. It uses DuckDuckGo's page, or Brave's official Search API when `BRAVE_SEARCH_API_KEY` is set (free tier).
+  1. The next US city's independent home-goods stores from OpenStreetMap's Overpass API (free, keyless, made for programs; unbranded shops only), or one Brave Search API query when `BRAVE_SEARCH_API_KEY` is set. DuckDuckGo was dropped: it challenged the server.
      IMPEX identifies itself in the user agent. A 202 rate limit or challenge counts as a failed step, retried 90 minutes later; it is never worked around.
   2. Up to 6 new sites. Directories, chains and social sites are skipped.
   3. Emails are read from each site's home or contact page.
