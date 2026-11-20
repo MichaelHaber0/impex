@@ -881,7 +881,10 @@ async function loadChats() {
     const b = el("button", "chat-link" + (s.id === S.session ? " is-on" : ""), s.title || "Untitled");
     b.type = "button";
     b.title = s.title;
-    b.onclick = () => openChat(s.id, s.title);
+    b.onclick = (e) => { if (e.target.closest(".chat-side")) { e.stopPropagation(); if (SC.openSession) SC.openSession(s.id, s.title); return; } openChat(s.id, s.title); };
+    const side = el("span", "chat-side", "side");
+    side.title = "Open beside this chat (it runs at the same time)";
+    b.appendChild(side);
     box_.appendChild(b);
   }
   const mine = list.find((s) => s.id === S.session);
@@ -2418,3 +2421,258 @@ function beep() {
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && B.open && document.activeElement !== stage) close(); });
   document.addEventListener("visibilitychange", () => { if (!document.hidden && B.open) frame(); });
 })();
+
+
+// ---------------------------------------------------------------- side chats (ADR-0064, 2026-11-19)
+// More conversations beside the main one: each is its own IMPEX conversation and runs at the same time as the
+// main chat and the others (ask something quick while a long job works). They stay open across reloads, keep
+// working when hidden, and any chat in the list opens in one with "side".
+const SC = { chats: [], on: null, open: false };
+(() => {
+  const panel = $("sidechats");
+  if (!panel || !token) return;
+  const tabs = $("sc-tabs");
+  const bodies = $("sc-bodies");
+  const MAX = 5;
+  const save = () => store.set("impex.sidechats", JSON.stringify(SC.chats.filter((c) => c.session).map((c) => ({ session: c.session, title: c.title }))));
+  const dot = () => { $("side-dot").hidden = !SC.chats.some((c) => c.busy || c.unread); };
+  function setOpen(on) {
+    SC.open = on;
+    panel.hidden = !on;
+    document.body.classList.toggle("side-open", on);
+    if (on && SC.on) { SC.on.unread = false; paint(SC.on); SC.on.input.focus({ preventScroll: true }); }
+    dot();
+  }
+  function paint(c) {
+    c.tab.classList.toggle("is-on", c === SC.on);
+    c.tab.classList.toggle("is-busy", c.busy);
+    c.tab.classList.toggle("is-new", Boolean(c.unread) && !c.busy);
+    c.name.textContent = c.title || "New side chat";
+    c.tab.title = c.title || "New side chat";
+    c.btn.innerHTML = c.busy
+      ? '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor" stroke="none"/></svg>'
+      : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>';
+    c.btn.title = c.busy ? "Stop" : "Send";
+    c.btn.setAttribute("aria-label", c.btn.title);
+    dot();
+  }
+  function select(c) {
+    SC.on = c;
+    for (const x of SC.chats) { x.body.hidden = x !== c; paint(x); }
+    c.unread = false;
+    paint(c);
+    c.list.scrollTop = c.list.scrollHeight;
+  }
+  const bottom = (c) => { c.list.scrollTop = c.list.scrollHeight; };
+  function userMsg(c, text) {
+    c.hello.remove();
+    const m = el("div", "msg me");
+    m.appendChild(el("div", "bubble", text));
+    c.list.appendChild(m);
+    bottom(c);
+  }
+  function itMsg(c, text) {
+    c.hello.remove();
+    const m = el("div", "msg it");
+    const body = el("div", "md");
+    if (text !== undefined) body.innerHTML = md(text);
+    m.appendChild(body);
+    c.list.appendChild(m);
+    bottom(c);
+    return body;
+  }
+  function make(session, title) {
+    if (SC.chats.length >= MAX) { toast("Up to " + MAX + " side chats at once: close one first"); return null; }
+    const c = { session: session || null, title: title || "", busy: false, abort: null, unread: false };
+    c.tab = el("button", "sc-tab");
+    c.tab.type = "button";
+    c.tab.setAttribute("role", "tab");
+    c.tab.append(el("i"), (c.name = el("span")), el("b", "", "×"));
+    c.tab.onclick = (e) => { if (e.target.tagName === "B") return close(c); select(c); };
+    c.body = el("div", "sc-body");
+    c.list = el("div", "sc-list");
+    c.hello = el("div", "sc-hello", "A side chat runs at the same time as your main chat. Ask anything.");
+    c.list.appendChild(c.hello);
+    const form = el("form", "sc-form");
+    c.input = el("textarea");
+    c.input.rows = 1;
+    c.input.placeholder = "Ask in this side chat";
+    c.input.setAttribute("aria-label", "Message for this side chat");
+    c.btn = el("button");
+    c.btn.type = "submit";
+    form.append(c.input, c.btn);
+    c.body.append(c.list, form);
+    const grow = () => { c.input.style.height = "auto"; c.input.style.height = Math.min(160, c.input.scrollHeight) + "px"; };
+    c.input.addEventListener("input", grow);
+    c.input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); } });
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      if (c.busy) return stop(c);
+      const text = c.input.value.trim();
+      if (!text) return;
+      c.input.value = "";
+      grow();
+      send(c, text);
+    });
+    tabs.appendChild(c.tab);
+    bodies.appendChild(c.body);
+    SC.chats.push(c);
+    select(c);
+    return c;
+  }
+  function close(c) {
+    if (c.busy && !confirm("This side chat is still working. Close it anyway? (IMPEX finishes the job; the chat stays in your list.)")) return;
+    c.tab.remove();
+    c.body.remove();
+    SC.chats = SC.chats.filter((x) => x !== c);
+    save();
+    if (SC.on === c) { if (SC.chats.length) select(SC.chats[SC.chats.length - 1]); else { SC.on = null; setOpen(false); } }
+    dot();
+  }
+  function stop(c) {
+    if (c.abort) c.abort.abort();
+    if (c.session) api("/v1/stop", { session: c.session }).catch(() => {});
+  }
+  async function send(c, text) {
+    c.busy = true;
+    paint(c);
+    userMsg(c, text);
+    if (!c.title) { c.title = text.slice(0, 40); paint(c); }
+    const work = itMsg(c);
+    work.className = "sc-work";
+    work.textContent = "Thinking…";
+    let steps = 0;
+    const ac = new AbortController();
+    c.abort = ac;
+    let reply;
+    try {
+      try {
+        const res = await fetch("/v1/messages", {
+          method: "POST",
+          headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+          body: JSON.stringify({ text, interactive: true, stream: true, ...(c.session ? { session: c.session } : {}) }),
+          signal: ac.signal,
+        });
+        if (!res.ok) { const d = await res.json().catch(() => ({})); throw Object.assign(new Error(d.error || "HTTP " + res.status), { status: res.status }); }
+        const reader = res.body.getReader();
+        const dec = new TextDecoder();
+        let buf = "";
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          let nl;
+          while ((nl = buf.indexOf("\n")) >= 0) {
+            const line = buf.slice(0, nl);
+            buf = buf.slice(nl + 1);
+            if (!line.trim()) continue;
+            const ev = JSON.parse(line);
+            if (ev.type === "session") { c.session = ev.session; save(); }
+            else if (ev.type === "step") { steps++; work.textContent = "Working… " + steps + " step" + (steps === 1 ? "" : "s") + (ev.step && ev.step.tool ? " · " + String(ev.step.tool).replace(/^\w+__/, "").replace(/_/g, " ") : ""); }
+            else if (ev.type === "wait") work.textContent = "Waiting for a free model…";
+            else if (ev.type === "reply") reply = ev.reply;
+            else if (ev.type === "error") throw new Error(ev.error);
+          }
+        }
+      } catch (e) {
+        // The connection dropped (the phone slept): IMPEX kept working, so fetch the answer.
+        if (ac.signal.aborted || e.status || !c.session || !(e instanceof TypeError || /network|fetch|load/i.test(e.message))) throw e;
+        work.textContent = "Reconnecting…";
+        reply = await recoverReply(c.session, text, ac.signal);
+      }
+      if (!reply) throw new Error("The connection to IMPEX ended before it answered.");
+      const answer = String(reply.text || "").replace(/^\s*\[react:[^\]]{1,8}\]\s*/, "");
+      work.className = "md";
+      work.innerHTML = md(answer || "(no answer)");
+      if (SC.on !== c || !SC.open) c.unread = true;
+    } catch (e) {
+      work.className = "sc-work";
+      work.textContent = ac.signal.aborted ? "Stopped." : "Failed: " + e.message;
+    } finally {
+      c.busy = false;
+      c.abort = null;
+      paint(c);
+      bottom(c);
+      save();
+      loadChats();
+    }
+  }
+  async function openSession(session, title) {
+    const have = SC.chats.find((c) => c.session === session);
+    if (have) { select(have); setOpen(true); return; }
+    const c = make(session, title);
+    if (!c) return;
+    setOpen(true);
+    try {
+      const data = await api("/v1/sessions/" + encodeURIComponent(session));
+      for (const m of data.messages.slice(-30)) (m.role === "user" ? userMsg(c, m.text) : itMsg(c, m.text));
+      if (!c.title) { c.title = (data.messages.find((m) => m.role === "user") || {}).text?.slice(0, 40) || "Side chat"; paint(c); }
+      if (data.busy) {
+        // It is still working on something: show its answer when it comes.
+        c.busy = true;
+        paint(c);
+        const work = itMsg(c);
+        work.className = "sc-work";
+        work.textContent = "Still working…";
+        const last = [...data.messages].reverse().find((m) => m.role === "user");
+        const ac = new AbortController();
+        c.abort = ac;
+        recoverReply(session, last ? last.text : "", ac.signal)
+          .then((r) => { work.className = "md"; work.innerHTML = md((r && r.text) || ""); })
+          .catch(() => { work.textContent = "Open it again in a moment to see the answer."; })
+          .finally(() => { c.busy = false; c.abort = null; paint(c); bottom(c); });
+      }
+      save();
+    } catch {
+      toast("That conversation could not be opened");
+      close(c);
+    }
+  }
+  SC.openSession = openSession;
+  $("side-btn").addEventListener("click", () => {
+    if (SC.open && SC.chats.length) return setOpen(false);
+    if (!SC.chats.length) make();
+    setOpen(true);
+  });
+  $("sc-new").addEventListener("click", () => { if (make()) setOpen(true); });
+  $("sc-close").addEventListener("click", () => setOpen(false));
+  // Drag the left edge to resize (remembered).
+  try { const w = Number(store.get("impex.sideWidth")); if (w >= 300) document.documentElement.style.setProperty("--scw", w + "px"); } catch { /* default */ }
+  $("sc-grip").addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    const grip = e.currentTarget;
+    grip.setPointerCapture(e.pointerId);
+    const right = panel.getBoundingClientRect().right;
+    const move = (ev) => document.documentElement.style.setProperty("--scw", Math.max(300, Math.min(innerWidth - 420, right - ev.clientX)) + "px");
+    const up = () => {
+      grip.removeEventListener("pointermove", move);
+      grip.removeEventListener("pointerup", up);
+      const w = parseInt(getComputedStyle(document.documentElement).getPropertyValue("--scw"), 10);
+      if (w) store.set("impex.sideWidth", String(w));
+    };
+    grip.addEventListener("pointermove", move);
+    grip.addEventListener("pointerup", up);
+  });
+  // The side chats that were open come back (hidden until asked for).
+  try {
+    const kept = JSON.parse(store.get("impex.sidechats") || "[]");
+    for (const k of kept.slice(0, MAX)) if (k && k.session) {
+      const c = make(k.session, k.title);
+      if (!c) break;
+      api("/v1/sessions/" + encodeURIComponent(k.session)).then((data) => {
+        for (const m of data.messages.slice(-30)) (m.role === "user" ? userMsg(c, m.text) : itMsg(c, m.text));
+      }).catch(() => close(c));
+    }
+    if (SC.chats.length) select(SC.chats[0]);
+  } catch { /* nothing kept */ }
+  dot();
+})();
+
+// With the browser and side chats both open, the left sidebar folds away so the main chat keeps room (it comes
+// back by itself when one of them closes, unless Michael opened or closed it meanwhile).
+new MutationObserver(() => {
+  const both = document.body.classList.contains("side-open") && document.body.classList.contains("browser-open");
+  const app_ = $("app");
+  if (both && innerWidth < 1800 && !app_.classList.contains("is-collapsed")) { app_.classList.add("is-collapsed"); app_.dataset.autoFold = "1"; }
+  else if (!both && app_.dataset.autoFold) { delete app_.dataset.autoFold; if (store.get("impex.side") !== "0") app_.classList.remove("is-collapsed"); }
+}).observe(document.body, { attributes: true, attributeFilter: ["class"] });

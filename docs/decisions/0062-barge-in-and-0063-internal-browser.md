@@ -37,3 +37,13 @@ Michael asked for an internal browser (Google), on the server too, not only when
   screenshots it can see (MCP pictures now reach the model), clicking by position (`--caps vision`), PDFs,
   tabs, uploads, dialogs, JavaScript. Page text stays marked untrusted. The server, which ran with no MCP
   servers at all, now starts the browser one (systemd drop-in `impex.service.d/browser.conf`).
+- **Beside IMPEX, not over it** (2026-11-19). The browser docks on the right (drag its edge to resize; top half on a
+  phone), and Chrome lays the page out at the panel's own size.
+
+## ADR-0064: side chats
+Michael asked to run many chats at once and to have side chats. A side-chat panel (the button left of the globe)
+holds up to five conversations, each its own IMPEX session, running at the same time as the main chat and each
+other (the server already runs different sessions in parallel). A tab pulses while it works and turns blue with a
+new answer. Side chats keep working when the panel is hidden, come back after a reload, and any chat in the list
+opens in one with "side". With the browser open too, the two share the right side and the left sidebar folds away
+so the main chat keeps room. On a phone the side chats are a sheet over the lower part of the screen.
