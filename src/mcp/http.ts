@@ -8,7 +8,7 @@ import { MCP_PROTOCOL_VERSION, type McpToolInfo } from "./client.ts";
 export interface McpConnection {
   readonly name: string;
   listTools(timeoutMs?: number): Promise<McpToolInfo[]>;
-  callTool(name: string, args: unknown, signal: AbortSignal, timeoutMs?: number): Promise<{ text: string; isError: boolean }>;
+  callTool(name: string, args: unknown, signal: AbortSignal, timeoutMs?: number): Promise<{ text: string; isError: boolean; images?: Array<{ mediaType: string; data: string }> }>;
   close(): void;
 }
 

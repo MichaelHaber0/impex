@@ -127,15 +127,24 @@ export class McpClient {
     return all;
   }
 
-  async callTool(name: string, args: unknown, signal: AbortSignal, timeoutMs = 120_000): Promise<{ text: string; isError: boolean }> {
+  async callTool(name: string, args: unknown, signal: AbortSignal, timeoutMs = 120_000): Promise<{ text: string; isError: boolean; images?: Array<{ mediaType: string; data: string }> }> {
     const res = (await this.request("tools/call", { name, arguments: args ?? {} }, timeoutMs, signal)) as {
       content?: Array<{ type: string; text?: string; [k: string]: unknown }>;
       structuredContent?: unknown;
       isError?: boolean;
     };
-    const parts = (res.content ?? []).map((c) => (c.type === "text" ? (c.text ?? "") : `[${c.type} content omitted]`));
+    // Pictures (a browser screenshot) go to the model as pictures; other kinds are named, not dumped.
+    const images: Array<{ mediaType: string; data: string }> = [];
+    const parts = (res.content ?? []).map((c) => {
+      if (c.type === "text") return c.text ?? "";
+      if (c.type === "image" && typeof c.data === "string" && images.length < 4) {
+        images.push({ mediaType: typeof c.mimeType === "string" ? c.mimeType : "image/png", data: c.data });
+        return "[picture attached]";
+      }
+      return `[${c.type} content omitted]`;
+    });
     if (parts.length === 0 && res.structuredContent !== undefined) parts.push(JSON.stringify(res.structuredContent));
-    return { text: parts.join("\n"), isError: res.isError === true };
+    return { text: parts.join("\n"), isError: res.isError === true, ...(images.length ? { images } : {}) };
   }
 
   close(): void {

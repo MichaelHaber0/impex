@@ -176,8 +176,6 @@ export function createInternalBrowser(o: {
   const get = o.fetch ?? fetch;
   let child: ChildProcess | undefined;
   let starting: Promise<void> | undefined;
-  let current: string | undefined; // the tab on show
-  const seen = new Set<string>();
   const conns = new Map<string, Cdp>();
 
   const alive = async () => {
@@ -207,7 +205,8 @@ export function createInternalBrowser(o: {
     return starting;
   }
 
-  /** The tab to show: a tab IMPEX just opened wins; otherwise the one already on show; otherwise the first. */
+  /** The tab to show: the active one. Chrome lists tabs most recently activated first, so this follows IMPEX (and
+   *  Michael) from tab to tab: a tab IMPEX opens or switches to is the one on show. */
   async function tab(): Promise<{ cdp: Cdp; target: Target }> {
     await ensure();
     let list = await pages();
@@ -215,11 +214,8 @@ export function createInternalBrowser(o: {
       await get(endpoint + "/json/new?" + HOME_PAGE, { method: "PUT", signal: AbortSignal.timeout(4000) });
       list = await pages();
     }
-    const fresh = list.filter((t) => !seen.has(t.id));
-    for (const t of list) seen.add(t.id);
-    const pick = (current && fresh.length === 0 && list.find((t) => t.id === current)) || fresh[0] || list.find((t) => t.id === current) || list[0];
+    const pick = list[0];
     if (!pick || !pick.webSocketDebuggerUrl) throw new Error("The browser has no open tab.");
-    if (pick.id !== current) { current = pick.id; get(endpoint + "/json/activate/" + pick.id, { signal: AbortSignal.timeout(3000) }).catch(() => {}); }
     for (const [id, c] of conns) if (c.closed || !list.some((t) => t.id === id)) { c.close(); conns.delete(id); }
     let cdp = conns.get(pick.id);
     if (!cdp) { cdp = await Cdp.open(pick.webSocketDebuggerUrl); conns.set(pick.id, cdp); }

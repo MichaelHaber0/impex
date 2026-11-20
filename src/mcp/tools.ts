@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Risk, Tool } from "../tools/registry.ts";
+import type { ImagePart } from "../models/types.ts";
 import type { McpServerConfig, McpToolInfo } from "./client.ts";
 import type { McpConnection } from "./http.ts";
 
@@ -86,7 +87,9 @@ export async function mcpTools(
       run: async (args, ctx) => {
         const r = await client.callTool(info.name, args, ctx.signal);
         if (r.isError) throw new Error(r.text || "the MCP tool reported an error");
-        return r.text;
+        // Only the picture kinds every model takes; anything else stays a note in the text.
+        const images = (r.images ?? []).filter((i): i is ImagePart => ["image/png", "image/jpeg", "image/webp", "image/gif"].includes(i.mediaType));
+        return images.length ? { text: r.text, images } : r.text;
       },
     }));
 }

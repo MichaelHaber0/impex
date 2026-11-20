@@ -98,3 +98,38 @@ test("on the server the panel shows the PC's browser while the PC is on, and its
   assert.equal((await b.frame()).where, "pc");
   assert.equal(b.endpoint, "http://127.0.0.1:9333", "IMPEX's own tools keep using this machine's Chrome");
 });
+
+test("browser screenshots reach the model as pictures; every tool of the browser server is offered", async () => {
+  const { mcpTools } = await import("../../src/mcp/tools.ts");
+  const conn = {
+    name: "browser",
+    listTools: async () => [
+      { name: "browser_take_screenshot", inputSchema: { type: "object", properties: {} } },
+      { name: "browser_mouse_click_xy", inputSchema: { type: "object", properties: {} } },
+      { name: "browser_evaluate", inputSchema: { type: "object", properties: {} } },
+    ],
+    callTool: async (name: string) => name === "browser_take_screenshot"
+      ? { text: "Screenshot of the page\n[picture attached]", isError: false, images: [{ mediaType: "image/png", data: "iVBORw0KGgo=" }, { mediaType: "image/x-odd", data: "AAAA" }] }
+      : { text: "done", isError: false },
+    close: () => {},
+  };
+  const tools = await mcpTools("browser", conn, { readOnlyTools: ["browser_take_screenshot"] });
+  assert.deepEqual(tools.map((t) => t.name), ["browser__browser_take_screenshot", "browser__browser_mouse_click_xy", "browser__browser_evaluate"]);
+  assert.equal(tools[0]!.risk, "read_only");
+  const ctx = { signal: new AbortController().signal } as Parameters<typeof tools[0]["run"]>[1];
+  const shot = await tools[0]!.run({}, ctx);
+  assert.equal(typeof shot, "object");
+  assert.deepEqual((shot as { images: unknown[] }).images, [{ mediaType: "image/png", data: "iVBORw0KGgo=" }], "only picture kinds models take");
+  assert.equal(await tools[1]!.run({}, ctx), "done");
+});
+
+test("the shipped browser config loads (a bad one silently left IMPEX without a browser)", async () => {
+  const { loadMcpConfig } = await import("../../src/mcp/config.ts");
+  for (const f of ["impex.mcp.json", "impex.mcp.example.json"]) {
+    const s = loadMcpConfig(f, {});
+    const b = s.browser as { args?: string[]; allowedTools?: string[] };
+    assert.ok(b, f);
+    assert.ok(b.args?.includes("--caps"), `${f}: vision and pdf`);
+    assert.equal(b.allowedTools, undefined, `${f}: every browser tool`);
+  }
+});

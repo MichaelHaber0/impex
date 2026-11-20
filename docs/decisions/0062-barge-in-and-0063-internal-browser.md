@@ -26,10 +26,14 @@ Michael asked for an internal browser (Google), on the server too, not only when
   `IMPEX_INTERNAL_BROWSER=off` restores the old behaviour.
 - **Seen and used in the app.** A Browser panel (globe button) shows the current tab about twice a second.
   Clicks, drags, the wheel and typing go back to the page, and the address bar takes a web address or a Google
-  search. The tab shown is the one IMPEX opened most recently.
+  search. The tab shown is the active one (Chrome lists it first), so the panel follows IMPEX from tab to tab.
 - **Not headless where there is a screen.** Headless Chrome is sent to Google's robot check. On the PC it is an
   ordinary Chrome whose window sits off-screen, and Google answers it normally. The server has no screen, so
   there it is headless (Playwright's Chromium). From a cloud address Google may ask Michael to prove he is
   human; he can do that himself in the panel. IMPEX never solves those checks.
 - **On the server**, the panel shows the PC's Chrome through the bridge while the PC is on (a home address, his
   sign-ins), and the server's own Chrome when it is off (`preferRemote`).
+- **Full control** (2026-11-19, Michael: "full access"). IMPEX gets every Playwright tool, not an allowlist of 11:
+  screenshots it can see (MCP pictures now reach the model), clicking by position (`--caps vision`), PDFs,
+  tabs, uploads, dialogs, JavaScript. Page text stays marked untrusted. The server, which ran with no MCP
+  servers at all, now starts the browser one (systemd drop-in `impex.service.d/browser.conf`).
