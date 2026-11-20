@@ -17,7 +17,8 @@ export type BrowserAction =
   | { do: "scroll"; dy: number }
   | { do: "back" }
   | { do: "forward" }
-  | { do: "reload" };
+  | { do: "reload" }
+  | { do: "size"; width: number; height: number; dpr?: number | undefined };
 
 export interface BrowserFrame { jpeg: Buffer; url: string; title: string; width: number; height: number; /** Whose browser: the PC's (seen from the server) or this machine's. */ where?: "pc" | "server" }
 
@@ -177,6 +178,12 @@ export function createInternalBrowser(o: {
   let child: ChildProcess | undefined;
   let starting: Promise<void> | undefined;
   const conns = new Map<string, Cdp>();
+  // The Browser panel's size: the page is laid out for it (and again on each tab it shows). Undefined: Chrome's own.
+  let view: { width: number; height: number; dpr: number } | undefined;
+  let viewOn: string | undefined;
+  const fit = (cdp: Cdp) => view
+    ? cdp.send("Emulation.setDeviceMetricsOverride", { width: view.width, height: view.height, deviceScaleFactor: view.dpr, mobile: view.width < 600 })
+    : cdp.send("Emulation.clearDeviceMetricsOverride");
 
   const alive = async () => {
     try { return (await get(endpoint + "/json/version", { signal: AbortSignal.timeout(1500) })).ok; } catch { return false; }
@@ -219,10 +226,15 @@ export function createInternalBrowser(o: {
     for (const [id, c] of conns) if (c.closed || !list.some((t) => t.id === id)) { c.close(); conns.delete(id); }
     let cdp = conns.get(pick.id);
     if (!cdp) { cdp = await Cdp.open(pick.webSocketDebuggerUrl); conns.set(pick.id, cdp); }
+    if (view && viewOn !== pick.id) { await fit(cdp).catch(() => {}); viewOn = pick.id; }
     return { cdp, target: pick };
   }
 
+  /** The page as the picture shows it, scrollbar included (so a click lands where it was seen). */
   async function size(cdp: Cdp): Promise<{ width: number; height: number }> {
+    const r = await cdp.send("Runtime.evaluate", { expression: "[innerWidth, innerHeight]", returnByValue: true }).catch(() => undefined);
+    const wh = r?.result?.value;
+    if (Array.isArray(wh) && wh[0] > 0 && wh[1] > 0) return { width: Math.round(wh[0]), height: Math.round(wh[1]) };
     const m = await cdp.send("Page.getLayoutMetrics");
     const v = m.cssVisualViewport ?? m.layoutViewport ?? { clientWidth: 1280, clientHeight: 800 };
     return { width: Math.round(v.clientWidth), height: Math.round(v.clientHeight) };
@@ -249,6 +261,12 @@ export function createInternalBrowser(o: {
       switch (a.do) {
         case "go": await cdp.send("Page.navigate", { url: toUrl(a.to) }); return;
         case "reload": await cdp.send("Page.reload"); return;
+        case "size":
+          view = a.width && a.height ? { width: a.width, height: a.height, dpr: a.dpr ?? 1 } : undefined;
+          viewOn = undefined;
+          await fit(cdp);
+          if (view) viewOn = (await pages())[0]?.id;
+          return;
         case "back":
         case "forward": {
           const h = await cdp.send("Page.getNavigationHistory");

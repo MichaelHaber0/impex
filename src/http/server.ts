@@ -76,6 +76,8 @@ const browserAct = z.discriminatedUnion("do", [
   z.object({ do: z.literal("key"), key: z.enum(["Enter", "Backspace", "Tab", "Escape", "Delete", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown", "Home", "End"]) }).strict(),
   z.object({ do: z.literal("scroll"), dy: z.number().min(-5000).max(5000) }).strict(),
   z.object({ do: z.enum(["back", "forward", "reload"]) }).strict(),
+  // The panel's size, so Chrome lays the page out for it; 0 x 0 gives Chrome back its own size.
+  z.object({ do: z.literal("size"), width: z.number().int().min(0).max(4000), height: z.number().int().min(0).max(4000), dpr: z.number().min(1).max(3).optional() }).strict(),
 ]);
 
 function sameToken(given: string, expected: string): boolean {

@@ -759,7 +759,12 @@ details.trace summary:hover { color: var(--text); }
 .listen-btn { display: block; margin: 10px auto; font-size: 18px; padding: 12px 26px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); border: 0; }
 
 /* IMPEX's browser (ADR-0063): its own Chrome, live */
-.browser { position: fixed; inset: 18px; z-index: 29; display: flex; flex-direction: column; background: var(--bg); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); overflow: hidden; animation: fade .2s var(--ease); }
+.browser { position: fixed; top: 0; right: 0; bottom: 0; width: var(--brw, 44vw); z-index: 29; display: flex; flex-direction: column; background: var(--bg); border-left: 1px solid var(--line); box-shadow: -10px 0 30px rgba(0, 0, 0, .10); animation: fade .2s var(--ease); }
+body.browser-open .app { margin-right: var(--brw, 44vw) !important; transition: none; }
+.browser-grip { position: absolute; left: -5px; top: 0; bottom: 0; width: 10px; cursor: col-resize; z-index: 2; touch-action: none; }
+.browser-grip::after { content: ""; position: absolute; left: 4px; top: 50%; width: 2px; height: 40px; margin-top: -20px; border-radius: 2px; background: var(--line); }
+.browser-grip:hover::after, .browser.is-resizing .browser-grip::after { background: var(--accent); }
+.browser.is-resizing .browser-stage { pointer-events: none; }
 .browser[hidden] { display: none; }
 .browser-bar { display: flex; align-items: center; gap: 4px; padding: 8px; border-bottom: 1px solid var(--line); }
 .browser-go { flex: 1; min-width: 0; }
@@ -772,4 +777,8 @@ details.trace summary:hover { color: var(--text); }
 .browser-note { position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%); color: #555; font-size: 14px; text-align: center; max-width: 80%; }
 .browser-note:empty { display: none; }
 .browser-type { padding: 8px; border-top: 1px solid var(--line); }
-@media (max-width: 760px) { .browser { inset: 0; border-radius: 0; border: 0; padding-top: env(safe-area-inset-top); } .browser-where { display: none; } }
+@media (max-width: 760px) {
+  .browser { left: 0; width: auto; bottom: auto; height: 52dvh; border-left: 0; border-bottom: 1px solid var(--line); box-shadow: 0 8px 24px rgba(0, 0, 0, .12); padding-top: env(safe-area-inset-top); }
+  body.browser-open .app { margin-right: 0 !important; margin-top: 52dvh !important; height: 48dvh !important; }
+  .browser-grip, .browser-where { display: none; }
+}

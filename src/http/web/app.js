@@ -2270,7 +2270,7 @@ function beep() {
   const note = $("br-note");
   const url = $("br-url");
   const stage = $("br-stage");
-  const B = { open: false, size: [1280, 800], shown: null, loop: 0, typed: "", typing: null, wheeling: null };
+  const B = { open: false, size: [1280, 800], shown: null, loop: 0, typed: "", typing: null, wheeling: null, sizing: null, sent: null };
   const act = (a) => api("/v1/browser", a).then(() => setTimeout(frame, 150)).catch((e) => toast(e.message, 4000));
   async function frame() {
     if (!B.open || document.hidden) return;
@@ -2295,18 +2295,59 @@ function beep() {
       await sleep(document.hidden ? 2000 : 550);
     }
   }
+  // Chrome lays the page out for the panel's own size, so it fills the panel with readable text.
+  const phone = () => matchMedia("(max-width: 760px)").matches;
+  function sendSize() {
+    clearTimeout(B.sizing);
+    B.sizing = setTimeout(() => {
+      if (!B.open) return;
+      const w = Math.round(stage.clientWidth), h = Math.round(stage.clientHeight);
+      if (w < 200 || h < 150 || (B.sent && B.sent[0] === w && B.sent[1] === h)) return;
+      B.sent = [w, h];
+      api("/v1/browser", { do: "size", width: w, height: h, dpr: Math.min(2, Math.max(1, Math.round(devicePixelRatio || 1))) }).then(() => setTimeout(frame, 150)).catch(() => {});
+    }, 200);
+  }
+  try { const w = Number(store.get("impex.browserWidth")); if (w >= 320) document.documentElement.style.setProperty("--brw", w + "px"); } catch { /* default width */ }
   function open() {
     if (B.open) return;
     B.open = true;
     panel.hidden = false;
+    document.body.classList.add("browser-open");
     if (!B.shown) note.textContent = "Starting the browser…";
+    B.sent = null;
+    sendSize();
     run();
-    stage.focus({ preventScroll: true });
+    if (!phone()) stage.focus({ preventScroll: true });
   }
   function close() {
     B.open = false;
     panel.hidden = true;
+    document.body.classList.remove("browser-open");
+    B.sent = null;
+    api("/v1/browser", { do: "size", width: 0, height: 0 }).catch(() => {}); // back to its normal size for IMPEX
   }
+  addEventListener("resize", () => { if (B.open) sendSize(); });
+  // Drag the left edge to make the browser wider or narrower (remembered).
+  $("br-grip").addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    const grip = e.currentTarget;
+    grip.setPointerCapture(e.pointerId);
+    panel.classList.add("is-resizing");
+    const move = (ev) => {
+      const w = Math.max(320, Math.min(innerWidth - 360, innerWidth - ev.clientX));
+      document.documentElement.style.setProperty("--brw", w + "px");
+    };
+    const up = () => {
+      grip.removeEventListener("pointermove", move);
+      grip.removeEventListener("pointerup", up);
+      panel.classList.remove("is-resizing");
+      const w = parseInt(getComputedStyle(document.documentElement).getPropertyValue("--brw"), 10);
+      if (w) store.set("impex.browserWidth", String(w));
+      sendSize();
+    };
+    grip.addEventListener("pointermove", move);
+    grip.addEventListener("pointerup", up);
+  });
   $("browser-btn").addEventListener("click", open);
   $("br-close").addEventListener("click", close);
   $("br-back").addEventListener("click", () => act({ do: "back" }));
