@@ -11,9 +11,9 @@ export function pkce(): { verifier: string; challenge: string } {
   return { verifier, challenge: createHash("sha256").update(verifier).digest("base64url") };
 }
 
-export function buildAuthUrl(o: { clientId: string; redirectUri: string; state: string; codeChallenge: string }): string {
+export function buildAuthUrl(o: { clientId: string; redirectUri: string; state: string; codeChallenge: string; scope?: string }): string {
   const q = new URLSearchParams({
-    client_id: o.clientId, redirect_uri: o.redirectUri, response_type: "code", scope: GMAIL_SCOPE,
+    client_id: o.clientId, redirect_uri: o.redirectUri, response_type: "code", scope: o.scope ?? GMAIL_SCOPE,
     access_type: "offline", prompt: "consent", state: o.state, code_challenge: o.codeChallenge, code_challenge_method: "S256",
   });
   return `${AUTH_URL}?${q.toString()}`;

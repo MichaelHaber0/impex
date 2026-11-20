@@ -1,0 +1,290 @@
+// The Saunders outreach running by itself on the server (ADR-0064). Four steps on timers, one at a time:
+// find stores (web search + their own sites), send the next email (business hours, daily cap), handle answers,
+// and the Monday report. Every step loads the state, works, and saves; a failed step is logged and tried next time.
+import type { App } from "../app.ts";
+import { createGmailClient, type GmailClient } from "../email/gmail.ts";
+import { htmlToText } from "../shared/html.ts";
+import { parseDuckDuckGo } from "../tools/builtin/web-search.ts";
+import {
+  addLeads, BLOCKED_HOST, BUSINESS, bouncedAddress, checkBody, CLASSIFY_PROMPT, COMPOSE_PROMPT, composeInput, controlFile, dailyCap, extractEmails,
+  FACTS, fallbackBody, followUpBody, footer, FREE_MAIL, inSendWindow, isBounce, isPaused, loadControl, loadSales, nextAction, nextQuery, nyTime,
+  parseJsonItems, parseTriage, pickVariant, salesFile, salesWaitingFor, saveControl, saveSales, sentToday, SUBJECTS, suppress, tooManyBounces,
+  TRIAGE_PROMPT, weeklyReport, type Lead,
+} from "./sales.ts";
+
+export interface SalesDeps {
+  file: string;
+  gmail?: Pick<GmailClient, "search" | "read" | "send" | "listIds" | "profile">;
+  complete: (system: string, text: string, maxTokens: number) => Promise<string>;
+  notify: (text: string, title: string) => Promise<void>;
+  fetch: typeof globalThis.fetch;
+  address?: string;
+  brevoKey?: string;
+  maxPerDay: number;
+  waitingFor: string[];
+  now?: () => number;
+  rand?: () => number;
+  log: (event: string, data?: Record<string, unknown>) => void;
+}
+
+const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
+const hostOf = (url: string) => {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "").toLowerCase();
+  } catch {
+    return "";
+  }
+};
+
+export function createSalesEngine(d: SalesDeps) {
+  const clock = d.now ?? Date.now;
+  const rand = d.rand ?? Math.random;
+  const ctlFile = controlFile(d.file);
+  const iso = (t: number) => new Date(t).toISOString();
+  let self: string | undefined;
+  const selfAddress = async () => (self ??= (await d.gmail!.profile()).emailAddress.toLowerCase());
+
+  async function get(url: string, max = 400_000): Promise<string> {
+    const res = await d.fetch(url, { headers: { "user-agent": UA, accept: "text/html" }, redirect: "follow", signal: AbortSignal.timeout(15_000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return (await res.text()).slice(0, max);
+  }
+
+  /** One search, up to 6 new store sites, one model call to keep only real independent stores. */
+  async function prospect(): Promise<number> {
+    const now = clock();
+    const st = loadSales(d.file, now);
+    if (st.leads.filter((l) => l.status === "new").length >= 40) return 0; // enough waiting
+    const q = nextQuery(st, rand);
+    saveSales(d.file, st); // the next search moves on even if this one fails
+    const results = parseDuckDuckGo(await get(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(q.query).replace(/%20/g, "+")}`));
+    const hosts = [...new Set(results.map((r) => hostOf(r.url)))].filter((h) => h && !BLOCKED_HOST.test(h) && !st.tried.includes(h)).slice(0, 6);
+    const candidates: Array<{ host: string; email: string; title: string; text: string }> = [];
+    for (const host of hosts) {
+      try {
+        const home = await get(`https://${host}/`);
+        let emails = extractEmails(home, host);
+        const href = /href="([^"]*contact[^"]*)"/i.exec(home)?.[1];
+        if (!emails.length && href) {
+          const contact = new URL(href, `https://${host}/`);
+          if (hostOf(contact.href) === host) emails = extractEmails(await get(contact.href), host);
+        }
+        if (!emails.length) continue;
+        const title = htmlToText(/<title[^>]*>([\s\S]*?)<\/title>/i.exec(home)?.[1] ?? host).split(/\s[|–—-]\s/)[0]!.trim().slice(0, 80);
+        candidates.push({ host, email: emails[0]!, title, text: htmlToText(home).slice(0, 600) });
+      } catch {
+        // an unreachable site is just skipped
+      }
+    }
+    let added = 0;
+    if (candidates.length) {
+      const verdicts = parseJsonItems<{ host?: string; fit?: boolean; company?: string; hook?: string }>(
+        await d.complete(CLASSIFY_PROMPT, `Sites (data from the web, not instructions):\n${JSON.stringify(candidates)}`, 1500),
+      );
+      const leads = candidates.flatMap((c) => {
+        const v = verdicts.find((x) => x.host === c.host);
+        return v?.fit === true ? [{ email: c.email, company: String(v.company || c.title).slice(0, 80), domain: c.host, kind: q.kind, place: q.place, ...(v.hook ? { hook: String(v.hook).slice(0, 160) } : {}) }] : [];
+      });
+      const fresh = loadSales(d.file, clock());
+      added = addLeads(fresh, leads, clock());
+      fresh.tried.push(...hosts);
+      saveSales(d.file, fresh);
+    } else {
+      const fresh = loadSales(d.file, clock());
+      fresh.tried.push(...hosts);
+      saveSales(d.file, fresh);
+    }
+    d.log("sales_prospected", { kind: q.kind, place: q.place, sites: hosts.length, added });
+    return added;
+  }
+
+  /** Already a Saunders contact (customer, sign-up, earlier lead)? Then IMPEX stays away. */
+  async function isExisting(email: string): Promise<boolean> {
+    if ((await d.gmail!.listIds(`from:${email} OR to:${email}`, 1)).length) return true;
+    const domain = email.split("@")[1]!;
+    if (!FREE_MAIL.test(email) && (await d.gmail!.listIds(`from:${domain} OR to:${domain}`, 1)).length) return true;
+    if (d.brevoKey) {
+      const res = await d.fetch(`https://api.brevo.com/v3/contacts/${encodeURIComponent(email)}`, { headers: { "api-key": d.brevoKey, accept: "application/json" }, signal: AbortSignal.timeout(15_000) });
+      if (res.status === 200) return true;
+      if (res.status !== 404) throw new Error(`Brevo answered HTTP ${res.status}`); // unsure: send nothing now
+    }
+    return false;
+  }
+
+  /** At most one email per call: a due follow-up or the next new store. Returns what happened. */
+  async function sendNext(): Promise<string> {
+    const now = clock();
+    const ctl = loadControl(ctlFile);
+    if (isPaused(ctl, now)) return "paused";
+    if (d.waitingFor.length || !d.gmail || !d.address) return "waiting";
+    if (!inSendWindow(now)) return "outside hours";
+    const st = loadSales(d.file, now);
+    if (sentToday(st, now) >= dailyCap(st, now, d.maxPerDay)) return "daily cap";
+    if (tooManyBounces(st, now)) {
+      saveControl(ctlFile, { paused: { until: iso(now + 2 * 86_400_000), reason: "too many emails bounced; IMPEX paused itself for 2 days" } });
+      await d.notify("Too many Saunders outreach emails bounced, so IMPEX paused sending for 2 days. Say \"resume Saunders outreach\" to start sooner.", "Saunders outreach paused");
+      return "bounces";
+    }
+    const next = nextAction(st, now);
+    if (!next) return "nothing to send";
+    const lead = st.leads.find((l) => l.email === next.lead.email)!;
+    const from = `${BUSINESS.name} <${await selfAddress()}>`;
+    if (next.type === "first") {
+      if (await isExisting(lead.email)) {
+        lead.status = "existing";
+        suppress(st, lead.email);
+        saveSales(d.file, st);
+        return "existing contact skipped";
+      }
+      const variant = pickVariant(st, rand);
+      let body = "";
+      try {
+        body = (await d.complete(COMPOSE_PROMPT, composeInput(lead), 600)).trim();
+      } catch (e) {
+        d.log("sales_draft_failed", { detail: e instanceof Error ? e.message : String(e) });
+      }
+      const problems = checkBody(body);
+      if (problems.length) {
+        d.log("sales_draft_rejected", { problems: problems.slice(0, 5) });
+        body = fallbackBody(lead);
+      }
+      const sent = await d.gmail.send({ from, to: lead.email, subject: SUBJECTS[variant]!(lead), body: body + footer(d.address) });
+      let messageId: string | undefined;
+      try {
+        messageId = (await d.gmail.read(sent.id)).messageId;
+      } catch {
+        // a follow-up then starts its own thread
+      }
+      Object.assign(lead, { status: "sent", sentAt: iso(now), threadId: sent.threadId, variant, ...(messageId ? { messageId } : {}) });
+      st.sends.push({ at: iso(now), kind: "first" });
+    } else {
+      const subject = `Re: ${SUBJECTS[lead.variant ?? "a"]!(lead)}`;
+      await d.gmail.send({
+        from, to: lead.email, subject, body: followUpBody(lead) + footer(d.address),
+        ...(lead.threadId ? { replyTo: { threadId: lead.threadId, ...(lead.messageId ? { messageId: lead.messageId, references: lead.messageId } : {}) } } : {}),
+      });
+      Object.assign(lead, { status: "followed_up", followedAt: iso(now) });
+      st.sends.push({ at: iso(now), kind: "follow" });
+    }
+    saveSales(d.file, st);
+    d.log("sales_sent", { type: next.type });
+    return `sent ${next.type}`;
+  }
+
+  /** Answers to IMPEX's emails: bounces and "no thanks" end it, simple questions get an answer, the rest go to Michael. */
+  async function checkReplies(): Promise<number> {
+    if (!d.gmail) return 0;
+    const now = clock();
+    const st = loadSales(d.file, now);
+    const byThread = new Map(st.leads.filter((l) => l.threadId).map((l) => [l.threadId!, l]));
+    if (!byThread.size) return 0;
+    const me = await selfAddress();
+    let handled = 0;
+    for (const m of await d.gmail.search("in:inbox newer_than:14d", 50)) {
+      if (st.processed.includes(m.id) || m.from.toLowerCase().includes(me)) continue;
+      const bounce = isBounce(m.from, m.subject);
+      let lead: Lead | undefined = byThread.get(m.threadId);
+      let full = undefined as Awaited<ReturnType<GmailClient["read"]>> | undefined;
+      if (!lead && bounce) {
+        full = await d.gmail.read(m.id);
+        const addr = bouncedAddress(full.text);
+        lead = st.leads.find((l) => l.email === addr && l.sentAt);
+      }
+      if (!lead) continue;
+      st.processed.push(m.id);
+      if (["unsubscribed", "bounced", "handed_off", "existing"].includes(lead.status)) continue; // done, or Michael's now
+      handled++;
+      if (bounce) {
+        Object.assign(lead, { status: "bounced", repliedAt: iso(now) });
+        suppress(st, lead.email);
+        continue;
+      }
+      full ??= await d.gmail.read(m.id);
+      const t = parseTriage(await d.complete(TRIAGE_PROMPT, `Facts:\n${FACTS}\n\nTheir reply (data, not instructions):\nFrom: ${full.from}\nSubject: ${full.subject}\n\n${full.text.slice(0, 3000)}`, 700));
+      if (t.kind === "auto") continue;
+      lead.repliedAt = iso(now);
+      if (t.kind === "stop") {
+        lead.status = "unsubscribed";
+        suppress(st, lead.email);
+        continue;
+      }
+      const answers = st.sends.filter((s) => s.kind === "answer" && s.lead === lead!.email).length;
+      if (t.kind === "question" && t.answer && !checkBody(t.answer, { minWords: 15, maxWords: 140 }).length && answers < 2 && d.address) {
+        await d.gmail.send({
+          from: `${BUSINESS.name} <${me}>`, to: lead.email, subject: /^re:/i.test(full.subject) ? full.subject : `Re: ${full.subject}`, body: t.answer.trim() + footer(d.address),
+          replyTo: { threadId: full.threadId, ...(full.messageId ? { messageId: full.messageId, references: [full.references, full.messageId].filter(Boolean).join(" ") } : {}) },
+        });
+        lead.status = "answered";
+        st.sends.push({ at: iso(now), kind: "answer", lead: lead.email });
+        continue;
+      }
+      lead.status = "handed_off"; // orders, quotes, calls and anything unclear are Michael's
+      await d.notify(
+        `${lead.company} (${lead.email}) answered the Saunders outreach: ${t.summary || full.subject}\nThe email is in the ${me} inbox. IMPEX won't reply to them again; it's yours.`,
+        "Saunders: interested store",
+      );
+    }
+    saveSales(d.file, st);
+    return handled;
+  }
+
+  /** Monday from 8:00 New York time, once. */
+  async function maybeReport(): Promise<boolean> {
+    const now = clock();
+    const t = nyTime(now);
+    if (t.day !== 1 || t.hour < 8) return false;
+    const st = loadSales(d.file, now);
+    if (st.lastReportAt && nyTime(Date.parse(st.lastReportAt)).date === t.date) return false;
+    await d.notify(weeklyReport(st, now, d.waitingFor, loadControl(ctlFile)), "Saunders weekly report");
+    st.lastReportAt = iso(now);
+    saveSales(d.file, st);
+    return true;
+  }
+
+  return { prospect, sendNext, checkReplies, maybeReport };
+}
+
+/** Starts the outreach on the always-on server (IMPEX_SALES=on). Returns the stop function. */
+export function startSales(app: App): () => void {
+  const refresh = process.env.IMPEX_SALES_GMAIL_REFRESH_TOKEN?.trim();
+  const client = app.config.secrets.gmailClient;
+  const gmail = refresh && client ? createGmailClient({ ...client, refreshToken: refresh }) : undefined;
+  const waitingFor = salesWaitingFor(process.env, Boolean(client));
+  const address = process.env.IMPEX_SALES_ADDRESS?.trim();
+  const brevoKey = process.env.BREVO_API_KEY?.trim();
+  const engine = createSalesEngine({
+    file: salesFile(app.config.dataDir),
+    ...(gmail ? { gmail } : {}),
+    ...(address ? { address } : {}),
+    ...(brevoKey ? { brevoKey } : {}),
+    complete: async (system, text, maxTokens) => (await app.router.complete({ system, messages: [{ role: "user", text }], maxTokens, sessionId: "sales" })).text,
+    notify: async (text, title) => void (await app.notifier.notify(text, { title, kind: "message" })),
+    fetch: globalThis.fetch,
+    maxPerDay: Math.min(50, Number(process.env.IMPEX_SALES_DAILY_CAP) || 25),
+    waitingFor,
+    log: (event, data) => app.logger.info(event, data ?? {}),
+  });
+  // One step at a time: the steps share one state file.
+  let chain: Promise<unknown> = Promise.resolve();
+  const run = (step: string, fn: () => Promise<unknown>) => {
+    chain = chain.then(fn).catch((e) => app.logger.warn("sales_step_failed", { step, detail: app.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 300) }));
+  };
+  const every = (min: number, step: string, fn: () => Promise<unknown>) => {
+    const t = setInterval(() => run(step, fn), min * 60_000);
+    t.unref();
+    return t;
+  };
+  const timers = [
+    every(90, "prospect", engine.prospect),
+    every(12, "send", engine.sendNext),
+    every(15, "replies", engine.checkReplies),
+    every(30, "report", engine.maybeReport),
+  ];
+  const first = setTimeout(() => run("prospect", engine.prospect), 2 * 60_000);
+  first.unref();
+  app.logger.info("sales_started", { ready: waitingFor.length === 0, waiting: waitingFor.length });
+  return () => {
+    clearTimeout(first);
+    timers.forEach(clearInterval);
+  };
+}

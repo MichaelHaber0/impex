@@ -1,0 +1,250 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {
+  addLeads, bouncedAddress, checkBody, controlFile, dailyCap, emptyState, extractEmails, fallbackBody, followUpBody, footer, inSendWindow, isBounce,
+  isSuppressed, loadSales, nextAction, nextQuery, nyTime, parseTriage, pickVariant, saveSales, suppress, tooManyBounces, weeklyReport, type Lead,
+} from "../../src/business/sales.ts";
+import { createSalesEngine } from "../../src/business/engine.ts";
+import { salesTools } from "../../src/business/tools.ts";
+import { groupsFor } from "../../src/brain/intent.ts";
+
+const THU_10AM = Date.parse("2026-11-19T15:00:00Z"); // Thursday 10:00 in New York
+const DAY = 86_400_000;
+const lead = (o: Partial<Lead> = {}): Lead => ({ email: "owner@corner-linens.com", company: "Corner Linens", domain: "corner-linens.com", kind: "linen store", place: "Columbus, OH", status: "new", foundAt: new Date(THU_10AM).toISOString(), ...o });
+const tmpFile = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "impex-sales-")), "business", "sales.json");
+
+test("leads: one per address and per company domain; suppressed addresses and domains never come back", () => {
+  const st = emptyState(THU_10AM);
+  const base = { company: "A", kind: "linen store", place: "Columbus, OH" };
+  assert.equal(addLeads(st, [{ ...base, email: "Owner@Corner-Linens.com", domain: "corner-linens.com" }, { ...base, email: "sales@corner-linens.com", domain: "corner-linens.com" }], THU_10AM), 1);
+  assert.equal(st.leads[0]!.email, "owner@corner-linens.com");
+  suppress(st, "boss@shop.com");
+  assert.ok(isSuppressed(st, "other@shop.com")); // a company domain is suppressed as a whole
+  suppress(st, "joe@gmail.com");
+  assert.ok(isSuppressed(st, "joe@gmail.com"));
+  assert.ok(!isSuppressed(st, "ann@gmail.com")); // ...but never all of Gmail
+  assert.equal(addLeads(st, [{ ...base, email: "x@shop.com", domain: "shop.com" }, { ...base, email: "not-an-email", domain: "z.com" }], THU_10AM), 0);
+});
+
+test("hours and limits: weekdays 9 to 4 New York time; 10 a day the first week, 5 more each week, capped", () => {
+  assert.deepEqual(nyTime(THU_10AM), { day: 4, hour: 10, date: "2026-11-19" });
+  assert.ok(inSendWindow(THU_10AM));
+  assert.ok(!inSendWindow(Date.parse("2026-11-19T21:00:00Z"))); // 16:00
+  assert.ok(!inSendWindow(Date.parse("2026-11-21T15:00:00Z"))); // Saturday
+  const st = emptyState(THU_10AM);
+  assert.equal(dailyCap(st, THU_10AM, 25), 10);
+  assert.equal(dailyCap(st, THU_10AM + 15 * DAY, 25), 20);
+  assert.equal(dailyCap(st, THU_10AM + 70 * DAY, 25), 25);
+});
+
+test("next email: a due follow-up (5 days on) before a new store; never a second follow-up", () => {
+  const st = emptyState(THU_10AM);
+  st.leads.push(lead({ email: "a@a.com", status: "sent", sentAt: new Date(THU_10AM - 3 * DAY).toISOString() }), lead({ email: "b@b.com" }));
+  assert.equal(nextAction(st, THU_10AM)?.lead.email, "b@b.com");
+  assert.deepEqual(nextAction(st, THU_10AM + 2 * DAY)?.type, "follow");
+  st.leads[0]!.status = "followed_up";
+  st.leads[1]!.status = "sent";
+  st.leads[1]!.sentAt = new Date(THU_10AM).toISOString();
+  assert.equal(nextAction(st, THU_10AM + DAY), undefined);
+});
+
+test("wording checks: the fallback and follow-up pass; invented numbers, other links, hype and health claims fail", () => {
+  assert.deepEqual(checkBody(fallbackBody(lead())), []);
+  assert.deepEqual(checkBody(followUpBody(lead()), { minWords: 15 }), []);
+  const ok = "Hi Corner Linens team, I saw you carry home goods in Columbus. Saunders Wholesale is a family-run bedding wholesaler shipping from NJ since the 1980s. Our bamboo 6-piece sheet sets are $180 a case of 12, and plush blankets are $200 a case of 10. Email support@saunderswholesale.com or see saunderswholesale.com/products. Do you carry bedding today?";
+  assert.deepEqual(checkBody(ok), []);
+  assert.ok(checkBody(ok.replace("$180", "$99")).some((p) => p.includes("99")));
+  assert.ok(checkBody(`${ok} See bedding-deals.com.`).some((p) => p.includes("link")));
+  assert.ok(checkBody(`${ok} Guaranteed to sell!`).length);
+  assert.ok(checkBody(`${ok} The pillow helps snoring.`).length);
+  assert.ok(checkBody(`${ok} Hi [Name]`).length);
+  assert.ok(checkBody("Hi, buy sheets.").includes("too short"));
+  const f = footer("123 Main St, Elizabeth, NJ 07201");
+  assert.match(f, /no thanks/);
+  assert.match(f, /123 Main St/);
+});
+
+test("finding emails on a store's page: obfuscated ones too, junk dropped, the store's own domain first", () => {
+  const html = `<a href="mailto:hello@gmail.com">x</a> info [at] cornerlinens.com <img src="logo@2x.png"> no-reply@cornerlinens.com u@sentry.io sales&#64;cornerlinens.com`;
+  const got = extractEmails(html, "www.cornerlinens.com");
+  assert.deepEqual(got.slice(0, 2).sort(), ["info@cornerlinens.com", "sales@cornerlinens.com"]);
+  assert.ok(got.includes("hello@gmail.com"));
+  assert.ok(!got.some((e) => /no-reply|png|sentry/.test(e)));
+});
+
+test("answers: sorted from model JSON (junk is 'other'); bounces recognised with the address that failed", () => {
+  assert.equal(parseTriage('{"items":[{"kind":"stop","summary":"No thanks"}]}').kind, "stop");
+  assert.equal(parseTriage("I think this is a question").kind, "other");
+  assert.equal(parseTriage('{"items":[{"kind":"buy now"}]}').kind, "other");
+  assert.ok(isBounce("Mail Delivery Subsystem <mailer-daemon@googlemail.com>", "Delivery Status Notification (Failure)"));
+  assert.ok(!isBounce("Ann <ann@shop.com>", "Re: Wholesale bamboo sheets"));
+  assert.equal(bouncedAddress("Your message wasn't delivered to owner@corner-linens.com because the address couldn't be found"), "owner@corner-linens.com");
+});
+
+test("learning: the subject and store kind with the best answers are used most; bounces pause sending", () => {
+  const st = emptyState(THU_10AM);
+  for (let i = 0; i < 6; i++) st.leads.push(lead({ email: `c${i}@c.com`, variant: "c", kind: "dollar store", sentAt: "2026-11-01T00:00:00Z", status: i < 4 ? "handed_off" : "sent" }));
+  for (let i = 0; i < 6; i++) st.leads.push(lead({ email: `a${i}@a.com`, variant: "a", sentAt: "2026-11-01T00:00:00Z", status: "sent" }));
+  assert.equal(pickVariant(st, () => 0.9), "c");
+  assert.equal(nextQuery(st, () => 0.1).kind, "dollar store");
+  assert.ok(!tooManyBounces(st, THU_10AM));
+  for (let i = 0; i < 3; i++) st.leads.push(lead({ email: `b${i}@b.com`, status: "bounced", sentAt: new Date(THU_10AM).toISOString(), repliedAt: new Date(THU_10AM).toISOString() }));
+  assert.ok(tooManyBounces(st, THU_10AM));
+});
+
+test("weekly report: numbers, the stores handed to Michael, and what it still waits for", () => {
+  const st = emptyState(THU_10AM);
+  st.leads.push(lead({ status: "handed_off", sentAt: new Date(THU_10AM - DAY).toISOString(), repliedAt: new Date(THU_10AM).toISOString() }));
+  st.sends.push({ at: new Date(THU_10AM - DAY).toISOString(), kind: "first" });
+  const r = weeklyReport(st, THU_10AM, ["the Saunders Gmail sign-in"], { paused: { reason: "paused by Michael" } });
+  assert.match(r, /1 intro emails/);
+  assert.match(r, /Corner Linens \(owner@corner-linens.com\)/);
+  assert.match(r, /waiting for: the Saunders Gmail sign-in/);
+  assert.match(r, /Paused: paused by Michael/);
+});
+
+function fakeGmail(inbox: Array<{ id: string; threadId: string; from: string; subject: string; text: string }> = [], existing: string[] = []) {
+  const sent: Array<Record<string, any>> = []; // eslint-disable-line @typescript-eslint/no-explicit-any
+  return {
+    sent,
+    async profile() { return { emailAddress: "saunderswholesalesales@gmail.com" }; },
+    async listIds(q: string) { return existing.some((e) => q.includes(e)) ? ["old"] : []; },
+    async search() { return inbox.map((m) => ({ ...m, date: "", snippet: "", unread: true })); },
+    async read(id: string) {
+      const m = inbox.find((x) => x.id === id);
+      return { id, threadId: m?.threadId ?? `t-${id}`, from: m?.from ?? "", to: "", cc: "", subject: m?.subject ?? "", date: "", text: m?.text ?? "", attachments: [], labels: [], messageId: `<${id}@mail>` };
+    },
+    async send(mail: Record<string, any>) { sent.push(mail); return { id: `s${sent.length}`, threadId: mail.replyTo?.threadId ?? `t-s${sent.length}` }; }, // eslint-disable-line @typescript-eslint/no-explicit-any
+  };
+}
+
+function engine(o: { file: string; gmail?: ReturnType<typeof fakeGmail>; now: number; reply?: string; waitingFor?: string[]; fetch?: typeof fetch }) {
+  const notes: string[] = [];
+  const e = createSalesEngine({
+    file: o.file, ...(o.gmail ? { gmail: o.gmail as any } : {}), address: "123 Main St, Elizabeth, NJ 07201", // eslint-disable-line @typescript-eslint/no-explicit-any
+    complete: async () => o.reply ?? "", notify: async (t) => void notes.push(t), fetch: o.fetch ?? (async () => new Response("")),
+    maxPerDay: 25, waitingFor: o.waitingFor ?? [], now: () => o.now, rand: () => 0.9, log: () => {},
+  });
+  return { e, notes };
+}
+
+test("engine: sends one email in hours with the footer; skips existing Saunders contacts; waits for setup; follow-up stays in the thread", async () => {
+  const file = tmpFile();
+  const st = emptyState(THU_10AM);
+  st.leads.push(lead({ email: "known@oldcustomer.com", domain: "oldcustomer.com" }), lead());
+  saveSales(file, st);
+  const gmail = fakeGmail([], ["known@oldcustomer.com"]);
+  assert.equal(await engine({ file, gmail, now: THU_10AM, waitingFor: ["the sign-in"] }).e.sendNext(), "waiting");
+  assert.equal(await engine({ file, gmail, now: Date.parse("2026-11-21T15:00:00Z") }).e.sendNext(), "outside hours");
+  const { e } = engine({ file, gmail, now: THU_10AM, reply: "Sure! Buy now, 50% off" }); // fails the checks: the fallback goes out
+  assert.equal(await e.sendNext(), "existing contact skipped");
+  assert.equal(await e.sendNext(), "sent first");
+  assert.equal(gmail.sent.length, 1);
+  assert.equal(gmail.sent[0]!.to, "owner@corner-linens.com");
+  assert.match(gmail.sent[0]!.from, /^Saunders Wholesale <saunderswholesalesales@gmail.com>$/);
+  assert.match(gmail.sent[0]!.body, /\$180 a case of 12[\s\S]*123 Main St[\s\S]*no thanks/);
+  assert.ok(isSuppressed(loadSales(file, THU_10AM), "anyone@oldcustomer.com"));
+  const later = engine({ file, gmail, now: THU_10AM + 6 * DAY });
+  assert.equal(await later.e.sendNext(), "sent follow");
+  assert.equal(gmail.sent[1]!.replyTo.threadId, "t-s1");
+  assert.match(gmail.sent[1]!.subject, /^Re: /);
+  assert.equal(await later.e.sendNext(), "nothing to send");
+  // Paused by Michael: nothing goes out.
+  fs.writeFileSync(controlFile(file), JSON.stringify({ paused: { reason: "x" } }));
+  assert.equal(await later.e.sendNext(), "paused");
+});
+
+test("engine: replies — no thanks ends it, bounces suppress, simple questions are answered, interested stores go to Michael", async () => {
+  const file = tmpFile();
+  const st = emptyState(THU_10AM);
+  const sentAt = new Date(THU_10AM - DAY).toISOString();
+  st.leads.push(
+    lead({ email: "no@a.com", domain: "a.com", company: "A", status: "sent", sentAt, threadId: "ta" }),
+    lead({ email: "q@b.com", domain: "b.com", company: "B", status: "sent", sentAt, threadId: "tb" }),
+    lead({ email: "buy@c.com", domain: "c.com", company: "C", status: "sent", sentAt, threadId: "tc" }),
+    lead({ email: "gone@d.com", domain: "d.com", company: "D", status: "sent", sentAt, threadId: "td" }),
+  );
+  saveSales(file, st);
+  const gmail = fakeGmail([
+    { id: "1", threadId: "ta", from: "no@a.com", subject: "Re: x", text: "Please remove me." },
+    { id: "2", threadId: "tb", from: "q@b.com", subject: "Re: x", text: "How many sets in a case?" },
+    { id: "3", threadId: "tc", from: "buy@c.com", subject: "Re: x", text: "Send me 10 cases, net 30?" },
+    { id: "4", threadId: "zz", from: "Mail Delivery Subsystem <mailer-daemon@googlemail.com>", subject: "Delivery Status Notification (Failure)", text: "wasn't delivered to gone@d.com because" },
+    { id: "5", threadId: "other", from: "friend@x.com", subject: "hi", text: "unrelated" },
+  ]);
+  const answers: Record<string, string> = {
+    "Please remove me.": '{"items":[{"kind":"stop","summary":"wants off"}]}',
+    "How many sets in a case?": '{"items":[{"kind":"question","summary":"asks case size","answer":"Hi, each case of our bamboo 6-piece sheet sets holds 12 sets, at $180 a case ($15 a set). You can order online at saunderswholesale.com/products."}]}',
+    "Send me 10 cases, net 30?": '{"items":[{"kind":"interested","summary":"wants 10 cases on terms"}]}',
+  };
+  const notes: string[] = [];
+  const e = createSalesEngine({
+    file, gmail: gmail as any, address: "123 Main St, Elizabeth, NJ 07201", maxPerDay: 25, waitingFor: [], now: () => THU_10AM, log: () => {}, fetch: async () => new Response(""), // eslint-disable-line @typescript-eslint/no-explicit-any
+    complete: async (_s, text) => Object.entries(answers).find(([k]) => text.includes(k))?.[1] ?? "{}",
+    notify: async (t) => void notes.push(t),
+  });
+  assert.equal(await e.checkReplies(), 4);
+  const after = loadSales(file, THU_10AM);
+  const status = (m: string) => after.leads.find((l) => l.email === m)!.status;
+  assert.equal(status("no@a.com"), "unsubscribed");
+  assert.ok(isSuppressed(after, "no@a.com"));
+  assert.equal(status("q@b.com"), "answered");
+  assert.equal(gmail.sent.length, 1);
+  assert.equal(gmail.sent[0]!.to, "q@b.com");
+  assert.equal(gmail.sent[0]!.replyTo.threadId, "tb");
+  assert.equal(status("buy@c.com"), "handed_off");
+  assert.equal(notes.length, 1);
+  assert.match(notes[0]!, /C \(buy@c.com\)[\s\S]*wants 10 cases/);
+  assert.equal(status("gone@d.com"), "bounced");
+  assert.equal(await e.checkReplies(), 0); // each message is handled once
+});
+
+test("engine: finds stores from a search and their own sites, keeping only what the model calls a fit", async () => {
+  const file = tmpFile();
+  const ddg = (url: string) => `<a class="result__a" href="//duckduckgo.com/l/?uddg=${encodeURIComponent(url)}">T</a><a class="result__snippet">s</a>`;
+  const pages: Record<string, string> = {
+    "html.duckduckgo.com": ddg("https://www.cornerlinens.com/") + ddg("https://www.yelp.com/biz/x") + ddg("https://bigchain.com/"),
+    "www.cornerlinens.com": `<title>Corner Linens | Home</title><p>Family linen shop since 1990</p><a href="/contact-us">Contact</a>`,
+    "cornerlinens.com": `<title>Corner Linens | Home</title><p>Family linen shop since 1990</p><a href="/contact-us">Contact</a>`,
+    "bigchain.com": `<title>Big Chain</title> email: press@bigchain.com`,
+  };
+  const fetchStub = (async (u: string | URL) => {
+    const url = new URL(String(u));
+    if (url.pathname.startsWith("/contact")) return new Response("Write to owner@cornerlinens.com");
+    return new Response(pages[url.hostname] ?? "", { status: pages[url.hostname] ? 200 : 404 });
+  }) as typeof fetch;
+  const { e } = engine({ file, now: THU_10AM, fetch: fetchStub, reply: '{"items":[{"host":"cornerlinens.com","fit":true,"company":"Corner Linens","hook":"a family linen shop since 1990"},{"host":"bigchain.com","fit":false}]}' });
+  assert.equal(await e.prospect(), 1);
+  const st = loadSales(file, THU_10AM);
+  assert.equal(st.leads.length, 1);
+  assert.deepEqual([st.leads[0]!.email, st.leads[0]!.company, st.leads[0]!.hook], ["owner@cornerlinens.com", "Corner Linens", "a family linen shop since 1990"]);
+  assert.ok(st.tried.includes("bigchain.com") && !st.tried.includes("yelp.com"));
+  assert.equal(st.queryCursor, 1);
+});
+
+test("engine: the weekly report goes out Monday from 8:00 New York time, once", async () => {
+  const file = tmpFile();
+  saveSales(file, emptyState(THU_10AM));
+  const mon7 = Date.parse("2026-11-23T12:00:00Z");
+  const mon9 = Date.parse("2026-11-23T14:00:00Z");
+  assert.equal(await engine({ file, now: mon7 }).e.maybeReport(), false);
+  const r = engine({ file, now: mon9, waitingFor: ["the sign-in"] });
+  assert.equal(await r.e.maybeReport(), true);
+  assert.match(r.notes[0]!, /Saunders outreach, last 7 days/);
+  assert.equal(await r.e.maybeReport(), false);
+});
+
+test("sales tools: status reads the numbers; pause and resume write the control file", async () => {
+  const dir = path.dirname(path.dirname(tmpFile()));
+  const [status, control] = salesTools({ dataDir: dir, hasGmailClient: false, maxPerDay: 25, now: () => THU_10AM });
+  const ctx = {} as any; // eslint-disable-line @typescript-eslint/no-explicit-any
+  assert.match(String(await status!.run({}, ctx)), /Today: 0 of 10 emails sent/);
+  assert.match(String(await control!.run({ action: "pause", days: 3 }, ctx)), /paused for 3 days/);
+  assert.match(String(await status!.run({}, ctx)), /Paused: paused by Michael \(until 2026-11-22\)/);
+  await control!.run({ action: "resume" }, ctx);
+  assert.match(String(await status!.run({}, ctx)), /Running\./);
+  assert.ok(groupsFor("how is the saunders outreach going?", [{ name: "sales", description: "", tools: [] }]).includes("sales"));
+});

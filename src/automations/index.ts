@@ -8,6 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { App } from "../app.ts";
 import { startEmailWatch } from "./email-watch.ts";
+import { startSales } from "../business/engine.ts";
 
 const LOG_MAX = 20 * 1024 * 1024;
 const LOG_KEEP = 8 * 1024 * 1024;
@@ -98,6 +99,8 @@ export function startAutomations(app: App): void {
     }
     app.logger.info("automations_started", { meetingAlerts: true, leadMin: lead, emailAlerts: process.env.IMPEX_EMAIL_ALERTS !== "off" });
   }
+  // The Saunders Wholesale outreach (ADR-0064): only on the server, only when switched on.
+  if (primary && process.env.IMPEX_SALES === "on") app.onClose(startSales(app));
   for (const t of timers) t.unref();
   app.onClose(() => timers.forEach(clearInterval));
 }
