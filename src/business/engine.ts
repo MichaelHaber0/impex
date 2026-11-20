@@ -8,7 +8,7 @@ import { parseDuckDuckGo } from "../tools/builtin/web-search.ts";
 import {
   addLeads, BLOCKED_HOST, BUSINESS, bouncedAddress, checkBody, CLASSIFY_PROMPT, COMPOSE_PROMPT, composeInput, controlFile, dailyCap, extractEmails,
   FACTS, fallbackBody, followUpBody, footer, FREE_MAIL, inSendWindow, isBounce, isPaused, loadControl, loadSales, nextAction, nextQuery, nyTime,
-  parseJsonItems, parseTriage, pickVariant, salesFile, salesWaitingFor, saveControl, saveSales, sentToday, SUBJECTS, suppress, tooManyBounces,
+  parseJsonItems, parseTriage, pickVariant, loadSalesSettings, salesFile, salesWaitingFor, saveControl, saveSales, sentToday, SUBJECTS, suppress, tooManyBounces,
   TRIAGE_PROMPT, weeklyReport, type Lead,
 } from "./sales.ts";
 
@@ -256,30 +256,49 @@ export function createSalesEngine(d: SalesDeps) {
     return true;
   }
 
-  return { prospect, sendNext, checkReplies, maybeReport };
+  /** Forget the cached mailbox address (after a new Gmail sign-in). */
+  const reset = () => { self = undefined; };
+
+  return { prospect, sendNext, checkReplies, maybeReport, reset };
+}
+
+let refreshCurrent: (() => void) | undefined;
+/** The /sales page saved new settings: the running outreach picks them up at once (no restart). */
+export function refreshSales(): void {
+  refreshCurrent?.();
 }
 
 /** Starts the outreach on the always-on server (IMPEX_SALES=on). Returns the stop function. */
 export function startSales(app: App): () => void {
-  const refresh = process.env.IMPEX_SALES_GMAIL_REFRESH_TOKEN?.trim();
   const client = app.config.secrets.gmailClient;
-  const gmail = refresh && client ? createGmailClient({ ...client, refreshToken: refresh }) : undefined;
-  const waitingFor = salesWaitingFor(process.env, Boolean(client));
-  const address = process.env.IMPEX_SALES_ADDRESS?.trim();
-  const brevoKey = process.env.BREVO_API_KEY?.trim();
-  const engine = createSalesEngine({
+  const deps: SalesDeps = {
     file: salesFile(app.config.dataDir),
-    ...(gmail ? { gmail } : {}),
-    ...(address ? { address } : {}),
-    ...(brevoKey ? { brevoKey } : {}),
-    ...(process.env.BRAVE_SEARCH_API_KEY?.trim() ? { braveKey: process.env.BRAVE_SEARCH_API_KEY.trim() } : {}),
     complete: async (system, text, maxTokens) => (await app.router.complete({ system, messages: [{ role: "user", text }], maxTokens, sessionId: "sales" })).text,
     notify: async (text, title) => void (await app.notifier.notify(text, { title, kind: "message" })),
     fetch: globalThis.fetch,
     maxPerDay: Math.min(50, Number(process.env.IMPEX_SALES_DAILY_CAP) || 25),
-    waitingFor,
+    waitingFor: [],
     log: (event, data) => app.logger.info(event, data ?? {}),
-  });
+  };
+  const engine = createSalesEngine(deps); // reads deps on every step, so changing them takes effect at once
+  const apply = () => {
+    const s = loadSalesSettings(app.config.dataDir);
+    if (s.gmailRefreshToken && client) deps.gmail = createGmailClient({ ...client, refreshToken: s.gmailRefreshToken });
+    else delete deps.gmail;
+    if (s.address) deps.address = s.address;
+    else delete deps.address;
+    if (s.brevoKey) deps.brevoKey = s.brevoKey;
+    else delete deps.brevoKey;
+    if (s.braveKey) deps.braveKey = s.braveKey;
+    else delete deps.braveKey;
+    deps.waitingFor = salesWaitingFor(s, Boolean(client));
+    engine.reset();
+  };
+  apply();
+  refreshCurrent = () => {
+    apply();
+    app.logger.info("sales_settings_applied", { ready: deps.waitingFor.length === 0 });
+  };
   // One step at a time: the steps share one state file.
   let chain: Promise<unknown> = Promise.resolve();
   const run = (step: string, fn: () => Promise<unknown>) => {
@@ -298,8 +317,9 @@ export function startSales(app: App): () => void {
   ];
   const first = setTimeout(() => run("prospect", engine.prospect), 2 * 60_000);
   first.unref();
-  app.logger.info("sales_started", { ready: waitingFor.length === 0, waiting: waitingFor.length });
+  app.logger.info("sales_started", { ready: deps.waitingFor.length === 0, waiting: deps.waitingFor.length });
   return () => {
+    refreshCurrent = undefined;
     clearTimeout(first);
     timers.forEach(clearInterval);
   };

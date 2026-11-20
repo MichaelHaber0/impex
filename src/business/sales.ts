@@ -353,11 +353,63 @@ export function saveControl(file: string, control: SalesControl): void {
   fs.writeFileSync(file, JSON.stringify(control, null, 1), "utf8");
 }
 
+/**
+ * The outreach's sign-ins and settings. Michael sets them himself on the server's /sales page (his phone is enough;
+ * the PC may be off). Kept in data/business/settings.json, readable only by IMPEX's user; .env values are the fallback.
+ */
+export interface SalesSettings { gmailRefreshToken?: string; gmailAddress?: string; address?: string; brevoKey?: string; braveKey?: string }
+
+export const settingsFile = (dataDir: string) => path.join(dataDir, "business", "settings.json");
+
+export function loadSalesSettings(dataDir: string, env: NodeJS.ProcessEnv = process.env): SalesSettings {
+  let file: SalesSettings = {};
+  try {
+    file = JSON.parse(fs.readFileSync(settingsFile(dataDir), "utf8")) as SalesSettings;
+  } catch {
+    // nothing saved yet
+  }
+  const pick = (a?: string, b?: string) => (a?.trim() || b?.trim() || undefined);
+  const out: SalesSettings = {};
+  const set = (k: keyof SalesSettings, v: string | undefined) => { if (v) out[k] = v; };
+  set("gmailRefreshToken", pick(file.gmailRefreshToken, env.IMPEX_SALES_GMAIL_REFRESH_TOKEN));
+  set("gmailAddress", pick(file.gmailAddress));
+  set("address", pick(file.address, env.IMPEX_SALES_ADDRESS));
+  set("brevoKey", pick(file.brevoKey, env.BREVO_API_KEY));
+  set("braveKey", pick(file.braveKey, env.BRAVE_SEARCH_API_KEY));
+  return out;
+}
+
+/** Merge and save; an empty string removes a value. */
+export function saveSalesSettings(dataDir: string, patch: Partial<Record<keyof SalesSettings, string>>): SalesSettings {
+  const file = settingsFile(dataDir);
+  let cur: SalesSettings = {};
+  try {
+    cur = JSON.parse(fs.readFileSync(file, "utf8")) as SalesSettings;
+  } catch {
+    // first save
+  }
+  for (const [k, v] of Object.entries(patch) as Array<[keyof SalesSettings, string | undefined]>) {
+    if (v === undefined) continue;
+    if (v.trim()) cur[k] = v.trim();
+    else delete cur[k];
+  }
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(cur, null, 1), { encoding: "utf8", mode: 0o600 });
+  try {
+    fs.chmodSync(file, 0o600);
+  } catch {
+    // Windows
+  }
+  return cur;
+}
+
+export const SETUP_PAGE = "theimpex.duckdns.org/sales";
+
 /** What is missing before IMPEX may send: the Saunders Gmail sign-in and the postal address for the footer. */
-export function salesWaitingFor(env: NodeJS.ProcessEnv, hasGmailClient: boolean): string[] {
+export function salesWaitingFor(s: SalesSettings, hasGmailClient: boolean): string[] {
   const out: string[] = [];
-  if (!hasGmailClient || !env.IMPEX_SALES_GMAIL_REFRESH_TOKEN?.trim()) out.push("the Saunders Gmail sign-in (on the PC: npm run gmail:auth -- --sales)");
-  if (!env.IMPEX_SALES_ADDRESS?.trim()) out.push("the business's postal address for the email footer (IMPEX_SALES_ADDRESS)");
+  if (!hasGmailClient || !s.gmailRefreshToken) out.push(`the Saunders Gmail sign-in (${SETUP_PAGE})`);
+  if (!s.address) out.push(`the business's postal address for the email footer (${SETUP_PAGE})`);
   return out;
 }
 

@@ -23,6 +23,8 @@ import path from "node:path";
 import { timingSafeEqual } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { z } from "zod";
+import { createSalesApi } from "../business/web.ts";
+import { refreshSales } from "../business/engine.ts";
 import type { App } from "../app.ts";
 import { statusReport } from "../cli/commands.ts";
 import { CATALOG } from "../connections/catalog.ts";
@@ -38,6 +40,7 @@ export interface HttpServer {
 }
 
 const MAX_BODY = 64 * 1024;
+const salesBody = z.object({ pasted: z.string().max(4000).optional(), address: z.string().max(300).optional(), brevoKey: z.string().max(200).optional(), braveKey: z.string().max(200).optional() }).strict();
 const MAX_IMAGE_BODY = 12 * 1024 * 1024;
 const MAX_AUDIO_BODY = 24 * 1024 * 1024;
 const image = z.object({ mediaType: z.enum(["image/png", "image/jpeg", "image/webp", "image/gif"]), data: z.string().min(16).max(8_000_000).regex(/^[A-Za-z0-9+/=]+$/) }).strict();
@@ -115,6 +118,8 @@ const STATIC: Record<string, { file: string; type: string }> = {
   "/icon-512.png": { file: "icon-512.png", type: "image/png" },
   "/font.woff2": { file: "font.woff2", type: "font/woff2" }, // Space Grotesk (SIL Open Font License), served locally
   "/manifest.webmanifest": { file: "manifest.webmanifest", type: "application/manifest+json" },
+  "/sales": { file: "sales.html", type: "text/html; charset=utf-8" }, // Saunders outreach setup (ADR-0064)
+  "/sales.js": { file: "sales.js", type: "text/javascript; charset=utf-8" },
 };
 // The page loads nothing from anywhere else, and nothing but its own files may run in it.
 const CSP = "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; manifest-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'";
@@ -165,7 +170,11 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
   const web = new URL("./web/", import.meta.url);
   // Read on each request: the files are tiny and local, and an edit shows up on the next reload.
   for (const f of Object.values(STATIC)) fs.accessSync(new URL(f.file, web));
-  const files = { get: (route: string) => (STATIC[route] ? { type: STATIC[route].type, data: fs.readFileSync(new URL(STATIC[route].file, web)) } : undefined) };
+  const salesApi = createSalesApi({
+    dataDir: app.config.dataDir, on: process.env.IMPEX_SALES === "on", onChange: refreshSales,
+    ...(app.config.secrets.gmailClient ? { client: app.config.secrets.gmailClient } : {}),
+  });
+  const files = { get:(route: string) => (STATIC[route] ? { type: STATIC[route].type, data: fs.readFileSync(new URL(STATIC[route].file, web)) } : undefined) };
   const now = () => Date.now();
   // A wrong token is answered slowly once there have been many: guessing over a tunnel gets nowhere.
   let failures: number[] = [];
@@ -439,6 +448,19 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         }
       }
       // Michael's own restart button (ADR-0029): the same hand-over IMPEX uses after changing its code.
+      if (route === "/v1/sales" || route.startsWith("/v1/sales/")) {
+        let body: z.infer<typeof salesBody> | undefined;
+        if (post) {
+          body = await json(salesBody, "Send JSON.", 8192);
+          if (!body) return;
+        }
+        try {
+          const r = await salesApi(route, req.method ?? "GET", body);
+          return send(res, r.status, r.data);
+        } catch (e) {
+          return send(res, 400, { error: app.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 300) });
+        }
+      }
       if (route === "/v1/restart") {
         if (!post) return send(res, 405, { error: "Use POST." });
         const started = app.restart("Restarted from the window.");

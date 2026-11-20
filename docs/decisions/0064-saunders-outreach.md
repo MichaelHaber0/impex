@@ -41,7 +41,12 @@ The steps run one at a time on timers:
 
 The Saunders mailbox signs in with `npm run gmail:auth -- --sales`. This asks for the Gmail scope only and saves `IMPEX_SALES_GMAIL_REFRESH_TOKEN`. When `IMPEX_SYNC_HOST` is set, it also copies the token to the server's `.env` and restarts IMPEX there.
 
-Sending waits until that token and `IMPEX_SALES_ADDRESS` are set. Finding stores and the report run without them.
+Setup needs no PC: Michael uses the server's `/sales` page, behind the IMPEX sign-in, from his phone.
+- **Saunders Gmail:** he taps Connect and signs in to Google himself, so IMPEX never sees a password. The sign-in returns to http://127.0.0.1:53682, which a phone cannot open, so he pastes that address back into the page. The server then finishes the sign-in (PKCE, Gmail scope only).
+- **Footer address and optional keys:** he types the postal address and, if he wants, a Brevo or Brave Search key.
+- **Storage:** everything is kept in `data/business/settings.json` (mode 600), which takes precedence over `.env`. The running outreach picks changes up at once (`refreshSales`).
+
+Sending waits until the Gmail sign-in and the postal address are set. Finding stores and the report run without them.
 
 ## Why
 The business already sells, and its site takes orders. New stores are the growth Michael can't spend time on.

@@ -264,3 +264,36 @@ test("engine: a rate-limited search is an error to retry later; Brave's API is u
   assert.equal(await e.prospect(), 0);
   assert.deepEqual(seen, ["api.search.brave.com k"]);
 });
+
+test("setup page API: Michael connects the Saunders Gmail by pasting the 127.0.0.1 address; address and keys are checked and saved", async () => {
+  const { createSalesApi } = await import("../../src/business/web.ts");
+  const { loadSalesSettings } = await import("../../src/business/sales.ts");
+  const dir = path.dirname(path.dirname(tmpFile()));
+  let changes = 0;
+  const fetchStub = (async (u: string | URL) => {
+    if (String(u).includes("oauth2.googleapis.com/token")) return Response.json(String(u) && { refresh_token: "r-1", access_token: "a-1", expires_in: 3600 });
+    if (String(u).includes("/profile")) return Response.json({ emailAddress: "saunderswholesalesales@gmail.com" });
+    return new Response("{}", { status: 404 });
+  }) as typeof fetch;
+  const api = createSalesApi({ dataDir: dir, client: { clientId: "id", clientSecret: "secret" }, on: true, onChange: () => void changes++, fetch: fetchStub });
+  const first = (await api("/v1/sales", "GET", undefined)).data as { waitingFor: string[]; gmail: unknown };
+  assert.equal(first.gmail, null);
+  assert.equal(first.waitingFor.length, 2);
+  const start = (await api("/v1/sales/google", "POST", {})).data as { url: string };
+  const auth = new URL(start.url);
+  assert.equal(auth.searchParams.get("redirect_uri"), "http://127.0.0.1:53682/");
+  assert.equal(auth.searchParams.get("scope"), "https://www.googleapis.com/auth/gmail.modify");
+  assert.equal((await api("/v1/sales/google/finish", "POST", { pasted: "http://127.0.0.1:53682/?state=wrong&code=c" })).status, 400);
+  assert.equal((await api("/v1/sales/google/finish", "POST", { pasted: "not a url" })).status, 400);
+  const done = await api("/v1/sales/google/finish", "POST", { pasted: `http://127.0.0.1:53682/?state=${auth.searchParams.get("state")}&code=c&scope=x` });
+  assert.equal(done.status, 200);
+  assert.equal((done.data as { gmail: string }).gmail, "saunderswholesalesales@gmail.com");
+  assert.equal(loadSalesSettings(dir, {}).gmailRefreshToken, "r-1");
+  assert.equal((await api("/v1/sales/google/finish", "POST", { pasted: `http://127.0.0.1:53682/?state=${auth.searchParams.get("state")}&code=c` })).status, 400); // used once
+  assert.equal((await api("/v1/sales/settings", "POST", { address: "Elizabeth" })).status, 400);
+  assert.equal((await api("/v1/sales/settings", "POST", { brevoKey: "password123" })).status, 400);
+  const saved = await api("/v1/sales/settings", "POST", { address: "PO Box 12, Elizabeth, NJ 07201", brevoKey: `xkeysib-${"a".repeat(64)}-abc` });
+  assert.deepEqual((saved.data as { waitingFor: string[] }).waitingFor, []);
+  assert.equal(changes, 2);
+  if (process.platform !== "win32") assert.equal(fs.statSync(path.join(dir, "business", "settings.json")).mode & 0o777, 0o600);
+});

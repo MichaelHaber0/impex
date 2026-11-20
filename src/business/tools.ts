@@ -1,7 +1,7 @@
 // Michael's handles on the Saunders outreach (ADR-0064): how it is going, and pause/resume.
 import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
-import { controlFile, dailyCap, isPaused, loadControl, loadSales, salesFile, salesWaitingFor, saveControl, sentToday, weeklyReport } from "./sales.ts";
+import { controlFile, dailyCap, isPaused, loadControl, loadSales, loadSalesSettings, salesFile, salesWaitingFor, saveControl, sentToday, weeklyReport } from "./sales.ts";
 
 export const SALES_GROUP = "sales";
 export const SALES_DESCRIPTION = "the Saunders Wholesale outreach you run by yourself (finding stores, emailing them, answers): its numbers, pause and resume";
@@ -19,7 +19,7 @@ export function salesTools(o: { dataDir: string; hasGmailClient: boolean; maxPer
     async run() {
       const now = clock();
       const st = loadSales(file, now);
-      const waiting = salesWaitingFor(process.env, o.hasGmailClient);
+      const waiting = salesWaitingFor(loadSalesSettings(o.dataDir), o.hasGmailClient);
       const control = loadControl(controlFile(file));
       return `${weeklyReport(st, now, waiting, control)}\nToday: ${sentToday(st, now)} of ${dailyCap(st, now, o.maxPerDay)} emails sent.${isPaused(control, now) ? "" : " Running."}`;
     },
