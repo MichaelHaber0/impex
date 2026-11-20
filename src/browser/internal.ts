@@ -232,6 +232,8 @@ export function createInternalBrowser(o: {
 
   /** The page as the picture shows it, scrollbar included (so a click lands where it was seen). */
   async function size(cdp: Cdp): Promise<{ width: number; height: number }> {
+    // Laid out for the panel: the picture is exactly the panel's size (even when a desktop site is zoomed out to fit a phone).
+    if (view) return { width: view.width, height: view.height };
     const r = await cdp.send("Runtime.evaluate", { expression: "[innerWidth, innerHeight]", returnByValue: true }).catch(() => undefined);
     const wh = r?.result?.value;
     if (Array.isArray(wh) && wh[0] > 0 && wh[1] > 0) return { width: Math.round(wh[0]), height: Math.round(wh[1]) };
