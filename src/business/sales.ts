@@ -191,7 +191,7 @@ export function nextQuery(state: SalesState, rand: () => number = Math.random): 
   const place = PLACES[n % PLACES.length]!;
   const best = KINDS.map((k) => ({ k, s: score(state.leads.filter((l) => l.kind === k)) })).sort((a, b) => b.s - a.s)[0]!.k;
   const kind = rand() < 0.5 ? best : KINDS[Math.floor(n / PLACES.length) % KINDS.length]!; // every place with each kind in turn
-  return { query: `${kind} ${place} contact email`, kind, place };
+  return { query: `${kind} ${place}`, kind, place };
 }
 
 /** Sites that are never a small store's own website: directories, marketplaces, social media, chains. */

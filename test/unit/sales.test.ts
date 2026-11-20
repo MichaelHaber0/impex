@@ -248,3 +248,19 @@ test("sales tools: status reads the numbers; pause and resume write the control 
   assert.match(String(await status!.run({}, ctx)), /Running\./);
   assert.ok(groupsFor("how is the saunders outreach going?", [{ name: "sales", description: "", tools: [] }]).includes("sales"));
 });
+
+test("engine: a rate-limited search is an error to retry later; Brave's API is used when its key is set", async () => {
+  const file = tmpFile();
+  const limited = engine({ file, now: THU_10AM, fetch: (async () => new Response("challenge", { status: 202 })) as typeof fetch });
+  await assert.rejects(limited.e.prospect(), /rate-limited/);
+  const seen: string[] = [];
+  const e = createSalesEngine({
+    file, braveKey: "k", maxPerDay: 25, waitingFor: [], now: () => THU_10AM, log: () => {}, notify: async () => {}, complete: async () => "{}",
+    fetch: (async (u: string | URL, init?: RequestInit) => {
+      seen.push(`${new URL(String(u)).hostname} ${new Headers(init?.headers).get("x-subscription-token") ?? ""}`);
+      return String(u).includes("brave") ? Response.json({ web: { results: [] } }) : new Response("");
+    }) as typeof fetch,
+  });
+  assert.equal(await e.prospect(), 0);
+  assert.deepEqual(seen, ["api.search.brave.com k"]);
+});

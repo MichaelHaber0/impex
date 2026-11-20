@@ -20,6 +20,8 @@ export interface SalesDeps {
   fetch: typeof globalThis.fetch;
   address?: string;
   brevoKey?: string;
+  /** Brave's official Search API (free tier) instead of DuckDuckGo's web page, when Michael adds a key. */
+  braveKey?: string;
   maxPerDay: number;
   waitingFor: string[];
   now?: () => number;
@@ -27,7 +29,8 @@ export interface SalesDeps {
   log: (event: string, data?: Record<string, unknown>) => void;
 }
 
-const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
+// IMPEX says what it is; it never poses as a browser to get past a site's bot protection.
+const UA = "Mozilla/5.0 (compatible; IMPEX/0.1)";
 const hostOf = (url: string) => {
   try {
     return new URL(url).hostname.replace(/^www\./, "").toLowerCase();
@@ -50,6 +53,18 @@ export function createSalesEngine(d: SalesDeps) {
     return (await res.text()).slice(0, max);
   }
 
+  /** Result URLs for a query. A rate limit or challenge is an error (tried again next time), never worked around. */
+  async function search(query: string): Promise<Array<{ url: string }>> {
+    if (d.braveKey) {
+      const res = await d.fetch(`https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(query)}&count=20&country=us`, { headers: { accept: "application/json", "x-subscription-token": d.braveKey }, signal: AbortSignal.timeout(15_000) });
+      if (!res.ok) throw new Error(`Brave Search answered HTTP ${res.status}`);
+      return ((await res.json()) as { web?: { results?: Array<{ url: string }> } }).web?.results ?? [];
+    }
+    const res = await d.fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query).replace(/%20/g, "+")}`, { headers: { "user-agent": UA }, signal: AbortSignal.timeout(15_000) });
+    if (res.status !== 200) throw new Error(`DuckDuckGo answered HTTP ${res.status}${res.status === 202 ? " (rate-limited)" : ""}`);
+    return parseDuckDuckGo(await res.text());
+  }
+
   /** One search, up to 6 new store sites, one model call to keep only real independent stores. */
   async function prospect(): Promise<number> {
     const now = clock();
@@ -57,7 +72,7 @@ export function createSalesEngine(d: SalesDeps) {
     if (st.leads.filter((l) => l.status === "new").length >= 40) return 0; // enough waiting
     const q = nextQuery(st, rand);
     saveSales(d.file, st); // the next search moves on even if this one fails
-    const results = parseDuckDuckGo(await get(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(q.query).replace(/%20/g, "+")}`));
+    const results = await search(q.query);
     const hosts = [...new Set(results.map((r) => hostOf(r.url)))].filter((h) => h && !BLOCKED_HOST.test(h) && !st.tried.includes(h)).slice(0, 6);
     const candidates: Array<{ host: string; email: string; title: string; text: string }> = [];
     for (const host of hosts) {
@@ -257,6 +272,7 @@ export function startSales(app: App): () => void {
     ...(gmail ? { gmail } : {}),
     ...(address ? { address } : {}),
     ...(brevoKey ? { brevoKey } : {}),
+    ...(process.env.BRAVE_SEARCH_API_KEY?.trim() ? { braveKey: process.env.BRAVE_SEARCH_API_KEY.trim() } : {}),
     complete: async (system, text, maxTokens) => (await app.router.complete({ system, messages: [{ role: "user", text }], maxTokens, sessionId: "sales" })).text,
     notify: async (text, title) => void (await app.notifier.notify(text, { title, kind: "message" })),
     fetch: globalThis.fetch,
