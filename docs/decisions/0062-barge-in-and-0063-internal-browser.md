@@ -47,3 +47,11 @@ other (the server already runs different sessions in parallel). A tab pulses whi
 new answer. Side chats keep working when the panel is hidden, come back after a reload, and any chat in the list
 opens in one with "side". With the browser open too, the two share the right side and the left sidebar folds away
 so the main chat keeps room. On a phone the side chats are a sheet over the lower part of the screen.
+
+## ADR-0065: self-heal
+On 2026-11-19 a change to IMPEX's code on the server that never went through self_check sat unnoticed until the next
+restart, which then crashed in a loop. Now both entry points (`src/cli/agent.ts`, `src/cli/app.ts`) start IMPEX
+through `src/self/guard.ts`, which uses Node built-ins only. A start that has run for a minute saves its source as
+"last good" (`data/self-heal/last-good`). If a start fails twice in a row within ten minutes (including code that
+cannot even load) and the source differs from the last good one, the broken source is saved aside, the last good
+source is put back, and on the next start Michael is told. It does nothing when the code is not what changed.

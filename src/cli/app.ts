@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { loadEnvFile } from "../config/env-file.ts";
 import { loadStoredKeys } from "../config/keys.ts";
-import { runInterfaces } from "./boot.ts";
+import { guarded } from "../self/guard.ts";
 
 process.chdir(path.resolve(import.meta.dirname, "../..")); // the icon may start us from anywhere
 loadEnvFile(".env");
@@ -50,5 +50,13 @@ if (!token) {
   openWindow();
 } else {
   // Restarted by itself (ADR-0029): the window is already open and reconnects.
-  await runInterfaces(undefined, process.env.IMPEX_NO_WINDOW ? {} : { onRunning: openWindow });
+  // Under the self-heal guard (ADR-0065): a change to IMPEX's code that stops it from starting is rolled back.
+  await guarded({
+    root: path.resolve(import.meta.dirname, "../.."),
+    dataDir: process.env.IMPEX_DATA_DIR ?? "./data",
+    start: async (onRunning) => {
+      const { runInterfaces } = await import("./boot.ts");
+      await runInterfaces(undefined, { onRunning: () => { onRunning(); if (!process.env.IMPEX_NO_WINDOW) openWindow(); } });
+    },
+  });
 }

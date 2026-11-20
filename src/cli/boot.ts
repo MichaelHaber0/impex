@@ -20,6 +20,7 @@ import { startAutomations } from "../automations/index.ts";
 import { claudeAllowed, runClaude } from "../self/claude.ts";
 import { startBridge } from "../bridge.ts";
 import { cleanEnv, installHelper, startRelauncher, takeMarker, writeMarker } from "../self/restart.ts";
+import { createGuard } from "../self/guard.ts";
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export type InterfaceName = "telegram" | "email" | "whatsapp" | "http";
@@ -289,6 +290,14 @@ export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (
       setInterval(sync, 15 * 60_000).unref();
     }
     hooks.onRunning?.(a);
+    // It healed itself (ADR-0065): say so once.
+    try {
+      const healed = createGuard({ root: path.resolve(import.meta.dirname, "../.."), dataDir: a.config.dataDir }).takeNote();
+      if (healed) {
+        a.logger.warn("self_healed", { reason: healed.reason, broken: healed.broken });
+        void a.notifier.notify(`My code failed to start twice after a change (${healed.reason.slice(0, 160)}), so I put back the last version that worked. I'm running on it now. The broken version is saved in ${healed.broken} if you want it looked at.`, { title: "IMPEX fixed itself", kind: "message" }).catch(() => {});
+      }
+    } catch { /* never in the way of starting */ }
     await done;
   } catch (e) {
     console.error(e instanceof ConfigError ? e.message : `Fatal: ${e instanceof Error ? e.message : String(e)}`);
