@@ -68,7 +68,7 @@ import { createSmsChannel } from "./notify/sms.ts";
 import { createNtfyChannel } from "./notify/ntfy.ts";
 import { createWebPush, type WebPush } from "./notify/webpush.ts";
 import { createPrompts, promptTool, type Prompts } from "./notify/prompts.ts";
-import { claudeAllowed, claudeFixTool } from "./self/claude.ts";
+import { claudeAllowed, claudeFixTool, tellClaudeTool } from "./self/claude.ts";
 import { createLists, listTools, type ListStore } from "./memory/lists.ts";
 import { BRIDGE_PORT, pcBridgeTool, serverShellTool } from "./bridge.ts";
 import { NOTIFY_TOOL, notifyTools } from "./notify/tools.ts";
@@ -601,6 +601,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...(process.env.IMPEX_PC_TOKEN?.trim() ? [pcBridgeTool({ token: process.env.IMPEX_PC_TOKEN.trim(), ...(overrides.fetch ? { fetch: overrides.fetch } : {}) })] : []),
     ...(process.platform === "linux" && process.env.IMPEX_SERVER_CONTROL === "on" ? [serverShellTool()] : []),
     ...(claudeAllowed() ? [claudeFixTool({ root: path.resolve(import.meta.dirname, ".."), dataDir: config.dataDir, restart: (note) => app.restart(note) })] : []),
+    tellClaudeTool({ root: path.resolve(import.meta.dirname, ".."), dataDir: config.dataDir, restart: (note) => app.restart(note), canRun: () => Boolean(claudeAllowed()) }),
     ...assistantTools({
       ...(config.secrets.openaiApiKey ? { openaiApiKey: config.secrets.openaiApiKey } : {}),
       ...(config.secrets.anthropicApiKey ? { askClaude: async (question: string, signal: AbortSignal) => (await router.complete({ system: "You are Claude, asked a question by IMPEX, Michael's personal agent. Answer directly and well.", messages: [{ role: "user", text: question }], maxTokens: 4000, sessionId: "ask-claude", onlyProvider: "anthropic", signal })).text } : {}),

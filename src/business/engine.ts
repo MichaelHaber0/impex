@@ -1,7 +1,9 @@
 // The Saunders outreach running by itself on the server (ADR-0064). Four steps on timers, one at a time:
 // find stores (web search + their own sites), send the next email (business hours, daily cap), handle answers,
 // and the Monday report. Every step loads the state, works, and saves; a failed step is logged and tried next time.
+import path from "node:path";
 import type { App } from "../app.ts";
+import { claudeAllowed, runClaude, saveClaudeReport } from "../self/claude.ts";
 import { createGmailClient, type GmailClient } from "../email/gmail.ts";
 import { htmlToText } from "../shared/html.ts";
 import {
@@ -286,6 +288,10 @@ export function createSalesEngine(d: SalesDeps) {
   return { prospect, sendNext, checkReplies, maybeReport, reset };
 }
 
+/** Network trouble, a busy site or busy models: tried again on the next run, not a bug for Claude. */
+export const isTransient = (msg: string) =>
+  /HTTP \d{3}|time(d)? ?out|abort|fetch failed|ENOTFOUND|ECONN\w+|EAI_AGAIN|socket|network|rate|limit|busy|unavailable|overloaded|model|provider|budget/i.test(msg);
+
 let refreshCurrent: (() => void) | undefined;
 /** The /sales page saved new settings: the running outreach picks them up at once (no restart). */
 export function refreshSales(): void {
@@ -323,10 +329,38 @@ export function startSales(app: App): () => void {
     apply();
     app.logger.info("sales_settings_applied", { ready: deps.waitingFor.length === 0 });
   };
+  // A real bug (the same non-network error 3 times in a row in one step) goes to Claude: saved as a report, and
+  // Claude Code on this server fixes it when Michael allowed that (IMPEX_CLAUDE_FIX=on). At most once a day.
+  const root = path.resolve(import.meta.dirname, "../..");
+  const fails: Record<string, { msg: string; count: number }> = {};
+  let lastReport = 0;
+  const reportBug = async (step: string, msg: string, stack: string) => {
+    const text = `The Saunders outreach step "${step}" (src/business/engine.ts) failed 3 times in a row with: ${msg}\n\n${stack}\n\nFind the cause and fix it; keep Michael's limits in docs/decisions/0064-saunders-outreach.md.`;
+    saveClaudeReport(app.config.dataDir, `Saunders outreach bug: ${step}`, text);
+    if (!claudeAllowed()) {
+      await app.notifier.notify(`The Saunders outreach hit a bug (${step}: ${msg.slice(0, 120)}). It's reported to Claude.`, { title: "Saunders: bug reported", kind: "message" });
+      return;
+    }
+    const r = await runClaude(root, text, { dataDir: app.config.dataDir });
+    await app.notifier.notify(`The Saunders outreach hit a bug, and Claude worked on it:\n${r.summary.slice(-600)}`, { title: "Saunders: bug fixed by Claude", kind: "message" });
+    if (r.ok && r.patch) setTimeout(() => void app.restart("Restarted on Claude's fix to the Saunders outreach."), 3000).unref();
+  };
   // One step at a time: the steps share one state file.
   let chain: Promise<unknown> = Promise.resolve();
   const run = (step: string, fn: () => Promise<unknown>) => {
-    chain = chain.then(fn).catch((e) => app.logger.warn("sales_step_failed", { step, detail: app.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 300) }));
+    chain = chain.then(async () => {
+      await fn();
+      delete fails[step];
+    }).catch((e) => {
+      const msg = app.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 300);
+      app.logger.warn("sales_step_failed", { step, detail: msg });
+      if (isTransient(msg)) return;
+      const f = (fails[step] = { msg, count: fails[step]?.msg === msg ? fails[step]!.count + 1 : 1 });
+      if (f.count >= 3 && Date.now() - lastReport > 86_400_000) {
+        lastReport = Date.now();
+        void reportBug(step, msg, e instanceof Error ? String(e.stack ?? "").slice(0, 1500) : "").catch((err) => app.logger.warn("sales_bug_report_failed", { detail: String(err).slice(0, 200) }));
+      }
+    });
   };
   const every = (min: number, step: string, fn: () => Promise<unknown>) => {
     const t = setInterval(() => run(step, fn), min * 60_000);

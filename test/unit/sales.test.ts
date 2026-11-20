@@ -312,3 +312,20 @@ test("setup page API: Michael connects the Saunders Gmail by pasting the 127.0.0
   assert.equal(changes, 2);
   if (process.platform !== "win32") assert.equal(fs.statSync(path.join(dir, "business", "settings.json")).mode & 0o777, 0o600);
 });
+
+test("tell Claude: every message is saved for Claude; fixes run only where Claude Code may run; network trouble is not a bug", async () => {
+  const { tellClaudeTool } = await import("../../src/self/claude.ts");
+  const { isTransient } = await import("../../src/business/engine.ts");
+  const dir = path.dirname(path.dirname(tmpFile()));
+  const tool = tellClaudeTool({ root: dir, dataDir: dir, restart: () => {}, canRun: () => false });
+  const ctx = { signal: new AbortController().signal } as any; // eslint-disable-line @typescript-eslint/no-explicit-any
+  assert.match(String(await tool.run({ message: "The outreach emails look great", fix: false }, ctx)), /Saved for Claude/);
+  assert.match(String(await tool.run({ message: "The report shows 0 sent but 3 went out", fix: true }, ctx)), /can't run here right now/);
+  const reports = fs.readdirSync(path.join(dir, "claude-reports"));
+  assert.equal(reports.length, 2);
+  assert.match(fs.readFileSync(path.join(dir, "claude-reports", reports.sort()[1]!), "utf8"), /# Fix request from Michael[\s\S]*0 sent but 3 went out/);
+  assert.ok(isTransient("OpenStreetMap (Overpass) answered HTTP 504"));
+  assert.ok(isTransient("fetch failed"));
+  assert.ok(!isTransient("Cannot read properties of undefined (reading 'email')"));
+  assert.ok(groupsFor("tell claude the weekly report is wrong", [{ name: "self", description: "", tools: [] }]).includes("self"));
+});

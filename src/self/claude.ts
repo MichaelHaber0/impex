@@ -79,6 +79,42 @@ export function claudeFixTool(o: { root: string; dataDir: string; restart: (note
   };
 }
 
+/** A report for Claude, kept in data/claude-reports: Claude Code here and Claude sessions on the PC read them. */
+export function saveClaudeReport(dataDir: string, title: string, text: string, now = Date.now()): string {
+  const dir = path.join(dataDir, "claude-reports");
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `${new Date(now).toISOString().replace(/[:.]/g, "-")}.md`);
+  fs.writeFileSync(file, `# ${title}\n\n${new Date(now).toISOString()}\n\n${text}\n`, "utf8");
+  return file;
+}
+
+/**
+ * "Tell Claude ..." (2026-11-19): every message is saved for Claude; a bug or a change Michael wants is also handed
+ * to Claude Code on this computer right away, which fixes it, tests it, and IMPEX restarts on the fix.
+ */
+export function tellClaudeTool(o: { root: string; dataDir: string; restart: (note: string) => unknown; canRun: () => boolean }): Tool<any> {
+  const input = z.object({
+    message: z.string().min(3).max(4000).describe("What Michael wants Claude to know or do, in his words, plus any error text or details you have."),
+    fix: z.boolean().describe("true for a bug to fix or a change to make in IMPEX now; false for a note or feedback Claude should read."),
+  }).strict();
+  return {
+    name: "tell_claude",
+    description: "Pass something on to Claude, the AI that builds IMPEX: use it whenever Michael says 'tell Claude ...', 'report this to Claude', or there is a bug in IMPEX you cannot fix yourself. The report is saved for Claude; with fix=true Claude Code starts on it now (takes minutes) and IMPEX restarts on the fix.",
+    risk: "consequential",
+    group: "self",
+    input,
+    async run(i, ctx) {
+      const file = saveClaudeReport(o.dataDir, i.fix ? "Fix request from Michael" : "Message from Michael", i.message);
+      if (!i.fix) return `Saved for Claude (${path.basename(file)}). Claude reads it in its next session.`;
+      if (!o.canRun()) return `Saved for Claude (${path.basename(file)}). Claude Code can't run here right now, so Claude picks it up in its next session.`;
+      const r = await runClaude(o.root, i.message, { signal: ctx.signal, dataDir: o.dataDir });
+      fs.appendFileSync(file, `\n## Claude Code's answer\n\n${r.summary}\n`);
+      if (r.ok && r.patch) setTimeout(() => o.restart("Restarted on Claude's fix."), 3000).unref();
+      return `${r.summary}${r.patch ? "\n\nIMPEX restarts on the fix in a moment." : "\n\nNo files were changed."}`;
+    },
+  };
+}
+
 /** IMPEX itself may use Claude Code only when Michael turns it on (IMPEX_CLAUDE_FIX=on): it spends his Claude
  *  usage. Off by default (2026-11-18): Claude Code on the server is then only for building IMPEX in a Claude session. */
 export const claudeAllowed = (): string | undefined => (process.env.IMPEX_CLAUDE_FIX === "on" ? claudeBin() : undefined);
