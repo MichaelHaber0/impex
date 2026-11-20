@@ -5,6 +5,7 @@
 //   GET  /oauth/callback?state&code        a connection's sign-in coming back (the state is the secret)
 // Everything under /v1 needs  Authorization: Bearer <IMPEX_API_TOKEN>:
 //   POST /v1/messages {text, session?, interactive?, stream?, images?, spoken?}  -> { session, reply }, or a line-per-event stream
+//   POST /v1/ask?wait=<s>&new=1   plain text in, plain text to speak out: the "Hey Siri, IMPEX" Shortcut (ADR-0065)
 //   GET  /v1/approvals            POST /v1/approvals {id, approve, remember?, all?}
 //   GET  /v1/proposals            POST /v1/proposals {id, accept}
 //   GET  /v1/state                models, budget, autonomy, voice, channels, counts
@@ -122,6 +123,7 @@ const STATIC: Record<string, { file: string; type: string }> = {
   "/manifest.webmanifest": { file: "manifest.webmanifest", type: "application/manifest+json" },
   "/sales": { file: "sales.html", type: "text/html; charset=utf-8" }, // Saunders outreach setup (ADR-0064)
   "/sales.js": { file: "sales.js", type: "text/javascript; charset=utf-8" },
+  "/siri": { file: "siri.html", type: "text/html; charset=utf-8" }, // how to set up "Hey Siri, IMPEX" (ADR-0065); holds no key
 };
 // The page loads nothing from anywhere else, and nothing but its own files may run in it.
 const CSP = "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; manifest-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'";
@@ -152,6 +154,21 @@ const page = (title: string, text: string) =>
   `<div style="text-align:center;max-width:420px;padding:24px"><h1 style="font-weight:600;font-size:22px">${title}</h1><p>${text}</p><p style="color:#77746c">You can close this tab and go back to IMPEX.</p></div>`;
 const esc = (s: string) => s.replace(/[<>&"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
+/** A reply as Siri should say it (ADR-0065): no markdown, code or web addresses, and short enough to listen to. */
+export function spokenText(s: string): string {
+  const lines = s
+    .replace(/```[\s\S]*?```/g, " ").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/https?:\/\/\S+/g, "").replace(/\*\*|__|`/g, "")
+    .split("\n").map((l) => l.replace(/^\s*(#+|[-*•]|\d+[.)])\s+/, "").replace(/\s+/g, " ").trim()).filter(Boolean)
+    .map((l) => (/[.!?:;,…]$/.test(l) ? l : `${l}.`));
+  let out = lines.join(" ");
+  if (out.length > 1200) {
+    const cut = out.slice(0, 1150);
+    const end = cut.lastIndexOf(". ");
+    out = `${end > 400 ? cut.slice(0, end + 1) : `${cut.trimEnd()}…`} The rest is in the IMPEX app.`;
+  }
+  return out || "Done.";
+}
+
 let loginFails: number[] = [];
 /** Email and password against IMPEX_LOGIN_EMAIL and IMPEX_LOGIN_HASH ("scrypt$salt$hash", base64url). */
 export function checkLogin(email: string, password: string, env: NodeJS.ProcessEnv = process.env): boolean {
@@ -180,6 +197,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
   const now = () => Date.now();
   // A wrong token is answered slowly once there have been many: guessing over a tunnel gets nowhere.
   let failures: number[] = [];
+  let siri: { id: string; at: number } | undefined; // the conversation "Hey Siri, IMPEX" talks in
 
   /** Asks in the chat window, with this server's own time limit when the caller set one. */
   const approver = (session: string, signal: AbortSignal) => {
@@ -556,6 +574,61 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         if (!a) return;
         const ok = app.approvals.answer(a.id, a.approve, a.approve ? (a.all ? "task" : a.remember ? "tool" : undefined) : undefined);
         return ok ? send(res, 200, { ok: true }) : send(res, 404, { error: "No such pending approval (already answered or timed out)." });
+      }
+      // "Hey Siri, IMPEX" (ADR-0065): a Shortcut on the iPhone works with the IMPEX app closed and the phone locked.
+      // Plain text (or JSON {text}) in, plain text to speak out. Siri gives up on a slow answer, so after `wait`
+      // seconds (default 25) IMPEX says it is on it, finishes anyway, and sends the result as a notification.
+      if (route === "/v1/ask") {
+        const say = (status: number, text: string) => {
+          res.writeHead(status, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
+          res.end(text);
+        };
+        if (!post) return say(405, "Use POST.");
+        let text: string;
+        try {
+          const raw = (await readBody(req)).toString("utf8");
+          text = /json/i.test(req.headers["content-type"] ?? "") ? String((JSON.parse(raw) as { text?: unknown }).text ?? "") : raw;
+        } catch (e) {
+          return say(e instanceof Error && e.message === "too large" ? 413 : 400, "That was too long or not readable. Try again.");
+        }
+        text = text.trim().slice(0, 20_000);
+        if (!text) return say(400, "I didn't catch that. Say IMPEX, then what you need.");
+        const waitS = Math.min(55, Math.max(0.1, Number(url.searchParams.get("wait")) || 25));
+        // Follow-ups within half an hour continue the same conversation, like talking to someone.
+        const prior = url.searchParams.get("new") ? undefined : siri && now() - siri.at < 30 * 60_000 ? app.sessions.load(siri.id) : undefined;
+        const fresh = prior ? undefined : app.orchestrator.createSession();
+        const sessionId = prior?.id ?? fresh!.id;
+        siri = { id: sessionId, at: now() };
+        const ac = new AbortController(); // a locked phone hanging up does not stop the work; Stop in the app does
+        running.set(sessionId, ac);
+        const previous = locks.get(sessionId) ?? Promise.resolve();
+        const run: Promise<Reply> = previous.catch(() => {}).then(() => {
+          const session = fresh ?? app.sessions.load(sessionId) ?? { id: sessionId, messages: [] };
+          return app.orchestrator.handle(session, text, { signal: ac.signal, spoken: true, approve: (r) => app.askMichael(r, "you asked by Siri") });
+        });
+        locks.set(sessionId, run);
+        void run.catch(() => {}).finally(() => {
+          if (running.get(sessionId) === ac) running.delete(sessionId);
+          if (locks.get(sessionId) === run) locks.delete(sessionId);
+          siri = siri?.id === sessionId ? { id: sessionId, at: now() } : siri;
+        });
+        let timer: NodeJS.Timeout | undefined;
+        const late = new Promise<"late">((r) => (timer = setTimeout(() => r("late"), waitS * 1000)));
+        try {
+          const first = await Promise.race([run, late]);
+          if (first !== "late") return say(200, spokenText(first.text));
+        } catch (e) {
+          const why = e instanceof ModelError ? app.logger.redact(e.message) : "something went wrong inside IMPEX";
+          if (!(e instanceof ModelError)) app.logger.error("siri_error", { detail: e instanceof Error ? e.message : String(e) });
+          return say(200, spokenText(`Sorry, that didn't work: ${why}`));
+        } finally {
+          clearTimeout(timer);
+        }
+        void run.then(
+          (r) => app.notifier.notify(r.text, { title: "IMPEX: done", session: sessionId, urgent: true }),
+          (e) => app.notifier.notify(`What you asked by Siri ("${text.slice(0, 80)}") did not finish: ${e instanceof Error ? app.logger.redact(e.message) : String(e)}`, { title: "IMPEX: failed", kind: "alert", session: sessionId }),
+        );
+        return say(200, "I'm working on it. I'll send you a notification when it's done.");
       }
       if (route !== "/v1/messages") return send(res, 404, { error: "Not found." });
       if (!post) return send(res, 405, { error: "Use POST." });

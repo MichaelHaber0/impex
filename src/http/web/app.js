@@ -1412,6 +1412,18 @@ async function renderView(view) {
       try { await enablePush(true); pushBtn.textContent = "Send a test"; toast("Notifications are on for this device.", 5000); } catch (e) { toast(e.message, 9000); }
     };
     page.appendChild(setting("Notifications", "IMPEX tells you on this device when it finishes something, needs your OK, or has news, even with the window closed. On iPhone, add IMPEX to your Home Screen first.", pushBtn));
+    // "Hey Siri, IMPEX" (ADR-0065): the Shortcut needs this device's key; it is copied, never put in a link.
+    const siriBtn = el("button", "btn sm", "Copy Siri key");
+    siriBtn.type = "button";
+    siriBtn.onclick = async () => {
+      try { await navigator.clipboard.writeText("Bearer " + token); toast("Copied. Paste it as the Authorization header in the IMPEX shortcut.", 7000); } catch { prompt("Copy this into the shortcut's Authorization header:", "Bearer " + token); }
+    };
+    const siriHelp = el("button", "btn sm", "How to set up");
+    siriHelp.type = "button";
+    siriHelp.onclick = () => window.open("/siri", "_blank");
+    const siriBox = el("div");
+    siriBox.append(siriBtn, " ", siriHelp);
+    page.appendChild(setting("Hey Siri, IMPEX", "Talk to IMPEX with the app closed or the phone locked: a Siri Shortcut sends what you say and speaks the answer. Long jobs arrive as a notification.", siriBox));
     const consoleBtn = el("button", "btn sm", "Open console");
     consoleBtn.type = "button";
     consoleBtn.onclick = () => window.open("/console", "impex-console", "width=1000,height=700");

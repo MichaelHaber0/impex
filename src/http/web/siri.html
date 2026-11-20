@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hey Siri, IMPEX</title>
+<style>
+  :root { color-scheme: light dark; --bg: #f5f4ef; --fg: #1f1e1c; --muted: #6f6c64; --card: #fff; --line: #e2dfd6; --accent: #0a7f8c; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #111214; --fg: #ecebe6; --muted: #a09d95; --card: #1b1c1f; --line: #2c2d31; --accent: #3cc6d4; } }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.55 system-ui, -apple-system, sans-serif; }
+  main { max-width: 640px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  h2 { font-size: 18px; margin: 28px 0 8px; }
+  p.lead { color: var(--muted); margin: 0 0 20px; }
+  ol { padding-left: 22px; }
+  li { margin: 0 0 12px; }
+  code, .k { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; font: 14px ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin: 16px 0; }
+  .note { color: var(--muted); font-size: 14px; }
+  b { color: var(--accent); font-weight: 600; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Hey Siri, IMPEX</h1>
+  <p class="lead">Talk to IMPEX with the app closed and the phone locked. About five minutes, once.</p>
+
+  <div class="card">First, in the IMPEX app: <b>Settings → Hey Siri, IMPEX → Copy Siri key</b>. That copies your key (it starts with <code>Bearer</code>). Never share it or put it in a link: it opens your IMPEX.</div>
+
+  <h2>Make the shortcut</h2>
+  <ol>
+    <li>Open the <b>Shortcuts</b> app, tap <b>+</b>, and rename the shortcut to <b>IMPEX</b>. That name is what you say to Siri.</li>
+    <li>Add the action <b>Dictate Text</b>. Tap its arrow and set <i>Stop Listening</i> to <b>After Pause</b>.</li>
+    <li>Add <b>Get Contents of URL</b>. Set the URL to <code>https://theimpex.duckdns.org/v1/ask</code>. Tap the arrow, then:
+      <ul>
+        <li><i>Method</i>: <b>POST</b></li>
+        <li><i>Headers</i>: add one. Key <code>Authorization</code>, value: paste the key you copied.</li>
+        <li><i>Request Body</i>: <b>JSON</b>. Add a <b>Text</b> field with key <code>text</code> and value the <b>Dictated Text</b> variable.</li>
+      </ul>
+    </li>
+    <li>Add <b>Speak Text</b> and set it to speak <b>Contents of URL</b>.</li>
+    <li>Tap <b>Done</b>.</li>
+  </ol>
+
+  <h2>Use it</h2>
+  <ol>
+    <li>Say <b>"Hey Siri, IMPEX"</b>, wait for the listening sound, then say what you need.</li>
+    <li>Questions asked within half an hour continue the same conversation. To start over, make a copy of the shortcut whose URL ends in <code>/v1/ask?new=1</code>.</li>
+    <li>If a job takes longer than about 25 seconds, IMPEX says it is on it and sends a notification when it is done. Turn on notifications in the IMPEX app (Settings → Notifications) to get it.</li>
+    <li>If IMPEX needs your OK for something, you get a "needs your approval" notification. Open the app to answer.</li>
+  </ol>
+
+  <h2>If it does not work</h2>
+  <ul>
+    <li>Siri does nothing while locked: Settings → Siri → turn on <b>Allow Siri When Locked</b>.</li>
+    <li>It says "Unauthorized": copy the key again and paste it over the old header value.</li>
+    <li>It says it didn't catch that: speak right after the sound; the shortcut stops listening when you pause.</li>
+  </ul>
+
+  <p class="note">The Dynamic Island needs a native iPhone app, which needs a Mac and a paid Apple developer account. Until then, IMPEX uses notifications on the lock screen.</p>
+</main>
+</body>
+</html>
