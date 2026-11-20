@@ -331,10 +331,21 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       }
 
       const auth = req.headers.authorization ?? "";
-      if (!auth.startsWith("Bearer ") || !sameToken(auth.slice(7), opts.token)) {
+      // A key pasted into a Siri Shortcut by hand may lose "Bearer", gain spaces or quotes, or come as a key header.
+      const pasted = (s: string) => s.trim().replace(/^bearer\b\s*/i, "").replace(/^["'“”‘’\s]+|["'“”‘’\s]+$/g, "");
+      const given = route === "/v1/ask" ? pasted(auth || String(req.headers["x-impex-key"] ?? "")) : auth.startsWith("Bearer ") ? auth.slice(7) : "";
+      if (!given || !sameToken(given, opts.token)) {
+        if (route === "/v1/ask") {
+          // What was wrong, without the key: Michael's Shortcut can then be fixed from the log.
+          app.logger.warn("siri_unauthorized", { header: auth ? "authorization" : req.headers["x-impex-key"] ? "x-impex-key" : "none", length: given.length, want: opts.token.length, scheme: auth.split(/\s/)[0]?.slice(0, 10) ?? "" });
+        }
         failures = failures.filter((t) => now() - t < 60_000);
         failures.push(now());
         if (failures.length > 20) await new Promise((r) => setTimeout(r, 1500));
+        if (route === "/v1/ask") {
+          res.writeHead(401, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
+          return void res.end(given ? "The key in the shortcut is wrong. Copy it again from IMPEX." : "The shortcut has no key. Add the Authorization header with your key from IMPEX.");
+        }
         return send(res, 401, { error: "Unauthorized." });
       }
       const get = req.method === "GET";

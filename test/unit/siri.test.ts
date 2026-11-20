@@ -83,3 +83,17 @@ test("the set-up page is open to anyone and holds no key", async (t) => {
   assert.equal(html.includes(TOKEN), false);
   assert.equal(/<script/i.test(html), false);
 });
+
+test("a key pasted by hand still works: without Bearer, with spaces or quotes, or as x-impex-key", async (t) => {
+  const { base } = await server([{ reply: "One." }, { reply: "Two." }, { reply: "Three." }], t);
+  const ask = (headers: Record<string, string>) => fetch(`${base}/v1/ask`, { method: "POST", headers, body: "hi" });
+  assert.equal((await ask({ authorization: TOKEN })).status, 200);
+  assert.equal((await ask({ authorization: ` bearer "${TOKEN}" ` })).status, 200);
+  assert.equal((await ask({ "x-impex-key": TOKEN })).status, 200);
+  const wrong = await ask({ authorization: "Bearer nope" });
+  assert.equal(wrong.status, 401);
+  assert.match(await wrong.text(), /key in the shortcut is wrong/);
+  assert.match(await (await ask({})).text(), /no key/);
+  // Elsewhere the API stays strict.
+  assert.equal((await fetch(`${base}/v1/state`, { headers: { authorization: TOKEN } })).status, 401);
+});
