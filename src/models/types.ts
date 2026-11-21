@@ -41,6 +41,8 @@ export interface ChatMessage {
   toolCallId?: string; // tool: which call this result answers
   isError?: boolean; // tool: the call failed
   internal?: boolean; // user: written by IMPEX itself (e.g. the verifier), not by Michael
+  /** When it was said (ISO), for the times shown in the chat. Older messages have none. */
+  at?: string;
   /** user / tool: pictures for models that can see. Never saved with the session (ADR-0020). */
   images?: ImagePart[];
 }

@@ -253,7 +253,8 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
         }
         throw e;
       });
-      session.messages.push(...r.messages); // append-only
+      const at = new Date().toISOString();
+      session.messages.push(...r.messages.map((m) => (m.at ? m : { ...m, at }))); // append-only; each with its time
       save();
       return {
         text: r.text,

@@ -834,3 +834,6 @@ body.browser-open .sidechats { right: var(--brw, 44vw); }
   body.side-open.browser-open .sidechats { right: min(var(--brw, 44vw), 38vw); width: min(var(--scw, 400px), 26vw); }
   body.side-open.browser-open .app { margin-right: calc(min(var(--brw, 44vw), 38vw) + min(var(--scw, 400px), 26vw)) !important; }
 }
+
+/* When a message was sent: small, bottom right */
+.bubble .ts { display: block; margin-top: 4px; text-align: right; font-size: 10.5px; line-height: 1; opacity: .5; white-space: nowrap; user-select: none; -webkit-user-select: none; }

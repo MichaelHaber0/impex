@@ -162,7 +162,9 @@ test("conversations can be listed and reopened: what was said, without tool traf
   const list = await get("/v1/sessions");
   assert.deepEqual(list.data.sessions.map((s: { id: string; title: string }) => [s.id, s.title]), [[sent.data.session, "what time is it?"]]);
   const one = await get(`/v1/sessions/${sent.data.session}`);
-  assert.deepEqual(one.data.messages, [{ role: "user", text: "what time is it?" }, { role: "assistant", text: "It is noon." }]);
+  // Each message comes with when it was said (shown small in the chat).
+  assert.deepEqual(one.data.messages.map((m: { role: string; text: string }) => ({ role: m.role, text: m.text })), [{ role: "user", text: "what time is it?" }, { role: "assistant", text: "It is noon." }]);
+  for (const m of one.data.messages) assert.ok(!Number.isNaN(Date.parse(m.at)), "has a time");
   assert.equal((await get("/v1/sessions/nope")).status, 404);
   assert.equal((await get("/v1/sessions/..%2F..%2Fsecret")).status, 404);
 });

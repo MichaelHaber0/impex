@@ -294,7 +294,13 @@ function showHello(show) {
   $("hello").classList.toggle("is-gone", !show);
 }
 
-function addUser(text, images) {
+/** A message's time, small: "6:42 PM". `null`: unknown (an old message), so none is shown. */
+function clockOf(at) {
+  if (at === null) return "";
+  const d = at ? new Date(at) : new Date();
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+function addUser(text, images, at) {
   showHello(false);
   const m = el("div", "msg me");
   const b = el("div", "bubble");
@@ -305,6 +311,8 @@ function addUser(text, images) {
     b.appendChild(i);
   }
   b.appendChild(document.createTextNode(text));
+  const ts = clockOf(at);
+  if (ts) b.appendChild(el("span", "ts", ts)); // bottom right of the message
   m.appendChild(b);
   msgs.appendChild(m);
   toBottom(true);
@@ -429,6 +437,7 @@ function addAssistant(opts = {}) {
       if (reply.steps && reply.steps.length) bits.push(reply.steps.length + (reply.steps.length === 1 ? " step" : " steps"));
       if (typeof reply.costUsd === "number") bits.push(reply.costUsd ? "$" + reply.costUsd.toFixed(4) : "free");
       if (typeof reply.latencyMs === "number") bits.push((reply.latencyMs / 1000).toFixed(1) + "s");
+      bits.push(clockOf());
       meta.appendChild(el("span", "", bits.join(" · ")));
       meta.appendChild(el("span", "sep"));
       meta.appendChild(iconButton("Copy", "M8 8h11v11H8zM5 16V5h11", async () => {
@@ -902,7 +911,7 @@ async function openChat(id, title) {
     S.cards.clear();
     showHello(data.messages.length === 0);
     for (const m of data.messages) {
-      if (m.role === "user") addUser(m.text);
+      if (m.role === "user") addUser(m.text, undefined, m.at || null);
       else await addAssistant({ working: false }).finish({ text: m.text }, { instant: true });
     }
     $("title").textContent = title || "";
@@ -2125,7 +2134,7 @@ if (!token) {
       if (S.busy || msgs.childElementCount) return;
       showHello(data.messages.length === 0);
       for (const m of data.messages.slice(-40)) {
-        if (m.role === "user") addUser(m.text);
+        if (m.role === "user") addUser(m.text, undefined, m.at || null);
         else await addAssistant({ working: false }).finish({ text: m.text }, { instant: true });
       }
       toBottom(true);

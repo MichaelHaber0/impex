@@ -67,6 +67,24 @@ export function pcBridgeTool(o: { token: string; fetch?: typeof globalThis.fetch
 }
 
 /** On the server: run a shell command on the server itself (ADR-0057). */
+/**
+ * IMPEX's own code is changed only through the self-edit tools (edit_code, self_check, self_restart, self_undo),
+ * which test it, check that it starts and can undo it. Twice (2026-11-20 and 2026-11-21) an edit made with sed
+ * through server_shell broke the phone app. So a shell command that writes into ~/impex/src or ~/impex/test is
+ * refused, with the way to do it instead; reading them (cat, grep, sed -n, node --check) is fine.
+ */
+export function editsOwnCode(command: string): boolean {
+  const own = /(^|[\s'"=/~])(\.\/)?((~|\$HOME|\/home\/ubuntu)\/impex\/)?(src|test)\/[\w./-]*/;
+  const parts = command.split(/&&|\|\||;|\n|\|(?!\|)/);
+  return parts.some((p) => {
+    if (!own.test(p) && !/\bcd\s+(~\/impex\/)?(src|test)\b/.test(command)) return false;
+    return /\bsed\b[^]*?\s-[a-zA-Z]*i/.test(p) || /\bperl\b[^]*?\s-[a-zA-Z]*i/.test(p) || /\btee\b/.test(p) ||
+      />{1,2}\s*["']?[\w./~$-]*(src|test)\//.test(p) || /\b(cp|mv|rm|truncate|patch|install|ln|dd|rsync|unzip)\b/.test(p) ||
+      /\btar\b[^]*?\s-?[a-zA-Z]*x/.test(p) || /\bgit\s+(checkout|apply|reset|restore|stash|merge|pull|am|cherry-pick|revert)\b/.test(p) ||
+      /\b(python3?|node)\b[^]*?\b(writeFile|open\([^)]*['"][wa])/.test(p);
+  });
+}
+
 export function serverShellTool(): Tool<any> {
   const input = z.object({
     command: z.string().min(1).max(40_000).describe("A bash command for the Oracle server (Ubuntu). IMPEX lives in ~/impex."),
@@ -74,10 +92,11 @@ export function serverShellTool(): Tool<any> {
   }).strict();
   return {
     name: "server_shell",
-    description: "Run a command on IMPEX's own cloud server (Ubuntu, always on): check its health, logs, disk, services, install tools. IMPEX lives in ~/impex. Never print or send secrets from .env.",
+    description: "Run a command on IMPEX's own cloud server (Ubuntu, always on): check its health, logs, disk, services, install tools. IMPEX lives in ~/impex. Never print or send secrets from .env. It does not edit IMPEX's own code (src/, test/): for that use claude_fix / tell_claude here (Claude makes, tests and restarts it), or edit_code with self_check on the PC.",
     risk: "consequential",
     input,
     async run(i, ctx) {
+      if (editsOwnCode(i.command)) throw new Error("server_shell does not change IMPEX's own code (src/, test/): unchecked edits broke the app twice. Here on the server, ask Claude to make the change with claude_fix (or tell_claude): it edits, runs the tests and restarts. On the PC, use edit_code, then self_check and self_restart. Reading the files here is fine.");
       const r = await runProcess("bash", ["-lc", i.command], { signal: ctx.signal, timeoutMs: (i.timeout_s ?? 300) * 1000, env: childEnv() });
       const out = `${r.stdout}${r.stderr ? `\n${r.stderr}` : ""}`.trim();
       return `exit ${r.code}\n${out.length > 6000 ? `...${out.slice(-6000)}` : out || "(no output)"}`;
