@@ -85,3 +85,25 @@ test("Michael's words about spreadsheets load the data tool", () => {
   assert.ok(hintedGroups("dedupe this spreadsheet of leads and total the revenue by city").includes("data"));
   assert.ok(hintedGroups("clean up the list in customers.csv").includes("data"));
 });
+
+test("charts: bar, line and pie of a grouped table, saved as .svg or a phone page (ADR-0072)", async () => {
+  const dir = ws();
+  fs.writeFileSync(path.join(dir, "sales.csv"), "City,Revenue\nNewark,570\nTrenton,900\nNewark,30\nCamden,-50\n");
+  const [tool] = dataTools({ workspace: dir });
+  const steps = [{ op: "group", by: ["City"], aggregates: [{ fn: "sum", column: "Revenue" }] }, { op: "sort", by: "sum of Revenue", desc: true }];
+  const out = String(await tool!.run({ file: "sales.csv", steps, chart: { type: "bar", x: "City", y: "sum of Revenue", title: "Revenue by city", save_as: "charts/revenue.html" } }, ctx));
+  assert.match(out, /Drew a bar chart of "sum of Revenue" by "City"/);
+  const page = fs.readFileSync(path.join(dir, "charts", "revenue.html"), "utf8");
+  assert.match(page, /<meta name="viewport"/);
+  assert.match(page, /<svg[\s\S]*Revenue by city/);
+  for (const s of [">900<", ">600<", ">-50<", ">Trenton<", ">Newark<", ">Camden<"]) assert.ok(page.includes(s), s);
+  assert.ok(!page.includes(">-1000<"), "the axis does not mirror the positive side for one small negative");
+  assert.equal((page.match(/<rect x=/g) ?? []).length, 3, "one bar per city");
+  await tool!.run({ file: "sales.csv", steps, chart: { type: "line", x: "City", y: "sum of Revenue", save_as: "line.svg" } }, ctx);
+  assert.match(fs.readFileSync(path.join(dir, "line.svg"), "utf8"), /^<svg[\s\S]*<polyline/);
+  await tool!.run({ file: "sales.csv", steps, chart: { type: "pie", x: "City", y: "sum of Revenue", save_as: "pie.svg" } }, ctx);
+  assert.match(fs.readFileSync(path.join(dir, "pie.svg"), "utf8"), /Trenton: 900 \(60%\)/, "pie shares of the positive values");
+  await assert.rejects(tool!.run({ file: "sales.csv", chart: { type: "bar", x: "City", y: "Profit", save_as: "x.svg" } }, ctx), /Chart columns not found/);
+  await assert.rejects(tool!.run({ file: "sales.csv", chart: { type: "bar", x: "City", y: "Revenue", save_as: "x.png" } }, ctx), /\.svg or \.html/);
+  assert.equal(tool!.riskFor!({ file: "sales.csv", chart: { type: "bar", x: "City", y: "Revenue", save_as: "x.svg" } }), "reversible");
+});

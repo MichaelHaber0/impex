@@ -8,6 +8,7 @@ import zlib from "node:zlib";
 import { z } from "zod";
 import type { Risk, Tool } from "../registry.ts";
 import { isSensitivePath } from "./pc.ts";
+import { chartPage, chartSvg } from "./chart.ts";
 
 export type Cell = string | number | null;
 export interface Table { columns: string[]; rows: Cell[][] }
@@ -366,14 +367,21 @@ export function dataTools(opts: { workspace: string }): Tool<any>[] { // eslint-
     save_as: z.string().max(500).optional().describe("Save the result: .csv, .xlsx (a real Excel file) or .json."),
     overwrite: z.boolean().optional().describe("Allow replacing an existing file at save_as."),
     show: z.number().int().min(0).max(50).optional().describe("How many rows to show (default 10)."),
+    chart: z.object({
+      type: z.enum(["bar", "line", "pie"]),
+      x: z.string().describe("The column for the labels (e.g. city, month)."),
+      y: z.string().describe('The column with the numbers (e.g. "sum of Revenue" after a group step).'),
+      title: z.string().max(100).optional(),
+      save_as: z.string().max(500).describe("Where to save it: .svg, or .html for a page that looks right on a phone (it can then be published with site_publish)."),
+    }).strict().optional().describe("Draw the result as a chart (up to 40 points; group and sort first)."),
   }).strict();
   const table: Tool<z.infer<typeof input>> = {
     name: "data_table",
     description:
       "Work with a table in a CSV, Excel (.xlsx) or JSON file: profile it (columns, types, gaps, min/average/max/total), then optionally clean, dedupe, filter, select, rename, sort, " +
-      "group with counts/sums/averages, fill blanks, join with another file, and save the result as CSV, a real Excel file or JSON. Use it for any spreadsheet or dataset question instead of reading the file as text.",
+      "group with counts/sums/averages, fill blanks, join with another file, save the result as CSV, a real Excel file or JSON, and draw it as a bar, line or pie chart (.svg or a phone-friendly .html page). Use it for any spreadsheet or dataset question instead of reading the file as text.",
     risk: "read_only",
-    riskFor: (i): Risk => (isSensitivePath(resolve(i.file)) || (i.save_as && isSensitivePath(resolve(i.save_as))) ? "consequential" : i.save_as ? "reversible" : "read_only"),
+    riskFor: (i): Risk => (isSensitivePath(resolve(i.file)) || (i.save_as && isSensitivePath(resolve(i.save_as))) || (i.chart && isSensitivePath(resolve(i.chart.save_as))) ? "consequential" : i.save_as || i.chart ? "reversible" : "read_only"),
     group: DATA_GROUP,
     input,
     async run(i) {
@@ -392,6 +400,15 @@ export function dataTools(opts: { workspace: string }): Tool<any>[] { // eslint-
         if (fs.existsSync(out) && !i.overwrite) throw new Error(`${out} already exists; set overwrite to replace it, or pick another name.`);
         saveTable(t, out);
         lines.push(`Saved ${t.rows.length} rows to ${out}.`);
+      }
+      if (i.chart) {
+        const out = resolve(i.chart.save_as);
+        if (!/\.(svg|html?)$/i.test(out)) throw new Error("Save a chart as .svg or .html.");
+        if (fs.existsSync(out) && !i.overwrite) throw new Error(`${out} already exists; set overwrite to replace it, or pick another name.`);
+        const svg = chartSvg(t, i.chart);
+        fs.mkdirSync(path.dirname(out), { recursive: true });
+        fs.writeFileSync(out, /\.html?$/i.test(out) ? chartPage(svg, i.chart.title ?? `${i.chart.y} by ${i.chart.x}`) : svg);
+        lines.push(`Drew a ${i.chart.type} chart of "${i.chart.y}" by "${i.chart.x}": ${out}`);
       }
       lines.push("", "Columns:", profile(t), "", preview(t, i.show ?? 10));
       return lines.join("\n");

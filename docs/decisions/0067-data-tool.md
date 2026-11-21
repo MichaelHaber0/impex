@@ -11,3 +11,8 @@ count/sum/avg/min/max/count_distinct, fill, join with another file, and limit. T
 and writes them, so there is no new dependency and it runs the same on the PC and the server. Reading is read-only,
 saving is reversible and never overwrites without `overwrite`, and sensitive paths ask first. Old .xls files are
 not supported (save as .xlsx).
+
+## ADR-0072: charts (2026-11-21)
+`data_table` takes a `chart` ({type: bar|line|pie, x, y, title, save_as}) and draws the result as SVG by hand,
+with no library. It is saved as .svg, or as a small .html page that scales to a phone screen and can be published with
+site_publish. Up to 40 points; group and sort first. The axis reaches below zero only as far as the data does.
