@@ -57,6 +57,7 @@ import { imageTools } from "./tools/builtin/image.ts";
 import { officeTools } from "./tools/builtin/office.ts";
 import { DATA_DESCRIPTION, DATA_GROUP, dataTools } from "./tools/builtin/data.ts";
 import { documentTools } from "./tools/builtin/docs.ts";
+import { capabilitiesTool } from "./tools/builtin/capabilities.ts";
 import { assistantTools, driveTools, googleCalendarTools, spotifyTools } from "./tools/builtin/extras.ts";
 import { githubTools } from "./tools/builtin/github.ts";
 import { powershell } from "./tools/builtin/pc.ts";
@@ -866,6 +867,18 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     onClose: (fn) => void closers.push(fn),
     close: () => closers.splice(0).forEach((c) => c()),
   };
+  // What IMPEX can do and what it needs from Michael, from its real setup (ADR-0074).
+  tools.add([capabilitiesTool(() => ({
+    groups: app.tools.groups().map((g) => ({ name: g.name, description: g.description, tools: g.tools.length })),
+    tools: app.tools.specs().length,
+    connections: app.connections.list().map((c) => ({ name: c.name, status: c.status })),
+    has: {
+      gmail: Boolean(gmail), telegram: Boolean(config.secrets.telegramToken), whatsapp: Boolean(config.secrets.whatsapp), sms: Boolean(config.secrets.twilio),
+      claude: Boolean(config.secrets.anthropicApiKey), groq: Boolean(config.secrets.groqApiKey), openai: Boolean(config.secrets.openaiApiKey), elevenlabs: Boolean(config.secrets.elevenLabsApiKey),
+      calendarFeed: Boolean(config.calendarIcs), pcControl: pcOn, browser: true, selfEdit: Boolean(journal),
+      publicServer: Boolean(process.env.IMPEX_PUBLIC_URL?.trim()), publishing: Boolean(app.tools.get("site_publish")),
+    },
+  }))]);
   tools.add(modelTools({ models: () => app.models(), providers: () => app.modelProviders(), refresh: () => app.discoverModels(), addKey: (p, k) => app.addKey(p, k), maxWaitMs: config.maxWaitMs }));
   return app;
 }

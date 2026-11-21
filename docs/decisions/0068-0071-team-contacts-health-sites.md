@@ -18,3 +18,7 @@ Date: 2026-11-21. Status: accepted. Items 3-6 of docs/capability-plan.md.
   `Content-Security-Policy: sandbox` (no allow-same-origin), so a published page can never read the IMPEX app's
   sign-in in localStorage. Nothing outside `data/sites/<name>` is served, and key/.env files are never published.
   Publishing is consequential (public).
+- **ADR-0074 capabilities** (`src/tools/builtin/capabilities.ts`). It answers "what can you do / why can't you / what do
+  you need from me" from the real setup: tool groups, connected services and sign-ins still waiting, and which
+  integrations are set up (true/false only, never a key's value). It also lists what only Michael can provide
+  (payments, video credits, a smart-home hub, Alexa setup).
