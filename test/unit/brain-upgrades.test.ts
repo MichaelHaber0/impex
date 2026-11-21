@@ -188,3 +188,35 @@ test("delegate: a sub-agent that fails is a tool error the main agent can recove
   assert.match(r.steps[0]!.output, /^Tool delegate failed: /);
   assert.equal(r.text, "The research failed; here is what I know without it.");
 });
+
+test("team: specialists work on parts at the same time with read-only tools, and a checker joins their reports (ADR-0068)", async () => {
+  const send: Tool<{ to: string }> = { name: "send_it", description: "Send.", risk: "consequential", input: z.object({ to: z.string() }).strict(), run: async () => "sent" };
+  const { app, anthropic } = testApp(
+    {
+      anthropic: [
+        { reply: "", stopReason: "tool_use", toolCalls: [{ id: "t1", name: "team", input: { goal: "Should Saunders sell bamboo sheets to NJ stores?", parts: [{ role: "researcher", task: "Find wholesale prices of bamboo sheets in the US." }, { role: "critic", task: "List the risks of selling bamboo sheets wholesale." }] } }] },
+        { reply: "REPORT-ONE: prices are $20-$35 a set (source: example.com)." },
+        { reply: "REPORT-TWO: returns and fake 'bamboo' labels are the risks." },
+        { reply: "CHECKED: worth a small trial; prices $20-$35; watch labelling claims." },
+        { reply: "Yes, start with a small trial." },
+      ],
+    },
+    {},
+    { extraTools: [send] },
+  );
+  const r = await app.orchestrator.handle(app.orchestrator.createSession(), "Use your team to decide if Saunders should sell bamboo sheets to NJ stores.");
+  assert.equal(r.text, "Yes, start with a small trial.");
+  const out = r.steps[0]!.output;
+  assert.match(out, /^Team result \(2 specialists \+ checker/);
+  assert.match(out, /CHECKED: worth a small trial/);
+  assert.match(out, /REPORT-ONE/);
+  assert.match(out, /REPORT-TWO/);
+  const systems = anthropic.calls.slice(1, 4).map((c) => c.system);
+  assert.ok(systems.some((s) => /RESEARCHER/.test(s)) && systems.some((s) => /CRITIC/.test(s)) && /CHECKER/.test(anthropic.calls[3]!.system));
+  assert.match(anthropic.calls[3]!.messages[0]!.text, /REPORT-ONE[\s\S]*REPORT-TWO|REPORT-TWO[\s\S]*REPORT-ONE/, "the checker gets every report");
+  for (const call of anthropic.calls.slice(1, 4)) {
+    const names = (call.tools ?? []).map((t) => t.name);
+    for (const forbidden of ["team", "delegate", "send_it", "remember"]) assert.ok(!names.includes(forbidden), forbidden);
+  }
+  assert.equal(app.tools.get("team")!.risk, "read_only");
+});

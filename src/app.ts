@@ -34,7 +34,7 @@ import { createSkillStore, seedSkills, skillTools, type SkillStore } from "./mem
 import { createProposalStore, type ProposalStore } from "./memory/proposals.ts";
 import { proposeSkill, worthReflecting } from "./brain/reflect.ts";
 import { createCustomTools, TOOLMAKER_DESCRIPTION, TOOLMAKER_GROUP, type CustomTools, type ScriptRunner } from "./tools/custom.ts";
-import { delegateTool } from "./brain/delegate.ts";
+import { delegateTool, teamTool } from "./brain/delegate.ts";
 import { createLogger, type Logger } from "./shared/logger.ts";
 import { createToolRegistry, type Tool, type ToolRegistry } from "./tools/registry.ts";
 import { McpClient } from "./mcp/client.ts";
@@ -624,7 +624,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   tools.describeGroup(CONNECTIONS_GROUP, CONNECTIONS_DESCRIPTION);
   tools.describeGroup(MODELS_GROUP, MODELS_DESCRIPTION);
   // The sub-agent borrows the registry's read-only tools at call time, so it is added after the registry exists.
-  tools.add([delegateTool({ router, tools, logger, tasksFile, limits: config.limits, maxTokens: config.maxTokens })]);
+  tools.add([delegateTool({ router, tools, logger, tasksFile, limits: config.limits, maxTokens: config.maxTokens }), teamTool({ router, tools, logger, tasksFile, limits: config.limits, maxTokens: config.maxTokens })]);
   const connections = createConnections({
     file: path.join(config.dataDir, "connections.json"), tools, logger, now,
     redirectUri: () => (localUrl ? `${localUrl}/oauth/callback` : undefined),
