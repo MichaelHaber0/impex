@@ -31,7 +31,7 @@ export function scheduleTools(schedule: Schedule): Tool<any>[] {
     name: "schedule_task",
     description:
       "Schedule a task for IMPEX to run on its own later (once or repeating); the result is sent to Michael on his phone and in the IMPEX window. " +
-      "Use it for reminders, recurring reports, and with quiet=true for watches (\"tell me when ...\"). Michael is asked to approve each new schedule.",
+      "Use it for reminders and recurring reports. For \"tell me when / if / whenever / as soon as X\" about a web page or price changing, a feed or site posting something new, an email arriving, or a site going down: ALWAYS use trigger (checked free by code, no time needed); quiet=true watches are only for things no trigger can see. Michael is asked to approve each new schedule.",
     risk: "reversible", // not granted: creating future autonomous work always asks
     input,
     async run({ objective, at, repeat = "none", every_minutes, quiet, cron, trigger }, ctx) {
@@ -47,7 +47,7 @@ export function scheduleTools(schedule: Schedule): Tool<any>[] {
         return `Set up [${job.id}]: ${describeTrigger(t)}, checked every ${minutes} minutes, ${t.notifyOnly ? "I tell Michael" : `I then: ${objective}`}. The first check only takes a baseline.`;
       }
       if (cron) parseCron(cron); // a bad schedule is refused now, with the reason
-      if (!at && !cron) throw new Error("Give a time (at) or a cron schedule.");
+      if (!at && !cron) throw new Error("Give a time (at) or a cron schedule, or a trigger for \"when X happens\" (a page change, a new feed item, an email, a site going down).");
       const when = at ? Date.parse(at) : nextCron(cron!, ctx.now());
       if (Number.isNaN(when) || (at && !/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(at))) throw new Error(`Not a valid ISO 8601 time: ${at}`);
       const repeating = repeat !== "none" || every_minutes !== undefined || Boolean(cron);
