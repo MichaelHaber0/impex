@@ -56,7 +56,7 @@ import { LIBRARY_DESCRIPTION, LIBRARY_GROUP, libraryTools } from "./tools/builti
 import { imageTools } from "./tools/builtin/image.ts";
 import { officeTools } from "./tools/builtin/office.ts";
 import { DATA_DESCRIPTION, DATA_GROUP, dataTools } from "./tools/builtin/data.ts";
-import { documentTools } from "./tools/builtin/docs.ts";
+import { documentTools, transcribeTool } from "./tools/builtin/docs.ts";
 import { capabilitiesTool } from "./tools/builtin/capabilities.ts";
 import { assistantTools, driveTools, googleCalendarTools, spotifyTools } from "./tools/builtin/extras.ts";
 import { githubTools } from "./tools/builtin/github.ts";
@@ -766,6 +766,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     : ownBrowser;
   const closers: Array<() => void> = [() => connections.close(), () => browser.close()];
   // Documents (ADR-0073): Word and web pages by code; PDFs printed by IMPEX's own Chrome.
+  tools.add([transcribeTool({ workspace: path.resolve("workspace"), transcribe: (a, m, s) => voice.transcribe(a, m, s), can: () => voice.canTranscribe() })]);
   tools.add(documentTools({ workspace: path.resolve("workspace"), ...(ownBrowser.printPdf ? { printPdf: (html: string) => ownBrowser.printPdf!(html) } : {}) }));
   const app: App = {
     config, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, goals, tools, modelPlan, grants,

@@ -65,3 +65,19 @@ test("write_document: .docx, .html, and .pdf through the browser; refuses other 
   const [noPdf] = documentTools({ workspace: dir });
   await assert.rejects(noPdf!.run({ path: "y.pdf", content: MD }, ctx), /save as \.docx or \.html/);
 });
+
+test("transcribe_audio: recordings written down with the voice speech-to-text, saved if asked (ADR-0075)", async () => {
+  const { transcribeTool } = await import("../../src/tools/builtin/docs.ts");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-audio-"));
+  fs.writeFileSync(path.join(dir, "memo.m4a"), Buffer.from("fake audio"));
+  fs.writeFileSync(path.join(dir, "notes.docx"), "x");
+  let got = "";
+  const tool = transcribeTool({ workspace: dir, can: () => true, transcribe: async (_a, mime) => { got = mime; return "Call Dana about the bamboo order on Monday."; } });
+  const ctx = { signal: new AbortController().signal } as never;
+  assert.match(String(await tool.run({ path: "memo.m4a", save_as: "memo.txt" }, ctx)), /^Call Dana about the bamboo order on Monday\.\n\n\(Saved to /);
+  assert.equal(got, "audio/mp4");
+  assert.equal(fs.readFileSync(path.join(dir, "memo.txt"), "utf8"), "Call Dana about the bamboo order on Monday.\n");
+  await assert.rejects(tool.run({ path: "notes.docx" }, ctx), /Not a recording/);
+  const off = transcribeTool({ workspace: dir, can: () => false, transcribe: async () => "" });
+  await assert.rejects(off.run({ path: "memo.m4a" }, ctx), /GROQ_API_KEY/);
+});

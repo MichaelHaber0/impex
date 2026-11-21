@@ -63,3 +63,20 @@ Needs Michael (🔑):
 - It never moves money.
 - It never solves robot checks.
 - Its own code changes always pass its tests first, and they roll back if a start fails.
+
+## Built after the plan (2026-11-21)
+- **Charts** (ADR-0072): `data_table` draws bar, line and pie charts as SVG or a phone page.
+- **Documents** (ADR-0073): `write_document` makes real Word files, PDFs (printed by IMPEX's own Chrome) and web pages.
+- **Recordings** (ADR-0075): `transcribe_audio` writes down voice memos, calls and meetings.
+- **Capability self-check** (ADR-0074): `capabilities` answers "what can you do / what do you need from me" from
+  the real setup.
+- **Message times**: each message shows when it was sent (bottom right).
+- **Safety for self-edits**: a test checks that the app's pages hang together, and it runs before any self-restart
+  and nightly. `server_shell` no longer edits IMPEX's own code (two sed edits had broken the phone app); changes go
+  through claude_fix / tell_claude on the server or edit_code + self_check on the PC.
+
+Still needs Michael (🔑):
+- A payments or accounting connection.
+- Video credits.
+- A smart-home hub.
+- The Alexa skill setup.

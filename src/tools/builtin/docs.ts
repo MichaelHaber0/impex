@@ -184,3 +184,31 @@ export function documentTools(opts: { workspace: string; printPdf?: (html: strin
   };
   return [write];
 }
+
+// ---------------------------------------------------------------- recordings (ADR-0075)
+const AUDIO: Record<string, string> = { ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".mp4": "audio/mp4", ".wav": "audio/wav", ".ogg": "audio/ogg", ".oga": "audio/ogg", ".opus": "audio/ogg", ".webm": "audio/webm", ".flac": "audio/flac" };
+
+/** A recording (a voice memo, a call, a meeting) written down with the same speech-to-text as voice chat. */
+export function transcribeTool(o: { workspace: string; transcribe: (audio: Buffer, mime: string, signal?: AbortSignal) => Promise<string>; can: () => boolean }): Tool<{ path: string; save_as?: string | undefined }> {
+  const resolve = (f: string) => path.resolve(o.workspace, f);
+  return {
+    name: "transcribe_audio",
+    description: "Write down what is said in a recording (mp3, m4a, wav, ogg, webm, flac; up to 24 MB, about 25 minutes): a voice memo, a call, a meeting. Then summarise it or act on it. save_as keeps the text in a file.",
+    risk: "read_only",
+    riskFor: (i): Risk => (isSensitivePath(resolve(i.path)) ? "consequential" : i.save_as ? "reversible" : "read_only"),
+    group: DATA_GROUP,
+    untrustedOutput: true,
+    input: z.object({ path: z.string().min(1).max(500), save_as: z.string().max(500).optional().describe("A .txt or .md file for the text.") }).strict(),
+    async run(i, ctx) {
+      if (!o.can()) throw new Error("Speech-to-text is not set up here (it needs GROQ_API_KEY).");
+      const file = resolve(i.path);
+      const mime = AUDIO[path.extname(file).toLowerCase()];
+      if (!mime) throw new Error(`Not a recording I can read: ${path.extname(file) || "no extension"}. Use mp3, m4a, wav, ogg, webm or flac.`);
+      const size = fs.statSync(file).size;
+      if (size > 24 * 1024 * 1024) throw new Error(`That recording is ${(size / 1e6).toFixed(0)} MB; the limit is 24 MB (about 25 minutes). Split it first.`);
+      const text = (await o.transcribe(fs.readFileSync(file), mime, ctx.signal)).trim();
+      if (i.save_as) { const out = resolve(i.save_as); fs.mkdirSync(path.dirname(out), { recursive: true }); fs.writeFileSync(out, text + "\n"); }
+      return text ? `${text.length > 20_000 ? `${text.slice(0, 20_000)}\n[cut]` : text}${i.save_as ? `\n\n(Saved to ${resolve(i.save_as)}.)` : ""}` : "No speech was found in that recording.";
+    },
+  };
+}
