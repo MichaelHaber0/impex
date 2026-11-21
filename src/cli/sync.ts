@@ -9,6 +9,7 @@ const FILES = [
   { name: "memory.json", list: "items", key: "id" },
   { name: "skills.json", list: "skills", key: "name" },
   { name: "insights.json", list: "insights", key: "id" },
+  { name: "contacts.json", list: "contacts", key: "id" }, // ADR-0069
 ] as const;
 
 export interface SyncTarget {

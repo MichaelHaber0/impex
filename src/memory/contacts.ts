@@ -1,0 +1,245 @@
+// Relationship memory (ADR-0069): the people and companies in Michael's life and business, how they connect,
+// what was said and when. One file (data/contacts.json), synced with the server like notes and skills, so IMPEX
+// knows who someone is wherever Michael talks to it. Before writing to anyone IMPEX looks them up; after, it notes it.
+import fs from "node:fs";
+import path from "node:path";
+import { randomBytes } from "node:crypto";
+import { z } from "zod";
+import type { Tool } from "../tools/registry.ts";
+
+export interface Contact {
+  id: string;
+  name: string;
+  kind: "person" | "company";
+  emails: string[];
+  phones: string[];
+  company?: string;
+  role?: string;
+  tags: string[];
+  notes: Array<{ at: string; text: string }>;
+  links: Array<{ id: string; relation: string }>;
+  lastContact?: { at: string; how: string; about: string };
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ContactInput {
+  name: string;
+  kind?: "person" | "company";
+  emails?: string[];
+  phones?: string[];
+  company?: string;
+  role?: string;
+  tags?: string[];
+  note?: string;
+}
+
+export interface ContactStore {
+  list(): Contact[];
+  /** By id, email, or name (exact, then partial). */
+  resolve(who: string): Contact | undefined;
+  find(query: string, limit?: number): Contact[];
+  upsert(input: ContactInput): { contact: Contact; created: boolean };
+  note(id: string, text: string, contact?: { how: string; about: string }): Contact;
+  link(a: string, b: string, relation: string): void;
+  remove(id: string): boolean;
+}
+
+export const CONTACTS_GROUP = "contacts";
+export const CONTACTS_DESCRIPTION = "people and companies Michael deals with: who they are, emails and phones, how they connect, notes and the last contact";
+
+const NOTES_MAX = 40;
+const low = (s: string) => s.trim().toLowerCase();
+/** Each value once (case and spaces ignored), in the form first seen. */
+const uniq = (xs: string[]) => { const m = new Map<string, string>(); for (const x of xs.map((v) => v.trim()).filter(Boolean)) if (!m.has(low(x))) m.set(low(x), x); return [...m.values()]; };
+
+export function createContactStore(file: string, now: () => number = Date.now): ContactStore {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  let contacts: Contact[] = [];
+  try {
+    if (fs.existsSync(file)) {
+      const d = JSON.parse(fs.readFileSync(file, "utf8")) as { contacts?: Contact[] };
+      if (Array.isArray(d.contacts)) contacts = d.contacts.filter((c) => c && typeof c.name === "string" && typeof c.id === "string");
+    }
+  } catch {
+    fs.renameSync(file, `${file}.corrupt-${now()}`);
+  }
+  const save = () => { fs.writeFileSync(`${file}.tmp`, JSON.stringify({ contacts }, null, 1)); fs.renameSync(`${file}.tmp`, file); };
+  const stamp = () => new Date(now()).toISOString();
+  const touch = (c: Contact) => { c.updatedAt = stamp(); };
+
+  const store: ContactStore = {
+    list: () => [...contacts].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    resolve(who) {
+      const w = low(who);
+      return contacts.find((c) => c.id === who.trim())
+        ?? contacts.find((c) => c.emails.some((e) => low(e) === w))
+        ?? contacts.find((c) => low(c.name) === w)
+        ?? (w.length >= 3 ? contacts.find((c) => low(c.name).includes(w)) : undefined);
+    },
+    find(query, limit = 10) {
+      const words = low(query).split(/\s+/).filter((x) => x.length > 1);
+      const score = (c: Contact) => {
+        const name = low(c.name), hay = low([c.name, c.company ?? "", c.role ?? "", ...c.emails, ...c.phones, ...c.tags, ...c.notes.map((n) => n.text), c.lastContact?.about ?? ""].join(" "));
+        let s = 0;
+        for (const w of words) {
+          if (c.emails.some((e) => low(e) === w)) s += 10;
+          if (name === w) s += 8; else if (name.includes(w)) s += 4;
+          if (hay.includes(w)) s += 1;
+        }
+        return s;
+      };
+      return contacts.map((c) => [c, score(c)] as const).filter(([, s]) => s > 0).sort((a, b) => b[1] - a[1] || b[0].updatedAt.localeCompare(a[0].updatedAt)).slice(0, limit).map(([c]) => c);
+    },
+    upsert(i) {
+      const kind = i.kind ?? "person";
+      const existing = (i.emails ?? []).map((e) => contacts.find((c) => c.emails.some((x) => low(x) === low(e)))).find(Boolean)
+        ?? contacts.find((c) => low(c.name) === low(i.name) && c.kind === kind);
+      const c: Contact = existing ?? { id: `c_${randomBytes(4).toString("hex")}`, name: i.name.trim(), kind, emails: [], phones: [], tags: [], notes: [], links: [], createdAt: stamp(), updatedAt: stamp() };
+      c.name = i.name.trim() || c.name;
+      c.emails = uniq([...c.emails, ...(i.emails ?? [])]);
+      c.phones = uniq([...c.phones, ...(i.phones ?? [])]);
+      c.tags = uniq([...c.tags, ...(i.tags ?? [])]);
+      if (i.company) c.company = i.company.trim();
+      if (i.role) c.role = i.role.trim();
+      if (i.note) c.notes = [...c.notes, { at: stamp(), text: i.note.trim() }].slice(-NOTES_MAX);
+      touch(c);
+      if (!existing) contacts.push(c);
+      // A person's company is a contact too, linked both ways.
+      if (c.kind === "person" && c.company) {
+        let co = contacts.find((x) => x.kind === "company" && low(x.name) === low(c.company!));
+        if (!co) { co = { id: `c_${randomBytes(4).toString("hex")}`, name: c.company, kind: "company", emails: [], phones: [], tags: [], notes: [], links: [], createdAt: stamp(), updatedAt: stamp() }; contacts.push(co); }
+        if (!c.links.some((l) => l.id === co!.id)) c.links.push({ id: co.id, relation: c.role ? `${c.role} at` : "works at" });
+        if (!co.links.some((l) => l.id === c.id)) { co.links.push({ id: c.id, relation: c.role ?? "person there" }); touch(co); }
+      }
+      save();
+      return { contact: c, created: !existing };
+    },
+    note(id, text, contact) {
+      const c = contacts.find((x) => x.id === id);
+      if (!c) throw new Error(`No contact ${id}.`);
+      c.notes = [...c.notes, { at: stamp(), text: text.trim() }].slice(-NOTES_MAX);
+      if (contact) c.lastContact = { at: stamp(), how: contact.how, about: contact.about };
+      touch(c);
+      save();
+      return c;
+    },
+    link(a, b, relation) {
+      const x = contacts.find((c) => c.id === a), y = contacts.find((c) => c.id === b);
+      if (!x || !y) throw new Error("Both contacts must exist.");
+      x.links = [...x.links.filter((l) => l.id !== b), { id: b, relation }];
+      touch(x);
+      if (!y.links.some((l) => l.id === a)) { y.links.push({ id: a, relation: `(${relation}) of` }); touch(y); }
+      save();
+    },
+    remove(id) {
+      const before = contacts.length;
+      contacts = contacts.filter((c) => c.id !== id);
+      for (const c of contacts) c.links = c.links.filter((l) => l.id !== id);
+      if (contacts.length === before) return false;
+      save();
+      return true;
+    },
+  };
+  return store;
+}
+
+/** One contact, for the model: who, how to reach, links by name, the last contact and the latest notes. */
+export function describeContact(c: Contact, all: Contact[]): string {
+  const name = (id: string) => all.find((x) => x.id === id)?.name ?? id;
+  return [
+    `[${c.id}] ${c.name} (${c.kind}${c.role ? `, ${c.role}` : ""}${c.company && c.kind === "person" ? ` at ${c.company}` : ""})`,
+    c.emails.length || c.phones.length ? `  reach: ${[...c.emails, ...c.phones].join(", ")}` : "",
+    c.tags.length ? `  tags: ${c.tags.join(", ")}` : "",
+    c.links.length ? `  links: ${c.links.map((l) => `${l.relation} ${name(l.id)}`).join("; ")}` : "",
+    c.lastContact ? `  last contact: ${c.lastContact.at.slice(0, 10)} by ${c.lastContact.how}: ${c.lastContact.about}` : "",
+    ...c.notes.slice(-3).map((n) => `  note ${n.at.slice(0, 10)}: ${n.text}`),
+  ].filter(Boolean).join("\n");
+}
+
+export function contactTools(store: ContactStore): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
+  const who = z.string().min(1).max(200).describe("An id like c_1a2b3c4d, an email, or a name.");
+  const must = (w: string) => { const c = store.resolve(w); if (!c) throw new Error(`No contact matches "${w}". Use contact_find, or contact_save to add them.`); return c; };
+
+  const saveInput = z.object({
+    name: z.string().min(1).max(150),
+    kind: z.enum(["person", "company"]).optional(),
+    emails: z.array(z.string().max(200)).max(10).optional(),
+    phones: z.array(z.string().max(50)).max(10).optional(),
+    company: z.string().max(150).optional().describe("A person's company (it becomes a linked company contact)."),
+    role: z.string().max(100).optional(),
+    tags: z.array(z.string().max(40)).max(20).optional().describe("e.g. customer, supplier, lead, family, Saunders"),
+    note: z.string().max(1000).optional(),
+  }).strict();
+  const save: Tool<z.infer<typeof saveInput>> = {
+    name: "contact_save",
+    description: "Add a person or company to Michael's contacts, or update one (matched by email, else by name): emails, phones, company, role, tags, a note. A person's company is linked automatically. Never store passwords or card numbers.",
+    risk: "reversible",
+    group: CONTACTS_GROUP,
+    input: saveInput,
+    async run(i) {
+      const { contact, created } = store.upsert(i);
+      return `${created ? "Added" : "Updated"}:\n${describeContact(contact, store.list())}`;
+    },
+  };
+
+  const findInput = z.object({ query: z.string().min(1).max(200).describe("A name, email, company, tag or anything in their notes.") }).strict();
+  const find: Tool<z.infer<typeof findInput>> = {
+    name: "contact_find",
+    description: "Look up people and companies Michael knows: who they are, how to reach them, how they connect, notes and the last contact. Look someone up before writing to them or talking about them.",
+    risk: "read_only",
+    group: CONTACTS_GROUP,
+    input: findInput,
+    async run({ query }) {
+      const all = store.list();
+      const hits = store.find(query, 8);
+      return hits.length ? hits.map((c) => describeContact(c, all)).join("\n\n") : `No contact matches "${query}" (${all.length} contacts saved).`;
+    },
+  };
+
+  const noteInput = z.object({
+    who,
+    note: z.string().min(1).max(1000),
+    contacted_by: z.string().max(40).optional().describe("Set when this records being in touch: email, call, text, meeting."),
+  }).strict();
+  const note: Tool<z.infer<typeof noteInput>> = {
+    name: "contact_note",
+    description: "Add a dated note to a contact; with contacted_by it also records the last contact (e.g. after emailing them).",
+    risk: "reversible",
+    group: CONTACTS_GROUP,
+    input: noteInput,
+    async run({ who: w, note: text, contacted_by }) {
+      const c = store.note(must(w).id, text, contacted_by ? { how: contacted_by, about: text.slice(0, 200) } : undefined);
+      return `Noted on ${c.name}.`;
+    },
+  };
+
+  const linkInput = z.object({ a: who, b: who, relation: z.string().min(2).max(80).describe('How a relates to b, e.g. "buyer at", "supplier of", "partner of", "brother of".') }).strict();
+  const link: Tool<z.infer<typeof linkInput>> = {
+    name: "contact_link",
+    description: "Record how two contacts are connected (a is <relation> b).",
+    risk: "reversible",
+    group: CONTACTS_GROUP,
+    input: linkInput,
+    async run({ a, b, relation }) {
+      const x = must(a), y = must(b);
+      store.link(x.id, y.id, relation);
+      return `${x.name} is ${relation} ${y.name}.`;
+    },
+  };
+
+  const forgetInput = z.object({ who }).strict();
+  const forget: Tool<z.infer<typeof forgetInput>> = {
+    name: "contact_forget",
+    description: "Delete a contact.",
+    risk: "reversible",
+    group: CONTACTS_GROUP,
+    input: forgetInput,
+    async run({ who: w }) {
+      const c = must(w);
+      store.remove(c.id);
+      return `Deleted ${c.name}.`;
+    },
+  };
+  return [save, find, note, link, forget];
+}
