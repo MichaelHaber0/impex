@@ -37,6 +37,8 @@ import { proposeSkill, worthReflecting } from "./brain/reflect.ts";
 import { createCustomTools, TOOLMAKER_DESCRIPTION, TOOLMAKER_GROUP, type CustomTools, type ScriptRunner } from "./tools/custom.ts";
 import { delegateTool, teamTool } from "./brain/delegate.ts";
 import { healthTool } from "./automations/health.ts";
+import { sitesTools } from "./http/sites.ts";
+import { syncTarget } from "./cli/sync.ts";
 import { createLogger, type Logger } from "./shared/logger.ts";
 import { createToolRegistry, type Tool, type ToolRegistry } from "./tools/registry.ts";
 import { McpClient } from "./mcp/client.ts";
@@ -629,6 +631,16 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   tools.describeGroup(MODELS_GROUP, MODELS_DESCRIPTION);
   // The sub-agent borrows the registry's read-only tools at call time, so it is added after the registry exists.
   tools.add([healthTool({ config })]);
+  // Publishing websites (ADR-0071): on the server they are served from data/sites; from the PC they are sent there.
+  {
+    const onServer = Boolean(process.env.IMPEX_PUBLIC_URL?.trim());
+    const remote = onServer ? undefined : syncTarget();
+    if (onServer || remote) tools.add(sitesTools({
+      sitesDir: path.join(config.dataDir, "sites"), workspace: path.resolve("workspace"),
+      publicUrl: process.env.IMPEX_PUBLIC_URL?.trim() || process.env.IMPEX_SITES_URL?.trim() || "https://theimpex.duckdns.org",
+      ...(remote ? { remote } : {}),
+    }));
+  }
   tools.add([delegateTool({ router, tools, logger, tasksFile, limits: config.limits, maxTokens: config.maxTokens }), teamTool({ router, tools, logger, tasksFile, limits: config.limits, maxTokens: config.maxTokens })]);
   const connections = createConnections({
     file: path.join(config.dataDir, "connections.json"), tools, logger, now,

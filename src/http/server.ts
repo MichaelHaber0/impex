@@ -34,6 +34,7 @@ import { ModelError, PROVIDER_NAMES, type Reply } from "../orchestrator.ts";
 import { describeRepeat } from "../scheduler/store.ts";
 import { MAX_SPEAK_CHARS, VoiceError } from "../voice/voice.ts";
 import { AUTONOMY_LEVELS } from "../governor.ts";
+import { serveSite } from "./sites.ts";
 
 export interface HttpServer {
   port: number;
@@ -302,6 +303,11 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       const url = new URL(req.url ?? "/", "http://localhost");
       const route = url.pathname;
       if (req.method === "GET" && route === "/health") return send(res, 200, { ok: true, providers: app.providers });
+      // Websites IMPEX published (ADR-0071): public, sandboxed, no sign-in.
+      if ((req.method === "GET" || req.method === "HEAD") && route.startsWith("/sites/")) {
+        if (serveSite(path.join(app.config.dataDir, "sites"), route, res)) return;
+        return send(res, 404, { error: "No such page." });
+      }
       const file = req.method === "GET" ? files.get(route) : undefined;
       if (file) {
         res.writeHead(200, { "content-type": file.type, "cache-control": "no-store", "x-frame-options": "DENY", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff", "content-security-policy": CSP });
