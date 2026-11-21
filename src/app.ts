@@ -56,6 +56,7 @@ import { LIBRARY_DESCRIPTION, LIBRARY_GROUP, libraryTools } from "./tools/builti
 import { imageTools } from "./tools/builtin/image.ts";
 import { officeTools } from "./tools/builtin/office.ts";
 import { DATA_DESCRIPTION, DATA_GROUP, dataTools } from "./tools/builtin/data.ts";
+import { documentTools } from "./tools/builtin/docs.ts";
 import { assistantTools, driveTools, googleCalendarTools, spotifyTools } from "./tools/builtin/extras.ts";
 import { githubTools } from "./tools/builtin/github.ts";
 import { powershell } from "./tools/builtin/pc.ts";
@@ -763,6 +764,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ? preferRemote(ownBrowser, { base: `http://127.0.0.1:${BRIDGE_PORT}`, token: pcToken, ...(overrides.fetch ? { fetch: overrides.fetch } : {}) })
     : ownBrowser;
   const closers: Array<() => void> = [() => connections.close(), () => browser.close()];
+  // Documents (ADR-0073): Word and web pages by code; PDFs printed by IMPEX's own Chrome.
+  tools.add(documentTools({ workspace: path.resolve("workspace"), ...(ownBrowser.printPdf ? { printPdf: (html: string) => ownBrowser.printPdf!(html) } : {}) }));
   const app: App = {
     config, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, goals, tools, modelPlan, grants,
     get providers() { return registry.ids(); }, inbox, notifier, prompts, lists, webPush, ...(gmail ? { googleToken: (signal?: AbortSignal) => gmail.token(signal) } : {}), approvals, askMichael, settings, autonomy, voice, browser, connections,

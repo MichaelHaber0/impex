@@ -1,0 +1,186 @@
+// Documents (ADR-0073): IMPEX writes Word (.docx), PDF and web (.html) documents itself, from simple Markdown:
+// # headings, paragraphs, - bullets, 1. numbered lists, | tables |, **bold**, *italic*, `code`, [links](url), ---.
+// Word files are zip archives of XML made with Node's own zlib (no dependency, opens in Word and Google Docs);
+// a PDF is the same document printed by IMPEX's own Chrome.
+import fs from "node:fs";
+import path from "node:path";
+import { z } from "zod";
+import type { Risk, Tool } from "../registry.ts";
+import { zip } from "./data.ts";
+import { isSensitivePath } from "./pc.ts";
+import { DATA_GROUP } from "./data.ts";
+
+export type Block =
+  | { kind: "heading"; level: 1 | 2 | 3; text: string }
+  | { kind: "para"; text: string }
+  | { kind: "list"; ordered: boolean; items: string[] }
+  | { kind: "table"; rows: string[][] }
+  | { kind: "rule" };
+
+export function parseMarkdown(md: string): Block[] {
+  const lines = md.replace(/\r\n?/g, "\n").split("\n");
+  const out: Block[] = [];
+  let para: string[] = [];
+  const flush = () => { if (para.length) { out.push({ kind: "para", text: para.join(" ") }); para = []; } };
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i]!;
+    const t = l.trim();
+    if (!t) { flush(); continue; }
+    const h = /^(#{1,3})\s+(.*)$/.exec(t);
+    if (h) { flush(); out.push({ kind: "heading", level: h[1]!.length as 1 | 2 | 3, text: h[2]! }); continue; }
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(t)) { flush(); out.push({ kind: "rule" }); continue; }
+    if (/^\|.*\|$/.test(t)) {
+      flush();
+      const rows: string[][] = [];
+      for (; i < lines.length && /^\|.*\|$/.test(lines[i]!.trim()); i++) {
+        const cells = lines[i]!.trim().slice(1, -1).split("|").map((c) => c.trim());
+        if (cells.every((c) => /^:?-{2,}:?$/.test(c))) continue; // the |---| line
+        rows.push(cells);
+      }
+      i--;
+      out.push({ kind: "table", rows });
+      continue;
+    }
+    const b = /^[-*•]\s+(.*)$/.exec(t), n = /^\d+[.)]\s+(.*)$/.exec(t);
+    if (b || n) {
+      flush();
+      const ordered = Boolean(n);
+      const items: string[] = [];
+      for (; i < lines.length; i++) {
+        const m = (ordered ? /^\s*\d+[.)]\s+(.*)$/ : /^\s*[-*•]\s+(.*)$/).exec(lines[i]!);
+        if (!m) break;
+        items.push(m[1]!);
+      }
+      i--;
+      out.push({ kind: "list", ordered, items });
+      continue;
+    }
+    para.push(t);
+  }
+  flush();
+  return out;
+}
+
+interface Run { text: string; bold?: boolean; italic?: boolean; code?: boolean; link?: string }
+/** **bold**, *italic*, `code` and [text](url) inside a line. */
+export function runs(text: string): Run[] {
+  const out: Run[] = [];
+  const re = /\*\*([^*]+)\*\*|\*([^*]+)\*|`([^`]+)`|\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g;
+  let last = 0;
+  for (const m of text.matchAll(re)) {
+    if (m.index! > last) out.push({ text: text.slice(last, m.index) });
+    if (m[1]) out.push({ text: m[1], bold: true });
+    else if (m[2]) out.push({ text: m[2], italic: true });
+    else if (m[3]) out.push({ text: m[3], code: true });
+    else out.push({ text: m[4]!, link: m[5]! });
+    last = m.index! + m[0].length;
+  }
+  if (last < text.length) out.push({ text: text.slice(last) });
+  return out;
+}
+
+const x = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "");
+
+// ---------------------------------------------------------------- HTML (and so PDF)
+export function toHtml(blocks: Block[], title: string): string {
+  const inline = (s: string) => runs(s).map((r) => {
+    const t = x(r.text);
+    if (r.link) return `<a href="${x(r.link)}">${t}</a>`;
+    if (r.bold) return `<strong>${t}</strong>`;
+    if (r.italic) return `<em>${t}</em>`;
+    if (r.code) return `<code>${t}</code>`;
+    return t;
+  }).join("");
+  const body = blocks.map((b) => {
+    switch (b.kind) {
+      case "heading": return `<h${b.level}>${inline(b.text)}</h${b.level}>`;
+      case "para": return `<p>${inline(b.text)}</p>`;
+      case "rule": return "<hr>";
+      case "list": return `<${b.ordered ? "ol" : "ul"}>${b.items.map((i) => `<li>${inline(i)}</li>`).join("")}</${b.ordered ? "ol" : "ul"}>`;
+      case "table": return `<table>${b.rows.map((r, i) => `<tr>${r.map((c) => (i === 0 ? `<th>${inline(c)}</th>` : `<td>${inline(c)}</td>`)).join("")}</tr>`).join("")}</table>`;
+    }
+  }).join("\n");
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${x(title)}</title><style>
+@page{size:Letter;margin:0.6in}body{font-family:Georgia,'Times New Roman',serif;color:#111827;line-height:1.55;max-width:760px;margin:24px auto;padding:0 16px;font-size:12pt}
+h1,h2,h3{font-family:Helvetica,Arial,sans-serif;line-height:1.25;color:#0f172a}h1{font-size:22pt;margin:0 0 12px}h2{font-size:15pt;margin:22px 0 8px}h3{font-size:12.5pt;margin:18px 0 6px}
+table{border-collapse:collapse;width:100%;margin:12px 0;font-size:10.5pt}th,td{border:1px solid #cbd5e1;padding:6px 8px;text-align:left;vertical-align:top}th{background:#f1f5f9}
+code{font-family:Consolas,monospace;background:#f1f5f9;padding:0 3px;border-radius:3px}hr{border:0;border-top:1px solid #cbd5e1;margin:18px 0}a{color:#1d4ed8}
+</style></head><body>
+${body}
+</body></html>`;
+}
+
+// ---------------------------------------------------------------- Word
+export function toDocx(blocks: Block[], title: string): Buffer {
+  const links: string[] = [];
+  const run = (r: Run, extra = "") => {
+    const props = `${r.bold ? "<w:b/>" : ""}${r.italic ? "<w:i/>" : ""}${r.code ? '<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas"/>' : ""}${r.link ? '<w:color w:val="1D4ED8"/><w:u w:val="single"/>' : ""}${extra}`;
+    const t = `<w:r>${props ? `<w:rPr>${props}</w:rPr>` : ""}<w:t xml:space="preserve">${x(r.text)}</w:t></w:r>`;
+    if (!r.link) return t;
+    links.push(r.link);
+    return `<w:hyperlink r:id="rIdL${links.length}">${t}</w:hyperlink>`;
+  };
+  const para = (text: string, style?: string, prefix = "") => `<w:p>${style ? `<w:pPr><w:pStyle w:val="${style}"/></w:pPr>` : ""}${prefix ? run({ text: prefix }) : ""}${runs(text).map((r) => run(r)).join("")}</w:p>`;
+  const body = blocks.map((b) => {
+    switch (b.kind) {
+      case "heading": return para(b.text, `Heading${b.level}`);
+      case "para": return para(b.text);
+      case "rule": return '<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="CBD5E1"/></w:pBdr></w:pPr></w:p>';
+      case "list": return b.items.map((it, n) => para(it, "ListParagraph", b.ordered ? `${n + 1}.\t` : "•\t")).join("");
+      case "table": {
+        const cols = Math.max(...b.rows.map((r) => r.length));
+        const border = '<w:top w:val="single" w:sz="4" w:color="CBD5E1"/><w:left w:val="single" w:sz="4" w:color="CBD5E1"/><w:bottom w:val="single" w:sz="4" w:color="CBD5E1"/><w:right w:val="single" w:sz="4" w:color="CBD5E1"/><w:insideH w:val="single" w:sz="4" w:color="CBD5E1"/><w:insideV w:val="single" w:sz="4" w:color="CBD5E1"/>';
+        const rows = b.rows.map((r, i) => `<w:tr>${Array.from({ length: cols }, (_, c) => `<w:tc><w:tcPr>${i === 0 ? '<w:shd w:val="clear" w:color="auto" w:fill="F1F5F9"/>' : ""}</w:tcPr><w:p>${runs(r[c] ?? "").map((ru) => run(i === 0 ? { ...ru, bold: true } : ru)).join("")}</w:p></w:tc>`).join("")}</w:tr>`).join("");
+        return `<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:tblBorders>${border}</w:tblBorders></w:tblPr>${rows}</w:tbl><w:p/>`;
+      }
+    }
+  }).join("");
+  const doc = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>${body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1080" w:right="1080" w:bottom="1080" w:left="1080" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>`;
+  const heading = (n: number, size: number) => `<w:style w:type="paragraph" w:styleId="Heading${n}"><w:name w:val="heading ${n}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="${n === 1 ? 0 : 280}" w:after="120"/><w:outlineLvl w:val="${n - 1}"/></w:pPr><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:b/><w:color w:val="0F172A"/><w:sz w:val="${size}"/></w:rPr></w:style>`;
+  const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:eastAsia="Calibri" w:cs="Calibri"/><w:sz w:val="22"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="276" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>${heading(1, 40)}${heading(2, 30)}${heading(3, 25)}<w:style w:type="paragraph" w:styleId="ListParagraph"><w:name w:val="List Paragraph"/><w:basedOn w:val="Normal"/><w:pPr><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs><w:spacing w:after="60"/><w:ind w:left="720" w:hanging="360"/></w:pPr></w:style></w:styles>`;
+  const rels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdS" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>${links.map((l, i) => `<Relationship Id="rIdL${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${x(l)}" TargetMode="External"/>`).join("")}</Relationships>`;
+  const core = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>${x(title)}</dc:title><dc:creator>IMPEX</dc:creator></cp:coreProperties>`;
+  return zip([
+    ["[Content_Types].xml", Buffer.from(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>`)],
+    ["_rels/.rels", Buffer.from(`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>`)],
+    ["word/document.xml", Buffer.from(doc)],
+    ["word/styles.xml", Buffer.from(styles)],
+    ["word/_rels/document.xml.rels", Buffer.from(rels)],
+    ["docProps/core.xml", Buffer.from(core)],
+  ]);
+}
+
+export function documentTools(opts: { workspace: string; printPdf?: (html: string) => Promise<Buffer> }): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
+  const resolve = (f: string) => path.resolve(opts.workspace, f);
+  const input = z.object({
+    path: z.string().min(1).max(500).describe("Where to save it: .docx (Word, also opens in Google Docs), .pdf, or .html. Relative paths are in IMPEX's workspace."),
+    content: z.string().min(1).max(200_000).describe("The document in simple Markdown: # Title, ## Section, paragraphs, - bullets, 1. steps, | table | rows |, **bold**, *italic*, [link](https://...), --- for a line."),
+    title: z.string().max(200).optional().describe("The document's title (default: the first heading)."),
+    overwrite: z.boolean().optional(),
+  }).strict();
+  const write: Tool<z.infer<typeof input>> = {
+    name: "write_document",
+    description: "Write a finished document as a real Word file (.docx), a PDF or a web page (.html) from simple Markdown: reports, proposals, letters, quotes, plans, price lists. Then send it, attach it to an email, or publish the .html with site_publish.",
+    risk: "reversible",
+    riskFor: (i): Risk => (isSensitivePath(resolve(i.path)) ? "consequential" : "reversible"),
+    group: DATA_GROUP,
+    input,
+    async run(i) {
+      const out = resolve(i.path);
+      const ext = path.extname(out).toLowerCase();
+      if (![".docx", ".pdf", ".html", ".htm"].includes(ext)) throw new Error("Save a document as .docx, .pdf or .html.");
+      if (fs.existsSync(out) && !i.overwrite) throw new Error(`${out} already exists; set overwrite to replace it, or pick another name.`);
+      const blocks = parseMarkdown(i.content);
+      const title = i.title ?? (blocks.find((b) => b.kind === "heading") as { text?: string } | undefined)?.text ?? path.basename(out, ext);
+      fs.mkdirSync(path.dirname(out), { recursive: true });
+      if (ext === ".docx") fs.writeFileSync(out, toDocx(blocks, title));
+      else if (ext === ".pdf") {
+        if (!opts.printPdf) throw new Error("PDFs need IMPEX's own browser, which is not running here; save as .docx or .html instead.");
+        fs.writeFileSync(out, await opts.printPdf(toHtml(blocks, title)));
+      } else fs.writeFileSync(out, toHtml(blocks, title));
+      const kinds = blocks.reduce((m, b) => m.set(b.kind, (m.get(b.kind) ?? 0) + 1), new Map<string, number>());
+      return `Wrote ${out} (${(fs.statSync(out).size / 1024).toFixed(0)} KB: ${[...kinds].map(([k, n]) => `${n} ${k}${n === 1 ? "" : "s"}`).join(", ")}).`;
+    },
+  };
+  return [write];
+}

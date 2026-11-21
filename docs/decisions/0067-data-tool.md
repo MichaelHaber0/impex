@@ -16,3 +16,14 @@ not supported (save as .xlsx).
 `data_table` takes a `chart` ({type: bar|line|pie, x, y, title, save_as}) and draws the result as SVG by hand,
 with no library. It is saved as .svg, or as a small .html page that scales to a phone screen and can be published with
 site_publish. Up to 40 points; group and sort first. The axis reaches below zero only as far as the data does.
+
+## ADR-0073: documents (2026-11-21)
+`write_document` (`src/tools/builtin/docs.ts`, group `data`) turns simple Markdown (headings, paragraphs, bullet and
+numbered lists, tables, bold/italic/code, links, rules) into a real Word file, a web page, or a PDF.
+- **Word (.docx):** built as zip archives of XML with Node's zlib, with Calibri and heading styles, bordered tables
+  with a shaded header row, and working hyperlinks.
+- **Web page (.html):** printable and phone-friendly, and can be published with site_publish.
+- **PDF:** the same page printed by IMPEX's own Chrome (`InternalBrowser.printPdf`: a tab of its own, closed
+  afterwards).
+
+It never overwrites without `overwrite`, and sensitive paths ask first.

@@ -30,6 +30,8 @@ export interface InternalBrowser {
   /** What the current tab shows right now. */
   frame(): Promise<BrowserFrame>;
   act(a: BrowserAction): Promise<void>;
+  /** An HTML page printed to PDF in a tab of its own (ADR-0073), which is closed afterwards. */
+  printPdf?(html: string): Promise<Buffer>;
   close(): void;
 }
 
@@ -294,6 +296,23 @@ export function createInternalBrowser(o: {
         }
       }
     },
+    async printPdf(html) {
+      await ensure();
+      const res = await get(endpoint + "/json/new?about:blank", { method: "PUT", signal: AbortSignal.timeout(5000) });
+      const t = (await res.json()) as Target;
+      const cdp = await Cdp.open(t.webSocketDebuggerUrl!);
+      try {
+        await cdp.send("Page.enable");
+        const { frameId } = await cdp.send("Page.getFrameTree").then((r: { frameTree: { frame: { id: string } } }) => ({ frameId: r.frameTree.frame.id }));
+        await cdp.send("Page.setDocumentContent", { frameId, html });
+        await new Promise((r) => setTimeout(r, 400)); // fonts and pictures
+        const pdf = await cdp.send("Page.printToPDF", { printBackground: true, preferCSSPageSize: true, marginTop: 0.6, marginBottom: 0.6, marginLeft: 0.6, marginRight: 0.6 }, 60_000);
+        return Buffer.from(pdf.data as string, "base64");
+      } finally {
+        cdp.close();
+        await get(endpoint + "/json/close/" + t.id, { signal: AbortSignal.timeout(3000) }).catch(() => {});
+      }
+    },
     close() {
       for (const c of conns.values()) c.close();
       conns.clear();
@@ -336,6 +355,7 @@ export function preferRemote(local: InternalBrowser, o: { base: string; token: s
       });
       if (!done) await local.act(a);
     },
+    ...(local.printPdf ? { printPdf: (html: string) => local.printPdf!(html) } : {}),
     close: () => local.close(),
   };
 }
