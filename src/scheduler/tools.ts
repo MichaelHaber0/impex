@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
 import { REPEATS, describeRepeat, type Schedule } from "./store.ts";
 import { nextCron, parseCron } from "./cron.ts";
+import { checkTriggerUrl, describeTrigger, type Trigger } from "./triggers.ts";
 
 export const SCHEDULE_GRANTED = ["list_schedules", "cancel_schedule"] as const; // safe without asking
 export const SCHEDULE_GROUP = "schedule";
@@ -16,6 +17,13 @@ export function scheduleTools(schedule: Schedule): Tool<any>[] {
       repeat: z.enum(REPEATS).optional().describe("none (default), hourly, daily or weekly."),
       every_minutes: z.number().int().min(5).max(43_200).optional().describe("Repeat every this many minutes instead of `repeat`, e.g. 15 for a frequent check."),
       quiet: z.boolean().optional().describe("true only for a repeating watch: Michael is then messaged only when a run finds something new. Never for a reminder."),
+      trigger: z.object({
+        kind: z.enum(["web", "feed", "email", "uptime"]).describe("web: a page changes. feed: an RSS/Atom feed has a new item. email: a new Gmail message matches a search. uptime: a site goes down or comes back."),
+        url: z.string().max(500).optional().describe("The page, feed or site (web, feed, uptime)."),
+        query: z.string().max(300).optional().describe('A Gmail search for kind email, e.g. "from:acme.com" or "subject:(quote OR pricing) bamboo".'),
+        contains: z.string().max(100).optional().describe("web: watch only the lines with this text (e.g. a price or product name). feed: only items about this."),
+        notify_only: z.boolean().optional().describe("true: just tell Michael what happened, without a model run. false (default): run the objective with what happened."),
+      }).strict().optional().describe("Run only when something happens (\"when X happens, do Y\"): checked for free by code every every_minutes (default 15; 5 for uptime), and the objective runs only when it fires, with what happened. No time needed."),
     })
     .strict();
 
@@ -26,7 +34,18 @@ export function scheduleTools(schedule: Schedule): Tool<any>[] {
       "Use it for reminders, recurring reports, and with quiet=true for watches (\"tell me when ...\"). Michael is asked to approve each new schedule.",
     risk: "reversible", // not granted: creating future autonomous work always asks
     input,
-    async run({ objective, at, repeat = "none", every_minutes, quiet, cron }, ctx) {
+    async run({ objective, at, repeat = "none", every_minutes, quiet, cron, trigger }, ctx) {
+      if (trigger) {
+        // "When X happens, do Y" (ADR-0066): checked by code, first check now (the baseline).
+        if (trigger.kind === "email") { if (!trigger.query) throw new Error("An email trigger needs a Gmail search (query)."); }
+        else { if (!trigger.url) throw new Error(`A ${trigger.kind} trigger needs a url.`); checkTriggerUrl(trigger.url); }
+        const t: Trigger = trigger.kind === "email"
+          ? { kind: "email", query: trigger.query!, ...(trigger.notify_only ? { notifyOnly: true } : {}) }
+          : { kind: trigger.kind, url: trigger.url!, ...(trigger.contains && trigger.kind !== "uptime" ? { contains: trigger.contains } : {}), ...(trigger.notify_only ? { notifyOnly: true } : {}) } as Trigger;
+        const minutes = every_minutes ?? (t.kind === "uptime" ? 5 : 15);
+        const job = schedule.add({ objective, at: ctx.now(), repeat: "none", everyMs: minutes * 60_000, trigger: t });
+        return `Set up [${job.id}]: ${describeTrigger(t)}, checked every ${minutes} minutes, ${t.notifyOnly ? "I tell Michael" : `I then: ${objective}`}. The first check only takes a baseline.`;
+      }
       if (cron) parseCron(cron); // a bad schedule is refused now, with the reason
       if (!at && !cron) throw new Error("Give a time (at) or a cron schedule.");
       const when = at ? Date.parse(at) : nextCron(cron!, ctx.now());
@@ -47,7 +66,7 @@ export function scheduleTools(schedule: Schedule): Tool<any>[] {
     input: z.object({}).strict(),
     async run() {
       const jobs = schedule.list();
-      return jobs.length ? jobs.map((j) => `[${j.id}] next ${j.nextRunAt} (${describeRepeat(j)}${j.quiet ? ", watch" : ""}): ${j.objective}`).join("\n") : "No scheduled tasks.";
+      return jobs.length ? jobs.map((j) => `[${j.id}] ${j.trigger ? `${describeTrigger(j.trigger)}, checked ${describeRepeat(j)}` : `next ${j.nextRunAt} (${describeRepeat(j)}${j.quiet ? ", watch" : ""})`}: ${j.objective}`).join("\n") : "No scheduled tasks.";
     },
   };
 

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { describeCron, nextCron } from "./cron.ts";
+import type { Trigger, TriggerState } from "./triggers.ts";
 
 export const REPEATS = ["none", "hourly", "daily", "weekly"] as const;
 export type Repeat = (typeof REPEATS)[number];
@@ -23,6 +24,9 @@ export interface Job {
   cron?: string;
   /** What the last run reported (clipped), so a watch can tell what changed. */
   lastResult?: string;
+  /** Run only when this fires (ADR-0066): checked by plain code on the schedule, no model call until it does. */
+  trigger?: Trigger;
+  triggerState?: TriggerState;
 }
 
 /** The next run after `now` for a job last due at `at`; undefined for one-off jobs. Missed runs are skipped. */
@@ -33,13 +37,15 @@ export function nextRun(at: number, repeat: Repeat, now: number, everyMs?: numbe
 }
 
 export interface Schedule {
-  add(job: { objective: string; at: number; repeat: Repeat; chatId?: number; everyMs?: number; quiet?: boolean; cron?: string }): Job;
+  add(job: { objective: string; at: number; repeat: Repeat; chatId?: number; everyMs?: number; quiet?: boolean; cron?: string; trigger?: Trigger }): Job;
   list(): Job[];
   due(): Job[];
   complete(id: string): void;
   cancel(id: string): boolean;
   /** Keep what a run reported, for the job's next run. A job that no longer exists is ignored. */
   setResult(id: string, text: string): void;
+  /** What a trigger saw on its last check. */
+  setTriggerState(id: string, state: TriggerState): void;
 }
 
 const MAX_RESULT = 600;
@@ -62,7 +68,7 @@ export function createSchedule(file: string, now: () => number = Date.now): Sche
   };
 
   return {
-    add({ objective, at, repeat, chatId, everyMs, quiet, cron }) {
+    add({ objective, at, repeat, chatId, everyMs, quiet, cron, trigger }) {
       const job: Job = {
         id: `j_${randomBytes(4).toString("hex")}`,
         objective,
@@ -72,6 +78,7 @@ export function createSchedule(file: string, now: () => number = Date.now): Sche
         ...(everyMs ? { everyMs } : {}),
         ...(quiet ? { quiet: true } : {}),
         ...(cron ? { cron } : {}),
+        ...(trigger ? { trigger } : {}),
         createdAt: new Date(now()).toISOString(),
       };
       jobs.push(job);
@@ -94,6 +101,12 @@ export function createSchedule(file: string, now: () => number = Date.now): Sche
       if (jobs.length === before) return false;
       save();
       return true;
+    },
+    setTriggerState(id, state) {
+      const job = jobs.find((j) => j.id === id);
+      if (!job) return;
+      job.triggerState = state;
+      save();
     },
     setResult(id, text) {
       const job = jobs.find((j) => j.id === id);
