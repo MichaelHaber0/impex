@@ -62,13 +62,22 @@ export function createSalesEngine(d: SalesDeps) {
   }
 
   /** Independent stores near a city from OpenStreetMap's Overpass API (free, keyless, made for programs). */
+  // The main Overpass server first, then public mirrors when it is down or busy (502/503/504/429 happen there).
   async function osmSearch(lat: number, lon: number): Promise<OsmStore[]> {
-    const res = await d.fetch("https://overpass-api.de/api/interpreter", {
-      method: "POST", headers: { "user-agent": OSM_UA, "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ data: overpassQuery(lat, lon) }).toString(), signal: AbortSignal.timeout(90_000),
-    });
-    if (!res.ok) throw new Error(`OpenStreetMap (Overpass) answered HTTP ${res.status}`);
-    return osmStores(await res.json());
+    const errors: string[] = [];
+    for (const server of OVERPASS_SERVERS) {
+      try {
+        const res = await d.fetch(server, {
+          method: "POST", headers: { "user-agent": OSM_UA, "content-type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ data: overpassQuery(lat, lon) }).toString(), signal: AbortSignal.timeout(90_000),
+        });
+        if (res.ok) return osmStores(await res.json());
+        errors.push(`HTTP ${res.status}`);
+      } catch (e) {
+        errors.push(e instanceof Error ? e.message.slice(0, 60) : String(e));
+      }
+    }
+    throw new Error(`OpenStreetMap (Overpass) answered ${errors.join(", ")}`);
   }
 
   /** A store's own site: its email (given, on the home page, else on its contact page), name and opening text. */
@@ -288,6 +297,34 @@ export function createSalesEngine(d: SalesDeps) {
   return { prospect, sendNext, checkReplies, maybeReport, reset };
 }
 
+export const OVERPASS_SERVERS = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter", "https://overpass.private.coffee/api/interpreter"];
+
+/**
+ * Gmail allows only a few requests at once per mailbox; the email watch, triggers and this engine can meet there
+ * ("429 Too many concurrent requests"). Such a refusal is waited out (2, 6, 15 s, with jitter) instead of failing
+ * the step. A send is retried too: a refused request did nothing.
+ */
+export function patientGmail<T extends object>(g: T, sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms)), rand = Math.random): T {
+  const waits = [2_000, 6_000, 15_000];
+  return new Proxy(g, {
+    get(target, prop, receiver) {
+      const v = Reflect.get(target, prop, receiver);
+      if (typeof v !== "function") return v;
+      return async (...args: unknown[]) => {
+        for (let i = 0; ; i++) {
+          try {
+            return await (v as (...a: unknown[]) => Promise<unknown>).apply(target, args);
+          } catch (e) {
+            const msg = e instanceof Error ? e.message : String(e);
+            if (i >= waits.length || !/\b429\b|too many concurrent|rate ?limit/i.test(msg)) throw e;
+            await sleep(waits[i]! * (0.75 + rand() / 2));
+          }
+        }
+      };
+    },
+  });
+}
+
 /** Network trouble, a busy site or busy models: tried again on the next run, not a bug for Claude. */
 export const isTransient = (msg: string) =>
   /HTTP \d{3}|time(d)? ?out|abort|fetch failed|ENOTFOUND|ECONN\w+|EAI_AGAIN|socket|network|rate|limit|busy|unavailable|overloaded|model|provider|budget/i.test(msg);
@@ -313,7 +350,7 @@ export function startSales(app: App): () => void {
   const engine = createSalesEngine(deps); // reads deps on every step, so changing them takes effect at once
   const apply = () => {
     const s = loadSalesSettings(app.config.dataDir);
-    if (s.gmailRefreshToken && client) deps.gmail = createGmailClient({ ...client, refreshToken: s.gmailRefreshToken });
+    if (s.gmailRefreshToken && client) deps.gmail = patientGmail(createGmailClient({ ...client, refreshToken: s.gmailRefreshToken }));
     else delete deps.gmail;
     if (s.address) deps.address = s.address;
     else delete deps.address;

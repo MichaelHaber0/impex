@@ -329,3 +329,36 @@ test("tell Claude: every message is saved for Claude; fixes run only where Claud
   assert.ok(!isTransient("Cannot read properties of undefined (reading 'email')"));
   assert.ok(groupsFor("tell claude the weekly report is wrong", [{ name: "self", description: "", tools: [] }]).includes("self"));
 });
+
+test("busy outside services: a down Overpass server falls back to a mirror; Gmail's 429 is waited out, other errors are not", async () => {
+  const { patientGmail, OVERPASS_SERVERS } = await import("../../src/business/engine.ts");
+  const file = tmpFile();
+  const hit: string[] = [];
+  const { e } = engine({
+    file, now: THU_10AM,
+    fetch: (async (u: string | URL) => {
+      const s = String(u);
+      if (s.includes("/api/interpreter")) {
+        hit.push(new URL(s).hostname);
+        return s === OVERPASS_SERVERS[0] ? new Response("bad gateway", { status: 502 }) : Response.json({ elements: [] });
+      }
+      return new Response("");
+    }) as typeof fetch,
+  });
+  assert.equal(await e.prospect(), 0);
+  assert.deepEqual(hit, ["overpass-api.de", "overpass.kumi.systems"]);
+  let calls = 0;
+  const waits: number[] = [];
+  const g = patientGmail({
+    async search() {
+      calls++;
+      if (calls < 3) throw new Error("Gmail search failed: HTTP 429 Too many concurrent requests for user.");
+      return ["ok"];
+    },
+    async read() { throw new Error("Gmail read failed: HTTP 404"); },
+  }, async (ms) => void waits.push(ms), () => 0.5);
+  assert.deepEqual(await g.search(), ["ok"]);
+  assert.deepEqual(waits, [2000, 6000]);
+  await assert.rejects(g.read(), /404/);
+  assert.equal(waits.length, 2);
+});
