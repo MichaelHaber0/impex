@@ -9,6 +9,7 @@ const HINTS: Record<string, RegExp> = {
   toolmaker: /\b((create|write|make|build)\s+(yourself\s+)?(a\s+|your own\s+)?(new\s+)?(tool|script)|custom tool|your own tools?|run_tool|create_tool)\b/i,
   goals: /\b(goals?|missions?|projects?|in the background|background|keep working|keep going|overnight|until (it'?s |it is )?(done|finished)|on your own|autonomous(ly)?|long[- ]running|while i('m| am) (away|asleep|out|gone))\b/i,
   sales: /\b(saunders|outreach|sales (emails?|pipeline|report|numbers)|leads?|prospect\w*|wholesale|cold emails?|stores? (you|impex) (found|emailed))\b/i,
+  data: /\b(csv|tsv|xlsx|excel|spreadsheets?|sheets?|datasets?|data ?set|tables?|rows?|columns?|dedupe|de-?duplicate|duplicates?|averages?|totals?|sum (of|up)|group(ed)? by|pivot|clean (up )?(the |this |my )?(data|list|file)|merge (the |two )?(lists|files|sheets))\b/i,
   learning: /\b(lessons?|learn(ed|ing)?|mistakes?|improve yourself|self[- ]improve|post-?mortem|what went wrong|get better)\b/i,
   connections: /\b(connect(ion|or|ed)?s?|integrat\w*|hook (it |this )?up|plug ?ins?|mcp|link (my|your|it)|sign in to|notion|slack|linear|canva|stripe|higgsfield|github|jira|asana|trello|discord|dropbox|figma|spotify|hubspot|salesforce|shopify|airtable|zapier)\b/i,
   world: /\b(chatgpt|chat gpt|openai|ask claude|second opinion|draw|image of|picture of|generate an? (image|picture|logo)|make an? (image|picture|logo)|wikipedia|wiki|news|headlines?|exchange rate|currenc(y|ies)|convert \d|usd|eur|ils|shekels?|dollars?|euros?|rss|feed|who (is|was)|what (is|was) (a|an|the)\b|encyclop\w*)\b/i,
