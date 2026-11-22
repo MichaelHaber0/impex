@@ -25,7 +25,10 @@ Kept up to date with every change. IMPEX reads this with `self_status`, together
   Higgsfield also has no usable credits (free plan, 0.25 credits); do not buy credits.
 - **GitHub search** is limited to 60 searches an hour without a token. A GITHUB_TOKEN in .env, which Michael creates,
   raises that to 5,000.
-- **The server has little memory** (about 1 GB). Keep it light: one headless Chrome, no heavy local models.
+- **The server has little memory** (956 MB, Oracle's free E2.1.Micro). Ubuntu takes about 400 MB. IMPEX uses about 300 MB: itself plus the
+  browser tool server about 180, Chrome (started blank) about 80, and the voice about 40. It leans on swap. Already trimmed (2026-11-21): the
+  WhatsApp call agent is off (IMPEX_WHATSAPP_CALLS=off), and the browser tool server runs from ~/impex-tools without an npx wrapper. The
+  real fix is to move to Oracle's free Ampere A1 machine (up to 4 CPUs and 24 GB), which Michael creates in the Oracle console.
 - **Alexa:** the IMPEX Alexa skill still needs Michael's setup in Amazon's developer console.
 - **Dynamic Island** (iPhone) is not built: it needs a Mac and Apple's $99/year developer account.
 - **Needs Michael's accounts:** payments and accounting (Stripe, PayPal, QuickBooks), video generation credits, and
