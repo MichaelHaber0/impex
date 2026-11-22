@@ -161,7 +161,8 @@ export async function startWhatsApp(app: App, opts: WhatsAppOptions): Promise<Wh
   const fsx = await import("node:fs");
   const callPy = path.join(app.config.dataDir, "kokoro", "venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python");
   const callScript = path.join(app.config.dataDir, "kokoro", "callagent.py");
-  if (opts.api.callAction && fsx.existsSync(callPy) && fsx.existsSync(callScript) && process.env.NODE_ENV !== "test") {
+  // IMPEX_WHATSAPP_CALLS=off keeps the call agent (about 60 MB) from starting, e.g. while the number is banned.
+  if (opts.api.callAction && process.env.IMPEX_WHATSAPP_CALLS !== "off" && fsx.existsSync(callPy) && fsx.existsSync(callScript) && process.env.NODE_ENV !== "test") {
     const { spawn } = await import("node:child_process");
     const agent = spawn(callPy, [callScript], { stdio: "ignore", env: { ...process.env, IMPEX_CALL_PORT: String(callPort) } });
     agent.on("error", (e) => app.logger.warn("call_agent_failed", { detail: e.message }));
