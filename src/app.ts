@@ -58,6 +58,8 @@ import { officeTools } from "./tools/builtin/office.ts";
 import { DATA_DESCRIPTION, DATA_GROUP, dataTools } from "./tools/builtin/data.ts";
 import { documentTools, transcribeTool } from "./tools/builtin/docs.ts";
 import { capabilitiesTool } from "./tools/builtin/capabilities.ts";
+import { selfStatusTool } from "./self/status.ts";
+import { checkHealth, healthText } from "./automations/health.ts";
 import { assistantTools, driveTools, googleCalendarTools, spotifyTools } from "./tools/builtin/extras.ts";
 import { githubTools } from "./tools/builtin/github.ts";
 import { powershell } from "./tools/builtin/pc.ts";
@@ -888,6 +890,17 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       publicServer: Boolean(process.env.IMPEX_PUBLIC_URL?.trim()), publishing: Boolean(app.tools.get("site_publish")),
     },
   }))]);
+  // Self-knowledge (ADR-0078): live state, known issues, latest updates.
+  tools.add([selfStatusTool({
+    root: path.resolve(import.meta.dirname, ".."),
+    live: () => {
+      const where = process.env.IMPEX_PUBLIC_URL?.trim() ? "the Oracle server" : "Michael's PC";
+      let health: string | undefined;
+      try { health = healthText(checkHealth({ dataDir: config.dataDir, root: path.resolve(import.meta.dirname, ".."), now: now(), tidy: false, where: where === "the Oracle server" ? "The server" : "Your PC" }), where === "the Oracle server" ? "The server" : "Your PC"); } catch { /* not readable here */ }
+      const jobs = schedule.list();
+      return { where, uptimeH: Math.round(process.uptime() / 3600), ...(health ? { health } : {}), connections: app.connections.list().map((c) => ({ name: c.name, status: c.status })), jobs: { total: jobs.length, triggers: jobs.filter((j) => j.trigger).length }, goals: goals.list().filter((g) => g.status === "active").length };
+    },
+  })]);
   tools.add(modelTools({ models: () => app.models(), providers: () => app.modelProviders(), refresh: () => app.discoverModels(), addKey: (p, k) => app.addKey(p, k), maxWaitMs: config.maxWaitMs }));
   return app;
 }

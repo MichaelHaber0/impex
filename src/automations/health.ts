@@ -69,7 +69,7 @@ export function logDigest(logFile: string, since: number): Map<string, number> {
   return counts;
 }
 
-export function checkHealth(o: { dataDir: string; root: string; now: number; where: string }): Health {
+export function checkHealth(o: { dataDir: string; root: string; now: number; where: string; tidy?: boolean }): Health {
   const problems: string[] = [], fixed: string[] = [], lines: string[] = [];
   // Disk
   try {
@@ -107,8 +107,8 @@ export function checkHealth(o: { dataDir: string; root: string; now: number; whe
   const leaks = findLeakedKeys([path.join(o.dataDir, "sites"), path.join(o.root, "workspace", "downloads"), path.join(o.root, "workspace")]);
   if (leaks.length) problems.push(`What looks like a secret key is in ${leaks.length} file${leaks.length === 1 ? "" : "s"} outside .env: ${leaks.slice(0, 3).join(", ")}${leaks.length > 3 ? " …" : ""}. Published or shared files must never hold keys.`);
   lines.push(`Security: ${fails} wrong sign-in${fails === 1 ? "" : "s"} in the last day; ${leaks.length ? `${leaks.length} file(s) with a key-like string` : "no keys found in shared files"}.`);
-  // Tidy IMPEX's own leftovers.
-  const swept = [
+  // Tidy IMPEX's own leftovers (not when only looking, as self_status does).
+  const swept = o.tidy === false ? { files: 0, bytes: 0 } : [
     sweep(path.join(o.dataDir, "screenshots"), 14 * DAY, o.now),
     sweep(path.join(o.dataDir, "self-heal"), 14 * DAY, o.now, /^broken-/),
     sweep(path.join(o.root, ".playwright-mcp"), 7 * DAY, o.now, /\.(png|jpe?g|pdf)$/i),

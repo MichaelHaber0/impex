@@ -24,7 +24,8 @@
     "eval": "node --import ./test/temp-sandbox.ts evals/run.ts",
     "test:live": "node --import ./test/temp-sandbox.ts --test \"test/live/**/*.live.test.ts\"",
     "typecheck": "tsc --noEmit",
-    "sync": "node src/cli/sync.ts"
+    "sync": "node src/cli/sync.ts",
+    "changelog": "node src/cli/changelog.ts"
   },
   "author": "Michael Haber",
   "license": "UNLICENSED",
