@@ -2,6 +2,9 @@
 
 Newest first, made from the git history (`npm run changelog`).
 
+- 2026-11-21 Server Chrome starts blank and light (Google loads when the Browser panel opens) to fit the 1 GB server
+- 2026-11-21 IMPEX_WHATSAPP_CALLS=off: the WhatsApp call agent does not start (saves about 60 MB on the 1 GB server while the number is banned)
+- 2026-11-21 Changelog
 - 2026-11-21 Self-knowledge: self_status tells IMPEX what is going on with itself (live state, known issues like the WhatsApp ban, latest updates, decisions)
 - 2026-11-21 Contacts fill themselves from sent email; security checks in the daily health check
 - 2026-11-21 No time limit and no Continue button; GitHub search/read/install and file downloads on the PC and the server
@@ -119,6 +122,3 @@ Newest first, made from the git history (`npm run changelog`).
 - 2026-11-09 feat: local HTTP API (npm run serve) on the same engine; ADR-0005
 - 2026-11-09 fix: Ctrl+C on a half-typed REPL line clears it instead of quitting
 - 2026-11-09 feat: conversations persist to data/sessions; /sessions and /resume
-- 2026-11-09 feat: retry transient provider errors once (1s backoff) before falling back
-- 2026-11-09 feat: web_search tool (keyless, DuckDuckGo HTML) and richer system prompt
-- 2026-11-09 docs: quick start and status reflect tools, memory, approvals and MCP
