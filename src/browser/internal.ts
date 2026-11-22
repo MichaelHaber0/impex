@@ -95,7 +95,10 @@ export function chromeArgs(o: { port: number; profile: string; platform?: NodeJS
     "--window-size=1280,800",
   ];
   if (platform === "linux") args.push("--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu");
-  args.push(HOME_PAGE);
+  // The server has 1 GB: a headless Chrome starts on a blank page (Google loads when the Browser panel opens) and keeps
+  // its page processes few and light.
+  if (headless) args.push("--renderer-process-limit=2", "--disable-extensions", "--disable-component-extensions-with-background-pages", "--disable-features=Translate,BackForwardCache,MediaRouter", "--js-flags=--max-old-space-size=256");
+  args.push(headless ? "about:blank" : HOME_PAGE);
   return args;
 }
 

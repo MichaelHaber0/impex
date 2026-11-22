@@ -40,6 +40,8 @@ test("Chrome's command line: debugging on localhost only, its own profile, off-s
   const server = chromeArgs({ port: 9333, profile: "/srv/p", platform: "linux", headless: true });
   assert.ok(server.includes("--headless=new"));
   assert.ok(server.includes("--no-sandbox"));
+  assert.equal(server.at(-1), "about:blank", "the 1 GB server starts Chrome blank and light");
+  assert.ok(server.includes("--renderer-process-limit=2"));
 });
 
 test("Playwright's browser server is pointed at IMPEX's own Chrome instead of starting one", () => {

@@ -2304,7 +2304,9 @@ function beep() {
       B.size = (res.headers.get("x-size") || "1280x800").split("x").map(Number);
       const where = res.headers.get("x-where");
       $("br-where").textContent = where === "pc" ? "on your PC" : where === "server" ? "on the server" : "";
-      if (document.activeElement !== url) url.value = decodeURIComponent(res.headers.get("x-url") || "");
+      const at = decodeURIComponent(res.headers.get("x-url") || "");
+      if (at === "about:blank" && !B.homed) { B.homed = true; act({ do: "go", to: "https://www.google.com/" }); } // a blank start (the server's light Chrome): Google
+      if (document.activeElement !== url) url.value = at === "about:blank" ? "" : at;
       note.textContent = "";
     } catch (e) { note.textContent = e.message; }
   }
