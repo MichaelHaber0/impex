@@ -494,3 +494,12 @@ test("noticesFor: a provider that recovered after a wait or retry is not reporte
   // Provider unavailable notices are filtered per user preference
   assert.deepEqual(recovered, []);
 });
+
+test("no time limit when maxTimeMs is 0: a long task keeps going (Michael, 2026-11-21)", async () => {
+  let t = 0;
+  const steps = Array.from({ length: 4 }, (_, i) => ({ reply: "", stopReason: "tool_use" as const, toolCalls: [{ id: `c${i}`, name: "get_datetime", input: {} }] }));
+  const { opts } = setup({ anthropic: [...steps, { reply: "done after a long time" }] }, { limits: { maxSteps: 10, maxTimeMs: 0, maxCostUsd: 1 }, now: () => (t += 3_600_000) });
+  const r = await runTask(opts, [], "a very long job");
+  assert.equal(r.text, "done after a long time");
+  assert.notEqual(r.stopReason, "limit");
+});

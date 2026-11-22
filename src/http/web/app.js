@@ -445,12 +445,8 @@ function addAssistant(opts = {}) {
       }));
       meta.appendChild(iconButton("Read aloud", "M5 10v4h3l4 4V6L8 10zM16 9a4 4 0 0 1 0 6", () => say(full)));
       body.appendChild(meta);
-      if (reply.stopReason === "limit") {
-        const more = el("button", "btn sm", "Continue");
-        more.type = "button";
-        more.onclick = () => { more.remove(); sendMessage("continue"); };
-        body.appendChild(more);
-      }
+      // No "Continue" button (Michael, 2026-11-21): IMPEX keeps going by itself; only the per-task money limit on a
+      // paid model can stop it, and its reply says so.
       toBottom();
     },
     fail(message) {

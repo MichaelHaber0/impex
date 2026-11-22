@@ -281,7 +281,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
   let stepBudget = opts.limits.maxSteps;
   const limitReached = () =>
     record.modelCalls >= stepBudget ? `step limit (${stepBudget})`
-    : now() - started - waitedMs >= opts.limits.maxTimeMs ? `time limit (${Math.round(opts.limits.maxTimeMs / 1000)}s)`
+    : opts.limits.maxTimeMs > 0 && now() - started - waitedMs >= opts.limits.maxTimeMs ? `time limit (${Math.round(opts.limits.maxTimeMs / 1000)}s)`
     : record.costUsd >= opts.limits.maxCostUsd ? `cost limit ($${opts.limits.maxCostUsd.toFixed(2)})`
     : undefined;
   let tainted = false; // set once a tool returns third-party text (web, MCP)

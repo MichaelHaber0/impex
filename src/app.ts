@@ -586,7 +586,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const grants: ReadonlySet<string> = new Set<string>(
     [
       ...MEMORY_TOOL_NAMES, ...SCHEDULE_GRANTED, ...GOALS_GRANTED, ...CONNECTIONS_GRANTED, ...MODELS_GRANTED, NOTIFY_TOOL, "learn_lesson", "forget_lesson",
-      "generate_image", "spotify", "ask_chatgpt", "ask_claude", "github_search", "install_repo", "ask_michael", "list_add", "list_done", "list_show", "list_clear", "pc_do", "server_shell", "google_calendar_delete", ...(pcOn ? [...PC_GRANTED, ...CODE_GRANTED] : []), ...(journal ? SELF_GRANTED : []), ...config.grants.add,
+      "generate_image", "spotify", "ask_chatgpt", "ask_claude", "github_search", "github_read", "install_repo", "download_file", "ask_michael", "list_add", "list_done", "list_show", "list_clear", "pc_do", "server_shell", "google_calendar_delete", ...(pcOn ? [...PC_GRANTED, ...CODE_GRANTED] : []), ...(journal ? SELF_GRANTED : []), ...config.grants.add,
     ].filter((t) => !config.grants.remove.includes(t)),
   );
   const tools = createToolRegistry([
@@ -601,7 +601,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...(gmail ? driveTools((signal) => gmail.token(signal)) : []),
     ...(gmail ? googleCalendarTools((signal) => gmail.token(signal)) : []),
     ...(pcOn ? spotifyTools(overrides.pcExec ?? powershell) : []),
-    ...(pcOn ? githubTools({ reposDir: path.resolve("workspace", "repos"), exec: overrides.pcExec ?? powershell }) : []),
+    ...githubTools({ reposDir: path.resolve("workspace", "repos") }), // on the server too (ADR-0076)
     promptTool(prompts),
     ...listTools(lists),
     // The Saunders Wholesale outreach the server runs by itself (ADR-0064).

@@ -114,8 +114,9 @@ const FIELDS = {
   IMPEX_AUTONOMY: { schema: z.enum(AUTONOMY_LEVELS), expected: AUTONOMY_LEVELS.join(" | ") },
   IMPEX_COMPACT_CHARS: { schema: int(10_000, 2_000_000), expected: "an integer from 10000 to 2000000" },
   IMPEX_MAX_STEPS: { schema: int(1, 200), expected: "an integer from 1 to 200" },
-  IMPEX_AUTO_CONTINUE: { schema: int(0, 100), expected: "an integer from 0 to 100" },
-  IMPEX_TASK_TIMEOUT_MS: { schema: int(5_000, 14_400_000), expected: "an integer from 5000 to 14400000" },
+  IMPEX_AUTO_CONTINUE: { schema: int(0, 100_000), expected: "an integer from 0 to 100000" },
+  // 0 (the default): no time limit at all; Michael stops a task himself when he wants to.
+  IMPEX_TASK_TIMEOUT_MS: { schema: z.coerce.number().int().refine((n) => n === 0 || (n >= 5_000 && n <= 86_400_000)), expected: "0 (no limit) or an integer from 5000 to 86400000" },
   IMPEX_TASK_BUDGET_USD: { schema: z.coerce.number().positive(), expected: "a number greater than 0" },
   IMPEX_CUSTOM_BASE_URL: { schema: z.string().regex(/^https?:\/\/\S+$/), expected: "an http(s) URL ending before /chat/completions" },
   IMPEX_CUSTOM_MODEL: { schema: z.string().min(1).max(200), expected: "a model id" },
@@ -233,7 +234,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const pcControl = read("IMPEX_PC_CONTROL", "off") === "on";
   const selfImprove = read("IMPEX_SELF_IMPROVE", "off") === "on";
   const maxSteps = read("IMPEX_MAX_STEPS", 40);
-  const autoContinueMax = read("IMPEX_AUTO_CONTINUE", 25);
+  const autoContinueMax = read("IMPEX_AUTO_CONTINUE", 100_000); // in practice: keep going until done (no "Continue")
   const compactChars = read("IMPEX_COMPACT_CHARS", 120_000);
   read("IMPEX_KEYLESS", "on");
   const discover = read("IMPEX_DISCOVER", "on") === "on";
@@ -241,7 +242,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const switchAt = read("IMPEX_SWITCH_AT", 90) / 100;
   const calendarIcs = read("IMPEX_CALENDAR_ICS", "");
   const ntfyTopic = read("IMPEX_NTFY_TOPIC", "");
-  const maxTimeMs = read("IMPEX_TASK_TIMEOUT_MS", 1_800_000);
+  const maxTimeMs = read("IMPEX_TASK_TIMEOUT_MS", 0); // 0: no time limit
   const maxCostUsd = read("IMPEX_TASK_BUDGET_USD", 0.5);
   const customUrl = read("IMPEX_CUSTOM_BASE_URL", "");
   const customModel = read("IMPEX_CUSTOM_MODEL", "");
