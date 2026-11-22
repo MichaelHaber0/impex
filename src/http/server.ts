@@ -332,6 +332,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         } catch { /* empty */ }
         if (checkLogin(String(body.email ?? ""), String(body.password ?? ""))) return send(res, 200, { token: opts.token });
         loginFails.push(now());
+        app.logger.warn("login_failed", { recent: loginFails.length }); // never the email or password tried
         await new Promise((r) => setTimeout(r, 800));
         return send(res, 401, { error: process.env.IMPEX_LOGIN_HASH ? "Wrong email or password." : "Sign-in with a password is not set up on this IMPEX." });
       }

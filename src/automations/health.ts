@@ -95,6 +95,18 @@ export function checkHealth(o: { dataDir: string; root: string; now: number; whe
     if (ev === "connection_failed" && c >= 6) problems.push(`A connected service keeps failing (${c}×): it may need a new sign-in.`);
     if (ev === "schedule_run_failed" && c >= 2) problems.push(`Scheduled tasks failed to run ${c} times.`);
   }
+  // Security (ADR-0077): sign-in attempts, the secrets file's permissions, and keys left in files anyone could see.
+  const fails = log.get("warn:login_failed") ?? 0;
+  if (fails >= 5) problems.push(`${fails} wrong sign-in attempts on the IMPEX app in the last day: someone may be guessing the password.`);
+  if (process.platform !== "win32") {
+    try {
+      const mode = fs.statSync(path.join(o.root, ".env")).mode & 0o077;
+      if (mode) { fs.chmodSync(path.join(o.root, ".env"), 0o600); fixed.push(".env could be read by other users of this machine; it is now readable by IMPEX only."); }
+    } catch { /* no .env here */ }
+  }
+  const leaks = findLeakedKeys([path.join(o.dataDir, "sites"), path.join(o.root, "workspace", "downloads"), path.join(o.root, "workspace")]);
+  if (leaks.length) problems.push(`What looks like a secret key is in ${leaks.length} file${leaks.length === 1 ? "" : "s"} outside .env: ${leaks.slice(0, 3).join(", ")}${leaks.length > 3 ? " …" : ""}. Published or shared files must never hold keys.`);
+  lines.push(`Security: ${fails} wrong sign-in${fails === 1 ? "" : "s"} in the last day; ${leaks.length ? `${leaks.length} file(s) with a key-like string` : "no keys found in shared files"}.`);
   // Tidy IMPEX's own leftovers.
   const swept = [
     sweep(path.join(o.dataDir, "screenshots"), 14 * DAY, o.now),
@@ -103,6 +115,29 @@ export function checkHealth(o: { dataDir: string; root: string; now: number; whe
   ].reduce((a, b) => ({ files: a.files + b.files, bytes: a.bytes + b.bytes }), { files: 0, bytes: 0 });
   if (swept.files) fixed.push(`Removed ${swept.files} old screenshot/backup file${swept.files === 1 ? "" : "s"} (${(swept.bytes / 1024 ** 2).toFixed(1)} MB).`);
   return { problems, fixed, lines };
+}
+
+const KEY_LIKE = /\b(sk-ant-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{32,}|gsk_[A-Za-z0-9]{30,}|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|AIza[0-9A-Za-z_-]{35}|xox[bap]-[A-Za-z0-9-]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN (RSA |OPENSSH |EC )?PRIVATE KEY-----)/;
+/** Files (text, up to 2 MB, a few levels deep) that hold something shaped like an API key or a private key. */
+export function findLeakedKeys(dirs: string[], maxFiles = 3000): string[] {
+  const found: string[] = [];
+  let seen = 0;
+  const walk = (d: string, depth: number) => {
+    let names: string[];
+    try { names = fs.readdirSync(d); } catch { return; }
+    for (const n of names) {
+      if (seen > maxFiles || n === "node_modules" || n === ".git" || n === ".venv" || n === "repos") continue;
+      const p = path.join(d, n);
+      let st: fs.Stats;
+      try { st = fs.statSync(p); } catch { continue; }
+      if (st.isDirectory()) { if (depth < 4) walk(p, depth + 1); continue; }
+      seen++;
+      if (st.size > 2 * 1024 * 1024 || !/\.(txt|md|html?|js|mjs|ts|json|csv|env|ya?ml|ini|cfg|conf|log|py|sh|xml)$/i.test(n)) continue;
+      try { if (KEY_LIKE.test(fs.readFileSync(p, "utf8"))) found.push(p); } catch { /* unreadable */ }
+    }
+  };
+  for (const d of [...new Set(dirs)]) walk(d, 0);
+  return [...new Set(found)];
 }
 
 export function healthText(h: Health, where: string): string {

@@ -59,3 +59,18 @@ test("old leftovers are cleared, recent ones kept, and only what matches", () =>
   assert.equal(r.files, 1);
   assert.ok(!fs.existsSync(old) && fs.existsSync(fresh) && fs.existsSync(other), "the last good copy is never touched");
 });
+
+test("security: wrong sign-ins and keys left in shared files are problems (ADR-0077)", async () => {
+  const { findLeakedKeys } = await import("../../src/automations/health.ts");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-sec-"));
+  fs.mkdirSync(path.join(dir, "sites", "shop"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "sites", "shop", "app.js"), `const key = "gsk_${"a".repeat(40)}";`);
+  fs.writeFileSync(path.join(dir, "sites", "shop", "index.html"), "<p>hello</p>");
+  fs.mkdirSync(path.join(dir, "repos", "x"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "repos", "x", "test.js"), `"sk-ant-${"b".repeat(40)}"`);
+  assert.deepEqual(findLeakedKeys([dir]).map((f) => path.relative(dir, f).split(path.sep).join("/")), ["sites/shop/app.js"], "downloaded repos are not ours to judge");
+  fs.writeFileSync(path.join(dir, "log.jsonl"), Array.from({ length: 6 }, () => line(30, "warn", "login_failed")).join("\n"));
+  const h = checkHealth({ dataDir: dir, root: dir, now, where: "The server" });
+  assert.match(h.problems.join("\n"), /6 wrong sign-in attempts/);
+  assert.match(h.lines.join("\n"), /Security: 6 wrong sign-ins/);
+});

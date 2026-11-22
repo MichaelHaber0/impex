@@ -57,3 +57,21 @@ test("talking about people loads the contacts tools", () => {
   assert.deepEqual(groupsFor("who is Dana Ruiz?", g), ["contacts"]);
   assert.deepEqual(groupsFor("what's the weather", g), []);
 });
+
+test("everyone IMPEX emails becomes a contact with the last contact recorded (ADR-0077)", async () => {
+  const { addressesIn, recordEmail } = await import("../../src/memory/contacts.ts");
+  assert.deepEqual(addressesIn('Dana Ruiz <Dana@BedBarn.com>, amy@y.org; not-an-address, "Lee" <lee@x.co>'), [
+    { name: "Dana Ruiz", email: "dana@bedbarn.com" }, { email: "amy@y.org" }, { name: "Lee", email: "lee@x.co" },
+  ]);
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "impex-rec-")), "contacts.json");
+  const store = createContactStore(file, () => Date.parse("2026-11-21T20:00:00Z"));
+  assert.equal(recordEmail(store, "Dana Ruiz <dana@bedbarn.com>, john.smith@store.example, me@gmail.com", "Bamboo sheet pricing", "me@gmail.com"), 2);
+  const dana = store.resolve("dana@bedbarn.com")!;
+  assert.equal(dana.name, "Dana Ruiz");
+  assert.deepEqual(dana.lastContact, { at: "2026-11-21T20:00:00.000Z", how: "email", about: "Bamboo sheet pricing" });
+  assert.equal(store.resolve("john.smith@store.example")!.name, "John Smith", "a name from the address when none is given");
+  assert.equal(store.resolve("me@gmail.com"), undefined, "Michael himself is not a contact");
+  recordEmail(store, "dana@bedbarn.com", "Follow-up");
+  assert.equal(store.list().filter((c) => c.emails.includes("dana@bedbarn.com")).length, 1, "the same person, updated");
+  assert.equal(store.resolve("dana@bedbarn.com")!.lastContact!.about, "Follow-up");
+});

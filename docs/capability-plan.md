@@ -80,3 +80,8 @@ Still needs Michael (🔑):
 - Video credits.
 - A smart-home hub.
 - The Alexa skill setup.
+- **Contacts fill themselves** (ADR-0077): everyone IMPEX emails becomes a contact, with the last contact set to that
+  email.
+- **Security in the daily health check** (ADR-0077): wrong sign-in attempts, the server's .env made readable by
+  IMPEX only, and key-like strings in published sites, downloads or the workspace.
+- **No time limit and no "Continue"; GitHub read/search/install and downloads on the server too** (ADR-0076).

@@ -17,7 +17,7 @@ import { createRouter, type ModelState, type Router } from "./models/router.ts";
 import { createUsageTracker, type UsageTracker } from "./models/usage.ts";
 import { CODING_PROMPT, createOrchestrator, MEMORY_IN_PROMPT, SELF_CODE_PROMPT, type ApprovalRequest, type Orchestrator } from "./orchestrator.ts";
 import { createMemoryStore, type MemoryStore } from "./memory/store.ts";
-import { CONTACTS_DESCRIPTION, CONTACTS_GROUP, contactTools, createContactStore } from "./memory/contacts.ts";
+import { CONTACTS_DESCRIPTION, CONTACTS_GROUP, contactTools, createContactStore, recordEmail } from "./memory/contacts.ts";
 import { createSessionStore, type SessionStore } from "./memory/sessions.ts";
 import { createExperience, type Experience } from "./memory/experience.ts";
 import { createInsightStore, insightTools, LEARNING_DESCRIPTION, LEARNING_GROUP, type InsightStore } from "./memory/insights.ts";
@@ -597,7 +597,15 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...officeTools({ ...(pcOn ? { exec: overrides.pcExec ?? powershell } : {}), ...(config.calendarIcs ? { calendarIcs: config.calendarIcs } : {}) }),
     ...libraryTools({ reposDir: path.resolve("workspace", "repos"), dataDir: config.dataDir, now }),
     ...(config.selfImprove ? insightTools(insights) : []),
-    ...(gmail ? emailTools(gmail, config.email.address ? { selfAddress: config.email.address } : {}) : []),
+    // Everyone IMPEX emails becomes a contact, with the last contact recorded (ADR-0077).
+    ...(gmail ? emailTools(gmail, config.email.address ? { selfAddress: config.email.address } : {}).map((t) => t.name !== "email_send" ? t : {
+      ...t,
+      run: async (i: { to: string; cc?: string; subject: string }, ctx: Parameters<typeof t.run>[1]) => {
+        const out = await t.run(i, ctx);
+        try { recordEmail(contacts, [i.to, i.cc].filter(Boolean).join(", "), i.subject, config.email.address); } catch (e) { logger.warn("contact_record_failed", { detail: e instanceof Error ? e.message : String(e) }); }
+        return out;
+      },
+    }) : []),
     ...(gmail ? driveTools((signal) => gmail.token(signal)) : []),
     ...(gmail ? googleCalendarTools((signal) => gmail.token(signal)) : []),
     ...(pcOn ? spotifyTools(overrides.pcExec ?? powershell) : []),

@@ -243,3 +243,27 @@ export function contactTools(store: ContactStore): Tool<any>[] { // eslint-disab
   };
   return [save, find, note, link, forget];
 }
+
+/** "Bob <bob@x.com>, amy@y.org" -> names and addresses. */
+export function addressesIn(list: string): Array<{ name?: string; email: string }> {
+  return list.split(/[,;]/).map((p) => p.trim()).filter(Boolean).map((p) => {
+    const m = /^(?:"?([^"<]*?)"?\s*)?<([^>]+@[^>]+)>$/.exec(p);
+    const email = (m ? m[2]! : p).trim().toLowerCase();
+    const name = m?.[1]?.trim();
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? { ...(name ? { name } : {}), email } : undefined;
+  }).filter((x): x is { name?: string; email: string } => Boolean(x));
+}
+
+/** After an email went out (ADR-0077): each recipient is a contact, with the last contact set to this email. */
+export function recordEmail(store: ContactStore, to: string, subject: string, self?: string): number {
+  let n = 0;
+  for (const a of addressesIn(to)) {
+    if (self && a.email === self.toLowerCase()) continue;
+    const known = store.resolve(a.email);
+    const name = known?.name ?? a.name ?? a.email.split("@")[0]!.replace(/[._-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+    const { contact } = store.upsert({ name, emails: [a.email] });
+    store.note(contact.id, `Emailed: "${subject.slice(0, 150)}"`, { how: "email", about: subject.slice(0, 200) });
+    n++;
+  }
+  return n;
+}
