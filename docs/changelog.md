@@ -1,0 +1,124 @@
+# IMPEX changelog
+
+Newest first, made from the git history (`npm run changelog`).
+
+- 2026-11-21 Self-knowledge: self_status tells IMPEX what is going on with itself (live state, known issues like the WhatsApp ban, latest updates, decisions)
+- 2026-11-21 Contacts fill themselves from sent email; security checks in the daily health check
+- 2026-11-21 No time limit and no Continue button; GitHub search/read/install and file downloads on the PC and the server
+- 2026-11-21 Recordings: transcribe_audio writes down voice memos, calls and meetings; capability plan updated
+- 2026-11-21 Message times (bottom right of each message, in each reply's line); server_shell no longer edits IMPEX's own code
+- 2026-11-21 Capability self-check: what IMPEX can do, what is set up, and what it needs from Michael, from its real setup
+- 2026-11-21 Documents: write_document makes real Word files, PDFs (printed by IMPEX's own Chrome) and web pages from simple Markdown
+- 2026-11-21 Charts: data_table draws bar, line and pie charts as SVG or a phone-friendly page (no library)
+- 2026-11-21 Test: the chat website's pages hang together (ids app.js uses exist, sidebar views exist, one cache version)
+- 2026-11-21 Web cache version bump: phones reload the app after the server's broken self-edit of Nov 20 was replaced
+- 2026-11-21 Saunders outreach: Overpass mirrors when the main server is down; Gmail 429 (too many concurrent requests) waited out with backoff
+- 2026-11-21 Capability plan: items 3-6 done
+- 2026-11-21 Publishing: site_publish puts a website IMPEX built online at /sites/<name>/ (sandboxed, nothing outside its folder); ADRs 0068-0071
+- 2026-11-21 Daily health check: disk, memory, real errors, failing triggers/connections, self-heal events; clears old leftovers; messages only when needed
+- 2026-11-21 Relationship memory: people and companies, how they connect, notes and the last contact; synced with the server
+- 2026-11-21 Team of agents: a job split into parts for specialist sub-agents (researcher, analyst, writer, critic) working at the same time, joined by a checker
+- 2026-11-21 Capability plan: data tool done
+- 2026-11-21 Data tool: CSV, Excel and JSON tables profiled, cleaned, deduped, filtered, grouped, joined and saved as CSV or real .xlsx
+- 2026-11-21 schedule_task steers 'tell me when/if/whenever' to free triggers (a live test had made a model-run watch instead)
+- 2026-11-21 Triggers: 'when X happens, do Y' (page change, new feed item, matching email, site down/up), checked free by code; capability plan
+- 2026-11-19 Hey Siri: a hand-pasted key works without Bearer or with stray spaces and quotes; a wrong key is spoken plainly and logged without the key
+- 2026-11-19 Hey Siri, IMPEX: POST /v1/ask speaks IMPEX's answer with the app closed or the phone locked
+- 2026-11-19 tell_claude: Michael's 'tell Claude ...' and IMPEX bugs go to Claude (saved in data/claude-reports, fixed by Claude Code on the server); Saunders outreach reports repeated real errors to Claude by itself
+- 2026-11-19 Self-heal: a code change that stops IMPEX from starting is rolled back by itself
+- 2026-11-19 Side chats: up to five more conversations beside the main one, all running at the same time
+- 2026-11-19 Browser panel: clicks land right on zoomed-out desktop sites on the phone
+- 2026-11-19 Browser opens beside IMPEX: docked right and resizable (top half on a phone), page laid out for the panel
+- 2026-11-19 Saunders outreach finds stores on OpenStreetMap (Overpass API, free and keyless) instead of DuckDuckGo
+- 2026-11-19 Saunders outreach setup page on the server (/sales): Gmail sign-in from a phone, footer address, optional Brevo and Brave keys; applied live, no PC needed
+- 2026-11-19 Saunders outreach: honest user agent, plain store queries, rate limits retried not worked around, optional Brave Search API
+- 2026-11-19 Full control of IMPEX's browser: every Playwright tool, screenshots it can see, click by position, PDFs; on the server too
+- 2026-11-19 Saunders Wholesale outreach: IMPEX finds new stores, emails them, answers, hands orders to Michael
+- 2026-11-19 IMPEX's own browser (Google), live in the app; barge-in; message queue fixes
+- 2026-11-18 /today: IMPEX built it itself (77 steps, 7 tests); review fixes: date header, long job objectives shown as a short title
+- 2026-11-18 Reasoning per request: deep for plans, code, research; quick for chat and voice (reasoning_effort on all OpenAI-compatible thinking models); assistant mindset in the core prompt
+- 2026-11-18 Wake word balance: no look-alike decoys, 78% certainty, okay IMPEX; phone accepts Whisper's spellings and lead-ins (so, um, hey)
+- 2026-11-18 Wake word: decoy words and higher certainty on the PC listener; on phone/window only real IMPEX spellings at the start of what was said; request text kept intact
+- 2026-11-18 Voice: Microsoft Ava Multilingual first (natural, fast, unlimited), kept warm; the app fetches all sentences at once for gapless speech
+- 2026-11-18 Voice screen: tapping away hides it while IMPEX keeps talking; goodbye ends the conversation
+- 2026-11-18 Voice speed: remember model speed across restarts; keep music/image models out of chat
+- 2026-11-18 Voice speed: spoken requests skip a slow model after 8s and remember timeouts; only one window per device answers its name
+- 2026-11-18 Voice: one voice only, PC wake word only when Michael is at the PC, spoken requests to the fastest models, shorter end-of-sentence wait
+- 2026-11-18 iPhone wake word: hear through the tap-unlocked audio engine and open the microphone inside the first tap (a late AudioContext stayed frozen, so it heard only silence)
+- 2026-11-18 Email watch: never report IMPEX's own mail or social notifications (no alert loops)
+- 2026-11-18 Bug fixes (calendar local times, date_math, server_shell limits, npx MCP start time, WhatsApp failures reported, voice summaries only when useful, dead connections) + important-email banners with tap to hear
+- 2026-11-18 Never make Michael press Continue: step budget extends itself until the time/cost limit, silently; do the work instead of offering a plan
+- 2026-11-18 Tap a notification to hear it: teaser banner, full message read aloud in the app; iPhone listens for IMPEX again after the first touch
+- 2026-11-18 Calendar: weekdays looked up not counted, repeating events, sensible times, delete tool
+- 2026-11-18 Bridge: phone -> server -> PC (pc_do through an SSH tunnel the PC keeps open); server_shell on the server
+- 2026-11-18 Keep the always-sent prompt small: tighter lists, personality and reactions wording
+- 2026-11-18 Tick list items off when Michael says he did them
+- 2026-11-18 Lists and to-dos on every channel (/list); meeting heads-up with join link and who
+- 2026-11-18 One Michael, many channels: recent context from his other conversations; voice examples for the JARVIS x Ari Gold style
+- 2026-11-18 Clock in every request; reminders said as now; JARVIS x Ari Gold personality in the core prompt
+- 2026-11-18 IMPEX no longer uses Michael's Claude usage on its own: Claude fixer off unless IMPEX_CLAUDE_FIX=on
+- 2026-11-18 Tests clean up their temp folders: each run gets a private os.tmpdir() that is deleted on exit
+- 2026-11-18 Claude Code fixes IMPEX on the server: nightly self-test failures handed to Claude, claude_fix tool, patches saved
+- 2026-11-18 Self-test fixes on Linux: memory ties newest-first, Windows-only test skipped elsewhere, skills test knows PC/code/self tools are Windows-only
+- 2026-11-16 WhatsApp voice calls: IMPEX answers Michael's calls live (WebRTC call agent, speech in and out)
+- 2026-11-16 Reactions: hold a message to react with an emoji; IMPEX sees them and sometimes reacts back
+- 2026-11-16 iPhone: microphone only from the voice button (iOS forgets web-app mic permission per launch); banner title fix
+- 2026-11-16 Lock-screen banners: symbol + clean title, plain short text; iOS home-screen icon at its default address
+- 2026-11-16 Ask for notifications once on the first tap (iPhone banners)
+- 2026-11-16 Pop-ups: IMPEX asks Michael mid-task (answer or sign in on its browser, then Done)
+- 2026-11-16 Cron schedules in local time; automations: meeting heads-up and log upkeep; /automations in chat
+- 2026-11-16 Scheduled tasks: facts only from tools, never NO_UPDATE for a regular task; morning briefing set up
+- 2026-11-16 Router learns from failures: benches models that keep failing, tries unreliable ones last, one empty account no longer rests a provider's free models
+- 2026-11-16 Voice: phone audio unlocked by the first tap; speak only in voice conversations; short replies with personality
+- 2026-11-16 Phone opens clean (no replayed messages, no tunnel links); microphone asked once and kept
+- 2026-11-16 Reminders reach every device's notifications; iPhone web app listens for its name while open
+- 2026-11-16 Voice: wake once then converse, chime on every catch; better hearing (full Whisper, English, hints, quieter voices)
+- 2026-11-16 Phone: work survives a dropped connection; the window recovers the answer; Stop is explicit
+- 2026-11-16 Email and password sign-in for the IMPEX website (scrypt, lockout)
+- 2026-11-16 New IMPEX logo and app icons; Web Push notifications for PC and iPhone; iPhone home-screen polish
+- 2026-11-16 Live log console; router tries every resting model before waiting
+- 2026-11-16 Telegram and WhatsApp do what the window does: photos, files, files back, /stop /chats /switch /restart, typing
+- 2026-11-16 Fix coding failures: Gemini thought signatures, indentation-tolerant edit_code, 90s NVIDIA cap
+- 2026-11-16 Fast neural voice, GitHub search/install tools, CLI-Anything skill, Google Calendar/Drive sign-in
+- 2026-11-16 IMPEX 1.x: free-model rotation, coding engine, self-editing, voice, phone app, minimalist window
+- 2026-11-11 feat: desktop app, PC control tools and browser control; ADR-0018
+- 2026-11-11 feat: compaction, skills, delegate sub-agent, live evals, cloud packaging, WhatsApp notify
+- 2026-11-11 feat: credit-aware model choice, IMPEX as an MCP server, calculate and get_weather tools
+- 2026-11-09 feat: autonomy levels - IMPEX_AUTONOMY=ask|auto|full; ADR-0014
+- 2026-11-09 docs: IMPEX-GUIDE.txt - setup checklist, how to use, settings, notes and troubleshooting
+- 2026-11-09 docs: READ.md quick start rewritten as a setup and usage guide; module map and layering updated
+- 2026-11-09 refactor: one shared start-up (src/cli/boot.ts) for agent, telegram, email, whatsapp and serve
+- 2026-11-09 fix: review findings - one inbox reader, safe start-up, schedules on every channel, honest risks
+- 2026-11-09 feat: /tasks - recent task history with plan progress and unfinished tasks
+- 2026-11-09 feat: Sonnet 5.5 and Haiku 5.5 in the model catalog (IMPEX_CLAUDE_MODEL)
+- 2026-11-09 feat: WhatsApp interface over the Cloud API (npm run whatsapp, and in npm run agent); ADR-0013
+- 2026-11-09 refactor: chat conversation logic (sessions, queue, /new, yes/no approvals) moves to src/chat/hub.ts
+- 2026-11-09 fix: no 'unavailable' notice for the provider that answered after a retry or rate-limit wait
+- 2026-11-09 feat: npm run agent - every configured interface in one process; scheduled results by email; ADR-0012
+- 2026-11-09 test: read-only live Gmail check in npm run test:live (skips without credentials)
+- 2026-11-09 feat: configurable autonomy - IMPEX_GRANTS / IMPEX_ASK and MCP reversibleTools; ADR-0011
+- 2026-11-09 feat(email): approvals by reply - IMPEX asks "Reply yes or no" in the thread
+- 2026-11-09 fix(email): a transient read failure is retried on the next poll instead of dropping the message
+- 2026-11-09 feat: email interface (npm run email) - email IMPEX at <you>+impex@gmail.com; ADR-0010
+- 2026-11-09 feat: Gmail tools (search, read, draft, send) over the REST API; npm run gmail:auth; ADR-0009
+- 2026-11-09 feat: planner (update_plan) and deterministic verifier in the agent loop; ADR-0008
+- 2026-11-09 docs: CLAUDE.md status and security model
+- 2026-11-09 feat: Groq gets only recent history that fits (free tier is ~8k tokens/minute)
+- 2026-11-09 feat: scheduled tasks (schedule_task/list/cancel), run by the Telegram bot; ADR-0007
+- 2026-11-09 fix(security): close search-echo exfil path, safe lessons, Telegram approval race and robustness
+- 2026-11-09 feat: Telegram interface (npm run telegram) with allowlist and in-chat approvals; ADR-0006
+- 2026-11-09 feat: controlled learning - lessons from repeated tool failures (/lessons)
+- 2026-11-09 feat: show rate-limit waits in the CLI
+- 2026-11-09 fix: fetch_url streams with a 2 MB cap and skips binary content; URL-safe API token
+- 2026-11-09 fix: taint rule allows search-result and user-given URLs with query strings
+- 2026-11-09 feat: wait out short provider rate limits (Retry-After <= 30s) instead of failing
+- 2026-11-09 fix: MCP on Windows and robustness (review I5 + minors)
+- 2026-11-09 fix: history integrity - drop unpaired tool calls, keep completed steps, serialize HTTP sessions
+- 2026-11-09 fix(security): taint tracking, MCP env isolation, untrusted annotations, fetch_url bypasses
+- 2026-11-09 docs: quick start covers web search, sessions and the HTTP API
+- 2026-11-09 feat: local HTTP API (npm run serve) on the same engine; ADR-0005
+- 2026-11-09 fix: Ctrl+C on a half-typed REPL line clears it instead of quitting
+- 2026-11-09 feat: conversations persist to data/sessions; /sessions and /resume
+- 2026-11-09 feat: retry transient provider errors once (1s backoff) before falling back
+- 2026-11-09 feat: web_search tool (keyless, DuckDuckGo HTML) and richer system prompt
+- 2026-11-09 docs: quick start and status reflect tools, memory, approvals and MCP
