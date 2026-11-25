@@ -2,6 +2,10 @@
 
 Newest first, made from the git history (`npm run changelog`).
 
+- 2026-11-25 Reminders go to the IMPEX app, not Telegram (Michael, 2026-11-25); notifier skipChannels actually skips
+- 2026-11-25 IMPEX's own self-edits of Nov 24 (reviewed): Telegram does everything, encrypted vault, Cloudflare Pages, free services
+- 2026-11-21 Status: the server's memory, what was trimmed, and the real fix
+- 2026-11-21 Changelog
 - 2026-11-21 Server Chrome starts blank and light (Google loads when the Browser panel opens) to fit the 1 GB server
 - 2026-11-21 IMPEX_WHATSAPP_CALLS=off: the WhatsApp call agent does not start (saves about 60 MB on the 1 GB server while the number is banned)
 - 2026-11-21 Changelog
@@ -118,7 +122,3 @@ Newest first, made from the git history (`npm run changelog`).
 - 2026-11-09 fix: MCP on Windows and robustness (review I5 + minors)
 - 2026-11-09 fix: history integrity - drop unpaired tool calls, keep completed steps, serialize HTTP sessions
 - 2026-11-09 fix(security): taint tracking, MCP env isolation, untrusted annotations, fetch_url bypasses
-- 2026-11-09 docs: quick start covers web search, sessions and the HTTP API
-- 2026-11-09 feat: local HTTP API (npm run serve) on the same engine; ADR-0005
-- 2026-11-09 fix: Ctrl+C on a half-typed REPL line clears it instead of quitting
-- 2026-11-09 feat: conversations persist to data/sessions; /sessions and /resume
