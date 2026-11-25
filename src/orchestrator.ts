@@ -210,7 +210,8 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       let compacted = false;
       if (opts.compactAboveChars && historyChars(session.messages) > opts.compactAboveChars) {
         try {
-          const shorter = await compactHistory({ router: opts.router, sessionId: session.id, ...(h.signal ? { signal: h.signal } : {}) }, session.messages);
+          const onDigest = (reason: string) => opts.logger.warn("compact_digest", { sessionId: session.id, detail: opts.logger.redact(reason).slice(0, 200) });
+          const shorter = await compactHistory({ router: opts.router, sessionId: session.id, onDigest, ...(h.signal ? { signal: h.signal } : {}) }, session.messages);
           if (shorter) {
             opts.onCompact?.(session.id, [...session.messages]);
             session.messages.splice(0, session.messages.length, ...shorter);

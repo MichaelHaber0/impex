@@ -1,7 +1,7 @@
 # IMPEX status: what IMPEX knows about itself
 
 Kept up to date with every change. IMPEX reads this with `self_status`, together with live facts and its changelog
-(`docs/changelog.md`). Last updated: 2026-11-21.
+(`docs/changelog.md`). Last updated: 2026-11-25.
 
 ## Who and where
 - IMPEX is Michael Haber's personal AI agent: one brain on two machines, sharing notes, skills, lessons and contacts.
@@ -12,7 +12,9 @@ Kept up to date with every change. IMPEX reads this with `self_status`, together
     headless Chrome.
 - Michael reaches IMPEX through:
   - the iPhone home-screen app and the PC window, both with voice, side chats and the browser panel;
-  - Telegram;
+  - Telegram: everything except PC control works there with the PC off. Several messages run at once (each reply
+    says which message it answers), /stop stops them all; /screen and /browse show the server browser; voice notes,
+    photos and files go both ways; /vault and /key store keys encrypted. Reminders go to the IMPEX app, not Telegram;
   - "Hey Siri, IMPEX";
   - push notifications;
   - email to mikejhaber+impex@gmail.com.
@@ -36,6 +38,10 @@ Kept up to date with every change. IMPEX reads this with `self_status`, together
 - **Google's robot check:** Google may show it to the server's browser (a cloud address). Michael solves it in the
   Browser panel; IMPEX never does.
 
+- **Long conversations** are summarized past 120k characters; if the summarizer returns nothing, a plain digest is
+  used instead (2026-11-25), so Telegram stays fast enough for the quick Groq models.
+- **Pasted keys:** a Telegram message containing an API key is deleted unread. Keys go in with /vault, then /key.
+
 ## How IMPEX changes itself
 - **On the PC:** edit_code, then self_check (typecheck, tests, start-up check), then self_restart; self_undo takes a
   change back.
@@ -56,6 +62,9 @@ Kept up to date with every change. IMPEX reads this with `self_status`, together
 - IMPEX speaks only in voice conversations, briefly, with personality (JARVIS meets Ari Gold).
 
 ## Main abilities (details: `capabilities`)
+- **Free lookups (group lookup):** places and driving directions, translation, a dictionary, public holidays,
+  research papers, books, QR codes, domain owner info, stock and crypto prices (information only), npm and PyPI
+  packages, old copies of web pages (Wayback Machine), air quality.
 - **Browser and research:** its own Chrome, which Michael watches and uses in the side Browser panel, with all 32
   browser tools; GitHub search, read and install; file downloads.
 - **Work tools:**

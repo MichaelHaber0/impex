@@ -34,6 +34,27 @@ npm run gmail:auth
 
 This adds Google's `drive.file` scope, which lets IMPEX create and update the one backup file it owns. If the account's free quota is full, the backup fails without switching to a paid tier. [Google Account storage](https://support.google.com/googleone/answer/9004014?hl=en)
 
+### Free lookups, no key (2026-11-25, ADR-0079)
+
+All in the on-demand group `lookup`, checked live with `node scripts/smoke-lookup.ts`:
+
+| Tool | Service |
+|---|---|
+| find_place, directions | OpenStreetMap Nominatim, OSRM routing (Google Maps link for turn-by-turn) |
+| translate | MyMemory (500 characters a call) |
+| define_word | dictionaryapi.dev, then Wiktionary |
+| public_holidays | Nager.Date |
+| research_papers | OpenAlex |
+| find_books | Open Library |
+| qr_code | api.qrserver.com (PNG in workspace/images) |
+| domain_info | RDAP (rdap.org) |
+| market_price | Yahoo chart feed (stocks, funds), CoinGecko (coins); information only |
+| package_info | npm registry, PyPI |
+| wayback | Internet Archive availability API |
+| air_quality | Open-Meteo air quality and sunrise/sunset |
+
+Tried and left out: Overpass (timed out), restcountries v3.1 (retired), Stooq CSV (no longer keyless).
+
 ## Researched, not connected
 
 - **Supabase Free:** up to 500 MB database and 1 GB file storage, but inactive free projects pause after one week. That makes it a poor always-on store for IMPEX's live state. [Supabase pricing](https://supabase.com/pricing)

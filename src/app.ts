@@ -54,6 +54,7 @@ import { calculate } from "./tools/builtin/calculate.ts";
 import { getWeather } from "./tools/builtin/weather.ts";
 import { PC_GRANTED, PC_GROUP, PC_GROUP_DESCRIPTION, pcTools, type PcExec } from "./tools/builtin/pc.ts";
 import { WORLD_DESCRIPTION, WORLD_GROUP, worldTools } from "./tools/builtin/world.ts";
+import { LOOKUP_DESCRIPTION, LOOKUP_GROUP, lookupTools } from "./tools/builtin/lookup.ts";
 import { LIBRARY_DESCRIPTION, LIBRARY_GROUP, libraryTools } from "./tools/builtin/library.ts";
 import { imageTools } from "./tools/builtin/image.ts";
 import { officeTools } from "./tools/builtin/office.ts";
@@ -606,7 +607,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   );
   const tools = createToolRegistry([
     getDatetime, dateMath, calculate, getWeather, webSearch, fetchUrl, ...memoryTools(memory), ...contactTools(contacts), ...skillTools(skills), ...notifyTools(notifier),
-    ...scheduleTools(schedule), ...goalTools(goals, { maxRounds: config.goals.maxRounds }), ...worldTools(),
+    ...scheduleTools(schedule), ...goalTools(goals, { maxRounds: config.goals.maxRounds }), ...worldTools(), ...lookupTools(path.resolve("workspace")),
     ...imageTools(path.resolve("workspace"), {
       getApiKey: () => process.env.POLLINATIONS_API_KEY?.trim() || (vault.state() === "unlocked" ? vault.get("pollinations-api-key") : undefined),
     }),
@@ -652,6 +653,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   tools.describeGroup(CONTACTS_GROUP, CONTACTS_DESCRIPTION);
   tools.describeGroup(GOALS_GROUP, GOALS_DESCRIPTION);
   tools.describeGroup(WORLD_GROUP, WORLD_DESCRIPTION);
+  tools.describeGroup(LOOKUP_GROUP, LOOKUP_DESCRIPTION);
   tools.describeGroup(LIBRARY_GROUP, LIBRARY_DESCRIPTION);
   tools.describeGroup(LEARNING_GROUP, LEARNING_DESCRIPTION);
   tools.describeGroup(SALES_GROUP, SALES_DESCRIPTION);

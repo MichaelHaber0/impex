@@ -25,6 +25,11 @@ test("ignores empty secrets", () => {
 test("redacts key-shaped patterns", () => {
   const out = redact("a sk-ant-api03-XYZ_1-q b gsk_ABC123 c", []);
   assert.equal(out, "a [REDACTED] b [REDACTED] c");
+  // Keys Michael might paste into a chat: Pollinations, OpenAI, NVIDIA, Google, GitHub, Telegram, Brevo.
+  const fake = ["sk_AbCdEfGhIjKlMnOpQrStUv12", "sk-proj-AbCdEfGhIjKlMnOpQrStUv12", "nvapi-AbCdEfGhIjKlMnOpQrStUv12", "AIzaSyAbCdEfGhIjKlMnOpQrStUv1234567", "ghp_AbCdEfGhIjKlMnOpQrStUv1234567890ab", "1234567890:AAAbCdEfGhIjKlMnOpQrStUv1234567890", "xkeysib-AbCdEfGhIjKlMnOpQrStUv12"];
+  for (const k of fake) assert.equal(redact(`key ${k} here`, []), "key [REDACTED] here", k);
+  // Ordinary words and ids are left alone.
+  for (const s of ["risk_assessment", "task-1234", "sk_short", "a9178981-b0b3-4e32-8eae-df285df14026"]) assert.equal(redact(s, []), s);
 });
 
 test("writes JSON lines with ts, level, event and metadata", () => {

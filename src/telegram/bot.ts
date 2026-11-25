@@ -13,6 +13,7 @@ import { runDueJobs } from "../scheduler/runner.ts";
 import { pause } from "../shared/sleep.ts";
 import { statusReport } from "../cli/commands.ts";
 import { renderModels } from "../models/tools.ts";
+import { redact } from "../shared/logger.ts";
 
 export { splitMessage };
 
@@ -460,6 +461,16 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
     const text = m.text?.trim();
     if (text && await privateCommand(chat, m, m.text ?? text)) return;
     if (text && await adminCommand(chat, text)) return;
+    // A pasted API key never reaches the model or the logs: the message is deleted and Michael is shown /key.
+    if (text && redact(text, []) !== text) {
+      let deleted = false;
+      if (opts.api.deleteMessage) {
+        try { await opts.api.deleteMessage(chat, m.message_id); deleted = true; } catch { /* reported below */ }
+      }
+      app.logger.warn("telegram_key_pasted", { chat, deleted });
+      await send(chat, `That message contained what looks like an API key, so I did not read it${deleted ? " and deleted it from this chat" : " (please delete it yourself)"}. To store a key safely, unlock the vault with /vault and send /key <name> <key> in this private chat: it is encrypted and never shown to the AI model. If the key was shared anywhere else, replace it with a new one at the provider.`);
+      return;
+    }
     if (!text) {
       const sound = m.voice ?? m.audio;
       if (sound && opts.api.getFile && app.voice.canTranscribe()) void heard(chat, sound.file_id, sound.mime_type);

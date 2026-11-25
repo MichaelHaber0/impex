@@ -2,7 +2,19 @@ import fs from "node:fs";
 import path from "node:path";
 import type { LogLevel } from "../config/index.ts";
 
-const KEY_PATTERNS = [/sk-ant-[\w-]+/g, /gsk_\w+/g];
+// Well-known API key and token shapes, so a key pasted into a chat never lands in a log or task record
+// (2026-11-25: a Pollinations sk_ key Michael pasted was kept in data/tasks.jsonl).
+export const KEY_PATTERNS = [
+  /sk-ant-[\w-]+/g, /gsk_\w+/g,
+  /\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}/g, // OpenAI and look-alikes
+  /\bsk_[A-Za-z0-9]{20,}/g, // Pollinations and others
+  /\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{16,}/g, // Stripe
+  /\bnvapi-[\w-]{20,}/g, /\bcsk-\w{20,}/g, /\bhf_[A-Za-z0-9]{30,}/g, /\bxkeysib-[\w-]{20,}/g,
+  /\bAIza[\w-]{30,}/g, // Google
+  /\b(?:ghp|gho|ghs|ghu|ghr)_[A-Za-z0-9]{30,}/g, /\bgithub_pat_\w{30,}/g,
+  /\bxox[abpr]-[\w-]{10,}/g, // Slack
+  /\b\d{8,10}:AA[\w-]{30,}/g, // Telegram bot token
+];
 const RANK: Record<LogLevel, number> = { debug: 10, info: 20, warn: 30, error: 40 };
 
 export function redact(text: string, secrets: readonly string[]): string {

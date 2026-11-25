@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { z } from "zod";
+import fs from "node:fs";
+import path from "node:path";
 import { createTelegramApi, runTelegramBot, splitMessage, type TelegramApi, type TgUpdate } from "../../src/telegram/bot.ts";
 import { testApp, testConfig } from "./helpers.ts";
 import { createApp } from "../../src/app.ts";
@@ -235,4 +237,17 @@ test("/screen and /browse show IMPEX's browser in Telegram", async () => {
   assert.equal(files.length, 2);
   assert.match(files[0]!.caption!, /weather - Google Search\nhttps:\/\/www.google.com/);
   assert.ok(!sent.some((m) => /could not show/.test(m.text)));
+});
+
+test("a pasted API key is deleted from the chat and never reaches the model or the task log", async () => {
+  const { app, anthropic, dataDir } = testApp({ anthropic: [{ reply: "unused" }] });
+  const { api, sent, signal } = fakeApi([[{ chat: ME, text: "sk_IFSRabcdefghijklmnopqrstuv" }]]);
+  const deleted: number[] = [];
+  api.deleteMessage = async (_c, id) => void deleted.push(id);
+  await runTelegramBot(app, { api, allowedChats: new Set([ME]), signal });
+  assert.equal(anthropic.calls.length, 0);
+  assert.deepEqual(deleted, [1]);
+  assert.match(sent[0]!.text, /looks like an API key.*deleted it.*\/key <name> <key>/s);
+  const logs = fs.readdirSync(dataDir).filter((f) => f.endsWith(".jsonl")).map((f) => fs.readFileSync(path.join(dataDir, f), "utf8")).join("");
+  assert.ok(!logs.includes("sk_IFSRabcdefghijklmnopqrstuv"));
 });

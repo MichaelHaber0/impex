@@ -71,19 +71,24 @@ test("a long conversation is summarized once: the summary replaces the older tur
   assert.deepEqual(again.notices, []);
 });
 
-test("compaction that fails or returns nothing never blocks the task", async () => {
+test("compaction that fails or returns nothing never blocks the task, and still shortens the history with a digest", async () => {
   const long = () => [u("a"), a("x".repeat(11_000)), u("b"), a("2"), u("c"), a("3")];
   const empty = testApp({ anthropic: [{ reply: "  " }, { reply: "answer" }] }, { IMPEX_COMPACT_CHARS: "10000" });
   const s1 = empty.app.orchestrator.createSession();
   s1.messages.push(...long());
   const r1 = await empty.app.orchestrator.handle(s1, "d");
   assert.equal(r1.text, "answer");
-  assert.equal(s1.messages.length, 8); // untouched history + the new exchange
+  // No summary came back: a digest replaces the old part, so the conversation still gets shorter.
+  assert.match(s1.messages[0]!.text, /Automatic digest[\s\S]*Michael: a\nIMPEX: x{300} \[\.\.\.\]$/);
+  assert.equal(s1.messages[0]!.internal, true);
+  assert.ok(historyChars(s1.messages) < 2000);
+  assert.deepEqual(s1.messages.slice(2).map((m) => m.text), ["b", "2", "c", "3", "d", "answer"]);
 
   const failing = testApp({ anthropic: [{ fail: { status: 400 } }, { reply: "still answered" }] }, { IMPEX_COMPACT_CHARS: "10000" });
   const s2 = failing.app.orchestrator.createSession();
   s2.messages.push(...long());
   assert.equal((await failing.app.orchestrator.handle(s2, "d")).text, "still answered");
+  assert.match(s2.messages[0]!.text, /Automatic digest/);
 
   const none = testApp({ anthropic: [] });
   assert.equal(await compactHistory({ router: none.app.router, sessionId: "s" }, [u("only"), a("turn")]), undefined);
