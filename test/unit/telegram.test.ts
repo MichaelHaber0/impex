@@ -210,3 +210,29 @@ test("due scheduled tasks run between polls; reminders go to the IMPEX app, not 
     } finally { delete process.env.IMPEX_SCHEDULE_TO_TELEGRAM; }
   }
 });
+
+test("several messages at once: a new request while one runs is answered alongside it, saying which message it answers", async () => {
+  const { app } = testApp({ anthropic: [{ delayMs: 120, then: { reply: "Long report done." } }, { reply: "It is 3 PM." }] });
+  const { api, sent, signal } = fakeApi([[{ chat: ME, text: "write me a long report" }], [{ chat: ME, text: "what time is it?" }]]);
+  await runTelegramBot(app, { api, allowedChats: new Set([ME]), signal });
+  const texts = sent.filter((m) => m.chat === ME).map((m) => m.text);
+  const quick = texts.findIndex((t) => t.includes("It is 3 PM."));
+  const long = texts.findIndex((t) => t.includes("Long report done."));
+  assert.ok(quick >= 0 && long >= 0, JSON.stringify(texts));
+  assert.ok(quick < long, "the quick question did not wait for the long task");
+  assert.match(texts[quick]!, /^↪ "what time is it\?"/);
+});
+
+test("/screen and /browse show IMPEX's browser in Telegram", async () => {
+  const acts: unknown[] = [];
+  const browser = { endpoint: "http://127.0.0.1:9333", ensure: async () => {}, close: () => {}, act: async (a: unknown) => void acts.push(a), frame: async () => ({ jpeg: Buffer.from("jpg"), url: "https://www.google.com/search?q=weather", title: "weather - Google Search", width: 800, height: 600 }) };
+  const { app } = testApp({}, {}, { browser });
+  const { api, sent, signal } = fakeApi([[{ chat: ME, text: "/browse weather" }], [{ chat: ME, text: "/screen" }]]);
+  const files: Array<{ file: string; caption?: string }> = [];
+  api.sendFile = async (_c, file, caption) => void files.push({ file, ...(caption ? { caption } : {}) });
+  await runTelegramBot(app, { api, allowedChats: new Set([ME]), signal });
+  assert.deepEqual(acts, [{ do: "go", to: "weather" }]);
+  assert.equal(files.length, 2);
+  assert.match(files[0]!.caption!, /weather - Google Search\nhttps:\/\/www.google.com/);
+  assert.ok(!sent.some((m) => /could not show/.test(m.text)));
+});

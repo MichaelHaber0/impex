@@ -144,7 +144,7 @@ export function buildTodaySummary(data: TodayData, now: number = Date.now()): st
   return `Today, ${day}\n\n${sections.join("\n\n")}`;
 }
 
-interface Item { text: string; attachments?: Attachments }
+interface Item { text: string; attachments?: Attachments; /** Runs alongside the main task, in a session of its own. */ side?: boolean }
 interface ChatState {
   inbox: Item[];
   /** Stops the task now running (/stop). */
@@ -152,7 +152,10 @@ interface ChatState {
   waiter: ((text: string) => void) | undefined;
   running: Promise<void> | undefined;
   approvals: Promise<unknown>; // tail of this chat's approval questions
+  /** Tasks running alongside the main one (several messages at once). */
+  side: Set<AbortController>;
 }
+const MAX_SIDE = 3;
 
 function loadMap(file: string, warn: (detail: string) => void): Record<string, string> {
   if (!fs.existsSync(file)) return {};
@@ -183,7 +186,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
   const chats = new Map<K, ChatState>();
   const stateOf = (chat: K): ChatState => {
     let s = chats.get(chat);
-    if (!s) chats.set(chat, (s = { inbox: [], abort: undefined, waiter: undefined, running: undefined, approvals: Promise.resolve() }));
+    if (!s) chats.set(chat, (s = { inbox: [], abort: undefined, waiter: undefined, running: undefined, approvals: Promise.resolve(), side: new Set() }));
     return s;
   };
 
@@ -286,10 +289,10 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       const started = app.restart("Restarted from chat.");
       return send(chat, started ? "Restarting IMPEX. I'll be back in about 20 seconds." : "IMPEX cannot restart itself in this mode.");
     }
-    const id = sessionOf[key];
+    const id = item.side ? undefined : sessionOf[key];
     const existing = id ? app.sessions.load(id) : undefined;
-    const session = existing ?? app.orchestrator.createSession();
-    if (!existing) {
+    const session = existing ?? app.orchestrator.createSession(); // a side task gets a conversation of its own
+    if (!existing && !item.side) {
       sessionOf[key] = session.id;
       saveMap();
     }
@@ -305,7 +308,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     let progressRepeat: ReturnType<typeof setInterval> | undefined;
     const timeLimit = timeoutMs > 0 ? setTimeout(() => { timedOut = true; deadline.abort(); }, timeoutMs) : undefined;
     timeLimit?.unref?.();
-    state.abort = stop;
+    if (item.side) state.side.add(stop); else state.abort = stop;
     if (opts.typing) typing = setInterval(() => void opts.typing!(chat).catch(() => {}), 4500);
     void opts.typing?.(chat).catch(() => {});
     progress = setTimeout(() => {
@@ -340,7 +343,8 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       const reply = await Promise.race([handling, aborted]);
       const notices = reply.notices.map((n) => `! ${n}`).join("\n");
       const body = [reply.text, notices].filter(Boolean).join("\n\n") || "(no reply)";
-      await send(chat, body);
+      // Answers to messages handled at the same time say which message they answer.
+      await send(chat, item.side ? `↪ "${text.length > 50 ? `${text.slice(0, 50)}…` : text}"\n\n${body}` : body);
       if (opts.sendFile) {
         const sources = [reply.text, ...reply.steps.filter((step) => step.ok).map((step) => step.output)].join("\n");
         for (const f of filesIn(sources)) {
@@ -358,7 +362,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       if (progressRepeat) clearInterval(progressRepeat);
       if (typing) clearInterval(typing);
       taskSignal.removeEventListener("abort", onAbort);
-      state.abort = undefined;
+      if (item.side) state.side.delete(stop); else state.abort = undefined;
     }
   }
 
@@ -370,12 +374,22 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       if (text.trim().toLowerCase() === "/stop") {
         state.inbox.length = 0;
         if (state.waiter) state.waiter("no");
+        const any = Boolean(state.abort) || state.side.size > 0;
         if (state.abort) state.abort.abort();
-        else void send(chat, "Nothing is running.");
+        for (const c of state.side) c.abort();
+        if (!any) void send(chat, "Nothing is running.");
         return;
       }
       if (state.waiter && !attachments) return state.waiter(text); // answer to the approval question just asked
       state.inbox.push({ text, ...(attachments ? { attachments } : {}) });
+      // Busy with another task: a new request starts right away alongside it (up to MAX_SIDE), instead of waiting.
+      // Commands and attachments keep the queue; so does everything once MAX_SIDE side tasks are running.
+      if (state.running && !text.trim().startsWith("/") && !attachments && state.side.size < MAX_SIDE && !opts.signal.aborted) {
+        state.inbox.pop();
+        const item: Item = { text, side: true };
+        void process(chat, item).catch((e) => logErr("task_failed", e));
+        return;
+      }
       if (state.running) return; // the running loop picks it up next
       const s = state;
       s.running = (async () => {
@@ -391,7 +405,11 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       })();
     },
     async idle() {
-      await Promise.all([...chats.values()].map((s) => s.running));
+      for (;;) {
+        await Promise.all([...chats.values()].map((s) => s.running));
+        if ([...chats.values()].every((s) => s.side.size === 0)) break;
+        await new Promise((r) => setTimeout(r, 20));
+      }
     },
   };
 }

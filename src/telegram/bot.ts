@@ -109,6 +109,8 @@ export function createTelegramApi(token: string, fetchFn: typeof globalThis.fetc
         { command: "chats", description: "Recent conversations" },
         { command: "automations", description: "What IMPEX runs on a schedule" },
         { command: "status", description: "System, model and budget status" },
+        { command: "screen", description: "A picture of IMPEX's browser right now" },
+        { command: "browse", description: "Open a site or Google search in IMPEX's browser" },
         { command: "tools", description: "Available tools and capabilities" },
         { command: "models", description: "Models in the rotation" },
         { command: "goals", description: "Background goals" },
@@ -233,6 +235,7 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
     "Send text, voice notes, photos or files. Actions that change things keep IMPEX's normal approval rules.",
     "/new · /chats · /switch N · /stop · /restart",
     "/status · /tools · /models · /goals · /connections · /automations · /today · /list",
+    "/screen (see IMPEX's browser) · /browse <site or search>",
     "/settings · /autonomy ask|auto|full confirm",
     "/vault create <long passphrase> · /vault unlock <passphrase> · /vault lock",
     "/secret set <name> <value> · /secret list · /secret get <name> · /secret delete <name>",
@@ -317,6 +320,25 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
     const cmd = text.trim().toLowerCase();
     if (cmd === "/start" || cmd === "/help") { await send(chat, HELP); return true; }
     if (cmd === "/status") { await send(chat, statusReport(app)); return true; }
+    // IMPEX's own browser, seen from Telegram (the Browser panel's picture): /screen, or /browse <site or search>.
+    const browse = /^\/(screen|browse)(?:@\w+)?(?:\s+([\s\S]+))?$/i.exec(text.trim());
+    if (browse) {
+      if (!opts.api.sendFile) { await send(chat, "This chat cannot receive pictures."); return true; }
+      try {
+        if (browse[1]!.toLowerCase() === "browse") {
+          if (!browse[2]?.trim()) { await send(chat, "Use /browse <web address or search words>."); return true; }
+          await app.browser.act({ do: "go", to: browse[2].trim() });
+          await new Promise((r) => setTimeout(r, 2500)); // let the page draw
+        }
+        const frame = await app.browser.frame();
+        const dir = path.join(path.resolve("workspace"), "telegram");
+        fs.mkdirSync(dir, { recursive: true });
+        const file = path.join(dir, `browser-${Date.now()}.jpg`);
+        fs.writeFileSync(file, frame.jpeg);
+        await opts.api.sendFile(chat, file, `${frame.title || "IMPEX's browser"}\n${frame.url}`.slice(0, 900));
+      } catch (e) { await send(chat, `I could not show the browser: ${app.logger.redact(e instanceof Error ? e.message : String(e))}`); }
+      return true;
+    }
     if (cmd === "/tools") {
       const groups = app.tools.groups();
       const report = [`${app.tools.specs().length} tools are available. Relevant groups load on demand to save credits.`, ...groups.map((g) => `• ${g.name} (${g.tools.length}): ${g.description}`), "Ask for any capability in plain language, or mention its group name."];
