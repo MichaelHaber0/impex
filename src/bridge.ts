@@ -40,8 +40,9 @@ export function pcBridgeTool(o: { token: string; fetch?: typeof globalThis.fetch
   return {
     name: "pc_do",
     description:
-      "Do something on Michael's Windows PC: open and control apps and windows, keyboard and mouse, his files, screenshots, Spotify, and IMPEX's own browser on the PC, which keeps his sign-ins. " +
-      "The PC's IMPEX carries it out and reports back. Works whenever the PC is on; if it is off or asleep you are told so.",
+      "Use only when Michael's request needs a resource that exists specifically on his Windows PC: its desktop apps or screen, a file stored only there, or its signed-in browser session. " +
+      "Do not use this as a general task runner or for work the always-on IMPEX server can do, including web/API requests, image or media generation, and creating files. Run those directly with the server's tools and send results back in the requesting chat. " +
+      "The PC's IMPEX carries out PC-only work and reports back. It works only while the PC is on; if it is off or asleep you are told so.",
     risk: "consequential",
     input,
     async run(i, ctx) {

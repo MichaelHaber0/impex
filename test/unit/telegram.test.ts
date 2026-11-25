@@ -167,6 +167,35 @@ test("a corrupt telegram.json does not stop the bot", async () => {
   assert.equal(sent.at(-1)?.text, "fine");
 });
 
+test("Telegram update offset is saved and reused after a restart", async () => {
+  const { app } = testApp({});
+  const ac = new AbortController();
+  let polledOffset: number | undefined;
+  let first = true;
+  const api: TelegramApi = {
+    async getUpdates(offset) {
+      polledOffset = offset;
+      if (first) { first = false; return [{ update_id: 41 }]; }
+      ac.abort();
+      return [];
+    },
+    async sendMessage() {},
+  };
+  await runTelegramBot(app, { api, allowedChats: new Set([ME]), signal: ac.signal });
+  const fs2 = await import("node:fs");
+  const path2 = await import("node:path");
+  const checkpoint = path2.join(app.config.dataDir, "telegram-offset.json");
+  assert.deepEqual(JSON.parse(fs2.readFileSync(checkpoint, "utf8")), { offset: 42 });
+
+  const next = new AbortController();
+  const resumedApi: TelegramApi = {
+    async getUpdates(offset) { polledOffset = offset; next.abort(); return []; },
+    async sendMessage() {},
+  };
+  await runTelegramBot(app, { api: resumedApi, allowedChats: new Set([ME]), signal: next.signal });
+  assert.equal(polledOffset, 42);
+});
+
 test("due scheduled tasks run between polls and are delivered to the chat", async () => {
   const { app } = testApp({ anthropic: [{ reply: "Your digest." }] });
   app.schedule.add({ objective: "Morning digest", at: Date.now() - 1000, repeat: "daily" });

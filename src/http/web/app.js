@@ -966,6 +966,7 @@ async function refreshState() {
   const badge = (id, n) => { $(id).hidden = !n; $(id).textContent = n; };
   badge("n-goals", i.counts.goals);
   badge("n-schedules", i.counts.schedules);
+  badge("n-workflows", i.counts.workflows);
   badge("n-connections", i.counts.connections);
   $("mic").hidden = !(i.voice.transcribe || "webkitSpeechRecognition" in window || "SpeechRecognition" in window);
   $("handsfree").hidden = $("mic").hidden;
@@ -1092,6 +1093,39 @@ async function renderView(view) {
     start.onclick = () => { show("chat"); box.value = "Work on this in the background until it is done: "; grow(); box.focus(); };
     page.appendChild(el("h3", "", "New"));
     page.appendChild(start);
+  }
+
+  if (view === "workflows") {
+    const page = pageHead(root, "Workflows", "Daily prompted routines IMPEX runs by itself. Edit prompts, change schedules, turn them off or on.");
+    const list = el("div", "list");
+    for (const w of o.workflows || []) {
+      const acts = [];
+      acts.push(["Edit", "", (node) => {
+        const t = prompt("Prompt for \"" + w.title + "\":", w.prompt);
+        if (t !== null) {
+          const cron = prompt("Cron schedule (minute hour day month weekday):", w.cron);
+          if (cron !== null) manage({ kind: "workflow", action: "update", id: w.id, title: w.title, prompt: t, cron, enabled: w.enabled }, "Workflow updated");
+        }
+      }]);
+      acts.push([w.enabled ? "Pause" : "Resume", "", (node) => manage({ kind: "workflow", action: "update", id: w.id, title: w.title, prompt: w.prompt, cron: w.cron, enabled: !w.enabled }, w.enabled ? "Workflow paused" : "Workflow resumed")]);
+      acts.push(["Remove", "", (node) => leave(node, () => manage({ kind: "workflow", action: "remove", id: w.id }, "Workflow removed"))]);
+      list.appendChild(item(w.title, clip(w.prompt, 300), w.cron + " · " + (w.enabled ? "enabled" : "paused"), w.enabled ? ["ok", ""] : ["warn", ""], acts));
+    }
+    page.appendChild(o.workflows && o.workflows.length ? list : el("div", "empty", "No workflows yet. Add one below."));
+    page.appendChild(el("h3", "", "New workflow"));
+    const nameIn = el("input", "input"); nameIn.placeholder = "Name";
+    const promptIn = el("textarea", "textarea"); promptIn.placeholder = "What IMPEX should do (e.g. “Check the news and email me a summary”)";
+    const cronIn = el("input", "input"); cronIn.placeholder = "Cron (e.g. 0 8 * * *)";
+    const addBtn = el("button", "btn go", "Add");
+    addBtn.type = "button";
+    addBtn.onclick = async () => {
+      if (!nameIn.value || !promptIn.value) return;
+      const cron = cronIn.value || "0 8 * * *";
+      await manage({ kind: "workflow", action: "add", title: nameIn.value, prompt: promptIn.value, cron }, "Workflow added");
+      nameIn.value = ""; promptIn.value = ""; cronIn.value = "";
+      renderView("workflows");
+    };
+    page.appendChild(nameIn); page.appendChild(promptIn); page.appendChild(cronIn); page.appendChild(addBtn);
   }
 
   if (view === "automations") {

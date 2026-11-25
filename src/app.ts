@@ -27,6 +27,8 @@ import { groupsFor } from "./brain/intent.ts";
 import { isCorrection, proposeLesson, worthPostmortem } from "./brain/postmortem.ts";
 import { createSchedule, type Schedule } from "./scheduler/store.ts";
 import { scheduleTools, SCHEDULE_DESCRIPTION, SCHEDULE_GRANTED, SCHEDULE_GROUP } from "./scheduler/tools.ts";
+import { WorkflowStore } from "./workflows/workflowStore.ts";
+import { createSecretVault, type SecretVault } from "./secrets/vault.ts";
 import { createGoalStore, type GoalStore } from "./goals/store.ts";
 import { goalTools, GOALS_DESCRIPTION, GOALS_GRANTED, GOALS_GROUP } from "./goals/tools.ts";
 import { salesTools, SALES_DESCRIPTION, SALES_GROUP } from "./business/tools.ts";
@@ -37,7 +39,7 @@ import { proposeSkill, worthReflecting } from "./brain/reflect.ts";
 import { createCustomTools, TOOLMAKER_DESCRIPTION, TOOLMAKER_GROUP, type CustomTools, type ScriptRunner } from "./tools/custom.ts";
 import { delegateTool, teamTool } from "./brain/delegate.ts";
 import { healthTool } from "./automations/health.ts";
-import { sitesTools } from "./http/sites.ts";
+import { cloudflarePagesTool, sitesTools } from "./http/sites.ts";
 import { syncTarget } from "./cli/sync.ts";
 import { createLogger, type Logger } from "./shared/logger.ts";
 import { createToolRegistry, type Tool, type ToolRegistry } from "./tools/registry.ts";
@@ -111,6 +113,10 @@ export interface App {
   schedule: Schedule;
   /** Long-running background goals (data/goals.json). */
   goals: GoalStore;
+  /** Daily prompted workflows (data/workflows.json). */
+  workflows: WorkflowStore;
+  /** Passphrase-locked local store for user credentials (data/vault.json). */
+  vault: SecretVault;
   tools: ToolRegistry;
   /** Scripts IMPEX wrote for itself, when that is switched on. */
   customTools?: CustomTools;
@@ -130,6 +136,10 @@ export interface App {
   modelProviders(): ProviderRow[];
   /** Switch a provider on with a key Michael pasted. It is checked against the provider first and kept in data/model-keys.json. */
   addKey(provider: string, key: string): Promise<{ ok: true; models: string[] } | { ok: false; error: string }>;
+  /** Telegram key setup: store the key only in the unlocked encrypted vault. */
+  addVaultKey(provider: string, key: string): Promise<{ ok: true; models: string[] } | { ok: false; error: string }>;
+  /** Activate model-provider keys already stored in the unlocked vault. */
+  activateVaultKeys(): Promise<number>;
   /** Michael's Gmail, when connected (GMAIL_* settings). */
   gmail?: GmailClient;
   /** What IMPEX said on its own initiative, for the chat window (data/inbox.json). */
@@ -474,7 +484,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const inbox = createInbox(path.join(config.dataDir, "inbox.json"), now);
   const notifier = createNotifier({ inbox, logger });
   // A task waiting on Michael also reaches his phone, so he knows to open IMPEX.
-  const prompts = createPrompts((p) => void notifier.deliver(p.question, { title: "IMPEX needs you" }).catch(() => {}));
+  const prompts = createPrompts((p) => void notifier.deliver(`${p.question}\n\nReply in Telegram with /answer ${p.id} <your answer>, or use the pop-up in the IMPEX window.`, { title: "IMPEX needs you" }).catch(() => {}));
   if (config.sms && config.secrets.twilio) {
     notifier.addChannel(createSmsChannel({ ...config.secrets.twilio, ...config.sms, ...(overrides.fetch ? { fetch: overrides.fetch } : {}) }));
   }
@@ -552,6 +562,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const reflecting = new Set<Promise<void>>();
   const schedule = createSchedule(path.join(config.dataDir, "schedule.json"), now);
   const goals = createGoalStore(path.join(config.dataDir, "goals.json"), now);
+  const workflows = new WorkflowStore(config.dataDir);
+  workflows.ensureScheduled(schedule, now());
+  const vault = createSecretVault(path.join(config.dataDir, "vault.json"));
   // PC control (ADR-0018): Windows only, and only when Michael switched it on.
   const pcOn = config.pcControl && process.platform === "win32";
   const pc = pcOn
@@ -594,7 +607,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const tools = createToolRegistry([
     getDatetime, dateMath, calculate, getWeather, webSearch, fetchUrl, ...memoryTools(memory), ...contactTools(contacts), ...skillTools(skills), ...notifyTools(notifier),
     ...scheduleTools(schedule), ...goalTools(goals, { maxRounds: config.goals.maxRounds }), ...worldTools(),
-    ...imageTools(path.resolve("workspace")),
+    ...imageTools(path.resolve("workspace"), {
+      getApiKey: () => process.env.POLLINATIONS_API_KEY?.trim() || (vault.state() === "unlocked" ? vault.get("pollinations-api-key") : undefined),
+    }),
     ...dataTools({ workspace: path.resolve("workspace") }),
     ...officeTools({ ...(pcOn ? { exec: overrides.pcExec ?? powershell } : {}), ...(config.calendarIcs ? { calendarIcs: config.calendarIcs } : {}) }),
     ...libraryTools({ reposDir: path.resolve("workspace", "repos"), dataDir: config.dataDir, now }),
@@ -608,10 +623,11 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
         return out;
       },
     }) : []),
-    ...(gmail ? driveTools((signal) => gmail.token(signal)) : []),
+    ...(gmail ? driveTools((signal) => gmail.token(signal), { backupFile: path.join(config.dataDir, "vault.json"), ...(overrides.fetch ? { fetch: overrides.fetch } : {}) }) : []),
     ...(gmail ? googleCalendarTools((signal) => gmail.token(signal)) : []),
     ...(pcOn ? spotifyTools(overrides.pcExec ?? powershell) : []),
-    ...githubTools({ reposDir: path.resolve("workspace", "repos") }), // on the server too (ADR-0076)
+    ...githubTools({ reposDir: path.resolve("workspace", "repos"), getToken: () => vault.state() === "unlocked" ? vault.get("github-token") : undefined }), // private reads use a read-only token held in the encrypted vault
+    cloudflarePagesTool({ workspace: path.resolve("workspace") }),
     promptTool(prompts),
     ...listTools(lists),
     // The Saunders Wholesale outreach the server runs by itself (ADR-0064).
@@ -778,8 +794,51 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // Documents (ADR-0073): Word and web pages by code; PDFs printed by IMPEX's own Chrome.
   tools.add([transcribeTool({ workspace: path.resolve("workspace"), transcribe: (a, m, s) => voice.transcribe(a, m, s), can: () => voice.canTranscribe() })]);
   tools.add(documentTools({ workspace: path.resolve("workspace"), ...(ownBrowser.printPdf ? { printPdf: (html: string) => ownBrowser.printPdf!(html) } : {}) }));
+  async function installProviderKey(providerId: string, rawKey: string, storage: "legacy" | "vault" | "memory"): Promise<{ ok: true; models: string[] } | { ok: false; error: string }> {
+    const key = rawKey.trim();
+    if (providerId === "pollinations") {
+      if (storage !== "vault" || vault.state() !== "unlocked") return { ok: false, error: "Unlock the encrypted vault first with /vault unlock; the Pollinations key is stored only in the vault." };
+      if (!/^[\w.:-]{12,400}$/.test(key)) return { ok: false, error: "That does not look like a Pollinations API key." };
+      vault.put("pollinations-api-key", key);
+      secrets.push(key);
+      logger.info("image_provider_key_added", { provider: "pollinations" });
+      return { ok: true, models: ["image generation"] };
+    }
+    const meta = freeProvider(providerId);
+    const keyEnv = providerId === "groq" ? "GROQ_API_KEY" : meta?.keyEnv;
+    if (!keyEnv || !KEY_NAMES.includes(keyEnv)) return { ok: false, error: "That provider takes no key here." };
+    if (!/^[\w.:-]{12,400}$/.test(key)) return { ok: false, error: "That does not look like an API key." };
+    if (registry.has(providerId as ProviderId)) return { ok: false, error: "That provider is already active." };
+    const baseUrl = providerId === "groq" ? GROQ_BASE_URL : (freeOn.find((p) => p.id === providerId)?.baseUrl ?? meta!.baseUrl);
+    try {
+      await listModelRecords(baseUrl, key, overrides.fetch);
+    } catch (e) {
+      const detail = e instanceof Error ? e.message : String(e);
+      return { ok: false, error: /HTTP 40[13]/.test(detail) ? "The provider refused that key. Copy it again from its page." : `Could not reach the provider to check the key (${detail.slice(0, 80)}). Try again.` };
+    }
+    if (storage === "vault") vault.put(`provider.${providerId}`, key);
+    else if (storage === "legacy") storeKey(config.dataDir, keyEnv, key);
+    secrets.push(key); // never in a log line or a reply
+    if (providerId === "groq") {
+      groqKeyAdded = key;
+      registry.add(new GroqProvider({ apiKey: key, reasoningEffort: GROQ_EFFORT[config.claude.effort === "auto" ? "low" : config.claude.effort], timeoutMs: config.timeoutMs, ...(overrides.fetch ? { fetch: overrides.fetch } : {}) }));
+      if (config.discover) await discoverGroq();
+      logger.info("provider_added", { provider: "groq" });
+      return { ok: true, models: groqChain.map((m) => m.id) };
+    }
+    const mine = { id: meta!.id, baseUrl, apiKey: key };
+    const at = freeOn.findIndex((p) => p.id === mine.id);
+    if (at >= 0) freeOn[at] = mine;
+    else freeOn.push(mine);
+    if (!freeChosen.has(mine.id)) freeChosen.set(mine.id, [meta!.fallbackModel]);
+    registry.add(freeAdapter(mine, overrides.fetch));
+    if (config.discover) await discoverFree(mine);
+    logger.info("provider_added", { provider: mine.id });
+    return { ok: true, models: freeChosen.get(mine.id) ?? [] };
+  }
+
   const app: App = {
-    config, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, goals, tools, modelPlan, grants,
+    config, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, goals, workflows, vault, tools, modelPlan, grants,
     get providers() { return registry.ids(); }, inbox, notifier, prompts, lists, webPush, ...(gmail ? { googleToken: (signal?: AbortSignal) => gmail.token(signal) } : {}), approvals, askMichael, settings, autonomy, voice, browser, connections,
     ...(gmail ? { gmail } : {}),
     ...(customTools ? { customTools } : {}),
@@ -822,38 +881,24 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       }
       return rows;
     },
-    async addKey(providerId, rawKey) {
-      const key = rawKey.trim();
-      const meta = freeProvider(providerId);
-      const keyEnv = providerId === "groq" ? "GROQ_API_KEY" : meta?.keyEnv;
-      if (!keyEnv || !KEY_NAMES.includes(keyEnv)) return { ok: false, error: "That provider takes no key here." };
-      if (!/^[\w.:-]{12,400}$/.test(key)) return { ok: false, error: "That does not look like an API key." };
-      const baseUrl = providerId === "groq" ? GROQ_BASE_URL : (freeOn.find((p) => p.id === providerId)?.baseUrl ?? meta!.baseUrl);
-      // Asking for the model list costs nothing and shows at once whether the provider accepts the key.
-      try {
-        await listModelRecords(baseUrl, key, overrides.fetch);
-      } catch (e) {
-        const detail = e instanceof Error ? e.message : String(e);
-        return { ok: false, error: /HTTP 40[13]/.test(detail) ? "The provider refused that key. Copy it again from its page." : `Could not reach the provider to check the key (${detail.slice(0, 80)}). Try again.` };
+    addKey: (provider, key) => installProviderKey(provider, key, "legacy"),
+    async addVaultKey(provider, key) {
+      if (vault.state() !== "unlocked") return { ok: false, error: "Unlock the encrypted vault first with /vault unlock <passphrase>." };
+      return installProviderKey(provider, key, "vault");
+    },
+    async activateVaultKeys() {
+      if (vault.state() !== "unlocked") return 0;
+      let activated = 0;
+      for (const name of vault.list().filter((n) => n.startsWith("provider."))) {
+        const provider = name.slice("provider.".length);
+        if (registry.has(provider as ProviderId)) continue;
+        const key = vault.get(name);
+        if (!key) continue;
+        const result = await installProviderKey(provider, key, "memory");
+        if (result.ok) activated++;
+        else logger.warn("vault_provider_key_not_activated", { provider, reason: result.error.slice(0, 120) });
       }
-      secrets.push(key); // never in a log line or a reply
-      storeKey(config.dataDir, keyEnv, key);
-      if (providerId === "groq") {
-        groqKeyAdded = key;
-        registry.add(new GroqProvider({ apiKey: key, reasoningEffort: GROQ_EFFORT[config.claude.effort === "auto" ? "low" : config.claude.effort], timeoutMs: config.timeoutMs, ...(overrides.fetch ? { fetch: overrides.fetch } : {}) }));
-        if (config.discover) await discoverGroq();
-        logger.info("provider_added", { provider: "groq" });
-        return { ok: true, models: groqChain.map((m) => m.id) };
-      }
-      const mine = { id: meta!.id, baseUrl, apiKey: key };
-      const at = freeOn.findIndex((p) => p.id === mine.id);
-      if (at >= 0) freeOn[at] = mine;
-      else freeOn.push(mine);
-      if (!freeChosen.has(mine.id)) freeChosen.set(mine.id, [meta!.fallbackModel]);
-      registry.add(freeAdapter(mine, overrides.fetch));
-      if (config.discover) await discoverFree(mine);
-      logger.info("provider_added", { provider: mine.id });
-      return { ok: true, models: freeChosen.get(mine.id) ?? [] };
+      return activated;
     },
     decideProposal(id, accept) {
       const p = proposals.take(id);

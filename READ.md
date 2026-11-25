@@ -297,7 +297,7 @@ Run `npm run agent` **or** a single interface (`npm run telegram`, `npm run emai
 
 | Interface | What you set in `.env` | How you use it |
 |---|---|---|
-| **Telegram** (easiest) | `TELEGRAM_BOT_TOKEN` from @BotFather. Start the agent, message your bot once, copy the chat id it replies with into `IMPEX_TELEGRAM_CHAT_IDS`, restart. | Message the bot. `/new` starts a fresh conversation. |
+| **Telegram** (easiest) | `TELEGRAM_BOT_TOKEN` from @BotFather. Start the agent, message your bot once, copy the chat id it replies with into `IMPEX_TELEGRAM_CHAT_IDS`, restart. For OAuth sign-in links from Telegram, also set `IMPEX_API_TOKEN` and `IMPEX_TUNNEL=on` (or `IMPEX_PUBLIC_URL`). | Message the bot. `/help` lists Telegram controls; all agent tool groups are available on demand. Use `/vault create <passphrase>` then `/key <provider> <key>` for encrypted model-key setup, or `/secret set <name> <value>` for other credentials. Credential commands work in private chat and the submitted message is deleted before processing. |
 | **Gmail tools + email** | `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET` (Google Cloud: enable the Gmail API, OAuth consent screen External and **published**, OAuth client of type Desktop app), then `npm run gmail:auth` and paste the `GMAIL_REFRESH_TOKEN=...` line it prints. | IMPEX can search, read, draft and send your mail. Email `<you>+impex@gmail.com` and it answers by reply; reply again to continue. |
 | **WhatsApp** | Meta developer app with the WhatsApp product: `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_APP_SECRET`, a random `WHATSAPP_VERIFY_TOKEN`, your number in `IMPEX_WHATSAPP_NUMBERS`. Run `cloudflared tunnel --url http://127.0.0.1:7701` and register `<tunnel URL>/whatsapp/webhook` (same verify token, subscribe to `messages`) in the app. | Message the WhatsApp number. |
 | **HTTP API** | `IMPEX_API_TOKEN` (24+ random characters). | `POST http://127.0.0.1:7700/v1/messages` with `Authorization: Bearer <token>` and `{"text": "...", "session": "<optional id from a previous reply>"}`. `GET /health` needs no token. No approvals here: actions that need one are refused. |
@@ -341,7 +341,7 @@ Each reply ends with a footer like `[claude-opus-5-5 | 1 tool | 1200->300 tok | 
 
 ## 6. Files
 
-`data/usage.jsonl` (every model call), `data/tasks.jsonl` (every task, its tool steps and plan), `data/log.jsonl` (events), `data/memory.json` (long-term memory), `data/sessions/` (conversations), `data/schedule.json` (scheduled tasks). Keys and tokens are never written to them.
+`data/usage.jsonl` (every model call), `data/tasks.jsonl` (every task, its tool steps and plan), `data/log.jsonl` (events), `data/memory.json` (long-term memory), `data/sessions/` (conversations), `data/schedule.json` (scheduled tasks), and `data/vault.json` (encrypted credentials). Keep the vault passphrase safe; the vault cannot be recovered without it. Existing provider keys in `data/model-keys.json` and service sign-ins in `data/connections.json` use IMPEX's existing local storage format.
 
 **Windows notes:** use `npm start --silent -- "..."` to hide npm's own error banner. In Git Bash, a leading `/` in an argument is rewritten into a path; use `//tools` there (PowerShell is fine).
 
@@ -349,6 +349,8 @@ Development: `npm test` (offline, free), `npm run eval` (real tasks against the 
 
 ## 6b. Models, code and itself (ADR-0028 to 0030)
 IMPEX learns each model's limits from the provider's own replies (`data/model-limits.json`), skips a model that has no room, and waits when every model rests (`IMPEX_MAX_WAIT_MIN`). Each provider gives several models; three keyless endpoints are the last resort (`IMPEX_KEYLESS`). The Models page shows all of it and takes a pasted key. The `code` tools make it a software engineer on any project; with `IMPEX_SELF_IMPROVE=on` it can change its own source: journal, `self_check`, `self_restart` with rollback, `self_undo`. `trustedHosts` in `impex.mcp.json` names the sites whose pages do not taint a task.
+
+Free hosting, GitHub and encrypted Google Drive setup: `docs/free-services.md`.
 
 ## 7. Version 1.0
 

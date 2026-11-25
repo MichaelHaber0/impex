@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import fs from "node:fs";
 // Telegram interface: IMPEX on your phone, on the same engine as the CLI (READ.md §8).
 // - Only allowlisted chat ids are served; strangers are told their chat id (for setup) and nothing else.
 // - One conversation per chat, persisted (data/telegram.json maps chat -> session); /new starts over.
@@ -10,6 +11,8 @@ import type { App } from "../app.ts";
 import { createChatHub, splitMessage } from "../chat/hub.ts";
 import { runDueJobs } from "../scheduler/runner.ts";
 import { pause } from "../shared/sleep.ts";
+import { statusReport } from "../cli/commands.ts";
+import { renderModels } from "../models/tools.ts";
 
 export { splitMessage };
 
@@ -30,6 +33,8 @@ export interface TgUpdate {
 export interface TelegramApi {
   getUpdates(offset: number, timeoutSec: number, signal: AbortSignal): Promise<TgUpdate[]>;
   sendMessage(chatId: number, text: string): Promise<void>;
+  /** Delete an incoming private message before handling credentials from it. */
+  deleteMessage?(chatId: number, messageId: number): Promise<void>;
   /** Download a file Michael sent (a voice note). */
   getFile?(fileId: string, signal?: AbortSignal): Promise<{ data: Buffer; path: string }>;
   /** Send a voice note (OGG/Opus). */
@@ -103,6 +108,17 @@ export function createTelegramApi(token: string, fetchFn: typeof globalThis.fetc
         { command: "new", description: "Start a fresh conversation" },
         { command: "chats", description: "Recent conversations" },
         { command: "automations", description: "What IMPEX runs on a schedule" },
+        { command: "status", description: "System, model and budget status" },
+        { command: "tools", description: "Available tools and capabilities" },
+        { command: "models", description: "Models in the rotation" },
+        { command: "goals", description: "Background goals" },
+        { command: "connections", description: "Connected services" },
+        { command: "settings", description: "Runtime settings" },
+        { command: "autonomy", description: "Change IMPEX approval mode" },
+        { command: "vault", description: "Lock or unlock private credentials" },
+        { command: "secret", description: "Store or retrieve a vault secret" },
+        { command: "key", description: "Activate a model provider API key" },
+        { command: "answer", description: "Answer a question IMPEX is waiting on" },
         { command: "list", description: "Your lists (to-do, groceries...)" },
         { command: "today", description: "Michael's day at a glance" },
         { command: "stop", description: "Stop what IMPEX is doing" },
@@ -110,6 +126,7 @@ export function createTelegramApi(token: string, fetchFn: typeof globalThis.fetc
         { command: "help", description: "What IMPEX can do here" },
       ] });
     },
+    deleteMessage: async (chatId, messageId) => { await call("deleteMessage", { chat_id: chatId, message_id: messageId }); },
     async getFile(fileId, signal) {
       const info = await call<{ file_path?: string; file_size?: number }>("getFile", { file_id: fileId }, signal);
       if (!info.file_path) throw new Error("Telegram getFile returned no path.");
@@ -158,6 +175,7 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
   }
   const hub = createChatHub<number>(app, {
     name: "telegram", signal: opts.signal, mapFile: path.join(app.config.dataDir, "telegram.json"),
+    taskInstructions: "This request came from Telegram and is running on the always-on server. Use server tools directly for server-capable work such as web/API requests, image generation and creating files. Use pc_do only if Michael explicitly needs a Windows desktop app, a file stored only on that PC, its screen or its signed-in browser. Never hand a server task to the PC. Attach created files in this Telegram chat.",
     sendOne: async (chat, text) => {
       // Michael spoke: the answer is spoken back as a voice note only; text only if speaking fails (ADR-0040).
       if (spokenChats.delete(chat) && opts.api.sendVoice && app.voice.speechEngine()) {
@@ -210,6 +228,147 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
     ask: (req) => hub.askApproval(defaultChat, req),
   });
 
+  const HELP = [
+    "IMPEX uses the same agent and tools here as in the desktop app. Ask naturally; tool groups load on demand to keep model calls smaller.",
+    "Send text, voice notes, photos or files. Actions that change things keep IMPEX's normal approval rules.",
+    "/new · /chats · /switch N · /stop · /restart",
+    "/status · /tools · /models · /goals · /connections · /automations · /today · /list",
+    "/settings · /autonomy ask|auto|full confirm",
+    "/vault create <long passphrase> · /vault unlock <passphrase> · /vault lock",
+    "/secret set <name> <value> · /secret list · /secret get <name> · /secret delete <name>",
+    "Unlock the vault first, then /key <provider> <api key> activates the provider and stores its key encrypted. Use /key pollinations <api key> for Telegram image generation.",
+    "Credential commands are private-chat only and deleted before processing. Send /help for this list.",
+  ].join("\n");
+
+  async function privateCommand(chat: number, message: NonNullable<TgUpdate["message"]>, raw: string): Promise<boolean> {
+    if (!/^\/(?:vault|secret|key)(?:@\w+)?(?:\s|$)/i.test(raw)) return false;
+    if (message.chat.type !== "private") {
+      await send(chat, "For security, credential commands work only in a private chat with IMPEX. Delete this message and resend it privately.");
+      return true;
+    }
+    if (!opts.api.deleteMessage) {
+      await send(chat, "Credential commands are disabled because the bot cannot delete the submitted message. Use the desktop app's Models or Connections setup.");
+      return true;
+    }
+    try { await opts.api.deleteMessage(chat, message.message_id); }
+    catch {
+      await send(chat, "Telegram could not delete that message, so I ignored it. Try again in a private chat.");
+      return true;
+    }
+
+    const line = raw.trimStart();
+    const vault = /^\/vault(?:@\w+)?(?:\s+([\s\S]*))?$/i.exec(line);
+    if (vault) {
+      const args = (vault[1] ?? "").replace(/^[ \t]+/, "");
+      const space = args.search(/\s/);
+      const action = space < 0 ? args.toLowerCase() : args.slice(0, space).toLowerCase();
+      const phrase = space < 0 ? "" : args.slice(space + 1).replace(/^[ \t]+/, "");
+      try {
+        if (action === "create" && phrase) { const n = app.vault.create(phrase); await send(chat, `Encrypted vault created and unlocked (${n} secrets). Keep the passphrase safe; it cannot be recovered.`); }
+        else if (action === "unlock" && phrase) { const n = app.vault.unlock(phrase); const active = await app.activateVaultKeys(); await send(chat, `Vault unlocked (${n} secrets); ${active} saved model provider${active === 1 ? "" : "s"} activated.`); }
+        else if (action === "lock" && !phrase) { app.vault.lock(); await send(chat, "Vault locked."); }
+        else if (action === "status" && !phrase) await send(chat, `Vault: ${app.vault.state()}.`);
+        else await send(chat, "Use /vault create <passphrase>, /vault unlock <passphrase>, /vault lock, or /vault status. Passphrases need at least 12 characters.");
+      } catch (e) { await send(chat, app.logger.redact(e instanceof Error ? e.message : String(e))); }
+      return true;
+    }
+
+    const key = /^\/key(?:@\w+)?\s+(\S+)\s+([\s\S]+)$/i.exec(line);
+    if (/^\/key(?:@\w+)?(?:\s|$)/i.test(line)) {
+      if (!key) { await send(chat, "Unlock the vault first, then use /key <provider> <api key>. The key is encrypted and never sent to the model."); return true; }
+      try {
+        const result = await app.addVaultKey(key[1]!.toLowerCase(), key[2]!.trim());
+        await send(chat, result.ok ? `${key[1]} is enabled (${result.models.length} models). The key is encrypted in the vault and was not sent to the model.` : result.error);
+      } catch (e) { await send(chat, app.logger.redact(e instanceof Error ? e.message : String(e))); }
+      return true;
+    }
+
+    const secret = /^\/secret(?:@\w+)?(?:\s+([\s\S]*))?$/i.exec(line);
+    if (!secret) return true;
+    const args = secret[1] ?? "";
+    if (/^\s*list\s*$/i.test(args)) {
+      try { const names = app.vault.list(); await send(chat, names.length ? `Vault secrets:\n${names.map((n) => `• ${n}`).join("\n")}` : "The vault is empty."); }
+      catch (e) { await send(chat, app.logger.redact(e instanceof Error ? e.message : String(e))); }
+      return true;
+    }
+    const set = /^\s*set\s+(\S+)\s+([\s\S]+)$/i.exec(args);
+    if (set) {
+      try { app.vault.put(set[1]!, set[2]!); await send(chat, `Saved "${set[1]!.toLowerCase()}" in the encrypted vault.`); }
+      catch (e) { await send(chat, app.logger.redact(e instanceof Error ? e.message : String(e))); }
+      return true;
+    }
+    const get = /^\s*get\s+(\S+)\s*$/i.exec(args);
+    if (get) {
+      try { const value = app.vault.get(get[1]!); await send(chat, value ?? `No secret named "${get[1]}".`); }
+      catch (e) { await send(chat, app.logger.redact(e instanceof Error ? e.message : String(e))); }
+      return true;
+    }
+    const remove = /^\s*(?:delete|remove)\s+(\S+)\s*$/i.exec(args);
+    if (remove) {
+      try { await send(chat, app.vault.remove(remove[1]!) ? `Deleted "${remove[1]}".` : `No secret named "${remove[1]}".`); }
+      catch (e) { await send(chat, app.logger.redact(e instanceof Error ? e.message : String(e))); }
+      return true;
+    }
+    await send(chat, "Use /secret set <name> <value>, /secret list, /secret get <name>, or /secret delete <name>.");
+    return true;
+  }
+
+  async function adminCommand(chat: number, text: string): Promise<boolean> {
+    const cmd = text.trim().toLowerCase();
+    if (cmd === "/start" || cmd === "/help") { await send(chat, HELP); return true; }
+    if (cmd === "/status") { await send(chat, statusReport(app)); return true; }
+    if (cmd === "/tools") {
+      const groups = app.tools.groups();
+      const report = [`${app.tools.specs().length} tools are available. Relevant groups load on demand to save credits.`, ...groups.map((g) => `• ${g.name} (${g.tools.length}): ${g.description}`), "Ask for any capability in plain language, or mention its group name."];
+      await send(chat, report.join("\n"));
+      return true;
+    }
+    if (cmd === "/models") { await send(chat, renderModels(app.models(), app.modelProviders())); return true; }
+    if (cmd === "/goals") {
+      const goals = app.goals.list();
+      await send(chat, goals.length ? goals.slice(0, 30).map((g) => `• ${g.title} — ${g.status}${g.needs ? `: needs ${g.needs}` : g.notes ? `: ${g.notes}` : ""}`).join("\n") : "No background goals.");
+      return true;
+    }
+    if (cmd === "/connections") {
+      const connections = app.connections.list();
+      await send(chat, connections.length ? connections.map((c) => `• ${c.title} (${c.name}): ${c.status}${c.status === "connected" ? `, ${c.tools} tools` : c.error ? ` — ${c.error}` : ""}${c.signInUrl ? `\n  Sign in: ${c.signInUrl}` : ""}`).join("\n") : "No connections yet. Ask me to connect to a service by name.");
+      return true;
+    }
+    if (cmd === "/settings") {
+      const settings = app.settings.get();
+      await send(chat, [
+        `Autonomy: ${app.autonomy()} (default: ${app.config.autonomy})`,
+        `Voice replies: ${settings.speakReplies === false ? "off" : "on"}; desktop notifications: ${settings.speakNotifications === true ? "spoken" : "quiet"}`,
+        `Wake listening: ${settings.alwaysListen === true ? "on" : "off"}; wake words: ${(settings.wakeWords ?? ["impex"]).join(", ")}`,
+        `Dictation auto-send: ${settings.dictationSend === true ? "on" : "off"}`,
+        "Use /autonomy ask, /autonomy auto, or /autonomy full confirm.",
+      ].join("\n"));
+      return true;
+    }
+    const autonomy = /^\/autonomy(?:@\w+)?(?:\s+(ask|auto|full)(?:\s+(confirm))?)?$/i.exec(text.trim());
+    if (autonomy) {
+      const level = autonomy[1]?.toLowerCase();
+      if (!level) { await send(chat, `Current autonomy: ${app.autonomy()}. Use /autonomy ask, /autonomy auto, or /autonomy full confirm.`); return true; }
+      if (level === "full" && autonomy[2]?.toLowerCase() !== "confirm") {
+        await send(chat, "Full autonomy disables approval prompts for consequential actions. To switch it on, send /autonomy full confirm.");
+        return true;
+      }
+      try {
+        app.settings.set({ autonomy: level });
+        app.logger.warn("autonomy_changed", { level: app.autonomy() });
+        await send(chat, `Autonomy set to ${app.autonomy()}.`);
+      } catch (e) { await send(chat, app.logger.redact(e instanceof Error ? e.message : String(e))); }
+      return true;
+    }
+    const answer = /^\/answer(?:@\w+)?\s+(p_[\da-f]+)\s+([\s\S]+)$/i.exec(text.trim());
+    if (answer) {
+      const accepted = app.prompts.answer(answer[1]!, answer[2]!);
+      await send(chat, accepted ? "Sent your answer to the waiting task." : "That question has expired or was already answered.");
+      return true;
+    }
+    return false;
+  }
+
   /** A voice note becomes the text Michael spoke; he is shown what was heard, so a mishearing is visible. */
   async function heard(chat: number, fileId: string, mime: string | undefined): Promise<void> {
     try {
@@ -240,7 +399,53 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
       .finally(() => (scheduleRun = undefined));
   }
 
+  const offsetFile = path.join(app.config.dataDir, "telegram-offset.json");
   let offset = 0;
+  try {
+    const saved = JSON.parse(fs.readFileSync(offsetFile, "utf8")) as { offset?: unknown };
+    if (Number.isSafeInteger(saved.offset) && (saved.offset as number) >= 0) offset = saved.offset as number;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") app.logger.warn("telegram_offset_unreadable", { detail: e instanceof Error ? e.message : String(e) });
+  }
+  function saveOffset(next: number): void {
+    const temp = `${offsetFile}.tmp`;
+    try {
+      fs.mkdirSync(app.config.dataDir, { recursive: true });
+      fs.writeFileSync(temp, JSON.stringify({ offset: next }) + "\n", { mode: 0o600 });
+      fs.renameSync(temp, offsetFile);
+    } catch (e) {
+      try { fs.rmSync(temp, { force: true }); } catch { /* best effort cleanup */ }
+      app.logger.warn("telegram_offset_save_failed", { detail: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
+  async function handleUpdate(u: TgUpdate): Promise<void> {
+    const m = u.message;
+    if (!m) return;
+    const chat = m.chat.id;
+    // Both the chat and the sender must be allowed (a group id alone would trust every member).
+    const allowed = opts.allowedChats.has(chat) && m.from !== undefined && opts.allowedChats.has(m.from.id);
+    if (!allowed) {
+      if (!strangersTold.has(chat)) {
+        strangersTold.add(chat);
+        app.logger.warn("telegram_stranger", { chat });
+        void send(chat, `This IMPEX bot is private. Your chat id is ${chat}; the owner can add it to IMPEX_TELEGRAM_CHAT_IDS.`);
+      }
+      return;
+    }
+    const text = m.text?.trim();
+    if (text && await privateCommand(chat, m, m.text ?? text)) return;
+    if (text && await adminCommand(chat, text)) return;
+    if (!text) {
+      const sound = m.voice ?? m.audio;
+      if (sound && opts.api.getFile && app.voice.canTranscribe()) void heard(chat, sound.file_id, sound.mime_type);
+      else if ((m.photo?.length || m.document || m.video) && opts.api.getFile) void received(chat, m);
+      else void send(chat, sound ? "I cannot listen to voice messages in this setup (speech-to-text needs GROQ_API_KEY). Please type it." : "I can't open that kind of message. Send text, a voice note, a photo or a file.");
+      return;
+    }
+    hub.onMessage(chat, text);
+  }
+
   while (!opts.signal.aborted) {
     checkSchedule();
     let updates: TgUpdate[];
@@ -255,29 +460,9 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
       continue;
     }
     for (const u of updates) {
+      await handleUpdate(u);
       offset = Math.max(offset, u.update_id + 1);
-      const m = u.message;
-      if (!m) continue;
-      const chat = m.chat.id;
-      // Both the chat and the sender must be allowed (a group id alone would trust every member).
-      const allowed = opts.allowedChats.has(chat) && m.from !== undefined && opts.allowedChats.has(m.from.id);
-      if (!allowed) {
-        if (!strangersTold.has(chat)) {
-          strangersTold.add(chat);
-          app.logger.warn("telegram_stranger", { chat });
-          void send(chat, `This IMPEX bot is private. Your chat id is ${chat}; the owner can add it to IMPEX_TELEGRAM_CHAT_IDS.`);
-        }
-        continue;
-      }
-      const text = m.text?.trim();
-      if (!text) {
-        const sound = m.voice ?? m.audio;
-        if (sound && opts.api.getFile && app.voice.canTranscribe()) void heard(chat, sound.file_id, sound.mime_type);
-        else if ((m.photo?.length || m.document || m.video) && opts.api.getFile) void received(chat, m);
-        else void send(chat, sound ? "I cannot listen to voice messages in this setup (speech-to-text needs GROQ_API_KEY). Please type it." : "I can't open that kind of message. Send text, a voice note, a photo or a file.");
-        continue;
-      }
-      hub.onMessage(chat, text);
+      saveOffset(offset);
     }
   }
   await hub.idle();

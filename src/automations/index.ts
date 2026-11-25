@@ -67,7 +67,7 @@ export function startAutomations(app: App): void {
   timers.push(setInterval(upkeep, 6 * 3_600_000));
 
   const primary = Boolean(process.env.IMPEX_PUBLIC_URL?.trim());
-  if (primary && app.googleToken && process.env.IMPEX_MEETING_ALERTS !== "off") {
+  if (primary && app.googleToken && process.env.IMPEX_MEETING_ALERTS === "on") {
     const lead = Number(process.env.IMPEX_MEETING_LEAD_MIN) || 15;
     const stateFile = path.join(app.config.dataDir, "automations.json");
     let state: { announced: Record<string, string> } = { announced: {} };

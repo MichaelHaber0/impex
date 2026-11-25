@@ -57,7 +57,7 @@ export function connectionTools(connections: Connections, deps: { fetch?: typeof
     async run({ name, url, about, tools }) {
       const c = await connections.add({ name, ...(url ? { url } : {}), ...(about ? { about } : {}), ...(tools ? { tools } : {}) });
       if (c.status === "connected") return `Connected ${c.title}: ${c.tools} tools. Load them with load_tools {"group":"${c.name}"}.`;
-      if (c.status === "sign_in") return `${c.title} needs Michael to sign in. The sign-in page was opened in his browser on the PC (it is also under Connections in the IMPEX window). Tell him, and continue when he confirms.`;
+      if (c.status === "sign_in") return `${c.title} needs a sign-in. Open this one-time sign-in link on any trusted device: ${c.signInUrl ?? "no link is available; start IMPEX with its HTTP API and try again"}. After authorizing, return to IMPEX and continue.`;
       throw new Error(`Could not connect ${c.title}: ${c.error ?? "unknown error"}`);
     },
   };

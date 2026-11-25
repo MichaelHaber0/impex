@@ -15,7 +15,10 @@ import { childEnv, runProcess } from "./pc.ts";
 import { isBlockedHost } from "./fetch-url.ts";
 
 const WIN = process.platform === "win32";
-const ghHeaders = () => ({ accept: "application/vnd.github+json", "user-agent": "impex-agent", ...(process.env.GITHUB_TOKEN?.trim() ? { authorization: `Bearer ${process.env.GITHUB_TOKEN.trim()}` } : {}) });
+const ghHeaders = (getToken?: () => string | undefined) => {
+  const token = (getToken?.() ?? process.env.GITHUB_TOKEN)?.trim();
+  return { accept: "application/vnd.github+json", "user-agent": "impex-agent", ...(token ? { authorization: `Bearer ${token}` } : {}) };
+};
 const parseRepo = (s: string) => {
   const m = /^(?:https:\/\/github\.com\/)?([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:[/?#].*)?$/.exec(s.trim());
   if (!m) throw new Error('Give the project as "owner/name" or its github.com link.');
@@ -23,7 +26,7 @@ const parseRepo = (s: string) => {
 };
 const tail = (s: string, n = 1500) => (s.length > n ? `...${s.slice(-n)}` : s);
 
-export function githubTools(o: { reposDir: string; downloadsDir?: string }): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
+export function githubTools(o: { reposDir: string; downloadsDir?: string; getToken?: () => string | undefined }): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
   const sh = async (file: string, args: string[], cwd: string | undefined, signal: AbortSignal, timeoutMs = 900_000) => {
     // npm is a .cmd on Windows, which needs cmd.exe to start.
     const [f, a] = WIN && /^(npm|npx)$/.test(file) ? ["cmd.exe", ["/d", "/s", "/c", file, ...args]] : [file, args];
@@ -40,7 +43,7 @@ export function githubTools(o: { reposDir: string; downloadsDir?: string }): Too
     untrustedOutput: true,
     input: searchInput,
     async run(i, ctx) {
-      const res = await ctx.fetch(`https://api.github.com/search/repositories?q=${encodeURIComponent(i.query)}&sort=stars&per_page=${i.max_results ?? 10}`, { headers: ghHeaders(), signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(20_000)]) });
+      const res = await ctx.fetch(`https://api.github.com/search/repositories?q=${encodeURIComponent(i.query)}&sort=stars&per_page=${i.max_results ?? 10}`, { headers: ghHeaders(o.getToken), signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(20_000)]) });
       if (!res.ok) throw new Error(`GitHub search answered HTTP ${res.status}${res.status === 403 || res.status === 429 ? " (rate limit: try again in a minute)" : ""}.`);
       const items = ((await res.json()) as { items?: Array<{ full_name: string; stargazers_count: number; description?: string; html_url: string; pushed_at: string; language?: string }> }).items ?? [];
       return items.length
@@ -55,7 +58,7 @@ export function githubTools(o: { reposDir: string; downloadsDir?: string }): Too
   }).strict();
   const read: Tool<z.infer<typeof readInput>> = {
     name: "github_read",
-    description: "Read a GitHub project without downloading it: its file list, or any one file (code, README, docs). Use it to study how a project does something before borrowing the idea.",
+    description: "Read a public GitHub project, or a private repository when a read-only GitHub token is saved as `github-token` in IMPEX's unlocked encrypted vault: file list or one file. Use it to study how a project works before borrowing ideas.",
     risk: "read_only",
     group: "code",
     untrustedOutput: true,
@@ -64,14 +67,14 @@ export function githubTools(o: { reposDir: string; downloadsDir?: string }): Too
       const { owner, name } = parseRepo(i.repo);
       const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(30_000)]);
       if (!i.path) {
-        const res = await ctx.fetch(`https://api.github.com/repos/${owner}/${name}/git/trees/HEAD?recursive=1`, { headers: ghHeaders(), signal });
+        const res = await ctx.fetch(`https://api.github.com/repos/${owner}/${name}/git/trees/HEAD?recursive=1`, { headers: ghHeaders(o.getToken), signal });
         if (!res.ok) throw new Error(`GitHub answered HTTP ${res.status} for ${owner}/${name}.`);
         const tree = ((await res.json()) as { tree?: Array<{ path: string; type: string; size?: number }>; truncated?: boolean });
         const files = (tree.tree ?? []).filter((t) => t.type === "blob");
         return `${owner}/${name}: ${files.length} files${tree.truncated ? " (list cut by GitHub)" : ""}\n${files.slice(0, 400).map((f) => `${f.path}${f.size ? ` (${f.size > 1024 ? `${Math.round(f.size / 1024)} KB` : `${f.size} B`})` : ""}`).join("\n")}${files.length > 400 ? `\n(+${files.length - 400} more)` : ""}`;
       }
       const clean = i.path.replace(/^\/+/, "");
-      const res = await ctx.fetch(`https://raw.githubusercontent.com/${owner}/${name}/HEAD/${clean.split("/").map(encodeURIComponent).join("/")}`, { headers: { "user-agent": "impex-agent" }, signal });
+      const res = await ctx.fetch(`https://api.github.com/repos/${owner}/${name}/contents/${clean.split("/").map(encodeURIComponent).join("/")}?ref=HEAD`, { headers: { ...ghHeaders(o.getToken), accept: "application/vnd.github.raw+json" }, signal });
       if (!res.ok) throw new Error(`No file ${clean} in ${owner}/${name} (HTTP ${res.status}). List the files first.`);
       const text = await res.text();
       return `${owner}/${name}/${clean} (${text.length} chars):\n${text.length > 60_000 ? `${text.slice(0, 60_000)}\n[cut at 60000 characters]` : text}`;

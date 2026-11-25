@@ -72,7 +72,7 @@ export function runProcess(
 export function childEnv(env: NodeJS.ProcessEnv = process.env, fromFiles: ReadonlySet<string> = LOADED_FROM_FILES): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(env)) {
-    if (v === undefined || fromFiles.has(k) || /KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH|COOKIE|SESSION/i.test(k) || k.startsWith("IMPEX_")) continue;
+    if (v === undefined || fromFiles.has(k) || /^GIT_CONFIG_/i.test(k) || /KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH|COOKIE|SESSION/i.test(k) || k.startsWith("IMPEX_")) continue;
     out[k] = v;
   }
   return out;

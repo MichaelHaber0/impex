@@ -22,6 +22,13 @@ export interface ChatHubOptions<K extends string | number> {
   sendFile?: (chat: K, file: string, caption?: string) => Promise<void>;
   /** Show "typing..." while IMPEX works (repeated every few seconds). */
   typing?: (chat: K) => Promise<void>;
+  /** Hard wall-clock limit for a chat request. */
+  taskTimeoutMs?: number;
+  /** First and repeat status update delays; typing stops when the first update is sent. */
+  progressAfterMs?: number;
+  progressEveryMs?: number;
+  /** Operating instructions specific to this chat channel. */
+  taskInstructions?: string;
 }
 
 /** What came with a message besides its text. */
@@ -44,7 +51,7 @@ const HELP = [
   "/help  this list",
 ].join("\n");
 
-const SENDABLE = /\.(png|jpe?g|gif|webp|pdf|docx?|xlsx?|pptx?|csv|txt|md|zip|mp3|wav|ogg|mp4|html?|json|ics)$/i;
+const SENDABLE = /\.(png|jpe?g|gif|webp|svg|pdf|docx?|xlsx?|pptx?|csv|txt|md|zip|mp3|wav|ogg|mp4|html?|json|ics)$/i;
 /** Files a reply points at that exist on this computer: sent along so Michael gets them, not just their path. */
 export function filesIn(text: string, exists: (p: string) => boolean = fs.existsSync): string[] {
   const found = new Set<string>();
@@ -62,7 +69,7 @@ export interface ChatHub<K extends string | number> {
   /** A message from an allowed chat. */
   onMessage(chat: K, text: string, attachments?: Attachments): void;
   send(chat: K, text: string): Promise<void>;
-  askApproval(chat: K, req: ApprovalRequest): Promise<boolean>;
+  askApproval(chat: K, req: ApprovalRequest, signal?: AbortSignal): Promise<boolean>;
   /** Resolves when every chat's queue is done. */
   idle(): Promise<void>;
 }
@@ -192,28 +199,29 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
   };
 
   /** The next message from this chat that arrives AFTER now. Queued messages are never answers. */
-  function nextReply(state: ChatState, timeoutMs: number): Promise<string> {
-    if (opts.signal.aborted) return Promise.resolve("");
+  function nextReply(state: ChatState, timeoutMs: number, signal: AbortSignal = opts.signal): Promise<string> {
+    if (signal.aborted) return Promise.resolve("");
     return new Promise((resolve) => {
       const done = (t: string) => {
         clearTimeout(timer);
-        opts.signal.removeEventListener("abort", onAbort);
+        signal.removeEventListener("abort", onAbort);
         state.waiter = undefined;
         resolve(t);
       };
       const onAbort = () => done("");
       const timer = setTimeout(() => done(""), timeoutMs);
-      opts.signal.addEventListener("abort", onAbort, { once: true });
+      signal.addEventListener("abort", onAbort, { once: true });
       state.waiter = done;
     });
   }
 
   /** One question at a time per chat (a chat task and a scheduled job may both ask): the next waits its turn. */
-  function askApproval(chat: K, req: ApprovalRequest): Promise<boolean> {
+  function askApproval(chat: K, req: ApprovalRequest, signal: AbortSignal = opts.signal): Promise<boolean> {
     const state = stateOf(chat);
     const answer = state.approvals.then(async () => {
+      if (signal.aborted) return false;
       await send(chat, approvalQuestion(req));
-      return isYes(await nextReply(state, opts.approvalTimeoutMs ?? APPROVAL_TIMEOUT_MS));
+      return isYes(await nextReply(state, opts.approvalTimeoutMs ?? APPROVAL_TIMEOUT_MS, signal));
     });
     state.approvals = answer.catch(() => {});
     return answer;
@@ -287,24 +295,69 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     }
     const state = stateOf(chat);
     const stop = new AbortController();
+    const deadline = new AbortController();
+    // No cutoff unless one is set: Michael wants tasks to run until done or until he sends /stop (ADR-0076).
+    const timeoutMs = opts.taskTimeoutMs ?? app.config.limits.maxTimeMs;
+    let timedOut = false;
+    const taskSignal = AbortSignal.any([opts.signal, stop.signal, deadline.signal]);
+    let typing: ReturnType<typeof setInterval> | undefined;
+    let progress: ReturnType<typeof setTimeout> | undefined;
+    let progressRepeat: ReturnType<typeof setInterval> | undefined;
+    const timeLimit = timeoutMs > 0 ? setTimeout(() => { timedOut = true; deadline.abort(); }, timeoutMs) : undefined;
+    timeLimit?.unref?.();
     state.abort = stop;
-    const typing = opts.typing ? setInterval(() => void opts.typing!(chat).catch(() => {}), 4500) : undefined;
+    if (opts.typing) typing = setInterval(() => void opts.typing!(chat).catch(() => {}), 4500);
     void opts.typing?.(chat).catch(() => {});
+    progress = setTimeout(() => {
+      if (typing) clearInterval(typing);
+      typing = undefined;
+      let count = 0;
+      const update = () => {
+        if (taskSignal.aborted) return;
+        count++;
+        void send(chat, count === 1
+          ? "Still working on that. I’ll send the result here when it’s ready; /stop cancels it."
+          : "Still working; this request is still active. Send /stop to cancel.");
+      };
+      update();
+      progressRepeat = setInterval(update, opts.progressEveryMs ?? 120_000);
+      progressRepeat.unref?.();
+    }, opts.progressAfterMs ?? 60_000);
+    progress.unref?.();
+    let rejectAbort!: (reason: Error) => void;
+    const aborted = new Promise<never>((_resolve, reject) => { rejectAbort = reject; });
+    const onAbort = () => rejectAbort(new Error(timedOut ? "Chat task timed out." : "Chat task stopped."));
+    taskSignal.addEventListener("abort", onAbort, { once: true });
+    if (taskSignal.aborted) onAbort();
     const files = attachments?.files?.length ? `\n\n(Michael sent ${attachments.files.length === 1 ? "a file" : "files"}, saved at: ${attachments.files.join(", ")})` : "";
     try {
-      const reply = await app.orchestrator.handle(session, (text || (attachments?.images?.length ? "(a picture)" : "(a file)")) + files, {
-        signal: AbortSignal.any([opts.signal, stop.signal]),
-        approve: (req) => askApproval(chat, req),
+      const handling = app.orchestrator.handle(session, (text || (attachments?.images?.length ? "(a picture)" : "(a file)")) + files, {
+        signal: taskSignal,
+        ...(opts.taskInstructions ? { systemHint: opts.taskInstructions } : {}),
+        approve: (req) => askApproval(chat, req, taskSignal),
         ...(attachments?.images?.length ? { images: attachments.images } : {}),
       });
+      const reply = await Promise.race([handling, aborted]);
       const notices = reply.notices.map((n) => `! ${n}`).join("\n");
       const body = [reply.text, notices].filter(Boolean).join("\n\n") || "(no reply)";
       await send(chat, body);
-      if (opts.sendFile) for (const f of filesIn(reply.text)) await opts.sendFile(chat, f).catch((e) => logErr("file_send_failed", e));
+      if (opts.sendFile) {
+        const sources = [reply.text, ...reply.steps.filter((step) => step.ok).map((step) => step.output)].join("\n");
+        for (const f of filesIn(sources)) {
+          try { await opts.sendFile(chat, f); }
+          catch (e) { logErr("file_send_failed", e); await send(chat, "I made the file but could not attach it: " + path.basename(f) + "."); }
+        }
+      }
     } catch (e) {
-      await send(chat, stop.signal.aborted ? "Stopped." : app.logger.redact(formatError(e)));
+      await send(chat, timedOut
+        ? "I stopped this request after " + Math.ceil(timeoutMs / 60_000) + " minutes. Send it again in a smaller part if you still need it."
+        : (stop.signal.aborted || opts.signal.aborted) ? "Stopped." : app.logger.redact(formatError(e)));
     } finally {
+      if (timeLimit) clearTimeout(timeLimit);
+      if (progress) clearTimeout(progress);
+      if (progressRepeat) clearInterval(progressRepeat);
       if (typing) clearInterval(typing);
+      taskSignal.removeEventListener("abort", onAbort);
       state.abort = undefined;
     }
   }

@@ -1,6 +1,7 @@
 // More connections (ADR-0041): Spotify on this PC, Google Drive through the same Google sign-in as Gmail, and
 // asking ChatGPT or Claude directly for a second opinion.
 import { z } from "zod";
+import fs from "node:fs";
 import type { Tool } from "../registry.ts";
 import { psQuote, type PcExec } from "./pc.ts";
 
@@ -35,11 +36,12 @@ export function spotifyTools(exec: PcExec): Tool<any>[] {
   return [spotify];
 }
 
-// ---- Google Drive, read-only, with the Gmail sign-in (its scope now includes drive.readonly).
-export function driveTools(token: (signal?: AbortSignal) => Promise<string>): Tool<any>[] {
+// ---- Google Drive search/read and encrypted-vault backup, with the Gmail sign-in.
+export function driveTools(token: (signal?: AbortSignal) => Promise<string>, o: { backupFile?: string; fetch?: typeof globalThis.fetch } = {}): Tool<any>[] {
+  const fetchFn = o.fetch ?? globalThis.fetch;
   const api = async (url: string, signal: AbortSignal) => {
-    const res = await fetch(url, { headers: { authorization: `Bearer ${await token(signal)}` }, signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) });
-    if (res.status === 403) throw new Error("Google Drive refused: run npm run gmail:auth again so the sign-in includes Drive.");
+    const res = await fetchFn(url, { headers: { authorization: `Bearer ${await token(signal)}` }, signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) });
+    if (res.status === 403) throw new Error("Google Drive refused: run npm run gmail:auth again so the sign-in includes the required Drive scope.");
     if (!res.ok) throw new Error(`Google Drive answered HTTP ${res.status}.`);
     return res;
   };
@@ -78,7 +80,55 @@ export function driveTools(token: (signal?: AbortSignal) => Promise<string>): To
       return `${meta.name}\n${text.length > 18_000 ? `${text.slice(0, 18_000)}\n[truncated]` : text}`;
     },
   };
-  return [search, read];
+  const backup: Tool<Record<string, never>> = {
+    name: "drive_vault_backup",
+    description: "Back up IMPEX's encrypted secret vault to one private Google Drive file. Uploads only the authenticated ciphertext file; never decrypts or sends credentials as plaintext. Requires Google Drive file access from the Gmail sign-in.",
+    risk: "consequential",
+    group: "email",
+    input: z.object({}).strict(),
+    async run(_i, ctx) {
+      if (!o.backupFile || !fs.existsSync(o.backupFile)) throw new Error("IMPEX has no encrypted vault file to back up. Create the vault first.");
+      const content = fs.readFileSync(o.backupFile);
+      if (content.length > 2 * 1024 * 1024) throw new Error("The encrypted vault backup exceeds the 2 MB safety limit.");
+      let vault: unknown;
+      try { vault = JSON.parse(content.toString("utf8")); } catch { throw new Error("The vault file is not valid encrypted-vault JSON; nothing was uploaded."); }
+      if (!vault || typeof vault !== "object" || (vault as { version?: unknown }).version !== 1 || !["salt", "nonce", "tag", "ciphertext"].every((k) => typeof (vault as Record<string, unknown>)[k] === "string")) {
+        throw new Error("The vault file does not match IMPEX's encrypted format; nothing was uploaded.");
+      }
+      const headers = { authorization: `Bearer ${await token(ctx.signal)}` };
+      const name = "IMPEX encrypted vault backup.json";
+      const q = `name = '${name}' and trashed = false`;
+      const found = await fetchFn(`https://www.googleapis.com/drive/v3/files?pageSize=10&fields=files(id,name)&q=${encodeURIComponent(q)}`, {
+        headers, signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(30_000)]),
+      });
+      if (found.status === 403) throw new Error("Google Drive backup needs the drive.file permission. Run npm run gmail:auth again, then reconnect Gmail.");
+      if (!found.ok) throw new Error(`Google Drive could not check for the existing backup (HTTP ${found.status}).`);
+      const existing = ((await found.json()) as { files?: Array<{ id: string }> }).files?.[0];
+      let saved: Response;
+      if (existing?.id) {
+        saved = await fetchFn(`https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(existing.id)}?uploadType=media`, {
+          method: "PATCH", headers: { ...headers, "content-type": "application/json" }, body: content,
+          signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(30_000)]),
+        });
+      } else {
+        const boundary = `impex_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}`;
+        const metadata = JSON.stringify({ name, mimeType: "application/json", description: "Encrypted IMPEX vault backup. The passphrase is not stored here." });
+        const body = Buffer.concat([
+          Buffer.from(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metadata}\r\n--${boundary}\r\nContent-Type: application/json\r\n\r\n`),
+          content,
+          Buffer.from(`\r\n--${boundary}--`),
+        ]);
+        saved = await fetchFn("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name", {
+          method: "POST", headers: { ...headers, "content-type": `multipart/related; boundary=${boundary}` }, body,
+          signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(30_000)]),
+        });
+      }
+      if (saved.status === 403) throw new Error("Google Drive refused the encrypted backup. Reauthorize with npm run gmail:auth and the drive.file scope.");
+      if (!saved.ok) throw new Error(`Google Drive could not save the encrypted vault (HTTP ${saved.status}).`);
+      return `The encrypted IMPEX vault is backed up in your private Google Drive file “${name}”. The passphrase is not backed up; keep it safe.`;
+    },
+  };
+  return [search, read, backup];
 }
 
 // ---- Ask ChatGPT (OpenAI API key) or Claude (Anthropic, through IMPEX's own router) for a second opinion.

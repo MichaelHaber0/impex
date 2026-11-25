@@ -113,7 +113,7 @@ test("Telegram: token is a secret; chat ids parsed; bad ids rejected", () => {
   const c = loadConfig({ GROQ_API_KEY: "gsk_x", TELEGRAM_BOT_TOKEN: "123:abc", IMPEX_TELEGRAM_CHAT_IDS: "111, -100222" });
   assert.equal(c.secrets.telegramToken, "123:abc");
   assert.deepEqual(c.telegramChats, [111, -100222]);
-  assert.deepEqual(loadConfig({ GROQ_API_KEY: "gsk_x" }).telegramChats, []);
+  assert.deepEqual(loadConfig({ GROQ_API_KEY: "gsk_x" }).telegramChats, [3473307461]);
   assert.match(errorOf(() => loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_TELEGRAM_CHAT_IDS: "me" })).message, /IMPEX_TELEGRAM_CHAT_IDS/);
 });
 

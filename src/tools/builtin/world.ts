@@ -7,7 +7,7 @@ import type { Tool, ToolContext, ToolOutput } from "../registry.ts";
 import { isBlockedHost } from "./fetch-url.ts";
 
 export const WORLD_GROUP = "world";
-export const WORLD_DESCRIPTION = "wikipedia, news headlines, RSS feeds, currency exchange rates";
+export const WORLD_DESCRIPTION = "wikipedia, news headlines, RSS feeds, currency exchange rates, image generation";
 
 const UA = { "user-agent": "IMPEX/1.0 (personal assistant)" };
 const TIMEOUT_MS = 15_000;

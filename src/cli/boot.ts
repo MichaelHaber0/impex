@@ -128,6 +128,7 @@ function startTunnel(a: App, port: number): void {
     const url = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/.exec(c.toString("utf8"))?.[0];
     if (!url || sent) return;
     sent = true;
+    a.setLocalUrl(url);
     a.logger.info("tunnel_ready", {});
     void a.notifier.notify(`IMPEX is reachable from your phone at this link (keep it private, it signs you in):\n${url}/#token=${a.config.secrets.apiToken ?? ""}\nOpen it in Chrome or Safari and choose "Add to Home screen".`, { title: "IMPEX phone link", kind: "result" }).catch(() => {});
   });
@@ -176,6 +177,19 @@ function wakeWord(a: App, port: number): void {
 }
 export let wakeCount = (): number => 0;
 export let wakeRunning = (): boolean => false;
+
+function startDesktopPet(): void {
+  try {
+    const petDir = path.resolve(import.meta.dirname, "../../workspace/desktop-pet");
+    if (fs.existsSync(path.join(petDir, "package.json"))) {
+      const child = process.platform === "win32"
+        ? spawn("cmd.exe", ["/d", "/s", "/c", "npm start"], { cwd: petDir, detached: true, stdio: "ignore", windowsHide: true })
+        : spawn("npm", ["start"], { cwd: petDir, detached: true, stdio: "ignore" });
+      child.on("error", () => {});
+      child.unref();
+    }
+  } catch { /* ignore if desktop pet cannot start */ }
+}
 
 function openWindow(port: number, token: string): void {
   const roots = [process.env["ProgramFiles(x86)"], process.env.ProgramFiles, process.env.LOCALAPPDATA].filter((r): r is string => Boolean(r));
@@ -275,7 +289,10 @@ export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (
     startAutomations(a);
     // The PC keeps a tunnel open to the server, so texts to the server can reach this PC (ADR-0057).
     { const t = syncTarget(); if (process.platform === "win32" && t && parts.http && process.env.IMPEX_BRIDGE !== "off") startBridge(a, parts.http.port, t); }
-    if (process.platform === "win32" && parts.http) wakeWord(a, parts.http.port);
+    if (process.platform === "win32" && parts.http) {
+      wakeWord(a, parts.http.port);
+      startDesktopPet();
+    }
     // One memory with the server (ADR-0037): merge now and every 15 minutes, when IMPEX_SYNC_HOST is set.
     const target = syncTarget();
     if (target) {

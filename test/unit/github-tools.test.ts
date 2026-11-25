@@ -17,7 +17,7 @@ test("github_read: the file list, then one file, without cloning", async () => {
   const fetchFn = (async (u: URL | string) => {
     const url = String(u);
     if (url.includes("/git/trees/HEAD")) return Response.json({ tree: [{ path: "README.md", type: "blob", size: 2048 }, { path: "src", type: "tree" }, { path: "src/agent.py", type: "blob", size: 300 }] });
-    if (url === "https://raw.githubusercontent.com/acme/tool/HEAD/src/agent.py") return new Response("def run():\n    return 42\n");
+    if (url === "https://api.github.com/repos/acme/tool/contents/src/agent.py?ref=HEAD") return new Response("def run():\n    return 42\n");
     return new Response("nope", { status: 404 });
   }) as unknown as typeof fetch;
   const { t, ctx } = tools(fetchFn);
@@ -25,6 +25,22 @@ test("github_read: the file list, then one file, without cloning", async () => {
   assert.match(list, /^acme\/tool: 2 files\nREADME.md \(2 KB\)\nsrc\/agent.py \(300 B\)/);
   assert.match(String(await t.github_read!.run({ repo: "acme/tool", path: "/src/agent.py" }, ctx)), /return 42/);
   await assert.rejects(t.github_read!.run({ repo: "acme/tool", path: "missing.ts" }, ctx), /List the files first/);
+});
+
+test("github_read uses a vault-supplied token for private repository contents", async () => {
+  const token = "ghp_test-only-never-return-this";
+  let authorization: string | null = null;
+  const fetchFn = (async (_u: URL | string, init?: RequestInit) => {
+    authorization = new Headers(init?.headers).get("authorization");
+    return new Response("private source");
+  }) as unknown as typeof fetch;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-gh-private-"));
+  const t = Object.fromEntries(githubTools({ reposDir: path.join(dir, "repos"), getToken: () => token }).map((x) => [x.name, x]));
+  const ctx = { signal: new AbortController().signal, fetch: fetchFn } as never;
+  const output = String(await t.github_read!.run({ repo: "owner/private", path: "src/main.ts" }, ctx));
+  assert.equal(authorization, `Bearer ${token}`);
+  assert.match(output, /private source/);
+  assert.equal(output.includes(token), false);
 });
 
 test("download_file: follows redirects, saves with a safe name, never twice under one name, refuses private addresses", async () => {

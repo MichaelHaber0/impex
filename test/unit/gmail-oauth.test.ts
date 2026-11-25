@@ -17,7 +17,7 @@ test("auth URL asks for offline access to the gmail.modify scope with PKCE and s
   assert.equal(p.get("client_id"), "cid");
   assert.equal(p.get("redirect_uri"), "http://127.0.0.1:5555/");
   assert.equal(p.get("response_type"), "code");
-  assert.equal(p.get("scope"), "https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/calendar.events");
+  assert.equal(p.get("scope"), "https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/calendar.events");
   assert.equal(p.get("access_type"), "offline");
   assert.equal(p.get("prompt"), "consent");
   assert.equal(p.get("state"), "st");

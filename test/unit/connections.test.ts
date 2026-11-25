@@ -297,7 +297,7 @@ test("at the default autonomy connecting asks first, and a sign-in is reported a
   assert.equal(reply.steps[0]?.denied, true);
   app.setLocalUrl("http://127.0.0.1:7700");
   const direct = await app.tools.execute({ id: "x", name: "connect_service", input: { name: "notes", url: "https://svc.test/mcp" } }, { signal, now: Date.now, fetch });
-  assert.match(direct.text, /needs Michael to sign in\. The sign-in page was opened in his browser/);
+  assert.match(direct.text, /needs a sign-in\. Open this one-time sign-in link on any trusted device: https:\/\/auth\.svc\.test/);
   assert.match((await app.tools.execute({ id: "y", name: "list_connections", input: {} }, { signal, now: Date.now, fetch })).text, /notes \(notes\): waiting for Michael to sign in/);
   app.close();
 });

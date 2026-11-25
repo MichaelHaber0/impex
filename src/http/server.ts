@@ -32,6 +32,7 @@ import { CATALOG } from "../connections/catalog.ts";
 import { isUnfinished } from "../memory/tasks.ts";
 import { ModelError, PROVIDER_NAMES, type Reply } from "../orchestrator.ts";
 import { describeRepeat } from "../scheduler/store.ts";
+import { nextCron } from "../scheduler/cron.ts";
 import { MAX_SPEAK_CHARS, VoiceError } from "../voice/voice.ts";
 import { AUTONOMY_LEVELS } from "../governor.ts";
 import { serveSite } from "./sites.ts";
@@ -60,13 +61,17 @@ const answer = z.object({ id: z.string().min(1).max(100), approve: z.boolean(), 
 const decision = z.object({ id: z.string().min(1).max(100), accept: z.boolean() }).strict();
 const manage = z
   .object({
-    kind: z.enum(["goal", "schedule", "memory", "skill", "lesson", "connection", "tool"]),
-    action: z.enum(["cancel", "resume", "delete", "add", "remove", "reconnect"]),
+    kind: z.enum(["goal", "schedule", "workflow", "memory", "skill", "lesson", "connection", "tool"]),
+    action: z.enum(["cancel", "resume", "delete", "add", "update", "remove", "reconnect"]),
     id: z.string().min(1).max(100).optional(),
     preset: z.enum(["morning-briefing", "evening-recap", "weekly-improve", "news-watch", "model-health"]).optional(),
     hour: z.number().int().min(0).max(23).optional(),
     name: z.string().min(2).max(40).optional(),
     url: z.string().url().max(300).optional(),
+    title: z.string().min(1).max(100).optional(),
+    prompt: z.string().min(1).max(10000).optional(),
+    cron: z.string().min(1).max(100).optional(),
+    enabled: z.boolean().optional(),
   })
   .strict();
 const speak = z.object({ text: z.string().min(1).max(2500) }).strict();
@@ -238,7 +243,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       settings: s,
       counts: {
         memory: app.memory.list().length, skills: app.skills.list().length, lessons: app.insights.list().length,
-        schedules: app.schedule.list().length, goals: app.goals.list().filter((g) => g.status === "active" || g.status === "blocked").length,
+        schedules: app.schedule.list().length, goals: app.goals.list().filter((g) => g.status === "active" || g.status === "blocked").length, workflows: app.workflows.list().length,
         connections: app.connections.list().length, tools: app.tools.specs().length,
       },
       inbox: app.inbox.latestId(),
@@ -249,6 +254,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
   function overview(): unknown {
     return {
       goals: app.goals.list().slice(0, 30),
+      workflows: app.workflows.list(),
       schedules: app.schedule.list().map((j) => ({ id: j.id, objective: j.objective, next: j.nextRunAt, repeat: describeRepeat(j), quiet: Boolean(j.quiet) })),
       memory: app.memory.list().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 100),
       skills: app.skills.list().map((s) => ({ name: s.name, description: s.description, steps: s.steps, uses: s.uses, wins: s.wins ?? 0, fails: s.fails ?? 0 })),
@@ -292,6 +298,53 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         if (m.action === "reconnect") return { status: 200, data: { ok: true, connection: await app.connections.reconnect(need(m.id, "id")) } };
         if (m.action === "remove" || m.action === "delete") return done(app.connections.remove(need(m.id, "id")), "No such connection.");
       }
+      if (m.kind === "workflow") {
+        if (m.action === "remove" || m.action === "delete") {
+          const workflow = app.workflows.list().find((w) => w.id === need(m.id, "id"));
+          if (!workflow) return { status: 404, data: { error: "No such workflow." } };
+          app.workflows.remove(workflow.id);
+          if (workflow.scheduleId) app.schedule.cancel(workflow.scheduleId);
+          return { status: 200, data: { ok: true } };
+        }
+        if (m.action === "add") {
+          const cron = m.cron ?? "0 8 * * *";
+          const prompt = need(m.prompt, "prompt");
+          const job = m.enabled === false ? undefined : app.schedule.add({ objective: prompt, at: nextCron(cron, Date.now()), repeat: "none", cron });
+          try {
+            const wf = app.workflows.add({ title: need(m.title, "title"), prompt, cron, enabled: m.enabled, ...(job ? { scheduleId: job.id } : {}) });
+            return { status: 200, data: { ok: true, id: wf.id } };
+          } catch (error) {
+            if (job) app.schedule.cancel(job.id);
+            throw error;
+          }
+        }
+        if (m.action === "update") {
+          const id = need(m.id, "id");
+          const current = app.workflows.list().find((w) => w.id === id);
+          if (!current) return { status: 404, data: { error: "No such workflow." } };
+          const cron = m.cron ?? current.cron;
+          const enabled = m.enabled ?? current.enabled;
+          const prompt = m.prompt ?? current.prompt;
+          let replacement;
+          if (enabled) replacement = app.schedule.add({ objective: prompt, at: nextCron(cron, Date.now()), repeat: "none", cron });
+          try {
+            const updated = app.workflows.update(id, {
+              ...(m.title !== undefined ? { title: m.title } : {}), prompt, cron, enabled,
+              ...(replacement ? { scheduleId: replacement.id } : { scheduleId: undefined }),
+            });
+            if (!updated) {
+              if (replacement) app.schedule.cancel(replacement.id);
+              return { status: 404, data: { error: "No such workflow." } };
+            }
+            if (current.scheduleId) app.schedule.cancel(current.scheduleId);
+            return { status: 200, data: { ok: true } };
+          } catch (error) {
+            if (replacement) app.schedule.cancel(replacement.id);
+            throw error;
+          }
+        }
+      }
+
       return { status: 400, data: { error: `Cannot ${m.action} a ${m.kind}.` } };
     } catch (e) {
       return { status: 400, data: { error: app.logger.redact(e instanceof Error ? e.message : String(e)) } };
@@ -738,7 +791,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
     server.listen(opts.port, opts.host ?? "127.0.0.1", () => resolve());
   });
   const port = (server.address() as AddressInfo).port;
-  app.setLocalUrl(`http://127.0.0.1:${port}`);
+  app.setLocalUrl(process.env.IMPEX_PUBLIC_URL?.trim().replace(/\/+$/, "") || `http://127.0.0.1:${port}`);
   app.logger.info("http_started", { port });
   return {
     port,
