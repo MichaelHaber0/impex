@@ -196,11 +196,17 @@ test("Telegram update offset is saved and reused after a restart", async () => {
   assert.equal(polledOffset, 42);
 });
 
-test("due scheduled tasks run between polls and are delivered to the chat", async () => {
-  const { app } = testApp({ anthropic: [{ reply: "Your digest." }] });
-  app.schedule.add({ objective: "Morning digest", at: Date.now() - 1000, repeat: "daily" });
-  const { api, sent, signal } = fakeApi([]);
-  await runTelegramBot(app, { api, allowedChats: new Set([ME]), signal, scheduleEveryMs: 5 });
-  assert.ok(sent.some((m) => m.chat === ME && m.text.startsWith("Scheduled: Morning digest") && m.text.includes("Your digest.")));
-  assert.equal(app.schedule.due().length, 0);
+test("due scheduled tasks run between polls; reminders go to the IMPEX app, not Telegram, unless switched on (2026-11-25)", async () => {
+  for (const on of [false, true]) {
+    if (on) process.env.IMPEX_SCHEDULE_TO_TELEGRAM = "on"; else delete process.env.IMPEX_SCHEDULE_TO_TELEGRAM;
+    try {
+      const { app } = testApp({ anthropic: [{ reply: "Your digest." }] });
+      app.schedule.add({ objective: "Morning digest", at: Date.now() - 1000, repeat: "daily" });
+      const { api, sent, signal } = fakeApi([]);
+      await runTelegramBot(app, { api, allowedChats: new Set([ME]), signal, scheduleEveryMs: 5 });
+      assert.equal(sent.some((m) => m.chat === ME && m.text.startsWith("Scheduled: Morning digest") && m.text.includes("Your digest.")), on);
+      assert.ok(app.inbox.after(0).some((i) => i.text.includes("Your digest.")), "always in the IMPEX app");
+      assert.equal(app.schedule.due().length, 0);
+    } finally { delete process.env.IMPEX_SCHEDULE_TO_TELEGRAM; }
+  }
 });

@@ -392,7 +392,9 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
     lastScheduleCheck = Date.now();
     scheduleRun = runDueJobs(app, app.schedule, {
       signal: opts.signal,
-      deliver: (job, text) => send(job.chatId ?? defaultChat, text),
+      // Reminders and scheduled results go to the IMPEX app (inbox and phone notification, done by the runner), not
+      // Telegram: Michael, 2026-11-25. IMPEX_SCHEDULE_TO_TELEGRAM=on sends them here too.
+      deliver: async (job, text) => { if (process.env.IMPEX_SCHEDULE_TO_TELEGRAM === "on") await send(job.chatId ?? defaultChat, text); },
       approve: (job, req) => hub.askApproval(job.chatId ?? defaultChat, req),
     })
       .catch((e) => logErr("schedule_run_failed", e))

@@ -23,6 +23,8 @@ export interface NotifyOptions {
   session?: string;
   /** Send through every channel, not only the first that works. */
   urgent?: boolean;
+  /** Leave these channels out, e.g. ["telegram"]: Michael wants reminders in the IMPEX app, not Telegram (2026-11-25). */
+  skipChannels?: string[];
 }
 
 export interface NotifyResult {
@@ -54,6 +56,7 @@ export function createNotifier(opts: { inbox: Inbox; logger: Logger }): Notifier
     const result: NotifyResult = { id: 0, delivered: [], failed: [] };
     let pushed = false;
     for (const c of ordered()) {
+      if (o.skipChannels?.includes(c.name)) continue;
       if (c.kind === "push" && pushed && !o.urgent) continue;
       try {
         await c.send(text, o.title ? { title: o.title } : {});
