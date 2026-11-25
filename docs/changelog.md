@@ -2,6 +2,9 @@
 
 Newest first, made from the git history (`npm run changelog`).
 
+- 2026-11-25 13 free lookup tools (directions, translate, dictionary, holidays, papers, books, QR, domains, prices, packages, Wayback, air quality); long chats always shrink (digest when the summary is empty); pasted keys redacted and deleted in Telegram
+- 2026-11-25 Telegram: several messages at once (new requests run alongside a busy task, up to 3, replies say which message they answer); /screen and /browse show IMPEX's browser
+- 2026-11-25 Changelog
 - 2026-11-25 Reminders go to the IMPEX app, not Telegram (Michael, 2026-11-25); notifier skipChannels actually skips
 - 2026-11-25 IMPEX's own self-edits of Nov 24 (reviewed): Telegram does everything, encrypted vault, Cloudflare Pages, free services
 - 2026-11-21 Status: the server's memory, what was trimmed, and the real fix
@@ -119,6 +122,3 @@ Newest first, made from the git history (`npm run changelog`).
 - 2026-11-09 fix: fetch_url streams with a 2 MB cap and skips binary content; URL-safe API token
 - 2026-11-09 fix: taint rule allows search-result and user-given URLs with query strings
 - 2026-11-09 feat: wait out short provider rate limits (Retry-After <= 30s) instead of failing
-- 2026-11-09 fix: MCP on Windows and robustness (review I5 + minors)
-- 2026-11-09 fix: history integrity - drop unpaired tool calls, keep completed steps, serialize HTTP sessions
-- 2026-11-09 fix(security): taint tracking, MCP env isolation, untrusted annotations, fetch_url bypasses
