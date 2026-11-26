@@ -291,7 +291,7 @@
   :root[data-look="aurora"][data-skin] .top { padding: calc(6px + env(safe-area-inset-top)) 12px 8px; min-height: 0; }
   :root[data-look="aurora"][data-skin] .top-actions > :not(.avatar) { display: none !important; }
   :root[data-look="aurora"][data-skin] .top-pill { min-width: 0; max-width: calc(100vw - 150px); padding: 6px 22px 7px; }
-  :root[data-look="aurora"][data-skin] .thread { padding: 10px 16px 12px; }
+  :root[data-look="aurora"][data-skin] .thread { padding: 10px 16px 12px; scrollbar-gutter: auto; scrollbar-width: none; }
   :root[data-look="aurora"][data-skin] .bubble { max-width: 84%; }
   :root[data-look="aurora"][data-skin] .msg.it .body { max-width: 88%; }
   :root[data-look="aurora"][data-skin] .dock { padding: 4px 10px calc(8px + env(safe-area-inset-bottom)); }
