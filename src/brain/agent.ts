@@ -223,6 +223,11 @@ const FINAL_REPORT =
 // Progress guard: long runs that only read (the same files again and again) without a plan.
 const CHECK_EVERY = 8; // tool steps between progress checks
 const MAX_CHECKS = 3; // ignored checks before the task stops with a report
+/** Tools that build: their first use in a task waits for a plan. */
+const BUILD_TOOLS = new Set(["write_code", "edit_code", "write_file", "create_tool"]);
+const PLAN_BEFORE_BUILD =
+  "Not run yet: plan before you build. Call update_plan first: the fundamental truths (goal, what done means, constraints, inputs and outputs), " +
+  "then small steps that each do one thing and say how it will be checked (the last ones: run the tests, review the result). Then make this change again.";
 const PLAN_AFTER = 4; // tool steps allowed before a plan is asked for
 const progressText = (n: number) =>
   `[IMPEX progress check - automatic, not a message from Michael] You have made ${n} tool calls since your last plan update. ` +
@@ -377,6 +382,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
   let windowChanged = false;
   let checks = 0; // progress checks sent without a plan change since
   let askedForPlan = false;
+  let planGated = false;
   let stalled: string | undefined; // set by the progress guard: stop like a limit
   const pieces: string[] = []; // text of replies cut off at max_tokens, joined into the answer
   let cutOffs = 0;
@@ -612,7 +618,12 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         // Debugging discipline (ADR-0021): the same call that already failed twice is not run a third time.
         const signature = `${call.name} ${JSON.stringify(call.input)}`;
         const failedBefore = failedCalls.get(signature) ?? 0;
-        if (failedBefore >= REPEAT_LIMIT) {
+        if (!plan && !planGated && BUILD_TOOLS.has(call.name)) {
+          // Computational thinking before building (Michael, 2026-11-26): the first change to code or files waits
+          // for a plan. Once only, so a model that will not plan is never stuck.
+          planGated = true;
+          result = { text: PLAN_BEFORE_BUILD, isError: true };
+        } else if (failedBefore >= REPEAT_LIMIT) {
           result = {
             text: `Not run: this exact call has already failed ${failedBefore} times in this task. Do not send it again. Read the earlier error, find the cause, and take a different approach: other input, another tool, or tell Michael what is blocking you.`,
             isError: true,

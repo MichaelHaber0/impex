@@ -95,6 +95,7 @@ test("a deep code task is sent back until its change is tested, then reports", a
   const editCode: Tool<{ path: string }> = { name: "edit_code", description: "edit", risk: "reversible", input: z.object({ path: z.string() }).strict(), run: async () => (edits++, "Edited a.ts") };
   const runChecks: Tool<{ kind?: string }> = { name: "run_checks", description: "checks", risk: "read_only", input: z.object({ kind: z.string().optional() }).strict(), run: async () => "PASSED: npm test" };
   const { router, groq, logger, tasksFile } = rig([
+    { reply: "", stopReason: "tool_use", toolCalls: [call("p", "update_plan", { steps: [{ title: "Fix and test a.ts", status: "done", note: "ok" }] })] }, // plan before building
     { reply: "", stopReason: "tool_use", toolCalls: [call("t1", "edit_code", { path: "a.ts" })] },
     { reply: "Done, I fixed it." }, // claims done without testing: the gate sends it back
     { reply: "", stopReason: "tool_use", toolCalls: [call("t2", "run_checks", { kind: "test" })] },
@@ -109,7 +110,7 @@ test("a deep code task is sent back until its change is tested, then reports", a
   assert.equal(r.text, "DEEP CODE REPORT: a.ts changed; npm test PASSED.");
   assert.equal(edits, 1);
   assert.deepEqual(r.record.steps.map((s) => s.tool), ["edit_code", "run_checks"]);
-  assert.match(groq.calls[2]!.messages.at(-1)!.text, /deep code check.*nothing has run the tests/s);
+  assert.match(groq.calls[3]!.messages.at(-1)!.text, /deep code check.*nothing has run the tests/s); // call 0 is the plan
   assert.ok(groq.calls.every((c) => c.effort === "high"));
 });
 
@@ -206,4 +207,18 @@ test("the orchestrator turns the modes on from the trigger words or the toggles"
   assert.ok(groq.calls[1]!.system.includes(DEEP_CODE_PROMPT) && !groq.calls[1]!.system.includes(ULTRA_CODE_PROMPT));
   await o.handle(s, "hello");
   assert.ok(!groq.calls[2]!.system.includes(DEEP_CODE_PROMPT) && !groq.calls[2]!.system.includes(ULTRA_CODE_PROMPT));
+});
+
+test("plan before building: the first code change without a plan is refused once and asks for update_plan", async () => {
+  let edits = 0;
+  const editCode: Tool<{ path: string }> = { name: "edit_code", description: "edit", risk: "reversible", input: z.object({ path: z.string() }).strict(), run: async () => (edits++, "Edited a.ts") };
+  const { router, logger, tasksFile } = rig([
+    { reply: "", stopReason: "tool_use", toolCalls: [call("t1", "edit_code", { path: "a.ts" })] },
+    { reply: "", stopReason: "tool_use", toolCalls: [call("t2", "edit_code", { path: "a.ts" })] }, // a model that will not plan is not stuck
+    { reply: "Edited." },
+  ]);
+  const r = await runTask({ router, tools: createToolRegistry([editCode]), logger, system: "sys", maxTokens: 500, sessionId: "s", tasksFile, limits: { maxSteps: 10, maxTimeMs: 10_000, maxCostUsd: 1 }, autonomy: "full" }, [], "fix a.ts");
+  assert.equal(edits, 1);
+  assert.match(r.record.steps[0]!.output, /plan before you build\. Call update_plan first: the fundamental truths/);
+  assert.equal(r.record.steps[1]!.ok, true);
 });

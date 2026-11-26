@@ -329,6 +329,7 @@ test("in the app: coding requests load the code tools and the engineering prompt
     {
       anthropic: [
         { reply: "", stopReason: "tool_use", toolCalls: [{ id: "c1", name: "read_code", input: { path: file } }] },
+        { reply: "", stopReason: "tool_use", toolCalls: [{ id: "p", name: "update_plan", input: { steps: [{ title: "Change the greeting", status: "done", note: "ok" }] } }] }, // plan before building
         { reply: "", stopReason: "tool_use", toolCalls: [{ id: "c2", name: "edit_code", input: { path: file, old_text: "'hi'", new_text: "'hello'" } }] },
         { reply: "Changed the greeting in src/hello.ts line 1." },
       ],
