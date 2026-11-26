@@ -22,6 +22,7 @@ import { claudeAllowed, runClaude } from "../self/claude.ts";
 import { startBridge } from "../bridge.ts";
 import { cleanEnv, installHelper, startRelauncher, takeMarker, writeMarker } from "../self/restart.ts";
 import { createGuard } from "../self/guard.ts";
+import { wirePet } from "../pet/index.ts";
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export type InterfaceName = "telegram" | "email" | "whatsapp" | "http";
@@ -179,19 +180,6 @@ function wakeWord(a: App, port: number): void {
 export let wakeCount = (): number => 0;
 export let wakeRunning = (): boolean => false;
 
-function startDesktopPet(): void {
-  try {
-    const petDir = path.resolve(import.meta.dirname, "../../workspace/desktop-pet");
-    if (fs.existsSync(path.join(petDir, "package.json"))) {
-      const child = process.platform === "win32"
-        ? spawn("cmd.exe", ["/d", "/s", "/c", "npm start"], { cwd: petDir, detached: true, stdio: "ignore", windowsHide: true })
-        : spawn("npm", ["start"], { cwd: petDir, detached: true, stdio: "ignore" });
-      child.on("error", () => {});
-      child.unref();
-    }
-  } catch { /* ignore if desktop pet cannot start */ }
-}
-
 function openWindow(port: number, token: string): void {
   const roots = [process.env["ProgramFiles(x86)"], process.env.ProgramFiles, process.env.LOCALAPPDATA].filter((r): r is string => Boolean(r));
   const edge = roots.map((r) => path.join(r, "Microsoft", "Edge", "Application", "msedge.exe")).find((p) => fs.existsSync(p));
@@ -344,7 +332,8 @@ export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (
     { const t = syncTarget(); if (process.platform === "win32" && t && parts.http && process.env.IMPEX_BRIDGE !== "off") startBridge(a, parts.http.port, t); }
     if (process.platform === "win32" && parts.http) {
       wakeWord(a, parts.http.port);
-      startDesktopPet();
+      const port = parts.http.port, token = a.config.secrets.apiToken ?? "";
+      try { wirePet(a, { platform: process.platform, port, token, openChat: () => openWindow(port, token) }); } catch { /* never in the way of starting */ }
     }
     // One memory with the server (ADR-0037): merge now and every 15 minutes, when IMPEX_SYNC_HOST is set.
     const target = syncTarget();

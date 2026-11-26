@@ -1,0 +1,7 @@
+{
+  "name": "impex-electron-pet",
+  "productName": "Electron (IMPEX pet)",
+  "version": "1.0.0",
+  "private": true,
+  "main": "main.cjs"
+}
