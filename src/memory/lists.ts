@@ -81,7 +81,7 @@ export function listTools(store: ListStore): Tool<any>[] {
   return [
     { name: "list_add", description: "Add items to one of Michael's lists (to-do, groceries, or any name). Shared across all his channels.", risk: "reversible", input: addIn,
       run: async (i: z.infer<typeof addIn>) => { const r = store.add(i.list, i.items, i.due); return r.added.length ? `Added to ${r.list}: ${r.added.join(", ")}.` : `Already on ${r.list}.`; } },
-    { name: "list_done", description: "Tick off (or delete) an item on one of Michael's lists.", risk: "reversible", input: doneIn,
+    { name: "list_done", description: "Tick off (or delete) an item on one of Michael's lists. Use it when he says he got or did something (\"got the milk\").", risk: "reversible", input: doneIn,
       run: async (i: z.infer<typeof doneIn>) => { const t = store.done(i.list, i.item, i.remove); return t ? `${i.remove ? "Removed" : "Done"}: ${t}.` : `No "${i.item}" on that list.\n${store.show(i.list)}`; } },
     { name: "list_show", description: "Show one of Michael's lists, or all of them.", risk: "read_only", input: showIn,
       run: async (i: z.infer<typeof showIn>) => store.show(i.list) },

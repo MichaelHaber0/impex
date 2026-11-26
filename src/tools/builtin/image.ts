@@ -14,19 +14,32 @@ export function imageTools(workspace: string, options: { getApiKey?: () => strin
   }).strict();
   const generate: Tool<z.infer<typeof input>> = {
     name: "generate_image",
-    description: "Generate an image with Pollinations on the always-on server and save it in the server workspace. The result is automatically attached to the requesting Telegram chat. Uses the Pollinations API key from the encrypted vault (secret name pollinations-api-key) or POLLINATIONS_API_KEY; never pass a key in the prompt. Defaults to the low-cost tongyi-mai/z-image-turbo model.",
+    description: "Generate an image with Pollinations on the always-on server and save it in the server workspace. The result is automatically attached to the requesting Telegram chat. Works without a key (free endpoint); with the Pollinations API key from the vault (pollinations-api-key) or POLLINATIONS_API_KEY it uses the keyed service. Never pass a key in the prompt.",
     risk: "reversible",
     group: "world",
     input,
     async run(i, ctx) {
       const key = options.getApiKey?.()?.trim();
-      if (!key) throw new Error("Pollinations needs an API key. In a private Telegram chat, unlock the vault and send /key pollinations <api key>; or set POLLINATIONS_API_KEY on the always-on server.");
-      const url = new URL(`https://gen.pollinations.ai/image/${encodeURIComponent(i.prompt)}`);
-      url.searchParams.set("model", i.model ?? "tongyi-mai/z-image-turbo");
-      url.searchParams.set("width", String(i.width ?? 1024));
-      url.searchParams.set("height", String(i.height ?? 1024));
-      const res = await ctx.fetch(url, { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(120_000)]) });
-      if (!res.ok) throw new Error(`Pollinations image generation failed (HTTP ${res.status}). Check the API key, model access and balance.`);
+      const signal = () => AbortSignal.any([ctx.signal, AbortSignal.timeout(120_000)]);
+      // Without a key (or when the keyed service refuses), Pollinations' free keyless endpoint still draws
+      // (checked from the server 2026-11-26), so an image request never fails just for want of a key.
+      const keyless = () => {
+        const u = new URL(`https://image.pollinations.ai/prompt/${encodeURIComponent(i.prompt)}`);
+        u.searchParams.set("width", String(i.width ?? 1024));
+        u.searchParams.set("height", String(i.height ?? 1024));
+        u.searchParams.set("nologo", "true");
+        return ctx.fetch(u, { signal: signal() });
+      };
+      let res: Response;
+      if (key) {
+        const url = new URL(`https://gen.pollinations.ai/image/${encodeURIComponent(i.prompt)}`);
+        url.searchParams.set("model", i.model ?? "tongyi-mai/z-image-turbo");
+        url.searchParams.set("width", String(i.width ?? 1024));
+        url.searchParams.set("height", String(i.height ?? 1024));
+        res = await ctx.fetch(url, { headers: { authorization: `Bearer ${key}` }, signal: signal() });
+        if (!res.ok && res.status !== 400) res = await keyless();
+      } else res = await keyless();
+      if (!res.ok) throw new Error(`Pollinations image generation failed (HTTP ${res.status}). Try again in a minute, or a simpler prompt.`);
       const type = res.headers.get("content-type") ?? "image/jpeg";
       if (!type.startsWith("image/")) throw new Error("The image service did not return a picture.");
       const data = Buffer.from(await res.arrayBuffer());

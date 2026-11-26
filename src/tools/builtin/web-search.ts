@@ -1,4 +1,4 @@
-// web_search: keyless web search via DuckDuckGo's HTML endpoint.
+// web_search: keyless web search via DuckDuckGo's HTML endpoint, with Bing's results page as the fallback.
 // Fragile by nature (it is a web page, not an API); failures are reported, never hidden.
 import { z } from "zod";
 import type { Tool } from "../registry.ts";
@@ -30,6 +30,33 @@ export function parseDuckDuckGo(html: string): SearchResult[] {
     const title = htmlToText(MDASH_FIX(block.slice(block.indexOf(">") + 1, block.indexOf("</a>"))));
     const snippetHtml = block.match(/class="result__snippet"[^>]*>([\s\S]*?)<\/a>/)?.[1] ?? "";
     results.push({ title, url, snippet: htmlToText(MDASH_FIX(snippetHtml)) });
+  }
+  return results;
+}
+
+/** Bing wraps result links as bing.com/ck/a?...&u=a1<base64url of the real URL>. */
+function bingUrl(href: string): string | undefined {
+  const decoded = href.replace(/&amp;/g, "&");
+  const u = decoded.match(/[?&]u=a1([^&]+)/)?.[1];
+  if (u) {
+    try {
+      const real = Buffer.from(u.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("utf8");
+      if (/^https?:\/\//.test(real)) return real;
+    } catch { /* not base64 */ }
+    return undefined;
+  }
+  return /^https?:\/\//.test(decoded) && !/^https?:\/\/(www\.)?bing\.com\//.test(decoded) ? decoded : undefined;
+}
+
+/** Bing's results page: the fallback when DuckDuckGo refuses the server (it does from Oracle's IPs). */
+export function parseBing(html: string): SearchResult[] {
+  const results: SearchResult[] = [];
+  for (const block of html.split('<li class="b_algo"').slice(1)) {
+    const a = /<h2[^>]*>\s*<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/.exec(block);
+    const url = a?.[1] ? bingUrl(a[1]) : undefined;
+    if (!url) continue;
+    const snippet = /<p[^>]*>([\s\S]*?)<\/p>/.exec(block)?.[1] ?? "";
+    results.push({ title: htmlToText(MDASH_FIX(a![2]!)), url, snippet: htmlToText(MDASH_FIX(snippet)).replace(/^Web\s*/, "") });
   }
   return results;
 }
@@ -99,8 +126,18 @@ export const webSearch: Tool<z.infer<typeof input>> = {
         });
         results = res.status === 200 ? parseDuckDuckGo(await res.text()) : [];
       }
+      if (res.status !== 200 || results.length === 0) {
+        // DuckDuckGo refuses the server's datacenter IP most of the time (2026-11-26: 0 of 11); Bing answers.
+        try {
+          const bing = await ctx.fetch(`https://www.bing.com/search?q=${q}&setlang=en`, { signal: signal(), headers });
+          const found = bing.status === 200 ? parseBing(await bing.text()) : [];
+          if (found.length) { res = bing; results = found; }
+        } catch (e) {
+          if (ctx.signal.aborted) throw e;
+        }
+      }
       if (res.status !== 200) {
-        const why = res.status === 202 ? "DuckDuckGo is rate-limiting this server" : `DuckDuckGo answered HTTP ${res.status}`;
+        const why = res.status === 202 ? "the search providers are rate-limiting this server" : `the search provider answered HTTP ${res.status}`;
         throw new Error(`Web search is unavailable right now (${why}). ${UNAVAILABLE}`);
       }
       results = results.slice(0, maxResults);

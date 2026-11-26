@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseDuckDuckGo, searchTiming, webSearch } from "../../src/tools/builtin/web-search.ts";
+import { parseBing, parseDuckDuckGo, searchTiming, webSearch } from "../../src/tools/builtin/web-search.ts";
 
 searchTiming.gapMs = 0;
 searchTiming.retryDelayMs = 0;
@@ -76,10 +76,32 @@ test("web_search retries a 202 exactly once, as the HTML form's POST with a brow
   assert.deepEqual(typeof res === "string" ? [] : res.urls, ["https://nodejs.org/en/blog/release/v24.0.0", "https://versionlog.com/nodejs/24/"]);
 });
 
-test("web_search gives up after one retry and points to fetch_url", async () => {
+test("web_search gives up after the POST retry and Bing, and points to fetch_url", async () => {
   const seen: string[] = [];
   await assert.rejects(webSearch.run({ query: "x" }, ctx("", 202, seen)), /rate-limiting this server\). Use fetch_url/);
-  assert.equal(seen.length, 2);
+  assert.equal(seen.length, 3);
+  assert.match(seen[2]!, /^https:\/\/www\.bing\.com\/search\?q=x/);
+});
+
+const BING = `<ol><li class="b_algo" data-id><h2><a href="https://www.bing.com/ck/a?!&amp;&amp;p=abc&amp;u=a1${Buffer.from("https://www.booking.com/city/us/boston.html").toString("base64url")}&amp;ntb=1" h="x">10 Best Boston <strong>Hotels</strong></a></h2><div class="b_caption"><p class="b_lineclamp2">Great savings on hotels in Boston.</p></div></li>` +
+  `<li class="b_algo"><h2><a href="https://example.org/direct">Direct link</a></h2><p>Plain &amp; simple.</p></li></ol>`;
+
+test("Bing results are parsed, with the real URL decoded from Bing's redirect", () => {
+  assert.deepEqual(parseBing(BING), [
+    { title: "10 Best Boston Hotels", url: "https://www.booking.com/city/us/boston.html", snippet: "Great savings on hotels in Boston." },
+    { title: "Direct link", url: "https://example.org/direct", snippet: "Plain & simple." },
+  ]);
+});
+
+test("web_search falls back to Bing when DuckDuckGo refuses the server", async () => {
+  const seen: string[] = [];
+  const fetch = (async (u: string | URL | Request) => {
+    seen.push(String(u));
+    return String(u).includes("bing.com") ? new Response(BING, { status: 200 }) : new Response("", { status: 202 });
+  }) as typeof globalThis.fetch;
+  const res = await webSearch.run({ query: "boston hotels" }, { signal: new AbortController().signal, now: Date.now, fetch });
+  assert.deepEqual(typeof res === "string" ? [] : res.urls, ["https://www.booking.com/city/us/boston.html", "https://example.org/direct"]);
+  assert.equal(seen.length, 3);
 });
 
 test("web_search runs calls one at a time, spaced apart", async () => {
