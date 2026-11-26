@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { imageTools } from "../../src/tools/builtin/image.ts";
+import { imageTiming, imageTools } from "../../src/tools/builtin/image.ts";
 
 const jpeg = () => new Response(Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2]), { status: 200, headers: { "content-type": "image/jpeg" } });
 
@@ -29,4 +29,13 @@ test("generate_image uses the key first and falls back to the free endpoint when
   assert.equal(seen.length, 2);
   assert.match(seen[0]!, /gen\.pollinations\.ai/);
   assert.match(seen[1]!, /image\.pollinations\.ai/);
+});
+
+test("the free tier's limit (one image per 45 s) is waited out once, not reported as a failure", async () => {
+  imageTiming.retryScale = 0;
+  let calls = 0;
+  const { out } = run(() => undefined, () => (++calls === 1 ? new Response('{"error":{"message":"Free limit reached: 1 image every 45 seconds per IP. Retry after 42s"}}', { status: 402 }) : jpeg()));
+  const r = await out;
+  assert.equal(calls, 2);
+  assert.match(typeof r === "string" ? r : r.text, /Created the image file/);
 });

@@ -5,6 +5,9 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Tool } from "../registry.ts";
 
+/** Tests set retryScale to 0 so the free tier's wait does not slow them down. */
+export const imageTiming = { retryScale: 1 };
+
 export function imageTools(workspace: string, options: { getApiKey?: () => string | undefined } = {}): Tool<any>[] {
   const input = z.object({
     prompt: z.string().min(3).max(800).describe("What to draw, in detail."),
@@ -23,11 +26,20 @@ export function imageTools(workspace: string, options: { getApiKey?: () => strin
       const signal = () => AbortSignal.any([ctx.signal, AbortSignal.timeout(120_000)]);
       // Without a key (or when the keyed service refuses), Pollinations' free keyless endpoint still draws
       // (checked from the server 2026-11-26), so an image request never fails just for want of a key.
-      const keyless = () => {
+      const keyless = async () => {
         const u = new URL(`https://image.pollinations.ai/prompt/${encodeURIComponent(i.prompt)}`);
         u.searchParams.set("width", String(i.width ?? 1024));
         u.searchParams.set("height", String(i.height ?? 1024));
         u.searchParams.set("nologo", "true");
+        const first = await ctx.fetch(u, { signal: signal() });
+        if (first.ok || ![402, 429, 503].includes(first.status)) return first;
+        // The free tier allows one image every 45 s per IP and is sometimes busy (503): wait once and retry.
+        const said = Number(/Retry after (\d+)s/.exec(await first.text().catch(() => ""))?.[1]);
+        const waitMs = Math.min(60_000, Number.isFinite(said) && said > 0 ? (said + 2) * 1000 : first.status === 503 ? 6_000 : 47_000);
+        await new Promise<void>((resolve, reject) => {
+          const t = setTimeout(resolve, imageTiming.retryScale * waitMs);
+          ctx.signal.addEventListener("abort", () => { clearTimeout(t); reject(new Error("cancelled")); }, { once: true });
+        });
         return ctx.fetch(u, { signal: signal() });
       };
       let res: Response;

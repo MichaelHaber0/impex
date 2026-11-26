@@ -16,7 +16,9 @@ type Token = { t: "num"; v: number } | { t: "id"; v: string } | { t: "op"; v: st
 function tokenize(src: string): Token[] {
   const out: Token[] = [];
   const re = /\s*(?:(\d+(?:\.\d+)?(?:e[+-]?\d+)?|\.\d+)|([a-z_]+)|(\*\*|[-+*/^%(),]))/gy;
-  const text = src.toLowerCase().replace(/×|(?<=[\d)]\s*)x(?=\s*[\d(.])/g, "*").replace(/÷/g, "/");
+  // Everyday forms models send: "15% of 240", "$120", "×", "÷". (Commas stay: they separate min/max arguments.)
+  const text = src.toLowerCase().replace(/×|(?<=[\d)]\s*)x(?=\s*[\d(.])/g, "*").replace(/÷/g, "/")
+    .replace(/%\s*of\b/g, "% *").replace(/\$/g, "");
   let end = 0;
   for (let m; (m = re.exec(text)); end = re.lastIndex) {
     if (m[1] !== undefined) out.push({ t: "num", v: Number(m[1]) });

@@ -19,7 +19,7 @@ test("calculate: precedence, powers, percentages, functions and constants", asyn
   const cases: Array<[string, number]> = [
     ["1 + 2 * 3", 7], ["(1 + 2) * 3", 9], ["-2 ^ 2", -4], ["2 ^ 3 ^ 2", 512], ["2 ** 10", 1024], ["10 / 4", 2.5],
     ["15% * 80", 12], ["sqrt(16) + abs(-3)", 7], ["max(1, 7, 3) - min(4, 2)", 5], ["mod(17, 5)", 2], ["round(7 / 3)", 2],
-    ["3 x 4", 12], ["6 ÷ 3", 2], ["1.5e3 + .5", 1500.5], ["2 * pi", 2 * Math.PI], ["exp(0) + ln(e)", 2],
+    ["3 x 4", 12], ["6 ÷ 3", 2], ["15% of 240", 36], ["18 % of 240", (18 / 100) * 240], ["$120 * 3", 360], ["1.5e3 + .5", 1500.5], ["2 * pi", 2 * Math.PI], ["exp(0) + ln(e)", 2],
   ];
   for (const [src, want] of cases) assert.equal(evaluate(src), want, src);
   assert.equal(formatNumber(0.1 + 0.2), "0.3");
