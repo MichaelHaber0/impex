@@ -28,5 +28,11 @@ test("writing into src/ or test/ through the shell is refused; reading and every
     "cp data/schedule.json /tmp/schedule.bak",
     "npm test 2>&1 | tail -5",
     "echo hi > /tmp/x.txt",
+    // A project's own tests inside the workspace are not IMPEX's code (2026-11-26: this blocked an Ultra code build).
+    "mkdir -p workspace/todo-cli/test && cat > workspace/todo-cli/test/todo.test.js <<'EOF'\nx\nEOF",
+    "cd workspace/todo-cli && cp tmp.js test/todo.test.js",
+    "cd ~/impex/workspace/expenses && rm -rf test/__pycache__",
   ]) assert.equal(editsOwnCode(cmd), false, cmd);
+  // Moving into the workspace does not hide a write to IMPEX's own code by its full path.
+  assert.equal(editsOwnCode("cd workspace/app && cp x.ts ~/impex/src/app.ts"), true);
 });

@@ -76,7 +76,12 @@ export function pcBridgeTool(o: { token: string; fetch?: typeof globalThis.fetch
  * refused, with the way to do it instead; reading them (cat, grep, sed -n, node --check) is fine.
  */
 export function editsOwnCode(command: string): boolean {
-  const own = /(^|[\s'"=/~])(\.\/)?((~|\$HOME|\/home\/ubuntu)\/impex\/)?(src|test)\/[\w./-]*/;
+  // A path is IMPEX's own only at the start of a word (not workspace/app/test/, a project's own tests), and a
+  // relative one only when the command has not moved into the workspace (cd workspace/app && ... > test/x).
+  const inWorkspace = /\bcd\s+["']?[^&;|\n]*workspace\b/.test(command);
+  const own = inWorkspace
+    ? /(^|[\s'"=])((~|\$HOME|\/home\/ubuntu)\/impex\/)(src|test)\/[\w./-]*/
+    : /(^|[\s'"=])(\.\/)?((~|\$HOME|\/home\/ubuntu)\/impex\/)?(src|test)\/[\w./-]*/;
   const parts = command.split(/&&|\|\||;|\n|\|(?!\|)/);
   return parts.some((p) => {
     if (!own.test(p) && !/\bcd\s+(~\/impex\/)?(src|test)\b/.test(command)) return false;
