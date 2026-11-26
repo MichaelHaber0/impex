@@ -2,6 +2,11 @@
 
 Newest first, made from the git history (`npm run changelog`).
 
+- 2026-11-25 Merge server-parity: IMPEX works with the PC off
+- 2026-11-25 Keep the server's Telegram fixes (no texting him on Telegram until he says so); no quoted message in front of Telegram replies; no 'conversation was summarized' notice
+- 2026-11-25 Everything that does not need the Windows desktop runs on the server: code, files, commands, self-edit, toolmaker and read_document in bash; restarts under systemd; desktop-only tools point to pc_do; git refuses commands that discard everyone's uncommitted work
+- 2026-11-25 Electron, the new desktop pet (replaces the old Python/Electron pets)
+- 2026-11-25 Changelog
 - 2026-11-25 Untrack the Alexa test fixtures (added by mistake)
 - 2026-11-25 Smarter routing (Groq sizing, valid tool JSON, slow/non-chat models out, output floor, Anthropic credit hold), agent guards (progress, continuations, claimed actions, limit reports), reminders texted back to Telegram, calendar reminders off, email alerts independent, reactions, single-instance lock, sturdier web search, Overpass and shell
 - 2026-11-25 Changelog
@@ -117,8 +122,3 @@ Newest first, made from the git history (`npm run changelog`).
 - 2026-11-09 feat: planner (update_plan) and deterministic verifier in the agent loop; ADR-0008
 - 2026-11-09 docs: CLAUDE.md status and security model
 - 2026-11-09 feat: Groq gets only recent history that fits (free tier is ~8k tokens/minute)
-- 2026-11-09 feat: scheduled tasks (schedule_task/list/cancel), run by the Telegram bot; ADR-0007
-- 2026-11-09 fix(security): close search-echo exfil path, safe lessons, Telegram approval race and robustness
-- 2026-11-09 feat: Telegram interface (npm run telegram) with allowlist and in-chat approvals; ADR-0006
-- 2026-11-09 feat: controlled learning - lessons from repeated tool failures (/lessons)
-- 2026-11-09 feat: show rate-limit waits in the CLI
