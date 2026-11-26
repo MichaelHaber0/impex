@@ -60,10 +60,12 @@ export function logDigest(logFile: string, since: number): Map<string, number> {
   for (const line of text.split("\n")) {
     if (!line.includes('"level":"error"') && !line.includes('"level":"warn"')) continue;
     try {
-      const j = JSON.parse(line) as { ts?: string; level?: string; event?: string };
+      const j = JSON.parse(line) as { ts?: string; level?: string; event?: string; name?: string };
       if (!j.event || NOISE.test(j.event) || Date.parse(j.ts ?? "") < since) continue;
       const k = `${j.level}:${j.event}`;
       counts.set(k, (counts.get(k) ?? 0) + 1);
+      // Which connection fails, so the alert can name it (key "conn:<name>", not a log level).
+      if (j.event === "connection_failed" && j.name) counts.set(`conn:${j.name}`, (counts.get(`conn:${j.name}`) ?? 0) + 1);
     } catch { /* a cut line */ }
   }
   return counts;
@@ -85,14 +87,17 @@ export function checkHealth(o: { dataDir: string; root: string; now: number; whe
   // The log
   const log = logDigest(path.join(o.dataDir, "log.jsonl"), o.now - DAY);
   const errors = [...log].filter(([k]) => k.startsWith("error:")).reduce((n, [, c]) => n + c, 0);
-  const top = [...log].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k, c]) => `${k.replace(/^\w+:/, "")} ×${c}`);
+  const top = [...log].filter(([k]) => !k.startsWith("conn:")).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k, c]) => `${k.replace(/^\w+:/, "")} ×${c}`);
   lines.push(`Last 24 h: ${errors} error${errors === 1 ? "" : "s"}${top.length ? `; most common: ${top.join(", ")}` : ", nothing unusual"}.`);
   if (errors >= 20) problems.push(`${errors} errors in the last day (${top.slice(0, 3).join(", ")}).`);
   for (const [k, c] of log) {
     const ev = k.replace(/^\w+:/, "");
     if (ev === "self_healed") problems.push(`IMPEX had to roll back a code change that stopped it from starting (${c}×).`);
     if (ev === "trigger_check_failed" && c >= 6) problems.push(`A trigger failed its check ${c} times (see list_schedules).`);
-    if (ev === "connection_failed" && c >= 6) problems.push(`A connected service keeps failing (${c}×): it may need a new sign-in.`);
+    if (ev === "connection_failed" && c >= 6) {
+      const names = [...log].filter(([n]) => n.startsWith("conn:")).sort((a, b) => b[1] - a[1]).map(([n, x]) => `${n.slice(5)} ×${x}`);
+      problems.push(`A connected service keeps failing (${names.length ? names.join(", ") : `${c}×`}): sign in again under Connections in the IMPEX window, or remove it there if you no longer use it.`);
+    }
     if (ev === "schedule_run_failed" && c >= 2) problems.push(`Scheduled tasks failed to run ${c} times.`);
   }
   // Security (ADR-0077): sign-in attempts, the secrets file's permissions, and keys left in files anyone could see.

@@ -41,7 +41,7 @@ test("problems: many errors, a self-heal, a failing trigger or connection; quiet
   assert.match(text, /25 errors in the last day/);
   assert.match(text, /roll back a code change/);
   assert.match(text, /trigger failed its check 7 times/);
-  assert.match(text, /may need a new sign-in/);
+  assert.match(text, /keeps failing \(6×\): sign in again under Connections/);
   assert.match(text, /Scheduled tasks failed to run 25 times/);
   assert.match(healthText(bad, "The server"), /^The server: 5 things need attention:/);
 });
