@@ -167,7 +167,7 @@ test("free providers answer in Michael's order after Claude, on the model found 
 test("a scheduled run that already messaged Michael itself does not tell him twice", async () => {
   const { app } = testApp({ anthropic: [toolCall("1", "notify_michael", { text: "Drink water." }), { reply: "Reminder sent." }] });
   const schedule = createSchedule(path.join(tmp(), "schedule.json"));
-  schedule.add({ objective: "Remind Michael: drink water", at: 0, repeat: "none" });
+  schedule.add({ objective: "Tell Michael to drink water", at: 0, repeat: "none" });
   const delivered: string[] = [];
   await runDueJobs(app, schedule, { signal, deliver: async (_job, text) => void delivered.push(text) });
   assert.equal(delivered.length, 0);

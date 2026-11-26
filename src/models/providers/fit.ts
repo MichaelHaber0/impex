@@ -107,7 +107,7 @@ export function fitRequest(messages: ChatMessage[], maxChars: number): ChatMessa
 }
 
 /** Below this budget a model gets the tool list in its short form. */
-const SLIM_BELOW = 40_000;
+export const SLIM_BELOW = 40_000;
 
 export interface Fitted {
   messages: ChatMessage[];

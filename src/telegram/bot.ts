@@ -29,11 +29,20 @@ export interface TgUpdate {
     document?: { file_id: string; file_name?: string; mime_type?: string; file_size?: number };
     video?: { file_id: string; file_name?: string; mime_type?: string };
   };
+  /** Someone changed their reaction to a message (needs "message_reaction" in allowed_updates). */
+  message_reaction?: {
+    chat: { id: number; type?: string }; message_id: number; user?: { id: number };
+    old_reaction?: Array<{ type: string; emoji?: string }>;
+    new_reaction?: Array<{ type: string; emoji?: string }>;
+  };
 }
 
 export interface TelegramApi {
   getUpdates(offset: number, timeoutSec: number, signal: AbortSignal): Promise<TgUpdate[]>;
-  sendMessage(chatId: number, text: string): Promise<void>;
+  /** Resolves to the sent message's id when the API gives one. */
+  sendMessage(chatId: number, text: string): Promise<number | void>;
+  /** React to a message with an emoji (Telegram accepts only its own set of reaction emoji). */
+  setReaction?(chatId: number, messageId: number, emoji: string): Promise<void>;
   /** Delete an incoming private message before handling credentials from it. */
   deleteMessage?(chatId: number, messageId: number): Promise<void>;
   /** Download a file Michael sent (a voice note). */
@@ -67,9 +76,13 @@ export function createTelegramApi(token: string, fetchFn: typeof globalThis.fetc
     return data.result as T;
   }
   return {
-    getUpdates: (offset, timeoutSec, signal) => call<TgUpdate[]>("getUpdates", { offset, timeout: timeoutSec, allowed_updates: ["message"] }, signal),
+    getUpdates: (offset, timeoutSec, signal) => call<TgUpdate[]>("getUpdates", { offset, timeout: timeoutSec, allowed_updates: ["message", "message_reaction"] }, signal),
     sendMessage: async (chatId, text) => {
-      await call("sendMessage", { chat_id: chatId, text });
+      const sent = await call<{ message_id?: number } | undefined>("sendMessage", { chat_id: chatId, text });
+      return sent?.message_id;
+    },
+    setReaction: async (chatId, messageId, emoji) => {
+      await call("setMessageReaction", { chat_id: chatId, message_id: messageId, reaction: [{ type: "emoji", emoji }] });
     },
     async sendVoice(chatId, ogg) {
       const form = new FormData();
@@ -151,11 +164,26 @@ export interface BotOptions {
   allowedChats: ReadonlySet<number>;
   signal: AbortSignal;
   pollTimeoutSec?: number;
-  /** How often to check for due scheduled tasks (default 30 s). */
+  /** How often to check for due scheduled tasks (default 5 s, also while a poll is waiting). */
   scheduleEveryMs?: number;
+  /** Wait after a poll failure (default 5 s) and after a Conflict from another bot copy (default 60 s). */
+  retryMs?: number;
+  conflictRetryMs?: number;
 }
 
 const FATAL = /unauthorized|not found|\b401\b|\b404\b/i; // bad token: retrying won't help
+/** Another process polls with the same token (2026-11-25: two IMPEX copies split the chats between them). */
+const CONFLICT = /Conflict: terminated by other getUpdates/i;
+
+/** Telegram's instructions for the model: what this channel can do, stated as facts so it never invents limits or settings. */
+export const TELEGRAM_INSTRUCTIONS =
+  "This request came from Telegram and is running on the always-on server. You are talking to Michael in Telegram right now: your reply IS the Telegram message. " +
+  "To send him a file or image, put its full path in your reply and it is attached. Never say you have no Telegram ability. " +
+  "Never describe settings, commands or toggles you did not read in code or tool output. " +
+  "Use server tools directly for server-capable work such as web/API requests, image generation and creating files. Use pc_do only if Michael explicitly needs a Windows desktop app, a file stored only on that PC, its screen or its signed-in browser. Never hand a server task to the PC. Attach created files in this Telegram chat. " +
+  "To react to his message with an emoji, put [react:EMOJI] in your reply (e.g. [react:👍]); when he asks only for a reaction, the marker alone is the whole reply and no text is sent. " +
+  "A reminder he asks for here (schedule_task with message and in_seconds or at) is texted to him in this chat on its own when it is due: tell him so, never that he must check the app. " +
+  "You may also text him on your own at any time with notify_michael (it arrives here in Telegram), e.g. when background work finishes or something needs him.";
 
 export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> {
   const logErr = (event: string, e: unknown) => app.logger.error(event, { detail: e instanceof Error ? e.message : String(e) });
@@ -178,22 +206,33 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
   }
   const hub = createChatHub<number>(app, {
     name: "telegram", signal: opts.signal, mapFile: path.join(app.config.dataDir, "telegram.json"),
-    taskInstructions: "This request came from Telegram and is running on the always-on server. Use server tools directly for server-capable work such as web/API requests, image generation and creating files. Use pc_do only if Michael explicitly needs a Windows desktop app, a file stored only on that PC, its screen or its signed-in browser. Never hand a server task to the PC. Attach created files in this Telegram chat.",
+    taskInstructions: TELEGRAM_INSTRUCTIONS,
     sendOne: async (chat, text) => {
-      // Michael spoke: the answer is spoken back as a voice note only; text only if speaking fails (ADR-0040).
-      if (spokenChats.delete(chat) && opts.api.sendVoice && app.voice.speechEngine()) {
-        try {
-          await speakTo(chat, text);
-          return;
-        } catch (e) {
-          logErr("telegram_voice_reply_failed", e);
-        }
-      }
-      await opts.api.sendMessage(chat, text);
+      const id = await sendText(chat, text);
+      if (typeof id === "number") remember(chat, id, text);
     },
+    ...(opts.api.setReaction ? { react: (chat: number, messageId: number, emoji: string) => opts.api.setReaction!(chat, messageId, emoji) } : {}),
     ...(opts.api.sendFile ? { sendFile: (chat: number, file: string, caption?: string) => opts.api.sendFile!(chat, file, caption) } : {}),
     ...(opts.api.typing ? { typing: (chat: number) => opts.api.typing!(chat) } : {}),
   });
+  async function sendText(chat: number, text: string): Promise<number | void> {
+    // Michael spoke: the answer is spoken back as a voice note only; text only if speaking fails (ADR-0040).
+    if (spokenChats.delete(chat) && opts.api.sendVoice && app.voice.speechEngine()) {
+      try {
+        await speakTo(chat, text);
+        return;
+      } catch (e) {
+        logErr("telegram_voice_reply_failed", e);
+      }
+    }
+    return opts.api.sendMessage(chat, text);
+  }
+  // What IMPEX recently said, so a reaction to it can be told to IMPEX with the words it reacts to.
+  const recentSent = new Map<string, string>();
+  function remember(chat: number, id: number, text: string): void {
+    recentSent.set(`${chat}:${id}`, text.replace(/\s+/g, " ").slice(0, 160));
+    if (recentSent.size > 200) recentSent.delete(recentSent.keys().next().value!);
+  }
   void opts.api.setCommands?.().catch((e) => logErr("telegram_commands_failed", e));
   const inbox = path.join(path.resolve("workspace"), "inbox");
   /** A photo is shown to the model; any other file is saved to workspace/inbox and its path handed to IMPEX. */
@@ -211,7 +250,7 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
       fsm.writeFileSync(saved, file.data);
       const image = /^image\/(png|jpeg|webp|gif)$/.test(mime) && file.data.length < 5 * 1024 * 1024
         ? { mediaType: mime as "image/png" | "image/jpeg" | "image/webp" | "image/gif", data: file.data.toString("base64") } : undefined;
-      hub.onMessage(chat, m.caption?.trim() ?? "", { ...(image ? { images: [image] } : {}), files: [saved] });
+      hub.onMessage(chat, m.caption?.trim() ?? "", { ...(image ? { images: [image] } : {}), files: [saved] }, m.message_id);
     } catch (e) {
       logErr("telegram_file_failed", e);
       await send(chat, `I could not get that file: ${app.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200)}`);
@@ -393,7 +432,7 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
   }
 
   /** A voice note becomes the text Michael spoke; he is shown what was heard, so a mishearing is visible. */
-  async function heard(chat: number, fileId: string, mime: string | undefined): Promise<void> {
+  async function heard(chat: number, fileId: string, mime: string | undefined, messageId?: number): Promise<void> {
     try {
       const file = await opts.api.getFile!(fileId, opts.signal);
       const type = mime ?? (file.path.endsWith(".oga") || file.path.endsWith(".ogg") ? "audio/ogg" : "audio/mpeg");
@@ -402,7 +441,7 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
       if (!(opts.api.sendVoice && app.voice.speechEngine())) await send(chat, `Heard: ${text}`);
       spokenChats.add(chat);
       voiceTalk.set(chat, Date.now());
-      hub.onMessage(chat, text);
+      hub.onMessage(chat, text, undefined, messageId);
     } catch (e) {
       logErr("telegram_voice_failed", e);
       await send(chat, `I could not listen to that: ${app.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200)}`);
@@ -411,18 +450,26 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
   let lastScheduleCheck = 0;
   let scheduleRun: Promise<unknown> | undefined;
   function checkSchedule(): void {
-    if (scheduleRun || defaultChat === undefined || Date.now() - lastScheduleCheck < (opts.scheduleEveryMs ?? 30_000)) return;
+    if (scheduleRun || defaultChat === undefined || Date.now() - lastScheduleCheck < (opts.scheduleEveryMs ?? 5_000)) return;
     lastScheduleCheck = Date.now();
     scheduleRun = runDueJobs(app, app.schedule, {
       signal: opts.signal,
-      // Reminders and scheduled results go to the IMPEX app (inbox and phone notification, done by the runner), not
-      // Telegram: Michael, 2026-11-25. IMPEX_SCHEDULE_TO_TELEGRAM=on sends them here too.
-      deliver: async (job, text) => { if (process.env.IMPEX_SCHEDULE_TO_TELEGRAM === "on") await send(job.chatId ?? defaultChat, text); },
+      // Scheduled results always go to the IMPEX app (inbox and phone notification, done by the runner). A reminder or
+      // task Michael set up from Telegram is also texted to him here (it carries its chat id); one set up in the app
+      // stays in the app (Michael, 2026-11-25). IMPEX_SCHEDULE_TO_TELEGRAM=on sends every one here.
+      deliver: async (job, text) => {
+        if (job.chatId !== undefined || process.env.IMPEX_SCHEDULE_TO_TELEGRAM === "on") await send(job.chatId ?? defaultChat, text);
+      },
       approve: (job, req) => hub.askApproval(job.chatId ?? defaultChat, req),
     })
       .catch((e) => logErr("schedule_run_failed", e))
       .finally(() => (scheduleRun = undefined));
   }
+  // A long poll waits up to 30 s, so the schedule also has its own clock: a reminder "in 25 seconds" is on time.
+  const scheduleTimer = setInterval(checkSchedule, opts.scheduleEveryMs ?? 5_000);
+  scheduleTimer.unref();
+  opts.signal.addEventListener("abort", () => clearInterval(scheduleTimer), { once: true });
+  let conflictTold = false;
 
   const offsetFile = path.join(app.config.dataDir, "telegram-offset.json");
   let offset = 0;
@@ -445,6 +492,18 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
   }
 
   async function handleUpdate(u: TgUpdate): Promise<void> {
+    const r = u.message_reaction;
+    if (r) {
+      // Only Michael's own reactions in his allowed chats count; a removed reaction says nothing.
+      if (!opts.allowedChats.has(r.chat.id) || r.user === undefined || !opts.allowedChats.has(r.user.id)) return;
+      const before = new Set((r.old_reaction ?? []).map((x) => x.emoji));
+      const added = (r.new_reaction ?? []).filter((x) => x.type === "emoji" && x.emoji && !before.has(x.emoji)).map((x) => x.emoji!);
+      if (!added.length) return;
+      const said = recentSent.get(`${r.chat.id}:${r.message_id}`);
+      app.logger.info("telegram_reaction", { chat: r.chat.id, emoji: added.join("") });
+      hub.noteReaction(r.chat.id, `[Michael reacted ${added.join("")} to: ${said ? `"${said}"` : "one of the messages in this chat"}]`);
+      return;
+    }
     const m = u.message;
     if (!m) return;
     const chat = m.chat.id;
@@ -473,12 +532,12 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
     }
     if (!text) {
       const sound = m.voice ?? m.audio;
-      if (sound && opts.api.getFile && app.voice.canTranscribe()) void heard(chat, sound.file_id, sound.mime_type);
+      if (sound && opts.api.getFile && app.voice.canTranscribe()) void heard(chat, sound.file_id, sound.mime_type, m.message_id);
       else if ((m.photo?.length || m.document || m.video) && opts.api.getFile) void received(chat, m);
       else void send(chat, sound ? "I cannot listen to voice messages in this setup (speech-to-text needs GROQ_API_KEY). Please type it." : "I can't open that kind of message. Send text, a voice note, a photo or a file.");
       return;
     }
-    hub.onMessage(chat, text);
+    hub.onMessage(chat, text, undefined, m.message_id);
   }
 
   while (!opts.signal.aborted) {
@@ -490,8 +549,17 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
       if (opts.signal.aborted) break;
       const msg = e instanceof Error ? e.message : String(e);
       if (FATAL.test(msg)) throw new Error(`${msg} (check TELEGRAM_BOT_TOKEN)`);
+      if (CONFLICT.test(msg)) {
+        app.logger.warn("telegram_conflict", { detail: msg });
+        if (!conflictTold) {
+          conflictTold = true;
+          void app.notifier.notify(`Two IMPEX copies are polling Telegram with the same bot (pid ${process.pid} is one), so your messages are split between them. Stop the extra copy; restart IMPEX only with /restart or self_restart.`, { title: "IMPEX", kind: "alert" }).catch(() => {});
+        }
+        await pause(opts.conflictRetryMs ?? 60_000, opts.signal);
+        continue;
+      }
       app.logger.warn("telegram_poll_failed", { detail: msg });
-      await pause(5_000, opts.signal);
+      await pause(opts.retryMs ?? 5_000, opts.signal);
       continue;
     }
     for (const u of updates) {

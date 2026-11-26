@@ -48,7 +48,7 @@ export function delegateTool(deps: DelegateDeps): Tool<z.infer<typeof input>> {
           router: deps.router, tools: createToolRegistry(readOnly), logger: deps.logger, system: SUB_PROMPT,
           maxTokens: deps.maxTokens, sessionId: `sub-${randomUUID()}`, tasksFile: deps.tasksFile,
           // A fraction of the parent's allowance: a delegated task must stay small.
-          limits: { maxSteps: Math.min(6, deps.limits.maxSteps), maxTimeMs: deps.limits.maxTimeMs > 0 ? Math.min(120_000, deps.limits.maxTimeMs) : 120_000, maxCostUsd: deps.limits.maxCostUsd / 4 },
+          limits: { maxSteps: Math.min(6, deps.limits.maxSteps), maxTimeMs: deps.limits.maxTimeMs > 0 ? Math.min(120_000, deps.limits.maxTimeMs) : 120_000, maxCostUsd: deps.limits.maxCostUsd / 4, autoContinueMax: 0 },
           signal: ctx.signal, now: ctx.now, fetch: ctx.fetch,
         },
         [],
@@ -96,7 +96,7 @@ export function teamTool(deps: DelegateDeps): Tool<z.infer<typeof teamInput>> {
       {
         router: deps.router, tools: createToolRegistry(readOnly), logger: deps.logger, system,
         maxTokens: deps.maxTokens, sessionId: `team-${randomUUID()}`, tasksFile: deps.tasksFile,
-        limits: { maxSteps: Math.min(steps, deps.limits.maxSteps), maxTimeMs: deps.limits.maxTimeMs > 0 ? Math.min(180_000, deps.limits.maxTimeMs) : 180_000, maxCostUsd: deps.limits.maxCostUsd / 4 },
+        limits: { maxSteps: Math.min(steps, deps.limits.maxSteps), maxTimeMs: deps.limits.maxTimeMs > 0 ? Math.min(180_000, deps.limits.maxTimeMs) : 180_000, maxCostUsd: deps.limits.maxCostUsd / 4, autoContinueMax: 0 },
         signal: ctx.signal, now: ctx.now, ...(ctx.fetch ? { fetch: ctx.fetch } : {}),
       },
       [],

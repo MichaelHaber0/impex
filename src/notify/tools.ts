@@ -17,7 +17,8 @@ export function notifyTools(notifier: Notifier): Tool<any>[] { // eslint-disable
     name: NOTIFY_TOOL,
     description:
       "Send Michael a message right now on his phone and desktop, without him asking. Use it in background work (scheduled tasks, goals) to report a result, " +
-      "a problem that needs him, or something he asked to be told about. Do not use it for your normal reply in a conversation.",
+      "a problem that needs him, or something he asked to be told about. Michael allows you to text him on your own whenever it is useful (it arrives in Telegram first). " +
+      "Do not use it for your normal reply in a conversation.",
     risk: "reversible", // granted by default: it only ever reaches Michael himself
     input,
     async run({ text, urgent }) {

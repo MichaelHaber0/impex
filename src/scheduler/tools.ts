@@ -3,6 +3,8 @@ import type { Tool } from "../tools/registry.ts";
 import { REPEATS, describeRepeat, type Schedule } from "./store.ts";
 import { nextCron, parseCron } from "./cron.ts";
 import { checkTriggerUrl, describeTrigger, type Trigger } from "./triggers.ts";
+import { localIso, localWhen, localZone, parseLocal, relative } from "./time.ts";
+import { currentOrigin } from "./origin.ts";
 
 export const SCHEDULE_GRANTED = ["list_schedules", "cancel_schedule"] as const; // safe without asking
 export const SCHEDULE_GROUP = "schedule";
@@ -11,8 +13,10 @@ export const SCHEDULE_DESCRIPTION = "reminders, recurring tasks and watches that
 export function scheduleTools(schedule: Schedule): Tool<any>[] {
   const input = z
     .object({
-      objective: z.string().min(3).max(1000).describe("What to do, written as a complete request (it runs later without this conversation)."),
-      at: z.string().optional().describe("When to run first, ISO 8601 with time zone, e.g. 2026-11-10T08:00:00+02:00. Use get_datetime first. Not needed with cron."),
+      objective: z.string().min(3).max(1000).optional().describe("What to do, written as a complete request (it runs later without this conversation). Not needed for a plain reminder with message."),
+      message: z.string().min(1).max(1000).optional().describe('For a plain reminder: the exact words to send, e.g. "Dribble a basketball." They are sent as they are when the time comes, with no model run. Always use it for reminders; use objective only for work that needs tools (a briefing, a report, a check).'),
+      in_seconds: z.number().int().min(10).max(31_536_000).optional().describe('For "in N seconds/minutes/hours": the delay in seconds (e.g. 60 for "in 1 minute", 7200 for "in 2 hours"). ALWAYS use this for a relative time, never at.'),
+      at: z.string().optional().describe("When to run first, for a clock time: ISO 8601 with the offset, e.g. 2026-11-24T20:30:00-05:00 (copy the 'Local ISO' format from get_datetime). Without an offset it is read as Michael's local time. Not needed with cron or in_seconds."),
       cron: z.string().max(100).optional().describe("A cron schedule in Michael's local time: minute hour day month weekday, e.g. '0 7 * * *' every day at 7:00, '30 8 * * 1-5' weekdays 8:30, '0 18 * * 0' Sundays 6pm, '0 9 1 * *' the 1st of each month. Use it for anything that repeats on a calendar pattern."),
       repeat: z.enum(REPEATS).optional().describe("none (default), hourly, daily or weekly."),
       every_minutes: z.number().int().min(5).max(43_200).optional().describe("Repeat every this many minutes instead of `repeat`, e.g. 15 for a frequent check."),
@@ -31,10 +35,12 @@ export function scheduleTools(schedule: Schedule): Tool<any>[] {
     name: "schedule_task",
     description:
       "Schedule a task for IMPEX to run on its own later (once or repeating); the result is sent to Michael on his phone and in the IMPEX window. " +
-      "Use it for reminders and recurring reports. For \"tell me when / if / whenever / as soon as X\" about a web page or price changing, a feed or site posting something new, an email arriving, or a site going down: ALWAYS use trigger (checked free by code, no time needed); quiet=true watches are only for things no trigger can see. Michael is asked to approve each new schedule.",
+      "Use it for reminders and recurring reports. A reminder ALWAYS uses message (the words to send) and, for \"in N minutes\", in_seconds. For \"tell me when / if / whenever / as soon as X\" about a web page or price changing, a feed or site posting something new, an email arriving, or a site going down: ALWAYS use trigger (checked free by code, no time needed); quiet=true watches are only for things no trigger can see. Michael is asked to approve each new schedule.",
     risk: "reversible", // not granted: creating future autonomous work always asks
     input,
-    async run({ objective, at, repeat = "none", every_minutes, quiet, cron, trigger }, ctx) {
+    async run({ objective: given, message, in_seconds, at, repeat = "none", every_minutes, quiet, cron, trigger }, ctx) {
+      if (!given && !message) throw new Error("Give message (the words of a reminder) or objective (what to do).");
+      const objective = given ?? `Remind Michael: ${message}`;
       if (trigger) {
         // "When X happens, do Y" (ADR-0066): checked by code, first check now (the baseline).
         if (trigger.kind === "email") { if (!trigger.query) throw new Error("An email trigger needs a Gmail search (query)."); }
@@ -43,19 +49,41 @@ export function scheduleTools(schedule: Schedule): Tool<any>[] {
           ? { kind: "email", query: trigger.query!, ...(trigger.notify_only ? { notifyOnly: true } : {}) }
           : { kind: trigger.kind, url: trigger.url!, ...(trigger.contains && trigger.kind !== "uptime" ? { contains: trigger.contains } : {}), ...(trigger.notify_only ? { notifyOnly: true } : {}) } as Trigger;
         const minutes = every_minutes ?? (t.kind === "uptime" ? 5 : 15);
-        const job = schedule.add({ objective, at: ctx.now(), repeat: "none", everyMs: minutes * 60_000, trigger: t });
+        const from = currentOrigin();
+        const job = schedule.add({ objective, at: ctx.now(), repeat: "none", everyMs: minutes * 60_000, trigger: t, ...(from?.channel === "telegram" ? { chatId: from.chatId } : {}) });
         return `Set up [${job.id}]: ${describeTrigger(t)}, checked every ${minutes} minutes, ${t.notifyOnly ? "I tell Michael" : `I then: ${objective}`}. The first check only takes a baseline.`;
       }
       if (cron) parseCron(cron); // a bad schedule is refused now, with the reason
-      if (!at && !cron) throw new Error("Give a time (at) or a cron schedule, or a trigger for \"when X happens\" (a page change, a new feed item, an email, a site going down).");
-      const when = at ? Date.parse(at) : nextCron(cron!, ctx.now());
-      if (Number.isNaN(when) || (at && !/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(at))) throw new Error(`Not a valid ISO 8601 time: ${at}`);
+      if (at && in_seconds !== undefined) throw new Error("Give either at (a clock time) or in_seconds (a delay), not both.");
+      const zone = localZone();
+      const now = ctx.now();
       const repeating = repeat !== "none" || every_minutes !== undefined || Boolean(cron);
-      if (when < ctx.now() - 60_000 && !repeating) throw new Error("That time is in the past.");
-      // A one-off job always reports: only something that repeats can be a watch.
-      const job = schedule.add({ objective, at: when, repeat, ...(every_minutes ? { everyMs: every_minutes * 60_000 } : {}), ...(quiet && repeating ? { quiet: true } : {}), ...(cron ? { cron } : {}) });
+      let when: number;
+      if (in_seconds !== undefined) when = now + in_seconds * 1000;
+      else if (at) {
+        when = parseLocal(at, zone);
+        if (Number.isNaN(when) || !/\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(at)) throw new Error(`Not a valid ISO 8601 time: ${at}`);
+      } else if (cron) when = nextCron(cron, now);
+      else if (repeating) when = now; // "every 15 minutes": starting now
+      else throw new Error("Give a time: in_seconds for \"in N minutes\", at for a clock time, or a cron schedule; or a trigger for \"when X happens\" (a page change, a new feed item, an email, a site going down).");
+      if (when < now - 60_000 && !repeating) {
+        throw new Error(`That time (${localIso(when, zone)}) is in the past; it is now ${localWhen(now, zone)} (${localIso(now, zone)}, Michael's time, ${zone}). Use a time after now, or in_seconds for a delay.`);
+      }
+      // Asked for in Telegram: it is sent back to that chat when due (Michael, 2026-11-25). From the app: the app.
+      const origin = currentOrigin();
+      const chatId = origin?.channel === "telegram" ? origin.chatId : undefined;
+      // A one-off job always reports: only something that repeats can be a watch. A message is sent as it is, so it is never a watch.
+      const job = schedule.add({
+        objective, at: when, repeat,
+        ...(chatId !== undefined ? { chatId } : {}),
+        ...(message ? { message } : {}),
+        ...(every_minutes ? { everyMs: every_minutes * 60_000 } : {}),
+        ...(quiet && repeating && !message ? { quiet: true } : {}),
+        ...(cron ? { cron } : {}),
+      });
       const how = describeRepeat(job);
-      return `Scheduled [${job.id}] ${how === "once" ? "once at" : `${how} from`} ${job.nextRunAt}${job.quiet ? " (watch: reports only what is new)" : ""}: ${objective}`;
+      const first = Date.parse(job.nextRunAt);
+      return `Scheduled [${job.id}] ${how === "once" ? "once at" : `${how} from`} ${localWhen(first, zone)} (${localIso(first, zone)}, ${relative(first - now)})${job.quiet ? " (watch: reports only what is new)" : ""}: ${message ? `I will send "${message}"` : objective}${chatId !== undefined ? " (I will text it to Michael here in Telegram)" : ""}`;
     },
   };
 
@@ -66,7 +94,8 @@ export function scheduleTools(schedule: Schedule): Tool<any>[] {
     input: z.object({}).strict(),
     async run() {
       const jobs = schedule.list();
-      return jobs.length ? jobs.map((j) => `[${j.id}] ${j.trigger ? `${describeTrigger(j.trigger)}, checked ${describeRepeat(j)}` : `next ${j.nextRunAt} (${describeRepeat(j)}${j.quiet ? ", watch" : ""})`}: ${j.objective}`).join("\n") : "No scheduled tasks.";
+      const zone = localZone();
+      return jobs.length ? jobs.map((j) => `[${j.id}] ${j.trigger ? `${describeTrigger(j.trigger)}, checked ${describeRepeat(j)}` : `next ${localWhen(Date.parse(j.nextRunAt), zone)} (${localIso(Date.parse(j.nextRunAt), zone)}; ${describeRepeat(j)}${j.quiet ? ", watch" : ""})`}: ${j.message ? `send "${j.message}"` : j.objective}`).join("\n") : "No scheduled tasks.";
     },
   };
 

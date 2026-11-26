@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Tool } from "../registry.ts";
+import { localIso, localZone } from "../../scheduler/time.ts";
 
 const input = z
   .object({ timezone: z.string().optional().describe('IANA time zone, e.g. "Asia/Jerusalem". Defaults to the machine\'s zone.') })
@@ -7,12 +8,12 @@ const input = z
 
 export const getDatetime: Tool<z.infer<typeof input>> = {
   name: "get_datetime",
-  description: "Get the current date and time (ISO 8601 UTC, plus the local time in a time zone).",
+  description: "Get the current date and time (ISO 8601 UTC, plus the local time in a time zone, also as ISO 8601 with its offset).",
   risk: "read_only",
   input,
   async run({ timezone }, ctx) {
     const now = new Date(ctx.now());
-    const zone = timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const zone = timezone ?? localZone(); // Michael's zone, also on the UTC server
     let local: string;
     try {
       local = new Intl.DateTimeFormat("en-GB", {
@@ -22,7 +23,7 @@ export const getDatetime: Tool<z.infer<typeof input>> = {
     } catch {
       throw new Error(`Unknown time zone: ${zone}`);
     }
-    return `UTC: ${now.toISOString()}\nLocal (${zone}): ${local}`;
+    return `UTC: ${now.toISOString()}\nLocal (${zone}): ${local}\nLocal ISO: ${localIso(now.getTime(), zone)}`;
   },
 };
 

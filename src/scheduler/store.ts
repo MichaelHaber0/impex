@@ -12,6 +12,8 @@ const STEP: Record<Exclude<Repeat, "none">, number> = { hourly: 3_600_000, daily
 export interface Job {
   id: string;
   objective: string;
+  /** A plain reminder: these words are sent as they are when the time comes, with no model run. */
+  message?: string;
   repeat: Repeat;
   nextRunAt: string;
   chatId?: number; // where to deliver results (Telegram); default: the first allowed chat
@@ -37,7 +39,7 @@ export function nextRun(at: number, repeat: Repeat, now: number, everyMs?: numbe
 }
 
 export interface Schedule {
-  add(job: { objective: string; at: number; repeat: Repeat; chatId?: number; everyMs?: number; quiet?: boolean; cron?: string; trigger?: Trigger }): Job;
+  add(job: { objective: string; message?: string; at: number; repeat: Repeat; chatId?: number; everyMs?: number; quiet?: boolean; cron?: string; trigger?: Trigger }): Job;
   list(): Job[];
   due(): Job[];
   complete(id: string): void;
@@ -53,25 +55,46 @@ const MAX_RESULT = 600;
 export function createSchedule(file: string, now: () => number = Date.now): Schedule {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   let jobs: Job[] = [];
-  try {
-    if (fs.existsSync(file)) {
-      const data = JSON.parse(fs.readFileSync(file, "utf8")) as { jobs?: Job[] };
-      if (Array.isArray(data.jobs)) jobs = data.jobs.filter((j) => j && typeof j.objective === "string" && !Number.isNaN(Date.parse(j.nextRunAt)));
+  let seen = ""; // mtime and size of the file as last read or written
+  const stamp = () => {
+    try {
+      const st = fs.statSync(file);
+      return `${st.mtimeMs}:${st.size}`;
+    } catch {
+      return "";
     }
-  } catch {
-    fs.renameSync(file, `${file}.corrupt-${now()}`);
-  }
+  };
+  // Another IMPEX process may have written the file since (2026-11-25: two copies ran and one wiped the
+  // other's reminders), so every change starts from what is on disk, and reads pick up a changed file.
+  const load = () => {
+    try {
+      if (fs.existsSync(file)) {
+        const data = JSON.parse(fs.readFileSync(file, "utf8")) as { jobs?: Job[] };
+        jobs = Array.isArray(data.jobs) ? data.jobs.filter((j) => j && typeof j.objective === "string" && !Number.isNaN(Date.parse(j.nextRunAt))) : [];
+      }
+    } catch {
+      fs.renameSync(file, `${file}.corrupt-${now()}`); // keeps the jobs in memory; the next save rewrites the file
+    }
+    seen = stamp();
+  };
+  const refresh = () => {
+    if (stamp() !== seen) load();
+  };
+  load();
   const save = () => {
     const tmp = `${file}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify({ jobs }, null, 2));
     fs.renameSync(tmp, file);
+    seen = stamp();
   };
 
   return {
-    add({ objective, at, repeat, chatId, everyMs, quiet, cron, trigger }) {
+    add({ objective, message, at, repeat, chatId, everyMs, quiet, cron, trigger }) {
+      load();
       const job: Job = {
         id: `j_${randomBytes(4).toString("hex")}`,
         objective,
+        ...(message ? { message } : {}),
         repeat,
         nextRunAt: new Date(at).toISOString(),
         ...(chatId !== undefined ? { chatId } : {}),
@@ -85,9 +108,16 @@ export function createSchedule(file: string, now: () => number = Date.now): Sche
       save();
       return job;
     },
-    list: () => [...jobs].sort((a, b) => a.nextRunAt.localeCompare(b.nextRunAt)),
-    due: () => jobs.filter((j) => Date.parse(j.nextRunAt) <= now()),
+    list: () => {
+      refresh();
+      return [...jobs].sort((a, b) => a.nextRunAt.localeCompare(b.nextRunAt));
+    },
+    due: () => {
+      refresh();
+      return jobs.filter((j) => Date.parse(j.nextRunAt) <= now());
+    },
     complete(id) {
+      load();
       const job = jobs.find((j) => j.id === id);
       if (!job) return;
       const next = job.cron ? nextCron(job.cron, Math.max(now(), Date.parse(job.nextRunAt))) : nextRun(Date.parse(job.nextRunAt), job.repeat, now(), job.everyMs);
@@ -96,6 +126,7 @@ export function createSchedule(file: string, now: () => number = Date.now): Sche
       save();
     },
     cancel(id) {
+      load();
       const before = jobs.length;
       jobs = jobs.filter((j) => j.id !== id);
       if (jobs.length === before) return false;
@@ -103,12 +134,14 @@ export function createSchedule(file: string, now: () => number = Date.now): Sche
       return true;
     },
     setTriggerState(id, state) {
+      load();
       const job = jobs.find((j) => j.id === id);
       if (!job) return;
       job.triggerState = state;
       save();
     },
     setResult(id, text) {
+      load();
       const job = jobs.find((j) => j.id === id);
       if (!job) return;
       job.lastResult = text.replace(/\s+/g, " ").trim().slice(0, MAX_RESULT);

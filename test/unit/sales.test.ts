@@ -126,7 +126,7 @@ function engine(o: { file: string; gmail?: ReturnType<typeof fakeGmail>; now: nu
   const e = createSalesEngine({
     file: o.file, ...(o.gmail ? { gmail: o.gmail as any } : {}), address: "123 Main St, Elizabeth, NJ 07201", // eslint-disable-line @typescript-eslint/no-explicit-any
     complete: async () => o.reply ?? "", notify: async (t) => void notes.push(t), fetch: o.fetch ?? (async () => new Response("")),
-    maxPerDay: 25, waitingFor: o.waitingFor ?? [], now: () => o.now, rand: () => 0.9, log: () => {},
+    maxPerDay: 25, waitingFor: o.waitingFor ?? [], now: () => o.now, rand: () => 0.9, log: () => {}, sleep: async () => {},
   });
   return { e, notes };
 }
@@ -231,8 +231,7 @@ test("engine: finds independent stores near the next city on OpenStreetMap, read
   }) as typeof fetch;
   const { e } = engine({ file, now: THU_10AM, fetch: fetchStub, reply: '{"items":[{"host":"cornerlinens.com","fit":true,"company":"Corner Linens","hook":"a family linen shop since 1990"},{"host":"bigchain.com","fit":false},{"host":"mailonly.com","fit":true,"company":"Mail Only"}]}' });
   assert.equal(await e.prospect(), 2);
-  assert.match(query, /around:15000,40\.65,-73\.95/); // the first place: Brooklyn
-  assert.match(query, /\[!"brand"\]/); // chains are left out
+  assert.match(query, /\(40\.515,-74\.1279,40\.785,-73\.7721\)/); // a box around the first place: Brooklyn
   const st = loadSales(file, THU_10AM);
   assert.deepEqual(st.leads.map((l) => [l.email, l.company, l.kind]), [["owner@cornerlinens.com", "Corner Linens", "linen store"], ["hello@mailonly.com", "Mail Only", "general store"]]);
   assert.equal(st.leads[0]!.hook, "a family linen shop since 1990");
@@ -346,7 +345,7 @@ test("busy outside services: a down Overpass server falls back to a mirror; Gmai
     }) as typeof fetch,
   });
   assert.equal(await e.prospect(), 0);
-  assert.deepEqual(hit, ["overpass-api.de", "overpass.kumi.systems"]);
+  assert.deepEqual(hit, ["overpass-api.de", "overpass-api.de", "maps.mail.ru"]); // the main server is asked once more first
   let calls = 0;
   const waits: number[] = [];
   const g = patientGmail({
@@ -361,4 +360,86 @@ test("busy outside services: a down Overpass server falls back to a mirror; Gmai
   assert.deepEqual(waits, [2000, 6000]);
   await assert.rejects(g.read(), /404/);
   assert.equal(waits.length, 2);
+});
+
+test("overpass: one light statement over a box; chains and stores with no website or email are dropped in code", async () => {
+  const { overpassQuery, osmStores } = await import("../../src/business/sales.ts");
+  const q = overpassQuery(40.65, -73.95);
+  assert.ok(!q.includes("around:"));
+  assert.equal(q.match(/nwr/g)?.length, 1);
+  assert.match(q, /^\[out:json\]\[timeout:25\];nwr\["shop"~"\^\(bed\|[^"]+\)\$"\]\["name"\]\([\d.,-]+\);out tags 500;$/);
+  const stores = osmStores({
+    elements: [
+      { tags: { shop: "bed", name: "Indie Beds", website: "indiebeds.com" } },
+      { tags: { shop: "bed", name: "Mattress Chain", brand: "Chain", website: "chain.com" } },
+      { tags: { shop: "furniture", name: "Wikidata Chain", "brand:wikidata": "Q1", email: "a@wchain.com" } },
+      { tags: { shop: "general", name: "No contact" } },
+      { tags: { shop: "general", name: "Contact email", "contact:email": "Hi@Shop.com" } },
+    ],
+  });
+  assert.deepEqual(stores.map((s) => s.host), ["indiebeds.com", "shop.com"]);
+  assert.equal(stores[1]!.email, "hi@shop.com");
+});
+
+test("engine: a city's OpenStreetMap stores are cached for 7 days; a cut-off empty draft is asked again once with more room", async () => {
+  const file = tmpFile();
+  let overpass = 0;
+  const fetchStub = (async (u: string | URL) => {
+    if (String(u).includes("/api/interpreter")) {
+      overpass++;
+      return Response.json({ elements: [] });
+    }
+    return new Response("");
+  }) as typeof fetch;
+  const st = emptyState(THU_10AM);
+  saveSales(file, st);
+  await engine({ file, now: THU_10AM, fetch: fetchStub }).e.prospect();
+  const s2 = loadSales(file, THU_10AM);
+  s2.queryCursor = 0; // the same place again
+  saveSales(file, s2);
+  await engine({ file, now: THU_10AM + DAY, fetch: fetchStub }).e.prospect();
+  assert.equal(overpass, 1);
+  const s3 = loadSales(file, THU_10AM);
+  s3.queryCursor = 0;
+  saveSales(file, s3);
+  await engine({ file, now: THU_10AM + 8 * DAY, fetch: fetchStub }).e.prospect();
+  assert.equal(overpass, 2);
+
+  const mail = tmpFile();
+  const ms = emptyState(THU_10AM);
+  ms.leads.push(lead());
+  saveSales(mail, ms);
+  const gmail = fakeGmail([], []);
+  const budgets: number[] = [];
+  const logs: Array<[string, Record<string, unknown> | undefined]> = [];
+  const e = createSalesEngine({
+    file: mail, gmail: gmail as any, address: "123 Main St, Elizabeth, NJ 07201", // eslint-disable-line @typescript-eslint/no-explicit-any
+    complete: async (_s, _t, max) => (budgets.push(max), { text: "", stopReason: "max_tokens" }),
+    notify: async () => {}, fetch: (async () => new Response("")) as typeof fetch,
+    maxPerDay: 25, waitingFor: [], now: () => THU_10AM, rand: () => 0.9, log: (ev, d) => void logs.push([ev, d]),
+  });
+  assert.equal(await e.sendNext(), "sent first");
+  assert.deepEqual(budgets, [4000, 8000]);
+  assert.deepEqual(logs.find(([ev]) => ev === "sales_draft_rejected")?.[1], { problems: ["too short", "cut off at the token limit"], stopReason: "max_tokens" });
+  assert.match(gmail.sent[0]!.body, /\$180 a case of 12/); // the template went out
+});
+
+test("engine: a draft cut off at the token limit is never sent, even when it passes the word checks", async () => {
+  const mail = tmpFile();
+  const ms = emptyState(THU_10AM);
+  ms.leads.push(lead());
+  saveSales(mail, ms);
+  const gmail = fakeGmail([], []);
+  const cut = "Hi Corner Linens team, I am writing from Saunders Wholesale, a family bedding wholesaler in New Jersey. We sell bamboo sheet sets, plush blankets and bamboo pillows to independent stores like yours, and we ship nationwide. Would bedding be a good fit for your shelves this season? I would be glad to send our";
+  const e = createSalesEngine({
+    file: mail, gmail: gmail as any, address: "123 Main St, Elizabeth, NJ 07201", // eslint-disable-line @typescript-eslint/no-explicit-any
+    complete: async () => ({ text: cut, stopReason: "max_tokens" }),
+    notify: async () => {}, fetch: (async () => new Response("")) as typeof fetch,
+    maxPerDay: 25, waitingFor: [], now: () => THU_10AM, rand: () => 0.9, log: () => {},
+  });
+  assert.deepEqual(checkBody(cut), []);
+  assert.equal(await e.sendNext(), "sent first");
+  assert.equal(gmail.sent.length, 1);
+  assert.ok(!gmail.sent[0]!.body.includes("glad to send our"));
+  assert.match(gmail.sent[0]!.body, /\$180 a case of 12/);
 });

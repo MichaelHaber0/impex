@@ -41,7 +41,7 @@ export interface FreeProvider {
   limits?: Limits;
 }
 
-const NOT_CHAT = /embed|bge-|whisper|tts|speech|audio|image|imagen|veo|video|guard|moderation|rerank|ocr|vision-preview|learnlm|aqa|live|native-audio|robotics|computer-use|lyria|music|nano-banana|genie/i;
+const NOT_CHAT = /embed|bge-|whisper|tts|speech|audio|image|imagen|veo|video|guard|moderation|rerank|ocr|vision-preview|learnlm|aqa|live|native-audio|robotics|computer-use|lyria|music|nano-banana|genie|pii|gliner|safety|nvclip|clip\b|calibration|reward|starcoder|santacoder|translate|riva|cosmos|parse|summar|retriev|embedqa|-base$|fim\b/i;
 
 export const FREE_PROVIDERS: readonly FreeProvider[] = [
   {
@@ -90,7 +90,8 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
     fallbackModel: "meta/llama-3.3-70b-instruct",
     prefer: [/qwen.*coder/, /(devstral|codestral)/, /openai\/gpt-oss-120b/, /qwen.*(coder|235b)/, /deepseek.*v\d/, /meta\/llama-4/, /meta\/llama-3\.3-70b-instruct/, /nemotron.*(ultra|super)/, /llama.*70b/],
     avoid: NOT_CHAT,
-    count: 60, vision: false, requestChars: 110_000, maxOutputTokens: 8_192, timeoutMs: 90_000,
+    // The strong ones are found by `prefer`; a long tail only added timeouts and 400s (seen live with 60).
+    count: 12, vision: false, requestChars: 110_000, maxOutputTokens: 8_192, timeoutMs: 90_000,
   },
   {
     id: "ollama", name: "Ollama",

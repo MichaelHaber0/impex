@@ -3,6 +3,8 @@ import Groq from "groq-sdk";
 import { fromSdkError } from "./sdk-errors.ts";
 import { fitHistory, fitToBudget } from "./fit.ts";
 import { parseRateHeaders } from "../limits.ts";
+import { ProviderFailure } from "../errors.ts";
+import { parseToolArgs, toolArguments } from "./tool-args.ts";
 import type { AdapterRequest, AdapterResult, ChatMessage, ProviderAdapter, StopReason } from "../types.ts";
 
 type MessageParam = Groq.Chat.Completions.ChatCompletionMessageParam;
@@ -41,19 +43,11 @@ function toParam(m: ChatMessage): MessageParam {
       tool_calls: m.toolCalls.map((c) => ({
         id: c.id,
         type: "function" as const,
-        function: { name: c.name, arguments: typeof c.input === "string" ? c.input : JSON.stringify(c.input ?? {}) },
+        function: { name: c.name, arguments: toolArguments(c.input) },
       })),
     };
   }
   return { role: m.role, content: m.text };
-}
-
-function parseArgs(raw: string): unknown {
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return raw; // invalid JSON: the tool layer rejects it and tells the model
-  }
 }
 
 export class GroqProvider implements ProviderAdapter {
@@ -93,7 +87,7 @@ export class GroqProvider implements ProviderAdapter {
       const rate = rateOf(response.headers);
       const choice = res.choices[0];
       const finish = String(choice?.finish_reason ?? "stop");
-      const toolCalls = (choice?.message.tool_calls ?? []).map((c) => ({ id: c.id, name: c.function.name, input: parseArgs(c.function.arguments) }));
+      const toolCalls = (choice?.message.tool_calls ?? []).map((c) => ({ id: c.id, name: c.function.name, input: parseToolArgs(c.function.arguments) }));
       return {
         ...(toolCalls.length ? { toolCalls } : {}),
         text: choice?.message.content ?? "",
@@ -106,7 +100,10 @@ export class GroqProvider implements ProviderAdapter {
         ...(rate ? { rate } : {}),
       };
     } catch (e) {
-      throw fromSdkError(e, Groq, rateOf);
+      const failure = fromSdkError(e, Groq, rateOf);
+      // What was sent, so a 413 can be read against it (how this model counts tokens).
+      if (failure instanceof ProviderFailure) failure.sentChars = fitted.chars;
+      throw failure;
     }
   }
 }

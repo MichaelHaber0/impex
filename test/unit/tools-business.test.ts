@@ -1,0 +1,39 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import os from "node:os";
+import { z } from "zod";
+import { runProcess } from "../../src/tools/builtin/pc.ts";
+import { codeTools } from "../../src/tools/builtin/code.ts";
+import { serverShellTool } from "../../src/bridge.ts";
+
+test("runProcess: a timeout kills the whole process group and settles at once, even when a background job holds the pipes", { skip: process.platform === "win32" && "process groups are a POSIX feature" }, async () => {
+  const start = Date.now();
+  await assert.rejects(
+    runProcess("bash", ["-c", "echo started; sleep 30 & sleep 30; wait"], { signal: new AbortController().signal, timeoutMs: 500 }),
+    (e: Error) => /timed out after 1s; last output:\nstarted/.test(e.message),
+  );
+  assert.ok(Date.now() - start < 5000);
+});
+
+test("runProcess: cancelling settles at once too", { skip: process.platform === "win32" && "process groups are a POSIX feature" }, async () => {
+  const ac = new AbortController();
+  setTimeout(() => ac.abort(), 200);
+  const start = Date.now();
+  await assert.rejects(runProcess("bash", ["-c", "sleep 30 & sleep 30; wait"], { signal: ac.signal, timeoutMs: 60_000 }), /cancelled/);
+  assert.ok(Date.now() - start < 5000);
+});
+
+test("server_shell: reads a cmd alias and stringified JSON; timeout_s is described as seconds", () => {
+  const tool = serverShellTool();
+  assert.deepEqual(tool.input.parse({ cmd: "uptime", timeout_s: 60 }), { command: "uptime", timeout_s: 60 });
+  assert.deepEqual(tool.input.parse('{"command":"df -h"}'), { command: "df -h" });
+  assert.equal(tool.input.safeParse({ command: "x", timeout_s: 120_000 }).success, false);
+  const schema = z.toJSONSchema(tool.input) as { properties: Record<string, { description?: string }> };
+  assert.match(schema.properties.timeout_s!.description ?? "", /SECONDS, not milliseconds/);
+});
+
+test("code_search accepts up to 20 lines of context", () => {
+  const search = codeTools({ workspace: os.tmpdir() } as any).find((t) => t.name === "code_search")!; // eslint-disable-line @typescript-eslint/no-explicit-any
+  assert.ok(search.input.safeParse({ pattern: "x", context: 20 }).success);
+  assert.ok(!search.input.safeParse({ pattern: "x", context: 21 }).success);
+});

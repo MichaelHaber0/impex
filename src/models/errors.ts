@@ -34,10 +34,12 @@ export class ProviderFailure extends Error {
   readonly badOutput: boolean;
   /** What the refusal's headers said about the allowance (ADR-0028). */
   readonly rate: RateInfo | undefined;
+  /** How many characters the refused request weighed as sent (set by the adapter, for a 413). */
+  sentChars: number | undefined;
 
   constructor(
     message: string,
-    opts: { status?: number; retryAfterMs?: number; requestId?: string; transport?: Transport; billing?: boolean; badOutput?: boolean; rate?: RateInfo } = {},
+    opts: { status?: number; retryAfterMs?: number; requestId?: string; transport?: Transport; billing?: boolean; badOutput?: boolean; rate?: RateInfo; sentChars?: number } = {},
     options?: { cause?: unknown },
   ) {
     super(message, options);
@@ -49,6 +51,7 @@ export class ProviderFailure extends Error {
     this.billing = opts.billing ?? false;
     this.badOutput = opts.badOutput ?? false;
     this.rate = opts.rate;
+    this.sentChars = opts.sentChars;
   }
 }
 
@@ -59,6 +62,7 @@ export interface ModelErrorFields {
   requestId?: string;
   attempts?: Attempt[];
   rate?: RateInfo;
+  sentChars?: number;
 }
 
 export class ModelError extends Error {
@@ -68,6 +72,7 @@ export class ModelError extends Error {
   readonly retryAfterMs: number | undefined;
   readonly requestId: string | undefined;
   readonly rate: RateInfo | undefined;
+  readonly sentChars: number | undefined;
   attempts: Attempt[];
   /** Messages from steps that already ran before a task failed; callers keep them in history. */
   completed?: ChatMessage[];
@@ -81,6 +86,7 @@ export class ModelError extends Error {
     this.retryAfterMs = fields.retryAfterMs;
     this.requestId = fields.requestId;
     this.rate = fields.rate;
+    this.sentChars = fields.sentChars;
     this.attempts = fields.attempts ?? [];
   }
 }
@@ -111,6 +117,7 @@ export function classifyError(
   if (pf?.retryAfterMs !== undefined) fields.retryAfterMs = pf.retryAfterMs;
   if (pf?.requestId !== undefined) fields.requestId = pf.requestId;
   if (pf?.rate !== undefined) fields.rate = pf.rate;
+  if (pf?.sentChars !== undefined) fields.sentChars = pf.sentChars;
 
   let kind: ErrorKind;
   if (signals.user?.aborted) kind = "CANCELLED";

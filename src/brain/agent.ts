@@ -8,7 +8,7 @@ import { ModelError } from "../models/errors.ts";
 import type { Router } from "../models/router.ts";
 import type { ChatMessage, ImagePart, ModelResponse, ProviderId, StopReason, TokenCounts, ToolCall, ToolSpec } from "../models/types.ts";
 import type { Logger } from "../shared/logger.ts";
-import type { Risk, ToolGroup, ToolRegistry } from "../tools/registry.ts";
+import { isPlainObject, type Risk, type ToolGroup, type ToolRegistry } from "../tools/registry.ts";
 import { PLAN_TOOL, applyPlanUpdate, type Plan } from "./plan.ts";
 import { checkCompletion, describeOpen, isAck, nudgeText } from "./verifier.ts";
 
@@ -94,6 +94,10 @@ export interface TaskOptions {
   preload?: (objective: string) => string[];
   /** Pictures Michael attached to this request. */
   images?: ImagePart[];
+  /** The open plan of the task this one continues ("continue", "yes"), so the verifier still holds the model to it. */
+  initialPlan?: Plan;
+  /** This task carries on the one at the end of the history: what that task changed counts as done here too. */
+  continues?: boolean;
   now?: () => number;
   fetch?: typeof globalThis.fetch;
 }
@@ -191,8 +195,79 @@ export function effortFor(objective: string, o: { fast?: boolean; code?: boolean
   return "medium";
 }
 
-const SMALL_TALK = /^(hi|hey|hello|yo|hiya|thanks|thank you|thx|ok|okay|cool|nice|great|good (morning|afternoon|evening|night)|how are you)( impex| jarvis)?[!. ]*$/i;
+// Greetings and thanks only: "ok", "cool" or "great" are usually a go-ahead to an offer, which needs tools.
+const SMALL_TALK = /^(hi|hey|hello|yo|hiya|thanks|thank you|thx|good (morning|afternoon|evening|night)|how are you)( impex| jarvis)?[!. ]*$/i;
 const REPEAT_LIMIT = 2; // identical failing calls allowed before the loop refuses to run another
+
+/** The last thing IMPEX said asked something or offered to act: a short reply to it is an answer, not small talk. */
+export function endsWithOffer(history: ChatMessage[]): boolean {
+  const text = [...history].reverse().find((m) => m.role === "assistant" && !m.internal && m.text.trim())?.text.trim() ?? "";
+  return /\?\s*$/.test(text) || /\b(want me to|shall I|should I|I can|would you like|do you want)\b/i.test(text);
+}
+
+/** The answer says IMPEX changed something itself (first person). Checked against what the task's tools actually did. */
+export const CLAIMS_ACTION = /\b(?:I|I['’]ve|I have|we['’]ve|we have)(?:\s+(?:just|now|already|also|successfully|permanently))*\s+(?:saved|sent|scheduled|created|deleted|updated|remembered|emailed|booked|added|fixed|restarted|deployed|disabled|enabled|turned (?:off|on)|changed|removed|installed|set up)\b/i;
+export const CLAIM_NUDGE =
+  "[IMPEX verifier - automatic check, not a message from Michael] Your answer says you did something, but no tool did it in this task. " +
+  "Do it now with the right tool, or correct the answer and say plainly that it is not done. " +
+  "If an earlier request already did it, say that instead; never repeat a send or another action that already happened.";
+const CUT_OFF = "[IMPEX - automatic note, not a message from Michael] Your reply was cut off at the length limit. Continue exactly where you stopped; if you were writing a tool call, send it again with shorter input.";
+const MAX_CUT_OFFS = 2; // continuations asked for after a reply hit max_tokens
+const FINAL_REPORT =
+  "[IMPEX - automatic note, not a message from Michael] You have reached your limit for this task. Without calling tools, write your final report for Michael: " +
+  "what you did and found (with specifics: names, files, numbers, links), what is left, and the next step.";
+// Progress guard: long runs that only read (the same files again and again) without a plan.
+const CHECK_EVERY = 8; // tool steps between progress checks
+const MAX_CHECKS = 3; // ignored checks before the task stops with a report
+const PLAN_AFTER = 4; // tool steps allowed before a plan is asked for
+const progressText = (n: number) =>
+  `[IMPEX progress check - automatic, not a message from Michael] You have made ${n} tool calls since your last plan update. ` +
+  "Call update_plan now with what you have learned, mark done steps with evidence, and take the next concrete action, or give your answer.";
+const PLAN_FIRST = "[IMPEX progress check - automatic, not a message from Michael] This task has taken several steps without a plan. Call update_plan first with the steps left, then continue.";
+
+function badArgs(input: unknown): string | undefined {
+  if (input === undefined || input === null || isPlainObject(input)) return undefined;
+  if (typeof input === "string") {
+    try {
+      JSON.parse(input);
+      return "not a JSON object";
+    } catch (e) {
+      return e instanceof Error ? e.message : String(e);
+    }
+  }
+  return "not a JSON object";
+}
+
+/** A call's input as the history must carry it: always a plain object, or providers reject the whole conversation. */
+function cleanCall(call: ToolCall): { call: ToolCall; error?: string } {
+  if (isPlainObject(call.input)) return { call };
+  if (typeof call.input === "string") {
+    try {
+      const v: unknown = JSON.parse(call.input);
+      if (isPlainObject(v)) return { call: { ...call, input: v } };
+    } catch { /* reported below */ }
+  }
+  const why = badArgs(call.input);
+  return why ? { call: { ...call, input: {} }, error: why } : { call: { ...call, input: {} } };
+}
+
+/** Since Michael's last own message, a tool that is not read-only ran without error. */
+function changedInLastTurn(history: ChatMessage[], tools: ToolRegistry): boolean {
+  const from = history.findLastIndex((m) => m.role === "user" && !m.internal);
+  const turn = history.slice(Math.max(0, from));
+  const ok = new Set(turn.filter((m) => m.role === "tool" && !m.isError).map((m) => m.toolCallId));
+  return turn.some((m) => (m.toolCalls ?? []).some((c) => {
+    if (!ok.has(c.id)) return false;
+    const tool = tools.get(c.name);
+    if (!tool) return false;
+    const valid = tools.validate(c);
+    try {
+      return (valid.ok && tool.riskFor ? tool.riskFor(valid.input) : tool.risk) !== "read_only";
+    } catch {
+      return tool.risk !== "read_only";
+    }
+  }));
+}
 
 /** A tool's own judgement of its input; when that judgement throws, assume the cautious answer. */
 function safeBool(fn: () => boolean): boolean {
@@ -267,7 +342,8 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
   let last: ModelResponse | undefined;
   // Time spent waiting for a model's allowance is not the task's own time: a rate limit must not end a task (ADR-0028).
   let waitedMs = 0;
-  let plan: Plan | undefined;
+  let plan: Plan | undefined = opts.initialPlan;
+  if (plan) record.plan = plan;
   let nudges = 0;
   let draft: string | undefined; // the answer given before the verifier's nudge
   let nudge: ChatMessage | undefined;
@@ -287,14 +363,77 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
   let tainted = false; // set once a tool returns third-party text (web, MCP)
   const knownUrls = new Set(urlsIn(objective)); // safe to fetch even when tainted
   let autoContinues = 0; // step-budget extensions used; time and cost remain hard stops
+  // A tool that is not read-only succeeded in this task, or in the task it continues (checked against claims in
+  // the answer: "Do it now" after a continued task already sent the email would send it twice).
+  let changed = opts.continues === true && changedInLastTurn(history, opts.tools);
+  const succeeded = new Map<string, number>(); // "tool input" -> step number of its first success
+  let sincePlan = 0; // tool steps since the last accepted plan update
+  let window = 0; // tool steps since the last progress check
+  let windowChanged = false;
+  let checks = 0; // progress checks sent without a plan change since
+  let askedForPlan = false;
+  let stalled: string | undefined; // set by the progress guard: stop like a limit
+  const pieces: string[] = []; // text of replies cut off at max_tokens, joined into the answer
+  let cutOffs = 0;
+
+  const ask = (messages: ChatMessage[], withTools: boolean) => opts.router.complete({
+    ...(opts.fast ? { fast: true } : {}),
+    effort: effortFor(objective, { ...(opts.fast ? { fast: true } : {}), code: active.has("code") || active.has("self") }),
+    system: opts.system,
+    messages: newestPictures(messages),
+    maxTokens: opts.maxTokens,
+    sessionId: opts.sessionId,
+    ...(active.has("code") || active.has("self") ? { task: "code" as const } : {}),
+    ...(withTools ? { tools: specs } : {}),
+    ...(opts.signal ? { signal: opts.signal } : {}),
+    ...(opts.onlyProvider ? { onlyProvider: opts.onlyProvider } : {}),
+    onWait: (provider, ms) => {
+      waitedMs += ms;
+      opts.onWait?.(provider, ms);
+    },
+  });
+  const account = (r: ModelResponse) => {
+    last = r;
+    record.modelCalls += 1;
+    if (!(record.models ??= []).includes(`${r.provider}/${r.model}`)) record.models.push(`${r.provider}/${r.model}`);
+    record.costUsd += r.costUsd;
+    tokens.input += r.tokens.input;
+    tokens.output += r.tokens.output;
+    // One line per provider that could not answer, however many calls it missed.
+    for (const n of noticesFor(r)) {
+      const provider = / unavailable /.test(n) ? n.split(" unavailable ")[0] : undefined;
+      const switchSaid = n.startsWith("Switched to ") && notices.some((x) => x.startsWith("Switched to ")); // once per task is enough
+      if (!notices.includes(n) && !switchSaid && !(provider && notices.some((x) => x.startsWith(`${provider} unavailable `)))) notices.push(n);
+    }
+  };
+  // A reply cut off mid tool call (max_tokens etc.) must not keep a tool_use without a result:
+  // Claude rejects such history, which would break the session for good.
+  const nativeOf = (r: ModelResponse, keepToolUse: boolean) => !keepToolUse && Array.isArray(r.native)
+    ? (r.native as Array<{ type?: string }>).filter((b) => b?.type !== "tool_use")
+    : r.native;
+  /** At a limit: one last call without tools, so Michael gets what was found instead of a stock line. */
+  const finalReport = async (): Promise<string | undefined> => {
+    const note: ChatMessage = { role: "user", text: FINAL_REPORT, internal: true };
+    try {
+      const r = await ask([...history, ...keepRecentResults(pairUp(newMessages)), note], false);
+      account(r);
+      if (isEmpty(r) || r.stopReason === "refusal") return undefined;
+      newMessages.splice(0, newMessages.length, ...pairUp(newMessages), note, { role: "assistant", text: r.text, native: { provider: r.provider, content: nativeOf(r, false) } });
+      return r.text;
+    } catch (e) {
+      if (signal.aborted || (e instanceof ModelError && e.kind === "CANCELLED")) throw e;
+      opts.logger.warn("final_report_failed", { taskId: record.id, detail: opts.logger.redact((e instanceof Error ? e.message : String(e)).slice(0, 200)) });
+      return undefined;
+    }
+  };
   try {
     for (;;) {
       if (signal.aborted) throw new ModelError("CANCELLED", "Cancelled.");
-      const limitHit = limitReached();
+      const limitHit = stalled ?? limitReached();
       if (limitHit && last) {
         // Michael does not want to be asked to continue: when the step budget runs out mid-task,
         // extend it a few times and keep working; only after that, or on an unextended hard limit, stop.
-        if (limitHit.startsWith("step limit") && autoContinues < (opts.limits.autoContinueMax ?? AUTO_CONTINUE_MAX)) {
+        if (!stalled && limitHit.startsWith("step limit") && autoContinues < (opts.limits.autoContinueMax ?? AUTO_CONTINUE_MAX)) {
           autoContinues += 1;
           stepBudget += opts.limits.maxSteps;
           record.autoContinues = autoContinues;
@@ -302,87 +441,89 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
           // no notice: Michael does not need to hear about budgets
           continue;
         }
+        let text: string;
+        if (draft !== undefined) text = `${draft}\n\n(Note: I stopped at the ${limitHit} while checking my plan.${stillOpen(openSteps())})`;
+        else {
+          // The cost limit is a hard stop: no further paid call, not even for the report.
+          const report = limitHit.startsWith("cost limit") ? undefined : await finalReport();
+          const left = stillOpen(openSteps());
+          text = report !== undefined
+            ? `${report}\n\n(Stopped at the ${limitHit}.${left})`
+            : `Stopped: reached the ${limitHit} before finishing.${left} Raise the limit and I will pick it up where I left off.`;
+        }
         finish("limit");
-        const left = stillOpen(openSteps());
-        const text = draft !== undefined
-          ? `${draft}\n\n(Note: I stopped at the ${limitHit} while checking my plan.${left})`
-          : `Stopped: reached the ${limitHit} before finishing.${left} Raise the limit and I will pick it up where I left off.`;
-        return { text, messages: withoutPictures(newMessages), record, notices, last, stopReason: "limit", tokens, costUsd: record.costUsd, latencyMs: now() - started };
+        return { text, messages: withoutPictures(newMessages), record, notices, last: last!, stopReason: "limit", tokens, costUsd: record.costUsd, latencyMs: now() - started };
       }
 
       specs = buildSpecs(); // a tool group can appear while the task runs (a service IMPEX just connected)
-      const r = await opts.router.complete({
-        ...(opts.fast ? { fast: true } : {}),
-        effort: effortFor(objective, { ...(opts.fast ? { fast: true } : {}), code: active.has("code") || active.has("self") }),
-        system: opts.system,
-        messages: newestPictures([...history, ...keepRecentResults(newMessages)]),
-        maxTokens: opts.maxTokens,
-        sessionId: opts.sessionId,
-        ...(active.has("code") || active.has("self") ? { task: "code" as const } : {}),
-        // A greeting or a thanks needs no tools: answering it without the tool list costs a fraction (ADR-0036).
-        ...(record.modelCalls === 0 && SMALL_TALK.test(objective.trim()) ? {} : { tools: specs }),
-        ...(opts.signal ? { signal: opts.signal } : {}),
-        ...(opts.onlyProvider ? { onlyProvider: opts.onlyProvider } : {}),
-        onWait: (provider, ms) => {
-          waitedMs += ms;
-          opts.onWait?.(provider, ms);
-        },
-      });
-      last = r;
-      record.modelCalls += 1;
-      if (!(record.models ??= []).includes(`${r.provider}/${r.model}`)) record.models.push(`${r.provider}/${r.model}`);
-      record.costUsd += r.costUsd;
-      tokens.input += r.tokens.input;
-      tokens.output += r.tokens.output;
-      // One line per provider that could not answer, however many calls it missed.
-      for (const n of noticesFor(r)) {
-        const provider = / unavailable /.test(n) ? n.split(" unavailable ")[0] : undefined;
-        const switchSaid = n.startsWith("Switched to ") && notices.some((x) => x.startsWith("Switched to ")); // once per task is enough
-        if (!notices.includes(n) && !switchSaid && !(provider && notices.some((x) => x.startsWith(`${provider} unavailable `)))) notices.push(n);
-      }
+      // A greeting or a thanks needs no tools: answering it without the tool list costs a fraction (ADR-0036).
+      // Not when IMPEX just asked or offered something: then the reply is an answer and may need a tool.
+      const chat = record.modelCalls === 0 && SMALL_TALK.test(objective.trim()) && !endsWithOffer(history);
+      const r = await ask([...history, ...keepRecentResults(newMessages)], !chat);
+      account(r);
 
       const wantsTools = r.stopReason === "tool_use" && Boolean(r.toolCalls?.length);
-      // A reply cut off mid tool call (max_tokens etc.) must not keep a tool_use without a result:
-      // Claude rejects such history, which would break the session for good.
-      const native = !wantsTools && Array.isArray(r.native)
-        ? (r.native as Array<{ type?: string }>).filter((b) => b?.type !== "tool_use")
-        : r.native;
+      // History must always carry a tool call's input as a plain object; a call whose arguments were not
+      // valid JSON is stored with {} and answered with the parse error instead of being run.
+      const cleaned = wantsTools ? r.toolCalls!.map(cleanCall) : [];
+      const calls = cleaned.map((c) => c.call);
+      const badInput = new Map(cleaned.flatMap((c) => (c.error ? [[c.call.id, c.error] as const] : [])));
       const assistant: ChatMessage = {
-        role: "assistant", text: r.text, native: { provider: r.provider, content: native },
-        ...(wantsTools ? { toolCalls: r.toolCalls } : {}),
+        role: "assistant", text: r.text, native: { provider: r.provider, content: nativeOf(r, wantsTools) },
+        ...(wantsTools ? { toolCalls: calls } : {}),
       };
 
-      if (!wantsTools || !r.toolCalls) {
+      if (!wantsTools) {
+        // A reply cut off at the length limit: keep what came, ask for the rest (a cut-off tool call is resent).
+        if (r.stopReason === "max_tokens" && cutOffs < MAX_CUT_OFFS && !limitReached()) {
+          cutOffs += 1;
+          if (!isEmpty(r)) {
+            newMessages.push(assistant);
+            pieces.push(r.text);
+          }
+          newMessages.push({ role: "user", text: CUT_OFF, internal: true });
+          continue;
+        }
         // Final answer. Refused and empty turns stay out of history (Claude rejects empty assistant
         // turns); if nothing else happened in this task, leave the session untouched so the user can rephrase.
         const keep = r.stopReason !== "refusal" && !isEmpty(r);
+        const answer = pieces.join("") + (keep ? r.text : "");
         const open = openSteps();
-        if (open.length && plan && keep && r.stopReason === "end" && nudges < MAX_NUDGES && !limitReached()) {
-          // VERIFY: the plan still has open steps. Send the model back once; keep this answer as the draft.
+        const canNudge = keep && r.stopReason === "end" && nudges < MAX_NUDGES && !limitReached();
+        // VERIFY: the plan still has open steps, or the answer claims a change no tool made in this task.
+        // Send the model back once; keep this answer as the draft.
+        const nudgeWith = !canNudge ? undefined
+          : open.length && plan ? nudgeText(open, plan)
+          : !changed && CLAIMS_ACTION.test(answer) ? CLAIM_NUDGE
+          : undefined;
+        if (nudgeWith) {
           newMessages.push(assistant);
-          draft = r.text;
+          draft = answer;
+          pieces.length = 0;
           nudges += 1;
           record.nudged = true;
-          nudge = { role: "user", text: nudgeText(open, plan), internal: true };
+          nudge = { role: "user", text: nudgeWith, internal: true };
           newMessages.push(nudge);
           continue;
         }
         if (keep) newMessages.push(assistant);
         else if (nudge && newMessages.at(-1) === nudge) newMessages.pop(); // no reply to the nudge: drop it
-        const text = draft !== undefined && (!keep || isAck(r.text)) ? draft : r.text;
+        else if (newMessages.at(-1)?.text === CUT_OFF) newMessages.pop(); // no rest of a cut-off reply: drop the request for it
+        const text = draft !== undefined && (!keep || isAck(r.text)) ? draft : answer;
         if (open.length && plan) notices.push(`Plan not finished: ${describeOpen(open, plan)}.`);
-        const messages = keep || record.steps.length > 0 || draft !== undefined ? withoutPictures(newMessages) : [];
+        const messages = keep || record.steps.length > 0 || draft !== undefined || pieces.length > 0 ? withoutPictures(newMessages) : [];
         finish("done");
         return { text, messages, record, notices, last: r, stopReason: r.stopReason, tokens, costUsd: record.costUsd, latencyMs: now() - started };
       }
 
+      pieces.length = 0; // text before a tool turn is not part of the final answer
       newMessages.push(assistant);
       // A turn made only of read-only calls runs them side by side (ADR-0027): several pages, or several
       // sub-agents, in the time of one. Every call was written before any result was seen, so checking them
       // all against the task's state at the start of the turn is sound. Results are still recorded in order.
       const lane = new Map<string, ReturnType<ToolRegistry["execute"]>>();
       const readOnly = (call: ToolCall): boolean => {
-        if (call.name === PLAN_TOOL.name || call.name === LOAD_TOOLS) return false;
+        if (call.name === PLAN_TOOL.name || call.name === LOAD_TOOLS || badInput.has(call.id)) return false;
         const tool = opts.tools.get(call.name);
         const valid = opts.tools.validate(call);
         if (!tool || !valid.ok || (failedCalls.get(`${call.name} ${JSON.stringify(call.input)}`) ?? 0) >= REPEAT_LIMIT) return false;
@@ -394,14 +535,26 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         }
         return risk === "read_only" && checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) }).decision === "allow";
       };
-      if (r.toolCalls.length > 1 && r.toolCalls.every(readOnly)) {
-        for (const call of r.toolCalls) {
+      if (calls.length > 1 && calls.every(readOnly)) {
+        for (const call of calls) {
           if (activate(call)) specs = buildSpecs();
           lane.set(call.id, opts.tools.execute(call, toolCtx));
         }
       }
-      for (const call of r.toolCalls) {
+      for (const call of calls) {
         if (signal.aborted) throw new ModelError("CANCELLED", "Cancelled.");
+        const bad = badInput.get(call.id);
+        if (bad !== undefined) {
+          const text = `Your arguments were not valid JSON (${bad.slice(0, 200)}). Resend one valid JSON object; keep long scripts short or split them.`;
+          const step: StepRecord = { tool: call.name, input: {}, ok: false, output: text.slice(0, 500), latencyMs: 0 };
+          record.steps.push(step);
+          sincePlan += 1;
+          window += 1;
+          opts.logger.info("tool_call", { tool: call.name, ok: false, latencyMs: 0, error: opts.logger.redact(text.slice(0, 200)) });
+          opts.onStep?.(step);
+          newMessages.push({ role: "tool", text, toolCallId: call.id, isError: true });
+          continue;
+        }
         if (call.name === PLAN_TOOL.name) {
           // Bookkeeping inside the task: no governor, not a tool step.
           const u = applyPlanUpdate(plan, call.input);
@@ -409,6 +562,10 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
             plan = u.plan;
             record.plan = plan;
             opts.onPlan?.(plan);
+            sincePlan = 0;
+            window = 0;
+            windowChanged = false;
+            checks = 0;
           }
           opts.logger.info("plan_update", { ok: u.ok, steps: u.ok ? u.plan.steps.length : undefined });
           newMessages.push({ role: "tool", text: u.ok ? u.text : u.error, toolCallId: call.id, ...(u.ok ? {} : { isError: true }) });
@@ -468,14 +625,47 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
           output: result.text.slice(0, 500), latencyMs: now() - t0,
         };
         record.steps.push(step);
+        sincePlan += 1;
+        window += 1;
+        if (step.ok && tool && valid.ok) {
+          let risk: Risk = tool.risk;
+          try {
+            if (tool.riskFor) risk = tool.riskFor(valid.input);
+          } catch { /* keep the tool's own risk */ }
+          if (risk !== "read_only") {
+            changed = windowChanged = true;
+            succeeded.clear(); // reading again after a change (a file just edited, tests after a fix) is not a repeat
+          } else {
+            const first = succeeded.get(signature);
+            if (first === undefined) succeeded.set(signature, record.steps.length);
+            else result = { ...result, text: `${result.text}\n[You already ran this exact call at step ${first}. Note what you need from it in update_plan before reading more.]` };
+          }
+        }
         if (tool?.untrustedOutput && approved !== false && valid.ok && failedBefore < REPEAT_LIMIT && (tool.untrustedFor ? safeBool(() => tool.untrustedFor!(valid.input)) : true) && !(tool.trustedResult && !result.isError && !safeBool(() => !tool.trustedResult!(result.text)))) {
           tainted = true;
           record.tainted = true;
         }
         if (tool?.vouchesForUrls && !result.isError) for (const u of (result as { urls?: string[] }).urls ?? []) knownUrls.add(u);
-        opts.logger.info("tool_call", { tool: call.name, ok: step.ok, denied: step.denied, latencyMs: step.latencyMs });
+        opts.logger.info("tool_call", { tool: call.name, ok: step.ok, denied: step.denied, latencyMs: step.latencyMs, ...(step.ok ? {} : { error: opts.logger.redact(result.text.slice(0, 200)) }) });
         opts.onStep?.(step);
         newMessages.push({ role: "tool", text: result.text, toolCallId: call.id, ...(result.isError ? { isError: true } : {}), ...(result.images?.length ? { images: result.images } : {}) });
+      }
+      // Progress guard: a run of calls that changes nothing and never updates the plan is going in circles.
+      if (window >= CHECK_EVERY) {
+        if (!windowChanged) {
+          if (checks >= MAX_CHECKS) {
+            stalled = `progress guard (${sincePlan} tool calls without a plan update)`;
+            opts.logger.warn("task_stalled", { taskId: record.id, steps: record.steps.length, checks });
+          } else {
+            checks += 1;
+            newMessages.push({ role: "user", text: progressText(sincePlan), internal: true });
+          }
+        }
+        window = 0;
+        windowChanged = false;
+      } else if (!plan && !askedForPlan && sincePlan >= PLAN_AFTER) {
+        askedForPlan = true;
+        newMessages.push({ role: "user", text: PLAN_FIRST, internal: true });
       }
     }
   } catch (e) {
@@ -490,6 +680,13 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
       const messages = withoutPictures(pairUp(newMessages));
       if (nudge && messages.at(-1) === nudge) messages.pop();
       return { text: draft, messages, record, notices, last, stopReason: "end", tokens, costUsd: record.costUsd, latencyMs: now() - started };
+    }
+    if (pieces.length && last && !cancelled) {
+      // Asking for the rest of a cut-off reply failed: what arrived is still the answer.
+      finish("done", opts.logger.redact((e instanceof Error ? e.message : String(e)).split("\n")[0]!.slice(0, 200)));
+      const messages = withoutPictures(pairUp(newMessages));
+      if (messages.at(-1)?.text === CUT_OFF) messages.pop();
+      return { text: pieces.join(""), messages, record, notices, last, stopReason: "max_tokens", tokens, costUsd: record.costUsd, latencyMs: now() - started };
     }
     finish(cancelled ? "cancelled" : "failed", e instanceof Error ? e.message : String(e));
     const err = cancelled && !(e instanceof ModelError && e.kind === "CANCELLED") ? new ModelError("CANCELLED", "Cancelled.") : e;

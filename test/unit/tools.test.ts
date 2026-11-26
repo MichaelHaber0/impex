@@ -41,7 +41,9 @@ test("execute validates input and runs the tool", async () => {
 test("unknown tool and throwing tool become error results, not exceptions", async () => {
   const boom: Tool<Record<string, never>> = { name: "boom", description: "x", risk: "read_only" as const, input: z.object({}).strict(), run: async () => { throw new Error("kaput"); } };
   const reg = createToolRegistry([boom]);
-  assert.deepEqual(await reg.execute({ id: "1", name: "nope", input: {} }, ctx()), { text: "Unknown tool: nope", isError: true });
+  const unknown = await reg.execute({ id: "1", name: "nope", input: {} }, ctx());
+  assert.equal(unknown.isError, true);
+  assert.match(unknown.text, /^Unknown tool: nope\. Use only tools from your tool list\./);
   assert.deepEqual(await reg.execute({ id: "2", name: "boom", input: {} }, ctx()), { text: "Tool boom failed: kaput", isError: true });
 });
 

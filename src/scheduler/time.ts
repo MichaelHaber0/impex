@@ -1,0 +1,67 @@
+// Michael's local time for scheduling: models get absolute UTC times wrong (a reminder "in 25 seconds" was set
+// a day late, 2026-11-25), so times are shown and read in his zone, with the offset spelled out.
+
+const UTC_LIKE = /^(UTC|GMT|Etc\/(UTC|GMT|Universal|Zulu|GMT[+-]0)|Universal|Zulu)$/i;
+
+function validZone(zone: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: zone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** IMPEX_TIMEZONE when set, else the machine's zone; a UTC machine (the server) means Michael's America/New_York. */
+export function localZone(env: NodeJS.ProcessEnv = process.env): string {
+  const set = env.IMPEX_TIMEZONE?.trim();
+  if (set && validZone(set)) return set;
+  const machine = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return !machine || UTC_LIKE.test(machine) ? "America/New_York" : machine;
+}
+
+/** The zone's offset from UTC at instant `t`, in minutes (New York in winter: -300). */
+export function zoneOffsetMin(zone: string, t: number): number {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: zone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
+  }).formatToParts(new Date(t));
+  const n = (type: string) => Number(parts.find((p) => p.type === type)?.value);
+  const asUtc = Date.UTC(n("year"), n("month") - 1, n("day"), n("hour"), n("minute"), n("second"));
+  return Math.round((asUtc - Math.floor(t / 1000) * 1000) / 60_000);
+}
+
+/** "2026-11-24T20:24:14-05:00": the local time as ISO 8601 with its offset, ready to copy into `at`. */
+export function localIso(t: number, zone: string): string {
+  const off = zoneOffsetMin(zone, t);
+  const sign = off < 0 ? "-" : "+";
+  const abs = Math.abs(off);
+  const hhmm = `${String(Math.floor(abs / 60)).padStart(2, "0")}:${String(abs % 60).padStart(2, "0")}`;
+  return `${new Date(t + off * 60_000).toISOString().slice(0, 19)}${sign}${hhmm}`;
+}
+
+/** "Tue, Nov 24, 8:22 PM EST". */
+export function localWhen(t: number, zone: string): string {
+  return new Intl.DateTimeFormat("en-US", { timeZone: zone, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" }).format(new Date(t));
+}
+
+/** "in 25 s", "in 1 min 0 s", "in 3 h 5 min", "in 2 d 4 h". */
+export function relative(ms: number): string {
+  if (ms <= 0) return "now";
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `in ${s} s`;
+  if (s < 3600) return `in ${Math.floor(s / 60)} min ${s % 60} s`;
+  if (s < 86_400) return `in ${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`;
+  return `in ${Math.floor(s / 86_400)} d ${Math.floor((s % 86_400) / 3600)} h`;
+}
+
+/** An ISO time; without Z or an offset it is read as local time in `zone` (not the server's UTC). NaN if invalid. */
+export function parseLocal(at: string, zone: string): number {
+  const text = at.trim();
+  if (/(Z|[+-]\d{2}:?\d{2})$/i.test(text)) return Date.parse(text);
+  const m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?$/.exec(text);
+  if (!m) return Date.parse(text);
+  const wall = Date.UTC(+m[1]!, +m[2]! - 1, +m[3]!, +m[4]!, +m[5]!, +(m[6] ?? 0));
+  // Two passes, so a time next to a daylight-saving change gets the offset that holds at that moment.
+  const first = wall - zoneOffsetMin(zone, wall) * 60_000;
+  return wall - zoneOffsetMin(zone, first) * 60_000;
+}

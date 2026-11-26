@@ -73,10 +73,10 @@ test("a rate-limited Groq model falls through to the next free Groq model in the
   assert.equal(router.providerStatus().groq, "ok");
 });
 
-test("Claude out of credit: Groq answers now, and Claude is tried again half an hour later", async () => {
+test("Claude out of credit: Groq answers now, and Claude is tried again six hours later", async () => {
   const { router, anthropic, clock } = setup({
     anthropic: [{ fail: { status: 402, message: "billing" } }, { reply: "claude is back" }],
-    groq: [{ reply: "g1" }, { reply: "g2" }],
+    groq: [{ reply: "g1" }, { reply: "g2" }, { reply: "g3" }],
   });
   const first = await router.complete(req());
   assert.equal(first.provider, "groq");
@@ -85,6 +85,9 @@ test("Claude out of credit: Groq answers now, and Claude is tried again half an 
   assert.equal((await router.complete(req())).text, "g2");
   assert.equal(anthropic?.calls.length, 1);
   clock.t += 31 * 60_000;
+  assert.equal((await router.complete(req())).text, "g3"); // still held as out of credit
+  assert.equal(anthropic?.calls.length, 1);
+  clock.t += 6 * 3_600_000;
   assert.equal((await router.complete(req())).text, "claude is back");
 });
 
@@ -161,13 +164,13 @@ test("an out-of-credit account stays benched longer each time it is still empty 
     anthropic: [{ fail: { status: 402, message: "billing" } }, { fail: { status: 402, message: "billing" } }, { reply: "claude" }],
     groq: [{ reply: "g1" }, { reply: "g2" }, { reply: "g3" }, { reply: "g4" }],
   });
-  assert.equal((await router.complete(req())).text, "g1"); // empty: the usual half hour
-  clock.t += 31 * 60_000;
-  assert.equal((await router.complete(req())).text, "g2"); // still empty: now two hours
+  assert.equal((await router.complete(req())).text, "g1"); // empty: six hours
+  clock.t += 6 * 3_600_000 + 60_000;
+  assert.equal((await router.complete(req())).text, "g2"); // still empty: now twelve hours
   assert.equal(anthropic?.calls.length, 2);
-  clock.t += 31 * 60_000;
+  clock.t += 6 * 3_600_000;
   assert.equal((await router.complete(req())).text, "g3"); // not asked again yet
   assert.equal(anthropic?.calls.length, 2);
-  clock.t += 2 * 3_600_000;
+  clock.t += 6 * 3_600_000;
   assert.equal((await router.complete(req())).text, "claude");
 });

@@ -208,19 +208,26 @@ const OSM_KINDS: Record<string, string> = {
 /** Overpass asks programs to say who they are. */
 export const OSM_UA = "IMPEX/0.1 (Saunders Wholesale store finder; saunderswholesale.com)";
 
-/** Named, unbranded (independent) stores of those kinds within 15 km that list a website or an email. */
+/**
+ * Named stores of those kinds in a box about 15 km around the centre. One statement over a bounding box: the
+ * public servers time out (502/504) on a union of four around: filters. Brand and contact filtering is in osmStores.
+ */
 export function overpassQuery(lat: number, lon: number): string {
-  const shops = `["shop"~"^(${Object.keys(OSM_KINDS).join("|")})$"]["name"][!"brand"][!"brand:wikidata"]`;
-  const near = `(around:15000,${lat},${lon})`;
-  return `[out:json][timeout:60];(nwr${shops}["website"]${near};nwr${shops}["contact:website"]${near};nwr${shops}["email"]${near};nwr${shops}["contact:email"]${near};);out tags 300;`;
+  const dLat = 0.135;
+  const dLon = 0.135 / Math.cos((lat * Math.PI) / 180);
+  const r = (n: number) => Number(n.toFixed(4));
+  const box = `(${r(lat - dLat)},${r(lon - dLon)},${r(lat + dLat)},${r(lon + dLon)})`;
+  return `[out:json][timeout:25];nwr["shop"~"^(${Object.keys(OSM_KINDS).join("|")})$"]["name"]${box};out tags 500;`;
 }
 
 export interface OsmStore { host: string; kind: string; name: string; email?: string }
 
+/** Independent stores only: chains (brand tags) and stores with no website and no email are left out. */
 export function osmStores(json: unknown): OsmStore[] {
   const out: OsmStore[] = [];
   for (const e of ((json as { elements?: Array<{ tags?: Record<string, string> }> })?.elements ?? [])) {
     const t = e.tags ?? {};
+    if (t.brand || t["brand:wikidata"]) continue;
     const site = t.website ?? t["contact:website"] ?? "";
     const email = (t.email ?? t["contact:email"] ?? "").split(";")[0]!.trim().toLowerCase();
     let host = "";
@@ -390,6 +397,32 @@ export function salesFile(dataDir: string): string {
 }
 
 export const controlFile = (salesJson: string) => path.join(path.dirname(salesJson), "control.json");
+
+/** Each place's OpenStreetMap stores, kept 7 days, so a city that answered is not asked again. */
+export const osmCacheFile = (salesJson: string) => path.join(path.dirname(salesJson), "osm-cache.json");
+const OSM_CACHE_MS = 7 * 86_400_000;
+
+export function cachedStores(file: string, place: string, now: number): OsmStore[] | undefined {
+  try {
+    const hit = (JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, { at: number; stores: OsmStore[] }>)[place];
+    return hit && now - hit.at < OSM_CACHE_MS && Array.isArray(hit.stores) ? hit.stores : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function cacheStores(file: string, place: string, stores: OsmStore[], now: number): void {
+  let all: Record<string, { at: number; stores: OsmStore[] }> = {};
+  try {
+    all = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    // no cache yet, or a broken one: start over
+  }
+  for (const [k, v] of Object.entries(all)) if (!(now - v.at < OSM_CACHE_MS)) delete all[k];
+  all[place] = { at: now, stores };
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(all));
+}
 
 export function loadControl(file: string): SalesControl {
   try {

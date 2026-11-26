@@ -39,29 +39,55 @@ export function runProcess(
   { signal, timeoutMs, cwd, env }: { signal: AbortSignal; timeoutMs: number; cwd?: string; env?: Record<string, string> },
 ): Promise<PcExecResult> {
   return new Promise((resolve, reject) => {
-    const child = spawn(file, args, { windowsHide: true, ...(cwd ? { cwd } : {}), ...(env ? { env } : {}) });
+    const windows = process.platform === "win32";
+    // Its own process group off Windows, so a timeout can kill everything it started, not only the shell.
+    const child = spawn(file, args, { windowsHide: true, detached: !windows, ...(cwd ? { cwd } : {}), ...(env ? { env } : {}) });
     let stdout = "";
     let stderr = "";
-    let timedOut = false;
-    const stop = () => child.kill();
-    const timer = setTimeout(() => {
-      timedOut = true;
-      stop();
-    }, timeoutMs);
-    signal.addEventListener("abort", stop, { once: true });
+    let settled = false;
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
+      fn();
+    };
+    const killTree = () => {
+      const pid = child.pid;
+      if (pid === undefined) return;
+      if (windows) {
+        const tk = spawn("taskkill", ["/pid", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+        tk.on("error", () => child.kill());
+        return;
+      }
+      try {
+        process.kill(-pid, "SIGTERM");
+      } catch {
+        child.kill();
+      }
+      setTimeout(() => {
+        try {
+          process.kill(-pid, "SIGKILL");
+        } catch { /* already gone */ }
+      }, 3000).unref();
+    };
+    // Grandchildren can hold the pipes open for hours, so settle now instead of waiting for 'close'.
+    const abandon = (why: string) => {
+      if (settled) return;
+      killTree();
+      child.stdout.destroy();
+      child.stderr.destroy();
+      const out = `${stdout}${stderr ? `\n${stderr}` : ""}`.trim();
+      finish(() => reject(new Error(out ? `${why}; last output:\n${out.slice(-2048)}` : why)));
+    };
+    const onAbort = () => abandon("cancelled");
+    const timer = setTimeout(() => abandon(`timed out after ${Math.round(timeoutMs / 1000)}s`), timeoutMs);
+    signal.addEventListener("abort", onAbort, { once: true });
+    if (signal.aborted) onAbort();
     child.stdout.on("data", (c: Buffer) => { if (stdout.length < MAX_CAPTURE) stdout += c.toString("utf8"); });
     child.stderr.on("data", (c: Buffer) => { if (stderr.length < MAX_CAPTURE) stderr += c.toString("utf8"); });
-    child.on("error", (e) => {
-      clearTimeout(timer);
-      reject(e);
-    });
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", stop);
-      if (timedOut) reject(new Error(`timed out after ${Math.round(timeoutMs / 1000)}s`));
-      else if (signal.aborted) reject(new Error("cancelled"));
-      else resolve({ stdout, stderr, code });
-    });
+    child.on("error", (e) => finish(() => reject(e)));
+    child.on("close", (code) => finish(() => resolve({ stdout, stderr, code })));
   });
 }
 

@@ -41,6 +41,37 @@ const input = z
   })
   .strict();
 
+/** Spacing between searches and the wait before the POST retry; tests set them to 0. */
+export const searchTiming = { gapMs: 1500, retryDelayMs: 2000 };
+
+const BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const UNAVAILABLE = "Use fetch_url on a known site (e.g. wikipedia.org, hebcal.com) instead of searching again.";
+
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => { signal.removeEventListener("abort", onAbort); resolve(); }, ms);
+    const onAbort = () => { clearTimeout(t); reject(new Error("cancelled")); };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+// DuckDuckGo refuses bursts from datacenter IPs (HTTP 202), so searches run one at a time, spaced apart.
+let queue: Promise<unknown> = Promise.resolve();
+let lastAt = 0;
+function serialized<T>(signal: AbortSignal, fn: () => Promise<T>): Promise<T> {
+  const run = queue.then(async () => {
+    await sleep(lastAt + searchTiming.gapMs - Date.now(), signal);
+    try {
+      return await fn();
+    } finally {
+      lastAt = Date.now();
+    }
+  });
+  queue = run.catch(() => undefined);
+  return run;
+}
+
 export const webSearch: Tool<z.infer<typeof input>> = {
   name: "web_search",
   description:
@@ -50,17 +81,35 @@ export const webSearch: Tool<z.infer<typeof input>> = {
   untrustedOutput: true,
   vouchesForUrls: true,
   input,
-  async run({ query, maxResults = 5 }, ctx) {
-    const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query).replace(/%20/g, "+")}`;
-    const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(15_000)]);
-    const res = await ctx.fetch(url, { signal, headers: { "user-agent": "Mozilla/5.0 (compatible; IMPEX/0.1)" } });
-    if (res.status !== 200) throw new Error(`Search failed: HTTP ${res.status}${res.status === 202 ? " (rate-limited; try again later)" : ""}.`);
-    const results = parseDuckDuckGo(await res.text()).slice(0, maxResults);
-    // Never echo the query: it is model-written text.
-    if (results.length === 0) return { text: "No results (or the search provider is rate-limiting).", urls: [] };
-    return {
-      text: results.map((r, i) => `${i + 1}. ${r.title}\n   ${r.url}\n   ${r.snippet}`).join("\n"),
-      urls: results.map((r) => r.url),
-    };
+  run({ query, maxResults = 5 }, ctx) {
+    return serialized(ctx.signal, async () => {
+      const signal = () => AbortSignal.any([ctx.signal, AbortSignal.timeout(15_000)]);
+      const headers = { "user-agent": BROWSER_UA, "accept-language": "en-US,en;q=0.9" };
+      const q = encodeURIComponent(query).replace(/%20/g, "+");
+      let res = await ctx.fetch(`https://html.duckduckgo.com/html/?q=${q}`, { signal: signal(), headers });
+      let results = res.status === 200 ? parseDuckDuckGo(await res.text()) : [];
+      if (res.status === 202 || (res.status === 200 && results.length === 0)) {
+        // The HTML form's own POST is throttled less than the GET.
+        await sleep(searchTiming.retryDelayMs, ctx.signal);
+        res = await ctx.fetch("https://html.duckduckgo.com/html/", {
+          method: "POST",
+          signal: signal(),
+          headers: { ...headers, "content-type": "application/x-www-form-urlencoded" },
+          body: `q=${q}&b=`,
+        });
+        results = res.status === 200 ? parseDuckDuckGo(await res.text()) : [];
+      }
+      if (res.status !== 200) {
+        const why = res.status === 202 ? "DuckDuckGo is rate-limiting this server" : `DuckDuckGo answered HTTP ${res.status}`;
+        throw new Error(`Web search is unavailable right now (${why}). ${UNAVAILABLE}`);
+      }
+      results = results.slice(0, maxResults);
+      // Never echo the query: it is model-written text.
+      if (results.length === 0) return { text: `No results (or the search provider is rate-limiting). ${UNAVAILABLE}`, urls: [] };
+      return {
+        text: results.map((r, i) => `${i + 1}. ${r.title}\n   ${r.url}\n   ${r.snippet}`).join("\n"),
+        urls: results.map((r) => r.url),
+      };
+    });
   },
 };

@@ -86,6 +86,86 @@ function jsonSchema(schema: z.ZodType): Record<string, unknown> {
   return rest;
 }
 
+export const isPlainObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** Names models invent for tools that exist under another name. Only names that are registered are suggested. */
+const ALIASES: Record<string, string[]> = {
+  shell: ["server_shell", "shell"], run_command: ["server_shell", "shell"], bash: ["server_shell", "shell"], exec: ["server_shell", "shell"], terminal: ["server_shell", "shell"],
+  read: ["read_code", "read_file"], read_file: ["read_code", "read_file"], open_file: ["read_code", "read_file"],
+  search: ["web_search", "code_search"], google: ["web_search"], grep: ["code_search"],
+  self_check: ["claude_fix", "self_check"], self_info: ["self_status", "self_info"],
+};
+
+export function levenshtein(a: string, b: string): number {
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j]! + 1, cur[j - 1]! + 1, prev[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[b.length]!;
+}
+
+/** Up to three registered names close to one the model made up: aliases, then substrings, then small typos. */
+export function suggest(name: string, known: string[], max = 3): string[] {
+  const n = name.toLowerCase();
+  const out: string[] = [];
+  const push = (x: string) => {
+    if (x !== name && known.includes(x) && !out.includes(x)) out.push(x);
+  };
+  for (const a of Object.hasOwn(ALIASES, n) ? ALIASES[n]! : []) push(a); // not "constructor" from the prototype
+  if (n.length >= 3) for (const k of known) if (k.includes(n) || n.includes(k)) push(k);
+  const close = known.map((k) => ({ k, d: levenshtein(n, k) })).filter((x) => x.d <= Math.min(3, Math.floor(n.length / 2))).sort((x, y) => x.d - y.d);
+  for (const { k } of close) push(k);
+  return out.slice(0, max);
+}
+
+const SAFE = Number.MAX_SAFE_INTEGER;
+
+/** One round of repair for a read-only tool: clamp numbers to their bounds, drop keys the schema does not know. */
+function repair(input: Record<string, unknown>, issues: z.core.$ZodIssue[], notes: string[]): Record<string, unknown> | undefined {
+  const out = structuredClone(input);
+  let changed = false;
+  const parentOf = (p: PropertyKey[]): Record<string, unknown> | undefined => {
+    let o: unknown = out;
+    for (const k of p) o = isPlainObject(o) ? o[k as string] : undefined;
+    return isPlainObject(o) ? o : undefined;
+  };
+  for (const i of issues) {
+    if (i.code === "unrecognized_keys") {
+      const o = parentOf(i.path);
+      if (!o) continue;
+      for (const k of i.keys) delete o[k];
+      notes.push(`ignored unknown keys: ${i.keys.join(", ")}`);
+      changed = true;
+    } else if ((i.code === "too_big" || i.code === "too_small") && i.origin === "number" && i.inclusive !== false && i.path.length) {
+      const o = parentOf(i.path.slice(0, -1));
+      const key = i.path.at(-1) as string;
+      const bound = Number(i.code === "too_big" ? i.maximum : i.minimum);
+      if (!o || typeof o[key] !== "number" || !Number.isFinite(bound)) continue;
+      notes.push(`${i.path.join(".")} ${o[key]} was out of range, used ${bound}`);
+      o[key] = bound;
+      changed = true;
+    }
+  }
+  return changed ? out : undefined;
+}
+
+/** "command (string, required), timeout_s (integer 1-1800)": what the next try should look like. */
+function describeInput(schema: Record<string, unknown>): string {
+  const props = schema.properties;
+  if (!isPlainObject(props)) return "";
+  const required = new Set(Array.isArray(schema.required) ? (schema.required as string[]) : []);
+  return Object.entries(props).map(([k, v]) => {
+    const p = isPlainObject(v) ? v : {};
+    const type = Array.isArray(p.enum) ? `one of ${p.enum.slice(0, 8).map((x) => JSON.stringify(x)).join("|")}` : typeof p.type === "string" ? p.type : Array.isArray(p.type) ? p.type.join("|") : "any";
+    const min = typeof p.minimum === "number" && Math.abs(p.minimum) < SAFE ? p.minimum : undefined;
+    const max = typeof p.maximum === "number" && Math.abs(p.maximum) < SAFE ? p.maximum : undefined;
+    const range = min !== undefined || max !== undefined ? ` ${min ?? ""}-${max ?? ""}` : "";
+    return `${k} (${type}${range}${required.has(k) ? ", required" : ""})`;
+  }).join(", ");
+}
+
 // Tools are stored type-erased; each validates its own input with its zod schema before running.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function createToolRegistry(tools: Tool<any>[]): ToolRegistry {
@@ -105,13 +185,42 @@ export function createToolRegistry(tools: Tool<any>[]): ToolRegistry {
   }
   add(tools);
 
-  function parse(call: ToolCall): { ok: true; tool: Tool; data: unknown } | { ok: false; error: string } {
+  function unknownTool(name: string): string {
+    const groupNote = (n: string) => {
+      const g = map.get(n)?.group;
+      return g ? ` (in the ${g} group: call load_tools with group "${g}" first if it is not in your tool list)` : "";
+    };
+    const pc = map.has("pc_do") ? " Tools that exist only on the Windows PC run through pc_do." : "";
+    const names = suggest(name, [...map.keys()]);
+    if (!names.length) return `Unknown tool: ${name}. Use only tools from your tool list.${pc}`;
+    return `Unknown tool: ${name}. Did you mean: ${names.map((n) => n + groupNote(n)).join(", ")}? Use only tools from your tool list.${pc}`;
+  }
+
+  function parse(call: ToolCall): { ok: true; tool: Tool; data: unknown; note?: string } | { ok: false; error: string } {
     const tool = map.get(call.name);
-    if (!tool) return { ok: false, error: `Unknown tool: ${call.name}` };
-    const parsed = tool.input.safeParse(call.input);
-    if (parsed.success) return { ok: true, tool, data: parsed.data };
+    if (!tool) return { ok: false, error: unknownTool(call.name) };
+    let input = call.input;
+    // Weaker models often send the arguments as a JSON string instead of an object.
+    if (typeof input === "string") {
+      try {
+        const v: unknown = JSON.parse(input);
+        if (isPlainObject(v)) input = v;
+      } catch { /* left as is: the schema error below says what is wrong */ }
+    }
+    let parsed = tool.input.safeParse(input);
+    const notes: string[] = [];
+    // Repair near misses only where it cannot change what an action does: never strip or bend
+    // the input of a tool that sends, deletes or writes (dropping email_send.bcc would change the email).
+    for (let round = 0; !parsed.success && tool.risk === "read_only" && isPlainObject(input) && round < 3; round++) {
+      const fixed = repair(input, parsed.error.issues, notes);
+      if (!fixed) break;
+      input = fixed;
+      parsed = tool.input.safeParse(input);
+    }
+    if (parsed.success) return { ok: true, tool, data: parsed.data, ...(notes.length ? { note: `(${notes.join("; ")})` } : {}) };
     const issues = parsed.error.issues.map((i) => `${i.path.join(".") || "(input)"}: ${i.message}`).join("; ");
-    return { ok: false, error: `Invalid input for ${tool.name}: ${issues}` };
+    const accepted = describeInput(tool.jsonSchema ?? jsonSchema(tool.input));
+    return { ok: false, error: `Invalid input for ${tool.name}: ${issues}${accepted ? `. Accepted: ${accepted}` : ""}` };
   }
 
   const descriptions = new Map<string, string>();
@@ -148,10 +257,11 @@ export function createToolRegistry(tools: Tool<any>[]): ToolRegistry {
       if (!p.ok) return { text: p.error, isError: true };
       const { tool, data } = p;
       const parsed = { data };
+      const noted = (text: string) => (p.note ? `${text}\n${p.note}` : text);
       try {
         const out = await tool.run(parsed.data, ctx);
-        if (typeof out === "string") return { text: truncate(out), isError: false };
-        return { text: truncate(out.text), isError: false, ...(out.urls ? { urls: out.urls } : {}), ...(out.images?.length ? { images: out.images } : {}) };
+        if (typeof out === "string") return { text: noted(truncate(out)), isError: false };
+        return { text: noted(truncate(out.text)), isError: false, ...(out.urls ? { urls: out.urls } : {}), ...(out.images?.length ? { images: out.images } : {}) };
       } catch (e) {
         return { text: `Tool ${tool.name} failed: ${e instanceof Error ? e.message : String(e)}`, isError: true };
       }

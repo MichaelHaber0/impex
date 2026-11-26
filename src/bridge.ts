@@ -87,10 +87,22 @@ export function editsOwnCode(command: string): boolean {
 }
 
 export function serverShellTool(): Tool<any> {
-  const input = z.object({
+  // Free models often send the arguments as a JSON string, or call the command "cmd"; both are read as meant.
+  const input = z.preprocess((v) => {
+    if (typeof v === "string") {
+      try {
+        v = JSON.parse(v);
+      } catch { /* the schema error says what is wrong */ }
+    }
+    if (v && typeof v === "object" && !Array.isArray(v) && "cmd" in v && !("command" in v)) {
+      const { cmd, ...rest } = v as Record<string, unknown>;
+      return { ...rest, command: cmd };
+    }
+    return v;
+  }, z.object({
     command: z.string().min(1).max(40_000).describe("A bash command for the Oracle server (Ubuntu). IMPEX lives in ~/impex."),
-    timeout_s: z.number().int().min(1).max(1800).optional().describe("Default 300. IMPEX's full test suite takes about 5 minutes here."),
-  }).strict();
+    timeout_s: z.number().int().min(1).max(1800).optional().describe("Time limit in SECONDS, not milliseconds (120 means 2 minutes). Default 300; at most 1800. IMPEX's full test suite takes about 5 minutes here."),
+  }).strict());
   return {
     name: "server_shell",
     description: "Run a command on IMPEX's own cloud server (Ubuntu, always on): check its health, logs, disk, services, install tools. IMPEX lives in ~/impex. Never print or send secrets from .env. It does not edit IMPEX's own code (src/, test/): for that use claude_fix / tell_claude here (Claude makes, tests and restarts it), or edit_code with self_check on the PC.",

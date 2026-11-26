@@ -38,7 +38,10 @@ test("email_search passes the Gmail query and lists results with ids", async () 
   await run("email_search", { query: "x", max: 3 });
   assert.deepEqual(calls.search[1], ["x", 3]);
   assert.match((await run("email_search", { query: "nothing" })).text, /No messages match/);
-  assert.equal((await run("email_search", { query: "x", max: 50 })).isError, true);
+  // An out-of-range max on a read-only tool is clamped, not refused.
+  const clamped = await run("email_search", { query: "x", max: 50 });
+  assert.equal(clamped.isError, false, clamped.text);
+  assert.ok((calls.search.at(-1)?.[1] as number) < 50);
 });
 
 test("email_read shows headers, attachments and the text", async () => {

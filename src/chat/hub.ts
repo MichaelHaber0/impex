@@ -8,6 +8,7 @@ import type { App } from "../app.ts";
 import { formatError } from "../cli/commands.ts";
 import type { ApprovalRequest } from "../orchestrator.ts";
 import { approvalQuestion, isYes } from "../shared/approval.ts";
+import { runFromChat } from "../scheduler/origin.ts";
 
 export interface ChatHubOptions<K extends string | number> {
   /** Sends one message; the hub splits long text first (`maxLength`). */
@@ -29,6 +30,17 @@ export interface ChatHubOptions<K extends string | number> {
   progressEveryMs?: number;
   /** Operating instructions specific to this chat channel. */
   taskInstructions?: string;
+  /** Put an emoji reaction on one of Michael's messages (a reply's [react:EMOJI] marker). */
+  react?: (chat: K, messageId: number, emoji: string) => Promise<void>;
+}
+
+const REACT_MARK = /[*_]{0,2}\[react:([^\]]{1,8})\][*_]{0,2}/g;
+
+/** A reply's [react:EMOJI] marker (anywhere, also inside * or _ markup) and the text without any marker. */
+export function takeReaction(text: string): { emoji?: string; text: string } {
+  const emoji = [...text.matchAll(REACT_MARK)][0]?.[1]?.trim();
+  const rest = text.replace(REACT_MARK, "").replace(/[ \t]{2,}/g, " ").trim();
+  return emoji ? { emoji, text: rest } : { text: rest };
 }
 
 /** What came with a message besides its text. */
@@ -66,8 +78,10 @@ export function filesIn(text: string, exists: (p: string) => boolean = fs.exists
 }
 
 export interface ChatHub<K extends string | number> {
-  /** A message from an allowed chat. */
-  onMessage(chat: K, text: string, attachments?: Attachments): void;
+  /** A message from an allowed chat; `messageId` lets IMPEX react to it. */
+  onMessage(chat: K, text: string, attachments?: Attachments, messageId?: number): void;
+  /** Michael reacted to a message: told to IMPEX with his next message in this chat, e.g. '[Michael reacted 👍 to: "..."]'. */
+  noteReaction(chat: K, line: string): void;
   send(chat: K, text: string): Promise<void>;
   askApproval(chat: K, req: ApprovalRequest, signal?: AbortSignal): Promise<boolean>;
   /** Resolves when every chat's queue is done. */
@@ -144,9 +158,11 @@ export function buildTodaySummary(data: TodayData, now: number = Date.now()): st
   return `Today, ${day}\n\n${sections.join("\n\n")}`;
 }
 
-interface Item { text: string; attachments?: Attachments; /** Runs alongside the main task, in a session of its own. */ side?: boolean }
+interface Item { text: string; attachments?: Attachments; /** Runs alongside the main task, in a session of its own. */ side?: boolean; messageId?: number }
 interface ChatState {
   inbox: Item[];
+  /** Michael's reactions not yet shown to IMPEX. */
+  reactions: string[];
   /** Stops the task now running (/stop). */
   abort: AbortController | undefined;
   waiter: ((text: string) => void) | undefined;
@@ -186,12 +202,13 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
   const chats = new Map<K, ChatState>();
   const stateOf = (chat: K): ChatState => {
     let s = chats.get(chat);
-    if (!s) chats.set(chat, (s = { inbox: [], abort: undefined, waiter: undefined, running: undefined, approvals: Promise.resolve(), side: new Set() }));
+    if (!s) chats.set(chat, (s = { inbox: [], reactions: [], abort: undefined, waiter: undefined, running: undefined, approvals: Promise.resolve(), side: new Set() }));
     return s;
   };
 
   const send = async (chat: K, text: string) => {
-    text = text.replace(/^\s*\[react:[^\]]{1,8}\]\s*/, "");
+    text = takeReaction(text).text;
+    if (!text) return;
     for (const part of splitMessage(text, opts.maxLength)) {
       try {
         await opts.sendOne(chat, part);
@@ -269,8 +286,10 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     if (cmd === "/automations" || cmd === "/schedules") {
       const jobs = app.schedule.list();
       const { describeRepeat } = await import("../scheduler/store.ts");
-      const lines = jobs.map((j) => `• ${j.objective.split(/\n|(?<=[.:])\s/)[0]!.slice(0, 60)}: ${describeRepeat(j)}, next ${new Date(j.nextRunAt).toLocaleString("en-US", { weekday: "short", hour: "numeric", minute: "2-digit" })}`);
-      const auto = globalThis.process.env.IMPEX_PUBLIC_URL && app.googleToken && globalThis.process.env.IMPEX_MEETING_ALERTS !== "off" ? ["• Meeting heads-up: 15 min before each calendar event"] : [];
+      const { localWhen, localZone } = await import("../scheduler/time.ts");
+      const zone = localZone(); // the server runs on UTC; Michael reads his own time
+      const lines = jobs.map((j) => `• ${(j.message ?? j.objective).split(/\n|(?<=[.:])\s/)[0]!.slice(0, 60)}: ${describeRepeat(j)}, next ${localWhen(Date.parse(j.nextRunAt), zone)}`);
+      const auto = globalThis.process.env.IMPEX_PUBLIC_URL && app.googleToken && globalThis.process.env.IMPEX_MEETING_ALERTS === "on" ? ["• Meeting heads-up: 15 min before each calendar event"] : [];
       return send(chat, [...lines, ...auto].length ? `What I keep up with:\n${[...lines, ...auto].join("\n")}\n\nAsk me to add, change or cancel any of these.` : "No automations yet. Tell me what to do and when, like \"every weekday at 8am, list my unread emails\".");
     }
     if (cmd === "/chats") {
@@ -333,18 +352,28 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     taskSignal.addEventListener("abort", onAbort, { once: true });
     if (taskSignal.aborted) onAbort();
     const files = attachments?.files?.length ? `\n\n(Michael sent ${attachments.files.length === 1 ? "a file" : "files"}, saved at: ${attachments.files.join(", ")})` : "";
+    const reacted = item.side ? "" : state.reactions.splice(0).join("\n");
     try {
-      const handling = app.orchestrator.handle(session, (text || (attachments?.images?.length ? "(a picture)" : "(a file)")) + files, {
+      const run = () => app.orchestrator.handle(session, (reacted ? `${reacted}\n\n` : "") + (text || (attachments?.images?.length ? "(a picture)" : "(a file)")) + files, {
         signal: taskSignal,
         ...(opts.taskInstructions ? { systemHint: opts.taskInstructions } : {}),
         approve: (req) => askApproval(chat, req, taskSignal),
         ...(attachments?.images?.length ? { images: attachments.images } : {}),
       });
+      // Tools see which chat asked (a reminder set here is sent back here).
+      const handling = typeof chat === "number" ? runFromChat({ channel: opts.name, chatId: chat }, run) : run();
       const reply = await Promise.race([handling, aborted]);
       const notices = reply.notices.map((n) => `! ${n}`).join("\n");
-      const body = [reply.text, notices].filter(Boolean).join("\n\n") || "(no reply)";
+      const { emoji, text: said } = takeReaction(reply.text);
+      let reactedOk = false;
+      if (emoji && opts.react && item.messageId !== undefined) {
+        try { await opts.react(chat, item.messageId, emoji); reactedOk = true; }
+        catch (e) { logErr("react_failed", e); }
+      }
+      // A reply that is only a reaction sends nothing more; if the reaction could not be set, the emoji is sent instead.
+      const body = [said || (emoji && !reactedOk ? emoji : ""), notices].filter(Boolean).join("\n\n") || (emoji ? "" : "(no reply)");
       // Answers to messages handled at the same time say which message they answer.
-      await send(chat, item.side ? `↪ "${text.length > 50 ? `${text.slice(0, 50)}…` : text}"\n\n${body}` : body);
+      if (body) await send(chat, item.side ? `↪ "${text.length > 50 ? `${text.slice(0, 50)}…` : text}"\n\n${body}` : body);
       if (opts.sendFile) {
         const sources = [reply.text, ...reply.steps.filter((step) => step.ok).map((step) => step.output)].join("\n");
         for (const f of filesIn(sources)) {
@@ -369,7 +398,11 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
   return {
     send,
     askApproval,
-    onMessage(chat, text, attachments) {
+    noteReaction(chat, line) {
+      const state = stateOf(chat);
+      state.reactions = [...state.reactions, line].slice(-5);
+    },
+    onMessage(chat, text, attachments, messageId) {
       const state = stateOf(chat);
       if (text.trim().toLowerCase() === "/stop") {
         state.inbox.length = 0;
@@ -381,12 +414,12 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
         return;
       }
       if (state.waiter && !attachments) return state.waiter(text); // answer to the approval question just asked
-      state.inbox.push({ text, ...(attachments ? { attachments } : {}) });
+      state.inbox.push({ text, ...(attachments ? { attachments } : {}), ...(messageId !== undefined ? { messageId } : {}) });
       // Busy with another task: a new request starts right away alongside it (up to MAX_SIDE), instead of waiting.
       // Commands and attachments keep the queue; so does everything once MAX_SIDE side tasks are running.
       if (state.running && !text.trim().startsWith("/") && !attachments && state.side.size < MAX_SIDE && !opts.signal.aborted) {
         state.inbox.pop();
-        const item: Item = { text, side: true };
+        const item: Item = { text, side: true, ...(messageId !== undefined ? { messageId } : {}) };
         void process(chat, item).catch((e) => logErr("task_failed", e));
         return;
       }

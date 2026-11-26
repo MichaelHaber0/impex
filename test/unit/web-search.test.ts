@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseDuckDuckGo, webSearch } from "../../src/tools/builtin/web-search.ts";
+import { parseDuckDuckGo, searchTiming, webSearch } from "../../src/tools/builtin/web-search.ts";
+
+searchTiming.gapMs = 0;
+searchTiming.retryDelayMs = 0;
 
 const HTML = `
 <div class="result results_links results_links_deep web-result">
@@ -54,4 +57,49 @@ test("web_search vouches only for parsed result URLs, never for text (e.g. the e
   assert.deepEqual(r.urls ?? [], []);
   const some = await webSearch.run({ query: "node" }, ctx(HTML));
   assert.deepEqual(typeof some === "string" ? [] : some.urls, ["https://nodejs.org/en/blog/release/v24.0.0", "https://versionlog.com/nodejs/24/"]);
+});
+
+test("web_search retries a 202 exactly once, as the HTML form's POST with a browser User-Agent", async () => {
+  const calls: { url: string; init?: RequestInit }[] = [];
+  const fetch = (async (u: string | URL | Request, init?: RequestInit) => {
+    calls.push({ url: String(u), ...(init ? { init } : {}) });
+    return calls.length === 1 ? new Response("", { status: 202 }) : new Response(HTML, { status: 200 });
+  }) as typeof globalThis.fetch;
+  const res = await webSearch.run({ query: "node 24" }, { signal: new AbortController().signal, now: Date.now, fetch });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1]!.url, "https://html.duckduckgo.com/html/");
+  assert.equal(calls[1]!.init?.method, "POST");
+  assert.equal(calls[1]!.init?.body, "q=node+24&b=");
+  const h = calls[1]!.init?.headers as Record<string, string>;
+  assert.equal(h["content-type"], "application/x-www-form-urlencoded");
+  assert.match(h["user-agent"] ?? "", /Mozilla\/5\.0 \(Windows/);
+  assert.deepEqual(typeof res === "string" ? [] : res.urls, ["https://nodejs.org/en/blog/release/v24.0.0", "https://versionlog.com/nodejs/24/"]);
+});
+
+test("web_search gives up after one retry and points to fetch_url", async () => {
+  const seen: string[] = [];
+  await assert.rejects(webSearch.run({ query: "x" }, ctx("", 202, seen)), /rate-limiting this server\). Use fetch_url/);
+  assert.equal(seen.length, 2);
+});
+
+test("web_search runs calls one at a time, spaced apart", async () => {
+  searchTiming.gapMs = 150;
+  try {
+    let active = 0;
+    let most = 0;
+    const starts: number[] = [];
+    const fetch = (async () => {
+      starts.push(Date.now());
+      most = Math.max(most, ++active);
+      await new Promise((r) => setTimeout(r, 20));
+      active--;
+      return new Response(HTML, { status: 200 });
+    }) as typeof globalThis.fetch;
+    const c = { signal: new AbortController().signal, now: Date.now, fetch };
+    await Promise.all([webSearch.run({ query: "a" }, c), webSearch.run({ query: "b" }, c)]);
+    assert.equal(most, 1);
+    assert.ok(starts[1]! - starts[0]! >= 140, `second call started ${starts[1]! - starts[0]!} ms after the first`);
+  } finally {
+    searchTiming.gapMs = 0;
+  }
 });

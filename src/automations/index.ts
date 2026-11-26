@@ -2,7 +2,7 @@
 // cost nothing and never get stuck behind a busy model.
 // - Meeting heads-up: 15 minutes before an event on Michael's Google Calendar, a notification on his phone.
 //   Only on the always-on server (IMPEX_PUBLIC_URL set), so two copies of IMPEX never tell him twice.
-//   IMPEX_MEETING_ALERTS=off turns it off; IMPEX_MEETING_LEAD_MIN changes the 15 minutes.
+//   Michael removed calendar reminders (2026-11-25): IMPEX_MEETING_ALERTS=on brings it back; IMPEX_MEETING_LEAD_MIN changes the 15 minutes.
 // - Log upkeep: data/log.jsonl is cut back to its newest part when it grows past 20 MB.
 import fs from "node:fs";
 import path from "node:path";
@@ -67,11 +67,13 @@ export function startAutomations(app: App): void {
   timers.push(setInterval(upkeep, 6 * 3_600_000));
 
   const primary = Boolean(process.env.IMPEX_PUBLIC_URL?.trim());
-  if (primary && app.googleToken && process.env.IMPEX_MEETING_ALERTS === "on") {
+  const stateFile = path.join(app.config.dataDir, "automations.json");
+  let state: { announced: Record<string, string> } = { announced: {} };
+  try { state = { announced: {}, ...JSON.parse(fs.readFileSync(stateFile, "utf8")) }; } catch { /* first run */ }
+  // Calendar "Starting soon" reminders are off: Michael removed them (2026-11-25). IMPEX_MEETING_ALERTS=on brings them back.
+  const meetingAlerts = process.env.IMPEX_MEETING_ALERTS === "on";
+  if (primary && app.googleToken && meetingAlerts) {
     const lead = Number(process.env.IMPEX_MEETING_LEAD_MIN) || 15;
-    const stateFile = path.join(app.config.dataDir, "automations.json");
-    let state: { announced: Record<string, string> } = { announced: {} };
-    try { state = { announced: {}, ...JSON.parse(fs.readFileSync(stateFile, "utf8")) }; } catch { /* first run */ }
     const token = app.googleToken;
     const check = async () => {
       try {
@@ -91,15 +93,16 @@ export function startAutomations(app: App): void {
     };
     void check();
     timers.push(setInterval(() => void check(), 60_000));
-    // Important mail becomes a banner (ADR-0059); IMPEX_EMAIL_ALERTS=off turns it off.
-    if (process.env.IMPEX_EMAIL_ALERTS !== "off") {
-      const st = state as { announced: Record<string, string>; seen?: Record<string, string> };
-      st.seen ??= {};
-      const stop = startEmailWatch(app, st as { seen: Record<string, string> }, () => { try { fs.writeFileSync(stateFile, JSON.stringify(state, null, 2)); } catch { /* next time */ } });
-      app.onClose(stop);
-    }
-    app.logger.info("automations_started", { meetingAlerts: true, leadMin: lead, emailAlerts: process.env.IMPEX_EMAIL_ALERTS !== "off" });
   }
+  // Important mail becomes a banner (ADR-0059); IMPEX_EMAIL_ALERTS=off turns it off. Independent of the calendar.
+  const emailAlerts = primary && Boolean(app.googleToken) && process.env.IMPEX_EMAIL_ALERTS !== "off";
+  if (emailAlerts) {
+    const st = state as { announced: Record<string, string>; seen?: Record<string, string> };
+    st.seen ??= {};
+    const stop = startEmailWatch(app, st as { seen: Record<string, string> }, () => { try { fs.writeFileSync(stateFile, JSON.stringify(state, null, 2)); } catch { /* next time */ } });
+    app.onClose(stop);
+  }
+  if (primary) app.logger.info("automations_started", { meetingAlerts: meetingAlerts && Boolean(app.googleToken), emailAlerts });
   // The daily health check (ADR-0070): a message only when something needs attention.
   if (process.env.IMPEX_HEALTH !== "off") app.onClose(startHealth(app));
   // The Saunders Wholesale outreach (ADR-0064): only on the server, only when switched on.

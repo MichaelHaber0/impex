@@ -4,7 +4,8 @@ import { computeCost, type UsageTracker } from "./usage.ts";
 import type { Logger } from "../shared/logger.ts";
 import type { Registry } from "./registry.ts";
 import { isFree } from "./catalog.ts";
-import { createLedger, type Ledger } from "./limits.ts";
+import { createLedger, parseRateMessage, type Ledger } from "./limits.ts";
+import { SLIM_BELOW, slimTools } from "./providers/fit.ts";
 import type { Effort } from "../config/index.ts";
 import type { Attempt, CatalogEntry, ChatMessage, ModelRequest, ModelResponse, ProviderId } from "./types.ts";
 
@@ -96,6 +97,22 @@ const MAX_DETAIL = 300;
 /** Model families with a good record on software work: dedicated coding models first of all, then the large general ones. */
 export const CODE_FAMILIES = /coder|codestral|devstral|deepseek|gpt-oss-120b|kimi|glm-|qwen3\.\d+-(\d{3}|[3-9]\d)b|claude/i;
 const HUNG_REST_MS = 180_000;
+const DAY_MS = 86_400_000;
+/** A model its provider answered 404 for stays out this long, across restarts and rediscoveries. */
+const NOT_SERVED_MS = 7 * DAY_MS;
+const NOT_SERVED = "CONFIG 404";
+const OUT_OF_CREDIT = "out of credit";
+/** A paid account out of credit: 6 hours, doubling each time in a row, at most a day. */
+const creditRestMs = (n: number) => Math.min(DAY_MS, 6 * 3_600_000 * 2 ** (n - 1));
+/** The least output a free model is given: reasoning models spend a small cap on thinking and write nothing (seen live). */
+const FREE_MIN_OUTPUT = 4_096;
+const CUT_OFF = "cut off at max_tokens with no reply";
+/** The 413 wording of Groq and others: "... (TPM): Limit 8000, Used 500, Requested 12304". */
+const TOO_LARGE_SAID = /Limit:?\s*(\d[\d,]*)\s*,\s*(?:Used:?\s*\d[\d,]*\s*,\s*)?Requested:?\s*(\d[\d,]*)/i;
+
+/** A refusal's words without what differs between models, so two models' refusals of one request compare equal. */
+const sameRefusal = (message: string, model: string) =>
+  message.split(model).join("").replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\b(?:req|chatcmpl)[-_][\w-]+/gi, "").trim();
 
 export const IMAGE_OMITTED = "[A picture was attached here, but the model answering cannot see images.]";
 
@@ -134,9 +151,10 @@ export function createRouter(opts: RouterOptions): Router {
   // A model the provider no longer serves (404) is dropped by itself; the provider's other models go on (ADR-0028).
   const modelOff = new Map<string, ErrorKind>();
   const strikes = new Map<string, number>(); // overloaded answers in a row, per model
-  const streaks = new Map<string, { kind: ErrorKind; n: number }>(); // the same failure in a row, per model
+  const streaks = new Map<string, { kind: ErrorKind; n: number; reqId?: number }>(); // the same failure in a row, per model
   const recent = new Map<string, boolean[]>(); // the last outcomes per model (true = answered)
-  const speed = new Map<string, number>(); // how long each model takes to answer, smoothed (ms)
+  const speed = new Map<string, number>(); // how long each model takes to answer, smoothed over its answers (ms)
+  const timeouts = new Map<string, boolean[]>(); // the last 5 tries per model (true = timed out)
   if (opts.speedFile) {
     try { for (const [k, v] of Object.entries(JSON.parse(fs.readFileSync(opts.speedFile, "utf8")) as Record<string, number>)) speed.set(k, v); } catch { /* first run */ }
   }
@@ -154,16 +172,25 @@ export function createRouter(opts: RouterOptions): Router {
     BAD_OUTPUT: [0, 30, 120],
     BILLING: [0, 120, 360], // the first time: the usual half hour; then longer
   };
-  function outcome(e: CatalogEntry, ok: boolean, kind?: ErrorKind): void {
+  /** `reqId`: for BAD_REQUEST, the request it was; one request refused again does not lengthen the streak. */
+  function outcome(e: CatalogEntry, ok: boolean, kind?: ErrorKind, reqId?: number): void {
     const k = key(e);
-    const r = recent.get(k) ?? [];
-    r.push(ok);
-    if (r.length > 10) r.shift();
-    recent.set(k, r);
+    const t = timeouts.get(k) ?? [];
+    t.push(kind === "TIMEOUT");
+    if (t.length > 5) t.shift();
+    timeouts.set(k, t);
+    // A 400 is more often the request's fault than the model's: it does not make the model look unreliable.
+    if (kind !== "BAD_REQUEST") {
+      const r = recent.get(k) ?? [];
+      r.push(ok);
+      if (r.length > 10) r.shift();
+      recent.set(k, r);
+    }
     if (ok || !kind) return void streaks.delete(k);
     const st = streaks.get(k);
-    const n = st && st.kind === kind ? st.n + 1 : 1;
-    streaks.set(k, { kind, n });
+    const again = kind === "BAD_REQUEST" && st?.kind === kind && reqId !== undefined && st.reqId === reqId;
+    const n = st && st.kind === kind ? (again ? st.n : st.n + 1) : 1;
+    streaks.set(k, { kind, n, ...(reqId !== undefined ? { reqId } : {}) });
     const steps = BENCH[kind];
     const minutes = steps ? steps[Math.min(n, steps.length) - 1]! : 0;
     if (minutes > 0) {
@@ -179,19 +206,58 @@ export function createRouter(opts: RouterOptions): Router {
     return Boolean(r && r.length >= 4 && r.filter(Boolean).length / r.length < 0.5);
   };
   const key = (e: CatalogEntry) => `${e.provider}/${e.id}`;
-  const offWhy = (e: CatalogEntry): ErrorKind | undefined => state(e.provider).disabled ?? modelOff.get(key(e));
+  const offWhy = (e: CatalogEntry): ErrorKind | undefined =>
+    state(e.provider).disabled ?? modelOff.get(key(e)) ?? (ledger.held(key(e))?.why === NOT_SERVED ? "CONFIG" : undefined);
+  /** A paid provider whose account is out of credit (kept across restarts); a request for that provider alone still asks it. */
+  const broke = (e: CatalogEntry, req?: ModelRequest) => (!isFree(e) && req?.onlyProvider !== e.provider ? ledger.held(e.provider) : undefined);
   const sizes = new WeakMap<object, number>();
   const sizeOf = (req: ModelRequest): number => {
     let n = sizes.get(req);
     if (n === undefined) sizes.set(req, (n = requestChars(req)));
     return n;
   };
-  /** What this request would weigh for this model once fitted to it, in characters and in the model's tokens. */
-  function weight(e: CatalogEntry, req: ModelRequest): { chars: number; tokens: number; budget: number | undefined } {
+  const fixedSizes = new WeakMap<object, { slim?: number; full?: number }>();
+  /** The part of a request no fitting can shrink: the prompt, the tool list as the model gets it, and Michael's newest turn. */
+  const fixedOf = (req: ModelRequest, slim: boolean): number => {
+    const known = fixedSizes.get(req) ?? {};
+    const slot = slim ? "slim" : "full";
+    let n = known[slot];
+    if (n === undefined) {
+      const tools = req.tools?.length ? JSON.stringify(slim ? slimTools(req.tools) : req.tools).length : 0;
+      const last = req.messages.findLast((m) => m.role === "user" && !m.internal);
+      const turn = last ? last.text.length + JSON.stringify(last.toolCalls ?? "").length : 0;
+      n = known[slot] = req.system.length + tools + Math.max(2_000, turn);
+      fixedSizes.set(req, known);
+    }
+    return n;
+  };
+  /**
+   * What this request would weigh for this model once fitted to it, in characters and in the model's tokens. Never
+   * less than its fixed part (`floor`): a budget smaller than that is not what the model would receive (seen live:
+   * Groq was offered turns far over its allowance and refused each one).
+   */
+  function weight(e: CatalogEntry, req: ModelRequest): { chars: number; floor: number; tokens: number; budget: number | undefined } {
     const budget = ledger.budgetChars(key(e));
-    const chars = Math.min(sizeOf(req), budget ?? opts.registry.get(e.provider).maxRequestChars ?? Infinity);
-    return { chars, tokens: ledger.estimate(key(e), chars), budget };
+    const cap = budget ?? opts.registry.get(e.provider).maxRequestChars ?? Infinity;
+    const total = sizeOf(req);
+    const floor = Math.min(total, fixedOf(req, cap < SLIM_BELOW));
+    const chars = Math.max(Math.min(total, cap), floor);
+    return { chars, floor, tokens: ledger.estimate(key(e), chars), budget };
   }
+  interface PerRequest {
+    id: number;
+    /** Free models that refused this request as a bad request, and how things stood for them before. */
+    refused: Array<{ key: string; why: string; streak: { kind: ErrorKind; n: number; reqId?: number } | undefined; cooldown: { until: number; hard: boolean } | undefined }>;
+    /** A reply that was cut off before any text: given back only when no model does better. */
+    cutOff?: ModelResponse;
+  }
+  let requestIds = 0;
+  const perRequest = new WeakMap<object, PerRequest>();
+  const forRequest = (req: ModelRequest): PerRequest => {
+    let p = perRequest.get(req);
+    if (!p) perRequest.set(req, (p = { id: ++requestIds, refused: [] }));
+    return p;
+  };
   /**
    * When this candidate may be tried again: the latest of its provider's cooldown, its own, and the moment its
    * allowance has room for `tokens` (the ledger). An allowance is the provider's own word, so that wait is never cut short.
@@ -230,14 +296,20 @@ export function createRouter(opts: RouterOptions): Router {
     const effort = isFree(entry) ? (req.effort ?? opts.effort?.()) : (opts.effort?.() ?? req.effort);
     const w = weight(entry, req);
     safely("ledger", () => ledger.begin(k, w.tokens));
+    // A free model's output costs nothing, so a small cap only cuts reasoning models off mid-thought. Not where the
+    // allowance is a few thousand tokens a minute (Groq), which a big cap would use up by itself.
+    const tpm = ledger.limitsOf(k).tpm;
+    const least = isFree(entry) && !(tpm !== undefined && tpm < 20_000) ? FREE_MIN_OUTPUT : 0;
+    const maxTokens = Math.min(entry.maxOutputTokens, Math.max(req.maxTokens, least));
+    const system = maxTokens > req.maxTokens ? `${req.system}\n\nKeep your reply within about ${req.maxTokens} tokens.` : req.system;
 
     let result;
     try {
       result = await opts.registry.get(entry.provider).complete({
         model: entry,
-        system: req.system,
+        system,
         messages: entry.vision ? req.messages : withoutImages(req.messages),
-        maxTokens: Math.min(req.maxTokens, entry.maxOutputTokens),
+        maxTokens,
         signal,
         ...(req.tools ? { tools: req.tools } : {}),
         ...(effort ? { effort } : {}),
@@ -254,12 +326,19 @@ export function createRouter(opts: RouterOptions): Router {
         }),
       );
       const action = routerAction(err.kind);
-      if (err.kind !== "CANCELLED" && !req.signal?.aborted) safely("health", () => outcome(entry, false, err.kind));
+      // Too big says nothing about the model, and a bad request is counted below, once it is clear whose fault it was.
+      if (err.kind !== "CANCELLED" && err.kind !== "TOO_LARGE" && err.kind !== "BAD_REQUEST" && !req.signal?.aborted) safely("health", () => outcome(entry, false, err.kind));
       if (err.kind === "TOO_LARGE") {
-        // Too big for this model only: it sits out a minute so the wait below turns to the models that can take it,
-        // and its next request is fitted smaller.
-        safely("ledger", () => ledger.tooLarge(k, w.chars));
-        modelCooldowns.set(k, { until: now() + 60_000, hard: true });
+        // Too big for this model only: its next request is fitted smaller (never below what cannot shrink), and what
+        // the refusal says of its allowance is learned, so a request it can never take is skipped up front.
+        const said = TOO_LARGE_SAID.exec(err.message);
+        const meter = parseRateMessage(err.message).meter;
+        safely("ledger", () => ledger.tooLarge(k, err.sentChars ?? w.chars, {
+          floor: w.floor,
+          ...(said ? { limit: Number(said[1]!.replace(/,/g, "")), requested: Number(said[2]!.replace(/,/g, "")), meter: meter === "tpd" ? "tpd" : "tpm" } : {}),
+        }));
+        // Nothing learned: a short pause, so the same model is not sent the same request again at once.
+        if (!said) modelCooldowns.set(k, { until: now() + 60_000, hard: false });
         return null;
       }
       if (action === "cooldown") {
@@ -273,7 +352,6 @@ export function createRouter(opts: RouterOptions): Router {
           ms = rest.ms;
           modelCooldowns.set(k, { until: now() + ms, hard: rest.hard });
         } else if (err.kind === "TIMEOUT") {
-          safely("speed", () => { speed.set(k, Math.max(speed.get(k) ?? 0, 30_000)); saveSpeed(); });
           // A model that hung is left alone for a few minutes; its provider's other models are fine and are
           // tried next (seen live on an open endpoint, ADR-0028).
           ms = HUNG_REST_MS;
@@ -286,8 +364,11 @@ export function createRouter(opts: RouterOptions): Router {
           ms = Math.min(ms * 2 ** (n - 1), 300_000);
           modelCooldowns.set(k, { until: now() + ms, hard: false });
         } else if (err.kind === "BILLING" && listCandidates().filter((c) => c.provider === entry.provider).length > 1) {
+          if (!isFree(entry)) safely("ledger", () => void ledger.hold(entry.provider, OUT_OF_CREDIT, creditRestMs));
           modelCooldowns.set(k, { until: now() + ms, hard: true }); // the provider's other (free) models go on
         } else {
+          // An empty paid account is kept in the ledger, so a restart does not ask it again at once.
+          if (err.kind === "BILLING" && !isFree(entry)) safely("ledger", () => void ledger.hold(entry.provider, OUT_OF_CREDIT, creditRestMs));
           s.cooldownUntil = now() + ms;
           s.hardCooldown = err.kind === "BILLING"; // an empty account is not worth an early retry
         }
@@ -296,13 +377,33 @@ export function createRouter(opts: RouterOptions): Router {
       }
       if (action === "next") return null;
       if (err.kind === "BAD_REQUEST" && isFree(entry)) {
-        modelCooldowns.set(k, { until: now() + 60_000, hard: false });
+        const mine = forRequest(req);
+        const why = sameRefusal(err.message, entry.id);
+        if (mine.refused.some((r) => r.why === why && r.key !== k)) {
+          // Two models refused this request in the same words: the request is at fault (a broken message in its
+          // history), not the models. Nobody is benched for it, and the caller gets the error to repair the request.
+          for (const r of mine.refused) {
+            if (r.streak) streaks.set(r.key, r.streak);
+            else streaks.delete(r.key);
+            if (r.cooldown) modelCooldowns.set(r.key, r.cooldown);
+            else modelCooldowns.delete(r.key);
+          }
+          safely("log", () => logger.warn("model_request_rejected", { provider: entry.provider, model: entry.id, models: mine.refused.length + 1, detail }));
+          err.attempts = attempts;
+          throw err;
+        }
+        mine.refused.push({ key: k, why, streak: streaks.get(k), cooldown: modelCooldowns.get(k) });
+        if (!req.signal?.aborted) safely("health", () => outcome(entry, false, err.kind, mine.id));
+        const cur = modelCooldowns.get(k);
+        if (!cur || cur.until < now() + 60_000) modelCooldowns.set(k, { until: now() + 60_000, hard: false });
         return null;
       }
       if (action === "disable") {
-        // A wrong key ends the provider; a model it does not serve (any more) ends that model only.
-        if (err.kind === "CONFIG" && err.status === 404) modelOff.set(k, err.kind);
-        else s.disabled = err.kind;
+        // A wrong key ends the provider; a model it does not serve (any more) ends that model only, for a week.
+        if (err.kind === "CONFIG" && err.status === 404) {
+          modelOff.set(k, err.kind);
+          safely("ledger", () => void ledger.hold(k, NOT_SERVED, NOT_SERVED_MS));
+        } else s.disabled = err.kind;
         safely("log", () => logger.warn("provider_disabled", { provider: entry.provider, model: entry.id, reason: err.kind }));
         return null;
       }
@@ -310,10 +411,22 @@ export function createRouter(opts: RouterOptions): Router {
       throw err;
     }
 
+    if (isFree(entry) && result.stopReason === "max_tokens" && !result.toolCalls?.length && result.text.trim().length < 20) {
+      // It thought until the cap and said nothing: a slip on this turn, not a broken model. The next model is asked,
+      // nobody is benched, and this reply is given back only when nobody does better.
+      const latency = now() - start;
+      const t = result.tokens;
+      safely("ledger", () => ledger.settled(k, { tokens: t.input + t.output + t.cacheRead + t.cacheWrite, ...(result.rate ? { rate: result.rate } : {}) }));
+      attempts.push({ ...base, outcome: "failed", errorKind: "BAD_OUTPUT", detail: CUT_OFF, latencyMs: latency });
+      safely("log", () => logger.warn("model_attempt_failed", { provider: entry.provider, model: entry.id, kind: "BAD_OUTPUT", detail: CUT_OFF, output: t.output }));
+      forRequest(req).cutOff ??= { ...result, provider: entry.provider, costUsd: 0, priceEstimated: false, latencyMs: latency, attempts: [] };
+      return null;
+    }
     s.cooldownUntil = 0;
     s.hardCooldown = false;
     modelCooldowns.delete(k);
     strikes.delete(k);
+    if (!isFree(entry)) safely("ledger", () => ledger.release(entry.provider));
     safely("health", () => outcome(entry, true));
     safely("speed", () => { const prev = speed.get(k); speed.set(k, prev === undefined ? now() - start : prev * 0.7 + (now() - start) * 0.3); saveSpeed(); });
     const t = result.tokens;
@@ -338,7 +451,9 @@ export function createRouter(opts: RouterOptions): Router {
     safely("usage record", () => usage.record(response, req.sessionId));
     safely("log", () => {
       for (const w of result.warnings ?? []) logger.warn("adapter_warning", { provider: entry.provider, detail: w });
-      if (attempts.length > 0) logger.warn("model_fallback", { from: attempts[0]?.provider, to: entry.provider, model: result.model });
+      // Only a real failure is a fallback; models passed over (resting, out of credit) are not.
+      const failedFirst = attempts.find((a) => a.outcome === "failed");
+      if (failedFirst) logger.warn("model_fallback", { from: failedFirst.provider, fromModel: failedFirst.model, to: entry.provider, model: result.model });
       logger.info("model_call", {
         provider: entry.provider, model: result.model, stopReason: result.stopReason,
         tokens: result.tokens, costUsd: response.costUsd, latencyMs,
@@ -372,7 +487,7 @@ export function createRouter(opts: RouterOptions): Router {
       const which = req.onlyProvider ? `Provider "${req.onlyProvider}" is not enabled.` : "No model provider is enabled.";
       throw new ModelError("NO_PROVIDER", which);
     }
-    const usable = hold ? free : candidates;
+    const usable = (hold ? free : candidates).filter((c) => !broke(c, req));
     const coolFor = (c: CatalogEntry) => cool(c, weight(c, req).tokens);
     // Usage-based switching (ADR-0031): a model this request would take past the switching point is tried after
     // the ones with more room. It is still there when they cannot answer, so no allowance is ever lost.
@@ -391,7 +506,15 @@ export function createRouter(opts: RouterOptions): Router {
     const reorder = (hot.size && hot.size < candidates.length) || req.task === "code";
     const score = (c: CatalogEntry) => (req.task === "code" && isFree(c) ? (opts.codeScore?.(key(c)) ?? 0) : 0);
     const sorted = reorder ? [...candidates].sort((a, b) => rank(a) * 2 + coder(a) - (rank(b) * 2 + coder(b)) || score(b) - score(a)) : candidates;
-    let order = [...sorted.filter((c) => !unreliable(c)), ...sorted.filter((c) => unreliable(c))];
+    // A free model that is known to be slow (its answers take longer than the quick limit, or it timed out on 2 of
+    // its last 5 tries) goes after the others, for every request: it rarely beats the limit and only burns it.
+    const slowModel = (c: CatalogEntry) => {
+      if (!isFree(c)) return false;
+      const ms = speed.get(key(c));
+      return (opts.quickTimeoutMs !== undefined && ms !== undefined && ms > opts.quickTimeoutMs) || (timeouts.get(key(c)) ?? []).filter(Boolean).length >= 2;
+    };
+    const tier = (c: CatalogEntry) => (unreliable(c) ? 2 : 0) + (slowModel(c) ? 1 : 0);
+    let order = [...sorted].sort((a, b) => tier(a) - tier(b));
     // A spoken answer: among the free, reliable models, the quickest go first (unknown ones in the middle).
     if (req.fast) {
       const ms = (c: CatalogEntry) => speed.get(key(c)) ?? 3_000;
@@ -401,11 +524,22 @@ export function createRouter(opts: RouterOptions): Router {
     /** The answer came from a model further down because one before it is being saved: say so, once. */
     const noteSwitch = (r: ModelResponse, entry: CatalogEntry): ModelResponse => {
       if (hot.has(key(entry))) return r;
-      const passed = candidates.slice(0, candidates.indexOf(entry)).find((c) => hot.has(key(c)) && !offWhy(c) && !(hold && !isFree(c)) && cool(c).until <= now());
+      const passed = candidates.slice(0, candidates.indexOf(entry)).find((c) => hot.has(key(c)) && !offWhy(c) && !broke(c, req) && !(hold && !isFree(c)) && cool(c).until <= now());
       if (!passed) return r;
       const p = hot.get(key(passed))!;
       safely("log", () => logger.info("model_switch", { from: key(passed), to: key(entry), used: Math.round(p.at * 100), window: p.window }));
       return { ...r, switched: `Switched to ${entry.provider}/${r.model}: this request would take ${passed.provider}/${passed.id} to ${Math.round(p.at * 100)}% of its ${p.window} allowance.` };
+    };
+
+    /**
+     * The short limit for one attempt. A big prompt legitimately takes longer to read (about 10-15 s for 35k tokens
+     * on NVIDIA, seen live), so above 30k tokens it grows by half a second per thousand.
+     */
+    const quickFor = (c: CatalogEntry): number | undefined => {
+      if (!opts.quickTimeoutMs) return undefined;
+      const base = req.fast ? Math.min(8_000, opts.quickTimeoutMs) : opts.quickTimeoutMs;
+      const tokens = weight(c, req).tokens;
+      return tokens > 30_000 ? base + Math.round(tokens / 2) : base;
     };
 
     const attempts: Attempt[] = [];
@@ -414,6 +548,11 @@ export function createRouter(opts: RouterOptions): Router {
       const base = { provider: entry.provider, model: entry.id } as const;
       if (hold && !isFree(entry)) {
         attempts.push({ ...base, outcome: "skipped", detail: hold, latencyMs: 0 });
+        continue;
+      }
+      const credit = broke(entry, req);
+      if (credit) {
+        attempts.push({ ...base, outcome: "skipped", detail: `${credit.why} (asked again in ${Math.ceil((credit.untilMs - now()) / 60_000)} min)`, latencyMs: 0 });
         continue;
       }
       const off = offWhy(entry);
@@ -429,20 +568,22 @@ export function createRouter(opts: RouterOptions): Router {
       }
       // Another model that could answer right now? Then this one gets the short limit and no second try.
       const others = order.slice(order.indexOf(entry) + 1).some((c) => usable.includes(c) && !offWhy(c) && coolFor(c).until <= now());
-      const quick = opts.quickTimeoutMs && others ? (req.fast ? Math.min(8_000, opts.quickTimeoutMs) : opts.quickTimeoutMs) : undefined;
+      const quick = others ? quickFor(entry) : undefined;
       let r = await attempt(entry, req, attempts, quick);
       const failed = () => attempts.at(-1)?.errorKind ?? "UNKNOWN";
       if (!r && failed() === "TIMEOUT" && (quick || entry.timeoutMs)) slow.push(entry);
-      for (let n = 0; !r && n < retry.attempts && RETRYABLE.has(failed()) && (!others || !isFree(entry) || failed() === "BAD_OUTPUT" || failed() === "NETWORK"); n++) {
+      // A reply cut off before any text goes to the next model, not to the same one again.
+      for (let n = 0; !r && n < retry.attempts && RETRYABLE.has(failed()) && attempts.at(-1)?.detail !== CUT_OFF && (!others || !isFree(entry) || failed() === "BAD_OUTPUT" || failed() === "NETWORK"); n++) {
         await sleep(retry.delayMs * (n + 1), req.signal);
         r = await attempt(entry, req, attempts, quick);
       }
       if (r) return noteSwitch(r, entry);
       if (slow.length >= 2) break; // two models too slow in a row: more likely a long answer than two broken models
     }
-    // Every model asked was too slow under the short limit: ask the first once more with the full time.
+    // Every model asked was too slow under the short limit: ask the one that has answered fastest before once more, with the full time.
     if (slow.length && !req.signal?.aborted) {
-      const r = await attempt(slow[0]!, req, attempts, "full");
+      const past = (c: CatalogEntry) => speed.get(key(c)) ?? Number.MAX_SAFE_INTEGER;
+      const r = await attempt([...slow].sort((a, b) => past(a) - past(b))[0]!, req, attempts, "full");
       if (r) return r;
     }
 
@@ -467,15 +608,20 @@ export function createRouter(opts: RouterOptions): Router {
     // (the ledger's guess, a hung model's pause), and a refusal costs about a second, so before any wait every
     // resting model not yet asked in this request gets one try, the one due back soonest first.
     if (!req.signal?.aborted) {
-      const asked = new Set(attempts.filter((a) => a.outcome === "failed").map((a) => `${a.provider}/${a.model}`));
+      const failedHere = attempts.filter((a) => a.outcome === "failed");
+      const asked = new Set(failedHere.map((a) => `${a.provider}/${a.model}`));
+      // A model refused only for size, that has learned its allowance and can take this request fitted smaller now,
+      // gets that smaller request once (it has no cooldown that the wait below would turn to).
+      const refit = (c: CatalogEntry) =>
+        failedHere.filter((a) => `${a.provider}/${a.model}` === key(c)).every((a) => a.errorKind === "TOO_LARGE") && coolFor(c).until <= now();
       const resting = usable
         // A provider's own "come back at" (Retry-After, a used-up allowance) and an empty account are facts, not guesses.
-        .filter((c) => !offWhy(c) && !(hold && !isFree(c)) && !asked.has(key(c)) && !coolFor(c).hard && state(c.provider).cooldownUntil <= now())
+        .filter((c) => !offWhy(c) && !(hold && !isFree(c)) && (!asked.has(key(c)) || refit(c)) && !coolFor(c).hard && state(c.provider).cooldownUntil <= now())
         .sort((a, b) => coolFor(a).until - coolFor(b).until)
         .slice(0, 20);
       for (const c of resting) {
         if (req.signal?.aborted) break;
-        const r = await attempt(c, req, attempts, opts.quickTimeoutMs);
+        const r = await attempt(c, req, attempts, quickFor(c));
         if (r) return noteSwitch(r, c);
       }
     }
@@ -498,11 +644,14 @@ export function createRouter(opts: RouterOptions): Router {
       const r = await attempt(nextFree, req, attempts);
       if (r) return r;
       const kind = attempts[before]?.errorKind;
-      if (kind === "BAD_OUTPUT") {
+      if (kind === "BAD_OUTPUT" && attempts[before]?.detail !== CUT_OFF) {
         const again = await attempt(nextFree, req, attempts); // the model slipped: one more go while it is free
         if (again) return again;
       } else if (kind !== "RATE_LIMIT" && kind !== "TOO_LARGE" && kind !== "TIMEOUT" && kind !== "SERVER" && kind !== "OVERLOADED" && kind !== "NETWORK" && kind !== "BAD_REQUEST") break; // a failure waiting will not fix
     }
+    // Nobody did better than a reply cut off before its text: that is still an answer the caller can act on.
+    const cutOff = forRequest(req).cutOff;
+    if (cutOff) return { ...cutOff, attempts: [...attempts] };
     const back = soonestMs !== undefined && Number.isFinite(soonestMs) && soonestMs > 0
       ? ` Every model is at its limit; the first is free again in about ${soonestMs < 90_000 ? `${Math.ceil(soonestMs / 1000)} seconds` : `${Math.ceil(soonestMs / 60_000)} minutes`}.`
       : "";
@@ -540,12 +689,13 @@ export function createRouter(opts: RouterOptions): Router {
       if (!opts.registry.has(c.provider) || seen.has(key(c))) continue;
       seen.add(key(c));
       const off = offWhy(c);
-      const until = cool(c).until;
+      const credit = broke(c);
+      const until = Math.max(cool(c).until, credit?.untilMs ?? 0);
       out.push({
         provider: c.provider, model: c.id, free: isFree(c), vision: Boolean(c.vision),
         state: off ? "off" : until > now() ? "resting" : "ready",
         readyInMs: off || until <= now() ? 0 : until - now(),
-        ...(off ? { reason: off === "AUTH" ? "its key was refused" : off === "CONFIG" ? "the provider does not serve it" : off } : {}),
+        ...(off ? { reason: off === "AUTH" ? "its key was refused" : off === "CONFIG" ? "the provider does not serve it" : off } : credit ? { reason: credit.why } : {}),
         usage: ledger.usage(key(c)),
         saving: switchAt < 1 && peak(ledger.usage(key(c))).at >= switchAt,
         next: false,

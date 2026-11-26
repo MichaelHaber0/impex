@@ -9,6 +9,7 @@ import { runDueJobs } from "../../src/scheduler/runner.ts";
 import { checkTool } from "../../src/governor.ts";
 import { testApp } from "./helpers.ts";
 
+process.env.IMPEX_TIMEZONE = "America/New_York"; // results are shown in Michael's zone
 const file = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "impex-sched-")), "schedule.json");
 const T0 = Date.parse("2026-11-09T06:00:00Z");
 const ctx = { signal: new AbortController().signal, now: () => T0, fetch: globalThis.fetch };
@@ -47,7 +48,7 @@ test("schedule_task asks first (reversible, not granted) and validates the time"
   const [schedule, list, cancel] = scheduleTools(s);
   assert.equal(checkTool(schedule!, new Set()).decision, "ask");
   const out = String(await schedule!.run({ objective: "Check the weather in Tel Aviv", at: "2026-11-09T08:00:00Z", repeat: "daily" } as never, ctx));
-  assert.match(out, /Scheduled \[j_[0-9a-f]+\] daily from 2026-11-09T08:00:00.000Z: Check the weather in Tel Aviv/);
+  assert.match(out, /Scheduled \[j_[0-9a-f]+\] daily from .*\(2026-11-09T03:00:00-05:00, in 2 h 0 min\): Check the weather in Tel Aviv/);
   await assert.rejects(schedule!.run({ objective: "x", at: "tomorrow-ish" } as never, ctx), /time/i);
   await assert.rejects(schedule!.run({ objective: "x", at: "2020-01-01T00:00:00Z" } as never, ctx), /past/);
   assert.match(String(await list!.run({} as never, ctx)), /Check the weather/);

@@ -170,8 +170,12 @@ export interface Ledger {
   settled(key: string, r: { tokens: number; promptTokens?: number; chars?: number; rate?: RateInfo }): void;
   /** The attempt was refused for its rate limit: how long the model rests. */
   limited(key: string, r: { retryAfterMs?: number; message?: string; rate?: RateInfo }): Rest;
-  /** The request was too big for the model (413): fit the next one smaller. */
-  tooLarge(key: string, chars: number): void;
+  /**
+   * The request was too big for the model (413): fit the next one smaller, but never below `floor` (the part of a
+   * request that cannot shrink). What the refusal said ("Limit 8000, Requested 12304") is learned as that allowance,
+   * and `requested` against `chars` as how this model counts tokens.
+   */
+  tooLarge(key: string, chars: number, said?: { floor?: number; limit?: number; meter?: Meter; requested?: number }): void;
   /**
    * How much of this model's allowance is used, 0..1, for its minute and its day, counting a request of
    * `tokens` tokens that is about to be sent. A window with no known limit is left out.
@@ -181,6 +185,16 @@ export interface Ledger {
   estimate(key: string, chars: number): number;
   /** The most a request to this model should weigh, when anything is known about it. */
   budgetChars(key: string): number | undefined;
+  /** What is known of this model's allowance. */
+  limitsOf(key: string): Limits;
+  /**
+   * Keep `key` (a model, or a provider's name) out until a time, across restarts: out of credit, no longer served.
+   * `ms` may depend on how many times in a row it was held. Returns that count.
+   */
+  hold(key: string, why: string, ms: number | ((n: number) => number)): number;
+  /** The hold on `key` while it lasts. */
+  held(key: string): { why: string; untilMs: number; n: number } | undefined;
+  release(key: string): void;
   snapshot(): ModelUsage[];
 }
 
@@ -214,19 +228,25 @@ const MAX_REST_MS = DAY_MS;
 const MINUTE_BACKOFF_MS = 30_000;
 const DAY_PROBE_MS = 3_600_000; // out for the day and nobody said until when: look again in an hour
 const SHARE = 0.7; // of a model's tokens per minute one request may take, so the next step need not wait a full minute
+// A smaller stored maxChars came from the old 413 ratchet, which went down to 4,000 for good (seen live on Groq): ignored at load.
+const MIN_STORED_MAX_CHARS = 12_000;
 
 export function createLedger(opts: LedgerOptions = {}): Ledger {
   const now = opts.now ?? Date.now;
   const states = new Map<string, State>();
+  const holds = new Map<string, { why: string; untilMs: number; n: number }>();
 
   if (opts.file) {
     try {
-      const data = JSON.parse(fs.readFileSync(opts.file, "utf8")) as { models?: Record<string, Partial<State>> };
+      const data = JSON.parse(fs.readFileSync(opts.file, "utf8")) as { models?: Record<string, Partial<State>>; holds?: Record<string, { why?: unknown; untilMs?: unknown; n?: unknown }> };
+      for (const [key, h] of Object.entries(data.holds ?? {})) {
+        if (typeof h?.why === "string" && Number(h.untilMs) > 0) holds.set(key, { why: h.why, untilMs: Number(h.untilMs), n: Number(h.n) || 1 });
+      }
       for (const [key, s] of Object.entries(data.models ?? {})) {
         states.set(key, {
           limits: { ...(opts.defaults?.(key)?.limits ?? {}), ...(s.limits ?? {}) },
           charsPerToken: Number(s.charsPerToken) > 0 ? Number(s.charsPerToken) : 3.5,
-          ...(typeof s.maxChars === "number" ? { maxChars: s.maxChars } : {}),
+          ...(typeof s.maxChars === "number" && s.maxChars >= MIN_STORED_MAX_CHARS ? { maxChars: s.maxChars } : {}),
           ...(s.strict ? { strict: true } : {}),
           day: { start: Number(s.day?.start) || 0, requests: Number(s.day?.requests) || 0, tokens: Number(s.day?.tokens) || 0 },
           restUntil: Number(s.restUntil) || 0,
@@ -252,7 +272,7 @@ export function createLedger(opts: LedgerOptions = {}): Ledger {
     try {
       fs.mkdirSync(path.dirname(opts.file), { recursive: true });
       const tmp = `${opts.file}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify({ version: 1, models }, null, 1), "utf8");
+      fs.writeFileSync(tmp, JSON.stringify({ version: 1, models, ...(holds.size ? { holds: Object.fromEntries(holds) } : {}) }, null, 1), "utf8");
       fs.renameSync(tmp, opts.file);
     } catch {
       // Bookkeeping must never stop a model call.
@@ -373,6 +393,8 @@ export function createLedger(opts: LedgerOptions = {}): Ledger {
         const ratio = Math.min(6, Math.max(1.5, r.chars / r.promptTokens));
         s.charsPerToken = s.calls === 0 ? ratio : s.charsPerToken * 0.7 + ratio * 0.3;
       }
+      // A bigger request than the 413 ceiling went through: the ceiling was wrong (or the allowance grew).
+      if (r.chars && s.maxChars !== undefined && r.chars > s.maxChars) delete s.maxChars;
       s.calls += 1;
       s.streak = 0;
       s.restUntil = 0;
@@ -414,10 +436,36 @@ export function createLedger(opts: LedgerOptions = {}): Ledger {
       save();
       return { ms, hard, window };
     },
-    tooLarge(key, chars) {
+    tooLarge(key, chars, said = {}) {
       const s = get(key);
-      s.maxChars = Math.max(4_000, Math.floor(Math.min(s.maxChars ?? Infinity, chars) * 0.8));
+      // A request refused for its size used none of the allowance.
+      const last = s.events.at(-1);
+      if (last) {
+        s.day.tokens = Math.max(0, s.day.tokens - last.tokens);
+        last.tokens = 0;
+      }
+      if (said.limit && said.limit > 0) s.limits[said.meter ?? "tpm"] = said.limit;
+      if (said.requested && said.requested >= 200 && chars > 0) {
+        const ratio = Math.min(6, Math.max(1.5, chars / said.requested));
+        s.charsPerToken = s.calls === 0 ? ratio : (s.charsPerToken + ratio) / 2;
+      }
+      s.maxChars = Math.max(4_000, Math.ceil(said.floor ?? 0), Math.floor(Math.min(s.maxChars ?? Infinity, chars) * 0.8));
       save();
+    },
+    limitsOf: (key) => ({ ...get(key).limits }),
+    hold(key, why, ms) {
+      const prev = holds.get(key);
+      const n = (prev?.n ?? 0) + 1;
+      holds.set(key, { why, untilMs: now() + (typeof ms === "function" ? ms(n) : ms), n });
+      save();
+      return n;
+    },
+    held(key) {
+      const h = holds.get(key);
+      return h && h.untilMs > now() ? { ...h } : undefined;
+    },
+    release(key) {
+      if (holds.delete(key)) save();
     },
     estimate: (key, chars) => Math.ceil(chars / get(key).charsPerToken),
     budgetChars(key) {

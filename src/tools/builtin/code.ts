@@ -271,7 +271,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     pattern: z.string().min(1).max(300).describe("Text or a regular expression."),
     path: z.string().max(500).optional().describe("Folder or file to search. Default: IMPEX's own folder."),
     glob: z.string().max(120).optional().describe('Only these files, e.g. "*.ts" or "src/**/*.py".'),
-    context: z.number().int().min(0).max(5).optional().describe("Lines shown around each match. Default 0."),
+    context: z.number().int().min(0).max(20).optional().describe("Lines shown around each match. Default 0."),
     max_results: z.number().int().min(1).max(100).optional().describe("Default 40."),
     ignore_case: z.boolean().optional(),
     files_only: z.boolean().optional().describe("List only the files that match."),

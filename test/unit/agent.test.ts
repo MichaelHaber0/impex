@@ -89,7 +89,7 @@ test("step limit auto-continues, then stops with status 'limit' after the extens
   const { opts } = setup({ anthropic: budget.map((n) => loop) }, { limits: { maxSteps: 2, maxTimeMs: 10_000, maxCostUsd: 1 } });
   const r = await runTask(opts, history, "loop forever");
   assert.equal(r.record.status, "limit");
-  assert.equal(r.record.modelCalls, 2 * (AUTO_CONTINUE_MAX + 1));
+  assert.equal(r.record.modelCalls, 2 * (AUTO_CONTINUE_MAX + 1) + 1); // + the final report call (it came back empty here)
   assert.equal(r.record.autoContinues, AUTO_CONTINUE_MAX);
   assert.match(r.text, /step limit \(6\)/);
 });

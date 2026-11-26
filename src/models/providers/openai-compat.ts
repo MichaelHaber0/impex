@@ -4,6 +4,7 @@
 import { parseRetryAfter, ProviderFailure } from "../errors.ts";
 import type { AdapterRequest, AdapterResult, ChatMessage, ProviderAdapter, ProviderId, StopReason, ToolCall } from "../types.ts";
 import { fitToBudget } from "./fit.ts";
+import { parseToolArgs, toolArguments } from "./tool-args.ts";
 import { parseRateHeaders } from "../limits.ts";
 
 export interface OpenAiCompatOptions {
@@ -45,7 +46,7 @@ export function toWire(system: string, messages: ChatMessage[], gemini = false):
       out.push(m.toolCalls?.length
         ? {
             role: "assistant", content: m.text || null,
-            tool_calls: m.toolCalls.map((c) => ({ id: c.id, type: "function" as const, function: { name: c.name, arguments: typeof c.input === "string" ? c.input : JSON.stringify(c.input ?? {}) }, ...(gemini ? { extra_content: (c.extra as object | undefined) ?? { google: { thought_signature: "skip_thought_signature_validator" } } } : {}) })),
+            tool_calls: m.toolCalls.map((c) => ({ id: c.id, type: "function" as const, function: { name: c.name, arguments: toolArguments(c.input) }, ...(gemini ? { extra_content: (c.extra as object | undefined) ?? { google: { thought_signature: "skip_thought_signature_validator" } } } : {}) })),
           }
         : { role: "assistant", content: m.text });
     } else {
@@ -53,15 +54,6 @@ export function toWire(system: string, messages: ChatMessage[], gemini = false):
     }
   }
   return out;
-}
-
-function parseArgs(raw: unknown): unknown {
-  if (typeof raw !== "string") return raw ?? {}; // some servers (Ollama) send an object already
-  try {
-    return JSON.parse(raw || "{}");
-  } catch {
-    return raw; // invalid JSON: the tool layer rejects it and tells the model
-  }
 }
 
 interface WireResponse {
@@ -141,6 +133,7 @@ export class OpenAiCompatProvider implements ProviderAdapter {
       const retryAfterMs = parseRetryAfter(res.headers, Date.now());
       throw new ProviderFailure(message, {
         status,
+        sentChars: fitted.chars,
         ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
         ...(rate ? { rate } : {}),
         ...(status === 402 || (status !== 429 && OUT_OF_CREDIT.test(`${code} ${message}`)) ? { billing: true } : {}),
@@ -152,7 +145,7 @@ export class OpenAiCompatProvider implements ProviderAdapter {
     const text = typeof content === "string" ? content : Array.isArray(content) ? content.map((p) => p.text ?? "").join("") : "";
     const toolCalls: ToolCall[] = (choice?.message?.tool_calls ?? [])
       .filter((c) => c.function?.name)
-      .map((c, i) => ({ id: c.id || `call_${Date.now().toString(36)}_${i}`, name: c.function!.name!, input: parseArgs(c.function!.arguments), ...(c.extra_content ? { extra: c.extra_content } : {}) }));
+      .map((c, i) => ({ id: c.id || `call_${Date.now().toString(36)}_${i}`, name: c.function!.name!, input: parseToolArgs(c.function!.arguments), ...(c.extra_content ? { extra: c.extra_content } : {}) }));
     const finish = String(choice?.finish_reason ?? "stop");
     const stopReason: StopReason = toolCalls.length ? "tool_use" : STOP[finish] ?? "end";
     const cached = data.usage?.prompt_tokens_details?.cached_tokens ?? 0;

@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 // Shared start-up for the long-running entry points (agent, telegram, email, whatsapp, serve):
 // load config, build the app, work out which interfaces are configured, start them, stop on Ctrl+C.
@@ -241,16 +242,68 @@ function nightlyTests(a: App): void {
   schedule();
 }
 
+/** Whether `pid` is a running IMPEX (a node process); on Linux a recycled pid of something else does not count. */
+function impexAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EPERM";
+  }
+  if (process.platform !== "linux") return true;
+  try { return /node/i.test(fs.readFileSync(`/proc/${pid}/cmdline`, "utf8")); } catch { return true; }
+}
+
+/**
+ * One IMPEX per data folder (2026-11-25: a second copy, started by IMPEX itself, split the Telegram chats and
+ * wiped saved reminders). Takes data/impex.lock, replacing one left by a process that is gone; returns its release.
+ */
+export function takeLock(dataDir: string, pid: number = process.pid): () => void {
+  fs.mkdirSync(dataDir, { recursive: true });
+  const file = path.join(dataDir, "impex.lock");
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const fd = fs.openSync(file, "wx");
+      fs.writeSync(fd, JSON.stringify({ pid, startedAt: new Date().toISOString() }));
+      fs.closeSync(fd);
+      break;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST" || attempt > 0) throw e;
+      let held: number | undefined;
+      let since = NaN;
+      try {
+        const data = JSON.parse(fs.readFileSync(file, "utf8")) as { pid?: unknown; startedAt?: unknown };
+        held = Number(data.pid);
+        since = typeof data.startedAt === "string" ? Date.parse(data.startedAt) : NaN;
+      } catch { /* unreadable: stale */ }
+      // A lock from before this machine booted is stale whatever runs under its pid now: a shutdown ends IMPEX
+      // without its exit handler, and Windows soon gives that pid to another program.
+      const beforeBoot = since < Date.now() - os.uptime() * 1000 - 5_000;
+      if (held && Number.isSafeInteger(held) && held !== pid && !beforeBoot && impexAlive(held)) {
+        throw new ConfigError(`IMPEX is already running (pid ${held}); use self_restart or /restart instead of starting another copy.`);
+      }
+      fs.rmSync(file, { force: true });
+    }
+  }
+  return () => {
+    try {
+      if ((JSON.parse(fs.readFileSync(file, "utf8")) as { pid?: unknown }).pid === pid) fs.rmSync(file, { force: true });
+    } catch { /* already gone */ }
+  };
+}
+
 /** Run the configured interfaces (or just `only`) until Ctrl+C. Sets the exit code on a fatal error. */
 export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (app: App) => void } = {}): Promise<void> {
   loadEnvFile(".env");
   loadStoredKeys();
   let app: App | undefined;
+  let release: (() => void) | undefined;
   const ac = new AbortController();
   process.once("SIGINT", () => ac.abort());
   process.once("SIGTERM", () => ac.abort()); // how a container host or service manager asks us to stop
   try {
     const config = loadConfig(process.env);
+    release = takeLock(config.dataDir);
+    process.once("exit", release); // also when a restart ends the process with process.exit
     app = createApp(config);
     const a = app;
     const warn = (line: string) => console.error(`! ${line}`);
@@ -322,5 +375,6 @@ export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (
   } finally {
     ac.abort(); // stop anything that did start
     app?.close();
+    release?.();
   }
 }
