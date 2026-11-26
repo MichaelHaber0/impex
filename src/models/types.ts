@@ -83,8 +83,9 @@ export interface ModelRequest {
   sessionId: string;
   signal?: AbortSignal; // user cancellation
   onlyProvider?: ProviderId; // CLI /use override
-  /** What the call is for. "code": the free models known to be strong at software work are tried first (ADR-0033). */
-  task?: "code";
+  /** What the call is for. "code": the free models known to be strong at software work are tried first (ADR-0033).
+   * "deepcode" (Deep code, 2026-11-26): the strongest coding models first, strength before speed. */
+  task?: "code" | "deepcode";
   /** For "code": how well each model did on past coding tasks (provider/model -> score), higher first. */
   codeScore?: (key: string) => number;
   tools?: ToolSpec[];

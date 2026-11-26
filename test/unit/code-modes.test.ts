@@ -1,0 +1,209 @@
+// Ultra code and Deep code (2026-11-26): trigger words, Deep code's finish gate and routing, the ultracode team.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { z } from "zod";
+import { codeModes, deepCodeGate, deepLimits, DEEP_CODE_PROMPT, ULTRA_CODE_PROMPT } from "../../src/brain/code-modes.ts";
+import { countVerdicts, pool, readOnlyView, ultracodeTool, ULTRACODE_TOOL_NAME } from "../../src/brain/ultracode.ts";
+import { runTask, type StepRecord, type TaskOptions } from "../../src/brain/agent.ts";
+import { createOrchestrator } from "../../src/orchestrator.ts";
+import { createToolRegistry, type Tool } from "../../src/tools/registry.ts";
+import { createRouter, STRONGEST_CODERS, CODE_FAMILIES } from "../../src/models/router.ts";
+import { createRegistry } from "../../src/models/registry.ts";
+import { createUsageTracker } from "../../src/models/usage.ts";
+import { createLogger } from "../../src/shared/logger.ts";
+import { findModel } from "../../src/models/catalog.ts";
+import { FakeProvider, type FakeStep } from "../../src/models/providers/fake.ts";
+import type { CatalogEntry } from "../../src/models/types.ts";
+
+const strong = findModel("groq", "openai/gpt-oss-120b")!;
+const coderOnly: CatalogEntry = { ...findModel("groq", "qwen/qwen3.8-27b")!, id: "qwen/qwen3.8-235b-a22b" }; // a coding family, not the strongest
+const ctx = () => ({ signal: new AbortController().signal, now: Date.now, fetch: globalThis.fetch });
+const call = (id: string, name: string, input: unknown) => ({ id, name, input });
+const step = (tool: string, output: string, input: unknown = {}, ok = true): StepRecord => ({ tool, input, ok, output, latencyMs: 1 });
+
+function rig(script: FakeStep[], candidates: CatalogEntry[] = [strong]) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-modes-"));
+  const logger = createLogger({ file: path.join(dir, "log.jsonl"), level: "debug", secrets: [] });
+  const usage = createUsageTracker({ file: path.join(dir, "usage.jsonl"), logger });
+  const groq = new FakeProvider("groq", script);
+  const router = createRouter({ candidates, registry: createRegistry([groq]), usage, logger, timeoutMs: 2000, dailyBudgetUsd: 5 });
+  return { dir, logger, groq, router, tasksFile: path.join(dir, "tasks.jsonl") };
+}
+
+// ---------------------------------------------------------------- trigger words
+test("the trigger words turn the modes on from any chat and are taken out of the message", () => {
+  assert.deepEqual(codeModes("ultracode add a dark mode"), { text: "add a dark mode", ultracode: true, deepcode: false });
+  assert.deepEqual(codeModes("Deep code: fix the login bug"), { text: "fix the login bug", ultracode: false, deepcode: true });
+  assert.deepEqual(codeModes("/deepcode /ultracode rebrand the app"), { text: "rebrand the app", ultracode: true, deepcode: true });
+  assert.deepEqual(codeModes("ultracode deepcode rebrand the email"), { text: "rebrand the email", ultracode: true, deepcode: true });
+  assert.deepEqual(codeModes("ultra-code mode, build it"), { text: "build it", ultracode: true, deepcode: false });
+  assert.deepEqual(codeModes("#deep_code refactor"), { text: "refactor", ultracode: false, deepcode: true });
+  // After the chat's own bracketed note (a reaction) the words still count.
+  const r = codeModes("[Michael reacted 👍 to: \"ok\"]\n\ndeepcode add tests");
+  assert.equal(r.deepcode, true);
+  assert.equal(r.text, "[Michael reacted 👍 to: \"ok\"]\n\nadd tests");
+  // Only at the start, as whole words.
+  for (const t of ["tell me about ultracode", "deepcoder is a model", "what is deep coding?", "ultracodex"]) assert.deepEqual(codeModes(t), { text: t, ultracode: false, deepcode: false }, t);
+  // The trigger alone carries on with the work.
+  assert.equal(codeModes("deepcode").text, "Carry on with the coding task in this conversation.");
+});
+
+// ---------------------------------------------------------------- deep code's finish gate
+test("deep code may only finish after its last code change was followed by passing checks", () => {
+  assert.deepEqual(deepCodeGate([]), { ok: true }); // a question: nothing changed
+  assert.deepEqual(deepCodeGate([step("read_code", "1: x")]), { ok: true });
+  const edited = [step("read_code", "1: x"), step("edit_code", "Edited a.ts")];
+  assert.equal(deepCodeGate(edited).ok, false);
+  assert.match(deepCodeGate(edited).why!, /nothing has run the tests/);
+  assert.equal(deepCodeGate([...edited, step("run_checks", "FAILED (exit code 1): npm test")]).ok, false);
+  assert.match(deepCodeGate([...edited, step("run_checks", "FAILED (exit code 1): npm test")]).why!, /failed/);
+  assert.deepEqual(deepCodeGate([...edited, step("run_checks", "PASSED: npm test")]), { ok: true });
+  assert.deepEqual(deepCodeGate([...edited, step("shell", "exit code 0\nok 12", { command: "npx tsc --noEmit -p ." })]), { ok: true });
+  assert.equal(deepCodeGate([...edited, step("shell", "exit code 0", { command: "dir" })]).ok, false); // not a check
+  assert.deepEqual(deepCodeGate([...edited, step("self_check", "PASSED: typecheck, 900 tests")]), { ok: true });
+  // A change after the passing check needs checking again; a failed edit is not a change.
+  assert.equal(deepCodeGate([...edited, step("run_checks", "PASSED: npm test"), step("write_code", "Wrote b.ts")]).ok, false);
+  assert.deepEqual(deepCodeGate([...edited, step("run_checks", "PASSED: npm test"), step("edit_code", "no match", {}, false)]), { ok: true });
+});
+
+test("deep code runs until done: no auto-continue cap, a long time limit, the same cost limit", () => {
+  const l = deepLimits({ maxSteps: 20, maxTimeMs: 600_000, maxCostUsd: 0.5, autoContinueMax: 25 });
+  assert.equal(l.autoContinueMax, Number.MAX_SAFE_INTEGER);
+  assert.equal(l.maxTimeMs, 3 * 60 * 60_000);
+  assert.equal(l.maxCostUsd, 0.5);
+  assert.equal(l.maxSteps, 40);
+  assert.equal(deepLimits({ maxSteps: 20, maxTimeMs: 0, maxCostUsd: 1 }).maxTimeMs, 0); // no time limit stays none
+});
+
+test("deep code: the strongest coding models first, strength before speed", async () => {
+  for (const id of ["openai/gpt-oss-120b", "qwen3-coder-480b", "DeepSeek-V4-Flash-0731", "claude-opus-5-5", "kimi-k2-instruct", "devstral-2"]) assert.ok(STRONGEST_CODERS.test(id), id);
+  for (const id of ["qwen/qwen3.8-235b-a22b", "openai/gpt-oss-20b", "gemini-3.8-flash"]) assert.equal(STRONGEST_CODERS.test(id), false, id);
+  assert.ok(CODE_FAMILIES.test(coderOnly.id));
+  const ask = (task: "code" | "deepcode") => {
+    const { router, groq } = rig([{ reply: "ok" }], [coderOnly, strong]);
+    return router.complete({ system: "s", messages: [{ role: "user", text: "fix it" }], maxTokens: 100, sessionId: "s", task }).then(() => groq.calls[0]!.model.id);
+  };
+  assert.equal(await ask("code"), coderOnly.id); // plain coding keeps the order among the coding families
+  assert.equal(await ask("deepcode"), strong.id); // deep code goes to the strongest first
+});
+
+test("a deep code task is sent back until its change is tested, then reports", async () => {
+  let edits = 0;
+  const editCode: Tool<{ path: string }> = { name: "edit_code", description: "edit", risk: "reversible", input: z.object({ path: z.string() }).strict(), run: async () => (edits++, "Edited a.ts") };
+  const runChecks: Tool<{ kind?: string }> = { name: "run_checks", description: "checks", risk: "read_only", input: z.object({ kind: z.string().optional() }).strict(), run: async () => "PASSED: npm test" };
+  const { router, groq, logger, tasksFile } = rig([
+    { reply: "", stopReason: "tool_use", toolCalls: [call("t1", "edit_code", { path: "a.ts" })] },
+    { reply: "Done, I fixed it." }, // claims done without testing: the gate sends it back
+    { reply: "", stopReason: "tool_use", toolCalls: [call("t2", "run_checks", { kind: "test" })] },
+    { reply: "DEEP CODE REPORT: a.ts changed; npm test PASSED." },
+  ]);
+  const opts: TaskOptions = {
+    router, tools: createToolRegistry([editCode, runChecks]), logger, system: "sys", maxTokens: 500, sessionId: "s", tasksFile,
+    limits: { maxSteps: 10, maxTimeMs: 10_000, maxCostUsd: 1 }, deep: true, autonomy: "full",
+  };
+  const r = await runTask(opts, [], "fix the bug in a.ts");
+  assert.equal(r.record.status, "done");
+  assert.equal(r.text, "DEEP CODE REPORT: a.ts changed; npm test PASSED.");
+  assert.equal(edits, 1);
+  assert.deepEqual(r.record.steps.map((s) => s.tool), ["edit_code", "run_checks"]);
+  assert.match(groq.calls[2]!.messages.at(-1)!.text, /deep code check.*nothing has run the tests/s);
+  assert.ok(groq.calls.every((c) => c.effort === "high"));
+});
+
+// ---------------------------------------------------------------- the ultracode team
+test("ultracode: parallel investigators, an adversarial verifier per report, a judge from what survived", async () => {
+  const seen: string[] = [];
+  const readCode: Tool<{ path: string }> = {
+    name: "read_code", description: "read", risk: "read_only", group: "code", input: z.object({ path: z.string() }).strict(),
+    riskFor: (i) => (i.path.includes(".env") ? "consequential" : "read_only"),
+    run: async (i) => (seen.push(i.path), "1: export const a = 1;"),
+  };
+  const writeCode: Tool<{ path: string }> = { name: "write_code", description: "write", risk: "reversible", input: z.object({ path: z.string() }).strict(), run: async () => "must not be offered" };
+  const { router, groq, logger, tasksFile } = rig([
+    // investigators (two parts, in parallel: each gets one of these in call order)
+    { reply: "", stopReason: "tool_use", toolCalls: [call("r1", "read_code", { path: "a.ts" })] },
+    { reply: "F1: a is a constant (evidence: a.ts:1)\nF2: there is no test (evidence: test/)" },
+    { reply: "F1: b calls a (evidence: b.ts:3)" },
+    // verifiers
+    { reply: "F1: CONFIRMED - a.ts:1 says so\nF2: REFUTED - test/a.test.ts exists" },
+    { reply: "F1: UNSURE - b.ts not found" },
+    // judge
+    { reply: "VERIFIED PLAN:\n1. Change a in a.ts.\nTo check: b.ts." },
+  ]);
+  const tools = createToolRegistry([readCode, writeCode]);
+  const ultra = ultracodeTool({ router, tools, logger, tasksFile, limits: { maxSteps: 10, maxTimeMs: 60_000, maxCostUsd: 1 }, maxTokens: 500 });
+  assert.equal(ultra.name, ULTRACODE_TOOL_NAME);
+  assert.equal(ultra.risk, "read_only");
+  const out = String(await ultra.run({ goal: "make a configurable", parts: [{ angle: "the change", task: "find where a is defined" }, { angle: "callers", task: "find who uses a" }] }, ctx()));
+  assert.match(out, /^Ultracode verified plan \(2 investigators, verifier, judge; findings: 1 confirmed, 1 refuted, 1 unsure;/);
+  assert.match(out, /VERIFIED PLAN:\n1\. Change a in a\.ts\./);
+  assert.match(out, /Part 1: the change[\s\S]*F2: REFUTED/);
+  assert.deepEqual(seen, ["a.ts"]);
+  // Sub-agents only ever see read-only tools, shown without their group; the judge gets the whole dossier.
+  for (const c of groq.calls) assert.deepEqual(c.tools?.map((t) => t.name).filter((n) => n !== "update_plan") ?? [], ["read_code"]);
+  assert.match(groq.calls[3]!.system, /ADVERSARIAL VERIFIER/);
+  assert.match(groq.calls[5]!.system, /JUDGE/);
+  assert.match(groq.calls[5]!.messages.at(-1)!.text, /F1: UNSURE - b\.ts not found/);
+});
+
+test("ultracode: a failing investigator does not sink the team, and reviews are judged as reviews", async () => {
+  const { router, groq, logger, tasksFile } = rig([
+    { fail: { status: 400, message: "bad request" } },
+    { reply: "F1: the loop never ends when n is 0 (evidence: a.ts:9)" },
+    { reply: "F1: CONFIRMED - a.ts:9 loops while n != 0 after n-- skips 0" },
+    { reply: "REVIEW:\n1. Infinite loop at a.ts:9 when n is 0. Fix: use n > 0." },
+  ]);
+  const ultra = ultracodeTool({ router, tools: createToolRegistry([]), logger, tasksFile, limits: { maxSteps: 10, maxTimeMs: 60_000, maxCostUsd: 1 }, maxTokens: 500 });
+  const out = String(await ultra.run({ goal: "count down safely", mode: "review", parts: [{ angle: "correctness", task: "check the loop" }, { angle: "edge cases", task: "check n = 0" }] }, ctx()));
+  assert.match(out, /^Ultracode review \(2 investigators, 1 failed, verifier, judge; findings: 1 confirmed, 0 refuted, 0 unsure;/);
+  assert.match(out, /Part 1: correctness\nfailed:/);
+  assert.match(groq.calls.at(-1)!.system, /Write the REVIEW/);
+});
+
+test("ultracode's read-only view: tools that sometimes write are guarded call by call", async () => {
+  const git: Tool<{ args: string }> = {
+    name: "git", description: "git", risk: "consequential", group: "code", input: z.object({ args: z.string() }).strict(),
+    riskFor: (i) => (i.args.startsWith("diff") || i.args.startsWith("log") ? "read_only" : "consequential"),
+    run: async (i) => `ran git ${i.args}`,
+  };
+  const shell: Tool<{ c: string }> = { name: "shell", description: "sh", risk: "consequential", input: z.object({ c: z.string() }).strict(), run: async () => "x" };
+  const [view] = readOnlyView(git as Tool);
+  assert.equal(view!.risk, "read_only");
+  assert.equal(view!.group, undefined);
+  assert.equal(view!.riskFor, undefined);
+  assert.equal(await view!.run({ args: "diff" }, ctx()), "ran git diff");
+  await assert.rejects(() => view!.run({ args: "commit -am x" }, ctx()), /may only read here/);
+  assert.deepEqual(readOnlyView(shell as Tool), []);
+});
+
+test("pool runs at most N jobs at a time and keeps the order; verdicts are counted", async () => {
+  let running = 0, most = 0;
+  const jobs = [30, 5, 20, 1, 10].map((ms, i) => async () => {
+    running++; most = Math.max(most, running);
+    await new Promise((r) => setTimeout(r, ms));
+    running--;
+    return i;
+  });
+  assert.deepEqual(await pool(jobs, 3), [0, 1, 2, 3, 4]);
+  assert.equal(most, 3);
+  assert.deepEqual(countVerdicts("F1: CONFIRMED - x\nF2: **REFUTED** - y\nF3) unsure: z\nnot a verdict CONFIRMED"), { confirmed: 1, refuted: 1, unsure: 1 });
+});
+
+// ---------------------------------------------------------------- the orchestrator
+test("the orchestrator turns the modes on from the trigger words or the toggles", async () => {
+  const { router, groq, logger, tasksFile } = rig([{ reply: "ok 1" }, { reply: "ok 2" }, { reply: "ok 3" }]);
+  const lookup: Tool<{ q: string }> = { name: "lookup", description: "x", risk: "read_only", input: z.object({ q: z.string() }).strict(), run: async () => "r" };
+  const o = createOrchestrator({ router, tools: createToolRegistry([lookup]), logger, maxTokens: 500, limits: { maxSteps: 5, maxTimeMs: 10_000, maxCostUsd: 1 }, tasksFile });
+  const s = o.createSession();
+  await o.handle(s, "ultracode deepcode rebrand the email");
+  assert.ok(groq.calls[0]!.system.includes(ULTRA_CODE_PROMPT) && groq.calls[0]!.system.includes(DEEP_CODE_PROMPT));
+  assert.equal(s.messages[0]!.text, "rebrand the email"); // the words are not part of the request
+  assert.equal(groq.calls[0]!.effort, "high");
+  await o.handle(s, "just say hi", { deepcode: true });
+  assert.ok(groq.calls[1]!.system.includes(DEEP_CODE_PROMPT) && !groq.calls[1]!.system.includes(ULTRA_CODE_PROMPT));
+  await o.handle(s, "hello");
+  assert.ok(!groq.calls[2]!.system.includes(DEEP_CODE_PROMPT) && !groq.calls[2]!.system.includes(ULTRA_CODE_PROMPT));
+});

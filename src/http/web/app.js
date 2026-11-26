@@ -69,6 +69,8 @@ const S = {
   tab: "memory",
   msgQueue: [], // queued messages waiting for current run to finish
   queueNext: false, // flag: next submit should queue instead of send/abort
+  ultracode: store.get("impex.ultracode") === "1",
+  deepcode: store.get("impex.deepcode") === "1",
 };
 
 // ---------------------------------------------------------------- notifications (ADR-0045)
@@ -530,6 +532,7 @@ function setBusy(on) {
   document.body.classList.toggle("is-busy", on);
   $("send").title = on ? "Stop" : "Send";
   $("send").setAttribute("aria-label", on ? "Stop" : "Send");
+  topSub();
   // The current one is done: the next queued message goes, once the finished one has fully wrapped up (a spoken
   // request removes its own bubbles from the chat, and must not take a typed one with them).
   if (wasBusy && !on && S.msgQueue.length > 0) {
@@ -580,7 +583,7 @@ async function sendMessage(text, opts = {}) {
       const res = await fetch("/v1/messages", {
         method: "POST",
         headers: { authorization: "Bearer " + token, "content-type": "application/json" },
-        body: JSON.stringify({ text, interactive: true, stream: true, ...(session ? { session } : {}), ...(images.length ? { images } : {}), ...(opts.spoken ? { spoken: true } : {}) }),
+        body: JSON.stringify({ text, interactive: true, stream: true, ...(session ? { session } : {}), ...(images.length ? { images } : {}), ...(opts.spoken ? { spoken: true } : {}), ultracode: S.ultracode, deepcode: S.deepcode }),
         signal: ac.signal,
       });
       if (!res.ok) {
@@ -655,6 +658,7 @@ async function sendMessage(text, opts = {}) {
 
 const box = $("box");
 function grow() {
+  $("form").classList.toggle("has-text", box.value.trim().length > 0 || S.images.length > 0);
   box.style.height = "auto";
   box.style.height = Math.min(box.scrollHeight, 220) + "px";
 }
@@ -730,6 +734,7 @@ function renderShots() {
   const shots = $("shots");
   shots.textContent = "";
   shots.hidden = S.images.length === 0;
+  $("form").classList.toggle("has-text", box.value.trim().length > 0 || S.images.length > 0);
   S.images.forEach((img, i) => {
     const s = el("div", "shot");
     const im = el("img");
@@ -957,6 +962,7 @@ async function refreshState() {
   const pill = $("autonomy");
   pill.textContent = AUTONOMY[i.autonomy][0];
   pill.classList.toggle("is-full", i.autonomy === "full");
+  syncModes();
   const notes = [];
   notes.push(i.budget.dailyUsd ? "$" + i.budget.spentUsd.toFixed(2) + " of $" + i.budget.dailyUsd.toFixed(2) + " used today" : "");
   if (i.pcControl) notes.push("can control this PC");
@@ -1014,9 +1020,72 @@ document.querySelectorAll(".nav-item").forEach((n) => n.addEventListener("click"
 $("new").addEventListener("click", newChat);
 $("brand").addEventListener("click", (e) => { e.preventDefault(); newChat(); });
 $("collapse").addEventListener("click", () => { $("app").classList.add("is-collapsed"); store.set("impex.side", "0"); });
-$("expand").addEventListener("click", () => { $("app").classList.remove("is-collapsed"); store.set("impex.side", "1"); });
+$("expand").addEventListener("click", () => {
+  const open = $("app").classList.contains("is-collapsed");
+  $("app").classList.toggle("is-collapsed", !open);
+  store.set("impex.side", open ? "1" : "0");
+});
 $("autonomy").addEventListener("click", () => show("settings"));
 $("status").addEventListener("click", () => show("models"));
+// Ultra code and Deep code: per device, sent with every message (the server also takes "ultracode:" / "deepcode:"
+// at the start of a message, which is how Telegram turns them on).
+function syncModes() {
+  for (const [k, btn, item] of [["ultracode", "ultracode-btn", "ms-ultra"], ["deepcode", "deepcode-btn", "ms-deep"]]) {
+    $(btn).classList.toggle("is-full", S[k]);
+    $(btn).setAttribute("aria-pressed", String(S[k]));
+    $(item).setAttribute("aria-checked", String(S[k]));
+  }
+  $("mode-dot").hidden = !(S.ultracode || S.deepcode);
+  topSub();
+}
+function setMode(k, on) {
+  S[k] = on;
+  store.set("impex." + k, on ? "1" : "");
+  syncModes();
+  toast((k === "ultracode" ? "Ultra code " : "Deep code ") + (on ? "on" : "off"));
+}
+$("ultracode-btn").addEventListener("click", () => setMode("ultracode", !S.ultracode));
+$("deepcode-btn").addEventListener("click", () => setMode("deepcode", !S.deepcode));
+
+// The header pill's second line, like a chat app: what IMPEX is doing, or which modes are on.
+function topSub() {
+  const sub = $("top-sub");
+  if (!sub) return;
+  const modes = [S.ultracode && "Ultra", S.deepcode && "Deep"].filter(Boolean);
+  const title = $("title").textContent.trim();
+  sub.classList.toggle("is-typing", S.busy);
+  sub.textContent = S.busy ? (modes.length ? modes.join(" + ") + " code working…" : "typing…")
+    : modes.length ? modes.join(" + ") + " code on" : title || (S.info ? "online" : "connecting…");
+}
+new MutationObserver(topSub).observe($("title"), { childList: true, characterData: true, subtree: true });
+
+// The Menu pill (bottom left) opens a glass sheet: the coding modes and everything the header holds on a big screen.
+(() => {
+  const sheet = $("menu-sheet");
+  const btn = $("menu-btn");
+  const open = (on) => {
+    if (on) { sheet.hidden = false; requestAnimationFrame(() => sheet.classList.add("is-open")); }
+    else { sheet.classList.remove("is-open"); setTimeout(() => { if (!sheet.classList.contains("is-open")) sheet.hidden = true; }, 220); }
+    btn.setAttribute("aria-expanded", String(on));
+  };
+  btn.addEventListener("click", () => open(sheet.hidden));
+  addEventListener("keydown", (e) => { if (e.key === "Escape" && !sheet.hidden) open(false); });
+  sheet.addEventListener("click", (e) => {
+    const act = e.target.closest("[data-act]")?.dataset.act;
+    if (!act) return;
+    if (act === "ultra") return setMode("ultracode", !S.ultracode); // the sheet stays open: both can be set
+    if (act === "deep") return setMode("deepcode", !S.deepcode);
+    open(false);
+    if (act === "new") $("new").click();
+    else if (act === "chats") { $("app").classList.remove("is-collapsed"); store.set("impex.side", "1"); }
+    else if (act === "side") $("side-btn").click();
+    else if (act === "browser") $("browser-btn").click();
+    else if (act === "voice") $("handsfree").click();
+    else if (act === "settings") show("settings");
+  });
+})();
+$("pet-avatar").addEventListener("click", () => $("handsfree").click());
+syncModes();
 
 const when = (iso) => {
   const d = new Date(iso);
@@ -1423,8 +1492,8 @@ async function renderView(view) {
     for (const [v, label] of [["", "Match Windows"], ["light", "Light"], ["dark", "Dark"]]) theme.appendChild(new Option(label, v, false, (store.get("impex.theme") || "") === v));
     theme.onchange = () => { store.set("impex.theme", theme.value || null); applyTheme(); };
     const skin = el("select");
-    for (const [v, label] of [["glass", "Glass (clean, see-through)"], ["hud", "Console (dark, cyan)"], ["classic", "Classic (paper)"]]) skin.appendChild(new Option(label, v, false, (store.get("impex.skin3") || "glass") === v));
-    skin.onchange = () => { store.set("impex.skin3", skin.value); applyTheme(); };
+    for (const [v, label] of [["glass", "Aurora glass (the pet's colours)"], ["hud", "Console (dark, cyan)"], ["classic", "Classic (paper)"]]) skin.appendChild(new Option(label, v, false, (store.get("impex.skin4") || "glass") === v));
+    skin.onchange = () => { store.set("impex.skin4", skin.value); applyTheme(); };
     const glassSwitch = el("button", "switch");
     glassSwitch.type = "button";
     glassSwitch.setAttribute("role", "switch");
@@ -1475,9 +1544,12 @@ function applyTheme() {
   if (t) document.documentElement.dataset.theme = t;
   else delete document.documentElement.dataset.theme;
   // The look: "hud" (the dark console, default) or "classic" (paper).
-  const skin = store.get("impex.skin3") || "glass";
+  // Aurora glass (2026-11-26) is the look; a new key so every device starts on it.
+  const skin = store.get("impex.skin4") || "glass";
   if (skin === "classic") delete document.documentElement.dataset.skin;
   else document.documentElement.dataset.skin = skin;
+  if (skin === "glass") document.documentElement.dataset.look = "aurora";
+  else delete document.documentElement.dataset.look;
   glass();
 }
 

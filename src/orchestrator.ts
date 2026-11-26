@@ -16,6 +16,7 @@ export type { ApprovalRequest, StepRecord } from "./brain/agent.ts";
 export type { Plan, PlanStep } from "./brain/plan.ts";
 import type { Plan } from "./brain/plan.ts";
 import { checkCompletion, describeOpen } from "./brain/verifier.ts";
+import { DEEP_CODE_PROMPT, ULTRA_CODE_PROMPT, codeModes, deepLimits } from "./brain/code-modes.ts";
 export { PROVIDER_NAMES };
 
 // Static on purpose: no timestamps or per-session data, so the prompt cache stays valid.
@@ -108,6 +109,9 @@ export const CODING_PROMPT = `Coding work. You are an expert software engineer i
 /** Added to it where IMPEX may change its own code. */
 export const SELF_CODE_PROMPT = "Your own source code is changed the same way: load the self group and call self_info first, keep every rule it lists, and never restart into code that self_check has not passed.";
 
+// Ultra code and Deep code (2026-11-26): src/brain/code-modes.ts holds the prompts, the trigger words and Deep code's finish gate.
+export { DEEP_CODE_PROMPT, ULTRA_CODE_PROMPT, codeModes } from "./brain/code-modes.ts";
+
 export interface Session {
   id: string;
   messages: ChatMessage[];
@@ -140,6 +144,12 @@ export interface HandleOptions {
   images?: ImagePart[];
   /** The request was spoken and the reply will be read aloud: keep it short and plain. */
   spoken?: boolean;
+  /** Ultra code for this message (the web toggle; "ultracode ..." at the start of a message does the same): parallel
+   * sub-agents investigate, an adversarial verifier checks their findings, IMPEX implements the verified plan. */
+  ultracode?: boolean;
+  /** Deep code for this message (the web toggle, or "deepcode ..."): one long run on the strongest coding models that
+   * ends only when the work is built, tested and reviewed for bugs. */
+  deepcode?: boolean;
 }
 
 export interface Orchestrator {
@@ -218,7 +228,12 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
   return {
     createSession: () => ({ id: randomUUID(), messages: [] }),
 
-    async handle(session, text, h = {}) {
+    async handle(session, rawText, h = {}) {
+      // "ultracode ..." / "deepcode ..." at the start of a message turn the modes on from any chat (Telegram too).
+      const modes = codeModes(rawText);
+      const text = modes.text;
+      const ultra = Boolean(h.ultracode) || modes.ultracode;
+      const deep = Boolean(h.deepcode) || modes.deepcode;
       const autonomy = autonomyNow();
       const previous = lastTasks.get(session.id);
       const lastUserAt = session.messages.findLastIndex((m) => m.role === "user" && !m.internal);
@@ -228,7 +243,8 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       const lastSaid = continuing ? ([...session.messages].reverse().find((m) => m.role === "assistant" && !m.internal && m.text.trim())?.text ?? "") : "";
       const query = continuing ? `${objective}\n${lastSaid.slice(0, 500)}` : text;
       const carried = continuing && previous?.plan && !checkCompletion(previous.plan).ok ? previous.plan : undefined;
-      const wanted = opts.preload?.(query) ?? [];
+      // Both modes are coding work: the code tools (and the ultracode team) are there from the first step.
+      const wanted = [...new Set([...(opts.preload?.(query) ?? []), ...(ultra || deep ? ["code"] : [])])];
       // Without an intent matcher nothing says the message is only chat.
       // The tool groups this task starts with: what Michael's words ask for, and what this conversation already used.
       const groups = new Set(wanted);
@@ -237,8 +253,8 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
         if (g) groups.add(g);
       }
       // Not in a coding conversation: there a short "try again" is work, and the fast lane would think at low effort.
-      const chit = Boolean(opts.preload) && !continuing && !h.images?.length && !groups.has("code") && !groups.has("self") && isChitChat(text, wanted);
-      const system = [base, AUTONOMY_PROMPT[autonomy], opts.groupPrompt?.([...groups]) ?? "", h.systemHint ?? "", h.spoken ? SPOKEN_PROMPT : ""].filter(Boolean).join("\n\n");
+      const chit = Boolean(opts.preload) && !ultra && !deep && !continuing && !h.images?.length && !groups.has("code") && !groups.has("self") && isChitChat(text, wanted);
+      const system = [base, AUTONOMY_PROMPT[autonomy], opts.groupPrompt?.([...groups]) ?? "", h.systemHint ?? "", ultra ? ULTRA_CODE_PROMPT : "", deep ? DEEP_CODE_PROMPT : "", h.spoken ? SPOKEN_PROMPT : ""].filter(Boolean).join("\n\n");
       try {
         opts.onUserTurn?.(session.id, text);
       } catch (e) {
@@ -277,9 +293,10 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           system: [system, memory, continuing ? continuingNote(objective, carried) : ""].filter(Boolean).join("\n\n"),
           ...(opts.grants ? { grants: opts.grants } : {}),
           autonomy,
-          maxTokens: opts.maxTokens, sessionId: session.id, limits: opts.limits, tasksFile: opts.tasksFile,
+          maxTokens: opts.maxTokens, sessionId: session.id, limits: deep ? deepLimits(opts.limits) : opts.limits, tasksFile: opts.tasksFile,
+          ...(deep ? { deep: true } : {}),
           ...(opts.now ? { now: opts.now } : {}),
-          ...(opts.preload ? { preload: continuing ? () => opts.preload!(query) : opts.preload } : {}),
+          ...(opts.preload || ultra || deep ? { preload: () => wanted } : {}),
           ...(h.images?.length ? { images: h.images } : {}),
           ...(carried ? { initialPlan: carried } : {}),
           ...(continuing ? { continues: true } : {}),

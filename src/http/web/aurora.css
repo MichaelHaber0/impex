@@ -1,0 +1,318 @@
+/* ===== Aurora glass (2026-11-26, from Michael's reference picture: a chat app in "liquid glass").
+   A deep teal aurora that drifts slowly behind frosted glass: bubbles with tails (his on the right, lighter;
+   IMPEX's on the left, darker), a centred glass pill for the title, round glass buttons, and a bottom bar of
+   separate pills. Every colour comes from Electron, the desktop pet (src/pet/electron/pet.css): its sky
+   #38bdf8, cyan #7dd3fc / #a5f3fc, indigo #6366f1, deep violet #362a8a, ink #0b1026 and spark #fde047.
+   Loaded after app.css; every rule is scoped to :root[data-look="aurora"][data-skin] so it wins over the
+   older layers without touching them. Motion is transform and opacity only, and stops for reduced motion. ===== */
+
+:root[data-look="aurora"][data-skin] {
+  --pet-sky: #38bdf8; --pet-cyan: #7dd3fc; --pet-ice: #a5f3fc; --pet-foam: #ecfeff; --pet-indigo: #6366f1;
+  --pet-violet: #362a8a; --pet-ink: #0b1026; --pet-spark: #fde047;
+  --bg: #04161d; --tint: transparent;
+  --side: rgba(6, 30, 40, .42); --panel: rgba(255, 255, 255, .07); --raised: rgba(255, 255, 255, .13);
+  --user: rgba(125, 211, 252, .26); --rim: rgba(186, 230, 253, .22);
+  --text: #effbff; --dim: rgba(220, 242, 252, .76); --faint: rgba(190, 225, 240, .52);
+  --line: rgba(186, 230, 253, .12); --line-2: rgba(186, 230, 253, .22);
+  --accent: var(--pet-sky); --accent-2: var(--pet-cyan); --accent-soft: rgba(56, 189, 248, .18); --accent-ink: #03202b;
+  --ok: #6ee7b7; --warn: var(--pet-spark); --warn-soft: rgba(253, 224, 71, .14); --bad: #fda4af; --bad-soft: rgba(251, 113, 133, .16);
+  --me: linear-gradient(160deg, rgba(165, 243, 252, .34), rgba(56, 189, 248, .24));
+  --me-solid: rgba(96, 196, 226, .62);
+  --it: rgba(5, 24, 36, .5); --it-solid: rgba(10, 36, 50, .72);
+  --glass: blur(22px) saturate(1.7);
+  --hi: inset 0 1px 0 rgba(255, 255, 255, .22), inset 0 -1px 0 rgba(255, 255, 255, .04);
+  --lift: 0 10px 30px -12px rgba(0, 8, 14, .55);
+  --spring: cubic-bezier(.2, .9, .3, 1.15);
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  --sans: -apple-system, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --serif: -apple-system, "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  color-scheme: dark;
+}
+:root[data-look="aurora"][data-skin] { background: var(--bg) !important; }
+:root[data-look="aurora"][data-skin] body { background: transparent !important; }
+:root[data-look="aurora"][data-skin] body { color: var(--text); font-family: var(--sans); -webkit-tap-highlight-color: transparent; }
+
+/* ---------- the aurora: two layers, both drifting slowly ---------- */
+:root[data-look="aurora"][data-skin] body::before {
+  display: block !important; content: ""; position: fixed; inset: -12%; z-index: -2; pointer-events: none; filter: none !important;
+  background:
+    radial-gradient(42% 38% at 22% 18%, rgba(56, 189, 248, .42), transparent 70%),
+    radial-gradient(38% 46% at 82% 30%, rgba(20, 184, 166, .38), transparent 70%),
+    radial-gradient(46% 40% at 64% 86%, rgba(99, 102, 241, .30), transparent 72%),
+    radial-gradient(36% 30% at 12% 78%, rgba(165, 243, 252, .20), transparent 70%),
+    linear-gradient(165deg, #062a36 0%, #04323b 38%, #052430 68%, #0b1026 100%) !important;
+  background-size: 100% 100% !important;
+  animation: aurora-drift 48s ease-in-out infinite alternate !important;
+}
+:root[data-look="aurora"][data-skin] body::after {
+  display: block !important; content: ""; position: fixed; inset: -30% -40%; z-index: -1; pointer-events: none; opacity: .9 !important;
+  background:
+    linear-gradient(112deg, transparent 30%, rgba(165, 243, 252, .10) 38%, transparent 44%),
+    linear-gradient(112deg, transparent 52%, rgba(125, 211, 252, .08) 57%, transparent 61%),
+    linear-gradient(112deg, transparent 64%, rgba(236, 254, 255, .07) 66.5%, transparent 69%) !important;
+  background-size: 100% 100% !important;
+  filter: blur(18px) !important;
+  animation: aurora-streaks 36s ease-in-out infinite alternate !important;
+}
+@keyframes aurora-drift {
+  0% { transform: translate3d(0, 0, 0) scale(1); }
+  50% { transform: translate3d(-3%, 2%, 0) scale(1.06); }
+  100% { transform: translate3d(2%, -2%, 0) scale(1.03); }
+}
+@keyframes aurora-streaks {
+  from { transform: translate3d(-6%, 0, 0) rotate(0deg); opacity: .65; }
+  to { transform: translate3d(6%, -2%, 0) rotate(2deg); opacity: 1; }
+}
+
+/* ---------- glass: one recipe for every pane, pill and circle ---------- */
+:root[data-look="aurora"][data-skin] :is(.side, .top-pill, .icon-btn.round, .avatar, .field, .menu-pill, .ms-panel, .chip, .card, .item, .tile, .set, .report, .plan, .tabs, .toast, .jump .icon-btn, .pill.mode, .bubble, .msg.it .body, .browser, .sidechats, .palette-panel, .shortcuts-panel, .msg-menu-panel, .login-card) {
+  -webkit-backdrop-filter: var(--glass) !important; backdrop-filter: var(--glass) !important;
+}
+:root[data-look="aurora"][data-skin] :is(.top-pill, .icon-btn.round, .avatar, .field, .chip, .jump .icon-btn, .pill.mode) {
+  background: var(--panel); border: 1px solid var(--rim) !important; box-shadow: var(--hi), var(--lift) !important;
+}
+
+/* ---------- placement: a glass rail on the left, the conversation floats on the aurora ---------- */
+:root[data-look="aurora"][data-skin] .app { padding: 12px; gap: 12px; grid-template-columns: 280px minmax(0, 1fr); height: 100dvh; }
+:root[data-look="aurora"][data-skin] .app.is-collapsed { grid-template-columns: 0 minmax(0, 1fr); gap: 0; }
+:root[data-look="aurora"][data-skin] .side { background: var(--side) !important; border: 1px solid var(--rim) !important; border-radius: 26px; box-shadow: var(--hi), 0 24px 60px -28px rgba(0, 0, 0, .6) !important; }
+:root[data-look="aurora"][data-skin] .main { background: transparent !important; border: 0 !important; box-shadow: none !important; border-radius: 0; overflow: hidden; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+:root[data-look="aurora"][data-skin] .brand-name { color: var(--text); letter-spacing: .14em; }
+:root[data-look="aurora"][data-skin] .new-chat { background: linear-gradient(135deg, var(--pet-cyan), var(--pet-sky)) !important; color: var(--accent-ink) !important; border: 0; border-radius: 999px; font-weight: 600; box-shadow: 0 8px 22px -10px rgba(56, 189, 248, .9), inset 0 1px 0 rgba(255, 255, 255, .5) !important; }
+:root[data-look="aurora"][data-skin] :is(.nav-item, .chat-link) { color: var(--dim); border-radius: 14px; transition: background-color .2s var(--ease), color .2s, transform .15s var(--ease); }
+:root[data-look="aurora"][data-skin] :is(.nav-item, .chat-link):hover { background: rgba(255, 255, 255, .07); color: var(--text); }
+:root[data-look="aurora"][data-skin] :is(.nav-item, .chat-link).is-on { background: rgba(125, 211, 252, .16); color: var(--text); box-shadow: inset 0 0 0 1px rgba(125, 211, 252, .22); }
+:root[data-look="aurora"][data-skin] .side-label { color: var(--faint); border-color: var(--line) !important; }
+:root[data-look="aurora"][data-skin] .side-label:hover { background: rgba(255, 255, 255, .06); }
+
+/* ---------- header: round back button, centred title pill, the pet on the right ---------- */
+:root[data-look="aurora"][data-skin] .top { display: grid !important; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px; padding: 6px 4px 10px; min-height: 64px; }
+:root[data-look="aurora"][data-skin] #expand { display: inline-grid !important; justify-self: start; }
+:root[data-look="aurora"][data-skin] .app:not(.is-collapsed) #expand svg { transform: none; }
+:root[data-look="aurora"][data-skin] .icon-btn.round { width: 46px; height: 46px; border-radius: 50%; color: var(--text); display: inline-grid; place-items: center; transition: transform .18s var(--spring), background-color .2s; }
+:root[data-look="aurora"][data-skin] .icon-btn.round svg { width: 22px; height: 22px; stroke-width: 2; transition: transform .3s var(--ease); }
+:root[data-look="aurora"][data-skin] .icon-btn.round:hover { background: var(--raised); }
+:root[data-look="aurora"][data-skin] .top-pill { grid-column: 2; min-width: 190px; max-width: min(46vw, 420px); padding: 7px 30px 8px; border-radius: 999px; text-align: center; line-height: 1.15; }
+:root[data-look="aurora"][data-skin] .top-name { font: 700 18px/1.2 var(--serif); letter-spacing: .02em; color: var(--text); }
+:root[data-look="aurora"][data-skin] .top-sub { font-size: 12.5px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: color .3s; }
+:root[data-look="aurora"][data-skin] .top-sub.is-typing { color: var(--pet-cyan); }
+:root[data-look="aurora"][data-skin] .top-sub.is-typing::after { content: ""; display: inline-block; width: 3px; height: 3px; margin-left: 3px; border-radius: 50%; background: currentColor; vertical-align: middle; box-shadow: 5px 0 currentColor, 10px 0 currentColor; animation: dots 1.2s infinite; }
+:root[data-look="aurora"][data-skin] .top-title, :root[data-look="aurora"][data-skin] #autonomy, :root[data-look="aurora"][data-skin] #handsfree { display: none !important; }
+:root[data-look="aurora"][data-skin] .top-actions { grid-column: 3; justify-self: end; display: flex; align-items: center; gap: 8px; }
+:root[data-look="aurora"][data-skin] .pill.mode { height: 36px; padding: 0 14px; border-radius: 999px; color: var(--dim); font-size: 13px; font-weight: 600; letter-spacing: .02em; transition: transform .18s var(--spring), color .2s, background .25s, box-shadow .25s; }
+:root[data-look="aurora"][data-skin] .pill.mode.is-full { color: var(--accent-ink); background: linear-gradient(135deg, var(--pet-ice), var(--pet-sky)); border-color: rgba(236, 254, 255, .6) !important; box-shadow: 0 0 22px -4px rgba(56, 189, 248, .8), inset 0 1px 0 rgba(255, 255, 255, .6) !important; }
+:root[data-look="aurora"][data-skin] #deepcode-btn.is-full { background: linear-gradient(135deg, #a5b4fc, var(--pet-indigo)); color: #fff; box-shadow: 0 0 22px -4px rgba(99, 102, 241, .85), inset 0 1px 0 rgba(255, 255, 255, .45) !important; }
+:root[data-look="aurora"][data-skin] .avatar { width: 50px; height: 50px; padding: 0; border-radius: 50%; display: grid; place-items: center; cursor: pointer; overflow: visible; transition: transform .2s var(--spring); }
+:root[data-look="aurora"][data-skin] .avatar .orb { width: 40px; height: 40px; }
+
+/* ---------- the pet as IMPEX's face: Electron's glowing body, ink eyes that blink, its orbit ring ---------- */
+:root[data-look="aurora"][data-skin] .orb {
+  background: radial-gradient(circle at 34% 30%, var(--pet-foam) 0 5%, var(--pet-ice) 14%, var(--pet-sky) 36%, var(--pet-indigo) 70%, var(--pet-violet) 100%) !important;
+  box-shadow: 0 0 22px 3px rgba(56, 189, 248, .45), inset -6px -8px 14px rgba(30, 27, 75, .5), inset 4px 5px 10px rgba(255, 255, 255, .28) !important;
+  animation: orb-float 6s ease-in-out infinite; filter: none;
+}
+:root[data-look="aurora"][data-skin] .orb::before { display: none !important; }
+:root[data-look="aurora"][data-skin] .orb::after {
+  display: block !important; content: ""; position: absolute; inset: 34% -24% !important; border-radius: 50%; background: none !important;
+  border: 1.5px solid rgba(186, 230, 253, .8) !important; -webkit-mask: none !important; mask: none !important; opacity: .8;
+  transform: rotate(-14deg); animation: orbit-tilt 7s ease-in-out infinite alternate !important;
+}
+:root[data-look="aurora"][data-skin] :is(.orb-xs, .brand .orb)::after { display: none !important; }
+:root[data-look="aurora"][data-skin] .orb.pet i { position: absolute; top: 33%; width: 14%; height: 20%; border-radius: 50%; background: radial-gradient(circle at 38% 30%, #fff 0 17%, var(--pet-ink) 22%); transform-origin: 50% 60%; animation: blink 5.5s infinite; }
+:root[data-look="aurora"][data-skin] .orb.pet i:first-child { left: 29%; }
+:root[data-look="aurora"][data-skin] .orb.pet i:last-child { right: 29%; }
+:root[data-look="aurora"][data-skin] .orb.is-listening { box-shadow: 0 0 0 0 rgba(125, 211, 252, .6), 0 0 30px 6px rgba(125, 211, 252, .7) !important; animation: pet-ripple 1.3s ease-out infinite !important; }
+:root[data-look="aurora"][data-skin] .orb.is-busy { box-shadow: 0 0 34px 6px rgba(56, 189, 248, .75), inset -6px -8px 14px rgba(30, 27, 75, .5) !important; animation: pet-think 1.4s ease-in-out infinite !important; }
+:root[data-look="aurora"][data-skin] .orb.is-busy::after { border-color: var(--pet-spark) !important; animation: orbit-spin 1.1s linear infinite !important; }
+:root[data-look="aurora"][data-skin] .orb.is-busy.pet i { transform: translate(8%, -10%); }
+:root[data-look="aurora"][data-skin] .orb.is-speaking { box-shadow: 0 0 40px 8px rgba(253, 224, 71, .55), inset -6px -8px 14px rgba(30, 27, 75, .5) !important; animation: orb-voice .55s ease-in-out infinite !important; }
+@keyframes blink { 0%, 93%, 100% { transform: scaleY(1); } 95% { transform: scaleY(.12); } }
+@keyframes orbit-tilt { from { transform: rotate(-14deg); } to { transform: rotate(10deg); } }
+@keyframes orbit-spin { from { transform: rotate(-14deg); } to { transform: rotate(346deg); } }
+@keyframes pet-think { 0%, 100% { transform: translateY(0) scale(1); filter: brightness(1); } 50% { transform: translateY(-2px) scale(1.05); filter: brightness(1.15); } }
+@keyframes pet-ripple { from { box-shadow: 0 0 0 0 rgba(125, 211, 252, .55), 0 0 30px 6px rgba(125, 211, 252, .6); } to { box-shadow: 0 0 0 22px rgba(125, 211, 252, 0), 0 0 40px 8px rgba(125, 211, 252, .5); } }
+
+/* ---------- the empty chat: the pet, a greeting, glass suggestions ---------- */
+:root[data-look="aurora"][data-skin] .hello { margin-top: 13vh; }
+:root[data-look="aurora"][data-skin] .hello .orb-lg { width: 104px; height: 104px; }
+:root[data-look="aurora"][data-skin] #greeting { font: 600 38px/1.1 var(--serif); letter-spacing: -.03em; color: var(--text); text-shadow: 0 4px 30px rgba(0, 20, 30, .5); margin-top: 34px; }
+:root[data-look="aurora"][data-skin] .hello .chips { border: 0 !important; padding-top: 10px; gap: 10px; }
+:root[data-look="aurora"][data-skin] .chip { color: var(--text); border-radius: 999px; padding: 10px 18px; font-size: 14px; text-transform: none; letter-spacing: 0; animation: a-up .5s var(--spring) backwards; transition: transform .18s var(--spring), background-color .2s; }
+:root[data-look="aurora"][data-skin] .chip:hover { background: var(--raised); transform: translateY(-1px); }
+
+/* ---------- messages: glass bubbles with tails, the time inside ---------- */
+:root[data-look="aurora"][data-skin] .msgs { width: min(780px, 100%); }
+:root[data-look="aurora"][data-skin] .msg { margin: 7px 0; gap: 0; align-items: flex-end; }
+:root[data-look="aurora"][data-skin] .msg + .msg.me, :root[data-look="aurora"][data-skin] .msg.me + .msg.it { margin-top: 12px; }
+:root[data-look="aurora"][data-skin] .msg.me { animation: a-in-right .38s var(--spring) backwards; }
+:root[data-look="aurora"][data-skin] .msg.it { animation: a-in-left .38s var(--spring) backwards; }
+:root[data-look="aurora"][data-skin] .msg.it > .orb { display: none; }
+:root[data-look="aurora"][data-skin] .bubble, :root[data-look="aurora"][data-skin] .msg.it .body { position: relative; color: var(--text); font-size: 16px; line-height: 1.45; box-shadow: var(--hi), var(--lift) !important; }
+:root[data-look="aurora"][data-skin] .bubble { background: var(--me) !important; border: 1px solid rgba(186, 230, 253, .3) !important; border-radius: 20px 20px 3px 20px !important; padding: 9px 14px 8px 15px; max-width: min(78%, 560px); }
+:root[data-look="aurora"][data-skin] .msg.it .body { flex: 0 1 auto; min-width: 0; max-width: min(84%, 680px); background: var(--it); border: 1px solid rgba(165, 243, 252, .14); border-radius: 20px 20px 20px 3px; padding: 10px 15px 8px; }
+:root[data-look="aurora"][data-skin] .thread { scrollbar-width: thin; scrollbar-color: rgba(186, 230, 253, .22) transparent; -webkit-mask-image: linear-gradient(transparent 0, #000 16px, #000 calc(100% - 10px), transparent); mask-image: linear-gradient(transparent 0, #000 16px, #000 calc(100% - 10px), transparent); }
+/* the tails: a curl at the bottom corner, the same glass colour */
+:root[data-look="aurora"][data-skin] .bubble::after, :root[data-look="aurora"][data-skin] .msg.it .body::after { content: ""; position: absolute; bottom: -1px; width: 11px; height: 17px; pointer-events: none; }
+:root[data-look="aurora"][data-skin] .bubble::after { right: -10px; background: rgba(70, 182, 222, .36); -webkit-backdrop-filter: var(--glass); backdrop-filter: var(--glass); -webkit-mask: radial-gradient(circle at 100% 0, transparent 11px, #000 11.5px); mask: radial-gradient(circle at 100% 0, transparent 11px, #000 11.5px); }
+:root[data-look="aurora"][data-skin] .msg.it .body::after { left: -10px; background: var(--it); -webkit-backdrop-filter: var(--glass); backdrop-filter: var(--glass); -webkit-mask: radial-gradient(circle at 0 0, transparent 11px, #000 11.5px); mask: radial-gradient(circle at 0 0, transparent 11px, #000 11.5px); }
+:root[data-look="aurora"][data-skin] .bubble .ts { float: right; margin: 8px -2px -2px 12px; font-size: 11.5px; line-height: 1; color: rgba(236, 254, 255, .7); }
+:root[data-look="aurora"][data-skin] .bubble .ts::after { content: " ✓✓"; letter-spacing: -3px; color: var(--pet-ice); }
+:root[data-look="aurora"][data-skin] .bubble img { border-radius: 14px; }
+:root[data-look="aurora"][data-skin] .msg.it .md { font-size: 16px; }
+:root[data-look="aurora"][data-skin] .md a { color: var(--pet-cyan); }
+:root[data-look="aurora"][data-skin] .md code { background: rgba(2, 12, 22, .45); color: var(--pet-foam); }
+:root[data-look="aurora"][data-skin] .md pre { background: rgba(2, 10, 20, .55) !important; border: 1px solid var(--line) !important; border-radius: 14px; }
+:root[data-look="aurora"][data-skin] .md th { background: rgba(255, 255, 255, .06); }
+:root[data-look="aurora"][data-skin] .meta { justify-content: flex-end; gap: 2px; margin-top: 4px; font-size: 11.5px; color: var(--faint); }
+:root[data-look="aurora"][data-skin] .meta .sep { display: none; }
+:root[data-look="aurora"][data-skin] .meta > span:first-child { order: 9; margin-left: 6px; }
+:root[data-look="aurora"][data-skin] .meta .icon-btn { width: 26px; height: 26px; opacity: .55; transition: opacity .2s, transform .15s var(--spring); }
+:root[data-look="aurora"][data-skin] .msg:hover .meta .icon-btn { opacity: 1; }
+:root[data-look="aurora"][data-skin] .tag { background: rgba(56, 189, 248, .18); color: var(--pet-ice); }
+:root[data-look="aurora"][data-skin] .react-badge { background: var(--it-solid); border: 1px solid var(--rim); }
+:root[data-look="aurora"][data-skin] .react-pick { background: var(--it-solid); border: 1px solid var(--rim); -webkit-backdrop-filter: var(--glass); backdrop-filter: var(--glass); border-radius: 999px; animation: a-pop .25s var(--spring); }
+
+/* the typing indicator: three dots that wave, beside the label of what IMPEX is doing */
+:root[data-look="aurora"][data-skin] .work { display: flex; align-items: center; gap: 10px; min-height: 22px; color: var(--dim); font-size: 14px; }
+:root[data-look="aurora"][data-skin] .work::before { content: ""; flex: none; width: 7px; height: 7px; margin-right: 20px; border-radius: 50%; background: var(--pet-ice); box-shadow: 10px 0 var(--pet-cyan), 20px 0 var(--pet-sky); animation: dots 1.2s ease-in-out infinite; }
+:root[data-look="aurora"][data-skin] .shimmer::after { background-image: linear-gradient(90deg, var(--faint), var(--pet-foam), var(--faint)) !important; font-size: 14px; font-weight: 500; }
+@keyframes dots {
+  0%, 100% { transform: translateY(0); opacity: .55; }
+  30% { transform: translateY(-3px); opacity: 1; }
+  60% { transform: translateY(1px); opacity: .8; }
+}
+:root[data-look="aurora"][data-skin] .plan { background: rgba(2, 14, 24, .35) !important; border: 1px solid var(--line) !important; box-shadow: none !important; border-radius: 14px; }
+:root[data-look="aurora"][data-skin] .plan-step.in_progress .box { border-color: var(--pet-sky); box-shadow: 0 0 0 3px rgba(56, 189, 248, .22); }
+:root[data-look="aurora"][data-skin] .step .what { color: var(--pet-foam); }
+
+/* approvals and other cards */
+:root[data-look="aurora"][data-skin] :is(.card, .item, .tile, .set, .report) { background: var(--it) !important; border: 1px solid var(--rim) !important; box-shadow: var(--hi), var(--lift) !important; border-radius: 20px; color: var(--text); }
+:root[data-look="aurora"][data-skin] .card.ask { border-color: rgba(253, 224, 71, .45) !important; box-shadow: var(--hi), 0 0 30px -10px rgba(253, 224, 71, .5) !important; }
+:root[data-look="aurora"][data-skin] .card pre { background: rgba(2, 10, 20, .5); color: var(--text); }
+:root[data-look="aurora"][data-skin] :is(.btn, .btn.go) { border-radius: 999px !important; transition: transform .15s var(--spring), filter .2s; }
+:root[data-look="aurora"][data-skin] .btn { background: rgba(255, 255, 255, .1) !important; color: var(--text) !important; border: 1px solid var(--rim) !important; box-shadow: var(--hi) !important; }
+:root[data-look="aurora"][data-skin] .btn.go { background: linear-gradient(135deg, var(--pet-cyan), var(--pet-sky)) !important; color: var(--accent-ink) !important; border-color: transparent !important; font-weight: 600; }
+:root[data-look="aurora"][data-skin] .btn.no { color: var(--bad) !important; }
+:root[data-look="aurora"][data-skin] .switch[aria-checked="true"], :root[data-look="aurora"][data-skin] .meter > i { background: linear-gradient(135deg, var(--pet-cyan), var(--pet-sky)) !important; }
+:root[data-look="aurora"][data-skin] :is(.field input, .set select, .set input[type="text"]) { background: rgba(255, 255, 255, .07) !important; color: var(--text) !important; border: 1px solid var(--rim) !important; }
+:root[data-look="aurora"][data-skin] select option { background: #062a36; color: var(--text); }
+:root[data-look="aurora"][data-skin] .page h2, :root[data-look="aurora"][data-skin] .page h3, :root[data-look="aurora"][data-skin] .page { color: var(--text); }
+:root[data-look="aurora"][data-skin] .page h3 { color: var(--pet-cyan); border-color: var(--line) !important; }
+
+/* ---------- the bottom bar: Menu, attach, the message field, then mic (or send once there is text) ---------- */
+:root[data-look="aurora"][data-skin] .dock { padding: 4px 4px 6px; }
+:root[data-look="aurora"][data-skin] .composer {
+  display: flex !important; align-items: flex-end; gap: 9px; width: min(780px, 100%); margin: 0 auto; padding: 0 !important;
+  background: none !important; border: 0 !important; box-shadow: none !important; border-radius: 0 !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+}
+:root[data-look="aurora"][data-skin] .composer > * { flex: none; }
+:root[data-look="aurora"][data-skin] .menu-pill {
+  position: relative; display: inline-flex; align-items: center; gap: 8px; height: 50px; padding: 0 20px 0 16px; border-radius: 999px;
+  background: linear-gradient(180deg, #5fd0fb, var(--pet-sky) 55%, #22a6e0) !important; color: #fff; font: 600 17px/1 var(--sans); letter-spacing: .01em;
+  border: 1px solid rgba(236, 254, 255, .55) !important; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .55), 0 0 26px -6px rgba(56, 189, 248, .9), var(--lift) !important;
+  text-shadow: 0 1px 1px rgba(3, 32, 43, .25); cursor: pointer; transition: transform .18s var(--spring), filter .2s;
+}
+:root[data-look="aurora"][data-skin] .menu-pill svg { width: 22px; height: 22px; stroke: currentColor; stroke-width: 2.4; fill: none; stroke-linecap: round; }
+:root[data-look="aurora"][data-skin] .menu-pill:hover { filter: brightness(1.06); }
+:root[data-look="aurora"][data-skin] .mode-dot { position: absolute; top: 6px; right: 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--pet-spark); box-shadow: 0 0 8px var(--pet-spark); animation: a-pop .3s var(--spring); }
+:root[data-look="aurora"][data-skin] .composer .icon-btn.round { width: 50px; height: 50px; }
+:root[data-look="aurora"][data-skin] .composer .icon-btn.round svg { width: 23px; height: 23px; }
+:root[data-look="aurora"][data-skin] .field { flex: 1 1 auto !important; min-width: 0; min-height: 50px; display: flex; flex-direction: column; justify-content: center; border-radius: 25px; padding: 0 18px; position: relative; transition: border-color .25s, box-shadow .25s, background-color .25s; }
+:root[data-look="aurora"][data-skin] .field:focus-within { background: rgba(255, 255, 255, .1); border-color: rgba(165, 243, 252, .5) !important; box-shadow: var(--hi), 0 0 0 4px rgba(56, 189, 248, .14), var(--lift) !important; }
+:root[data-look="aurora"][data-skin] .composer.is-drop .field { border-style: dashed !important; border-color: var(--pet-sky) !important; }
+:root[data-look="aurora"][data-skin] #box { font-size: 17px; line-height: 1.4; padding: 13px 0; color: var(--text); background: none; border: 0; outline: 0; resize: none; max-height: 200px; width: 100%; }
+:root[data-look="aurora"][data-skin] #box::placeholder { color: var(--faint); }
+:root[data-look="aurora"][data-skin] .field .shots { padding-top: 10px; }
+:root[data-look="aurora"][data-skin] .field .hint { position: absolute; left: 18px; bottom: calc(100% + 6px); font-size: 12px; color: var(--pet-cyan); pointer-events: none; white-space: nowrap; }
+:root[data-look="aurora"][data-skin] .field .hint:empty { display: none; }
+:root[data-look="aurora"][data-skin] .mic.is-rec { color: #fff; background: linear-gradient(135deg, #fb7185, #e11d48) !important; border-color: rgba(255, 255, 255, .5) !important; animation: rec 1.2s ease-out infinite; }
+@keyframes rec { from { box-shadow: 0 0 0 0 rgba(251, 113, 133, .6); } to { box-shadow: 0 0 0 16px rgba(251, 113, 133, 0); } }
+:root[data-look="aurora"][data-skin] .send {
+  display: none !important; place-items: center; width: 50px; height: 50px; border-radius: 50% !important; border: 1px solid rgba(236, 254, 255, .6) !important;
+  background: linear-gradient(180deg, #5fd0fb, var(--pet-sky) 55%, #22a6e0) !important; color: #fff !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .55), 0 0 22px -4px rgba(56, 189, 248, .9) !important; animation: a-pop .28s var(--spring);
+}
+:root[data-look="aurora"][data-skin] .send svg { width: 24px; height: 24px; stroke-width: 2.4; }
+:root[data-look="aurora"][data-skin] .composer.has-text .send,
+:root[data-look="aurora"][data-skin] body.is-busy .send,
+:root[data-look="aurora"][data-skin] .composer:has(#mic[hidden]) .send { display: grid !important; }
+:root[data-look="aurora"][data-skin] .composer.has-text .mic,
+:root[data-look="aurora"][data-skin] body.is-busy .mic { display: none !important; }
+:root[data-look="aurora"][data-skin] body.is-busy .send { background: linear-gradient(180deg, rgba(255, 255, 255, .22), rgba(255, 255, 255, .1)) !important; }
+:root[data-look="aurora"][data-skin] .queue-badge { color: var(--pet-cyan); font-size: 12px; padding-top: 8px; }
+:root[data-look="aurora"][data-skin] .jump .icon-btn { border-radius: 50%; color: var(--text); }
+
+/* press states: everything you can tap gives a little */
+:root[data-look="aurora"][data-skin] :is(.menu-pill, .icon-btn.round, .avatar, .send, .pill.mode, .chip, .new-chat, .ms-panel button, .btn):active { transform: scale(.93); transition-duration: .08s; }
+
+/* ---------- the Menu sheet ---------- */
+:root[data-look="aurora"][data-skin] .menu-sheet { position: fixed; inset: 0; z-index: 60; }
+:root[data-look="aurora"][data-skin] .ms-backdrop { position: absolute; inset: 0; background: rgba(2, 12, 18, .28); opacity: 0; transition: opacity .22s var(--ease); }
+:root[data-look="aurora"][data-skin] .ms-panel {
+  position: absolute; left: max(16px, calc(50% - 390px + var(--rail, 0px))); bottom: calc(84px + env(safe-area-inset-bottom)); width: min(340px, calc(100vw - 32px));
+  padding: 8px; border-radius: 26px; background: rgba(6, 30, 40, .62); border: 1px solid var(--rim); box-shadow: var(--hi), 0 30px 70px -20px rgba(0, 0, 0, .7);
+  transform-origin: 30px 100%; transform: translateY(10px) scale(.94); opacity: 0; transition: transform .28s var(--spring), opacity .2s var(--ease);
+}
+:root[data-look="aurora"][data-skin] .menu-sheet.is-open .ms-backdrop { opacity: 1; }
+:root[data-look="aurora"][data-skin] .menu-sheet.is-open .ms-panel { transform: none; opacity: 1; }
+:root[data-look="aurora"][data-skin] .ms-panel button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; border: 0; border-radius: 18px; background: none; color: var(--text); text-align: left; font: inherit; cursor: pointer; transition: background-color .15s, transform .15s var(--spring); }
+:root[data-look="aurora"][data-skin] .ms-panel button:hover { background: rgba(255, 255, 255, .08); }
+:root[data-look="aurora"][data-skin] .ms-ico { width: 34px; height: 34px; flex: none; display: grid; place-items: center; border-radius: 50%; background: rgba(125, 211, 252, .14); color: var(--pet-ice); font-size: 16px; }
+:root[data-look="aurora"][data-skin] .ms-txt { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+:root[data-look="aurora"][data-skin] .ms-txt b { font-weight: 600; font-size: 15px; }
+:root[data-look="aurora"][data-skin] .ms-txt small { color: var(--faint); font-size: 12px; line-height: 1.3; }
+:root[data-look="aurora"][data-skin] .ms-sep { height: 1px; margin: 6px 12px; background: var(--line); }
+:root[data-look="aurora"][data-skin] .sw { width: 42px; height: 26px; flex: none; border-radius: 999px; background: rgba(255, 255, 255, .14); position: relative; transition: background .25s var(--ease); }
+:root[data-look="aurora"][data-skin] .sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 2px 6px rgba(0, 0, 0, .35); transition: transform .28s var(--spring); }
+:root[data-look="aurora"][data-skin] [aria-checked="true"] .sw { background: linear-gradient(135deg, var(--pet-cyan), var(--pet-sky)); }
+:root[data-look="aurora"][data-skin] #ms-deep[aria-checked="true"] .sw { background: linear-gradient(135deg, #a5b4fc, var(--pet-indigo)); }
+:root[data-look="aurora"][data-skin] [aria-checked="true"] .sw::after { transform: translateX(16px); }
+:root[data-look="aurora"][data-skin] #ms-ultra .ms-ico { background: rgba(253, 224, 71, .16); color: var(--pet-spark); }
+:root[data-look="aurora"][data-skin] #ms-deep .ms-ico { background: rgba(99, 102, 241, .22); color: #c7d2fe; }
+
+/* ---------- panels that float over the chat ---------- */
+:root[data-look="aurora"][data-skin] .toast { background: rgba(6, 30, 40, .78) !important; color: var(--text) !important; border: 1px solid var(--rim); border-radius: 999px; box-shadow: var(--hi), var(--lift); }
+:root[data-look="aurora"][data-skin] :is(.browser, .sidechats) { background: rgba(5, 26, 36, .72) !important; border-color: var(--rim) !important; }
+:root[data-look="aurora"][data-skin] .voice { background: rgba(3, 26, 34, .45) !important; }
+:root[data-look="aurora"][data-skin] .voice .orb-xl { width: 180px; height: 180px; }
+:root[data-look="aurora"][data-skin] .login { background: transparent; }
+:root[data-look="aurora"][data-skin] .login-card { background: var(--it) !important; border: 1px solid var(--rim) !important; border-radius: 28px !important; color: var(--text); box-shadow: var(--hi), var(--lift) !important; }
+
+/* ---------- motion ---------- */
+@keyframes a-in-right { from { opacity: 0; transform: translate3d(18px, 8px, 0) scale(.96); } to { opacity: 1; transform: none; } }
+@keyframes a-in-left { from { opacity: 0; transform: translate3d(-18px, 8px, 0) scale(.96); } to { opacity: 1; transform: none; } }
+@keyframes a-up { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes a-pop { from { opacity: 0; transform: scale(.7); } to { opacity: 1; transform: none; } }
+
+/* ---------- phone (and narrow windows): the rail is a drawer, the header keeps only the pet ---------- */
+@media (max-width: 760px) {
+  :root[data-look="aurora"][data-skin] .app, :root[data-look="aurora"][data-skin] .app.is-collapsed { padding: 0; gap: 0; grid-template-columns: 1fr; }
+  :root[data-look="aurora"][data-skin] .side { border-radius: 0 28px 28px 0; background: rgba(5, 28, 38, .82) !important; }
+  :root[data-look="aurora"][data-skin] .top { padding: calc(6px + env(safe-area-inset-top)) 12px 8px; min-height: 0; }
+  :root[data-look="aurora"][data-skin] .top-actions > :not(.avatar) { display: none !important; }
+  :root[data-look="aurora"][data-skin] .top-pill { min-width: 0; max-width: calc(100vw - 150px); padding: 6px 22px 7px; }
+  :root[data-look="aurora"][data-skin] .thread { padding: 10px 16px 12px; }
+  :root[data-look="aurora"][data-skin] .bubble { max-width: 84%; }
+  :root[data-look="aurora"][data-skin] .msg.it .body { max-width: 88%; }
+  :root[data-look="aurora"][data-skin] .dock { padding: 4px 10px calc(8px + env(safe-area-inset-bottom)); }
+  :root[data-look="aurora"][data-skin] .composer { gap: 7px; width: 100%; }
+  :root[data-look="aurora"][data-skin] .menu-pill { height: 46px; padding: 0 16px 0 13px; font-size: 16px; }
+  :root[data-look="aurora"][data-skin] .composer .icon-btn.round, :root[data-look="aurora"][data-skin] .send { width: 46px; height: 46px; }
+  :root[data-look="aurora"][data-skin] .field { min-height: 46px; border-radius: 23px; padding: 0 14px; }
+  :root[data-look="aurora"][data-skin] #box { font-size: 16px; padding: 11px 0; } /* 16px: iPhone does not zoom in */
+  :root[data-look="aurora"][data-skin] .ms-panel { left: 10px; right: 10px; width: auto; bottom: calc(66px + env(safe-area-inset-bottom)); }
+  :root[data-look="aurora"][data-skin] #greeting { font-size: 30px; }
+  :root[data-look="aurora"][data-skin] .hello { margin-top: 9vh; }
+  :root[data-look="aurora"][data-skin] .hello .orb-lg { width: 88px; height: 88px; }
+}
+@media (max-width: 340px) {
+  :root[data-look="aurora"][data-skin] .menu-pill span { display: none; }
+  :root[data-look="aurora"][data-skin] .menu-pill { padding: 0 12px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-look="aurora"][data-skin] body::before, :root[data-look="aurora"][data-skin] body::after { animation: none !important; }
+  :root[data-look="aurora"][data-skin] *, :root[data-look="aurora"][data-skin] *::before, :root[data-look="aurora"][data-skin] *::after {
+    animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important;
+  }
+}

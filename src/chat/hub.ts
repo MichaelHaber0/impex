@@ -58,6 +58,8 @@ const HELP = [
   "/automations  what I run on a schedule for you",
   "/list  your lists (to-do, groceries...); just say \"add eggs to groceries\"",
   "/today  Michael's day at a glance",
+  "ultracode <job>  a team of sub-agents investigates in parallel, findings are checked, then I build it",
+  "deepcode <job>  one long run on the best coding models until it is built, tested and bug-checked",
   "/stop  stop what I'm doing now",
   "/restart  restart IMPEX",
   "/help  this list",

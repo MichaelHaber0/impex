@@ -11,6 +11,7 @@ import type { Logger } from "../shared/logger.ts";
 import { isPlainObject, type Risk, type ToolGroup, type ToolRegistry } from "../tools/registry.ts";
 import { PLAN_TOOL, applyPlanUpdate, type Plan } from "./plan.ts";
 import { checkCompletion, describeOpen, isAck, nudgeText } from "./verifier.ts";
+import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, deepCodeGate } from "./code-modes.ts";
 
 /** `custom` is renamed at start-up to whatever IMPEX_CUSTOM_NAME says (app.ts). */
 export const PROVIDER_NAMES: Record<ProviderId, string> = {
@@ -72,6 +73,9 @@ export interface TaskRecord {
 export interface TaskOptions {
   /** Spoken: ask the fastest models (ADR-0060). */
   fast?: boolean;
+  /** Deep code (2026-11-26): the strongest coding models at full effort, and the task may not end until its code
+   * changes are followed by passing checks (deepCodeGate). */
+  deep?: boolean;
   router: Router;
   tools: ToolRegistry;
   logger: Logger;
@@ -345,6 +349,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
   let plan: Plan | undefined = opts.initialPlan;
   if (plan) record.plan = plan;
   let nudges = 0;
+  let deepNudges = 0; // deep code's finish gate sent the model back this many times
   let draft: string | undefined; // the answer given before the verifier's nudge
   let nudge: ChatMessage | undefined;
   const openSteps = () => {
@@ -378,12 +383,12 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
 
   const ask = (messages: ChatMessage[], withTools: boolean) => opts.router.complete({
     ...(opts.fast ? { fast: true } : {}),
-    effort: effortFor(objective, { ...(opts.fast ? { fast: true } : {}), code: active.has("code") || active.has("self") }),
+    effort: opts.deep ? "high" : effortFor(objective, { ...(opts.fast ? { fast: true } : {}), code: active.has("code") || active.has("self") }),
     system: opts.system,
     messages: newestPictures(messages),
     maxTokens: opts.maxTokens,
     sessionId: opts.sessionId,
-    ...(active.has("code") || active.has("self") ? { task: "code" as const } : {}),
+    ...(opts.deep ? { task: "deepcode" as const } : active.has("code") || active.has("self") ? { task: "code" as const } : {}),
     ...(withTools ? { tools: specs } : {}),
     ...(opts.signal ? { signal: opts.signal } : {}),
     ...(opts.onlyProvider ? { onlyProvider: opts.onlyProvider } : {}),
@@ -496,6 +501,19 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
           : open.length && plan ? nudgeText(open, plan)
           : !changed && CLAIMS_ACTION.test(answer) ? CLAIM_NUDGE
           : undefined;
+        // Deep code: not done while the code changed after its last passing test or typecheck.
+        const gate = !nudgeWith && opts.deep && keep && r.stopReason === "end" && deepNudges < DEEP_GATE_MAX && !limitReached() ? deepCodeGate(record.steps) : undefined;
+        if (gate && !gate.ok) {
+          newMessages.push(assistant);
+          draft = answer;
+          pieces.length = 0;
+          deepNudges += 1;
+          record.nudged = true;
+          nudge = { role: "user", text: DEEP_GATE_NUDGE(gate.why ?? "the checks have not passed"), internal: true };
+          newMessages.push(nudge);
+          opts.logger.info("deep_code_gate", { taskId: record.id, nudge: deepNudges, why: gate.why });
+          continue;
+        }
         if (nudgeWith) {
           newMessages.push(assistant);
           draft = answer;

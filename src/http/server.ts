@@ -55,6 +55,8 @@ const body = z
     stream: z.boolean().optional(),
     spoken: z.boolean().optional(),
     images: z.array(image).max(4).optional(),
+    ultracode: z.boolean().optional(),
+    deepcode: z.boolean().optional(),
   })
   .strict();
 const answer = z.object({ id: z.string().min(1).max(100), approve: z.boolean(), remember: z.boolean().optional(), all: z.boolean().optional() }).strict();
@@ -117,6 +119,7 @@ function readBody(req: http.IncomingMessage, max = MAX_BODY): Promise<Buffer> {
 const STATIC: Record<string, { file: string; type: string }> = {
   "/": { file: "index.html", type: "text/html; charset=utf-8" },
   "/app.css": { file: "app.css", type: "text/css; charset=utf-8" },
+  "/aurora.css": { file: "aurora.css", type: "text/css; charset=utf-8" }, // the aurora glass look (2026-11-26)
   "/app.js": { file: "app.js", type: "text/javascript; charset=utf-8" },
   "/icon.svg": { file: "icon.svg", type: "image/svg+xml" },
   "/console": { file: "console.html", type: "text/html; charset=utf-8" },
@@ -748,6 +751,8 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
           ...(parsed.interactive ? { approve: approver(sessionId, ac.signal) } : {}),
           ...(parsed.images?.length ? { images: parsed.images } : {}),
           ...(parsed.spoken ? { spoken: true } : {}),
+          ...(parsed.ultracode ? { ultracode: true } : {}),
+          ...(parsed.deepcode ? { deepcode: true } : {}),
           ...(parsed.stream
             ? {
                 onStep: (step) => emit({ type: "step", step: { tool: step.tool, ok: step.ok, denied: step.denied ?? false, input: step.input, output: step.output.slice(0, 300), latencyMs: step.latencyMs } }),

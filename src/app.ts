@@ -38,6 +38,7 @@ import { createProposalStore, type ProposalStore } from "./memory/proposals.ts";
 import { proposeSkill, worthReflecting } from "./brain/reflect.ts";
 import { createCustomTools, TOOLMAKER_DESCRIPTION, TOOLMAKER_GROUP, type CustomTools, type ScriptRunner } from "./tools/custom.ts";
 import { delegateTool, teamTool } from "./brain/delegate.ts";
+import { ultracodeTool } from "./brain/ultracode.ts";
 import { healthTool } from "./automations/health.ts";
 import { cloudflarePagesTool, sitesTools } from "./http/sites.ts";
 import { syncTarget } from "./cli/sync.ts";
@@ -681,7 +682,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       ...(remote ? { remote } : {}),
     }));
   }
-  tools.add([delegateTool({ router, tools, logger, tasksFile, limits: config.limits, maxTokens: config.maxTokens }), teamTool({ router, tools, logger, tasksFile, limits: config.limits, maxTokens: config.maxTokens })]);
+  tools.add([delegateTool({ router, tools, logger, tasksFile, limits: config.limits, maxTokens: config.maxTokens }), teamTool({ router, tools, logger, tasksFile, limits: config.limits, maxTokens: config.maxTokens }), ultracodeTool({ router, tools, logger, tasksFile, limits: config.limits, maxTokens: config.maxTokens })]);
   const connections = createConnections({
     file: path.join(config.dataDir, "connections.json"), tools, logger, now,
     redirectUri: () => (localUrl ? `${localUrl}/oauth/callback` : undefined),

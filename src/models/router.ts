@@ -95,6 +95,8 @@ interface ProviderState {
 
 const MAX_DETAIL = 300;
 /** Model families with a good record on software work: dedicated coding models first of all, then the large general ones. */
+/** Deep code (2026-11-26): the strongest coding models of all, tried before the other coding families. */
+export const STRONGEST_CODERS = /claude|gpt-5|gpt-oss-120b|qwen3-coder|deepseek-(v[3-9]|r1|chat|reasoner)|kimi-k2|glm-4\.[5-9]|glm-[5-9]|devstral|codestral|grok-code/i;
 export const CODE_FAMILIES = /coder|codestral|devstral|deepseek|gpt-oss-120b|kimi|glm-|qwen3\.\d+-(\d{3}|[3-9]\d)b|claude/i;
 const HUNG_REST_MS = 180_000;
 const DAY_MS = 86_400_000;
@@ -502,10 +504,13 @@ export function createRouter(opts: RouterOptions): Router {
     const rank = (c: CatalogEntry) => (wantsVision && !c.vision ? 2 : 0) + (hot.has(key(c)) ? 1 : 0);
     // Engineering work (ADR-0033): among the free models, the families that are good at code go first. Paid Claude
     // keeps its place at the front, and a model that is being saved or cannot see still gives way as above.
-    const coder = (c: CatalogEntry) => (req.task === "code" && isFree(c) && !CODE_FAMILIES.test(c.id) ? 1 : 0);
-    const reorder = (hot.size && hot.size < candidates.length) || req.task === "code";
-    const score = (c: CatalogEntry) => (req.task === "code" && isFree(c) ? (opts.codeScore?.(key(c)) ?? 0) : 0);
-    const sorted = reorder ? [...candidates].sort((a, b) => rank(a) * 2 + coder(a) - (rank(b) * 2 + coder(b)) || score(b) - score(a)) : candidates;
+    const coding = req.task === "code" || req.task === "deepcode";
+    const deep = req.task === "deepcode";
+    // Deep code: among the free models the strongest coders go first (0), then the other coding families (1), then the rest (2).
+    const coder = (c: CatalogEntry) => (!coding || !isFree(c) ? 0 : deep && STRONGEST_CODERS.test(c.id) ? 0 : CODE_FAMILIES.test(c.id) ? (deep ? 1 : 0) : deep ? 2 : 1);
+    const reorder = (hot.size && hot.size < candidates.length) || coding;
+    const score = (c: CatalogEntry) => (coding && isFree(c) ? (opts.codeScore?.(key(c)) ?? 0) : 0);
+    const sorted = reorder ? [...candidates].sort((a, b) => rank(a) * 3 + coder(a) - (rank(b) * 3 + coder(b)) || score(b) - score(a)) : candidates;
     // A free model that is known to be slow (its answers take longer than the quick limit, or it timed out on 2 of
     // its last 5 tries) goes after the others, for every request: it rarely beats the limit and only burns it.
     const slowModel = (c: CatalogEntry) => {
@@ -513,7 +518,8 @@ export function createRouter(opts: RouterOptions): Router {
       const ms = speed.get(key(c));
       return (opts.quickTimeoutMs !== undefined && ms !== undefined && ms > opts.quickTimeoutMs) || (timeouts.get(key(c)) ?? []).filter(Boolean).length >= 2;
     };
-    const tier = (c: CatalogEntry) => (unreliable(c) ? 2 : 0) + (slowModel(c) ? 1 : 0);
+    // Deep code wants the strongest answer, not the quickest: a slow model keeps its place (an unreliable one still goes last).
+    const tier = (c: CatalogEntry) => (unreliable(c) ? 2 : 0) + (slowModel(c) && !deep ? 1 : 0);
     let order = [...sorted].sort((a, b) => tier(a) - tier(b));
     // A spoken answer: among the free, reliable models, the quickest go first (unknown ones in the middle).
     if (req.fast) {
