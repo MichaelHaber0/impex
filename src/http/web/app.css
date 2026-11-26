@@ -837,3 +837,8 @@ body.browser-open .sidechats { right: var(--brw, 44vw); }
 
 /* When a message was sent: small, bottom right */
 .bubble .ts { display: block; margin-top: 4px; text-align: right; font-size: 10.5px; line-height: 1; opacity: .5; white-space: nowrap; user-select: none; -webkit-user-select: none; }
+
+/* Settings and Connectors (2026-11-26): back to the chat, and the two pages as tabs */
+.page-tabs { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 6px 0 14px; }
+.page-tabs .back { border-radius: 999px; }
+.page-tabs .tabs { display: inline-flex; }

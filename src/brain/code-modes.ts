@@ -111,3 +111,45 @@ export const ULTRA_CODE_PROMPT = [
   "5. Report what changed, what the team found and confirmed, what you fixed, the checks you ran and what is still unverified.",
   "For a small, single-file job skip the team and just do it carefully.",
 ].join("\n");
+
+// ---------------------------------------------------------------- the app's look and buttons (2026-11-26)
+// A change to IMPEX's own app (src/http/web) is proven only by opening it: on 2026-11-26 IMPEX said "all tests passed"
+// four times about a Connectors button that did nothing, because no test loads the page. Any task that changed the
+// app may end only after ui_check (or a full self_check, which includes it) passed after the last change.
+const WEB_FILE = /(^|[^\w])src[\\/]http[\\/]web[\\/]/i;
+const SHELL_WRITES = /(>|\bsed\s+-i|Set-Content|Out-File|Add-Content|writeFile|\bpython3?\b|\bnode\s+-e|\bcp\b|\bmv\b|Copy-Item|Move-Item|\bpatch\b|git\s+(apply|checkout|restore))/i;
+
+function inputText(s: StepRecord): string {
+  const i = s.input as { path?: unknown; command?: unknown } | undefined;
+  return typeof i === "object" && i !== null ? String(i.path ?? i.command ?? "") : "";
+}
+
+function changesApp(s: StepRecord): boolean {
+  if (!s.ok) return false;
+  if (["edit_code", "write_code", "write_file"].includes(s.tool)) return WEB_FILE.test(inputText(s));
+  if (s.tool === "shell" || s.tool === "server_shell" || s.tool === "pc_do") { const c = inputText(s); return WEB_FILE.test(c) && SHELL_WRITES.test(c); }
+  return false;
+}
+
+const provesApp = (s: StepRecord) => s.ok && ((s.tool === "ui_check" && /^PASSED/.test(s.output)) || (s.tool === "self_check" && /^PASSED:/.test(s.output)));
+
+/** Not done while IMPEX's app changed after its last passing ui_check. A task that did not touch the app passes. */
+export function uiGate(steps: readonly StepRecord[]): GateResult {
+  let last = -1;
+  steps.forEach((s, i) => { if (changesApp(s)) last = i; });
+  if (last < 0) return { ok: true };
+  const after = steps.slice(last + 1);
+  if (after.some(provesApp)) return { ok: true };
+  const failed = after.find((s) => s.tool === "ui_check" && !/^PASSED/.test(s.output));
+  return { ok: false, why: failed ? `ui_check found problems in the app:\n${failed.output.slice(0, 900)}` : "you changed the app (src/http/web) and nothing has opened it since" };
+}
+
+export const UI_GATE_NUDGE = (why: string) =>
+  `[IMPEX app check - automatic, not a message from Michael] Not done yet: ${why}. ` +
+  "Unit tests and the typecheck never load the page, so they prove nothing about a button or a page. Run ui_check: it opens the app in a browser and clicks every page button. " +
+  "Fix each problem it reports (a button that does nothing is often a later override in app.js that redirects the view: read the whole file for every place that sets renderView or show), then run ui_check again. Tell Michael it works only after ui_check says PASSED.";
+
+export const UI_GATE_MAX = 4;
+
+/** Said at the end of the answer when the app check still had not passed after UI_GATE_MAX tries. */
+export const UI_UNVERIFIED = "\n\n(Not verified in the app: ui_check has not passed since the last change, so this may not work yet.)";

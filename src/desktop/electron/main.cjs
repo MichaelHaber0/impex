@@ -1,0 +1,190 @@
+// IMPEX for PC (2026-11-26): the desktop app. One native window with IMPEX's app in it, an icon in the taskbar
+// tray, and updates that arrive by themselves. It replaces the Edge "--app" window.
+//   - It starts IMPEX (node src/cli/app.ts, no window of its own) when IMPEX is not running, then shows the app.
+//   - Closing the window hides it to the tray: IMPEX keeps working and messaging. "Quit" in the tray ends the app.
+//   - Updates: IMPEX's code lives in this checkout, and IMPEX, Claude or Michael change it. The app watches it:
+//       a change to the app's pages (src/http/web)      -> the window reloads (when Michael is not typing in it)
+//       a change to this desktop app (src/desktop)      -> the desktop app restarts itself
+//       new code for IMPEX itself (a new commit in src) -> IMPEX restarts into it when the PC has been idle a while
+//     "Check for updates" in the tray does all three now.
+"use strict";
+const { app, BrowserWindow, Menu, Tray, nativeTheme, shell, session, powerMonitor, Notification, nativeImage } = require("electron");
+const { spawn, execFileSync } = require("node:child_process");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const ROOT = path.resolve(__dirname, "../../..");
+const WEB = path.join(ROOT, "src", "http", "web");
+const SELF = __dirname;
+const ICON = path.join(SELF, "icon.ico");
+const arg = (name) => { const a = process.argv.find((x) => x.startsWith(`--${name}=`)); return a ? a.slice(name.length + 3) : undefined; };
+
+app.setAppUserModelId("IMPEX.Desktop");
+app.setName("IMPEX");
+nativeTheme.themeSource = "dark"; // a dark title bar to match the app
+
+// ---------- settings from IMPEX's .env (the token stays on this PC; it goes after "#" and is never sent) ----------
+function env() {
+  const out = {};
+  try {
+    let text = fs.readFileSync(path.join(ROOT, ".env"));
+    text = text[0] === 0xff && text[1] === 0xfe ? text.toString("utf16le") : text.toString("utf8");
+    for (const line of text.replace(/^﻿/, "").split(/\r?\n/)) {
+      const m = /^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/.exec(line);
+      if (m) out[m[1]] = m[2].replace(/^["']|["']$/g, "");
+    }
+  } catch { /* no .env: IMPEX will say what is missing */ }
+  return out;
+}
+const E = env();
+const PORT = Number(E.IMPEX_API_PORT) || 7700;
+const BASE = `http://127.0.0.1:${PORT}`;
+const TOKEN = (E.IMPEX_API_TOKEN || "").trim();
+const NODE = arg("node") || process.env.IMPEX_NODE || "node";
+
+// ---------- one app ----------
+if (!app.requestSingleInstanceLock()) { app.quit(); return; }
+let win = null;
+let tray = null;
+let quitting = false;
+
+app.on("second-instance", (_e, argv) => { showWindow(argv.includes("--wake")); });
+
+async function healthy() {
+  try { const r = await fetch(`${BASE}/health`, { signal: AbortSignal.timeout(1500) }); return r.ok; } catch { return false; }
+}
+
+/** Start IMPEX when it is not running. It runs on by itself; this app only shows it. */
+async function ensureImpex() {
+  if (await healthy()) return true;
+  try {
+    const child = spawn(NODE, [path.join(ROOT, "src", "cli", "app.ts")], {
+      cwd: ROOT, detached: true, stdio: "ignore", windowsHide: true, env: { ...process.env, IMPEX_NO_WINDOW: "1" },
+    });
+    child.on("error", () => {});
+    child.unref();
+  } catch { /* shown below */ }
+  for (let i = 0; i < 120; i++) {
+    if (await healthy()) return true;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  return false;
+}
+
+const appUrl = (wake) => `${BASE}/#token=${encodeURIComponent(TOKEN)}${wake ? "&wake=1" : ""}`;
+
+function waitingPage(text) {
+  return "data:text/html;charset=utf-8," + encodeURIComponent(`<!doctype html><meta charset="utf-8"><style>html,body{height:100%;margin:0;background:#081627;color:#cfe9ff;font:15px system-ui;display:grid;place-items:center}div{text-align:center;opacity:.85}b{display:block;font-size:20px;margin-bottom:6px;color:#7dd3fc}</style><div><b>IMPEX</b>${text}</div>`);
+}
+
+function createWindow(wake) {
+  win = new BrowserWindow({
+    width: 1180, height: 820, minWidth: 380, minHeight: 500,
+    title: "IMPEX", icon: ICON, backgroundColor: "#081627", autoHideMenuBar: true, show: false,
+    webPreferences: { contextIsolation: true, sandbox: true, spellcheck: true, backgroundThrottling: false },
+  });
+  win.removeMenu();
+  win.once("ready-to-show", () => { if (!process.argv.includes("--hidden")) win.show(); });
+  win.on("close", (e) => { if (!quitting) { e.preventDefault(); win.hide(); } });
+  // The app opens sign-in pages, links and its own console: IMPEX's own pages in an app window, the rest in the browser.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (url.startsWith(BASE)) return { action: "allow", overrideBrowserWindowOptions: { icon: ICON, autoHideMenuBar: true, backgroundColor: "#081627" } };
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+    return { action: "deny" };
+  });
+  win.webContents.on("will-navigate", (e, url) => { if (!url.startsWith(BASE) && !url.startsWith("data:")) { e.preventDefault(); if (/^https?:\/\//i.test(url)) shell.openExternal(url); } });
+  // A page that failed to load (IMPEX restarting): try again shortly.
+  win.webContents.on("did-fail-load", (_e, code, _d, url) => { if (code !== -3 && url.startsWith(BASE)) setTimeout(() => load(false), 2000); });
+  win.webContents.on("before-input-event", () => { lastKey = Date.now(); });
+  win.loadURL(waitingPage("Starting…"));
+  ensureImpex().then((ok) => (ok ? load(wake) : win.loadURL(waitingPage(`IMPEX did not start. Run <code>npm run app</code> in ${ROOT} to see why.`))));
+}
+
+function load(wake) { if (win && !win.isDestroyed()) win.loadURL(appUrl(wake)); }
+
+function showWindow(wake) {
+  if (!win || win.isDestroyed()) return createWindow(wake);
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+  if (wake) load(true); // the wake word: open listening
+}
+
+// ---------- updates ----------
+let lastKey = 0;
+let reloadWaiting = false;
+let relaunchWaiting = false;
+const quiet = () => !win || !win.isVisible() || !win.isFocused() || Date.now() - lastKey > 45_000;
+
+function applyWaiting() {
+  if (relaunchWaiting && quiet()) { quitting = true; app.relaunch({ args: process.argv.slice(1).filter((a) => a !== "--hidden").concat(win && win.isVisible() ? [] : ["--hidden"]) }); app.exit(0); return; }
+  if (reloadWaiting && quiet() && win && !win.isDestroyed()) { reloadWaiting = false; win.webContents.reloadIgnoringCache(); }
+}
+
+function watch(dir, onChange) {
+  let t = null;
+  try {
+    fs.watch(dir, { recursive: true }, (_ev, file) => {
+      if (!file || /(^|[\\/])\.|~$|\.tmp$/.test(String(file))) return;
+      clearTimeout(t);
+      t = setTimeout(onChange, 1500); // a save is often several writes
+    });
+  } catch { /* no watching: "Check for updates" still works */ }
+}
+
+function head() { try { return execFileSync("git", ["rev-parse", "HEAD"], { cwd: ROOT, windowsHide: true }).toString().trim(); } catch { return ""; } }
+let runningHead = head(); // the code IMPEX was started on (or last restarted into)
+
+async function restartImpexIfNew(force) {
+  const now = head();
+  if (!now || now === runningHead) return false;
+  const srcChanged = (() => { try { return execFileSync("git", ["diff", "--name-only", runningHead, now, "--", "src"], { cwd: ROOT, windowsHide: true }).toString().split("\n").some((f) => f && !f.startsWith("src/http/web/") && !f.startsWith("src/desktop/")); } catch { return true; } })();
+  if (!srcChanged) { runningHead = now; return false; }
+  if (!force && powerMonitor.getSystemIdleTime() < 600) return false; // only while Michael is away from the PC
+  try {
+    await fetch(`${BASE}/v1/restart`, { method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" }, body: "{}", signal: AbortSignal.timeout(5000) });
+    runningHead = now;
+    return true;
+  } catch { return false; }
+}
+
+async function checkForUpdates(byHand) {
+  reloadWaiting = true;
+  const restarted = await restartImpexIfNew(byHand);
+  if (byHand) {
+    lastKey = 0;
+    applyWaiting();
+    if (Notification.isSupported()) new Notification({ title: "IMPEX", body: restarted ? "Updated: IMPEX restarted into its newest code." : "IMPEX is up to date.", icon: ICON }).show();
+  }
+}
+
+// ---------- tray ----------
+function makeTray() {
+  tray = new Tray(nativeImage.createFromPath(ICON));
+  tray.setToolTip("IMPEX");
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: "Open IMPEX", click: () => showWindow(false) },
+    { label: "Check for updates", click: () => checkForUpdates(true) },
+    { label: "Restart IMPEX", click: () => fetch(`${BASE}/v1/restart`, { method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" }, body: "{}" }).catch(() => {}) },
+    { type: "separator" },
+    { label: "Start with Windows", type: "checkbox", checked: app.getLoginItemSettings({ args: loginArgs() }).openAtLogin, click: (i) => app.setLoginItemSettings({ openAtLogin: i.checked, path: process.execPath, args: loginArgs() }) },
+    { type: "separator" },
+    { label: "Quit the app (IMPEX keeps running)", click: () => { quitting = true; app.quit(); } },
+  ]));
+  tray.on("click", () => showWindow(false));
+}
+const loginArgs = () => [SELF, `--node=${NODE}`, "--hidden"];
+
+app.whenReady().then(() => {
+  // The microphone, notifications and the clipboard for IMPEX's own pages only.
+  session.defaultSession.setPermissionRequestHandler((wc, perm, ok) => ok(wc.getURL().startsWith(BASE) && ["media", "notifications", "clipboard-sanitized-write", "clipboard-read", "fullscreen"].includes(perm)));
+  session.defaultSession.setPermissionCheckHandler((_wc, perm, origin) => String(origin || "").startsWith(BASE) && ["media", "notifications", "clipboard-sanitized-write", "clipboard-read"].includes(perm));
+  makeTray();
+  createWindow(process.argv.includes("--wake"));
+  watch(WEB, () => { reloadWaiting = true; applyWaiting(); });
+  watch(SELF, () => { relaunchWaiting = true; applyWaiting(); });
+  setInterval(() => { applyWaiting(); restartImpexIfNew(false); }, 30_000);
+  if (win) { win.on("blur", applyWaiting); win.on("hide", applyWaiting); }
+});
+app.on("window-all-closed", (e) => e.preventDefault()); // the tray keeps the app
+app.on("before-quit", () => { quitting = true; });

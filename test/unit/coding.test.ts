@@ -339,7 +339,7 @@ test("in the app: coding requests load the code tools and the engineering prompt
   );
   const groups = app.tools.groups();
   assert.deepEqual(groups.find((g) => g.name === "code")!.tools, ["github_search", "github_read", "install_repo", "download_file", "code_search", "code_outline", "read_code", "edit_code", "write_code", "run_checks", "shell", "git", "project_memory", "ultracode"]); // the Ultra code team comes with the code tools (ADR-0081)
-  assert.deepEqual(groups.find((g) => g.name === "self")!.tools, ["tell_claude", "self_info", "self_check", "self_restart", "self_undo", "self_checkpoints", "self_restore"]);
+  assert.deepEqual(groups.find((g) => g.name === "self")!.tools, ["tell_claude", "self_info", "self_check", "ui_check", "self_restart", "self_undo", "self_checkpoints", "self_restore"]);
   assert.deepEqual(groupsFor("fix the bug in my python script", groups), ["code"]);
   assert.deepEqual(groupsFor("add a dark mode button to yourself", groups).sort(), ["code", "self"]);
   assert.deepEqual(groupsFor("what's the weather tomorrow", groups).includes("code"), false);

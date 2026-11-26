@@ -974,6 +974,7 @@ async function refreshState() {
   badge("n-schedules", i.counts.schedules);
   badge("n-workflows", i.counts.workflows);
   badge("n-connections", i.counts.connections);
+  badge("n-connectors", i.counts.connections);
   $("mic").hidden = !(i.voice.transcribe || "webkitSpeechRecognition" in window || "SpeechRecognition" in window);
   $("handsfree").hidden = $("mic").hidden;
   if (!$("chips").childElementCount) renderChips();
@@ -1231,7 +1232,7 @@ async function renderView(view) {
   }
 
   if (view === "connections") {
-    const page = pageHead(root, "Connections", "Outside services IMPEX can use. It can also connect by itself when a task needs one: you only sign in.");
+    const page = pageHead(root, "Connectors", "Outside services IMPEX can use: connect one, sign in, try again or remove it here. IMPEX can also connect by itself when a task needs one: you only sign in.");
     const list = el("div", "list");
     for (const c of o.connections) {
       const tone = c.status === "connected" ? [c.tools + " tools", "ok"] : c.status === "sign_in" ? ["sign in needed", "warn"] : ["not working", "bad"];
@@ -2256,7 +2257,7 @@ $("chats").addEventListener("click", () => { if (matchMedia("(max-width: 760px)"
 // ---------------------------------------------------------------- one dashboard (2026-11-16)
 // The chat is the dashboard. Goals, automations, connections, models, memory and preferences are sections of
 // Settings, switched with the tabs at the top; the sidebar holds only new chat, recent chats and Settings.
-const SECTIONS = [["settings", "General"], ["models", "Models"], ["connections", "Connections"], ["automations", "Automations"], ["goals", "Goals"], ["knowledge", "Memory & skills"]];
+const SECTIONS = [["settings", "General"], ["models", "Models"], ["connections", "Connectors"], ["automations", "Automations"], ["goals", "Goals"], ["knowledge", "Memory & skills"]];
 const renderSection = renderView;
 renderView = async function (view) {
   await renderSection(view);
@@ -2303,20 +2304,49 @@ document.documentElement.dataset.wall = "light";
 // Everything is done by talking to IMPEX: connecting a service (its sign-in page pops up), schedules, goals,
 // models, memory and skills all still work, they just have no page. Settings keeps one thing: Restart.
 // Autonomy (act without asking), voice replies and "listen for my name" are fixed on.
+// 2026-11-26: Connectors is a page again (Michael asked for one in Settings and in the sidebar). The pages listed in
+// SETTINGS_PAGES open; any other view goes back to the chat. This is the last word on renderView: a page that is
+// not in SETTINGS_PAGES cannot open, however it is drawn above. test/unit/web-ui.test.ts clicks every button.
+const SETTINGS_PAGES = [["settings", "General"], ["connections", "Connectors"]];
 const renderDashboardSection = renderView;
 renderView = async function (view) {
-  if (view !== "settings") return show("chat");
-  await renderDashboardSection("settings");
-  const root = $("view-settings");
-  const page = root.querySelector(".page");
+  if (!SETTINGS_PAGES.some(([v]) => v === view)) return show("chat");
+  await renderDashboardSection(view);
+  if (S.view !== view) return;
+  const page = $("view-" + view).querySelector(".page");
   if (!page) return;
-  const restart = [...page.querySelectorAll(".set")].find((s) => /Restart/.test(s.querySelector(".name")?.textContent || ""));
-  page.textContent = "";
+  page.querySelector(".settings-head")?.remove();
   const back = el("button", "btn sm back", "← Chat");
   back.type = "button";
   back.onclick = () => show("chat");
-  page.append(back, el("h2", "", "Settings"), el("p", "lead", "Everything else is done in the chat: just ask IMPEX. Connecting a service opens its sign-in page for you."));
-  if (restart) page.appendChild(restart);
+  const bar = el("div", "tabs");
+  bar.setAttribute("role", "tablist");
+  for (const [v, label] of SETTINGS_PAGES) {
+    const t = el("button", "tab" + (v === view ? " is-on" : ""), label);
+    t.type = "button";
+    t.setAttribute("role", "tab");
+    t.setAttribute("aria-selected", String(v === view));
+    t.onclick = () => show(v);
+    bar.appendChild(t);
+  }
+  const head = el("div", "page-tabs");
+  head.append(back, bar);
+  if (view === "settings") {
+    const restart = [...page.querySelectorAll(".set")].find((s) => /Restart/.test(s.querySelector(".name")?.textContent || ""));
+    page.textContent = "";
+    page.append(head, el("h2", "", "Settings"), el("p", "lead", "Everything else is done in the chat: just ask IMPEX."));
+    const go = el("button", "btn sm go", "Open Connectors");
+    go.type = "button";
+    go.onclick = () => show("connections");
+    const conn = el("div", "set");
+    const g = el("div", "grow");
+    g.append(el("div", "name", "Connectors"), el("div", "desc", "Connect outside services (Gmail, GitHub, Notion and more), sign in, and manage the ones you have."));
+    conn.append(g, go);
+    page.appendChild(conn);
+    if (restart) page.appendChild(restart);
+  } else {
+    page.prepend(head);
+  }
 };
 // The fixed choices, set once on the server (they are remembered there).
 (async () => {

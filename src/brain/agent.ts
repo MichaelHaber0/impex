@@ -11,7 +11,7 @@ import type { Logger } from "../shared/logger.ts";
 import { isPlainObject, type Risk, type ToolGroup, type ToolRegistry } from "../tools/registry.ts";
 import { PLAN_TOOL, applyPlanUpdate, type Plan } from "./plan.ts";
 import { checkCompletion, describeOpen, isAck, nudgeText } from "./verifier.ts";
-import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, deepCodeGate } from "./code-modes.ts";
+import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, deepCodeGate, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFIED, uiGate } from "./code-modes.ts";
 
 /** `custom` is renamed at start-up to whatever IMPEX_CUSTOM_NAME says (app.ts). */
 export const PROVIDER_NAMES: Record<ProviderId, string> = {
@@ -360,6 +360,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
   if (plan) record.plan = plan;
   let nudges = 0;
   let deepNudges = 0; // deep code's finish gate sent the model back this many times
+  let uiNudges = 0; // the app check (uiGate) sent the model back this many times
   let draft: string | undefined; // the answer given before the verifier's nudge
   let nudge: ChatMessage | undefined;
   const openSteps = () => {
@@ -526,6 +527,19 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
           opts.logger.info("deep_code_gate", { taskId: record.id, nudge: deepNudges, why: gate.why });
           continue;
         }
+        // IMPEX's own app changed: not done until ui_check opened it and every page button worked (every task, not only deep code).
+        const appGate = !nudgeWith && keep && r.stopReason === "end" && uiNudges < UI_GATE_MAX && !limitReached() ? uiGate(record.steps) : undefined;
+        if (appGate && !appGate.ok) {
+          newMessages.push(assistant);
+          draft = answer;
+          pieces.length = 0;
+          uiNudges += 1;
+          record.nudged = true;
+          nudge = { role: "user", text: UI_GATE_NUDGE(appGate.why ?? "the app has not been checked"), internal: true };
+          newMessages.push(nudge);
+          opts.logger.info("ui_gate", { taskId: record.id, nudge: uiNudges });
+          continue;
+        }
         if (nudgeWith) {
           newMessages.push(assistant);
           draft = answer;
@@ -539,7 +553,8 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         if (keep) newMessages.push(assistant);
         else if (nudge && newMessages.at(-1) === nudge) newMessages.pop(); // no reply to the nudge: drop it
         else if (newMessages.at(-1)?.text === CUT_OFF) newMessages.pop(); // no rest of a cut-off reply: drop the request for it
-        const text = draft !== undefined && (!keep || isAck(r.text)) ? draft : answer;
+        const said = draft !== undefined && (!keep || isAck(r.text)) ? draft : answer;
+        const text = said && !uiGate(record.steps).ok ? said + UI_UNVERIFIED : said;
         if (open.length && plan) notices.push(`Plan not finished: ${describeOpen(open, plan)}.`);
         const messages = keep || record.steps.length > 0 || draft !== undefined || pieces.length > 0 ? withoutPictures(newMessages) : [];
         finish("done");

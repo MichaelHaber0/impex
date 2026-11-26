@@ -5,7 +5,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
-import { codeModes, deepCodeGate, deepLimits, DEEP_CODE_PROMPT, ULTRA_CODE_PROMPT } from "../../src/brain/code-modes.ts";
+import { codeModes, deepCodeGate, deepLimits, DEEP_CODE_PROMPT, ULTRA_CODE_PROMPT, uiGate } from "../../src/brain/code-modes.ts";
+import { typecheckNarrowed } from "../../src/self/tools.ts";
 import { countVerdicts, pool, readOnlyView, ultracodeTool, ULTRACODE_TOOL_NAME } from "../../src/brain/ultracode.ts";
 import { runTask, type StepRecord, type TaskOptions } from "../../src/brain/agent.ts";
 import { createOrchestrator } from "../../src/orchestrator.ts";
@@ -236,4 +237,31 @@ test("an invented plan tool name (edit_plan) is read as update_plan; the same ac
   assert.ok(r.record.plan, "edit_plan was taken as update_plan");
   assert.equal(runs, 3);
   assert.match(r.record.steps.at(-1)!.output, /^Not run: you already ran this exact call 3 times in a row/);
+});
+
+test("the app gate: a change to IMPEX's app is done only after ui_check passed after it", () => {
+  const edit = step("edit_code", "edited", { path: "src/http/web/app.js", old: "a", new: "b" });
+  assert.equal(uiGate([step("edit_code", "edited", { path: "src/brain/agent.ts" })]).ok, true); // not the app
+  assert.equal(uiGate([edit, step("run_checks", "PASSED: 801 tests", { kind: "test" })]).ok, false); // unit tests never open the page
+  assert.match(uiGate([edit]).why ?? "", /nothing has opened it/);
+  const failed = uiGate([edit, step("ui_check", "FAILED:\n- the \"Connectors\" button: clicking it does nothing")]);
+  assert.equal(failed.ok, false);
+  assert.match(failed.why ?? "", /Connectors/);
+  assert.equal(uiGate([edit, step("ui_check", "PASSED: every page button opens its page.")]).ok, true);
+  assert.equal(uiGate([edit, step("self_check", "PASSED: typecheck, 802 tests, and it starts.")]).ok, true);
+  assert.equal(uiGate([edit, step("self_check", "PASSED so far: typecheck and 3 tests (only the files matching \"web\").")]).ok, false);
+  // An edit after the passing check needs a new one; a write through the shell counts as an edit, a read does not.
+  assert.equal(uiGate([edit, step("ui_check", "PASSED"), step("edit_code", "edited", { path: "C:\\impex-core\\src\\http\\web\\app.css" })]).ok, false);
+  assert.equal(uiGate([step("shell", "exit code 0", { command: "sed -i 's/a/b/' src/http/web/index.html" })]).ok, false);
+  assert.equal(uiGate([step("shell", "exit code 0", { command: "grep -n show src/http/web/app.js" })]).ok, true);
+});
+
+test("self_check refuses a tsconfig.json narrowed to hide type errors", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-tsc-"));
+  const write = (cfg: unknown) => fs.writeFileSync(path.join(dir, "tsconfig.json"), JSON.stringify(cfg));
+  write({ compilerOptions: {}, include: ["src", "test", "evals"] });
+  assert.equal(typecheckNarrowed(dir), undefined);
+  write({ include: ["src/**/*.ts"], exclude: ["src/pet/launcher.ts", "test/unit/server-tools.test.ts"] }); // what IMPEX did on 2026-11-26
+  assert.match(typecheckNarrowed(dir) ?? "", /not included: src, test; excluded: src\/pet\/launcher\.ts, test\/unit\/server-tools\.test\.ts/);
+  fs.rmSync(dir, { recursive: true, force: true });
 });

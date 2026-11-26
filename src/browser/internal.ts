@@ -117,7 +117,7 @@ export function useInternalBrowser<T extends { command?: string; args?: string[]
 }
 
 // ---------------------------------------------------------------- the DevTools protocol, minimal
-class Cdp {
+export class Cdp {
   private next = 0;
   private waiting = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void }>();
   closed = false;

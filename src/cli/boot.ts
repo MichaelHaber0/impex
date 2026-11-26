@@ -1,3 +1,4 @@
+import { openImpexWindow } from "../desktop/launch.ts";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -167,7 +168,7 @@ function wakeWord(a: App, port: number): void {
             if (idle > 600) return void a.logger.info("wake_word_ignored", { idle }); // away from the PC: the phone answers
             heard++;
             a.logger.info("wake_word", {});
-            if (!a.windowOpen()) openWindow(port, a.config.secrets.apiToken ?? "");
+            if (!a.windowOpen()) openWindow(port, a.config.secrets.apiToken ?? "", true);
           }).catch(() => { heard++; });
         },
         onError: (detail) => a.logger.warn("wake_listener_failed", { detail: detail.slice(0, 200) }),
@@ -187,13 +188,8 @@ function wakeWord(a: App, port: number): void {
 export let wakeCount = (): number => 0;
 export let wakeRunning = (): boolean => false;
 
-function openWindow(port: number, token: string): void {
-  const roots = [process.env["ProgramFiles(x86)"], process.env.ProgramFiles, process.env.LOCALAPPDATA].filter((r): r is string => Boolean(r));
-  const edge = roots.map((r) => path.join(r, "Microsoft", "Edge", "Application", "msedge.exe")).find((p) => fs.existsSync(p));
-  const url = `http://127.0.0.1:${port}/#token=${token}&wake=1`;
-  const child = edge ? spawn(edge, [`--app=${url}`, "--window-size=1180,820", "--autoplay-policy=no-user-gesture-required"], { detached: true, stdio: "ignore" }) : spawn("rundll32.exe", ["url.dll,FileProtocolHandler", url], { detached: true, stdio: "ignore" });
-  child.on("error", () => {});
-  child.unref();
+function openWindow(port: number, token: string, wake = false): void {
+  openImpexWindow(port, token, { wake }); // the IMPEX desktop app, or a browser window without Electron
 }
 
 /** The whole unit suite once a night (03:30); a message only when it fails (ADR-0036). */

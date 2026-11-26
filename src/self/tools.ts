@@ -19,7 +19,7 @@ import { cleanEnv } from "./restart.ts";
 
 export const SELF_GROUP = "self";
 export const SELF_DESCRIPTION = "your own source code: its layout and rules, checking a change (typecheck, tests, start-up), restarting into it, undoing it";
-export const SELF_GRANTED = ["self_check", "self_undo"];
+export const SELF_GRANTED = ["self_check", "self_undo", "ui_check"];
 
 export type Runner = (file: string, args: string[], opts: { cwd: string; signal: AbortSignal; timeoutMs: number }) => Promise<PcExecResult>;
 export type Restarter = (note: string) => Promise<string>;
@@ -145,7 +145,7 @@ export function selfTools(opts: SelfOptions): Tool<any>[] {
         "- Never weaken the safety model: the default autonomy stays \"ask\", consequential tools ask, third-party text taints a task. Never log or print a key.",
         "- .env and data/ are Michael's settings and your state, not code: the code tools refuse to write them.",
         "- When behaviour changes, add or update a test in test/unit/. Unit tests never use the network.",
-        "Steps: 1) code_search, code_outline and read_code to find and read the code. 2) edit_code in small exact edits. 3) self_check until it passes. 4) self_restart with a one-line note. If the new code does not start, the old code is put back by itself. 5) Tell Michael what changed and that self_undo reverses it.",
+        "Steps: 1) code_search, code_outline and read_code to find and read the code. 2) edit_code in small exact edits. 3) self_check until it passes; after a change to the app (src/http/web), also ui_check until it passes, since the tests never open the page, and read all of app.js for later code that overrides what you changed. 4) self_restart with a one-line note. If the new code does not start, the old code is put back by itself. 5) Tell Michael what changed and that self_undo reverses it.",
         pending.length ? `Changed and not yet restarted into: ${pending.join(", ")}.` : "Nothing is changed and waiting for a restart.",
       ].join("\n");
     },
@@ -162,6 +162,8 @@ export function selfTools(opts: SelfOptions): Tool<any>[] {
       passed = undefined;
       const before = fingerprint();
       const cwd = opts.root;
+      const narrowed = typecheckNarrowed(opts.root);
+      if (narrowed) return `FAILED: ${narrowed}`;
       const types = await run(process.execPath, [path.join(opts.root, "node_modules", "typescript", "bin", "tsc"), "--noEmit"], { cwd, signal: ctx.signal, timeoutMs: 240_000 });
       if (types.code !== 0) return `FAILED at the typecheck:\n${tail(types, 3_000)}\nFix the errors with edit_code and run self_check again, or self_undo.`;
       const pattern = i.tests ? `test/unit/*${i.tests}*.test.ts` : "test/unit/**/*.test.ts";
@@ -179,6 +181,23 @@ export function selfTools(opts: SelfOptions): Tool<any>[] {
       if (!started.ok) return `FAILED at start-up: ${started.detail}\nThe tests pass but the changed program does not start. Fix it and run self_check again, or self_undo.`;
       if (fingerprint() === before) passed = before;
       return `PASSED: typecheck, ${summary}, and ${started.detail}. ${opts.journal.pending().length ? "You may now self_restart." : "Nothing is waiting for a restart."}`;
+    },
+  };
+
+  // The app opened in a browser (2026-11-26): unit tests never load the page, so only this proves a button works.
+  const ui: Tool<Record<string, never>> = {
+    name: "ui_check",
+    description: "Open IMPEX's app (src/http/web) in a headless browser the way Michael uses it and click every button that opens a page. Returns PASSED, or each button that does nothing, is covered, opens an empty page, and every error the page threw. Run it after any change to app.js, app.css, aurora.css or index.html: the tests and the typecheck never load the page, so only this proves the app works. A task that changed the app cannot end until it passes.",
+    risk: "read_only",
+    group: SELF_GROUP,
+    input: z.object({}).strict(),
+    async run(_i, ctx) {
+      const r = await run(process.execPath, ["--import", "./test/temp-sandbox.ts", "--test", "--test-timeout=170000", "test/unit/web-ui.test.ts"], { cwd: opts.root, signal: ctx.signal, timeoutMs: 200_000 });
+      const out = `${r.stdout}\n${r.stderr}`;
+      if (/^\W*skipped [1-9]/m.test(out)) return "SKIPPED: there is no Chrome or Edge on this computer to open the app with. Say the app is unverified.";
+      if (r.code === 0) return "PASSED: the app loads with no errors and every page button opens its page.";
+      const found = out.split("\n").filter((l) => /FAILED|^\s*- |no working sidebar button|could not run/.test(l)).slice(0, 20).join("\n");
+      return `FAILED:\n${found || tail(r, 2_000)}\nFix each problem, then run ui_check again.`;
     },
   };
 
@@ -238,5 +257,20 @@ export function selfTools(opts: SelfOptions): Tool<any>[] {
       return `Restored the source from checkpoint ${i.name}.${r.saved ? ` What was there before is checkpoint ${r.saved}.` : ""} Run self_check, then self_restart.`;
     },
   };
-  return [info, check, restart, undo, cpList, cpRestore];
+  return [info, check, ui, restart, undo, cpList, cpRestore];
+}
+
+/**
+ * The typecheck must cover the source, the tests and the evals. On 2026-11-26 IMPEX narrowed tsconfig.json to
+ * "src/**" .ts files only and excluded a test, so self_check passed while code it changed no longer compiled with its tests.
+ * Returns why the check would be hollow, or undefined when tsconfig.json is whole.
+ */
+export function typecheckNarrowed(root: string): string | undefined {
+  let cfg: { include?: unknown; exclude?: unknown; files?: unknown };
+  try { cfg = JSON.parse(fs.readFileSync(path.join(root, "tsconfig.json"), "utf8")); } catch { return undefined; }
+  const include = Array.isArray(cfg.include) ? cfg.include.map(String) : [];
+  const missing = ["src", "test"].filter((d) => !include.some((p) => p === d || p === `${d}/**/*` || p === `./${d}`));
+  const excluded = Array.isArray(cfg.exclude) ? cfg.exclude.map(String).filter((p) => /^(\.\/)?(src|test)\b/.test(p)) : [];
+  if (!missing.length && !excluded.length && cfg.files === undefined) return undefined;
+  return `tsconfig.json no longer typechecks all of IMPEX (${[missing.length ? `not included: ${missing.join(", ")}` : "", excluded.length ? `excluded: ${excluded.join(", ")}` : "", cfg.files !== undefined ? "a files list" : ""].filter(Boolean).join("; ")}). Put back "include": ["src", "test", "evals"] with no exclude, and fix the type errors in the code instead of hiding them.`;
 }
