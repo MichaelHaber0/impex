@@ -222,7 +222,7 @@ test("several messages at once: a new request while one runs is answered alongsi
   const long = texts.findIndex((t) => t.includes("Long report done."));
   assert.ok(quick >= 0 && long >= 0, JSON.stringify(texts));
   assert.ok(quick < long, "the quick question did not wait for the long task");
-  assert.match(texts[quick]!, /^↪ "what time is it\?"/);
+  assert.doesNotMatch(texts[quick]!, /↪/); // no quote of his message in front (Michael, 2026-11-26)
 });
 
 test("/screen and /browse show IMPEX's browser in Telegram", async () => {

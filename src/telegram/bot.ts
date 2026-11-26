@@ -9,7 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { App } from "../app.ts";
 import { createChatHub, splitMessage } from "../chat/hub.ts";
-import { runDueJobs } from "../scheduler/runner.ts";
+import { runDueJobs, reminderText } from "../scheduler/runner.ts";
 import { pause } from "../shared/sleep.ts";
 import { statusReport } from "../cli/commands.ts";
 import { renderModels } from "../models/tools.ts";
@@ -184,8 +184,8 @@ export const TELEGRAM_INSTRUCTIONS =
   "The server has its own code, file, command and self-edit tools (code_search, read_code, edit_code, shell, git, read_file, run_command, self_info, self_check, self_restart; load their group first): use them for IMPEX's own code and the server's files, so this works with the PC off. " +
   "Use pc_do only if Michael explicitly needs a Windows desktop app, a file stored only on that PC, its screen or its signed-in browser. Never hand a server task to the PC. Attach created files in this Telegram chat. " +
   "To react to his message with an emoji, put [react:EMOJI] in your reply (e.g. [react:👍]); when he asks only for a reaction, the marker alone is the whole reply and no text is sent. " +
-  "A reminder he asks for here (schedule_task with message and in_seconds or at) is texted to him in this chat on its own when it is due: tell him so, never that he must check the app. " +
-  "You may also text him on your own at any time with notify_michael (it arrives here in Telegram), e.g. when background work finishes or something needs him.";
+  "Michael said not to text him on Telegram on your own until he says so (2026-11-26): reminders and notify_michael messages go to the IMPEX app and phone notifications, not this chat; tell him that when he sets one. " +
+  "Never start a reply by quoting or repeating his message.";
 
 export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> {
   const logErr = (event: string, e: unknown) => app.logger.error(event, { detail: e instanceof Error ? e.message : String(e) });
@@ -456,11 +456,11 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
     lastScheduleCheck = Date.now();
     scheduleRun = runDueJobs(app, app.schedule, {
       signal: opts.signal,
-      // Scheduled results always go to the IMPEX app (inbox and phone notification, done by the runner). A reminder or
-      // task Michael set up from Telegram is also texted to him here (it carries its chat id); one set up in the app
-      // stays in the app (Michael, 2026-11-25). IMPEX_SCHEDULE_TO_TELEGRAM=on sends every one here.
+      // Scheduled results always go to the IMPEX app (inbox and phone notification, done by the runner). Reminders stay
+      // there: "DONT TEXT ME ON TELEGRAM UNTIL I SAY SO" (Michael, 2026-11-26). A task set up from Telegram still
+      // reports there. IMPEX_SCHEDULE_TO_TELEGRAM=on sends every result to Telegram too.
       deliver: async (job, text) => {
-        if (job.chatId !== undefined || process.env.IMPEX_SCHEDULE_TO_TELEGRAM === "on") await send(job.chatId ?? defaultChat, text);
+        if (!reminderText(job) && (job.chatId !== undefined || process.env.IMPEX_SCHEDULE_TO_TELEGRAM === "on")) await send(job.chatId ?? defaultChat, text);
       },
       approve: (job, req) => hub.askApproval(job.chatId ?? defaultChat, req),
     })

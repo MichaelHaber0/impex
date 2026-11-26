@@ -320,7 +320,8 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
         tokens: r.tokens,
         costUsd: r.costUsd,
         latencyMs: r.latencyMs,
-        notices: compacted ? [...r.notices, "The older part of this conversation was summarized to keep it short (full copy kept in data/sessions/archive)."] : r.notices,
+        // Shortening the history is logged (history_compacted), not told: Michael asked for that notice to stop (2026-11-26).
+        notices: r.notices,
         steps: r.record.steps,
         ...(r.record.plan ? { plan: r.record.plan } : {}),
       };

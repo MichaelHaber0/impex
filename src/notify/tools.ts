@@ -17,12 +17,12 @@ export function notifyTools(notifier: Notifier): Tool<any>[] { // eslint-disable
     name: NOTIFY_TOOL,
     description:
       "Send Michael a message right now on his phone and desktop, without him asking. Use it in background work (scheduled tasks, goals) to report a result, " +
-      "a problem that needs him, or something he asked to be told about. Michael allows you to text him on your own whenever it is useful (it arrives in Telegram first). " +
+      "a problem that needs him, or something he asked to be told about. Messages go to your inbox and phone notification channels, skipping Telegram. " +
       "Do not use it for your normal reply in a conversation.",
     risk: "reversible", // granted by default: it only ever reaches Michael himself
     input,
     async run({ text, urgent }) {
-      const r = await notifier.notify(text, { kind: urgent ? "alert" : "message", ...(urgent ? { urgent: true } : {}) });
+      const r = await notifier.notify(text, { kind: urgent ? "alert" : "message", ...(urgent ? { urgent: true } : {}), skipChannels: ["telegram"] });
       const where = r.delivered.map((c) => (c === "inbox" ? "the IMPEX window" : c)).join(", ");
       const failed = r.failed.length ? ` Not delivered on: ${r.failed.map((f) => f.channel).join(", ")}.` : "";
       return `Sent to Michael (${where || "nowhere: no channel is set up"}).${failed}`;

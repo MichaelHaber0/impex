@@ -49,7 +49,7 @@ test("a long conversation is summarized once: the summary replaces the older tur
 
   const r = await app.orchestrator.handle(session, "And Germany?");
   assert.equal(r.text, "Berlin.");
-  assert.ok(r.notices.some((n) => /summarized/.test(n)));
+  assert.ok(!r.notices.some((n) => /summarized/.test(n)), "the shortening is logged, not told (Michael, 2026-11-26)");
   // 1st model call: the summarizer, given the old turns as a transcript and no tools.
   assert.match(anthropic.calls[0]!.system, /compress a conversation/);
   assert.match(anthropic.calls[0]!.messages[0]!.text, /^Michael: Capital of France\?\nIMPEX: Paris\./);

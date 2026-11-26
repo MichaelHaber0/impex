@@ -203,7 +203,7 @@ test("a reminder asked for in Telegram remembers the chat; one asked for in the 
   assert.deepEqual(s.list().map((j) => [j.message, j.chatId]), [["Call Carl.", ME], ["Water the plants.", undefined], ["Other.", undefined]]);
 });
 
-test("Telegram: a reminder set from Telegram is texted there when due; one set in the app stays in the app", async () => {
+test("Telegram: reminders go to the IMPEX app, not Telegram, even one set from Telegram (Michael, 2026-11-26)", async () => {
   const { app } = testApp({ anthropic: [] });
   app.schedule.add({ objective: "Remind Michael: call Carl", message: "Call Carl.", at: Date.now() + 50, repeat: "none", chatId: ME });
   app.schedule.add({ objective: "Remind Michael: plants", message: "Water the plants.", at: Date.now() + 50, repeat: "none" });
@@ -218,6 +218,6 @@ test("Telegram: a reminder set from Telegram is texted there when due; one set i
   }, 20);
   await runTelegramBot(app, { api: tg, allowedChats: new Set([ME]), signal: ac.signal, scheduleEveryMs: 30 });
   clearInterval(watch);
-  assert.deepEqual(seen, ["Call Carl."]);
+  assert.deepEqual(seen, []);
   assert.deepEqual(app.inbox.after(0).filter((i) => i.kind === "result").map((i) => i.text).sort(), ["Call Carl.", "Water the plants."]);
 });
