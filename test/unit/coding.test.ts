@@ -181,7 +181,17 @@ test("run_checks works out the project's own command and reports PASSED or FAILE
   assert.deepEqual(checkCommand(node, "build", undefined), { error: 'package.json has no "build" script.' });
   const py = tmp();
   write(py, "pyproject.toml", "[project]\n");
-  assert.deepEqual(checkCommand(py, "test", "price"), { command: "python -m pytest -q -k 'price'" });
+  assert.deepEqual(checkCommand(py, "test", "price", undefined, "win32"), { command: "python -m pytest -q -k 'price'" });
+  assert.deepEqual(checkCommand(py, "test", undefined, undefined, "linux"), { command: "python3 -m pytest -q" });
+  // Plain folders with test files and no project file (2026-11-26: Deep code could not run them).
+  const loosePy = tmp();
+  write(loosePy, "test_expenses.py", "def test_x(): pass\n");
+  assert.deepEqual(checkCommand(loosePy, "test", undefined, undefined, "linux"), { command: "python3 -m pytest -q" });
+  assert.deepEqual(checkCommand(loosePy, "typecheck", undefined, undefined, "linux"), { command: "python3 -m compileall -q ." });
+  const looseNode = tmp();
+  write(looseNode, "todo.js", "export {};\n");
+  write(looseNode, "todo.test.js", "import 'node:test';\n");
+  assert.deepEqual(checkCommand(looseNode, "test", undefined), { command: "node --test" });
   const rust = tmp();
   write(rust, "Cargo.toml", "[package]\n");
   assert.deepEqual(checkCommand(rust, "lint", undefined), { command: "cargo clippy" });

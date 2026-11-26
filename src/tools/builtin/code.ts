@@ -267,8 +267,17 @@ export function checkCommand(dir: string, kind: "test" | "typecheck" | "lint" | 
     if (kind === "typecheck") return scripts.typecheck ? { command: "npm run typecheck --silent" } : has("tsconfig.json") ? { command: "npx --no-install tsc --noEmit" } : { error: "No typecheck script and no tsconfig.json here." };
     return scripts[kind] ? { command: `npm run ${kind} --silent` } : { error: `package.json has no "${kind}" script.` };
   }
-  if (has("pyproject.toml") || has("pytest.ini") || has("setup.py") || has("requirements.txt") || has("tests")) {
-    return { command: kind === "test" ? `python -m pytest -q${q ? ` -k ${q}` : ""}` : kind === "typecheck" ? "python -m mypy ." : kind === "lint" ? "python -m ruff check ." : "python -m compileall -q ." };
+  // Linux has python3 but often no "python" (the server).
+  const py = platform === "win32" ? "python" : "python3";
+  const files = fs.readdirSync(dir);
+  const pyTests = files.some((f) => /^test_.*\.py$|_test\.py$/.test(f));
+  if (has("pyproject.toml") || has("pytest.ini") || has("setup.py") || has("requirements.txt") || has("tests") || pyTests) {
+    return { command: kind === "test" ? `${py} -m pytest -q${q ? ` -k ${q}` : ""}` : kind === "typecheck" ? `${py} -m compileall -q .` : kind === "lint" ? `${py} -m ruff check .` : `${py} -m compileall -q .` };
+  }
+  // A plain Node folder with node:test files and no package.json.
+  if (files.some((f) => /\.test\.(m?js|ts)$/.test(f)) || (has("test") && fs.readdirSync(path.join(dir, "test")).some((f) => /\.test\.(m?js|ts)$/.test(f)))) {
+    if (kind === "test") return { command: "node --test" };
+    if (kind === "typecheck" || kind === "build") return { command: "node --check " + files.filter((f) => /\.m?js$/.test(f)).slice(0, 20).join(" ") };
   }
   if (has("Cargo.toml")) return { command: kind === "test" ? `cargo test${q ? ` ${q}` : ""}` : kind === "typecheck" ? "cargo check" : kind === "lint" ? "cargo clippy" : "cargo build" };
   if (has("go.mod")) return { command: kind === "test" ? `go test ./...${q ? ` -run ${q}` : ""}` : kind === "build" ? "go build ./..." : "go vet ./..." };

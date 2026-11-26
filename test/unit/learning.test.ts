@@ -31,7 +31,7 @@ const record = (steps: ReturnType<typeof step>[], status: TaskRecord["status"] =
 const toolCall = (id: string, name: string, input: unknown): FakeStep => ({ reply: "", stopReason: "tool_use", toolCalls: [{ id, name, input }] });
 
 test("the prompt teaches computational thinking and names no tool group by its contents", () => {
-  for (const word of ["Decompose", "Recognize patterns", "algorithm", "verify", "Debug"]) assert.match(SYSTEM_PROMPT, new RegExp(word));
+  for (const word of ["Fundamental truths", "Decompose", "Recognize patterns", "Abstract", "Design the algorithm", "verify", "Debug"]) assert.match(SYSTEM_PROMPT, new RegExp(word));
   assert.ok(SYSTEM_PROMPT.length < 3400, "the always-sent prompt stays small for the free models");
   for (const absent of ["schedule_task", "start_goal", "connect_service", "run_command"]) assert.equal(SYSTEM_PROMPT.includes(absent), false);
 });
@@ -265,4 +265,15 @@ test("the built-in skills name only tools that exist, and only the matching ones
   const few = createSkillStore(path.join(tmp(), "few.json"));
   few.save("my-skill", "When a thing is needed.", "1. Do the thing carefully.");
   assert.equal(few.relevantBlock("anything", 6), few.promptBlock(6));
+});
+
+test("after a change (a tool that is not read-only succeeds), a call that failed twice may run again", async () => {
+  let runs = 0;
+  let fixed = false;
+  const check: Tool<{ n: number }> = { ...fails, run: async () => { runs++; if (!fixed) throw new Error("tests failed"); return "PASSED"; } };
+  const fix: Tool<Record<string, never>> = { name: "fix_it", description: "Fix", risk: "reversible", input: z.object({}).strict(), run: async () => { fixed = true; return "fixed"; } };
+  const { opts } = harness([toolCall("1", "flaky", { n: 1 }), toolCall("2", "flaky", { n: 1 }), toolCall("3", "fix_it", {}), toolCall("4", "flaky", { n: 1 }), { reply: "Done." }], [check, fix]);
+  const r = await runTask({ ...opts, grants: new Set(["fix_it"]) }, [], "do it");
+  assert.equal(runs, 3);
+  assert.equal(r.record.steps.at(-1)?.ok, true);
 });

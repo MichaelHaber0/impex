@@ -636,6 +636,9 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
           failedCalls.set(signature, failedBefore + 1);
           if (failedBefore + 1 === REPEAT_LIMIT) result = { ...result, text: `${result.text}\n[This exact call has now failed ${REPEAT_LIMIT} times. Change the approach before trying again; it will not be run a third time.]` };
         }
+        // Something changed (a file written, a command run): calls that failed before may work now, so they may
+        // be tried again (2026-11-26: a Deep code run stayed blocked from its tests after fixing the cause).
+        if (!result.isError && tool && tool.risk !== "read_only") failedCalls.clear();
         const step: StepRecord = {
           tool: call.name, input: call.input, ok: !result.isError,
           ...(denied ? { denied: true } : {}),

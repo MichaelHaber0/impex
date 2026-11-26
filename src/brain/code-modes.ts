@@ -40,7 +40,7 @@ export function codeModes(text: string): CodeModes {
 
 // Tools that change code, and the checks that count as proof that it works.
 const CHANGES_CODE = new Set(["edit_code", "write_code"]);
-const TEST_COMMAND = /\b(npm (run )?(test|t)\b|npx (tsc|vitest|jest|eslint|mocha)|node --test|tsc\b|pytest|python -m (pytest|unittest)|cargo (test|check|clippy|build)|go (test|vet|build)|dotnet (test|build)|mvn |gradle|make (test|check)|deno (test|check)|bun test|ruff|mypy|eslint)\b/i;
+const TEST_COMMAND = /\b(npm (run )?(test|t)\b|npx (tsc|vitest|jest|eslint|mocha)|node --test|tsc\b|pytest|python3? -m (pytest|unittest|py_compile|compileall)|cargo (test|check|clippy|build)|go (test|vet|build)|dotnet (test|build)|mvn |gradle|make (test|check)|deno (test|check)|bun test|ruff|mypy|eslint)\b/i;
 
 function isCheck(s: StepRecord): boolean {
   if (!s.ok) return false;
