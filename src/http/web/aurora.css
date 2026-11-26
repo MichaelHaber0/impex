@@ -10,18 +10,20 @@
   --pet-sky: #38bdf8; --pet-cyan: #7dd3fc; --pet-ice: #a5f3fc; --pet-foam: #ecfeff; --pet-indigo: #6366f1;
   --pet-violet: #362a8a; --pet-ink: #0b1026; --pet-spark: #fde047;
   --bg: #04161d; --tint: transparent;
-  --side: rgba(6, 30, 40, .42); --panel: rgba(255, 255, 255, .07); --raised: rgba(255, 255, 255, .13);
+  --side: rgba(255, 255, 255, .06); --panel: rgba(255, 255, 255, .08); --raised: rgba(255, 255, 255, .14);
   --user: rgba(125, 211, 252, .26); --rim: rgba(186, 230, 253, .22);
   --text: #effbff; --dim: rgba(220, 242, 252, .76); --faint: rgba(190, 225, 240, .52);
   --line: rgba(186, 230, 253, .12); --line-2: rgba(186, 230, 253, .22);
   --accent: var(--pet-sky); --accent-2: var(--pet-cyan); --accent-soft: rgba(56, 189, 248, .18); --accent-ink: #03202b;
   --ok: #6ee7b7; --warn: var(--pet-spark); --warn-soft: rgba(253, 224, 71, .14); --bad: #fda4af; --bad-soft: rgba(251, 113, 133, .16);
-  --me: linear-gradient(160deg, rgba(165, 243, 252, .34), rgba(56, 189, 248, .24));
-  --me-solid: rgba(96, 196, 226, .62);
-  --it: rgba(5, 24, 36, .5); --it-solid: rgba(10, 36, 50, .72);
-  --glass: blur(22px) saturate(1.7);
-  --hi: inset 0 1px 0 rgba(255, 255, 255, .22), inset 0 -1px 0 rgba(255, 255, 255, .04);
-  --lift: 0 10px 30px -12px rgba(0, 8, 14, .55);
+  --me: linear-gradient(165deg, rgba(186, 240, 255, .30), rgba(56, 189, 248, .16));
+  --me-solid: rgba(80, 180, 215, .36);
+  --it: linear-gradient(165deg, rgba(255, 255, 255, .11), rgba(255, 255, 255, .04));
+  --it-solid: rgba(255, 255, 255, .06);
+  --glass: blur(30px) saturate(1.9) brightness(1.04);
+  /* liquid glass: a bright specular rim along the top, a faint inner edge, a soft shadow below */
+  --hi: inset 0 1px 0 rgba(255, 255, 255, .38), inset 0 0 0 1px rgba(255, 255, 255, .06), inset 0 -10px 20px -14px rgba(255, 255, 255, .12);
+  --lift: 0 14px 34px -18px rgba(0, 10, 18, .6);
   --spring: cubic-bezier(.2, .9, .3, 1.15);
   --ease: cubic-bezier(.2, .8, .2, 1);
   --sans: -apple-system, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
@@ -34,7 +36,8 @@
 
 /* ---------- the aurora: two layers, both drifting slowly ---------- */
 :root[data-look="aurora"][data-skin] body::before {
-  display: block !important; content: ""; position: fixed; inset: -12%; z-index: -2; pointer-events: none; filter: none !important;
+  display: block !important; content: ""; position: fixed; z-index: -2; pointer-events: none; filter: none !important;
+  inset: -12% !important; width: auto !important; height: auto !important; /* app.css sizes this layer to the old wallpaper in pixels: it stopped short of wide windows */
   background:
     radial-gradient(42% 38% at 22% 18%, rgba(56, 189, 248, .42), transparent 70%),
     radial-gradient(38% 46% at 82% 30%, rgba(20, 184, 166, .38), transparent 70%),
@@ -45,7 +48,8 @@
   animation: aurora-drift 48s ease-in-out infinite alternate !important;
 }
 :root[data-look="aurora"][data-skin] body::after {
-  display: block !important; content: ""; position: fixed; inset: -30% -40%; z-index: -1; pointer-events: none; opacity: .9 !important;
+  display: block !important; content: ""; position: fixed; z-index: -1; pointer-events: none; opacity: .9 !important;
+  inset: -30% -40% !important; width: auto !important; height: auto !important;
   background:
     linear-gradient(112deg, transparent 30%, rgba(165, 243, 252, .10) 38%, transparent 44%),
     linear-gradient(112deg, transparent 52%, rgba(125, 211, 252, .08) 57%, transparent 61%),
@@ -75,7 +79,7 @@
 /* ---------- placement: a glass rail on the left, the conversation floats on the aurora ---------- */
 :root[data-look="aurora"][data-skin] .app { padding: 12px; gap: 12px; grid-template-columns: 280px minmax(0, 1fr); height: 100dvh; }
 :root[data-look="aurora"][data-skin] .app.is-collapsed { grid-template-columns: 0 minmax(0, 1fr); gap: 0; }
-:root[data-look="aurora"][data-skin] .side { background: var(--side) !important; border: 1px solid var(--rim) !important; border-radius: 26px; box-shadow: var(--hi), 0 24px 60px -28px rgba(0, 0, 0, .6) !important; }
+:root[data-look="aurora"][data-skin] .side { background: linear-gradient(180deg, rgba(255, 255, 255, .09), rgba(255, 255, 255, .03)) !important; border: 1px solid rgba(255, 255, 255, .14) !important; border-radius: 26px; box-shadow: var(--hi), 0 24px 60px -28px rgba(0, 0, 0, .55) !important; }
 :root[data-look="aurora"][data-skin] .main { background: transparent !important; border: 0 !important; box-shadow: none !important; border-radius: 0; overflow: hidden; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
 :root[data-look="aurora"][data-skin] .brand-name { color: var(--text); letter-spacing: .14em; }
 :root[data-look="aurora"][data-skin] .new-chat { background: linear-gradient(135deg, var(--pet-cyan), var(--pet-sky)) !important; color: var(--accent-ink) !important; border: 0; border-radius: 999px; font-weight: 600; box-shadow: 0 8px 22px -10px rgba(56, 189, 248, .9), inset 0 1px 0 rgba(255, 255, 255, .5) !important; }
@@ -148,13 +152,13 @@
 :root[data-look="aurora"][data-skin] .msg.it { animation: a-in-left .38s var(--spring) backwards; }
 :root[data-look="aurora"][data-skin] .msg.it > .orb { display: none; }
 :root[data-look="aurora"][data-skin] .bubble, :root[data-look="aurora"][data-skin] .msg.it .body { position: relative; color: var(--text); font-size: 16px; line-height: 1.45; box-shadow: var(--hi), var(--lift) !important; }
-:root[data-look="aurora"][data-skin] .bubble { background: var(--me) !important; border: 1px solid rgba(186, 230, 253, .3) !important; border-radius: 20px 20px 3px 20px !important; padding: 9px 14px 8px 15px; max-width: min(78%, 560px); }
-:root[data-look="aurora"][data-skin] .msg.it .body { flex: 0 1 auto; min-width: 0; max-width: min(84%, 680px); background: var(--it); border: 1px solid rgba(165, 243, 252, .14); border-radius: 20px 20px 20px 3px; padding: 10px 15px 8px; }
+:root[data-look="aurora"][data-skin] .bubble { background: var(--me) !important; border: 1px solid rgba(220, 248, 255, .28) !important; border-radius: 20px 20px 3px 20px !important; padding: 9px 14px 8px 15px; max-width: min(78%, 560px); }
+:root[data-look="aurora"][data-skin] .msg.it .body { flex: 0 1 auto; min-width: 0; max-width: min(84%, 680px); background: var(--it); border: 1px solid rgba(255, 255, 255, .14); border-radius: 20px 20px 20px 3px; padding: 10px 15px 8px; }
 :root[data-look="aurora"][data-skin] .thread { scrollbar-width: thin; scrollbar-color: rgba(186, 230, 253, .22) transparent; -webkit-mask-image: linear-gradient(transparent 0, #000 16px, #000 calc(100% - 10px), transparent); mask-image: linear-gradient(transparent 0, #000 16px, #000 calc(100% - 10px), transparent); }
 /* the tails: a curl at the bottom corner, the same glass colour */
 :root[data-look="aurora"][data-skin] .bubble::after, :root[data-look="aurora"][data-skin] .msg.it .body::after { content: ""; position: absolute; bottom: -1px; width: 11px; height: 17px; pointer-events: none; }
-:root[data-look="aurora"][data-skin] .bubble::after { right: -10px; background: rgba(70, 182, 222, .36); -webkit-backdrop-filter: var(--glass); backdrop-filter: var(--glass); -webkit-mask: radial-gradient(circle at 100% 0, transparent 11px, #000 11.5px); mask: radial-gradient(circle at 100% 0, transparent 11px, #000 11.5px); }
-:root[data-look="aurora"][data-skin] .msg.it .body::after { left: -10px; background: var(--it); -webkit-backdrop-filter: var(--glass); backdrop-filter: var(--glass); -webkit-mask: radial-gradient(circle at 0 0, transparent 11px, #000 11.5px); mask: radial-gradient(circle at 0 0, transparent 11px, #000 11.5px); }
+:root[data-look="aurora"][data-skin] .bubble::after { right: -10px; background: var(--me-solid); -webkit-backdrop-filter: var(--glass); backdrop-filter: var(--glass); -webkit-mask: radial-gradient(circle at 100% 0, transparent 11px, #000 11.5px); mask: radial-gradient(circle at 100% 0, transparent 11px, #000 11.5px); }
+:root[data-look="aurora"][data-skin] .msg.it .body::after { left: -10px; background: var(--it-solid); -webkit-backdrop-filter: var(--glass); backdrop-filter: var(--glass); -webkit-mask: radial-gradient(circle at 0 0, transparent 11px, #000 11.5px); mask: radial-gradient(circle at 0 0, transparent 11px, #000 11.5px); }
 :root[data-look="aurora"][data-skin] .bubble .ts { float: right; margin: 8px -2px -2px 12px; font-size: 11.5px; line-height: 1; color: rgba(236, 254, 255, .7); }
 :root[data-look="aurora"][data-skin] .bubble .ts::after { content: " ✓✓"; letter-spacing: -3px; color: var(--pet-ice); }
 :root[data-look="aurora"][data-skin] .bubble img { border-radius: 14px; }
@@ -166,8 +170,9 @@
 :root[data-look="aurora"][data-skin] .meta { justify-content: flex-end; gap: 2px; margin-top: 4px; font-size: 11.5px; color: var(--faint); }
 :root[data-look="aurora"][data-skin] .meta .sep { display: none; }
 :root[data-look="aurora"][data-skin] .meta > span:first-child { order: 9; margin-left: 6px; }
-:root[data-look="aurora"][data-skin] .meta .icon-btn { width: 26px; height: 26px; opacity: .55; transition: opacity .2s, transform .15s var(--spring); }
-:root[data-look="aurora"][data-skin] .msg:hover .meta .icon-btn { opacity: 1; }
+:root[data-look="aurora"][data-skin] .meta .icon-btn { width: 26px; height: 26px; opacity: 0; transition: opacity .2s, transform .15s var(--spring); }
+:root[data-look="aurora"][data-skin] .msg:hover .meta .icon-btn, :root[data-look="aurora"][data-skin] .meta .icon-btn:focus-visible { opacity: .9; }
+@media (hover: none) { :root[data-look="aurora"][data-skin] .meta .icon-btn { opacity: .45; } }
 :root[data-look="aurora"][data-skin] .tag { background: rgba(56, 189, 248, .18); color: var(--pet-ice); }
 :root[data-look="aurora"][data-skin] .react-badge { background: var(--it-solid); border: 1px solid var(--rim); }
 :root[data-look="aurora"][data-skin] .react-pick { background: var(--it-solid); border: 1px solid var(--rim); -webkit-backdrop-filter: var(--glass); backdrop-filter: var(--glass); border-radius: 999px; animation: a-pop .25s var(--spring); }
@@ -186,7 +191,7 @@
 :root[data-look="aurora"][data-skin] .step .what { color: var(--pet-foam); }
 
 /* approvals and other cards */
-:root[data-look="aurora"][data-skin] :is(.card, .item, .tile, .set, .report) { background: var(--it) !important; border: 1px solid var(--rim) !important; box-shadow: var(--hi), var(--lift) !important; border-radius: 20px; color: var(--text); }
+:root[data-look="aurora"][data-skin] :is(.card, .item, .tile, .set, .report) { background: var(--it) !important; border: 1px solid rgba(255, 255, 255, .14) !important; box-shadow: var(--hi), var(--lift) !important; border-radius: 20px; color: var(--text); }
 :root[data-look="aurora"][data-skin] .card.ask { border-color: rgba(253, 224, 71, .45) !important; box-shadow: var(--hi), 0 0 30px -10px rgba(253, 224, 71, .5) !important; }
 :root[data-look="aurora"][data-skin] .card pre { background: rgba(2, 10, 20, .5); color: var(--text); }
 :root[data-look="aurora"][data-skin] :is(.btn, .btn.go) { border-radius: 999px !important; transition: transform .15s var(--spring), filter .2s; }
