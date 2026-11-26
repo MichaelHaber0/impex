@@ -2,6 +2,9 @@
 
 Newest first, made from the git history (`npm run changelog`).
 
+- 2026-11-25 Untrack the Alexa test fixtures (added by mistake)
+- 2026-11-25 Smarter routing (Groq sizing, valid tool JSON, slow/non-chat models out, output floor, Anthropic credit hold), agent guards (progress, continuations, claimed actions, limit reports), reminders texted back to Telegram, calendar reminders off, email alerts independent, reactions, single-instance lock, sturdier web search, Overpass and shell
+- 2026-11-25 Changelog
 - 2026-11-25 13 free lookup tools (directions, translate, dictionary, holidays, papers, books, QR, domains, prices, packages, Wayback, air quality); long chats always shrink (digest when the summary is empty); pasted keys redacted and deleted in Telegram
 - 2026-11-25 Telegram: several messages at once (new requests run alongside a busy task, up to 3, replies say which message they answer); /screen and /browse show IMPEX's browser
 - 2026-11-25 Changelog
@@ -119,6 +122,3 @@ Newest first, made from the git history (`npm run changelog`).
 - 2026-11-09 feat: Telegram interface (npm run telegram) with allowlist and in-chat approvals; ADR-0006
 - 2026-11-09 feat: controlled learning - lessons from repeated tool failures (/lessons)
 - 2026-11-09 feat: show rate-limit waits in the CLI
-- 2026-11-09 fix: fetch_url streams with a 2 MB cap and skips binary content; URL-safe API token
-- 2026-11-09 fix: taint rule allows search-result and user-given URLs with query strings
-- 2026-11-09 feat: wait out short provider rate limits (Retry-After <= 30s) instead of failing
