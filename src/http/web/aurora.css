@@ -321,3 +321,58 @@
     animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important;
   }
 }
+
+/* ---------- Scheduled (2026-11-26): a sidebar entry under New chat, and its page ---------- */
+:root[data-look="aurora"][data-skin] .side-quick { display: flex; flex-direction: column; gap: 2px; margin: -2px 0 6px; }
+:root[data-look="aurora"][data-skin] .side-quick .nav-item { display: flex !important; align-items: center; gap: 10px; padding: 9px 12px; font-size: 14px; border-radius: 14px; }
+:root[data-look="aurora"][data-skin] .side-quick .nav-item svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+:root[data-look="aurora"][data-skin] .side-quick .count { margin-left: auto; min-width: 20px; padding: 1px 7px; border-radius: 999px; font-size: 11.5px; text-align: center; background: rgba(125, 211, 252, .2); color: var(--pet-ice); }
+:root[data-look="aurora"][data-skin] .sched-page { width: min(760px, 100%); margin: 0 auto; padding: 4px 4px 40px; animation: a-up .4s var(--spring) backwards; }
+:root[data-look="aurora"][data-skin] .sched-page h2 { font: 700 30px/1.15 var(--serif); letter-spacing: -.02em; margin: 14px 0 4px; color: var(--text); }
+:root[data-look="aurora"][data-skin] .sched-page .lead { color: var(--dim); margin: 0 0 18px; }
+:root[data-look="aurora"][data-skin] .sched-page .lead.warn { color: var(--pet-spark); }
+:root[data-look="aurora"][data-skin] .sched-page h3 { font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--pet-cyan); margin: 26px 4px 10px; border: 0 !important; padding: 0; }
+:root[data-look="aurora"][data-skin] :is(.sched-add, .sched-item) {
+  background: var(--it); border: 1px solid rgba(255, 255, 255, .14); box-shadow: var(--hi), var(--lift);
+  -webkit-backdrop-filter: var(--glass); backdrop-filter: var(--glass);
+}
+:root[data-look="aurora"][data-skin] .sched-add { display: flex; flex-direction: column; gap: 12px; padding: 16px; border-radius: 24px; }
+:root[data-look="aurora"][data-skin] .sched-add-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+:root[data-look="aurora"][data-skin] .sched-add-head b { font-size: 15px; }
+:root[data-look="aurora"][data-skin] .seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: 999px; background: rgba(0, 0, 0, .18); border: 1px solid rgba(255, 255, 255, .1); }
+:root[data-look="aurora"][data-skin] .seg button { border: 0; background: none; color: var(--dim); font: 600 13px/1 var(--sans); padding: 8px 14px; border-radius: 999px; cursor: pointer; transition: background .25s var(--ease), color .2s; }
+:root[data-look="aurora"][data-skin] .seg button.is-on { background: linear-gradient(135deg, var(--pet-cyan), var(--pet-sky)); color: var(--accent-ink); box-shadow: 0 0 16px -4px rgba(56, 189, 248, .8); }
+:root[data-look="aurora"][data-skin] .sched-add :is(textarea, input, select) {
+  font: 15px/1.4 var(--sans); color: var(--text); background: rgba(255, 255, 255, .07); border: 1px solid rgba(255, 255, 255, .16);
+  border-radius: 14px; padding: 10px 12px; outline: none; transition: border-color .2s, box-shadow .2s; color-scheme: dark;
+}
+:root[data-look="aurora"][data-skin] .sched-add :is(textarea, input, select):focus { border-color: rgba(165, 243, 252, .55); box-shadow: 0 0 0 3px rgba(56, 189, 248, .16); }
+:root[data-look="aurora"][data-skin] .sched-add textarea { resize: vertical; min-height: 52px; }
+:root[data-look="aurora"][data-skin] .sched-add select option { background: #062a36; }
+:root[data-look="aurora"][data-skin] .sf-row, :root[data-look="aurora"][data-skin] .sf-when { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+:root[data-look="aurora"][data-skin] .sf-when input[type="number"] { width: 90px; }
+:root[data-look="aurora"][data-skin] .sf-unit { color: var(--dim); font-size: 14px; }
+:root[data-look="aurora"][data-skin] .sf-check { display: flex; align-items: center; gap: 10px; color: var(--dim); font-size: 14px; flex-direction: row-reverse; justify-content: flex-end; }
+:root[data-look="aurora"][data-skin] .sf-check[hidden] { display: none; }
+:root[data-look="aurora"][data-skin] .sf-check input { width: 18px; height: 18px; accent-color: var(--pet-sky); }
+:root[data-look="aurora"][data-skin] .sched-add .btn.go { align-self: flex-end; padding: 10px 22px; font-size: 15px; }
+:root[data-look="aurora"][data-skin] .sched-list { display: flex; flex-direction: column; gap: 8px; }
+:root[data-look="aurora"][data-skin] .sched-item { display: flex; align-items: center; gap: 12px; padding: 12px 10px 12px 14px; border-radius: 20px; animation: a-up .35s var(--spring) backwards; transition: opacity .25s, transform .25s var(--ease); }
+:root[data-look="aurora"][data-skin] .sched-item.is-gone { opacity: 0; transform: translateX(16px) scale(.98); }
+:root[data-look="aurora"][data-skin] .sched-ico { width: 38px; height: 38px; flex: none; display: grid; place-items: center; border-radius: 50%; background: rgba(125, 211, 252, .14); font-size: 17px; }
+:root[data-look="aurora"][data-skin] .kind-task .sched-ico { background: rgba(253, 224, 71, .14); }
+:root[data-look="aurora"][data-skin] .kind-watch .sched-ico, :root[data-look="aurora"][data-skin] .kind-trigger .sched-ico { background: rgba(99, 102, 241, .22); }
+:root[data-look="aurora"][data-skin] .sched-body { flex: 1; min-width: 0; }
+:root[data-look="aurora"][data-skin] .sched-text { font-size: 15.5px; color: var(--text); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+:root[data-look="aurora"][data-skin] .sched-meta { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin-top: 3px; font-size: 12.5px; color: var(--faint); }
+:root[data-look="aurora"][data-skin] .sched-tag { padding: 1px 8px; border-radius: 999px; background: rgba(255, 255, 255, .08); color: var(--dim); font-size: 11.5px; }
+:root[data-look="aurora"][data-skin] .sched-tag.warn { background: rgba(253, 224, 71, .14); color: var(--pet-spark); }
+:root[data-look="aurora"][data-skin] .sched-cancel { width: 38px !important; height: 38px !important; flex: none; color: var(--dim); }
+:root[data-look="aurora"][data-skin] .sched-cancel:hover { color: var(--bad); }
+:root[data-look="aurora"][data-skin] .sched-empty { padding: 22px; text-align: center; color: var(--faint); border-radius: 20px; border: 1px dashed rgba(255, 255, 255, .16); }
+:root[data-look="aurora"][data-skin] #view-scheduled { overflow-y: auto; padding: 0 16px; scrollbar-width: thin; scrollbar-color: rgba(186, 230, 253, .22) transparent; }
+@media (max-width: 760px) {
+  :root[data-look="aurora"][data-skin] #view-scheduled { padding: 0 12px calc(16px + env(safe-area-inset-bottom)); }
+  :root[data-look="aurora"][data-skin] .sched-page h2 { font-size: 26px; }
+  :root[data-look="aurora"][data-skin] .sched-add :is(textarea, input, select) { font-size: 16px; } /* no zoom on iPhone */
+}

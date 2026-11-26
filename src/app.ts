@@ -26,7 +26,8 @@ import { PROVIDER_NAMES, type TaskRecord } from "./brain/agent.ts";
 import { groupsFor } from "./brain/intent.ts";
 import { isCorrection, proposeLesson, worthPostmortem } from "./brain/postmortem.ts";
 import { createSchedule, type Schedule } from "./scheduler/store.ts";
-import { scheduleTools, SCHEDULE_DESCRIPTION, SCHEDULE_GRANTED, SCHEDULE_GROUP } from "./scheduler/tools.ts";
+import { SCHEDULE_DESCRIPTION, SCHEDULE_GRANTED, SCHEDULE_GROUP } from "./scheduler/tools.ts";
+import { localScheduleService, remoteScheduleService, serviceScheduleTools, sshTransport, type ScheduleService } from "./scheduler/remote.ts";
 import { WorkflowStore } from "./workflows/workflowStore.ts";
 import { createSecretVault, type SecretVault } from "./secrets/vault.ts";
 import { createGoalStore, type GoalStore } from "./goals/store.ts";
@@ -113,6 +114,9 @@ export interface App {
   /** Task history, newest first (data/tasks.jsonl). */
   recentTasks(limit: number): TaskRecord[];
   schedule: Schedule;
+  /** Where scheduled tasks live: on the PC this is the server's schedule (so they run while the PC is off), with
+   * this PC's own file as the fallback; on the server, its own. The tools and the Scheduled panel use it. */
+  schedules: ScheduleService;
   /** Long-running background goals (data/goals.json). */
   goals: GoalStore;
   /** Daily prompted workflows (data/workflows.json). */
@@ -579,6 +583,15 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const goals = createGoalStore(path.join(config.dataDir, "goals.json"), now);
   const workflows = new WorkflowStore(config.dataDir);
   workflows.ensureScheduled(schedule, now());
+  // One schedule, on the always-on server (2026-11-26): the PC reaches it over the sync SSH link.
+  const schedules: ScheduleService = (() => {
+    const t = process.env.IMPEX_PUBLIC_URL?.trim() || process.env.IMPEX_SCHEDULE_ON_SERVER === "off" ? undefined : syncTarget();
+    if (!t) return localScheduleService(schedule);
+    return remoteScheduleService({
+      local: schedule, send: sshTransport(t), logger, now,
+      keepLocal: (j) => workflows.list().some((w) => w.scheduleId === j.id), // workflows are this PC's (data/workflows.json)
+    });
+  })();
   const vault = createSecretVault(path.join(config.dataDir, "vault.json"));
   const pc = hostOn
     ? pcTools({ workspace: path.resolve("workspace"), shotsDir: path.join(config.dataDir, "screenshots"), canSee: () => router.canSee(), platform, exec: hostShell })
@@ -618,7 +631,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   );
   const tools = createToolRegistry([
     getDatetime, dateMath, calculate, getWeather, webSearch, fetchUrl, ...memoryTools(memory), ...contactTools(contacts), ...skillTools(skills), ...notifyTools(notifier),
-    ...scheduleTools(schedule), ...goalTools(goals, { maxRounds: config.goals.maxRounds }), ...worldTools(), ...lookupTools(path.resolve("workspace")),
+    ...serviceScheduleTools(schedule, schedules), ...goalTools(goals, { maxRounds: config.goals.maxRounds }), ...worldTools(), ...lookupTools(path.resolve("workspace")),
     ...imageTools(path.resolve("workspace"), {
       getApiKey: () => process.env.POLLINATIONS_API_KEY?.trim() || (vault.state() === "unlocked" ? vault.get("pollinations-api-key") : undefined),
     }),
@@ -851,7 +864,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   }
 
   const app: App = {
-    config, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, goals, workflows, vault, tools, modelPlan, grants,
+    config, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, workflows, vault, tools, modelPlan, grants,
     get providers() { return registry.ids(); }, inbox, notifier, prompts, lists, webPush, ...(gmail ? { googleToken: (signal?: AbortSignal) => gmail.token(signal) } : {}), approvals, askMichael, settings, autonomy, voice, browser, connections,
     ...(gmail ? { gmail } : {}),
     ...(customTools ? { customTools } : {}),

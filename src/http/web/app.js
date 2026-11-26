@@ -1077,6 +1077,7 @@ new MutationObserver(topSub).observe($("title"), { childList: true, characterDat
     if (act === "deep") return setMode("deepcode", !S.deepcode);
     open(false);
     if (act === "new") $("new").click();
+    else if (act === "scheduled") show("scheduled");
     else if (act === "chats") { $("app").classList.remove("is-collapsed"); store.set("impex.side", "1"); }
     else if (act === "side") $("side-btn").click();
     else if (act === "browser") $("browser-btn").click();
@@ -2801,3 +2802,165 @@ new MutationObserver(() => {
   if (both && innerWidth < 1800 && !app_.classList.contains("is-collapsed")) { app_.classList.add("is-collapsed"); app_.dataset.autoFold = "1"; }
   else if (!both && app_.dataset.autoFold) { delete app_.dataset.autoFold; if (store.get("impex.side") !== "0") app_.classList.remove("is-collapsed"); }
 }).observe(document.body, { attributes: true, attributeFilter: ["class"] });
+
+// ---------------------------------------------------------------- Scheduled (2026-11-26)
+// Every reminder, repeating task and watch, with the next run in Michael's time, and a form to add one. On the PC
+// the list is the server's schedule, so what is set here runs even while the PC is off.
+(() => {
+  const KIND = { reminder: ["Reminder", "🔔"], task: ["Task", "⚡"], watch: ["Watch", "👁"], trigger: ["When it happens", "↯"] };
+  const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+  let timer = 0;
+  const count = (n) => { const c = $("n-scheduled"); c.hidden = !n; c.textContent = n || ""; };
+  const opt = (sel, items, value) => { for (const [v, label] of items) sel.appendChild(new Option(label, v, false, v === value)); return sel; };
+  const field = (label, control) => { const w = el("label", "sf"); w.append(el("span", "sf-label", label), control); return w; };
+  const input = (type, attrs = {}) => { const i = el("input"); i.type = type; Object.assign(i, attrs); return i; };
+
+  function addForm(page, reload) {
+    const card = el("form", "sched-add");
+    card.autocomplete = "off";
+    let mode = "reminder";
+    const what = el("textarea", "sf-what");
+    what.rows = 2; what.maxLength = 1000;
+    what.placeholder = "What should I remind you? e.g. Stretch";
+    const when = opt(el("select"), [["in", "In…"], ["at", "At a time"], ["daily", "Every day at"], ["weekly", "Every week on"], ["hourly", "Every hour"], ["every", "Every N minutes"], ["cron", "Custom (cron)"]], "in");
+    when.setAttribute("aria-label", "When");
+    const n = input("number", { min: 1, value: 10 }), unit = opt(el("select"), [["60", "minutes"], ["3600", "hours"], ["86400", "days"]], "60");
+    const at = input("datetime-local");
+    const d = new Date(Date.now() + 3600_000); d.setMinutes(0, 0, 0);
+    at.value = new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+    const time = input("time", { value: "08:00" });
+    const day = opt(el("select"), WEEKDAYS.map((w, i) => [String(i), w]), "1");
+    const every = input("number", { min: 5, value: 30 });
+    const cron = input("text", { placeholder: "0 7 * * 1-5", spellcheck: false });
+    const quiet = input("checkbox");
+    const quietRow = field("Only tell me when there is something new", quiet);
+    quietRow.classList.add("sf-check");
+    const repeating = () => !["in", "at"].includes(when.value);
+    const parts = el("div", "sf-when");
+    const draw = () => {
+      parts.textContent = "";
+      if (when.value === "in") parts.append(n, unit);
+      if (when.value === "at") parts.append(at);
+      if (when.value === "daily") parts.append(time);
+      if (when.value === "weekly") parts.append(day, time);
+      if (when.value === "every") parts.append(every, el("span", "sf-unit", "minutes"));
+      if (when.value === "cron") parts.append(cron);
+      quietRow.hidden = mode !== "task" || !repeating();
+    };
+    const kind = el("div", "seg");
+    kind.setAttribute("role", "tablist");
+    for (const [v, label] of [["reminder", "Reminder"], ["task", "Task for IMPEX"]]) {
+      const b = el("button", v === mode ? "is-on" : "", label);
+      b.type = "button";
+      b.onclick = () => {
+        mode = v;
+        kind.querySelectorAll("button").forEach((x) => x.classList.toggle("is-on", x === b));
+        what.placeholder = v === "reminder" ? "What should I remind you? e.g. Stretch" : "What should IMPEX do? e.g. Brief me on my day";
+        draw();
+      };
+      kind.appendChild(b);
+    }
+    when.onchange = draw;
+    draw();
+    const go = el("button", "btn go", "Schedule");
+    go.type = "submit";
+    const row = el("div", "sf-row");
+    row.append(when, parts);
+    const head = el("div", "sched-add-head");
+    head.append(el("b", "", "New"), kind);
+    card.append(head, what, row, quietRow, go);
+    card.onsubmit = async (e) => {
+      e.preventDefault();
+      const text = what.value.trim();
+      if (!text) return what.focus();
+      const body = mode === "reminder" ? { message: text } : { objective: text };
+      const [hh, mm] = time.value.split(":").map(Number);
+      if (when.value === "in") body.in_seconds = Math.max(10, Math.round(Number(n.value) * Number(unit.value)));
+      if (when.value === "at") body.at = at.value + ":00";
+      if (when.value === "daily") body.cron = `${mm} ${hh} * * *`;
+      if (when.value === "weekly") body.cron = `${mm} ${hh} * * ${day.value}`;
+      if (when.value === "hourly") body.repeat = "hourly";
+      if (when.value === "every") body.every_minutes = Math.max(5, Math.round(Number(every.value)));
+      if (when.value === "cron") body.cron = cron.value.trim();
+      if (mode === "task" && repeating() && quiet.checked) body.quiet = true;
+      go.disabled = true;
+      try {
+        const r = await api("/v1/schedules", body);
+        toast(r.text.replace(/^Scheduled \[[^\]]+\] /, "Scheduled ").replace(/ \(Kept on the IMPEX server[^)]*\)/, "").slice(0, 160), 4500);
+        what.value = "";
+        await reload();
+      } catch (err) {
+        toast(err.message, 6000);
+      } finally {
+        go.disabled = false;
+      }
+    };
+    page.appendChild(card);
+  }
+
+  function row(j, reload) {
+    const [label, icon] = KIND[j.kind] || KIND.task;
+    const r = el("div", "sched-item kind-" + j.kind);
+    r.append(el("span", "sched-ico", icon));
+    const body = el("div", "sched-body");
+    body.append(el("div", "sched-text", j.text));
+    const meta = el("div", "sched-meta");
+    meta.append(el("span", "sched-tag", label));
+    meta.append(el("span", "", j.trigger ? j.trigger + " · checked " + j.repeat : "Next " + j.nextLocal + (j.repeat !== "once" ? " · " + j.repeat : "")));
+    if (j.where === "pc") meta.append(el("span", "sched-tag warn", "on this PC for now"));
+    body.append(meta);
+    const x = el("button", "icon-btn round sched-cancel");
+    x.type = "button"; x.title = "Cancel"; x.setAttribute("aria-label", "Cancel this " + label.toLowerCase());
+    x.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+    x.onclick = async () => {
+      if (!confirm("Cancel \"" + clip(j.text, 80) + "\"?")) return;
+      x.disabled = true;
+      try { await api("/v1/schedules/cancel", { id: j.id }); r.classList.add("is-gone"); setTimeout(reload, 250); }
+      catch (err) { toast(err.message, 5000); x.disabled = false; }
+    };
+    r.append(body, x);
+    return r;
+  }
+
+  async function renderScheduled() {
+    const root = $("view-scheduled");
+    clearInterval(timer);
+    root.textContent = "";
+    const page = el("div", "page sched-page");
+    const back = el("button", "btn sm back", "← Chat");
+    back.type = "button";
+    back.onclick = () => show("chat");
+    const lead = el("p", "lead", "Loading…");
+    const list = el("div", "sched-list");
+    page.append(back, el("h2", "", "Scheduled"), lead);
+    const reload = async () => {
+      try {
+        const r = await api("/v1/schedules");
+        count(r.jobs.length);
+        lead.textContent = r.server === "unreachable"
+          ? "The IMPEX server can't be reached right now: these are only the tasks this PC holds. New ones wait here and move to the server when it is back."
+          : r.remote ? "Kept on the IMPEX server, so they run even while your PC is off." : "These run on their own at their time, even while your PC is off.";
+        lead.classList.toggle("warn", r.server === "unreachable");
+        list.textContent = "";
+        if (!r.jobs.length) list.append(el("div", "sched-empty", "Nothing scheduled yet. Add a reminder or a task above, or just ask IMPEX in the chat."));
+        for (const j of r.jobs) list.append(row(j, reload));
+      } catch (err) {
+        lead.textContent = "Could not load the schedule: " + err.message;
+        lead.classList.add("warn");
+      }
+    };
+    addForm(page, reload);
+    page.append(el("h3", "", "Coming up"), list);
+    root.append(page);
+    await reload();
+    timer = setInterval(() => { if (S.view === "scheduled" && !document.hidden) reload(); else clearInterval(timer); }, 30_000);
+  }
+
+  const before = renderView;
+  renderView = async function (view) {
+    if (view === "scheduled") return renderScheduled();
+    return before(view);
+  };
+  // The count beside "Scheduled" in the sidebar.
+  setTimeout(() => api("/v1/schedules").then((r) => count(r.jobs.length)).catch(() => {}), 1500);
+})();

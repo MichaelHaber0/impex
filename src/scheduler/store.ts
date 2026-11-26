@@ -48,6 +48,9 @@ export interface Schedule {
   setResult(id: string, text: string): void;
   /** What a trigger saw on its last check. */
   setTriggerState(id: string, state: TriggerState): void;
+  /** Take in jobs made elsewhere (the PC's, moved to the server), keeping their ids; a job already here is not
+   * added twice, so sending the same jobs again is safe. Returns the ids now held. */
+  importJobs(jobs: Job[]): string[];
 }
 
 const MAX_RESULT = 600;
@@ -139,6 +142,17 @@ export function createSchedule(file: string, now: () => number = Date.now): Sche
       if (!job) return;
       job.triggerState = state;
       save();
+    },
+    importJobs(incoming) {
+      load();
+      const have = new Set(jobs.map((j) => j.id));
+      const ok = incoming.filter((j) => j && typeof j.id === "string" && /^j_[\w-]{1,40}$/.test(j.id) && typeof j.objective === "string" && !Number.isNaN(Date.parse(j.nextRunAt)));
+      const fresh = ok.filter((j) => !have.has(j.id));
+      if (fresh.length) {
+        jobs.push(...fresh.map((j) => ({ ...j })));
+        save();
+      }
+      return ok.map((j) => j.id);
     },
     setResult(id, text) {
       load();

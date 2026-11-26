@@ -31,7 +31,10 @@ import { statusReport } from "../cli/commands.ts";
 import { CATALOG } from "../connections/catalog.ts";
 import { isUnfinished } from "../memory/tasks.ts";
 import { ModelError, PROVIDER_NAMES, type Reply } from "../orchestrator.ts";
-import { describeRepeat } from "../scheduler/store.ts";
+import { describeRepeat, REPEATS } from "../scheduler/store.ts";
+import { reminderText } from "../scheduler/runner.ts";
+import { describeTrigger } from "../scheduler/triggers.ts";
+import { localWhen, localZone } from "../scheduler/time.ts";
 import { nextCron } from "../scheduler/cron.ts";
 import { MAX_SPEAK_CHARS, VoiceError } from "../voice/voice.ts";
 import { AUTONOMY_LEVELS } from "../governor.ts";
@@ -59,6 +62,18 @@ const body = z
     deepcode: z.boolean().optional(),
   })
   .strict();
+// The Scheduled panel's forms: the schedule_task tool's own inputs (it checks them), without triggers.
+const scheduleAdd = z.object({
+  message: z.string().trim().min(1).max(1000).optional(),
+  objective: z.string().trim().min(3).max(1000).optional(),
+  in_seconds: z.number().int().min(10).max(31_536_000).optional(),
+  at: z.string().max(40).optional(),
+  cron: z.string().max(100).optional(),
+  repeat: z.enum(REPEATS).optional(),
+  every_minutes: z.number().int().min(5).max(43_200).optional(),
+  quiet: z.boolean().optional(),
+}).strict();
+const scheduleCancel = z.object({ id: z.string().regex(/^j_[\w-]{1,40}$/) }).strict();
 const answer = z.object({ id: z.string().min(1).max(100), approve: z.boolean(), remember: z.boolean().optional(), all: z.boolean().optional() }).strict();
 const decision = z.object({ id: z.string().min(1).max(100), accept: z.boolean() }).strict();
 const manage = z
@@ -435,6 +450,39 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         return send(res, 200, { items: app.inbox.after(Number.isFinite(after) ? after : 0), latest: app.inbox.latestId() });
       }
       if (route === "/v1/overview" && get) return send(res, 200, overview());
+      // The Scheduled panel (2026-11-26): every reminder, repeating task and watch, wherever it is kept (on the PC: the
+      // server's schedule, so it runs while the PC is off), and adding or cancelling one.
+      if (route === "/v1/schedules" && get) {
+        const zone = localZone();
+        try {
+          const r = await app.schedules.jobs();
+          return send(res, 200, {
+            zone, server: r.server, remote: app.schedules.remote,
+            jobs: r.jobs.map((j) => ({
+              id: j.id, where: j.where,
+              kind: j.trigger ? "trigger" : reminderText(j) ? "reminder" : j.quiet ? "watch" : "task",
+              text: reminderText(j) ?? j.objective,
+              next: j.nextRunAt, nextLocal: localWhen(Date.parse(j.nextRunAt), zone),
+              repeat: describeRepeat(j), ...(j.cron ? { cron: j.cron } : {}),
+              ...(j.trigger ? { trigger: describeTrigger(j.trigger) } : {}),
+              ...(j.lastResult ? { last: j.lastResult.slice(0, 200) } : {}),
+            })),
+          });
+        } catch (e) {
+          return send(res, 502, { error: e instanceof Error ? e.message : String(e) });
+        }
+      }
+      if ((route === "/v1/schedules" || route === "/v1/schedules/cancel") && post) {
+        const cancel = route.endsWith("/cancel");
+        const m: unknown = cancel ? await json(scheduleCancel, "Send {id}.", 8_000) : await json(scheduleAdd, "Send {message or objective, and in_seconds, at, cron, repeat or every_minutes}.", 8_000);
+        if (!m) return;
+        try {
+          const text = await app.schedules.tool(cancel ? "cancel_schedule" : "schedule_task", m, { signal: AbortSignal.timeout(60_000), now, fetch: globalThis.fetch });
+          return send(res, 200, { ok: true, text });
+        } catch (e) {
+          return send(res, 400, { error: e instanceof Error ? e.message : String(e) });
+        }
+      }
       if (route === "/v1/wake" && get) {
         const { wakeCount, wakeRunning } = await import("../cli/boot.ts");
         return send(res, 200, { count: wakeCount(), offline: wakeRunning() });

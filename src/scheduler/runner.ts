@@ -134,11 +134,13 @@ export async function runDueJobs(app: App, schedule: Schedule, opts: RunnerOptio
 export async function runScheduler(
   app: App,
   schedule: Schedule,
-  opts: RunnerOptions & { everyMs?: number; sleep?: (ms: number) => Promise<void> },
+  opts: RunnerOptions & { everyMs?: number; sleep?: (ms: number) => Promise<void>; before?: () => Promise<unknown> },
 ): Promise<void> {
   const sleep = opts.sleep ?? ((ms: number) => pause(ms, opts.signal));
   while (!opts.signal.aborted) {
     try {
+      // In the same loop as the runs, never alongside one: a job moved to the server is gone from here before it could run here.
+      if (opts.before) await opts.before();
       await runDueJobs(app, schedule, opts);
     } catch (e) {
       app.logger.error("schedule_run_failed", { detail: e instanceof Error ? e.message : String(e) });

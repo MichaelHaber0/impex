@@ -59,7 +59,8 @@ export async function startAgent(app: App, parts: AgentParts): Promise<{ running
 
   // 2. The loops. Scheduled tasks run in exactly one place: Telegram, else email, else WhatsApp.
   const running: string[] = [];
-  const sched = parts.scheduleEveryMs ? { everyMs: parts.scheduleEveryMs } : {};
+  // On the PC the server holds the schedule: jobs kept here while it was unreachable move there before each run.
+  const sched = { ...(parts.scheduleEveryMs ? { everyMs: parts.scheduleEveryMs } : {}), ...(app.schedules.remote ? { before: () => app.schedules.migrate() } : {}) };
   if (wa) {
     const server = wa;
     watch("WhatsApp", untilAbort(() => server.close()));

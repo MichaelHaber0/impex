@@ -13,8 +13,8 @@
 <meta name="apple-mobile-web-app-title" content="IMPEX">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/app.css?v=69">
-<link rel="stylesheet" href="/aurora.css?v=2">
+<link rel="stylesheet" href="/app.css?v=70">
+<link rel="stylesheet" href="/aurora.css?v=3">
 </head>
 <body>
 <div id="app" class="app">
@@ -27,6 +27,9 @@
       </button>
     </div>
     <button class="new-chat" id="new" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New chat</button>
+    <div class="side-quick">
+      <button type="button" data-view="scheduled" class="nav-item nav-scheduled"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6"/></svg>Scheduled<span class="count" id="n-scheduled" hidden></span></button>
+    </div>
     <nav class="nav" aria-label="Sections">
       <button type="button" data-view="chat" class="nav-item is-on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v10H9l-4 4z"/></svg>Chat</button>
       <button type="button" data-view="goals" class="nav-item"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>Goals<span class="count" id="n-goals" hidden></span></button>
@@ -117,6 +120,7 @@
     <section class="view" id="view-models" aria-label="Models"></section>
     <section class="view" id="view-knowledge" aria-label="Memory and skills"></section>
     <section class="view" id="view-settings" aria-label="Settings"></section>
+    <section class="view" id="view-scheduled" aria-label="Scheduled"></section>
   </main>
 </div>
 
@@ -163,6 +167,7 @@
     <button type="button" role="menuitemcheckbox" class="ms-mode" data-act="deep" id="ms-deep" aria-checked="false"><span class="ms-ico">◎</span><span class="ms-txt"><b>Deep code</b><small>Runs until built, tested and bug-checked</small></span><span class="sw" aria-hidden="true"></span></button>
     <div class="ms-sep"></div>
     <button type="button" role="menuitem" data-act="new"><span class="ms-ico">＋</span><span class="ms-txt"><b>New chat</b></span></button>
+    <button type="button" role="menuitem" data-act="scheduled"><span class="ms-ico">◷</span><span class="ms-txt"><b>Scheduled</b><small>Reminders and tasks, run by the server even with the PC off</small></span></button>
     <button type="button" role="menuitem" data-act="chats"><span class="ms-ico">☰</span><span class="ms-txt"><b>Chats</b></span></button>
     <button type="button" role="menuitem" data-act="side"><span class="ms-ico">▥</span><span class="ms-txt"><b>Side chats</b></span></button>
     <button type="button" role="menuitem" data-act="browser"><span class="ms-ico">◍</span><span class="ms-txt"><b>Browser</b></span></button>
@@ -228,6 +233,6 @@
   </button>
 </div>
 
-<script src="/app.js?v=69" type="module"></script>
+<script src="/app.js?v=70" type="module"></script>
 </body>
 </html>
