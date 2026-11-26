@@ -75,6 +75,20 @@ export function installHelper(root: string, dataDir: string): string | undefined
   }
 }
 
+/**
+ * How this IMPEX restarts. Under systemd (the Linux server: systemd sets INVOCATION_ID for a service) the helper
+ * cannot be used: it lives in the service's control group, so systemd kills it with IMPEX, or it would start a
+ * second copy beside the one systemd starts (data/impex.lock refuses that). There IMPEX just exits with a failure
+ * code and systemd starts it again (Restart=always or on-failure); a new start that fails is rolled back by the
+ * self-heal guard (ADR-0065). Everywhere else the helper restarts it and rolls back itself.
+ */
+export function restartMode(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): "service" | "helper" {
+  return platform === "linux" && Boolean(env.INVOCATION_ID?.trim()) ? "service" : "helper";
+}
+
+/** The exit code that asks systemd for a restart (EX_TEMPFAIL): not 0, so Restart=on-failure restarts too. */
+export const SERVICE_RESTART_CODE = 75;
+
 /** Start the helper, detached: it outlives this process. */
 export function startRelauncher(job: RestartJob, helper?: string): void {
   const child = spawn(process.execPath, [helper && fs.existsSync(helper) ? helper : path.join(job.root, "src", "cli", "relaunch.ts")], {

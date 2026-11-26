@@ -1,6 +1,7 @@
 // PC control (ADR-0018): commands, files anywhere on the computer, apps, windows, keyboard, mouse, screenshots.
-// Windows only, off unless IMPEX_PC_CONTROL=on. Everything that changes the computer asks first (governor);
-// PowerShell is the one way out of the process, injected as `exec` so unit tests never start it.
+// Off unless IMPEX_PC_CONTROL=on. Everything that changes the computer asks first (governor); the shell
+// (PowerShell on Windows, bash on the Linux server) is the one way out of the process, injected as `exec` so
+// unit tests never start it. On Linux only the headless part exists: commands, files, system info.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -18,6 +19,7 @@ export type PcExec = (script: string, opts: { signal: AbortSignal; timeoutMs: nu
 
 export const PC_GROUP = "pc";
 export const PC_GROUP_DESCRIPTION = "this Windows PC: commands, files, apps, reading and operating windows, keyboard, mouse, clipboard, screenshots, speech";
+export const SERVER_GROUP_DESCRIPTION = "this always-on Ubuntu server: bash commands, files, system info (the Windows desktop is reached through pc_do)";
 
 export interface PcOptions {
   /** Files inside this folder are IMPEX's own: writing there is reversible, elsewhere consequential. */
@@ -25,6 +27,8 @@ export interface PcOptions {
   /** Where screenshots are saved. */
   shotsDir: string;
   exec?: PcExec;
+  /** Which computer this is (tests inject it): Windows gets every tool, Linux only commands, files and system info. */
+  platform?: NodeJS.Platform;
   now?: () => number;
   /** A model that can look at pictures is available: screenshots are then attached, not only saved. */
   canSee?: () => boolean;
@@ -110,6 +114,19 @@ export const powershell: PcExec = (script, opts) => {
   return runProcess("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded], { env: childEnv(), ...opts });
 };
 
+/** Run a bash script (the Linux server): a login shell, so PATH is the one a terminal there has. */
+export const bash: PcExec = (script, opts) => runProcess("bash", ["-lc", script], { env: childEnv(), ...opts });
+
+/** The shell commands run in on this platform: PowerShell on Windows, bash anywhere else. */
+export function hostExec(platform: NodeJS.Platform = process.platform): PcExec {
+  return platform === "win32" ? powershell : bash;
+}
+
+/** The name of that shell, for the words the model reads. */
+export function hostShell(platform: NodeJS.Platform = process.platform): "PowerShell" | "bash" {
+  return platform === "win32" ? "PowerShell" : "bash";
+}
+
 /** A PowerShell single-quoted string literal. */
 export function psQuote(s: string): string {
   return `'${s.replace(/'/g, "''")}'`;
@@ -145,17 +162,22 @@ const press = (down: number, up: number) => `[Impex.M]::mouse_event(${down},0,0,
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function pcTools(opts: PcOptions): Tool<any>[] {
-  const exec = opts.exec ?? powershell;
+  const platform = opts.platform ?? process.platform;
+  const desktop = platform === "win32";
+  const exec = opts.exec ?? hostExec(platform);
   const now = opts.now ?? Date.now;
+  const where = desktop ? "the PC" : "this server";
 
   const commandInput = z.object({
-    command: z.string().min(1).max(8000).describe("A PowerShell command or script."),
+    command: z.string().min(1).max(8000).describe(`A ${hostShell(platform)} command or script.`),
     cwd: z.string().max(500).optional().describe("Folder to run in."),
     timeout_s: z.number().int().min(1).max(600).optional().describe("Default 60."),
   }).strict();
   const runCommand: Tool<z.infer<typeof commandInput>> = {
     name: "run_command",
-    description: "Run a PowerShell command on Michael's Windows PC and return its output and exit code. Use it to install, build, move files, query the system, or start programs.",
+    description: desktop
+      ? "Run a PowerShell command on Michael's Windows PC and return its output and exit code. Use it to install, build, move files, query the system, or start programs."
+      : "Run a bash command on IMPEX's own always-on Ubuntu server (this computer) and return its output and exit code. Use it to install, build, move files, query the system, or start programs. Michael's Windows PC is reached only through pc_do.",
     risk: "consequential",
     untrustedOutput: true,
     input: commandInput,
@@ -171,7 +193,7 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
   const readInput = z.object({ path: z.string().min(1).max(500), max_chars: z.number().int().min(1).max(20_000).optional() }).strict();
   const readFile: Tool<z.infer<typeof readInput>> = {
     name: "read_file",
-    description: "Read a text file anywhere on the PC. Files that hold secrets (.env, keys, browser logins) need approval.",
+    description: `Read a text file anywhere on ${where}. Files that hold secrets (.env, keys, browser logins) need approval.`,
     risk: "read_only",
     riskFor: (i): Risk => (isSensitivePath(i.path) ? "consequential" : "read_only"),
     untrustedOutput: true,
@@ -196,7 +218,7 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
   const writeInput = z.object({ path: z.string().min(1).max(500), content: z.string().max(500_000), append: z.boolean().optional() }).strict();
   const writeFile: Tool<z.infer<typeof writeInput>> = {
     name: "write_file",
-    description: "Create, overwrite or append to a text file anywhere on the PC (folders are created). Outside IMPEX's workspace folder this needs approval.",
+    description: `Create, overwrite or append to a text file anywhere on ${where} (folders are created). Outside IMPEX's workspace folder this needs approval.`,
     risk: "consequential",
     riskFor: (i): Risk => (isInside(opts.workspace, i.path) && !isSensitivePath(i.path) ? "reversible" : "consequential"),
     input: writeInput,
@@ -212,7 +234,7 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
   const dirInput = z.object({ path: z.string().min(1).max(500) }).strict();
   const listDir: Tool<z.infer<typeof dirInput>> = {
     name: "list_dir",
-    description: "List a folder anywhere on the PC: names, sizes, and which entries are folders.",
+    description: `List a folder anywhere on ${where}: names, sizes, and which entries are folders.`,
     risk: "read_only",
     input: dirInput,
     async run({ path: p }) {
@@ -433,11 +455,13 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
 
   const sysInfo: Tool<z.infer<typeof none>> = {
     name: "system_info",
-    description: "This PC at a glance: Windows version, uptime, processor load, memory, free disk space, battery and network.",
+    description: desktop
+      ? "This PC at a glance: Windows version, uptime, processor load, memory, free disk space, battery and network."
+      : "This server at a glance: Linux version, uptime, processor load, memory, free disk space and network.",
     risk: "read_only",
     input: none,
     async run(_i, ctx) {
-      return run(exec, SYSTEM_INFO, ctx.signal, 45_000);
+      return run(exec, desktop ? SYSTEM_INFO : LINUX_SYSTEM_INFO, ctx.signal, 45_000);
     },
   };
 
@@ -449,7 +473,7 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
   }).strict().refine((i) => Boolean(i.name) || Boolean(i.contains), "give name or contains");
   const findFiles: Tool<z.infer<typeof findInput>> = {
     name: "find_files",
-    description: "Find files on the PC by name and, optionally, by words inside them. Returns paths with size and date, newest first.",
+    description: `Find files on ${where} by name and, optionally, by words inside them. Returns paths with size and date, newest first.`,
     risk: "read_only",
     untrustedOutput: true, // file names and matching lines can come from anywhere
     input: findInput,
@@ -458,7 +482,11 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
     },
   };
 
-  return [runCommand, readFile, writeFile, listDir, findFiles, openApp, listWindows, focusWindow, screenRead, screenAct, keyboard, mouse, screenshot, clipboard, speak, sysInfo].map((t) => ({ ...t, group: PC_GROUP }));
+  // Off Windows there is no desktop to operate: only the tools that work headless (ADR-0018).
+  const all = desktop
+    ? [runCommand, readFile, writeFile, listDir, findFiles, openApp, listWindows, focusWindow, screenRead, screenAct, keyboard, mouse, screenshot, clipboard, speak, sysInfo]
+    : [runCommand, readFile, writeFile, listDir, findFiles, sysInfo];
+  return all.map((t) => ({ ...t, group: PC_GROUP }));
 }
 
 /** Tools in the PC group that are harmless to run without asking. */
@@ -480,6 +508,16 @@ const SYSTEM_INFO =
   "Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object { \"Disk $($_.DeviceID) $([math]::Round($_.FreeSpace / 1GB, 1)) GB free of $([math]::Round($_.Size / 1GB, 1)) GB\" };" +
   "$bat = Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1; if ($bat) { \"Battery: $($bat.EstimatedChargeRemaining)%$(if ($bat.BatteryStatus -eq 2) { ', charging' } else { '' })\" } else { 'Battery: none (desktop PC)' };" +
   "$ip = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -notmatch '^(127|169\\.254)\\.' } | Select-Object -First 1; \"Network: $(if ($ip) { \"$($ip.InterfaceAlias) $($ip.IPAddress)\" } else { 'not connected' })\"";
+
+const LINUX_SYSTEM_INFO = [
+  '. /etc/os-release 2>/dev/null; echo "Linux: ${PRETTY_NAME:-$(uname -s)}, kernel $(uname -r)"',
+  'echo "Computer: $(hostname), user $(id -un)"',
+  'echo "Up for: $(uptime -p 2>/dev/null | sed "s/^up //")"',
+  'echo "Processor: $(nproc) cores, load $(cut -d" " -f1-3 /proc/loadavg)"',
+  "free -m | awk '/^Mem:/ { printf \"Memory: %.1f of %.1f GB in use\\n\", $3 / 1024, $2 / 1024 }'",
+  "df -h -x tmpfs -x devtmpfs -x squashfs -x overlay 2>/dev/null | awk 'NR > 1 { print \"Disk \" $6 \" \" $4 \" free of \" $2 }'",
+  'echo "Network: $(hostname -I 2>/dev/null | cut -d" " -f1)"',
+].join("\n");
 
 const SKIP_DIRS = new Set(["node_modules", ".git", "$recycle.bin", "system volume information", "appdata", "windows", "programdata"]);
 

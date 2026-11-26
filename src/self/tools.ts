@@ -34,6 +34,8 @@ export interface SelfOptions {
   boot?: (signal: AbortSignal) => Promise<{ ok: boolean; detail: string }>;
   /** How to restart, once the interface that can do it is running. */
   restarter?: () => Restarter | undefined;
+  /** Which computer this is (tests inject it). Off Windows (the small server) the tests run one file at a time. */
+  platform?: NodeJS.Platform;
 }
 
 const freePort = (): Promise<number> =>
@@ -163,7 +165,10 @@ export function selfTools(opts: SelfOptions): Tool<any>[] {
       const types = await run(process.execPath, [path.join(opts.root, "node_modules", "typescript", "bin", "tsc"), "--noEmit"], { cwd, signal: ctx.signal, timeoutMs: 240_000 });
       if (types.code !== 0) return `FAILED at the typecheck:\n${tail(types, 3_000)}\nFix the errors with edit_code and run self_check again, or self_undo.`;
       const pattern = i.tests ? `test/unit/*${i.tests}*.test.ts` : "test/unit/**/*.test.ts";
-      const tests = await run(process.execPath, ["--test", "--test-timeout=120000", pattern], { cwd, signal: ctx.signal, timeoutMs: 600_000 });
+      // The server has 2 CPUs and under 1 GB of memory: one test file at a time there, so the suite cannot run it
+      // out of memory while IMPEX itself keeps running. The PC runs them in parallel as before.
+      const serial = (opts.platform ?? process.platform) === "win32" ? [] : ["--test-concurrency=1"];
+      const tests = await run(process.execPath, ["--test", ...serial, "--test-timeout=120000", pattern], { cwd, signal: ctx.signal, timeoutMs: serial.length ? 1_200_000 : 600_000 });
       const summary = testSummary(`${tests.stdout}\n${tests.stderr}`);
       if (tests.code !== 0) {
         const failures = `${tests.stdout}\n${tests.stderr}`.split("\n").filter((l) => /^\s*(✖|not ok\b)/.test(l)).slice(0, 12).join("\n");

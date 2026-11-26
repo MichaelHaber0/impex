@@ -20,7 +20,7 @@ import { startWakeListener } from "../voice/wake.ts";
 import { startAutomations } from "../automations/index.ts";
 import { claudeAllowed, runClaude } from "../self/claude.ts";
 import { startBridge } from "../bridge.ts";
-import { cleanEnv, installHelper, startRelauncher, takeMarker, writeMarker } from "../self/restart.ts";
+import { SERVICE_RESTART_CODE, cleanEnv, installHelper, restartMode, startRelauncher, takeMarker, writeMarker } from "../self/restart.ts";
 import { createGuard } from "../self/guard.ts";
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -81,7 +81,7 @@ export async function collectParts(app: App, signal: AbortSignal, warn: (line: s
 
 /**
  * Self-restart (ADR-0029): report what the last restart did, keep a known-good copy of the restart helper,
- * and give the app the way to restart (it needs the local web server, whose /health the helper watches).
+ * and give the app the way to restart (it needs the local web server, whose /health the helper watches, or systemd).
  */
 function wireSelfRestart(a: App, self: NonNullable<App["self"]>, port: number | undefined, stop: () => void): void {
   const { dataDir } = a.config;
@@ -97,7 +97,8 @@ function wireSelfRestart(a: App, self: NonNullable<App["self"]>, port: number | 
   }
   const helper = installHelper(self.root, dataDir);
   const entry = process.argv[1];
-  if (port === undefined || !entry) return;
+  const service = restartMode() === "service"; // under systemd: exit and let it start IMPEX again
+  if (!service && (port === undefined || !entry)) return;
   let restarting = false;
   a.setRestarter(async (note) => {
     if (restarting) return "A restart is already under way.";
@@ -106,6 +107,12 @@ function wireSelfRestart(a: App, self: NonNullable<App["self"]>, port: number | 
     void (async () => {
       for (let i = 0; i < 180 && a.busy(); i++) await wait(500); // let the task that asked finish its reply
       await wait(1_500);
+      if (service || port === undefined || !entry) {
+        process.exitCode = SERVICE_RESTART_CODE;
+        stop();
+        setTimeout(() => process.exit(SERVICE_RESTART_CODE), 8_000).unref(); // whatever still holds the process open
+        return;
+      }
       startRelauncher({ pid: process.pid, port, entry, args: process.argv.slice(2), root: self.root, dataDir, currentSet: self.journal.current, env: cleanEnv() }, helper);
       stop();
       setTimeout(() => process.exit(0), 8_000).unref(); // whatever still holds the process open

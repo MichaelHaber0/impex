@@ -249,6 +249,6 @@ test("PC and self-written tools are on-demand groups", () => {
   const { app } = testApp({}, { IMPEX_SELF_IMPROVE: "on", IMPEX_PC_CONTROL: "on" });
   const groups = app.tools.groups().map((g) => g.name);
   assert.equal(groups.includes("toolmaker"), true);
-  assert.equal(groups.includes("pc"), process.platform === "win32");
+  assert.equal(groups.includes("pc"), process.platform === "win32" || process.platform === "linux"); // the headless part on the server
   assert.equal(app.tools.specsFor(new Set()).some((s) => s.name === "run_command" || s.name === "create_tool"), false);
 });
