@@ -372,8 +372,8 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       }
       // A reply that is only a reaction sends nothing more; if the reaction could not be set, the emoji is sent instead.
       const body = [said || (emoji && !reactedOk ? emoji : ""), notices].filter(Boolean).join("\n\n") || (emoji ? "" : "(no reply)");
-      // Answers to messages handled at the same time say which message they answer.
-      if (body) await send(chat, item.side ? `↪ "${text.length > 50 ? `${text.slice(0, 50)}…` : text}"\n\n${body}` : body);
+      // No quote of his message in front of the answer: Michael asked several times for it to go (2026-11-26).
+      if (body) await send(chat, body);
       if (opts.sendFile) {
         const sources = [reply.text, ...reply.steps.filter((step) => step.ok).map((step) => step.output)].join("\n");
         for (const f of filesIn(sources)) {

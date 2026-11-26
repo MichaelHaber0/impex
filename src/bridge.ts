@@ -42,6 +42,7 @@ export function pcBridgeTool(o: { token: string; fetch?: typeof globalThis.fetch
     description:
       "Use only when Michael's request needs a resource that exists specifically on his Windows PC: its desktop apps or screen, a file stored only there, or its signed-in browser session. " +
       "Do not use this as a general task runner or for work the always-on IMPEX server can do, including web/API requests, image or media generation, and creating files. Run those directly with the server's tools and send results back in the requesting chat. " +
+      "The server has its own code, file, command and self-edit tools (read_code, code_search, edit_code, shell, git, read_file, run_command, self_check, self_restart): use those for IMPEX's own code and the server's files, never pc_do. " +
       "The PC's IMPEX carries out PC-only work and reports back. It works only while the PC is on; if it is off or asleep you are told so.",
     risk: "consequential",
     input,
@@ -86,6 +87,11 @@ export function editsOwnCode(command: string): boolean {
   });
 }
 
+/** Why a shell command that edits IMPEX's own code is refused on the server, and the way to do it instead. */
+export const OWN_CODE_REFUSAL =
+  "Shell commands do not change IMPEX's own code (src/, test/): unchecked edits broke the app twice. Use edit_code (or write_code), then self_check and self_restart: " +
+  "they work here on the server too, test the change and can undo it. Or ask Claude with claude_fix (or tell_claude). Reading the files with the shell is fine.";
+
 export function serverShellTool(): Tool<any> {
   // Free models often send the arguments as a JSON string, or call the command "cmd"; both are read as meant.
   const input = z.preprocess((v) => {
@@ -105,11 +111,11 @@ export function serverShellTool(): Tool<any> {
   }).strict());
   return {
     name: "server_shell",
-    description: "Run a command on IMPEX's own cloud server (Ubuntu, always on): check its health, logs, disk, services, install tools. IMPEX lives in ~/impex. Never print or send secrets from .env. It does not edit IMPEX's own code (src/, test/): for that use claude_fix / tell_claude here (Claude makes, tests and restarts it), or edit_code with self_check on the PC.",
+    description: "Run a command on IMPEX's own cloud server (Ubuntu, always on): check its health, logs, disk, services, install tools. IMPEX lives in ~/impex. Never print or send secrets from .env. It does not edit IMPEX's own code (src/, test/): for that use edit_code, then self_check and self_restart (they work here too), or claude_fix / tell_claude (Claude makes, tests and restarts it).",
     risk: "consequential",
     input,
     async run(i, ctx) {
-      if (editsOwnCode(i.command)) throw new Error("server_shell does not change IMPEX's own code (src/, test/): unchecked edits broke the app twice. Here on the server, ask Claude to make the change with claude_fix (or tell_claude): it edits, runs the tests and restarts. On the PC, use edit_code, then self_check and self_restart. Reading the files here is fine.");
+      if (editsOwnCode(i.command)) throw new Error(OWN_CODE_REFUSAL);
       const r = await runProcess("bash", ["-lc", i.command], { signal: ctx.signal, timeoutMs: (i.timeout_s ?? 300) * 1000, env: childEnv() });
       const out = `${r.stdout}${r.stderr ? `\n${r.stderr}` : ""}`.trim();
       return `exit ${r.code}\n${out.length > 6000 ? `...${out.slice(-6000)}` : out || "(no output)"}`;

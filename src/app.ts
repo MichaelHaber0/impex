@@ -52,7 +52,7 @@ import { fetchUrl } from "./tools/builtin/fetch-url.ts";
 import { webSearch } from "./tools/builtin/web-search.ts";
 import { calculate } from "./tools/builtin/calculate.ts";
 import { getWeather } from "./tools/builtin/weather.ts";
-import { PC_GRANTED, PC_GROUP, PC_GROUP_DESCRIPTION, pcTools, type PcExec } from "./tools/builtin/pc.ts";
+import { PC_GRANTED, PC_GROUP, PC_GROUP_DESCRIPTION, SERVER_GROUP_DESCRIPTION, pcTools, type PcExec } from "./tools/builtin/pc.ts";
 import { WORLD_DESCRIPTION, WORLD_GROUP, worldTools } from "./tools/builtin/world.ts";
 import { LOOKUP_DESCRIPTION, LOOKUP_GROUP, lookupTools } from "./tools/builtin/lookup.ts";
 import { LIBRARY_DESCRIPTION, LIBRARY_GROUP, libraryTools } from "./tools/builtin/library.ts";
@@ -65,7 +65,7 @@ import { selfStatusTool } from "./self/status.ts";
 import { checkHealth, healthText } from "./automations/health.ts";
 import { assistantTools, driveTools, googleCalendarTools, spotifyTools } from "./tools/builtin/extras.ts";
 import { githubTools } from "./tools/builtin/github.ts";
-import { powershell } from "./tools/builtin/pc.ts";
+import { hostExec, powershell } from "./tools/builtin/pc.ts";
 import { CODE_DESCRIPTION, CODE_GRANTED, CODE_GROUP, codeTools, type GitRunner } from "./tools/builtin/code.ts";
 import { createJournal, type Journal } from "./self/journal.ts";
 import { reloading } from "./memory/reload.ts";
@@ -82,7 +82,7 @@ import { createWebPush, type WebPush } from "./notify/webpush.ts";
 import { createPrompts, promptTool, type Prompts } from "./notify/prompts.ts";
 import { claudeAllowed, claudeFixTool, tellClaudeTool } from "./self/claude.ts";
 import { createLists, listTools, type ListStore } from "./memory/lists.ts";
-import { BRIDGE_PORT, pcBridgeTool, serverShellTool } from "./bridge.ts";
+import { BRIDGE_PORT, OWN_CODE_REFUSAL, editsOwnCode, pcBridgeTool, serverShellTool } from "./bridge.ts";
 import { NOTIFY_TOOL, notifyTools } from "./notify/tools.ts";
 import { createVoice, type Voice } from "./voice/voice.ts";
 import { createConnections, type Connections } from "./connections/manager.ts";
@@ -212,6 +212,8 @@ export interface AppOverrides {
   git?: GitRunner;
   /** Opens a page in Michael's browser (a connection's sign-in); tests pass a recorder. */
   openUrl?: (url: string) => void;
+  /** Which computer this is; tests set it to check the PC and the server tool sets on any host. */
+  platform?: NodeJS.Platform;
 }
 
 /** One model of the rotation for the Models page. */
@@ -556,8 +558,19 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // The starter lessons and the built-in skills come with self-improvement (ADR-0021, ADR-0025).
   const insights = reloading(path.join(config.dataDir, "insights.json"), () => createInsightStore(path.join(config.dataDir, "insights.json"), now, { seed: config.selfImprove }));
   if (config.selfImprove) seedSkills(skills);
+  // PC control (ADR-0018): the whole desktop on Windows; on the Linux server (IMPEX_PC_CONTROL=on or
+  // IMPEX_SERVER_CONTROL=on) everything that works headless (commands, files, code, self-edit), in bash.
+  const platform = overrides.platform ?? process.platform;
+  const pcOn = config.pcControl && platform === "win32";
+  const serverOn = platform === "linux" && (config.pcControl || process.env.IMPEX_SERVER_CONTROL === "on");
+  const hostOn = pcOn || serverOn;
+  const baseShell = overrides.pcExec ?? hostExec(platform);
+  // On the server IMPEX's own code changes only through edit_code and self_check, never a shell edit (as server_shell).
+  const hostShell: PcExec = serverOn
+    ? (script, o) => (editsOwnCode(script) ? Promise.reject(new Error(OWN_CODE_REFUSAL)) : baseShell(script, o))
+    : baseShell;
   // Self-written tools run code on this computer, so they need both switches (ADR-0019).
-  const customTools = config.selfImprove && config.pcControl
+  const customTools = config.selfImprove && (config.pcControl || serverOn)
     ? createCustomTools({ dir: path.join(config.dataDir, "tools"), cwd: path.resolve("workspace"), now, ...(overrides.scriptRunner ? { runner: overrides.scriptRunner } : {}) })
     : undefined;
   const reflecting = new Set<Promise<void>>();
@@ -566,20 +579,17 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const workflows = new WorkflowStore(config.dataDir);
   workflows.ensureScheduled(schedule, now());
   const vault = createSecretVault(path.join(config.dataDir, "vault.json"));
-  // PC control (ADR-0018): Windows only, and only when Michael switched it on.
-  const pcOn = config.pcControl && process.platform === "win32";
-  const pc = pcOn
-    ? pcTools({ workspace: path.resolve("workspace"), shotsDir: path.join(config.dataDir, "screenshots"), canSee: () => router.canSee(), ...(overrides.pcExec ? { exec: overrides.pcExec } : {}) })
+  const pc = hostOn
+    ? pcTools({ workspace: path.resolve("workspace"), shotsDir: path.join(config.dataDir, "screenshots"), canSee: () => router.canSee(), platform, exec: hostShell })
     : [];
   // Software engineering (ADR-0029): the code tools work on any project; with self-improvement on they may also
   // change IMPEX's own source, every changed file journalled first so it can be put back.
   const selfRoot = overrides.selfRoot ?? path.resolve(import.meta.dirname, "..");
-  const journal = pcOn && config.selfImprove ? createJournal(selfRoot, path.join(config.dataDir, "self-backups"), now) : undefined;
+  const journal = hostOn && config.selfImprove ? createJournal(selfRoot, path.join(config.dataDir, "self-backups"), now) : undefined;
   let restarter: Restarter | undefined;
-  const code = pcOn
+  const code = hostOn
     ? codeTools({
-        workspace: path.resolve("workspace"), selfRoot,
-        ...(overrides.pcExec ? { exec: overrides.pcExec } : {}),
+        workspace: path.resolve("workspace"), selfRoot, platform, exec: hostShell,
         ...(overrides.git ? { git: overrides.git } : {}),
         onBeforeWrite: (file) => {
           if (!journal) throw new Error("Changing IMPEX's own code is switched off. IMPEX_SELF_IMPROVE=on in .env turns it on.");
@@ -595,14 +605,14 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       })
     : [];
   const selfEdit = journal
-    ? selfTools({ root: selfRoot, journal, restarter: () => restarter, ...(overrides.selfRun ? { run: overrides.selfRun } : {}), ...(overrides.selfBoot ? { boot: overrides.selfBoot } : {}) })
+    ? selfTools({ root: selfRoot, journal, platform, restarter: () => restarter, ...(overrides.selfRun ? { run: overrides.selfRun } : {}), ...(overrides.selfBoot ? { boot: overrides.selfBoot } : {}) })
     : [];
   // Reversible tools that run without asking (until the task reads untrusted text). Consequential tools
   // always ask, whatever is listed here (governor).
   const grants: ReadonlySet<string> = new Set<string>(
     [
       ...MEMORY_TOOL_NAMES, ...SCHEDULE_GRANTED, ...GOALS_GRANTED, ...CONNECTIONS_GRANTED, ...MODELS_GRANTED, NOTIFY_TOOL, "learn_lesson", "forget_lesson",
-      "generate_image", "spotify", "ask_chatgpt", "ask_claude", "github_search", "github_read", "install_repo", "download_file", "ask_michael", "list_add", "list_done", "list_show", "list_clear", "pc_do", "server_shell", "google_calendar_delete", ...(pcOn ? [...PC_GRANTED, ...CODE_GRANTED] : []), ...(journal ? SELF_GRANTED : []), ...config.grants.add,
+      "generate_image", "spotify", "ask_chatgpt", "ask_claude", "github_search", "github_read", "install_repo", "download_file", "ask_michael", "list_add", "list_done", "list_show", "list_clear", "pc_do", "server_shell", "google_calendar_delete", ...(pcOn ? PC_GRANTED : []), ...(hostOn ? CODE_GRANTED : []), ...(journal ? SELF_GRANTED : []), ...config.grants.add,
     ].filter((t) => !config.grants.remove.includes(t)),
   );
   const tools = createToolRegistry([
@@ -612,7 +622,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       getApiKey: () => process.env.POLLINATIONS_API_KEY?.trim() || (vault.state() === "unlocked" ? vault.get("pollinations-api-key") : undefined),
     }),
     ...dataTools({ workspace: path.resolve("workspace") }),
-    ...officeTools({ ...(pcOn ? { exec: overrides.pcExec ?? powershell } : {}), ...(config.calendarIcs ? { calendarIcs: config.calendarIcs } : {}) }),
+    ...officeTools({ ...(hostOn ? { exec: hostShell, platform } : {}), ...(config.calendarIcs ? { calendarIcs: config.calendarIcs } : {}) }),
     ...libraryTools({ reposDir: path.resolve("workspace", "repos"), dataDir: config.dataDir, now }),
     ...(config.selfImprove ? insightTools(insights) : []),
     // Everyone IMPEX emails becomes a contact, with the last contact recorded (ADR-0077).
@@ -635,7 +645,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...(process.env.IMPEX_SALES === "on" ? salesTools({ dataDir: config.dataDir, hasGmailClient: Boolean(config.secrets.gmailClient), maxPerDay: Math.min(50, Number(process.env.IMPEX_SALES_DAILY_CAP) || 25) }) : []),
     // The server reaches Michael's PC through the bridge, and may run commands on itself (ADR-0057).
     ...(process.env.IMPEX_PC_TOKEN?.trim() ? [pcBridgeTool({ token: process.env.IMPEX_PC_TOKEN.trim(), ...(overrides.fetch ? { fetch: overrides.fetch } : {}) })] : []),
-    ...(process.platform === "linux" && process.env.IMPEX_SERVER_CONTROL === "on" ? [serverShellTool()] : []),
+    ...(platform === "linux" && process.env.IMPEX_SERVER_CONTROL === "on" ? [serverShellTool()] : []),
     ...(claudeAllowed() ? [claudeFixTool({ root: path.resolve(import.meta.dirname, ".."), dataDir: config.dataDir, restart: (note) => app.restart(note) })] : []),
     tellClaudeTool({ root: path.resolve(import.meta.dirname, ".."), dataDir: config.dataDir, restart: (note) => app.restart(note), canRun: () => Boolean(claudeAllowed()) }),
     ...assistantTools({
@@ -646,7 +656,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   ]);
   tools.describeGroup(CODE_GROUP, CODE_DESCRIPTION);
   tools.describeGroup(SELF_GROUP, SELF_DESCRIPTION);
-  tools.describeGroup(PC_GROUP, PC_GROUP_DESCRIPTION);
+  tools.describeGroup(PC_GROUP, pcOn ? PC_GROUP_DESCRIPTION : SERVER_GROUP_DESCRIPTION);
   tools.describeGroup(TOOLMAKER_GROUP, TOOLMAKER_DESCRIPTION);
   tools.describeGroup(SCHEDULE_GROUP, SCHEDULE_DESCRIPTION);
   tools.describeGroup(DATA_GROUP, DATA_DESCRIPTION);

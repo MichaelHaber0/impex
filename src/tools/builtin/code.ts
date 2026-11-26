@@ -1,7 +1,8 @@
 // Software engineering tools (ADR-0029): find code, read it with line numbers, change it by exact
 // replacement, run a project's checks and commands, and use git. They work on any project on this PC and
-// on IMPEX's own source. Pure Node for reading and editing (no ripgrep, no new dependency); PowerShell and
-// git are the only programs started, both injected so unit tests never start them.
+// on IMPEX's own source. Pure Node for reading and editing (no ripgrep, no new dependency); the shell
+// (PowerShell on Windows, bash on the Linux server) and git are the only programs started, both injected so
+// unit tests never start them.
 // Risk: reading is read-only; writing is reversible inside IMPEX's workspace folder and consequential
 // anywhere else (so it asks). IMPEX's state and secrets (data/, .env, .git, node_modules of its own folder)
 // are never written by these tools at all.
@@ -9,7 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import type { Risk, Tool } from "../registry.ts";
-import { childEnv, isInside, isSensitivePath, powershell, runProcess, type PcExec, type PcExecResult } from "./pc.ts";
+import { childEnv, hostExec, hostShell, isInside, isSensitivePath, runProcess, type PcExec, type PcExecResult } from "./pc.ts";
 
 export const CODE_GROUP = "code";
 export const CODE_DESCRIPTION = "software engineering in any language: search and read code, edit files exactly, run tests, commands and git";
@@ -24,6 +25,8 @@ export interface CodeOptions {
   /** Where IMPEX's own source code is. Its src/, test/ and docs/ are trusted text and may be edited; its state may not. */
   selfRoot?: string;
   exec?: PcExec;
+  /** Which computer this is (tests inject it): it picks the shell, PowerShell on Windows and bash elsewhere. */
+  platform?: NodeJS.Platform;
   git?: GitRunner;
   /** Called with the absolute path just before a file of IMPEX's own source is changed (the undo journal). */
   onBeforeWrite?: (file: string) => void;
@@ -198,6 +201,25 @@ const GIT_READ = new Set(["status", "diff", "log", "show", "blame", "ls-files", 
 const GIT_NETWORK = new Set(["push", "pull", "fetch", "clone", "submodule", "ls-remote", "archive"]);
 const GIT_REFUSED = /^(-c|--exec(=|$)|--upload-pack|--receive-pack|--config-env|--git-dir|--work-tree|-C$)/;
 
+/**
+ * Commands that throw away uncommitted work across the whole tree, not only IMPEX's own: on 2026-11-25 IMPEX ran
+ * `git checkout .` to undo its edit and wiped 19 files Claude was changing in the same checkout. Returns why, or
+ * undefined when the command is allowed.
+ */
+export function gitDiscards(args: string[]): string | undefined {
+  const sub = args.find((a) => !a.startsWith("-"));
+  if (!sub) return undefined;
+  const rest = args.slice(args.indexOf(sub) + 1);
+  const paths = rest.filter((a) => !a.startsWith("-"));
+  const whole = (p: string) => /^(\.|\.\/|\*|\.\/\*|:\/\*?|:\(top\).*)$/.test(p) || /^(\.\/)?(src|test)\/?$/.test(p);
+  if ((sub === "checkout" || sub === "restore") && paths.some(whole)) return `git ${sub} ${paths.join(" ")} discards every uncommitted change, not only yours`;
+  if (sub === "checkout" && rest.some((a) => a === "-f" || a === "--force")) return "git checkout --force discards uncommitted changes";
+  if (sub === "reset" && rest.some((a) => a === "--hard" || a === "--merge" || a === "--keep")) return `git reset ${rest.join(" ")} discards uncommitted changes`;
+  if (sub === "clean" && rest.some((a) => /^-[a-zA-Z]*f/.test(a) || a === "--force")) return "git clean deletes untracked files, which may be someone else's work";
+  if (sub === "stash" && !["list", "show", "pop", "apply"].includes(paths[0] ?? "")) return "git stash takes uncommitted changes out of the tree, other people's too";
+  return undefined;
+}
+
 /** How risky a git command is: looking is read-only, the network and history rewriting ask. */
 export function gitKind(args: string[]): "read" | "write" | "network" | "refused" {
   if (args.some((a) => GIT_REFUSED.test(a))) return "refused";
@@ -217,7 +239,7 @@ const realGit: GitRunner = (args, opts) =>
   runProcess("git", args, { ...opts, env: { ...childEnv(), GIT_TERMINAL_PROMPT: "0", GIT_PAGER: "cat", GIT_OPTIONAL_LOCKS: "0" } });
 
 /** The command that runs a project's own check, worked out from what is in its folder. */
-export function checkCommand(dir: string, kind: "test" | "typecheck" | "lint" | "build" | "audit", filter: string | undefined, selfRoot?: string): { command: string } | { error: string } {
+export function checkCommand(dir: string, kind: "test" | "typecheck" | "lint" | "build" | "audit", filter: string | undefined, selfRoot?: string, platform: NodeJS.Platform = process.platform): { command: string } | { error: string } {
   const has = (f: string) => fs.existsSync(path.join(dir, f));
   const q = filter ? `'${filter.replace(/'/g, "''")}'` : "";
   // Known vulnerabilities in the project's dependencies, with the ecosystem's own auditor.
@@ -229,8 +251,9 @@ export function checkCommand(dir: string, kind: "test" | "typecheck" | "lint" | 
     return { error: "No dependency manifest here to audit." };
   }
   if (selfRoot && path.resolve(selfRoot) === path.resolve(dir)) {
-    // IMPEX itself: its tests are node:test files run directly.
-    if (kind === "test") return { command: `node --test --test-timeout=120000 "${filter ? `test/unit/*${filter}*.test.ts` : "test/unit/**/*.test.ts"}"` };
+    // IMPEX itself: its tests are node:test files run directly. On the small Linux server one file at a time,
+    // so the suite cannot run it out of memory.
+    if (kind === "test") return { command: `node --test${platform === "win32" ? "" : " --test-concurrency=1"} --test-timeout=120000 "${filter ? `test/unit/*${filter}*.test.ts` : "test/unit/**/*.test.ts"}"` };
     if (kind === "typecheck" || kind === "lint" || kind === "build") return { command: "node node_modules/typescript/bin/tsc --noEmit" };
   }
   if (has("package.json")) {
@@ -257,7 +280,9 @@ export function checkCommand(dir: string, kind: "test" | "typecheck" | "lint" | 
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function codeTools(opts: CodeOptions): Tool<any>[] {
-  const exec = opts.exec ?? powershell;
+  const platform = opts.platform ?? process.platform;
+  const exec = opts.exec ?? hostExec(platform);
+  const shellName = hostShell(platform);
   const git = opts.git ?? realGit;
   const own = (p: string) => isOwnSource(opts.selfRoot, p);
   const writeRisk = (p: string): Risk => (isInside(opts.workspace, p) && !isSensitivePath(p) ? "reversible" : "consequential");
@@ -517,7 +542,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
       const dir = path.resolve(i.path ?? ".");
       if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) throw new Error(`No such folder: ${dir}`);
       const kind = i.kind ?? "test";
-      const cmd = checkCommand(dir, kind, i.filter, opts.selfRoot);
+      const cmd = checkCommand(dir, kind, i.filter, opts.selfRoot, platform);
       if ("error" in cmd) throw new Error(cmd.error);
       const r = await exec(cmd.command, { signal: ctx.signal, timeoutMs: 420_000, cwd: dir });
       const output = plain([r.stdout, r.stderr].filter((s) => s.trim()).join("\n")).trim();
@@ -526,13 +551,13 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
   };
 
   const shellInput = z.object({
-    command: z.string().min(1).max(8000).describe("A PowerShell command."),
+    command: z.string().min(1).max(8000).describe(`A ${shellName} command.`),
     cwd: z.string().max(500).optional().describe("Folder to run in."),
     timeout_s: z.number().int().min(1).max(900).optional().describe("Default 120."),
   }).strict();
   const shell: Tool<z.infer<typeof shellInput>> = {
     name: "shell",
-    description: "Run a PowerShell command in a project folder and return its output and exit code: run a program, install packages, start a script, anything the other code tools do not cover. Asks Michael first.",
+    description: `Run a ${shellName} command in a project folder and return its output and exit code: run a program, install packages, start a script, anything the other code tools do not cover. Asks Michael first.`,
     risk: "consequential",
     group: CODE_GROUP,
     untrustedOutput: true,
@@ -567,6 +592,8 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
       const args = splitArgs(i.args);
       if (args[0] === "git") args.shift();
       if (gitKind(args) === "refused") throw new Error("That git option is not allowed here (configuration overrides and alternate programs). Use plain git commands.");
+      const discard = gitDiscards(args);
+      if (discard) throw new Error(`Refused: ${discard}. Other work (Michael's, Claude's) may be uncommitted in this checkout. To undo your own change, use self_undo, or git checkout/restore naming only the files you changed.`);
       const cwd = path.resolve(i.cwd ?? ".");
       const r = await git(["--no-pager", ...args], { cwd, signal: ctx.signal, timeoutMs: 120_000 });
       const out = plain([r.stdout, r.stderr].filter((s) => s.trim()).join("\n")).trim();

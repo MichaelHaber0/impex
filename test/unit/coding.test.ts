@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { checkCommand, codeTools, gitKind, globToRegex, isOwnSource, isOwnState, outline, splitArgs, walk, type CodeOptions } from "../../src/tools/builtin/code.ts";
+import { checkCommand, codeTools, gitDiscards, gitKind, globToRegex, isOwnSource, isOwnState, outline, splitArgs, walk, type CodeOptions } from "../../src/tools/builtin/code.ts";
 import type { PcExecResult } from "../../src/tools/builtin/pc.ts";
 import { createJournal, restoreSet } from "../../src/self/journal.ts";
 import { cleanEnv, installHelper, takeMarker, writeMarker } from "../../src/self/restart.ts";
@@ -395,4 +395,9 @@ test("programs IMPEX starts never see its keys, and checkpoints can be listed an
   assert.ok(r.saved);
   assert.equal(listCheckpoints(repo).length, 2);
   assert.equal(spawnSync("git", ["status", "--porcelain"], { cwd: repo, encoding: "utf8" }).stdout.includes("src/"), true); // the branch was never touched
+});
+
+test("git: commands that discard everyone's uncommitted work are refused; naming your own files is fine", () => {
+  for (const a of ["checkout .", "checkout -- .", "restore .", "restore --staged --worktree .", "checkout -- src", "reset --hard", "reset --hard HEAD~1", "clean -fd", "stash", "stash push -m x", "stash drop", "checkout -f main"]) assert.ok(gitDiscards(splitArgs(a)), a);
+  for (const a of ["checkout src/chat/hub.ts", "restore src/a.ts test/b.test.ts", "checkout -b feature", "reset HEAD src/a.ts", "stash list", "stash pop", "status", "commit -m x"]) assert.equal(gitDiscards(splitArgs(a)), undefined, a);
 });

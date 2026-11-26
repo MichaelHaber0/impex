@@ -93,7 +93,25 @@ const ALIASES: Record<string, string[]> = {
   shell: ["server_shell", "shell"], run_command: ["server_shell", "shell"], bash: ["server_shell", "shell"], exec: ["server_shell", "shell"], terminal: ["server_shell", "shell"],
   read: ["read_code", "read_file"], read_file: ["read_code", "read_file"], open_file: ["read_code", "read_file"],
   search: ["web_search", "code_search"], google: ["web_search"], grep: ["code_search"],
-  self_check: ["claude_fix", "self_check"], self_info: ["self_status", "self_info"],
+  self_check: ["claude_fix", "self_check"], self_info: ["self_status", "self_info"], powershell: ["shell", "run_command", "server_shell"],
+};
+
+/**
+ * Tools that need the Windows desktop, so they exist only on Michael's PC (ADR-0018). Called anywhere else, the
+ * answer says so and what to do instead: pc_do while the PC is on, or what this computer can do itself.
+ */
+const DESKTOP_ONLY: Record<string, string> = {
+  open_app: "For a web page, fetch_url reads it here.",
+  list_windows: "",
+  focus_window: "",
+  keyboard: "",
+  mouse: "",
+  screenshot: "For a web page, fetch_url reads it here.",
+  screen_read: "For a web page, fetch_url reads it here.",
+  screen_act: "",
+  clipboard: "To give Michael text to copy, put it in your reply.",
+  speak: "To be heard here, reply in words: a voice note is sent when Michael spoke to you.",
+  spotify: "",
 };
 
 export function levenshtein(a: string, b: string): number {
@@ -191,6 +209,11 @@ export function createToolRegistry(tools: Tool<any>[]): ToolRegistry {
       return g ? ` (in the ${g} group: call load_tools with group "${g}" first if it is not in your tool list)` : "";
     };
     const pc = map.has("pc_do") ? " Tools that exist only on the Windows PC run through pc_do." : "";
+    if (Object.hasOwn(DESKTOP_ONLY, name)) {
+      const via = map.has("pc_do") ? ` To do it on the PC, call pc_do with the whole job in words (it works only while the PC is on).` : "";
+      const alt = DESKTOP_ONLY[name]!.includes("fetch_url") && !map.has("fetch_url") ? "" : DESKTOP_ONLY[name]!;
+      return `Unknown tool: ${name}. ${name} needs the Windows desktop, so it exists only on Michael's PC, not on this computer.${via}${alt ? ` ${alt}` : ""}`;
+    }
     const names = suggest(name, [...map.keys()]);
     if (!names.length) return `Unknown tool: ${name}. Use only tools from your tool list.${pc}`;
     return `Unknown tool: ${name}. Did you mean: ${names.map((n) => n + groupNote(n)).join(", ")}? Use only tools from your tool list.${pc}`;
