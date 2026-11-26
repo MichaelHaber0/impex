@@ -222,3 +222,18 @@ test("plan before building: the first code change without a plan is refused once
   assert.match(r.record.steps[0]!.output, /plan before you build\. Call update_plan first: the fundamental truths/);
   assert.equal(r.record.steps[1]!.ok, true);
 });
+
+test("an invented plan tool name (edit_plan) is read as update_plan; the same action 3 times in a row is refused the 4th", async () => {
+  let runs = 0;
+  const shell: Tool<{ command: string }> = { name: "shell", description: "sh", risk: "reversible", input: z.object({ command: z.string() }).strict(), run: async () => (runs++, "exit code 0\nCOMPLETED") };
+  const echo = () => ({ reply: "", stopReason: "tool_use" as const, toolCalls: [call(`e${runs}`, "shell", { command: "echo COMPLETED" })] });
+  const { router, logger, tasksFile } = rig([
+    { reply: "", stopReason: "tool_use", toolCalls: [call("p", "edit_plan", { steps: [{ title: "Echo", status: "done", note: "ok" }] })] },
+    echo(), echo(), echo(), echo(),
+    { reply: "Done." },
+  ]);
+  const r = await runTask({ router, tools: createToolRegistry([shell]), logger, system: "sys", maxTokens: 500, sessionId: "s", tasksFile, limits: { maxSteps: 12, maxTimeMs: 10_000, maxCostUsd: 1 }, autonomy: "full" }, [], "echo it");
+  assert.ok(r.record.plan, "edit_plan was taken as update_plan");
+  assert.equal(runs, 3);
+  assert.match(r.record.steps.at(-1)!.output, /^Not run: you already ran this exact call 3 times in a row/);
+});

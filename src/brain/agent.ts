@@ -228,6 +228,7 @@ const BUILD_TOOLS = new Set(["write_code", "edit_code", "write_file", "create_to
 const PLAN_BEFORE_BUILD =
   "Not run yet: plan before you build. Call update_plan first: the fundamental truths (goal, what done means, constraints, inputs and outputs), " +
   "then small steps that each do one thing and say how it will be checked (the last ones: run the tests, review the result). Then make this change again.";
+const ACTION_REPEAT_LIMIT = 3; // the same action run this many times in a row is refused the next time
 const PLAN_AFTER = 4; // tool steps allowed before a plan is asked for
 const progressText = (n: number) =>
   `[IMPEX progress check - automatic, not a message from Michael] You have made ${n} tool calls since your last plan update. ` +
@@ -248,7 +249,11 @@ function badArgs(input: unknown): string | undefined {
 }
 
 /** A call's input as the history must carry it: always a plain object, or providers reject the whole conversation. */
-function cleanCall(call: ToolCall): { call: ToolCall; error?: string } {
+// Names weaker models invent for the plan tool ("edit_plan" on 2026-11-26): they mean update_plan.
+const PLAN_ALIAS = /^(?:(?:edit|set|create|make|write|save|new)_?plan|plan|planner|todo_?write|update_?todos?)$/i;
+
+function cleanCall(raw: ToolCall): { call: ToolCall; error?: string } {
+  const call = PLAN_ALIAS.test(raw.name) ? { ...raw, name: PLAN_TOOL.name } : raw;
   if (isPlainObject(call.input)) return { call };
   if (typeof call.input === "string") {
     try {
@@ -383,6 +388,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
   let checks = 0; // progress checks sent without a plan change since
   let askedForPlan = false;
   let planGated = false;
+  const actionRuns = new Map<string, number>(); // the latest action's signature -> times run in a row
   let stalled: string | undefined; // set by the progress guard: stop like a limit
   const pieces: string[] = []; // text of replies cut off at max_tokens, joined into the answer
   let cutOffs = 0;
@@ -618,7 +624,12 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         // Debugging discipline (ADR-0021): the same call that already failed twice is not run a third time.
         const signature = `${call.name} ${JSON.stringify(call.input)}`;
         const failedBefore = failedCalls.get(signature) ?? 0;
-        if (!plan && !planGated && BUILD_TOOLS.has(call.name)) {
+        if ((actionRuns.get(signature) ?? 0) >= ACTION_REPEAT_LIMIT) {
+          result = {
+            text: `Not run: you already ran this exact call ${actionRuns.get(signature)} times in a row with nothing else changed in between. Use the result you have, do the next step of the plan, or give your answer.`,
+            isError: true,
+          };
+        } else if (!plan && !planGated && BUILD_TOOLS.has(call.name)) {
           // Computational thinking before building (Michael, 2026-11-26): the first change to code or files waits
           // for a plan. Once only, so a model that will not plan is never stuck.
           planGated = true;
@@ -665,7 +676,11 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
             if (tool.riskFor) risk = tool.riskFor(valid.input);
           } catch { /* keep the tool's own risk */ }
           if (risk !== "read_only") {
-            changed = windowChanged = true;
+            const runs = (actionRuns.get(signature) ?? 0) + 1;
+            if (runs === 1) actionRuns.clear(); // a different action: earlier ones may be run again after it
+            actionRuns.set(signature, runs);
+            // The same action again with nothing else changed in between is not progress (2026-11-26: one echo ran 25 times).
+            if (runs === 1) changed = windowChanged = true;
             succeeded.clear(); // reading again after a change (a file just edited, tests after a fix) is not a repeat
           } else {
             const first = succeeded.get(signature);
