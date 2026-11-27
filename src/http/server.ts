@@ -212,6 +212,14 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
   const running = new Map<string, AbortController>(); // session -> the request working on it
   const reactions = new Map<string, string[]>(); // session -> reactions not yet shown to IMPEX
   const web = new URL("./web/", import.meta.url);
+  // Size and change time of every file the app loads: cheap, and different after any edit or deploy.
+  const webVersion = (): string => {
+    const h = crypto.createHash("sha1");
+    for (const f of new Set(Object.values(STATIC).map((s) => s.file))) {
+      try { const st = fs.statSync(new URL(f, web)); h.update(`${f}:${st.size}:${st.mtimeMs};`); } catch { h.update(`${f}:-;`); }
+    }
+    return h.digest("hex").slice(0, 12);
+  };
   // Read on each request: the files are tiny and local, and an edit shows up on the next reload.
   for (const f of Object.values(STATIC)) fs.accessSync(new URL(f.file, web));
   const salesApi = createSalesApi({
@@ -374,7 +382,8 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
     try {
       const url = new URL(req.url ?? "/", "http://localhost");
       const route = url.pathname;
-      if (req.method === "GET" && route === "/health") return send(res, 200, { ok: true, providers: app.providers });
+      // web: a fingerprint of the app's files, so an open window (PC app, browser, phone) reloads itself when they change.
+      if (req.method === "GET" && route === "/health") return send(res, 200, { ok: true, providers: app.providers, web: webVersion() });
       // Websites IMPEX published (ADR-0071): public, sandboxed, no sign-in.
       if ((req.method === "GET" || req.method === "HEAD") && route.startsWith("/sites/")) {
         if (serveSite(path.join(app.config.dataDir, "sites"), route, res)) return;

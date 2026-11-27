@@ -48,7 +48,12 @@ let win = null;
 let tray = null;
 let quitting = false;
 
-app.on("second-instance", (_e, argv) => { showWindow(argv.includes("--wake")); });
+// Opened again (the icon, the pet, the wake word): bring the window forward with the newest version of the app.
+app.on("second-instance", (_e, argv) => {
+  const wake = argv.includes("--wake");
+  showWindow(wake);
+  if (!wake && win && !win.isDestroyed() && win.webContents.getURL().startsWith(BASE)) win.webContents.reloadIgnoringCache();
+});
 
 async function healthy() {
   try { const r = await fetch(`${BASE}/health`, { signal: AbortSignal.timeout(1500) }); return r.ok; } catch { return false; }
