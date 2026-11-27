@@ -186,7 +186,7 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
       const parts = [`exit code ${r.code}`];
       if (r.stdout.trim()) parts.push(r.stdout.trim());
       if (r.stderr.trim()) parts.push(`stderr:\n${r.stderr.trim()}`);
-      return parts.join("\n");
+      return { text: parts.join("\n"), failed: r.code !== 0 };
     },
   };
 

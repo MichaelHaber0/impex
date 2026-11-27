@@ -555,7 +555,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
       if ("error" in cmd) throw new Error(cmd.error);
       const r = await exec(cmd.command, { signal: ctx.signal, timeoutMs: 420_000, cwd: dir });
       const output = plain([r.stdout, r.stderr].filter((s) => s.trim()).join("\n")).trim();
-      return `${r.code === 0 ? "PASSED" : `FAILED (exit code ${r.code})`}: ${cmd.command}\n${clip(output, 5_000, 0.15) || "(no output)"}`;
+      return { text: `${r.code === 0 ? "PASSED" : `FAILED (exit code ${r.code})`}: ${cmd.command}\n${clip(output, 5_000, 0.15) || "(no output)"}`, failed: r.code !== 0 };
     },
   };
 
@@ -576,7 +576,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
       const parts = [`exit code ${r.code}`];
       if (r.stdout.trim()) parts.push(clip(plain(r.stdout).trim(), 7_000));
       if (r.stderr.trim()) parts.push(`stderr:\n${clip(plain(r.stderr).trim(), 3_000)}`);
-      return parts.join("\n");
+      return { text: parts.join("\n"), failed: r.code !== 0 };
     },
   };
 

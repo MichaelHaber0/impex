@@ -24,8 +24,10 @@ export function notifyTools(notifier: Notifier): Tool<any>[] { // eslint-disable
     async run({ text, urgent }) {
       const r = await notifier.notify(text, { kind: urgent ? "alert" : "message", ...(urgent ? { urgent: true } : {}), skipChannels: ["telegram"] });
       const where = r.delivered.map((c) => (c === "inbox" ? "the IMPEX window" : c)).join(", ");
-      const failed = r.failed.length ? ` Not delivered on: ${r.failed.map((f) => f.channel).join(", ")}.` : "";
-      return `Sent to Michael (${where || "nowhere: no channel is set up"}).${failed}`;
+      const failed = r.failed.length ? ` Failed on: ${r.failed.map((f) => f.channel).join(", ")}.` : "";
+      // Only the channels listed were used (never Telegram here): say exactly those, and that "handed over" is not "seen" (audit P27).
+      if (!where) return { text: `NOT sent: no notification channel took the message.${failed} Tell Michael it did not reach him.`, failed: true };
+      return { text: `Handed to: ${where} (not Telegram). Those services accepted it; that does not prove Michael has seen it. Name only these channels when you tell him.${failed}` };
     },
   };
   return [notify];

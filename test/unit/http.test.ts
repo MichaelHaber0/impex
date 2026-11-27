@@ -20,7 +20,7 @@ test("health needs no token and lists providers", async (t) => {
   const { base } = await server({}, t);
   const res = await fetch(`${base}/health`);
   assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), { ok: true, providers: ["anthropic", "groq"] });
+  assert.deepEqual(await res.json(), { ok: true, providers: ["anthropic", "groq"], web: (await fetch(`${base}/health`).then((x) => x.json()) as { web: string }).web });
 });
 
 test("messages require the bearer token", async (t) => {

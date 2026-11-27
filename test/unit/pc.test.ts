@@ -27,7 +27,7 @@ test("run_command always asks and reports exit code, output and stderr", async (
   const { call, verdict, scripts } = setup({ stdout: "hello\n", stderr: "warn", code: 3 });
   assert.equal(verdict("run_command", { command: "dir" }), "ask");
   const r = await call("run_command", { command: "echo hello" });
-  assert.equal(r.isError, false);
+  assert.equal(r.isError, true); // exit code 3: a failed step, not a success (audit P1)
   assert.equal(r.text, "exit code 3\nhello\nstderr:\nwarn");
   assert.deepEqual(scripts, ["echo hello"]);
 });

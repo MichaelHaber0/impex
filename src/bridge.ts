@@ -58,12 +58,20 @@ export function pcBridgeTool(o: { token: string; fetch?: typeof globalThis.fetch
         });
       } catch (e) {
         if (ctx.signal.aborted) throw e;
-        return "Michael's PC is not reachable right now (it is off, asleep or offline). Tell him, and offer to do it when the PC is back.";
+        // A time-out is not "the PC is off": the PC may have done some or all of it (audit P18).
+        if (e instanceof Error && e.name === "TimeoutError") throw new Error("Michael's PC took longer than 20 minutes and did not answer. The outcome is UNKNOWN: it may have done some or all of it. Check what happened (ask the PC) before doing anything again.");
+        throw new Error("Michael's PC is not reachable right now (it is off, asleep or offline), so nothing was done there. Tell him, and offer to do it when the PC is back.");
       }
-      const data = (await res.json().catch(() => ({}))) as { reply?: { text?: string; steps?: Array<{ tool: string; ok: boolean }> }; error?: string };
-      if (!res.ok) return `The PC answered with an error: ${data.error ?? `HTTP ${res.status}`}`;
+      const data = (await res.json().catch(() => ({}))) as { reply?: { text?: string; status?: string; stopReason?: string; steps?: Array<{ tool: string; ok: boolean }> }; error?: string };
+      if (!res.ok) throw new Error(`The PC answered with an error, so it did not do it: ${data.error ?? `HTTP ${res.status}`}`);
       const steps = data.reply?.steps ?? [];
-      return `The PC did it${steps.length ? ` (${steps.length} step${steps.length === 1 ? "" : "s"}${steps.some((s) => !s.ok) ? ", some failed" : ""})` : ""}:\n${data.reply?.text ?? "(no reply)"}`;
+      const failedSteps = steps.filter((s) => !s.ok).length;
+      const count = steps.length ? ` (${steps.length} step${steps.length === 1 ? "" : "s"}${failedSteps ? `, ${failedSteps} failed` : ""})` : "";
+      const status = data.reply?.status ?? "done";
+      const finished = status === "done" && data.reply?.stopReason !== "limit";
+      // The PC's own words are its claim, not proof: say how it ended, and pass it on as its report.
+      const head = finished ? `The PC's IMPEX finished${count}. Its report:` : `The PC's IMPEX stopped before finishing (${status === "done" ? "it hit a limit" : status})${count}. Its report:`;
+      return { text: `${head}\n${data.reply?.text ?? "(no reply)"}`, failed: !finished };
     },
   };
 }
@@ -123,7 +131,7 @@ export function serverShellTool(): Tool<any> {
       if (editsOwnCode(i.command)) throw new Error(OWN_CODE_REFUSAL);
       const r = await runProcess("bash", ["-lc", i.command], { signal: ctx.signal, timeoutMs: (i.timeout_s ?? 300) * 1000, env: childEnv() });
       const out = `${r.stdout}${r.stderr ? `\n${r.stderr}` : ""}`.trim();
-      return `exit ${r.code}\n${out.length > 6000 ? `...${out.slice(-6000)}` : out || "(no output)"}`;
+      return { text: `exit ${r.code}\n${out.length > 6000 ? `...${out.slice(-6000)}` : out || "(no output)"}`, failed: r.code !== 0 };
     },
   };
 }

@@ -81,7 +81,8 @@ export function emailTools(gmail: GmailClient, opts: { selfAddress?: string } = 
     input: outgoing,
     async run(input, ctx) {
       const s = await gmail.send(await compose(input, ctx.signal), ctx.signal);
-      return `Sent to ${input.to}, subject "${input.subject}" (message id ${s.id}).`;
+      // Gmail accepting a message is not the recipient getting it (audit P28): say "sent", never "delivered" or "received".
+      return `Sent: Gmail accepted the email to ${input.to}, subject "${input.subject}" (message id ${s.id}). Delivery to their inbox is not confirmed; a bounce would arrive later in Michael's inbox.`;
     },
   };
 

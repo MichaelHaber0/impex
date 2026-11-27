@@ -194,7 +194,7 @@ test("notify_michael reaches Michael without asking, and says where the message 
   const reply = await app.orchestrator.handle(app.orchestrator.createSession(), "tell me when it is done");
   assert.equal(reply.steps[0]?.ok, true);
   assert.equal(reply.steps[0]?.denied, undefined);
-  assert.match(reply.steps[0]!.output, /Sent to Michael \(the IMPEX window\)/); // Telegram is skipped until Michael says so (2026-11-26)
+  assert.match(reply.steps[0]!.output, /^Handed to: the IMPEX window \(not Telegram\)\. .*does not prove Michael has seen it/); // Telegram is skipped until Michael says so (2026-11-26)
   assert.deepEqual(sent, []);
   assert.equal(app.inbox.after(0)[0]?.text, "The build finished.");
 });

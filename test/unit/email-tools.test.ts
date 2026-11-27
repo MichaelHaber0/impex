@@ -59,7 +59,8 @@ test("email_send sends; replyTo threads the reply using the original's ids", asy
   const r = await run("email_send", { to: "bob@x.com", subject: "Re: Invoice", body: "Paid.", replyTo: "m1" });
   assert.equal(r.isError, false, r.text);
   assert.deepEqual(calls.sent[0], { to: "bob@x.com", subject: "Re: Invoice", body: "Paid.", replyTo: { threadId: "t1", messageId: "<abc@x.com>", references: "<r0@x.com>" } });
-  assert.match(r.text, /Sent to bob@x\.com/);
+  assert.match(r.text, /Sent: Gmail accepted the email to bob@x\.com/);
+  assert.match(r.text, /not confirmed/); // accepted is not delivered (audit P28)
 });
 
 test("email_draft saves a draft and says nothing was sent", async () => {

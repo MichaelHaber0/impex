@@ -41,6 +41,9 @@ export interface ToolOutput {
   urls?: string[];
   /** Pictures for the model to look at (a screenshot). Dropped, with a note, for models that cannot see. */
   images?: ImagePart[];
+  /** The tool ran but what it was asked to do did not happen (a command's non-zero exit, failing checks, a PC that
+   *  stopped early). The text still goes to the model; the step is recorded as failed, not as a success (audit P1). */
+  failed?: boolean;
 }
 
 export interface ToolResult {
@@ -284,7 +287,7 @@ export function createToolRegistry(tools: Tool<any>[]): ToolRegistry {
       try {
         const out = await tool.run(parsed.data, ctx);
         if (typeof out === "string") return { text: noted(truncate(out)), isError: false };
-        return { text: noted(truncate(out.text)), isError: false, ...(out.urls ? { urls: out.urls } : {}), ...(out.images?.length ? { images: out.images } : {}) };
+        return { text: noted(truncate(out.text)), isError: out.failed === true, ...(out.urls ? { urls: out.urls } : {}), ...(out.images?.length ? { images: out.images } : {}) };
       } catch (e) {
         return { text: `Tool ${tool.name} failed: ${e instanceof Error ? e.message : String(e)}`, isError: true };
       }
