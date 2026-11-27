@@ -964,8 +964,6 @@ async function refreshState() {
   pill.classList.toggle("is-full", i.autonomy === "full");
   syncModes();
   const notes = [];
-  notes.push(i.budget.dailyUsd ? "$" + i.budget.spentUsd.toFixed(2) + " of $" + i.budget.dailyUsd.toFixed(2) + " used today" : "");
-  if (i.pcControl) notes.push("can control this PC");
   const phone = i.channels.filter((c) => c !== "desktop");
   if (phone.length) notes.push("reaches you on " + phone.join(", "));
   $("fine").textContent = notes.filter(Boolean).join(" · ");
@@ -2307,7 +2305,7 @@ document.documentElement.dataset.wall = "light";
 // 2026-11-26: Connectors is a page again (Michael asked for one in Settings and in the sidebar). The pages listed in
 // SETTINGS_PAGES open; any other view goes back to the chat. This is the last word on renderView: a page that is
 // not in SETTINGS_PAGES cannot open, however it is drawn above. test/unit/web-ui.test.ts clicks every button.
-const SETTINGS_PAGES = [["settings", "General"], ["connections", "Connectors"]];
+const SETTINGS_PAGES = [["settings", "General"], ["connections", "Connectors"], ["models", "Models"], ["automations", "Automations"], ["goals", "Goals"], ["workflows", "Workflows"], ["knowledge", "Memory & skills"]];
 const renderDashboardSection = renderView;
 renderView = async function (view) {
   if (!SETTINGS_PAGES.some(([v]) => v === view)) return show("chat");

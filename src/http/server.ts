@@ -135,6 +135,7 @@ const STATIC: Record<string, { file: string; type: string }> = {
   "/": { file: "index.html", type: "text/html; charset=utf-8" },
   "/app.css": { file: "app.css", type: "text/css; charset=utf-8" },
   "/aurora.css": { file: "aurora.css", type: "text/css; charset=utf-8" }, // the aurora glass look (2026-11-26)
+  "/mono.css": { file: "mono.css", type: "text/css; charset=utf-8" }, // the plain black and amber look (2026-11-27)
   "/app.js": { file: "app.js", type: "text/javascript; charset=utf-8" },
   "/icon.svg": { file: "icon.svg", type: "image/svg+xml" },
   "/console": { file: "console.html", type: "text/html; charset=utf-8" },

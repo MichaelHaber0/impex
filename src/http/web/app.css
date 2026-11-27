@@ -1,50 +1,50 @@
 /* IMPEX chat website (ADR-0026). One stylesheet, no framework: warm paper, one accent, and motion that
    explains what is happening (something arrived, something is working) rather than decorating it. */
 :root {
-  /* Warm paper and a clay accent. Surfaces are translucent so the desktop behind shows through (ADR-0027). */
-  --bg: #faf9f5; --tint: rgba(250, 249, 245, .60); --side: rgba(240, 238, 230, .58); --panel: rgba(255, 255, 255, .62); --raised: rgba(255, 255, 255, .82);
-  --line: rgba(20, 20, 19, .10); --line-2: rgba(20, 20, 19, .18);
-  --text: #141413; --dim: #5e5d59; --faint: #87867f;
-  --accent: #f5d300; --accent-ink: #141413; --accent-soft: rgba(245, 211, 0, .16); --accent-2: #b5a600;
-  --ok: #4d7c4a; --bad: #b53333; --bad-soft: rgba(181, 51, 51, .12); --warn: #a86b14; --warn-soft: rgba(196, 136, 34, .16);
-  --user: rgba(232, 230, 220, .78);
-  --shadow: 0 1px 2px rgba(20, 20, 19, .05), 0 10px 34px rgba(20, 20, 19, .10);
+  /* Plain black background and bright yellow font (Styrene font) */
+  --bg: #000000; --tint: rgba(0, 0, 0, .95); --side: rgba(10, 10, 10, .95); --panel: rgba(15, 15, 15, .95); --raised: rgba(25, 25, 25, .95);
+  --line: rgba(255, 255, 200, .20); --line-2: rgba(255, 255, 200, .35);
+  --text: #ffff00; --dim: #e6e600; --faint: #b3b300;
+  --accent: #ffd700; --accent-ink: #000000; --accent-soft: rgba(255, 215, 0, .25); --accent-2: #ffcc00;
+  --ok: #00ff00; --bad: #ff3333; --bad-soft: rgba(255, 51, 51, .2); --warn: #ffcc00; --warn-soft: rgba(255, 204, 0, .2);
+  --user: rgba(40, 40, 0, .85);
+  --shadow: 0 1px 2px rgba(0, 0, 0, .8), 0 10px 34px rgba(255, 255, 0, .1);
   --glass: blur(22px) saturate(1.35);
-  --radius: 14px;
+  --radius: 8px;
   --ease: cubic-bezier(.2, .8, .2, 1);
-  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
-  --sans: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
-  --mono: "Cascadia Code", Consolas, "SF Mono", Menlo, monospace;
+  --serif: "Styrene", "Syne", "Segoe UI Variable Text", sans-serif;
+  --sans: "Styrene", "Syne", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --mono: "Cascadia Code", Consolas, monospace;
 }
-:root[data-theme="dark"] {
-  --bg: #1f1e1d; --tint: rgba(31, 30, 29, .62); --side: rgba(20, 20, 19, .46); --panel: rgba(48, 48, 46, .58); --raised: rgba(58, 57, 54, .86);
-  --line: rgba(250, 249, 245, .10); --line-2: rgba(250, 249, 245, .20);
-  --text: #faf9f5; --dim: #b0aea5; --faint: #87867f;
-  --accent: #f5d300; --accent-ink: #141413; --accent-soft: rgba(245, 211, 0, .20); --accent-2: #d5c300;
-  --ok: #86b87f; --bad: #e8857c; --bad-soft: rgba(232, 133, 124, .16); --warn: #e0b055; --warn-soft: rgba(224, 176, 85, .16);
-  --user: rgba(20, 20, 19, .46);
-  --shadow: 0 1px 2px rgba(0, 0, 0, .28), 0 12px 36px rgba(0, 0, 0, .36);
+:root[data-theme="dark"], :root[data-theme="light"] {
+  --bg: #000000; --tint: rgba(0, 0, 0, .95); --side: rgba(10, 10, 10, .95); --panel: rgba(15, 15, 15, .95); --raised: rgba(25, 25, 25, .95);
+  --line: rgba(255, 255, 200, .20); --line-2: rgba(255, 255, 200, .35);
+  --text: #ffff00; --dim: #e6e600; --faint: #b3b300;
+  --accent: #ffd700; --accent-ink: #000000; --accent-soft: rgba(255, 215, 0, .25); --accent-2: #ffcc00;
+  --ok: #00ff00; --bad: #ff3333; --bad-soft: rgba(255, 51, 51, .2); --warn: #ffcc00; --warn-soft: rgba(255, 204, 0, .2);
+  --user: rgba(40, 40, 0, .85);
+  --shadow: 0 1px 2px rgba(0, 0, 0, .8), 0 12px 36px rgba(255, 255, 0, .1);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #1f1e1d; --tint: rgba(31, 30, 29, .62); --side: rgba(20, 20, 19, .46); --panel: rgba(48, 48, 46, .58); --raised: rgba(58, 57, 54, .86);
-    --line: rgba(250, 249, 245, .10); --line-2: rgba(250, 249, 245, .20);
-    --text: #faf9f5; --dim: #b0aea5; --faint: #87867f;
-    --accent: #f5d300; --accent-ink: #141413; --accent-soft: rgba(245, 211, 0, .20); --accent-2: #d5c300;
-    --ok: #86b87f; --bad: #e8857c; --bad-soft: rgba(232, 133, 124, .16); --warn: #e0b055; --warn-soft: rgba(224, 176, 85, .16);
-    --user: rgba(20, 20, 19, .46);
-    --shadow: 0 1px 2px rgba(0, 0, 0, .28), 0 12px 36px rgba(0, 0, 0, .36);
+    --bg: #000000; --tint: rgba(0, 0, 0, .95); --side: rgba(10, 10, 10, .95); --panel: rgba(15, 15, 15, .95); --raised: rgba(25, 25, 25, .95);
+    --line: rgba(255, 255, 200, .20); --line-2: rgba(255, 255, 200, .35);
+    --text: #ffff00; --dim: #e6e600; --faint: #b3b300;
+    --accent: #ffd700; --accent-ink: #000000; --accent-soft: rgba(255, 215, 0, .25); --accent-2: #ffcc00;
+    --ok: #00ff00; --bad: #ff3333; --bad-soft: rgba(255, 51, 51, .2); --warn: #ffcc00; --warn-soft: rgba(255, 204, 0, .2);
+    --user: rgba(40, 40, 0, .85);
+    --shadow: 0 1px 2px rgba(0, 0, 0, .8), 0 12px 36px rgba(255, 255, 0, .1);
   }
 }
 /* Without glass (Settings > Look), or where the browser cannot blur, the surfaces are solid. */
-:root.no-glass { --tint: var(--bg); --side: color-mix(in srgb, var(--text) 5%, var(--bg)); --panel: color-mix(in srgb, #fff 55%, var(--bg)); --raised: color-mix(in srgb, #fff 80%, var(--bg)); --user: color-mix(in srgb, var(--text) 9%, var(--bg)); --glass: none; }
-:root.no-glass[data-theme="dark"] { --panel: color-mix(in srgb, #fff 7%, var(--bg)); --raised: color-mix(in srgb, #fff 12%, var(--bg)); --user: color-mix(in srgb, #000 30%, var(--bg)); }
+:root.no-glass { --tint: var(--bg); --side: #111111; --panel: #111111; --raised: #1a1a1a; --user: color-mix(in srgb, var(--text) 5%, var(--bg)); --glass: none; }
+  :root.no-glass[data-theme="dark"], :root.no-glass[data-theme="light"] { --panel: #111111; --raised: #1a1a1a; --user: #222222; }
 
-/* The desktop behind the window: the wallpaper, placed where the real one is, blurred, under a tint. */
-body::before { content: ""; position: fixed; z-index: -2; left: calc(var(--sx, 0) * -1px); top: calc(var(--sy, 0) * -1px); width: calc(var(--sw, 1920) * 1px); height: calc(var(--sh, 1080) * 1px);
-  background: var(--wall, radial-gradient(60% 50% at 18% 12%, rgba(245, 211, 0, .55), transparent 70%), radial-gradient(50% 45% at 86% 22%, rgba(106, 155, 204, .45), transparent 70%), radial-gradient(60% 60% at 60% 96%, rgba(120, 140, 93, .45), transparent 70%), var(--bg)) center / cover no-repeat;
-  filter: blur(26px) saturate(1.25); transform: scale(1.05); transition: opacity .6s var(--ease); }
-body::after { content: ""; position: fixed; inset: 0; z-index: -1; background: var(--tint); transition: background-color .4s var(--ease); }
+  /* The desktop behind the window: plain black for minimalist look */
+  body::before { content: ""; position: fixed; z-index: -2; left: 0; top: 0; width: 100%; height: 100%;
+    background: var(--bg);
+    filter: none; transform: none; transition: none; }
+  body::after { content: ""; position: fixed; inset: 0; z-index: -1; background: var(--bg); transition: none; }
 :root.no-glass body::before { display: none; }
 .side, .composer, .card, .plan, .item, .tile, .set, .report, .new-chat, .chip, .md pre, .tabs, .jump .icon-btn, .toast { -webkit-backdrop-filter: var(--glass); backdrop-filter: var(--glass); }
 .card, .item, .tile, .set, .composer { box-shadow: var(--shadow), inset 0 1px 0 rgba(255, 255, 255, .22); }

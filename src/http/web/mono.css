@@ -1,0 +1,113 @@
+/* IMPEX mono (2026-11-27): Michael's identity. Plain black, warm amber text, Styrene, lots of empty space.
+   No cards, gradients, borders, shadows or coloured buttons; controls are clear and slightly see-through.
+   Loaded last, so it wins over app.css and aurora.css. Styrene is used when installed (it is a licensed font);
+   otherwise the closest system sans. */
+@layer mono {
+:root, :root[data-skin], :root[data-look][data-skin] {
+  --bg: #000 !important;
+  --tint: transparent !important;
+  --side: transparent !important;
+  --panel: rgba(255, 190, 90, .045) !important;
+  --raised: rgba(255, 190, 90, .07) !important;
+  --user: rgba(255, 190, 90, .06) !important;
+  --rim: transparent !important;
+  --text: #ffbf5e !important;
+  --dim: rgba(255, 191, 94, .62) !important;
+  --faint: rgba(255, 191, 94, .38) !important;
+  --line: rgba(255, 191, 94, .1) !important;
+  --line-2: rgba(255, 191, 94, .16) !important;
+  --accent: #ffbf5e !important;
+  --glass: none !important;
+  --sans: "Styrene B", "Styrene A", "Styrene", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif !important;
+  --serif: var(--sans) !important;
+  color-scheme: dark !important;
+}
+
+html, body { background: #000 !important; color: var(--text) !important; font-family: var(--sans) !important; }
+body * { font-family: var(--sans) !important; }
+::selection { background: rgba(255, 191, 94, .25); color: #ffd79a; }
+
+/* No decoration anywhere: no gradients, shadows, blur, borders. */
+body *, body *::before, body *::after {
+  background-image: none !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  border-color: transparent !important;
+}
+/* The space scene, wallpaper and aurora layers behind the app go away. */
+.bg, .scene, .stars, .aurora, .wall, .wallpaper, body::before, body::after, .app::before, .app::after { display: none !important; }
+
+/* Every surface is the black itself. */
+.app, .side, .main, .top, .view, .page, .msgs, .hello, .list, .grid, .item, .tile, .set, .card, .report, .plan,
+.chip, .tabs, .tab, .sidechats, .browser, .palette-panel, .shortcuts-panel, .msg-menu-panel, .ms-panel, .login-card, .top-pill, .avatar {
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+}
+.app, :root[data-skin] .app { padding: 0 !important; gap: 0 !important; }
+
+/* Lots of empty space. */
+.side { padding: 28px 20px !important; }
+.msgs, .page, .composer, .hello { width: min(680px, 100%) !important; }
+.view:not(.view-chat) { padding: 48px 24px 64px !important; }
+.page h2 { font-weight: 400 !important; font-size: 28px !important; letter-spacing: -.01em; margin: 0 0 8px !important; color: var(--text) !important; }
+.page h3 { font-weight: 400 !important; font-size: 12px !important; letter-spacing: .14em; text-transform: uppercase; color: var(--faint) !important; margin: 40px 0 14px !important; }
+.page .lead, .desc, .meta, .top-sub, .side-label { color: var(--dim) !important; }
+.item, .tile, .set { padding: 14px 0 !important; }
+.list, .grid { gap: 6px !important; }
+.hello h1, .hello .greeting, #greeting { font-weight: 300 !important; color: var(--text) !important; letter-spacing: -.01em; }
+
+/* Text of every kind is warm amber. */
+.md, .md *, .bubble, .bubble *, .name, .nav-item, .chat-link, .brand-name, .top-name, .top-title, label, h1, h2, h3, p, li, td, th { color: var(--text) !important; }
+.md a, a { color: #ffd38a !important; text-decoration: underline; text-decoration-color: rgba(255, 211, 138, .35); text-underline-offset: 3px; }
+.md code, .md pre { background: rgba(255, 191, 94, .06) !important; color: #ffd38a !important; border-radius: 6px !important; }
+
+/* Messages: yours a faint see-through pane, IMPEX's straight on the black. */
+.bubble, :root[data-skin] .bubble { background: var(--user) !important; border-radius: 14px !important; }
+.msg.it .body, .msg.it .bubble { background: transparent !important; }
+
+/* Buttons: no colour, no edges, slightly see-through; brighter on hover. */
+button, .btn, .pill, .icon-btn, .new-chat, .chip, .tab, .menu-pill, .nav-item, .chat-link {
+  background: transparent !important;
+  color: var(--dim) !important;
+  border: 0 !important;
+  border-radius: 999px !important;
+}
+button:hover, .btn:hover, .pill:hover, .icon-btn:hover, .new-chat:hover, .chip:hover, .tab:hover, .menu-pill:hover, .nav-item:hover, .chat-link:hover,
+.nav-item.is-on, .chat-link.is-on, .tab.is-on, .pill[aria-pressed="true"], .btn.go {
+  background: rgba(255, 191, 94, .07) !important;
+  color: var(--text) !important;
+}
+.btn.go { color: var(--text) !important; }
+button svg, .icon-btn svg { stroke: currentColor !important; }
+.count, .badge { background: transparent !important; color: var(--faint) !important; }
+
+/* The message box: no edges, clear, a touch of amber glass. */
+.composer, :root[data-skin] .composer, :root[data-look][data-skin] .composer {
+  background: rgba(255, 191, 94, .045) !important;
+  border: 0 !important;
+  border-radius: 22px !important;
+}
+.composer textarea, .composer input, #box, #input, .field, .field input, textarea, input, select {
+  background: transparent !important;
+  color: var(--text) !important;
+  border: 0 !important;
+  outline: none !important;
+  caret-color: var(--text);
+}
+textarea::placeholder, input::placeholder { color: var(--faint) !important; }
+input, select { background: rgba(255, 191, 94, .045) !important; border-radius: 10px !important; }
+
+/* Switches stay readable without colour. */
+.switch { background: rgba(255, 191, 94, .12) !important; }
+.switch[aria-checked="true"] { background: rgba(255, 191, 94, .38) !important; }
+
+/* Quiet scrollbars. */
+* { scrollbar-color: rgba(255, 191, 94, .18) transparent; }
+
+/* the scene behind the app */
+html, body, .app, .side, .main { background: #000 !important; background-image: none !important; }
+html::before, html::after, .main::before, .main::after, .side::before, .side::after { display: none !important; }
+}
