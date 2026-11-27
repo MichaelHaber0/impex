@@ -1,113 +1,281 @@
-/* IMPEX mono (2026-11-27): Michael's identity. Plain black, warm amber text, Styrene, lots of empty space.
-   No cards, gradients, borders, shadows or coloured buttons; controls are clear and slightly see-through.
-   Loaded last, so it wins over app.css and aurora.css. Styrene is used when installed (it is a licensed font);
-   otherwise the closest system sans. */
+/* IMPEX mono (2026-11-27, redrawn the same day): Michael's identity. Pure black, soft-white text, grey for anything
+   secondary, warm yellow #F5D547 only as an accent (logo, send, focus, the one action that matters), subtle #222 edges.
+   No gradients, glass, shadows or decorative art. Loaded last in a cascade layer with !important, so it wins over
+   app.css and aurora.css without touching them.
+   Type: Styrene is a licensed font and is used wherever it is installed; otherwise the bundled Space Grotesk
+   (SIL Open Font License, /font.woff2), the closest free geometric grotesque, then Segoe UI. */
 @layer mono {
 :root, :root[data-skin], :root[data-look][data-skin] {
   --bg: #000 !important;
   --tint: transparent !important;
-  --side: transparent !important;
-  --panel: rgba(255, 190, 90, .045) !important;
-  --raised: rgba(255, 190, 90, .07) !important;
-  --user: rgba(255, 190, 90, .06) !important;
-  --rim: transparent !important;
-  --text: #ffbf5e !important;
-  --dim: rgba(255, 191, 94, .62) !important;
-  --faint: rgba(255, 191, 94, .38) !important;
-  --line: rgba(255, 191, 94, .1) !important;
-  --line-2: rgba(255, 191, 94, .16) !important;
-  --accent: #ffbf5e !important;
+  --side: #000 !important;
+  --panel: #0d0d0d !important;
+  --raised: #141414 !important;
+  --user: #171717 !important;
+  --rim: #222 !important;
+  --text: #F5F5F5 !important;
+  --dim: #858585 !important;
+  --faint: #5c5c5c !important;
+  --line: #222 !important;
+  --line-2: #2c2c2c !important;
+  --accent: #F5D547 !important;
+  --accent-2: #e9c935 !important;
+  --accent-soft: rgba(245, 213, 71, .12) !important;
+  --accent-ink: #000 !important;
+  --ok: #7fb58f !important;
+  --warn: #d8b25a !important;
+  --warn-soft: rgba(216, 178, 90, .12) !important;
+  --bad: #e07a6e !important;
+  --bad-soft: rgba(224, 122, 110, .1) !important;
   --glass: none !important;
-  --sans: "Styrene B", "Styrene A", "Styrene", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif !important;
+  --shadow: none !important;
+  --radius: 12px !important;
+  --sans: "Styrene B", "Styrene A", "Styrene", "Space Grotesk", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif !important;
   --serif: var(--sans) !important;
+  --mono: "JetBrains Mono", "Cascadia Code", "Cascadia Mono", Consolas, ui-monospace, monospace !important;
   color-scheme: dark !important;
 }
 
 html, body { background: #000 !important; color: var(--text) !important; font-family: var(--sans) !important; }
-body * { font-family: var(--sans) !important; }
-::selection { background: rgba(255, 191, 94, .25); color: #ffd79a; }
+body { font-size: 15px; -webkit-font-smoothing: antialiased; }
+body *:not(code):not(pre):not(pre *):not(.step):not(.step *):not(.report):not(kbd) { font-family: var(--sans) !important; }
+code, pre, pre *, kbd, .step, .report { font-family: var(--mono) !important; }
+::selection { background: rgba(245, 213, 71, .25); color: #fff; }
+* { scrollbar-color: #222 transparent; }
+::-webkit-scrollbar-thumb { background: #222 !important; }
 
-/* No decoration anywhere: no gradients, shadows, blur, borders. */
+/* No decoration anywhere: no gradients, shadows or blur. */
 body *, body *::before, body *::after {
   background-image: none !important;
   box-shadow: none !important;
   text-shadow: none !important;
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
-  border-color: transparent !important;
 }
-/* The space scene, wallpaper and aurora layers behind the app go away. */
-.bg, .scene, .stars, .aurora, .wall, .wallpaper, body::before, body::after, .app::before, .app::after { display: none !important; }
-
-/* Every surface is the black itself. */
-.app, .side, .main, .top, .view, .page, .msgs, .hello, .list, .grid, .item, .tile, .set, .card, .report, .plan,
-.chip, .tabs, .tab, .sidechats, .browser, .palette-panel, .shortcuts-panel, .msg-menu-panel, .ms-panel, .login-card, .top-pill, .avatar {
-  background: transparent !important;
-  border: 0 !important;
-  border-radius: 0 !important;
-}
-.app, :root[data-skin] .app { padding: 0 !important; gap: 0 !important; }
-
-/* Lots of empty space. */
-.side { padding: 28px 20px !important; }
-.msgs, .page, .composer, .hello { width: min(680px, 100%) !important; }
-.view:not(.view-chat) { padding: 48px 24px 64px !important; }
-.page h2 { font-weight: 400 !important; font-size: 28px !important; letter-spacing: -.01em; margin: 0 0 8px !important; color: var(--text) !important; }
-.page h3 { font-weight: 400 !important; font-size: 12px !important; letter-spacing: .14em; text-transform: uppercase; color: var(--faint) !important; margin: 40px 0 14px !important; }
-.page .lead, .desc, .meta, .top-sub, .side-label { color: var(--dim) !important; }
-.item, .tile, .set { padding: 14px 0 !important; }
-.list, .grid { gap: 6px !important; }
-.hello h1, .hello .greeting, #greeting { font-weight: 300 !important; color: var(--text) !important; letter-spacing: -.01em; }
-
-/* Text of every kind is warm amber. */
-.md, .md *, .bubble, .bubble *, .name, .nav-item, .chat-link, .brand-name, .top-name, .top-title, label, h1, h2, h3, p, li, td, th { color: var(--text) !important; }
-.md a, a { color: #ffd38a !important; text-decoration: underline; text-decoration-color: rgba(255, 211, 138, .35); text-underline-offset: 3px; }
-.md code, .md pre { background: rgba(255, 191, 94, .06) !important; color: #ffd38a !important; border-radius: 6px !important; }
-
-/* Messages: yours a faint see-through pane, IMPEX's straight on the black. */
-.bubble, :root[data-skin] .bubble { background: var(--user) !important; border-radius: 14px !important; }
-.msg.it .body, .msg.it .bubble { background: transparent !important; }
-
-/* Buttons: no colour, no edges, slightly see-through; brighter on hover. */
-button, .btn, .pill, .icon-btn, .new-chat, .chip, .tab, .menu-pill, .nav-item, .chat-link {
-  background: transparent !important;
-  color: var(--dim) !important;
-  border: 0 !important;
-  border-radius: 999px !important;
-}
-button:hover, .btn:hover, .pill:hover, .icon-btn:hover, .new-chat:hover, .chip:hover, .tab:hover, .menu-pill:hover, .nav-item:hover, .chat-link:hover,
-.nav-item.is-on, .chat-link.is-on, .tab.is-on, .pill[aria-pressed="true"], .btn.go {
-  background: rgba(255, 191, 94, .07) !important;
-  color: var(--text) !important;
-}
-.btn.go { color: var(--text) !important; }
-button svg, .icon-btn svg { stroke: currentColor !important; }
-.count, .badge { background: transparent !important; color: var(--faint) !important; }
-
-/* The message box: no edges, clear, a touch of amber glass. */
-.composer, :root[data-skin] .composer, :root[data-look][data-skin] .composer {
-  background: rgba(255, 191, 94, .045) !important;
-  border: 0 !important;
-  border-radius: 22px !important;
-}
-.composer textarea, .composer input, #box, #input, .field, .field input, textarea, input, select {
-  background: transparent !important;
-  color: var(--text) !important;
-  border: 0 !important;
-  outline: none !important;
-  caret-color: var(--text);
-}
-textarea::placeholder, input::placeholder { color: var(--faint) !important; }
-input, select { background: rgba(255, 191, 94, .045) !important; border-radius: 10px !important; }
-
-/* Switches stay readable without colour. */
-.switch { background: rgba(255, 191, 94, .12) !important; }
-.switch[aria-checked="true"] { background: rgba(255, 191, 94, .38) !important; }
-
-/* Quiet scrollbars. */
-* { scrollbar-color: rgba(255, 191, 94, .18) transparent; }
-
-/* the scene behind the app */
-html, body, .app, .side, .main { background: #000 !important; background-image: none !important; }
+.bg, .scene, .stars, .aurora, .wall, .wallpaper, body::before, body::after, .app::before, .app::after,
 html::before, html::after, .main::before, .main::after, .side::before, .side::after { display: none !important; }
+html, body, .app, .main { background: #000 !important; }
+
+/* Calm, quick transitions on colour only. */
+button, a, .chip, .nav-item, .chat-link, .btn, .pill, .icon-btn, .composer, input, select, textarea {
+  transition: color .15s, background-color .15s, border-color .15s, opacity .15s !important;
+}
+:focus-visible { outline: 2px solid var(--accent) !important; outline-offset: 2px !important; }
+.composer textarea:focus-visible, #box:focus-visible { outline: none !important; }
+
+/* ---------- sidebar ---------- */
+.app, :root[data-skin] .app { padding: 0 !important; gap: 0 !important; grid-template-columns: 260px 1fr; }
+.app.is-collapsed { grid-template-columns: 0 1fr; }
+.side, :root[data-skin] .side { background: #000 !important; border: 0 !important; border-right: 1px solid var(--line) !important; border-radius: 0 !important; padding: 14px 10px 12px !important; gap: 4px !important; }
+.app.is-collapsed .side { border-right: 0 !important; }
+.brand { color: var(--accent) !important; }
+.brand .orb { display: none !important; }
+.brand-name { color: var(--accent) !important; font: 600 16px/1 var(--sans) !important; letter-spacing: .18em !important; }
+.new-chat, :root[data-skin] .new-chat {
+  background: transparent !important; color: var(--text) !important; border: 1px solid var(--line) !important;
+  border-radius: 10px !important; font-weight: 500 !important; margin: 6px 0 4px; padding: 9px 12px !important;
+}
+.new-chat:hover { background: #111 !important; border-color: var(--line-2) !important; }
+.new-chat svg { color: var(--accent) !important; stroke: var(--accent) !important; }
+.nav-item, .chat-link, :root[data-skin] .nav-item, :root[data-skin] .chat-link {
+  background: transparent !important; color: var(--dim) !important; border: 0 !important; border-radius: 8px !important; font-weight: 400 !important;
+}
+.nav-item:hover, .chat-link:hover { background: #111 !important; color: var(--text) !important; }
+.nav-item.is-on, .chat-link.is-on { background: #161616 !important; color: var(--text) !important; font-weight: 500 !important; }
+.nav-item svg { opacity: .8; }
+.side-label, :root[data-skin] .side-label { color: var(--faint) !important; font-size: 11.5px !important; letter-spacing: .08em !important; padding: 8px 12px !important; margin: 14px 0 2px !important; border: 0 !important; border-radius: 8px !important; }
+.side-label:hover { background: #111 !important; color: var(--dim) !important; }
+/* Settings sits at the bottom of the sidebar (app.css orders .nav last), above a thin rule. */
+:root[data-skin] .side .nav { border-top: 1px solid var(--line) !important; padding-top: 8px !important; }
+.status { background: transparent !important; color: var(--faint) !important; font-size: 12.5px !important; border: 0 !important; }
+.status:hover { background: #111 !important; color: var(--dim) !important; }
+.dot { background: var(--faint) !important; } .dot.ok { background: var(--ok) !important; } .dot.bad { background: var(--bad) !important; }
+.count, .badge { background: transparent !important; color: var(--faint) !important; }
+.badge { border: 1px solid var(--line) !important; }
+.badge.ok { color: var(--ok) !important; } .badge.bad { color: var(--bad) !important; } .badge.warn { color: var(--warn) !important; }
+
+/* ---------- top bar ---------- */
+.top, :root[data-skin] .top { background: transparent !important; border: 0 !important; min-height: 52px; }
+.top-pill, :root[data-skin] .top-pill { background: transparent !important; border: 0 !important; }
+.top-name { color: var(--text) !important; font-weight: 500 !important; letter-spacing: .12em; }
+.top-sub { color: var(--faint) !important; }
+.top-title { color: var(--dim) !important; }
+@media (min-width: 761px) { .app:not(.is-collapsed) .top-name { display: none !important; } }
+
+/* ---------- controls ---------- */
+button, .icon-btn, .menu-pill { color: var(--dim); }
+.icon-btn, :root[data-skin] .icon-btn, .menu-pill, :root[data-skin] .menu-pill { background: transparent !important; border: 0 !important; color: var(--dim) !important; border-radius: 8px !important; }
+.icon-btn:hover, .menu-pill:hover { background: #141414 !important; color: var(--text) !important; }
+.icon-btn.is-on { color: var(--accent) !important; background: var(--accent-soft) !important; }
+button svg, .icon-btn svg { stroke: currentColor !important; }
+.pill, :root[data-skin] .pill { background: transparent !important; color: var(--dim) !important; border: 1px solid var(--line) !important; border-radius: 999px !important; }
+.pill:hover { color: var(--text) !important; border-color: var(--line-2) !important; }
+.pill[aria-pressed="true"], .pill.is-on { color: var(--accent) !important; background: var(--accent-soft) !important; border-color: rgba(245, 213, 71, .35) !important; }
+.pill.is-full { color: var(--warn) !important; border-color: rgba(216, 178, 90, .4) !important; background: var(--warn-soft) !important; }
+.btn, :root[data-skin] .btn { background: transparent !important; color: var(--text) !important; border: 1px solid var(--line-2) !important; border-radius: 8px !important; }
+.btn:hover { background: #141414 !important; border-color: #3a3a3a !important; }
+.btn.go, :root[data-skin] .btn.go { background: var(--accent) !important; border-color: var(--accent) !important; color: #000 !important; font-weight: 600 !important; }
+.btn.go:hover { background: var(--accent-2) !important; border-color: var(--accent-2) !important; filter: none !important; }
+.btn.no { color: var(--bad) !important; } .btn.no:hover { background: var(--bad-soft) !important; border-color: rgba(224, 122, 110, .4) !important; }
+.chip, :root[data-skin] .chip { background: transparent !important; color: var(--dim) !important; border: 1px solid var(--line) !important; border-radius: 999px !important; transform: none !important; }
+.chip:hover { color: var(--text) !important; border-color: var(--line-2) !important; background: #0d0d0d !important; }
+.tabs, :root[data-skin] .tabs { background: #0d0d0d !important; border: 1px solid var(--line) !important; border-radius: 10px !important; }
+.tab { background: transparent !important; color: var(--dim) !important; border-radius: 7px !important; }
+.tab:hover { color: var(--text) !important; }
+.tab.is-on { background: #1a1a1a !important; color: var(--text) !important; }
+.switch, :root[data-skin] .switch { background: #2a2a2a !important; }
+.switch::after { background: #F5F5F5 !important; }
+.switch[aria-checked="true"] { background: var(--accent) !important; }
+.switch[aria-checked="true"]::after { background: #000 !important; }
+a, .md a { color: var(--accent) !important; text-decoration: underline; text-decoration-color: rgba(245, 213, 71, .35); text-underline-offset: 3px; }
+a:hover, .md a:hover { text-decoration-color: var(--accent); }
+.brand, .brand:hover { text-decoration: none !important; }
+
+/* ---------- orbs: the art goes, the state signal stays as a small dot ---------- */
+.orb, :root[data-skin] .orb { width: 8px !important; height: 8px !important; min-width: 0 !important; border-radius: 50% !important; background: #3a3a3a !important; border: 0 !important; animation: none !important; transform: none !important; }
+.orb::before, .orb::after, .orb i { display: none !important; }
+.orb.is-busy, .orb.is-listening, .orb.is-speaking { background: var(--accent) !important; animation: mono-pulse 1.4s ease-in-out infinite !important; }
+.hello .orb, .it .orb, .msg .orb { display: none !important; }
+.avatar, :root[data-skin] .avatar { background: transparent !important; border: 0 !important; width: 34px; height: 34px; display: inline-grid; place-items: center; border-radius: 8px !important; }
+.avatar:hover { background: #141414 !important; }
+.voice .orb-xl { width: 18px !important; height: 18px !important; }
+@keyframes mono-pulse { 50% { opacity: .35; } }
+
+/* ---------- conversation ---------- */
+.thread { padding-left: 20px; padding-right: 20px; }
+.msgs, .hello, .composer, .fine { width: min(720px, 100%) !important; }
+.msgs, .hello { background: transparent !important; border: 0 !important; }
+.hello, :root[data-skin] .hello { padding-top: 22vh !important; text-align: center; }
+.hello::before, :root[data-skin] .hello::before {
+  content: "IMPEX" !important; display: block !important; position: static !important; width: auto !important; height: auto !important;
+  transform: none !important; z-index: auto !important; animation: none !important; background: none !important; filter: none !important; opacity: 1 !important;
+  color: var(--accent) !important; font: 600 15px/1 var(--sans) !important; letter-spacing: .32em !important; margin: 0 0 22px .32em !important;
+}
+.hello h1, #greeting, :root[data-skin] #greeting { color: var(--text) !important; font: 400 clamp(26px, 3.6vw, 32px)/1.25 var(--sans) !important; letter-spacing: -.01em !important; margin: 0 0 26px !important; }
+.chips { gap: 8px !important; }
+
+.msg { margin: 26px 0 !important; animation: none !important; }
+.md, .bubble { color: var(--text) !important; font-size: 16px; line-height: 1.7; }
+.bubble, :root[data-skin] .bubble { background: var(--user) !important; color: var(--text) !important; border: 0 !important; border-radius: 18px !important; padding: 10px 16px !important; max-width: 80%; }
+.bubble::after, .msg.it .body::after { display: none !important; }
+.bubble .ts, .bubble .ts::after { color: var(--faint) !important; }
+.msg.it .body, .msg.it .bubble, :root[data-skin] .msg.it .body { background: transparent !important; border: 0 !important; padding: 0 !important; }
+.md h1 { color: var(--accent) !important; font-weight: 600 !important; }
+.md h2, .md h3, .md h4, .md strong { color: var(--text) !important; font-weight: 600 !important; }
+.md blockquote { border-left: 2px solid var(--line-2) !important; color: var(--dim) !important; }
+.md code { background: #141414 !important; color: #e8e8e8 !important; border-radius: 5px !important; font-size: .88em !important; }
+.md pre, :root[data-skin] .md pre { background: #0d0d0d !important; border: 1px solid var(--line) !important; border-radius: 10px !important; }
+.md pre code { background: none !important; font-size: 13.5px !important; }
+.md th, .md td { border: 1px solid var(--line) !important; }
+.md th { background: #0d0d0d !important; color: var(--text) !important; }
+.md hr { border-top: 1px solid var(--line) !important; }
+.copy, :root[data-skin] .copy { background: #141414 !important; color: var(--dim) !important; border: 1px solid var(--line) !important; border-radius: 6px !important; }
+.copy:hover { color: var(--text) !important; }
+.caret::after { background: var(--accent) !important; border-radius: 1px !important; }
+.meta, .meta .icon-btn { color: var(--faint) !important; }
+.meta .icon-btn:hover { color: var(--text) !important; }
+.tag { color: var(--accent) !important; background: var(--accent-soft) !important; }
+.notice { color: var(--warn) !important; }
+.err { color: var(--bad) !important; background: #1a0c0c !important; border: 1px solid #2a1513 !important; }
+
+/* working: the shimmer becomes a quiet pulse of grey text */
+.work { color: var(--dim) !important; }
+.shimmer { color: var(--dim) !important; -webkit-text-fill-color: currentColor !important; background: none !important; animation: mono-pulse 1.6s ease-in-out infinite !important; }
+.step { color: var(--dim) !important; } .step .what { color: var(--text) !important; } .step .arg { color: var(--faint) !important; }
+.step.ok .mark { color: var(--ok) !important; } .step.bad .mark { color: var(--bad) !important; }
+.plan, :root[data-skin] .plan { background: transparent !important; border: 1px solid var(--line) !important; border-radius: 12px !important; }
+.plan-step .box { border-color: var(--line-2) !important; }
+.plan-step.done .box { background: var(--accent) !important; border-color: var(--accent) !important; color: #000 !important; transform: none !important; }
+.plan-step.in_progress .box { border-color: var(--accent) !important; }
+.plan-step.failed .box { background: var(--bad) !important; border-color: var(--bad) !important; color: #000 !important; }
+details.trace summary { color: var(--faint) !important; }
+details.trace summary:hover { color: var(--dim) !important; }
+
+/* cards in the conversation: approvals, proposals */
+.card, :root[data-skin] .card { background: #0d0d0d !important; border: 1px solid var(--line) !important; border-radius: 12px !important; animation: none !important; }
+.card.ask { border-color: rgba(245, 213, 71, .35) !important; }
+.card pre { background: #000 !important; border: 1px solid var(--line) !important; }
+.card .why { color: var(--dim) !important; }
+
+/* ---------- message box ---------- */
+.dock, :root[data-skin] .dock { background: #000 !important; padding-bottom: 12px !important; }
+.composer, :root[data-skin] .composer, :root[data-look][data-skin] .composer {
+  background: #0d0d0d !important; border: 1px solid var(--line) !important; border-radius: 20px !important;
+}
+.composer:focus-within, :root[data-skin] .composer:focus-within { border-color: #3a3a3a !important; }
+.composer.is-drop { border-style: dashed !important; border-color: var(--accent) !important; }
+.composer .field, :root[data-skin] .composer .field { background: transparent !important; border: 0 !important; }
+.composer textarea, #box { background: transparent !important; color: var(--text) !important; border: 0 !important; outline: none !important; caret-color: var(--accent); font-size: 15.5px !important; }
+textarea::placeholder, input::placeholder { color: var(--faint) !important; }
+.send, :root[data-skin] .send { width: 34px !important; height: 34px !important; border-radius: 50% !important; background: var(--accent) !important; color: #000 !important; border: 0 !important; transform: none !important; }
+.send svg { stroke: #000 !important; }
+.send:hover { background: var(--accent-2) !important; }
+.send:disabled { background: #2a2a2a !important; opacity: 1 !important; }
+.send:disabled svg { stroke: var(--faint) !important; }
+.mic.is-rec { background: var(--bad) !important; color: #000 !important; }
+.hint, .fine { color: var(--faint) !important; font-size: 12px !important; }
+.queue-badge { background: #141414 !important; color: var(--dim) !important; }
+.shot img { border: 1px solid var(--line) !important; }
+.jump .icon-btn { background: #0d0d0d !important; border: 1px solid var(--line) !important; border-radius: 50% !important; }
+
+/* ---------- other pages: dividers instead of cards ---------- */
+.view, .page, :root[data-skin] .view { background: transparent !important; }
+.page { width: min(720px, 100%) !important; }
+.view:not(.view-chat) { padding: 40px 24px 64px !important; }
+.page h2 { color: var(--text) !important; font: 500 24px/1.25 var(--sans) !important; letter-spacing: -.01em; margin: 0 0 6px !important; }
+.page h3 { color: var(--faint) !important; font: 500 11.5px/1 var(--sans) !important; letter-spacing: .1em; text-transform: uppercase; margin: 36px 0 12px !important; }
+.page .lead, .desc, .item .desc, .set .desc, .tile .desc { color: var(--dim) !important; }
+.item .small, .empty { color: var(--faint) !important; }
+.name, .item .name, .set .name, .tile .name { color: var(--text) !important; font-weight: 500 !important; }
+.list { gap: 0 !important; }
+.item, .set, :root[data-skin] .item, :root[data-skin] .set {
+  background: transparent !important; border: 0 !important; border-bottom: 1px solid var(--line) !important;
+  border-radius: 0 !important; padding: 14px 2px !important; margin: 0 !important; animation: none !important; transform: none !important;
+}
+.tile, :root[data-skin] .tile { background: transparent !important; border: 1px solid var(--line) !important; border-radius: 12px !important; animation: none !important; transform: none !important; }
+.tile:hover { border-color: var(--line-2) !important; }
+.report, :root[data-skin] .report { background: #0d0d0d !important; border: 1px solid var(--line) !important; color: var(--dim) !important; border-radius: 10px !important; }
+input, select, textarea, :root[data-skin] input, :root[data-skin] select { color: var(--text) !important; }
+.field input, .field select, .set select, .set input, .page input, .page select, .page textarea, .browser-go input, .browser-type input, .palette-search input {
+  background: #0d0d0d !important; border: 1px solid var(--line) !important; border-radius: 8px !important; outline: none !important;
+}
+.field input:focus, .set select:focus, .set input:focus, .page input:focus, .page select:focus, .page textarea:focus { border-color: #3a3a3a !important; }
+.palette-search input { border: 0 !important; background: transparent !important; }
+select option { background: #0d0d0d; color: var(--text); }
+
+/* ---------- overlays ---------- */
+.ms-panel, .palette-panel, .shortcuts-panel, .msg-menu-panel, .login-card,
+:root[data-skin] .ms-panel, :root[data-skin] .palette-panel, :root[data-skin] .shortcuts-panel, :root[data-skin] .msg-menu-panel {
+  background: #0d0d0d !important; border: 1px solid var(--line) !important; border-radius: 12px !important; color: var(--text) !important;
+}
+.ms-backdrop, .palette-backdrop, .shortcuts-backdrop, .msg-menu-backdrop { background: rgba(0, 0, 0, .6) !important; }
+.ms-panel button, .msg-menu-panel button { color: var(--text) !important; background: transparent !important; border-radius: 8px !important; }
+.ms-panel button:hover, .msg-menu-panel button:hover { background: #161616 !important; }
+.ms-panel small, .ms-ico { color: var(--dim) !important; }
+.ms-ico, :root[data-skin] .ms-ico, :root[data-skin] .ms-mode .ms-ico { background: #161616 !important; border: 0 !important; filter: none !important; }
+.ms-mode[aria-checked="true"] .ms-ico { color: var(--accent) !important; }
+.ms-sep { background: var(--line) !important; }
+.ms-mode[aria-checked="true"] .sw { background: var(--accent) !important; }
+.palette-title, .palette-footer, .palette-hint, kbd { color: var(--faint) !important; }
+kbd { border: 1px solid var(--line) !important; background: #141414 !important; border-radius: 4px !important; }
+.toast, :root[data-skin] .toast { background: #141414 !important; color: var(--text) !important; border: 1px solid var(--line) !important; border-radius: 10px !important; }
+.sidechats, .browser, :root[data-skin] .sidechats, :root[data-skin] .browser { background: #000 !important; border-left: 1px solid var(--line) !important; }
+.sc-head, .browser-bar { border-bottom: 1px solid var(--line) !important; background: #000 !important; }
+.voice, :root[data-skin] .voice { background: rgba(0, 0, 0, .94) !important; }
+.voice-state { color: var(--text) !important; } .voice-text { color: var(--dim) !important; } .voice-tip { color: var(--faint) !important; }
+.focus-overlay { background: #000 !important; }
+
+/* ---------- small screens ---------- */
+@media (max-width: 760px) {
+  .app, :root[data-skin] .app { grid-template-columns: 1fr !important; }
+  .side, :root[data-skin] .side { background: #000 !important; border-right: 1px solid var(--line) !important; }
+  .thread { padding-left: 14px; padding-right: 14px; }
+  .dock, :root[data-skin] .dock { padding-left: 12px !important; padding-right: 12px !important; }
+  .bubble { max-width: 88%; }
+  .hello, :root[data-skin] .hello { padding-top: 14vh !important; }
+  .view:not(.view-chat) { padding: 24px 16px 48px !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .orb.is-busy, .orb.is-listening, .orb.is-speaking, .shimmer { animation: none !important; }
+}
 }
