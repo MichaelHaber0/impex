@@ -1,5 +1,5 @@
 // More connections (ADR-0041): Spotify on this PC, Google Drive through the same Google sign-in as Gmail, and
-// asking ChatGPT or Claude directly for a second opinion.
+// asking ChatGPT directly for a second opinion.
 import { z } from "zod";
 import fs from "node:fs";
 import type { Tool } from "../registry.ts";
@@ -131,8 +131,8 @@ export function driveTools(token: (signal?: AbortSignal) => Promise<string>, o: 
   return [search, read, backup];
 }
 
-// ---- Ask ChatGPT (OpenAI API key) or Claude (Anthropic, through IMPEX's own router) for a second opinion.
-export function assistantTools(o: { openaiApiKey?: string; askClaude?: (question: string, signal: AbortSignal) => Promise<string> }): Tool<any>[] {
+// ---- Ask ChatGPT (OpenAI API key) for a second opinion.
+export function assistantTools(o: { openaiApiKey?: string }): Tool<any>[] {
   const input = z.object({ question: z.string().min(2).max(8000).describe("The full question, with the context it needs.") }).strict();
   const tools: Tool<any>[] = [];
   if (o.openaiApiKey) {
@@ -161,25 +161,13 @@ export function assistantTools(o: { openaiApiKey?: string; askClaude?: (question
     };
     tools.push(chatgpt);
   }
-  if (o.askClaude) {
-    const ask = o.askClaude;
-    const claude: Tool<z.infer<typeof input>> = {
-      name: "ask_claude",
-      description: "Ask Claude (Anthropic) directly for a second opinion, a careful review or a hard reasoning question. Paid per use from the Anthropic account.",
-      risk: "reversible",
-      group: "world",
-      input,
-      run: async (i, ctx) => `Claude says:\n${await ask(i.question, ctx.signal)}`,
-    };
-    tools.push(claude);
-  }
   return tools;
 }
 
 // ---- Google Calendar (the same Google sign-in): read the next days, and add events.
-export function googleCalendarTools(token: (signal?: AbortSignal) => Promise<string>): Tool<any>[] {
+export function googleCalendarTools(token: (signal?: AbortSignal) => Promise<string>, fetchFn = globalThis.fetch): Tool<any>[] {
   const api = async (url: string, signal: AbortSignal, init: RequestInit = {}) => {
-    const res = await fetch(url, { ...init, headers: { authorization: `Bearer ${await token(signal)}`, "content-type": "application/json" }, signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) });
+    const res = await fetchFn(url, { ...init, headers: { authorization: `Bearer ${await token(signal)}`, "content-type": "application/json" }, signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) });
     if (res.status === 403) throw new Error("Google Calendar refused: run npm run gmail:auth again so the sign-in includes Calendar.");
     if (!res.ok) throw new Error(`Google Calendar answered HTTP ${res.status}.`);
     return res.json() as Promise<any>;

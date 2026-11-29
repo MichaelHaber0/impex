@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { freeProvider } from "./free-providers.ts";
 import { classifyError, cooldownMs, ModelError, routerAction, type ErrorKind } from "./errors.ts";
 import { computeCost, type UsageTracker } from "./usage.ts";
 import type { Logger } from "../shared/logger.ts";
@@ -297,6 +298,7 @@ export function createRouter(opts: RouterOptions): Router {
     // Paid Claude follows the credit policy; the per-request level steers the free models (ADR-0061).
     const effort = isFree(entry) ? (req.effort ?? opts.effort?.()) : (opts.effort?.() ?? req.effort);
     const w = weight(entry, req);
+    req.beforeAttempt?.();
     safely("ledger", () => ledger.begin(k, w.tokens));
     // A free model's output costs nothing, so a small cap only cuts reasoning models off mid-thought. Not where the
     // allowance is a few thousand tokens a minute (Groq), which a big cap would use up by itself.
@@ -308,7 +310,7 @@ export function createRouter(opts: RouterOptions): Router {
     let result;
     try {
       result = await opts.registry.get(entry.provider).complete({
-        model: entry,
+        model: (req.privateWorkspace || req.freeOnly) && entry.serverFallback !== false ? { ...entry, serverFallback: false } : entry,
         system,
         messages: entry.vision ? req.messages : withoutImages(req.messages),
         maxTokens,
@@ -320,11 +322,13 @@ export function createRouter(opts: RouterOptions): Router {
     } catch (e) {
       const err = classifyError(e, entry.provider, req.signal ? { user: req.signal, timeout } : { timeout });
       err.message = logger.redact(err.message);
-      const detail = `${err.status ?? err.kind}: ${err.message}`.slice(0, MAX_DETAIL);
+      const detail = req.privateWorkspace ? String(err.status ?? err.kind) : `${err.status ?? err.kind}: ${err.message}`.slice(0, MAX_DETAIL);
       attempts.push({ ...base, outcome: "failed", errorKind: err.kind, detail, latencyMs: now() - start });
       safely("log", () =>
         logger.warn("model_attempt_failed", {
-          provider: entry.provider, model: entry.id, kind: err.kind, status: err.status, requestId: err.requestId, detail,
+          provider: entry.provider, model: entry.id, kind: err.kind, status: err.status,
+          ...(!req.privateWorkspace ? { requestId: err.requestId } : {}),
+          detail,
         }),
       );
       const action = routerAction(err.kind);
@@ -392,6 +396,7 @@ export function createRouter(opts: RouterOptions): Router {
           }
           safely("log", () => logger.warn("model_request_rejected", { provider: entry.provider, model: entry.id, models: mine.refused.length + 1, detail }));
           err.attempts = attempts;
+          if (req.privateWorkspace) err.message = `The model provider rejected the engineering request (${err.kind}).`;
           throw err;
         }
         mine.refused.push({ key: k, why, streak: streaks.get(k), cooldown: modelCooldowns.get(k) });
@@ -410,9 +415,12 @@ export function createRouter(opts: RouterOptions): Router {
         return null;
       }
       err.attempts = attempts;
+      if (req.privateWorkspace) err.message = `The model provider rejected the engineering request (${err.kind}).`;
       throw err;
     }
 
+    // Workspace requests disable provider-side fallback, so keep the selected catalog identity in logs.
+    const model = req.privateWorkspace ? entry.id : result.model;
     if (isFree(entry) && result.stopReason === "max_tokens" && !result.toolCalls?.length && result.text.trim().length < 20) {
       // It thought until the cap and said nothing: a slip on this turn, not a broken model. The next model is asked,
       // nobody is benched, and this reply is given back only when nobody does better.
@@ -421,7 +429,8 @@ export function createRouter(opts: RouterOptions): Router {
       safely("ledger", () => ledger.settled(k, { tokens: t.input + t.output + t.cacheRead + t.cacheWrite, ...(result.rate ? { rate: result.rate } : {}) }));
       attempts.push({ ...base, outcome: "failed", errorKind: "BAD_OUTPUT", detail: CUT_OFF, latencyMs: latency });
       safely("log", () => logger.warn("model_attempt_failed", { provider: entry.provider, model: entry.id, kind: "BAD_OUTPUT", detail: CUT_OFF, output: t.output }));
-      forRequest(req).cutOff ??= { ...result, provider: entry.provider, costUsd: 0, priceEstimated: false, latencyMs: latency, attempts: [] };
+      forRequest(req).cutOff ??= { ...result, model, provider: entry.provider, costUsd: 0, priceEstimated: false, latencyMs: latency, attempts: [] };
+      req.onAttemptUsage?.(t, 0);
       return null;
     }
     s.cooldownUntil = 0;
@@ -441,32 +450,36 @@ export function createRouter(opts: RouterOptions): Router {
       }),
     );
     const latencyMs = now() - start;
-    const price = usage.price(result.model, entry);
+    const price = usage.price(model, entry);
     const response: ModelResponse = {
       ...result,
+      model,
       provider: entry.provider,
       costUsd: computeCost(result.tokens, price.entry),
       priceEstimated: price.estimated,
       latencyMs,
-      attempts: [...attempts, { ...base, model: result.model, outcome: "ok", latencyMs }],
+      attempts: [...attempts, { ...base, model, outcome: "ok", latencyMs }],
     };
     safely("usage record", () => usage.record(response, req.sessionId));
     safely("log", () => {
-      for (const w of result.warnings ?? []) logger.warn("adapter_warning", { provider: entry.provider, detail: w });
+      if (!req.privateWorkspace) for (const w of result.warnings ?? []) logger.warn("adapter_warning", { provider: entry.provider, detail: w });
       // Only a real failure is a fallback; models passed over (resting, out of credit) are not.
       const failedFirst = attempts.find((a) => a.outcome === "failed");
-      if (failedFirst) logger.warn("model_fallback", { from: failedFirst.provider, fromModel: failedFirst.model, to: entry.provider, model: result.model });
+      if (failedFirst) logger.warn("model_fallback", { from: failedFirst.provider, fromModel: failedFirst.model, to: entry.provider, model });
       logger.info("model_call", {
-        provider: entry.provider, model: result.model, stopReason: result.stopReason,
+        provider: entry.provider, model, stopReason: result.stopReason,
         tokens: result.tokens, costUsd: response.costUsd, latencyMs,
       });
     });
+    req.onAttemptUsage?.(t, response.costUsd);
     return response;
   }
 
   async function complete(req: ModelRequest): Promise<ModelResponse> {
     let candidates = listCandidates().filter((c) => opts.registry.has(c.provider));
     if (req.onlyProvider) candidates = candidates.filter((c) => c.provider === req.onlyProvider);
+    if (req.privateWorkspace) candidates = candidates.filter((c) => !freeProvider(c.provider)?.keyless);
+    if (req.freeOnly) candidates = candidates.filter((c) => isFree(c) && (!c.longPrompt || Object.values(c.longPrompt.priceUsdPerMTok).every((price) => price === 0)));
     // A request with pictures goes to the models that can see first (the order is otherwise kept).
     if (req.messages.some((m) => m.images?.length)) candidates = [...candidates.filter((c) => c.vision), ...candidates.filter((c) => !c.vision)];
 

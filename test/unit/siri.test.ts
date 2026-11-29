@@ -8,7 +8,7 @@ import { testApp } from "./helpers.ts";
 const TOKEN = "s".repeat(32);
 
 async function server(groq: FakeStep[], t: { after(fn: () => unknown): void }) {
-  const ta = testApp({ anthropic: groq });
+  const ta = testApp({ gemini: groq });
   const srv = await startHttpServer(ta.app, { token: TOKEN, port: 0 });
   t.after(() => srv.close());
   const base = `http://127.0.0.1:${srv.port}`;
@@ -20,7 +20,7 @@ async function server(groq: FakeStep[], t: { after(fn: () => unknown): void }) {
 }
 
 test("Siri gets IMPEX's answer as plain text, ready to be spoken", async (t) => {
-  const { ask, anthropic: groq } = await server([{ reply: "**It's** 3 pm. See [the clock](https://time.is)." }], t);
+  const { ask, gemini: groq } = await server([{ reply: "**It's** 3 pm. See [the clock](https://time.is)." }], t);
   const r = await ask("what time is it");
   assert.equal(r.status, 200);
   assert.match(r.type, /^text\/plain/);
@@ -35,7 +35,7 @@ test("a Shortcut may send JSON {text} instead of plain text", async (t) => {
 });
 
 test("follow-up questions from Siri continue the same conversation; new=1 starts over", async (t) => {
-  const { ask, anthropic: groq } = await server([{ reply: "Paris." }, { reply: "About 2 million." }, { reply: "Hello." }], t);
+  const { ask, gemini: groq } = await server([{ reply: "Paris." }, { reply: "About 2 million." }, { reply: "Hello." }], t);
   await ask("capital of France?");
   await ask("how many people live there?");
   assert.ok(JSON.stringify(groq.calls[1]!.messages).includes("capital of France?"));

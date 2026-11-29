@@ -90,15 +90,15 @@ const noop = { name: "look", description: "Look", risk: "read_only" as const, in
 const DRAFT = { skill: { name: "look-three-times", description: "When Michael wants something looked at.", steps: "1. Look. 2. Look again. 3. Look once more." } };
 
 test("after a multi-step task IMPEX proposes a skill; nothing is saved until Michael accepts", async (t) => {
-  const { app, anthropic } = testApp(
-    { anthropic: [toolCall("1", "look", {}), toolCall("2", "look", {}), toolCall("3", "look", {}), { reply: "Looked." }, { reply: JSON.stringify(DRAFT) }] },
+  const { app, gemini } = testApp(
+    { gemini: [toolCall("1", "look", {}), toolCall("2", "look", {}), toolCall("3", "look", {}), { reply: "Looked." }, { reply: JSON.stringify(DRAFT) }] },
     { IMPEX_SELF_IMPROVE: "on" },
     { extraTools: [noop] },
   );
   const reply = await app.orchestrator.handle(app.orchestrator.createSession(), "look around");
   assert.equal(reply.text, "Looked.");
   await app.settled();
-  assert.equal(anthropic.calls.at(-1)?.tools, undefined); // the reflection call has no tools
+  assert.equal(gemini.calls.at(-1)?.tools, undefined); // the reflection call has no tools
   const [p] = app.proposals.list();
   assert.equal(p?.name, "look-three-times");
   assert.equal(app.skills.get("look-three-times"), undefined);
@@ -117,13 +117,13 @@ test("after a multi-step task IMPEX proposes a skill; nothing is saved until Mic
 
 test("reflection is off by default, and a failing reflection never breaks the reply", async () => {
   const steps = [toolCall("1", "look", {}), toolCall("2", "look", {}), toolCall("3", "look", {}), { reply: "Looked." }];
-  const off = testApp({ anthropic: [...steps] }, {}, { extraTools: [noop] });
+  const off = testApp({ gemini: [...steps] }, {}, { extraTools: [noop] });
   await off.app.orchestrator.handle(off.app.orchestrator.createSession(), "look");
   await off.app.settled();
-  assert.equal(off.anthropic.calls.length, 4);
+  assert.equal(off.gemini.calls.length, 4);
   assert.equal(off.app.skills.get(IMPROVE_SKILL.name), undefined);
 
-  const bad = testApp({ anthropic: [...steps, { reply: "not json" }] }, { IMPEX_SELF_IMPROVE: "on" }, { extraTools: [noop] });
+  const bad = testApp({ gemini: [...steps, { reply: "not json" }] }, { IMPEX_SELF_IMPROVE: "on" }, { extraTools: [noop] });
   assert.equal((await bad.app.orchestrator.handle(bad.app.orchestrator.createSession(), "look")).text, "Looked.");
   await bad.app.settled();
   assert.equal(bad.app.proposals.list().length, 0);
@@ -216,33 +216,33 @@ const grouped = { ...noop, name: "peek", group: "extras" };
 const names = (call: { tools?: Array<{ name: string }> } | undefined) => (call?.tools ?? []).map((t) => t.name);
 
 test("grouped tools are hidden until load_tools asks for the group, then stay loaded for the conversation", async () => {
-  const { app, anthropic } = testApp(
-    { anthropic: [toolCall("1", "load_tools", { group: "extras" }), toolCall("2", "peek", {}), { reply: "Done." }, { reply: "Again." }] },
+  const { app, gemini } = testApp(
+    { gemini: [toolCall("1", "load_tools", { group: "extras" }), toolCall("2", "peek", {}), { reply: "Done." }, { reply: "Again." }] },
     {}, { extraTools: [grouped] },
   );
   app.tools.describeGroup("extras", "extra looking tools");
   const session = app.orchestrator.createSession();
   const reply = await app.orchestrator.handle(session, "peek at it");
   assert.equal(reply.text, "Done.");
-  assert.equal(names(anthropic.calls[0]).includes("peek"), false);
-  const loader = anthropic.calls[0]?.tools?.find((t) => t.name === "load_tools");
+  assert.equal(names(gemini.calls[0]).includes("peek"), false);
+  const loader = gemini.calls[0]?.tools?.find((t) => t.name === "load_tools");
   assert.match(loader?.description ?? "", /extras \(extra looking tools\)/);
-  assert.equal(names(anthropic.calls[1]).includes("peek"), true);
+  assert.equal(names(gemini.calls[1]).includes("peek"), true);
   assert.deepEqual(reply.steps.map((s) => [s.tool, s.ok]), [["load_tools", true], ["peek", true]]);
   await app.orchestrator.handle(session, "and again");
-  assert.equal(names(anthropic.calls[3]).includes("peek"), true); // read back from the history
+  assert.equal(names(gemini.calls[3]).includes("peek"), true); // read back from the history
 });
 
 test("an unknown group is an error the model can recover from; the built-in groups make load_tools always available", async () => {
-  const { app, anthropic } = testApp({ anthropic: [toolCall("1", "load_tools", { group: "nope" }), { reply: "OK." }] }, {}, { extraTools: [grouped] });
+  const { app, gemini } = testApp({ gemini: [toolCall("1", "load_tools", { group: "nope" }), { reply: "OK." }] }, {}, { extraTools: [grouped] });
   const reply = await app.orchestrator.handle(app.orchestrator.createSession(), "x");
   assert.equal(reply.steps[0]?.ok, false);
-  assert.equal(names(anthropic.calls[1]).includes("peek"), false);
-  const plain = testApp({ anthropic: [{ reply: "hi" }] });
+  assert.equal(names(gemini.calls[1]).includes("peek"), false);
+  const plain = testApp({ gemini: [{ reply: "hi" }] });
   await plain.app.orchestrator.handle(plain.app.orchestrator.createSession(), "x");
-  assert.equal(names(plain.anthropic.calls[0]).includes("load_tools"), true);
+  assert.equal(names(plain.gemini.calls[0]).includes("load_tools"), true);
   // The grouped tools themselves are not sent until asked for.
-  assert.equal(names(plain.anthropic.calls[0]).some((n) => ["schedule_task", "start_goal", "wikipedia", "connect_service"].includes(n)), false);
+  assert.equal(names(plain.gemini.calls[0]).some((n) => ["schedule_task", "start_goal", "wikipedia", "connect_service"].includes(n)), false);
 });
 
 test("PC and self-written tools are on-demand groups", () => {

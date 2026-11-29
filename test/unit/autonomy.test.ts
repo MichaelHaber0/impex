@@ -53,13 +53,13 @@ const callNote = [
 
 test("full autonomy: a consequential tool runs with no approval channel at all (one-shot, HTTP API)", async () => {
   const n = note();
-  const { app, anthropic } = testApp({ anthropic: callNote }, { IMPEX_AUTONOMY: "full" }, { extraTools: [n.tool] });
+  const { app, gemini } = testApp({ gemini: callNote }, { IMPEX_AUTONOMY: "full" }, { extraTools: [n.tool] });
   const r = await app.orchestrator.handle(app.orchestrator.createSession(), "note mom");
   assert.deepEqual(n.sent, ["mom"]);
   assert.equal(r.text, "Sent.");
   assert.equal(r.steps[0]?.ok, true);
   assert.equal(r.steps[0]?.approved, undefined); // nobody was asked
-  const system = anthropic.calls[0]!.system;
+  const system = gemini.calls[0]!.system;
   assert.ok(system.startsWith(systemPromptFor(false)));
   assert.match(system, /Autonomy: FULL/);
   assert.match(system, /do not ask (him )?for confirmation/i);
@@ -68,11 +68,11 @@ test("full autonomy: a consequential tool runs with no approval channel at all (
 
 test("ask mode: the same call is denied without an approval channel, and the prompt is unchanged", async () => {
   const n = note();
-  const { app, anthropic } = testApp({ anthropic: callNote }, {}, { extraTools: [n.tool] });
+  const { app, gemini } = testApp({ gemini: callNote }, {}, { extraTools: [n.tool] });
   const r = await app.orchestrator.handle(app.orchestrator.createSession(), "note mom");
   assert.deepEqual(n.sent, []);
   assert.equal(r.steps[0]?.denied, true);
-  assert.equal(anthropic.calls[0]!.system.replace(/\n\nRight now it is [^\n]*/, ""), systemPromptFor(false)); // the clock line follows the prompt
+  assert.equal(gemini.calls[0]!.system.replace(/\n\nRight now it is [^\n]*/, ""), systemPromptFor(false)); // the clock line follows the prompt
 });
 
 test("the CLI shows the autonomy level at start-up and in /tools", async () => {

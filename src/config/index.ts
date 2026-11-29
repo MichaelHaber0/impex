@@ -1,7 +1,7 @@
 import path from "node:path";
 import { z } from "zod";
-import { AUTO, DEFAULT_GROQ_MODEL, findModel, modelIds } from "../models/catalog.ts";
-import { FREE_PROVIDERS, type FreeProviderId } from "../models/free-providers.ts";
+import { DEFAULT_GROQ_MODEL, findModel, modelIds } from "../models/catalog.ts";
+import { FREE_PROVIDERS, isClaudeModel, type FreeProviderId } from "../models/free-providers.ts";
 import { isEmailAddress } from "../shared/address.ts";
 import { AUTONOMY_LEVELS, type Autonomy } from "../governor.ts";
 
@@ -12,7 +12,6 @@ export type LogLevel = (typeof LOG_LEVELS)[number];
 
 export interface Config {
   secrets: {
-    anthropicApiKey?: string;
     groqApiKey?: string;
     apiToken?: string;
     telegramToken?: string;
@@ -20,8 +19,8 @@ export interface Config {
     gmailClient?: { clientId: string; clientSecret: string };
     /** Set only when Gmail is fully connected (client + refresh token). */
     gmail?: { clientId: string; clientSecret: string; refreshToken: string };
-    /** Set only when WhatsApp is fully configured (ADR-0013). */
-    whatsapp?: { token: string; phoneNumberId: string; appSecret: string; verifyToken: string };
+    /** Former WhatsApp credentials, kept only for log redaction. */
+    retiredWhatsApp?: { token?: string; appSecret?: string; verifyToken?: string };
     /** Key for the custom OpenAI-compatible provider; a local server needs none. */
     customApiKey?: string;
     /** OpenAI, for ask_chatgpt (ADR-0041). */
@@ -46,7 +45,7 @@ export interface Config {
   ntfyTopic?: string;
   /** When every model is at its limit, how long one model call may wait for the first to free up (IMPEX_MAX_WAIT_MIN, default 15). */
   maxWaitMs: number;
-  /** The order in which the free providers are tried (IMPEX_MODEL_ORDER); Claude is always first while it has budget. */
+  /** The order in which configured providers are tried (IMPEX_MODEL_ORDER). */
   modelOrder: string[];
   /** Outbound SMS: IMPEX's Twilio number and Michael's number, both with country code. */
   sms?: { from: string; to: string };
@@ -57,8 +56,6 @@ export interface Config {
   /** Speech in and out on the server (Groq Whisper and Orpheus, or ElevenLabs for the voice). */
   voice: { enabled: boolean; sttModel: string; ttsModel: string; ttsVoice: string; elevenLabsVoiceId?: string };
   telegramChats: number[];
-  /** WhatsApp interface: allowed sender numbers (digits), local webhook port, Graph API version. */
-  whatsapp: { numbers: string[]; port: number; host: string; version: string };
   /** Email interface (npm run email): IMPEX's address (default <account>+impex@…) and allowed senders (default: the account). */
   email: { address?: string; allow: string[] };
   /** How much IMPEX may do without asking (ADR-0014): ask (default) | auto | full. */
@@ -67,7 +64,7 @@ export interface Config {
   grants: { add: string[]; remove: string[] };
   apiPort: number;
   /** "auto" (default) = chosen by remaining credit (ADR-0015); anything else is used exactly as given. */
-  claude: { model: string; effort: Effort | "auto" };
+  modelEffort: Effort;
   groq: { model: string };
   maxTokens: number;
   timeoutMs: number;
@@ -96,8 +93,7 @@ const int = (min: number, max: number) => z.coerce.number().int().min(min).max(m
 
 // Each entry: schema + the human-readable expected format (never echoes the value).
 const FIELDS = {
-  IMPEX_CLAUDE_MODEL: { schema: z.string(), expected: "a model id" },
-  IMPEX_CLAUDE_EFFORT: { schema: z.enum(["auto", ...EFFORTS]), expected: ["auto", ...EFFORTS].join(" | ") },
+  IMPEX_MODEL_EFFORT: { schema: z.enum(EFFORTS), expected: EFFORTS.join(" | ") },
   IMPEX_GROQ_MODEL: { schema: z.string(), expected: "a model id" },
   IMPEX_MAX_TOKENS: { schema: int(1, 128_000), expected: "an integer from 1 to 128000" },
   IMPEX_TIMEOUT_MS: { schema: int(1_000, 600_000), expected: "an integer from 1000 to 600000" },
@@ -105,9 +101,6 @@ const FIELDS = {
   IMPEX_DATA_DIR: { schema: z.string(), expected: "a directory path" },
   IMPEX_MCP_CONFIG: { schema: z.string(), expected: "a file path" },
   IMPEX_API_PORT: { schema: int(1, 65_535), expected: "a port number from 1 to 65535" },
-  IMPEX_WHATSAPP_PORT: { schema: int(1, 65_535), expected: "a port number from 1 to 65535" },
-  IMPEX_WHATSAPP_HOST: { schema: z.enum(["127.0.0.1", "0.0.0.0"]), expected: "127.0.0.1 (this computer only) | 0.0.0.0 (cloud host)" },
-  WHATSAPP_API_VERSION: { schema: z.string().regex(/^v\d+\.\d+$/), expected: "a Graph API version like v24.0" },
   IMPEX_LOG_LEVEL: { schema: z.enum(LOG_LEVELS), expected: LOG_LEVELS.join(" | ") },
   IMPEX_SELF_IMPROVE: { schema: z.enum(["on", "off"]), expected: "on | off" },
   IMPEX_PC_CONTROL: { schema: z.enum(["on", "off"]), expected: "on | off" },
@@ -156,7 +149,6 @@ function cleanKey(value: string | undefined): string | undefined {
 
 export function loadConfig(env: Record<string, string | undefined>): Config {
   const problems: string[] = [];
-  const anthropicApiKey = cleanKey(env.ANTHROPIC_API_KEY);
   const groqApiKey = cleanKey(env.GROQ_API_KEY);
   const openaiApiKey = cleanKey(env.OPENAI_API_KEY);
 
@@ -167,7 +159,8 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   for (const p of FREE_PROVIDERS) {
     const upper = p.id.toUpperCase();
     const apiKey = p.keyEnv ? cleanKey(env[p.keyEnv]) : undefined;
-    const model = clean(env[p.id === "ollama" ? "OLLAMA_MODEL" : `IMPEX_${upper}_MODEL`]);
+    const requestedModel = clean(env[p.id === "ollama" ? "OLLAMA_MODEL" : `IMPEX_${upper}_MODEL`]);
+    const model = requestedModel && !isClaudeModel(requestedModel) ? requestedModel : undefined;
     const baseUrl = clean(env[p.id === "ollama" ? "OLLAMA_BASE_URL" : `IMPEX_${upper}_BASE_URL`]) ?? p.baseUrl;
     if (!/^https?:\/\/\S+$/.test(baseUrl)) problems.push(`${p.id === "ollama" ? "OLLAMA_BASE_URL" : `IMPEX_${upper}_BASE_URL`}: expected an http(s) URL`);
     if (p.keyless ? keyless : p.keyEnv ? apiKey : model) freeProviders.push({ id: p.id, baseUrl, ...(apiKey ? { apiKey } : {}), ...(model ? { model } : {}) });
@@ -175,8 +168,8 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const DEFAULT_ORDER = ["gemini", "cerebras", "custom", "groq", "mistral", "openrouter", "nvidia", "ollama", "ovh", "llm7", "pollinations"];
   const modelOrder = (clean(env.IMPEX_MODEL_ORDER) ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
   if (modelOrder.some((id) => !DEFAULT_ORDER.includes(id))) problems.push(`IMPEX_MODEL_ORDER: expected a comma-separated list of ${DEFAULT_ORDER.join(", ")}`);
-  if (!anthropicApiKey && !groqApiKey && !clean(env.IMPEX_CUSTOM_BASE_URL) && freeProviders.every((p) => FREE_PROVIDERS.find((f) => f.id === p.id)?.keyless)) {
-    problems.push("No model provider key set: set ANTHROPIC_API_KEY and/or GROQ_API_KEY.");
+  if (!groqApiKey && (!clean(env.IMPEX_CUSTOM_BASE_URL) || isClaudeModel(clean(env.IMPEX_CUSTOM_MODEL) ?? "")) && freeProviders.every((p) => FREE_PROVIDERS.find((f) => f.id === p.id)?.keyless)) {
+    problems.push("No model provider key set: set GROQ_API_KEY or configure another model provider.");
   }
 
   function read<N extends FieldName>(name: N, fallback: z.infer<(typeof FIELDS)[N]["schema"]>) {
@@ -188,8 +181,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     return fallback;
   }
 
-  const claudeModel = read("IMPEX_CLAUDE_MODEL", AUTO);
-  const effort = read("IMPEX_CLAUDE_EFFORT", "auto");
+  const effort = read("IMPEX_MODEL_EFFORT", "low");
   const groqModel = read("IMPEX_GROQ_MODEL", DEFAULT_GROQ_MODEL);
   const maxTokens = read("IMPEX_MAX_TOKENS", 16_000);
   const timeoutMs = read("IMPEX_TIMEOUT_MS", 120_000);
@@ -218,15 +210,9 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     if (names.some((n) => !/^[\w-]{1,64}$/.test(n))) problems.push(`${name}: expected comma-separated tool names`);
     return names;
   };
-  const wa = {
-    token: clean(env.WHATSAPP_TOKEN), phoneNumberId: clean(env.WHATSAPP_PHONE_NUMBER_ID),
-    appSecret: clean(env.WHATSAPP_APP_SECRET), verifyToken: clean(env.WHATSAPP_VERIFY_TOKEN),
+  const retiredWhatsApp = {
+    token: clean(env.WHATSAPP_TOKEN), appSecret: clean(env.WHATSAPP_APP_SECRET), verifyToken: clean(env.WHATSAPP_VERIFY_TOKEN),
   };
-  const waNumbers = (clean(env.IMPEX_WHATSAPP_NUMBERS) ?? "").split(",").map((s) => s.replace(/[\s+()-]/g, "")).filter(Boolean);
-  if (waNumbers.some((x) => !/^\d{6,15}$/.test(x))) problems.push("IMPEX_WHATSAPP_NUMBERS: expected comma-separated phone numbers with country code");
-  const waPort = read("IMPEX_WHATSAPP_PORT", 7701);
-  const waHost = read("IMPEX_WHATSAPP_HOST", "127.0.0.1");
-  const waVersion = read("WHATSAPP_API_VERSION", "v24.0");
   const grantsAdd = toolList("IMPEX_GRANTS");
   const grantsRemove = toolList("IMPEX_ASK");
   const logLevel = read("IMPEX_LOG_LEVEL", "info");
@@ -273,9 +259,6 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   if (smsTo && !/^\+\d{7,15}$/.test(smsTo)) problems.push("IMPEX_SMS_TO: expected a phone number with country code, e.g. +15551234567");
   if (twilioSid && !/^AC[0-9a-fA-F]{32}$/.test(twilioSid)) problems.push("TWILIO_ACCOUNT_SID: expected the Account SID from the Twilio console (starts with AC)");
 
-  if (claudeModel !== AUTO && !findModel("anthropic", claudeModel)) {
-    problems.push(`IMPEX_CLAUDE_MODEL: expected one of ${[AUTO, ...modelIds("anthropic")].join(", ")}`);
-  }
   if (!findModel("groq", groqModel)) {
     problems.push(`IMPEX_GROQ_MODEL: expected one of ${modelIds("groq").join(", ")}`);
   }
@@ -285,10 +268,10 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   }
 
   const warnings: string[] = [];
-  if (!anthropicApiKey) warnings.push("ANTHROPIC_API_KEY not set: Claude is disabled.");
   if (!groqApiKey) warnings.push("GROQ_API_KEY not set: Groq fallback is disabled.");
-  const waSet = Object.values(wa).filter(Boolean).length;
-  if (waSet > 0 && waSet < 4) warnings.push("WhatsApp not connected: set WHATSAPP_TOKEN, WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_APP_SECRET and WHATSAPP_VERIFY_TOKEN.");
+  if (Object.entries(env).some(([name, value]) => /^(?:IMPEX_)?WHATSAPP_/.test(name) && clean(value))) {
+    warnings.push("The IMPEX WhatsApp integration has been retired. Its old settings are ignored.");
+  }
   const smsSet = [twilioSid, twilioToken, smsFrom, smsTo].filter(Boolean).length;
   if (smsSet > 0 && smsSet < 4) warnings.push("SMS not connected: set TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM and IMPEX_SMS_TO.");
   if ((gmailClientId || gmailClientSecret || gmailRefreshToken) && !(gmailClientId && gmailClientSecret && gmailRefreshToken)) {
@@ -298,12 +281,11 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   }
 
   const secrets: Config["secrets"] = {};
-  if (anthropicApiKey) secrets.anthropicApiKey = anthropicApiKey;
   if (groqApiKey) secrets.groqApiKey = groqApiKey;
   if (apiToken) secrets.apiToken = apiToken;
   if (telegramToken) secrets.telegramToken = telegramToken;
-  if (wa.token && wa.phoneNumberId && wa.appSecret && wa.verifyToken) {
-    secrets.whatsapp = Object.freeze({ token: wa.token, phoneNumberId: wa.phoneNumberId, appSecret: wa.appSecret, verifyToken: wa.verifyToken });
+  if (Object.values(retiredWhatsApp).some(Boolean)) {
+    secrets.retiredWhatsApp = Object.freeze(retiredWhatsApp);
   }
   if (customApiKey) secrets.customApiKey = customApiKey;
   if (openaiApiKey) secrets.openaiApiKey = openaiApiKey;
@@ -316,7 +298,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
 
   return Object.freeze({
     secrets: Object.freeze(secrets),
-    claude: Object.freeze({ model: claudeModel, effort }),
+    modelEffort: effort,
     groq: Object.freeze({ model: groqModel }),
     maxTokens,
     timeoutMs,
@@ -325,13 +307,12 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     mcpConfigFile: path.resolve(mcpConfigFile),
     apiPort,
     telegramChats: Object.freeze(telegramChats) as number[],
-    whatsapp: Object.freeze({ numbers: Object.freeze(waNumbers) as string[], port: waPort, host: waHost, version: waVersion }),
     autonomy,
     grants: Object.freeze({ add: Object.freeze(grantsAdd) as string[], remove: Object.freeze(grantsRemove) as string[] }),
     email: Object.freeze({ ...(emailAddress ? { address: emailAddress } : {}), allow: Object.freeze(emailAllow) as string[] }),
     // Michael never presses Continue (2026-11-18): the step budget extends itself until the time or cost limit.
     limits: Object.freeze({ maxSteps, maxTimeMs, maxCostUsd, autoContinueMax }),
-    ...(customUrl && customModel
+    ...(customUrl && customModel && !isClaudeModel(customModel)
       ? { custom: Object.freeze({ baseUrl: customUrl, model: customModel, name: customName, vision: customVision, priceIn: customPriceIn, priceOut: customPriceOut, maxOutputTokens: customMaxOutput, historyChars: customHistory }) }
       : {}),
     ...(secrets.twilio && smsFrom && smsTo ? { sms: Object.freeze({ from: smsFrom, to: smsTo }) } : {}),

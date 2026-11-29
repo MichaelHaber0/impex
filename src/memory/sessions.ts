@@ -52,10 +52,11 @@ export function createSessionStore(dir: string, now: () => number = Date.now): S
   return {
     save(session) {
       if (session.messages.length === 0 || !safeId(session.id)) return;
-      const firstUser = session.messages.find((m) => m.role === "user")?.text ?? "";
+      const firstUser = session.messages.find((m) => m.role === "user" && !m.internal)?.text ?? "";
+      const previousTitle = session.messages[0]?.internal ? read(file(session.id))?.title : undefined;
       const record = {
         id: session.id,
-        title: firstUser.replace(/\s+/g, " ").trim().slice(0, TITLE_LEN),
+        title: previousTitle || firstUser.replace(/\s+/g, " ").trim().slice(0, TITLE_LEN),
         updatedAt: new Date(now()).toISOString(),
         messages: session.messages,
       };

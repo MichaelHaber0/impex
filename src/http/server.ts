@@ -29,6 +29,7 @@ import { refreshSales } from "../business/engine.ts";
 import type { App } from "../app.ts";
 import { statusReport } from "../cli/commands.ts";
 import { CATALOG } from "../connections/catalog.ts";
+import { GOOGLE_CALLBACK, GOOGLE_CONNECTOR, setupInput } from "../connections/setup.ts";
 import { isUnfinished } from "../memory/tasks.ts";
 import { ModelError, PROVIDER_NAMES, type Reply } from "../orchestrator.ts";
 import { describeRepeat, REPEATS } from "../scheduler/store.ts";
@@ -39,6 +40,7 @@ import { nextCron } from "../scheduler/cron.ts";
 import { MAX_SPEAK_CHARS, VoiceError } from "../voice/voice.ts";
 import { AUTONOMY_LEVELS } from "../governor.ts";
 import { serveSite } from "./sites.ts";
+import { createRemindersWidget } from "./reminders-widget.ts";
 
 export interface HttpServer {
   port: number;
@@ -74,12 +76,13 @@ const scheduleAdd = z.object({
   quiet: z.boolean().optional(),
 }).strict();
 const scheduleCancel = z.object({ id: z.string().regex(/^j_[\w-]{1,40}$/) }).strict();
+const reminderDone = z.object({ id: z.number().int().positive() }).strict();
 const answer = z.object({ id: z.string().min(1).max(100), approve: z.boolean(), remember: z.boolean().optional(), all: z.boolean().optional() }).strict();
 const decision = z.object({ id: z.string().min(1).max(100), accept: z.boolean() }).strict();
 const manage = z
   .object({
     kind: z.enum(["goal", "schedule", "workflow", "memory", "skill", "lesson", "connection", "tool"]),
-    action: z.enum(["cancel", "resume", "delete", "add", "update", "remove", "reconnect"]),
+    action: z.enum(["cancel", "resume", "delete", "add", "update", "remove", "reconnect", "setup"]),
     id: z.string().min(1).max(100).optional(),
     preset: z.enum(["morning-briefing", "evening-recap", "weekly-improve", "news-watch", "model-health"]).optional(),
     hour: z.number().int().min(0).max(23).optional(),
@@ -148,7 +151,13 @@ const STATIC: Record<string, { file: string; type: string }> = {
   "/manifest.webmanifest": { file: "manifest.webmanifest", type: "application/manifest+json" },
   "/sales": { file: "sales.html", type: "text/html; charset=utf-8" }, // Saunders outreach setup (ADR-0064)
   "/sales.js": { file: "sales.js", type: "text/javascript; charset=utf-8" },
+  "/connect/setup": { file: "connect.html", type: "text/html; charset=utf-8" },
+  "/connect/setup.js": { file: "connect.js", type: "text/javascript; charset=utf-8" },
   "/siri": { file: "siri.html", type: "text/html; charset=utf-8" }, // how to set up "Hey Siri, IMPEX" (ADR-0065); holds no key
+  "/iphone-widget": { file: "iphone-widget.html", type: "text/html; charset=utf-8" },
+  "/iphone-widget.css": { file: "iphone-widget.css", type: "text/css; charset=utf-8" },
+  "/iphone-widget.js": { file: "iphone-widget.js", type: "text/javascript; charset=utf-8" },
+  "/iphone-widget.script.js": { file: "iphone-widget.script.js", type: "text/plain; charset=utf-8" },
 };
 // The page loads nothing from anywhere else, and nothing but its own files may run in it.
 const CSP = "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; manifest-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'";
@@ -211,6 +220,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
   const locks = new Map<string, Promise<unknown>>(); // one request at a time per session
   const running = new Map<string, AbortController>(); // session -> the request working on it
   const reactions = new Map<string, string[]>(); // session -> reactions not yet shown to IMPEX
+  const remindersWidget = createRemindersWidget(app.config.dataDir, app.schedules, app.inbox);
   const web = new URL("./web/", import.meta.url);
   // Size and change time of every file the app loads: cheap, and different after any edit or deploy.
   const webVersion = (): string => {
@@ -250,14 +260,12 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
     const health = app.router.providerStatus();
     const spent = app.usage.todaySpentUsd();
     const s = app.settings.get();
+    const next = app.models().find((model) => model.next);
     return {
       providers: app.providers.map((p) => ({ id: p, name: PROVIDER_NAMES[p], health: health[p] ?? "ok" })),
-      model: plan.model ?? null,
+      model: next?.model ?? null,
       // The model that answers the next request as things stand (ADR-0031).
-      current: (() => {
-        const m = app.models().find((x) => x.next);
-        return m ? { provider: m.provider, name: m.providerName, model: m.model } : null;
-      })(),
+      current: next ? { provider: next.provider, name: next.providerName, model: next.model } : null,
       autonomy: app.autonomy(),
       autonomyFromEnv: app.config.autonomy,
       budget: { spentUsd: spent, dailyUsd: app.config.dailyBudgetUsd, left: plan.budgetLeft },
@@ -268,6 +276,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       selfImprove: app.config.selfImprove,
       channels: app.notifier.channels(),
       settings: s,
+      personalitySettings: true,
       counts: {
         memory: app.memory.list().length, skills: app.skills.list().length, lessons: app.insights.list().length,
         schedules: app.schedule.list().length, goals: app.goals.list().filter((g) => g.status === "active" || g.status === "blocked").length, workflows: app.workflows.list().length,
@@ -288,7 +297,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       lessons: app.insights.list().slice(0, 150),
       failures: app.experience.lessons(20),
       connections: app.connections.list(),
-      catalog: CATALOG.map((c) => ({ id: c.id, title: c.title, about: c.about, open: Boolean(c.open) })),
+      catalog: [{ ...GOOGLE_CONNECTOR, open: false }, ...CATALOG.map((c) => ({ id: c.id, title: c.title, about: c.about, open: Boolean(c.open) }))],
       tools: app.customTools?.list() ?? [],
       groups: app.tools.groups().map((g) => ({ name: g.name, description: g.description, tools: g.tools.length })),
       tasks: app.recentTasks(25).map((t) => ({ id: t.id, session: t.sessionId, objective: t.objective.slice(0, 200), status: t.status, at: t.startedAt, steps: t.steps.length, costUsd: t.costUsd, unfinished: isUnfinished(t) })),
@@ -321,6 +330,16 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       if (m.kind === "skill" && m.action === "delete") return done(app.skills.remove(need(m.id, "id")), "No such skill.");
       if (m.kind === "lesson" && m.action === "delete") return done(app.insights.remove(need(m.id, "id")), "No such lesson.");
       if (m.kind === "connection") {
+        if (m.action === "setup") {
+          const name = need(m.name ?? m.id, "name");
+          const existing = app.connections.get(name);
+          const connection = app.connectionSetup.request({ name,
+            ...(m.url || existing?.usesKey || existing?.apiMethod ? { url: m.url ?? existing?.url } : {}),
+            ...(existing?.apiMethod ? { apiMethod: existing.apiMethod } : {}),
+          });
+          return { status: 200, data: { ok: true, connection } };
+        }
+        if (m.action === "add" && m.url) return { status: 200, data: { ok: true, connection: app.connectionSetup.request({ name: need(m.name ?? m.id, "name"), url: m.url }) } };
         if (m.action === "add") return { status: 200, data: { ok: true, connection: await app.connections.add({ name: need(m.name ?? m.id, "name"), ...(m.url ? { url: m.url } : {}) }) } };
         if (m.action === "reconnect") return { status: 200, data: { ok: true, connection: await app.connections.reconnect(need(m.id, "id")) } };
         if (m.action === "remove" || m.action === "delete") return done(app.connections.remove(need(m.id, "id")), "No such connection.");
@@ -394,10 +413,14 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         res.writeHead(200, { "content-type": file.type, "cache-control": "no-store", "x-frame-options": "DENY", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff", "content-security-policy": CSP });
         return void res.end(file.data);
       }
-      if (req.method === "GET" && route === "/oauth/callback") {
-        const r = await app.connections.finishSignIn(url.searchParams.get("state") ?? "", url.searchParams.get("code") ?? undefined, url.searchParams.get("error") ?? undefined);
-        if (r.name) void app.inbox.add({ kind: r.ok ? "message" : "alert", title: "Connections", text: r.message });
-        res.writeHead(r.ok ? 200 : 400, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'" });
+      if (req.method === "GET" && (route === "/oauth/callback" || route === GOOGLE_CALLBACK)) {
+        const state = url.searchParams.get("state") ?? "";
+        const code = url.searchParams.get("code") ?? undefined;
+        const error = url.searchParams.get("error") ?? undefined;
+        const google = route === GOOGLE_CALLBACK;
+        const r = google ? await app.connectionSetup.finishGoogle(state, error ? undefined : code) : await app.connections.finishSignIn(state, code, error);
+        if (google ? r.ok : "name" in r && r.name) void app.inbox.add({ kind: r.ok ? "message" : "alert", title: "Connections", text: r.message });
+        res.writeHead(r.ok ? 200 : 400, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "referrer-policy": "no-referrer", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'" });
         return void res.end(page(r.ok ? "Connected" : "Not connected", esc(r.message)));
       }
       if (!route.startsWith("/v1/")) return send(res, 404, { error: "Not found." });
@@ -419,6 +442,15 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       }
 
       const auth = req.headers.authorization ?? "";
+      if (route === "/v1/widget/reminders") {
+        if (req.method !== "GET") return send(res, 405, { error: "The widget feed is read-only." });
+        if (!remindersWidget.accepts(auth)) return send(res, 401, { error: "Pair the widget again in IMPEX." });
+        try {
+          return send(res, 200, await remindersWidget.read());
+        } catch {
+          return send(res, 503, { error: "Reminders are temporarily unavailable." });
+        }
+      }
       // A key pasted into a Siri Shortcut by hand may lose "Bearer", gain spaces or quotes, or come as a key header.
       const pasted = (s: string) => s.trim().replace(/^bearer\b\s*/i, "").replace(/^["'“”‘’\s]+|["'“”‘’\s]+$/g, "");
       const given = route === "/v1/ask" ? pasted(auth || String(req.headers["x-impex-key"] ?? "")) : auth.startsWith("Bearer ") ? auth.slice(7) : "";
@@ -438,6 +470,15 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       }
       const get = req.method === "GET";
       const post = req.method === "POST";
+      if (route === "/v1/widget/pairing") {
+        if (get) return send(res, 200, { paired: remindersWidget.isPaired() });
+        if (post) return send(res, 200, { key: remindersWidget.pair() });
+        if (req.method === "DELETE") {
+          remindersWidget.revoke();
+          return send(res, 200, { paired: false });
+        }
+        return send(res, 405, { error: "Method not allowed." });
+      }
       const json = async <T>(schema: z.ZodType<T>, hint: string, max = MAX_BODY): Promise<T | undefined> => {
         try {
           const p = schema.safeParse(JSON.parse((await readBody(req, max)).toString("utf8")));
@@ -454,6 +495,20 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         app.windowSeen();
         return send(res, 200, state());
       }
+      if (route === "/v1/connect/setup") {
+        if (get) {
+          const draft = app.connectionSetup.inspect(url.searchParams.get("id") ?? "");
+          return send(res, draft ? 200 : 404, draft ?? { error: "This setup link expired. Ask IMPEX for a new one." });
+        }
+        if (!post) return send(res, 405, { error: "Use GET or POST." });
+        const input = await json(setupInput, "Enter the connector setup details.", 32_768);
+        if (!input) return;
+        try {
+          return send(res, 200, await app.connectionSetup.submit(input));
+        } catch (e) {
+          return send(res, 400, { error: app.logger.redact(e instanceof Error ? e.message : "Setup failed.") });
+        }
+      }
       if (route === "/v1/inbox" && get) {
         app.windowSeen();
         const after = Number(url.searchParams.get("after"));
@@ -468,6 +523,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
           const r = await app.schedules.jobs();
           return send(res, 200, {
             zone, server: r.server, remote: app.schedules.remote,
+            sentReminders: remindersWidget.recentlySent(),
             jobs: r.jobs.map((j) => ({
               id: j.id, where: j.where,
               kind: j.trigger ? "trigger" : reminderText(j) ? "reminder" : j.quiet ? "watch" : "task",
@@ -482,6 +538,12 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
           return send(res, 502, { error: e instanceof Error ? e.message : String(e) });
         }
       }
+      if (route === "/v1/schedules/reminders/done" && post) {
+        const input = await json(reminderDone, "Send {id}.", 8_000);
+        if (!input) return;
+        if (!remindersWidget.markDone(input.id)) return send(res, 404, { error: "No such sent reminder." });
+        return send(res, 200, { ok: true });
+      }
       if ((route === "/v1/schedules" || route === "/v1/schedules/cancel") && post) {
         const cancel = route.endsWith("/cancel");
         const m: unknown = cancel ? await json(scheduleCancel, "Send {id}.", 8_000) : await json(scheduleAdd, "Send {message or objective, and in_seconds, at, cron, repeat or every_minutes}.", 8_000);
@@ -494,8 +556,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         }
       }
       if (route === "/v1/wake" && get) {
-        const { wakeCount, wakeRunning } = await import("../cli/boot.ts");
-        return send(res, 200, { count: wakeCount(), offline: wakeRunning() });
+        return send(res, 200, { count: 0, offline: false });
       }
       if (route === "/v1/wallpaper" && get) {
         // The desktop wallpaper, for the window's glass look (ADR-0027). Windows keeps a copy here.

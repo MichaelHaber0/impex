@@ -1,9 +1,8 @@
 // The Saunders outreach running by itself on the server (ADR-0064). Four steps on timers, one at a time:
 // find stores (web search + their own sites), send the next email (business hours, daily cap), handle answers,
 // and the Monday report. Every step loads the state, works, and saves; a failed step is logged and tried next time.
-import path from "node:path";
 import type { App } from "../app.ts";
-import { claudeAllowed, runClaude, saveClaudeReport } from "../self/claude.ts";
+import { saveClaudeReport } from "../self/claude.ts";
 import { createGmailClient, type GmailClient } from "../email/gmail.ts";
 import { htmlToText } from "../shared/html.ts";
 import {
@@ -404,21 +403,13 @@ export function startSales(app: App): () => void {
     apply();
     app.logger.info("sales_settings_applied", { ready: deps.waitingFor.length === 0 });
   };
-  // A real bug (the same non-network error 3 times in a row in one step) goes to Claude: saved as a report, and
-  // Claude Code on this server fixes it when Michael allowed that (IMPEX_CLAUDE_FIX=on). At most once a day.
-  const root = path.resolve(import.meta.dirname, "../..");
+  // Save a report for repeated non-network errors, at most once a day.
   const fails: Record<string, { msg: string; count: number }> = {};
   let lastReport = 0;
   const reportBug = async (step: string, msg: string, stack: string) => {
     const text = `The Saunders outreach step "${step}" (src/business/engine.ts) failed 3 times in a row with: ${msg}\n\n${stack}\n\nFind the cause and fix it; keep Michael's limits in docs/decisions/0064-saunders-outreach.md.`;
     saveClaudeReport(app.config.dataDir, `Saunders outreach bug: ${step}`, text);
-    if (!claudeAllowed()) {
-      await app.notifier.notify(`The Saunders outreach hit a bug (${step}: ${msg.slice(0, 120)}). It's reported to Claude.`, { title: "Saunders: bug reported", kind: "message" });
-      return;
-    }
-    const r = await runClaude(root, text, { dataDir: app.config.dataDir });
-    await app.notifier.notify(`The Saunders outreach hit a bug, and Claude worked on it:\n${r.summary.slice(-600)}`, { title: "Saunders: bug fixed by Claude", kind: "message" });
-    if (r.ok && r.patch) setTimeout(() => void app.restart("Restarted on Claude's fix to the Saunders outreach."), 3000).unref();
+    await app.notifier.notify(`The Saunders outreach hit a bug (${step}: ${msg.slice(0, 120)}). IMPEX saved a bug report.`, { title: "Saunders: bug reported", kind: "message" });
   };
   // One step at a time: the steps share one state file.
   let chain: Promise<unknown> = Promise.resolve();

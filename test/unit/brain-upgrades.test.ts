@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import { compactHistory, historyChars, renderTranscript, splitForCompaction, SUMMARY_TAG } from "../../src/brain/compact.ts";
+import { compactHistory, digestTranscript, historyChars, renderTranscript, splitForCompaction, SUMMARY_TAG } from "../../src/brain/compact.ts";
 import { createSkillStore } from "../../src/memory/skills.ts";
 import { checkTool } from "../../src/governor.ts";
 import { processLine, type CliState } from "../../src/cli/commands.ts";
@@ -38,9 +38,19 @@ test("renderTranscript names the speakers, shows tool calls and clips long tool 
   assert.match(text, /^Michael: find the price\nIMPEX: Searching\. \[called web_search \{"query":"price"\}\]\nTool result: x{400} \[\.\.\.\]$/);
 });
 
+test("a fallback digest keeps the earlier summary when compacting again", () => {
+  const digest = digestTranscript([
+    { role: "user", text: `${SUMMARY_TAG}\nMichael picked the original launch date.`, internal: true },
+    { role: "assistant", text: "Understood. I will continue from this summary.", internal: true },
+    u("Confirm the time"), a("10 am"),
+  ]);
+  assert.match(digest, /Michael picked the original launch date\.[\s\S]*Confirm the time[\s\S]*10 am/);
+  assert.doesNotMatch(digest, /Understood/);
+});
+
 test("a long conversation is summarized once: the summary replaces the older turns, the full history is archived", async () => {
-  const { app, anthropic, dataDir } = testApp(
-    { anthropic: [{ reply: "Michael asked about Paris; IMPEX said it is the capital of France." }, { reply: "Berlin." }, { reply: "Madrid." }] },
+  const { app, gemini, dataDir } = testApp(
+    { gemini: [{ reply: "Michael asked about Paris; IMPEX said it is the capital of France." }, { reply: "Berlin." }, { reply: "Madrid." }] },
     { IMPEX_COMPACT_CHARS: "10000" },
   );
   const session = app.orchestrator.createSession();
@@ -51,11 +61,11 @@ test("a long conversation is summarized once: the summary replaces the older tur
   assert.equal(r.text, "Berlin.");
   assert.ok(!r.notices.some((n) => /summarized/.test(n)), "the shortening is logged, not told (Michael, 2026-11-26)");
   // 1st model call: the summarizer, given the old turns as a transcript and no tools.
-  assert.match(anthropic.calls[0]!.system, /compress a conversation/);
-  assert.match(anthropic.calls[0]!.messages[0]!.text, /^Michael: Capital of France\?\nIMPEX: Paris\./);
-  assert.equal(anthropic.calls[0]!.tools, undefined);
+  assert.match(gemini.calls[0]!.system, /compress a conversation/);
+  assert.match(gemini.calls[0]!.messages[0]!.text, /^Michael: Capital of France\?\nIMPEX: Paris\./);
+  assert.equal(gemini.calls[0]!.tools, undefined);
   // 2nd: the task, on summary + the two newest exchanges + the new message.
-  assert.deepEqual(anthropic.calls[1]!.messages.map((m) => m.text.slice(0, 20)), [SUMMARY_TAG.slice(0, 20), "Understood. I will c", "And Italy?", "Rome.", "And Japan?", "Tokyo.", "And Germany?"]);
+  assert.deepEqual(gemini.calls[1]!.messages.map((m) => m.text.slice(0, 20)), [SUMMARY_TAG.slice(0, 20), "Understood. I will c", "And Italy?", "Rome.", "And Japan?", "Tokyo.", "And Germany?"]);
   assert.ok(historyChars(session.messages) < before / 5);
   assert.equal(session.messages[0]?.internal, true);
   assert.equal(app.sessions.load(session.id)?.messages.length, session.messages.length); // saved in its short form
@@ -67,13 +77,13 @@ test("a long conversation is summarized once: the summary replaces the older tur
 
   const again = await app.orchestrator.handle(session, "And Spain?"); // below the threshold now: no second summary
   assert.equal(again.text, "Madrid.");
-  assert.equal(anthropic.calls.length, 3);
+  assert.equal(gemini.calls.length, 3);
   assert.deepEqual(again.notices, []);
 });
 
 test("compaction that fails or returns nothing never blocks the task, and still shortens the history with a digest", async () => {
   const long = () => [u("a"), a("x".repeat(11_000)), u("b"), a("2"), u("c"), a("3")];
-  const empty = testApp({ anthropic: [{ reply: "  " }, { reply: "answer" }] }, { IMPEX_COMPACT_CHARS: "10000" });
+  const empty = testApp({ gemini: [{ reply: "  " }, { reply: "answer" }] }, { IMPEX_COMPACT_CHARS: "10000" });
   const s1 = empty.app.orchestrator.createSession();
   s1.messages.push(...long());
   const r1 = await empty.app.orchestrator.handle(s1, "d");
@@ -84,13 +94,13 @@ test("compaction that fails or returns nothing never blocks the task, and still 
   assert.ok(historyChars(s1.messages) < 2000);
   assert.deepEqual(s1.messages.slice(2).map((m) => m.text), ["b", "2", "c", "3", "d", "answer"]);
 
-  const failing = testApp({ anthropic: [{ fail: { status: 400 } }, { reply: "still answered" }] }, { IMPEX_COMPACT_CHARS: "10000" });
+  const failing = testApp({ gemini: [{ fail: { status: 400 } }, { reply: "still answered" }], groq: [{ fail: { status: 400 } }] }, { IMPEX_COMPACT_CHARS: "10000" });
   const s2 = failing.app.orchestrator.createSession();
   s2.messages.push(...long());
   assert.equal((await failing.app.orchestrator.handle(s2, "d")).text, "still answered");
   assert.match(s2.messages[0]!.text, /Automatic digest/);
 
-  const none = testApp({ anthropic: [] });
+  const none = testApp({ gemini: [] });
   assert.equal(await compactHistory({ router: none.app.router, sessionId: "s" }, [u("only"), a("turn")]), undefined);
   assert.equal(loadConfig({ GROQ_API_KEY: "gsk_x" }).compactChars, 120_000);
   assert.throws(() => loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_COMPACT_CHARS: "5" }), /IMPEX_COMPACT_CHARS/);
@@ -120,8 +130,8 @@ test("skill store: save, replace, rank by use, delete; survives a restart; only 
 
 test("skill tools: saving asks first, use_skill loads the steps, and the model sees the skill list in its prompt", async () => {
   const save = { id: "t1", name: "save_skill", input: { name: "news-digest", description: "Weekly tech news summary for Michael", steps: "1. web_search three topics, 2. fetch the best pages, 3. five bullets" } };
-  const { app, anthropic } = testApp({
-    anthropic: [
+  const { app, gemini } = testApp({
+    gemini: [
       { reply: "", stopReason: "tool_use", toolCalls: [save] }, { reply: "Saved." },
       { reply: "", stopReason: "tool_use", toolCalls: [{ id: "t2", name: "use_skill", input: { name: "news-digest" } }] }, { reply: "Following it." },
     ],
@@ -137,7 +147,7 @@ test("skill tools: saving asks first, use_skill loads the steps, and the model s
   assert.equal(app.skills.get("news-digest")?.uses, 0);
 
   const r = await app.orchestrator.handle(session, "do the weekly news");
-  assert.match(anthropic.calls[2]!.system, /Skills \(procedures saved from earlier tasks.*\n- news-digest: Weekly tech news summary for Michael/);
+  assert.match(gemini.calls[2]!.system, /Skills \(procedures saved from earlier tasks.*\n- news-digest: Weekly tech news summary for Michael/);
   assert.match(r.steps[0]!.output, /^Skill news-digest \(Weekly tech news summary for Michael\)\n1\. web_search three topics/);
   assert.equal(app.skills.get("news-digest")?.uses, 1);
 
@@ -150,9 +160,9 @@ test("skill tools: saving asks first, use_skill loads the steps, and the model s
 test("delegate: a sub-agent with a fresh context and read-only tools does the task and returns a report", async () => {
   const lookup: Tool<{ q: string }> = { name: "lookup", description: "Look something up.", risk: "read_only", input: z.object({ q: z.string() }).strict(), run: async ({ q }) => `fact about ${q}` };
   const send: Tool<{ to: string }> = { name: "send_it", description: "Send.", risk: "consequential", input: z.object({ to: z.string() }).strict(), run: async () => "sent" };
-  const { app, anthropic } = testApp(
+  const { app, gemini } = testApp(
     {
-      anthropic: [
+      gemini: [
         { reply: "", stopReason: "tool_use", toolCalls: [{ id: "d1", name: "delegate", input: { task: "Find out the height of the Eiffel Tower and report it with a source." } }] },
         { reply: "", stopReason: "tool_use", toolCalls: [{ id: "s1", name: "lookup", input: { q: "Eiffel Tower height" } }] }, // sub-agent
         { reply: "The Eiffel Tower is 330 m tall (source: lookup)." }, // sub-agent's report
@@ -168,7 +178,7 @@ test("delegate: a sub-agent with a fresh context and read-only tools does the ta
   assert.equal(r.text, "It is 330 metres tall.");
   assert.match(r.steps[0]!.output, /^Sub-agent report \(1 tool call, \$\d+\.\d{4}\):\nThe Eiffel Tower is 330 m tall/);
 
-  const sub = anthropic.calls[1]!;
+  const sub = gemini.calls[1]!;
   assert.match(sub.system, /research sub-agent/);
   assert.deepEqual(sub.messages.map((m) => m.text), ["Find out the height of the Eiffel Tower and report it with a source."]); // nothing of the conversation
   const subTools = sub.tools!.map((t) => t.name);
@@ -182,11 +192,12 @@ test("delegate: a sub-agent with a fresh context and read-only tools does the ta
 
 test("delegate: a sub-agent that fails is a tool error the main agent can recover from", async () => {
   const { app } = testApp({
-    anthropic: [
+    gemini: [
       { reply: "", stopReason: "tool_use", toolCalls: [{ id: "d1", name: "delegate", input: { task: "Research something that cannot be reached at all." } }] },
       { fail: { status: 400, message: "bad request" } }, // the sub-agent's model call
       { reply: "The research failed; here is what I know without it." },
     ],
+    groq: [{ fail: { status: 400, message: "bad request" } }],
   });
   const r = await app.orchestrator.handle(app.orchestrator.createSession(), "research it");
   assert.equal(r.steps[0]!.ok, false);
@@ -196,9 +207,9 @@ test("delegate: a sub-agent that fails is a tool error the main agent can recove
 
 test("team: specialists work on parts at the same time with read-only tools, and a checker joins their reports (ADR-0068)", async () => {
   const send: Tool<{ to: string }> = { name: "send_it", description: "Send.", risk: "consequential", input: z.object({ to: z.string() }).strict(), run: async () => "sent" };
-  const { app, anthropic } = testApp(
+  const { app, gemini } = testApp(
     {
-      anthropic: [
+      gemini: [
         { reply: "", stopReason: "tool_use", toolCalls: [{ id: "t1", name: "team", input: { goal: "Should Saunders sell bamboo sheets to NJ stores?", parts: [{ role: "researcher", task: "Find wholesale prices of bamboo sheets in the US." }, { role: "critic", task: "List the risks of selling bamboo sheets wholesale." }] } }] },
         { reply: "REPORT-ONE: prices are $20-$35 a set (source: example.com)." },
         { reply: "REPORT-TWO: returns and fake 'bamboo' labels are the risks." },
@@ -216,10 +227,10 @@ test("team: specialists work on parts at the same time with read-only tools, and
   assert.match(out, /CHECKED: worth a small trial/);
   assert.match(out, /REPORT-ONE/);
   assert.match(out, /REPORT-TWO/);
-  const systems = anthropic.calls.slice(1, 4).map((c) => c.system);
-  assert.ok(systems.some((s) => /RESEARCHER/.test(s)) && systems.some((s) => /CRITIC/.test(s)) && /CHECKER/.test(anthropic.calls[3]!.system));
-  assert.match(anthropic.calls[3]!.messages[0]!.text, /REPORT-ONE[\s\S]*REPORT-TWO|REPORT-TWO[\s\S]*REPORT-ONE/, "the checker gets every report");
-  for (const call of anthropic.calls.slice(1, 4)) {
+  const systems = gemini.calls.slice(1, 4).map((c) => c.system);
+  assert.ok(systems.some((s) => /RESEARCHER/.test(s)) && systems.some((s) => /CRITIC/.test(s)) && /CHECKER/.test(gemini.calls[3]!.system));
+  assert.match(gemini.calls[3]!.messages[0]!.text, /REPORT-ONE[\s\S]*REPORT-TWO|REPORT-TWO[\s\S]*REPORT-ONE/, "the checker gets every report");
+  for (const call of gemini.calls.slice(1, 4)) {
     const names = (call.tools ?? []).map((t) => t.name);
     for (const forbidden of ["team", "delegate", "send_it", "remember"]) assert.ok(!names.includes(forbidden), forbidden);
   }

@@ -37,34 +37,34 @@ function fakeApi(batches: Array<Array<{ chat: number; text: string; from?: numbe
 }
 
 test("only allowed chats reach IMPEX; strangers are told their chat id", async () => {
-  const { app, anthropic } = testApp({ anthropic: [{ reply: "Hello Michael" }] });
+  const { app, gemini } = testApp({ gemini: [{ reply: "Hello Michael" }] });
   const { api, sent, signal } = fakeApi([[{ chat: STRANGER, text: "hi" }, { chat: ME, text: "hi" }]]);
   await runTelegramBot(app, { api, allowedChats: new Set([ME]), signal });
-  assert.equal(anthropic.calls.length, 1);
+  assert.equal(gemini.calls.length, 1);
   assert.match(sent.find((m) => m.chat === STRANGER)?.text ?? "", /private.*999/s);
   assert.equal(sent.find((m) => m.chat === ME)?.text, "Hello Michael");
 });
 
 test("a chat keeps one conversation across messages and restarts; /new starts over", async () => {
-  const first = testApp({ anthropic: [{ reply: "one" }, { reply: "two" }] });
+  const first = testApp({ gemini: [{ reply: "one" }, { reply: "two" }] });
   const a = fakeApi([[{ chat: ME, text: "a" }], [{ chat: ME, text: "b" }]]);
   await runTelegramBot(first.app, { api: a.api, allowedChats: new Set([ME]), signal: a.signal });
-  assert.deepEqual(first.anthropic.calls[1]?.messages.map((m) => m.text), ["a", "one", "b"]);
+  assert.deepEqual(first.gemini.calls[1]?.messages.map((m) => m.text), ["a", "one", "b"]);
 
-  const anthropic = new FakeProvider("anthropic", [{ reply: "three" }, { reply: "fresh" }]);
-  const second = createApp(first.app.config, { adapters: [anthropic], stderr: { write: () => true } });
+  const gemini = new FakeProvider("gemini", [{ reply: "three" }, { reply: "fresh" }]);
+  const second = createApp(first.app.config, { adapters: [gemini], stderr: { write: () => true } });
   const b = fakeApi([[{ chat: ME, text: "c" }], [{ chat: ME, text: "/new" }], [{ chat: ME, text: "d" }]]);
   await runTelegramBot(second, { api: b.api, allowedChats: new Set([ME]), signal: b.signal });
-  assert.deepEqual(anthropic.calls[0]?.messages.map((m) => m.text), ["a", "one", "b", "two", "c"]);
-  assert.deepEqual(anthropic.calls[1]?.messages.map((m) => m.text), ["d"]);
+  assert.deepEqual(gemini.calls[0]?.messages.map((m) => m.text), ["a", "one", "b", "two", "c"]);
+  assert.deepEqual(gemini.calls[1]?.messages.map((m) => m.text), ["d"]);
 });
 
 function appWithSendTool(steps: FakeStep[]) {
   let sentNotes = 0;
   const tool = { name: "send_note", description: "Send", risk: "consequential" as const, input: z.object({ to: z.string() }).strict(), run: async () => (sentNotes++, "sent") };
-  const anthropic = new FakeProvider("anthropic", steps);
-  const app = createApp(testConfig(), { adapters: [anthropic], extraTools: [tool], stderr: { write: () => true } });
-  return { app, anthropic, sentNotes: () => sentNotes };
+  const gemini = new FakeProvider("gemini", steps);
+  const app = createApp(testConfig(), { adapters: [gemini], extraTools: [tool], stderr: { write: () => true } });
+  return { app, gemini, sentNotes: () => sentNotes };
 }
 
 test("consequential actions ask in the chat; 'yes' approves", async () => {
@@ -90,7 +90,7 @@ test("anything but yes declines", async () => {
 });
 
 test("model failures are reported in the chat, not crashing the bot", async () => {
-  const { app } = testApp({ anthropic: [{ fail: { status: 401 } }], groq: [{ fail: { status: 401 } }] });
+  const { app } = testApp({ gemini: [{ fail: { status: 401 } }], groq: [{ fail: { status: 401 } }] });
   const { api, sent, signal } = fakeApi([[{ chat: ME, text: "hi" }]]);
   await runTelegramBot(app, { api, allowedChats: new Set([ME]), signal });
   assert.match(sent[0]?.text ?? "", /All model providers failed/);
@@ -145,11 +145,11 @@ test("a message sent before the approval question is never taken as the answer",
 
 test("allowlisted group chats only accept allowlisted senders", async () => {
   const GROUP = -100500;
-  const { app, anthropic } = testApp({ anthropic: [{ reply: "hi Michael" }] });
+  const { app, gemini } = testApp({ gemini: [{ reply: "hi Michael" }] });
   const { api, signal } = fakeApi([[{ chat: GROUP, from: 777, type: "group", text: "do things" }, { chat: GROUP, from: ME, type: "group", text: "hi" }]]);
   await runTelegramBot(app, { api, allowedChats: new Set([GROUP, ME]), signal });
-  assert.equal(anthropic.calls.length, 1);
-  assert.equal(anthropic.calls[0]?.messages.at(-1)?.text, "hi");
+  assert.equal(gemini.calls.length, 1);
+  assert.equal(gemini.calls[0]?.messages.at(-1)?.text, "hi");
 });
 
 test("a bad bot token stops the bot instead of retrying forever", async () => {
@@ -159,13 +159,13 @@ test("a bad bot token stops the bot instead of retrying forever", async () => {
 });
 
 test("a corrupt telegram.json does not stop the bot", async () => {
-  const { app, anthropic } = testApp({ anthropic: [{ reply: "fine" }] });
+  const { app, gemini } = testApp({ gemini: [{ reply: "fine" }] });
   const fs2 = await import("node:fs");
   const path2 = await import("node:path");
   fs2.writeFileSync(path2.join(app.config.dataDir, "telegram.json"), "{not json");
   const { api, sent, signal } = fakeApi([[{ chat: ME, text: "hi" }]]);
   await runTelegramBot(app, { api, allowedChats: new Set([ME]), signal });
-  assert.equal(anthropic.calls.length, 1);
+  assert.equal(gemini.calls.length, 1);
   assert.equal(sent.at(-1)?.text, "fine");
 });
 
@@ -202,7 +202,7 @@ test("due scheduled tasks run between polls; reminders go to the IMPEX app, not 
   for (const on of [false, true]) {
     if (on) process.env.IMPEX_SCHEDULE_TO_TELEGRAM = "on"; else delete process.env.IMPEX_SCHEDULE_TO_TELEGRAM;
     try {
-      const { app } = testApp({ anthropic: [{ reply: "Your digest." }] });
+      const { app } = testApp({ gemini: [{ reply: "Your digest." }] });
       app.schedule.add({ objective: "Morning digest", at: Date.now() - 1000, repeat: "daily" });
       const { api, sent, signal } = fakeApi([]);
       await runTelegramBot(app, { api, allowedChats: new Set([ME]), signal, scheduleEveryMs: 5 });
@@ -214,7 +214,7 @@ test("due scheduled tasks run between polls; reminders go to the IMPEX app, not 
 });
 
 test("several messages at once: a new request while one runs is answered alongside it, saying which message it answers", async () => {
-  const { app } = testApp({ anthropic: [{ delayMs: 120, then: { reply: "Long report done." } }, { reply: "It is 3 PM." }] });
+  const { app } = testApp({ gemini: [{ delayMs: 120, then: { reply: "Long report done." } }, { reply: "It is 3 PM." }] });
   const { api, sent, signal } = fakeApi([[{ chat: ME, text: "write me a long report" }], [{ chat: ME, text: "what time is it?" }]]);
   await runTelegramBot(app, { api, allowedChats: new Set([ME]), signal });
   const texts = sent.filter((m) => m.chat === ME).map((m) => m.text);
@@ -240,12 +240,12 @@ test("/screen and /browse show IMPEX's browser in Telegram", async () => {
 });
 
 test("a pasted API key is deleted from the chat and never reaches the model or the task log", async () => {
-  const { app, anthropic, dataDir } = testApp({ anthropic: [{ reply: "unused" }] });
+  const { app, gemini, dataDir } = testApp({ gemini: [{ reply: "unused" }] });
   const { api, sent, signal } = fakeApi([[{ chat: ME, text: "sk_IFSRabcdefghijklmnopqrstuv" }]]);
   const deleted: number[] = [];
   api.deleteMessage = async (_c, id) => void deleted.push(id);
   await runTelegramBot(app, { api, allowedChats: new Set([ME]), signal });
-  assert.equal(anthropic.calls.length, 0);
+  assert.equal(gemini.calls.length, 0);
   assert.deepEqual(deleted, [1]);
   assert.match(sent[0]!.text, /looks like an API key.*deleted it.*\/key <name> <key>/s);
   const logs = fs.readdirSync(dataDir).filter((f) => f.endsWith(".jsonl")).map((f) => fs.readFileSync(path.join(dataDir, f), "utf8")).join("");

@@ -3,7 +3,7 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
 const OUT = new Set(["hit", "click", "menu", "drag-start", "drag-end", "ask", "answered", "bubble-closed", "open-chat"]);
-const IN = new Set(["state", "look", "bubble", "answer"]);
+const IN = new Set(["state", "bubble", "answer"]);
 
 contextBridge.exposeInMainWorld("pet", {
   send: (channel, data) => { if (OUT.has(channel)) ipcRenderer.send(channel, data); },

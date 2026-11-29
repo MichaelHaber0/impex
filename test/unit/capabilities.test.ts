@@ -8,7 +8,7 @@ const facts = (over: Partial<CapabilityFacts["has"]> = {}): CapabilityFacts => (
   groups: [{ name: "data", description: "tables: CSV, Excel and JSON files", tools: 2 }, { name: "browser", description: "control a real Chrome browser", tools: 32 }],
   tools: 140,
   connections: [{ name: "brevo", status: "connected" }, { name: "canva", status: "sign_in" }],
-  has: { gmail: true, telegram: true, whatsapp: false, sms: false, claude: true, groq: true, openai: false, elevenlabs: false, calendarFeed: false, pcControl: false, browser: true, selfEdit: true, publicServer: true, publishing: true, ...over },
+  has: { gmail: true, telegram: true, sms: false, groq: true, openai: false, elevenlabs: false, calendarFeed: false, pcControl: false, browser: true, selfEdit: true, publicServer: true, publishing: true, ...over },
 });
 
 test("the overview: groups, connections, sign-ins waiting, and only what is missing", () => {

@@ -51,11 +51,11 @@ test("promptBlock frames lessons as notes; empty when there are none", () => {
 });
 
 test("the app shows lessons to the model and /lessons lists them", async () => {
-  const { app, anthropic } = testApp({ anthropic: [{ reply: "ok" }] });
+  const { app, gemini } = testApp({ gemini: [{ reply: "ok" }] });
   app.experience.add(task([fail403]));
   app.experience.add(task([fail403]));
   await app.orchestrator.handle(app.orchestrator.createSession(), "hi");
-  assert.match(anthropic.calls[0]?.system ?? "", /Lessons from past tasks/);
+  assert.match(gemini.calls[0]?.system ?? "", /Lessons from past tasks/);
   const { processLine } = await import("../../src/cli/commands.ts");
   const out: string[] = [];
   await processLine(app, { session: app.orchestrator.createSession() }, "/lessons", { out: (s) => void out.push(s), err: () => {} });

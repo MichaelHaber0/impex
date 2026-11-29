@@ -2,7 +2,7 @@ import { openImpexWindow } from "../desktop/launch.ts";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-// Shared start-up for the long-running entry points (agent, telegram, email, whatsapp, serve):
+// Shared start-up for the long-running entry points (agent, telegram, email, serve):
 // load config, build the app, work out which interfaces are configured, start them, stop on Ctrl+C.
 import { connectMcp, createApp, type App } from "../app.ts";
 import { loadEnvFile } from "../config/env-file.ts";
@@ -11,28 +11,24 @@ import { ConfigError, loadConfig } from "../config/index.ts";
 import { createEmailChannel, impexAddress } from "../email/channel.ts";
 import { desktopChannel } from "../notify/desktop.ts";
 import { createTelegramApi } from "../telegram/bot.ts";
-import { createWhatsAppApi } from "../whatsapp/whatsapp.ts";
 import { startAgent, type AgentParts } from "./agent-runner.ts";
 import { autonomyNote } from "./commands.ts";
 import { spawn } from "node:child_process";
 import { childEnv } from "../tools/builtin/pc.ts";
 import { syncMemory, syncTarget } from "./sync.ts";
-import { startWakeListener } from "../voice/wake.ts";
 import { startAutomations } from "../automations/index.ts";
-import { claudeAllowed, runClaude } from "../self/claude.ts";
 import { startBridge } from "../bridge.ts";
 import { SERVICE_RESTART_CODE, cleanEnv, installHelper, restartMode, startRelauncher, takeMarker, writeMarker } from "../self/restart.ts";
 import { createGuard } from "../self/guard.ts";
 import { wirePet } from "../pet/index.ts";
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
-export type InterfaceName = "telegram" | "email" | "whatsapp" | "http";
+export type InterfaceName = "telegram" | "email" | "http";
 type Parts = Omit<AgentParts, "signal" | "onError">;
 
 const SETUP: Record<InterfaceName, string> = {
   telegram: "TELEGRAM_BOT_TOKEN is not set. Create a bot with @BotFather and put its token in .env.",
   email: "Email could not start. Set GMAIL_CLIENT_ID and GMAIL_CLIENT_SECRET, run npm run gmail:auth, and add GMAIL_REFRESH_TOKEN to .env.",
-  whatsapp: "WhatsApp is not set up: set WHATSAPP_TOKEN, WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_APP_SECRET and WHATSAPP_VERIFY_TOKEN (see READ.md).",
   http: "IMPEX_API_TOKEN is not set. Put a long random value (24+ characters) in .env.",
 };
 
@@ -58,20 +54,6 @@ export async function collectParts(app: App, signal: AbortSignal, warn: (line: s
     } catch (e) {
       warn(`Email not started: ${app.logger.redact(e instanceof Error ? e.message : String(e))}`);
     }
-  }
-
-  const wa = config.secrets.whatsapp;
-  if (wa) {
-    if (config.whatsapp.numbers.length === 0) warn("IMPEX_WHATSAPP_NUMBERS is empty: every WhatsApp message will be ignored.");
-    parts.whatsapp = {
-      api: createWhatsAppApi({ token: wa.token, phoneNumberId: wa.phoneNumberId, version: config.whatsapp.version }),
-      appSecret: wa.appSecret, verifyToken: wa.verifyToken, phoneNumberId: wa.phoneNumberId,
-      allowed: new Set(config.whatsapp.numbers), port: config.whatsapp.port, host: config.whatsapp.host,
-    };
-    notes.push(
-      `WhatsApp: expose the webhook with a public HTTPS tunnel (e.g. cloudflared tunnel --url http://127.0.0.1:${config.whatsapp.port}) ` +
-        "and register <tunnel URL>/whatsapp/webhook in the Meta app.",
-    );
   }
 
   if (config.secrets.apiToken) {
@@ -145,51 +127,8 @@ function startTunnel(a: App, port: number): void {
   a.onClose(() => child.kill());
 }
 
-/** The offline wake word (ADR-0038): runs while "Listen for my name" is on; opens the window when it is closed. */
-/** Seconds since the last keyboard or mouse input on this PC. */
-async function pcIdleSeconds(): Promise<number> {
-  const { powershell } = await import("../tools/builtin/pc.ts");
-  const r = await powershell(`Add-Type -Name I -Namespace Idle -MemberDefinition '[StructLayout(LayoutKind.Sequential)] public struct L { public uint s; public uint t; } [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref L l);'; $l = New-Object Idle.I+L; $l.s = 8; [void][Idle.I]::GetLastInputInfo([ref]$l); [int](([Environment]::TickCount - $l.t) / 1000)`, { signal: AbortSignal.timeout(8000), timeoutMs: 8000 });
-  const n = Number(r.stdout.trim());
-  return Number.isFinite(n) ? n : 0;
-}
-
-function wakeWord(a: App, port: number): void {
-  let listener: ReturnType<typeof startWakeListener> | undefined;
-  let heard = 0; // wakes that count: Michael was at the PC
-  const check = () => {
-    const on = a.settings.get().alwaysListen === true;
-    if (on && !listener) {
-      const words = a.settings.get().wakeWords ?? ["impex"];
-      listener = startWakeListener({
-        words: [...words, ...words.map((w) => `hey ${w}`), ...words.map((w) => `okay ${w}`)],
-        onWake: () => {
-          void pcIdleSeconds().then((idle) => {
-            if (idle > 600) return void a.logger.info("wake_word_ignored", { idle }); // away from the PC: the phone answers
-            heard++;
-            a.logger.info("wake_word", {});
-            if (!a.windowOpen()) openWindow(port, a.config.secrets.apiToken ?? "", true);
-          }).catch(() => { heard++; });
-        },
-        onError: (detail) => a.logger.warn("wake_listener_failed", { detail: detail.slice(0, 200) }),
-      });
-      wakeCount = () => heard;
-      wakeRunning = () => listener?.running() ?? false;
-    } else if (!on && listener) {
-      listener.stop();
-      listener = undefined;
-    }
-  };
-  check();
-  const t = setInterval(check, 3_000);
-  t.unref();
-  a.onClose(() => (clearInterval(t), listener?.stop()));
-}
-export let wakeCount = (): number => 0;
-export let wakeRunning = (): boolean => false;
-
-function openWindow(port: number, token: string, wake = false): void {
-  openImpexWindow(port, token, { wake }); // the IMPEX desktop app, or a browser window without Electron
+function openWindow(port: number, token: string): void {
+  openImpexWindow(port, token);
 }
 
 /** The whole unit suite once a night (03:30); a message only when it fails (ADR-0036). */
@@ -212,18 +151,6 @@ function nightlyTests(a: App): void {
       a.logger.info("nightly_tests", { code, fail });
       if (code !== 0) {
         const names = [...new Set(out.split("\n").filter((l) => /^\s*✖/.test(l) && !/failing tests:/.test(l)).map((l) => l.trim()))].slice(0, 8).join("\n");
-        // Where Claude Code is installed and signed in (the server), Claude fixes it right away (ADR-0054).
-        if (claudeAllowed()) {
-          void (async () => {
-            const details = out.slice(out.indexOf("failing tests:")).slice(0, 6000);
-            const r = await runClaude(root, `The nightly unit tests fail. Find the cause of each failure and fix it.\n\n${details}`, { dataDir: a.config.dataDir });
-            const again = await new Promise<number | null>((done) => { const c = spawn(process.execPath, ["--test", "--test-timeout=120000", "test/unit/**/*.test.ts"], { cwd: root, env: childEnv(), windowsHide: true }); c.on("close", done); c.on("error", () => done(1)); });
-            await a.notifier.notify(`My nightly self-test found ${fail ?? "some"} failing test(s), and Claude worked on it.\n\n${r.summary.slice(-1200)}\n\n${again === 0 ? "All tests pass now; restarting on the fix." : "Some tests still fail: say \"fix your failing tests\" and I'll try again."}`, { title: again === 0 ? "IMPEX fixed itself" : "IMPEX self-test still failing", kind: "alert" }).catch(() => {});
-            if (again === 0 && r.patch) setTimeout(() => a.restart("Restarted on Claude's nightly fix."), 5000).unref();
-            schedule();
-          })();
-          return;
-        }
         void a.notifier.notify(`My nightly self-test found ${fail ?? "some"} failing test(s):\n${names}\nSay "fix your failing tests" to have me look.`, { title: "IMPEX self-test failed", kind: "alert" }).catch(() => {});
       }
       schedule();
@@ -325,7 +252,7 @@ export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (
       onError: (name, e) => warn(`${name} stopped: ${a.logger.redact(e instanceof Error ? e.message : String(e))}`),
     });
     console.error(`IMPEX is running: ${running.join("; ")}.${autonomyNote(a)} Ctrl+C to stop.`);
-    const label: Record<InterfaceName, string> = { telegram: "Telegram", email: "Email", whatsapp: "WhatsApp", http: "HTTP API" };
+    const label: Record<InterfaceName, string> = { telegram: "Telegram", email: "Email", http: "HTTP API" };
     for (const n of all.notes) if (!only || n.startsWith(label[only])) console.error(n);
     if (a.self) wireSelfRestart(a, a.self, parts.http?.port, () => ac.abort());
     if (process.env.IMPEX_TUNNEL === "on" && parts.http) startTunnel(a, parts.http.port);
@@ -334,7 +261,6 @@ export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (
     // The PC keeps a tunnel open to the server, so texts to the server can reach this PC (ADR-0057).
     { const t = syncTarget(); if (process.platform === "win32" && t && parts.http && process.env.IMPEX_BRIDGE !== "off") startBridge(a, parts.http.port, t); }
     if (process.platform === "win32" && parts.http) {
-      wakeWord(a, parts.http.port);
       const port = parts.http.port, token = a.config.secrets.apiToken ?? "";
       try { wirePet(a, { platform: process.platform, port, token, openChat: () => openWindow(port, token) }); } catch { /* never in the way of starting */ }
     }

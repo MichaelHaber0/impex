@@ -55,13 +55,13 @@ test("get_datetime prints the local time as ISO with its offset", async () => {
 });
 
 test("a plain reminder is delivered verbatim with no model run; so is an old 'Remind Michael:' job", async () => {
-  const { app, anthropic } = testApp({ anthropic: [] });
+  const { app, gemini } = testApp({ gemini: [] });
   const s = createSchedule(file(), () => T0);
   s.add({ objective: "Remind Michael: Dribble a basketball.", message: "Dribble a basketball.", at: T0 - 1000, repeat: "none" });
   s.add({ objective: "Remind Michael: Carl", at: T0 - 1000, repeat: "none" });
   const delivered: string[] = [];
   await runDueJobs(app, s, { deliver: async (_j, text) => void delivered.push(text), signal: new AbortController().signal });
-  assert.equal(anthropic.calls.length, 0);
+  assert.equal(gemini.calls.length, 0);
   assert.deepEqual(delivered.sort(), ["Carl", "Dribble a basketball."]);
   assert.equal(s.list().length, 0);
   assert.equal(reminderText({ objective: "Remind Michael: x\nthen check the news" }), undefined, "a multi-line task still runs the model");
@@ -143,7 +143,7 @@ function api(batches: TgUpdate[][], failWith?: Error) {
 const msg = (update_id: number, message_id: number, text: string): TgUpdate => ({ update_id, message: { message_id, chat: { id: ME, type: "private" }, from: { id: ME }, text } });
 
 test("Telegram: a reply that is only a reaction reacts to Michael's message and sends no text", async () => {
-  const { app } = testApp({ anthropic: [{ reply: "*[react:👍]*" }, { reply: "Sure. [react:❤️]" }] });
+  const { app } = testApp({ gemini: [{ reply: "*[react:👍]*" }, { reply: "Sure. [react:❤️]" }] });
   const t = api([[msg(1, 41, "just thumbs up my message")], [msg(2, 42, "and a heart with words")]]);
   await runTelegramBot(app, { api: t.tg, allowedChats: new Set([ME]), signal: t.signal });
   assert.deepEqual(t.reactions, [[ME, 41, "👍"], [ME, 42, "❤️"]]);
@@ -151,17 +151,17 @@ test("Telegram: a reply that is only a reaction reacts to Michael's message and 
 });
 
 test("Telegram: Michael's reaction to a reply is told to IMPEX with his next message", async () => {
-  const { app, anthropic } = testApp({ anthropic: [{ reply: "Here is the plan." }, { reply: "Thanks!" }] });
+  const { app, gemini } = testApp({ gemini: [{ reply: "Here is the plan." }, { reply: "Thanks!" }] });
   const reaction: TgUpdate = { update_id: 2, message_reaction: { chat: { id: ME }, message_id: 501, user: { id: ME }, old_reaction: [], new_reaction: [{ type: "emoji", emoji: "👍" }] } };
   const stranger: TgUpdate = { update_id: 3, message_reaction: { chat: { id: ME }, message_id: 501, user: { id: 999 }, new_reaction: [{ type: "emoji", emoji: "👎" }] } };
   const t = api([[msg(1, 10, "plan my day")], [reaction, stranger], [msg(4, 11, "next")]]);
   await runTelegramBot(app, { api: t.tg, allowedChats: new Set([ME]), signal: t.signal });
-  const last = anthropic.calls[1]?.messages.at(-1)?.text ?? "";
+  const last = gemini.calls[1]?.messages.at(-1)?.text ?? "";
   assert.match(last, /^\[Michael reacted 👍 to: "Here is the plan\."\]\n\nnext$/);
 });
 
 test("Telegram: a Conflict from another bot copy is logged as telegram_conflict, told once, and backs off", async () => {
-  const { app, dataDir } = testApp({ anthropic: [] });
+  const { app, dataDir } = testApp({ gemini: [] });
   const told: string[] = [];
   app.notifier.addChannel({ name: "test", priority: 1, kind: "push", send: async (text) => void told.push(text) });
   const t = api([], new Error("Telegram getUpdates failed: Conflict: terminated by other getUpdates request; make sure that only one bot instance is running"));
@@ -174,7 +174,7 @@ test("Telegram: a Conflict from another bot copy is logged as telegram_conflict,
 });
 
 test("Telegram: a one-off reminder fires on time even while a long poll is waiting", async () => {
-  const { app } = testApp({ anthropic: [] });
+  const { app } = testApp({ gemini: [] });
   const seen: string[] = [];
   app.schedule.add({ objective: "Remind Michael: stretch", message: "stretch", at: Date.now() + 150, repeat: "none" });
   const ac = new AbortController();
@@ -204,7 +204,7 @@ test("a reminder asked for in Telegram remembers the chat; one asked for in the 
 });
 
 test("Telegram: reminders go to the IMPEX app, not Telegram, even one set from Telegram (Michael, 2026-11-26)", async () => {
-  const { app } = testApp({ anthropic: [] });
+  const { app } = testApp({ gemini: [] });
   app.schedule.add({ objective: "Remind Michael: call Carl", message: "Call Carl.", at: Date.now() + 50, repeat: "none", chatId: ME });
   app.schedule.add({ objective: "Remind Michael: plants", message: "Water the plants.", at: Date.now() + 50, repeat: "none" });
   const ac = new AbortController();

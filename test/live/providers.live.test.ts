@@ -1,24 +1,22 @@
 // Live tests against real provider APIs. Run with: npm run test:live
-// Each provider's tests skip when its key is not set. Total cost: about $0.01.
+// Each provider's tests skip when its key is not set.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { loadEnvFile } from "../../src/config/env-file.ts";
-import { AnthropicProvider } from "../../src/models/providers/anthropic.ts";
 import { GroqProvider } from "../../src/models/providers/groq.ts";
 import { createRouter } from "../../src/models/router.ts";
 import { createRegistry } from "../../src/models/registry.ts";
 import { createUsageTracker } from "../../src/models/usage.ts";
 import { createLogger } from "../../src/shared/logger.ts";
-import { findModel, DEFAULT_CLAUDE_MODEL, DEFAULT_GROQ_MODEL } from "../../src/models/catalog.ts";
+import { findModel, DEFAULT_GROQ_MODEL } from "../../src/models/catalog.ts";
 import { ModelError } from "../../src/models/errors.ts";
 import type { CatalogEntry, ProviderAdapter } from "../../src/models/types.ts";
 
 loadEnvFile(".env"); // shell variables take precedence
 
-const ANTHROPIC_KEY = process.env.ANTHROPIC_API_KEY?.trim();
 const GROQ_KEY = process.env.GROQ_API_KEY?.trim();
 
 function routerFor(adapter: ProviderAdapter, entry: CatalogEntry, secrets: string[]) {
@@ -42,23 +40,6 @@ export async function expectAuth(p: Promise<unknown>): Promise<void> {
   }
   assert.fail("expected an auth failure");
 }
-
-const claude = findModel("anthropic", DEFAULT_CLAUDE_MODEL)!;
-const noClaude = ANTHROPIC_KEY ? false : "ANTHROPIC_API_KEY not set";
-
-test("claude replies pong", { skip: noClaude }, async () => {
-  const { router, usageFile } = routerFor(new AnthropicProvider({ apiKey: ANTHROPIC_KEY!, effort: "low", timeoutMs: 60_000 }), claude, [ANTHROPIC_KEY!]);
-  const r = await router.complete(pong);
-  assert.match(r.text.toLowerCase(), /pong/);
-  assert.ok(r.tokens.input > 0 && r.tokens.output > 0);
-  assert.ok(r.costUsd > 0);
-  assert.equal(fs.readFileSync(usageFile, "utf8").trim().split("\n").length, 1);
-});
-
-test("invalid claude key -> AUTH (no key needed, nothing billed)", async () => {
-  const { router } = routerFor(new AnthropicProvider({ apiKey: "sk-ant-invalid-key", effort: "low", timeoutMs: 60_000 }), claude, []);
-  await expectAuth(router.complete(pong));
-});
 
 const groqModel = findModel("groq", DEFAULT_GROQ_MODEL)!;
 const noGroq = GROQ_KEY ? false : "GROQ_API_KEY not set";

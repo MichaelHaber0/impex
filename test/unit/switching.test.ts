@@ -104,20 +104,20 @@ test("router: the switching point is Michael's to set; at 100% a model is used u
 
 test("in the app: Michael is told once per task that the model switched, and the model list shows usage and who answers next", async () => {
   const step = (id: string): FakeStep => ({ reply: "", stopReason: "tool_use", toolCalls: [{ id, name: "get_datetime", input: {} }] });
-  const { app, anthropic, groq } = testApp({
-    anthropic: [{ ...step("1"), rate: { limits: { tpm: 30_000 }, left: { tpm: { remaining: 100, resetMs: 60_000 } } } }],
+  const { app, gemini, groq } = testApp({
+    gemini: [{ ...step("1"), rate: { limits: { tpm: 30_000 }, left: { tpm: { remaining: 100, resetMs: 60_000 } } } }],
     groq: [step("2"), { reply: "done" }],
   });
   const reply = await app.orchestrator.handle(app.orchestrator.createSession(), "what time is it");
   assert.equal(reply.text, "done");
-  assert.equal(anthropic.calls.length, 1);
+  assert.equal(gemini.calls.length, 1);
   assert.equal(groq.calls.length, 2);
   // Provider unavailable / switched notices are filtered per user preference
   assert.deepEqual(reply.notices, []);
   const rows = app.models();
-  assert.deepEqual(rows.slice(0, 2).map((m) => [m.model, m.saving, m.next]), [["claude-opus-5-5", true, false], ["openai/gpt-oss-120b", false, true]]);
+  assert.deepEqual(rows.slice(0, 2).map((m) => [m.model, m.saving, m.next]), [["gemini-2.5-flash", true, false], ["openai/gpt-oss-120b", false, true]]);
   const text = renderModels(rows, app.modelProviders());
-  assert.match(text, /1\. Claude claude-opus-5-5 \(paid\): ready.*used (99|100)% of its minute; being saved \(others have more room\)/);
+  assert.match(text, /1\. Gemini gemini-2\.5-flash: ready.*used (99|100)% of its minute; being saved \(others have more room\)/);
   assert.match(text, /2\. Groq openai\/gpt-oss-120b: ready.*answers next/);
   app.close();
 });
@@ -125,7 +125,7 @@ test("in the app: Michael is told once per task that the model switched, and the
 test("a model a provider starts offering is announced in the window; a provider Michael just added is not news", async () => {
   let ids = ["models/gemini-3.1-flash"];
   const fetchFn = (async () => json({ data: ids.map((id) => ({ id })) })) as typeof fetch;
-  const { app } = testApp({}, { GEMINI_API_KEY: "g-key-000000000000", IMPEX_KEYLESS: "off" }, { fetch: fetchFn });
+  const { app } = testApp({}, { GEMINI_API_KEY: "", IMPEX_KEYLESS: "off" }, { fetch: fetchFn });
   // testApp passes its own two adapters, so Gemini is switched on the way the Models page does it.
   assert.deepEqual(await app.addKey("gemini", "g-key-000000000000"), { ok: true, models: ["gemini-3.1-flash"] });
   await app.discoverModels();

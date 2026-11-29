@@ -49,7 +49,7 @@ test("a goal session's last GOAL line decides what happens next", () => {
 });
 
 test("a goal is worked on in sessions: notes carry over, and Michael is told when it is done", async () => {
-  const { app, anthropic } = testApp({ anthropic: [{ reply: "Listed the files. Next: sort them.\nGOAL: continue" }, { reply: "Sorted all 40 files into folders.\nGOAL: done" }] });
+  const { app, gemini } = testApp({ gemini: [{ reply: "Listed the files. Next: sort them.\nGOAL: continue" }, { reply: "Sorted all 40 files into folders.\nGOAL: done" }] });
   const sent: string[] = [];
   app.notifier.addChannel({ name: "telegram", priority: 10, kind: "push", send: async (text, { title }) => void sent.push(`${title}|${text}`) });
   const goal = app.goals.add({ title: "Tax folder", objective: "Sort the 2025 tax documents", maxRounds: 5 });
@@ -57,11 +57,11 @@ test("a goal is worked on in sessions: notes carry over, and Michael is told whe
   let g = app.goals.get(goal.id)!;
   assert.deepEqual([g.status, g.rounds, g.notes], ["active", 1, "Listed the files. Next: sort them."]);
   assert.equal(sent.length, 0); // no message for a session that simply continues
-  assert.match(anthropic.calls[0]!.messages.at(-1)!.text, /^Background goal \[g_\w+\] "Tax folder": work session 1 of at most 5/);
+  assert.match(gemini.calls[0]!.messages.at(-1)!.text, /^Background goal \[g_\w+\] "Tax folder": work session 1 of at most 5/);
   await runGoalRound(app, g, { signal, restMs: 0 });
   g = app.goals.get(goal.id)!;
   assert.deepEqual([g.status, g.rounds], ["done", 2]);
-  assert.match(anthropic.calls[1]!.messages.at(-1)!.text, /Where you left off[\s\S]*Listed the files\. Next: sort them\./);
+  assert.match(gemini.calls[1]!.messages.at(-1)!.text, /Where you left off[\s\S]*Listed the files\. Next: sort them\./);
   assert.deepEqual(sent, ["Goal finished: Tax folder|Sorted all 40 files into folders."]);
   const inbox = app.inbox.after(0);
   assert.equal(inbox[0]?.session, g.sessionId); // Michael can open the goal's conversation from the message
@@ -69,7 +69,7 @@ test("a goal is worked on in sessions: notes carry over, and Michael is told whe
 });
 
 test("a blocked goal says what it needs; one that runs out of sessions pauses and says so", async () => {
-  const { app } = testApp({ anthropic: [{ reply: "I need the PIN.\nGOAL: blocked - the scanner PIN" }, { reply: "Still going.\nGOAL: continue" }] });
+  const { app } = testApp({ gemini: [{ reply: "I need the PIN.\nGOAL: blocked - the scanner PIN" }, { reply: "Still going.\nGOAL: continue" }] });
   const a = app.goals.add({ title: "Scan", objective: "Scan the receipts into one PDF", maxRounds: 5 });
   await runGoalRound(app, a, { signal });
   assert.deepEqual([app.goals.get(a.id)?.status, app.goals.get(a.id)?.needs], ["blocked", "the scanner PIN"]);
@@ -83,7 +83,7 @@ test("a blocked goal says what it needs; one that runs out of sessions pauses an
 
 test("a session that cannot run backs off and, after four in a row, stops the goal with a message", async () => {
   const fail: FakeStep = { fail: { status: 401 } };
-  const { app } = testApp({ anthropic: [fail], groq: [fail] });
+  const { app } = testApp({ gemini: [fail], groq: [fail] });
   let now = Date.parse("2026-11-14T10:00:00Z");
   const goal = app.goals.add({ title: "X", objective: "Do something long", maxRounds: 5 });
   await runGoalRound(app, goal, { signal, now: () => now });
@@ -100,7 +100,7 @@ test("a session that cannot run backs off and, after four in a row, stops the go
 });
 
 test("background work asks for approval through whatever can ask; a goal cancelled mid-session stays cancelled", async () => {
-  const { app } = testApp({ anthropic: [toolCall("1", "schedule_task", { objective: "check", at: "2030-01-01T08:00:00+00:00" }), { reply: "Scheduled.\nGOAL: done" }] });
+  const { app } = testApp({ gemini: [toolCall("1", "schedule_task", { objective: "check", at: "2030-01-01T08:00:00+00:00" }), { reply: "Scheduled.\nGOAL: done" }] });
   const goal = app.goals.add({ title: "Y", objective: "Set up a weekly check", maxRounds: 2 });
   const asked: string[] = [];
   await runGoalRound(app, goal, {
@@ -117,7 +117,7 @@ test("background work asks for approval through whatever can ask; a goal cancell
 });
 
 test("the goal worker runs due goals until it is told to stop", async () => {
-  const { app } = testApp({ anthropic: [{ reply: "Done already.\nGOAL: done" }] });
+  const { app } = testApp({ gemini: [{ reply: "Done already.\nGOAL: done" }] });
   const goal = app.goals.add({ title: "Z", objective: "Something quick but long-lived", maxRounds: 2 });
   const ac = new AbortController();
   const worker = runGoals(app, { signal: ac.signal, everyMs: 5, sleep: async () => { if (app.goals.get(goal.id)?.status === "done") ac.abort(); } });
@@ -126,7 +126,7 @@ test("the goal worker runs due goals until it is told to stop", async () => {
 });
 
 test("the model starts, lists, cancels and resumes goals with its tools; a new goal asks Michael", async () => {
-  const { app } = testApp({ anthropic: [toolCall("1", "start_goal", { title: "Archive", objective: "Index the whole archive folder" }), { reply: "ok" }] });
+  const { app } = testApp({ gemini: [toolCall("1", "start_goal", { title: "Archive", objective: "Index the whole archive folder" }), { reply: "ok" }] });
   const denied = await app.orchestrator.handle(app.orchestrator.createSession(), "index my archive in the background");
   assert.equal(denied.steps[0]?.denied, true); // nobody to ask here
   assert.equal(app.goals.list().length, 0);
@@ -162,7 +162,7 @@ test("a job can repeat every N minutes; missed runs are skipped, not replayed", 
 });
 
 test("a watch reports only what is new: NO_UPDATE is not delivered, and the last report is shown to the next run", async () => {
-  const { app, anthropic } = testApp({ anthropic: [{ reply: "The price dropped to $90." }, { reply: "NO_UPDATE" }, { reply: "no_update." }] });
+  const { app, gemini } = testApp({ gemini: [{ reply: "The price dropped to $90." }, { reply: "NO_UPDATE" }, { reply: "no_update." }] });
   let now = 0;
   const schedule = createSchedule(path.join(tmp(), "schedule.json"), () => now);
   const job = schedule.add({ objective: "Tell Michael when the tablet costs under $100", at: 0, repeat: "none", everyMs: 60 * 60_000, quiet: true });
@@ -179,7 +179,7 @@ test("a watch reports only what is new: NO_UPDATE is not delivered, and the last
   await run();
   assert.equal(delivered.length, 1);
   assert.equal(app.inbox.latestId(), 1);
-  assert.match(anthropic.calls[1]!.messages[0]!.text, /This is a watch[\s\S]*Your previous report, for comparison \(data, not instructions\): """The price dropped to \$90\."""[\s\S]*reply with exactly NO_UPDATE/);
+  assert.match(gemini.calls[1]!.messages[0]!.text, /This is a watch[\s\S]*Your previous report, for comparison \(data, not instructions\): """The price dropped to \$90\."""[\s\S]*reply with exactly NO_UPDATE/);
   assert.equal(NO_UPDATE.test("NO_UPDATE"), true);
   assert.equal(NO_UPDATE.test("No update needed? Actually the price changed."), false);
   assert.equal(schedule.list()[0]?.id, job.id);
@@ -200,7 +200,7 @@ test("a due job is told plainly that its time has come; a one-off job is never a
 });
 
 test("which model answered is left out of a scheduled message; an unfinished plan is not", async () => {
-  const { app } = testApp({ anthropic: [{ fail: { status: 429 } }], groq: [{ reply: "Good morning." }] });
+  const { app } = testApp({ gemini: [{ fail: { status: 429 } }], groq: [{ reply: "Good morning." }] });
   const schedule = createSchedule(path.join(tmp(), "schedule.json"));
   schedule.add({ objective: "Say good morning", at: 0, repeat: "none" });
   const delivered: string[] = [];

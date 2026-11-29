@@ -1,8 +1,12 @@
 // The chat website and the API behind it (ADR-0026).
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import { z } from "zod";
 import { nextAt, startHttpServer } from "../../src/http/server.ts";
+import { createInbox } from "../../src/notify/inbox.ts";
+import { runDueJobs } from "../../src/scheduler/runner.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 import type { AppOverrides } from "../../src/app.ts";
 import { testApp } from "./helpers.ts";
@@ -10,7 +14,7 @@ import { testApp } from "./helpers.ts";
 const TOKEN = "t".repeat(32);
 const toolCall = (id: string, name: string, input: unknown): FakeStep => ({ reply: "", stopReason: "tool_use", toolCalls: [{ id, name, input }] });
 
-async function server(scripts: { anthropic?: FakeStep[]; groq?: FakeStep[] }, t: { after(fn: () => unknown): void }, env: Record<string, string> = {}, extra: AppOverrides = {}) {
+async function server(scripts: { gemini?: FakeStep[]; groq?: FakeStep[] }, t: { after(fn: () => unknown): void }, env: Record<string, string> = {}, extra: AppOverrides = {}) {
   const ta = testApp(scripts, env, extra);
   const srv = await startHttpServer(ta.app, { token: TOKEN, port: 0 });
   t.after(() => srv.close());
@@ -58,25 +62,95 @@ test("the address the server answers on is where a connection's sign-in comes ba
   assert.match(await res.text(), /Not connected[\s\S]*This sign-in link has expired/);
 });
 
+test("the iPhone widget can read only reminders with a separate revocable key", async (t) => {
+  const now = Date.now();
+  let clock = now - 25 * 3_600_000;
+  const { app, base, dataDir, get, post, headers } = await server({}, t, {}, { now: () => clock });
+  const feed = "/v1/widget/reminders";
+  const pairing = "/v1/widget/pairing";
+  const markDone = "/v1/schedules/reminders/done";
+  const asWidget = (route: string, key: string, method = "GET") => fetch(base + route, { method, headers: { authorization: `Bearer ${key}` } });
+  const due = (hours: number) => now + hours * 3_600_000;
+  app.inbox.add({ kind: "result", title: "Scheduled: Remind Michael: Expired", text: "Expired" });
+  clock = now - 10 * 60_000;
+  const legacy = app.inbox.add({ kind: "result", title: "Scheduled: Remind Michael: Earlier", text: "Earlier" });
+  const other = app.inbox.add({ kind: "result", title: "Scheduled: Other work", text: "Exclude this" });
+  app.inbox.add({ kind: "message", title: "Scheduled: Remind Michael: A message", text: "Exclude this too" });
+  clock = now;
+  const first = due(1);
+  const second = due(2);
+  app.schedule.add({ objective: "Remind Michael: Send notes", at: second, repeat: "daily" });
+  app.schedule.add({ objective: "Generate a daily report", at: due(3), repeat: "daily" });
+  app.schedule.add({ objective: "Remind Michael: Call home", message: "Call home", at: first, repeat: "none" });
+  const oneOff = app.schedule.add({ objective: "Custom objective", message: "Recently sent", at: now - 1, repeat: "none" });
+  assert.equal(await runDueJobs(app, app.schedule, { signal: new AbortController().signal, async deliver() {} }), 1);
+  assert.equal(app.schedule.list().some((job) => job.id === oneOff.id), false);
+  const delivered = app.inbox.after(0).at(-1)!;
+  assert.equal(delivered.reminder, true);
+
+  assert.equal((await fetch(base + "/iphone-widget")).status, 200);
+  const script = await fetch(base + "/iphone-widget.script.js");
+  assert.match(await script.text(), /Script\.setWidget/);
+  assert.equal((await fetch(base + feed)).status, 401);
+  assert.equal((await get(feed)).status, 401);
+  assert.deepEqual((await get(pairing)).data, { paired: false });
+  const created = await post(pairing, {});
+  assert.equal(created.status, 200);
+  assert.match(created.data.key, /^impex_widget_[\w-]{43}$/);
+  assert.match(await readFile(path.join(dataDir, "reminders-widget.key"), "utf8"), /^[a-f0-9]{64}$/);
+  const response = await asWidget(feed, created.data.key);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await response.json(), { total: 4, reminders: [
+    { text: "Call home", due: new Date(first).toISOString() },
+    { text: "Send notes", due: new Date(second).toISOString() },
+    { text: "Recently sent", due: new Date(now).toISOString(), sent: true },
+    { text: "Earlier", due: legacy.ts, sent: true },
+  ] });
+  assert.equal((await asWidget(feed, created.data.key, "POST")).status, 405);
+  assert.equal((await asWidget("/v1/schedules", created.data.key)).status, 401);
+  assert.equal((await asWidget(pairing, created.data.key, "POST")).status, 401);
+  assert.equal((await asWidget(markDone, created.data.key, "POST")).status, 401);
+  assert.deepEqual((await get("/v1/schedules")).data.sentReminders.map((reminder: { id: number }) => reminder.id), [delivered.id, legacy.id]);
+  assert.equal((await post(markDone, { id: other.id })).status, 404);
+  assert.equal((await post(markDone, { id: delivered.id })).status, 200);
+  assert.equal((await post(markDone, { id: delivered.id })).status, 200);
+  assert.equal((await post(markDone, { id: legacy.id })).status, 200);
+  assert.deepEqual((await get("/v1/schedules")).data.sentReminders, []);
+  assert.deepEqual(await (await asWidget(feed, created.data.key)).json(), { total: 2, reminders: [
+    { text: "Call home", due: new Date(first).toISOString() },
+    { text: "Send notes", due: new Date(second).toISOString() },
+  ] });
+  const persisted = createInbox(path.join(dataDir, "inbox.json")).after(delivered.id - 1)[0];
+  assert.equal(persisted?.reminderDone, true);
+  assert.equal(persisted?.text, "Recently sent");
+
+  const replacement = await post(pairing, {});
+  assert.equal((await asWidget(feed, created.data.key)).status, 401);
+  assert.equal((await asWidget(feed, replacement.data.key)).status, 200);
+  assert.equal((await fetch(base + pairing, { method: "DELETE", headers })).status, 200);
+  assert.equal((await asWidget(feed, replacement.data.key)).status, 401);
+});
+
 test("state: what the window shows about IMPEX, and it marks the window as open", async (t) => {
   const { get, app } = await server({}, t, { IMPEX_SELF_IMPROVE: "on" });
   assert.equal(app.windowOpen(), false);
   const { status, data } = await get("/v1/state");
   assert.equal(status, 200);
   assert.equal(app.windowOpen(), true);
-  assert.deepEqual(data.providers.map((p: { name: string }) => p.name), ["Claude", "Groq"]);
+  assert.deepEqual(data.providers.map((p: { name: string }) => p.name), ["Gemini", "Groq"]);
   assert.equal(data.autonomy, "ask");
   assert.deepEqual(data.voice, { transcribe: true, speech: "groq", problem: null, chunk: 200 });
   assert.equal(data.vision, true);
   assert.equal(data.counts.skills, 31);
   assert.ok(data.counts.lessons > 10);
-  assert.match(data.report, /^Providers: Claude ok/);
+  assert.match(data.report, /^Providers: Gemini ok/);
   assert.equal(JSON.stringify(data).includes("SECRET"), false);
 });
 
 test("a streamed message reports the plan and each step as it happens, then the reply", async (t) => {
   const { base, headers } = await server({
-    anthropic: [
+    gemini: [
       toolCall("1", "update_plan", { goal: "Know the time", steps: [{ title: "Look at the clock", status: "in_progress" }] }),
       toolCall("2", "get_datetime", {}),
       { reply: "It is **noon**." },
@@ -94,7 +168,7 @@ test("a streamed message reports the plan and each step as it happens, then the 
 });
 
 test("a streamed failure arrives as an error event, not a broken connection", async (t) => {
-  const { base, headers } = await server({ anthropic: [{ fail: { status: 401 } }], groq: [{ fail: { status: 401 } }] }, t);
+  const { base, headers } = await server({ gemini: [{ fail: { status: 401 } }], groq: [{ fail: { status: 401 } }] }, t);
   const res = await fetch(`${base}/v1/messages`, { method: "POST", headers, body: JSON.stringify({ text: "hi", stream: true }) });
   assert.equal(res.status, 200);
   const last = JSON.parse((await res.text()).trim().split("\n").at(-1)!) as { type: string; kind: string; attempts: unknown[] };
@@ -103,24 +177,24 @@ test("a streamed failure arrives as an error event, not a broken connection", as
 });
 
 test("a message may carry pictures (and only then be large); a spoken one is answered for the ear", async (t) => {
-  const { post, anthropic, base, headers } = await server({ anthropic: [{ reply: "A cat." }, { reply: "Sunny." }] }, t);
+  const { post, gemini, base, headers } = await server({ gemini: [{ reply: "A cat." }, { reply: "Sunny." }] }, t);
   const data = Buffer.alloc(90_000, 1).toString("base64");
   const withPicture = await post("/v1/messages", { text: "what is this?", images: [{ mediaType: "image/png", data }] });
   assert.equal(withPicture.status, 200);
-  assert.equal(anthropic.calls[0]!.messages[0]!.images?.[0]?.data.length, data.length);
+  assert.equal(gemini.calls[0]!.messages[0]!.images?.[0]?.data.length, data.length);
   assert.equal((await post("/v1/messages", { text: "x", images: [{ mediaType: "image/bmp", data }] })).status, 400);
   const big = await fetch(`${base}/v1/messages`, { method: "POST", headers, body: JSON.stringify({ text: "x", pad: "y".repeat(70_000) }) });
   assert.equal(big.status, 413);
   await post("/v1/messages", { text: "what is the weather?", spoken: true });
-  assert.match(anthropic.calls[1]!.system, /every word you write is spoken/);
-  assert.equal(anthropic.calls[0]!.system.includes("read aloud"), false);
+  assert.match(gemini.calls[1]!.system, /every word you write is spoken/);
+  assert.equal(gemini.calls[0]!.system.includes("read aloud"), false);
 });
 
 test("approvals: allow once, always for a tool, or everything in the task", async (t) => {
   const ask = { name: "poke", description: "Poke", risk: "consequential" as const, input: z.object({ n: z.number() }).strict(), run: async () => "poked" };
   const prod = { ...ask, name: "prod" };
   const { post, get, app } = await server(
-    { anthropic: [toolCall("1", "poke", { n: 1 }), toolCall("2", "poke", { n: 2 }), toolCall("3", "prod", { n: 3 }), toolCall("4", "prod", { n: 4 }), { reply: "Done." }] },
+    { gemini: [toolCall("1", "poke", { n: 1 }), toolCall("2", "poke", { n: 2 }), toolCall("3", "prod", { n: 3 }), toolCall("4", "prod", { n: 4 }), { reply: "Done." }] },
     t, {}, { extraTools: [ask, prod] },
   );
   const reply = post("/v1/messages", { text: "poke it", interactive: true });
@@ -157,7 +231,7 @@ test("the inbox hands a window what IMPEX said on its own since the last message
 });
 
 test("conversations can be listed and reopened: what was said, without tool traffic", async (t) => {
-  const { post, get } = await server({ anthropic: [toolCall("1", "get_datetime", {}), { reply: "It is noon." }] }, t);
+  const { post, get } = await server({ gemini: [toolCall("1", "get_datetime", {}), { reply: "It is noon." }] }, t);
   const sent = await post("/v1/messages", { text: "what time is it?" });
   const list = await get("/v1/sessions");
   assert.deepEqual(list.data.sessions.map((s: { id: string; title: string }) => [s.id, s.title]), [[sent.data.session, "what time is it?"]]);
@@ -210,7 +284,7 @@ test("overview and manage: Michael's own changes from the window need no model a
 });
 
 test("settings: the autonomy switch in the window takes effect on the next task and is written down", async (t) => {
-  const { get, post, app, dataDir } = await server({ anthropic: [toolCall("1", "schedule_task", { objective: "say hi", at: "2030-01-01T08:00:00+00:00" }), { reply: "Scheduled." }] }, t);
+  const { get, post, app, dataDir } = await server({ gemini: [toolCall("1", "schedule_task", { objective: "say hi", at: "2030-01-01T08:00:00+00:00" }), { reply: "Scheduled." }] }, t);
   assert.deepEqual((await get("/v1/settings")).data, { settings: {}, autonomy: "ask", levels: ["ask", "auto", "full"] });
   assert.equal((await post("/v1/settings", { autonomy: "everything" })).status, 400);
   assert.equal((await post("/v1/settings", [1, 2])).status, 400);
@@ -274,7 +348,7 @@ test("models: the window sees the rotation and can add a free provider's key, wh
   }) as typeof fetch;
   const { get, post, dataDir } = await server({}, t, {}, { fetch: fetchFn });
   const before = (await get("/v1/models")).data;
-  assert.deepEqual(before.models.map((m: { model: string; state: string }) => [m.model, m.state]), [["claude-opus-5-5", "ready"], ["openai/gpt-oss-120b", "ready"], ["qwen/qwen3.8-27b", "ready"], ["openai/gpt-oss-20b", "ready"]]);
+  assert.deepEqual(before.models.map((m: { model: string; state: string }) => [m.model, m.state]), [["gemini-2.5-flash", "ready"], ["openai/gpt-oss-120b", "ready"], ["qwen/qwen3.8-27b", "ready"], ["openai/gpt-oss-20b", "ready"]]);
   assert.equal(before.maxWaitMin, 15);
   assert.equal(before.providers.find((p: { id: string }) => p.id === "cerebras").on, false);
   assert.equal(before.providers.find((p: { id: string }) => p.id === "ovh").keyless, true);
@@ -287,7 +361,7 @@ test("models: the window sees the rotation and can add a free provider's key, wh
   const after = (await get("/v1/models")).data;
   assert.equal(after.providers.find((p: { id: string }) => p.id === "cerebras").on, true);
   // Cerebras comes before Groq in the default order.
-  assert.deepEqual(after.models.slice(0, 4).map((m: { provider: string }) => m.provider), ["anthropic", "cerebras", "cerebras", "groq"]);
+  assert.deepEqual(after.models.slice(0, 4).map((m: { provider: string }) => m.provider), ["gemini", "cerebras", "cerebras", "groq"]);
   assert.equal(JSON.stringify(after).includes("csk-good-key"), false);
   assert.equal(JSON.stringify((await get("/v1/state")).data).includes("csk-good-key"), false);
   const fs = await import("node:fs");

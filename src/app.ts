@@ -4,11 +4,10 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Config, Effort } from "./config/index.ts";
 import { createSettings, type SettingsStore } from "./config/settings.ts";
-import { AUTO, autoTier, findModel, freeModels } from "./models/catalog.ts";
-import { AnthropicProvider } from "./models/providers/anthropic.ts";
+import { findModel, freeModels } from "./models/catalog.ts";
 import { GROQ_EFFORT, GroqProvider } from "./models/providers/groq.ts";
 import { OpenAiCompatProvider } from "./models/providers/openai-compat.ts";
-import { FREE_PROVIDERS, GROQ_BASE_URL, KEY_NAMES, freeProvider, groqChatModels, listModelRecords, pickModels, strength, type FreeProviderId } from "./models/free-providers.ts";
+import { FREE_PROVIDERS, GROQ_BASE_URL, KEY_NAMES, freeProvider, groqChatModels, isClaudeModel, listModelRecords, pickModels, strength, type FreeProviderId } from "./models/free-providers.ts";
 import { createLedger, type Ledger, type Limits } from "./models/limits.ts";
 import { storeKey } from "./config/keys.ts";
 import { MODELS_DESCRIPTION, MODELS_GRANTED, MODELS_GROUP, modelTools } from "./models/tools.ts";
@@ -82,12 +81,12 @@ import { createSmsChannel } from "./notify/sms.ts";
 import { createNtfyChannel } from "./notify/ntfy.ts";
 import { createWebPush, type WebPush } from "./notify/webpush.ts";
 import { createPrompts, promptTool, type Prompts } from "./notify/prompts.ts";
-import { claudeAllowed, claudeFixTool, tellClaudeTool } from "./self/claude.ts";
 import { createLists, listTools, type ListStore } from "./memory/lists.ts";
 import { BRIDGE_PORT, OWN_CODE_REFUSAL, editsOwnCode, pcBridgeTool, serverShellTool } from "./bridge.ts";
 import { NOTIFY_TOOL, notifyTools } from "./notify/tools.ts";
 import { createVoice, type Voice } from "./voice/voice.ts";
 import { createConnections, type Connections } from "./connections/manager.ts";
+import { createConnectionSetup, isGoogle, type ConnectionSetup } from "./connections/setup.ts";
 import { CONNECTIONS_DESCRIPTION, CONNECTIONS_GRANTED, CONNECTIONS_GROUP, connectionTools } from "./connections/tools.ts";
 import type { Autonomy } from "./governor.ts";
 import type { CatalogEntry, ProviderAdapter, ProviderId } from "./models/types.ts";
@@ -126,7 +125,7 @@ export interface App {
   tools: ToolRegistry;
   /** Scripts IMPEX wrote for itself, when that is switched on. */
   customTools?: CustomTools;
-  /** The Claude model and effort the next call will use, and how much of today's budget is left. */
+  /** The default model effort and remaining daily budget. */
   modelPlan(): ModelPlan;
   grants: ReadonlySet<string>;
   readonly providers: ProviderId[];
@@ -173,6 +172,7 @@ export interface App {
   browser: InternalBrowser;
   /** Hosted services IMPEX is connected to (data/connections.json). */
   connections: Connections;
+  connectionSetup: ConnectionSetup;
   /** The local web server's address once it is listening (sign-ins come back to it), or undefined. */
   setLocalUrl(url: string | undefined): void;
   localUrl(): string | undefined;
@@ -244,12 +244,8 @@ export interface ProviderRow {
   models: string[];
 }
 
-/** What the next model call will use (ADR-0015). */
+/** Default model effort and remaining daily budget. */
 export interface ModelPlan {
-  /** true when IMPEX picks the Claude model by remaining credit (IMPEX_CLAUDE_MODEL=auto). */
-  auto: boolean;
-  /** undefined when only the free models are in use. */
-  model: string | undefined;
   effort: Effort;
   /** Share of today's budget still unspent, 0..1. */
   budgetLeft: number;
@@ -257,12 +253,9 @@ export interface ModelPlan {
 
 function realAdapters(config: Config): ProviderAdapter[] {
   const adapters: ProviderAdapter[] = [];
-  const { anthropicApiKey, groqApiKey, customApiKey } = config.secrets;
+  const { groqApiKey, customApiKey } = config.secrets;
   // The router passes the effort for each call; this is only the adapters' own default.
-  const effort: Effort = config.claude.effort === "auto" ? "low" : config.claude.effort;
-  if (anthropicApiKey) {
-    adapters.push(new AnthropicProvider({ apiKey: anthropicApiKey, effort, timeoutMs: config.timeoutMs }));
-  }
+  const effort: Effort = config.modelEffort;
   if (config.custom) {
     adapters.push(new OpenAiCompatProvider({ baseUrl: config.custom.baseUrl, maxHistoryChars: config.custom.historyChars, ...(customApiKey ? { apiKey: customApiKey } : {}) }));
   }
@@ -340,9 +333,9 @@ export function recentElsewhere(sessions: { list(n: number): Array<{ id: string;
 
 export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const secrets = [
-    config.secrets.anthropicApiKey, config.secrets.groqApiKey, config.secrets.apiToken, config.secrets.telegramToken,
+    config.secrets.groqApiKey, config.secrets.apiToken, config.secrets.telegramToken,
     config.secrets.gmailClient?.clientSecret, config.secrets.gmail?.refreshToken,
-    config.secrets.whatsapp?.token, config.secrets.whatsapp?.appSecret, config.secrets.whatsapp?.verifyToken,
+    config.secrets.retiredWhatsApp?.token, config.secrets.retiredWhatsApp?.appSecret, config.secrets.retiredWhatsApp?.verifyToken,
     config.secrets.customApiKey, config.secrets.openaiApiKey, config.secrets.twilio?.authToken, config.secrets.elevenLabsApiKey,
     ...config.freeProviders.map((p) => p.apiKey),
   ].filter((s): s is string => Boolean(s));
@@ -357,17 +350,12 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...(stderr ? { stderr } : {}),
   });
   const usage = createUsageTracker({ file: path.join(config.dataDir, "usage.jsonl"), logger, now });
-  const registry = createRegistry(overrides.adapters ?? realAdapters(config));
+  const registry = createRegistry((overrides.adapters ?? realAdapters(config)).filter((adapter) => adapter.id !== "anthropic"));
   if (config.custom) PROVIDER_NAMES.custom = config.custom.name;
-  const autoModel = config.claude.model === AUTO;
   function modelPlan(): ModelPlan {
-    const budgetLeft = Math.min(1, Math.max(0, 1 - usage.todaySpentUsd() / config.dailyBudgetUsd));
-    const tier = autoTier(budgetLeft);
     return {
-      auto: autoModel,
-      model: autoModel ? tier?.model : config.claude.model,
-      effort: config.claude.effort === "auto" ? (tier?.effort ?? "low") : config.claude.effort,
-      budgetLeft,
+      effort: config.modelEffort,
+      budgetLeft: Math.min(1, Math.max(0, 1 - usage.todaySpentUsd() / config.dailyBudgetUsd)),
     };
   }
   // How each model did on coding tasks (ADR-0036): +1 for a finished task whose checks passed, -1 for a failed one.
@@ -390,7 +378,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       return limits ? { limits } : undefined;
     },
   });
-  // Order: Claude, then the free providers in IMPEX_MODEL_ORDER. Each contributes every model it has for IMPEX
+  // Order: Configured providers in IMPEX_MODEL_ORDER. Each contributes every model it has for IMPEX
   // (each model has its own allowance), so one model at its limit is never the end of the road.
   let groqChain = [entry("groq", config.groq.model), ...freeModels("groq").filter((m) => m.id !== config.groq.model)];
   let groqKeyAdded: string | undefined;
@@ -404,12 +392,11 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     if (!p) return [];
     return (freeChosen.get(id) ?? []).map((model) => ({ provider: p.id, id: model, maxOutputTokens: p.maxOutputTokens, priceUsdPerMTok: FREE_PRICE, vision: p.vision || /(^|[-_/])(vl|vision)([-_.]|$)|omni|gemma-?[34]|llama-?4|pixtral|qwen.*vl|kimi-vl/i.test(model), ...(p.timeoutMs ? { timeoutMs: p.timeoutMs } : {}), pricesCheckedOn: "free tier" }));
   };
-  const afterClaude = (): CatalogEntry[] => config.modelOrder.flatMap((id) => (id === "groq" ? groqChain : id === "custom" ? custom : freeEntry(id)));
+  const modelCandidates = (): CatalogEntry[] => config.modelOrder.flatMap((id) => (id === "groq" ? groqChain : id === "custom" ? custom : freeEntry(id)));
   const router = createRouter({
     speedFile: path.join(config.dataDir, "model-speed.json"),
-    candidates: () => [entry("anthropic", modelPlan().model ?? "claude-haiku-5-5"), ...afterClaude()],
+    candidates: modelCandidates,
     effort: () => modelPlan().effort,
-    holdPaid: () => (autoModel && !modelPlan().model ? "saving the last of today's budget" : undefined),
     registry,
     usage,
     logger,
@@ -434,7 +421,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       const records = await listModelRecords(p.baseUrl, p.apiKey, overrides.fetch);
       const usable = meta.usable ?? ((m: Record<string, unknown>) => !Array.isArray(m.supported_parameters) || m.supported_parameters.includes("tools"));
       const ids = records.filter(usable).flatMap((m) => (typeof m.id === "string" ? [m.id] : typeof m.name === "string" ? [m.name] : []));
-      const best = pickModels(meta, ids);
+      const best = pickModels(meta, ids.filter((model) => !isClaudeModel(model)));
       if (best.length) freeChosen.set(p.id, best);
       logger.info("models_chosen", { provider: p.id, models: freeChosen.get(p.id) });
       return freeChosen.get(p.id);
@@ -472,7 +459,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     const apiKey = groqKeyAdded ?? config.secrets.groqApiKey;
     if (!apiKey || !registry.has("groq")) return;
     try {
-      const live = groqChatModels(await listModelRecords(GROQ_BASE_URL, apiKey, overrides.fetch));
+      const live = groqChatModels(await listModelRecords(GROQ_BASE_URL, apiKey, overrides.fetch)).filter((model) => !isClaudeModel(model.id));
       if (live.length === 0) return;
       const known = [entry("groq", config.groq.model), ...freeModels("groq").filter((m) => m.id !== config.groq.model)];
       const kept = known.filter((m) => live.some((l) => l.id === m.id));
@@ -484,7 +471,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       logger.warn("model_list_failed", { provider: "groq", detail: logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) });
     }
   }
-  const gmail = overrides.gmail ?? (config.secrets.gmail ? createGmailClient(config.secrets.gmail) : undefined);
+  const legacyGmail = overrides.gmail ?? (config.secrets.gmail ? createGmailClient(config.secrets.gmail) : undefined);
 
   // Runtime settings and the ways IMPEX reaches Michael by itself (ADR-0020).
   const settings = createSettings(path.join(config.dataDir, "settings.json"));
@@ -626,9 +613,24 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const grants: ReadonlySet<string> = new Set<string>(
     [
       ...MEMORY_TOOL_NAMES, ...SCHEDULE_GRANTED, ...GOALS_GRANTED, ...CONNECTIONS_GRANTED, ...MODELS_GRANTED, NOTIFY_TOOL, "learn_lesson", "forget_lesson",
-      "generate_image", "spotify", "ask_chatgpt", "ask_claude", "github_search", "github_read", "install_repo", "download_file", "ask_michael", "list_add", "list_done", "list_show", "list_clear", "pc_do", "server_shell", "google_calendar_delete", ...(pcOn ? PC_GRANTED : []), ...(hostOn ? CODE_GRANTED : []), ...(journal ? SELF_GRANTED : []), ...config.grants.add,
+      "generate_image", "spotify", "ask_chatgpt", "github_search", "github_read", "install_repo", "download_file", "ask_michael", "list_add", "list_done", "list_show", "list_clear", "pc_do", "server_shell", "google_calendar_delete", ...(pcOn ? PC_GRANTED : []), ...(hostOn ? CODE_GRANTED : []), ...(journal ? SELF_GRANTED : []), ...config.grants.add,
     ].filter((t) => !config.grants.remove.includes(t)),
   );
+  function googleTools(client: GmailClient, access = { gmail: true, driveRead: true, driveFile: true, calendar: true }) {
+    // Everyone IMPEX emails becomes a contact, with the last contact recorded (ADR-0077).
+    const mail = access.gmail ? emailTools(client, config.email.address ? { selfAddress: config.email.address } : {}).map((t) => t.name !== "email_send" ? t : {
+      ...t,
+      run: async (i: { to: string; cc?: string; subject: string }, ctx: Parameters<typeof t.run>[1]) => {
+        const out = await t.run(i, ctx);
+        try { recordEmail(contacts, [i.to, i.cc].filter(Boolean).join(", "), i.subject, config.email.address); } catch (e) { logger.warn("contact_record_failed", { detail: e instanceof Error ? e.message : String(e) }); }
+        return out;
+      },
+    }) : [];
+    const drive = driveTools((signal) => client.token(signal), { backupFile: path.join(config.dataDir, "vault.json"), ...(overrides.fetch ? { fetch: overrides.fetch } : {}) })
+      .filter((t) => t.name === "drive_vault_backup" ? access.driveFile : access.driveRead);
+    return [...mail, ...drive, ...(access.calendar ? googleCalendarTools((signal) => client.token(signal), overrides.fetch) : [])];
+  }
+  const legacyGoogleTools = legacyGmail ? googleTools(legacyGmail) : [];
   const tools = createToolRegistry([
     getDatetime, dateMath, calculate, getWeather, webSearch, fetchUrl, ...memoryTools(memory), ...contactTools(contacts), ...skillTools(skills), ...notifyTools(notifier),
     ...serviceScheduleTools(schedule, schedules), ...goalTools(goals, { maxRounds: config.goals.maxRounds }), ...worldTools(), ...lookupTools(path.resolve("workspace")),
@@ -639,17 +641,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...officeTools({ ...(hostOn ? { exec: hostShell, platform } : {}), ...(config.calendarIcs ? { calendarIcs: config.calendarIcs } : {}) }),
     ...libraryTools({ reposDir: path.resolve("workspace", "repos"), dataDir: config.dataDir, now }),
     ...(config.selfImprove ? insightTools(insights) : []),
-    // Everyone IMPEX emails becomes a contact, with the last contact recorded (ADR-0077).
-    ...(gmail ? emailTools(gmail, config.email.address ? { selfAddress: config.email.address } : {}).map((t) => t.name !== "email_send" ? t : {
-      ...t,
-      run: async (i: { to: string; cc?: string; subject: string }, ctx: Parameters<typeof t.run>[1]) => {
-        const out = await t.run(i, ctx);
-        try { recordEmail(contacts, [i.to, i.cc].filter(Boolean).join(", "), i.subject, config.email.address); } catch (e) { logger.warn("contact_record_failed", { detail: e instanceof Error ? e.message : String(e) }); }
-        return out;
-      },
-    }) : []),
-    ...(gmail ? driveTools((signal) => gmail.token(signal), { backupFile: path.join(config.dataDir, "vault.json"), ...(overrides.fetch ? { fetch: overrides.fetch } : {}) }) : []),
-    ...(gmail ? googleCalendarTools((signal) => gmail.token(signal)) : []),
+    ...legacyGoogleTools,
     ...(pcOn ? spotifyTools(overrides.pcExec ?? powershell) : []),
     ...githubTools({ reposDir: path.resolve("workspace", "repos"), getToken: () => vault.state() === "unlocked" ? vault.get("github-token") : undefined }), // private reads use a read-only token held in the encrypted vault
     cloudflarePagesTool({ workspace: path.resolve("workspace") }),
@@ -660,11 +652,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     // The server reaches Michael's PC through the bridge, and may run commands on itself (ADR-0057).
     ...(process.env.IMPEX_PC_TOKEN?.trim() ? [pcBridgeTool({ token: process.env.IMPEX_PC_TOKEN.trim(), ...(overrides.fetch ? { fetch: overrides.fetch } : {}) })] : []),
     ...(platform === "linux" && process.env.IMPEX_SERVER_CONTROL === "on" ? [serverShellTool()] : []),
-    ...(claudeAllowed() ? [claudeFixTool({ root: path.resolve(import.meta.dirname, ".."), dataDir: config.dataDir, restart: (note) => app.restart(note) })] : []),
-    tellClaudeTool({ root: path.resolve(import.meta.dirname, ".."), dataDir: config.dataDir, restart: (note) => app.restart(note), canRun: () => Boolean(claudeAllowed()) }),
     ...assistantTools({
       ...(config.secrets.openaiApiKey ? { openaiApiKey: config.secrets.openaiApiKey } : {}),
-      ...(config.secrets.anthropicApiKey ? { askClaude: async (question: string, signal: AbortSignal) => (await router.complete({ system: "You are Claude, asked a question by IMPEX, Michael's personal agent. Answer directly and well.", messages: [{ role: "user", text: question }], maxTokens: 4000, sessionId: "ask-claude", onlyProvider: "anthropic", signal })).text } : {}),
     }),
     ...pc, ...code, ...selfEdit, ...(customTools?.tools ?? []), ...(overrides.extraTools ?? []),
   ]);
@@ -696,13 +685,51 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     }));
   }
   tools.add([delegateTool({ router, tools, logger, tasksFile, limits: config.limits, maxTokens: config.maxTokens }), teamTool({ router, tools, logger, tasksFile, limits: config.limits, maxTokens: config.maxTokens }), ultracodeTool({ router, tools, logger, tasksFile, limits: config.limits, maxTokens: config.maxTokens })]);
-  const connections = createConnections({
-    file: path.join(config.dataDir, "connections.json"), tools, logger, now,
+  const hostedConnections = createConnections({
+    file: path.join(config.dataDir, "connections.json"), tools, logger, now, vault,
     redirectUri: () => (localUrl ? `${localUrl}/oauth/callback` : undefined),
     openUrl: overrides.openUrl ?? openInBrowser,
     ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
   });
-  tools.add(connectionTools(connections, overrides.fetch ? { fetch: overrides.fetch } : {}));
+  let activeGoogleTools = legacyGoogleTools;
+  let activeGoogleClient = legacyGmail;
+  const googleId = process.env.IMPEX_GOOGLE_CLIENT_ID?.trim();
+  const googleSecret = process.env.IMPEX_GOOGLE_CLIENT_SECRET?.trim();
+  function refreshGoogleTools() {
+    const account = connectionSetup.account();
+    const client = account?.client ?? legacyGmail;
+    if (client === activeGoogleClient) return;
+    tools.remove(activeGoogleTools.map((t) => t.name));
+    activeGoogleTools = account ? googleTools(account.client, account) : legacyGoogleTools;
+    activeGoogleClient = client;
+    tools.add(activeGoogleTools);
+  }
+  const connectionSetup: ConnectionSetup = createConnectionSetup({
+    vault, connections: hostedConnections, baseUrl: () => localUrl, now, fetch: overrides.fetch, refreshTools: refreshGoogleTools,
+    openWebsite: (url) => browser.act({ do: "go", to: url }),
+    ...(googleId && googleSecret ? { googleConfig: { clientId: googleId, clientSecret: googleSecret } } : {}),
+  });
+  const connections: Connections = {
+    ...hostedConnections,
+    list() {
+      const google = connectionSetup.googleView();
+      return [...(google ? [google] : []), ...hostedConnections.list()];
+    },
+    get(name) { return isGoogle(name) ? connectionSetup.googleView() ?? hostedConnections.get(name) : hostedConnections.get(name); },
+    async add(spec) {
+      if (isGoogle(spec.name) && !spec.url) {
+        const google = connectionSetup.googleView();
+        return google?.status === "connected" ? google : connectionSetup.request(spec);
+      }
+      return hostedConnections.add(spec);
+    },
+    async reconnect(name) {
+      if (name === "google" && !hostedConnections.get(name)) return connectionSetup.request({ name });
+      return hostedConnections.reconnect(name);
+    },
+    remove(name) { return (name === "google" && connectionSetup.removeGoogle()) || hostedConnections.remove(name); },
+  };
+  tools.add(connectionTools(connections, { fetch: overrides.fetch, setup: connectionSetup.request, canSetup: () => Boolean(localUrl) }));
 
   const experience = createExperience(tasksFile, (name) => tools.get(name) !== undefined);
   // A tool whose output is IMPEX's own (not third-party text): its error message may be shown to the reviewer.
@@ -795,6 +822,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       fs.writeFileSync(path.join(dir, `${id}-${now()}.json`), JSON.stringify({ id, messages: replaced }), "utf8");
     },
     onSessionUpdated: (s) => sessions.save(secrets.length ? (JSON.parse(logger.redact(JSON.stringify(s))) as typeof s) : s),
+    personality: () => { const s = settings.get(); return { responseLength: s.responseLength, friendliness: s.friendliness, customPersonality: s.customPersonality }; },
     ...(overrides.now ? { now: overrides.now } : {}),
   });
   // Counted so a restart can wait for the task that asked for it to finish its reply.
@@ -809,7 +837,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       }
     },
   };
-  logger.info("app_started", { providers: registry.ids(), claudeModel: config.claude.model, groqModel: config.groq.model });
+  logger.info("app_started", { providers: registry.ids(), groqModel: config.groq.model });
   const ownBrowser = overrides.browser ?? createInternalBrowser({ dataDir: config.dataDir, logger });
   // On the server, the Browser panel shows the PC's Chrome through the bridge while the PC is on.
   const pcToken = process.env.IMPEX_PC_TOKEN?.trim();
@@ -847,7 +875,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     secrets.push(key); // never in a log line or a reply
     if (providerId === "groq") {
       groqKeyAdded = key;
-      registry.add(new GroqProvider({ apiKey: key, reasoningEffort: GROQ_EFFORT[config.claude.effort === "auto" ? "low" : config.claude.effort], timeoutMs: config.timeoutMs, ...(overrides.fetch ? { fetch: overrides.fetch } : {}) }));
+      registry.add(new GroqProvider({ apiKey: key, reasoningEffort: GROQ_EFFORT[config.modelEffort], timeoutMs: config.timeoutMs, ...(overrides.fetch ? { fetch: overrides.fetch } : {}) }));
       if (config.discover) await discoverGroq();
       logger.info("provider_added", { provider: "groq" });
       return { ok: true, models: groqChain.map((m) => m.id) };
@@ -865,12 +893,19 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
 
   const app: App = {
     config, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, workflows, vault, tools, modelPlan, grants,
-    get providers() { return registry.ids(); }, inbox, notifier, prompts, lists, webPush, ...(gmail ? { googleToken: (signal?: AbortSignal) => gmail.token(signal) } : {}), approvals, askMichael, settings, autonomy, voice, browser, connections,
-    ...(gmail ? { gmail } : {}),
+    get providers() { return registry.ids(); }, inbox, notifier, prompts, lists, webPush, approvals, askMichael, settings, autonomy, voice, browser, connections, connectionSetup,
+    get gmail() {
+      const account = connectionSetup.account();
+      return account ? (account.gmail ? account.client : undefined) : legacyGmail;
+    },
+    get googleToken() {
+      const account = connectionSetup.account();
+      return account ? (account.calendar ? account.client.token : undefined) : legacyGmail ? (signal?: AbortSignal) => legacyGmail.token(signal) : undefined;
+    },
     ...(customTools ? { customTools } : {}),
     ledger,
     modelOf: (provider) =>
-      provider === "anthropic" ? (modelPlan().model ?? "") : provider === "groq" ? (groqChain[0]?.id ?? config.groq.model) : provider === "custom" ? (config.custom?.model ?? "") : (freeChosen.get(provider)?.[0] ?? ""),
+      provider === "groq" ? (groqChain[0]?.id ?? config.groq.model) : provider === "custom" ? (custom[0]?.id ?? "") : (freeChosen.get(provider)?.[0] ?? ""),
     async discoverModels() {
       if (!canDiscover) return [];
       const found: Array<{ provider: ProviderId; model: string }> = [];
@@ -898,7 +933,6 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     },
     modelProviders() {
       const rows: ProviderRow[] = [
-        { id: "anthropic", name: "Claude", on: registry.has("anthropic"), keyless: false, takesKey: false, keyUrl: "console.anthropic.com (paid)", free: "the strongest brain; paid per use, set in .env", models: registry.has("anthropic") ? [modelPlan().model ?? "resting (budget)"] : [] },
         { id: "groq", name: "Groq", on: registry.has("groq"), keyless: false, takesKey: true, keyUrl: "console.groq.com/keys", free: "free: fast open models, about 8,000 tokens a minute and 1,000 requests a day for each model", models: registry.has("groq") ? groqChain.map((m) => m.id) : [] },
       ];
       for (const p of FREE_PROVIDERS) {
@@ -914,6 +948,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     },
     async activateVaultKeys() {
       if (vault.state() !== "unlocked") return 0;
+      refreshGoogleTools();
       let activated = 0;
       for (const name of vault.list().filter((n) => n.startsWith("provider."))) {
         const provider = name.slice("provider.".length);
@@ -955,8 +990,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     tools: app.tools.specs().length,
     connections: app.connections.list().map((c) => ({ name: c.name, status: c.status })),
     has: {
-      gmail: Boolean(gmail), telegram: Boolean(config.secrets.telegramToken), whatsapp: Boolean(config.secrets.whatsapp), sms: Boolean(config.secrets.twilio),
-      claude: Boolean(config.secrets.anthropicApiKey), groq: Boolean(config.secrets.groqApiKey), openai: Boolean(config.secrets.openaiApiKey), elevenlabs: Boolean(config.secrets.elevenLabsApiKey),
+      gmail: Boolean(app.gmail), telegram: Boolean(config.secrets.telegramToken), sms: Boolean(config.secrets.twilio),
+      groq: Boolean(config.secrets.groqApiKey), openai: Boolean(config.secrets.openaiApiKey), elevenlabs: Boolean(config.secrets.elevenLabsApiKey),
       calendarFeed: Boolean(config.calendarIcs), pcControl: pcOn, browser: true, selfEdit: Boolean(journal),
       publicServer: Boolean(process.env.IMPEX_PUBLIC_URL?.trim()), publishing: Boolean(app.tools.get("site_publish")),
     },

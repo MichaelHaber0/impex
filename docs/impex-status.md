@@ -20,16 +20,14 @@ Kept up to date with every change. IMPEX reads this with `self_status`, together
   - email to mikejhaber+impex@gmail.com.
 
 ## Known issues and limits
-- **WhatsApp is banned.** Meta banned the WhatsApp Business number (error #131031, status BANNED). WhatsApp does not
-  work until Michael appeals in Meta Business Manager or sets up a new number. IMPEX never tries to get around the
-  ban.
+- **WhatsApp is retired.** IMPEX removed its integration for messages, calls, scheduled results and notifications. Meta marked the test account disabled. Michael can request a review in Meta Business Support Home.
 - **Canva and Higgsfield** connections wait for Michael to sign in again (Connections in the IMPEX window).
   Higgsfield also has no usable credits (free plan, 0.25 credits); do not buy credits.
 - **GitHub search** is limited to 60 searches an hour without a token. A GITHUB_TOKEN in .env, which Michael creates,
   raises that to 5,000.
 - **The server has little memory** (956 MB, Oracle's free E2.1.Micro). Ubuntu takes about 400 MB. IMPEX uses about 300 MB: itself plus the
   browser tool server about 180, Chrome (started blank) about 80, and the voice about 40. It leans on swap. Already trimmed (2026-11-21): the
-  WhatsApp call agent is off (IMPEX_WHATSAPP_CALLS=off), and the browser tool server runs from ~/impex-tools without an npx wrapper. The
+  the browser tool server runs from ~/impex-tools without an npx wrapper. The
   real fix is to move to Oracle's free Ampere A1 machine (up to 4 CPUs and 24 GB), which Michael creates in the Oracle console.
 - **Alexa:** the IMPEX Alexa skill still needs Michael's setup in Amazon's developer console.
 - **Dynamic Island** (iPhone) is not built: it needs a Mac and Apple's $99/year developer account.

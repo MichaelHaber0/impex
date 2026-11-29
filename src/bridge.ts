@@ -103,7 +103,7 @@ export function editsOwnCode(command: string): boolean {
 /** Why a shell command that edits IMPEX's own code is refused on the server, and the way to do it instead. */
 export const OWN_CODE_REFUSAL =
   "Shell commands do not change IMPEX's own code (src/, test/): unchecked edits broke the app twice. Use edit_code (or write_code), then self_check and self_restart: " +
-  "they work here on the server too, test the change and can undo it. Or ask Claude with claude_fix (or tell_claude). Reading the files with the shell is fine.";
+  "they work here on the server too, test the change and can undo it. Reading the files with the shell is fine.";
 
 export function serverShellTool(): Tool<any> {
   // Free models often send the arguments as a JSON string, or call the command "cmd"; both are read as meant.
@@ -124,7 +124,7 @@ export function serverShellTool(): Tool<any> {
   }).strict());
   return {
     name: "server_shell",
-    description: "Run a command on IMPEX's own cloud server (Ubuntu, always on): check its health, logs, disk, services, install tools. IMPEX lives in ~/impex. Never print or send secrets from .env. It does not edit IMPEX's own code (src/, test/): for that use edit_code, then self_check and self_restart (they work here too), or claude_fix / tell_claude (Claude makes, tests and restarts it).",
+    description: "Run a command on IMPEX's own cloud server (Ubuntu, always on): check its health, logs, disk, services, install tools. IMPEX lives in ~/impex. Never print or send secrets from .env. It does not edit IMPEX's own code (src/, test/): for that use edit_code, then self_check and self_restart (they work here too).",
     risk: "consequential",
     input,
     async run(i, ctx) {

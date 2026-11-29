@@ -67,7 +67,7 @@ test("small models get the tool list in short form: first sentences only, the gr
 });
 
 test("a request too large for one model goes to the next instead of failing the task", async () => {
-  const { app, groq } = testApp({ anthropic: [{ fail: { status: 413, message: "Request too large for model" } }], groq: [{ reply: "from the next model" }] });
+  const { app, groq } = testApp({ gemini: [{ fail: { status: 413, message: "Request too large for model" } }], groq: [{ reply: "from the next model" }] });
   const reply = await app.orchestrator.handle(app.orchestrator.createSession(), "hi");
   assert.equal(reply.text, "from the next model");
   assert.equal(groq.calls.length, 1);
@@ -85,15 +85,15 @@ test("a turn of read-only calls runs side by side; a turn that changes something
   const write: Tool<{ n: number }> = { ...slow, name: "poke", risk: "reversible" };
   const three: FakeStep = { reply: "", stopReason: "tool_use", toolCalls: [1, 2, 3].map((n) => ({ id: `c${n}`, name: "peek", input: { n } })) };
   const mixed: FakeStep = { reply: "", stopReason: "tool_use", toolCalls: [{ id: "d1", name: "peek", input: { n: 4 } }, { id: "d2", name: "poke", input: { n: 5 } }] };
-  const { app, anthropic } = testApp({ anthropic: [three, mixed, { reply: "done" }] }, { IMPEX_GRANTS: "poke" }, { extraTools: [slow, write] });
+  const { app, gemini } = testApp({ gemini: [three, mixed, { reply: "done" }] }, { IMPEX_GRANTS: "poke" }, { extraTools: [slow, write] });
   const reply = await app.orchestrator.handle(app.orchestrator.createSession(), "look at all three");
   assert.equal(peak, 3);
   assert.deepEqual(reply.steps.map((s) => [s.tool, s.ok]), [["peek", true], ["peek", true], ["peek", true], ["peek", true], ["poke", true]]);
-  const results = anthropic.calls[1]!.messages.filter((m) => m.role === "tool").map((m) => [m.toolCallId, m.text]);
+  const results = gemini.calls[1]!.messages.filter((m) => m.role === "tool").map((m) => [m.toolCallId, m.text]);
   assert.deepEqual(results, [["c1", "saw 1"], ["c2", "saw 2"], ["c3", "saw 3"]]); // recorded in the order asked
   peak = 0;
   running = 0;
-  const again = testApp({ anthropic: [mixed, { reply: "done" }] }, { IMPEX_GRANTS: "poke" }, { extraTools: [slow, write] });
+  const again = testApp({ gemini: [mixed, { reply: "done" }] }, { IMPEX_GRANTS: "poke" }, { extraTools: [slow, write] });
   await again.app.orchestrator.handle(again.app.orchestrator.createSession(), "look then poke");
   assert.equal(peak, 1);
 });
@@ -101,12 +101,12 @@ test("a turn of read-only calls runs side by side; a turn that changes something
 test("once a request is answered its raw tool results are cleared from what the model sees; the saved conversation is whole", async () => {
   const long = "page text ".repeat(300);
   const big: Tool<Record<string, never>> = { name: "read_page", description: "Read", risk: "read_only", input: z.object({}).strict(), run: async () => long };
-  const { app, anthropic } = testApp({ anthropic: [toolCall("1", "read_page", {}), { reply: "It says a lot." }, { reply: "As I said." }] }, {}, { extraTools: [big] });
+  const { app, gemini } = testApp({ gemini: [toolCall("1", "read_page", {}), { reply: "It says a lot." }, { reply: "As I said." }] }, {}, { extraTools: [big] });
   const session = app.orchestrator.createSession();
   await app.orchestrator.handle(session, "read the page");
-  assert.equal(anthropic.calls[1]!.messages.find((m) => m.role === "tool")!.text, long); // during the task: all of it
+  assert.equal(gemini.calls[1]!.messages.find((m) => m.role === "tool")!.text, long); // during the task: all of it
   await app.orchestrator.handle(session, "what did it say?");
-  const later = anthropic.calls[2]!.messages.find((m) => m.role === "tool")!.text;
+  const later = gemini.calls[2]!.messages.find((m) => m.role === "tool")!.text;
   assert.equal(later, `${long.slice(0, 400)}\n${CLEARED}`);
   assert.equal(session.messages.find((m) => m.role === "tool")!.text, long);
   const untouched: ChatMessage[] = [{ role: "user", text: "a" }, { role: "tool", text: long, toolCallId: "1" }];
@@ -147,17 +147,19 @@ test("free providers: a key switches one on, the best model is picked from the p
   assert.deepEqual(ids, ["a:free", "c"]); // a model that cannot call tools is no use to an agent
 });
 
-test("free providers answer in Michael's order after Claude, on the model found at start-up", async () => {
+test("free providers answer in Michael's configured order, on the model found at start-up", async () => {
   const gemini = new FakeProvider("gemini", [{ reply: "from gemini" }]);
   const { app } = testApp({}, { GEMINI_API_KEY: "g-key" }, {
-    adapters: [new FakeProvider("anthropic", [{ fail: { status: 402 } }]), gemini, new FakeProvider("groq", [])],
-    fetch: (async () => json({ data: [{ id: "models/gemini-3.1-flash" }, { id: "models/gemini-2.5-flash" }] })) as typeof fetch,
+    adapters: [gemini, new FakeProvider("groq", [])],
+    fetch: (async () => json({ data: [{ id: "models/gemini-3.1-flash" }, { id: "models/gemini-2.5-flash" }, { id: "anthropic/claude-opus-5-5" }] })) as typeof fetch,
   });
   assert.equal(app.modelOf("gemini"), "gemini-2.5-flash"); // until the list is read
   assert.deepEqual(await app.discoverModels(), [{ provider: "gemini", model: "gemini-3.1-flash" }]);
   const reply = await app.orchestrator.handle(app.orchestrator.createSession(), "hi");
   assert.deepEqual([reply.text, reply.provider, reply.model, reply.costUsd], ["from gemini", "gemini", "gemini-3.1-flash", 0]);
   assert.equal(gemini.calls[0]!.model.vision, true);
+  assert.ok(app.models().every((model) => !/claude/i.test(model.model)));
+  assert.ok(app.modelProviders().every((provider) => provider.id !== "anthropic"));
   // a list that cannot be read keeps the fallback and breaks nothing
   const down = testApp({}, { CEREBRAS_API_KEY: "c" }, { fetch: (async () => json({}, 500)) as typeof fetch });
   assert.deepEqual(await down.app.discoverModels(), []);
@@ -165,7 +167,7 @@ test("free providers answer in Michael's order after Claude, on the model found 
 });
 
 test("a scheduled run that already messaged Michael itself does not tell him twice", async () => {
-  const { app } = testApp({ anthropic: [toolCall("1", "notify_michael", { text: "Drink water." }), { reply: "Reminder sent." }] });
+  const { app } = testApp({ gemini: [toolCall("1", "notify_michael", { text: "Drink water." }), { reply: "Reminder sent." }] });
   const schedule = createSchedule(path.join(tmp(), "schedule.json"));
   schedule.add({ objective: "Tell Michael to drink water", at: 0, repeat: "none" });
   const delivered: string[] = [];
@@ -187,7 +189,6 @@ test("the window can ask for the desktop wallpaper it draws its glass over", asy
   const none = await startHttpServer(app, { token: "t".repeat(32), port: 0, wallpaper: path.join(tmp(), "missing") });
   t.after(() => none.close());
   assert.equal((await fetch(`http://127.0.0.1:${none.port}/v1/wallpaper`, { headers: { authorization: `Bearer ${"t".repeat(32)}` } })).status, 404);
-  const css = fs.readFileSync(new URL("../../src/http/web/app.css", import.meta.url), "utf8");
-  assert.match(css, /--accent: #f5d300/);
-  assert.match(css, /backdrop-filter: var\(--glass\)/);
+  const client = fs.readFileSync(new URL("../../src/http/web/app.js", import.meta.url), "utf8");
+  assert.match(client, /fetch\("\/v1\/wallpaper"/);
 });

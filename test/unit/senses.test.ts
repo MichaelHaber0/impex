@@ -77,7 +77,7 @@ test("speech: ElevenLabs when a voice is set, else Groq; a model whose terms are
 });
 
 test("Telegram: a voice note is transcribed, echoed so a mishearing shows, and answered like a typed message", async () => {
-  const { app } = testApp({ anthropic: [{ reply: "It will be sunny." }] }, {}, {
+  const { app } = testApp({ gemini: [{ reply: "It will be sunny." }] }, {}, {
     fetch: (async () => json({ text: "What is the weather tomorrow?" })) as typeof fetch,
   });
   const sent: string[] = [];
@@ -109,9 +109,9 @@ test("pictures go only to models that can see; the others are told a picture was
 
 test("the router sends a request with pictures to a model that sees first, and strips them for one that does not", async () => {
   const groq = new FakeProvider("groq", [{ reply: "I cannot see it." }]);
-  const { app } = testApp({ anthropic: [{ reply: "A cat." }] });
+  const { app } = testApp({ gemini: [{ reply: "A cat." }] });
   const first = await app.router.complete({ system: "s", messages: [{ role: "user", text: "what is this?", images: [PIC] }], maxTokens: 100, sessionId: "v" });
-  assert.equal(first.provider, "anthropic");
+  assert.equal(first.provider, "gemini");
   assert.equal(app.router.canSee(), true);
   // only a blind model available: it gets the note instead of the picture
   const blind = testApp({ groq: [{ reply: "I cannot see it." }] }, {}, { adapters: [groq] });
@@ -121,7 +121,7 @@ test("the router sends a request with pictures to a model that sees first, and s
   assert.match(groq.calls[0]!.messages[0]!.text, /cannot see images/);
 });
 
-test("Claude receives a picture as an image block, in a user turn and inside a tool result", async () => {
+test("Gemini receives a picture as an image block, in a user turn and inside a tool result", async () => {
   let sent: { messages: Array<{ role: string; content: unknown }> } | undefined;
   const provider = new AnthropicProvider({
     apiKey: "sk-ant-test", effort: "low", timeoutMs: 5000,
@@ -145,15 +145,15 @@ test("Claude receives a picture as an image block, in a user turn and inside a t
 });
 
 test("a picture Michael attaches is shown to the model for that task and never stored with the conversation", async () => {
-  const { app, anthropic } = testApp({ anthropic: [{ reply: "A receipt for 42 shekels." }, { reply: "As I said, 42." }] });
+  const { app, gemini } = testApp({ gemini: [{ reply: "A receipt for 42 shekels." }, { reply: "As I said, 42." }] });
   const session = app.orchestrator.createSession();
   await app.orchestrator.handle(session, "what does this say?", { images: [PIC] });
-  assert.deepEqual(anthropic.calls[0]!.messages[0]!.images, [PIC]);
+  assert.deepEqual(gemini.calls[0]!.messages[0]!.images, [PIC]);
   assert.equal(session.messages[0]!.images, undefined);
   assert.match(session.messages[0]!.text, /A picture was attached here at the time/);
   assert.equal(JSON.stringify(app.sessions.load(session.id)).includes(PIC.data), false);
   await app.orchestrator.handle(session, "how much again?");
-  assert.equal(anthropic.calls[1]!.messages.some((m) => m.images), false);
+  assert.equal(gemini.calls[1]!.messages.some((m) => m.images), false);
 });
 
 // ---- the third provider (ADR-0020)
@@ -232,18 +232,18 @@ test("the custom provider's failures carry what the router needs: status, wait t
   await assert.rejects(down.complete({ model: MODEL, system: "s", messages: [], maxTokens: 9, signal }), (e: unknown) => e instanceof ProviderFailure && e.transport === "connection");
 });
 
-test("with a custom provider configured it answers when Claude cannot, before the free Groq models", async () => {
+test("with a custom provider configured it answers when Gemini cannot, before the free Groq models", async () => {
   const custom = new FakeProvider("custom", [{ reply: "from the custom model" }]);
   const steps: FakeStep[] = [{ fail: { status: 402 } }];
-  const anthropic = new FakeProvider("anthropic", steps);
+  const gemini = new FakeProvider("gemini", steps);
   const groq = new FakeProvider("groq", []);
-  const { app } = testApp({}, { IMPEX_CUSTOM_BASE_URL: "https://llm.test/v1", IMPEX_CUSTOM_MODEL: "my-model", IMPEX_CUSTOM_NAME: "Gemini" }, { adapters: [anthropic, custom, groq] });
+  const { app } = testApp({}, { IMPEX_CUSTOM_BASE_URL: "https://llm.test/v1", IMPEX_CUSTOM_MODEL: "my-model", IMPEX_CUSTOM_NAME: "My endpoint" }, { adapters: [gemini, custom, groq] });
   const reply = await app.orchestrator.handle(app.orchestrator.createSession(), "hi");
   assert.equal(reply.text, "from the custom model");
   assert.deepEqual([reply.provider, reply.model, reply.costUsd], ["custom", "my-model", 0]);
   // Provider unavailable notices are filtered per user preference
   assert.deepEqual(reply.notices, []);
-  assert.deepEqual(app.providers, ["anthropic", "custom", "groq"]);
+  assert.deepEqual(app.providers, ["gemini", "custom", "groq"]);
 });
 
 // ---- the screen and the PC (ADR-0023)

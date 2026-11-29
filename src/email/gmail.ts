@@ -206,6 +206,8 @@ export function buildRawMessage(mail: OutgoingMail): string {
 export interface GmailOptions {
   fetch?: typeof globalThis.fetch;
   now?: () => number;
+  checkAccess?: () => void;
+  reauthorizeHint?: string;
 }
 
 export function createGmailClient(creds: GmailCredentials, opts: GmailOptions = {}): GmailClient {
@@ -219,6 +221,7 @@ export function createGmailClient(creds: GmailCredentials, opts: GmailOptions = 
   const why = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
   async function accessToken(signal?: AbortSignal): Promise<string> {
+    opts.checkAccess?.();
     if (cached && now() < cached.expiresAt) return cached.token;
     const form = new URLSearchParams({
       grant_type: "refresh_token", refresh_token: creds.refreshToken, client_id: creds.clientId, client_secret: creds.clientSecret,
@@ -232,9 +235,10 @@ export function createGmailClient(creds: GmailCredentials, opts: GmailOptions = 
       throw new Error(scrub(`Gmail sign-in request failed: ${why(e)}`));
     }
     const data = (await res.json().catch(() => ({}))) as { access_token?: string; expires_in?: number; error?: string; error_description?: string };
+    opts.checkAccess?.();
     if (!res.ok || !data.access_token) {
       const detail = `${data.error ?? `HTTP ${res.status}`}${data.error_description ? ` (${data.error_description})` : ""}`;
-      throw new Error(scrub(`Gmail sign-in failed: ${detail}. Run npm run gmail:auth again and update GMAIL_REFRESH_TOKEN in .env.`));
+      throw new Error(scrub(`Gmail sign-in failed: ${detail}. ${opts.reauthorizeHint ?? "Run npm run gmail:auth again and update GMAIL_REFRESH_TOKEN in .env."}`));
     }
     cached = { token: data.access_token, expiresAt: now() + (data.expires_in ?? 3600) * 1000 - 60_000 };
     return cached.token;

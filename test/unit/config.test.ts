@@ -14,8 +14,7 @@ function errorOf(fn: () => unknown): ConfigError {
 
 test("defaults applied", () => {
   const c = loadConfig({ GROQ_API_KEY: "gsk_x" });
-  assert.equal(c.claude.model, "auto");
-  assert.equal(c.claude.effort, "auto");
+  assert.equal(c.modelEffort, "low");
   assert.equal(c.maxTokens, 16000);
   assert.equal(c.timeoutMs, 120000);
   assert.equal(c.dailyBudgetUsd, 5);
@@ -24,23 +23,20 @@ test("defaults applied", () => {
   assert.ok(c.groq.model.length > 0);
 });
 
-test("no keys -> ConfigError naming both variables", () => {
+test("no keys -> ConfigError naming Groq", () => {
   const e = errorOf(() => loadConfig({}));
-  assert.match(e.message, /ANTHROPIC_API_KEY/);
   assert.match(e.message, /GROQ_API_KEY/);
 });
 
-test("one key -> warning about the missing one", () => {
+test("Groq works without a Claude key", () => {
   const c = loadConfig({ GROQ_API_KEY: "gsk_x" });
-  assert.equal(c.warnings.length, 1);
-  assert.match(c.warnings[0] ?? "", /ANTHROPIC_API_KEY/);
-  assert.equal(c.secrets.anthropicApiKey, undefined);
+  assert.equal(c.warnings.length, 0);
   assert.equal(c.secrets.groqApiKey, "gsk_x");
 });
 
 test("invalid value names the variable, never the value", () => {
-  const e = errorOf(() => loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_CLAUDE_EFFORT: "turbo-secret" }));
-  assert.match(e.message, /IMPEX_CLAUDE_EFFORT/);
+  const e = errorOf(() => loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_MODEL_EFFORT: "turbo-secret" }));
+  assert.match(e.message, /IMPEX_MODEL_EFFORT/);
   assert.doesNotMatch(e.message, /turbo-secret/);
 });
 
@@ -54,16 +50,16 @@ test("all invalid values reported together", () => {
 });
 
 test("unknown model lists catalog ids", () => {
-  const e = errorOf(() => loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_CLAUDE_MODEL: "nope" }));
-  assert.match(e.message, /IMPEX_CLAUDE_MODEL/);
-  assert.match(e.message, /claude-opus-5-5/);
+  const e = errorOf(() => loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_GROQ_MODEL: "nope" }));
+  assert.match(e.message, /IMPEX_GROQ_MODEL/);
+  assert.match(e.message, /openai\/gpt-oss-120b/);
 });
 
 test("trims whitespace and CR from values; empty string is unset", () => {
-  const c = loadConfig({ ANTHROPIC_API_KEY: "sk-ant-abc \r", GROQ_API_KEY: "", IMPEX_CLAUDE_EFFORT: " high " });
-  assert.equal(c.secrets.anthropicApiKey, "sk-ant-abc");
-  assert.equal(c.secrets.groqApiKey, undefined);
-  assert.equal(c.claude.effort, "high");
+  const c = loadConfig({ GROQ_API_KEY: "gsk_x \r", ELEVENLABS_API_KEY: "", IMPEX_MODEL_EFFORT: " high " });
+  assert.equal(c.secrets.groqApiKey, "gsk_x");
+  assert.equal(c.secrets.elevenLabsApiKey, undefined);
+  assert.equal(c.modelEffort, "high");
 });
 
 test("numeric overrides parsed", () => {
@@ -79,10 +75,8 @@ test("config is frozen", () => {
   assert.ok(Object.isFrozen(c.secrets));
 });
 
-test(".env.example placeholder keys are treated as unset", () => {
-  const c = loadConfig({ ANTHROPIC_API_KEY: "sk-ant-your-key-here", GROQ_API_KEY: "gsk_x" });
-  assert.equal(c.secrets.anthropicApiKey, undefined);
-  assert.match(c.warnings[0] ?? "", /ANTHROPIC_API_KEY/);
+test("a legacy Anthropic key no longer enables a provider", () => {
+  assert.throws(() => loadConfig({ ANTHROPIC_API_KEY: "sk-ant-legacy" }), /No model provider key set/);
 });
 
 test("task limits: defaults and validation", () => {
@@ -147,18 +141,13 @@ test("autonomy: IMPEX_GRANTS adds tools that may run without asking, IMPEX_ASK t
   assert.throws(() => loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_GRANTS: "ok, not a tool!" }), /IMPEX_GRANTS/);
 });
 
-test("WhatsApp settings: all four secrets connect it; numbers are normalized to digits", () => {
-  const env = { GROQ_API_KEY: "gsk_x", WHATSAPP_TOKEN: "EAAG", WHATSAPP_PHONE_NUMBER_ID: "1111", WHATSAPP_APP_SECRET: "sec", WHATSAPP_VERIFY_TOKEN: "ver", IMPEX_WHATSAPP_NUMBERS: "+972 50-123-4567, 15551234567" };
-  const c = loadConfig(env);
-  assert.deepEqual(c.secrets.whatsapp, { token: "EAAG", phoneNumberId: "1111", appSecret: "sec", verifyToken: "ver" });
-  assert.deepEqual(c.whatsapp, { numbers: ["972501234567", "15551234567"], port: 7701, host: "127.0.0.1", version: "v24.0" });
-  assert.equal(loadConfig({ ...env, IMPEX_WHATSAPP_HOST: "0.0.0.0" }).whatsapp.host, "0.0.0.0");
-  assert.throws(() => loadConfig({ ...env, IMPEX_WHATSAPP_HOST: "example.com" }), /IMPEX_WHATSAPP_HOST/);
-  const partial = loadConfig({ GROQ_API_KEY: "gsk_x", WHATSAPP_TOKEN: "EAAG" });
-  assert.equal(partial.secrets.whatsapp, undefined);
-  assert.ok(partial.warnings.some((w) => /WhatsApp not connected/.test(w)));
-  assert.throws(() => loadConfig({ ...env, IMPEX_WHATSAPP_NUMBERS: "12" }), /IMPEX_WHATSAPP_NUMBERS/);
-  assert.throws(() => loadConfig({ ...env, WHATSAPP_API_VERSION: "latest" }), /WHATSAPP_API_VERSION/);
+test("legacy WhatsApp settings are ignored and old credentials are retained for redaction", () => {
+  const c = loadConfig({
+    GROQ_API_KEY: "gsk_x", WHATSAPP_TOKEN: "EAAG", IMPEX_WHATSAPP_NUMBERS: "12",
+    IMPEX_WHATSAPP_PORT: "invalid", IMPEX_WHATSAPP_HOST: "example.com", WHATSAPP_API_VERSION: "latest",
+  });
+  assert.equal(c.secrets.retiredWhatsApp?.token, "EAAG");
+  assert.ok(c.warnings.some((w) => /WhatsApp integration has been retired/.test(w)));
 });
 
 test("IMPEX_API_TOKEN shorter than 24 characters is a configuration error", () => {

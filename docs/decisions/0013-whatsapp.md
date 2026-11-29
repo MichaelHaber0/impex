@@ -1,5 +1,11 @@
 # ADR-0013: WhatsApp interface
 
+**Status: Retired on November 27, 2026.** IMPEX removed the WhatsApp Business webhook, messages, media, calls, scheduled results, approvals, and notifications for its general-purpose assistant. Use Telegram, email, or the IMPEX window.
+
+[WhatsApp Terms for WhatsApp Business Platform](https://www.whatsapp.com/legal/WhatsApp-Terms-for-WhatsApp-Business-Platform?lang=en) · [WhatsApp Business Solution Terms](https://www.whatsapp.com/legal/business-solution-terms/)
+
+## Historical decision
+
 **Date:** 2026-11-09 · **Status:** Accepted
 
 ## Context

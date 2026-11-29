@@ -96,7 +96,7 @@ const ALIASES: Record<string, string[]> = {
   shell: ["server_shell", "shell"], run_command: ["server_shell", "shell"], bash: ["server_shell", "shell"], exec: ["server_shell", "shell"], terminal: ["server_shell", "shell"],
   read: ["read_code", "read_file"], read_file: ["read_code", "read_file"], open_file: ["read_code", "read_file"],
   search: ["web_search", "code_search"], google: ["web_search"], grep: ["code_search"],
-  self_check: ["claude_fix", "self_check"], self_info: ["self_status", "self_info"], powershell: ["shell", "run_command", "server_shell"],
+  self_check: ["self_check"], self_info: ["self_status", "self_info"], powershell: ["shell", "run_command", "server_shell"],
 };
 
 /**

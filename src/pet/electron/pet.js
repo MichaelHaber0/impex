@@ -1,44 +1,18 @@
-// Electron, IMPEX's desktop pet: the page. It draws the mood the main process asks for, blinks, follows the
-// mouse with its eyes, tells the main process when the mouse is over the pet (so the rest of the window lets
-// clicks through), and runs the little "talk to IMPEX" bubble.
+// Connect the atom and its chat bubble to the desktop pet window.
 "use strict";
 const $ = (id) => document.getElementById(id);
 const petEl = $("pet");
 const bubble = $("bubble");
 const log = $("log");
 const q = $("q");
-const root = document.documentElement;
 
-let mood = "idle";
-let extra = "";
 let waiting = 0; // id of the question in flight
 let closeTimer = null;
 
-function render() { petEl.className = `${mood}${extra}`; }
-
-window.pet.on("state", (s) => {
-  mood = s.state;
-  extra = (s.hard ? " hard" : "") + (s.lookAround ? " look-around" : "") + (s.yawn ? " yawn" : "");
-  root.style.setProperty("--face", mood === "walk" ? String(s.facing) : "0");
-  if (mood !== "idle" && mood !== "sit") { root.style.setProperty("--lx", "0"); root.style.setProperty("--ly", "0"); }
-  render();
-  if (s.yawn) setTimeout(() => { extra = extra.replace(" yawn", ""); render(); }, 1400);
+window.pet.on("state", ({ state, hard }) => {
+  petEl.className = state;
+  petEl.classList.toggle("hard", Boolean(hard));
 });
-window.pet.on("look", ({ dx, dy }) => {
-  root.style.setProperty("--lx", dx.toFixed(2));
-  root.style.setProperty("--ly", dy.toFixed(2));
-});
-
-// Blinks now and then (a timer, not an animation, so nothing runs in between).
-(function blink() {
-  setTimeout(() => {
-    if (mood !== "sleep" && mood !== "happy") {
-      petEl.classList.add("blink");
-      setTimeout(() => { petEl.classList.remove("blink"); blink(); }, 130);
-      if (Math.random() < 0.2) setTimeout(() => { petEl.classList.add("blink"); setTimeout(() => petEl.classList.remove("blink"), 110); }, 260);
-    } else blink();
-  }, 2200 + Math.random() * 4200);
-})();
 
 // ---------- the mouse: only the pet and the bubble catch it ----------
 let over = false;
@@ -66,7 +40,10 @@ window.addEventListener("mouseup", (e) => {
   if (p.dragging) window.pet.send("drag-end");
   else window.pet.send("click");
 });
-window.addEventListener("blur", () => { if (press?.dragging) { press = null; window.pet.send("drag-end"); } });
+window.addEventListener("blur", () => {
+  if (press?.dragging) window.pet.send("drag-end");
+  press = null;
+});
 petEl.addEventListener("contextmenu", (e) => { e.preventDefault(); window.pet.send("menu"); });
 bubble.addEventListener("contextmenu", (e) => { if (e.target !== q) e.preventDefault(); });
 

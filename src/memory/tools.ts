@@ -7,8 +7,8 @@ export const MEMORY_TOOL_NAMES = ["remember", "forget"] as const; // reversible:
 export function memoryTools(store: MemoryStore): Tool<any>[] {
   const rememberInput = z
     .object({
-      text: z.string().min(3).max(500).describe("One self-contained fact, preference or standing instruction, written in third person about Michael."),
-      kind: z.enum(MEMORY_KINDS).optional().describe("Default: fact."),
+      text: z.string().trim().min(3).max(500).describe("One self-contained fact, preference or standing instruction, written in third person about Michael."),
+      kind: z.enum(MEMORY_KINDS).optional().describe("Default for a new memory: fact. When replacing a memory, defaults to its existing kind."),
       replaces: z.string().optional().describe("Id of an existing memory this corrects or updates."),
     })
     .strict();
@@ -20,15 +20,15 @@ export function memoryTools(store: MemoryStore): Tool<any>[] {
       "Do not store one-off details, secrets, passwords or API keys. To correct a memory, pass its id in `replaces`.",
     risk: "reversible",
     // A standing instruction changes every future prompt: always ask.
-    riskFor: (i) => (i.kind === "instruction" ? "consequential" : "reversible"),
+    riskFor: (i) => (i.kind === "instruction" || (i.replaces && store.get(i.replaces)?.kind === "instruction") ? "consequential" : "reversible"),
     input: rememberInput,
-    async run({ text, kind = "fact", replaces }) {
+    async run({ text, kind, replaces }) {
       if (replaces) {
         const item = store.update(replaces, text, kind);
         if (!item) throw new Error(`No memory with id ${replaces}.`);
         return `Updated [${item.id}]: ${item.text}`;
       }
-      const { item, created } = store.add(text, kind);
+      const { item, created } = store.add(text, kind ?? "fact");
       return created ? `Remembered [${item.id}]: ${item.text}` : `Already remembered as [${item.id}].`;
     },
   };
@@ -50,6 +50,7 @@ export function memoryTools(store: MemoryStore): Tool<any>[] {
     name: "forget",
     description: "Delete a memory that is wrong or that Michael asked you to forget.",
     risk: "reversible",
+    riskFor: ({ id }) => store.get(id)?.kind === "instruction" ? "consequential" : "reversible",
     input: forgetInput,
     async run({ id }) {
       const item = store.get(id);

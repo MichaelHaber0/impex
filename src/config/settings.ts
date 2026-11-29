@@ -25,6 +25,12 @@ const schema = z
     piperVoice: z.enum(["alan", "ryan", "northern"]).optional(),
     /** Text that arrives in the message box all at once (dictation: Wispr Flow, Windows voice typing) is sent after a short pause. */
     dictationSend: z.boolean().optional(),
+    /** Response length slider (0 = very short & concise, 100 = detailed & thorough). */
+    responseLength: z.number().min(0).max(100).optional(),
+    /** Friendliness slider (0 = strict, professional & direct, 100 = extremely warm, friendly & enthusiastic). */
+    friendliness: z.number().min(0).max(100).optional(),
+    /** Custom personality instructions or persona description. */
+    customPersonality: z.string().max(2000).optional(),
   })
   .strict();
 
@@ -55,10 +61,10 @@ export function createSettings(file: string): SettingsStore {
       }
       const parsed = schema.safeParse(merged);
       if (!parsed.success) throw new Error(parsed.error.issues.map((i) => `${i.path.join(".") || "settings"}: ${i.message}`).join("; "));
-      current = parsed.data;
       const tmp = `${file}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(current, null, 2), "utf8");
+      fs.writeFileSync(tmp, JSON.stringify(parsed.data, null, 2), "utf8");
       fs.renameSync(tmp, file);
+      current = parsed.data;
       return { ...current };
     },
   };

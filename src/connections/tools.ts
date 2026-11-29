@@ -1,12 +1,13 @@
-// How IMPEX connects itself to services (ADR-0024). It may add hosted connectors only: an https address,
-// talked to over MCP. Programs that run on this PC are never started from here; those stay in impex.mcp.json.
+// Connection discovery and setup. Local MCP programs are configured in impex.mcp.json.
 import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
-import { CATALOG, searchRegistry } from "./catalog.ts";
-import type { ConnectionView, Connections } from "./manager.ts";
+import { CATALOG, findInCatalog, searchRegistry } from "./catalog.ts";
+import { slug, type ConnectionView, type Connections } from "./manager.ts";
+import { GOOGLE_CONNECTOR, isGoogle, type SetupSpec } from "./setup.ts";
+import { discoverService } from "./discover.ts";
 
 export const CONNECTIONS_GROUP = "connections";
-export const CONNECTIONS_DESCRIPTION = "connect yourself to outside services (Higgsfield, Notion, Slack and others)";
+export const CONNECTIONS_DESCRIPTION = "Connect Google accounts and outside services with sign-in or private API setup";
 export const CONNECTIONS_GRANTED = ["disconnect_service"] as const;
 
 export function describeConnection(c: ConnectionView): string {
@@ -17,7 +18,7 @@ export function describeConnection(c: ConnectionView): string {
   return `${c.name} (${c.title}): ${state}. ${c.about}`;
 }
 
-export function connectionTools(connections: Connections, deps: { fetch?: typeof globalThis.fetch } = {}): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
+export function connectionTools(connections: Connections, deps: { fetch?: typeof globalThis.fetch; setup?: (spec: SetupSpec) => ConnectionView; canSetup?: () => boolean } = {}): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
   const findInput = z.object({ query: z.string().min(2).max(80).describe('The service or the kind of thing wanted, e.g. "notion", "calendar", "image generation".') }).strict();
   const find: Tool<z.infer<typeof findInput>> = {
     name: "find_connectors",
@@ -29,35 +30,56 @@ export function connectionTools(connections: Connections, deps: { fetch?: typeof
       const q = query.toLowerCase();
       const known = CATALOG.filter((c) => `${c.id} ${c.title} ${c.about} ${c.keywords.join(" ")}`.toLowerCase().includes(q) || q.split(/\s+/).some((w) => w.length > 3 && c.about.toLowerCase().includes(w)));
       const lines = known.map((c) => `- ${c.id}: ${c.title} - ${c.about}. Connect with connect_service {"name":"${c.id}"}${c.open ? " (no sign-in needed)" : " (Michael signs in once)"}`);
+      if (isGoogle(query) || /\bgoogle\b/i.test(query)) lines.unshift(`- google: ${GOOGLE_CONNECTOR.about} Use connect_service {"name":"google"}.`);
       try {
         const hits = (await searchRegistry(query, deps.fetch ?? ctx.fetch)).filter((h) => !known.some((k) => k.url.replace(/\/+$/, "") === h.url.replace(/\/+$/, "")));
-        for (const h of hits) lines.push(`- ${h.title} (${h.name}): ${h.description || "no description"} Address: ${h.url}${h.needsKey ? " (needs an API key header: IMPEX cannot connect to it by itself)" : ""}`);
+        for (const h of hits) lines.push(`- ${h.title} (${h.name}): ${h.description || "no description"} Address: ${h.url}${h.needsKey ? " (use connect_service with apiKeySetup: true; the user enters the key on the setup page)" : ""}`);
       } catch (e) {
         lines.push(`(The public registry could not be searched: ${e instanceof Error ? e.message : String(e)})`);
       }
-      return lines.length ? lines.join("\n") : `No connector found for "${query}". Try other words, or do the task with web_search and fetch_url instead.`;
+      return lines.length ? lines.join("\n") : `No hosted connector found for "${query}". Use connect_service by name to find API documentation and offer website sign-in.`;
     },
   };
 
   const connectInput = z
     .object({
-      name: z.string().min(2).max(40).describe('A known connector ("higgsfield", "notion", "linear", "slack", "canva", "stripe", "context7"), or a short name for a new one.'),
+      name: z.string().min(2).max(40).describe('Use "google" for a Google account or a service name for a hosted MCP connector.'),
       url: z.string().url().max(300).optional().describe("The connector's https address, for one that is not known by name (from find_connectors)."),
       about: z.string().max(200).optional().describe("One line: what this connection is for."),
       tools: z.array(z.string().min(1).max(64)).max(40).optional().describe("Offer only these of its tools (keeps a large connector small)."),
+      apiKeySetup: z.boolean().optional().describe("Request a private setup link for a connector that uses an API key. Never put the key in a tool call or chat."),
+      directApiSetup: z.boolean().optional().describe("Request a setup link for a documented HTTPS API endpoint that does not use MCP."),
+      websiteSetup: z.boolean().optional().describe("Offer sign-in using the IMPEX browser when the service only has a website. Use its official website URL if known."),
     })
     .strict();
   const connect: Tool<z.infer<typeof connectInput>> = {
     name: "connect_service",
     description:
-      "Connect IMPEX to an outside service through its hosted connector. If the service needs a sign-in, the sign-in page opens in Michael's browser on the PC: tell him, and carry on once he says it is done. " +
-      "After connecting, its tools are a group you load with load_tools.",
+      "Connect a service by name. For an unfamiliar name, this finds hosted connectors and API documentation and provides a setup link with a website sign-in option. Pass a URL only when the endpoint or official website is known. Include the exact setup link in the reply. Never ask for passwords or keys in chat.",
     risk: "reversible", // asks at the default autonomy; the new tools are themselves checked one by one
+    riskFor: ({ name, url, apiKeySetup, directApiSetup, websiteSetup }) => apiKeySetup || directApiSetup || websiteSetup || (!url && !findInCatalog(name)) ? "read_only" : "reversible",
     input: connectInput,
-    async run({ name, url, about, tools }) {
-      const c = await connections.add({ name, ...(url ? { url } : {}), ...(about ? { about } : {}), ...(tools ? { tools } : {}) });
+    async run({ name, url, about, tools, apiKeySetup, directApiSetup, websiteSetup }, ctx) {
+      const spec: SetupSpec = { name, ...(url ? (websiteSetup ? { websiteUrl: url } : { url }) : {}), ...(about ? { about } : {}), ...(tools ? { tools } : {}), ...(directApiSetup ? { preferApi: true } : {}) };
+      const setup = deps.canSetup?.() ? deps.setup : undefined;
+      const unknown = !url && !isGoogle(name) && !findInCatalog(name);
+      const useForm = apiKeySetup || directApiSetup || websiteSetup || unknown;
+      if (unknown && !apiKeySetup && !directApiSetup && !websiteSetup) {
+        const existing = connections.get(slug(name));
+        if (existing?.status === "connected") return `Connected ${existing.title}: ${existing.tools} tools. Load them with load_tools {"group":"${existing.name}"}.`;
+      }
+      if (useForm && !setup) throw new Error("Start the IMPEX web app to open the private setup page.");
+      if (unknown) Object.assign(spec, await discoverService(name, { ...ctx, fetch: deps.fetch ?? ctx.fetch }));
+      let c = setup && useForm ? setup(spec) : await connections.add(spec);
+      if (c.status === "error" && setup) c = setup(spec);
+      if (c.status === "connected" && !url && isGoogle(name)) return "Google Account is connected. Gmail and Drive tools are in the email group, and Google Calendar tools are in the schedule group, according to the permissions granted.";
       if (c.status === "connected") return `Connected ${c.title}: ${c.tools} tools. Load them with load_tools {"group":"${c.name}"}.`;
-      if (c.status === "sign_in") return `${c.title} needs a sign-in. Open this one-time sign-in link on any trusted device: ${c.signInUrl ?? "no link is available; start IMPEX with its HTTP API and try again"}. After authorizing, return to IMPEX and continue.`;
+      if (c.status === "sign_in" && c.signInUrl?.includes("/connect/setup?")) return {
+        text: `Open this one-time setup link for ${c.title}: ${c.signInUrl}\nThe link expires in 15 minutes. Continue in IMPEX when setup is complete.${spec.choices?.length ? `\nThe page lists ${spec.choices.length} matching hosted connector options for review.` : ""}${spec.docs?.length ? "\nThe page includes possible API documentation. For a specific requested API action, read the provider’s documentation to identify the endpoint and use directApiSetup with the documented URL." : ""}${unknown ? "\nThe page also offers website sign-in through the IMPEX browser." : ""}`, urls: [c.signInUrl],
+      };
+      if (c.status === "sign_in" && c.signInUrl) return {
+        text: `${c.title} needs a sign-in. Open this one-time sign-in link on any trusted device: ${c.signInUrl}\nAfter authorizing, return to IMPEX and continue.`, urls: [c.signInUrl],
+      };
       throw new Error(`Could not connect ${c.title}: ${c.error ?? "unknown error"}`);
     },
   };

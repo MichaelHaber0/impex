@@ -6,8 +6,6 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 COPY . .
-# The WhatsApp webhook must be reachable from outside the container; point the host's public HTTPS address at 7701.
-ENV IMPEX_DATA_DIR=/data NODE_ENV=production IMPEX_WHATSAPP_HOST=0.0.0.0
-EXPOSE 7701
+ENV IMPEX_DATA_DIR=/data NODE_ENV=production
 # The files MCP server works in ./workspace; keep that on the volume too.
 CMD ["sh", "-c", "mkdir -p /data/workspace && ln -sfn /data/workspace /app/workspace && exec node src/cli/agent.ts"]

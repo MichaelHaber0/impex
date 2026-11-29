@@ -40,7 +40,7 @@ Wherever this guide says IMPEX "asks first", that applies only to ask mode.
   Back to confirmations:  IMPEX_AUTONOMY=ask
 
   Still in place on purpose: only you can command it (your Telegram chat id,
-  WhatsApp number, Gmail account, API token), and the spending caps ($5 a day,
+  Gmail account, API token), and the spending caps ($5 a day,
   $0.50 per task).
   It still cannot touch files or run programs on this PC; that needs an MCP
   server (checklist step 6).
@@ -53,11 +53,8 @@ Do step 1 first. Steps 2-6 are independent: do only the ones you want.
 
 [ ] 1. ADD YOUR KEYS TO .env  (2 minutes)
        .env already exists (do not copy .env.example over it).
-       Open .env and make sure these are filled in:
-         ANTHROPIC_API_KEY=...   from console.anthropic.com  (makes Claude the brain)
-         GROQ_API_KEY=...        from console.groq.com, free (the fallback)
-       With only a Groq key IMPEX runs on Groq. With both, Claude answers and Groq
-       takes over when Claude is unavailable.
+       Open .env and set GROQ_API_KEY from console.groq.com (free), or configure
+       another supported provider. IMPEX_MODEL_ORDER sets the provider order.
        Then check it:
          npm start -- "What is the date today in Jerusalem?"
 
@@ -86,25 +83,8 @@ Do step 1 first. Steps 2-6 are independent: do only the ones you want.
           sends nothing)
        After this, write to  <your address>+impex@gmail.com  while the agent runs.
 
-[ ] 4. WHATSAPP  (optional, the heaviest setup, about 30 minutes)
-       a. developers.facebook.com: create an app, add the WhatsApp product.
-       b. Note the Phone number ID. Create a permanent (system user) access token.
-          Copy the App secret from App settings > Basic.
-       c. .env:
-            WHATSAPP_TOKEN=...
-            WHATSAPP_PHONE_NUMBER_ID=...
-            WHATSAPP_APP_SECRET=...
-            WHATSAPP_VERIFY_TOKEN=<any long random text you invent>
-            IMPEX_WHATSAPP_NUMBERS=<your number with country code, e.g. 972501234567>
-       d. npm run agent
-       e. In a second terminal:  cloudflared tunnel --url http://127.0.0.1:7701
-          (install cloudflared first; it prints a public https address)
-       f. In the Meta app > WhatsApp > Configuration: webhook URL =
-          <that https address>/whatsapp/webhook , verify token = the same text as
-          in .env, and subscribe to "messages".
-       g. Message the WhatsApp number from your phone.
-       The tunnel must stay running. A free cloudflared address changes each time
-       you restart it, so you re-enter it in the Meta app after a restart.
+    4. WHATSAPP RETIRED
+       Use Telegram, email, or the IMPEX window to reach the assistant.
 
 [ ] 5. HTTP API  (optional, for your own scripts)
        .env:  IMPEX_API_TOKEN=<24 or more random letters and digits>
@@ -127,11 +107,11 @@ STARTING IT
   npm start                    chat in the terminal
   npm start -- "question"      one answer, then exit
   npm run agent                always on: every interface you set up + scheduled tasks
-  npm run telegram | email | whatsapp | serve      one interface only
+  npm run telegram | email | serve      one interface only
 
   Run "npm run agent" OR a single interface, never two at the same time. They
   share the files in data/ and would overwrite each other.
-  Scheduled tasks and Telegram/email/WhatsApp only work while the agent is
+  Scheduled tasks and Telegram/email only work while the agent is
   running, so leave that terminal window open.
 
 WHAT YOU CAN ASK
@@ -153,7 +133,7 @@ APPROVALS (the safety step)
   IMPEX asks before anything that changes something outside itself: sending or
   drafting email, creating a schedule, MCP tools that write or delete.
     Terminal:                 Allow? [y/N]
-    Telegram / WhatsApp:      "IMPEX wants to run ... Reply yes or no."
+    Telegram:      "IMPEX wants to run ... Reply yes or no."
     Email:                    the same question arrives in the thread; reply "yes".
   Only a clear yes approves. Anything else, or 10 minutes of silence, declines.
   One-shot mode (npm start -- "...") and the HTTP API cannot ask, so there these
@@ -174,20 +154,20 @@ TERMINAL COMMANDS
   /resume [id]       continue a saved conversation
   /lessons           what it learned from repeated tool failures
   /schedule          scheduled tasks
-  /use claude|groq|auto     pin one model provider, or go back to automatic
+  /use <provider>|auto     pin one model provider, or go back to automatic
   /clear             start a new conversation
   /exit              quit
   Ctrl+C             cancels a reply in progress; at the prompt it quits
-  On Telegram and WhatsApp:  /new  starts a new conversation.
+  On Telegram:  /new  starts a new conversation.
 
 READING THE OUTPUT
     plan: [x] 1. Search the web - 3 sources found      a plan step ([ ] open, [>] in
                                                         progress, [x] done, [-] skipped,
                                                         [!] failed)
     > fetch_url {"url":"..."} ok 0.4s                   a tool call
-    ! Claude unavailable (RATE_LIMIT) - answered by groq/...     a notice
+    ! Gemini unavailable (RATE_LIMIT) - answered by groq/...     a notice
     ! Plan not finished: step 3 (pending).              it ended with a step open
-    [claude-opus-5-5 | 2 tools | 1200->300 tok | $0.0108 | 3.1s]    model, tools,
+    [openai/gpt-oss-120b | 2 tools | 1200->300 tok | $0.0000 | 3.1s]    model, tools,
                                                         tokens in->out, cost, time
 
 EMAILING IMPEX
@@ -219,13 +199,8 @@ USING IMPEX FROM CLAUDE CODE OR CLAUDE DESKTOP
 3. SETTINGS WORTH KNOWING  (all in .env; full list in .env.example)
 ==============================================================================
 
-  IMPEX_CLAUDE_MODEL       auto (default): Opus while most of today's budget is left,
-                           then Sonnet, then Haiku, then Groq's free models.
-                           Or always one: claude-opus-5-5, claude-sonnet-5-5 (about
-                           half the price), claude-haiku-5-5 (cheapest)
-  IMPEX_CLAUDE_EFFORT      auto (default) | low | medium | high | xhigh | max
-                           higher = more careful and more expensive
-  IMPEX_DAILY_BUDGET_USD   5.00   past this per day only the free Groq models answer
+  IMPEX_MODEL_EFFORT       low (default) | medium | high | xhigh | max
+  IMPEX_DAILY_BUDGET_USD   5.00   past this per day only free models answer
   IMPEX_TASK_BUDGET_USD    0.50   per task
   IMPEX_MAX_STEPS          12     model calls per task
   IMPEX_TASK_TIMEOUT_MS    300000 (5 minutes) per task
@@ -236,12 +211,12 @@ USING IMPEX FROM CLAUDE CODE OR CLAUDE DESKTOP
   IMPEX_EMAIL_ALLOW        extra addresses allowed to email IMPEX
   IMPEX_LOG_LEVEL          debug shows log lines in the terminal
 
-  Who can command IMPEX: Telegram chat ids in IMPEX_TELEGRAM_CHAT_IDS, WhatsApp
-  numbers in IMPEX_WHATSAPP_NUMBERS, your own Gmail account (plus IMPEX_EMAIL_ALLOW),
+  Who can command IMPEX: Telegram chat ids in IMPEX_TELEGRAM_CHAT_IDS,
+  your own Gmail account (plus IMPEX_EMAIL_ALLOW),
   and whoever holds IMPEX_API_TOKEN on this computer. Nobody else.
 
   Where scheduled results go: Telegram if it is set up, otherwise email, otherwise
-  WhatsApp. With only the HTTP API, schedules do not run (the start-up line says so).
+  the IMPEX window when running the HTTP interface.
 
 
 ==============================================================================
@@ -254,27 +229,25 @@ BUILT (17 commits on main; 352 offline tests pass; typecheck clean)
   - Gmail tools: email_search, email_read, email_draft, email_send.
     npm run gmail:auth does the one-time sign-in.
   - Email interface: email IMPEX at +impex, approvals by reply.
-  - WhatsApp interface (Meta Cloud API, signed webhook).
   - npm run agent: everything in one process; scheduled tasks no longer need Telegram.
   - Configurable autonomy: IMPEX_GRANTS / IMPEX_ASK.
   - Sonnet 5.5 and Haiku 5.5 selectable; costs follow the model's prices.
   - /tasks command.
   - A code review of all of the above found 10 problems; all 10 are fixed
     (the important ones: an email "yes" could be mistaken for a new request; a
-    failed start could leave the agent half running; schedules silently never ran
-    with WhatsApp only).
+    failed start could leave the agent half running).
 
 TESTED AGAINST THE REAL SERVICE
   - Groq: yes. A planned multi-step task in the terminal and a call through the
     HTTP API both worked.
 
 NOT TESTED AGAINST THE REAL SERVICE (no keys or accounts were available)
-  - Claude (no ANTHROPIC_API_KEY), Gmail, WhatsApp, and Telegram in this round.
+  - Gmail and Telegram in this round.
     They are covered by offline tests with simulated servers, which catches logic
     errors but not surprises in the real services. Expect that the first real run
-    of Gmail and especially WhatsApp may need a fix. After adding keys, run
+    of Gmail may need a fix. After adding keys, run
       npm run test:live
-    It checks Claude, Groq and Gmail (read-only) and skips whatever has no key.
+    It checks Groq, Gmail, and other configured providers and skips whatever has no key.
 
 CHOICES MADE FOR YOU (say so if you want any of them changed)
   1. Creating an email DRAFT asks for approval, like sending. Reason: CLAUDE.md
@@ -285,16 +258,11 @@ CHOICES MADE FOR YOU (say so if you want any of them changed)
   3. Verification is a rule, not a second AI: "you may not finish while your plan
      has open steps". It costs nothing extra. An AI-graded check of every answer
      was left out because it would add a paid call to every task.
-  4. WhatsApp uses Meta's official Cloud API, not WhatsApp Web automation (which
-     breaks WhatsApp's terms and needs a browser).
-  5. Gmail is reached through Google's own API with no added library, rather than
+  4. Gmail is reached through Google's own API with no added library, rather than
      a third-party connector that would hold your mail credentials.
 
 LIMITS TO KNOW
-  - WhatsApp: Meta only lets a business number send free-form messages within 24
-    hours of YOUR last message. So a scheduled result may fail to arrive on
-    WhatsApp if you have not written that day. Telegram and email have no such limit.
-  - Attachments (email) and non-text messages (Telegram, WhatsApp) are not read yet.
+  - Attachments (email) and non-text messages (Telegram) are not read yet.
   - IMPEX cannot change files or run programs on this computer unless you add an
     MCP server that does.
 
@@ -305,7 +273,7 @@ LIMITS TO KNOW
 
   "No model provider key set"            put a key in .env (step 1)
   "Nothing to run"                       npm run agent needs at least one of
-                                         Telegram, Gmail, WhatsApp or IMPEX_API_TOKEN
+                                         Telegram, Gmail or IMPEX_API_TOKEN
   "Gmail sign-in failed: invalid_grant"  run npm run gmail:auth again and replace
                                          GMAIL_REFRESH_TOKEN. If it happens every
                                          week, the consent screen is still in
@@ -316,9 +284,6 @@ LIMITS TO KNOW
   "... is rate-limited; waiting 20s"     normal on Groq's free tier; it continues
   Telegram bot only tells you a number   that is your chat id: put it in
                                          IMPEX_TELEGRAM_CHAT_IDS and restart
-  WhatsApp messages get no answer        is the tunnel running? is the webhook URL in
-                                         the Meta app the current tunnel address? is
-                                         your number in IMPEX_WHATSAPP_NUMBERS?
   Budget reached                         raise IMPEX_DAILY_BUDGET_USD or wait until
                                          tomorrow; /usage shows what was spent
   Anything else                          data/log.jsonl has the events (never your
@@ -369,12 +334,10 @@ Section 0 above is out of date: autonomy is now switched in the IMPEX window (Se
 
 FIRST: run   npm run doctor
   It checks everything and tells you in plain words what works and what to fix. It never shows a key.
-  Right now it will tell you three things:
-  1. Your Telegram and WhatsApp values in .env sit on lines that still start with "#", so IMPEX ignores them.
+  Common things to check:
+  1. Your Telegram values in .env sit on lines that still start with "#", so IMPEX ignores them.
      Delete the "# " at the start of those lines and IMPEX can text your phone.
-  2. The Claude account has no credit. IMPEX runs on the free Groq models: it works, but it is slower, weaker,
-     and cannot see pictures. Adding credit at console.anthropic.com is the single biggest upgrade.
-  3. The studio voice needs its terms accepted once in the Groq console (the doctor prints the link).
+  2. The studio voice needs its terms accepted once in the Groq console (the doctor prints the link).
 
 THE WINDOW (double-click IMPEX, or: npm run app)
   Chat           Type, paste or drop a picture, or click the microphone and talk. While IMPEX works you see its
@@ -394,16 +357,16 @@ THE WINDOW (double-click IMPEX, or: npm run app)
 
 WHAT ELSE IT CAN DO NOW
   - Message you first: reminders, scheduled results, goal reports, anything it was told to watch. They appear in
-    the window and as a Windows notification; on your phone once Telegram, WhatsApp or SMS (Twilio) is set up.
+    the window and as a Windows notification; on your phone once Telegram or SMS (Twilio) is set up.
   - Learn: after a task that failed or that you corrected ("no, that's wrong"), it writes itself a lesson and
     uses it next time. /lessons in the terminal, or the Lessons tab, shows them; delete any you disagree with.
   - Work your PC properly: it reads a window's buttons and fields by name and clicks or fills them, finds files,
-    uses the clipboard, speaks aloud. With Claude credit it can also look at screenshots.
+    uses the clipboard, speaks aloud. With a vision-capable model it can also look at screenshots.
   - Use another model: IMPEX_CUSTOM_* in .env takes any OpenAI-compatible service or a local Ollama.
 
 NEW TERMINAL COMMANDS:  /goals   /connections   /inbox   (and /lessons now shows learned lessons)
 
-NOT TESTED AGAINST THE REAL SERVICE: Claude and seeing pictures (no credit), the studio voice, Twilio SMS,
+NOT TESTED AGAINST THE REAL SERVICE: The studio voice, Twilio SMS,
 ElevenLabs, finishing a sign-in to Higgsfield or Notion (the flow reaches their sign-in page), Telegram voice notes.
 
 MORE FREE BRAINS (added 2026-11-15)

@@ -16,7 +16,7 @@ test("a tool result marked failed is recorded as a failed step, not a success", 
     name: "export_csv", description: "Export the leads to a CSV.", risk: "reversible", input: z.object({}).strict(),
     run: async () => ({ text: "exit code 1\nPermission denied: leads.csv", failed: true }),
   };
-  const { app } = testApp({ anthropic: [call("1", "export_csv", {}), { reply: "The export failed: permission denied." }] }, { IMPEX_AUTONOMY: "full" }, { extraTools: [exportCsv] });
+  const { app } = testApp({ gemini: [call("1", "export_csv", {}), { reply: "The export failed: permission denied." }] }, { IMPEX_AUTONOMY: "full" }, { extraTools: [exportCsv] });
   const r = await app.orchestrator.handle(app.orchestrator.createSession(), "Export the leads to CSV.");
   assert.equal(r.steps[0]?.tool, "export_csv");
   assert.equal(r.steps[0]?.ok, false);

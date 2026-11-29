@@ -12,6 +12,7 @@ import { isPlainObject, type Risk, type ToolGroup, type ToolRegistry } from "../
 import { PLAN_TOOL, applyPlanUpdate, type Plan } from "./plan.ts";
 import { checkCompletion, describeOpen, isAck, nudgeText } from "./verifier.ts";
 import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, deepCodeGate, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFIED, uiGate } from "./code-modes.ts";
+import { lastTaskStart } from "./compact.ts";
 
 /** `custom` is renamed at start-up to whatever IMPEX_CUSTOM_NAME says (app.ts). */
 export const PROVIDER_NAMES: Record<ProviderId, string> = {
@@ -266,9 +267,7 @@ function cleanCall(raw: ToolCall): { call: ToolCall; error?: string } {
 }
 
 /** Since Michael's last own message, a tool that is not read-only ran without error. */
-function changedInLastTurn(history: ChatMessage[], tools: ToolRegistry): boolean {
-  const from = history.findLastIndex((m) => m.role === "user" && !m.internal);
-  const turn = history.slice(Math.max(0, from));
+function changedInLastTurn(turn: ChatMessage[], tools: ToolRegistry): boolean {
   const ok = new Set(turn.filter((m) => m.role === "tool" && !m.isError).map((m) => m.toolCallId));
   return turn.some((m) => (m.toolCalls ?? []).some((c) => {
     if (!ok.has(c.id)) return false;
@@ -325,9 +324,10 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
     return [...opts.tools.specsFor(active), PLAN_TOOL, ...(groups.length ? [loadToolsSpec(groups)] : [])];
   };
   let specs = buildSpecs();
-  const newMessages: ChatMessage[] = [{ role: "user", text: objective, ...(opts.images?.length ? { images: opts.images } : {}) }];
+  const newMessages: ChatMessage[] = [{ role: "user", text: objective, continuation: opts.continues === true, ...(opts.images?.length ? { images: opts.images } : {}) }];
   const failedCalls = new Map<string, number>(); // "tool input" -> times it failed in this task
   const notices: string[] = [];
+  const connectionLinks = new Set<string>();
   const tokens: TokenCounts = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
   const record: TaskRecord = {
     id: randomUUID(), sessionId: opts.sessionId, objective, status: "done",
@@ -376,12 +376,14 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
     : opts.limits.maxTimeMs > 0 && now() - started - waitedMs >= opts.limits.maxTimeMs ? `time limit (${Math.round(opts.limits.maxTimeMs / 1000)}s)`
     : record.costUsd >= opts.limits.maxCostUsd ? `cost limit ($${opts.limits.maxCostUsd.toFixed(2)})`
     : undefined;
-  let tainted = false; // set once a tool returns third-party text (web, MCP)
+  const continuedTask = opts.continues ? history.slice(Math.max(0, lastTaskStart(history))) : [];
+  let tainted = continuedTask.some((m) => m.role === "tool" && m.untrusted === true);
+  if (tainted) record.tainted = true;
   const knownUrls = new Set(urlsIn(objective)); // safe to fetch even when tainted
   let autoContinues = 0; // step-budget extensions used; time and cost remain hard stops
   // A tool that is not read-only succeeded in this task, or in the task it continues (checked against claims in
   // the answer: "Do it now" after a continued task already sent the email would send it twice).
-  let changed = opts.continues === true && changedInLastTurn(history, opts.tools);
+  let changed = changedInLastTurn(continuedTask, opts.tools);
   const succeeded = new Map<string, number>(); // "tool input" -> step number of its first success
   let sincePlan = 0; // tool steps since the last accepted plan update
   let window = 0; // tool steps since the last progress check
@@ -550,11 +552,13 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
           newMessages.push(nudge);
           continue;
         }
-        if (keep) newMessages.push(assistant);
+        const said = draft !== undefined && (!keep || isAck(r.text)) ? draft : answer;
+        const missingLinks = [...connectionLinks].filter((link) => !said.includes(link));
+        const setupLinks = missingLinks.length ? `\n\nOpen in your browser to finish connecting:\n${missingLinks.join("\n")}` : "";
+        if (keep) newMessages.push({ ...assistant, text: assistant.text + setupLinks });
         else if (nudge && newMessages.at(-1) === nudge) newMessages.pop(); // no reply to the nudge: drop it
         else if (newMessages.at(-1)?.text === CUT_OFF) newMessages.pop(); // no rest of a cut-off reply: drop the request for it
-        const said = draft !== undefined && (!keep || isAck(r.text)) ? draft : answer;
-        const text = said && !uiGate(record.steps).ok ? said + UI_UNVERIFIED : said;
+        const text = (said && !uiGate(record.steps).ok ? said + UI_UNVERIFIED : said) + setupLinks;
         if (open.length && plan) notices.push(`Plan not finished: ${describeOpen(open, plan)}.`);
         const messages = keep || record.steps.length > 0 || draft !== undefined || pieces.length > 0 ? withoutPictures(newMessages) : [];
         finish("done");
@@ -635,6 +639,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         const verdict = !started && tool && valid.ok ? checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) }) : { decision: "allow" as const };
         const t0 = now();
         let approved: boolean | undefined;
+        let ran = Boolean(started);
         let result: { text: string; isError: boolean; urls?: string[]; images?: ImagePart[] };
         // Debugging discipline (ADR-0021): the same call that already failed twice is not run a third time.
         const signature = `${call.name} ${JSON.stringify(call.input)}`;
@@ -661,11 +666,15 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
           else {
             approved = await opts.approve({ tool: call.name, input: call.input, risk: tool.risk, reason: verdict.reason });
             if (signal.aborted) throw new ModelError("CANCELLED", "Cancelled.");
-            result = approved
-              ? await opts.tools.execute(call, toolCtx)
-              : { text: "Michael declined this action. Do not retry it; ask what he wants instead.", isError: true };
+            if (!approved) result = { text: "Michael declined this action. Do not retry it; ask what he wants instead.", isError: true };
+            else if (opts.tools.get(call.name) !== tool) result = { text: "This tool changed while approval was pending. Reload its group and request approval for the current action.", isError: true };
+            else {
+              ran = true;
+              result = await opts.tools.execute(call, toolCtx);
+            }
           }
         } else {
+          ran = true;
           result = await (started ?? opts.tools.execute(call, toolCtx));
         }
         const denied = failedBefore < REPEAT_LIMIT && verdict.decision === "ask" && approved !== true;
@@ -683,6 +692,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
           output: result.text.slice(0, 500), latencyMs: now() - t0,
         };
         record.steps.push(step);
+        if (step.ok && call.name === "connect_service") for (const link of result.urls ?? []) connectionLinks.add(link);
         sincePlan += 1;
         window += 1;
         if (step.ok && tool && valid.ok) {
@@ -703,14 +713,15 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
             else result = { ...result, text: `${result.text}\n[You already ran this exact call at step ${first}. Note what you need from it in update_plan before reading more.]` };
           }
         }
-        if (tool?.untrustedOutput && approved !== false && valid.ok && failedBefore < REPEAT_LIMIT && (tool.untrustedFor ? safeBool(() => tool.untrustedFor!(valid.input)) : true) && !(tool.trustedResult && !result.isError && !safeBool(() => !tool.trustedResult!(result.text)))) {
+        const untrusted = ran && tool?.untrustedOutput && valid.ok && (tool.untrustedFor ? safeBool(() => tool.untrustedFor!(valid.input)) : true) && !(tool.trustedResult && !result.isError && !safeBool(() => !tool.trustedResult!(result.text)));
+        if (untrusted) {
           tainted = true;
           record.tainted = true;
         }
         if (tool?.vouchesForUrls && !result.isError) for (const u of (result as { urls?: string[] }).urls ?? []) knownUrls.add(u);
         opts.logger.info("tool_call", { tool: call.name, ok: step.ok, denied: step.denied, latencyMs: step.latencyMs, ...(step.ok ? {} : { error: opts.logger.redact(result.text.slice(0, 200)) }) });
         opts.onStep?.(step);
-        newMessages.push({ role: "tool", text: result.text, toolCallId: call.id, ...(result.isError ? { isError: true } : {}), ...(result.images?.length ? { images: result.images } : {}) });
+        newMessages.push({ role: "tool", text: result.text, toolCallId: call.id, untrusted: Boolean(untrusted), ...(result.isError ? { isError: true } : {}), ...(result.images?.length ? { images: result.images } : {}) });
       }
       // Progress guard: a run of calls that changes nothing and never updates the plan is going in circles.
       if (window >= CHECK_EVERY) {

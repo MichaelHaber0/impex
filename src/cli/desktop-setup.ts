@@ -35,8 +35,9 @@ function updateEnv(): string[] {
 /** The IMPEX desktop app (src/desktop/electron) when Electron is installed, else node running the old launcher. */
 function target(): { file: string; args: string; icon: string } {
   const app = desktopCommand({ node: process.execPath });
-  if (app) return { file: app.file, args: app.args.map((a) => `"${a}"`).join(" "), icon: path.join(root, "src", "desktop", "electron", "icon.ico") };
-  return { file: process.execPath, args: `"${path.join(root, "src", "cli", "app.ts")}"`, icon: process.execPath };
+  const icon = path.join(root, "src", "desktop", "electron", "shortcut.ico");
+  if (app) return { file: app.file, args: app.args.map((a) => `"${a}"`).join(" "), icon };
+  return { file: process.execPath, args: `"${path.join(root, "src", "cli", "app.ts")}"`, icon };
 }
 
 function shortcutScript(folder: string): string {

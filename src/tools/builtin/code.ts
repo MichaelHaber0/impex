@@ -10,7 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import type { Risk, Tool } from "../registry.ts";
-import { childEnv, hostExec, hostShell, isInside, isSensitivePath, runProcess, type PcExec, type PcExecResult } from "./pc.ts";
+import { childEnv, hostExec, hostShell, isInside, isSensitivePath, psQuote, runProcess, type PcExec, type PcExecResult } from "./pc.ts";
 
 export const CODE_GROUP = "code";
 export const CODE_DESCRIPTION = "software engineering in any language: search and read code, edit files exactly, run tests, commands and git";
@@ -222,6 +222,7 @@ export function gitDiscards(args: string[]): string | undefined {
 
 /** How risky a git command is: looking is read-only, the network and history rewriting ask. */
 export function gitKind(args: string[]): "read" | "write" | "network" | "refused" {
+  if (args[0] === "git") args = args.slice(1);
   if (args.some((a) => GIT_REFUSED.test(a))) return "refused";
   const sub = args.find((a) => !a.startsWith("-"));
   if (!sub || sub === "config") return sub ? "refused" : "read";
@@ -241,7 +242,8 @@ const realGit: GitRunner = (args, opts) =>
 /** The command that runs a project's own check, worked out from what is in its folder. */
 export function checkCommand(dir: string, kind: "test" | "typecheck" | "lint" | "build" | "audit", filter: string | undefined, selfRoot?: string, platform: NodeJS.Platform = process.platform): { command: string } | { error: string } {
   const has = (f: string) => fs.existsSync(path.join(dir, f));
-  const q = filter ? `'${filter.replace(/'/g, "''")}'` : "";
+  const quote = platform === "win32" ? psQuote : (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
+  const q = filter ? quote(filter) : "";
   // Known vulnerabilities in the project's dependencies, with the ecosystem's own auditor.
   if (kind === "audit") {
     if (has("package.json")) return { command: "npm audit --omit=dev" };
@@ -253,7 +255,7 @@ export function checkCommand(dir: string, kind: "test" | "typecheck" | "lint" | 
   if (selfRoot && path.resolve(selfRoot) === path.resolve(dir)) {
     // IMPEX itself: its tests are node:test files run directly. On the small Linux server one file at a time,
     // so the suite cannot run it out of memory.
-    if (kind === "test") return { command: `node --test${platform === "win32" ? "" : " --test-concurrency=1"} --test-timeout=120000 "${filter ? `test/unit/*${filter}*.test.ts` : "test/unit/**/*.test.ts"}"` };
+    if (kind === "test") return { command: `node --import ./test/temp-sandbox.ts --test${platform === "win32" ? "" : " --test-concurrency=1"} --test-timeout=120000 "${filter ? `test/unit/*${filter}*.test.ts` : "test/unit/**/*.test.ts"}"` };
     if (kind === "typecheck" || kind === "lint" || kind === "build") return { command: "node node_modules/typescript/bin/tsc --noEmit" };
   }
   if (has("package.json")) {
@@ -274,16 +276,18 @@ export function checkCommand(dir: string, kind: "test" | "typecheck" | "lint" | 
   if (has("pyproject.toml") || has("pytest.ini") || has("setup.py") || has("requirements.txt") || has("tests") || pyTests) {
     return { command: kind === "test" ? `${py} -m pytest -q${q ? ` -k ${q}` : ""}` : kind === "typecheck" ? `${py} -m compileall -q .` : kind === "lint" ? `${py} -m ruff check .` : `${py} -m compileall -q .` };
   }
-  // A plain Node folder with node:test files and no package.json.
-  if (files.some((f) => /\.test\.(m?js|ts)$/.test(f)) || (has("test") && fs.readdirSync(path.join(dir, "test")).some((f) => /\.test\.(m?js|ts)$/.test(f)))) {
-    if (kind === "test") return { command: "node --test" };
-    if (kind === "typecheck" || kind === "build") return { command: "node --check " + files.filter((f) => /\.m?js$/.test(f)).slice(0, 20).join(" ") };
-  }
   if (has("Cargo.toml")) return { command: kind === "test" ? `cargo test${q ? ` ${q}` : ""}` : kind === "typecheck" ? "cargo check" : kind === "lint" ? "cargo clippy" : "cargo build" };
   if (has("go.mod")) return { command: kind === "test" ? `go test ./...${q ? ` -run ${q}` : ""}` : kind === "build" ? "go build ./..." : "go vet ./..." };
   if (fs.readdirSync(dir).some((f) => /\.(sln|csproj|fsproj)$/i.test(f))) return { command: kind === "test" ? `dotnet test${q ? ` --filter ${q}` : ""}` : "dotnet build" };
   if (has("pom.xml")) return { command: kind === "test" ? "mvn -q test" : "mvn -q compile" };
   if (has("build.gradle") || has("build.gradle.kts")) return { command: kind === "test" ? "gradle test" : "gradle build" };
+  // A plain Node project has no package script. Node --check accepts one file per invocation.
+  const sources = kind === "lint" ? [] : walk(dir, { glob: "*.{js,mjs,cjs,ts,mts,cts}" }).files;
+  if (kind === "test" && sources.some((f) => /\.test\.[cm]?[jt]s$/.test(f.rel))) return { command: "node --test" };
+  if ((kind === "typecheck" || kind === "build") && sources.length) {
+    const script = 'for (const file of process.argv.slice(1)) { const check = require(`node:child_process`).spawnSync(process.execPath, [`--check`, file], { stdio: `inherit` }); if (check.status !== 0) process.exit(check.status ?? 1); }';
+    return { command: `node --input-type=commonjs -e ${quote(script)} -- ${sources.map((f) => quote(`./${f.rel}`)).join(" ")}` };
+  }
   return { error: "No known project type in this folder (package.json, pyproject.toml, Cargo.toml, go.mod, .csproj, pom.xml). Use shell with the right command." };
 }
 
@@ -522,10 +526,10 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     async run(i) {
       const file = path.resolve(i.path);
       const exists = fs.existsSync(file);
-      if (exists && !i.overwrite && !isInside(opts.workspace, file)) throw new Error(`${file} already exists. Change it with edit_code, or pass overwrite: true to replace all of it.`);
+      if (exists && !i.overwrite) throw new Error(`${file} already exists. Change it with edit_code, or pass overwrite: true to replace all of it.`);
       guardWrite(file);
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, i.content, "utf8");
+      fs.writeFileSync(file, i.content, { encoding: "utf8", flag: i.overwrite ? "w" : "wx" });
       return `${exists ? "Replaced" : "Created"} ${file} (${i.content.split("\n").length} lines).`;
     },
   };
@@ -606,7 +610,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
       const cwd = path.resolve(i.cwd ?? ".");
       const r = await git(["--no-pager", ...args], { cwd, signal: ctx.signal, timeoutMs: 120_000 });
       const out = plain([r.stdout, r.stderr].filter((s) => s.trim()).join("\n")).trim();
-      return `${r.code === 0 ? "" : `exit code ${r.code}\n`}${clip(out, 8_000, 0.7) || "(no output)"}`;
+      return { text: `${r.code === 0 ? "" : `exit code ${r.code}\n`}${clip(out, 8_000, 0.7) || "(no output)"}`, failed: r.code !== 0 };
     },
   };
 

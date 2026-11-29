@@ -130,11 +130,12 @@ test("self_check runs the tests one file at a time off Windows, in parallel on t
     const check = tools.find((t) => t.name === "self_check")!;
     assert.match(await check.run({}, ctx()) as string, /^PASSED/);
     const testArgs = calls.find((a) => a.includes("--test"))!;
+    assert.deepEqual(testArgs.slice(0, 2), ["--import", "./test/temp-sandbox.ts"]);
     assert.equal(testArgs.includes("--test-concurrency=1"), serial, platform);
   }
   const self = tmp("impex-self-");
-  assert.match((checkCommand(self, "test", undefined, self, "linux") as { command: string }).command, /^node --test --test-concurrency=1 /);
-  assert.match((checkCommand(self, "test", undefined, self, "win32") as { command: string }).command, /^node --test --test-timeout/);
+  assert.match((checkCommand(self, "test", undefined, self, "linux") as { command: string }).command, /^node --import \.\/test\/temp-sandbox\.ts --test --test-concurrency=1 /);
+  assert.match((checkCommand(self, "test", undefined, self, "win32") as { command: string }).command, /^node --import \.\/test\/temp-sandbox\.ts --test --test-timeout/);
 });
 
 /** A minimal zip archive (deflated entries), the shape of a .docx. */

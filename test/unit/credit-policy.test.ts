@@ -13,8 +13,6 @@ import { createRegistry } from "../../src/models/registry.ts";
 import { createRouter } from "../../src/models/router.ts";
 import { createUsageTracker } from "../../src/models/usage.ts";
 import { createLogger } from "../../src/shared/logger.ts";
-import { loadConfig } from "../../src/config/index.ts";
-import { testApp } from "./helpers.ts";
 
 const opus = findModel("anthropic", "claude-opus-5-5")!;
 const oss120 = findModel("groq", "openai/gpt-oss-120b")!;
@@ -107,57 +105,6 @@ test("billing errors are recognized: HTTP 402, type billing_error, and Anthropic
   assert.equal(cooldownMs(new ModelError("BILLING", "x")), 30 * 60_000);
 });
 
-test("config: model and effort default to auto; a chosen model or effort is kept", () => {
-  const auto = loadConfig({ GROQ_API_KEY: "gsk_x" });
-  assert.deepEqual(auto.claude, { model: "auto", effort: "auto" });
-  const fixed = loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_CLAUDE_MODEL: "claude-haiku-5-5", IMPEX_CLAUDE_EFFORT: "high" });
-  assert.deepEqual(fixed.claude, { model: "claude-haiku-5-5", effort: "high" });
-  assert.throws(() => loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_CLAUDE_MODEL: "gpt-9" }), /IMPEX_CLAUDE_MODEL: expected one of auto, claude-opus-5-5/);
-});
-
-const big = (input: number): FakeStep => ({ reply: "ok", tokens: { input, output: 0 } });
-
-test("auto: the model and effort step down as today's budget is used, ending on free Groq", async () => {
-  const { app, anthropic, groq } = testApp(
-    { anthropic: [big(125_000), big(150_000), big(1_000_000)], groq: [{ reply: "free" }] },
-    { IMPEX_DAILY_BUDGET_USD: "1", IMPEX_TASK_BUDGET_USD: "100" },
-  );
-  const ask = () => app.orchestrator.handle(app.orchestrator.createSession(), "hi");
-  assert.deepEqual(app.modelPlan(), { auto: true, model: "claude-opus-5-5", effort: "medium", budgetLeft: 1 });
-  await ask(); // Opus: 125K in = $0.50, half the budget left
-  await ask(); // Sonnet: 150K in = $0.30, 20% left
-  await ask(); // Haiku (long-prompt price): $0.50, budget spent
-  const last = await ask();
-  assert.deepEqual(anthropic.calls.map((c) => [c.model.id, c.effort]), [["claude-opus-5-5", "medium"], ["claude-sonnet-5-5", "medium"], ["claude-haiku-5-5", "low"]]);
-  assert.equal(last.provider, "groq");
-  assert.equal(groq.calls.length, 1);
-  // Provider unavailable notices are filtered per user preference
-  assert.deepEqual(last.notices, []);
-  assert.equal(app.modelPlan().model, undefined);
-});
-
-test("a chosen model and effort are used as given, whatever is left of the budget", async () => {
-  const { app, anthropic } = testApp(
-    { anthropic: [big(1_000_000), big(10)] },
-    { IMPEX_DAILY_BUDGET_USD: "1", IMPEX_TASK_BUDGET_USD: "100", IMPEX_CLAUDE_MODEL: "claude-sonnet-5-5", IMPEX_CLAUDE_EFFORT: "high" },
-  );
-  const ask = () => app.orchestrator.handle(app.orchestrator.createSession(), "hi");
-  await ask(); // $2.00... still Sonnet next time only if budget allows: it does not
-  assert.deepEqual(anthropic.calls.map((c) => [c.model.id, c.effort]), [["claude-sonnet-5-5", "high"]]);
-  assert.deepEqual(app.modelPlan(), { auto: false, model: "claude-sonnet-5-5", effort: "high", budgetLeft: 0 });
-});
-
-test("a chosen model stays in use while budget remains (no stepping down)", async () => {
-  const { app, anthropic } = testApp(
-    { anthropic: [big(400_000), big(10)] },
-    { IMPEX_DAILY_BUDGET_USD: "1", IMPEX_TASK_BUDGET_USD: "100", IMPEX_CLAUDE_MODEL: "claude-sonnet-5-5" },
-  );
-  const ask = () => app.orchestrator.handle(app.orchestrator.createSession(), "hi");
-  await ask(); // $0.80 spent: auto would now pick Haiku
-  await ask();
-  assert.deepEqual(anthropic.calls.map((c) => c.model.id), ["claude-sonnet-5-5", "claude-sonnet-5-5"]);
-  assert.equal(anthropic.calls[1]?.effort, "low"); // effort is still auto: low at 20% left
-});
 
 test("an out-of-credit account stays benched longer each time it is still empty (ADR-0048)", async () => {
   const { router, anthropic, clock } = setup({

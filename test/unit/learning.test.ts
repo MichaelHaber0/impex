@@ -113,9 +113,9 @@ const works: Tool<Record<string, never>> = { name: "look", description: "Look", 
 const LESSON = { lesson: { when: "the flaky tool reports a full disk", advice: "Free space first, then run the tool once more and check its output." } };
 
 test("after a task that kept failing, IMPEX writes itself a lesson and uses it on the next matching request", async () => {
-  const { app, anthropic } = testApp(
+  const { app, gemini } = testApp(
     {
-      anthropic: [
+      gemini: [
         toolCall("1", "flaky", { n: 1 }), toolCall("2", "flaky", { n: 2 }), { reply: "It keeps failing." },
         { reply: JSON.stringify(LESSON) }, // the post-mortem
         { reply: "ok" },
@@ -126,21 +126,21 @@ test("after a task that kept failing, IMPEX writes itself a lesson and uses it o
   );
   await app.orchestrator.handle(app.orchestrator.createSession(), "run the flaky tool");
   await app.settled();
-  const review = anthropic.calls[3]!;
+  const review = gemini.calls[3]!;
   assert.equal(review.tools, undefined);
   assert.match(review.messages[0]!.text, /flaky .* -> FAILED \(Tool flaky failed: disk is full\)/);
   const learned = app.insights.list().find((i) => i.source === "self");
   assert.equal(learned?.when, LESSON.lesson.when);
   assert.equal(app.proposals.list().length, 0);
   await app.orchestrator.handle(app.orchestrator.createSession(), "the flaky tool says the disk is full again");
-  assert.match(anthropic.calls[4]!.system, /Lessons learned that match this request[\s\S]*the flaky tool reports a full disk/);
+  assert.match(gemini.calls[4]!.system, /Lessons learned that match this request[\s\S]*the flaky tool reports a full disk/);
 });
 
 const web: Tool<{ n: number }> = { ...fails, name: "webby", untrustedOutput: true };
 
 test("what a task that read third-party text taught waits for Michael; accepting it makes it a lesson", async () => {
   const { app } = testApp(
-    { anthropic: [toolCall("1", "webby", { n: 1 }), toolCall("2", "webby", { n: 2 }), { reply: "Failed twice." }, { reply: JSON.stringify(LESSON) }] },
+    { gemini: [toolCall("1", "webby", { n: 1 }), toolCall("2", "webby", { n: 2 }), { reply: "Failed twice." }, { reply: JSON.stringify(LESSON) }] },
     { IMPEX_SELF_IMPROVE: "on" },
     { extraTools: [web] },
   );
@@ -156,8 +156,8 @@ test("what a task that read third-party text taught waits for Michael; accepting
 });
 
 test("Michael's correction of the last answer becomes a lesson marked as his", async () => {
-  const { app, anthropic } = testApp(
-    { anthropic: [toolCall("1", "look", {}), { reply: "It is blue." }, { reply: "Sorry: it is red." }, { reply: JSON.stringify(LESSON) }] },
+  const { app, gemini } = testApp(
+    { gemini: [toolCall("1", "look", {}), { reply: "It is blue." }, { reply: "Sorry: it is red." }, { reply: JSON.stringify(LESSON) }] },
     { IMPEX_SELF_IMPROVE: "on" },
     { extraTools: [works] },
   );
@@ -165,17 +165,17 @@ test("Michael's correction of the last answer becomes a lesson marked as his", a
   await app.orchestrator.handle(session, "what colour is it?");
   await app.orchestrator.handle(session, "No, that's wrong, it is red");
   await app.settled();
-  assert.match(anthropic.calls.at(-1)!.messages[0]!.text, /Michael then replied: No, that's wrong, it is red/);
+  assert.match(gemini.calls.at(-1)!.messages[0]!.text, /Michael then replied: No, that's wrong, it is red/);
   assert.equal(app.insights.list().find((i) => i.when === LESSON.lesson.when)?.source, "michael");
 });
 
 test("learning is off by default: no review call, no lesson, no starter lessons in the prompt", async () => {
-  const { app, anthropic } = testApp({ anthropic: [toolCall("1", "flaky", { n: 1 }), toolCall("2", "flaky", { n: 2 }), { reply: "It keeps failing." }] }, {}, { extraTools: [fails] });
+  const { app, gemini } = testApp({ gemini: [toolCall("1", "flaky", { n: 1 }), toolCall("2", "flaky", { n: 2 }), { reply: "It keeps failing." }] }, {}, { extraTools: [fails] });
   await app.orchestrator.handle(app.orchestrator.createSession(), "what is the date tomorrow?");
   await app.settled();
-  assert.equal(anthropic.calls.length, 3);
+  assert.equal(gemini.calls.length, 3);
   assert.equal(app.insights.list().length, 0);
-  assert.equal(anthropic.calls[0]!.system.includes("Lessons learned"), false);
+  assert.equal(gemini.calls[0]!.system.includes("Lessons learned"), false);
 });
 
 test("pattern recognition: a finished task is offered again when a similar request comes in", () => {
@@ -208,9 +208,9 @@ test("tool groups a request clearly needs are loaded before the first model call
 function harness(steps: FakeStep[], tools: Tool<any>[]) { // eslint-disable-line @typescript-eslint/no-explicit-any
   const dir = tmp();
   const logger = createLogger({ file: path.join(dir, "log.jsonl"), level: "info", secrets: [] });
-  const provider = new FakeProvider("anthropic", steps);
+  const provider = new FakeProvider("groq", steps);
   const router = createRouter({
-    candidates: [CATALOG.find((m) => m.id === "claude-opus-5-5")!], registry: createRegistry([provider]),
+    candidates: [CATALOG.find((m) => m.id === "openai/gpt-oss-120b")!], registry: createRegistry([provider]),
     usage: createUsageTracker({ file: path.join(dir, "usage.jsonl"), logger }), logger, timeoutMs: 5000, dailyBudgetUsd: 100,
   });
   const opts = { router, tools: createToolRegistry(tools), logger, system: "sys", maxTokens: 1000, sessionId: "s", limits: { maxSteps: 12, maxTimeMs: 60_000, maxCostUsd: 5 }, tasksFile: path.join(dir, "tasks.jsonl") };

@@ -170,11 +170,48 @@ test("a failed tool_call is logged with its (redacted) error text", async () => 
 
 // --- orchestrator ---
 
-test("isContinuation: short go-aheads, or any short reply after a task that hit a limit", () => {
+test("isContinuation recognizes go-aheads without attaching unrelated short requests to an unfinished task", () => {
   for (const t of ["continue", "Yes", "ok", "go on", "keep going", "continiue"]) assert.equal(isContinuation(t), true, t);
   for (const t of ["what's the weather in Boston", "Thanks", "", "continue with the email to Bob about the invoice please"]) assert.equal(isContinuation(t), false, t);
   assert.equal(isContinuation("so?", { status: "limit" }), true);
+  assert.equal(isContinuation("Check my inbox", { status: "limit" }), false);
+  assert.equal(isContinuation("Continue the build", { status: "cancelled" }), false);
   assert.equal(isContinuation("so?", { status: "done" }), false);
+});
+
+test("a restarted continuation preserves earlier results, the open plan and connector approval rules", async () => {
+  const registry = createToolRegistry([{ ...lookup, untrustedOutput: true }, note]);
+  const plan = toolTurn("p", "update_plan", { steps: [{ title: "Summarize", status: "pending" }] });
+  const first = orch([plan, toolTurn("l", "lookup", { q: "long" }), { reply: "Still working." }, { reply: "I can continue." }, { reply: "Summary pending." }], { tools: registry });
+  const session = first.o.createSession();
+  await first.o.handle(session, "research the topic");
+  await first.o.handle(session, "continue");
+
+  const restarted = orch([toolTurn("n", "note", { text: "from the connector" }), { reply: "Waiting for approval." }, { reply: "I still need approval." }], { tools: registry, autonomy: "auto" });
+  const loaded = JSON.parse(JSON.stringify(session)) as typeof session;
+  const result = await restarted.o.handle(loaded, "continue", { approve: async () => false });
+  assert.match(restarted.anthropic.calls[0]!.system, /Continuing: research the topic\. Open plan steps: step 1 \(pending\)/);
+  assert.ok(restarted.anthropic.calls[0]!.messages.some((m) => m.role === "tool" && m.text === "L".repeat(2000)));
+  assert.equal(result.steps[0]?.denied, true);
+});
+
+test("approval does not transfer to a replacement connector tool", async () => {
+  const name = "notes__create";
+  let calls = 0;
+  const first: Tool<{ text: string }> = { ...note, name, risk: "consequential", run: async () => (++calls, "created") };
+  const registry = createToolRegistry([first]);
+  const { opts } = setup([toolTurn("n", name, { text: "create a note" }), { reply: "The connector changed." }], {
+    tools: registry,
+    approve: async () => {
+      registry.remove([name]);
+      registry.add([{ ...first }]);
+      return true;
+    },
+  });
+  const result = await runTask(opts, [], "Create a note");
+  assert.equal(calls, 0);
+  assert.equal(result.record.steps[0]?.ok, false);
+  assert.match(result.record.steps[0]?.output ?? "", /changed while approval was pending/);
 });
 
 test("isChitChat: short single-line messages with no tool hint", () => {

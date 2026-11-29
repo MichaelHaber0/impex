@@ -60,7 +60,7 @@ test("pages on trusted sites do not taint a task; any other page does", async ()
     run: async ({ url }) => `- Page URL: ${url}\n- Page Snapshot: a page`,
   };
   const run = async (url: string) => {
-    const { app } = testApp({ anthropic: [toolCall("1", "browse", { url }), { reply: "seen" }] }, {}, { extraTools: [page] });
+    const { app } = testApp({ gemini: [toolCall("1", "browse", { url }), { reply: "seen" }] }, {}, { extraTools: [page] });
     await app.orchestrator.handle(app.orchestrator.createSession(), "open the page");
     const tainted = app.recentTasks(1)[0]!.tainted;
     app.close();
@@ -75,8 +75,8 @@ test("add_model_key stores a key IMPEX obtained, asks first, and the key stays o
   const KEY = "AIzaSy-test-key-000111222333";
   const fetchFn = (async (_url: string, init?: RequestInit) => (String((init?.headers as Record<string, string> | undefined)?.authorization ?? "").endsWith(KEY) ? json({ data: [{ id: "models/gemini-3.1-flash" }] }) : json({ error: "bad" }, 401))) as typeof fetch;
   const { app, dataDir } = testApp(
-    { anthropic: [toolCall("1", "add_model_key", { provider: "gemini", key: KEY }), { reply: "Gemini is on." }] },
-    {}, { fetch: fetchFn },
+    { groq: [toolCall("1", "add_model_key", { provider: "gemini", key: KEY }), { reply: "Gemini is on." }] },
+    { GEMINI_API_KEY: "" }, { fetch: fetchFn },
   );
   const tool = app.tools.get("add_model_key")!;
   assert.equal(tool.risk, "consequential");

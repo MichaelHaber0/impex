@@ -59,9 +59,9 @@ export async function runDueJobs(app: App, schedule: Schedule, opts: RunnerOptio
     const session = app.orchestrator.createSession();
     // Whatever the channel, the result is also kept in the desktop inbox for the chat window
     // (there the heading is the title, so the text goes in without it).
-    const send = async (text: string, sessionId?: string, body = text) => {
+    const send = async (text: string, sessionId?: string, body = text, reminder?: true) => {
       try {
-        app.inbox.add({ kind: "result", title: `Scheduled: ${short(job.objective)}`, text: body, ...(sessionId ? { session: sessionId } : {}) });
+        app.inbox.add({ kind: "result", title: `Scheduled: ${short(job.objective)}`, text: body, ...(sessionId ? { session: sessionId } : {}), ...(reminder ? { reminder } : {}) });
       } catch (e) {
         app.logger.error("inbox_failed", { detail: e instanceof Error ? e.message : String(e) });
       }
@@ -79,7 +79,7 @@ export async function runDueJobs(app: App, schedule: Schedule, opts: RunnerOptio
     if (words) {
       schedule.setResult(job.id, words);
       app.logger.info("schedule_reminder", { job: job.id });
-      await send(words, undefined, words);
+      await send(words, undefined, words, true);
       continue;
     }
     // A trigger (ADR-0066): plain code checks it; the model runs only when it fires.

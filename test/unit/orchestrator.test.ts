@@ -6,29 +6,29 @@ import { testApp, testConfig } from "./helpers.ts";
 import { createApp } from "../../src/app.ts";
 
 test("sends system prompt, history and maxTokens; appends user+assistant on success", async () => {
-  const { app, anthropic } = testApp({ anthropic: [{ reply: "one" }, { reply: "two" }] });
+  const { app, gemini } = testApp({ gemini: [{ reply: "one" }, { reply: "two" }] });
   const s = app.orchestrator.createSession();
   const r1 = await app.orchestrator.handle(s, "first");
   assert.equal(r1.text, "one");
   await app.orchestrator.handle(s, "second");
-  const call = anthropic.calls[1]!;
+  const call = gemini.calls[1]!;
   assert.equal(call.system.replace(/\n\nRight now it is [^\n]*/, ""), systemPromptFor(false)); // the clock line follows the prompt
   assert.match(call.system, /Right now it is \w+day, /);
   assert.equal(call.maxTokens, 16000);
   assert.deepEqual(call.messages.map((m) => [m.role, m.text]), [["user", "first"], ["assistant", "one"], ["user", "second"]]);
   assert.equal(s.messages.length, 4);
-  assert.deepEqual(s.messages[1]?.native, { provider: "anthropic", content: [{ type: "text", text: "one" }] });
+  assert.deepEqual(s.messages[1]?.native, { provider: "gemini", content: [{ type: "text", text: "one" }] });
 });
 
 test("session unchanged on failure", async () => {
-  const { app } = testApp({ anthropic: [{ fail: { status: 400 } }] });
+  const { app } = testApp({ gemini: [{ fail: { status: 400 } }] });
   const s = app.orchestrator.createSession();
-  await assert.rejects(app.orchestrator.handle(s, "hi"), (e) => e instanceof ModelError && e.kind === "BAD_REQUEST");
+  await assert.rejects(app.orchestrator.handle(s, "hi"), (e) => e instanceof ModelError && e.attempts.some((a) => a.errorKind === "BAD_REQUEST"));
   assert.equal(s.messages.length, 0);
 });
 
 test("fallback notice names the failed provider, reason and serving model", async () => {
-  const { app } = testApp({ anthropic: [{ fail: { status: 429 } }], groq: [{ reply: "g1" }, { reply: "g2" }] });
+  const { app } = testApp({ gemini: [{ fail: { status: 429 } }], groq: [{ reply: "g1" }, { reply: "g2" }] });
   const s = app.orchestrator.createSession();
   const r = await app.orchestrator.handle(s, "hi");
   assert.equal(r.provider, "groq");
@@ -40,38 +40,38 @@ test("fallback notice names the failed provider, reason and serving model", asyn
 });
 
 test("no notices on a clean reply", async () => {
-  const { app } = testApp({ anthropic: [{ reply: "ok" }] });
+  const { app } = testApp({ gemini: [{ reply: "ok" }] });
   const r = await app.orchestrator.handle(app.orchestrator.createSession(), "hi");
   assert.deepEqual(r.notices, []);
-  assert.equal(r.model, "claude-opus-5-5");
-  assert.ok(r.costUsd > 0);
+  assert.equal(r.model, "gemini-2.5-flash");
+  assert.equal(r.costUsd, 0);
 });
 
 test("truncation notice", async () => {
-  const { app } = testApp({ anthropic: [{ reply: "partial", stopReason: "max_tokens" }] });
+  const { app } = testApp({ gemini: [{ reply: "This is the useful portion of a response that was truncated after producing enough visible text.", stopReason: "max_tokens" }] });
   const r = await app.orchestrator.handle(app.orchestrator.createSession(), "hi");
   assert.deepEqual(r.notices, ["Reply cut off at the token limit (IMPEX_MAX_TOKENS)."]);
 });
 
 test("refusal notice; refused turn is not added to the session", async () => {
-  const { app } = testApp({ anthropic: [{ reply: "", stopReason: "refusal" }] });
+  const { app } = testApp({ gemini: [{ reply: "", stopReason: "refusal" }] });
   const s = app.orchestrator.createSession();
   const r = await app.orchestrator.handle(s, "something declined");
-  assert.deepEqual(r.notices, ["Claude declined this request."]);
+  assert.deepEqual(r.notices, ["Gemini declined this request."]);
   assert.equal(s.messages.length, 0);
 });
 
 test("onlyProvider is passed through", async () => {
-  const { app, anthropic } = testApp({ groq: [{ reply: "g" }] });
+  const { app, gemini } = testApp({ groq: [{ reply: "g" }] });
   const r = await app.orchestrator.handle(app.orchestrator.createSession(), "hi", { onlyProvider: "groq" });
   assert.equal(r.provider, "groq");
-  assert.equal(anthropic.calls.length, 0);
+  assert.equal(gemini.calls.length, 0);
 });
 
 test("createApp registers real adapters only for providers with keys", () => {
-  const app = createApp(testConfig({ ANTHROPIC_API_KEY: "" }), { stderr: { write: () => true } });
+  const app = createApp(testConfig({ GEMINI_API_KEY: "" }), { stderr: { write: () => true } });
   assert.deepEqual(app.providers, ["groq", "ovh", "llm7", "pollinations"]); // the keyless endpoints need no key (ADR-0028)
-  const off = createApp(testConfig({ ANTHROPIC_API_KEY: "", IMPEX_KEYLESS: "off" }), { stderr: { write: () => true } });
+  const off = createApp(testConfig({ GEMINI_API_KEY: "", IMPEX_KEYLESS: "off" }), { stderr: { write: () => true } });
   assert.deepEqual(off.providers, ["groq"]);
 });
 
@@ -90,7 +90,7 @@ test("log lines are not echoed to the terminal unless IMPEX_LOG_LEVEL=debug", as
 });
 
 test("empty reply is not added to the session and gets a notice", async () => {
-  const { app } = testApp({ anthropic: [{ fail: { status: 429 } }], groq: [{ reply: "" }] });
+  const { app } = testApp({ gemini: [{ fail: { status: 429 } }], groq: [{ reply: "" }] });
   const s = app.orchestrator.createSession();
   const r = await app.orchestrator.handle(s, "hi");
   assert.ok(r.notices.includes("Groq returned an empty reply."));
@@ -99,7 +99,7 @@ test("empty reply is not added to the session and gets a notice", async () => {
 
 test("tool steps run through the loop and are reported", async () => {
   const { app } = testApp({
-    anthropic: [
+    gemini: [
       { reply: "", stopReason: "tool_use", toolCalls: [{ id: "t1", name: "get_datetime", input: {} }] },
       { reply: "It is late." },
     ],
@@ -125,7 +125,7 @@ test("system prompt lists the available tools and treats tool output as untruste
 
 test("memories persist across app restarts and are shown to the model", async () => {
   const first = testApp({
-    anthropic: [
+    gemini: [
       { reply: "", stopReason: "tool_use", toolCalls: [{ id: "t1", name: "remember", input: { text: "Michael's dog is named Rex", kind: "fact" } }] },
       { reply: "Got it." },
     ],
@@ -136,16 +136,16 @@ test("memories persist across app restarts and are shown to the model", async ()
   // New app on the same data dir = a new session after restart.
   const { createApp: make } = await import("../../src/app.ts");
   const { FakeProvider } = await import("../../src/models/providers/fake.ts");
-  const anthropic = new FakeProvider("anthropic", [{ reply: "Rex." }]);
-  const second = make(first.app.config, { adapters: [anthropic], stderr: { write: () => true } });
+  const gemini = new FakeProvider("gemini", [{ reply: "Rex." }]);
+  const second = make(first.app.config, { adapters: [gemini], stderr: { write: () => true } });
   await second.orchestrator.handle(second.orchestrator.createSession(), "What's my dog's name?");
-  assert.match(anthropic.calls[0]?.system ?? "", /Michael's dog is named Rex/);
-  assert.ok((anthropic.calls[0]?.system ?? "").startsWith(systemPromptFor(false)));
+  assert.match(gemini.calls[0]?.system ?? "", /Michael's dog is named Rex/);
+  assert.ok((gemini.calls[0]?.system ?? "").startsWith(systemPromptFor(false)));
 });
 
 test("completed actions stay in the session when a later step fails", async () => {
   const { app } = testApp({
-    anthropic: [{ reply: "", stopReason: "tool_use", toolCalls: [{ id: "t1", name: "get_datetime", input: {} }] }, { fail: { status: 400 } }],
+    gemini: [{ reply: "", stopReason: "tool_use", toolCalls: [{ id: "t1", name: "get_datetime", input: {} }] }, { fail: { status: 400 } }],
   });
   const s = app.orchestrator.createSession();
   await assert.rejects(app.orchestrator.handle(s, "time?"));
@@ -155,14 +155,14 @@ test("completed actions stay in the session when a later step fails", async () =
 
 test("the reply carries the task's plan", async () => {
   const { app } = testApp({
-    anthropic: [
+    gemini: [
       { reply: "", stopReason: "tool_use", toolCalls: [{ id: "p1", name: "update_plan", input: { goal: "G", steps: [{ title: "A", status: "done", note: "ok" }] } }] },
       { reply: "done" },
     ],
   });
   const r = await app.orchestrator.handle(app.orchestrator.createSession(), "x");
   assert.deepEqual(r.plan, { goal: "G", steps: [{ title: "A", status: "done", note: "ok" }] });
-  const r2 = await testApp({ anthropic: [{ reply: "hi" }] }).app.orchestrator.handle(app.orchestrator.createSession(), "y");
+  const r2 = await testApp({ gemini: [{ reply: "hi" }] }).app.orchestrator.handle(app.orchestrator.createSession(), "y");
   assert.equal(r2.plan, undefined);
 });
 

@@ -19,7 +19,6 @@ let facing = 1;
 let target = 0;
 let moveTimer = null;
 let brainTimer = null;
-let lookTimer = null;
 let vx = 0, vy = 0;
 let drag = null; // { ox, oy, samples: [{x, y, t}] }
 let bubbleOpen = false;
@@ -93,7 +92,6 @@ function send(channel, data) { if (win && !win.isDestroyed()) win.webContents.se
 function setState(s, extra = {}) {
   state = s;
   send("state", { state: s, facing, ...extra });
-  updateLook();
 }
 
 // ---------- movement ----------
@@ -174,7 +172,7 @@ function decide() {
   if (bubbleOpen || state === "drag" || state === "fall" || state === "bye" || state === "think") return think();
   const idleFor = Date.now() - lastInteraction;
   if (state === "sleep") {
-    if (Math.random() < 0.12) { setState("idle", { yawn: true }); }
+    if (Math.random() < 0.12) { setState("idle"); }
     return think(15_000 + Math.random() * 20_000);
   }
   if (idleFor > 5 * 60_000 && Math.random() < 0.35) { setState("sleep"); return think(30_000); }
@@ -193,29 +191,8 @@ function decide() {
     if (Math.abs(tx - x) > 30) return walkTo(tx);
   }
   if (r < 0.65) setState("sit");
-  else if (r < 0.8) setState("idle", { lookAround: true });
   else setState("idle");
   think();
-}
-
-// Eyes follow the mouse a little, four times a second, only while the pet is standing or sitting.
-function updateLook() {
-  const watching = ["idle", "sit"].includes(state) && !bubbleOpen;
-  if (watching && !lookTimer) {
-    let last = "";
-    lookTimer = setInterval(() => {
-      if (!win || win.isDestroyed() || !win.isVisible()) return;
-      const p = screen.getCursorScreenPoint();
-      const cx = x + W / 2, cy = y + H - 70;
-      const dx = Math.max(-1, Math.min(1, (p.x - cx) / 300));
-      const dy = Math.max(-1, Math.min(1, (p.y - cy) / 300));
-      const key = `${dx.toFixed(1)},${dy.toFixed(1)}`;
-      if (key !== last) { last = key; send("look", { dx, dy }); }
-    }, 250);
-  } else if (!watching && lookTimer) {
-    clearInterval(lookTimer);
-    lookTimer = null;
-  }
 }
 
 function comeHere() {
@@ -241,7 +218,7 @@ function create() {
     x, y, width: W, height: H,
     frame: false, transparent: true, resizable: false, movable: false, minimizable: false, maximizable: false,
     fullscreenable: false, skipTaskbar: true, hasShadow: false, alwaysOnTop: true, focusable: true, show: false,
-    backgroundColor: "#00000000", title: "Electron",
+    backgroundColor: "#00000000", title: "Electron", icon: path.join(__dirname, "../../desktop/electron/icon.png"),
     webPreferences: { preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false, backgroundThrottling: true },
   });
   win.setAlwaysOnTop(true, "floating");
@@ -279,9 +256,9 @@ function showMenu() {
     { label: "Talk to IMPEX…", click: () => openBubble() },
     { label: "Open IMPEX chat", click: () => tell({ event: "open" }) },
     { type: "separator" },
-    { label: "Sit", click: () => { stopMoving(); setState("sit"); think(20_000); } },
+    { label: "Hover low", click: () => { stopMoving(); setState("sit"); think(20_000); } },
     { label: "Take a nap", click: () => { stopMoving(); setState("sleep"); think(60_000); } },
-    { label: "Go for a walk", click: () => { stayPut = false; const d = displayAt(centre().x, centre().y - 2); walkTo(clampX(d, d.workArea.x + Math.random() * (d.workArea.width - W))); } },
+    { label: "Drift around", click: () => { stayPut = false; const d = displayAt(centre().x, centre().y - 2); walkTo(clampX(d, d.workArea.x + Math.random() * (d.workArea.width - W))); } },
     { label: "Stay here", type: "checkbox", checked: stayPut, click: (item) => { stayPut = item.checked; } },
     { type: "separator" },
     { label: "Remove pet", click: () => remove() },
@@ -294,7 +271,6 @@ function openBubble() {
   if (state === "walk" || state === "sleep") setState("idle");
   bubbleOpen = true;
   send("bubble", { open: true });
-  updateLook();
   win.focus();
 }
 

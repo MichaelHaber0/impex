@@ -9,7 +9,7 @@
 <body>
   <div class="bubble hit" id="bubble" aria-live="polite">
     <button class="close" id="close" title="Close" aria-label="Close">×</button>
-    <div class="log" id="log"><p class="hello">Hi Michael! ⚡ What can I do?</p></div>
+    <div class="log" id="log"><p class="hello">Michael. I’m listening.</p></div>
     <form id="form" autocomplete="off">
       <input id="q" maxlength="2000" placeholder="Ask IMPEX anything…" spellcheck="false">
     </form>
@@ -19,26 +19,15 @@
     </div>
   </div>
 
-  <div id="pet" class="idle">
-    <div class="shadow"></div>
-    <div class="rig">
-      <div class="orbit back"><div class="ring"></div><div class="dx"><div class="dy"><div class="dot"></div></div></div></div>
-      <div class="arm left"></div><div class="arm right"></div>
-      <div class="antenna"><div class="stem"></div><div class="spark"></div></div>
-      <div class="body">
-        <div class="shine"></div>
-        <div class="face">
-          <div class="cheek left"></div><div class="cheek right"></div>
-          <div class="eyes"><div class="eye"><i></i></div><div class="eye"><i></i></div></div>
-          <div class="mouth"></div>
-        </div>
+  <div id="pet" class="idle" aria-hidden="true">
+    <div class="atom">
+      <div class="orbit back"><div class="electron hit"></div></div>
+      <div class="nucleus hit">
+        <div class="particle red"></div><div class="particle"></div><div class="particle"></div>
+        <div class="particle red"></div><div class="particle"></div><div class="particle red"></div>
       </div>
-      <div class="orbit front"><div class="half"><div class="ring"></div><div class="dx"><div class="dy"><div class="dot"></div></div></div></div></div>
-      <div class="feet"><div class="foot left"></div><div class="foot right"></div></div>
+      <div class="orbit front"><div class="electron hit"></div></div>
     </div>
-    <div class="zzz"><span>z</span><span>z</span><span>Z</span></div>
-    <div class="sparkles"><i></i><i></i><i></i><i></i><i></i><i></i></div>
-    <div class="hitbox hit"></div>
   </div>
 <script src="pet.js"></script>
 </body>

@@ -31,7 +31,7 @@ export const USAGE = [
   "  npm start -- /usage       run one command",
 ].join("\n");
 
-const USE_TARGETS: Record<string, ProviderId> = { claude: "anthropic", groq: "groq", custom: "custom", gemini: "gemini", cerebras: "cerebras", mistral: "mistral", openrouter: "openrouter", nvidia: "nvidia", ollama: "ollama" };
+const USE_TARGETS: Record<string, ProviderId> = { groq: "groq", custom: "custom", gemini: "gemini", cerebras: "cerebras", mistral: "mistral", openrouter: "openrouter", nvidia: "nvidia", ollama: "ollama" };
 
 const HELP = [
   "Commands:",
@@ -40,7 +40,7 @@ const HELP = [
   "  /status               everything at a glance: models, budget, autonomy, interfaces, tools, memory",
   "  /find <words>         search long-term memory and saved conversations",
   "  /export               save this conversation as a Markdown file in data/exports",
-  "  /use claude|groq|auto pin one provider, or go back to automatic fallback",
+  "  /use <provider>|auto pin one provider, or go back to automatic fallback",
   "  /clear                start a new session (forget this conversation)",
   "  /memory               list what IMPEX remembers long-term (ask it to forget or correct items)",
   "  /skills               procedures IMPEX saved for tasks that come up again",
@@ -136,16 +136,8 @@ function usageReport(app: App, state: CliState): string {
     `Session: ${line(s)}`,
     `Today: ${line(t)} of $${budget.toFixed(2)} budget ($${Math.max(0, budget - t.costUsd).toFixed(4)} left)`,
     `Providers: ${health}`,
-    `Claude model: ${claudeLabel(app)}, effort ${app.modelPlan().effort}`,
-    `Mode: ${state.only ? `${PROVIDER_NAMES[state.only]} only` : "auto (Claude, then Groq)"}`,
+    `Mode: ${state.only ? `${PROVIDER_NAMES[state.only]} only` : "auto (configured providers)"}`,
   ].join("\n");
-}
-
-/** The Claude model in use; in auto mode, the one today's remaining budget selects (ADR-0015). */
-function claudeLabel(app: App): string {
-  const plan = app.modelPlan();
-  if (!plan.auto) return plan.model ?? "";
-  return plan.model ? `auto: ${plan.model}` : "auto: resting, free models only";
 }
 
 /** Everything at a glance (/status, and the MCP server's impex_status). Never includes key values. */
@@ -153,17 +145,17 @@ export function statusReport(app: App): string {
   const { config } = app;
   const plan = app.modelPlan();
   const health = app.router.providerStatus();
-  const providers = app.providers.map((p) => `${PROVIDER_NAMES[p]} ${health[p] ?? "ok"} (${p === "anthropic" ? claudeLabel(app) : app.modelOf(p)})`);
+  const providers = app.providers.map((p) => `${PROVIDER_NAMES[p]} ${health[p] ?? "ok"} (${app.modelOf(p)})`);
   const spent = app.usage.todaySpentUsd();
   const onOff = (on: boolean) => (on ? "on" : "not set up");
   const specs = app.tools.specs();
   const mcpTools = specs.filter((s) => s.name.includes("__")).length;
   return [
     `Providers: ${providers.join(", ") || "none"}`,
-    `Effort: ${plan.effort}${config.claude.effort === "auto" ? " (auto)" : ""}`,
+    `Effort: ${plan.effort}`,
     `Budget: $${spent.toFixed(4)} of $${config.dailyBudgetUsd.toFixed(2)} spent today (${Math.round(plan.budgetLeft * 100)}% left); $${config.limits.maxCostUsd.toFixed(2)} per task`,
     `Autonomy: ${app.autonomy()}${app.autonomy() !== config.autonomy ? " (set in the IMPEX window)" : ""}`,
-    `Interfaces: Telegram ${onOff(Boolean(config.secrets.telegramToken))}, Email ${onOff(Boolean(app.gmail))}, WhatsApp ${onOff(Boolean(config.secrets.whatsapp))}, HTTP API ${onOff(Boolean(config.secrets.apiToken))}`,
+    `Interfaces: Telegram ${onOff(Boolean(config.secrets.telegramToken))}, Email ${onOff(Boolean(app.gmail))}, HTTP API ${onOff(Boolean(config.secrets.apiToken))}`,
     `Tools: ${specs.length}${mcpTools ? ` (${mcpTools} from MCP servers)` : ""}`,
     `Memory: ${plural(app.memory.list().length, "item")} | Skills: ${app.skills.list().length} | Lessons: ${app.insights.list().length} | Schedule: ${plural(app.schedule.list().length, "job")} | Goals: ${app.goals.list().filter((g) => g.status === "active").length} active | Unfinished tasks: ${app.recentTasks(50).filter(isUnfinished).length}`,
     `Connections: ${app.connections.list().map((c) => `${c.name} (${c.status === "connected" ? `${c.tools} tools` : c.status === "sign_in" ? "needs sign-in" : "error"})`).join(", ") || "none"} | Reaches you on: ${["the IMPEX window", ...app.notifier.channels()].join(", ")}`,
@@ -205,7 +197,7 @@ export function autonomyNote(app: App): string {
 }
 
 export function startupLine(app: App): string {
-  const providers = app.providers.map((p) => `${PROVIDER_NAMES[p]} (${p === "anthropic" ? claudeLabel(app) : app.modelOf(p)})`).join(", ");
+  const providers = app.providers.map((p) => `${PROVIDER_NAMES[p]} (${app.modelOf(p)})`).join(", ");
   const spent = app.usage.todaySpentUsd();
   return `IMPEX ready. Providers: ${providers}. Today: ${spent.toFixed(4)} of ${app.config.dailyBudgetUsd.toFixed(2)}.${autonomyNote(app)} Type /help for commands.`;
 }
@@ -332,7 +324,7 @@ export function runCommand(app: App, state: CliState, cmd: { name: string; arg?:
     case "use": {
       if (cmd.arg === "auto") {
         delete state.only;
-        io.out("Using automatic fallback (Claude, then Groq).");
+        io.out("Using automatic fallback (configured providers).");
         return "continue";
       }
       const target = cmd.arg ? USE_TARGETS[cmd.arg] : undefined;

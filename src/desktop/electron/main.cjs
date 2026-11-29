@@ -9,17 +9,19 @@
 //     "Check for updates" in the tray does all three now.
 "use strict";
 const { app, BrowserWindow, Menu, Tray, nativeTheme, shell, session, powerMonitor, Notification, nativeImage } = require("electron");
-const { spawn, execFileSync } = require("node:child_process");
+const { spawn, execFile, execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 
 const ROOT = path.resolve(__dirname, "../../..");
 const WEB = path.join(ROOT, "src", "http", "web");
 const SELF = __dirname;
-const ICON = path.join(SELF, "icon.ico");
+const ICON = path.join(SELF, "icon.png");
+const WINDOW_BACKGROUND = "#151515";
 const arg = (name) => { const a = process.argv.find((x) => x.startsWith(`--${name}=`)); return a ? a.slice(name.length + 3) : undefined; };
 
-app.setAppUserModelId("IMPEX.Desktop");
+const APP_ID = "IMPEX.Desktop";
+app.setAppUserModelId(APP_ID);
 app.setName("IMPEX");
 nativeTheme.themeSource = "dark"; // a dark title bar to match the app
 
@@ -79,21 +81,29 @@ async function ensureImpex() {
 const appUrl = (wake) => `${BASE}/#token=${encodeURIComponent(TOKEN)}${wake ? "&wake=1" : ""}`;
 
 function waitingPage(text) {
-  return "data:text/html;charset=utf-8," + encodeURIComponent(`<!doctype html><meta charset="utf-8"><style>html,body{height:100%;margin:0;background:#081627;color:#cfe9ff;font:15px system-ui;display:grid;place-items:center}div{text-align:center;opacity:.85}b{display:block;font-size:20px;margin-bottom:6px;color:#7dd3fc}</style><div><b>IMPEX</b>${text}</div>`);
+  return "data:text/html;charset=utf-8," + encodeURIComponent(`<!doctype html><meta charset="utf-8"><style>html,body{height:100%;margin:0;background:${WINDOW_BACKGROUND};color:#f3f1ef;font:15px system-ui;display:grid;place-items:center}div{text-align:center}b{display:block;font-size:20px;margin-bottom:6px;color:#e25507}</style><div><b>IMPEX</b>${text}</div>`);
 }
 
 function createWindow(wake) {
   win = new BrowserWindow({
     width: 1180, height: 820, minWidth: 380, minHeight: 500,
-    title: "IMPEX", icon: ICON, backgroundColor: "#081627", autoHideMenuBar: true, show: false,
+    title: "IMPEX", icon: ICON, backgroundColor: WINDOW_BACKGROUND, autoHideMenuBar: true, show: false,
     webPreferences: { contextIsolation: true, sandbox: true, spellcheck: true, backgroundThrottling: false },
   });
+  if (process.platform === "win32") {
+    win.setAppDetails({
+      appId: APP_ID,
+      appIconPath: path.join(SELF, "shortcut.ico"),
+      relaunchCommand: [process.execPath, SELF, '--node=' + NODE].map((part) => '"' + part + '"').join(" "),
+      relaunchDisplayName: "IMPEX",
+    });
+  }
   win.removeMenu();
   win.once("ready-to-show", () => { if (!process.argv.includes("--hidden")) win.show(); });
   win.on("close", (e) => { if (!quitting) { e.preventDefault(); win.hide(); } });
   // The app opens sign-in pages, links and its own console: IMPEX's own pages in an app window, the rest in the browser.
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith(BASE)) return { action: "allow", overrideBrowserWindowOptions: { icon: ICON, autoHideMenuBar: true, backgroundColor: "#081627" } };
+    if (url.startsWith(BASE)) return { action: "allow", overrideBrowserWindowOptions: { icon: ICON, autoHideMenuBar: true, backgroundColor: WINDOW_BACKGROUND } };
     if (/^https?:\/\//i.test(url)) shell.openExternal(url);
     return { action: "deny" };
   });
@@ -119,10 +129,19 @@ function showWindow(wake) {
 let lastKey = 0;
 let reloadWaiting = false;
 let relaunchWaiting = false;
-const quiet = () => !win || !win.isVisible() || !win.isFocused() || Date.now() - lastKey > 45_000;
+let publishedWeb;
+let phoneUpdate;
+const quiet = () => !win || win.isDestroyed() || !win.isVisible() || !win.isFocused() || Date.now() - lastKey > 45_000;
 
 function applyWaiting() {
-  if (relaunchWaiting && quiet()) { quitting = true; app.relaunch({ args: process.argv.slice(1).filter((a) => a !== "--hidden").concat(win && win.isVisible() ? [] : ["--hidden"]) }); app.exit(0); return; }
+  if (quitting) return;
+  if (relaunchWaiting && quiet()) {
+    const visible = win && !win.isDestroyed() && win.isVisible();
+    quitting = true;
+    app.relaunch({ args: process.argv.slice(1).filter((a) => a !== "--hidden").concat(visible ? [] : ["--hidden"]) });
+    app.exit(0);
+    return;
+  }
   if (reloadWaiting && quiet() && win && !win.isDestroyed()) { reloadWaiting = false; win.webContents.reloadIgnoringCache(); }
 }
 
@@ -153,13 +172,46 @@ async function restartImpexIfNew(force) {
   } catch { return false; }
 }
 
+function publishPhoneUpdate(force = false) {
+  if (!(process.env.IMPEX_WEB_PUBLISH_URL || env().IMPEX_WEB_PUBLISH_URL)) return;
+  if (phoneUpdate) return phoneUpdate;
+  phoneUpdate = (async () => {
+    const health = await fetch(`${BASE}/health`, { signal: AbortSignal.timeout(5000) });
+    if (!health.ok) throw new Error("Could not check the desktop web version.");
+    const { web } = await health.json();
+    if (!web) throw new Error("The desktop did not report its web version.");
+    if (!force && web === publishedWeb) return;
+    await new Promise((resolve, reject) => {
+      execFile(NODE, [path.join(ROOT, "src", "cli", "publish-web.ts")], { cwd: ROOT, windowsHide: true, timeout: 55_000 }, (error, _stdout, stderr) => {
+        if (error) reject(new Error(stderr.trim() || "The phone update did not finish."));
+        else resolve();
+      });
+    });
+    publishedWeb = web;
+  })().catch((error) => {
+    publishedWeb = undefined;
+    throw error;
+  }).finally(() => { phoneUpdate = null; });
+  return phoneUpdate;
+}
+
+function publishPhoneInBackground() {
+  publishPhoneUpdate()?.catch((error) => console.warn(`IMPEX phone update: ${error.message}`));
+}
+
 async function checkForUpdates(byHand) {
   reloadWaiting = true;
   const restarted = await restartImpexIfNew(byHand);
   if (byHand) {
     lastKey = 0;
     applyWaiting();
-    if (Notification.isSupported()) new Notification({ title: "IMPEX", body: restarted ? "Updated: IMPEX restarted into its newest code." : "IMPEX is up to date.", icon: ICON }).show();
+    let body = restarted ? "Updated: IMPEX restarted into its newest code." : "IMPEX is up to date.";
+    const update = publishPhoneUpdate(true);
+    if (update) {
+      try { await update; body += " The iPhone web app is up to date."; }
+      catch { body += " The iPhone update will retry automatically."; }
+    }
+    if (Notification.isSupported()) new Notification({ title: "IMPEX", body, icon: ICON }).show();
   }
 }
 
@@ -186,9 +238,9 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionCheckHandler((_wc, perm, origin) => String(origin || "").startsWith(BASE) && ["media", "notifications", "clipboard-sanitized-write", "clipboard-read"].includes(perm));
   makeTray();
   createWindow(process.argv.includes("--wake"));
-  watch(WEB, () => { reloadWaiting = true; applyWaiting(); });
+  watch(WEB, () => { reloadWaiting = true; applyWaiting(); publishPhoneInBackground(); });
   watch(SELF, () => { relaunchWaiting = true; applyWaiting(); });
-  setInterval(() => { applyWaiting(); restartImpexIfNew(false); }, 30_000);
+  setInterval(() => { applyWaiting(); restartImpexIfNew(false); publishPhoneInBackground(); }, 30_000);
   if (win) { win.on("blur", applyWaiting); win.on("hide", applyWaiting); }
 });
 app.on("window-all-closed", (e) => e.preventDefault()); // the tray keeps the app

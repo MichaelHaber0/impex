@@ -1,6 +1,6 @@
 IMPEX ON A FREE ORACLE CLOUD SERVER
 ===================================
-Goal: IMPEX runs 24/7 on a free Oracle server and you talk to it on WhatsApp.
+Goal: IMPEX runs 24/7 on a free Oracle server and you talk to it on Telegram.
 Your PC can be off.
 
 Written 2026-11-11. These steps have NOT been run on a real Oracle server yet
@@ -21,7 +21,7 @@ Three things to know before you start:
      browser control only work when IMPEX runs on your own computer.
   3. Only ONE copy of IMPEX may run at a time. Once the server works, do not
      also run "npm run agent" or the desktop icon on the PC with the same
-     WhatsApp settings.
+     Telegram bot token.
 
 
 PART 1 - CREATE THE ORACLE ACCOUNT
@@ -59,9 +59,9 @@ later, or pick Shape > Specialty and previous generation >
 VM.Standard.E2.1.Micro instead.
 
 
-PART 3 - OPEN THE WEB PORTS (needed for WhatsApp)
+PART 3 - OPEN THE WEB PORTS (optional for a public website)
 -------------------------------------------------
-WhatsApp must be able to reach your server over HTTPS.
+Skip this part when running Telegram only.
 
 1. On the instance page click the Subnet link, then the "Default Security
    List".
@@ -126,70 +126,37 @@ Copy the values from the .env file on your PC:
 
     ANTHROPIC_API_KEY=...
     GROQ_API_KEY=...
-    IMPEX_WHATSAPP_NUMBERS=...
-    WHATSAPP_TOKEN=...
-    WHATSAPP_PHONE_NUMBER_ID=...
-    WHATSAPP_APP_SECRET=...
-    WHATSAPP_VERIFY_TOKEN=...
+    TELEGRAM_BOT_TOKEN=...
+    IMPEX_TELEGRAM_CHAT_IDS=...
     IMPEX_SELF_IMPROVE=on
 
 Leave out IMPEX_PC_CONTROL and IMPEX_API_TOKEN (they are for the PC).
-The four WHATSAPP_ lines come from Part 8; add them when you have them.
+Set up the Telegram bot as described in IMPEX-GUIDE.txt.
 Save: Ctrl+O, Enter. Exit: Ctrl+X. Then:
 
     chmod 600 ~/impex.env
 
 
-PART 7 - A FREE WEB ADDRESS WITH HTTPS
---------------------------------------
-WhatsApp only talks to an https:// address with a real certificate.
-
-1. Go to https://www.duckdns.org and sign in (Google works).
-2. Create a subdomain, for example "mike-impex". In the "current ip" box put
-   SERVER_IP and click "update ip". Your address is now
-       mike-impex.duckdns.org        (written below as YOUR_NAME.duckdns.org)
-3. On the server, start Caddy. It gets the HTTPS certificate by itself and
-   forwards WhatsApp's calls to IMPEX:
-
-    docker run -d --name caddy --restart unless-stopped --network host -v caddy-data:/data caddy caddy reverse-proxy --from YOUR_NAME.duckdns.org --to 127.0.0.1:7701
+PART 7 - WHATSAPP RETIRED
+-------------------------
+The former WhatsApp listener on port 7701 is retired. This setup uses Telegram.
 
 
-PART 8 - WHATSAPP KEYS (Meta)
------------------------------
-Full detail is in IMPEX-GUIDE.txt, step 4. Short version:
-
-1. https://developers.facebook.com > My Apps > Create App > add the
-   "WhatsApp" product.
-2. From WhatsApp > API Setup copy the Phone number ID
-   (WHATSAPP_PHONE_NUMBER_ID) and add your own phone as a recipient.
-3. App settings > Basic: copy the App Secret (WHATSAPP_APP_SECRET).
-4. WHATSAPP_VERIFY_TOKEN: invent any long random text.
-5. WHATSAPP_TOKEN: the token on the API Setup page only lasts 24 hours.
-   For a server create a permanent one: Business Settings > Users >
-   System Users > add a system user > "Generate token" for your app with the
-   permissions whatsapp_business_messaging and whatsapp_business_management.
-6. Put all four into ~/impex.env (Part 6), then start IMPEX (Part 9).
-7. AFTER IMPEX is running: WhatsApp > Configuration > Webhook:
-       Callback URL:  https://YOUR_NAME.duckdns.org/whatsapp/webhook
-       Verify token:  the same text as WHATSAPP_VERIFY_TOKEN
-   Click "Verify and save", then subscribe to the "messages" field.
-
-
-PART 9 - START IMPEX
+PART 8 - START IMPEX
 --------------------
 On the server:
 
-    docker run -d --name impex --restart unless-stopped --env-file ~/impex.env -v impex-data:/data -p 127.0.0.1:7701:7701 impex
+    docker run -d --name impex --restart unless-stopped --env-file ~/impex.env -v impex-data:/data impex
 
 Check it:
 
     docker logs impex
 
-You want a line starting "IMPEX is running: WhatsApp ...".
+You want a line starting "IMPEX is running: Telegram ...".
 A warning that the "browser" MCP server is unavailable is expected on the
 server and harmless.
 
-Now do Part 8 step 7, then message the WhatsApp number from your phone.
+Message your Telegram bot from your phone.
 IMPEX restarts by itself if the server reboots.
 
 
@@ -206,7 +173,7 @@ Update IMPEX after you changed the code on your PC:
     rm -rf ~/impex && mkdir -p ~/impex && tar -xzf ~/impex.tar.gz -C ~/impex
     cd ~/impex && docker build -t impex .
     docker rm -f impex
-    (then the "docker run" line from Part 9 again)
+    (then the "docker run" line from Part 8 again)
 
 Your memory, skills, sessions and schedule are in the Docker volume
 "impex-data" and survive updates. Back them up to the server's home folder:
@@ -223,11 +190,6 @@ THINGS THAT CAN GO WRONG
   avoid it by upgrading the account to "Pay As You Go" (Always Free
   resources still cost nothing). I have not confirmed in Oracle's docs that
   upgrading stops it, so check their current policy before relying on it.
-- Webhook will not verify in Meta: check "docker logs caddy" for a
-  certificate error, that both ports are open in BOTH places (Part 3 and
-  Part 4), and that the verify token matches exactly.
-- WhatsApp stops answering after a day: you used the 24-hour token. Make the
-  permanent one (Part 8 step 5).
 - No reply and the log says BILLING or rate limit: the Anthropic account has
   no credit and IMPEX is on the free Groq models, which are slow. Add
   Anthropic credit.

@@ -72,21 +72,21 @@ test("/status and the start-up line show the model in use, budget, autonomy, int
   const { app } = testApp({}, { TELEGRAM_BOT_TOKEN: "123456:ABCDEF_secret_token_value" });
   app.memory.add("Michael prefers short answers", "preference");
   const s = statusReport(app);
-  assert.match(s, /Providers: Claude ok \(auto: claude-opus-5-5\), Groq ok \(openai\/gpt-oss-120b\)/);
-  assert.match(s, /Effort: medium \(auto\)/);
+  assert.match(s, /Providers: Gemini ok \(gemini-2\.5-flash\), Groq ok \(openai\/gpt-oss-120b\)/);
+  assert.match(s, /Effort: low/);
   assert.match(s, /Budget: \$0\.0000 of \$5\.00 spent today \(100% left\); \$0\.50 per task/);
   assert.match(s, /Autonomy: ask/);
-  assert.match(s, /Interfaces: Telegram on, Email not set up, WhatsApp not set up, HTTP API not set up/);
+  assert.match(s, /Interfaces: Telegram on, Email not set up, HTTP API not set up/);
   assert.match(s, /Memory: 1 item \| Skills: 0 \| Lessons: 0 \| Schedule: 0 jobs \| Goals: 0 active \| Unfinished tasks: 0/);
   assert.match(s, /Connections: none \| Reaches you on: the IMPEX window/);
   assert.match(s, /Voice: hears you \(Whisper\), speaks with groq \| Vision: can see pictures/);
   assert.doesNotMatch(s, /secret|SECRET/);
-  assert.match(startupLine(app), /Claude \(auto: claude-opus-5-5\)/);
-  assert.match(startupLine(testApp({}, { IMPEX_CLAUDE_MODEL: "claude-haiku-5-5" }).app), /Claude \(claude-haiku-5-5\)/);
+  assert.match(startupLine(app), /Gemini \(gemini-2\.5-flash\)/);
+  assert.match(startupLine(testApp({}, { IMPEX_GEMINI_MODEL: "gemini-3.1-flash" }).app), /Gemini \(gemini-3\.1-flash\)/);
 });
 
 test("/find searches memory and saved conversations; /export writes the conversation as Markdown", async () => {
-  const { app, dataDir } = testApp({ anthropic: [{ reply: "The Eiffel Tower is 330 metres tall." }] });
+  const { app, dataDir } = testApp({ gemini: [{ reply: "The Eiffel Tower is 330 metres tall." }] });
   const st = state(app);
   const o = io();
   await processLine(app, st, "/export", o.io);
@@ -156,19 +156,19 @@ test("MCP server: initialize, ping, tools/list; unknown methods and bad JSON are
 });
 
 test("MCP server: impex_ask runs a task on the engine and a second call continues the session", async () => {
-  const { app, anthropic } = testApp({ anthropic: [{ reply: "Hello Michael." }, { reply: "Still here." }] });
+  const { app, gemini } = testApp({ gemini: [{ reply: "Hello Michael." }, { reply: "Still here." }] });
   const first = (await rpc(app, [callTool(1, "impex_ask", { text: "hi" })])).get(1)!.result;
   assert.equal(first.isError, false);
   const text: string = first.content[0].text;
-  assert.match(text, /^Hello Michael\.\n\[session [\w-]+ \| claude-opus-5-5 \| \$\d+\.\d{4}\]$/);
+  assert.match(text, /^Hello Michael\.\n\[session [\w-]+ \| gemini-2.5-flash \| \$\d+\.\d{4}\]$/);
   const session = text.match(/session ([\w-]+)/)![1]!;
   const second = (await rpc(app, [callTool(2, "impex_ask", { text: "and now?", session })])).get(2)!.result;
   assert.match(second.content[0].text, /^Still here\./);
-  assert.equal(anthropic.calls[1]?.messages.filter((m) => m.role === "user").length, 2);
+  assert.equal(gemini.calls[1]?.messages.filter((m) => m.role === "user").length, 2);
 });
 
 test("MCP server: memory, tasks and status tools; bad input, unknown tools and model failures are tool errors", async () => {
-  const { app } = testApp({ anthropic: [{ fail: { status: 401 } }], groq: [{ fail: { status: 401 } }] });
+  const { app } = testApp({ gemini: [{ fail: { status: 401 } }], groq: [{ fail: { status: 401 } }] });
   app.memory.add("Michael's favourite colour is green", "fact");
   const r = await rpc(app, [
     callTool(1, "impex_memory"), callTool(2, "impex_memory", { query: "favourite colour" }), callTool(3, "impex_tasks"), callTool(4, "impex_status"),

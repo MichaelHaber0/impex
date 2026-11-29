@@ -163,22 +163,22 @@ export function selfTools(opts: SelfOptions): Tool<any>[] {
       const before = fingerprint();
       const cwd = opts.root;
       const narrowed = typecheckNarrowed(opts.root);
-      if (narrowed) return `FAILED: ${narrowed}`;
+      if (narrowed) return { text: `FAILED: ${narrowed}`, failed: true };
       const types = await run(process.execPath, [path.join(opts.root, "node_modules", "typescript", "bin", "tsc"), "--noEmit"], { cwd, signal: ctx.signal, timeoutMs: 240_000 });
-      if (types.code !== 0) return `FAILED at the typecheck:\n${tail(types, 3_000)}\nFix the errors with edit_code and run self_check again, or self_undo.`;
+      if (types.code !== 0) return { text: `FAILED at the typecheck:\n${tail(types, 3_000)}\nFix the errors with edit_code and run self_check again, or self_undo.`, failed: true };
       const pattern = i.tests ? `test/unit/*${i.tests}*.test.ts` : "test/unit/**/*.test.ts";
       // The server has 2 CPUs and under 1 GB of memory: one test file at a time there, so the suite cannot run it
       // out of memory while IMPEX itself keeps running. The PC runs them in parallel as before.
       const serial = (opts.platform ?? process.platform) === "win32" ? [] : ["--test-concurrency=1"];
-      const tests = await run(process.execPath, ["--test", ...serial, "--test-timeout=120000", pattern], { cwd, signal: ctx.signal, timeoutMs: serial.length ? 1_200_000 : 600_000 });
+      const tests = await run(process.execPath, ["--import", "./test/temp-sandbox.ts", "--test", ...serial, "--test-timeout=120000", pattern], { cwd, signal: ctx.signal, timeoutMs: serial.length ? 1_200_000 : 600_000 });
       const summary = testSummary(`${tests.stdout}\n${tests.stderr}`);
       if (tests.code !== 0) {
         const failures = `${tests.stdout}\n${tests.stderr}`.split("\n").filter((l) => /^\s*(✖|not ok\b)/.test(l)).slice(0, 12).join("\n");
-        return `FAILED at the tests (${summary}):\n${failures}\n${tail(tests, 2_500)}\nFix the cause (the code, or a test that describes the old behaviour) and run self_check again, or self_undo.`;
+        return { text: `FAILED at the tests (${summary}):\n${failures}\n${tail(tests, 2_500)}\nFix the cause (the code, or a test that describes the old behaviour) and run self_check again, or self_undo.`, failed: true };
       }
       if (i.tests) return `PASSED so far: typecheck and ${summary} (only the files matching "${i.tests}"). Run self_check without a filter before self_restart.`;
       const started = await boot(ctx.signal);
-      if (!started.ok) return `FAILED at start-up: ${started.detail}\nThe tests pass but the changed program does not start. Fix it and run self_check again, or self_undo.`;
+      if (!started.ok) return { text: `FAILED at start-up: ${started.detail}\nThe tests pass but the changed program does not start. Fix it and run self_check again, or self_undo.`, failed: true };
       if (fingerprint() === before) passed = before;
       return `PASSED: typecheck, ${summary}, and ${started.detail}. ${opts.journal.pending().length ? "You may now self_restart." : "Nothing is waiting for a restart."}`;
     },

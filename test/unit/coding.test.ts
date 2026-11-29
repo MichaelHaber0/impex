@@ -11,6 +11,8 @@ import { cleanEnv, installHelper, takeMarker, writeMarker } from "../../src/self
 import { selfTools, testSummary } from "../../src/self/tools.ts";
 import { LOADED_FROM_FILES } from "../../src/config/env-file.ts";
 import { groupsFor } from "../../src/brain/intent.ts";
+import { hostExec } from "../../src/tools/builtin/pc.ts";
+import { createToolRegistry } from "../../src/tools/registry.ts";
 import { checkTool } from "../../src/governor.ts";
 import { CODING_PROMPT, SELF_CODE_PROMPT } from "../../src/orchestrator.ts";
 import { SEED_SKILLS } from "../../src/memory/skill-library.ts";
@@ -127,10 +129,11 @@ test("edit_code replaces exactly one place, keeps the file's line endings, and e
 
 test("write_code creates files and will not silently replace one", async () => {
   const root = tmp();
-  const t = tools({ workspace: path.join(root, "ws") }); // outside the workspace the guard holds
+  const t = tools({ workspace: root });
   const file = path.join(root, "pkg", "new.py");
   assert.match(await t.run("write_code", { path: file, content: "print(1)\n" }), /Created .*new\.py \(2 lines\)/);
   await assert.rejects(t.run("write_code", { path: file, content: "print(2)\n" }), /already exists\. Change it with edit_code/);
+  assert.equal(fs.readFileSync(file, "utf8"), "print(1)\n");
   assert.match(await t.run("write_code", { path: file, content: "print(2)\n", overwrite: true }), /Replaced/);
   assert.equal(fs.readFileSync(file, "utf8"), "print(2)\n");
 });
@@ -197,7 +200,7 @@ test("run_checks works out the project's own command and reports PASSED or FAILE
   assert.deepEqual(checkCommand(rust, "lint", undefined), { command: "cargo clippy" });
   assert.match((checkCommand(tmp(), "test", undefined) as { error: string }).error, /No known project type/);
   // IMPEX's own folder: its node:test files, run directly.
-  assert.deepEqual(checkCommand(node, "test", "router", node), { command: 'node --test --test-timeout=120000 "test/unit/*router*.test.ts"' });
+  assert.deepEqual(checkCommand(node, "test", "router", node, "win32"), { command: 'node --import ./test/temp-sandbox.ts --test --test-timeout=120000 "test/unit/*router*.test.ts"' });
   const ran: Array<{ command: string; cwd?: string }> = [];
   const t = tools({ workspace: node, exec: async (command, o) => (ran.push({ command, ...(o.cwd ? { cwd: o.cwd } : {}) }), command.includes("lint") ? ok("3 problems", 1) : ok("12 passed")) });
   assert.match(await t.run("run_checks", { path: node }), /^PASSED: npm test --silent\n12 passed$/);
@@ -206,6 +209,20 @@ test("run_checks works out the project's own command and reports PASSED or FAILE
   assert.equal(t.get("run_checks").riskFor!({ path: path.join(node, "sub") }), "reversible");
   assert.equal(t.get("run_checks").riskFor!({ path: os.tmpdir() }), "consequential");
   assert.equal(t.get("shell").risk, "consequential");
+});
+
+test("a plain Node build checks nested files and propagates a syntax failure", async () => {
+  const root = tmp();
+  write(root, "a.mjs", "export const a = 1;");
+  write(root, "src with spaces/b.cjs", "const b = ;");
+  const command = checkCommand(root, "build", undefined);
+  assert.ok("command" in command);
+  const run = () => hostExec()(command.command, { cwd: root, signal: ctx().signal, timeoutMs: 10_000 });
+  const failed = await run();
+  assert.notEqual(failed.code, 0);
+  assert.match(failed.stderr, /b\.cjs[\s\S]*SyntaxError/);
+  write(root, "src with spaces/b.cjs", "const b = 2;");
+  assert.equal((await run()).code, 0);
 });
 
 test("git: looking is free, committing asks outside the workspace, the network always asks", async () => {
@@ -220,12 +237,16 @@ test("git: looking is free, committing asks outside the workspace, the network a
   const t = tools({ workspace, git: async (args) => (calls.push(args), ok(" M src/a.ts\n")) });
   const git = t.get("git");
   assert.equal(git.riskFor!({ args: "status" }), "read_only");
+  assert.equal(git.riskFor!({ args: "git status" }), "read_only");
   assert.equal(git.riskFor!({ args: "commit -m x", cwd: workspace }), "reversible");
   assert.equal(git.riskFor!({ args: "commit -m x", cwd: os.tmpdir() }), "consequential");
   assert.equal(git.riskFor!({ args: "push", cwd: workspace }), "consequential");
+  assert.equal(git.riskFor!({ args: "git push", cwd: workspace }), "consequential");
   assert.equal(await t.run("git", { args: "git status --short", cwd: workspace }), "M src/a.ts");
   assert.deepEqual(calls[0], ["--no-pager", "status", "--short"]);
   await assert.rejects(t.run("git", { args: "-c alias.x=!calc x" }), /not allowed here/);
+  const registry = createToolRegistry(codeTools({ workspace, git: async () => ok("fatal: branch not found", 128) }));
+  assert.equal((await registry.execute({ id: "failed-git", name: "git", input: { args: "show missing" } }, ctx())).isError, true);
 });
 
 test("the undo journal puts changed files back and removes files that were new", () => {
@@ -273,7 +294,10 @@ test("self tools: a change must pass typecheck, tests and a start-up before IMPE
     restarter: () => (canRestart ? async (note) => (restarts.push(note), "Restarting in a moment.") : undefined),
   });
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const run = async (name: string, input: unknown = {}) => String(await (list.find((t) => t.name === name) as Tool<any>).run(input, ctx()));
+  const run = async (name: string, input: unknown = {}) => {
+    const result = await (list.find((t) => t.name === name) as Tool<any>).run(input, ctx());
+    return typeof result === "string" ? result : result.text;
+  };
   assert.match(await run("self_info"), new RegExp(`Your source code is at ${root.replace(/\\/g, "\\\\")}[\\s\\S]*Nothing is changed and waiting for a restart\\.`));
   journal.before(file);
   fs.writeFileSync(file, "export const a = 2;\n");
@@ -281,6 +305,7 @@ test("self tools: a change must pass typecheck, tests and a start-up before IMPE
   await assert.rejects(run("self_restart", { note: "a is 2 now" }), /Run self_check, and restart only when it says PASSED/);
   state.types = ok("src/a.ts(1,1): error TS1005", 2);
   assert.match(await run("self_check"), /^FAILED at the typecheck:\nsrc\/a\.ts\(1,1\): error TS1005/);
+  assert.equal((await createToolRegistry(list).execute({ id: "check", name: "self_check", input: {} }, ctx())).isError, true);
   state.types = ok();
   state.tests = ok("✖ router: something (2ms)\nℹ tests 548\nℹ pass 547\nℹ fail 1\n", 1);
   assert.match(await run("self_check"), /^FAILED at the tests \(548 tests, 547 passed, 1 failed\):\n✖ router: something/);
@@ -325,9 +350,9 @@ test("restart: the marker, the clean environment, and a kept copy of the restart
 test("in the app: coding requests load the code tools and the engineering prompt; self-edit loads both groups", { skip: process.platform !== "win32" }, async () => {
   const self = tmp("impex-self-");
   const file = write(self, "src/hello.ts", "export const hello = 'hi';\n");
-  const { app, groq, anthropic } = testApp(
+  const { app, groq, gemini } = testApp(
     {
-      anthropic: [
+      groq: [
         { reply: "", stopReason: "tool_use", toolCalls: [{ id: "c1", name: "read_code", input: { path: file } }] },
         { reply: "", stopReason: "tool_use", toolCalls: [{ id: "p", name: "update_plan", input: { steps: [{ title: "Change the greeting", status: "done", note: "ok" }] } }] }, // plan before building
         { reply: "", stopReason: "tool_use", toolCalls: [{ id: "c2", name: "edit_code", input: { path: file, old_text: "'hi'", new_text: "'hello'" } }] },
@@ -339,7 +364,7 @@ test("in the app: coding requests load the code tools and the engineering prompt
   );
   const groups = app.tools.groups();
   assert.deepEqual(groups.find((g) => g.name === "code")!.tools, ["github_search", "github_read", "install_repo", "download_file", "code_search", "code_outline", "read_code", "edit_code", "write_code", "run_checks", "shell", "git", "project_memory", "ultracode"]); // the Ultra code team comes with the code tools (ADR-0081)
-  assert.deepEqual(groups.find((g) => g.name === "self")!.tools, ["tell_claude", "self_info", "self_check", "ui_check", "self_restart", "self_undo", "self_checkpoints", "self_restore"]);
+  assert.deepEqual(groups.find((g) => g.name === "self")!.tools, ["self_info", "self_check", "ui_check", "self_restart", "self_undo", "self_checkpoints", "self_restore"]);
   assert.deepEqual(groupsFor("fix the bug in my python script", groups), ["code"]);
   assert.deepEqual(groupsFor("add a dark mode button to yourself", groups).sort(), ["code", "self"]);
   assert.deepEqual(groupsFor("what's the weather tomorrow", groups).includes("code"), false);
@@ -349,11 +374,11 @@ test("in the app: coding requests load the code tools and the engineering prompt
   assert.equal(fs.readFileSync(file, "utf8"), "export const hello = 'hello';\n");
   assert.deepEqual(asked, ["edit_code"]); // reading its own code is free; changing it asks Michael
   assert.deepEqual(app.self!.journal.pending(), ["src/hello.ts"]); // and the old file is kept for undo
-  const system = anthropic.calls[0]!.system;
+  const system = groq.calls[0]!.system;
   assert.ok(system.includes(CODING_PROMPT) && system.includes(SELF_CODE_PROMPT));
-  assert.ok(anthropic.calls[0]!.tools!.some((t) => t.name === "edit_code") && anthropic.calls[0]!.tools!.some((t) => t.name === "self_check"));
+  assert.ok(groq.calls[0]!.tools!.some((t) => t.name === "edit_code") && groq.calls[0]!.tools!.some((t) => t.name === "self_check"));
   assert.equal(app.recentTasks(1)[0]!.tainted, undefined); // its own source is trusted text
-  assert.equal(groq.calls.length, 0);
+  assert.equal(gemini.calls.length, 0);
   assert.equal(app.busy(), false);
   // Coding skills come with self-improvement.
   for (const name of ["fix-a-bug", "build-a-feature", "change-my-own-code", "review-code", "learn-a-codebase"]) assert.ok(app.skills.get(name), name);
@@ -385,7 +410,7 @@ test("project memory stays with the project and coding tasks prefer the coding m
   write(root, "package.json", "{}");
   assert.deepEqual(checkCommand(root, "audit", undefined), { command: "npm audit --omit=dev" });
   const { CODE_FAMILIES } = await import("../../src/models/router.ts");
-  for (const id of ["qwen3-coder-480b", "codestral-latest", "openai/gpt-oss-120b", "DeepSeek-V4-Flash-0731", "claude-opus-5-5"]) assert.ok(CODE_FAMILIES.test(id), id);
+  for (const id of ["qwen3-coder-480b", "codestral-latest", "openai/gpt-oss-120b", "DeepSeek-V4-Flash-0731"]) assert.ok(CODE_FAMILIES.test(id), id);
   for (const id of ["openai/gpt-oss-20b", "gemini-3.8-flash", "qwen/qwen3.8-27b"]) assert.equal(CODE_FAMILIES.test(id), false, id);
 });
 

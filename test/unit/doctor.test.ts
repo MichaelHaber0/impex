@@ -20,7 +20,7 @@ test("doctor: a value pasted on a line that still starts with # is found; templa
     "# IMPEX_AUTONOMY=ask",
     "# IMPEX_AUTONOMY=full",
   ].join("\r\n");
-  assert.deepEqual(commentedOut(env), ["TELEGRAM_BOT_TOKEN", "IMPEX_TELEGRAM_CHAT_IDS", "WHATSAPP_TOKEN", "IMPEX_AUTONOMY"]);
+  assert.deepEqual(commentedOut(env), ["TELEGRAM_BOT_TOKEN", "IMPEX_TELEGRAM_CHAT_IDS", "IMPEX_AUTONOMY"]);
   assert.deepEqual(commentedOut(""), []);
 });
 
@@ -28,7 +28,7 @@ test("doctor: the setup check says what is on, what is off, and never shows a se
   const config = testConfig({ IMPEX_API_TOKEN: "t".repeat(32), TELEGRAM_BOT_TOKEN: "123456:SECRETTOKEN", IMPEX_TELEGRAM_CHAT_IDS: "111" });
   const out = render(checkSetup(config, { envText: "# WHATSAPP_TOKEN=EAAGpasted", nodeVersion: "24.12.0", platform: "win32", exists: () => true }));
   assert.match(out, /\[ok\] {2}Node\.js 24\.12\.0/);
-  assert.match(out, /\[!\] {3}WHATSAPP_TOKEN has a value in \.env, but its line starts with "#"/);
+  assert.doesNotMatch(out, /WHATSAPP_TOKEN/);
   assert.match(out, /\[ok\] {2}IMPEX can message your phone on: Telegram/);
   assert.match(out, /PC control is off/);
   assert.match(out, /Autonomy from \.env: ask/);
@@ -43,22 +43,21 @@ test("doctor: each service is asked once and the answer is put in plain words", 
   const urls: string[] = [];
   const fetchFn = (async (url: string) => {
     urls.push(url);
-    if (url.includes("anthropic.com")) return json({ error: { type: "invalid_request_error", message: "Your credit balance is too low to access the Anthropic API." } }, 400);
     if (url.endsWith("/models")) return json({ data: [{ id: "openai/gpt-oss-120b" }, { id: "whisper-large-v3-turbo" }, { id: "whisper-large-v3" }] });
     if (url.includes("/audio/speech")) return json({ error: { message: "requires terms acceptance", code: "model_terms_required" } }, 400);
     if (url.includes("api.telegram.org")) return json({ ok: true, result: { username: "impex_bot" } });
     return json({}, 404);
   }) as typeof fetch;
-  const config = testConfig({ TELEGRAM_BOT_TOKEN: "123456:SECRETTOKEN", IMPEX_TELEGRAM_CHAT_IDS: "111" });
+  const config = testConfig({ TELEGRAM_BOT_TOKEN: "123456:SECRETTOKEN", IMPEX_TELEGRAM_CHAT_IDS: "111", GEMINI_API_KEY: "" });
   const out = render(await checkServices(config, fetchFn));
-  assert.match(out, /\[!\] {3}Claude: the account has no credit/);
   assert.match(out, /\[ok\] {2}Groq answers \(free models, and speech-to-text with whisper-large-v3\)/);
   assert.match(out, /Studio voice: the model's terms are not accepted yet/);
   assert.match(out, /\[ok\] {2}Telegram bot @impex_bot is ready/);
   assert.equal(out.includes("SECRETTOKEN"), false);
-  assert.equal(urls.length, 8); // the four services, the three keyless endpoints, and a look for an Ollama running on this PC
+  assert.equal(urls.length, 7);
+  assert.ok(urls.every((url) => !url.includes("anthropic.com"))); // configured services, keyless endpoints, and the local Ollama probe
   assert.match(out, /OVHcloud AI Endpoints answers/);
   assert.match(out, /More free brains you can add[\s\S]*GEMINI_API_KEY {2}from aistudio\.google\.com\/apikey/);
   const down = render(await checkServices(testConfig(), (async () => { throw new Error("getaddrinfo ENOTFOUND"); }) as typeof fetch));
-  assert.match(down, /\[x\] {3}Claude\n {6}Could not reach the service: getaddrinfo ENOTFOUND/);
+  assert.match(down, /\[x\] {3}Groq\n {6}Could not reach the service: getaddrinfo ENOTFOUND/);
 });

@@ -1,4 +1,4 @@
-// Free and open-model providers IMPEX can use besides Claude and Groq (ADR-0027, ADR-0028). Each speaks the
+// Free and open-model providers IMPEX can use besides Groq (ADR-0027, ADR-0028). Each speaks the
 // OpenAI chat API, so one adapter serves them all. A keyed provider is switched on by its key (.env, or
 // pasted on the Models page); the keyless ones are open endpoints that need nothing and are tried last.
 // Model ids change every few months, so they are not hard-coded as truth: IMPEX asks each provider for its
@@ -140,7 +140,7 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
 
 export const freeProvider = (id: string): FreeProvider | undefined => FREE_PROVIDERS.find((p) => p.id === id);
 /** The keys Michael may add from the Models page: one per keyed provider, plus the two built-in ones. */
-export const KEY_NAMES: readonly string[] = ["GROQ_API_KEY", "ANTHROPIC_API_KEY", ...FREE_PROVIDERS.flatMap((p) => (p.keyEnv ? [p.keyEnv] : []))];
+export const KEY_NAMES: readonly string[] = ["GROQ_API_KEY", ...FREE_PROVIDERS.flatMap((p) => (p.keyEnv ? [p.keyEnv] : []))];
 
 /** The numbers in a model id, for "newest first": gemini-2.5-flash -> [2.5], llama-3.3-70b -> [3.3, 70]. */
 const versions = (id: string) => (id.match(/\d+(\.\d+)?/g) ?? []).map(Number);
@@ -156,6 +156,10 @@ function newer(a: string, b: string): number {
  * when the id says it, up for "ultra/large/pro", down for "mini/nano/flash". Good enough to put a 550B model
  * before a 2B one when a provider's list changes overnight.
  */
+export function isClaudeModel(id: string): boolean {
+  return /(?:^|[^a-z0-9])claude(?:$|[^a-z0-9])/i.test(id);
+}
+
 export function strength(id: string): number {
   const sizes = [...id.matchAll(/(\d+(?:\.\d+)?)b\b/gi)].map((m) => Number(m[1]));
   let s = sizes.length ? Math.min(Math.max(...sizes), 600) : 40; // no size in the name: taken as mid-sized

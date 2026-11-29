@@ -253,7 +253,7 @@ test("free providers: the best few models are taken from a list IMPEX has never 
   // LLM7 answers without a key only on its open tier.
   const llm7 = freeProvider("llm7")!;
   assert.equal(llm7.usable!({ id: "glm-5.3-flash", tier: "turbo", model_type: "chat", tools_calling: true, usage_based_only: false }), true);
-  assert.equal(llm7.usable!({ id: "claude-opus-5-5", tier: "pro", model_type: "chat", tools_calling: true, usage_based_only: true }), false);
+  assert.equal(llm7.usable!({ id: "gemini-2.5-flash", tier: "pro", model_type: "chat", tools_calling: true, usage_based_only: true }), false);
 });
 
 test("keyless endpoints are on by default, tried last, and one switch turns them off", () => {
@@ -299,7 +299,7 @@ test("a key pasted on the Models page is checked, switches the provider on at on
     if (String(url).endsWith("/models")) return auth.endsWith("good-gemini-key-123") ? json({ data: [{ id: "models/gemini-3.1-flash" }, { id: "models/gemini-3.1-flash-lite" }] }) : json({ error: "bad key" }, 401);
     return json({}, 404);
   }) as typeof fetch;
-  const { app, dataDir } = testApp({}, {}, { fetch: fetchFn });
+  const { app, dataDir } = testApp({}, { GEMINI_API_KEY: "" }, { fetch: fetchFn });
   assert.equal(app.providers.includes("gemini"), false);
   assert.deepEqual(await app.addKey("gemini", "wrong-key-000000"), { ok: false, error: "The provider refused that key. Copy it again from its page." });
   assert.equal((await app.addKey("nope", "good-gemini-key-123")).ok, false);
@@ -321,9 +321,9 @@ test("the model tools tell IMPEX what is in its rotation and where more free mod
   const { app } = testApp({ groq: [] });
   const text = renderModels(app.models(), app.modelProviders());
   assert.match(text, /Models in the rotation.*\(4 of 4 ready\)/);
-  assert.match(text, /1\. Claude claude-opus-5-5 \(paid\): ready/);
+  assert.match(text, /1\. Gemini gemini-2\.5-flash: ready/);
   assert.match(text, /2\. Groq openai\/gpt-oss-120b: ready/);
-  assert.match(text, /Not switched on[\s\S]*Gemini: free with a Google account/);
+  assert.match(text, /Not switched on[\s\S]*Cerebras:/);
   assert.deepEqual(groupsFor("which models are you using and what is your rate limit", app.tools.groups()), ["models"]);
   const list = parseFreeList("# Title\n## Provider APIs\n### [Aion Labs](https://www.aionlabs.ai/app/api-keys/) x\n[Permalink: x](y)\n\nPermanent free tier. 15 RPM.\n\nBase URL: `https://api.aionlabs.ai/v1`\n\n| Model | Context |\n### [Groq](https://console.groq.com/keys)\nFast.\n## Notes\nnot a provider\n");
   assert.deepEqual(list, [
@@ -335,14 +335,14 @@ test("the model tools tell IMPEX what is in its rotation and where more free mod
   const out = await find.run({}, { signal: new AbortController().signal, now: Date.now, fetch: (async () => new Response("### [Groq](https://console.groq.com/keys)\nFast.\n### [Gemini](https://aistudio.google.com)\nBig.\n### [Zed AI](https://zed.example)\nNew.\n")) as typeof fetch });
   const body = typeof out === "string" ? out : out.text;
   assert.match(body, /- Groq \[in use\]/);
-  assert.match(body, /- Gemini \[supported: add its key on the Models page\]/);
+  assert.match(body, /- Gemini \[in use\]/);
   assert.match(body, /- Zed AI \[not supported yet\]/);
   app.close();
 });
 
 test("time spent waiting for a model's allowance is not the task's own time", async () => {
   // The first call succeeds only after a long wait; with the wait counted the 5-minute task limit would end the task.
-  const config = testConfig({ ANTHROPIC_API_KEY: "", IMPEX_KEYLESS: "off" });
+  const config = testConfig({ GEMINI_API_KEY: "", IMPEX_KEYLESS: "off" });
   const groq = new FakeProvider("groq", [
     { fail: { status: 429, retryAfterMs: 400_000 } }, { fail: { status: 429, retryAfterMs: 400_000 } }, { fail: { status: 429, retryAfterMs: 400_000 } },
     { reply: "", toolCalls: [{ id: "c1", name: "get_datetime", input: {} }], stopReason: "tool_use" },

@@ -5,7 +5,7 @@ import type { ChatMessage, ImagePart, ProviderId, StopReason, TokenCounts } from
 import type { Logger } from "./shared/logger.ts";
 import type { ToolRegistry } from "./tools/registry.ts";
 import type { Autonomy } from "./governor.ts";
-import { clearOldResults, compactHistory, historyChars } from "./brain/compact.ts";
+import { clearOldResults, compactHistory, GO_ON, historyChars, lastTaskStart } from "./brain/compact.ts";
 
 // The orchestrator is the public surface for interfaces (CLI, later WhatsApp/email):
 // they import model-layer types from here, never from models/ directly.
@@ -14,7 +14,7 @@ export { ModelError };
 export type { ImagePart, ProviderId } from "./models/types.ts";
 export type { ApprovalRequest, StepRecord } from "./brain/agent.ts";
 export type { Plan, PlanStep } from "./brain/plan.ts";
-import type { Plan } from "./brain/plan.ts";
+import { applyPlanUpdate, PLAN_TOOL, type Plan } from "./brain/plan.ts";
 import { checkCompletion, describeOpen } from "./brain/verifier.ts";
 import { DEEP_CODE_PROMPT, ULTRA_CODE_PROMPT, codeModes, deepLimits } from "./brain/code-modes.ts";
 export { PROVIDER_NAMES };
@@ -150,6 +150,8 @@ export interface HandleOptions {
   /** Deep code for this message (the web toggle, or "deepcode ..."): one long run on the strongest coding models that
    * ends only when the work is built, tested and reviewed for bugs. */
   deepcode?: boolean;
+  /** Personality settings: responseLength, friendliness, customPersonality. Overrides saved settings when provided. */
+  personality?: PersonalitySettings;
 }
 
 export interface Orchestrator {
@@ -185,6 +187,8 @@ export interface OrchestratorOptions {
   preload?: (objective: string) => string[];
   /** More of the prompt for a task that will use these tool groups (e.g. how to work on code). */
   groupPrompt?: (groups: string[]) => string;
+  /** Personality settings or getter. */
+  personality?: PersonalitySettings | (() => PersonalitySettings);
   /** Told what Michael wrote before the task starts (to notice a correction of the previous answer). */
   onUserTurn?: (sessionId: string, text: string) => void;
   now?: () => number;
@@ -193,15 +197,54 @@ export interface OrchestratorOptions {
 const MEMORY_IN_PROMPT = 24; // with more than this, the standing instructions and the notes that match the request (ADR-0027)
 export { MEMORY_IN_PROMPT };
 
-const GO_ON = /^(continue|contin\w*|go on|go ahead|keep going|yes|yep|yeah|ok(ay)?|sure|do it|go|proceed|carry on|resume|finish( it)?)\b/i;
-
-interface LastTask { objective: string; status: TaskStatus; plan?: Plan }
+interface LastTask { status: TaskStatus; plan?: Plan }
 
 /** "continue", "yes", "ok": a short go-ahead that carries on the previous task rather than starting a new one. */
 export function isContinuation(text: string, previous?: { status: TaskStatus }): boolean {
   const t = text.trim();
   if (t.length === 0 || t.length >= 30 || /\n/.test(t)) return false;
-  return GO_ON.test(t) || previous?.status === "limit" || previous?.status === "cancelled";
+  return GO_ON.test(t) || ((previous?.status === "limit" || previous?.status === "cancelled") && /^so[.!?]*$/i.test(t));
+}
+
+function restorePlan(history: ChatMessage[]): Plan | undefined {
+  let plan: Plan | undefined;
+  let calls: ChatMessage["toolCalls"];
+  for (const message of history) {
+    if (message.role === "assistant") calls = message.toolCalls;
+    if (message.role !== "tool" || message.isError) continue;
+    const call = calls?.find((candidate) => candidate.name === PLAN_TOOL.name && candidate.id === message.toolCallId);
+    if (call) {
+      const update = applyPlanUpdate(plan, call.input);
+      if (update.ok) plan = update.plan;
+    }
+  }
+  return plan;
+}
+
+/** Build personality instructions from settings to prepend to system prompt. */
+export interface PersonalitySettings {
+  responseLength?: number; // 0-100: conciseness vs detail
+  friendliness?: number;   // 0-100: strict vs friendly
+  customPersonality?: string;
+}
+
+export function personalityPrompt(settings: PersonalitySettings): string {
+  const parts: string[] = [];
+  const { responseLength, friendliness } = settings;
+  if (responseLength !== undefined && responseLength !== 50) {
+    parts.push(responseLength < 50
+      ? `Response length preference: ${responseLength}/100. Favor short replies, with lower values calling for greater brevity.`
+      : `Response length preference: ${responseLength}/100. Favor detailed replies, with higher values calling for more explanation and context.`);
+  }
+  if (friendliness !== undefined && friendliness !== 50) {
+    parts.push(friendliness < 50
+      ? `Friendliness preference: ${friendliness}/100. Use a direct, professional tone, with lower values calling for more formality.`
+      : `Friendliness preference: ${friendliness}/100. Use a warm, conversational tone, with higher values calling for more warmth.`);
+  }
+  const custom = settings.customPersonality?.trim();
+  if (custom) parts.push(`Custom personality: ${custom}`);
+  if (!parts.length) return "";
+  return ["Apply Michael's reply preferences together. They take precedence over the default writing style and apply within any delivery constraints.", ...parts].join("\n");
 }
 
 // Goes after the memory in the system prompt, so the cached prefix is unchanged. Open steps by number and
@@ -222,8 +265,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
   const autonomyNow = (): Autonomy => (typeof opts.autonomy === "function" ? opts.autonomy() : (opts.autonomy ?? "ask"));
   // Fixed for the life of the process (the prompt cache depends on it): email tools exist from start-up or not at all.
   const base = opts.systemPrompt ?? systemPromptFor(opts.tools.get("email_send") !== undefined);
-  // Per session: the last task, so "continue" can pick up its objective and open plan. Lost on restart,
-  // when the objective is read back from the history instead.
+  // The last task's status and plan. The transcript supplies the objective and recoverable plan after a restart.
   const lastTasks = new Map<string, LastTask>();
   return {
     createSession: () => ({ id: randomUUID(), messages: [] }),
@@ -236,13 +278,14 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       const deep = Boolean(h.deepcode) || modes.deepcode;
       const autonomy = autonomyNow();
       const previous = lastTasks.get(session.id);
-      const lastUserAt = session.messages.findLastIndex((m) => m.role === "user" && !m.internal);
-      const continuing = lastUserAt >= 0 && isContinuation(text, previous);
+      const taskStart = lastTaskStart(session.messages);
+      const continuing = taskStart >= 0 && isContinuation(text, previous);
       // For a continuation, recall and preload work from what is being continued, not from the word "continue".
-      const objective = continuing ? (previous?.objective ?? session.messages[lastUserAt]!.text) : text;
+      const objective = continuing ? session.messages[taskStart]!.text : text;
       const lastSaid = continuing ? ([...session.messages].reverse().find((m) => m.role === "assistant" && !m.internal && m.text.trim())?.text ?? "") : "";
       const query = continuing ? `${objective}\n${lastSaid.slice(0, 500)}` : text;
-      const carried = continuing && previous?.plan && !checkCompletion(previous.plan).ok ? previous.plan : undefined;
+      const plan = continuing ? previous?.plan ?? restorePlan(session.messages.slice(taskStart)) : undefined;
+      const carried = plan && !checkCompletion(plan).ok ? plan : undefined;
       // Both modes are coding work: the code tools (and the ultracode team) are there from the first step.
       const wanted = [...new Set([...(opts.preload?.(query) ?? []), ...(ultra || deep ? ["code"] : [])])];
       // Without an intent matcher nothing says the message is only chat.
@@ -254,7 +297,9 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       }
       // Not in a coding conversation: there a short "try again" is work, and the fast lane would think at low effort.
       const chit = Boolean(opts.preload) && !ultra && !deep && !continuing && !h.images?.length && !groups.has("code") && !groups.has("self") && isChitChat(text, wanted);
-      const system = [base, AUTONOMY_PROMPT[autonomy], opts.groupPrompt?.([...groups]) ?? "", h.systemHint ?? "", ultra ? ULTRA_CODE_PROMPT : "", deep ? DEEP_CODE_PROMPT : "", h.spoken ? SPOKEN_PROMPT : ""].filter(Boolean).join("\n\n");
+      const personalitySettings = h.personality ?? (typeof opts.personality === "function" ? opts.personality() : opts.personality);
+      const personalityBlock = personalitySettings ? personalityPrompt(personalitySettings) : "";
+      const system = [base, AUTONOMY_PROMPT[autonomy], opts.groupPrompt?.([...groups]) ?? "", h.systemHint ?? "", personalityBlock, ultra ? ULTRA_CODE_PROMPT : "", deep ? DEEP_CODE_PROMPT : "", h.spoken ? SPOKEN_PROMPT : ""].filter(Boolean).join("\n\n");
       try {
         opts.onUserTurn?.(session.id, text);
       } catch (e) {
@@ -308,7 +353,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(h.approve ? { approve: h.approve } : {}),
           ...(h.onWait ? { onWait: h.onWait } : {}),
           onRecord: (record) => {
-            lastTasks.set(session.id, { objective, status: record.status, ...(record.plan ? { plan: record.plan } : {}) });
+            lastTasks.set(session.id, { status: record.status, ...(record.plan ? { plan: record.plan } : {}) });
             opts.onTaskRecord?.(record);
           },
         },
@@ -316,7 +361,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
         // except the results of the task being continued, which the model still needs whole.
         continuing
           ? clearOldResults(session.messages)
-          : clearOldResults([...session.messages, { role: "user", text }]).slice(0, -1),
+          : clearOldResults([...session.messages, { role: "user", text, continuation: false }]).slice(0, -1),
         text,
       ).catch((e: unknown) => {
         if (e instanceof ModelError && e.completed?.length) {

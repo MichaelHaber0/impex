@@ -1,6 +1,5 @@
 // The notifier (ADR-0020): how IMPEX reaches Michael on its own initiative. One call puts the message in the
-// desktop inbox (always) and sends it through whatever is set up: a phone channel (Telegram, then WhatsApp,
-// then SMS, then email: the first that accepts it) and the local desktop notification.
+// desktop inbox (always) and sends it through whatever is set up: the first configured channel that accepts it (Telegram, SMS, or email) and the local desktop notification.
 // Interfaces register their channel when they start; nothing here knows how any of them works.
 import type { ApprovalRequest } from "../brain/agent.ts";
 import type { Logger } from "../shared/logger.ts";
@@ -8,7 +7,7 @@ import type { Inbox, InboxKind } from "./inbox.ts";
 
 export interface Channel {
   name: string;
-  /** Lower goes first. Telegram 10, WhatsApp 20, SMS 30, email 40, chat window 90. */
+  /** Lower goes first. Telegram 10, SMS 30, email 40, chat window 90. */
   priority: number;
   /** "push" reaches Michael's phone or mailbox: one is enough. "local" is this PC: always told. */
   kind: "push" | "local";

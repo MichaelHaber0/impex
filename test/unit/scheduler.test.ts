@@ -58,19 +58,19 @@ test("schedule_task asks first (reversible, not granted) and validates the time"
 });
 
 test("runDueJobs runs each due job as a task and delivers the reply", async () => {
-  const { app, anthropic } = testApp({ anthropic: [{ reply: "Sunny, 24°C." }] });
+  const { app, gemini } = testApp({ gemini: [{ reply: "Sunny, 24°C." }] });
   const s = createSchedule(file(), () => T0);
   s.add({ objective: "Weather in Tel Aviv?", at: T0 - 1000, repeat: "daily", chatId: 111 });
   const delivered: string[] = [];
   const ran = await runDueJobs(app, s, { deliver: async (job, text) => void delivered.push(`${job.chatId}:${text}`), signal: new AbortController().signal });
   assert.equal(ran, 1);
-  assert.match(anthropic.calls[0]?.messages.at(-1)?.text ?? "", /Scheduled task \(you set this up earlier\): Weather in Tel Aviv\?/);
+  assert.match(gemini.calls[0]?.messages.at(-1)?.text ?? "", /Scheduled task \(you set this up earlier\): Weather in Tel Aviv\?/);
   assert.deepEqual(delivered, ["111:Scheduled: Weather in Tel Aviv?\n\nSunny, 24°C."]);
   assert.equal(s.due().length, 0);
 });
 
 test("a failing job reports the error and still moves on (no tight retry loop)", async () => {
-  const { app } = testApp({ anthropic: [{ fail: { status: 400 } }] });
+  const { app } = testApp({ gemini: [{ fail: { status: 400 } }] });
   const s = createSchedule(file(), () => T0);
   s.add({ objective: "x", at: T0 - 1000, repeat: "none" });
   const delivered: string[] = [];
@@ -80,7 +80,7 @@ test("a failing job reports the error and still moves on (no tight retry loop)",
 });
 
 test("deliver receives the job's session id, so a reply can continue that conversation", async () => {
-  const { app } = testApp({ anthropic: [{ reply: "Done." }] });
+  const { app } = testApp({ gemini: [{ reply: "Done." }] });
   const s = createSchedule(file(), () => T0);
   s.add({ objective: "x", at: T0 - 1000, repeat: "none" });
   const sessions: string[] = [];
@@ -91,7 +91,7 @@ test("deliver receives the job's session id, so a reply can continue that conver
 
 test("runScheduler checks for due jobs on an interval until aborted", async () => {
   const { runScheduler } = await import("../../src/scheduler/runner.ts");
-  const { app } = testApp({ anthropic: [{ reply: "one" }, { reply: "two" }] });
+  const { app } = testApp({ gemini: [{ reply: "one" }, { reply: "two" }] });
   let t = T0;
   const s = createSchedule(file(), () => t);
   s.add({ objective: "hourly thing", at: T0 - 1000, repeat: "hourly" });

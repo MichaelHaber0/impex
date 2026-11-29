@@ -13,7 +13,7 @@ const FETCH_TIMEOUT_MS = 15_000;
 const MAX_REDIRECTS = 5;
 const MAX_BYTES = 2 * 1024 * 1024; // never buffer more than this, whatever the page size
 
-async function readCapped(res: Response, maxBytes: number): Promise<{ text: string; cut: boolean }> {
+export async function readCapped(res: Response, maxBytes: number): Promise<{ text: string; cut: boolean }> {
   if (!res.body) return { text: "", cut: false };
   const reader = res.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -21,11 +21,12 @@ async function readCapped(res: Response, maxBytes: number): Promise<{ text: stri
   for (;;) {
     const { done, value } = await reader.read();
     if (done) return { text: Buffer.concat(chunks).toString("utf8"), cut: false };
-    chunks.push(value);
-    size += value.length;
+    const chunk = value.subarray(0, maxBytes - size);
+    chunks.push(chunk);
+    size += chunk.length;
     if (size >= maxBytes) {
       await reader.cancel();
-      return { text: Buffer.concat(chunks).subarray(0, maxBytes).toString("utf8"), cut: true };
+      return { text: Buffer.concat(chunks).toString("utf8"), cut: true };
     }
   }
 }

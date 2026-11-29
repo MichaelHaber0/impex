@@ -15,11 +15,11 @@ test("calendar events are read from an iCal file (ADR-0036)", () => {
 });
 
 test("a greeting is answered without the tool list; a real request gets it", async () => {
-  const { app, anthropic } = testApp({ anthropic: [{ reply: "Hello!" }, { reply: "It is noon." }] });
+  const { app, gemini } = testApp({ gemini: [{ reply: "Hello!" }, { reply: "It is noon." }] });
   const s = app.orchestrator.createSession();
   await app.orchestrator.handle(s, "hi IMPEX");
   await app.orchestrator.handle(s, "what time is it");
-  assert.equal(anthropic.calls[0]!.tools, undefined);
-  assert.ok(anthropic.calls[1]!.tools!.length > 0);
+  assert.equal(gemini.calls[0]!.tools, undefined);
+  assert.ok(gemini.calls[1]!.tools!.length > 0);
   app.close();
 });

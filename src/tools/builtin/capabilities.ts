@@ -9,7 +9,7 @@ export interface CapabilityFacts {
   tools: number;
   connections: Array<{ name: string; status: string }>;
   has: {
-    gmail: boolean; telegram: boolean; whatsapp: boolean; sms: boolean; claude: boolean; groq: boolean; openai: boolean;
+    gmail: boolean; telegram: boolean; sms: boolean; groq: boolean; openai: boolean;
     elevenlabs: boolean; calendarFeed: boolean; pcControl: boolean; browser: boolean; selfEdit: boolean; publicServer: boolean; publishing: boolean;
   };
 }
@@ -19,8 +19,7 @@ const NEEDS: Array<{ area: string; ready: (f: CapabilityFacts) => boolean; need:
   { area: "Email (read, send, watch, triggers)", ready: (f) => f.has.gmail, need: "Gmail access: run `npm run gmail-auth` on the PC once and sign in." },
   { area: "Texts to your phone (SMS)", ready: (f) => f.has.sms, need: "A Twilio account (TWILIO_* keys)." },
   { area: "Telegram chats with IMPEX", ready: (f) => f.has.telegram, need: "A Telegram bot token (TELEGRAM_BOT_TOKEN)." },
-  { area: "WhatsApp", ready: (f) => f.has.whatsapp, need: "Meta has banned the WhatsApp number; it needs an appeal or a new number." },
-  { area: "The strongest reasoning and vision (Claude)", ready: (f) => f.has.claude, need: "An Anthropic API key with credit (ANTHROPIC_API_KEY)." },
+  { area: "WhatsApp", ready: () => false, need: "IMPEX has retired its WhatsApp integration." },
   { area: "Controlling the PC (apps, files, mouse, keyboard)", ready: (f) => f.has.pcControl, need: "IMPEX running on the PC (it starts at log-in)." },
   { area: "Putting websites online", ready: (f) => f.has.publishing, need: "The Oracle server link (IMPEX_SYNC_HOST and IMPEX_SYNC_KEY on the PC)." },
   { area: "Payments, invoices, accounting, bank data", ready: () => false, need: "Michael connects a service himself (Stripe, PayPal or QuickBooks) with connect_service and signs in; IMPEX never handles card or bank numbers or moves money." },

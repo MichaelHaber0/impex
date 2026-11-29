@@ -12,7 +12,7 @@ const dir = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "impex-sess-")
 test("save and load round-trip, including native content", () => {
   let t = 1_000;
   const store = createSessionStore(dir(), () => t);
-  const s = { id: "abc-123", messages: [{ role: "user" as const, text: "hello there" }, { role: "assistant" as const, text: "hi", native: { provider: "anthropic" as const, content: [{ type: "text", text: "hi" }] } }] };
+  const s = { id: "abc-123", messages: [{ role: "user" as const, text: "hello there" }, { role: "assistant" as const, text: "hi", native: { provider: "gemini" as const, content: [{ type: "text", text: "hi" }] } }] };
   store.save(s);
   t = 2_000;
   assert.deepEqual(store.load("abc-123"), s);
@@ -41,6 +41,16 @@ test("find by id prefix; ambiguous or missing returns undefined", () => {
   assert.equal(store.find("zzz"), undefined);
 });
 
+test("a compacted session retains its original title", () => {
+  const store = createSessionStore(dir());
+  store.save({ id: "chat", messages: [{ role: "user", text: "Original objective" }] });
+  store.save({ id: "chat", messages: [
+    { role: "user", text: "Summary of previous conversation", internal: true },
+    { role: "user", text: "Next question" },
+  ] });
+  assert.equal(store.list(10)[0]?.title, "Original objective");
+});
+
 test("unreadable session files are skipped in the list", () => {
   const d = dir();
   const store = createSessionStore(d);
@@ -50,14 +60,14 @@ test("unreadable session files are skipped in the list", () => {
 });
 
 test("conversations are saved after each reply and can be resumed after a restart", async () => {
-  const first = testApp({ anthropic: [{ reply: "Nice to meet you, Michael." }] });
+  const first = testApp({ gemini: [{ reply: "Nice to meet you, Michael." }] });
   const state: CliState = { session: first.app.orchestrator.createSession() };
   await processLine(first.app, state, "Hi, I'm Michael.", { out: () => {}, err: () => {} });
 
   const { createApp } = await import("../../src/app.ts");
   const { FakeProvider } = await import("../../src/models/providers/fake.ts");
-  const anthropic = new FakeProvider("anthropic", [{ reply: "You said you're Michael." }]);
-  const second = createApp(first.app.config, { adapters: [anthropic], stderr: { write: () => true } });
+  const gemini = new FakeProvider("gemini", [{ reply: "You said you're Michael." }]);
+  const second = createApp(first.app.config, { adapters: [gemini], stderr: { write: () => true } });
   const s2: CliState = { session: second.orchestrator.createSession() };
   const out: string[] = [];
   const io = { out: (s: string) => void out.push(s), err: (s: string) => void out.push(s) };
@@ -67,5 +77,5 @@ test("conversations are saved after each reply and can be resumed after a restar
   await processLine(second, s2, "/resume", io);
   assert.match(out.join("\n"), /Resumed .*2 messages/);
   await processLine(second, s2, "What did I say?", io);
-  assert.deepEqual(anthropic.calls[0]?.messages.map((m) => m.text), ["Hi, I'm Michael.", "Nice to meet you, Michael.", "What did I say?"]);
+  assert.deepEqual(gemini.calls[0]?.messages.map((m) => m.text), ["Hi, I'm Michael.", "Nice to meet you, Michael.", "What did I say?"]);
 });

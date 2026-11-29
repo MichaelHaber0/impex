@@ -6,7 +6,7 @@ import type { FakeStep } from "../../src/models/providers/fake.ts";
 
 const TOKEN = "t".repeat(32);
 
-async function server(scripts: { anthropic?: FakeStep[]; groq?: FakeStep[] }, t: { after(fn: () => unknown): void }) {
+async function server(scripts: { gemini?: FakeStep[]; groq?: FakeStep[] }, t: { after(fn: () => unknown): void }) {
   const ta = testApp(scripts);
   const srv = await startHttpServer(ta.app, { token: TOKEN, port: 0 });
   t.after(() => srv.close());
@@ -20,7 +20,7 @@ test("health needs no token and lists providers", async (t) => {
   const { base } = await server({}, t);
   const res = await fetch(`${base}/health`);
   assert.equal(res.status, 200);
-  assert.deepEqual(await res.json(), { ok: true, providers: ["anthropic", "groq"], web: (await fetch(`${base}/health`).then((x) => x.json()) as { web: string }).web });
+  assert.deepEqual(await res.json(), { ok: true, providers: ["gemini", "groq"], web: (await fetch(`${base}/health`).then((x) => x.json()) as { web: string }).web });
 });
 
 test("messages require the bearer token", async (t) => {
@@ -31,16 +31,16 @@ test("messages require the bearer token", async (t) => {
 });
 
 test("a message gets a reply and a session id; the next message continues it", async (t) => {
-  const { post, anthropic } = await server({ anthropic: [{ reply: "hello" }, { reply: "again" }] }, t);
+  const { post, gemini } = await server({ gemini: [{ reply: "hello" }, { reply: "again" }] }, t);
   const first = await post({ text: "hi" });
   assert.equal(first.status, 200);
   const body = (await first.json()) as { session: string; reply: { text: string; provider: string; costUsd: number; steps: unknown[] } };
   assert.equal(body.reply.text, "hello");
-  assert.equal(body.reply.provider, "anthropic");
+  assert.equal(body.reply.provider, "gemini");
   assert.match(body.session, /^[\w-]{8,}$/);
   const second = await post({ text: "more", session: body.session });
   assert.equal(((await second.json()) as { session: string }).session, body.session);
-  assert.deepEqual(anthropic.calls[1]?.messages.map((m) => m.text), ["hi", "hello", "more"]);
+  assert.deepEqual(gemini.calls[1]?.messages.map((m) => m.text), ["hi", "hello", "more"]);
 });
 
 test("bad requests are 400; unknown routes 404; unknown session 404", async (t) => {
@@ -54,13 +54,39 @@ test("bad requests are 400; unknown routes 404; unknown session 404", async (t) 
   assert.equal(raw.status, 400);
 });
 
+test("personality settings save together and apply to the next chat turn", async (t) => {
+  const { base, post, gemini } = await server({ gemini: [{ reply: "Hello there." }, { reply: "Welcome back." }] }, t);
+  const headers = { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" };
+  const url = `${base}/v1/settings`;
+  const settings = { responseLength: 40, friendliness: 65, customPersonality: "Use dry humor." };
+  const save = (patch: Record<string, unknown>) => fetch(url, { method: "POST", headers, body: JSON.stringify(patch) });
+  assert.equal((await save(settings)).status, 200);
+  const stored = (await (await fetch(url, { headers })).json()) as { settings: unknown };
+  assert.deepEqual(stored.settings, settings);
+
+  const first = await post({ text: "Hi" });
+  assert.equal(first.status, 200);
+  const { session } = (await first.json()) as { session: string };
+  const system = gemini.calls[0]!.system;
+  assert.match(system, /Response length preference: 40\/100/);
+  assert.match(system, /Friendliness preference: 65\/100/);
+  assert.match(system, /Custom personality: Use dry humor\./);
+
+  assert.equal((await save({ customPersonality: null })).status, 200);
+  assert.equal((await post({ text: "Hello again", session })).status, 200);
+  const next = gemini.calls[1]!.system;
+  assert.match(next, /Response length preference: 40\/100/);
+  assert.match(next, /Friendliness preference: 65\/100/);
+  assert.doesNotMatch(next, /Use dry humor/);
+});
+
 test("model failure is a 502 with the attempts", async (t) => {
-  const { post } = await server({ anthropic: [{ fail: { status: 401 } }], groq: [{ fail: { status: 401 } }] }, t);
+  const { post } = await server({ gemini: [{ fail: { status: 401 } }], groq: [{ fail: { status: 401 } }] }, t);
   const res = await post({ text: "hi" });
   assert.equal(res.status, 502);
   const body = (await res.json()) as { error: string; kind: string; attempts: unknown[] };
   assert.equal(body.kind, "ALL_PROVIDERS_FAILED");
-  assert.equal(body.attempts.length, 4); // Claude, then Groq's three free models (the last two skipped: key rejected)
+  assert.equal(body.attempts.length, 4); // Gemini, then Groq's three free models (the last two skipped: key rejected)
 });
 
 test("refuses to start with a short token", async () => {
@@ -69,13 +95,13 @@ test("refuses to start with a short token", async () => {
 });
 
 test("concurrent requests on one session are serialized and both turns are kept", async (t) => {
-  const { post, anthropic, app } = await server({ anthropic: [{ reply: "one" }, { delayMs: 50, then: { reply: "two" } }, { reply: "three" }] }, t);
+  const { post, gemini, app } = await server({ gemini: [{ reply: "one" }, { delayMs: 50, then: { reply: "two" } }, { reply: "three" }] }, t);
   const first = (await (await post({ text: "a" })).json()) as { session: string };
   const [b, c] = await Promise.all([post({ text: "b", session: first.session }), post({ text: "c", session: first.session })]);
   assert.equal(b.status, 200);
   assert.equal(c.status, 200);
   // The two requests may arrive in either order; whichever runs second must see the first one's turn.
-  const third = anthropic.calls[2]?.messages.map((m) => m.text) ?? [];
+  const third = gemini.calls[2]?.messages.map((m) => m.text) ?? [];
   assert.deepEqual(third.slice(0, 2), ["a", "one"]);
   assert.equal(third.length, 5);
   assert.deepEqual(new Set([third[2], third[4]]), new Set(["b", "c"]));
@@ -98,7 +124,7 @@ async function approvalServer(t: { after(fn: () => unknown): void }, calls: numb
   const steps: FakeStep[] = [];
   for (let i = 0; i < calls; i++) steps.push({ reply: "", stopReason: "tool_use", toolCalls: [{ id: `t${i}`, name: "send_note", input: { to: "mom" } }] });
   steps.push({ reply: "Done." });
-  const ta = testApp({ anthropic: steps }, {}, { extraTools: [tool] });
+  const ta = testApp({ gemini: steps }, {}, { extraTools: [tool] });
   const srv = await startHttpServer(ta.app, { token: TOKEN, port: 0, ...(approvalTimeoutMs ? { approvalTimeoutMs } : {}) });
   t.after(() => srv.close());
   const base = `http://127.0.0.1:${srv.port}`;

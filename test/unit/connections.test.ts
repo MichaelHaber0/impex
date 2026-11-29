@@ -5,6 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import { CATALOG, findInCatalog, searchRegistry } from "../../src/connections/catalog.ts";
 import { createConnections, slug } from "../../src/connections/manager.ts";
+import { discoverService } from "../../src/connections/discover.ts";
+import { startHttpServer } from "../../src/http/server.ts";
 import { McpAuthRequired, McpHttpClient, isAllowedRemote, parseEventStream } from "../../src/mcp/http.ts";
 import { authorizationUrl, discoverAuth, exchangeCode, pkce, refreshTokens, registerClient } from "../../src/mcp/oauth.ts";
 import { createLogger } from "../../src/shared/logger.ts";
@@ -104,6 +106,35 @@ test("a server that forgot the session gets a new one and the call is repeated o
   assert.equal(srv.calls.filter((c) => c.body.includes('"initialize"')).length, 2);
 });
 
+test("concurrent calls share a replacement MCP session when the server forgets it", async () => {
+  const srv = fakeServer({ expireSession: true });
+  const client = await McpHttpClient.connect("svc", { url: "https://svc.test/mcp", fetch: srv.fetch, timeoutMs: 5000 });
+  const lists = await Promise.all([client.listTools(), client.listTools()]);
+  assert.deepEqual(lists.map((list) => list.length), [2, 2]);
+  assert.equal(srv.calls.filter((c) => c.body.includes('"initialize"')).length, 2);
+});
+
+test("a streamed MCP reply completes even when the server leaves the event stream open", { timeout: 2_000 }, async () => {
+  const srv = fakeServer();
+  let cancelled = false;
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    const request = JSON.parse(String(init?.body)) as { id: number; method: string };
+    if (request.method !== "tools/call") return srv.fetch(input, init);
+    const encoder = new TextEncoder();
+    return new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: {"method":"notifications/progress"}\r\n\r\n'));
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify({ id: request.id, result: { content: [{ type: "text", text: "done" }] } })}\r\n`));
+        controller.enqueue(encoder.encode("\r\n"));
+      },
+      cancel() { cancelled = true; },
+    }), { headers: { "content-type": "text/event-stream" } });
+  };
+  const client = await McpHttpClient.connect("svc", { url: "https://svc.test/mcp", fetch, timeoutMs: 5000 });
+  assert.deepEqual(await client.callTool("create_page", {}, signal), { text: "done", isError: false });
+  assert.equal(cancelled, true);
+});
+
 test("a server that wants a sign-in says so with a 401, which names where its sign-in details are", async () => {
   const srv = fakeServer({ needsToken: "tok" });
   await assert.rejects(McpHttpClient.connect("svc", { url: "https://svc.test/mcp", fetch: srv.fetch, timeoutMs: 5000 }), (e: unknown) =>
@@ -199,6 +230,56 @@ test("a connection that needs a sign-in: IMPEX opens the page, the service sends
   assert.match(fs.readFileSync(file, "utf8"), /"refreshToken": "refresh-1"/);
 });
 
+test("a connection removed during tool discovery cannot publish stale tools", async () => {
+  const srv = fakeServer();
+  const discover = Promise.withResolvers<void>();
+  const proceed = Promise.withResolvers<void>();
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    if (String(init?.body).includes('"tools/list"')) {
+      discover.resolve();
+      await proceed.promise;
+    }
+    return srv.fetch(input, init);
+  };
+  const { connections, tools } = manager({ ...srv, fetch });
+  const adding = connections.add({ name: "svc", url: "https://svc.test/mcp" });
+  await discover.promise;
+  assert.equal(connections.remove("svc"), true);
+  proceed.resolve();
+  await assert.rejects(adding, /removed or replaced/);
+  assert.equal(connections.get("svc"), undefined);
+  assert.equal(tools.get("svc__search"), undefined);
+});
+
+test("an OAuth callback cannot restore a connection removed during code exchange", async () => {
+  const srv = fakeServer({ needsToken: "tok" });
+  const exchanged = Promise.withResolvers<void>();
+  const proceed = Promise.withResolvers<void>();
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    if (String(input) === "https://auth.svc.test/token") {
+      exchanged.resolve();
+      await proceed.promise;
+    }
+    return srv.fetch(input, init);
+  };
+  const { connections, tools, opened } = manager({ ...srv, fetch });
+  await connections.add({ name: "svc", url: "https://svc.test/mcp" });
+  const finish = connections.finishSignIn(new URL(opened[0]!).searchParams.get("state")!, "good-code");
+  await exchanged.promise;
+  assert.equal(connections.remove("svc"), true);
+  proceed.resolve();
+  assert.equal((await finish).ok, false);
+  assert.equal(connections.get("svc"), undefined);
+  assert.equal(tools.get("svc__search"), undefined);
+});
+
+test("a connection with no usable tools reports an error instead of claiming to connect", async () => {
+  const { connections } = manager(fakeServer());
+  const result = await connections.add({ name: "svc", url: "https://svc.test/mcp", tools: ["missing"] });
+  assert.equal(result.status, "error");
+  assert.match(result.error ?? "", /no usable tools/);
+});
+
 test("a cancelled sign-in, and one tried without the local web server, are plain errors", async () => {
   const srv = fakeServer({ needsToken: "tok" });
   const a = manager(srv);
@@ -247,7 +328,7 @@ test("known connectors come with a chosen tool list; a big unknown server is cap
 
 test("the registry search keeps hosted servers and puts the ones needing no key first", async () => {
   const registry = (async (url: string) => {
-    assert.match(url, /registry\.modelcontextprotocol\.io\/v0\/servers\?search=notes/);
+    assert.match(url, /registry\.modelcontextprotocol\.io\/v0\.1\/servers\?search=notes&version=latest/);
     return json({
       servers: [
         { server: { name: "a/keyed", description: "Needs a key", remotes: [{ type: "streamable-http", url: "https://keyed.test/mcp", headers: [{ isRequired: true, isSecret: true }] }] } },
@@ -265,9 +346,9 @@ const toolCall = (id: string, name: string, input: unknown): FakeStep => ({ repl
 
 test("IMPEX connects itself: it finds a connector, connects, and can use the new tools in the same task", async () => {
   const srv = fakeServer();
-  const { app, anthropic } = testApp(
+  const { app, gemini } = testApp(
     {
-      anthropic: [
+      gemini: [
         toolCall("1", "connect_service", { name: "notes", url: "https://svc.test/mcp", about: "search and write notes" }),
         toolCall("2", "load_tools", { group: "notes" }),
         toolCall("3", "notes__search", { q: "plans" }),
@@ -278,26 +359,191 @@ test("IMPEX connects itself: it finds a connector, connects, and can use the new
     { fetch: srv.fetch, openUrl: () => {} },
   );
   app.setLocalUrl("http://127.0.0.1:7700");
-  const reply = await app.orchestrator.handle(app.orchestrator.createSession(), "connect to my notes service and find my plans");
+  const reply = await app.orchestrator.handle(app.orchestrator.createSession(), "connect to my notes service and find my plans", { onlyProvider: "gemini" });
   assert.deepEqual(reply.steps.map((s) => [s.tool, s.ok]), [["connect_service", true], ["load_tools", true], ["notes__search", true]]);
   assert.match(reply.steps[0]!.output, /Connected notes: 2 tools\. Load them with load_tools/);
   // "connect to ..." loads the connection tools up front, and after connecting the new group is on offer
-  const first = anthropic.calls[0]!.tools!.map((t) => t.name);
+  const first = gemini.calls[0]!.tools!.map((t) => t.name);
   assert.ok(first.includes("connect_service") && first.includes("find_connectors"));
-  assert.match(anthropic.calls[1]!.tools!.find((t) => t.name === "load_tools")!.description, /notes \(search and write notes\)/);
-  assert.ok(anthropic.calls[2]!.tools!.some((t) => t.name === "notes__search"));
+  assert.match(gemini.calls[1]!.tools!.find((t) => t.name === "load_tools")!.description, /notes \(search and write notes\)/);
+  assert.ok(gemini.calls[2]!.tools!.some((t) => t.name === "notes__search"));
   assert.match(app.tools.get("list_connections")!.description, /connected/);
   app.close();
 });
 
 test("at the default autonomy connecting asks first, and a sign-in is reported as waiting for Michael", async () => {
   const srv = fakeServer({ needsToken: "tok" });
-  const { app } = testApp({ anthropic: [toolCall("1", "connect_service", { name: "notes", url: "https://svc.test/mcp" }), { reply: "ok" }] }, {}, { fetch: srv.fetch, openUrl: () => {} });
-  const reply = await app.orchestrator.handle(app.orchestrator.createSession(), "connect to notes");
+  const { app } = testApp({ gemini: [toolCall("1", "connect_service", { name: "notes", url: "https://svc.test/mcp" }), { reply: "ok" }] }, {}, { fetch: srv.fetch, openUrl: () => {} });
+  const reply = await app.orchestrator.handle(app.orchestrator.createSession(), "connect to notes", { onlyProvider: "gemini" });
   assert.equal(reply.steps[0]?.denied, true);
   app.setLocalUrl("http://127.0.0.1:7700");
   const direct = await app.tools.execute({ id: "x", name: "connect_service", input: { name: "notes", url: "https://svc.test/mcp" } }, { signal, now: Date.now, fetch });
   assert.match(direct.text, /needs a sign-in\. Open this one-time sign-in link on any trusted device: https:\/\/auth\.svc\.test/);
   assert.match((await app.tools.execute({ id: "y", name: "list_connections", input: {} }, { signal, now: Date.now, fetch })).text, /notes \(notes\): waiting for Michael to sign in/);
   app.close();
+});
+
+test("Google setup shares the exact link, requires IMPEX sign-in, and enables only the granted tools", async (t) => {
+  const refreshToken = "mock-google-refresh-token";
+  const clientSecret = "mock-google-client-secret";
+  const fetchGoogle = (async (url, init) => {
+    assert.equal(url, "https://oauth2.googleapis.com/token");
+    const fields = new URLSearchParams(String(init?.body));
+    assert.equal(fields.get("code"), "test-code");
+    assert.equal(fields.get("client_secret"), clientSecret);
+    assert.ok(fields.get("code_verifier"));
+    return json({ refresh_token: refreshToken, scope: "https://www.googleapis.com/auth/drive.readonly" });
+  }) as typeof fetch;
+  const { app, dataDir } = testApp({ gemini: [toolCall("1", "connect_service", { name: "google" }), { reply: "Open the setup page." }] },
+    { IMPEX_AUTONOMY: "auto" }, { fetch: fetchGoogle });
+  const token = "setup-token".repeat(3);
+  const server = await startHttpServer(app, { token, port: 0 });
+  t.after(async () => { await server.close(); app.close(); });
+  const base = `http://127.0.0.1:${server.port}`;
+  const reply = await app.orchestrator.handle(app.orchestrator.createSession(), "Connect my Google account", { onlyProvider: "gemini" });
+  const link = new URL(reply.text.match(/https?:\/\/\S+/)![0]);
+  assert.equal(link.pathname, "/connect/setup");
+  const id = link.searchParams.get("id");
+  const api = `${base}/v1/connect/setup`;
+  assert.equal((await fetch(base + link.pathname + link.search)).status, 200);
+  assert.equal((await fetch(`${api}?id=${id}`)).status, 401);
+  const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+  const form = await (await fetch(`${api}?id=${id}`, { headers })).json() as { callback: string };
+  const submit = await fetch(api, { method: "POST", headers, body: JSON.stringify({
+    id, passphrase: "my private vault phrase", clientId: "impex.apps.googleusercontent.com", clientSecret,
+  }) });
+  assert.equal(submit.status, 200);
+  const auth = new URL(((await submit.json()) as { url: string }).url);
+  assert.equal(auth.host, "accounts.google.com");
+  assert.equal(auth.searchParams.get("redirect_uri"), form.callback);
+  assert.equal(auth.searchParams.get("client_secret"), null);
+  const callback = `${base}/oauth/google/callback`;
+  assert.equal((await fetch(`${callback}?state=wrong&code=test-code`)).status, 400);
+  const good = `${callback}?state=${auth.searchParams.get("state")}&code=test-code`;
+  assert.equal((await fetch(good)).status, 200);
+  assert.equal((await fetch(good)).status, 400);
+  assert.equal((await fetch(`${api}?id=${id}`, { headers })).status, 404);
+  assert.ok(app.tools.get("drive_search"));
+  assert.equal(app.tools.get("email_search"), undefined);
+  assert.equal(app.tools.get("google_calendar_events"), undefined);
+  assert.equal(app.connections.get("google")?.status, "connected");
+  const encrypted = fs.readFileSync(path.join(dataDir, "vault.json"), "utf8");
+  assert.ok(!encrypted.includes(clientSecret) && !encrypted.includes(refreshToken));
+  app.vault.lock();
+  const unlockLink = app.connectionSetup.request({ name: "google" }).signInUrl!;
+  assert.match((await app.connectionSetup.submit({ id: new URL(unlockLink).searchParams.get("id")!, passphrase: "my private vault phrase" })).message!, /is connected/);
+  assert.equal(app.connections.remove("google"), true);
+  assert.equal(app.tools.get("drive_search"), undefined);
+});
+
+test("private MCP setup saves the credential in the vault and sends it only to its fixed endpoint", async (t) => {
+  const secret = "mock-mcp-token";
+  const srv = fakeServer({ needsToken: secret });
+  const fetchMcp = (async (url, init) => {
+    assert.equal(url, "https://svc.test/mcp");
+    assert.equal(init?.redirect, "error");
+    return srv.fetch(url, init);
+  }) as typeof fetch;
+  const { app, dataDir } = testApp({}, {}, { fetch: fetchMcp });
+  t.after(() => app.close());
+  app.setLocalUrl("http://127.0.0.1:7700");
+  const link = app.connectionSetup.request({ name: "notes", url: "https://svc.test/mcp" }).signInUrl!;
+  const id = new URL(link).searchParams.get("id")!;
+  const result = await app.connectionSetup.submit({ id, key: `Bearer ${secret}`, passphrase: "my private vault phrase" });
+  assert.match(result.message!, /connected with 2 tools/);
+  assert.ok(srv.calls.length && srv.calls.every((c) => c.headers.authorization === `Bearer ${secret}`));
+  assert.doesNotMatch(fs.readFileSync(path.join(dataDir, "connections.json"), "utf8"), new RegExp(secret));
+  assert.equal(app.connectionSetup.inspect(id), undefined);
+  app.vault.lock();
+  assert.match((await app.connections.reconnect("notes")).error!, /Unlock the IMPEX vault/);
+  app.vault.unlock("my private vault phrase");
+  assert.equal((await app.connections.reconnect("notes")).status, "connected");
+  assert.equal(app.connections.remove("notes"), true);
+  assert.equal(app.vault.get("connector.notes"), undefined);
+});
+
+test("direct API setup registers one fixed HTTPS operation without calling it during setup", async (t) => {
+  const secret = "mock-api-key";
+  let calls = 0;
+  const fetchApi = (async (url, init) => {
+    calls++;
+    assert.equal(String(url), "https://api.example.test/v1/notes?workspace=personal");
+    assert.equal(init?.method, "POST");
+    assert.equal(init?.redirect, "error");
+    assert.equal(new Headers(init?.headers).get("x-api-key"), secret);
+    assert.deepEqual(JSON.parse(String(init?.body)), { title: "Test note" });
+    return json({ id: 42, echo: secret }, 201);
+  }) as typeof fetch;
+  const { app } = testApp({}, {}, { fetch: fetchApi });
+  t.after(() => app.close());
+  app.setLocalUrl("http://127.0.0.1:7700");
+  const link = app.connectionSetup.request({ name: "test-notes" }).signInUrl!;
+  const id = new URL(link).searchParams.get("id")!;
+  await assert.rejects(app.connectionSetup.submit({ id, endpoint: "https://127.0.0.1/api", apiMethod: "POST" }), /public HTTPS/);
+  const setup = await app.connectionSetup.submit({ id, endpoint: "https://api.example.test/v1/notes", apiMethod: "POST",
+    header: "X-API-Key", key: secret, passphrase: "my private vault phrase" });
+  assert.match(setup.message!, /is ready/);
+  assert.equal(calls, 0);
+  const tool = app.tools.get("test-notes__request");
+  assert.equal(tool?.risk, "consequential");
+  const result = await app.tools.execute({ id: "call", name: "test-notes__request", input: { query: { workspace: "personal" }, body: { title: "Test note" } } }, { signal, now: Date.now, fetch });
+  assert.equal(calls, 1);
+  assert.deepEqual(result, { isError: false, text: 'HTTP 201\n{"id":42,"echo":"[REDACTED]"}' });
+});
+
+test("an unfamiliar service name produces a reviewable registry match without contacting it before setup", async (t) => {
+  const srv = fakeServer();
+  const fetchService = (async (url, init) => {
+    if (String(url).startsWith("https://registry.modelcontextprotocol.io/")) {
+      assert.equal(new URL(String(url)).searchParams.get("search"), "Example Notes");
+      return json({ servers: [
+        { server: { name: "com.example/example-notes", title: "Example Notes", remotes: [{ type: "streamable-http", url: "https://svc.test/mcp" }] } },
+        { server: { name: "com.local/example-notes", title: "Example Notes", remotes: [{ type: "streamable-http", url: "https://127.0.0.1/mcp" }] } },
+      ] });
+    }
+    return srv.fetch(url, init);
+  }) as typeof fetch;
+  const { app } = testApp({ gemini: [toolCall("1", "connect_service", { name: "Example Notes" }), { reply: "Review these options." }] }, {}, { fetch: fetchService });
+  t.after(() => app.close());
+  app.setLocalUrl("http://127.0.0.1:7700");
+  const reply = await app.orchestrator.handle(app.orchestrator.createSession(), "Connect to Example Notes", { onlyProvider: "gemini" });
+  const link = new URL(reply.text.match(/https?:\/\/\S+/)![0]);
+  const id = link.searchParams.get("id")!;
+  assert.deepEqual(app.connectionSetup.inspect(id)?.choices.map((c) => c.url), ["https://svc.test/mcp"]);
+  assert.equal(srv.calls.length, 0);
+  await assert.rejects(app.connectionSetup.submit({ id, choice: 1 }), /Choose a connector/);
+  await app.connectionSetup.submit({ id, choice: 0 });
+  assert.equal(app.connections.get("example-notes")?.status, "connected");
+  assert.ok(srv.calls.length);
+});
+
+test("website setup opens IMPEX's browser only after the user confirms the address", async (t) => {
+  const visited: string[] = [];
+  const { app } = testApp({}, {}, { browser: {
+    endpoint: "http://127.0.0.1:9222", async ensure() {}, async frame() { throw new Error("not needed"); }, close() {},
+    async act(action) { if (action.do === "go") visited.push(action.to); },
+  } });
+  t.after(() => app.close());
+  app.setLocalUrl("http://127.0.0.1:7700");
+  const link = app.connectionSetup.request({ name: "Website Service", websiteUrl: "https://site.test" }).signInUrl!;
+  const id = new URL(link).searchParams.get("id")!;
+  assert.equal(app.connectionSetup.inspect(id)?.websiteUrl, "https://site.test");
+  assert.deepEqual(visited, []);
+  await assert.rejects(app.connectionSetup.submit({ id, browserUrl: "https://127.0.0.1" }), /public HTTPS/);
+  const result = await app.connectionSetup.submit({ id, browserUrl: "https://site.test" });
+  assert.equal(result.url, "/?open=browser");
+  assert.deepEqual(visited, ["https://site.test"]);
+});
+
+test("without a hosted match, discovery looks for API documentation and suggests a matching website", async () => {
+  const fetchDocs = (async (value) => {
+    const url = new URL(String(value));
+    if (url.hostname === "registry.modelcontextprotocol.io") return json({ servers: [] });
+    assert.equal(url.hostname, "html.duckduckgo.com");
+    assert.match(url.searchParams.get("q") ?? "", /Paperbarn.*API.*documentation/);
+    return new Response('<a class="result__a" href="https://paperbarn.test/developers">Paperbarn developers</a>');
+  }) as typeof fetch;
+  assert.deepEqual(await discoverService("Paperbarn", { signal, now: Date.now, fetch: fetchDocs }), {
+    choices: [], docs: ["https://paperbarn.test/developers"], websiteUrl: "https://paperbarn.test",
+  });
 });

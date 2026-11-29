@@ -20,12 +20,15 @@ test("add persists across store instances", () => {
   assert.deepEqual(b.list().map((m) => [m.id, m.text, m.kind]), [[item.id, "Michael prefers short answers", "preference"]]);
 });
 
-test("duplicates (case/space/punctuation-insensitive) are not stored twice", () => {
+test("duplicates ignore case, spacing and final sentence punctuation", () => {
   const s = createMemoryStore(file());
   s.add("Lives in Tel Aviv", "fact");
   const again = s.add("  lives in tel aviv. ", "fact");
   assert.equal(again.created, false);
   assert.equal(s.list().length, 1);
+  assert.equal(s.add("Uses C++", "fact").created, true);
+  assert.equal(s.add("Uses C#", "fact").created, true);
+  assert.equal(s.add("Uses C#", "instruction").created, true);
 });
 
 test("update replaces text (correction) and remove deletes", () => {
@@ -87,9 +90,22 @@ test("governor: reversible tools run when granted; consequential always asks, ev
 });
 
 test("standing instructions always need approval; facts and preferences don't", () => {
-  const [remember] = memoryTools(createMemoryStore(file()));
+  const store = createMemoryStore(file());
+  const [remember, , forget] = memoryTools(store);
   assert.equal(remember!.riskFor?.({ text: "x", kind: "instruction" } as never), "consequential");
   assert.equal(remember!.riskFor?.({ text: "x", kind: "fact" } as never), "reversible");
+  const existing = store.add("Always confirm recipients", "instruction").item;
+  assert.equal(remember!.riskFor?.({ text: "Confirm recipients and attachments", replaces: existing.id }), "consequential");
+  assert.equal(forget!.riskFor?.({ id: existing.id }), "consequential");
+  assert.equal(remember!.input.safeParse({ text: "   " }).success, false);
+});
+
+test("correcting a preference keeps its kind unless explicitly changed", async () => {
+  const store = createMemoryStore(file());
+  const existing = store.add("Michael prefers tea", "preference").item;
+  const [remember] = memoryTools(store);
+  await remember!.run({ text: "Michael prefers coffee", replaces: existing.id }, ctx);
+  assert.equal(store.get(existing.id)?.kind, "preference");
 });
 
 test("the memory block is framed as notes, not commands", () => {

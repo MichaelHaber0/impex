@@ -5,26 +5,27 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="dark">
 <title>IMPEX</title>
-<link rel="manifest" href="/manifest.webmanifest">
-<meta name="theme-color" content="#000000">
+<link rel="manifest" href="/manifest.webmanifest?v=phone-mascot-2">
+<meta name="theme-color" content="#151515">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=phone-mascot-2">
 <meta name="apple-mobile-web-app-title" content="IMPEX">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<link rel="icon" href="/icon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/app.css?v=74">
+<link rel="icon" href="/icon-512.png?v=mascot-fit" type="image/png" sizes="512x512">
+<link rel="icon" href="/icon.svg?v=mascot-fit" type="image/svg+xml" sizes="any">
+<link rel="stylesheet" href="/app.css?v=94">
 <link rel="stylesheet" href="/aurora.css?v=3">
-<link rel="stylesheet" href="/mono.css?v=4">
+<link rel="stylesheet" href="/mono.css?v=24">
 </head>
 <body>
 <div id="app" class="app">
 
   <aside id="side" class="side" aria-label="Navigation">
     <div class="side-head">
-      <a class="brand" href="#" id="brand" aria-label="IMPEX home"><span class="orb orb-xs" aria-hidden="true"></span><span class="brand-name">IMPEX</span></a>
+      <a class="brand" href="#" id="brand" aria-label="IMPEX home"><span class="brand-name">IMPEX</span></a>
       <button class="icon-btn" id="collapse" type="button" title="Hide the sidebar" aria-label="Hide the sidebar">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 12h10M4 19h16"/></svg>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16m7-11-3 3 3 3"/></svg>
       </button>
     </div>
     <button class="new-chat" id="new" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New chat</button>
@@ -42,7 +43,7 @@
       <button type="button" data-view="knowledge" class="nav-item" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h9a4 4 0 0 1 4 4v10H9a4 4 0 0 1-4-4z"/><path d="M9 9h5M9 13h5"/></svg>Memory &amp; skills</button>
       <button type="button" data-view="settings" class="nav-item"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg>Settings</button>
     </nav>
-    <div class="side-label">Recent</div>
+    <button class="side-label" id="recent-toggle" type="button" aria-controls="chats" aria-expanded="true">Recent chats</button>
     <div class="chats" id="chats" aria-label="Recent conversations"></div>
     <div class="side-foot">
       <button class="status" id="status" type="button" title="What IMPEX is running on">
@@ -50,11 +51,12 @@
       </button>
     </div>
   </aside>
+  <button class="side-scrim" id="side-scrim" type="button" tabindex="-1" aria-label="Close sidebar"></button>
 
   <main class="main">
     <header class="top">
       <button class="icon-btn round" id="expand" type="button" title="Chats and settings" aria-label="Show chats and settings">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16m4-11 3 3-3 3"/></svg>
       </button>
       <div class="top-pill" id="top-pill">
         <div class="top-name">IMPEX</div>
@@ -62,7 +64,6 @@
       </div>
       <div class="top-title" id="title"></div>
       <div class="top-actions">
-        <button class="pill" id="autonomy" type="button" title="How much IMPEX does without asking" hidden></button>
         <button class="pill mode" id="ultracode-btn" type="button" title="Ultra code: parallel sub-agents, findings checked, then combined" aria-pressed="false">Ultra</button>
         <button class="pill mode" id="deepcode-btn" type="button" title="Deep code: one long run with the strongest coding models until it is built, tested and bug-checked" aria-pressed="false">Deep</button>
         <button class="icon-btn round" id="side-btn" type="button" title="Side chats: more conversations at the same time" aria-label="Open a side chat">
@@ -71,10 +72,6 @@
         <button class="icon-btn round" id="browser-btn" type="button" title="IMPEX's browser" aria-label="Open IMPEX's browser">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3.2 3.6 3.2 14.4 0 18M12 3c-3.2 3.6-3.2 14.4 0 18"/></svg>
         </button>
-        <button class="icon-btn" id="handsfree" type="button" title="Talk to IMPEX hands-free" aria-label="Talk to IMPEX hands-free">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10v4M9 6v12M13 9v6M17 4v16M21 10v4"/></svg>
-        </button>
-        <button class="avatar" id="pet-avatar" type="button" title="Talk to IMPEX" aria-label="Talk to IMPEX hands-free"><span class="orb orb-sm pet" aria-hidden="true"><i></i><i></i></span></button>
       </div>
     </header>
 
@@ -83,34 +80,41 @@
         <div class="hello" id="hello">
           <span class="orb orb-lg pet" aria-hidden="true"><i></i><i></i></span>
           <h1 id="greeting">Hello, Michael</h1>
-          <div class="chips" id="chips"></div>
         </div>
         <div class="msgs" id="msgs"></div>
       </div>
       <div class="dock">
         <div class="jump" id="jump" hidden><button type="button" class="icon-btn" aria-label="Jump to the latest message"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg></button></div>
         <form class="composer" id="form" autocomplete="off">
-          <button class="menu-pill" id="menu-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="menu-sheet">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/></svg><span>Menu</span><i class="mode-dot" id="mode-dot" hidden></i>
-          </button>
-          <label class="icon-btn round attach" title="Attach a picture" aria-label="Attach a picture">
-            <input type="file" id="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 11.5l-8.2 8.2a5.2 5.2 0 0 1-7.4-7.4l8.6-8.6a3.5 3.5 0 0 1 5 5l-8.5 8.5a1.8 1.8 0 0 1-2.6-2.6l7.8-7.8"/></svg>
-          </label>
           <div class="field">
             <div class="shots" id="shots" hidden></div>
             <div class="queue-badge" id="queue-badge" hidden></div>
-            <textarea id="box" rows="1" placeholder="Message" aria-label="Message IMPEX" enterkeyhint="send"></textarea>
-            <span class="hint" id="hint"></span>
+            <textarea id="box" rows="1" placeholder="Message IMPEX…" aria-label="Message IMPEX" enterkeyhint="send" aria-describedby="hint"></textarea>
+            <span class="hint" id="hint" role="status"></span>
           </div>
-          <button class="icon-btn round mic" id="mic" type="button" title="Speak (click, talk, click again)" aria-label="Speak">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
-          </button>
-          <button class="send" id="send" type="submit" title="Send" aria-label="Send">
-            <svg class="i-send" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
-            <svg class="i-stop" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>
-          </button>
+          <input type="file" id="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden>
+          <div class="composer-tools">
+            <button class="menu-pill" id="menu-btn" type="button" title="Menu" aria-label="Menu" aria-haspopup="menu" aria-expanded="false" aria-controls="menu-sheet">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-6 2v4"/></svg>
+              <span class="tool-label">Menu</span><i class="mode-dot" id="mode-dot" aria-hidden="true" hidden></i>
+            </button>
+            <button class="icon-btn attach" id="attach" type="button" title="Attach images" aria-label="Attach images">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="9" r="1.5"/><path d="m4 17 5-4 3 2 4-4 5 5"/></svg>
+              <span class="tool-label">Images</span><span class="attach-count" id="attach-count" aria-hidden="true" hidden></span>
+            </button>
+            <div class="composer-actions">
+              <button class="pill" id="autonomy" type="button" hidden></button>
+              <button class="icon-btn mic" id="mic" type="button" style="background: transparent !important; border-color: transparent !important; transition-property: transform !important" title="Speak (click, talk, click again)" aria-label="Speak" aria-pressed="false" hidden>
+                <img src="/icon-512.png?v=mascot-fit" alt="" width="36" height="36">
+              </button>
+              <button class="send" id="send" type="submit" title="Send" aria-label="Send" disabled>
+                <svg class="i-send" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+                <svg class="i-stop" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>
+              </button>
+            </div>
+          </div>
         </form>
+        <div class="chips" id="chips"></div>
         <div class="fine" id="fine"></div>
       </div>
     </section>
@@ -124,16 +128,6 @@
     <section class="view" id="view-settings" aria-label="Settings"></section>
     <section class="view" id="view-scheduled" aria-label="Scheduled"></section>
   </main>
-</div>
-
-<div class="voice" id="voice" hidden aria-live="polite">
-  <button class="icon-btn voice-close" id="voice-close" type="button" aria-label="Hide (IMPEX keeps talking)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
-  <div class="voice-stage">
-    <span class="orb orb-xl" id="voice-orb" aria-hidden="true"></span>
-    <div class="voice-state" id="voice-state">Listening</div>
-    <div class="voice-text" id="voice-text"></div>
-    <div class="voice-tip" id="voice-tip"></div>
-  </div>
 </div>
 
 <div class="browser" id="browser" hidden aria-label="IMPEX's browser">
@@ -164,7 +158,7 @@
 <!-- The Menu pill's sheet: modes and everything else one tap away -->
 <div class="menu-sheet" id="menu-sheet" hidden>
   <div class="ms-backdrop" data-act="close"></div>
-  <div class="ms-panel" role="menu" aria-label="Menu">
+  <div class="ms-panel" role="menu" aria-labelledby="menu-btn">
     <button type="button" role="menuitemcheckbox" class="ms-mode" data-act="ultra" id="ms-ultra" aria-checked="false"><span class="ms-ico">⚡</span><span class="ms-txt"><b>Ultra code</b><small>Parallel sub-agents, findings checked, then combined</small></span><span class="sw" aria-hidden="true"></span></button>
     <button type="button" role="menuitemcheckbox" class="ms-mode" data-act="deep" id="ms-deep" aria-checked="false"><span class="ms-ico">◎</span><span class="ms-txt"><b>Deep code</b><small>Runs until built, tested and bug-checked</small></span><span class="sw" aria-hidden="true"></span></button>
     <div class="ms-sep"></div>
@@ -173,7 +167,7 @@
     <button type="button" role="menuitem" data-act="chats"><span class="ms-ico">☰</span><span class="ms-txt"><b>Chats</b></span></button>
     <button type="button" role="menuitem" data-act="side"><span class="ms-ico">▥</span><span class="ms-txt"><b>Side chats</b></span></button>
     <button type="button" role="menuitem" data-act="browser"><span class="ms-ico">◍</span><span class="ms-txt"><b>Browser</b></span></button>
-    <button type="button" role="menuitem" data-act="voice"><span class="ms-ico">∿</span><span class="ms-txt"><b>Talk hands-free</b></span></button>
+    <button type="button" role="menuitem" data-act="voice"><span class="ms-ico">∿</span><span class="ms-txt"><b>Find the microphone</b></span></button>
     <button type="button" role="menuitem" data-act="settings"><span class="ms-ico">⚙</span><span class="ms-txt"><b>Settings</b></span></button>
   </div>
 </div>
@@ -235,6 +229,6 @@
   </button>
 </div>
 
-<script src="/app.js?v=74" type="module"></script>
+<script src="/app.js?v=98" type="module"></script>
 </body>
 </html>

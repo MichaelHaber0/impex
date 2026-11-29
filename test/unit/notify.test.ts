@@ -188,7 +188,7 @@ test("settings: validated, merged, cleared with null, and kept across restarts",
 const toolCall = (id: string, name: string, input: unknown): FakeStep => ({ reply: "", stopReason: "tool_use", toolCalls: [{ id, name, input }] });
 
 test("notify_michael reaches Michael without asking, and says where the message went", async () => {
-  const { app } = testApp({ anthropic: [toolCall("1", "notify_michael", { text: "The build finished." }), { reply: "Told him." }] });
+  const { app } = testApp({ gemini: [toolCall("1", "notify_michael", { text: "The build finished." }), { reply: "Told him." }] });
   const sent: string[] = [];
   app.notifier.addChannel(channel("telegram", 10, sent));
   const reply = await app.orchestrator.handle(app.orchestrator.createSession(), "tell me when it is done");
@@ -201,7 +201,7 @@ test("notify_michael reaches Michael without asking, and says where the message 
 
 test("the chat window's autonomy setting overrides .env while it is set, and only then", async () => {
   const steps = (): FakeStep[] => [toolCall("1", "schedule_task", { objective: "say hi", at: "2030-01-01T08:00:00+00:00" }), { reply: "ok" }];
-  const { app } = testApp({ anthropic: [...steps(), ...steps(), ...steps()] });
+  const { app } = testApp({ gemini: [...steps(), ...steps(), ...steps()] });
   const run = async () => (await app.orchestrator.handle(app.orchestrator.createSession(), "x")).steps[0];
   assert.equal(app.autonomy(), "ask");
   assert.equal((await run())?.denied, true); // no approval channel here, so asking means no

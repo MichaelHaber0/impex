@@ -9,7 +9,7 @@ import { PassThrough, Readable } from "node:stream";
 import { createApp } from "../../src/app.ts";
 import { FakeProvider } from "../../src/models/providers/fake.ts";
 import { ModelError } from "../../src/models/errors.ts";
-import { testApp, FAKE_ANTHROPIC_KEY, FAKE_GROQ_KEY } from "./helpers.ts";
+import { testApp, FAKE_GEMINI_KEY, FAKE_GROQ_KEY } from "./helpers.ts";
 import type { Reply } from "../../src/orchestrator.ts";
 
 function io() {
@@ -19,12 +19,12 @@ function io() {
 }
 
 const reply: Reply = {
-  text: "hi", provider: "anthropic", model: "claude-opus-5-5", stopReason: "end",
+  text: "hi", provider: "gemini", model: "gemini-2.5-flash", stopReason: "end",
   tokens: { input: 120, output: 300, cacheRead: 0, cacheWrite: 0 }, costUsd: 0.00648, latencyMs: 2140, notices: [], status: "done", steps: [],
 };
 
 test("formatFooter", () => {
-  assert.equal(formatFooter(reply), "[claude-opus-5-5 | 120->300 tok | $0.0065 | 2.1s]");
+  assert.equal(formatFooter(reply), "[gemini-2.5-flash | 120->300 tok | $0.0065 | 2.1s]");
 });
 
 test("parseInput", () => {
@@ -42,40 +42,40 @@ function cli(scripts: Parameters<typeof testApp>[0], env: Record<string, string>
 }
 
 test("empty input -> no model call, session unchanged", async () => {
-  const { app, anthropic, state } = cli({});
+  const { app, gemini, state } = cli({});
   const o = io();
   assert.equal(await processLine(app, state, "   ", o.io), "continue");
-  assert.equal(anthropic.calls.length, 0);
+  assert.equal(gemini.calls.length, 0);
   assert.equal(state.session.messages.length, 0);
   assert.equal(o.out.length, 0);
 });
 
 test("unknown command is not sent to the model", async () => {
-  const { app, anthropic, state } = cli({});
+  const { app, gemini, state } = cli({});
   const o = io();
   await processLine(app, state, "/foo", o.io);
   assert.match(o.text(), /Unknown command: \/foo \(try \/help\)/);
-  assert.equal(anthropic.calls.length, 0);
+  assert.equal(gemini.calls.length, 0);
 });
 
-test("/use claude | groq | auto", async () => {
+test("/use gemini | groq | auto", async () => {
   const { app, state } = cli({});
   const o = io();
-  await processLine(app, state, "/use claude", o.io);
-  assert.equal(state.only, "anthropic");
+  await processLine(app, state, "/use gemini", o.io);
+  assert.equal(state.only, "gemini");
   await processLine(app, state, "/use groq", o.io);
   assert.equal(state.only, "groq");
   await processLine(app, state, "/use auto", o.io);
   assert.equal(state.only, undefined);
   await processLine(app, state, "/use banana", o.io);
-  assert.match(o.text(), /Usage: \/use claude\|groq\|auto/);
+  assert.match(o.text(), /Usage: \/use groq\|gemini\|auto/);
 });
 
 test("/use refuses a provider that is not enabled", async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-cli-"));
   const { loadConfig } = await import("../../src/config/index.ts");
-  const app = createApp(loadConfig({ ANTHROPIC_API_KEY: FAKE_ANTHROPIC_KEY, IMPEX_DATA_DIR: dataDir }), {
-    adapters: [new FakeProvider("anthropic", [])], stderr: { write: () => true },
+  const app = createApp(loadConfig({ GEMINI_API_KEY: FAKE_GEMINI_KEY, IMPEX_DATA_DIR: dataDir }), {
+    adapters: [new FakeProvider("gemini", [])], stderr: { write: () => true },
   });
   const state: CliState = { session: app.orchestrator.createSession() };
   const o = io();
@@ -92,7 +92,7 @@ test("/clear starts a new session", async () => {
 });
 
 test("/usage shows session, today and budget", async () => {
-  const { app, state } = cli({ anthropic: [{ reply: "a" }] });
+  const { app, state } = cli({ gemini: [{ reply: "a" }] });
   await processLine(app, state, "hello", io().io);
   const o = io();
   await processLine(app, state, "/usage", o.io);
@@ -108,7 +108,7 @@ test("/exit and /quit return exit", async () => {
 });
 
 test("a message prints the reply, notices and footer", async () => {
-  const { app, state } = cli({ anthropic: [{ fail: { status: 529 } }, { fail: { status: 529 } }], groq: [{ reply: "from groq" }] });
+  const { app, state } = cli({ gemini: [{ fail: { status: 529 } }, { fail: { status: 529 } }], groq: [{ reply: "from groq" }] });
   const o = io();
   assert.equal(await processLine(app, state, "hi", o.io), "continue");
   // Provider unavailable notices are filtered per user preference
@@ -117,33 +117,33 @@ test("a message prints the reply, notices and footer", async () => {
 });
 
 test("a failed message prints one line per attempt and continues", async () => {
-  const { app, state } = cli({ anthropic: [{ fail: { status: 401 } }], groq: [{ fail: { transport: "connection" } }, { fail: { transport: "connection" } }] });
+  const { app, state } = cli({ gemini: [{ fail: { status: 401 } }], groq: [{ fail: { transport: "connection" } }, { fail: { transport: "connection" } }] });
   const o = io();
   assert.equal(await processLine(app, state, "hi", o.io), "continue");
   assert.match(o.text(), /All model providers failed/);
-  assert.match(o.text(), /Claude \(claude-opus-5-5\): AUTH/);
+  assert.match(o.text(), /Gemini \(gemini-2.5-flash\): AUTH/);
   assert.match(o.text(), /Groq \(openai\/gpt-oss-120b\): NETWORK/);
 });
 
 test("formatError adds a /clear hint for 413", () => {
   const e = new ModelError("BAD_REQUEST", "prompt is too long", { status: 413 });
-  e.attempts = [{ provider: "anthropic", model: "claude-opus-5-5", outcome: "failed", errorKind: "BAD_REQUEST", detail: "413: prompt is too long", latencyMs: 1 }];
+  e.attempts = [{ provider: "gemini", model: "gemini-2.5-flash", outcome: "failed", errorKind: "BAD_REQUEST", detail: "413: prompt is too long", latencyMs: 1 }];
   assert.match(formatError(e), /use \/clear/);
 });
 
-function mainDeps(scripts: { anthropic?: ConstructorParameters<typeof FakeProvider>[1]; groq?: ConstructorParameters<typeof FakeProvider>[1] }) {
+function mainDeps(scripts: { gemini?: ConstructorParameters<typeof FakeProvider>[1]; groq?: ConstructorParameters<typeof FakeProvider>[1] }) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-main-"));
   const o = io();
   return {
     o,
     deps: {
       // IMPEX_MCP_CONFIG: never the project's real impex.mcp.json (it would start servers through npx).
-      env: { ANTHROPIC_API_KEY: FAKE_ANTHROPIC_KEY, GROQ_API_KEY: FAKE_GROQ_KEY, IMPEX_DATA_DIR: dataDir, IMPEX_MCP_CONFIG: path.join(dataDir, "no-mcp.json") },
+      env: { GEMINI_API_KEY: FAKE_GEMINI_KEY, GROQ_API_KEY: FAKE_GROQ_KEY, IMPEX_DATA_DIR: dataDir, IMPEX_MCP_CONFIG: path.join(dataDir, "no-mcp.json") },
       out: o.io.out,
       err: o.io.err,
       makeApp: (config: Parameters<typeof createApp>[0]) =>
         createApp(config, {
-          adapters: [new FakeProvider("anthropic", scripts.anthropic ?? []), new FakeProvider("groq", scripts.groq ?? [])],
+          adapters: [new FakeProvider("gemini", scripts.gemini ?? []), new FakeProvider("groq", scripts.groq ?? [])],
           stderr: { write: () => true },
         }),
     },
@@ -151,26 +151,25 @@ function mainDeps(scripts: { anthropic?: ConstructorParameters<typeof FakeProvid
 }
 
 test("main one-shot prints the reply and returns 0", async () => {
-  const { o, deps } = mainDeps({ anthropic: [{ reply: "pong" }] });
+  const { o, deps } = mainDeps({ gemini: [{ reply: "pong" }] });
   assert.equal(await main(["say", "pong"], deps), 0);
   assert.equal(o.out[0], "pong");
 });
 
 test("main one-shot returns 1 when every provider fails", async () => {
-  const { deps } = mainDeps({ anthropic: [{ fail: { status: 401 } }], groq: [{ fail: { status: 401 } }] });
+  const { deps } = mainDeps({ gemini: [{ fail: { status: 401 } }], groq: [{ fail: { status: 401 } }] });
   assert.equal(await main(["hi"], deps), 1);
 });
 
-test("main with no keys returns 1 and names both variables", async () => {
+test("main with no keys returns 1 and names Groq", async () => {
   const o = io();
   const code = await main(["hi"], { env: {}, out: o.io.out, err: o.io.err });
   assert.equal(code, 1);
-  assert.match(o.text(), /ANTHROPIC_API_KEY/);
   assert.match(o.text(), /GROQ_API_KEY/);
 });
 
 test("repl processes every piped line even when input ends during a reply", async () => {
-  const { app } = testApp({ anthropic: [{ delayMs: 30, then: { reply: "first" } }, { reply: "second" }] });
+  const { app } = testApp({ gemini: [{ delayMs: 30, then: { reply: "first" } }, { reply: "second" }] });
   const o = io();
   const code = await repl(app, o.io, Readable.from(["hello\nagain\n"]), new PassThrough());
   assert.equal(code, 0);
@@ -191,12 +190,12 @@ test("main one-shot unknown command returns 1", async () => {
 
 test("footer counts tool steps when there are any", () => {
   const step = { tool: "get_datetime", input: {}, ok: true, output: "now", latencyMs: 3 };
-  assert.equal(formatFooter({ ...reply, steps: [step, step] }), "[claude-opus-5-5 | 2 tools | 120->300 tok | $0.0065 | 2.1s]");
+  assert.equal(formatFooter({ ...reply, steps: [step, step] }), "[gemini-2.5-flash | 2 tools | 120->300 tok | $0.0065 | 2.1s]");
 });
 
 test("tool steps are printed as they run, before the answer", async () => {
   const { app, state } = cli({
-    anthropic: [
+    gemini: [
       { reply: "", stopReason: "tool_use", toolCalls: [{ id: "t1", name: "get_datetime", input: { timezone: "UTC" } }] },
       { reply: "It is 2am." },
     ],
@@ -223,19 +222,19 @@ test("REPL lines pass an approver to consequential tools", async () => {
   const { loadConfig } = await import("../../src/config/index.ts");
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-cli-"));
   const send = { name: "send_note", description: "Send a note", risk: "consequential" as const, input: z.object({ to: z.string() }).strict(), run: async ({ to }: { to: string }) => `note sent to ${to}` };
-  const anthropic = new FakeProvider("anthropic", [
+  const gemini = new FakeProvider("gemini", [
     { reply: "", stopReason: "tool_use", toolCalls: [{ id: "t1", name: "send_note", input: { to: "mom" } }] },
     { reply: "Done." },
   ]);
-  const app = createApp(loadConfig({ ANTHROPIC_API_KEY: FAKE_ANTHROPIC_KEY, IMPEX_DATA_DIR: dataDir }), {
-    adapters: [anthropic], extraTools: [send], stderr: { write: () => true },
+  const app = createApp(loadConfig({ GEMINI_API_KEY: FAKE_GEMINI_KEY, IMPEX_DATA_DIR: dataDir }), {
+    adapters: [gemini], extraTools: [send], stderr: { write: () => true },
   });
   const state: CliState = { session: app.orchestrator.createSession() };
   const o = io();
   const asked: string[] = [];
   await processLine(app, state, "send mom a note", o.io, undefined, async (req) => (asked.push(req.tool), true));
   assert.deepEqual(asked, ["send_note"]);
-  assert.equal(anthropic.calls[1]?.messages.at(-1)?.text, "note sent to mom");
+  assert.equal(gemini.calls[1]?.messages.at(-1)?.text, "note sent to mom");
   assert.match(o.text(), /> send_note \{"to":"mom"\} approved/);
 });
 
@@ -245,11 +244,11 @@ async function replWithApproval(answer: string) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-repl-"));
   let ran = false;
   const send = { name: "send_note", description: "Send a note", risk: "consequential" as const, input: z.object({ to: z.string() }).strict(), run: async () => ((ran = true), "sent") };
-  const anthropic = new FakeProvider("anthropic", [
+  const gemini = new FakeProvider("gemini", [
     { reply: "", stopReason: "tool_use", toolCalls: [{ id: "t1", name: "send_note", input: { to: "mom" } }] },
     { reply: "Finished." },
   ]);
-  const app = createApp(loadConfig({ ANTHROPIC_API_KEY: FAKE_ANTHROPIC_KEY, IMPEX_DATA_DIR: dataDir }), { adapters: [anthropic], extraTools: [send], stderr: { write: () => true } });
+  const app = createApp(loadConfig({ GEMINI_API_KEY: FAKE_GEMINI_KEY, IMPEX_DATA_DIR: dataDir }), { adapters: [gemini], extraTools: [send], stderr: { write: () => true } });
   const input = new PassThrough();
   const o = io();
   const asked = new Promise<void>((resolve) => {
@@ -327,7 +326,7 @@ test("formatPlanUpdate prints the whole first plan, then only new or changed ste
 
 test("plan updates are printed as they happen, before the answer", async () => {
   const { app, state } = cli({
-    anthropic: [
+    gemini: [
       { reply: "", stopReason: "tool_use", toolCalls: [{ id: "p1", name: "update_plan", input: { steps: [{ title: "Check the time", status: "done", note: "2am" }] } }] },
       { reply: "It is 2am." },
     ],
@@ -340,7 +339,7 @@ test("plan updates are printed as they happen, before the answer", async () => {
 
 test("/tasks lists recent tasks, newest first, and points out unfinished ones", async () => {
   const { app, state } = cli({
-    anthropic: [
+    gemini: [
       { reply: "4." },
       { reply: "", stopReason: "tool_use", toolCalls: [{ id: "p1", name: "update_plan", input: { steps: [{ title: "Search", status: "done", note: "ok" }, { title: "Summarize", status: "pending" }] } }] },
       { reply: "", stopReason: "tool_use", toolCalls: [{ id: "t1", name: "get_datetime", input: {} }] },

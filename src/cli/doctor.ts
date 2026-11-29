@@ -20,7 +20,7 @@ type Fetch = typeof globalThis.fetch;
 const MARK: Record<Finding["level"], string> = { ok: "[ok]  ", warn: "[!]   ", fail: "[x]   ", info: "[i]   " };
 
 // Settings that switch a feature on. A filled-in value on a line that still starts with "#" is the usual slip.
-const SWITCHES = /^(ANTHROPIC_API_KEY|GROQ_API_KEY|TELEGRAM_BOT_TOKEN|IMPEX_TELEGRAM_CHAT_IDS|WHATSAPP_\w+|IMPEX_WHATSAPP_NUMBERS|GMAIL_\w+|TWILIO_\w+|IMPEX_SMS_TO|ELEVENLABS_\w+|IMPEX_CUSTOM_\w+|IMPEX_AUTONOMY|IMPEX_MAX_STEPS)$/;
+const SWITCHES = /^(GROQ_API_KEY|TELEGRAM_BOT_TOKEN|IMPEX_TELEGRAM_CHAT_IDS|GMAIL_\w+|TWILIO_\w+|IMPEX_SMS_TO|ELEVENLABS_\w+|IMPEX_CUSTOM_\w+|IMPEX_AUTONOMY|IMPEX_MAX_STEPS)$/;
 
 /** Names of settings that have a real value in .env but sit on a commented-out line (and are not set elsewhere). */
 export function commentedOut(envText: string): string[] {
@@ -64,21 +64,6 @@ export async function checkServices(config: Config, fetchFn: Fetch = globalThis.
     }
   };
 
-  if (s.anthropicApiKey) {
-    await run("Claude", async () => {
-      const r = await ask(fetchFn, "https://api.anthropic.com/v1/messages", {
-        method: "POST",
-        headers: { "x-api-key": s.anthropicApiKey!, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-        body: JSON.stringify({ model: "claude-haiku-5-5", max_tokens: 1, messages: [{ role: "user", content: "." }] }),
-      });
-      if (r.status === 200) return { level: "ok", title: "Claude answers (the strongest brain IMPEX has, and the one that can see pictures)" };
-      if (/credit balance/i.test(said(r.body)) || r.status === 402) {
-        return { level: "warn", title: "Claude: the account has no credit", detail: "IMPEX is running on the free models only: slower, weaker, and blind to pictures. Add credit at console.anthropic.com > Plans & Billing; nothing else needs changing." };
-      }
-      if (r.status === 401) return { level: "fail", title: "Claude: the key was rejected", detail: "Create a new key at console.anthropic.com and put it in ANTHROPIC_API_KEY." };
-      return { level: "warn", title: `Claude answered HTTP ${r.status}`, detail: said(r.body) };
-    });
-  } else out.push({ level: "info", title: "Claude is not set up (ANTHROPIC_API_KEY)", detail: "Optional, but it is the upgrade that matters most: far better reasoning, and vision." });
 
   if (s.groqApiKey) {
     await run("Groq", async () => {
@@ -104,7 +89,7 @@ export async function checkServices(config: Config, fetchFn: Fetch = globalThis.
         return { level: "info", title: `Studio voice is not available (HTTP ${r.status})`, detail: `${said(r.body)} IMPEX uses the browser's own voice instead.` };
       });
     }
-  } else out.push({ level: "warn", title: "Groq is not set up (GROQ_API_KEY)", detail: "It is free (console.groq.com), keeps IMPEX answering when Claude cannot, and gives it ears." });
+  } else out.push({ level: "warn", title: "Groq is not set up (GROQ_API_KEY)", detail: "It is free (console.groq.com), provides chat and voice transcription." });
 
   if (config.custom) {
     await run("Custom model", async () => {
@@ -153,15 +138,6 @@ export async function checkServices(config: Config, fetchFn: Fetch = globalThis.
         : { level: "warn", title: `Telegram bot @${r.body.result?.username} works, but IMPEX_TELEGRAM_CHAT_IDS is empty`, detail: "Start IMPEX, message the bot once, and put the chat id it replies with in .env." };
     });
   }
-  if (s.whatsapp) {
-    await run("WhatsApp", async () => {
-      const r = await ask(fetchFn, `https://graph.facebook.com/${config.whatsapp.version}/${s.whatsapp!.phoneNumberId}?fields=display_phone_number`, { headers: { authorization: `Bearer ${s.whatsapp!.token}` } });
-      if (r.status !== 200) return { level: "fail", title: `WhatsApp: ${r.status === 401 || r.status === 400 ? "the access token or phone number id was rejected" : `HTTP ${r.status}`}`, detail: said(r.body) };
-      return config.whatsapp.numbers.length
-        ? { level: "ok", title: `WhatsApp number ${r.body?.display_phone_number ?? ""} is ready`, detail: "Receiving messages also needs the public webhook (see the guide); sending works within 24 hours of your last message." }
-        : { level: "warn", title: "WhatsApp works, but IMPEX_WHATSAPP_NUMBERS is empty", detail: "Put your own number there (with country code) so IMPEX knows whom to answer." };
-    });
-  }
   if (s.twilio && config.sms) {
     await run("SMS", async () => {
       const r = await ask(fetchFn, `https://api.twilio.com/2010-04-01/Accounts/${s.twilio!.accountSid}.json`, {
@@ -189,7 +165,7 @@ export function checkSetup(config: Config, o: { envText?: string; nodeVersion?: 
   for (const name of commentedOut(o.envText ?? "")) {
     out.push({ level: "warn", title: `${name} has a value in .env, but its line starts with "#"`, detail: 'So IMPEX ignores it. Delete the "# " at the start of that line to switch it on.' });
   }
-  for (const w of config.warnings) if (!/ANTHROPIC_API_KEY not set|GROQ_API_KEY not set/.test(w)) out.push({ level: "warn", title: w });
+  for (const w of config.warnings) if (!/GROQ_API_KEY not set/.test(w)) out.push({ level: "warn", title: w });
   const exists = o.exists ?? fs.existsSync;
   const windows = (o.platform ?? process.platform) === "win32";
   if (!config.secrets.apiToken) out.push({ level: "warn", title: "The chat window is not set up (IMPEX_API_TOKEN)", detail: "Run once: npm run setup:desktop" });
@@ -204,7 +180,7 @@ export function checkSetup(config: Config, o: { envText?: string; nodeVersion?: 
   out.push({ level: config.selfImprove ? "ok" : "info", title: config.selfImprove ? "Self-improvement is on: lessons from mistakes, the skill library, reflection" : "Self-improvement is off (IMPEX_SELF_IMPROVE=on switches it on)" });
   const auto = { ask: "asks before anything that changes something (change it in the window's Settings)", auto: "acts without asking until a task has read outside text", full: "acts without ever asking" }[config.autonomy];
   out.push({ level: config.autonomy === "full" ? "warn" : "info", title: `Autonomy from .env: ${config.autonomy} - ${auto}` });
-  const reach = [config.secrets.telegramToken && config.telegramChats.length ? "Telegram" : "", config.secrets.whatsapp && config.whatsapp.numbers.length ? "WhatsApp" : "", config.sms ? "SMS" : "", config.secrets.gmail ? "email" : ""].filter(Boolean);
+  const reach = [config.secrets.telegramToken && config.telegramChats.length ? "Telegram" : "", config.sms ? "SMS" : "", config.secrets.gmail ? "email" : ""].filter(Boolean);
   out.push(reach.length
     ? { level: "ok", title: `IMPEX can message your phone on: ${reach.join(", ")}` }
     : { level: "warn", title: "IMPEX cannot message your phone yet", detail: "Its own messages reach the chat window and a Windows notification only. Telegram is the quickest to set up (guide, step 2)." });

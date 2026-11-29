@@ -40,6 +40,8 @@ export interface ChatMessage {
   toolCalls?: ToolCall[]; // assistant: tools it asked to run
   toolCallId?: string; // tool: which call this result answers
   isError?: boolean; // tool: the call failed
+  untrusted?: boolean; // tool: external output that affected this task's approval rules
+  continuation?: boolean; // user: this turn carries on the preceding task
   internal?: boolean; // user: written by IMPEX itself (e.g. the verifier), not by Michael
   /** When it was said (ISO), for the times shown in the chat. Older messages have none. */
   at?: string;
@@ -83,6 +85,14 @@ export interface ModelRequest {
   sessionId: string;
   signal?: AbortSignal; // user cancellation
   onlyProvider?: ProviderId; // CLI /use override
+  /** Keep workspace requests off open endpoints and their raw provider diagnostics out of logs. */
+  privateWorkspace?: boolean;
+  /** Use only models whose configured pricing is zero for every token category. */
+  freeOnly?: boolean;
+  /** Called outside adapter error handling, immediately before each attempt, including retries and fallback. */
+  beforeAttempt?: () => void;
+  /** Report provider usage even if the router discards the response and retries. */
+  onAttemptUsage?: (tokens: TokenCounts, costUsd: number) => void;
   /** What the call is for. "code": the free models known to be strong at software work are tried first (ADR-0033).
    * "deepcode" (Deep code, 2026-11-26): the strongest coding models first, strength before speed. */
   task?: "code" | "deepcode";

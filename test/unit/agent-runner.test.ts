@@ -33,7 +33,7 @@ test("nothing configured -> a clear error naming the setups", async () => {
 
 test("email only: runs the email channel and the scheduler, which delivers results by email", async () => {
   const g = fakeGmail({ inbox: [], address: ME });
-  const { app } = testApp({ anthropic: [{ reply: "Sunny." }] }, {}, { gmail: g.gmail });
+  const { app } = testApp({ gemini: [{ reply: "Sunny." }] }, {}, { gmail: g.gmail });
   app.schedule.add({ objective: "Weather in Tel Aviv?", at: Date.now() - 1000, repeat: "none" });
   const ac = new AbortController();
   const { running, done } = await startAgent(app, { email: { channel: emailParts(app, g, ac.signal) }, signal: ac.signal, scheduleEveryMs: 5 });
@@ -84,21 +84,6 @@ test("one interface failing is reported and does not stop the others", async () 
   await done;
 });
 
-test("WhatsApp: the webhook server starts with the agent and stops when it stops", async () => {
-  const { app } = testApp({});
-  const ac = new AbortController();
-  const { running, done } = await startAgent(app, {
-    whatsapp: { api: { sendText: async () => {} }, appSecret: "s", verifyToken: "v", phoneNumberId: "1", allowed: new Set(["972501234567"]), port: 0 },
-    signal: ac.signal,
-  });
-  assert.match(running[0] ?? "", /^WhatsApp \(webhook http:\/\/127\.0\.0\.1:\d+\/whatsapp\/webhook\)$/);
-  const url = running[0]!.match(/(http:\S+)\)/)![1]!;
-  assert.equal((await fetch(`${url}?hub.mode=subscribe&hub.verify_token=v&hub.challenge=ok`)).status, 200);
-  ac.abort();
-  await done;
-  await assert.rejects(fetch(url));
-});
-
 test("if one interface cannot start, nothing is left running", async () => {
   const g = fakeGmail({ inbox: [], address: ME });
   const { app } = testApp({}, {}, { gmail: g.gmail });
@@ -109,36 +94,17 @@ test("if one interface cannot start, nothing is left running", async () => {
   await assert.rejects(startAgent(app, {
     telegram: { api, allowedChats: new Set([111]) },
     email: { channel: emailParts(app, g, ac.signal) },
-    whatsapp: { api: { sendText: async () => {} }, appSecret: "s", verifyToken: "v", phoneNumberId: "1", allowed: new Set(["972501234567"]), port: 47911 },
     http: { token: "too-short", port: 0 },
     signal: ac.signal,
   }), /at least 24 characters/);
   await new Promise((r) => setTimeout(r, 30));
   assert.equal(polled, 0, "Telegram never started polling");
   assert.equal(g.calls.search.length, 0, "email never started polling");
-  await assert.rejects(fetch("http://127.0.0.1:47911/whatsapp/webhook"), "the WhatsApp server was closed again");
   ac.abort();
-});
-
-test("WhatsApp only: scheduled tasks run and the result goes to the first allowed number", async () => {
-  const { app } = testApp({ anthropic: [{ reply: "Sunny." }] });
-  app.schedule.add({ objective: "Weather?", at: Date.now() - 1000, repeat: "none" });
-  const sent: Array<{ to: string; text: string }> = [];
-  const ac = new AbortController();
-  const { running, done } = await startAgent(app, {
-    whatsapp: { api: { sendText: async (to, text) => void sent.push({ to, text }) }, appSecret: "s", verifyToken: "v", phoneNumberId: "1", allowed: new Set(["972501234567", "15550001111"]), port: 0 },
-    signal: ac.signal, scheduleEveryMs: 5,
-  });
-  assert.equal(running[1], "scheduled tasks (results on WhatsApp)");
-  for (let i = 0; i < 200 && sent.length === 0; i++) await new Promise((r) => setTimeout(r, 5));
-  ac.abort();
-  await done;
-  assert.equal(sent[0]?.to, "972501234567");
-  assert.match(sent[0]?.text ?? "", /Scheduled: Weather\?[\s\S]*Sunny\./);
 });
 
 test("the chat window alone: scheduled tasks run and their results wait in the inbox (ADR-0020)", async () => {
-  const { app } = testApp({ anthropic: [{ reply: "Sunny." }] });
+  const { app } = testApp({ gemini: [{ reply: "Sunny." }] });
   app.schedule.add({ objective: "Weather in Tel Aviv?", at: Date.now() - 1000, repeat: "none" });
   const ac = new AbortController();
   try {
@@ -172,7 +138,7 @@ test("collectParts: a Gmail problem at start-up only drops email; the other inte
   assert.match(warnings.join("\n"), /Email not started: Gmail sign-in failed: invalid_grant/);
 });
 
-test("collectParts: builds every configured interface and explains how to reach them", async () => {
+test("collectParts: ignores legacy WhatsApp credentials and starts email", async () => {
   const { collectParts } = await import("../../src/cli/boot.ts");
   const g = fakeGmail({ inbox: [], address: "Michael@Gmail.com" });
   const env = {
@@ -181,10 +147,9 @@ test("collectParts: builds every configured interface and explains how to reach 
   const { app } = testApp({}, env, { gmail: g.gmail });
   const warnings: string[] = [];
   const { parts, notes } = await collectParts(app, new AbortController().signal, (w) => void warnings.push(w));
-  assert.ok(parts.email && parts.whatsapp);
+  assert.deepEqual(Object.keys(parts), ["email"]);
   assert.equal(parts.telegram, undefined);
-  assert.deepEqual([...parts.whatsapp.allowed], ["972501234567"]);
   assert.match(notes.join("\n"), /write to michael\+impex@gmail\.com/);
-  assert.match(notes.join("\n"), /\/whatsapp\/webhook/);
+  assert.doesNotMatch(notes.join("\n"), /whatsapp/i);
   assert.deepEqual(warnings, []);
 });

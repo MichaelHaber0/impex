@@ -8,8 +8,8 @@ self.addEventListener("push", (e) => {
   try { msg = { ...msg, ...e.data.json() }; } catch { if (e.data) msg.body = e.data.text(); }
   e.waitUntil(self.registration.showNotification(msg.title || "IMPEX", {
     body: msg.body,
-    icon: "/icon-512.png",
-    badge: "/icon-180.png",
+    icon: "/icon-512.png?v=mascot-fit",
+    badge: "/icon-512.png?v=mascot-fit",
     tag: "impex-" + Date.now(),
     data: { url: msg.id ? "/#read=" + msg.id : "/" },
   }));

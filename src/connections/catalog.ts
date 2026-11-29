@@ -139,19 +139,21 @@ export interface RegistryHit {
   url: string;
   /** The registry says a key or token header is required: IMPEX cannot connect to it by itself. */
   needsKey: boolean;
+  headerName?: string;
 }
 
 interface RegistryServer {
   name?: string;
   title?: string;
   description?: string;
-  remotes?: Array<{ type?: string; url?: string; headers?: Array<{ isRequired?: boolean; isSecret?: boolean }> }>;
+  remotes?: Array<{ type?: string; url?: string; headers?: Array<{ name?: string; isRequired?: boolean; isSecret?: boolean }> }>;
 }
 
 /** Hosted (Streamable HTTP) servers in the official MCP registry that match the words. */
-export async function searchRegistry(query: string, fetchFn: typeof globalThis.fetch = globalThis.fetch, limit = 8): Promise<RegistryHit[]> {
-  const url = `https://registry.modelcontextprotocol.io/v0/servers?search=${encodeURIComponent(query)}&limit=30`;
-  const res = await fetchFn(url, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(15_000) });
+export async function searchRegistry(query: string, fetchFn: typeof globalThis.fetch = globalThis.fetch, limit = 8, signal?: AbortSignal): Promise<RegistryHit[]> {
+  const url = `https://registry.modelcontextprotocol.io/v0.1/servers?search=${encodeURIComponent(query)}&version=latest&limit=30`;
+  const timeout = AbortSignal.timeout(8_000);
+  const res = await fetchFn(url, { headers: { accept: "application/json" }, signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
   if (!res.ok) throw new Error(`The connector registry answered HTTP ${res.status}.`);
   const data = (await res.json()) as { servers?: Array<{ server?: RegistryServer }> };
   const hits: RegistryHit[] = [];
@@ -161,12 +163,15 @@ export async function searchRegistry(query: string, fetchFn: typeof globalThis.f
     const remote = s?.remotes?.find((r) => r.type === "streamable-http" && typeof r.url === "string" && r.url.startsWith("https://") && !r.url.includes("{"));
     if (!s?.name || !remote?.url || seen.has(remote.url)) continue;
     seen.add(remote.url);
+    const headers = (remote.headers ?? []).filter((h) => h.isRequired || h.isSecret);
+    const headerName = headers.length === 1 ? headers[0]?.name : undefined;
     hits.push({
       name: s.name,
       title: s.title ?? s.name.split("/").pop() ?? s.name,
       description: (s.description ?? "").replace(/\s+/g, " ").slice(0, 200),
       url: remote.url,
-      needsKey: (remote.headers ?? []).some((h) => h.isRequired || h.isSecret),
+      needsKey: headers.length > 0,
+      ...(headerName && /^[a-z0-9][a-z0-9-]{0,79}$/i.test(headerName) ? { headerName } : {}),
     });
   }
   // The ones IMPEX can actually connect to by itself come first.

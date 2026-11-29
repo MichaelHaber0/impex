@@ -19,22 +19,28 @@ export function buildAuthUrl(o: { clientId: string; redirectUri: string; state: 
   return `${AUTH_URL}?${q.toString()}`;
 }
 
-export async function exchangeCode(o: {
+export async function exchangeGrant(o: {
   clientId: string; clientSecret: string; code: string; verifier: string; redirectUri: string; fetch?: typeof globalThis.fetch;
-}): Promise<string> {
+}): Promise<{ refreshToken: string; scope?: string }> {
   const scrub = (s: string) => s.split(o.clientSecret).join("[REDACTED]");
   const res = await (o.fetch ?? globalThis.fetch)(TOKEN_URL, {
     method: "POST",
+    redirect: "error",
+    signal: AbortSignal.timeout(15_000),
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
       grant_type: "authorization_code", code: o.code, code_verifier: o.verifier, redirect_uri: o.redirectUri,
       client_id: o.clientId, client_secret: o.clientSecret,
     }).toString(),
   });
-  const data = (await res.json().catch(() => ({}))) as { refresh_token?: string; error?: string; error_description?: string };
+  const data = (await res.json().catch(() => ({}))) as { refresh_token?: string; scope?: string; error?: string; error_description?: string };
   if (!res.ok) throw new Error(scrub(`Google refused the sign-in: ${data.error ?? `HTTP ${res.status}`}${data.error_description ? ` (${data.error_description})` : ""}`));
   if (!data.refresh_token) throw new Error("Google returned no refresh token. Remove IMPEX's access at myaccount.google.com/permissions and run npm run gmail:auth again.");
-  return data.refresh_token;
+  return { refreshToken: data.refresh_token, ...(typeof data.scope === "string" ? { scope: data.scope } : {}) };
+}
+
+export async function exchangeCode(o: Parameters<typeof exchangeGrant>[0]): Promise<string> {
+  return (await exchangeGrant(o)).refreshToken;
 }
 
 const PAGE = (msg: string) => `<!doctype html><meta charset="utf-8"><title>IMPEX</title><p style="font:16px sans-serif">${msg}</p>`;

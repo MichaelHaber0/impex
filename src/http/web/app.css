@@ -268,6 +268,10 @@ details.trace summary:hover { color: var(--text); }
 .send .i-stop { display: none; } .is-busy .send .i-send { display: none; } .is-busy .send .i-stop { display: block; }
 .send:disabled { opacity: .35; transform: none; cursor: default; }
 .mic.is-rec { color: #fff; background: var(--bad); animation: pulse-rec 1.4s ease-out infinite; }
+#mic img { display: block; object-fit: contain; }
+#mic img { width: 36px; height: 36px; }
+:root body .composer #mic { background: transparent !important; border-color: transparent !important; transition-property: transform !important; }
+#mic.is-rec { outline: 2px solid var(--accent); outline-offset: -2px; }
 @keyframes pulse-rec { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--bad) 50%, transparent); } 100% { box-shadow: 0 0 0 14px transparent; } }
 .shots { display: flex; gap: 8px; padding: 2px 0 8px; flex-wrap: wrap; }
 .shot { position: relative; animation: pop .25s var(--ease); } .shot img { width: 64px; height: 64px; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); display: block; }
@@ -311,6 +315,16 @@ details.trace summary:hover { color: var(--text); }
 .field input:focus, .set select:focus, .set input[type="text"]:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .set { border: 1px solid var(--line); background: var(--panel); border-radius: var(--radius); padding: 14px 16px; display: flex; gap: 16px; align-items: center; margin-bottom: 10px; }
 .set .grow { flex: 1; min-width: 0; } .set .name { font-weight: 600; } .set .desc { color: var(--dim); font-size: 13.5px; }
+.set.personality-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+.personality-field { display: grid; gap: 6px; }
+.personality-field:has(textarea), .personality-actions { grid-column: 1 / -1; }
+.personality-field input[type="range"] { width: 100%; margin: 0; accent-color: var(--accent); }
+.personality-scale { display: flex; justify-content: space-between; }
+.personality-field textarea { width: 100%; padding: 8px 10px; color: inherit; background: var(--panel); border: 1px solid var(--line-2); border-radius: 10px; resize: vertical; }
+.personality-actions { display: flex; align-items: center; gap: 10px; }
+@media (max-width: 600px) {
+  .set.personality-form { grid-template-columns: minmax(0, 1fr); }
+}
 .switch { width: 42px; height: 24px; border-radius: 999px; background: var(--line-2); position: relative; flex: none; transition: background-color .25s var(--ease); }
 .switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, .25); transition: transform .25s var(--ease); }
 .switch[aria-checked="true"] { background: var(--accent); } .switch[aria-checked="true"]::after { transform: translateX(18px); }
@@ -818,15 +832,11 @@ body.browser-open .sidechats { right: var(--brw, 44vw); }
 .sc-form textarea:focus { border-color: var(--accent); }
 .sc-form button { flex: none; width: 40px; height: 40px; border-radius: 50%; background: var(--text); color: var(--bg); display: grid; place-items: center; border: 0; cursor: pointer; }
 .sc-form button svg { width: 18px; height: 18px; }
-.chat-link { position: relative; }
-.chat-side { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); display: none; padding: 2px 6px; border-radius: 6px; font-size: 11px; color: var(--faint); background: var(--panel); border: 1px solid var(--line); }
-.chat-link:hover .chat-side { display: block; }
 @keyframes pulse { 50% { opacity: .35; } }
 @media (max-width: 760px) {
   .sidechats, body.browser-open .sidechats { left: 0; right: 0; top: auto; width: auto; height: 62dvh; border-left: 0; border-top: 1px solid var(--line); border-radius: 16px 16px 0 0; z-index: 31; padding-bottom: env(safe-area-inset-bottom); box-shadow: 0 -10px 30px rgba(0, 0, 0, .18); }
   body.side-open .app, body.side-open.browser-open .app { margin-right: 0 !important; }
   .sc-grip { display: none; }
-  .chat-side { display: block; }
 }
 /* Browser and side chats both open: they share the right side so the main chat keeps room */
 @media (min-width: 761px) {

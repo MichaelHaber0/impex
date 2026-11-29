@@ -28,6 +28,7 @@ export interface MemoryStore {
 }
 
 const normalize = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+const duplicateKey = (s: string) => s.trim().toLowerCase().replace(/[.!?]+$/, "").trimEnd().replace(/\s+/g, " ");
 const STOP = new Set(["the", "a", "an", "is", "are", "do", "does", "i", "my", "me", "you", "what", "of", "to", "in", "and", "or", "on", "for", "like"]);
 const words = (s: string) => new Set(normalize(s).split(" ").filter((w) => w.length > 1 && !STOP.has(w)));
 
@@ -47,10 +48,11 @@ export function createMemoryStore(file: string, now: () => number = Date.now): M
     }
   }
 
-  function save(): void {
+  function save(next: MemoryItem[]): void {
     const tmp = `${file}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ version: 1, items }, null, 2), "utf8");
+    fs.writeFileSync(tmp, JSON.stringify({ version: 1, items: next }, null, 2), "utf8");
     fs.renameSync(tmp, file);
+    items = next;
   }
 
   const stamp = () => new Date(now()).toISOString();
@@ -60,30 +62,26 @@ export function createMemoryStore(file: string, now: () => number = Date.now): M
     get: (id) => items.find((m) => m.id === id),
 
     add(text, kind) {
-      const key = normalize(text);
-      const existing = items.find((m) => normalize(m.text) === key);
+      const key = duplicateKey(text);
+      const existing = items.find((m) => m.kind === kind && duplicateKey(m.text) === key);
       if (existing) return { item: existing, created: false };
       const item: MemoryItem = { id: `m_${randomBytes(4).toString("hex")}`, text: text.trim(), kind, createdAt: stamp(), updatedAt: stamp() };
-      items.push(item);
-      save();
+      save([...items, item]);
       return { item, created: true };
     },
 
     update(id, text, kind) {
       const item = items.find((m) => m.id === id);
       if (!item) return undefined;
-      item.text = text.trim();
-      if (kind) item.kind = kind;
-      item.updatedAt = stamp();
-      save();
-      return item;
+      const updated = { ...item, text: text.trim(), kind: kind ?? item.kind, updatedAt: stamp() };
+      save(items.map((m) => m === item ? updated : m));
+      return updated;
     },
 
     remove(id) {
-      const before = items.length;
-      items = items.filter((m) => m.id !== id);
-      if (items.length === before) return false;
-      save();
+      const next = items.filter((m) => m.id !== id);
+      if (next.length === items.length) return false;
+      save(next);
       return true;
     },
 

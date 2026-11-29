@@ -16,9 +16,9 @@ const mail = (over: Partial<Mail> = {}): Mail => ({
   messageId: "<e1@mail.gmail.com>", text: "What is 2+2?", attachments: [], unread: true, labels: ["INBOX", "SENT", "UNREAD"], ...over,
 });
 
-function setup(inbox: Mail[], anthropic: FakeStep[]) {
+function setup(inbox: Mail[], gemini: FakeStep[]) {
   const g = fakeGmail({ inbox, address: ME });
-  const t = testApp({ anthropic }, {}, { gmail: g.gmail });
+  const t = testApp({ gemini }, {}, { gmail: g.gmail });
   const clock = { t: Date.parse("2026-11-09T09:00:00Z") };
   const channel = createEmailChannel(t.app, {
     gmail: g.gmail, account: ME, address: IMPEX, allow: new Set([ME, "work@corp.com"]),
@@ -52,11 +52,11 @@ test("stripQuoted drops the quoted history of a reply", () => {
 });
 
 test("Michael's email gets an answer by reply, in the thread, from IMPEX, and is handled once", async () => {
-  const { channel, calls, anthropic } = setup([mail()], [{ reply: "4." }]);
+  const { channel, calls, gemini } = setup([mail()], [{ reply: "4." }]);
   assert.equal(await channel.pollOnce(), 1);
   const [q] = calls.search[0]!;
   assert.match(q, new RegExp(`^to:${IMPEX.replace("+", "\\+")} after:\\d+$`));
-  assert.equal(anthropic.calls[0]?.messages.at(-1)?.text, "Subject: Math\n\nWhat is 2+2?");
+  assert.equal(gemini.calls[0]?.messages.at(-1)?.text, "Subject: Math\n\nWhat is 2+2?");
   assert.equal(calls.sent.length, 1);
   assert.deepEqual(calls.sent[0], {
     from: `IMPEX <${ME}>`, replyToAddress: IMPEX, to: ME, subject: "Re: Math", body: "4.",
@@ -64,16 +64,16 @@ test("Michael's email gets an answer by reply, in the thread, from IMPEX, and is
   });
   assert.deepEqual(calls.markRead, ["e1"]);
   assert.equal(await channel.pollOnce(), 0);
-  assert.equal(anthropic.calls.length, 1);
+  assert.equal(gemini.calls.length, 1);
 });
 
 test("an allowed outside sender needs Gmail's DMARC pass; a spoofed one is ignored and left unread", async () => {
   const good = mail({ id: "e1", from: "Work <work@corp.com>", labels: ["INBOX", "UNREAD"], authResults: "mx.google.com; dkim=pass; spf=pass; dmarc=pass header.from=corp.com" });
   const spoof = mail({ id: "e2", threadId: "th2", from: "Michael <michael@gmail.com>", labels: ["INBOX", "UNREAD"], authResults: "mx.google.com; spf=softfail; dmarc=fail header.from=gmail.com" });
   const stranger = mail({ id: "e3", threadId: "th3", from: "eve@evil.com", labels: ["INBOX", "UNREAD"], authResults: "mx.google.com; dmarc=pass header.from=evil.com" });
-  const { channel, calls, anthropic, app, dataDir } = setup([good, spoof, stranger], [{ reply: "ok" }]);
+  const { channel, calls, gemini, app, dataDir } = setup([good, spoof, stranger], [{ reply: "ok" }]);
   assert.equal(await channel.pollOnce(), 1);
-  assert.equal(anthropic.calls.length, 1);
+  assert.equal(gemini.calls.length, 1);
   assert.deepEqual(calls.sent.map((m) => m.to), ["work@corp.com"]);
   assert.deepEqual(calls.markRead, ["e1"]);
   void app;
@@ -83,20 +83,20 @@ test("an allowed outside sender needs Gmail's DMARC pass; a spoofed one is ignor
 });
 
 test("a reply in the same thread continues the same conversation, without the quoted text", async () => {
-  const { channel, inbox, anthropic } = setup([mail()], [{ reply: "4." }, { reply: "6." }]);
+  const { channel, inbox, gemini } = setup([mail()], [{ reply: "4." }, { reply: "6." }]);
   await channel.pollOnce();
   inbox.unshift(mail({ id: "e2", subject: "Re: Math", messageId: "<e2@mail.gmail.com>", text: "And 3+3?\n\nOn Mon, 9 Nov 2026 at 08:00, IMPEX <michael@gmail.com> wrote:\n> 4." }));
   assert.equal(await channel.pollOnce(), 1);
-  const sent = anthropic.calls[1]!.messages.map((m) => [m.role, m.text]);
+  const sent = gemini.calls[1]!.messages.map((m) => [m.role, m.text]);
   assert.deepEqual(sent, [["user", "Subject: Math\n\nWhat is 2+2?"], ["assistant", "4."], ["user", "And 3+3?"]]);
 });
 
 test("a new thread starts a new conversation; attachments are mentioned, not read", async () => {
-  const { channel, inbox, anthropic, calls } = setup([mail()], [{ reply: "4." }, { reply: "Got it." }]);
+  const { channel, inbox, gemini, calls } = setup([mail()], [{ reply: "4." }, { reply: "Got it." }]);
   await channel.pollOnce();
   inbox.unshift(mail({ id: "e9", threadId: "th9", subject: "Scan", text: "See attached", attachments: ["scan.pdf"] }));
   await channel.pollOnce();
-  assert.deepEqual(anthropic.calls[1]!.messages.map((m) => m.text), ["Subject: Scan\n\nSee attached\n\n(Attachments not read: scan.pdf)"]);
+  assert.deepEqual(gemini.calls[1]!.messages.map((m) => m.text), ["Subject: Scan\n\nSee attached\n\n(Attachments not read: scan.pdf)"]);
   assert.equal(calls.sent[1]?.subject, "Re: Scan");
 });
 
@@ -165,7 +165,7 @@ test("email tools refuse to write to IMPEX's own +impex inbox (no self-commands)
 });
 
 test("a transient failure reading a message is retried on the next poll", async () => {
-  const { channel, gmail, anthropic, calls } = setup([mail()], [{ reply: "4." }]);
+  const { channel, gmail, gemini, calls } = setup([mail()], [{ reply: "4." }]);
   const realRead = gmail.read;
   let failOnce = true;
   gmail.read = async (id, signal) => {
@@ -177,7 +177,7 @@ test("a transient failure reading a message is retried on the next poll", async 
   };
   await assert.rejects(channel.pollOnce(), /ECONNRESET/);
   assert.equal(await channel.pollOnce(), 1);
-  assert.equal(anthropic.calls.length, 1);
+  assert.equal(gemini.calls.length, 1);
   assert.equal(calls.sent.length, 1);
 });
 
@@ -206,7 +206,7 @@ test("notify emails the account from IMPEX and a reply in that thread continues 
     { from: `IMPEX <${ME}>`, to: ME, replyToAddress: IMPEX, subject: "IMPEX: news", body: "Headlines..." });
   g.inbox.unshift(mail({ id: "r1", threadId: "t9", subject: "Re: IMPEX: news", text: "Tell me more" })); // the fake gives new mail thread t9
   await g.channel.pollOnce();
-  const msgs = g.anthropic.calls[0]!.messages.map((m) => m.text);
+  const msgs = g.gemini.calls[0]!.messages.map((m) => m.text);
   assert.deepEqual(msgs, ["Scheduled task: news", "Headlines...", "Tell me more"]);
 });
 
@@ -226,7 +226,7 @@ test("ask sends a fresh approval email and waits for a yes in its thread", async
 
 test("an approval reply reaches the waiting approval even when the inbox loop sees it first", async () => {
   const g = fakeGmail({ inbox: [], address: ME });
-  const t = testApp({ anthropic: [] }, {}, { gmail: g.gmail });
+  const t = testApp({ gemini: [] }, {}, { gmail: g.gmail });
   const channel = createEmailChannel(t.app, {
     gmail: g.gmail, account: ME, address: IMPEX, allow: new Set([ME]),
     signal: new AbortController().signal, sleep: () => new Promise((r) => setTimeout(r, 30)),
@@ -236,7 +236,7 @@ test("an approval reply reaches the waiting approval even when the inbox loop se
   g.inbox.unshift(mail({ id: "y1", threadId: "t9", subject: "Re: IMPEX: approval needed", text: "Yes" })); // the fake puts new mail in thread t9
   assert.equal(await channel.pollOnce(), 0); // the inbox loop reads it first: not a new command
   assert.equal(await pending, true);
-  assert.equal(t.anthropic.calls.length, 0);
+  assert.equal(t.gemini.calls.length, 0);
   assert.deepEqual(g.calls.markRead, ["y1"]);
 });
 
@@ -248,7 +248,7 @@ test("a reply that comes after the approval timed out continues the job's conver
   assert.equal(await g.channel.ask("IMPEX: approval needed", { tool: "email_send", input: {}, risk: "consequential", reason: "r" }, session.id), false);
   g.inbox.unshift(mail({ id: "late", threadId: "t9", subject: "Re: IMPEX: approval needed", text: "yes" }));
   assert.equal(await g.channel.pollOnce(), 1);
-  assert.deepEqual(g.anthropic.calls[0]!.messages.map((m) => m.text), ["Scheduled task: pay the invoice", "I needed approval.", "yes"]);
+  assert.deepEqual(g.gemini.calls[0]!.messages.map((m) => m.text), ["Scheduled task: pay the invoice", "I needed approval.", "yes"]);
 });
 
 test("the mailbox is listed with one call per scan, and a large backlog is worked through oldest first", async () => {
