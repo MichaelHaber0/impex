@@ -527,11 +527,27 @@ export function salesWaitingFor(s: SalesSettings, hasGmailClient: boolean): stri
   return out;
 }
 
+/**
+ * A missing file is a fresh start. An unreadable one is NOT: starting empty and saving over it would erase the
+ * opt-out list and every lead already contacted (audit B-03), so the file is kept aside and the step fails
+ * until it is repaired.
+ */
 export function loadSales(file: string, now: number): SalesState {
+  let text: string;
   try {
-    return { ...emptyState(now), ...(JSON.parse(fs.readFileSync(file, "utf8")) as SalesState) };
-  } catch {
-    return emptyState(now);
+    text = fs.readFileSync(file, "utf8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return emptyState(now);
+    throw e;
+  }
+  try {
+    const data = JSON.parse(text) as SalesState;
+    if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("not an object");
+    return { ...emptyState(now), ...data };
+  } catch (e) {
+    const aside = `${file}.corrupt-${Date.now()}`;
+    try { fs.copyFileSync(file, aside); } catch { /* the original stays where it is */ }
+    throw new Error(`The sales state file is unreadable (${e instanceof Error ? e.message : String(e)}); sending is stopped until it is repaired. A copy is at ${aside}.`);
   }
 }
 

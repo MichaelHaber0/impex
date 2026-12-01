@@ -535,3 +535,13 @@ test("engine: a draft cut off at the token limit is never sent, even when it pas
   assert.ok(!gmail.sent[0]!.body.includes("glad to send our"));
   assert.match(gmail.sent[0]!.body, /\$180 a case of 12/);
 });
+
+test("an unreadable sales file is kept and refused, never replaced by an empty state that forgets opt-outs (audit B-03)", () => {
+  const file = tmpFile();
+  assert.equal(loadSales(file, THU_10AM).leads.length, 0); // no file yet: a fresh start
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, '{"leads": [');
+  assert.throws(() => loadSales(file, THU_10AM), /unreadable/);
+  assert.equal(fs.readFileSync(file, "utf8"), '{"leads": [');
+  assert.ok(fs.readdirSync(path.dirname(file)).some((n) => n.includes(".corrupt-")));
+});
