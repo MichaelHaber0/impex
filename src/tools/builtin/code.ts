@@ -199,7 +199,8 @@ export function splitArgs(s: string): string[] {
 
 const GIT_READ = new Set(["status", "diff", "log", "show", "blame", "ls-files", "rev-parse", "describe", "shortlog", "grep", "reflog", "cat-file", "ls-tree", "whatchanged", "merge-base", "name-rev", "count-objects", "version"]);
 const GIT_NETWORK = new Set(["push", "pull", "fetch", "clone", "submodule", "ls-remote", "archive"]);
-const GIT_REFUSED = /^(-c|--exec(=|$)|--upload-pack|--receive-pack|--config-env|--git-dir|--work-tree|-C$)/;
+// Options that make a "looking" command run a program (-O / --open-files-in-pager, --ext-diff, --textconv), write a file (--output) or read outside the repository (--no-index): refused (audit B-13).
+const GIT_REFUSED = /^(-c|--exec(=|$)|--upload-pack|--receive-pack|--config-env|--git-dir|--work-tree|-C$|-O|--open-files-in-pager|--output|--ext-diff|--textconv|--no-index)/;
 
 /**
  * Commands that throw away uncommitted work across the whole tree, not only IMPEX's own: on 2026-11-25 IMPEX ran
@@ -228,6 +229,7 @@ export function gitKind(args: string[]): "read" | "write" | "network" | "refused
   if (!sub || sub === "config") return sub ? "refused" : "read";
   const rest = args.slice(args.indexOf(sub) + 1);
   const bare = rest.filter((a) => !a.startsWith("-"));
+  if (sub === "reflog") return bare.some((a) => a === "expire" || a === "delete") ? "write" : "read"; // expire and delete destroy the recovery data
   if (GIT_READ.has(sub)) return "read";
   if (GIT_NETWORK.has(sub)) return "network";
   if (sub === "branch" || sub === "tag") return bare.length === 0 && !rest.some((a) => /^-(d|D|m|M|f)$|^--(delete|move|force)$/.test(a)) ? "read" : "write";

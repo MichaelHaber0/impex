@@ -233,6 +233,11 @@ test("git: looking is free, committing asks outside the workspace, the network a
   for (const a of ["commit -m x", "add -A", "checkout -b feature", "branch feature", "branch -D old", "reset --hard", "stash", "tag v1", "merge main"]) assert.equal(gitKind(splitArgs(a)), "write", a);
   for (const a of ["push", "pull --rebase", "fetch origin", "clone https://example.com/x.git", "remote add o https://x"]) assert.equal(gitKind(splitArgs(a)), "network", a);
   for (const a of ["-c core.pager=evil log", "config user.name x", "fetch --upload-pack=evil", "--git-dir=/x status"]) assert.equal(gitKind(splitArgs(a)), "refused", a);
+  for (const a of ["grep -Ocalc.exe x", "grep --open-files-in-pager=calc x", "diff --output=out.txt", "log --output out.txt", "diff --ext-diff", "show --textconv HEAD", "diff --no-index a b"]) assert.equal(gitKind(splitArgs(a)), "refused", a); // audit B-13
+  assert.equal(gitKind(splitArgs("reflog expire --expire=now --all")), "write");
+  assert.equal(gitKind(splitArgs("reflog delete HEAD@{1}")), "write");
+  assert.equal(gitKind(splitArgs("reflog -n 5")), "read");
+  assert.equal(gitKind(splitArgs("reflog show HEAD")), "read");
   const workspace = tmp("impex-ws-");
   const calls: string[][] = [];
   const t = tools({ workspace, git: async (args) => (calls.push(args), ok(" M src/a.ts\n")) });
