@@ -108,10 +108,27 @@ export function childEnv(env: NodeJS.ProcessEnv = process.env, fromFiles: Readon
   return out;
 }
 
+// Two things went wrong with plain -EncodedCommand (audit B-07): errors came back as CLIXML ("#< CLIXML <Objs ...
+// _x000D__x000A_"), unreadable to the model (103 of 182 failed shell steps), and output came back in the console
+// code page, so accents and the euro sign were garbled. The preamble sets UTF-8; decodeClixml turns the errors back into text.
+const PS_PREAMBLE = "$ProgressPreference='SilentlyContinue';try{[Console]::OutputEncoding=New-Object System.Text.UTF8Encoding($false);$OutputEncoding=[Console]::OutputEncoding}catch{};";
+
+/** PowerShell's error stream as plain text: "#< CLIXML <Objs>...<S S=\"Error\">text_x000D__x000A_</S>...</Objs>" becomes its lines. */
+export function decodeClixml(stderr: string): string {
+  if (!stderr.startsWith("#< CLIXML")) return stderr;
+  const lines = [...stderr.matchAll(/<S S="(?:Error|Warning|Verbose|Debug)">([\s\S]*?)<\/S>/g)].map((m) => m[1]!);
+  if (!lines.length) return stderr.replace(/^#< CLIXML\s*/, "").replace(/<[^>]+>/g, "").trim();
+  return lines.join("")
+    .replace(/_x([0-9A-Fa-f]{4})_/g, (_m, h: string) => String.fromCharCode(parseInt(h, 16)))
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&")
+    .replace(/\r\n/g, "\n").trim();
+}
+
 /** Run a PowerShell script without a shell or quoting: the script travels base64-encoded. */
-export const powershell: PcExec = (script, opts) => {
-  const encoded = Buffer.from(`$ProgressPreference='SilentlyContinue';${script}`, "utf16le").toString("base64");
-  return runProcess("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded], { env: childEnv(), ...opts });
+export const powershell: PcExec = async (script, opts) => {
+  const encoded = Buffer.from(`${PS_PREAMBLE}${script}`, "utf16le").toString("base64");
+  const r = await runProcess("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded], { env: childEnv(), ...opts });
+  return { ...r, stderr: decodeClixml(r.stderr) };
 };
 
 /** Run a bash script (the Linux server): a login shell, so PATH is the one a terminal there has. */

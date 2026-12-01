@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { checkTool } from "../../src/governor.ts";
 import { createToolRegistry } from "../../src/tools/registry.ts";
-import { isInside, isSensitivePath, pcTools, psQuote, sendKeysLiteral, type PcExec } from "../../src/tools/builtin/pc.ts";
+import { decodeClixml, isInside, isSensitivePath, pcTools, powershell, psQuote, sendKeysLiteral, type PcExec } from "../../src/tools/builtin/pc.ts";
 import { testApp } from "./helpers.ts";
 
 function setup(reply: { stdout?: string; stderr?: string; code?: number | null } = {}) {
@@ -133,4 +133,20 @@ test("desktop setup adds only the settings that are missing", async () => {
   const { missingSettings } = await import("../../src/cli/desktop-setup.ts");
   assert.deepEqual(missingSettings({}, () => "tok"), ["IMPEX_API_TOKEN=tok", "IMPEX_PC_CONTROL=on", "IMPEX_SELF_IMPROVE=on"]);
   assert.deepEqual(missingSettings({ IMPEX_API_TOKEN: "mine", IMPEX_PC_CONTROL: "off", IMPEX_SELF_IMPROVE: "off" }, () => "tok"), []);
+});
+
+test("PowerShell errors come back as plain text, not CLIXML (audit B-07)", () => {
+  const clixml = '#< CLIXML\r\n<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04"><S S="Error">head : The term \'head\' is not recognized _x000D__x000A_</S><S S="Error">At line:1 char:5 &lt;here&gt;_x000D__x000A_</S></Objs>';
+  assert.equal(decodeClixml(clixml), "head : The term 'head' is not recognized \nAt line:1 char:5 <here>");
+  assert.equal(decodeClixml("plain stderr"), "plain stderr");
+  assert.equal(decodeClixml(""), "");
+});
+
+test("the real PowerShell keeps accents and returns readable errors", { skip: process.platform !== "win32" }, async () => {
+  const sig = new AbortController().signal;
+  const r = await powershell("Write-Output 'café €'; Get-Item no_such_item_zz", { signal: sig, timeoutMs: 30_000 });
+  assert.match(r.stdout, /café €/);
+  assert.equal(r.code, 1);
+  assert.doesNotMatch(r.stderr, /CLIXML|_x000D_/);
+  assert.match(r.stderr, /no_such_item_zz/);
 });
