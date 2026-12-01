@@ -147,6 +147,11 @@ export class OpenAiCompatProvider implements ProviderAdapter {
       .filter((c) => c.function?.name)
       .map((c, i) => ({ id: c.id || `call_${Date.now().toString(36)}_${i}`, name: c.function!.name!, input: parseToolArgs(c.function!.arguments), ...(c.extra_content ? { extra: c.extra_content } : {}) }));
     const finish = String(choice?.finish_reason ?? "stop");
+    // Gemini ends a turn with "function_call_filter: MALFORMED_FUNCTION_CALL" and nothing else when it wrote a tool call
+    // it could not finish. That is a failed call, not an empty answer: the next model gets the request (audit B-20).
+    if (!toolCalls.length && !text.trim() && /MALFORMED_FUNCTION_CALL/i.test(finish)) {
+      throw new ProviderFailure(`malformed function call (${finish})`, { status: 400, sentChars: fitted.chars, badOutput: true, ...(rate ? { rate } : {}) });
+    }
     const stopReason: StopReason = toolCalls.length ? "tool_use" : STOP[finish] ?? "end";
     const cached = data.usage?.prompt_tokens_details?.cached_tokens ?? 0;
     return {

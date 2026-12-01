@@ -386,3 +386,14 @@ test("'out for the day, retry in a minute' said again and again: the rest grows 
   ledger.settled("llm7/x", { tokens: 10 });
   assert.equal(ledger.limited("llm7/x", { message }).ms, 60_000);
 });
+
+test("a Gemini 'malformed function call' with no text is a failed call (next model), not an empty answer (audit B-20)", async () => {
+  const provider = new OpenAiCompatProvider({
+    id: "gemini", baseUrl: "https://example.test/v1",
+    fetch: (async () => json({ model: "m", choices: [{ finish_reason: "function_call_filter: MALFORMED_FUNCTION_CALL", message: { content: "" } }], usage: { prompt_tokens: 12, completion_tokens: 0 } })) as typeof fetch,
+  });
+  await assert.rejects(
+    provider.complete({ model: entryOf("gemini", "m"), system: "sys", messages: [{ role: "user", text: "hello" }], maxTokens: 50, signal: new AbortController().signal, budgetChars: 8_000 }),
+    (e: unknown) => (e as { badOutput?: boolean }).badOutput === true,
+  );
+});
