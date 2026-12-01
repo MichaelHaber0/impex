@@ -296,6 +296,8 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
   const platform = opts.platform ?? process.platform;
   const exec = opts.exec ?? hostExec(platform);
   const shellName = hostShell(platform);
+  // Models write bash on a PowerShell host (head, ls -la, &&) and fail (audit B-23).
+  const shellHint = shellName === "PowerShell" ? " This is Windows PowerShell 5.1, not bash: no head, tail, grep, ls -la, find or &&. Use Select-Object -First N, Select-String, Get-ChildItem, and ; to chain." : "";
   const git = opts.git ?? realGit;
   const own = (p: string) => isOwnSource(opts.selfRoot, p);
   const writeRisk = (p: string): Risk => (isInside(opts.workspace, p) && !isSensitivePath(p) ? "reversible" : "consequential");
@@ -570,7 +572,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
   }).strict();
   const shell: Tool<z.infer<typeof shellInput>> = {
     name: "shell",
-    description: `Run a ${shellName} command in a project folder and return its output and exit code: run a program, install packages, start a script, anything the other code tools do not cover. Asks Michael first.`,
+    description: `Run a ${shellName} command in a project folder and return its output and exit code: run a program, install packages, start a script, anything the other code tools do not cover. Asks Michael first.${shellHint}`,
     risk: "consequential",
     group: CODE_GROUP,
     untrustedOutput: true,

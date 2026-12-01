@@ -150,3 +150,10 @@ test("the real PowerShell keeps accents and returns readable errors", { skip: pr
   assert.doesNotMatch(r.stderr, /CLIXML|_x000D_/);
   assert.match(r.stderr, /no_such_item_zz/);
 });
+
+test("on Windows the command tools tell the model the host shell is PowerShell, not bash (audit B-23)", () => {
+  const tools = pcTools({ workspace: "w", shotsDir: "s", platform: "win32", exec: async () => ({ stdout: "", stderr: "", code: 0 }) });
+  assert.match(tools.find((t) => t.name === "run_command")!.description, /not bash/);
+  const linux = pcTools({ workspace: "w", shotsDir: "s", platform: "linux", exec: async () => ({ stdout: "", stderr: "", code: 0 }) });
+  assert.doesNotMatch(linux.find((t) => t.name === "run_command")!.description, /PowerShell/);
+});

@@ -197,7 +197,7 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
   const runCommand: Tool<z.infer<typeof commandInput>> = {
     name: "run_command",
     description: desktop
-      ? "Run a PowerShell command on Michael's Windows PC and return its output and exit code. Use it to install, build, move files, query the system, or start programs."
+      ? "Run a PowerShell command on Michael's Windows PC and return its output and exit code. Use it to install, build, move files, query the system, or start programs. This is Windows PowerShell 5.1, not bash: no head, tail, grep, ls -la, find or &&; use Select-Object -First N, Select-String, Get-ChildItem, and ; to chain."
       : "Run a bash command on IMPEX's own always-on Ubuntu server (this computer) and return its output and exit code. Use it to install, build, move files, query the system, or start programs. Michael's Windows PC is reached only through pc_do.",
     risk: "consequential",
     untrustedOutput: true,
