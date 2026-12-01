@@ -65,7 +65,12 @@ export async function runDueJobs(app: App, schedule: Schedule, opts: RunnerOptio
       } catch (e) {
         app.logger.error("inbox_failed", { detail: e instanceof Error ? e.message : String(e) });
       }
-      await opts.deliver(job, text, sessionId);
+      // A channel that is down must not lose the reminder or stop the other jobs due now: the inbox and the push below still go out (audit B-04).
+      try {
+        await opts.deliver(job, text, sessionId);
+      } catch (e) {
+        app.logger.warn("schedule_deliver_failed", { job: job.id, detail: app.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) });
+      }
       // Also a notification on every device that turned them on (the iPhone app, the PC browser): a reminder
       // must reach the lock screen, not only a chat.
       try {

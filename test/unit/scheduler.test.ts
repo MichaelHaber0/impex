@@ -107,3 +107,21 @@ test("runScheduler checks for due jobs on an interval until aborted", async () =
   });
   assert.equal(delivered.length, 2); // T0 and an hour later; the half-hour check in between found nothing due
 });
+
+test("a channel that throws does not lose the reminder or stop the other due jobs (audit B-04)", async () => {
+  const { app } = testApp({ gemini: [] });
+  const s = createSchedule(file(), () => T0);
+  s.add({ objective: "Remind Michael: first", message: "first", at: T0 - 2000, repeat: "none" });
+  s.add({ objective: "Remind Michael: second", message: "second", at: T0 - 1000, repeat: "none" });
+  const delivered: string[] = [];
+  const ran = await runDueJobs(app, s, {
+    deliver: async (_j, text) => {
+      delivered.push(text);
+      if (text === "first") throw new Error("Telegram is down");
+    },
+    signal: new AbortController().signal,
+  });
+  assert.equal(ran, 2);
+  assert.deepEqual(delivered, ["first", "second"]);
+  assert.ok(app.inbox.after(0).some((i) => i.text === "first"), "the reminder is still in the inbox");
+});
