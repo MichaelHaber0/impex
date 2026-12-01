@@ -42,6 +42,12 @@ test("read_file runs freely for ordinary files and asks for secrets", async () =
     assert.equal(verdict("read_file", { path: p }), "ask", p);
   }
   assert.equal(isSensitivePath("C:\\code\\environment.ts"), false);
+  // IMPEX's own secret stores (audit B-01)
+  for (const p of ["C:\\impex\\data\\model-keys.json", "C:\\impex\\data\\vault.json", "C:\\impex\\data\\vault.json.bak", "C:\\impex\\data\\connections.json", "C:\\impex\\data\\connections.json.bak-2026-11-26", "C:\\impex\\data\\push.json", "C:\\impex\\impex.mcp.json", "C:\\impex\\data\\business\\settings.json"]) {
+    assert.equal(isSensitivePath(p), true, p);
+  }
+  assert.equal(isSensitivePath("C:\\impex\\data\\settings.json"), false);
+  assert.equal(isSensitivePath("C:\\impex\\src\\secrets\\vault.ts"), false);
 });
 
 test("read_file truncates long files and names binary ones", async () => {

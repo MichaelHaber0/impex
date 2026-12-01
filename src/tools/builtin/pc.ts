@@ -140,8 +140,12 @@ export function sendKeysLiteral(text: string): string {
 // Files whose contents are secrets: reading them sends them to the model provider, so it asks first.
 const SENSITIVE = /(^|[\\/])(\.env[^\\/]*|\.ssh|\.aws|\.gnupg|id_(rsa|ed25519|ecdsa)[^\\/]*|[^\\/]*\.(pem|key|pfx|p12|kdbx)|login data[^\\/]*|cookies[^\\/]*|credentials[^\\/]*|[^\\/]*wallet[^\\/]*|[^\\/]*password[^\\/]*)([\\/]|$)/i;
 
+// IMPEX's own secret stores (keys, vault, OAuth tokens, push subscriptions, the sales mailbox login), found by name wherever the folder is.
+const OWN_SECRETS = /(^|[\\/])(model-keys[^\\/]*|vault[^\\/]*\.json[^\\/]*|connections\.json[^\\/]*|push\.json[^\\/]*|impex\.mcp\.json[^\\/]*|data[\\/]business[\\/]settings\.json[^\\/]*)$/i;
+
 export function isSensitivePath(p: string): boolean {
-  return SENSITIVE.test(path.resolve(p));
+  const abs = path.resolve(p);
+  return SENSITIVE.test(abs) || OWN_SECRETS.test(abs);
 }
 
 export function isInside(dir: string, p: string): boolean {
