@@ -1,0 +1,12 @@
+[Unit]
+Description=Local IPC for the IMPEX free provider broker
+
+[Socket]
+ListenStream=/run/impex-free-broker.sock
+SocketMode=0660
+SocketUser=root
+SocketGroup=impex-broker-ipc
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

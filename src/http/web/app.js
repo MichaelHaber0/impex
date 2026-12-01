@@ -275,6 +275,8 @@ function inline(raw) {
     return "\u0002" + (links.length - 1) + "\u0002";
   };
   const anchor = (url, label) => keep('<a href="' + url + '" target="_blank" rel="noopener noreferrer">' + label + "</a>");
+  s = s.replace(/\[([^\]\n]+)\]\((\/v1\/artifacts\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\)/g,
+    (_, label, url) => keep('<a href="' + url + '" data-artifact>' + label + "</a>"));
   s = s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => anchor(url, label));
   s = s.replace(/(^|[\s(])(https?:\/\/[^\s<)]*[^\s<).,!?:;])/g, (_, pre, url) => pre + anchor(url, url));
   return s.replace(/\u0002(\d+)\u0002/g, (_, i) => links[i]).replace(/\u0001(\d+)\u0001/g, (_, i) => "<code>" + codes[i] + "</code>");
@@ -420,6 +422,27 @@ function reactPicker(m) {
   setTimeout(() => addEventListener("pointerdown", function away(ev) { if (!bar.contains(ev.target)) { bar.remove(); removeEventListener("pointerdown", away); } }), 0);
 }
 (() => {
+  msgs.addEventListener("click", async (e) => {
+    const link = e.target.closest("a[data-artifact]");
+    if (!link) return;
+    e.preventDefault();
+    const route = new URL(link.href);
+    if (route.origin !== location.origin || !/^\/v1\/artifacts\/[a-f0-9-]{36}$/.test(route.pathname)) return;
+    try {
+      const response = await fetch(route.pathname, { headers: { authorization: "Bearer " + token }, cache: "no-store", redirect: "error" });
+      if (!response.ok) throw new Error("Download failed (HTTP " + response.status + ").");
+      const url = URL.createObjectURL(await response.blob());
+      const button = document.createElement("a");
+      button.href = url;
+      button.download = response.headers.get("content-disposition")?.match(/filename="([a-z0-9._-]+)"/i)?.[1] || "impex-download";
+      document.body.appendChild(button);
+      button.click();
+      button.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 30_000);
+    } catch (error) {
+      toast(error.message || "Download failed.");
+    }
+  });
   let timer, start;
   msgs.addEventListener("pointerdown", (e) => {
     const m = e.target.closest(".msg");
@@ -1089,7 +1112,7 @@ function newChat() {
 const AUTONOMY = {
   ask: ["Asks first", "IMPEX asks before anything that changes your PC, sends something or cannot be undone."],
   auto: ["Acts, asks after reading the web", "IMPEX acts without asking, until a task has read web pages, email or other outside text; from then on it asks."],
-  full: ["Acts without asking", "Nothing asks first. A web page or email with hidden instructions could then make IMPEX act: only its own judgment stands in the way."],
+  full: ["Acts on your instructions", "IMPEX asks before making changes or taking sensitive actions after reading third-party content."],
 };
 
 async function refreshState() {
@@ -1509,13 +1532,16 @@ async function renderView(view) {
     };
     const list = el("div", "list");
     for (const c of o.connections) {
-      const tone = c.status === "connected" ? [c.tools + " tools", "ok"] : c.status === "sign_in" ? ["sign in needed", "warn"] : ["not working", "bad"];
+      const provider = o.catalog.find((entry) => entry.id === c.name && entry.keySetup);
+      const legacy = provider && c.url !== provider.url;
+      const tone = c.status === "connected" ? [c.tools + " tools", "ok"] : c.status === "configured" ? ["configured", "warn"] : c.status === "sign_in" ? ["sign in needed", "warn"] : ["needs attention", "bad"];
       const acts = [];
       if (c.status === "sign_in" && c.signInUrl) acts.push(["Sign in", "go", () => window.open(c.signInUrl, "_blank", "noopener")]);
-      if (c.usesKey || c.apiMethod) acts.push(["Set up", "", () => beginSetup({ name: c.name })]);
+      if (provider || c.usesKey || c.apiMethod) acts.push([legacy ? "Use official connector" : c.usesKey ? "Verify or update key" : "Set up", "", () => beginSetup({ name: c.name })]);
       else if (c.status !== "connected") acts.push(["Try again", "", (_n, b) => { b.disabled = true; manage({ kind: "connection", action: "reconnect", id: c.name }); }]);
+      if (!provider && !c.usesKey && !c.apiMethod && c.status === "error") acts.push(["Edit setup", "", () => beginSetup({ name: c.name })]);
       acts.push(["Remove", "", (node) => leave(node, () => manage({ kind: "connection", action: "remove", id: c.name }))]);
-      list.appendChild(item(c.title, c.about, c.status === "error" ? c.error : c.hidden ? c.hidden + " more tools were left out to keep it small" : "", tone, acts));
+      list.appendChild(item(c.title, c.about, legacy ? "This connection uses a previous endpoint. Set up the first-party connector to switch." : c.error || (c.status === "configured" ? "Access is checked on the first successful request." : c.groups?.length > 1 ? "Tool groups: " + c.groups.join(", ") : ""), tone, acts));
     }
     page.appendChild(o.connections.length ? list : el("div", "empty", "Nothing connected yet."));
     page.appendChild(el("h3", "", "Add a connection"));
@@ -1529,7 +1555,7 @@ async function renderView(view) {
       b.onclick = async () => {
         b.disabled = true;
         b.textContent = "Connecting…";
-        if (c.id === "google") return beginSetup({ name: c.id });
+        if (c.id === "google" || c.keySetup) return beginSetup({ name: c.id });
         const r = await manage({ kind: "connection", action: "add", name: c.id });
         if (r && r.connection && r.connection.status === "sign_in") toast("Sign in to " + c.title + " in the browser tab that just opened", 7000);
       };
@@ -1599,7 +1625,7 @@ async function renderView(view) {
     let m;
     try { m = await api("/v1/models"); } catch (e) { root.textContent = ""; root.appendChild(el("div", "page empty", e.message)); return; }
     if (S.view !== view) return;
-    const page = pageHead(root, "Models", "The brains IMPEX thinks with. It uses the first one that has room, moves to the next when one reaches its limit, and waits only when every one is resting, so a limit never ends a task.");
+    const page = pageHead(root, "Models", "See which models IMPEX can use and browse options for chat, coding, vision, speech, and media.");
     const short = (n) => (n >= 10000 ? Math.round(n / 1000) + "K" : String(n));
     const span = (ms) => (ms < 90000 ? Math.ceil(ms / 1000) + " s" : ms < 5400000 ? Math.ceil(ms / 60000) + " min" : (ms / 3600000).toFixed(1) + " h");
     const ready = m.models.filter((x) => x.state === "ready").length;
@@ -1641,6 +1667,24 @@ async function renderView(view) {
       renderView("models");
     };
     page.appendChild(again);
+
+    if (m.openModels?.length) {
+      const library = el("details", "trace");
+      library.appendChild(el("summary", "", "Open-model library"));
+      const cards = el("div", "list");
+      for (const model of m.openModels) {
+        const row = item(model.name, model.capability, model.license + " · " + model.access,
+          [model.status, model.status === "Configured" || model.status === "In rotation" ? "ok" : ""]);
+        const source = el("a", "small", "Model card");
+        source.href = model.source;
+        source.target = "_blank";
+        source.rel = "noopener noreferrer";
+        row.querySelector(".grow").appendChild(source);
+        cards.appendChild(row);
+      }
+      library.appendChild(cards);
+      page.appendChild(library);
+    }
 
     const more = m.providers.filter((p) => !p.on && p.takesKey);
     if (more.length) {
@@ -1686,7 +1730,7 @@ async function renderView(view) {
     page.appendChild(el("div", "report", [
       "IMPEX learns each model's real limits from the provider's own replies and remembers them, so a model that is out of allowance is skipped instead of asked.",
       "It switches by itself: when a model has used " + m.switchAt + "% of its minute or its day, the next one with more room answers, before the provider refuses. The saved rest is used when the others run out.",
-      "When every model is resting, a call waits up to " + m.maxWaitMin + " minutes for the first one to free up; background goals simply go on later.",
+      m.maxWaitMin > 0 ? "When all models are resting, a call can wait up to " + m.maxWaitMin + " minutes." : "IMPEX skips busy models and tries the next available model.",
       "New free models are picked up by themselves every few hours, and retired ones are dropped.",
       m.keyless
         ? "The no-key endpoints (OVHcloud, LLM7, Pollinations) are the last resort. They are open public services: what is sent to them leaves this PC like with any hosted model. IMPEX_KEYLESS=off in .env switches them off."
@@ -1714,7 +1758,7 @@ async function renderView(view) {
         const b = el("button", "btn sm" + (level === "full" ? "" : " go"), "Use this");
         b.type = "button";
         b.onclick = async () => {
-          if (level === "full" && !confirm("With full autonomy nothing asks first, including commands on this PC. Switch it on?")) return;
+          if (level === "full" && !confirm("Full autonomy permits actions on your instructions, including commands on this PC. Third-party content still requires approval for sensitive actions. Switch it on?")) return;
           try { await api("/v1/settings", { autonomy: level }); toast("Autonomy: " + AUTONOMY[level][0]); } catch (e) { toast(e.message); }
           renderView("settings");
         };

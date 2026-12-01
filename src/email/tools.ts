@@ -67,6 +67,7 @@ export function emailTools(gmail: GmailClient, opts: { selfAddress?: string } = 
     name: "email_draft",
     description: "Save an email as a draft in Michael's Gmail (nothing is sent; he can review and send it). Michael is asked to approve first. Prefer this over email_send unless Michael clearly asked to send.",
     risk: "consequential", // changes external state (his mailbox), even though nothing is sent
+    noReplay: true,
     input: outgoing,
     async run(input, ctx) {
       const d = await gmail.createDraft(await compose(input, ctx.signal), ctx.signal);
@@ -78,6 +79,7 @@ export function emailTools(gmail: GmailClient, opts: { selfAddress?: string } = 
     name: "email_send",
     description: "Send an email from Michael's Gmail. Michael is always asked to approve first. Use replyTo to answer a message in its thread.",
     risk: "consequential",
+    noReplay: true,
     input: outgoing,
     async run(input, ctx) {
       const s = await gmail.send(await compose(input, ctx.signal), ctx.signal);

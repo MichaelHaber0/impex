@@ -1,0 +1,29 @@
+[Unit]
+Description=IMPEX typed zero-cost provider broker
+Requires=impex-free-broker.socket
+After=impex-free-broker.socket network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+WorkingDirectory=/opt/impex-public
+EnvironmentFile=/etc/impex-broker/broker.env
+ExecStart=/usr/bin/node /opt/impex-public/src/billing/broker-index.ts
+StateDirectory=impex-free-broker
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+SystemCallFilter=~ptrace process_vm_readv process_vm_writev pidfd_getfd
+TasksMax=24
+MemoryMax=130M

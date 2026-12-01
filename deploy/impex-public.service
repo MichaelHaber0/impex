@@ -1,0 +1,37 @@
+[Unit]
+Description=Public IMPEX
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/impex-public
+EnvironmentFile=/etc/impex-public/impex.env
+Environment=NODE_ENV=production IMPEX_PUBLIC_DB=/var/lib/impex-public/accounts.sqlite
+ExecStart=/usr/bin/node /opt/impex-public/src/public/index.ts
+ExecStartPre=/bin/sh /usr/local/libexec/impex-network-check
+Restart=on-failure
+RestartSec=3
+DynamicUser=yes
+StateDirectory=impex-public
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+SystemCallFilter=~ptrace process_vm_readv process_vm_writev pidfd_getfd
+CapabilityBoundingSet=
+TasksMax=32
+MemoryMax=180M
+
+[Install]
+WantedBy=multi-user.target

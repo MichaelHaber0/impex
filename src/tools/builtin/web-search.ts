@@ -3,6 +3,7 @@
 import { z } from "zod";
 import type { Tool } from "../registry.ts";
 import { htmlToText } from "../../shared/html.ts";
+import { readCapped } from "./fetch-url.ts";
 
 export interface SearchResult {
   title: string;
@@ -16,8 +17,10 @@ function realUrl(href: string): string | undefined {
   const decoded = href.replace(/&amp;/g, "&");
   if (decoded.includes("duckduckgo.com/y.js")) return undefined; // ad
   const m = decoded.match(/[?&]uddg=([^&]+)/);
-  if (m?.[1]) return decodeURIComponent(m[1]);
-  return /^https?:\/\//.test(decoded) ? decoded : undefined;
+  try {
+    const url = new URL(m?.[1] ? decodeURIComponent(m[1]) : decoded);
+    return /^https?:$/.test(url.protocol) && !url.username && !url.password ? url.href : undefined;
+  } catch { return undefined; }
 }
 
 export function parseDuckDuckGo(html: string): SearchResult[] {
@@ -65,6 +68,7 @@ const input = z
   .object({
     query: z.string().min(1).max(300).describe("Search query."),
     maxResults: z.number().int().min(1).max(10).optional().describe("Default 5."),
+    freshness: z.enum(["day", "week", "month", "year"]).optional().describe("Apply a provider recency filter. Confirm publication dates on source pages."),
   })
   .strict();
 
@@ -75,6 +79,7 @@ const BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36
 const UNAVAILABLE = "Use fetch_url on a known site (e.g. wikipedia.org, hebcal.com) instead of searching again.";
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
+  signal.throwIfAborted();
   if (ms <= 0) return Promise.resolve();
   return new Promise((resolve, reject) => {
     const t = setTimeout(() => { signal.removeEventListener("abort", onAbort); resolve(); }, ms);
@@ -96,7 +101,12 @@ function serialized<T>(signal: AbortSignal, fn: () => Promise<T>): Promise<T> {
     }
   });
   queue = run.catch(() => undefined);
-  return run;
+  return new Promise<T>((resolve, reject) => {
+    const cancel = () => reject(signal.reason);
+    if (signal.aborted) cancel();
+    else signal.addEventListener("abort", cancel, { once: true });
+    void run.then(resolve, reject).finally(() => signal.removeEventListener("abort", cancel));
+  });
 }
 
 export const webSearch: Tool<z.infer<typeof input>> = {
@@ -108,43 +118,53 @@ export const webSearch: Tool<z.infer<typeof input>> = {
   untrustedOutput: true,
   vouchesForUrls: true,
   input,
-  run({ query, maxResults = 5 }, ctx) {
-    return serialized(ctx.signal, async () => {
-      const signal = () => AbortSignal.any([ctx.signal, AbortSignal.timeout(15_000)]);
+  run({ query, maxResults = 5, freshness }, ctx) {
+    const deadline = AbortSignal.any([ctx.signal, AbortSignal.timeout(20_000)]);
+    return serialized(deadline, async () => {
+      const signal = () => AbortSignal.any([deadline, AbortSignal.timeout(5000)]);
       const headers = { "user-agent": BROWSER_UA, "accept-language": "en-US,en;q=0.9" };
       const q = encodeURIComponent(query).replace(/%20/g, "+");
-      let res = await ctx.fetch(`https://html.duckduckgo.com/html/?q=${q}`, { signal: signal(), headers });
-      let results = res.status === 200 ? parseDuckDuckGo(await res.text()) : [];
-      if (res.status === 202 || (res.status === 200 && results.length === 0)) {
-        // The HTML form's own POST is throttled less than the GET.
-        await sleep(searchTiming.retryDelayMs, ctx.signal);
-        res = await ctx.fetch("https://html.duckduckgo.com/html/", {
-          method: "POST",
-          signal: signal(),
-          headers: { ...headers, "content-type": "application/x-www-form-urlencoded" },
-          body: `q=${q}&b=`,
-        });
-        results = res.status === 200 ? parseDuckDuckGo(await res.text()) : [];
-      }
-      if (res.status !== 200 || results.length === 0) {
-        // DuckDuckGo refuses the server's datacenter IP most of the time (2026-11-26: 0 of 11); Bing answers.
+      const date = freshness ? `&df=${freshness[0]}` : "";
+      const load = async (url: string, parse: (html: string) => SearchResult[], init?: RequestInit) => {
         try {
-          const bing = await ctx.fetch(`https://www.bing.com/search?q=${q}&setlang=en`, { signal: signal(), headers });
-          const found = bing.status === 200 ? parseBing(await bing.text()) : [];
-          if (found.length) { res = bing; results = found; }
-        } catch (e) {
-          if (ctx.signal.aborted) throw e;
+          const response = await ctx.fetch(url, { cache: "no-store", ...init, signal: signal(), headers: { ...headers, ...init?.headers } });
+          if (response.status === 200) return { status: 200, results: parse((await readCapped(response, 512 * 1024)).text) };
+          await response.body?.cancel();
+          return { status: response.status, results: [] };
+        } catch {
+          deadline.throwIfAborted();
+          return { status: 0, results: [] };
+        }
+      };
+      let { status, results } = await load(`https://html.duckduckgo.com/html/?q=${q}${date}`, parseDuckDuckGo);
+      let usedUnfilteredFallback = false;
+      if (status === 202 || (status === 200 && results.length === 0)) {
+        // The HTML form's own POST is throttled less than the GET.
+        await sleep(searchTiming.retryDelayMs, deadline);
+        ({ status, results } = await load("https://html.duckduckgo.com/html/", parseDuckDuckGo, {
+          method: "POST",
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: `q=${q}&b=${date}`,
+        }));
+      }
+      if (!results.length) {
+        const bing = await load(`https://www.bing.com/search?q=${q}&setlang=en`, parseBing);
+        if (bing.results.length) {
+          ({ status, results } = bing);
+          usedUnfilteredFallback = Boolean(freshness);
         }
       }
-      if (res.status !== 200) {
-        const why = res.status === 202 ? "the search providers are rate-limiting this server" : `the search provider answered HTTP ${res.status}`;
+      if (status !== 200) {
+        const why = status === 202 ? "the search providers are rate-limiting this server" : status ? `the search provider answered HTTP ${status}` : "the search provider did not respond";
         throw new Error(`Web search is unavailable right now (${why}). ${UNAVAILABLE}`);
       }
       results = results.slice(0, maxResults);
       // Never echo the query: it is model-written text.
-      if (results.length === 0) return { text: `No results (or the search provider is rate-limiting). ${UNAVAILABLE}`, urls: [] };
+      if (results.length === 0) return { text: `No results (or the search provider is rate-limiting). ${UNAVAILABLE}`, urls: [], failed: true };
       return {
-        text: results.map((r, i) => `${i + 1}. ${r.title}\n   ${r.url}\n   ${r.snippet}`).join("\n"),
+        text: results.map((r, i) => `${i + 1}. ${r.title}\n   ${r.url}\n   ${r.snippet}`).join("\n") +
+          `\nSearch retrieved at ${new Date(ctx.now()).toISOString()}${freshness ? ` (requested past ${freshness})` : ""}. ` +
+          (usedUnfilteredFallback ? "The fallback results have no provider date filter. " : "") + "Snippets are leads; verify content and dates on the source page.",
         urls: results.map((r) => r.url),
       };
     });

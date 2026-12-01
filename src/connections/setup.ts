@@ -1,0 +1,249 @@
+import { randomBytes } from "node:crypto";
+import { z } from "zod";
+import { createGmailClient, GMAIL_SCOPE, type GmailClient, type GmailCredentials } from "../email/gmail.ts";
+import { buildAuthUrl, exchangeGrant, pkce } from "../email/oauth.ts";
+import type { SecretVault } from "../secrets/vault.ts";
+import { findInCatalog } from "./catalog.ts";
+import { apiMethod } from "./api.ts";
+import { publicConnectorUrl, type ConnectorChoice } from "./discover.ts";
+import { slug, type ConnectionSpec, type ConnectionView, type Connections } from "./manager.ts";
+
+export const GOOGLE_CONNECTOR = { id: "google", title: "Google Account", about: "Connect Gmail, Google Drive and Google Calendar through Google sign-in." };
+export const isGoogle = (name: string): boolean => /^(?:google(?: account| workspace| drive| calendar)?|gmail)$/i.test(name.trim().replace(/[-_]/g, " "));
+export const GOOGLE_CALLBACK = "/oauth/google/callback";
+const GOOGLE_SECRET = "account.google";
+const TTL = 15 * 60_000;
+const MAX_PENDING = 64;
+const [gmailScope, driveReadScope, driveFileScope, calendarScope] = GMAIL_SCOPE.split(" ") as [string, string, string, string];
+const grantSchema = z.object({ clientId: z.string(), clientSecret: z.string(), refreshToken: z.string(), scope: z.string() });
+
+export const setupInput = z.object({
+  id: z.string().regex(/^[A-Za-z0-9_-]{32}$/),
+  endpoint: z.string().trim().max(2048).optional(),
+  header: z.string().trim().max(80).optional(),
+  reuseKey: z.boolean().optional(),
+  key: z.string().trim().max(8192).optional(),
+  passphrase: z.string().max(1024).optional(),
+  clientId: z.string().trim().max(400).optional(),
+  clientSecret: z.string().trim().max(400).optional(),
+  apiMethod: apiMethod.optional(),
+  choice: z.number().int().min(0).max(5).optional(),
+  browserUrl: z.string().trim().max(2048).optional(),
+}).strict();
+
+export interface SetupSpec extends ConnectionSpec {
+  choices?: ConnectorChoice[];
+  docs?: string[];
+  websiteUrl?: string;
+  preferApi?: boolean;
+  suggestedEndpoint?: string;
+}
+interface Draft { spec: SetupSpec; base: string; google: boolean; at: number; busy?: boolean; }
+type GoogleClientConfig = Omit<GmailCredentials, "refreshToken">;
+interface GoogleAttempt { client: GoogleClientConfig; verifier: string; redirectUri: string; state: string; at: number; busy?: boolean; }
+
+export function createConnectionSetup(o: {
+  vault: SecretVault;
+  connections: Connections;
+  baseUrl: () => string | undefined;
+  googleConfig?: GoogleClientConfig;
+  refreshTools: () => void;
+  openWebsite?: (url: string) => Promise<void>;
+  fetch?: typeof globalThis.fetch;
+  now: () => number;
+}) {
+  const drafts = new Map<string, Draft>();
+  let googlePending: GoogleAttempt | undefined;
+  let googleLink: { id: string; view: ConnectionView } | undefined;
+  let cached: { value: string; client: GmailClient; gmail: boolean; driveRead: boolean; driveFile: boolean; calendar: boolean; } | undefined;
+
+  function account() {
+    const value = o.vault.state() === "unlocked" ? o.vault.get(GOOGLE_SECRET) : undefined;
+    if (!value) return (cached = undefined);
+    if (cached?.value === value) return cached;
+    let parsed: unknown;
+    try { parsed = JSON.parse(value); } catch { return undefined; }
+    const grant = grantSchema.safeParse(parsed);
+    if (!grant.success) return undefined;
+    const scopes = new Set(grant.data.scope.split(/\s+/));
+    const client = createGmailClient(grant.data, {
+      fetch: o.fetch, now: o.now,
+      reauthorizeHint: "Remove and reconnect Google Account under Settings → Connectors.",
+      checkAccess: () => {
+        if (o.vault.state() !== "unlocked" || o.vault.get(GOOGLE_SECRET) !== value) throw new Error("Open Google Account setup and unlock the vault to use this connection.");
+      },
+    });
+    return (cached = { value, client, gmail: scopes.has(gmailScope), driveRead: scopes.has(driveReadScope), driveFile: scopes.has(driveFileScope), calendar: scopes.has(calendarScope) });
+  }
+
+  function draftFor(id: string): Draft | undefined {
+    const draft = drafts.get(id);
+    if (draft && o.now() - draft.at < TTL) return draft;
+    drafts.delete(id);
+    return undefined;
+  }
+
+  function unlock(passphrase?: string): void {
+    const state = o.vault.state();
+    if (state === "unlocked") return;
+    if (!passphrase) throw new Error("Enter your vault passphrase. A new vault needs a passphrase of at least 12 characters.");
+    if (state === "locked") o.vault.unlock(passphrase);
+    else o.vault.create(passphrase);
+    o.refreshTools();
+  }
+
+  return {
+    account,
+    googleView(): ConnectionView | undefined {
+      const a = account();
+      if (a) return { name: "google", title: GOOGLE_CONNECTOR.title, url: "https://accounts.google.com", about: GOOGLE_CONNECTOR.about,
+        status: "connected", tools: (a.gmail ? 4 : 0) + (a.driveRead ? 2 : 0) + (a.driveFile ? 1 : 0) + (a.calendar ? 3 : 0), hidden: 0, addedAt: "" };
+      if (googleLink && draftFor(googleLink.id)) return googleLink.view;
+      return undefined;
+    },
+    removeGoogle(): boolean {
+      const pending = Boolean(googlePending || googleLink);
+      googlePending = undefined;
+      googleLink = undefined;
+      for (const [id, draft] of drafts) if (draft.google) drafts.delete(id);
+      const removed = o.vault.state() === "unlocked" && o.vault.remove(GOOGLE_SECRET);
+      if (removed) o.refreshTools();
+      return removed || pending;
+    },
+    request(spec: SetupSpec): ConnectionView {
+      const base = o.baseUrl();
+      if (!base) throw new Error("Start the IMPEX web app to open a connector setup link.");
+      const origin = new URL(base);
+      if (origin.protocol !== "https:" && !(origin.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname))) {
+        throw new Error("Connector setup requires an HTTPS IMPEX address or a local IMPEX window.");
+      }
+      const google = isGoogle(spec.name) && !spec.url && !spec.websiteUrl && !spec.preferApi;
+      const named = findInCatalog(spec.name);
+      const known = named?.keySetup && !spec.preferApi && !spec.websiteUrl ? named : findInCatalog(spec.url ?? spec.name);
+      if (known?.keySetup && spec.url !== known.url) spec = { ...spec, url: known.url };
+      const id = randomBytes(24).toString("base64url");
+      for (const k of drafts.keys()) draftFor(k);
+      if (drafts.size >= MAX_PENDING) throw new Error("Too many setup links are open. Wait for a link to expire and try again.");
+      drafts.set(id, { spec, base: origin.origin, google, at: o.now() });
+      const c: ConnectionView = { name: google ? "google" : known?.id ?? slug(spec.name),
+        title: google ? GOOGLE_CONNECTOR.title : known?.title ?? spec.name, url: spec.url ?? known?.url ?? "",
+        about: google ? GOOGLE_CONNECTOR.about : spec.about ?? known?.about ?? "Hosted MCP connector",
+        status: "sign_in", tools: 0, hidden: 0, signInUrl: `${origin.origin}/connect/setup?id=${id}`, addedAt: new Date(o.now()).toISOString() };
+      if (google) googleLink = { id, view: c };
+      return c;
+    },
+    inspect(id: string) {
+      const d = draftFor(id);
+      if (!d) return undefined;
+      const k = findInCatalog(d.spec.url ?? d.spec.name);
+      const existing = o.connections.get(k?.id ?? slug(d.spec.name));
+      const reuseKey = Boolean(existing?.usesKey && existing.url === (d.spec.url ?? k?.url));
+      return { google: d.google, title: d.google ? GOOGLE_CONNECTOR.title : k?.title ?? d.spec.name, endpoint: d.spec.url ?? k?.url ?? "",
+        apiMethod: d.spec.apiMethod, suggestedEndpoint: d.spec.suggestedEndpoint, choices: d.spec.choices ?? [], docs: d.spec.docs ?? [], websiteUrl: d.spec.websiteUrl,
+        preferApi: d.spec.preferApi, browserAvailable: Boolean(o.openWebsite),
+        keySetup: k?.keySetup, reuseKey, vault: o.vault.state(), callback: `${d.base}${GOOGLE_CALLBACK}`, configured: Boolean(o.googleConfig) };
+    },
+    async submit(input: z.infer<typeof setupInput>): Promise<{ message?: string; url?: string }> {
+      const d = draftFor(input.id);
+      if (!d) throw new Error("This setup link expired. Ask IMPEX for a new one.");
+      if (d.busy) throw new Error("This connection is already being set up.");
+      d.busy = true;
+      try {
+        if (d.google) {
+          unlock(input.passphrase);
+          if (account()) {
+            drafts.delete(input.id);
+            return { message: "Google Account is connected. You can return to IMPEX." };
+          }
+          const client = o.googleConfig ?? { clientId: input.clientId ?? "", clientSecret: input.clientSecret ?? "" };
+          if (!client.clientId.endsWith(".apps.googleusercontent.com") || !client.clientSecret) throw new Error("Enter the client ID and secret for your Google Cloud Web application.");
+          const { verifier, challenge } = pkce();
+          const state = randomBytes(24).toString("base64url");
+          const redirectUri = `${d.base}${GOOGLE_CALLBACK}`;
+          googlePending = { client, verifier, state, redirectUri, at: o.now() };
+          drafts.delete(input.id);
+          googleLink = undefined;
+          return { url: buildAuthUrl({ clientId: client.clientId, redirectUri, state, codeChallenge: challenge }) };
+        }
+
+        if (input.browserUrl) {
+          if (!publicConnectorUrl(input.browserUrl)) throw new Error("Enter the official public HTTPS website without a query string or fragment.");
+          if (!o.openWebsite) throw new Error("The IMPEX browser is unavailable.");
+          await o.openWebsite(input.browserUrl);
+          drafts.delete(input.id);
+          return { url: "/?open=browser" };
+        }
+        const provider = findInCatalog(d.spec.url ?? d.spec.name);
+        if (provider?.keySetup) {
+          if (input.apiMethod || input.choice !== undefined || input.endpoint && input.endpoint !== provider.url) throw new Error("Use the official endpoint for this provider preset.");
+          const existing = o.connections.get(provider.id);
+          unlock(input.passphrase);
+          let connection: ConnectionView;
+          if (input.key) {
+            const key = input.key.replace(/^Bearer\s+/i, "").trim();
+            if (!key || /\s/.test(key)) throw new Error(`Enter your ${provider.keySetup.label}.`);
+            connection = await o.connections.add({ name: provider.id, url: provider.url, tools: d.spec.tools, credential: { header: "Authorization", value: `Bearer ${key}` } });
+          } else if (input.reuseKey && existing?.usesKey && existing.url === provider.url) {
+            connection = await o.connections.reconnect(provider.id);
+          } else throw new Error(`Enter your ${provider.keySetup.label}.`);
+          if (connection.status !== "connected") throw new Error(connection.error ?? `Could not verify ${provider.title}.`);
+          drafts.delete(input.id);
+          return { message: `${provider.title} verified ${connection.tools} tools. You can return to IMPEX.` };
+        }
+
+        const choice = input.choice === undefined ? undefined : d.spec.choices?.[input.choice];
+        if (input.choice !== undefined && !choice) throw new Error("Choose a connector from this setup page.");
+        if (choice && input.apiMethod) throw new Error("Choose manual setup to enter a direct API endpoint.");
+        if (choice?.needsKey && !input.key) throw new Error("This connector needs its API credential.");
+        const endpoint = d.spec.url || choice?.url || input.endpoint || findInCatalog(d.spec.name)?.url;
+        let url: URL;
+        try { url = new URL(endpoint ?? ""); } catch { throw new Error("Enter the HTTPS URL of the hosted MCP connector."); }
+        if (url.protocol !== "https:" || url.username || url.password || url.hash || url.search) throw new Error("Enter an HTTPS endpoint without a password, query string or fragment.");
+        if (input.key || input.passphrase || input.reuseKey) unlock(input.passphrase);
+        if (input.reuseKey && !input.key) {
+          const existing = o.connections.get(provider?.id ?? slug(d.spec.name));
+          if (!existing?.usesKey || existing.url !== url.href) throw new Error("Enter a credential for this endpoint.");
+          const checked = await o.connections.reconnect(existing.name);
+          if (checked.status === "error") throw new Error(checked.error);
+          drafts.delete(input.id);
+          return { message: checked.status === "configured" ? `${checked.title} is configured. Access is verified when a request succeeds.` : `${checked.title} verified ${checked.tools} tools. You can return to IMPEX.` };
+        }
+        const method = d.spec.apiMethod ?? input.apiMethod;
+        const c = await o.connections.add({ ...d.spec, url: url.href, ...(method ? { apiMethod: method } : {}),
+          ...(input.key ? { credential: { header: input.header || choice?.headerName || "Authorization", value: input.key } } : {}) });
+        if (c.status === "error") throw new Error(c.error ?? "The connector could not be reached.");
+        drafts.delete(input.id);
+        return c.signInUrl ? { url: c.signInUrl } : { message: c.apiMethod
+          ? `${c.title} is ready. IMPEX will use the configured endpoint when you ask it to make a request.`
+          : `${c.title} is connected with ${c.tools} tools. You can return to IMPEX.` };
+      } finally {
+        d.busy = false;
+      }
+    },
+    async finishGoogle(state: string, code?: string) {
+      const p = googlePending;
+      if (!p || p.state !== state || o.now() - p.at >= TTL) return { ok: false, message: "This Google sign-in link expired. Request a new link from IMPEX." };
+      if (p.busy) return { ok: false, message: "This Google sign-in is already in progress." };
+      if (!code) {
+        googlePending = undefined;
+        return { ok: false, message: "Google sign-in was cancelled. Open Google Account setup to try again." };
+      }
+      p.busy = true;
+      try {
+        const grant = await exchangeGrant({ ...p.client, code, verifier: p.verifier, redirectUri: p.redirectUri, fetch: o.fetch });
+        if (googlePending !== p) return { ok: false, message: "This Google sign-in was replaced. Use the latest setup link." };
+        const scope = grant.scope ?? GMAIL_SCOPE;
+        if (!scope.split(/\s+/).some((s) => GMAIL_SCOPE.split(" ").includes(s))) return { ok: false, message: "No supported Google permissions were granted." };
+        o.vault.put(GOOGLE_SECRET, JSON.stringify({ ...p.client, refreshToken: grant.refreshToken, scope }));
+        o.refreshTools();
+        return { ok: true, message: "Google Account is connected. IMPEX can use the services you approved." };
+      } catch {
+        return { ok: false, message: "Google sign-in could not be saved. Unlock the IMPEX vault and check the OAuth client configuration, then try again." };
+      } finally {
+        if (googlePending === p) googlePending = undefined;
+      }
+    },
+  };
+}
+
+export type ConnectionSetup = ReturnType<typeof createConnectionSetup>;

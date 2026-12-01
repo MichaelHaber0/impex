@@ -261,7 +261,7 @@ test("keyless endpoints are on by default, tried last, and one switch turns them
   assert.equal(c.keyless, true);
   assert.deepEqual(c.freeProviders.map((p) => p.id), ["ovh", "llm7", "pollinations"]);
   assert.deepEqual(c.modelOrder.slice(-3), ["ovh", "llm7", "pollinations"]);
-  assert.equal(c.maxWaitMs, 15 * 60_000);
+  assert.equal(c.maxWaitMs, 0);
   const off = loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_KEYLESS: "off", IMPEX_MAX_WAIT_MIN: "2" });
   assert.deepEqual(off.freeProviders, []);
   assert.equal(off.maxWaitMs, 120_000);
@@ -341,8 +341,8 @@ test("the model tools tell IMPEX what is in its rotation and where more free mod
 });
 
 test("time spent waiting for a model's allowance is not the task's own time", async () => {
-  // The first call succeeds only after a long wait; with the wait counted the 5-minute task limit would end the task.
-  const config = testConfig({ GEMINI_API_KEY: "", IMPEX_KEYLESS: "off" });
+  // Enable waiting for this test so it can check how it counts against the task limit.
+  const config = testConfig({ GEMINI_API_KEY: "", IMPEX_KEYLESS: "off", IMPEX_MAX_WAIT_MIN: "15" });
   const groq = new FakeProvider("groq", [
     { fail: { status: 429, retryAfterMs: 400_000 } }, { fail: { status: 429, retryAfterMs: 400_000 } }, { fail: { status: 429, retryAfterMs: 400_000 } },
     { reply: "", toolCalls: [{ id: "c1", name: "get_datetime", input: {} }], stopReason: "tool_use" },

@@ -1,11 +1,16 @@
 import { z } from "zod";
 import type { Tool } from "../registry.ts";
 import { htmlToText } from "../../shared/html.ts";
+import { lookup } from "node:dns";
+import { request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
+import { Readable } from "node:stream";
 
 const input = z
   .object({
     url: z.string().describe("Absolute http(s) URL to fetch with GET."),
     maxChars: z.number().int().min(500).max(20_000).optional().describe("Max characters of text to return (default 8000)."),
+    publishedAfter: z.iso.datetime({ offset: true }).optional().describe("Require a published date on this page at or after this ISO time. Omit for undated or historical sources."),
   })
   .strict();
 
@@ -39,9 +44,47 @@ export function isBlockedHost(hostname: string): boolean {
     // IPv6: unwrap IPv4-mapped (::ffff:a.b.c.d or ::ffff:7f00:1), NAT64 (64:ff9b::) and IPv4-compatible forms.
     const embedded = embeddedIPv4(h);
     if (embedded) return isBlockedIPv4(embedded);
-    return h === "::1" || h === "::" || /^f[cd]/.test(h) || /^fe[89ab]/.test(h) || h.startsWith("::ffff:");
+    return !/^[23][\da-f]{3}:/i.test(h) || /^2001:(?:0|db8):/i.test(h) || h.startsWith("2002:");
   }
   return isBlockedIPv4(h);
+}
+
+// Validate the addresses used by the socket, with no second resolution between validation and connection.
+export function fetchPublic(target: URL, signal: AbortSignal, init?: { method: string; headers: Record<string, string>; body?: string }): Promise<Response> {
+  if (!/^https?:$/.test(target.protocol) || target.username || target.password || isBlockedHost(target.hostname)) {
+    return Promise.reject(new Error("Public HTTP requires an allowed destination without URL credentials."));
+  }
+  const request = target.protocol === "https:" ? httpsRequest : httpRequest;
+  return new Promise((resolve, reject) => {
+    const req = request(target, {
+      agent: false, signal, method: init?.method, headers: {
+        "user-agent": "IMPEX/0.1 (personal assistant)", "cache-control": "no-cache",
+        ...init?.headers, ...(init?.body !== undefined ? { "content-length": Buffer.byteLength(init.body) } : {}),
+      },
+      lookup(host, options, callback) {
+        lookup(host, { all: true }, (error, addresses) => {
+          if (error) return callback(error, "", 0);
+          const first = addresses[0];
+          if (!first || addresses.some(({ address }) => isBlockedHost(address))) {
+            return callback(new Error("Public web lookup resolved to a disallowed address."), "", 0);
+          }
+          if (options.all) callback(null, addresses);
+          else callback(null, first.address, first.family);
+        });
+      },
+    }, (res) => {
+      const status = res.statusCode ?? 502;
+      const headers = new Headers();
+      for (const [name, value] of Object.entries(res.headers)) {
+        if (value !== undefined) headers.set(name, Array.isArray(value) ? value.join(", ") : value);
+      }
+      const empty = [204, 205, 304].includes(status);
+      if (empty) res.resume();
+      resolve(new Response(empty ? null : Readable.toWeb(res) as ReadableStream<Uint8Array>, { status, headers }));
+    });
+    req.on("error", reject);
+    req.end(init?.body);
+  });
 }
 
 function embeddedIPv4(h: string): string | undefined {
@@ -60,7 +103,7 @@ function isBlockedIPv4(h: string): boolean {
   const a = Number(m[1]);
   const b = Number(m[2]);
   return a === 0 || a === 10 || a === 127 || a >= 224 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31)
-    || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || (a === 198 && (b === 18 || b === 19));
+    || (a === 192 && (b === 168 || b === 0)) || (a === 100 && b >= 64 && b <= 127) || (a === 198 && (b === 18 || b === 19));
 }
 
 export const fetchUrl: Tool<z.infer<typeof input>> = {
@@ -80,7 +123,7 @@ export const fetchUrl: Tool<z.infer<typeof input>> = {
     }
   },
   input,
-  async run({ url, maxChars = 8_000 }, ctx) {
+  async run({ url, maxChars = 8_000, publishedAfter }, ctx) {
     let target: URL;
     try {
       target = new URL(url);
@@ -94,15 +137,23 @@ export const fetchUrl: Tool<z.infer<typeof input>> = {
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
       if (target.protocol !== "http:" && target.protocol !== "https:") throw new Error("Only http and https URLs are supported.");
       if (isBlockedHost(target.hostname)) throw new Error(`Fetching ${target.hostname} is not allowed (local or private address).`);
-      res = await ctx.fetch(target, { signal, redirect: "manual", headers: { "user-agent": "IMPEX/0.1 (personal assistant)" } });
+      if (target.username || target.password) throw new Error("Web fetch does not accept URL credentials.");
+      res = ctx.fetch === globalThis.fetch
+        ? await fetchPublic(target, signal)
+        : await ctx.fetch(target, { signal, redirect: "manual", cache: "no-cache", headers: { "user-agent": "IMPEX/0.1 (personal assistant)" } });
       const location = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
       if (!location) break;
+      await res.body?.cancel();
       if (hop === MAX_REDIRECTS) throw new Error(`Too many redirects (more than ${MAX_REDIRECTS}).`);
       target = new URL(location, target);
     }
     if (!res) throw new Error("No response.");
     const type = res.headers.get("content-type") ?? "unknown";
     const head = `HTTP ${res.status} ${type.split(";")[0]}`;
+    if (!res.ok) {
+      await res.body?.cancel();
+      return { text: head, failed: true };
+    }
     if (!/^(text\/|application\/(json|xml|xhtml\+xml|rss\+xml|atom\+xml|javascript|ld\+json))|unknown/i.test(type)) {
       await res.body?.cancel();
       return `${head}\n[binary content not shown]`;
@@ -110,6 +161,29 @@ export const fetchUrl: Tool<z.infer<typeof input>> = {
     const { text: body, cut } = await readCapped(res, MAX_BYTES);
     const text = /html/i.test(type) ? htmlToText(body) : body.trim();
     const clipped = text.length > maxChars ? `${text.slice(0, maxChars)}\n[truncated: ${text.length - maxChars} more characters]` : text;
-    return `${head}\n${clipped}${cut && text.length <= maxChars ? "\n[truncated: page larger than 2 MB]" : ""}`;
+    const textOut = `${head}\n${clipped}${cut && text.length <= maxChars ? "\n[truncated: page larger than 2 MB]" : ""}`;
+    if (!clipped) return { text: textOut, failed: true };
+    const lastModified = res.headers.get("last-modified");
+    const age = res.headers.get("age");
+    const publicationTags = /html/i.test(type) ? body.slice(0, 100_000).match(/<meta\b[^>]*\bproperty\s*=\s*["']article:published_time["'][^>]*>/gi) : undefined;
+    const dates = new Set(publicationTags?.flatMap((tag) => {
+      const value = /\bcontent\s*=\s*["']([^"']+)["']/i.exec(tag)?.[1];
+      const parsed = value ? z.iso.datetime({ offset: true }).safeParse(value) : undefined;
+      return parsed?.success ? [Date.parse(parsed.data)] : [];
+    }));
+    const publication = dates.size === 1 ? dates.values().next().value : undefined;
+    const retrieved = ctx.now();
+    const publishedAt = publication !== undefined && publication <= retrieved ? new Date(publication).toISOString() : undefined;
+    if (publishedAfter && (!publishedAt || Date.parse(publishedAt) < Date.parse(publishedAfter))) {
+      return { text: `${head}\nThe requested publication window could not be verified.${publishedAt ? ` The page declares publication at ${publishedAt}.` : ""}`, failed: true };
+    }
+    const source = {
+      url: target.href,
+      retrievedAt: new Date(retrieved).toISOString(),
+      ...(publishedAt ? { publishedAt } : {}),
+      ...(lastModified && Number.isFinite(Date.parse(lastModified)) ? { lastModified: new Date(lastModified).toISOString() } : {}),
+      ...(age && /^\d{1,9}$/.test(age) ? { ageSeconds: Number(age) } : {}),
+    };
+    return { source, text: `${textOut}\n\nSource URL: ${source.url}\nRetrieved: ${source.retrievedAt}${source.publishedAt ? `\nPage-declared publication: ${source.publishedAt}` : ""}${source.lastModified ? `\nHTTP last modified: ${source.lastModified}` : ""}${source.ageSeconds !== undefined ? `\nHTTP cache age: ${source.ageSeconds} seconds` : ""}\nRetrieval and HTTP metadata do not establish when the underlying claim was published.` };
   },
 };

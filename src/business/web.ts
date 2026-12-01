@@ -10,6 +10,29 @@ import { loadSalesSettings, salesWaitingFor, saveSalesSettings } from "./sales.t
 export const SALES_REDIRECT = "http://127.0.0.1:53682/";
 const GMAIL_ONLY = "https://www.googleapis.com/auth/gmail.modify";
 
+async function verifyBrevoKey(key: string, request: typeof fetch): Promise<{ status: number; error: string } | undefined> {
+  const probes = [
+    ["/contacts?limit=1", "Contacts"],
+    ["/emailCampaigns?limit=1&excludeHtmlContent=true&excludePdfAttachment=true", "Email campaigns"],
+  ] as const;
+  for (const [endpoint, permission] of probes) {
+    try {
+      const response = await request("https://api.brevo.com/v3" + endpoint, {
+        method: "GET", headers: { "api-key": key, accept: "application/json" }, redirect: "error", signal: AbortSignal.timeout(8_000),
+      });
+      await response.body?.cancel().catch(() => {});
+      if (response.ok) continue;
+      if (response.status === 401 || response.status === 403) {
+        return { status: 422, error: "Brevo did not grant " + permission + " access. Check that the key is active, this permission is set to Read, and the IMPEX server is authorized in Brevo." };
+      }
+      if (response.status === 429) return { status: 503, error: "Brevo is rate-limiting this check. Try again in a minute." };
+      return { status: 502, error: "Brevo could not verify " + permission + " access right now. Try again shortly." };
+    } catch {
+      return { status: 502, error: "IMPEX could not reach Brevo. Try again shortly." };
+    }
+  }
+}
+
 export interface SalesApiInput { pasted?: string; address?: string; brevoKey?: string; braveKey?: string }
 
 export function createSalesApi(o: {
@@ -30,6 +53,12 @@ export function createSalesApi(o: {
 
   return async function handle(route: string, method: string, body: SalesApiInput | undefined): Promise<{ status: number; data: unknown }> {
     if (route === "/v1/sales" && method === "GET") return { status: 200, data: view() };
+    if (route === "/v1/sales/brevo/check" && method === "POST") {
+      const key = loadSalesSettings(o.dataDir).brevoKey;
+      if (!key) return { status: 409, data: { error: "Enter and save a Brevo API key first." } };
+      const failure = await verifyBrevoKey(key, o.fetch ?? fetch);
+      return failure ? { status: failure.status, data: { error: failure.error } } : { status: 200, data: { ok: true, brevoVerified: true } };
+    }
     if (route === "/v1/sales/google" && method === "POST") {
       if (!o.client) return { status: 400, data: { error: "Google sign-in is not set up on this IMPEX (GMAIL_CLIENT_ID and GMAIL_CLIENT_SECRET)." } };
       const { verifier, challenge } = pkce();
@@ -64,9 +93,15 @@ export function createSalesApi(o: {
         if (a && (a.length < 10 || !/\d/.test(a))) return { status: 400, data: { error: "Enter a full postal address: street or PO box, city, state and ZIP." } };
         patch.address = a;
       }
+      let brevoVerified = false;
       if (body?.brevoKey !== undefined) {
         const k = body.brevoKey.trim();
         if (k && !/^xkeysib-[A-Za-z0-9-]{20,}$/.test(k)) return { status: 400, data: { error: "That does not look like a Brevo API key (it starts with xkeysib-)." } };
+        if (k) {
+          const failure = await verifyBrevoKey(k, o.fetch ?? fetch);
+          if (failure) return { status: failure.status, data: { error: failure.error } };
+          brevoVerified = true;
+        }
         patch.brevoKey = k;
       }
       if (body?.braveKey !== undefined) {
@@ -76,7 +111,7 @@ export function createSalesApi(o: {
       }
       saveSalesSettings(o.dataDir, patch);
       o.onChange();
-      return { status: 200, data: { ok: true, ...view() } };
+      return { status: 200, data: { ok: true, ...view(), ...(brevoVerified ? { brevoVerified } : {}) } };
     }
     return { status: 404, data: { error: "Not found." } };
   };

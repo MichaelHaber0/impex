@@ -317,7 +317,7 @@ The `Dockerfile` runs `npm run agent` on any container host (Railway, Fly.io, a 
 - **Delegates research.** For broad reading it can hand a piece to a sub-agent with a fresh context and get back a short report.
 - **Remembers.** "Remember that I prefer short answers" is kept across sessions (`/memory`). Every conversation is saved (`/sessions`, `/resume`).
 - **Schedules.** "Every morning at 8, summarize the tech news." You approve each new schedule; results arrive on Telegram, else by email, else in the IMPEX window, while the agent is running.
-- **Autonomy level.** `IMPEX_AUTONOMY=ask` confirms before actions (default), `auto` acts without asking unless the task read web or email content, `full` never asks. The start-up line and `/tools` show the level.
+- **Autonomy level.** `IMPEX_AUTONOMY=ask` confirms before actions by default. Both `auto` and `full` grant standing permission for ordinary tasks, with approval still required for writes and sensitive tool calls after reading third-party content. The start-up line and `/tools` show the active level.
 - **Asks before acting** (at `ask`). Sending or drafting email, creating a schedule, and MCP tools that change something ask first: `Allow? [y/N]` in the CLI, "Reply yes or no" on Telegram and email. Only a clear yes approves; silence for 10 minutes declines. One-shot mode and the HTTP API cannot ask, so there such actions are refused.
 - **Distrusts what it reads.** After reading web pages, email or MCP output, a task loses its standing permissions and risky inputs ask first, so text planted in a page cannot act for you.
 - **Learns from failures.** A tool that keeps failing in the same place becomes a note for next time (`/lessons`).
@@ -348,7 +348,7 @@ For another service, ask IMPEX to connect by name or provide its hosted MCP endp
 
 **Windows notes:** use `npm start --silent -- "..."` to hide npm's own error banner. In Git Bash, a leading `/` in an argument is rewritten into a path; use `//tools` there (PowerShell is fine).
 
-Development: `npm test` (offline, free), `npm run eval` (real tasks against the real model, checked automatically; add a case when IMPEX gets something wrong), `npm run test:live` (real APIs; skips what has no key), `npm run typecheck`. Decisions: `docs/decisions/`.
+Development commands include `npm test`, `npm run typecheck`, `npm run eval:engineering` and `npm run eval:sales`. To authorize a Groq evaluation, run `npm run eval -- --live-groq` with an optional case filter. `npm run test:live` uses real APIs. See `docs/decisions/` for architecture decisions and `docs/hermes-agent.md` for the local Hermes command.
 
 ## 6b. Models, code and itself (ADR-0028 to 0030)
 

@@ -1,0 +1,11 @@
+{
+  "name": "IMPEX",
+  "short_name": "IMPEX",
+  "id": "/",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#151515",
+  "theme_color": "#151515",
+  "icons": [{ "src": "/icon.png?v=mascot-fit", "sizes": "512x512", "type": "image/png" }]
+}

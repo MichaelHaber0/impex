@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
-  addLeads, bouncedAddress, checkBody, controlFile, dailyCap, emptyState, extractEmails, fallbackBody, followUpBody, footer, inSendWindow, isBounce,
+  addLeads, bouncedAddress, checkBody, controlFile, dailyCap, emptyState, extractEmails, fallbackBody, followUpBody, footer, inSendWindow, isBounce, isSalesSendDay,
   isSuppressed, loadSales, nextAction, nextQuery, nyTime, parseTriage, pickVariant, saveSales, suppress, tooManyBounces, weeklyReport, type Lead,
 } from "../../src/business/sales.ts";
 import { createSalesEngine } from "../../src/business/engine.ts";
@@ -29,11 +29,17 @@ test("leads: one per address and per company domain; suppressed addresses and do
   assert.equal(addLeads(st, [{ ...base, email: "x@shop.com", domain: "shop.com" }, { ...base, email: "not-an-email", domain: "z.com" }], THU_10AM), 0);
 });
 
-test("hours and limits: weekdays 9 to 4 New York time; 10 a day the first week, 5 more each week, capped", () => {
+test("hours and limits: Sunday through Friday 9 to 4 New York time; 10 a day the first week, 5 more each week, capped", () => {
   assert.deepEqual(nyTime(THU_10AM), { day: 4, hour: 10, date: "2026-11-19" });
   assert.ok(inSendWindow(THU_10AM));
   assert.ok(!inSendWindow(Date.parse("2026-11-19T21:00:00Z"))); // 16:00
   assert.ok(!inSendWindow(Date.parse("2026-11-21T15:00:00Z"))); // Saturday
+  assert.ok(inSendWindow(Date.parse("2026-11-22T14:00:00Z"))); // Sunday 09:00 EST
+  assert.ok(inSendWindow(Date.parse("2026-07-05T13:00:00Z"))); // Sunday 09:00 EDT
+  assert.ok(isSalesSendDay(Date.parse("2026-11-21T04:59:59.999Z"))); // Friday 23:59 EST
+  assert.ok(!isSalesSendDay(Date.parse("2026-11-21T05:00:00.000Z"))); // Saturday midnight EST
+  assert.ok(!isSalesSendDay(Date.parse("2026-07-05T03:59:59.999Z"))); // Saturday 23:59 EDT
+  assert.ok(isSalesSendDay(Date.parse("2026-07-05T04:00:00.000Z"))); // Sunday midnight EDT
   const st = emptyState(THU_10AM);
   assert.equal(dailyCap(st, THU_10AM, 25), 10);
   assert.equal(dailyCap(st, THU_10AM + 15 * DAY, 25), 20);
@@ -202,6 +208,70 @@ test("engine: replies — no thanks ends it, bounces suppress, simple questions 
   assert.equal(await e.checkReplies(), 0); // each message is handled once
 });
 
+test("engine holds Saturday prospecting emails and customer replies, records opt-outs, then sends Sunday", async () => {
+  const file = tmpFile();
+  const st = emptyState(THU_10AM);
+  st.leads.push(lead({ status: "sent", threadId: "question" }), lead({ email: "opt@example.com", domain: "example.com", status: "sent", threadId: "opt" }),
+    lead({ email: "new@linen.example", domain: "linen.example" }));
+  saveSales(file, st);
+  const gmail = fakeGmail([
+    { id: "question", threadId: "question", from: st.leads[0]!.email, subject: "Re: x", text: "How many sets in each case?" },
+    { id: "opt-out", threadId: "opt", from: "opt@example.com", subject: "Re: x", text: "Please remove me." },
+  ]);
+  let now = Date.parse("2026-11-21T15:00:00Z");
+  const e = createSalesEngine({
+    file, gmail: gmail as any, address: "123 Main St, Elizabeth, NJ 07201", maxPerDay: 25, waitingFor: [], now: () => now,
+    log: () => {}, fetch: async () => new Response(""), notify: async () => assert.fail("No outreach notification was expected"),
+    complete: async (_system, input) => input.includes("Please remove me.") ? JSON.stringify({ items: [{ kind: "stop" }] }) :
+      JSON.stringify({ items: [{ kind: "question", answer: "Hi, each case of our bamboo 6-piece sheet sets holds 12 sets and you can order online at saunderswholesale.com/products." }] }),
+  });
+  assert.equal(await e.sendNext(), "outside hours");
+  assert.equal(await e.checkReplies(), 1);
+  assert.equal(gmail.sent.length, 0);
+  assert.deepEqual(loadSales(file, now).processed, ["opt-out"]);
+  assert.ok(isSuppressed(loadSales(file, now), "opt@example.com"));
+  now += DAY;
+  assert.equal(await e.checkReplies(), 1);
+  assert.equal(await e.checkReplies(), 0);
+  assert.equal(await e.sendNext(), "sent first");
+  assert.equal(gmail.sent.length, 2);
+});
+
+test("bounce recovery honors the last delivery failure, rechecks addresses, caps sends and holds again on a new bounce", async () => {
+  const file = tmpFile();
+  const friday = Date.parse("2026-11-20T20:00:00Z");
+  const st = emptyState(friday - 9 * DAY);
+  st.leads = Array.from({ length: 20 }, (_unused, i) => lead({ email: "owner@recent" + i + ".example", domain: "recent" + i + ".example",
+    foundAt: new Date(friday - DAY).toISOString(), sentAt: new Date(friday - DAY + i * 1000).toISOString(),
+    status: i < 5 ? "bounced" : "answered", ...(i < 5 ? { repliedAt: new Date(friday - i * 1800000).toISOString() } : {}) }));
+  st.leads.push(...Array.from({ length: 6 }, (_unused, i) => lead({ email: "owner@new" + i + ".example", domain: "new" + i + ".example" })));
+  saveSales(file, st);
+  const gmail = fakeGmail();
+  let now = Date.parse("2026-11-22T14:00:00Z");
+  const e = createSalesEngine({ file, gmail: gmail as any, address: "123 Main St, Elizabeth, NJ 07201", maxPerDay: 25, waitingFor: [],
+    now: () => now, log: () => {}, fetch: async () => assert.fail("No real requests were expected"), notify: async () => {}, complete: async () => "",
+    verifyRecoveryContact: async (candidate) => candidate.domain !== "new0.example",
+  });
+  assert.equal(await e.sendNext(), "bounces");
+  const resumeAt = friday + 2 * DAY;
+  assert.equal(JSON.parse(fs.readFileSync(controlFile(file), "utf8")).paused.until, new Date(resumeAt).toISOString());
+  now = resumeAt - 1;
+  assert.equal(await e.sendNext(), "paused");
+  assert.equal(gmail.sent.length, 0);
+  now = resumeAt;
+  assert.equal(await e.sendNext(), "contact verification failed");
+  for (let i = 0; i < 3; i++) assert.equal(await e.sendNext(), "sent first");
+  assert.equal(await e.sendNext(), "daily cap");
+  assert.equal(gmail.sent.length, 3);
+  const after = loadSales(file, now);
+  const bounced = after.leads.find((item) => item.domain === "new1.example")!;
+  bounced.status = "bounced";
+  bounced.repliedAt = new Date(++now).toISOString();
+  saveSales(file, after);
+  assert.equal(await e.sendNext(), "bounces");
+  assert.equal(gmail.sent.length, 3);
+});
+
 test("engine: finds independent stores near the next city on OpenStreetMap, reads their sites, keeps what the model calls a fit", async () => {
   const file = tmpFile();
   const osm = {
@@ -284,7 +354,17 @@ test("setup page API: Michael connects the Saunders Gmail by pasting the 127.0.0
   const { loadSalesSettings } = await import("../../src/business/sales.ts");
   const dir = path.dirname(path.dirname(tmpFile()));
   let changes = 0;
-  const fetchStub = (async (u: string | URL) => {
+  const brevoCalls: string[] = [];
+  const fetchStub = (async (u: string | URL, options?: RequestInit) => {
+    const url = new URL(u);
+    if (url.hostname === "api.brevo.com") {
+      assert.equal(options?.method, "GET");
+      assert.equal(options?.redirect, "error");
+      const key = new Headers(options?.headers).get("api-key");
+      brevoCalls.push(url.pathname);
+      if (key?.startsWith("xkeysib-b") && url.pathname === "/v3/emailCampaigns") return Response.json({ message: key }, { status: 403 });
+      return Response.json({ count: 0 });
+    }
     if (String(u).includes("oauth2.googleapis.com/token")) return Response.json(String(u) && { refresh_token: "r-1", access_token: "a-1", expires_in: 3600 });
     if (String(u).includes("/profile")) return Response.json({ emailAddress: "saunderswholesalesales@gmail.com" });
     return new Response("{}", { status: 404 });
@@ -306,8 +386,20 @@ test("setup page API: Michael connects the Saunders Gmail by pasting the 127.0.0
   assert.equal((await api("/v1/sales/google/finish", "POST", { pasted: `http://127.0.0.1:53682/?state=${auth.searchParams.get("state")}&code=c` })).status, 400); // used once
   assert.equal((await api("/v1/sales/settings", "POST", { address: "Elizabeth" })).status, 400);
   assert.equal((await api("/v1/sales/settings", "POST", { brevoKey: "password123" })).status, 400);
+  assert.equal((await api("/v1/sales/brevo/check", "POST", {})).status, 409);
   const saved = await api("/v1/sales/settings", "POST", { address: "PO Box 12, Elizabeth, NJ 07201", brevoKey: `xkeysib-${"a".repeat(64)}-abc` });
+  assert.equal(saved.status, 200);
   assert.deepEqual((saved.data as { waitingFor: string[] }).waitingFor, []);
+  assert.equal((saved.data as { brevoVerified: boolean }).brevoVerified, true);
+  assert.deepEqual(brevoCalls, ["/v3/contacts", "/v3/emailCampaigns"]);
+  const valid = loadSalesSettings(dir, {}).brevoKey;
+  const rejected = "xkeysib-" + "b".repeat(45);
+  const failed = await api("/v1/sales/settings", "POST", { brevoKey: rejected });
+  assert.equal(failed.status, 422);
+  assert.match(JSON.stringify(failed.data), /Email campaigns access/);
+  assert.ok(!JSON.stringify(failed.data).includes(rejected));
+  assert.equal(loadSalesSettings(dir, {}).brevoKey, valid);
+  assert.equal((await api("/v1/sales/brevo/check", "POST", {})).status, 200);
   assert.equal(changes, 2);
   if (process.platform !== "win32") assert.equal(fs.statSync(path.join(dir, "business", "settings.json")).mode & 0o777, 0o600);
 });

@@ -30,6 +30,31 @@ test("messages require the bearer token", async (t) => {
   assert.equal(res.status, 401);
 });
 
+test("verified file is attached to chat, stays in history, and requires its server's credential", async (t) => {
+  const { base, post } = await server({ gemini: [
+    { reply: "", stopReason: "tool_use", toolCalls: [
+      { id: "artifact", name: "create_artifact", input: { name: "fictional.csv", format: "csv", rows: [["Name", "Value"], ["Fictional", "=1+1"]] } },
+    ] },
+    { reply: "Here is the export." },
+  ] }, t);
+  const headers = { authorization: `Bearer ${TOKEN}` };
+  const sent = await post({ text: "Create a fictional CSV and attach it." });
+  assert.equal(sent.status, 200);
+  const body = await sent.json() as { session: string; reply: { text: string } };
+  const route = /\/v1\/artifacts\/[a-f0-9-]{36}/.exec(body.reply.text)?.[0];
+  assert.ok(route);
+  const history = await fetch(base + "/v1/sessions/" + body.session, { headers }).then((r) => r.text());
+  assert.ok(history.includes(route));
+  assert.equal((await fetch(base + route)).status, 401);
+  assert.equal((await fetch(base + route, { headers: { authorization: "Bearer wrong" } })).status, 401);
+  const download = await fetch(base + route, { headers });
+  assert.equal(download.status, 200);
+  assert.equal(download.headers.get("content-type"), "text/csv; charset=utf-8");
+  assert.equal(download.headers.get("content-disposition"), 'attachment; filename="fictional.csv"');
+  assert.equal(download.headers.get("cache-control"), "private, no-store");
+  assert.equal(await download.text(), "\"Name\",\"Value\"\r\n\"Fictional\",\"'=1+1\"\r\n");
+});
+
 test("a message gets a reply and a session id; the next message continues it", async (t) => {
   const { post, gemini } = await server({ gemini: [{ reply: "hello" }, { reply: "again" }] }, t);
   const first = await post({ text: "hi" });

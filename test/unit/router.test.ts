@@ -15,7 +15,7 @@ import type { ModelRequest } from "../../src/models/types.ts";
 const opus = findModel("anthropic", "claude-opus-5-5")!;
 const groqModel = findModel("groq", "openai/gpt-oss-120b")!;
 
-function setup(scripts: { anthropic?: FakeStep[]; groq?: FakeStep[] }, opts: { timeoutMs?: number; dailyBudgetUsd?: number } = {}) {
+function setup(scripts: { anthropic?: FakeStep[]; groq?: FakeStep[] }, opts: { timeoutMs?: number; dailyBudgetUsd?: number; maxRateLimitWaitMs?: number } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-router-"));
   const clock = { t: new Date(2026, 10, 9, 12).getTime() };
   const now = () => clock.t;
@@ -28,6 +28,7 @@ function setup(scripts: { anthropic?: FakeStep[]; groq?: FakeStep[] }, opts: { t
     candidates: [opus, groqModel], registry, usage, logger, now,
     timeoutMs: opts.timeoutMs ?? 1000,
     dailyBudgetUsd: opts.dailyBudgetUsd ?? 5,
+    ...(opts.maxRateLimitWaitMs !== undefined ? { maxRateLimitWaitMs: opts.maxRateLimitWaitMs } : {}),
   });
   return { router, anthropic, groq, clock, usage, logFile: path.join(dir, "log.jsonl") };
 }
@@ -165,6 +166,15 @@ test("budget reached -> BUDGET before any adapter call", async () => {
   assert.equal(anthropic?.calls.length, 1);
 });
 
+test("a zero budget disables paid retries and provider-side fallback", async () => {
+  const { router, groq, anthropic } = setup({
+    anthropic: [{ reply: "paid" }], groq: [{ fail: { status: 401 } }],
+  }, { dailyBudgetUsd: 0 });
+  await assert.rejects(router.complete(req()), ModelError);
+  assert.equal(groq?.calls[0]?.model.serverFallback, false);
+  assert.equal(anthropic?.calls.length, 0);
+});
+
 test("maxTokens clamped to the model's max output", async () => {
   const { router, anthropic } = setup({ anthropic: [{ reply: "a" }] });
   await router.complete(req({ maxTokens: 500_000 }));
@@ -291,6 +301,32 @@ test("rate limited everywhere with a short Retry-After: wait, then retry", async
 test("a Retry-After longer than the max wait fails fast", async () => {
   const { router, slept } = waitSetup([{ fail: { status: 429, retryAfterMs: 120_000 } }, { reply: "never" }], 30_000);
   await assert.rejects(router.complete(req()), (e) => e instanceof ModelError && e.kind === "ALL_PROVIDERS_FAILED");
+  assert.deepEqual(slept, []);
+});
+
+test("a request can shorten the configured quota wait", async () => {
+  const { router, slept } = waitSetup([{ fail: { status: 429, retryAfterMs: 60_000 } }], 900_000);
+  await assert.rejects(router.complete(req({ maxRateLimitWaitMs: 5_000 })), (e) => e instanceof ModelError && e.kind === "ALL_PROVIDERS_FAILED" && e.retryAfterMs === 60_000);
+  assert.deepEqual(slept, []);
+});
+
+test("no-wait routing skips a model with a 60-second Retry-After and uses the next provider", async () => {
+  const { router, anthropic } = setup({
+    anthropic: [{ fail: { status: 429, retryAfterMs: 60_000 } }],
+    groq: [{ reply: "fallback" }],
+  }, { maxRateLimitWaitMs: 0 });
+  const waits: number[] = [];
+  const result = await router.complete(req({ onWait: (_provider, ms) => waits.push(ms) }));
+  assert.equal(result.provider, "groq");
+  assert.equal(anthropic?.calls.length, 1);
+  assert.deepEqual(waits, []);
+});
+
+test("no-wait routing reports quota exhaustion without sleeping when all models are limited", async () => {
+  const { router, groq, slept } = waitSetup([{ fail: { status: 429, retryAfterMs: 60_000 } }], 0);
+  const error = await rejection(router.complete(req()));
+  assert.equal(error.retryAfterMs, 60_000);
+  assert.equal(groq.calls.length, 1);
   assert.deepEqual(slept, []);
 });
 

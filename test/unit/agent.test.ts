@@ -14,6 +14,9 @@ import { findModel } from "../../src/models/catalog.ts";
 import { FakeProvider, type FakeStep } from "../../src/models/providers/fake.ts";
 import { ModelError } from "../../src/models/errors.ts";
 import type { ChatMessage } from "../../src/models/types.ts";
+import { calculate } from "../../src/tools/builtin/calculate.ts";
+import { fetchUrl } from "../../src/tools/builtin/fetch-url.ts";
+import { getDatetime } from "../../src/tools/builtin/datetime.ts";
 
 const opus = findModel("anthropic", "claude-opus-5-5")!;
 const groqModel = findModel("groq", "openai/gpt-oss-120b")!;
@@ -86,7 +89,7 @@ test("without an approval channel, consequential tools are denied and the model 
 test("step limit auto-continues, then stops with status 'limit' after the extensions are used up", async () => {
   const loop: FakeStep = { reply: "", stopReason: "tool_use", toolCalls: [call("t", "lookup", { q: "again" })] };
   const budget = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24];
-  const { opts } = setup({ anthropic: budget.map((n) => loop) }, { limits: { maxSteps: 2, maxTimeMs: 10_000, maxCostUsd: 1 } });
+  const { opts } = setup({ anthropic: budget.map((n) => loop) }, { limits: { maxSteps: 2, maxTimeMs: 0, maxCostUsd: 1 } });
   const r = await runTask(opts, history, "loop forever");
   assert.equal(r.record.status, "limit");
   assert.equal(r.record.modelCalls, 2 * (AUTO_CONTINUE_MAX + 1) + 1); // + the final report call (it came back empty here)
@@ -413,7 +416,7 @@ test("no nudge when no model call is left: the answer stands with a 'plan not fi
   }, { limits: { maxSteps: 2, maxTimeMs: 10_000, maxCostUsd: 1 } });
   const r = await runTask(opts, history, "x");
   assert.equal(r.text, "Draft");
-  assert.equal(r.record.status, "done");
+  assert.equal(r.record.status, "incomplete");
   assert.equal(anthropic.calls.length, 2);
   assert.deepEqual(r.notices, ["Plan not finished: step 1 (pending)."]);
 });
@@ -449,7 +452,7 @@ test("a model failure while verifying returns the earlier answer; history keeps 
   });
   const r = await runTask(opts, history, "x");
   assert.equal(r.text, "Draft answer");
-  assert.equal(r.record.status, "done");
+  assert.equal(r.record.status, "incomplete");
   assert.ok(r.notices.some((n) => /^Verification step failed/.test(n)));
   assert.deepEqual(r.messages.map((m) => m.role), ["user", "assistant", "tool", "assistant"]);
 });
@@ -475,12 +478,160 @@ test("an empty reply after the nudge keeps the earlier answer and drops the nudg
 
 test("a finished plan needs no nudge", async () => {
   const { opts, anthropic } = setup({
-    anthropic: [planTurn("p1", [planStep("A", "skipped", "not needed")]), { reply: "Answer" }],
+    anthropic: [planTurn("p1", [planStep("A", "done", "Result checked")]), { reply: "Answer" }],
   });
   const r = await runTask(opts, history, "x");
   assert.equal(r.text, "Answer");
   assert.equal(anthropic.calls.length, 2);
   assert.deepEqual(r.notices, []);
+});
+
+test("a failed requirement cannot disappear from the plan or be recorded as completed", async () => {
+  const { opts, anthropic } = setup({ anthropic: [
+    planTurn("p1", [planStep("Write report", "done", "Report in reply"), planStep("Check figures", "failed", "No data")]),
+    planTurn("p2", [planStep("Write report", "done", "Report in reply")]),
+    { reply: "Here is the draft." },
+  ] });
+  const result = await runTask(opts, [], "Write and check a report");
+  assert.equal(result.record.status, "incomplete");
+  assert.equal(result.record.plan?.steps[1]?.status, "failed");
+  assert.match(anthropic.calls[2]!.messages.at(-1)!.text, /Keep every existing plan step/);
+});
+
+test("a checklist is tracked even if the model never writes a plan", async () => {
+  const { opts } = setup({ anthropic: [{ reply: "Here is a draft." }, { reply: "Done." }] });
+  const result = await runTask(opts, [], "Prepare the packet.\n\n1. Draft the cover letter.\n2. Verify the totals.");
+  assert.equal(result.record.status, "incomplete");
+  assert.deepEqual(result.record.plan?.steps?.map(({ title, status }) => [title, status]), [
+    ["1. Draft the cover letter.", "pending"], ["2. Verify the totals.", "pending"],
+  ]);
+});
+
+test("an unrelated successful write cannot substantiate a repeated email claim", async () => {
+  const save: Tool = { name: "remember", description: "Record a preference", risk: "reversible", input: z.object({}), run: async () => "Preference recorded" };
+  const { opts } = setup({ anthropic: [
+    { reply: "", stopReason: "tool_use", toolCalls: [call("note", "remember", {})] },
+    { reply: "I sent an email to Palmer." },
+    { reply: "OK" },
+  ] }, { tools: createToolRegistry([save]), grants: new Set(["remember"]) });
+  const result = await runTask(opts, [], "Record a preference and email Palmer");
+  assert.equal(result.record.status, "incomplete");
+  assert.match(result.text, /no matching successful tool result/);
+  assert.doesNotMatch(result.text, /I sent/);
+  assert.ok(result.messages.filter((message) => !message.internal).every((message) => !message.text.includes("I sent")));
+});
+
+test("a contradicted scalar answer is repaired from its calculator result", async () => {
+  const { opts, anthropic } = setup({ anthropic: [
+    { reply: "", stopReason: "tool_use", toolCalls: [call("math", "calculate", { expression: "17*38" })] },
+    { reply: "648" },
+    { reply: "646" },
+  ] }, { tools: createToolRegistry([calculate]) });
+  const result = await runTask(opts, [], "Give the number only for 17 times 38");
+  assert.equal(result.text, "646");
+  assert.match(anthropic.calls[2]!.messages.at(-1)!.text, /disagrees with the calculator/);
+});
+
+test("a plain clock question reads the system clock first and checks the returned weekday", async () => {
+  const clock = { ...getDatetime, run: (_: unknown, ctx: Parameters<typeof getDatetime.run>[1]) => getDatetime.run({ timezone: "UTC" }, ctx) };
+  const now = () => Date.parse("2025-07-12T02:34:00Z");
+  const { opts, anthropic } = setup({ anthropic: [{ reply: "Friday." }, { reply: "Saturday." }] }, {
+    now,
+    tools: createToolRegistry([clock]),
+  });
+  const result = await runTask(opts, [], "What day is it today?");
+  assert.equal(result.text, "Saturday.");
+  assert.equal(result.record.steps[0]?.tool, "get_datetime");
+  assert.equal(result.record.steps[0]?.ok, true);
+  assert.match(anthropic.calls[0]!.messages.at(-1)!.text, /2025-07-12T02:34/);
+  assert.match(anthropic.calls[1]!.messages.at(-1)!.text, /weekday shown by the system clock/);
+});
+
+test("an invented citation is blocked and a separate review sees only fetched evidence", async () => {
+  const fixture = "https://standards.example/notice";
+  const { opts, anthropic } = setup({ anthropic: [
+    { reply: "", stopReason: "tool_use", toolCalls: [call("source", "fetch_url", { url: fixture })] },
+    { reply: "The rule changed. See https://standards.example/invented" },
+    { reply: "The notice says the rule changed, but gives no effective date. " + fixture },
+    { reply: "PASS" },
+  ] }, {
+    tools: createToolRegistry([fetchUrl]),
+    fetch: async () => new Response("The rule changed. The effective date will be announced separately."),
+  });
+  const result = await runTask(opts, [], "Fact-check the fictional rule change");
+  assert.equal(result.record.status, "done");
+  assert.equal(result.record.steps[0]?.source?.url, fixture);
+  assert.doesNotMatch(result.text, /invented/);
+  assert.match(anthropic.calls[2]!.messages.at(-1)!.text, /without a successful source fetch/);
+  assert.equal(anthropic.calls[3]!.tools, undefined);
+  assert.equal(anthropic.calls[3]!.messages.length, 1);
+  assert.match(anthropic.calls[3]!.messages[0]!.text, /effective date will be announced/);
+});
+
+test("a failed independent review withholds a contradicted answer", async () => {
+  const { opts } = setup({ anthropic: [
+    { reply: "", stopReason: "tool_use", toolCalls: [call("one", "fetch_url", { url: "https://board.example/notice" }), call("two", "fetch_url", { url: "https://registry.example/notice" })] },
+    { reply: "Both sources confirm the vote passed." },
+    { reply: "FAIL" },
+  ] }, {
+    tools: createToolRegistry([fetchUrl]),
+    fetch: async (url) => new Response(String(url).includes("board") ? "Vote passed." : "Vote failed."),
+  });
+  const result = await runTask(opts, [], "Cross-check the conflicting notices");
+  assert.equal(result.record.status, "incomplete");
+  assert.match(result.text, /separate source review could not confirm/);
+  assert.doesNotMatch(result.text, /vote passed/);
+});
+
+test("a failed follow-up never releases an unsourced fact-check draft", async () => {
+  const { opts } = setup({ anthropic: [
+    { reply: "Verified: the notice takes effect next month." },
+    { fail: { status: 400 } },
+  ] });
+  const result = await runTask(opts, [], "Fact-check the effective date");
+  assert.equal(result.record.status, "incomplete");
+  assert.match(result.text, /needs successfully retrieved source evidence/);
+  assert.doesNotMatch(result.text, /next month/);
+  assert.equal(result.messages.at(-1)?.text, result.text);
+});
+
+test("latest release requests need retrieved sources while installed-version checks stay local", async () => {
+  const { opts } = setup({ anthropic: [
+    { reply: "The latest release is 9.1." },
+    { reply: "OK" },
+    { reply: "The locally installed version is 8.1." },
+  ] });
+  const current = await runTask(opts, [], "What is the latest release of this compiler?");
+  const local = await runTask(opts, [], "What is the latest version installed on this machine?");
+  assert.equal(current.record.status, "incomplete");
+  assert.doesNotMatch(current.text, /9\.1/);
+  assert.equal(local.record.status, "done");
+  assert.match(local.text, /8\.1/);
+});
+
+test("an invented claim of searching the web is withheld without an invocation", async () => {
+  const { opts } = setup({ anthropic: [{ reply: "I searched the web and found the notice." }, { reply: "OK" }] });
+  const result = await runTask(opts, [], "Look up the notice");
+  assert.equal(result.record.status, "incomplete");
+  assert.match(result.text, /without a web search result/);
+  assert.doesNotMatch(result.text, /I searched/);
+});
+
+test("a write with an ambiguous outcome is never replayed within the task", async () => {
+  let runs = 0;
+  const send: Tool = {
+    ...sendEmail, noReplay: true, input: z.object({ to: z.string(), text: z.string() }).strict(),
+    run: async () => { runs++; throw new Error("Connection ended after sending the request"); },
+  };
+  const { opts } = setup({ anthropic: [
+    { reply: "", stopReason: "tool_use", toolCalls: [call("first", send.name, { to: "palmer@example.test", text: "Hello" })] },
+    { reply: "", stopReason: "tool_use", toolCalls: [call("second", send.name, { text: "Hello", to: "palmer@example.test" })] },
+    { reply: "The email outcome is unconfirmed." },
+  ] }, { tools: createToolRegistry([send]), approve: async () => true });
+  const result = await runTask(opts, [], "Email Palmer once");
+  assert.equal(runs, 1);
+  assert.equal(result.record.status, "incomplete");
+  assert.match(result.record.steps[1]!.output, /Verify the external state/);
 });
 
 test("noticesFor: a provider that recovered after a wait or retry is not reported as unavailable", async () => {

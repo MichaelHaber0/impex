@@ -14,6 +14,8 @@ export interface Tool<I = unknown> {
   name: string;
   description: string;
   risk: Risk;
+  /** Repeating an attempted side effect may duplicate it if its response was lost. */
+  noReplay?: boolean;
   /** Tools in a group are not sent to the model until it asks for the group with load_tools (ADR-0019). */
   group?: string;
   input: z.ZodType<I>;
@@ -39,6 +41,8 @@ export interface Tool<I = unknown> {
 export interface ToolOutput {
   text: string;
   urls?: string[];
+  source?: { url: string; retrievedAt: string; publishedAt?: string; lastModified?: string; ageSeconds?: number };
+  artifact?: { name: string; path: string };
   /** Pictures for the model to look at (a screenshot). Dropped, with a note, for models that cannot see. */
   images?: ImagePart[];
   /** The tool ran but what it was asked to do did not happen (a command's non-zero exit, failing checks, a PC that
@@ -50,6 +54,8 @@ export interface ToolResult {
   text: string;
   isError: boolean;
   urls?: string[];
+  source?: ToolOutput["source"];
+  artifact?: ToolOutput["artifact"];
   images?: ImagePart[];
 }
 
@@ -287,7 +293,7 @@ export function createToolRegistry(tools: Tool<any>[]): ToolRegistry {
       try {
         const out = await tool.run(parsed.data, ctx);
         if (typeof out === "string") return { text: noted(truncate(out)), isError: false };
-        return { text: noted(truncate(out.text)), isError: out.failed === true, ...(out.urls ? { urls: out.urls } : {}), ...(out.images?.length ? { images: out.images } : {}) };
+        return { text: noted(truncate(out.text)), isError: out.failed === true, ...(out.urls ? { urls: out.urls } : {}), ...(out.source ? { source: out.source } : {}), ...(out.artifact ? { artifact: out.artifact } : {}), ...(out.images?.length ? { images: out.images } : {}) };
       } catch (e) {
         return { text: `Tool ${tool.name} failed: ${e instanceof Error ? e.message : String(e)}`, isError: true };
       }

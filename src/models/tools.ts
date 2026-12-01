@@ -70,7 +70,10 @@ export function modelTools(opts: ModelToolsOptions): Tool<any>[] {
     group: MODELS_GROUP,
     input: none,
     async run() {
-      return `${renderModels(opts.models(), opts.providers())}\n\nWhen every model is at its limit a call waits up to ${span(opts.maxWaitMs)} for the first to free up, then the task stops and can be continued.`;
+      const fallback = opts.maxWaitMs > 0
+        ? `When every model is at its limit, a call waits up to ${span(opts.maxWaitMs)} for one to free up.`
+        : "IMPEX skips busy models and tries the next available model.";
+      return `${renderModels(opts.models(), opts.providers())}\n\n${fallback}`;
     },
   };
   const refresh: Tool<z.infer<typeof none>> = {

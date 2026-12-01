@@ -3,7 +3,15 @@ import assert from "node:assert/strict";
 import { dateMath } from "../../src/tools/builtin/datetime.ts";
 import { googleCalendarTools } from "../../src/tools/builtin/extras.ts";
 
-const ctx = (t = Date.parse("2026-11-18T17:00:00Z")) => ({ signal: new AbortController().signal, now: () => t }) as never;
+const ctx = (t = Date.parse("2026-11-18T17:00:00Z")) => ({ signal: new AbortController().signal, now: () => t, fetch });
+
+test("date math uses the requested zone across midnight and rejects invalid calendar dates", async () => {
+  const stable = ctx(Date.parse("2025-01-01T02:00:00Z"));
+  assert.match(String(await dateMath.run({ timezone: "America/New_York", add_days: 0 }, stable)), /2024-12-31/);
+  assert.match(String(await dateMath.run({ timezone: "Asia/Tokyo", add_days: 0 }, stable)), /2025-01-01/);
+  await assert.rejects(dateMath.run({ from: "2025-02-29", add_days: 1 }, stable), /Invalid calendar date/);
+  await assert.rejects(dateMath.run({ from: "2025-01-01", to: "2025-02-01", add_days: 1 }, stable), /either to or add_days/);
+});
 
 test("date_math: days between dates and N days later, with weekdays", async () => {
   assert.match(String(await dateMath.run({ from: "2026-11-18", to: "2026-12-25" }, ctx())), /37 days/);

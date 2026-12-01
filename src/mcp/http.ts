@@ -23,10 +23,18 @@ export class McpAuthRequired extends Error {
   }
 }
 
+export class McpHttpError extends Error {
+  readonly status: number;
+  constructor(server: string, status: number, detail: string) {
+    super(`"${server}" answered HTTP ${status}${detail ? `: ${detail}` : ""}`);
+    this.status = status;
+  }
+}
+
 export interface McpHttpOptions {
   url: string;
   /** The current access token, refreshed by the caller as needed. */
-  bearer?: () => Promise<string | undefined>;
+  bearer?: (rejected?: string) => Promise<string | undefined>;
   /** Fixed extra headers (e.g. an API key header a server documents). */
   headers?: Record<string, string>;
   credentialHeaders?: () => Record<string, string>;
@@ -163,7 +171,7 @@ export class McpHttpClient implements McpConnection {
     if (this.session && !this.o.credentialHeaders) void this.fetchFn(this.o.url, { method: "DELETE", headers: { "mcp-session-id": this.session }, signal: AbortSignal.timeout(5_000) }).catch(() => {});
   }
 
-  private async rpc(method: string, params: object | undefined, timeoutMs: number, signal?: AbortSignal, notification = false, retried = false): Promise<unknown> {
+  private async rpc(method: string, params: object | undefined, timeoutMs: number, signal?: AbortSignal, notification = false, retried = false, authRetried = false): Promise<unknown> {
     if (this.resetting && method !== "initialize" && !notification) await this.resetting;
     if (this.closed) throw new Error(`"${this.name}" is disconnected.`);
     signal?.throwIfAborted();
@@ -198,6 +206,10 @@ export class McpHttpClient implements McpConnection {
     }
     if (res.status === 401) {
       await res.body?.cancel().catch(() => {});
+      if (token && !authRetried) {
+        const fresh = await this.o.bearer?.(token);
+        if (fresh && fresh !== token) return this.rpc(method, params, timeoutMs, signal, notification, retried, true);
+      }
       throw new McpAuthRequired(this.name, /resource_metadata="([^"]+)"/.exec(res.headers.get("www-authenticate") ?? "")?.[1]);
     }
     // The server forgot our session (it restarted): start a new one and repeat the call once.
@@ -205,11 +217,11 @@ export class McpHttpClient implements McpConnection {
       await res.body?.cancel().catch(() => {});
       if (!this.resetting && this.session === session) this.resetting = this.initialize().finally(() => { this.resetting = undefined; });
       await this.resetting;
-      return this.rpc(method, params, timeoutMs, signal, notification, true);
+      return this.rpc(method, params, timeoutMs, signal, notification, true, authRetried);
     }
     if (!res.ok) {
       const body = (await readCapped(res, 200).catch(() => ({ text: "" }))).text.replace(/\s+/g, " ").slice(0, 200);
-      throw new Error(`"${this.name}" answered HTTP ${res.status}${body ? `: ${body}` : ""}`);
+      throw new McpHttpError(this.name, res.status, body);
     }
     const sid = res.headers.get("mcp-session-id");
     if (sid && this.session === session) this.session = sid;

@@ -5,10 +5,10 @@
 // prompt until a task needs it. Stored in data/connections.json, sign-in tokens included.
 import fs from "node:fs";
 import path from "node:path";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { registerHint } from "../brain/intent.ts";
-import { McpAuthRequired, McpHttpClient, isAllowedRemote, type McpConnection } from "../mcp/http.ts";
-import { authorizationUrl, discoverAuth, exchangeCode, pkce, refreshTokens, registerClient, type AuthServer, type OAuthClient, type Tokens } from "../mcp/oauth.ts";
+import { McpAuthRequired, McpHttpError, McpHttpClient, isAllowedRemote, type McpConnection } from "../mcp/http.ts";
+import { authorizationUrl, discoverAuth, exchangeCode, pkce, refreshTokens, registerClient, OAuthTokenError, type AuthServer, type OAuthClient, type Tokens } from "../mcp/oauth.ts";
 import { mcpTools } from "../mcp/tools.ts";
 import type { Logger } from "../shared/logger.ts";
 import type { ToolRegistry } from "../tools/registry.ts";
@@ -26,11 +26,12 @@ export interface StoredConnection {
   readOnlyTools?: string[];
   addedAt: string;
   credentialHeader?: string;
+  credentialRef?: string;
   apiMethod?: ApiMethod;
   auth?: { server: AuthServer; client: OAuthClient; tokens?: Tokens; redirectUri?: string };
 }
 
-export type ConnectionStatus = "connected" | "sign_in" | "error";
+export type ConnectionStatus = "connected" | "configured" | "sign_in" | "error";
 
 export interface ConnectionView {
   name: string;
@@ -41,12 +42,14 @@ export interface ConnectionView {
   /** How many of its tools IMPEX can use, and how many more the server has that were left out. */
   tools: number;
   hidden: number;
+  groups?: string[];
   error?: string;
   /** sign_in: the page Michael has to open. */
   signInUrl?: string;
   usesKey?: boolean;
   apiMethod?: ApiMethod;
   addedAt: string;
+  evidence?: { kind: "tool_discovery" | "operation"; at: string; credentialPresented: boolean };
 }
 
 export interface ConnectionSpec {
@@ -90,7 +93,7 @@ export interface Connections {
 }
 
 const NAME = /^[a-z0-9][a-z0-9_-]{1,31}$/;
-// A server with hundreds of tools would not fit in any prompt; without a chosen list only the first few are offered.
+// Keep each deferred tool group small enough to load on demand.
 const MAX_TOOLS = 30;
 const SIGN_IN_TTL_MS = 15 * 60_000;
 const RESERVED_HEADERS = /^(?:accept|connection|content-.+|cookie2?|expect|forwarded|host|keep-alive|mcp-.+|origin|proxy-.+|referer|sec-.+|te|trailer|transfer-encoding|upgrade|via|x-forwarded-.+)$/i;
@@ -104,8 +107,10 @@ interface Live {
   client?: McpConnection;
   toolNames: string[];
   hidden: number;
+  groups?: string[];
   error?: string;
   signInUrl?: string;
+  evidence?: ConnectionView["evidence"];
 }
 
 export function createConnections(o: ConnectionsOptions): Connections {
@@ -126,6 +131,8 @@ export function createConnections(o: ConnectionsOptions): Connections {
     fs.renameSync(tmp, o.file);
   };
   const live = new Map<string, Live>();
+  const verifying = new Set<string>();
+  let closed = false;
   const pending = new Map<string, { name: string; verifier: string; redirectUri: string; at: number }>();
   const refreshing = new Map<Live, Promise<string | undefined>>();
   const disconnected = (): Live => ({ status: "error", toolNames: [], hidden: 0, error: "Not connected yet." });
@@ -137,17 +144,22 @@ export function createConnections(o: ConnectionsOptions): Connections {
     for (const [k, p] of pending) if (p.name === name || now() - p.at > SIGN_IN_TTL_MS) pending.delete(k);
   };
   const view = (c: StoredConnection): ConnectionView => {
-    const l = live.get(c.name) ?? disconnected();
+    const active = live.get(c.name) ?? disconnected();
+    const l = c.credentialHeader && o.vault?.state() !== "unlocked"
+      ? { ...active, status: "error" as const, error: "Unlock the IMPEX vault to use this connection." }
+      : active;
     return {
       name: c.name, title: c.title, url: c.url, about: c.about, status: l.status, tools: l.toolNames.length, hidden: l.hidden, addedAt: c.addedAt,
       ...(l.error ? { error: l.error } : {}),
+      ...(l.groups?.length ? { groups: l.groups } : {}),
       ...(l.signInUrl ? { signInUrl: l.signInUrl } : {}),
       ...(c.credentialHeader ? { usesKey: true } : {}),
       ...(c.apiMethod ? { apiMethod: c.apiMethod } : {}),
+      ...(l.evidence ? { evidence: l.evidence } : {}),
     };
   };
   const detail = (e: unknown) => o.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 300);
-  const credentialName = (c: StoredConnection) => `connector.${c.name}`;
+  const credentialName = (c: StoredConnection) => c.credentialRef ? `connector.${c.name}.${c.credentialRef}` : `connector.${c.name}`;
   function credentialValue(c: StoredConnection): string {
     if (!stored.includes(c)) throw new Error("This connection was removed or replaced.");
     if (o.vault?.state() !== "unlocked") throw new Error("Unlock the IMPEX vault to use this connection.");
@@ -161,6 +173,7 @@ export function createConnections(o: ConnectionsOptions): Connections {
     l.client?.close();
     l.toolNames = [];
     l.hidden = 0;
+    delete l.groups;
     delete l.client;
   }
 
@@ -172,13 +185,14 @@ export function createConnections(o: ConnectionsOptions): Connections {
   }
 
   /** The access token to send, refreshed shortly before it expires. One refresh at a time per connection. */
-  function bearerFor(c: StoredConnection, l: Live): () => Promise<string | undefined> {
-    return async () => {
+  function bearerFor(c: StoredConnection, l: Live): (rejected?: string) => Promise<string | undefined> {
+    return async (rejected) => {
       requireCurrent(c, l);
       const auth = c.auth;
       const t = auth?.tokens;
       if (!auth || !t) return undefined;
-      if (!t.expiresAt || t.expiresAt - now() > 60_000 || !t.refreshToken) return t.accessToken;
+      if (rejected && t.accessToken !== rejected) return t.accessToken;
+      if (!t.refreshToken || !rejected && (!t.expiresAt || t.expiresAt - now() > 60_000)) return t.accessToken;
       let run = refreshing.get(l);
       if (!run) {
         run = refreshTokens(auth.server, auth.client, t.refreshToken, fetchFn, now)
@@ -189,8 +203,10 @@ export function createConnections(o: ConnectionsOptions): Connections {
             return fresh.accessToken;
           })
           .catch((e: unknown) => {
-            o.logger.warn("connection_refresh_failed", { name: c.name, detail: detail(e) });
-            return t.accessToken; // let the server decide; a 401 starts a new sign-in
+            o.logger.warn("connection_refresh_failed", { name: c.name });
+            if (e instanceof OAuthTokenError && e.needsSignIn) return t.accessToken;
+            if (!rejected && t.expiresAt && t.expiresAt > now()) return t.accessToken;
+            throw new Error(`${c.title} could not refresh its sign-in right now. Try again shortly.`);
           })
           .finally(() => refreshing.delete(l));
         refreshing.set(l, run);
@@ -231,26 +247,64 @@ export function createConnections(o: ConnectionsOptions): Connections {
     o.logger.info("connection_sign_in_started", { name: c.name });
   }
 
-  async function connect(c: StoredConnection, allowSignIn: boolean): Promise<void> {
+  function providerHeaders(c: StoredConnection) {
+    return c.name === "github" && c.url === findInCatalog("github")?.url ? { "X-MCP-Toolsets": "all" } : undefined;
+  }
+
+  function credentialError(c: StoredConnection, error: unknown): string {
+    if (o.vault?.state() !== "unlocked") return "Unlock the IMPEX vault to use this connection.";
+    if (error instanceof McpAuthRequired) return `${c.title} rejected the credential. Check that it is active and issued for this connector.`;
+    if (error instanceof McpHttpError) {
+      if (error.status === 403) return `${c.title} denied access. Check token permissions, account settings and organization approval.`;
+      if (error.status === 429) return `${c.title} is rate limiting requests. Try again shortly.`;
+      if (error.status === 404 || error.status === 410) return `${c.title} could not find the connector endpoint (HTTP ${error.status}). Check the service’s current MCP address.`;
+      if (error.status >= 500) return `${c.title} is temporarily unavailable (HTTP ${error.status}).`;
+      return `${c.title} refused the MCP request (HTTP ${error.status}). Check the configured connector.`;
+    }
+    if (error instanceof Error && (error.message === noTools || error.message === "Open connector setup to save its API credential again.")) return error.message;
+    return `${c.title} could not finish connecting. Check network access and the service’s MCP endpoint.`;
+  }
+
+  type Prepared = { client: McpHttpClient; listed: Awaited<ReturnType<McpHttpClient["listTools"]>> };
+  const noTools = "The connector offered no usable tools. Check its tool list and your account permissions.";
+
+  async function connect(c: StoredConnection, allowSignIn: boolean, prepared?: Prepared): Promise<void> {
     drop(c.name);
     clearPending(c.name);
     const l = disconnected();
     live.set(c.name, l);
+    const provider = findInCatalog(c.name);
+    if (provider?.keySetup && findInCatalog(c.url)?.id !== provider.id) {
+      l.error = `Connect ${provider.title} through its official endpoint in Settings → Connectors.`;
+      return;
+    }
     try {
       const header = c.credentialHeader;
       if (c.apiMethod) {
         if (header) credentialValue(c);
-        const tool = apiTool({ name: c.name, title: c.title, url: c.url, method: c.apiMethod, fetch: o.fetch,
-          ...(header ? { credential: () => ({ header, value: credentialValue(c) }) } : {}) });
+        const tool = apiTool({
+          name: c.name, title: c.title, url: c.url, method: c.apiMethod, fetch: o.fetch,
+          ...(header ? { credential: () => ({ header, value: credentialValue(c) }) } : {}),
+          onStatus(status) {
+            if (!current(c, l)) return;
+            if (status >= 200 && status < 300) {
+              l.status = "connected";
+              l.evidence = { kind: "operation", at: new Date(now()).toISOString(), credentialPresented: Boolean(header) };
+              delete l.error;
+            } else if (status === 401 || status === 403) {
+              Object.assign(l, { status: "error", error: `${c.title} denied this API request (HTTP ${status}). Check its credential and permissions.` });
+            }
+          },
+        });
         o.tools.add([tool]);
         o.tools.describeGroup(c.name, c.about);
         registerHint(c.name, [c.name, c.title]);
-        Object.assign(l, { status: "connected", toolNames: [tool.name] });
+        Object.assign(l, { status: "configured", toolNames: [tool.name] });
         delete l.error;
         return;
       }
-      const client = await McpHttpClient.connect(c.name, {
-        url: c.url, timeoutMs: o.timeoutMs ?? 30_000, ...(o.fetch ? { fetch: o.fetch } : {}),
+      const client = prepared?.client ?? await McpHttpClient.connect(c.name, {
+        url: c.url, headers: providerHeaders(c), timeoutMs: o.timeoutMs ?? 30_000, ...(o.fetch ? { fetch: o.fetch } : {}),
         ...(header ? { credentialHeaders: () => ({ [header]: credentialValue(c) }) } : { bearer: bearerFor(c, l) }),
       });
       if (!current(c, l)) {
@@ -262,7 +316,7 @@ export function createConnections(o: ConnectionsOptions): Connections {
       const guarded: McpConnection = {
         name: c.name,
         async listTools(ms) {
-          const listed = await client.listTools(ms);
+          const listed = prepared?.listed ?? await client.listTools(ms);
           const secret = header ? credentialValue(c) : undefined;
           return secret ? listed.filter((tool) => !JSON.stringify(tool).includes(secret)) : listed;
         },
@@ -272,13 +326,23 @@ export function createConnections(o: ConnectionsOptions): Connections {
           const secret = header ? credentialValue(c) : undefined;
           try {
             const result = await client.callTool(tool, args, signal, ms);
+            if (!result.isError && current(c, l)) {
+              l.evidence = { kind: "operation", at: new Date(now()).toISOString(), credentialPresented: Boolean(header || c.auth?.tokens) };
+            }
             if (secret) {
               const token = secret.replace(/^(?:Bearer|Basic)\s+/i, "");
               result.text = result.text.split(secret).join("[REDACTED]").split(token).join("[REDACTED]");
             }
             return result;
           } catch (e) {
-            if (header) throw new Error(`${c.title} could not complete the request. Check the connection and its API credential.`);
+            if (header) {
+              const message = credentialError(c, e);
+              if (e instanceof McpAuthRequired && current(c, l)) {
+                unregister(l);
+                Object.assign(l, { status: "error", error: message });
+              }
+              throw new Error(message);
+            }
             if (!(e instanceof McpAuthRequired)) throw e;
             if (current(c, l) && l.client === client) {
               unregister(l);
@@ -296,27 +360,36 @@ export function createConnections(o: ConnectionsOptions): Connections {
         ...(c.readOnlyTools ? { readOnlyTools: c.readOnlyTools } : {}),
       }, (tool, why) => { if (!header) o.logger.warn("mcp_tool_skipped", { server: c.name, tool, reason: why }); });
       if (!current(c, l)) return;
-      const offered = c.allowedTools ? all : all.slice(0, MAX_TOOLS);
       // A stored connection may clash with a tool that appeared since: keep what does not clash.
-      const fresh = offered.filter((t) => !o.tools.get(t.name));
-      if (fresh.length === 0) throw new Error("The connector offered no usable tools. Check its tool list and your account permissions.");
+      const fresh = all.filter((t) => !o.tools.get(t.name));
+      if (fresh.length === 0) throw new Error(noTools);
+      const primary = fresh[0]?.group ?? c.name;
+      const groups = [primary];
+      for (let offset = MAX_TOOLS; offset < fresh.length; offset += MAX_TOOLS) {
+        let group = `${primary}-${groups.length + 1}`;
+        while (o.tools.groups().some((item) => item.name === group)) group += "-more";
+        groups.push(group);
+        for (const tool of fresh.slice(offset, offset + MAX_TOOLS)) tool.group = group;
+      }
       o.tools.add(fresh);
-      if (fresh[0]?.group) o.tools.describeGroup(fresh[0].group, c.about);
-      registerHint(fresh[0]?.group ?? c.name, [c.name, c.title, ...(c.keywords ?? [])]);
-      Object.assign(l, { status: "connected", toolNames: fresh.map((t) => t.name), hidden: all.length - fresh.length });
+      for (const group of groups) {
+        const examples = fresh.filter((tool) => tool.group === group).slice(0, 8).map((tool) => tool.name.split("__")[1]).join(", ");
+        o.tools.describeGroup(group, group === primary ? c.about : `${c.title} tools including ${examples}`);
+      }
+      registerHint(primary, [c.name, c.title, ...(c.keywords ?? [])]);
+      Object.assign(l, { status: "connected", groups, toolNames: fresh.map((t) => t.name), hidden: all.length - fresh.length });
+      l.evidence = { kind: "tool_discovery", at: new Date(now()).toISOString(), credentialPresented: Boolean(header || c.auth?.tokens) };
       delete l.error;
       o.logger.info("connection_ready", { name: c.name, tools: fresh.length });
     } catch (e) {
       if (!current(c, l)) return;
       unregister(l);
       if (c.credentialHeader) {
-        Object.assign(l, { status: "error", error: o.vault?.state() === "unlocked"
-          ? "The connector could not be reached or refused the API credential. Check the endpoint and credential."
-          : "Unlock the IMPEX vault to use this connection." });
+        Object.assign(l, { status: "error", error: credentialError(c, e) });
         return;
       }
       if (e instanceof McpAuthRequired && allowSignIn) {
-        if (c.auth?.tokens) delete c.auth.tokens; // they were refused
+        if (c.auth?.tokens) { delete c.auth.tokens; persist(); } // they were refused
         try {
           await startSignIn(c, l, e.resourceMetadataUrl);
         } catch (err) {
@@ -324,7 +397,10 @@ export function createConnections(o: ConnectionsOptions): Connections {
         }
         return;
       }
-      Object.assign(l, { status: "error", error: e instanceof McpAuthRequired ? "It needs a sign-in. Open Connections in the IMPEX window and press Sign in." : detail(e) });
+      const message = e instanceof McpAuthRequired ? "Sign in again from Connectors."
+        : e instanceof McpHttpError && (e.status === 404 || e.status === 410) ? `The provider returned HTTP ${e.status}. Check that the address is an active MCP endpoint. For a REST API, choose HTTPS API during setup.`
+        : detail(e);
+      Object.assign(l, { status: e instanceof McpAuthRequired ? "sign_in" : "error", error: message });
       delete l.signInUrl;
       o.logger.warn("connection_failed", { name: c.name, detail: l.error });
     }
@@ -339,12 +415,21 @@ export function createConnections(o: ConnectionsOptions): Connections {
 
     async add(spec) {
       const method = spec.apiMethod === undefined ? undefined : apiMethod.parse(spec.apiMethod);
+      if (closed) throw new Error("Connections are closed.");
       const known = method ? undefined : findInCatalog(spec.url ?? spec.name);
-      const url = spec.url ?? known?.url;
+      const namedProvider = findInCatalog(spec.name);
+      if (namedProvider?.keySetup && (method || spec.url && findInCatalog(spec.url)?.id !== namedProvider.id)) {
+        throw new Error(`Use the official ${namedProvider.title} setup or choose a different connection name for this endpoint.`);
+      }
+      const url = known?.keySetup ? known.url : spec.url ?? known?.url;
       if (!url) throw new Error(`"${spec.name}" is not a connector IMPEX knows by name. Give its https address (find_connectors searches for one).`);
+      if (URL.parse(url)?.username || URL.parse(url)?.password) throw new Error("Remove credentials from the connector URL and use private setup.");
       if (!isAllowedRemote(url)) throw new Error("A connection's address must start with https://");
       if (method && !isPublicApiUrl(url)) throw new Error("Use a public HTTPS endpoint for a direct API connection.");
       const name = known?.id ?? slug(spec.name);
+      if (known?.keySetup && !spec.credential && !stored.some((c) => c.name === name && c.credentialHeader && c.url === url)) {
+        throw new Error(`Use the private setup page to enter your ${known.keySetup.label}.`);
+      }
       if (!NAME.test(name)) throw new Error("A connection needs a short name: letters, digits, - or _.");
       if (o.tools.groups().some((g) => g.name === name) && !stored.some((c) => c.name === name)) throw new Error(`The name "${name}" is already used by a tool group. Choose another name.`);
       const tools = spec.tools?.length ? spec.tools : known?.tools;
@@ -360,19 +445,67 @@ export function createConnections(o: ConnectionsOptions): Connections {
         ...(method ? { apiMethod: method } : {}),
       };
       const previous = stored.find((c) => c.name === name);
-      if (previous?.credentialHeader && (previous.url !== url || previous.apiMethod !== method)) throw new Error("Remove the existing key-based connector before changing its endpoint or method.");
+      let prepared: Prepared | undefined;
+      let candidate: string | undefined;
       if (spec.credential) {
-        const { header, value } = spec.credential;
-        if (!/^[a-z0-9][a-z0-9-]{0,79}$/i.test(header) || RESERVED_HEADERS.test(header)) throw new Error("Use the API header name documented by the connector.");
+        const header = spec.credential.header.trim().toLowerCase();
+        const value = spec.credential.value.trim();
+        if (!/^[a-z][a-z0-9-]{0,79}$/.test(header) || RESERVED_HEADERS.test(header)) throw new Error("Enter a permitted API header name such as Authorization or X-API-Key.");
         if (!value || !/^[\x20-\x7e]+$/.test(value) || value.length > 8192) throw new Error("Enter a valid API header value.");
         if (o.vault?.state() !== "unlocked") throw new Error("Unlock the IMPEX vault first.");
-        o.vault.put(credentialName(entry), value);
-        entry.credentialHeader = header.toLowerCase();
-      } else if (previous?.credentialHeader) entry.credentialHeader = previous.credentialHeader;
+        if (verifying.has(name)) throw new Error("A credential check for this connector is already running.");
+        entry.credentialHeader = header;
+        entry.credentialRef = randomUUID();
+        if (!method) {
+          let client: McpHttpClient | undefined;
+          verifying.add(name);
+          candidate = value;
+          try {
+            client = await McpHttpClient.connect(entry.name, {
+              url, headers: providerHeaders(entry), timeoutMs: o.timeoutMs ?? 30_000, fetch: o.fetch,
+              credentialHeaders: () => ({ [header]: candidate ?? credentialValue(entry) }),
+            });
+            const listed = (await client.listTools()).filter((tool) => !JSON.stringify(tool).includes(value));
+            const allowed = await mcpTools(name, { name, listTools: async () => listed, close() {}, callTool: client.callTool.bind(client) },
+              { ...(entry.allowedTools ? { allowedTools: entry.allowedTools } : {}) });
+            const own = new Set(live.get(name)?.toolNames ?? []);
+            if (!allowed.some((tool) => own.has(tool.name) || !o.tools.get(tool.name))) throw new Error(noTools);
+            if (closed || stored.find((c) => c.name === name) !== previous) throw new Error("This connection was removed or replaced.");
+            prepared = { client, listed };
+          } catch (error) {
+            client?.close();
+            return { ...view(entry), status: "error", tools: 0, hidden: 0, groups: undefined, error: credentialError(entry, error) };
+          } finally {
+            verifying.delete(name);
+          }
+        }
+        try {
+          o.vault.put(credentialName(entry), value);
+        } catch (error) {
+          prepared?.client.close();
+          throw error;
+        } finally { candidate = undefined; }
+      } else if (previous?.credentialHeader && previous.url === url && previous.apiMethod === method) {
+        entry.credentialHeader = previous.credentialHeader;
+        if (previous.credentialRef) entry.credentialRef = previous.credentialRef;
+      }
       else if (!method && previous?.auth && previous.url === url) entry.auth = { ...previous.auth };
+      else if (previous?.credentialHeader) throw new Error("Changing the endpoint requires a new credential. The saved key stays with its current endpoint.");
+      const before = stored;
       stored = [...stored.filter((c) => c.name !== name), entry];
-      persist();
-      await connect(entry, true);
+      try {
+        persist();
+      } catch (error) {
+        stored = before;
+        prepared?.client.close();
+        if (spec.credential) o.vault?.remove(credentialName(entry));
+        throw error;
+      }
+      if (spec.credential && previous?.credentialHeader) {
+        try { o.vault?.remove(credentialName(previous)); }
+        catch { o.logger.warn("old_connector_credential_cleanup_failed", { name }); }
+      }
+      await connect(entry, true, prepared);
       if (!stored.includes(entry)) throw new Error("This connection was removed or replaced.");
       return view(entry);
     },
@@ -435,6 +568,7 @@ export function createConnections(o: ConnectionsOptions): Connections {
     },
 
     close() {
+      closed = true;
       pending.clear();
       for (const name of [...live.keys()]) drop(name);
     },

@@ -206,6 +206,15 @@ test("message ids are path-escaped", async () => {
   assert.equal(s.api()[0]!.url.pathname, "/gmail/v1/users/me/messages/..%2F..%2Fdrafts/modify");
 });
 
+test("a 200 without a provider receipt cannot confirm a Gmail write", async () => {
+  const s = stub((request) => tokenOk(request) ?? { json: {} });
+  const gmail = createGmailClient(CREDS, { fetch: s.fetch });
+  const mail = { to: "recipient@example.test", subject: "Fixture", body: "Fictional message" };
+  await assert.rejects(gmail.send(mail), /send outcome is unconfirmed/);
+  await assert.rejects(gmail.createDraft(mail), /draft outcome is unconfirmed/);
+  assert.equal(s.api().length, 2);
+});
+
 test("read keeps labels and only the topmost Authentication-Results (a sender can add fake ones below)", async () => {
   const s = stub((c) => tokenOk(c) ?? { json: {
     id: "m1", threadId: "t1", labelIds: ["INBOX", "SENT"],

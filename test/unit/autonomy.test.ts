@@ -18,10 +18,10 @@ test("ask (default): unchanged - consequential asks, ungranted reversible asks",
   assert.equal(checkTool(send, none, { input: {}, autonomy: "ask" }).decision, "ask");
 });
 
-test("full: nothing asks, not even after untrusted content was read", () => {
+test("full: standing permission ends once the task sees untrusted content", () => {
   for (const tool of [send, save, fetchLike]) {
     assert.equal(checkTool(tool, none, { input: {}, autonomy: "full" }).decision, "allow", tool.name);
-    assert.equal(checkTool(tool, none, { input: {}, autonomy: "full", tainted: true }).decision, "allow", `${tool.name} tainted`);
+    assert.equal(checkTool(tool, none, { input: {}, autonomy: "full", tainted: true }).decision, "ask", `${tool.name} tainted`);
   }
 });
 
@@ -77,11 +77,11 @@ test("ask mode: the same call is denied without an approval channel, and the pro
 
 test("the CLI shows the autonomy level at start-up and in /tools", async () => {
   const full = testApp({}, { IMPEX_AUTONOMY: "full" });
-  assert.match(startupLine(full.app), /Autonomy: full \(nothing asks first\)/);
+  assert.match(startupLine(full.app), /Autonomy: full \(asks after reading untrusted content\)/);
   const out: string[] = [];
   const state: CliState = { session: full.app.orchestrator.createSession() };
   await processLine(full.app, state, "/tools", { out: (s) => void out.push(s), err: (s) => void out.push(s) });
-  assert.match(out.join("\n"), /schedule_task\s+reversible \(runs without asking\)/);
+  assert.match(out.join("\n"), /schedule_task\s+reversible \(asks after reading untrusted content\)/);
   assert.doesNotMatch(out.join("\n"), /asks first/);
   assert.doesNotMatch(startupLine(testApp({}).app), /Autonomy/);
 });

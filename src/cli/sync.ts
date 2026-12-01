@@ -1,9 +1,10 @@
 // One memory for the PC and the server (ADR-0037): npm run sync, and every 15 minutes while IMPEX runs on the PC.
 // Notes, skills and lessons are merged both ways over SSH: each item is kept once, the newer version wins.
-// Keys, settings and conversations are not synced. Something deleted on one side comes back from the other.
+// Keys, settings and conversations are not synced. Memory deletions travel with the notes.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { memoryDeletionIds } from "../memory/store.ts";
 
 const FILES = [
   { name: "memory.json", list: "items", key: "id" },
@@ -32,7 +33,11 @@ export function mergeDocs(local: Doc | undefined, remote: Doc | undefined, list:
     }
   }
   const seeded = Math.max(Number(local?.seeded) || 0, Number(remote?.seeded) || 0);
-  return { ...(remote ?? {}), ...(local ?? {}), ...(seeded ? { seeded } : {}), [list]: [...byKey.values()] };
+  const deletedIds = list === "items" && key === "id"
+    ? [...new Set([...memoryDeletionIds(local?.deletedIds), ...memoryDeletionIds(remote?.deletedIds)])].sort()
+    : [];
+  for (const id of deletedIds) byKey.delete(id);
+  return { ...(remote ?? {}), ...(local ?? {}), ...(seeded ? { seeded } : {}), ...(deletedIds.length ? { deletedIds } : {}), [list]: [...byKey.values()] };
 }
 
 function ssh(t: SyncTarget, command: string, input?: string): string {

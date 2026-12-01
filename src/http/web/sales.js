@@ -23,14 +23,15 @@ function show(v) {
   const mark = (id, on, text) => { const el = $(id); el.textContent = text; el.className = `state${on ? " ok" : ""}`; };
   mark("gmailState", Boolean(v.gmail), v.gmail ? `✓ ${v.gmail}` : "not connected");
   mark("addrState", Boolean(v.address), v.address ? "✓ saved" : "missing");
-  mark("brevoState", v.brevo, v.brevo ? "✓ saved" : "not set");
+  mark("brevoState", v.brevoVerified, v.brevoVerified ? "✓ verified" : v.brevo ? "saved" : "not set");
+  $("checkBrevo").hidden = !v.brevo;
   mark("braveState", v.brave, v.brave ? "✓ saved" : "not set");
   if (v.address) $("address").placeholder = v.address;
   $("summary").textContent = !v.on
     ? "The outreach is switched off on this IMPEX."
     : v.waitingFor.length
       ? `IMPEX is finding stores already. Before it can email them it needs: ${v.waitingFor.map((w) => w.replace(/ \(.*\)$/, "")).join(" and ")}.`
-      : "All set: IMPEX finds stores and emails them on weekdays, 9 to 4 New York time. You get a report every Monday.";
+      : "IMPEX sends outreach Sunday through Friday, 9 a.m. to 4 p.m. New York time, when the queue and delivery checks are clear. A report goes out on Mondays.";
 }
 
 async function load() {
@@ -65,7 +66,30 @@ const saver = (button, input, field, msg) => $(button).addEventListener("click",
   } catch (e) { say(msg, e.message, false); }
 });
 saver("saveAddress", "address", "address", "addrMsg");
-saver("saveBrevo", "brevoKey", "brevoKey", "brevoMsg");
+async function connectBrevo(useSavedKey) {
+  const input = $("brevoKey");
+  const key = input.value.trim();
+  if (!useSavedKey && !key) { say("brevoMsg", "Paste your Brevo API key first.", false); return; }
+  $("saveBrevo").disabled = $("checkBrevo").disabled = true;
+  say("brevoMsg", "Checking Brevo access…", true);
+  try {
+    const result = useSavedKey ? await api("/v1/sales/brevo/check", {}) : await api("/v1/sales/settings", { brevoKey: key });
+    if (useSavedKey) {
+      $("brevoState").textContent = "✓ verified";
+      $("brevoState").className = "state ok";
+    } else {
+      input.value = "";
+      show(result);
+    }
+    say("brevoMsg", "Connected. IMPEX verified access to Brevo contacts and email campaigns.", true);
+  } catch (e) {
+    say("brevoMsg", e.message, false);
+  } finally {
+    $("saveBrevo").disabled = $("checkBrevo").disabled = false;
+  }
+}
+$("saveBrevo").addEventListener("click", () => void connectBrevo(false));
+$("checkBrevo").addEventListener("click", () => void connectBrevo(true));
 saver("saveBrave", "braveKey", "braveKey", "braveMsg");
 
 load();

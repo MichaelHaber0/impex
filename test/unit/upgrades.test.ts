@@ -9,6 +9,7 @@ import { clearOldResults, CLEARED } from "../../src/brain/compact.ts";
 import { loadConfig } from "../../src/config/index.ts";
 import { startHttpServer } from "../../src/http/server.ts";
 import { createMemoryStore } from "../../src/memory/store.ts";
+import { createSemanticRecall, localEmbeddingUrl } from "../../src/memory/semantic.ts";
 import { FREE_PROVIDERS, freeProvider, listModels, pickModel } from "../../src/models/free-providers.ts";
 import { fitRequest, slimTools, TRIMMED } from "../../src/models/providers/fit.ts";
 import { FakeProvider, type FakeStep } from "../../src/models/providers/fake.ts";
@@ -164,6 +165,67 @@ test("free providers answer in Michael's configured order, on the model found at
   const down = testApp({}, { CEREBRAS_API_KEY: "c" }, { fetch: (async () => json({}, 500)) as typeof fetch });
   assert.deepEqual(await down.app.discoverModels(), []);
   assert.equal(down.app.modelOf("cerebras"), "gpt-oss-120b");
+});
+
+test("Ollama advertises installed chat models and removes them after uninstall or disconnect", async () => {
+  let available = true;
+  const { app } = testApp({}, { OLLAMA_BASE_URL: "http://127.0.0.1:11434/v1", IMPEX_KEYLESS: "off" }, {
+    adapters: [new FakeProvider("ollama", [])],
+    fetch: (async () => available ? json({ data: [
+      { id: "qwen3.5:4b" }, { id: "gemma4:e4b" }, { id: "qwen3.8:cloud" }, { id: "qwen3-embedding:0.6b" },
+    ] }) : json({}, 503)) as typeof fetch,
+  });
+  assert.equal(app.modelOf("ollama"), "");
+  await app.discoverModels();
+  assert.deepEqual(app.models().filter((model) => model.provider === "ollama").map((model) => [model.model, model.vision]),
+    [["qwen3.5:4b", true], ["gemma4:e4b", true]]);
+  assert.equal(app.openModels().find((model) => model.name === "Qwen3 Embedding 0.6B")?.status, "Configured");
+  available = false;
+  await app.discoverModels();
+  assert.equal(app.modelOf("ollama"), "");
+  assert.equal(app.openModels().find((model) => model.name === "Qwen3 Embedding 0.6B")?.status, "Setup needed");
+});
+
+test("semantic recall uses a loopback endpoint and refreshes vectors when memories change", async () => {
+  const url = localEmbeddingUrl("http://127.0.0.1:11434/v1")!;
+  assert.equal(url, "http://127.0.0.1:11434/api/embed");
+  assert.equal(localEmbeddingUrl("https://remote.test/v1"), undefined);
+  const store = createMemoryStore(path.join(tmp(), "memory.json"));
+  const music = store.add("Michael likes jazz.", "preference").item;
+  store.add("Michael buys apples.", "fact");
+  const inputCounts: number[] = [];
+  const semantic = createSemanticRecall(url, (async (request: string, init: RequestInit) => {
+    assert.equal(request, url);
+    assert.equal(init.redirect, "error");
+    const { input } = JSON.parse(String(init.body)) as { input: string[] };
+    inputCounts.push(input.length);
+    return json({ embeddings: input.map((text, index) => {
+      const vector = Array<number>(1024).fill(0);
+      vector[index === 0 || text.includes("jazz") ? 0 : 1] = 1;
+      return vector;
+    }) });
+  }) as typeof fetch);
+  assert.deepEqual((await semantic("What should I play?", store.list(), signal)).map((m) => m.id), [music.id]);
+  await semantic("What should I play?", store.list(), signal);
+  store.update(music.id, "Michael prefers bowling.");
+  assert.deepEqual(await semantic("What should I play?", store.list(), signal), []);
+  assert.deepEqual(inputCounts, [3, 1, 2]);
+});
+
+test("OpenRouter uses free routes and reported image capability", async () => {
+  assert.throws(() => loadConfig({ OPENROUTER_API_KEY: "key", IMPEX_OPENROUTER_MODEL: "vendor/paid-model" }), /choose a :free model/);
+  const { app } = testApp({}, { OPENROUTER_API_KEY: "key" }, {
+    adapters: [new FakeProvider("openrouter", [])],
+    fetch: (async () => json({ data: [
+      { id: "provider/vision:free", pricing: { prompt: "0", completion: "0" }, supported_parameters: ["tools"], architecture: { input_modalities: ["text", "image"] } },
+      { id: "provider/hidden-cost:free", pricing: { prompt: "0", completion: "0.01" } },
+      { id: "provider/unknown-cost:free", supported_parameters: ["tools"] },
+      { id: "provider/paid", pricing: { prompt: "0", completion: "0" } },
+    ] })) as typeof fetch,
+  });
+  await app.discoverModels();
+  assert.deepEqual(app.models().filter((model) => model.provider === "openrouter").map((model) => [model.model, model.vision]),
+    [["provider/vision:free", true]]);
 });
 
 test("a scheduled run that already messaged Michael itself does not tell him twice", async () => {

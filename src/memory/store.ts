@@ -32,15 +32,21 @@ const duplicateKey = (s: string) => s.trim().toLowerCase().replace(/[.!?]+$/, ""
 const STOP = new Set(["the", "a", "an", "is", "are", "do", "does", "i", "my", "me", "you", "what", "of", "to", "in", "and", "or", "on", "for", "like"]);
 const words = (s: string) => new Set(normalize(s).split(" ").filter((w) => w.length > 1 && !STOP.has(w)));
 
+export function memoryDeletionIds(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((id): id is string => typeof id === "string" && /^m_[a-f0-9]{8}$/.test(id)) : [];
+}
+
 export function createMemoryStore(file: string, now: () => number = Date.now): MemoryStore {
   fs.mkdirSync(path.dirname(file), { recursive: true });
+  let deleted = new Set<string>();
   let items: MemoryItem[] = load();
 
   function load(): MemoryItem[] {
     if (!fs.existsSync(file)) return [];
     try {
-      const data = JSON.parse(fs.readFileSync(file, "utf8")) as { items?: MemoryItem[] };
-      return Array.isArray(data.items) ? data.items : [];
+      const data = JSON.parse(fs.readFileSync(file, "utf8")) as { items?: MemoryItem[]; deletedIds?: unknown };
+      deleted = new Set(memoryDeletionIds(data.deletedIds));
+      return Array.isArray(data.items) ? data.items.filter((item) => !deleted.has(item.id)) : [];
     } catch {
       // Keep the unreadable file for inspection instead of overwriting it.
       fs.renameSync(file, `${file}.corrupt-${now()}`);
@@ -48,11 +54,12 @@ export function createMemoryStore(file: string, now: () => number = Date.now): M
     }
   }
 
-  function save(next: MemoryItem[]): void {
+  function save(next: MemoryItem[], nextDeleted = deleted): void {
     const tmp = `${file}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ version: 1, items: next }, null, 2), "utf8");
+    fs.writeFileSync(tmp, JSON.stringify({ version: 1, items: next, ...(nextDeleted.size ? { deletedIds: [...nextDeleted] } : {}) }, null, 2), "utf8");
     fs.renameSync(tmp, file);
     items = next;
+    deleted = nextDeleted;
   }
 
   const stamp = () => new Date(now()).toISOString();
@@ -65,7 +72,9 @@ export function createMemoryStore(file: string, now: () => number = Date.now): M
       const key = duplicateKey(text);
       const existing = items.find((m) => m.kind === kind && duplicateKey(m.text) === key);
       if (existing) return { item: existing, created: false };
-      const item: MemoryItem = { id: `m_${randomBytes(4).toString("hex")}`, text: text.trim(), kind, createdAt: stamp(), updatedAt: stamp() };
+      let id: string;
+      do { id = `m_${randomBytes(4).toString("hex")}`; } while (deleted.has(id) || items.some((item) => item.id === id));
+      const item: MemoryItem = { id, text: text.trim(), kind, createdAt: stamp(), updatedAt: stamp() };
       save([...items, item]);
       return { item, created: true };
     },
@@ -81,7 +90,7 @@ export function createMemoryStore(file: string, now: () => number = Date.now): M
     remove(id) {
       const next = items.filter((m) => m.id !== id);
       if (next.length === items.length) return false;
-      save(next);
+      save(next, new Set([...deleted, id]));
       return true;
     },
 

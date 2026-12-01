@@ -98,7 +98,8 @@ const MAX_DETAIL = 300;
 /** Model families with a good record on software work: dedicated coding models first of all, then the large general ones. */
 /** Deep code (2026-11-26): the strongest coding models of all, tried before the other coding families. */
 export const STRONGEST_CODERS = /claude|gpt-5|gpt-oss-120b|qwen3-coder|deepseek-(v[3-9]|r1|chat|reasoner)|kimi-k2|glm-4\.[5-9]|glm-[5-9]|devstral|codestral|grok-code/i;
-export const CODE_FAMILIES = /coder|codestral|devstral|deepseek|gpt-oss-120b|kimi|glm-|qwen3\.\d+-(\d{3}|[3-9]\d)b|claude/i;
+export const CODE_FAMILIES = /coder|codestral|devstral|deepseek|gpt-oss-120b|kimi|glm-|qwen3\.\d+[-:](\d{3}|[3-9]\d)b|claude/i;
+const CODING_FALLBACKS = /gpt-oss|qwen3\.[5-9](?:[-:]\d|[-:]flash)|gemma-?4/i;
 const HUNG_REST_MS = 180_000;
 const DAY_MS = 86_400_000;
 /** A model its provider answered 404 for stays out this long, across restarts and rediscoveries. */
@@ -139,6 +140,7 @@ export function createRouter(opts: RouterOptions): Router {
   const retry = opts.retry ?? { attempts: 0, delayMs: 0 };
   const sleep = opts.sleep ?? defaultSleep;
   const maxWait = opts.maxRateLimitWaitMs ?? 0;
+  const skipCooldowns = opts.maxRateLimitWaitMs === 0;
   const ledger = opts.ledger ?? createLedger({ now });
   const switchAt = Math.min(1, Math.max(0.05, opts.switchAt ?? 1));
   const peak = (u: { minute?: number; day?: number }) => ((u.day ?? 0) >= (u.minute ?? 0) ? { at: u.day ?? 0, window: "daily" } : { at: u.minute ?? 0, window: "minute" });
@@ -476,6 +478,7 @@ export function createRouter(opts: RouterOptions): Router {
   }
 
   async function complete(req: ModelRequest): Promise<ModelResponse> {
+    if (opts.dailyBudgetUsd === 0 && !req.freeOnly) req = { ...req, freeOnly: true };
     let candidates = listCandidates().filter((c) => opts.registry.has(c.provider));
     if (req.onlyProvider) candidates = candidates.filter((c) => c.provider === req.onlyProvider);
     if (req.privateWorkspace) candidates = candidates.filter((c) => !freeProvider(c.provider)?.keyless);
@@ -491,7 +494,7 @@ export function createRouter(opts: RouterOptions): Router {
       if (free.length === 0) {
         throw new ModelError(
           "BUDGET",
-          `Daily budget of $${opts.dailyBudgetUsd.toFixed(2)} reached ($${spent.toFixed(4)} spent today). Raise IMPEX_DAILY_BUDGET_USD to continue.`,
+          `Daily budget of $${opts.dailyBudgetUsd.toFixed(2)} reached ($${spent.toFixed(4)} spent today). No eligible model is available.`,
         );
       }
       hold = "daily budget reached";
@@ -519,11 +522,16 @@ export function createRouter(opts: RouterOptions): Router {
     // keeps its place at the front, and a model that is being saved or cannot see still gives way as above.
     const coding = req.task === "code" || req.task === "deepcode";
     const deep = req.task === "deepcode";
-    // Deep code: among the free models the strongest coders go first (0), then the other coding families (1), then the rest (2).
-    const coder = (c: CatalogEntry) => (!coding || !isFree(c) ? 0 : deep && STRONGEST_CODERS.test(c.id) ? 0 : CODE_FAMILIES.test(c.id) ? (deep ? 1 : 0) : deep ? 2 : 1);
+    // Keep lighter coding-capable models available while preferring the established coding families.
+    const coder = (c: CatalogEntry) => {
+      if (!coding || !isFree(c) || (deep && STRONGEST_CODERS.test(c.id))) return 0;
+      if (CODE_FAMILIES.test(c.id)) return deep ? 1 : 0;
+      if (CODING_FALLBACKS.test(c.id)) return deep ? 2 : 1;
+      return deep ? 3 : 2;
+    };
     const reorder = (hot.size && hot.size < candidates.length) || coding;
     const score = (c: CatalogEntry) => (coding && isFree(c) ? (opts.codeScore?.(key(c)) ?? 0) : 0);
-    const sorted = reorder ? [...candidates].sort((a, b) => rank(a) * 3 + coder(a) - (rank(b) * 3 + coder(b)) || score(b) - score(a)) : candidates;
+    const sorted = reorder ? [...candidates].sort((a, b) => rank(a) * 4 + coder(a) - (rank(b) * 4 + coder(b)) || score(b) - score(a)) : candidates;
     // A free model that is known to be slow (its answers take longer than the quick limit, or it timed out on 2 of
     // its last 5 tries) goes after the others, for every request: it rarely beats the limit and only burns it.
     const slowModel = (c: CatalogEntry) => {
@@ -592,15 +600,14 @@ export function createRouter(opts: RouterOptions): Router {
       const failed = () => attempts.at(-1)?.errorKind ?? "UNKNOWN";
       if (!r && failed() === "TIMEOUT" && (quick || entry.timeoutMs)) slow.push(entry);
       // A reply cut off before any text goes to the next model, not to the same one again.
-      for (let n = 0; !r && n < retry.attempts && RETRYABLE.has(failed()) && attempts.at(-1)?.detail !== CUT_OFF && (!others || !isFree(entry) || failed() === "BAD_OUTPUT" || failed() === "NETWORK"); n++) {
+      for (let n = 0; !r && n < retry.attempts && RETRYABLE.has(failed()) && (!skipCooldowns || (failed() !== "OVERLOADED" && failed() !== "SERVER")) && attempts.at(-1)?.detail !== CUT_OFF && (!others || !isFree(entry) || failed() === "BAD_OUTPUT" || failed() === "NETWORK"); n++) {
         await sleep(retry.delayMs * (n + 1), req.signal);
         r = await attempt(entry, req, attempts, quick);
       }
       if (r) return noteSwitch(r, entry);
-      if (slow.length >= 2) break; // two models too slow in a row: more likely a long answer than two broken models
     }
     // Every model asked was too slow under the short limit: ask the one that has answered fastest before once more, with the full time.
-    if (slow.length && !req.signal?.aborted) {
+    if (slow.length && !skipCooldowns && !req.signal?.aborted) {
       const past = (c: CatalogEntry) => speed.get(key(c)) ?? Number.MAX_SAFE_INTEGER;
       const r = await attempt([...slow].sort((a, b) => past(a) - past(b))[0]!, req, attempts, "full");
       if (r) return r;
@@ -615,7 +622,7 @@ export function createRouter(opts: RouterOptions): Router {
 
     // Everything was skipped for a short, self-imposed cooldown: rather than failing without
     // trying anything, try the model that frees up first. A server-given Retry-After is honored.
-    if (attempts.every((a) => a.outcome === "skipped")) {
+    if (!skipCooldowns && attempts.every((a) => a.outcome === "skipped")) {
       const soonest = waiting(false);
       if (soonest) {
         const r = await attempt(soonest.c, req, attempts);
@@ -635,7 +642,7 @@ export function createRouter(opts: RouterOptions): Router {
         failedHere.filter((a) => `${a.provider}/${a.model}` === key(c)).every((a) => a.errorKind === "TOO_LARGE") && coolFor(c).until <= now();
       const resting = usable
         // A provider's own "come back at" (Retry-After, a used-up allowance) and an empty account are facts, not guesses.
-        .filter((c) => !offWhy(c) && !(hold && !isFree(c)) && (!asked.has(key(c)) || refit(c)) && !coolFor(c).hard && state(c.provider).cooldownUntil <= now())
+        .filter((c) => !offWhy(c) && !(hold && !isFree(c)) && (!asked.has(key(c)) || refit(c)) && !coolFor(c).hard && state(c.provider).cooldownUntil <= now() && (!skipCooldowns || coolFor(c).until <= now()))
         .sort((a, b) => coolFor(a).until - coolFor(b).until)
         .slice(0, 20);
       for (const c of resting) {
@@ -648,12 +655,13 @@ export function createRouter(opts: RouterOptions): Router {
     // Every model is at its limit (e.g. the free tiers' per-minute caps). If one will be free again within the
     // waiting allowance, wait for it rather than failing a task halfway through. A model can be limited again
     // right after its wait, so keep going to whichever frees up next until the allowance is used.
+    const waitBudget = Math.min(maxWait, req.maxRateLimitWaitMs ?? maxWait);
     let soonestMs: number | undefined;
     for (let waited = 0; ; ) {
       const next = waiting(true);
       const waitMs = next ? Math.max(0, next.cool.until - now()) : Infinity;
       if (next) soonestMs = waitMs;
-      if (!next || waited + waitMs > maxWait) break;
+      if (!next || waited + waitMs > waitBudget) break;
       const nextFree = next.c;
       safely("log", () => logger.warn("rate_limit_wait", { provider: nextFree.provider, model: nextFree.id, ms: waitMs }));
       req.onWait?.(nextFree.provider, waitMs);

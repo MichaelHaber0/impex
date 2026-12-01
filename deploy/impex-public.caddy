@@ -1,0 +1,6 @@
+public.theimpex.duckdns.org {
+    encode zstd gzip
+    reverse_proxy 127.0.0.1:7710 {
+        header_up X-IMPEX-Client-IP {remote_host}
+    }
+}

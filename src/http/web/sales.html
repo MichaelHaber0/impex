@@ -63,14 +63,15 @@
 
     <section>
       <h2>3. Brevo key (optional) <span class="state" id="brevoState"></span></h2>
-      <p>Lets IMPEX check that a store isn't already one of your Brevo contacts before it emails them. It only looks; it never changes your lists or sends campaigns.</p>
+      <p>Connect Saunders’ Brevo account to verify contact and campaign access. Campaign sending requires separate setup.</p>
       <ol>
-        <li>In Brevo: your name (top right) → <b>SMTP &amp; API</b> → <b>API Keys</b> → <b>Generate a new API key</b>, name it IMPEX.</li>
-        <li>Paste it here. It is stored only on your server.</li>
+        <li>Open <a href="https://app.brevo.com/settings/keys/api" target="_blank" rel="noopener noreferrer">Brevo API Keys &amp; MCP</a> in the Saunders account. Choose <b>Generate API key</b> and name it <b>IMPEX Saunders</b>.</li>
+        <li>Choose <b>Restricted</b> access. Set <b>Contacts</b> and <b>Email campaigns</b> to <b>Read</b>.</li>
+        <li>Paste the generated key here. IMPEX checks access before saving it on the server.</li>
       </ol>
-      <input id="brevoKey" placeholder="xkeysib-…" autocomplete="off">
-      <div class="row"><button id="saveBrevo">Save Brevo key</button></div>
-      <div class="msg" id="brevoMsg"></div>
+      <input id="brevoKey" type="password" aria-label="Brevo API key" placeholder="xkeysib-…" autocomplete="new-password" spellcheck="false">
+      <div class="row"><button id="saveBrevo">Connect Brevo</button><button class="ghost" id="checkBrevo" hidden>Test connection</button></div>
+      <div class="msg" id="brevoMsg" role="status"></div>
     </section>
 
     <section>
@@ -82,6 +83,6 @@
     </section>
   </div>
 </main>
-<script src="/sales.js"></script>
+<script src="/sales.js?v=brevo-connect"></script>
 </body>
 </html>

@@ -36,6 +36,7 @@ export interface SalesState {
   queryCursor: number;
   sends: Array<{ at: string; kind: "first" | "follow" | "answer"; lead?: string }>;
   lastReportAt?: string;
+  bounceRecovery?: { through: string; startedAt: string };
 }
 
 // --- The business (from saunderswholesale.com, 2026-11-19). Only these facts may appear in an email. ---
@@ -107,16 +108,32 @@ export function nyTime(now: number): { day: number; hour: number; date: string }
   return { day, hour: Number(parts.hour), date: `${parts.year}-${parts.month}-${parts.day}` };
 }
 
-/** Business hours only: Monday to Friday, 9:00 to 16:00 New York time. */
-export function inSendWindow(now: number): boolean {
-  const t = nyTime(now);
-  return t.day >= 1 && t.day <= 5 && t.hour >= 9 && t.hour < 16;
+const salesSendDay = (day: number) => day >= 0 && day <= 5;
+
+/** Customer communications run Sunday through Friday in New York. */
+export function isSalesSendDay(now: number): boolean {
+  return salesSendDay(nyTime(now).day);
 }
 
-/** A new sending address warms up: 10 a day in the first week, 5 more each week, never above `max`. */
+/** Proactive sends run 9:00 to 16:00 New York time on sending days. */
+export function inSendWindow(now: number): boolean {
+  const t = nyTime(now);
+  return salesSendDay(t.day) && t.hour >= 9 && t.hour < 16;
+}
+
+const BOUNCE_COOLDOWN_MS = 2 * 86_400_000;
+const BOUNCE_RECOVERY_MS = 7 * 86_400_000;
+
+export function recoveringFromBounces(state: SalesState, now: number): boolean {
+  const startedAt = Date.parse(state.bounceRecovery?.startedAt ?? "");
+  const attempts = state.sends.filter((send) => send.kind !== "answer" && Date.parse(send.at) >= startedAt).length;
+  return startedAt <= now && (now - startedAt < BOUNCE_RECOVERY_MS || attempts < 5);
+}
+
+/** A new sending address warms up gradually. Bounce recovery uses a stricter cap. */
 export function dailyCap(state: SalesState, now: number, max: number): number {
   const weeks = Math.max(0, Math.floor((now - Date.parse(state.startedAt)) / (7 * 86_400_000)));
-  return Math.min(max, 10 + 5 * weeks);
+  return Math.min(max, 10 + 5 * weeks, recoveringFromBounces(state, now) ? 3 : Infinity);
 }
 
 export function sentToday(state: SalesState, now: number): number {
@@ -141,13 +158,26 @@ export function nextAction(state: SalesState, now: number): { type: "first" | "f
   return fresh ? { type: "first", lead: fresh } : undefined;
 }
 
-/** Stop sending when too many addresses bounce: 3 today, or 5 of the last 50 first emails. */
-export function tooManyBounces(state: SalesState, now: number): boolean {
+export function bounceHold(state: SalesState, now: number): { until: number | null; latest: number | null } | undefined {
   const today = nyTime(now).date;
-  const bounced = state.leads.filter((l) => l.status === "bounced");
-  if (bounced.filter((l) => l.repliedAt && nyTime(Date.parse(l.repliedAt)).date === today).length >= 3) return true;
-  const recent = state.leads.filter((l) => l.sentAt).sort((a, b) => Date.parse(b.sentAt!) - Date.parse(a.sentAt!)).slice(0, 50);
-  return recent.length >= 20 && recent.filter((l) => l.status === "bounced").length >= 5;
+  const through = Date.parse(state.bounceRecovery?.through ?? "");
+  const isNewBounce = (lead: Lead) => lead.status === "bounced" && !(Date.parse(lead.repliedAt ?? "") <= through);
+  const bounced = state.leads.filter(isNewBounce);
+  const daily = bounced.filter((lead) => {
+    const time = Date.parse(lead.repliedAt ?? "");
+    return Number.isFinite(time) && time <= now && nyTime(time).date === today;
+  });
+  const recent = state.leads.filter((lead) => lead.sentAt).sort((a, b) => Date.parse(b.sentAt!) - Date.parse(a.sentAt!)).slice(0, 50);
+  const rolling = recent.filter(isNewBounce);
+  if (daily.length < 3 && (recent.length < 20 || rolling.length < 5) && !(recoveringFromBounces(state, now) && bounced.length)) return;
+  const dates = bounced.map((lead) => Date.parse(lead.repliedAt ?? ""));
+  if (dates.some((at) => !Number.isFinite(at) || at > now)) return { until: null, latest: null };
+  const latest = Math.max(...dates);
+  return { until: latest + BOUNCE_COOLDOWN_MS, latest };
+}
+
+export function tooManyBounces(state: SalesState, now: number): boolean {
+  return Boolean(bounceHold(state, now));
 }
 
 // --- Learning: which subject lines and which kinds of store get answers ---

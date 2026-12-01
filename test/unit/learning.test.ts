@@ -138,10 +138,10 @@ test("after a task that kept failing, IMPEX writes itself a lesson and uses it o
 
 const web: Tool<{ n: number }> = { ...fails, name: "webby", untrustedOutput: true };
 
-test("what a task that read third-party text taught waits for Michael; accepting it makes it a lesson", async () => {
+test("lessons from third-party content require approval even under full autonomy", async () => {
   const { app } = testApp(
     { gemini: [toolCall("1", "webby", { n: 1 }), toolCall("2", "webby", { n: 2 }), { reply: "Failed twice." }, { reply: JSON.stringify(LESSON) }] },
-    { IMPEX_SELF_IMPROVE: "on" },
+    { IMPEX_SELF_IMPROVE: "on", IMPEX_AUTONOMY: "full" },
     { extraTools: [web] },
   );
   await app.orchestrator.handle(app.orchestrator.createSession(), "read that page");

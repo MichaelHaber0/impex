@@ -190,10 +190,10 @@ function findReport(app: App, query: string): string {
   return lines.length ? [...lines, ...(shown ? ["Continue a conversation with /resume <id>."] : [])].join("\n") : `Nothing found for "${query}".`;
 }
 
-/** " Autonomy: full (nothing asks first)." when Michael raised it; empty at the default. */
+/** Show the active autonomy mode when Michael raised it. */
 export function autonomyNote(app: App): string {
   const level = app.config.autonomy;
-  return level === "full" ? " Autonomy: full (nothing asks first)." : level === "auto" ? " Autonomy: auto (asks only after reading untrusted content)." : "";
+  return level === "ask" ? "" : ` Autonomy: ${level} (asks after reading untrusted content).`;
 }
 
 export function startupLine(app: App): string {
@@ -219,10 +219,9 @@ export function runCommand(app: App, state: CliState, cmd: { name: string; arg?:
       io.out(
         app.tools.specs().map((s) => {
           const t = app.tools.get(s.name)!;
-          const level = app.config.autonomy;
+          const level = app.autonomy();
           const policy = t.risk === "read_only" ? "read-only"
-            : level === "full" ? `${t.risk} (runs without asking)`
-            : level === "auto" ? `${t.risk} (asks only after untrusted content was read)`
+            : level !== "ask" ? `${t.risk} (asks after reading untrusted content)`
             : t.risk === "reversible" && app.grants.has(t.name) ? "reversible (allowed)" : `${t.risk} (asks first)`;
           return `${s.name.padEnd(width)}  ${policy}`;
         }).join("\n"),

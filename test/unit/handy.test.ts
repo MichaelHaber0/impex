@@ -74,7 +74,7 @@ test("/status and the start-up line show the model in use, budget, autonomy, int
   const s = statusReport(app);
   assert.match(s, /Providers: Gemini ok \(gemini-2\.5-flash\), Groq ok \(openai\/gpt-oss-120b\)/);
   assert.match(s, /Effort: low/);
-  assert.match(s, /Budget: \$0\.0000 of \$5\.00 spent today \(100% left\); \$0\.50 per task/);
+  assert.match(s, /Budget: \$0\.0000 of \$0\.00 spent today \(0% left\); \$0\.50 per task/);
   assert.match(s, /Autonomy: ask/);
   assert.match(s, /Interfaces: Telegram on, Email not set up, HTTP API not set up/);
   assert.match(s, /Memory: 1 item \| Skills: 0 \| Lessons: 0 \| Schedule: 0 jobs \| Goals: 0 active \| Unfinished tasks: 0/);

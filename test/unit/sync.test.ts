@@ -22,3 +22,22 @@ test("sync merges both sides, newer wins; a store reloads when its file changes 
   fs.utimesSync(file, new Date(), new Date(Date.now() + 5000));
   assert.equal(store.list().length, 2);
 });
+
+test("memory deletion survives stale replicas, restart and subsequent writes", () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "impex-sync-")), "memory.json");
+  const first = createMemoryStore(file);
+  const { item } = first.add("obsolete note", "fact");
+  const stale = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.equal(first.remove(item.id), true);
+  const restarted = createMemoryStore(file);
+  restarted.add("new note", "fact");
+  const current = JSON.parse(fs.readFileSync(file, "utf8"));
+  for (const [local, remote] of [[stale, current], [current, stale]]) {
+    const merged = mergeDocs(local, remote, "items", "id");
+    assert.deepEqual(merged.deletedIds, [item.id]);
+    fs.writeFileSync(file, JSON.stringify(merged));
+    const store = createMemoryStore(file);
+    assert.equal(store.get(item.id), undefined);
+    assert.deepEqual(store.list().map(({ text }) => text), ["new note"]);
+  }
+});

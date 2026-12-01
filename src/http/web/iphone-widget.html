@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#151515">
+  <title>iPhone Reminders Widget · IMPEX</title>
+  <link rel="icon" href="/icon.svg">
+  <link rel="stylesheet" href="/iphone-widget.css?v=2">
+  <script type="module" src="/iphone-widget.js?v=2"></script>
+</head>
+<body>
+  <main>
+    <nav><a href="/?open=scheduled">← Scheduled</a><img src="/icon-180.png" alt="IMPEX" width="34" height="34"></nav>
+    <header>
+      <h1>Reminders on your Home Screen</h1>
+      <p>See what’s coming up in IMPEX. Tap the widget to open Scheduled.</p>
+    </header>
+
+    <div class="preview" aria-label="Widget preview with sample reminders">
+      <div class="preview-header">
+        <div class="preview-title">Reminders</div>
+        <img src="/icon.svg" width="20" height="20" alt="IMPEX">
+      </div>
+      <ul>
+        <li><span>Pick up the order</span><time>Today · 4:00 PM</time></li>
+        <li><span>Send the weekly recap</span><time>Tomorrow · 9:00 AM</time></li>
+        <li><span>Water the plants</span><time>Sent 7:30 AM</time></li>
+      </ul>
+    </div>
+
+    <ol class="steps">
+      <li>
+        <h2>Install Scriptable</h2>
+        <p>The widget uses the free features in Scriptable.</p>
+        <a class="button" href="https://apps.apple.com/us/app/scriptable/id1405459188">Get Scriptable</a>
+      </li>
+      <li>
+        <h2>Add the IMPEX script</h2>
+        <p>In Scriptable, tap <b>+</b>, paste the script, and name it <b>IMPEX Reminders</b>.</p>
+        <p>Already using the widget? Replace the code in your existing script, then run it once. Your pairing carries over.</p>
+        <button id="copy-script" type="button" disabled>Copy script</button>
+        <textarea id="script-text" aria-label="IMPEX widget script" readonly hidden></textarea>
+        <p class="status" id="script-status" role="status"></p>
+      </li>
+      <li>
+        <h2>Pair with IMPEX</h2>
+        <p>Get a pairing code below, then run <b>IMPEX Reminders</b> in Scriptable and paste it when asked. The code only grants access to this reminder list.</p>
+        <div id="pair-controls" class="actions" hidden>
+          <button type="button" id="new-code" class="primary">Create pairing code</button>
+          <button type="button" id="revoke" hidden>Disconnect widget</button>
+        </div>
+        <div id="code-controls" class="actions" hidden>
+          <button type="button" id="copy-code">Copy pairing code</button>
+          <input type="password" id="pairing-code" aria-label="IMPEX pairing code" readonly hidden>
+        </div>
+        <a class="button" id="sign-in" href="/?open=scheduled" hidden>Sign in to IMPEX</a>
+        <p class="status" id="pair-status" role="status"></p>
+      </li>
+      <li>
+        <h2>Add it to your Home Screen</h2>
+        <p>Touch and hold your Home Screen, then tap <b>Edit → Add Widget → Scriptable</b>. Choose a size, add it, then touch and hold the widget and select <b>Edit Widget → Script → IMPEX Reminders</b>.</p>
+        <p>The list includes upcoming reminders and reminders sent within the past 24 hours. iOS controls when it refreshes.</p>
+        <p>To clear a sent reminder, tap the widget and choose <b>Done</b> under <b>Recently sent</b>.</p>
+      </li>
+    </ol>
+  </main>
+</body>
+</html>

@@ -22,6 +22,7 @@ interface GmailMessage {
   id: string;
   threadId: string;
   snippet?: string;
+  internalDate?: string;
   labelIds?: string[];
   payload?: GmailPart;
 }
@@ -43,6 +44,8 @@ export interface Mail extends Omit<MailSummary, "snippet"> {
   references?: string;
   /** The topmost Authentication-Results header (the one Gmail's own servers added). */
   authResults?: string;
+  receivedAt?: number;
+  automated?: boolean;
   text: string;
   attachments: string[];
   /** Gmail labels, e.g. SENT for mail the account itself sent (outsiders cannot set it). */
@@ -310,6 +313,8 @@ export function createGmailClient(creds: GmailCredentials, opts: GmailOptions = 
         ...(opt("Message-ID") ? { messageId: opt("Message-ID")! } : {}),
         ...(opt("References") ? { references: opt("References")! } : {}),
         ...(opt("Authentication-Results") ? { authResults: opt("Authentication-Results")! } : {}),
+        ...(m.internalDate && /^\d+$/.test(m.internalDate) ? { receivedAt: Number(m.internalDate) } : {}),
+        ...(opt("Auto-Submitted") && opt("Auto-Submitted")!.toLowerCase() !== "no" || /^(bulk|list|junk)$/i.test(opt("Precedence") ?? "") || opt("List-Id") ? { automated: true } : {}),
         text, attachments, unread: m.labelIds?.includes("UNREAD") ?? false, labels: m.labelIds ?? [],
       };
     },
@@ -317,12 +322,16 @@ export function createGmailClient(creds: GmailCredentials, opts: GmailOptions = 
     async send(mail, signal) {
       const raw = Buffer.from(buildRawMessage(mail)).toString("base64url");
       const r = await api<{ id: string; threadId: string }>("send", "POST", "/messages/send", undefined, { raw, ...(mail.replyTo ? { threadId: mail.replyTo.threadId } : {}) }, signal);
+      if (typeof r?.id !== "string" || !r.id.trim() || typeof r.threadId !== "string" || !r.threadId.trim()) {
+        throw new Error("Gmail did not return a valid message receipt. The send outcome is unconfirmed.");
+      }
       return { id: r.id, threadId: r.threadId };
     },
 
     async createDraft(mail, signal) {
       const raw = Buffer.from(buildRawMessage(mail)).toString("base64url");
       const r = await api<{ id: string }>("draft", "POST", "/drafts", undefined, { message: { raw, ...(mail.replyTo ? { threadId: mail.replyTo.threadId } : {}) } }, signal);
+      if (typeof r?.id !== "string" || !r.id.trim()) throw new Error("Gmail did not return a valid draft receipt. The draft outcome is unconfirmed.");
       return { id: r.id };
     },
 

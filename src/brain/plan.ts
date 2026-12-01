@@ -23,6 +23,25 @@ export interface Plan {
 export const MAX_PLAN_STEPS = 12;
 export const OPEN_STATUSES: ReadonlySet<PlanStepStatus> = new Set(["pending", "in_progress"]);
 
+/** An explicit top-level checklist already gives us the requirements, before any model call. */
+export function planFromObjective(objective: string): Plan | undefined {
+  const steps: PlanStep[] = [];
+  let fenced = false;
+  for (const line of objective.split(/\r?\n/)) {
+    if (/^\s*(?:`{3,}|~{3,})/.test(line)) {
+      fenced = !fenced;
+      continue;
+    }
+    if (fenced) continue;
+    const item = /^(\d{1,2})[.)]\s+(\S.*)$/.exec(line);
+    if (!item) continue;
+    const n = Number(item[1]);
+    if (n !== steps.length + 1 || n > MAX_PLAN_STEPS) return undefined;
+    steps.push({ title: `${n}. ${item[2]}`.slice(0, 200).trim(), status: "pending" });
+  }
+  return steps.length >= 2 ? { steps } : undefined;
+}
+
 const Step = z.object({
   title: z.string().trim().min(1).max(200).describe("What this step does"),
   check: z.string().trim().max(200).optional().describe("How you will confirm it worked"),
@@ -79,6 +98,11 @@ export function applyPlanUpdate(previous: Plan | undefined, input: unknown): Pla
     ...(s.check ? { check: s.check } : {}),
     ...(s.note ? { note: s.note } : {}),
   }));
+  const titles = new Set(steps.map((step) => step.title.toLowerCase()));
+  if (titles.size !== steps.length) return { ok: false, error: "Plan step titles must be unique." };
+  if (previous?.steps.some((step) => !titles.has(step.title.toLowerCase()))) {
+    return { ok: false, error: "Keep every existing plan step. Record skipped or failed steps with their reason." };
+  }
   const plan: Plan = { ...(goal ? { goal } : {}), ...(approach ? { approach } : {}), steps };
   const done = steps.filter((s) => s.status === "done").length;
   const finished = steps.every((s) => !OPEN_STATUSES.has(s.status));

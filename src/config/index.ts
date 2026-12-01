@@ -1,7 +1,7 @@
 import path from "node:path";
 import { z } from "zod";
 import { DEFAULT_GROQ_MODEL, findModel, modelIds } from "../models/catalog.ts";
-import { FREE_PROVIDERS, isClaudeModel, type FreeProviderId } from "../models/free-providers.ts";
+import { FREE_PROVIDERS, isClaudeModel, isFreeOpenRouterModel, type FreeProviderId } from "../models/free-providers.ts";
 import { isEmailAddress } from "../shared/address.ts";
 import { AUTONOMY_LEVELS, type Autonomy } from "../governor.ts";
 
@@ -43,7 +43,7 @@ export interface Config {
   calendarIcs?: string;
   /** A private ntfy topic: free push notifications to Michael's phone (IMPEX_NTFY_TOPIC). */
   ntfyTopic?: string;
-  /** When every model is at its limit, how long one model call may wait for the first to free up (IMPEX_MAX_WAIT_MIN, default 15). */
+  /** When every model is at its limit, how long one model call may wait for the first to free up (IMPEX_MAX_WAIT_MIN, default 0). */
   maxWaitMs: number;
   /** The order in which configured providers are tried (IMPEX_MODEL_ORDER). */
   modelOrder: string[];
@@ -54,7 +54,7 @@ export interface Config {
   /** Background goals (ADR-0020): work sessions per goal and total spend per goal. */
   goals: { maxRounds: number; maxCostUsd: number };
   /** Speech in and out on the server (Groq Whisper and Orpheus, or ElevenLabs for the voice). */
-  voice: { enabled: boolean; sttModel: string; ttsModel: string; ttsVoice: string; elevenLabsVoiceId?: string };
+  voice: { enabled: boolean; sttModel: string; ttsModel: string; ttsVoice: string; elevenLabsVoiceId?: string; localStt?: { url: string; model: string } };
   telegramChats: number[];
   /** Email interface (npm run email): IMPEX's address (default <account>+impex@…) and allowed senders (default: the account). */
   email: { address?: string; allow: string[] };
@@ -97,7 +97,7 @@ const FIELDS = {
   IMPEX_GROQ_MODEL: { schema: z.string(), expected: "a model id" },
   IMPEX_MAX_TOKENS: { schema: int(1, 128_000), expected: "an integer from 1 to 128000" },
   IMPEX_TIMEOUT_MS: { schema: int(1_000, 600_000), expected: "an integer from 1000 to 600000" },
-  IMPEX_DAILY_BUDGET_USD: { schema: z.coerce.number().positive(), expected: "a number greater than 0" },
+  IMPEX_DAILY_BUDGET_USD: { schema: z.coerce.number().nonnegative(), expected: "a number greater than or equal to 0" },
   IMPEX_DATA_DIR: { schema: z.string(), expected: "a directory path" },
   IMPEX_MCP_CONFIG: { schema: z.string(), expected: "a file path" },
   IMPEX_API_PORT: { schema: int(1, 65_535), expected: "a port number from 1 to 65535" },
@@ -147,12 +147,18 @@ function cleanKey(value: string | undefined): string | undefined {
   return v && !/your[-_]?key/i.test(v) ? v : undefined;
 }
 
+function isLoopbackEndpoint(value: string): boolean {
+  const url = URL.parse(value);
+  return Boolean(url && ["http:", "https:"].includes(url.protocol) && ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname)
+    && !url.username && !url.password && !url.search && !url.hash);
+}
+
 export function loadConfig(env: Record<string, string | undefined>): Config {
   const problems: string[] = [];
   const groqApiKey = cleanKey(env.GROQ_API_KEY);
   const openaiApiKey = cleanKey(env.OPENAI_API_KEY);
 
-  // A free provider is on when its key is there; Ollama (no key) when a model is named for it.
+  // A free provider is on when its key is there. An explicitly configured Ollama endpoint can discover local models.
   // The keyless ones (open endpoints, ADR-0028) are on unless Michael switched them off.
   const keyless = (clean(env.IMPEX_KEYLESS) ?? "on").toLowerCase() !== "off";
   const freeProviders: Config["freeProviders"] = [];
@@ -160,10 +166,15 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     const upper = p.id.toUpperCase();
     const apiKey = p.keyEnv ? cleanKey(env[p.keyEnv]) : undefined;
     const requestedModel = clean(env[p.id === "ollama" ? "OLLAMA_MODEL" : `IMPEX_${upper}_MODEL`]);
+    if (p.id === "openrouter" && requestedModel && !isFreeOpenRouterModel(requestedModel)) {
+      problems.push("IMPEX_OPENROUTER_MODEL: choose a :free model or openrouter/free");
+    }
     const model = requestedModel && !isClaudeModel(requestedModel) ? requestedModel : undefined;
-    const baseUrl = clean(env[p.id === "ollama" ? "OLLAMA_BASE_URL" : `IMPEX_${upper}_BASE_URL`]) ?? p.baseUrl;
+    const configuredUrl = clean(env[p.id === "ollama" ? "OLLAMA_BASE_URL" : `IMPEX_${upper}_BASE_URL`]);
+    const baseUrl = configuredUrl ?? p.baseUrl;
     if (!/^https?:\/\/\S+$/.test(baseUrl)) problems.push(`${p.id === "ollama" ? "OLLAMA_BASE_URL" : `IMPEX_${upper}_BASE_URL`}: expected an http(s) URL`);
-    if (p.keyless ? keyless : p.keyEnv ? apiKey : model) freeProviders.push({ id: p.id, baseUrl, ...(apiKey ? { apiKey } : {}), ...(model ? { model } : {}) });
+    const localOllamaDiscovery = p.id === "ollama" && configuredUrl && isLoopbackEndpoint(configuredUrl);
+    if (p.keyless ? keyless : p.keyEnv ? apiKey : model || localOllamaDiscovery) freeProviders.push({ id: p.id, baseUrl, ...(apiKey ? { apiKey } : {}), ...(model ? { model } : {}) });
   }
   const DEFAULT_ORDER = ["gemini", "cerebras", "custom", "groq", "mistral", "openrouter", "nvidia", "ollama", "ovh", "llm7", "pollinations"];
   const modelOrder = (clean(env.IMPEX_MODEL_ORDER) ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
@@ -185,7 +196,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const groqModel = read("IMPEX_GROQ_MODEL", DEFAULT_GROQ_MODEL);
   const maxTokens = read("IMPEX_MAX_TOKENS", 16_000);
   const timeoutMs = read("IMPEX_TIMEOUT_MS", 120_000);
-  const dailyBudgetUsd = read("IMPEX_DAILY_BUDGET_USD", 5);
+  const dailyBudgetUsd = read("IMPEX_DAILY_BUDGET_USD", 0);
   const dataDir = read("IMPEX_DATA_DIR", "./data");
   const mcpConfigFile = read("IMPEX_MCP_CONFIG", "./impex.mcp.json");
   const apiPort = read("IMPEX_API_PORT", 7700);
@@ -224,7 +235,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const compactChars = read("IMPEX_COMPACT_CHARS", 120_000);
   read("IMPEX_KEYLESS", "on");
   const discover = read("IMPEX_DISCOVER", "on") === "on";
-  const maxWaitMs = read("IMPEX_MAX_WAIT_MIN", 15) * 60_000;
+  const maxWaitMs = read("IMPEX_MAX_WAIT_MIN", 0) * 60_000;
   const switchAt = read("IMPEX_SWITCH_AT", 90) / 100;
   const calendarIcs = read("IMPEX_CALENDAR_ICS", "");
   const ntfyTopic = read("IMPEX_NTFY_TOPIC", "");
@@ -245,6 +256,9 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const goalBudget = read("IMPEX_GOAL_BUDGET_USD", 2);
   const voiceOn = read("IMPEX_VOICE", "on") === "on";
   const sttModel = read("IMPEX_STT_MODEL", "whisper-large-v3");
+  const localSttUrl = clean(env.IMPEX_LOCAL_STT_URL);
+  const localSttModel = clean(env.IMPEX_LOCAL_STT_MODEL) ?? "whisper";
+  if (localSttUrl && !isLoopbackEndpoint(localSttUrl)) problems.push("IMPEX_LOCAL_STT_URL: expected a loopback transcription endpoint");
   const ttsModel = read("IMPEX_TTS_MODEL", "canopylabs/orpheus-v1-english");
   const ttsVoice = read("IMPEX_TTS_VOICE", "troy");
   const elevenLabsApiKey = cleanKey(env.ELEVENLABS_API_KEY);
@@ -327,7 +341,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     modelOrder: Object.freeze([...modelOrder, ...DEFAULT_ORDER.filter((id) => !modelOrder.includes(id))]) as string[],
     desktopNotify,
     goals: Object.freeze({ maxRounds: goalRounds, maxCostUsd: goalBudget }),
-    voice: Object.freeze({ enabled: voiceOn, sttModel, ttsModel, ttsVoice, ...(elevenLabsVoiceId ? { elevenLabsVoiceId } : {}) }),
+    voice: Object.freeze({ enabled: voiceOn, sttModel, ttsModel, ttsVoice, ...(elevenLabsVoiceId ? { elevenLabsVoiceId } : {}), ...(localSttUrl ? { localStt: Object.freeze({ url: localSttUrl, model: localSttModel }) } : {}) }),
     compactChars,
     pcControl,
     selfImprove,

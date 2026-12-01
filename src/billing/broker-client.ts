@@ -1,0 +1,41 @@
+const broker = "http://127.0.0.1:7711";
+
+export function brokerVerificationEmail() {
+  return {
+    async available(): Promise<boolean> {
+      try {
+        const response = await fetch(`${broker}/v1/readiness`, { redirect: "error", signal: AbortSignal.timeout(1500) });
+        return response.ok && ((await response.json()) as { enrollment?: unknown }).enrollment === true;
+      } catch { return false; }
+    },
+    async send(email: string, code: string): Promise<boolean> {
+      try {
+        const response = await fetch(`${broker}/v1/registration/email`, {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ email, code }), redirect: "error", signal: AbortSignal.timeout(15_000),
+        });
+        return response.ok;
+      } catch { return false; }
+    },
+  };
+}
+
+export async function relayBrokerWebhook(bytes: Buffer, signature: string): Promise<boolean> {
+  try {
+    const response = await fetch(`${broker}/v1/whatsapp/webhook`, {
+      method: "POST", headers: { "content-type": "application/json", "x-hub-signature-256": signature },
+      body: new Uint8Array(bytes), redirect: "error", signal: AbortSignal.timeout(16_000),
+    });
+    return response.ok;
+  } catch { return false; }
+}
+
+export async function brokerBilling(token: string, control?: "whatsapp" | "all"): Promise<unknown> {
+  const path = control ? `stop/${control}` : "usage";
+  const res = await fetch(`${broker}/v1/${path}`, {
+    method: control ? "POST" : "GET", headers: { authorization: `Bearer ${token}` },
+    redirect: "error", signal: AbortSignal.timeout(3000),
+  });
+  if (!res.ok) throw new Error("Billing broker request failed.");
+  return res.json();
+}

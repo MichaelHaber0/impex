@@ -12,7 +12,8 @@ export const CONNECTIONS_GRANTED = ["disconnect_service"] as const;
 
 export function describeConnection(c: ConnectionView): string {
   const state =
-    c.status === "connected" ? `connected, ${c.tools} tools in the group "${c.name}"${c.hidden ? ` (${c.hidden} more left out)` : ""}`
+    c.status === "connected" ? `connected, ${c.tools} tools in the group "${c.name}"${c.hidden ? ` (${c.hidden} more left out)` : ""}${c.evidence ? `, observed ${c.evidence.kind === "operation" ? "successful operation" : "tool discovery"} at ${c.evidence.at}${c.evidence.credentialPresented ? " with a credential presented; account identity was not independently checked" : ""}` : ""}`
+    : c.status === "configured" ? "configured, access will be checked on the first request"
     : c.status === "sign_in" ? "waiting for Michael to sign in"
     : `not working: ${c.error ?? "unknown error"}`;
   return `${c.name} (${c.title}): ${state}. ${c.about}`;
@@ -29,7 +30,7 @@ export function connectionTools(connections: Connections, deps: { fetch?: typeof
     async run({ query }, ctx) {
       const q = query.toLowerCase();
       const known = CATALOG.filter((c) => `${c.id} ${c.title} ${c.about} ${c.keywords.join(" ")}`.toLowerCase().includes(q) || q.split(/\s+/).some((w) => w.length > 3 && c.about.toLowerCase().includes(w)));
-      const lines = known.map((c) => `- ${c.id}: ${c.title} - ${c.about}. Connect with connect_service {"name":"${c.id}"}${c.open ? " (no sign-in needed)" : " (Michael signs in once)"}`);
+      const lines = known.map((c) => `- ${c.id}: ${c.title} - ${c.about}. Connect with connect_service {"name":"${c.id}"}${c.keySetup ? " (private token setup)" : c.open ? " (no sign-in needed)" : " (Michael signs in once)"}`);
       if (isGoogle(query) || /\bgoogle\b/i.test(query)) lines.unshift(`- google: ${GOOGLE_CONNECTOR.about} Use connect_service {"name":"google"}.`);
       try {
         const hits = (await searchRegistry(query, deps.fetch ?? ctx.fetch)).filter((h) => !known.some((k) => k.url.replace(/\/+$/, "") === h.url.replace(/\/+$/, "")));
@@ -63,7 +64,10 @@ export function connectionTools(connections: Connections, deps: { fetch?: typeof
       const spec: SetupSpec = { name, ...(url ? (websiteSetup ? { websiteUrl: url } : { url }) : {}), ...(about ? { about } : {}), ...(tools ? { tools } : {}), ...(directApiSetup ? { preferApi: true } : {}) };
       const setup = deps.canSetup?.() ? deps.setup : undefined;
       const unknown = !url && !isGoogle(name) && !findInCatalog(name);
-      const useForm = apiKeySetup || directApiSetup || websiteSetup || unknown;
+      const useForm = apiKeySetup || directApiSetup || websiteSetup || unknown || Boolean(findInCatalog(url ?? name)?.keySetup);
+      const known = findInCatalog(url ?? name);
+      const current = known?.keySetup && connections.get(known.id);
+      if (current && current.status === "connected" && current.url === known?.url) return `Connected ${current.title}: ${current.tools} tools. Load them with load_tools {"group":"${current.name}"}.`;
       if (unknown && !apiKeySetup && !directApiSetup && !websiteSetup) {
         const existing = connections.get(slug(name));
         if (existing?.status === "connected") return `Connected ${existing.title}: ${existing.tools} tools. Load them with load_tools {"group":"${existing.name}"}.`;
@@ -73,7 +77,8 @@ export function connectionTools(connections: Connections, deps: { fetch?: typeof
       let c = setup && useForm ? setup(spec) : await connections.add(spec);
       if (c.status === "error" && setup) c = setup(spec);
       if (c.status === "connected" && !url && isGoogle(name)) return "Google Account is connected. Gmail and Drive tools are in the email group, and Google Calendar tools are in the schedule group, according to the permissions granted.";
-      if (c.status === "connected") return `Connected ${c.title}: ${c.tools} tools. Load them with load_tools {"group":"${c.name}"}.`;
+      if (c.status === "connected") return `Connected ${c.title}: ${c.tools} tools. Load them with load_tools {"group":"${c.name}"}.${c.groups && c.groups.length > 1 ? ` More groups: ${c.groups.slice(1).join(", ")}.` : ""}`;
+      if (c.status === "configured") return `${c.title} is configured. Access will be checked on the first request.`;
       if (c.status === "sign_in" && c.signInUrl?.includes("/connect/setup?")) return {
         text: `Open this one-time setup link for ${c.title}: ${c.signInUrl}\nThe link expires in 15 minutes. Continue in IMPEX when setup is complete.${spec.choices?.length ? `\nThe page lists ${spec.choices.length} matching hosted connector options for review.` : ""}${spec.docs?.length ? "\nThe page includes possible API documentation. For a specific requested API action, read the provider’s documentation to identify the endpoint and use directApiSetup with the documented URL." : ""}${unknown ? "\nThe page also offers website sign-in through the IMPEX browser." : ""}`, urls: [c.signInUrl],
       };

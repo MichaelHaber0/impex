@@ -12,13 +12,13 @@ test("the overview: right now, known issues, and latest updates", () => {
   const r = selfStatusReport(root, live);
   assert.match(r, /^Right now: the Oracle server, up 3 h\. 4 scheduled jobs \(1 trigger\), 0 background goals running\. Waiting for Michael's sign-in: canva\./);
   assert.match(r, /The server: all good\./);
-  assert.match(r, /Known issues and limits:[\s\S]*WhatsApp is retired/);
+  assert.match(r, /Known issues and limits:[\s\S]*WhatsApp Cloud API.*Outbound messaging remains paused/);
   assert.match(r, /Latest updates \(newest first\):\n- 20\d\d-\d\d-\d\d /);
 });
 
 test("a topic finds everything IMPEX knows about it, across status, changelog and decisions", () => {
   const w = searchSelf(root, "whatsapp");
-  assert.ok(w.some((l) => l.startsWith("impex-status.md:") && /WhatsApp is retired/i.test(l)));
+  assert.ok(w.some((l) => l.startsWith("impex-status.md:") && /WhatsApp Cloud API.*legacy listener is disabled/i.test(l)));
   assert.match(selfStatusReport(root, live, "time limit"), /What I know about "time limit":[\s\S]*no time limit/i);
   assert.match(selfStatusReport(root, live, "zebra stripes"), /Nothing in my status/);
 });

@@ -156,7 +156,7 @@ test("a streamed message reports the plan and each step as it happens, then the 
       { reply: "It is **noon**." },
     ],
   }, t);
-  const res = await fetch(`${base}/v1/messages`, { method: "POST", headers, body: JSON.stringify({ text: "what time is it?", stream: true }) });
+  const res = await fetch(`${base}/v1/messages`, { method: "POST", headers, body: JSON.stringify({ text: "Check the time and show your plan for obtaining it.", stream: true }) });
   assert.match(res.headers.get("content-type") ?? "", /application\/x-ndjson/);
   const events = (await res.text()).trim().split("\n").map((l) => JSON.parse(l) as { type: string; [k: string]: any }); // eslint-disable-line @typescript-eslint/no-explicit-any
   assert.deepEqual(events.map((e) => e.type), ["session", "plan", "step", "reply"]);
@@ -349,7 +349,7 @@ test("models: the window sees the rotation and can add a free provider's key, wh
   const { get, post, dataDir } = await server({}, t, {}, { fetch: fetchFn });
   const before = (await get("/v1/models")).data;
   assert.deepEqual(before.models.map((m: { model: string; state: string }) => [m.model, m.state]), [["gemini-2.5-flash", "ready"], ["openai/gpt-oss-120b", "ready"], ["qwen/qwen3.8-27b", "ready"], ["openai/gpt-oss-20b", "ready"]]);
-  assert.equal(before.maxWaitMin, 15);
+  assert.equal(before.maxWaitMin, 0);
   assert.equal(before.providers.find((p: { id: string }) => p.id === "cerebras").on, false);
   assert.equal(before.providers.find((p: { id: string }) => p.id === "ovh").keyless, true);
   const bad = await post("/v1/models/key", { provider: "cerebras", key: "csk-wrong-key-0000" });

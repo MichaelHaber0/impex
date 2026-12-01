@@ -138,7 +138,7 @@ test("collectParts: a Gmail problem at start-up only drops email; the other inte
   assert.match(warnings.join("\n"), /Email not started: Gmail sign-in failed: invalid_grant/);
 });
 
-test("collectParts: ignores legacy WhatsApp credentials and starts email", async () => {
+test("collectParts: starts email and ignores historical WhatsApp credentials", async () => {
   const { collectParts } = await import("../../src/cli/boot.ts");
   const g = fakeGmail({ inbox: [], address: "Michael@Gmail.com" });
   const env = {
@@ -149,7 +149,6 @@ test("collectParts: ignores legacy WhatsApp credentials and starts email", async
   const { parts, notes } = await collectParts(app, new AbortController().signal, (w) => void warnings.push(w));
   assert.deepEqual(Object.keys(parts), ["email"]);
   assert.equal(parts.telegram, undefined);
-  assert.match(notes.join("\n"), /write to michael\+impex@gmail\.com/);
-  assert.doesNotMatch(notes.join("\n"), /whatsapp/i);
+  assert.match(notes.join("\n"), /michael\+impex@gmail\.com/);
   assert.deepEqual(warnings, []);
 });

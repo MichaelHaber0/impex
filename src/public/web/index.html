@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#151515">
+  <title>IMPEX</title>
+  <link rel="icon" href="/favicon.ico?v=mascot-fit" type="image/vnd.microsoft.icon">
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=phone-mascot-2">
+  <link rel="manifest" href="/manifest.webmanifest?v=mascot-fit">
+  <link rel="stylesheet" href="/app.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header><a class="brand" href="/"><img src="/icon.png?v=mascot-fit" alt="" width="52" height="52">IMPEX</a><a id="download" href="/download/windows" hidden>Download for Windows</a></header>
+  <main>
+    <section id="signin" aria-labelledby="signin-title">
+      <h1 id="signin-title">Your own IMPEX.</h1>
+      <p>Sign up or sign in with your email and WhatsApp number.</p>
+      <form id="phone-form">
+        <label for="email">Email address</label>
+        <input id="email" type="email" autocomplete="email" maxlength="254" required>
+        <label for="phone">WhatsApp number with country code</label>
+        <input id="phone" type="tel" placeholder="+55 11 90000 0000" autocomplete="tel" required maxlength="24">
+        <label><input id="consent" type="checkbox" required> I agree to receive an email code and link this number to my IMPEX account.</label>
+        <small>Read how IMPEX uses your information and how to manage your account. <a href="/privacy#privacy">Privacy</a> · <a href="/privacy#terms">Terms of use</a></small>
+        <button id="send-code" type="submit" disabled>Email me a code</button>
+        <button id="cancel-enrollment" type="button" class="quiet" hidden>Go back to my account</button>
+      </form>
+      <form id="code-form" hidden>
+        <label for="code">Six-digit code from your email</label>
+        <input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+        <button type="submit">Verify email</button>
+        <button id="change-number" type="button" class="quiet">Start over</button>
+      </form>
+      <form id="activation-form" hidden>
+        <p>Open WhatsApp and send the prefilled message from the number you entered. Then return here to finish.</p>
+        <a id="open-whatsapp" target="_blank" rel="noopener noreferrer">Open WhatsApp</a>
+        <button type="submit">Check activation</button>
+        <button id="restart-activation" type="button" class="quiet">Start over</button>
+      </form>
+      <p id="auth-status" role="status">Checking signup availability…</p>
+    </section>
+    <section id="account" aria-label="Your IMPEX account" hidden>
+      <div class="toolbar">
+        <fieldset><legend>Access mode</legend>
+          <label><input type="radio" name="mode" value="full"> Full Access</label>
+          <label><input type="radio" name="mode" value="ask"> Ask First</label>
+        </fieldset>
+        <button id="logout" class="quiet">Sign out</button>
+      </div>
+      <div id="history" role="log" aria-label="Conversation" aria-live="polite"></div>
+      <div id="approval" hidden><button id="approve">Approve action</button><button id="deny" class="quiet">Decline</button></div>
+      <form id="chat-form">
+        <label for="message">Message IMPEX</label>
+        <div class="composer"><textarea id="message" rows="2" maxlength="2000" required></textarea><button type="submit">Send</button></div>
+      </form>
+      <p id="chat-status" role="status"></p>
+      <div class="toolbar"><button id="new-chat" class="quiet">New conversation</button><button id="enroll" class="quiet" hidden>Verify email and WhatsApp</button><button id="disconnect-whatsapp" class="quiet">Disconnect WhatsApp</button><button id="delete" class="quiet">Delete account</button></div>
+    </section>
+  </main>
+</body>
+</html>

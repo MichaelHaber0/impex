@@ -1,0 +1,21 @@
+/** Curated model cards shown in Settings. Runtime availability comes from the configured backends. */
+export const OPEN_MODELS = [
+  { name: "Qwen3.5 4B", capability: "Chat, coding, tool use and vision", license: "Apache-2.0", access: "Ollama · ollama pull qwen3.5:4b", source: "https://huggingface.co/Qwen/Qwen3.5-4B", route: "ollama", model: "qwen3.5:4b" },
+  { name: "Gemma 4 E4B", capability: "Chat, multilingual writing and vision", license: "Apache-2.0", access: "Ollama · ollama pull gemma4:e4b", source: "https://huggingface.co/google/gemma-4-E4B-it", route: "ollama", model: "gemma4:e4b" },
+  { name: "Qwen3-Coder-Next", capability: "Coding and tool use", license: "Apache-2.0", access: "Ollama on a higher-memory machine · ollama pull qwen3-coder-next", source: "https://huggingface.co/Qwen/Qwen3-Coder-Next", route: "ollama", model: "qwen3-coder-next" },
+  { name: "Qwen3.8 27B", capability: "Chat, reasoning and coding", license: "Apache-2.0", access: "Groq or OVHcloud within their hosted allowances", source: "https://huggingface.co/Qwen/Qwen3.8-27B", route: "hosted", model: "qwen3.8-27b" },
+  { name: "Gemma 4 26B A4B", capability: "Chat, coding and vision", license: "Apache-2.0", access: "OVHcloud within its anonymous hosted allowance", source: "https://huggingface.co/google/gemma-4-26B-A4B-it", route: "hosted", model: "gemma-4-26b-a4b" },
+  { name: "Qwen3-VL 30B A3B", capability: "Image understanding, OCR and visual reasoning", license: "Apache-2.0", access: "OVHcloud within its anonymous hosted allowance", source: "https://huggingface.co/Qwen/Qwen3-VL-30B-A3B-Instruct", route: "hosted", model: "qwen3-vl-30b-a3b" },
+  { name: "GPT-OSS 120B", capability: "Reasoning, coding and tool use", license: "Apache-2.0", access: "Groq or OVHcloud within their hosted allowances", source: "https://huggingface.co/openai/gpt-oss-120b", route: "hosted", model: "gpt-oss-120b" },
+  { name: "Olmo 3.1 Think 32B", capability: "Reasoning with public training data and code", license: "Apache-2.0", access: "Use a self-hosted vLLM server with IMPEX’s custom chat provider", source: "https://huggingface.co/allenai/Olmo-3.1-32B-Think", route: "custom", model: "allenai/Olmo-3.1-32B-Think" },
+  { name: "Whisper Large v3 Turbo", capability: "Speech transcription", license: "MIT", access: "Groq or a local Whisper server", source: "https://huggingface.co/openai/whisper-large-v3-turbo", route: "stt", model: "whisper-large-v3-turbo" },
+  { name: "Kokoro 82M", capability: "Text to speech", license: "Apache-2.0", access: "IMPEX’s local voice runtime", source: "https://huggingface.co/hexgrad/Kokoro-82M", route: "kokoro", model: "kokoro" },
+  { name: "Z-Image Turbo", capability: "Image generation", license: "Apache-2.0", access: "Pollinations key or self-hosted inference. The keyed service uses Pollen.", source: "https://huggingface.co/Tongyi-MAI/Z-Image-Turbo", route: "image", model: "tongyi-mai/z-image-turbo" },
+  { name: "FLUX.1 Schnell", capability: "Fast image generation", license: "Apache-2.0", access: "Self-hosted image runtime", source: "https://huggingface.co/black-forest-labs/FLUX.1-schnell" },
+  { name: "Qwen-Image-Edit-2511", capability: "Image editing", license: "Apache-2.0", access: "Self-hosted image runtime", source: "https://huggingface.co/Qwen/Qwen-Image-Edit-2511" },
+  { name: "olmOCR 2", capability: "Scanned PDF and document OCR", license: "Apache-2.0", access: "Ai2’s standalone olmOCR pipeline", source: "https://huggingface.co/allenai/olmOCR-2-7B-1025" },
+  { name: "Qwen3 Embedding 0.6B", capability: "Semantic memory recall", license: "Apache-2.0", access: "Local Ollama · ollama pull qwen3-embedding:0.6b", source: "https://huggingface.co/Qwen/Qwen3-Embedding-0.6B", route: "embedding", model: "qwen3-embedding:0.6b" },
+  { name: "Qwen3 Reranker 0.6B", capability: "Search result reranking", license: "Apache-2.0", access: "Self-hosted retrieval runtime", source: "https://huggingface.co/Qwen/Qwen3-Reranker-0.6B" },
+  { name: "Wan 2.2 TI2V 5B", capability: "Text or image to video", license: "Apache-2.0", access: "Self-hosted video runtime", source: "https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B" },
+  { name: "ACE-Step 1.5", capability: "Music and song generation", license: "MIT", access: "Self-hosted ACE-Step runtime", source: "https://github.com/ace-step/ACE-Step-1.5" },
+] as const;

@@ -1,0 +1,15 @@
+#!/bin/sh
+# Fail startup if the kernel presents anything except an isolated loopback.
+set -eu
+test -r /proc/net/dev
+loopback=false
+while IFS= read -r interface; do
+    case "$interface" in
+        'lo:') loopback=true ;;
+        '') ;;
+        *) exit 1 ;;
+    esac
+done <<EOF
+$(awk 'NR > 2 { print $1 }' /proc/net/dev)
+EOF
+test "$loopback" = true

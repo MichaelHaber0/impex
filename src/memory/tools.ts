@@ -1,10 +1,10 @@
 import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
-import { MEMORY_KINDS, type MemoryStore } from "./store.ts";
+import { MEMORY_KINDS, type MemoryItem, type MemoryStore } from "./store.ts";
 
 export const MEMORY_TOOL_NAMES = ["remember", "forget"] as const; // reversible: granted by default
 
-export function memoryTools(store: MemoryStore): Tool<any>[] {
+export function memoryTools(store: MemoryStore, semantic?: (query: string, items: MemoryItem[], signal: AbortSignal) => Promise<MemoryItem[]>): Tool<any>[] {
   const rememberInput = z
     .object({
       text: z.string().trim().min(3).max(500).describe("One self-contained fact, preference or standing instruction, written in third person about Michael."),
@@ -39,8 +39,26 @@ export function memoryTools(store: MemoryStore): Tool<any>[] {
     description: "Search long-term memory for things remembered in earlier sessions.",
     risk: "read_only",
     input: recallInput,
-    async run({ query }) {
-      const hits = store.search(query, 10);
+    async run({ query }, ctx) {
+      let hits = store.search(query, 10);
+      if (semantic && hits.length < 10) {
+        const related = await semantic(query, store.list(), ctx.signal).catch(() => {
+          ctx.signal.throwIfAborted();
+          return [];
+        });
+        // An embedding request can finish after a correction or deletion. Re-run exact
+        // search and accept a semantic candidate only if the embedded text still matches.
+        hits = store.search(query, 10);
+        const exactIds = new Set(hits.map((item) => item.id));
+        for (const item of related) {
+          if (hits.length >= 10) break;
+          const current = !exactIds.has(item.id) && store.get(item.id);
+          if (current && current.text === item.text) {
+            hits.push(current);
+            exactIds.add(item.id);
+          }
+        }
+      }
       return hits.length ? hits.map((m) => `[${m.id}] (${m.kind}) ${m.text}`).join("\n") : "No matching memories.";
     },
   };

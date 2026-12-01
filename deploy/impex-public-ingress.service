@@ -1,0 +1,19 @@
+[Unit]
+Description=Forward local HTTP to isolated public IMPEX
+BindsTo=impex-public.service
+After=impex-public.service impex-public-ingress.socket
+Requires=impex-public-ingress.socket
+PartOf=impex-public.service
+JoinsNamespaceOf=impex-public.service
+
+[Service]
+ExecStart=/usr/lib/systemd/systemd-socket-proxyd 127.0.0.1:7710
+PrivateNetwork=yes
+NoNewPrivileges=yes
+DynamicUser=yes
+RestrictAddressFamilies=AF_INET
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+RestrictNamespaces=yes

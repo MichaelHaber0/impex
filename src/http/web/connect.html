@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Connect a service · IMPEX</title>
+  <link rel="icon" href="/icon-512.png?v=mascot-fit" type="image/png">
+  <style>
+    :root{color-scheme:dark;font:16px/1.5 system-ui,sans-serif;color:#f2eee9;background:#151515}
+    body{margin:0;padding:clamp(20px,6vw,70px) 20px}
+    main{margin:auto;max-width:480px;padding:clamp(20px,5vw,34px);background:#202020;border:1px solid #3d3a37;border-radius:16px}
+    h1{margin:0 0 12px;font-size:1.7rem;line-height:1.2}
+    p,summary{color:#c8c2bd}
+    a{color:#ffa16d}
+    form,label{display:grid;gap:6px}
+    form{gap:14px;margin:18px 0}
+    [hidden]{display:none!important}
+    input,select,button{font:inherit;border-radius:8px;padding:10px 12px}
+    input,select{min-width:0;border:1px solid #56524e;background:#181818;color:inherit}
+    input:focus-visible,select:focus-visible,button:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid #ffa16d;outline-offset:2px}
+    button{cursor:pointer;border:0;background:#e25507;color:#151515;font-weight:700;margin-top:6px}
+    button:disabled{opacity:.55;cursor:wait}
+    code{overflow-wrap:anywhere;user-select:all}
+    #status:empty{display:none}
+  </style>
+  <script defer src="/connect/setup.js"></script>
+</head>
+<body>
+  <main>
+    <h1 id="title">Connect a service</h1>
+    <p id="status" role="status" aria-live="polite">Checking setup link…</p>
+    <form id="login" hidden>
+      <label>Email<input name="email" type="email" autocomplete="username" required></label>
+      <label>IMPEX password<input name="password" type="password" autocomplete="current-password" required></label>
+      <button>Sign in to IMPEX</button>
+    </form>
+    <form id="setup" autocomplete="off" hidden>
+      <section id="google" hidden>
+        <p>Choose what IMPEX can use on Google's consent screen. IMPEX supports Gmail, Drive and Calendar.</p>
+        <details id="google-config">
+          <summary>Google Cloud OAuth setup</summary>
+          <p>In <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener noreferrer">Google Cloud</a>, enable the Gmail, Drive and Calendar APIs and configure the consent screen. Create a Web application OAuth client with this authorized redirect URI.</p>
+          <p><code id="callback"></code></p>
+          <label>OAuth client ID<input name="clientId" autocomplete="off"></label>
+          <label>OAuth client secret<input name="clientSecret" type="password" autocomplete="off"></label>
+        </details>
+      </section>
+      <section id="provider" hidden>
+        <p id="provider-help"></p>
+        <p><a id="provider-keys" target="_blank" rel="noopener noreferrer">Open provider settings</a></p>
+        <label id="provider-key-label"><span></span><input name="providerKey" type="password" autocomplete="off" disabled></label>
+      </section>
+      <section id="service" hidden>
+        <section id="discovery" hidden>
+          <p>Review the connector publisher and endpoint before granting access.</p>
+          <label>Discovered MCP connectors<select id="choice" name="choice"><option value="">Enter details manually</option></select></label>
+        </section>
+        <section id="docs" hidden>
+          <p>Possible API documentation. Check the address before using it.</p>
+          <ul id="doc-links"></ul>
+        </section>
+        <label>Connection type
+          <select name="apiMethod" disabled>
+            <option value="">Hosted MCP connector</option>
+            <option value="GET">HTTPS API · GET</option>
+            <option value="POST">HTTPS API · POST</option>
+            <option value="PUT">HTTPS API · PUT</option>
+            <option value="PATCH">HTTPS API · PATCH</option>
+            <option value="DELETE">HTTPS API · DELETE</option>
+            <option value="browser">Website · sign in with the IMPEX browser</option>
+          </select>
+        </label>
+        <label><span id="endpoint-label">HTTPS endpoint</span><input name="endpoint" type="url" placeholder="https://service.example/mcp" disabled></label>
+        <p id="browser-help" hidden>Sign in directly on the service’s website in the IMPEX browser. You can use the site there after signing in.</p>
+        <details id="api-credentials">
+          <summary>API key or token</summary>
+          <p>Use the header documented by the service. For a bearer token, use <code>Authorization</code> and include <code>Bearer </code> before the token.</p>
+          <label>Header name<input name="header" placeholder="Authorization"></label>
+          <label>Header value<input name="key" type="password" autocomplete="off"></label>
+        </details>
+      </section>
+      <label id="reuse-key" hidden><span>Use the saved credential</span><input name="reuseKey" type="checkbox" value="true" disabled></label>
+      <label id="vault" hidden><span></span><input name="passphrase" type="password" autocomplete="off" disabled></label>
+      <button id="submit">Connect</button>
+    </form>
+    <a href="/">Return to IMPEX</a>
+  </main>
+</body>
+</html>

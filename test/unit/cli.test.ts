@@ -98,7 +98,7 @@ test("/usage shows session, today and budget", async () => {
   await processLine(app, state, "/usage", o.io);
   assert.match(o.text(), /Session: 1 call/);
   assert.match(o.text(), /Today: 1 call/);
-  assert.match(o.text(), /of \$5\.00 budget/);
+  assert.match(o.text(), /of \$0\.00 budget/);
 });
 
 test("/exit and /quit return exit", async () => {

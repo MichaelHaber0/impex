@@ -217,7 +217,8 @@ test("a plain Node build checks nested files and propagates a syntax failure", a
   write(root, "src with spaces/b.cjs", "const b = ;");
   const command = checkCommand(root, "build", undefined);
   assert.ok("command" in command);
-  const run = () => hostExec()(command.command, { cwd: root, signal: ctx().signal, timeoutMs: 10_000 });
+  // The shell and nested Node processes can take longer to start on a loaded Windows runner.
+  const run = () => hostExec()(command.command, { cwd: root, signal: ctx().signal, timeoutMs: 30_000 });
   const failed = await run();
   assert.notEqual(failed.code, 0);
   assert.match(failed.stderr, /b\.cjs[\s\S]*SyntaxError/);

@@ -1,0 +1,33 @@
+[Unit]
+Description=Bridge isolated public IMPEX to the free provider broker
+Requires=impex-public.service impex-free-broker.socket
+After=impex-public.service impex-free-broker.socket
+PartOf=impex-public.service
+JoinsNamespaceOf=impex-public.service
+
+[Service]
+Type=simple
+DynamicUser=yes
+SupplementaryGroups=impex-broker-ipc
+WorkingDirectory=/opt/impex-public
+PrivateNetwork=yes
+ExecStartPre=/bin/sh /usr/local/libexec/impex-network-check
+ExecStart=/usr/bin/node /opt/impex-public/src/billing/broker-relay.ts
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX AF_INET
+RestrictNamespaces=yes
+SystemCallFilter=~ptrace process_vm_readv process_vm_writev pidfd_getfd
+TasksMax=20
+MemoryMax=100M
+
+[Install]
+WantedBy=impex-public.service

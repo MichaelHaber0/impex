@@ -40,6 +40,7 @@ export interface ChatMessage {
   toolCalls?: ToolCall[]; // assistant: tools it asked to run
   toolCallId?: string; // tool: which call this result answers
   isError?: boolean; // tool: the call failed
+  actionAttempted?: boolean; // tool: a non-replayable action was sent to its executor
   untrusted?: boolean; // tool: external output that affected this task's approval rules
   continuation?: boolean; // user: this turn carries on the preceding task
   internal?: boolean; // user: written by IMPEX itself (e.g. the verifier), not by Michael
@@ -89,6 +90,8 @@ export interface ModelRequest {
   privateWorkspace?: boolean;
   /** Use only models whose configured pricing is zero for every token category. */
   freeOnly?: boolean;
+  /** Upper bound on how long this request may wait for provider quotas to reset. */
+  maxRateLimitWaitMs?: number;
   /** Called outside adapter error handling, immediately before each attempt, including retries and fallback. */
   beforeAttempt?: () => void;
   /** Report provider usage even if the router discards the response and retries. */

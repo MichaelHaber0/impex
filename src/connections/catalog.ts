@@ -15,6 +15,8 @@ export interface CatalogEntry {
   readOnlyTools?: string[];
   /** Needs no account: connects without a sign-in. */
   open?: boolean;
+  /** Provider-specific setup on a fixed first-party MCP endpoint. */
+  keySetup?: { label: string; url: string; help: string };
 }
 
 export const CATALOG: readonly CatalogEntry[] = [
@@ -81,7 +83,10 @@ export const CATALOG: readonly CatalogEntry[] = [
     open: true,
   },
   // ADR-0034: addresses as each vendor publishes them, not each one tested; a wrong one fails to connect.
-  { id: "github", title: "GitHub", url: "https://api.githubcopilot.com/mcp/", about: "repositories, issues, pull requests, code search and actions on GitHub", keywords: ["github","pull request","repo"] },
+  { id: "github", title: "GitHub", url: "https://api.githubcopilot.com/mcp/", about: "Repositories, issues, pull requests, actions and other tools your GitHub token permits.", keywords: ["github", "pull request", "repo"],
+    keySetup: { label: "GitHub personal access token", url: "https://github.com/settings/personal-access-tokens/new", help: "Choose the repositories and read or write permissions IMPEX needs. Organization approval or SSO may also be required." } },
+  { id: "brevo", title: "Brevo", url: "https://mcp.brevo.com/v1/brevo/mcp", about: "Use Brevo’s own MCP tools for contacts, campaigns, deals and other account operations.", keywords: ["brevo"],
+    keySetup: { label: "Brevo MCP key", url: "https://app.brevo.com/settings/keys/api", help: "When generating a key, turn on Create MCP server API key. That key grants access to your Brevo tools. Saunders Sales setup uses its own REST API key." } },
   { id: "atlassian", title: "Jira & Confluence", url: "https://mcp.atlassian.com/v1/mcp", about: "Jira issues and Confluence pages", keywords: ["jira","confluence","atlassian"] },
   { id: "asana", title: "Asana", url: "https://mcp.asana.com/v2/mcp", about: "Asana tasks and projects", keywords: ["asana"] },
   { id: "monday", title: "monday.com", url: "https://mcp.monday.com/mcp", about: "monday.com boards and items", keywords: ["monday"] },

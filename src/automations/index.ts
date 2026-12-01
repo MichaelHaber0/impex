@@ -9,6 +9,7 @@ import path from "node:path";
 import type { App } from "../app.ts";
 import { startEmailWatch } from "./email-watch.ts";
 import { startSales } from "../business/engine.ts";
+import { readSalesOps, startSalesOperations } from "../business/sales-runtime.ts";
 import { startHealth } from "./health.ts";
 
 const LOG_MAX = 20 * 1024 * 1024;
@@ -106,7 +107,15 @@ export function startAutomations(app: App): void {
   // The daily health check (ADR-0070): a message only when something needs attention.
   if (process.env.IMPEX_HEALTH !== "off") app.onClose(startHealth(app));
   // The Saunders Wholesale outreach (ADR-0064): only on the server, only when switched on.
-  if (primary && process.env.IMPEX_SALES === "on") app.onClose(startSales(app));
+  if (primary && process.env.IMPEX_SALES_OPERATIONS === "on") {
+    try {
+      const settings = readSalesOps(app.config.dataDir);
+      if (settings) app.onClose(startSalesOperations(app, settings));
+      else app.logger.warn("sales_operations_config_missing", {});
+    } catch (error) {
+      app.logger.warn("sales_operations_start_failed", { error: error instanceof Error ? error.name : "unknown" });
+    }
+  } else if (primary && process.env.IMPEX_SALES === "on") app.onClose(startSales(app));
   for (const t of timers) t.unref();
   app.onClose(() => timers.forEach(clearInterval));
 }

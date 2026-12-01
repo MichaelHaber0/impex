@@ -43,6 +43,17 @@ export interface FreeProvider {
 
 const NOT_CHAT = /embed|bge-|whisper|tts|speech|audio|image|imagen|veo|video|guard|moderation|rerank|ocr|vision-preview|learnlm|aqa|live|native-audio|robotics|computer-use|lyria|music|nano-banana|genie|pii|gliner|safety|nvclip|clip\b|calibration|reward|starcoder|santacoder|translate|riva|cosmos|parse|summar|retriev|embedqa|-base$|fim\b/i;
 
+export function isFreeOpenRouterModel(id: string): boolean {
+  return id === "openrouter/free" || id.endsWith(":free");
+}
+
+export function modelVision(model: string, record?: Record<string, unknown>): boolean {
+  const architecture = record?.architecture as { input_modalities?: unknown } | undefined;
+  const modalities = architecture?.input_modalities ?? record?.input_modalities;
+  if (Array.isArray(modalities)) return modalities.includes("image");
+  return /(?:^|[/:])qwen3\.[5-9](?:$|[-:]|\d)|(?:^|[/:])gemma-?4(?:$|[-:])|(?:^|[-_/])(vl|vision)(?:[-_.:]|$)|llama-?4|pixtral|molmo/i.test(model);
+}
+
 export const FREE_PROVIDERS: readonly FreeProvider[] = [
   {
     id: "gemini", name: "Gemini", keyEnv: "GEMINI_API_KEY",
@@ -76,10 +87,17 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
     baseUrl: "https://openrouter.ai/api/v1",
     keyUrl: "openrouter.ai/keys", free: "many free models (ids end in :free): 20 requests a minute, 50 a day (1,000 a day after a one-time $10 top-up)",
     fallbackModel: "openrouter/free",
-    prefer: [/(coder|codestral|devstral).*:free$/, /gpt-oss-120b:free$/, /deepseek.*:free$/, /qwen.*(coder|235b|max).*:free$/, /(ultra|large).*:free$/],
+    prefer: [/(coder|codestral|devstral).*:free$/, /gpt-oss-120b:free$/, /deepseek.*:free$/, /qwen.*(coder|235b|max).*:free$/, /nemotron.*ultra.*:free$/, /(?:-vl|vision|gemma-4).*:free$/, /(ultra|large).*:free$/],
     avoid: new RegExp(`${NOT_CHAT.source}|^(?!.*:free$)(?!openrouter/free$)`, "i"), // only the free ones (and its own free router), ever
     // A refused call still counts against the day there, so only models that take tools are listed.
-    usable: (m) => !Array.isArray(m.supported_parameters) || m.supported_parameters.includes("tools"),
+    usable: (m) => {
+      if (Array.isArray(m.supported_parameters) && !m.supported_parameters.includes("tools")) return false;
+      if (typeof m.id !== "string" || !isFreeOpenRouterModel(m.id)) return false;
+      const pricing = m.pricing as { prompt?: unknown; completion?: unknown } | null | undefined;
+      const zero = (price: unknown) => price === 0 || (typeof price === "string" && /^0+(?:\.0+)?$/.test(price));
+      return Boolean(pricing && zero(pricing.prompt) && zero(pricing.completion)
+        && Object.entries(pricing).every(([unit, price]) => unit === "discount" || zero(price)));
+    },
     count: 30, vision: false, requestChars: 200_000, maxOutputTokens: 8_192,
     limits: { rpm: 20 },
   },
@@ -96,12 +114,12 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
   {
     id: "ollama", name: "Ollama",
     baseUrl: "http://127.0.0.1:11434/v1",
-    keyUrl: "ollama.com (install it, then: ollama pull qwen3)", free: "open models running on this PC: no key, no limits, nothing leaves the computer; speed depends on the graphics card",
-    fallbackModel: "qwen3",
-    prefer: [/^gpt-oss/, /^qwen3/, /^qwen2\.5/, /^llama3\.[123]/, /^mistral/, /^deepseek/, /^gemma3/],
-    avoid: NOT_CHAT,
+    keyUrl: "ollama.com/download", free: "locally installed models with no API fee or key",
+    fallbackModel: "qwen3.5:4b",
+    prefer: [/^qwen3\.5:4b$/, /^gemma4:(e2b|e4b)$/, /^qwen3-coder/, /^gpt-oss/, /^olmo/, /^qwen3\.[5-9]/, /^qwen3/, /^mistral/, /^deepseek/, /^llama3\.[123]/],
+    avoid: new RegExp(`${NOT_CHAT.source}|(?:[:/-]cloud)(?:$|[-:])`, "i"),
     // Ollama's own default context is small; a request far over it is cut silently, so stay modest.
-    count: 1, vision: false, requestChars: 28_000, maxOutputTokens: 4_096,
+    count: 8, vision: false, requestChars: 28_000, maxOutputTokens: 4_096,
   },
   // The keyless ones (checked live 2026-11-15: all three answered a tool call without a key).
   {
@@ -109,8 +127,8 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
     baseUrl: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1",
     keyUrl: "nothing to do: open to everyone", free: "no key: open models hosted in the EU, 2 requests a minute for each model",
     fallbackModel: "gpt-oss-120b",
-    prefer: [/^gpt-oss-120b$/i, /^qwen3\.\d+-\d+b$/i, /llama-3_3-70b/i, /mistral-small/i, /^gpt-oss-20b$/i, /qwen3.*(397b|235b|480b)/i],
-    avoid: new RegExp(`${NOT_CHAT.source}|-vl-|coder-?\\d*b?-?fim`, "i"),
+    prefer: [/^gpt-oss-120b$/i, /^qwen3\.\d+-\d+b$/i, /^gemma-4-/i, /^qwen3-vl-/i, /mistral-small/i, /^gpt-oss-20b$/i, /qwen3.*(397b|235b|480b)/i],
+    avoid: NOT_CHAT,
     usable: (m) => Number(m.context_length) >= 32_000,
     count: 10, vision: false, requestChars: 60_000, maxOutputTokens: 8_192, timeoutMs: 45_000,
     limits: { rpm: 2 },
@@ -192,14 +210,15 @@ export function pickModel(p: FreeProvider, ids: string[]): string | undefined {
 }
 
 /** A provider's model list as it sends it: `{data:[...]}` (OpenAI), `{models:[...]}` (Gemini, Ollama) or a bare array. */
-export async function listModelRecords(baseUrl: string, apiKey: string | undefined, fetchFn: typeof globalThis.fetch = globalThis.fetch): Promise<Array<Record<string, unknown>>> {
+export async function listModelRecords(baseUrl: string, apiKey: string | undefined, fetchFn: typeof globalThis.fetch = globalThis.fetch, timeoutMs = 15_000): Promise<Array<Record<string, unknown>>> {
   const res = await fetchFn(`${baseUrl.replace(/\/+$/, "")}/models`, {
     headers: { accept: "application/json", ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}) },
-    signal: AbortSignal.timeout(15_000),
+    redirect: "error",
+    signal: AbortSignal.timeout(timeoutMs),
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const body = (await res.json()) as unknown;
-  const list = Array.isArray(body) ? body : ((body as { data?: unknown }).data ?? (body as { models?: unknown }).models);
+  const list = Array.isArray(body) ? body : ((body as { data?: unknown } | null)?.data ?? (body as { models?: unknown } | null)?.models);
   return Array.isArray(list) ? list.filter((m): m is Record<string, unknown> => Boolean(m) && typeof m === "object") : [];
 }
 

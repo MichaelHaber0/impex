@@ -71,10 +71,36 @@ test("fetch_url returns status and readable text", async () => {
     new Response("<html><head><style>x{}</style><script>evil()</script></head><body><h1>Hello</h1><p>World &amp; more</p></body></html>", {
       status: 200, headers: { "content-type": "text/html" },
     })) as typeof globalThis.fetch;
-  const out = String(await fetchUrl.run({ url: "https://example.com" }, ctx({ fetch })));
+  const result = await fetchUrl.run({ url: "https://example.com" }, ctx({ fetch }));
+  assert.equal(typeof result === "string" ? undefined : result.source?.url, "https://example.com/");
+  const out = typeof result === "string" ? result : result.text;
   assert.match(out, /^HTTP 200 text\/html/);
   assert.match(out, /Hello World & more/);
   assert.doesNotMatch(out, /evil|x\{\}/);
+});
+
+test("only a successful readable page carries provenance and HTTP freshness metadata", async () => {
+  const url = "https://archive.example/notice";
+  const clock = () => Date.parse("2025-03-07T12:00:00Z");
+  const missing = await fetchUrl.run({ url }, ctx({ now: clock, fetch: async () => new Response("old content", { status: 404 }) }));
+  assert.deepEqual(missing, { text: "HTTP 404 text/plain", failed: true });
+  const found = await fetchUrl.run({ url }, ctx({ now: clock, fetch: async () => new Response("bulletin", {
+    headers: { age: "86400", "last-modified": "Tue, 04 Mar 2025 12:00:00 GMT" },
+  }) }));
+  assert.notEqual(typeof found, "string");
+  assert.deepEqual(typeof found === "string" ? undefined : found.source, {
+    url, retrievedAt: "2025-03-07T12:00:00.000Z", ageSeconds: 86400, lastModified: "2025-03-04T12:00:00.000Z",
+  });
+});
+
+test("a recent fetch of an old publication cannot pass a publication-date requirement", async () => {
+  const url = "https://archive.example/dated";
+  const clock = () => Date.parse("2025-04-02T12:00:00Z");
+  const fetch = async () => new Response('<meta property="article:published_time" content="2025-01-01T10:00:00Z"><p>Old notice</p>', {
+    headers: { "content-type": "text/html", "last-modified": "Wed, 02 Apr 2025 12:00:00 GMT" },
+  });
+  const result = await fetchUrl.run({ url, publishedAfter: "2025-04-01T00:00:00Z" }, ctx({ now: clock, fetch }));
+  assert.deepEqual(result, { failed: true, text: "HTTP 200 text/html\nThe requested publication window could not be verified. The page declares publication at 2025-01-01T10:00:00.000Z." });
 });
 
 test("fetch_url refuses local and private addresses", async () => {
@@ -141,7 +167,8 @@ test("fetch_url stops reading huge bodies and does not dump binary content", asy
     },
   });
   const big = (async () => new Response(huge, { status: 200, headers: { "content-type": "text/plain" } })) as typeof globalThis.fetch;
-  const out = String(await fetchUrl.run({ url: "https://example.com/big.txt" }, ctx({ fetch: big })));
+  const result = await fetchUrl.run({ url: "https://example.com/big.txt" }, ctx({ fetch: big }));
+  const out = typeof result === "string" ? result : result.text;
   assert.ok(pulled < 300, `read ${pulled} chunks; should stop near the 2 MB cap`);
   assert.match(out, /truncated/);
 

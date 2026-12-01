@@ -20,7 +20,7 @@ Kept up to date with every change. IMPEX reads this with `self_status`, together
   - email to mikejhaber+impex@gmail.com.
 
 ## Known issues and limits
-- **WhatsApp is retired.** IMPEX removed its integration for messages, calls, scheduled results and notifications. Meta marked the test account disabled. Michael can request a review in Meta Business Support Home.
+- **WhatsApp Cloud API:** The legacy listener is disabled. Outbound messaging remains paused pending account-specific free allowance verification. Public AI activation requires Meta authorization.
 - **Canva and Higgsfield** connections wait for Michael to sign in again (Connections in the IMPEX window).
   Higgsfield also has no usable credits (free plan, 0.25 credits); do not buy credits.
 - **GitHub search** is limited to 60 searches an hour without a token. A GITHUB_TOKEN in .env, which Michael creates,

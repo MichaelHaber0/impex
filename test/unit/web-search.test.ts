@@ -37,7 +37,25 @@ test("web_search formats numbered results and honors maxResults", async () => {
   const res = await webSearch.run({ query: "node 24 release", maxResults: 1 }, ctx(HTML, 200, seen));
   const out = typeof res === "string" ? res : res.text;
   assert.match(seen[0] ?? "", /html\.duckduckgo\.com\/html\/\?q=node\+24\+release/);
-  assert.equal(out, "1. Node.js — Node v24.0.0 (Current)\n   https://nodejs.org/en/blog/release/v24.0.0\n   2025-05-06, Version 24.0.0 (Current). We're excited to announce the release.");
+  assert.match(out, /^1\. Node\.js — Node v24\.0\.0 \(Current\)\n   https:\/\/nodejs\.org\//);
+  assert.match(out, /Search retrieved at .*Snippets are leads/);
+  assert.doesNotMatch(out, /versionlog/);
+});
+
+test("transient provider network failure takes one bounded fallback", async () => {
+  const visited: URL[] = [];
+  const result = await webSearch.run({ query: "fictional port bulletin", freshness: "week" }, {
+    signal: new AbortController().signal, now: () => Date.parse("2025-01-02T00:00:00Z"),
+    fetch: async (url) => {
+      const parsed = new URL(String(url));
+      visited.push(parsed);
+      if (parsed.hostname.endsWith("duckduckgo.com")) throw new TypeError("Network unavailable");
+      return new Response('<li class="b_algo"><h2><a href="https://port.example/bulletin">Bulletin</a></h2><p>New notice.</p></li>');
+    },
+  });
+  assert.equal(visited.length, 2);
+  assert.equal(visited[0]!.searchParams.get("df"), "w");
+  assert.match(typeof result === "string" ? result : result.text, /2025-01-02T00:00:00.000Z \(requested past week\)/);
 });
 
 test("web_search reports no results and HTTP errors clearly", async () => {

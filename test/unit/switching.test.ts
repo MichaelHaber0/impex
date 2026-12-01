@@ -108,7 +108,7 @@ test("in the app: Michael is told once per task that the model switched, and the
     gemini: [{ ...step("1"), rate: { limits: { tpm: 30_000 }, left: { tpm: { remaining: 100, resetMs: 60_000 } } } }],
     groq: [step("2"), { reply: "done" }],
   });
-  const reply = await app.orchestrator.handle(app.orchestrator.createSession(), "what time is it");
+  const reply = await app.orchestrator.handle(app.orchestrator.createSession(), "Read the clock twice and compare the readings.");
   assert.equal(reply.text, "done");
   assert.equal(gemini.calls.length, 1);
   assert.equal(groq.calls.length, 2);

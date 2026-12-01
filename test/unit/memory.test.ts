@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createMemoryStore } from "../../src/memory/store.ts";
+import { createMemoryStore, type MemoryItem } from "../../src/memory/store.ts";
 import { memoryTools } from "../../src/memory/tools.ts";
 import { checkTool } from "../../src/governor.ts";
 import type { ToolContext } from "../../src/tools/registry.ts";
@@ -106,6 +106,24 @@ test("correcting a preference keeps its kind unless explicitly changed", async (
   const [remember] = memoryTools(store);
   await remember!.run({ text: "Michael prefers coffee", replaces: existing.id }, ctx);
   assert.equal(store.get(existing.id)?.kind, "preference");
+});
+
+test("a correction or deletion during semantic recall cannot leak stale memory", async () => {
+  const filename = file();
+  const store = createMemoryStore(filename);
+  const corrected = store.add("Fictional favorite tea is mint", "preference").item;
+  const deleted = store.add("Fictional favorite tea is chamomile", "preference").item;
+  const other = createMemoryStore(file());
+  other.add("Fictional favorite tea is ginger", "preference");
+  const waiting = Promise.withResolvers<MemoryItem[]>();
+  const recall = memoryTools(store, async () => waiting.promise)[1]!;
+  const answer = recall.run({ query: "favorite tea" }, ctx);
+  store.update(corrected.id, "Fictional favorite tea is jasmine");
+  store.remove(deleted.id);
+  waiting.resolve([corrected, deleted, ...other.list()]);
+  assert.match(String(await answer), /jasmine/);
+  assert.doesNotMatch(String(await answer), /mint|chamomile|ginger/);
+  assert.deepEqual(createMemoryStore(filename).list().map(({ text }) => text), ["Fictional favorite tea is jasmine"]);
 });
 
 test("the memory block is framed as notes, not commands", () => {

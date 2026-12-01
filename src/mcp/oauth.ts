@@ -27,6 +27,14 @@ export interface Tokens {
   expiresAt?: number;
 }
 
+export class OAuthTokenError extends Error {
+  readonly needsSignIn: boolean;
+  constructor(message: string, needsSignIn: boolean) {
+    super(message);
+    this.needsSignIn = needsSignIn;
+  }
+}
+
 type Fetch = typeof globalThis.fetch;
 
 async function getJson(fetchFn: Fetch, url: string): Promise<Record<string, unknown> | undefined> {
@@ -64,7 +72,7 @@ export async function discoverAuth(mcpUrl: string, fetchFn: Fetch = globalThis.f
   // 2. The authorization server's own metadata. The MCP server's origin is tried too: several services
   //    front a third-party identity provider with their own endpoints (and registration) there.
   const tried = new Set<string>();
-  for (const base of [u.origin, issuer]) {
+  for (const base of [issuer, u.origin]) {
     const b = new URL(base);
     const p = b.pathname.replace(/\/+$/, "");
     for (const candidate of [`${b.origin}/.well-known/oauth-authorization-server${p}`, `${b.origin}/.well-known/openid-configuration${p}`, `${b.origin}${p}/.well-known/openid-configuration`]) {
@@ -104,7 +112,7 @@ export async function registerClient(auth: AuthServer, redirectUri: string, fetc
         response_types: ["code"],
         token_endpoint_auth_method: "none",
       }),
-      signal: AbortSignal.timeout(20_000),
+      signal: AbortSignal.timeout(20_000), redirect: "error",
     });
   } catch (e) {
     throw new Error(`Could not register with the service: ${e instanceof Error ? e.message : String(e)}`);
@@ -151,14 +159,17 @@ async function tokenRequest(auth: AuthServer, client: OAuthClient, form: Record<
         ...(client.clientSecret ? { authorization: `Basic ${Buffer.from(`${encodeURIComponent(client.clientId)}:${encodeURIComponent(client.clientSecret)}`).toString("base64")}` } : {}),
       },
       body: body.toString(),
-      signal: AbortSignal.timeout(20_000),
+      signal: AbortSignal.timeout(20_000), redirect: "error",
     });
   } catch (e) {
     throw new Error(`The sign-in service could not be reached: ${e instanceof Error ? e.message : String(e)}`);
   }
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   const accessToken = str(data.access_token);
-  if (!res.ok || !accessToken) throw new Error(`Sign-in was not accepted: ${str(data.error_description) ?? str(data.error) ?? `HTTP ${res.status}`}`);
+  if (!res.ok || !accessToken) throw new OAuthTokenError(
+    `Sign-in was not accepted: ${str(data.error_description) ?? str(data.error) ?? `HTTP ${res.status}`}`,
+    res.status === 401 || ["invalid_grant", "invalid_client", "unauthorized_client"].includes(String(data.error)),
+  );
   const refreshToken = str(data.refresh_token);
   const lifetime = Number(data.expires_in);
   return { accessToken, ...(refreshToken ? { refreshToken } : {}), ...(Number.isFinite(lifetime) && lifetime > 0 ? { expiresAt: now() + lifetime * 1000 } : {}) };

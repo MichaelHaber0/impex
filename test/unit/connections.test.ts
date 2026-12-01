@@ -307,7 +307,7 @@ test("an access token about to expire is refreshed before the call", async () =>
   assert.equal(srv.refreshes(), 1);
 });
 
-test("known connectors come with a chosen tool list; a big unknown server is capped", async () => {
+test("known connectors come with a chosen tool list; a big connector offers all tools in bounded groups", async () => {
   assert.equal(findInCatalog("Higgsfield")?.url, "https://mcp.higgsfield.ai/mcp");
   assert.equal(findInCatalog("https://mcp.notion.com/mcp/")?.id, "notion");
   assert.equal(findInCatalog("nope"), undefined);
@@ -319,7 +319,7 @@ test("known connectors come with a chosen tool list; a big unknown server is cap
   const many = fakeServer({ tools: Array.from({ length: 45 }, (_, i) => ({ name: `tool_${i}` })) });
   const { connections } = manager(many);
   const c = await connections.add({ name: "big", url: "https://svc.test/mcp" });
-  assert.deepEqual([c.tools, c.hidden], [30, 15]);
+  assert.deepEqual([c.tools, c.hidden, c.groups], [45, 0, ["big", "big-2"]]);
   const picked = await connections.add({ name: "big", url: "https://svc.test/mcp", tools: ["tool_1", "tool_2"] });
   assert.deepEqual([picked.tools, picked.hidden], [2, 0]);
   await assert.rejects(connections.add({ name: "x", url: "http://insecure.test/mcp" }), /https/);
@@ -483,11 +483,15 @@ test("direct API setup registers one fixed HTTPS operation without calling it du
   const setup = await app.connectionSetup.submit({ id, endpoint: "https://api.example.test/v1/notes", apiMethod: "POST",
     header: "X-API-Key", key: secret, passphrase: "my private vault phrase" });
   assert.match(setup.message!, /is ready/);
+  assert.equal(app.connections.get("test-notes")?.status, "configured");
+  assert.equal(app.connections.get("test-notes")?.evidence, undefined);
   assert.equal(calls, 0);
   const tool = app.tools.get("test-notes__request");
   assert.equal(tool?.risk, "consequential");
   const result = await app.tools.execute({ id: "call", name: "test-notes__request", input: { query: { workspace: "personal" }, body: { title: "Test note" } } }, { signal, now: Date.now, fetch });
   assert.equal(calls, 1);
+  assert.equal(app.connections.get("test-notes")?.status, "connected");
+  assert.equal(app.connections.get("test-notes")?.evidence?.kind, "operation");
   assert.deepEqual(result, { isError: false, text: 'HTTP 201\n{"id":42,"echo":"[REDACTED]"}' });
 });
 
@@ -546,4 +550,89 @@ test("without a hosted match, discovery looks for API documentation and suggests
   assert.deepEqual(await discoverService("Paperbarn", { signal, now: Date.now, fetch: fetchDocs }), {
     choices: [], docs: ["https://paperbarn.test/developers"], websiteUrl: "https://paperbarn.test",
   });
+});
+test("official provider setup verifies keys before replacing the active connection", async (t) => {
+  const token = "test-provider-credential";
+  const srv = fakeServer({ needsToken: token });
+  const endpoints = new Map([["github", "https://api.githubcopilot.com/mcp/"], ["brevo", "https://mcp.brevo.com/v1/brevo/mcp"]]);
+  const contacted: string[] = [];
+  const fetchProvider: typeof fetch = async (input, init) => {
+    const url = String(input);
+    assert.ok([...endpoints.values()].includes(url), url);
+    assert.equal(init?.redirect, "error");
+    contacted.push(url);
+    if (url === endpoints.get("github")) assert.equal(new Headers(init?.headers).get("x-mcp-toolsets"), "all");
+    return srv.fetch("https://svc.test/mcp", init);
+  };
+  const { app, dataDir } = testApp({}, {}, { fetch: fetchProvider });
+  t.after(() => app.close());
+  const server = await startHttpServer(app, { token: "impex-test-web-token-for-connectors", port: 0 });
+  t.after(() => server.close());
+  const http = async (route: string, body?: unknown) => {
+    const response = await fetch(`http://127.0.0.1:${server.port}${route}`, {
+      method: body ? "POST" : "GET",
+      headers: { authorization: "Bearer impex-test-web-token-for-connectors", "content-type": "application/json" },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    return { status: response.status, body: await response.json() as { connection?: { signInUrl: string }; keySetup?: { label: string }; endpoint?: string; error?: string; reuseKey?: boolean } };
+  };
+  const draft = async (name: string) => {
+    const setup = await http("/v1/manage", { kind: "connection", action: "setup", name });
+    return new URL(setup.body.connection!.signInUrl).searchParams.get("id")!;
+  };
+
+  const id = await draft("github");
+  const info = await http(`/v1/connect/setup?id=${id}`);
+  assert.equal(info.body.keySetup?.label, "GitHub personal access token");
+  assert.equal(info.body.endpoint, endpoints.get("github"));
+  assert.equal((await http("/v1/connect/setup", { id, key: token, endpoint: "https://wrong.test/mcp" })).status, 400);
+  assert.equal(contacted.length, 0);
+  assert.equal((await http("/v1/connect/setup", { id, key: token, passphrase: "private fixture passphrase" })).status, 200);
+  assert.equal(app.connections.get("github")?.status, "connected");
+
+  const githubAgain = await draft("github");
+  const failure = await http("/v1/connect/setup", { id: githubAgain, key: "wrong-key" });
+  assert.equal(failure.status, 400);
+  assert.match(failure.body.error ?? "", /rejected the credential/);
+  assert.equal(app.connections.get("github")?.status, "connected");
+  assert.equal(app.connections.get("github")?.evidence?.kind, "tool_discovery");
+  assert.equal(app.connections.get("github")?.evidence?.credentialPresented, true);
+  assert.equal(app.vault.get("connector.github"), undefined);
+  assert.ok(app.tools.get("github__search"));
+
+  app.vault.lock();
+  const reuse = await http(`/v1/connect/setup?id=${githubAgain}`);
+  assert.equal(reuse.body.reuseKey, true);
+  assert.equal((await http("/v1/connect/setup", { id: githubAgain, reuseKey: true, passphrase: "private fixture passphrase" })).status, 200);
+  assert.equal(app.connections.get("github")?.status, "connected");
+
+  const brevo = await draft("brevo");
+  assert.equal((await http("/v1/connect/setup", { id: brevo, key: `Bearer ${token}` })).status, 200);
+  assert.equal(app.connections.get("brevo")?.url, endpoints.get("brevo"));
+  assert.equal(app.connections.get("brevo")?.tools, 2);
+  assert.doesNotMatch(fs.readFileSync(path.join(dataDir, "connections.json"), "utf8"), new RegExp(token));
+});
+
+test("an expired provider session can refresh even before the advertised token expiry", async () => {
+  const srv = fakeServer({ needsToken: "tok" });
+  let expired = false;
+  const fetchEarlyExpiry: typeof fetch = async (url, init) => {
+    if (String(url) === "https://auth.svc.test/token" && String(init?.body).includes("grant_type=refresh_token")) {
+      return json({ access_token: "tok-new", expires_in: 3600 });
+    }
+    if (expired && String(init?.body).includes('"tools/call"')) {
+      if (new Headers(init?.headers).get("authorization") !== "Bearer tok-new") return json({}, 401);
+      init = { ...init, headers: { ...init?.headers, authorization: "Bearer tok" } };
+    }
+    return srv.fetch(url, init);
+  };
+  const { connections, tools, opened } = manager({ ...srv, fetch: fetchEarlyExpiry });
+  await connections.add({ name: "svc", url: "https://svc.test/mcp" });
+  await connections.finishSignIn(new URL(opened[0]!).searchParams.get("state")!, "good-code");
+  expired = true;
+  const result = await tools.execute({ id: "search", name: "svc__search", input: {} }, { signal, now: Date.now, fetch });
+  assert.equal(result.isError, false);
+  assert.equal(connections.get("svc")?.status, "connected");
+  assert.equal(opened.length, 1);
+  connections.close();
 });

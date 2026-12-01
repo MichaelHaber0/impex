@@ -7,11 +7,12 @@ import { createSettings, type SettingsStore } from "./config/settings.ts";
 import { findModel, freeModels } from "./models/catalog.ts";
 import { GROQ_EFFORT, GroqProvider } from "./models/providers/groq.ts";
 import { OpenAiCompatProvider } from "./models/providers/openai-compat.ts";
-import { FREE_PROVIDERS, GROQ_BASE_URL, KEY_NAMES, freeProvider, groqChatModels, isClaudeModel, listModelRecords, pickModels, strength, type FreeProviderId } from "./models/free-providers.ts";
+import { FREE_PROVIDERS, GROQ_BASE_URL, KEY_NAMES, freeProvider, groqChatModels, isClaudeModel, listModelRecords, modelVision, pickModels, strength, type FreeProviderId } from "./models/free-providers.ts";
 import { createLedger, type Ledger, type Limits } from "./models/limits.ts";
 import { storeKey } from "./config/keys.ts";
 import { MODELS_DESCRIPTION, MODELS_GRANTED, MODELS_GROUP, modelTools } from "./models/tools.ts";
 import { createRegistry } from "./models/registry.ts";
+import { OPEN_MODELS } from "./models/open-models.ts";
 import { createRouter, type ModelState, type Router } from "./models/router.ts";
 import { createUsageTracker, type UsageTracker } from "./models/usage.ts";
 import { CODING_PROMPT, createOrchestrator, MEMORY_IN_PROMPT, SELF_CODE_PROMPT, type ApprovalRequest, type Orchestrator } from "./orchestrator.ts";
@@ -48,6 +49,7 @@ import { McpClient } from "./mcp/client.ts";
 import { loadMcpConfig } from "./mcp/config.ts";
 import { createInternalBrowser, preferRemote, useInternalBrowser, type InternalBrowser } from "./browser/internal.ts";
 import { mcpTools } from "./mcp/tools.ts";
+import { createArtifactTool } from "./tools/builtin/artifacts.ts";
 import { dateMath, getDatetime } from "./tools/builtin/datetime.ts";
 import { fetchUrl } from "./tools/builtin/fetch-url.ts";
 import { webSearch } from "./tools/builtin/web-search.ts";
@@ -139,6 +141,8 @@ export interface App {
   models(): ModelRow[];
   /** Every provider IMPEX knows: on or off, and how to switch it on. Never includes a key. */
   modelProviders(): ProviderRow[];
+  /** Curated model cards and their current runtime status. */
+  openModels(): OpenModelRow[];
   /** Switch a provider on with a key Michael pasted. It is checked against the provider first and kept in data/model-keys.json. */
   addKey(provider: string, key: string): Promise<{ ok: true; models: string[] } | { ok: false; error: string }>;
   /** Telegram key setup: store the key only in the unlocked encrypted vault. */
@@ -243,6 +247,8 @@ export interface ProviderRow {
   free: string;
   models: string[];
 }
+
+type OpenModelRow = (typeof OPEN_MODELS)[number] & { status: "Configured" | "In rotation" | "Setup needed" };
 
 /** Default model effort and remaining daily budget. */
 export interface ModelPlan {
@@ -355,7 +361,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   function modelPlan(): ModelPlan {
     return {
       effort: config.modelEffort,
-      budgetLeft: Math.min(1, Math.max(0, 1 - usage.todaySpentUsd() / config.dailyBudgetUsd)),
+      budgetLeft: config.dailyBudgetUsd === 0 ? 0 : Math.min(1, Math.max(0, 1 - usage.todaySpentUsd() / config.dailyBudgetUsd)),
     };
   }
   // How each model did on coding tasks (ADR-0036): +1 for a finished task whose checks passed, -1 for a failed one.
@@ -386,16 +392,18 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // The free providers that are on. Michael can add one while IMPEX runs (a key pasted on the Models page).
   const freeOn: Array<{ id: FreeProviderId; baseUrl: string; apiKey?: string; model?: string }> = [...config.freeProviders];
   // Each one's models: the one Michael fixed, else the provider's best few as found in its own list.
-  const freeChosen = new Map<string, string[]>(freeOn.map((p) => [p.id, [p.model ?? freeProvider(p.id)!.fallbackModel]]));
+  const freeChosen = new Map<string, string[]>(freeOn.map((p) => [p.id, p.id === "openrouter" ? [] : p.model ? [p.model] : p.id === "ollama" ? [] : [freeProvider(p.id)!.fallbackModel]]));
+  let openRouterVision = new Map<string, boolean>();
+  let installedOllama = new Set<string>();
   const freeEntry = (id: string): CatalogEntry[] => {
     const p = freeProvider(id);
     if (!p) return [];
-    return (freeChosen.get(id) ?? []).map((model) => ({ provider: p.id, id: model, maxOutputTokens: p.maxOutputTokens, priceUsdPerMTok: FREE_PRICE, vision: p.vision || /(^|[-_/])(vl|vision)([-_.]|$)|omni|gemma-?[34]|llama-?4|pixtral|qwen.*vl|kimi-vl/i.test(model), ...(p.timeoutMs ? { timeoutMs: p.timeoutMs } : {}), pricesCheckedOn: "free tier" }));
+    return (freeChosen.get(id) ?? []).map((model) => ({ provider: p.id, id: model, maxOutputTokens: p.maxOutputTokens, priceUsdPerMTok: FREE_PRICE, vision: (p.id === "openrouter" ? openRouterVision.get(model) : undefined) ?? (p.vision || modelVision(model) || /omni|gemma-?3|qwen.*vl|kimi-vl/i.test(model)), ...(p.timeoutMs ? { timeoutMs: p.timeoutMs } : {}), pricesCheckedOn: "free tier" }));
   };
   const modelCandidates = (): CatalogEntry[] => config.modelOrder.flatMap((id) => (id === "groq" ? groqChain : id === "custom" ? custom : freeEntry(id)));
   const router = createRouter({
     speedFile: path.join(config.dataDir, "model-speed.json"),
-    candidates: modelCandidates,
+    candidates: process.env.IMPEX_OLLAMA_ONLY === "1" ? () => freeEntry("ollama") : modelCandidates,
     effort: () => modelPlan().effort,
     registry,
     usage,
@@ -416,17 +424,26 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const canDiscover = config.discover && (!overrides.adapters || Boolean(overrides.fetch));
   async function discoverFree(p: (typeof freeOn)[number]): Promise<string[] | undefined> {
     const meta = freeProvider(p.id)!;
-    if (p.model) return [p.model];
+    if (p.model && p.id !== "openrouter") return [p.model];
     try {
       const records = await listModelRecords(p.baseUrl, p.apiKey, overrides.fetch);
       const usable = meta.usable ?? ((m: Record<string, unknown>) => !Array.isArray(m.supported_parameters) || m.supported_parameters.includes("tools"));
-      const ids = records.filter(usable).flatMap((m) => (typeof m.id === "string" ? [m.id] : typeof m.name === "string" ? [m.name] : []));
-      const best = pickModels(meta, ids.filter((model) => !isClaudeModel(model)));
-      if (best.length) freeChosen.set(p.id, best);
+      const listed = new Map(records.filter(usable).flatMap((m) => {
+        const model = typeof m.id === "string" ? m.id : typeof m.name === "string" ? m.name : undefined;
+        return model ? [[model, m] as const] : [];
+      }));
+      const ids = [...listed.keys()];
+      const best = p.model ? (listed.has(p.model) ? [p.model] : []) : pickModels(meta, ids.filter((model) => !isClaudeModel(model)));
+      if (p.id === "ollama") installedOllama = new Set(ids);
+      if (p.id === "openrouter") openRouterVision = new Map(best.map((model) => [model, modelVision(model, listed.get(model))]));
+      if (best.length || p.id === "ollama" || p.id === "openrouter") freeChosen.set(p.id, best);
       logger.info("models_chosen", { provider: p.id, models: freeChosen.get(p.id) });
       return freeChosen.get(p.id);
     } catch (e) {
-      // The list could not be read: what was chosen before stays, and a wrong id shows up as a failed call.
+      // Local availability ends when the server disconnects.
+      if (p.id === "ollama") installedOllama.clear();
+      if (p.id === "openrouter") openRouterVision.clear();
+      if (p.id === "ollama" || p.id === "openrouter") freeChosen.set(p.id, []);
       logger.warn("model_list_failed", { provider: p.id, detail: logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) });
       return undefined;
     }
@@ -527,6 +544,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...(piper ? { piper } : {}),
     ...(config.voice.enabled && config.secrets.groqApiKey ? { groqApiKey: config.secrets.groqApiKey } : {}),
     ...(config.voice.enabled && config.secrets.elevenLabsApiKey ? { elevenLabsApiKey: config.secrets.elevenLabsApiKey } : {}),
+    ...(config.voice.enabled && config.voice.localStt ? { localStt: config.voice.localStt } : {}),
     ...(config.voice.elevenLabsVoiceId ? { elevenLabsVoiceId: config.voice.elevenLabsVoiceId } : {}),
     sttModel: config.voice.sttModel, ttsModel: config.voice.ttsModel, ttsVoice: config.voice.ttsVoice, logger,
     ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
@@ -612,6 +630,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // always ask, whatever is listed here (governor).
   const grants: ReadonlySet<string> = new Set<string>(
     [
+      "create_artifact",
       ...MEMORY_TOOL_NAMES, ...SCHEDULE_GRANTED, ...GOALS_GRANTED, ...CONNECTIONS_GRANTED, ...MODELS_GRANTED, NOTIFY_TOOL, "learn_lesson", "forget_lesson",
       "generate_image", "spotify", "ask_chatgpt", "github_search", "github_read", "install_repo", "download_file", "ask_michael", "list_add", "list_done", "list_show", "list_clear", "pc_do", "server_shell", "google_calendar_delete", ...(pcOn ? PC_GRANTED : []), ...(hostOn ? CODE_GRANTED : []), ...(journal ? SELF_GRANTED : []), ...config.grants.add,
     ].filter((t) => !config.grants.remove.includes(t)),
@@ -632,7 +651,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   }
   const legacyGoogleTools = legacyGmail ? googleTools(legacyGmail) : [];
   const tools = createToolRegistry([
-    getDatetime, dateMath, calculate, getWeather, webSearch, fetchUrl, ...memoryTools(memory), ...contactTools(contacts), ...skillTools(skills), ...notifyTools(notifier),
+    getDatetime, dateMath, calculate, createArtifactTool(config.dataDir), getWeather, webSearch, fetchUrl,
+    ...memoryTools(memory), ...contactTools(contacts), ...skillTools(skills), ...notifyTools(notifier),
     ...serviceScheduleTools(schedule, schedules), ...goalTools(goals, { maxRounds: config.goals.maxRounds }), ...worldTools(), ...lookupTools(path.resolve("workspace")),
     ...imageTools(path.resolve("workspace"), {
       getApiKey: () => process.env.POLLINATIONS_API_KEY?.trim() || (vault.state() === "unlocked" ? vault.get("pollinations-api-key") : undefined),
@@ -750,7 +770,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     background(
       proposeLesson({ router, trusted }, r, insights.list().map((i) => i.when), correction).then((draft) => {
         if (!draft) return;
-        if (!r.tainted || autonomy() === "full") {
+        if (!r.tainted) {
           if (insights.add({ ...draft, source: correction ? "michael" : "self" }).created) logger.info("lesson_learned", { from: correction ? "correction" : "failure" });
         } else if (proposals.add({ name: `lesson-${now().toString(36)}`, description: draft.when, steps: draft.advice }, r.objective, "lesson")) {
           logger.info("lesson_proposed", {});
@@ -884,7 +904,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     const at = freeOn.findIndex((p) => p.id === mine.id);
     if (at >= 0) freeOn[at] = mine;
     else freeOn.push(mine);
-    if (!freeChosen.has(mine.id)) freeChosen.set(mine.id, [meta!.fallbackModel]);
+    if (!freeChosen.has(mine.id)) freeChosen.set(mine.id, mine.id === "openrouter" ? [] : [meta!.fallbackModel]);
     registry.add(freeAdapter(mine, overrides.fetch));
     if (config.discover) await discoverFree(mine);
     logger.info("provider_added", { provider: mine.id });
@@ -911,7 +931,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       const found: Array<{ provider: ProviderId; model: string }> = [];
       await Promise.all([
         discoverGroq(),
-        ...freeOn.filter((p) => !p.model && registry.has(p.id)).map(async (p) => {
+        ...freeOn.filter((p) => (!p.model || p.id === "openrouter") && registry.has(p.id)).map(async (p) => {
           const models = await discoverFree(p);
           if (models?.[0]) found.push({ provider: p.id, model: models[0] });
         }),
@@ -940,6 +960,19 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
         rows.push({ id: p.id, name: p.name, on, keyless: Boolean(p.keyless), takesKey: Boolean(p.keyEnv), keyUrl: p.keyUrl, free: p.free, models: on ? (freeChosen.get(p.id) ?? []) : [] });
       }
       return rows;
+    },
+    openModels() {
+      const rotation = modelCandidates().filter(({ provider }) => registry.has(provider));
+      return OPEN_MODELS.map((card): OpenModelRow => {
+        let status: OpenModelRow["status"] = "Setup needed";
+        if ("model" in card) {
+          if (rotation.some(({ id, provider }) => (card.route === provider || (card.route === "hosted" && provider !== "custom" && provider !== "ollama"))
+            && (id === card.model || id.split("/").at(-1) === card.model))) status = "In rotation";
+          else if (card.route === "embedding" && installedOllama.has(card.model)) status = "Configured";
+          else if (card.route === "kokoro" && kokoroOn) status = "Configured";
+        }
+        return { ...card, status };
+      });
     },
     addKey: (provider, key) => installProviderKey(provider, key, "legacy"),
     async addVaultKey(provider, key) {
@@ -994,6 +1027,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       groq: Boolean(config.secrets.groqApiKey), openai: Boolean(config.secrets.openaiApiKey), elevenlabs: Boolean(config.secrets.elevenLabsApiKey),
       calendarFeed: Boolean(config.calendarIcs), pcControl: pcOn, browser: true, selfEdit: Boolean(journal),
       publicServer: Boolean(process.env.IMPEX_PUBLIC_URL?.trim()), publishing: Boolean(app.tools.get("site_publish")),
+      whatsapp: false,
     },
   }))]);
   // Self-knowledge (ADR-0078): live state, known issues, latest updates.

@@ -17,7 +17,7 @@ test("defaults applied", () => {
   assert.equal(c.modelEffort, "low");
   assert.equal(c.maxTokens, 16000);
   assert.equal(c.timeoutMs, 120000);
-  assert.equal(c.dailyBudgetUsd, 5);
+  assert.equal(c.dailyBudgetUsd, 0);
   assert.match(c.dataDir, /data$/);
   assert.equal(c.logLevel, "info");
   assert.ok(c.groq.model.length > 0);

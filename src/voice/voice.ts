@@ -7,6 +7,7 @@ export interface VoiceOptions {
   groqApiKey?: string;
   elevenLabsApiKey?: string;
   elevenLabsVoiceId?: string;
+  localStt?: { url: string; model: string };
   /** Piper, the open-source voice that runs on this PC (data/piper): free, unlimited, nothing leaves the computer. Used first when present. */
   piper?: { exe: string; model: string | (() => string); pre?: string[]; serveUrl?: string };
   sttModel: string;
@@ -108,18 +109,18 @@ export function createVoice(o: VoiceOptions): Voice {
   const engine = (): SpeechEngine | undefined => (o.piper ? "piper" : o.elevenLabsApiKey && o.elevenLabsVoiceId ? "elevenlabs" : o.groqApiKey && !problem ? "groq" : undefined);
 
   return {
-    canTranscribe: () => Boolean(o.groqApiKey),
+    canTranscribe: () => Boolean(o.localStt || o.groqApiKey),
     speechEngine: engine,
     speechProblem: () => problem,
 
     async transcribe(audio, mime, signal) {
-      if (!o.groqApiKey) throw new VoiceError("Speech-to-text needs GROQ_API_KEY.", 501);
+      if (!o.localStt && !o.groqApiKey) throw new VoiceError("Speech-to-text needs a local Whisper endpoint or GROQ_API_KEY.", 501);
       if (audio.length === 0) return "";
       if (audio.length > MAX_AUDIO_BYTES) throw new VoiceError("That recording is too long (over 24 MB).", 413);
       const type = mime.split(";")[0]!.trim().toLowerCase();
       const form = new FormData();
       form.append("file", new Blob([new Uint8Array(audio)], { type }), `speech.${EXT[type] ?? "webm"}`);
-      form.append("model", o.sttModel);
+      form.append("model", o.localStt?.model ?? o.sttModel);
       form.append("response_format", "json");
       // Spelling hints for names Whisper cannot know, and English so it never guesses another language.
       form.append("prompt", "IMPEX, Michael. Gmail, Google Drive, Google Calendar, Telegram, WhatsApp, Spotify, GitHub, Oracle, Claude, ChatGPT.");
@@ -127,8 +128,10 @@ export function createVoice(o: VoiceOptions): Voice {
       form.append("temperature", "0");
       let res: Response;
       try {
-        res = await fetchFn("https://api.groq.com/openai/v1/audio/transcriptions", {
-          method: "POST", headers: { authorization: `Bearer ${o.groqApiKey}` }, body: form, signal: signal ?? AbortSignal.timeout(60_000),
+        res = await fetchFn(o.localStt?.url ?? "https://api.groq.com/openai/v1/audio/transcriptions", {
+          method: "POST",
+          ...(o.localStt ? { redirect: "error" as const } : { headers: { authorization: `Bearer ${o.groqApiKey}` } }),
+          body: form, signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(60_000)]) : AbortSignal.timeout(60_000),
         });
       } catch (e) {
         throw new VoiceError(scrub(`Speech-to-text request failed: ${e instanceof Error ? e.message : String(e)}`));

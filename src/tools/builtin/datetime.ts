@@ -3,7 +3,7 @@ import type { Tool } from "../registry.ts";
 import { localIso, localZone } from "../../scheduler/time.ts";
 
 const input = z
-  .object({ timezone: z.string().optional().describe('IANA time zone, e.g. "Asia/Jerusalem". Defaults to the machine\'s zone.') })
+  .object({ timezone: z.string().optional().describe('IANA time zone, e.g. "Asia/Jerusalem". Defaults to the configured local zone.') })
   .strict();
 
 export const getDatetime: Tool<z.infer<typeof input>> = {
@@ -32,6 +32,7 @@ const mathInput = z.object({
   from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("YYYY-MM-DD; default today."),
   to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("YYYY-MM-DD: how many days from 'from' to this date."),
   add_days: z.number().int().min(-36500).max(36500).optional().describe("Or: the date this many days after 'from' (negative: before)."),
+  timezone: z.string().optional().describe("IANA zone used when 'from' defaults to today."),
 }).strict();
 export const dateMath: Tool<z.infer<typeof mathInput>> = {
   name: "date_math",
@@ -39,9 +40,13 @@ export const dateMath: Tool<z.infer<typeof mathInput>> = {
   risk: "read_only",
   input: mathInput,
   async run(i, ctx) {
-    const today = new Date(ctx.now()).toLocaleDateString("en-CA");
-    const from = i.from ?? today;
-    const day = (s: string) => Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10));
+    if (i.to !== undefined && i.add_days !== undefined) throw new Error("Specify either to or add_days.");
+    const from = i.from ?? localIso(ctx.now(), i.timezone ?? localZone()).slice(0, 10);
+    const day = (s: string) => {
+      const ms = Date.parse(s + "T00:00:00.000Z");
+      if (!Number.isFinite(ms) || new Date(ms).toISOString().slice(0, 10) !== s) throw new Error(`Invalid calendar date: ${s}`);
+      return ms;
+    };
     const name = (ms: number) => new Date(ms).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "long", year: "numeric", month: "long", day: "numeric" });
     if (i.to) {
       const n = Math.round((day(i.to) - day(from)) / 86_400_000);

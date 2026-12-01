@@ -41,6 +41,7 @@ import { MAX_SPEAK_CHARS, VoiceError } from "../voice/voice.ts";
 import { AUTONOMY_LEVELS } from "../governor.ts";
 import { serveSite } from "./sites.ts";
 import { createRemindersWidget } from "./reminders-widget.ts";
+import { ARTIFACT_PATH, readArtifact } from "../tools/builtin/artifacts.ts";
 
 export interface HttpServer {
   port: number;
@@ -297,7 +298,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       lessons: app.insights.list().slice(0, 150),
       failures: app.experience.lessons(20),
       connections: app.connections.list(),
-      catalog: [{ ...GOOGLE_CONNECTOR, open: false }, ...CATALOG.map((c) => ({ id: c.id, title: c.title, about: c.about, open: Boolean(c.open) }))],
+      catalog: [{ ...GOOGLE_CONNECTOR, open: false }, ...CATALOG.map((c) => ({ id: c.id, title: c.title, about: c.about, open: Boolean(c.open), keySetup: Boolean(c.keySetup), url: c.url }))],
       tools: app.customTools?.list() ?? [],
       groups: app.tools.groups().map((g) => ({ name: g.name, description: g.description, tools: g.tools.length })),
       tasks: app.recentTasks(25).map((t) => ({ id: t.id, session: t.sessionId, objective: t.objective.slice(0, 200), status: t.status, at: t.startedAt, steps: t.steps.length, costUsd: t.costUsd, unfinished: isUnfinished(t) })),
@@ -333,13 +334,18 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         if (m.action === "setup") {
           const name = need(m.name ?? m.id, "name");
           const existing = app.connections.get(name);
+          const provider = CATALOG.find((entry) => entry.id === name && entry.keySetup);
           const connection = app.connectionSetup.request({ name,
-            ...(m.url || existing?.usesKey || existing?.apiMethod ? { url: m.url ?? existing?.url } : {}),
-            ...(existing?.apiMethod ? { apiMethod: existing.apiMethod } : {}),
+            ...(provider ? { url: provider.url } : m.url || existing?.usesKey || existing?.apiMethod ? { url: m.url ?? existing?.url } : {}),
+            ...(!provider && existing && !existing.usesKey && !existing.apiMethod ? { suggestedEndpoint: existing.url } : {}),
+            ...(!provider && existing?.apiMethod ? { apiMethod: existing.apiMethod } : {}),
           });
           return { status: 200, data: { ok: true, connection } };
         }
         if (m.action === "add" && m.url) return { status: 200, data: { ok: true, connection: app.connectionSetup.request({ name: need(m.name ?? m.id, "name"), url: m.url }) } };
+        if (m.action === "add" && CATALOG.some((entry) => entry.id === (m.name ?? m.id) && entry.keySetup)) {
+          return { status: 200, data: { ok: true, connection: app.connectionSetup.request({ name: need(m.name ?? m.id, "name") }) } };
+        }
         if (m.action === "add") return { status: 200, data: { ok: true, connection: await app.connections.add({ name: need(m.name ?? m.id, "name"), ...(m.url ? { url: m.url } : {}) }) } };
         if (m.action === "reconnect") return { status: 200, data: { ok: true, connection: await app.connections.reconnect(need(m.id, "id")) } };
         if (m.action === "remove" || m.action === "delete") return done(app.connections.remove(need(m.id, "id")), "No such connection.");
@@ -470,6 +476,19 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       }
       const get = req.method === "GET";
       const post = req.method === "POST";
+      const artifact = get ? ARTIFACT_PATH.exec(route) : null;
+      if (artifact) {
+        const file = readArtifact(app.config.dataDir, artifact[1]!);
+        if (!file) return send(res, 404, { error: "Artifact not found." });
+        res.writeHead(200, {
+          "content-type": file.contentType,
+          "content-disposition": `attachment; filename="${file.name}"`,
+          "content-length": file.bytes.length,
+          "cache-control": "private, no-store",
+          "x-content-type-options": "nosniff",
+        });
+        return void res.end(file.bytes);
+      }
       if (route === "/v1/widget/pairing") {
         if (get) return send(res, 200, { paired: remindersWidget.isPaired() });
         if (post) return send(res, 200, { key: remindersWidget.pair() });
@@ -682,7 +701,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       }
       // The models IMPEX thinks with (ADR-0028): the rotation with what was learned about each, and adding a free provider's key.
       if (route === "/v1/models" && get) {
-        return send(res, 200, { models: app.models(), providers: app.modelProviders(), maxWaitMin: Math.round(app.config.maxWaitMs / 60_000), switchAt: Math.round(app.config.switchAt * 100), keyless: app.config.keyless });
+        return send(res, 200, { models: app.models(), providers: app.modelProviders(), openModels: app.openModels(), maxWaitMin: Math.round(app.config.maxWaitMs / 60_000), switchAt: Math.round(app.config.switchAt * 100), keyless: app.config.keyless });
       }
       if (route === "/v1/models/refresh" && post) {
         await app.discoverModels();

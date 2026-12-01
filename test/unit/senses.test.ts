@@ -73,7 +73,24 @@ test("speech: ElevenLabs when a voice is set, else Groq; a model whose terms are
   assert.match(groq.speechProblem() ?? "", /terms have not been accepted/);
   const none = createVoice({ sttModel: "s", ttsModel: "t", ttsVoice: "v", logger: logger() });
   assert.equal(none.canTranscribe(), false);
-  await assert.rejects(none.transcribe(Buffer.from("x"), "audio/webm"), /needs GROQ_API_KEY/);
+  await assert.rejects(none.transcribe(Buffer.from("x"), "audio/webm"), /needs a local Whisper endpoint or GROQ_API_KEY/);
+});
+
+test("local transcription sends audio to the configured loopback endpoint without cloud credentials", async () => {
+  const url = "http://127.0.0.1:8178/inference";
+  assert.throws(() => loadConfig({ GROQ_API_KEY: "key", IMPEX_LOCAL_STT_URL: "https://remote.test/inference" }), /loopback transcription/);
+  const voice = createVoice({
+    localStt: { url, model: "whisper-large-v3-turbo" }, groqApiKey: "gsk_VOICEKEY", sttModel: "s", ttsModel: "t", ttsVoice: "v", logger: logger(),
+    fetch: (async (request: string, init: RequestInit) => {
+      assert.equal(request, url);
+      assert.equal(init.headers, undefined);
+      assert.equal(init.redirect, "error");
+      assert.equal((init.body as FormData).get("model"), "whisper-large-v3-turbo");
+      return json({ text: "Local transcription is working." });
+    }) as typeof fetch,
+  });
+  assert.equal(voice.canTranscribe(), true);
+  assert.match(await voice.transcribe(Buffer.from("sample"), "audio/wav"), /Local transcription/);
 });
 
 test("Telegram: a voice note is transcribed, echoed so a mishearing shows, and answered like a typed message", async () => {

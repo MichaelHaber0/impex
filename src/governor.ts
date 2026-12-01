@@ -8,7 +8,7 @@
 // Autonomy (IMPEX_AUTONOMY, ADR-0014) is Michael's explicit setting on top of this:
 // - ask (default): the rules above.
 // - auto: nothing asks until the task has read third-party text; from then on the rules above apply.
-// - full: nothing asks, ever. The owner has accepted that injected text could then act.
+// - full: the same taint guard applies. The saved setting remains supported.
 import type { Risk, Tool } from "./tools/registry.ts";
 
 export type Verdict = { decision: "allow" } | { decision: "ask"; reason: string };
@@ -22,7 +22,6 @@ export function checkTool(
   grants: ReadonlySet<string> = new Set(),
   ctx: { input?: unknown; tainted?: boolean; knownUrls?: ReadonlySet<string>; autonomy?: Autonomy } = {},
 ): Verdict {
-  if (ctx.autonomy === "full") return { decision: "allow" };
   let risk: Risk = tool.risk;
   try {
     if (tool.riskFor && ctx.input !== undefined) risk = tool.riskFor(ctx.input);
@@ -33,7 +32,7 @@ export function checkTool(
     return { decision: "ask", reason: `${tool.name} would send data to a place chosen after reading untrusted content, so it needs explicit approval.` };
   }
   if (risk === "read_only") return { decision: "allow" };
-  if (ctx.autonomy === "auto" && !ctx.tainted) return { decision: "allow" };
+  if ((ctx.autonomy === "auto" || ctx.autonomy === "full") && !ctx.tainted) return { decision: "allow" };
   if (risk === "reversible" && grants.has(tool.name) && !ctx.tainted) return { decision: "allow" };
   const reason = ctx.tainted && risk === "reversible"
     ? `${tool.name} changes stored data after untrusted content was read in this task, so it needs explicit approval.`

@@ -49,6 +49,10 @@ if (!app.requestSingleInstanceLock()) { app.quit(); return; }
 let win = null;
 let tray = null;
 let quitting = false;
+let startupInProgress = false;
+let startupChild = null;
+let startupRetry;
+let startupWake = false;
 
 // Opened again (the icon, the pet, the wake word): bring the window forward with the newest version of the app.
 app.on("second-instance", (_e, argv) => {
@@ -64,18 +68,61 @@ async function healthy() {
 /** Start IMPEX when it is not running. It runs on by itself; this app only shows it. */
 async function ensureImpex() {
   if (await healthy()) return true;
-  try {
+  if (!startupChild) {
     const child = spawn(NODE, [path.join(ROOT, "src", "cli", "app.ts")], {
       cwd: ROOT, detached: true, stdio: "ignore", windowsHide: true, env: { ...process.env, IMPEX_NO_WINDOW: "1" },
     });
-    child.on("error", () => {});
+    startupChild = child;
+    const clearChild = () => { if (startupChild === child) startupChild = null; };
+    child.once("error", clearChild);
+    child.once("exit", clearChild);
     child.unref();
-  } catch { /* shown below */ }
+  }
   for (let i = 0; i < 120; i++) {
     if (await healthy()) return true;
+    if (!startupChild) return false;
     await new Promise((r) => setTimeout(r, 500));
   }
   return false;
+}
+
+async function openWhenReady(wake) {
+  startupWake ||= wake;
+  if (startupInProgress || quitting) return;
+  startupInProgress = true;
+  clearTimeout(startupRetry);
+  startupRetry = undefined;
+  const window = win;
+  try {
+    await window.loadURL(waitingPage("Starting…"));
+    if (await ensureImpex()) {
+      if (!quitting && window === win && !window.isDestroyed()) load(startupWake);
+      startupWake = false;
+      return;
+    }
+  } catch (error) {
+    console.warn(`IMPEX startup: ${error.message}`);
+  } finally {
+    startupInProgress = false;
+  }
+  if (quitting || window !== win || window.isDestroyed()) return;
+  void window.loadURL(waitingPage("IMPEX hasn’t connected yet. Reopen IMPEX to retry startup.")).catch(() => {});
+
+  // A slow startup or an independently restarted backend can still become ready.
+  const reconnect = async () => {
+    const retry = startupRetry;
+    if (quitting || window !== win || window.isDestroyed() || startupInProgress) return;
+    const ready = await healthy();
+    if (quitting || window !== win || window.isDestroyed() || retry !== startupRetry) return;
+    if (ready) {
+      startupRetry = undefined;
+      load(startupWake);
+      startupWake = false;
+    } else {
+      startupRetry = setTimeout(reconnect, 2000);
+    }
+  };
+  startupRetry = setTimeout(reconnect, 2000);
 }
 
 const appUrl = (wake) => `${BASE}/#token=${encodeURIComponent(TOKEN)}${wake ? "&wake=1" : ""}`;
@@ -111,18 +158,18 @@ function createWindow(wake) {
   // A page that failed to load (IMPEX restarting): try again shortly.
   win.webContents.on("did-fail-load", (_e, code, _d, url) => { if (code !== -3 && url.startsWith(BASE)) setTimeout(() => load(false), 2000); });
   win.webContents.on("before-input-event", () => { lastKey = Date.now(); });
-  win.loadURL(waitingPage("Starting…"));
-  ensureImpex().then((ok) => (ok ? load(wake) : win.loadURL(waitingPage(`IMPEX did not start. Run <code>npm run app</code> in ${ROOT} to see why.`))));
+  void openWhenReady(wake);
 }
 
-function load(wake) { if (win && !win.isDestroyed()) win.loadURL(appUrl(wake)); }
+function load(wake) { if (win && !win.isDestroyed()) void win.loadURL(appUrl(wake)).catch(() => {}); }
 
 function showWindow(wake) {
   if (!win || win.isDestroyed()) return createWindow(wake);
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
-  if (wake) load(true); // the wake word: open listening
+  if (!win.webContents.getURL().startsWith(BASE)) void openWhenReady(wake);
+  else if (wake) load(true); // the wake word: open listening
 }
 
 // ---------- updates ----------
