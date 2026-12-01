@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createLogger, redact } from "../../src/shared/logger.ts";
+import { createLogger, redact, redactRecord } from "../../src/shared/logger.ts";
 
 function tmpFile(...parts: string[]): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-log-"));
@@ -86,4 +86,13 @@ test("stderr line omits undefined metadata", () => {
   const log = createLogger({ file: tmpFile("log.jsonl"), level: "info", secrets: [], stderr: { write: (s) => written.push(s) } });
   log.warn("x", { a: 1, requestId: undefined });
   assert.equal(written[0], "warn x a=1\n");
+});
+
+test("records scrub a password said in words; ordinary talk about passwords stays readable (audit B-11)", () => {
+  assert.equal(redactRecord("log in with email a@b.com, password is Secret1! ok", []), "log in with email a@b.com, password is [REDACTED] ok");
+  assert.equal(redactRecord("Password: hunter22x", []), "Password: [REDACTED]");
+  assert.equal(redactRecord("the password is required", []), "the password is required");
+  assert.equal(redactRecord("the password is wrong", []), "the password is wrong");
+  // the key-paste check in Telegram uses plain redact, so a normal sentence is never deleted
+  assert.equal(redact("my password is Secret1!", []), "my password is Secret1!");
 });

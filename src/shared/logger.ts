@@ -15,6 +15,13 @@ export const KEY_PATTERNS = [
   /\bxox[abpr]-[\w-]{10,}/g, // Slack
   /\b\d{8,10}:AA[\w-]{30,}/g, // Telegram bot token
 ];
+// "my password is Secret1!": a password said in plain words (audit B-11: one sat in data/tasks.jsonl). Only for what is
+// written to disk, not for the Telegram key-paste check, because "the password is wrong" is a normal message. The value
+// must hold a digit or symbol, so "password is required" stays readable.
+const PASSWORD_WORDS = /\b(pass(?:word|wd|phrase)?|pwd)(\s*(?:is|are|was|=|:)\s*)(["']?)(?=[^\s"',;]*[\d!@#$%^&*_+=~-])[^\s"',;]{6,}\3/gi;
+export function redactRecord(text: string, secrets: readonly string[]): string {
+  return redact(text, secrets).replace(PASSWORD_WORDS, "$1$2$3[REDACTED]$3");
+}
 const RANK: Record<LogLevel, number> = { debug: 10, info: 20, warn: 30, error: 40 };
 
 export function redact(text: string, secrets: readonly string[]): string {
@@ -50,7 +57,7 @@ function humanValue(v: unknown): string {
 
 export function createLogger(opts: LoggerOptions): Logger {
   fs.mkdirSync(path.dirname(opts.file), { recursive: true });
-  const scrub = (text: string) => redact(text, opts.secrets);
+  const scrub = (text: string) => redactRecord(text, opts.secrets);
 
   function write(level: LogLevel, event: string, meta: Meta = {}): void {
     if (RANK[level] < RANK[opts.level]) return;
