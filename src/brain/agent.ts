@@ -378,6 +378,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
   let deepNudges = 0; // deep code's finish gate sent the model back this many times
   let uiNudges = 0; // the app check (uiGate) sent the model back this many times
   let draft: string | undefined; // the answer given before the verifier's nudge
+  let checking = "my plan"; // what the last nudge was about, for the note if the task stops before it is settled (audit B-15)
   let nudge: ChatMessage | undefined;
   const openSteps = () => {
     const c = checkCompletion(plan);
@@ -575,7 +576,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
           continue;
         }
         let text: string;
-        if (draft !== undefined) text = `${checked(draft)}\n\n(Note: I stopped at the ${limitHit} while checking my plan.${stillOpen(openSteps())})`;
+        if (draft !== undefined) text = `${checked(draft)}\n\n(Note: I stopped at the ${limitHit} while checking ${checking}.${stillOpen(openSteps())})`;
         else {
           // The cost limit is a hard stop: no further paid call, not even for the report.
           const report = limitHit.startsWith("cost limit") ? undefined : await finalReport();
@@ -638,6 +639,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
           draft = answer;
           pieces.length = 0;
           deepNudges += 1;
+          checking = "that the tests pass";
           record.nudged = true;
           nudge = { role: "user", text: DEEP_GATE_NUDGE(gate.why ?? "the checks have not passed"), internal: true };
           newMessages.push(nudge);
@@ -651,6 +653,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
           draft = answer;
           pieces.length = 0;
           uiNudges += 1;
+          checking = "that the app works";
           record.nudged = true;
           nudge = { role: "user", text: UI_GATE_NUDGE(appGate.why ?? "the app has not been checked"), internal: true };
           newMessages.push(nudge);
@@ -662,6 +665,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
           draft = answer;
           pieces.length = 0;
           nudges += 1;
+          checking = open.length && plan ? "my plan" : "my answer";
           record.nudged = true;
           nudge = { role: "user", text: nudgeWith, internal: true };
           newMessages.push(nudge);

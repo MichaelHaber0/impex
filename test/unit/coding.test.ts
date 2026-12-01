@@ -443,3 +443,15 @@ test("git: commands that discard everyone's uncommitted work are refused; naming
   for (const a of ["checkout .", "checkout -- .", "restore .", "restore --staged --worktree .", "checkout -- src", "reset --hard", "reset --hard HEAD~1", "clean -fd", "stash", "stash push -m x", "stash drop", "checkout -f main"]) assert.ok(gitDiscards(splitArgs(a)), a);
   for (const a of ["checkout src/chat/hub.ts", "restore src/a.ts test/b.test.ts", "checkout -b feature", "reset HEAD src/a.ts", "stash list", "stash pop", "status", "commit -m x"]) assert.equal(gitDiscards(splitArgs(a)), undefined, a);
 });
+
+test("a failed ui_check is a failed step, not a success with FAILED in its text (audit B-15)", async () => {
+  const root = tmp("impex-self-");
+  write(root, "src/a.ts", "export const a = 1;\n");
+  const journal = createJournal(root, path.join(tmp("impex-data-"), "self-backups"));
+  const list = selfTools({ root, journal, run: async () => ({ stdout: "not ok 1 - the \"Connectors\" button: clicking it does nothing\n", stderr: "", code: 1 }) });
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const result = await (list.find((t) => t.name === "ui_check") as Tool<any>).run({}, ctx());
+  assert.equal(typeof result, "object");
+  assert.equal((result as { failed?: boolean }).failed, true);
+  assert.match((result as { text: string }).text, /^FAILED/);
+});

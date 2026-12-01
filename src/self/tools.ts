@@ -197,7 +197,7 @@ export function selfTools(opts: SelfOptions): Tool<any>[] {
       if (/^\W*skipped [1-9]/m.test(out)) return "SKIPPED: there is no Chrome or Edge on this computer to open the app with. Say the app is unverified.";
       if (r.code === 0) return "PASSED: the app loads with no errors and every page button opens its page.";
       const found = out.split("\n").filter((l) => /FAILED|^\s*- |no working sidebar button|could not run/.test(l)).slice(0, 20).join("\n");
-      return `FAILED:\n${found || tail(r, 2_000)}\nFix each problem, then run ui_check again.`;
+      return { text: `FAILED:\n${found || tail(r, 2_000)}\nFix each problem, then run ui_check again.`, failed: true }; // a failed check is a failed step (audit B-15)
     },
   };
 

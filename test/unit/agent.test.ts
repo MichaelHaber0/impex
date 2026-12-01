@@ -654,3 +654,16 @@ test("no time limit when maxTimeMs is 0: a long task keeps going (Michael, 2026-
   assert.equal(r.text, "done after a long time");
   assert.notEqual(r.stopReason, "limit");
 });
+
+test("a limit reached while checking a claimed action says so, not 'checking my plan' (audit B-15)", async () => {
+  const { opts } = setup({
+    anthropic: [
+      { reply: "I've sent the email to Dana." },
+      { reply: "", stopReason: "tool_use", toolCalls: [call("t1", "lookup", { q: "x" })] },
+    ],
+  }, { limits: { maxSteps: 2, maxTimeMs: 10_000, maxCostUsd: 1, autoContinueMax: 0 } });
+  const r = await runTask(opts, history, "email Dana");
+  assert.equal(r.record.status, "limit");
+  assert.match(r.text, /while checking my answer\./);
+  assert.doesNotMatch(r.text, /checking my plan/);
+});
