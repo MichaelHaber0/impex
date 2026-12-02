@@ -22,6 +22,7 @@ import { startBridge } from "../bridge.ts";
 import { SERVICE_RESTART_CODE, cleanEnv, installHelper, restartMode, startRelauncher, takeMarker, writeMarker } from "../self/restart.ts";
 import { createGuard } from "../self/guard.ts";
 import { wirePet } from "../pet/index.ts";
+import { describeInterrupted, recoverInterrupted } from "../brain/open-tasks.ts";
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export type InterfaceName = "telegram" | "email" | "http";
@@ -246,6 +247,14 @@ export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (
       a.notifier.addChannel(desktopChannel({ logger: a.logger, windowOpen: () => a.windowOpen(), speak: () => a.settings.get().speakNotifications === true }));
     }
     for (const w of config.warnings) warn(w);
+    // Tasks the last run was cut off in (B-10): recorded as interrupted and told, never run again.
+    try {
+      const cut = recoverInterrupted(path.join(config.dataDir, "tasks.jsonl"), { redact: (t) => a.logger.redact(t) });
+      if (cut.length) {
+        a.logger.warn("tasks_interrupted", { count: cut.length, ids: cut.map((r) => r.id).slice(0, 10) });
+        void a.notifier.notify(describeInterrupted(cut, (tool) => (a.tools.get(tool)?.risk ?? "consequential") !== "read_only"), { title: "IMPEX: a task was cut off by a restart", kind: "message" }).catch(() => {});
+      }
+    } catch { /* never in the way of starting */ }
     const all = await collectParts(a, ac.signal, warn);
     let parts = all.parts;
     if (parts.telegram && config.secrets.telegramToken) {

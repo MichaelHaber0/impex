@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { beginOpenTask } from "./open-tasks.ts";
 import { checkTool, type Autonomy } from "../governor.ts";
 import { ModelError } from "../models/errors.ts";
 import type { Router } from "../models/router.ts";
@@ -50,7 +51,8 @@ export interface StepRecord {
   source?: ToolResult["source"];
 }
 
-export type TaskStatus = "done" | "incomplete" | "limit" | "failed" | "cancelled";
+/** `interrupted`: IMPEX stopped while the task ran (written at the next start from the open-task journal, B-10). */
+export type TaskStatus = "done" | "incomplete" | "limit" | "failed" | "cancelled" | "interrupted";
 
 export interface TaskRecord {
   id: string;
@@ -342,8 +344,15 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
     startedAt: new Date(started).toISOString(), endedAt: "", modelCalls: 0,
     tokens: { input: 0, output: 0 }, costUsd: 0, steps: [],
   };
+  // Written down as it goes, so a restart in the middle leaves a trace of the task and of what it already did (B-10).
+  const openTask = beginOpenTask(opts.tasksFile, { id: record.id, sessionId: opts.sessionId, objective: opts.logger.redact(objective), startedAt: record.startedAt });
+  const addStep = (step: StepRecord) => {
+    record.steps.push(step);
+    openTask.step(step);
+  };
 
   const finish = (status: TaskStatus, error?: string) => {
+    openTask.end();
     record.status = status;
     record.endedAt = new Date(now()).toISOString();
     record.tokens = { input: tokens.input, output: tokens.output };
@@ -555,7 +564,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
       const call: ToolCall = { id: randomUUID(), name: "get_datetime", input: {} };
       const result = await opts.tools.execute(call, toolCtx);
       const step: StepRecord = { tool: call.name, input: call.input, ok: !result.isError, output: result.text.slice(0, 500), latencyMs: now() - t0 };
-      record.steps.push(step);
+      addStep(step);
       opts.onStep?.(step);
       opts.logger.info("tool_call", { tool: call.name, ok: step.ok, latencyMs: step.latencyMs });
       newMessages.push(
@@ -729,7 +738,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         if (bad !== undefined) {
           const text = `Your arguments were not valid JSON (${bad.slice(0, 200)}). Resend one valid JSON object; keep long scripts short or split them.`;
           const step: StepRecord = { tool: call.name, input: {}, ok: false, output: text.slice(0, 500), latencyMs: 0 };
-          record.steps.push(step);
+          addStep(step);
           sincePlan += 1;
           window += 1;
           opts.logger.info("tool_call", { tool: call.name, ok: false, latencyMs: 0, error: opts.logger.redact(text.slice(0, 200)) });
@@ -759,7 +768,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
           const group = opts.tools.groups().find((x) => x.name === g);
           if (group && activate(call)) specs = buildSpecs();
           const step: StepRecord = { tool: LOAD_TOOLS, input: call.input, ok: Boolean(group), output: "", latencyMs: 0 };
-          record.steps.push(step);
+          addStep(step);
           opts.onStep?.(step);
           newMessages.push(group
             ? { role: "tool", text: `Loaded ${group.name}. You can now call: ${group.tools.join(", ")}.`, toolCallId: call.id }
@@ -845,7 +854,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         }
         if (step.ok && !priorAttempt) actionReceipts.push({ tool: call.name, input: valid.ok ? valid.input : call.input });
         if (step.ok && result.artifact) artifacts.set(result.artifact.path, result.artifact.name);
-        record.steps.push(step);
+        addStep(step);
         if (step.ok && call.name === "connect_service") for (const link of result.urls ?? []) connectionLinks.add(link);
         sincePlan += 1;
         window += 1;
