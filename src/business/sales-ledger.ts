@@ -212,11 +212,11 @@ export class SalesLedger {
 
   clearFollowUp(thread: string) { this.db.prepare("DELETE FROM follow_up WHERE thread=?").run(thread); }
 
-  deferMessage(message: Inbound, now: number) {
+  deferMessage(message: Inbound, now: number, reason = "Saturday sending hold") {
     const saved = { ...message, text: message.text.slice(0, 8_000) };
     this.transaction(() => {
       if (this.db.prepare("INSERT OR IGNORE INTO deferred_inbox VALUES (?, ?, ?)").run(message.id, message.receivedAt, JSON.stringify(saved)).changes) {
-        this.audit(now, "message_deferred", message.id, { reason: "Saturday sending hold" });
+        this.audit(now, "message_deferred", message.id, { reason });
       }
     });
   }

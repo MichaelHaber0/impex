@@ -90,6 +90,13 @@ import { createSentLedger } from "./email/sent-ledger.ts";
 import { createDirectiveStore, type DirectiveStore } from "./directives/store.ts";
 import { applyOwnerMessage, changeNote } from "./directives/owner.ts";
 import { ruleTools, RULES_DESCRIPTION, RULES_GROUP } from "./directives/tools.ts";
+import { unreadClauses } from "./business-os/constitution.ts";
+import { createBusinessOs, unsafeReason, type BusinessContext, type BusinessOs } from "./business-os/index.ts";
+import { businessTools } from "./business-os/tools.ts";
+import { connectProviders } from "./business-os/connect.ts";
+import type { Providers as BusinessProviders } from "./business-os/runtime.ts";
+import { currentTaskOrigin } from "./brain/initiative.ts";
+import type { DirectiveGate } from "./directives/store.ts";
 import { emailAccountTools } from "./email/account-tools.ts";
 import { createInbox, type Inbox } from "./notify/inbox.ts";
 import { createNotifier, type Notifier } from "./notify/notifier.ts";
@@ -181,6 +188,12 @@ export interface App {
   notifier: Notifier;
   /** Michael's standing rules (ADR-0090). */
   directives: DirectiveStore;
+  /** The businesses IMPEX operates: registry, constitution, emergency stop, policy engine (ADR-0091). */
+  businessOs: BusinessOs;
+  /** The real services connected for one business (ADR-0091). */
+  businessProviders: (ctx: BusinessContext) => BusinessProviders;
+  /** The check before every action: Michael's standing rules, then the business policy engine. */
+  gate: DirectiveGate;
   /** Michael's lists: to-dos, groceries and others (ADR-0056). */
   lists: ListStore;
   /** Pop-up questions for Michael that a task is waiting on (ADR-0051). */
@@ -747,7 +760,14 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   };
   // Michael's standing rules (ADR-0090): kept in data/, enforced in the agent loop and the sales engine.
   const directives = createDirectiveStore({ dataDir: config.dataDir, now });
-  const businesses = ["saunders"]; // the businesses IMPEX runs work for; a rule naming one covers only that business
+  // The Business OS (ADR-0091). Its policy engine is part of the check before every tool call; it does nothing by
+  // itself until the owner registers and activates a business.
+  const businessOs = createBusinessOs({ dataDir: config.dataDir, now });
+  businessOs.serviceOn = () => process.env.IMPEX_BUSINESS_OS === "on";
+  businessOs.unsafe = () => unsafeReason(hostOn, autonomy());
+  const gate = businessOs.gate(directives, () => (currentTaskOrigin()?.unattended ? "agent" : "owner"));
+  // The businesses IMPEX runs work for; a rule naming one covers only that business.
+  const businessIds = () => [...new Set(["saunders", ...businessOs.ids()])];
   // Project workspaces (ADR-0093): Michael's own tenant; files under data/workspaces (out of reach of the host code
   // tools), runs in the Node permission sandbox, delivered files also copied to workspace/outputs for the chat channels.
   const workspaceStore = new WorkspaceStore({ root: path.join(config.dataDir, "workspaces"), now });
@@ -766,6 +786,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const webTools = browserTools({ store: workspaceStore, tenant: "owner", browsers: workspaceBrowsers, registry: workspaceCapabilities });
   const tools = createToolRegistry([
     ...ruleTools(directives, { now }),
+    ...businessTools(businessOs, { origin: () => (currentTaskOrigin()?.unattended ? "agent" : "owner") }),
     getDatetime, dateMath, calculate, createArtifactTool(config.dataDir), getWeather, webSearch, fetchUrl,
     ...memoryTools(memory), ...contactTools(contacts), ...skillTools(skills), ...notifyTools(notifier),
     ...serviceScheduleTools(schedule, schedules).map(restrain), ...goalTools(goals, { maxRounds: config.goals.maxRounds }).map(restrain), ...worldTools(), ...lookupTools(path.resolve("workspace")),
@@ -954,9 +975,19 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     router, tools, logger, maxTokens: config.maxTokens, limits: config.limits,
     tasksFile,
     directives: {
-      gate: directives,
+      gate,
       onOwnerMessage: (text) => {
-        const change = applyOwnerMessage(directives, text, { businesses, now: now() });
+        // A rule with a number in it ("never spend more than $100 a month") belongs to the business constitution:
+        // the directive reader would keep it as "no spending".
+        const business = businessOs.onOwnerMessage(text);
+        if (business) {
+          logger.info("constitution_changed", {});
+          // Clauses the constitution reader cannot read exactly are the directive reader's too.
+          const rest = business.startsWith("[Saved by code") ? unreadClauses(text).join(". ") : "";
+          const also = rest ? applyOwnerMessage(directives, rest, { businesses: businessIds(), now: now() }) : undefined;
+          return also ? `${business}\n${changeNote(also)}` : business;
+        }
+        const change = applyOwnerMessage(directives, text, { businesses: businessIds(), now: now() });
         if (change) logger.info("directive_changed", { kind: change.kind, rules: change.kind === "set" ? [change.rule.n] : change.rules.map((d) => d.n) });
         return change ? changeNote(change) : undefined;
       },
@@ -1010,7 +1041,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     preload: (objective) => groupsFor(objective, tools.groups()),
     groupPrompt: (groups) => (groups.includes(CODE_GROUP) || groups.includes(SELF_GROUP) ? [CODING_PROMPT, journal ? SELF_CODE_PROMPT : ""].filter(Boolean).join("\n") : ""),
     // The clock goes in with every request (2026-11-18: dates were guessed wrong without it), then the memories.
-    memoryBlock: (objective, sessionId) => [clockLine(now()), elsewhere(sessionId), memory.relevantBlock(objective, MEMORY_IN_PROMPT), directives.promptBlock()].filter(Boolean).join("\n\n"),
+    memoryBlock: (objective, sessionId) => [clockLine(now()), elsewhere(sessionId), memory.relevantBlock(objective, MEMORY_IN_PROMPT), directives.promptBlock(), businessOs.constitution.promptBlock()].filter(Boolean).join("\n\n"),
     skillsBlock: (objective) => [skills.relevantBlock(objective, 4), customTools?.promptBlock() ?? ""].filter(Boolean).join("\n\n"),
     compactAboveChars: config.compactChars,
     onCompact: (id, replaced) => {
@@ -1089,9 +1120,20 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     return { ok: true, models: freeChosen.get(mine.id) ?? [] };
   }
 
+  // What each business may reach (ADR-0091): its own keys and mailbox, the model router, and web search.
+  const businessProviders = connectProviders({
+    secret: (name) => (vault.state() === "unlocked" ? vault.get(name) : undefined),
+    mail: mailAccounts,
+    compose: async (p) => (await router.complete({ system: p.system, messages: [{ role: "user", text: p.user }], maxTokens: 700, sessionId: "business-support" })).text,
+    search: async (query) => {
+      const text = String(await webSearch.run({ query, maxResults: 8 }, { signal: AbortSignal.timeout(25_000), fetch: overrides.fetch ?? fetch } as never));
+      return [...new Set(text.match(/https:\/\/[^\s)]+/g) ?? [])];
+    },
+  });
+
   const app: App = {
     config, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, workflows, vault, tools, modelPlan, grants,
-    get providers() { return registry.ids(); }, inbox, notifier, directives, prompts, lists, webPush, approvals, askMichael, settings, autonomy, voice, browser, connections, connectionSetup,
+    get providers() { return registry.ids(); }, inbox, notifier, directives, businessOs, businessProviders, gate, prompts, lists, webPush, approvals, askMichael, settings, autonomy, voice, browser, connections, connectionSetup,
     mailAccounts,
     get gmail() {
       const account = connectionSetup.account();
