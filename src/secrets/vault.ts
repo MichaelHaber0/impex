@@ -56,6 +56,8 @@ export function createSecretVault(file: string, options: VaultOptions = {}): Sec
   const seal = options.seal;
   let key: Buffer | undefined;
   let entries: Record<string, string> = {};
+  // The highest save count this process has seen: a file rewritten by older code (no count) never makes it go backwards.
+  let lastRev = 0;
 
   const state = (): "uninitialized" | "locked" | "unlocked" => key ? "unlocked" : fs.existsSync(vaultPath) ? "locked" : "uninitialized";
   const save = () => {
@@ -64,7 +66,7 @@ export function createSecretVault(file: string, options: VaultOptions = {}): Sec
     const nonce = randomBytes(12);
     const cipher = createCipheriv("aes-256-gcm", key, nonce);
     const ciphertext = Buffer.concat([cipher.update(JSON.stringify(entries), "utf8"), cipher.final()]);
-    const data: VaultFile = { version: 1, salt: previous.salt, nonce: nonce.toString("base64"), tag: cipher.getAuthTag().toString("base64"), ciphertext: ciphertext.toString("base64"), rev: (previous.rev ?? 0) + 1, updatedAt: new Date().toISOString() };
+    const data: VaultFile = { version: 1, salt: previous.salt, nonce: nonce.toString("base64"), tag: cipher.getAuthTag().toString("base64"), ciphertext: ciphertext.toString("base64"), rev: (lastRev = Math.max(previous.rev ?? 0, lastRev) + 1), updatedAt: new Date().toISOString() };
     fs.mkdirSync(path.dirname(vaultPath), { recursive: true });
     const tmp = `${vaultPath}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(data), { encoding: "utf8", mode: 0o600 });
@@ -78,6 +80,7 @@ export function createSecretVault(file: string, options: VaultOptions = {}): Sec
       decipher.setAuthTag(Buffer.from(data.tag, "base64"));
       entries = validEntries(JSON.parse(Buffer.concat([decipher.update(Buffer.from(data.ciphertext, "base64")), decipher.final()]).toString("utf8")));
       key = candidate;
+      lastRev = Math.max(lastRev, data.rev ?? 0);
       return Object.keys(entries).length;
     } catch {
       candidate.fill(0);

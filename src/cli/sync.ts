@@ -2,6 +2,7 @@
 // Notes, skills and lessons are merged both ways over SSH: each item is kept once, the newer version wins.
 // Keys, settings and conversations are not synced. Memory deletions travel with the notes.
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { memoryDeletionIds } from "../memory/store.ts";
@@ -109,20 +110,6 @@ if (import.meta.main) {
 // cannot read. Every device that signs in to the same IMPEX server (the SSH link above) gets the same vault and opens
 // it with the same passphrase, typed once per device. The file counts its saves (rev): the higher one wins.
 
-export type VaultVerdict = "same" | "push" | "pull" | "conflict" | "different-vault";
-
-/** What to do with this device's vault file and the one the server holds. */
-export function reconcileVault(local: VaultFile | undefined, remote: VaultFile | undefined): VaultVerdict {
-  if (!local && !remote) return "same";
-  if (!remote) return "push";
-  if (!local) return "pull";
-  if (local.salt !== remote.salt) return "different-vault"; // two vaults made separately: neither is overwritten
-  const a = local.rev ?? 0;
-  const b = remote.rev ?? 0;
-  if (a === b) return local.ciphertext === remote.ciphertext && local.nonce === remote.nonce ? "same" : "conflict";
-  return a > b ? "push" : "pull";
-}
-
 export interface VaultTransport { read(): string | undefined; write(text: string): void }
 
 export function sshVaultTransport(t: SyncTarget): VaultTransport {
@@ -142,33 +129,48 @@ const parseVault = (text: string | undefined, what: string): VaultFile | undefin
   throw new Error(`The ${what} vault file is not a valid vault; nothing was changed.`);
 };
 
+/** One version of the sealed file: its nonce and ciphertext (a new nonce on every save). */
+const versionOf = (v: VaultFile) => createHash("sha256").update(`${v.nonce}.${v.ciphertext}`).digest("hex");
+
 /**
  * Make this device's vault file and the server's the same. Returns what happened. The caller reloads the open vault
- * after "pulled". A conflict (both changed the same revision) keeps the newer file and puts the other aside as
- * vault.json.conflict-<time>, still sealed, so nothing is lost; two separately made vaults are left alone.
+ * after "pulled" or "conflict-resolved".
+ * The version both sides last agreed on is kept in vault.sync.json. The server's file replaces this device's only when
+ * this device has not changed its file since then, and the other way round. When both changed (or there is no agreed
+ * version yet), the newer file is kept and the other is put aside as vault.json.conflict-<time>, still sealed, so
+ * nothing is lost. Counting saves ("the higher revision wins") lost a sign-in on 2026-12-02: the local count had fallen
+ * behind while the local file held the newer secret. Two separately made vaults are left alone.
  */
 export function syncVault(localDir: string, transport: VaultTransport, now: () => number = Date.now): "same" | "pushed" | "pulled" | "conflict-resolved" | "different-vault" {
   const localFile = path.join(localDir, "vault.json");
+  const baseFile = path.join(localDir, "vault.sync.json");
   const localText = fs.existsSync(localFile) ? fs.readFileSync(localFile, "utf8") : undefined;
   const remoteText = transport.read();
   const local = parseVault(localText, "local");
   const remote = parseVault(remoteText, "server's");
+  const base = (() => {
+    try { return (JSON.parse(fs.readFileSync(baseFile, "utf8")) as { version?: unknown }).version as string | undefined; } catch { return undefined; }
+  })();
+  const agree = (v: VaultFile) => fs.writeFileSync(baseFile, JSON.stringify({ version: versionOf(v) }), { encoding: "utf8", mode: 0o600 });
   const take = () => {
     fs.mkdirSync(localDir, { recursive: true });
     fs.writeFileSync(`${localFile}.tmp`, remoteText!, { encoding: "utf8", mode: 0o600 });
     fs.renameSync(`${localFile}.tmp`, localFile);
+    agree(remote!);
   };
-  switch (reconcileVault(local, remote)) {
-    case "same": return "same";
-    case "push": transport.write(localText!); return "pushed";
-    case "pull": take(); return "pulled";
-    case "different-vault": return "different-vault";
-    case "conflict": {
-      const newer = (local!.updatedAt ?? "") >= (remote!.updatedAt ?? "");
-      const loser = newer ? remoteText! : localText!;
-      fs.writeFileSync(`${localFile}.conflict-${now()}`, loser, { encoding: "utf8", mode: 0o600 });
-      if (newer) transport.write(localText!); else take();
-      return "conflict-resolved";
-    }
-  }
+  const push = () => { transport.write(localText!); agree(local!); };
+  if (!local && !remote) return "same";
+  if (!remote) { push(); return "pushed"; }
+  if (!local) { take(); return "pulled"; }
+  if (local.salt !== remote.salt) return "different-vault"; // two vaults made separately: neither is overwritten
+  if (versionOf(local) === versionOf(remote)) { agree(local); return "same"; }
+  const localChanged = base === undefined || versionOf(local) !== base;
+  const remoteChanged = base === undefined || versionOf(remote) !== base;
+  if (!localChanged) { take(); return "pulled"; }
+  if (!remoteChanged) { push(); return "pushed"; }
+  // Both changed since the last agreed version, or no version was agreed yet: keep the newer, set the other aside.
+  const newer = (local.updatedAt ?? "") >= (remote.updatedAt ?? "");
+  fs.writeFileSync(`${localFile}.conflict-${now()}`, newer ? remoteText! : localText!, { encoding: "utf8", mode: 0o600 });
+  if (newer) push(); else take();
+  return "conflict-resolved";
 }
