@@ -13,7 +13,7 @@ const type = { name: "browser__browser_type", risk: "consequential" as const, in
 const nav = { name: "browser__browser_navigate", risk: "consequential" as const, interaction: ui };
 const shell = { name: "run_command", risk: "consequential" as const };
 const said = "access my browser on google from my pc and click on my school email and control from there";
-const own = (tool: typeof click, input: unknown, userText = said, autonomy: "ask" | "auto" | "full" = "full") =>
+const own = (tool: typeof click, input: unknown, userText = said, autonomy: "ask" | "auto" | "full" = "auto") =>
   checkTool(tool, none, { input, tainted: true, autonomy, userText, knownUrls: new Set() }).decision;
 
 test("tainted full access: clicking a control the user asked for runs without a prompt", () => {
@@ -48,7 +48,7 @@ test("tainted: a tool without UI metadata needs everything it carries from the u
 
 test("the rules above only change anything on auto/full and when the user's words are known", () => {
   assert.equal(own(click, { element: "Use another account", target: "e1" }, said, "ask"), "ask");
-  assert.equal(checkTool(click, none, { input: { target: "e1" }, tainted: true, autonomy: "full" }).decision, "ask");
+  assert.equal(checkTool(click, none, { input: { target: "e1" }, tainted: true, autonomy: "auto" }).decision, "ask");
   // mustAsk and askWhenTainted still win
   const must = { ...click, mustAsk: () => "self-assigned work" };
   assert.equal(own(must, { target: "e1" }), "ask");

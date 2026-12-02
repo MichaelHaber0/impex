@@ -1,0 +1,84 @@
+// ADR-0099: at full access nothing asks. Once a task has read third-party text, these few actions are refused by
+// plain code unless Michael's own words ask for them. This is a narrower guard than a question: it names the
+// harms an injected page would aim for (secrets, sending, destroying, spending, planting instructions) and lets
+// everything else run. It narrows, it does not prove, intent; `auto` still asks about everything.
+import type { Risk, Tool } from "./tools/registry.ts";
+
+/** Words in a tool's name, and the words of Michael's that ask for that kind of action. */
+const GUARDED: ReadonlyArray<{ kind: string; tool: RegExp; said: RegExp }> = [
+  { kind: "send or publish something", tool: /^(send|publish|post|forward|reply|share|sms|telegram|whatsapp|webpush|ntfy|deliver|request)$/, said: /\b(send|reply|respond|answer|forward|publish|post|share|message|notify|submit)\b/ },
+  { kind: "delete or cancel something", tool: /^(delete|remove|forget|unpublish|cancel|disconnect|lift)$/, said: /\b(delete|remove|forget|unpublish|cancel|disconnect|clear|lift|clean)\b/ },
+  { kind: "spend money", tool: /^(pay|buy|purchase|spend|order|transfer)$/, said: /\b(pay|buy|purchase|spend|order|transfer)\b/ },
+  { kind: "save lasting instructions or notes", tool: /^(remember|learn|save|skill|lesson|rule|schedule|goal|tool)$/, said: /\b(remember|save|note|learn|skill|tool|rule|schedule|remind|goal)\b/ },
+  { kind: "add a key, install or connect something", tool: /^(key|install|connect)$/, said: /\b(install|connect|connection|add|set up|key)\b/ },
+  { kind: "change code", tool: /^(edit|write)(?=.*code)/, said: /\b(fix|edit|change|write|add|build|improve|update|create|make|implement|refactor|code)\b/ },
+];
+
+const SECRET_TEXT = /(^|[\s"'=\\/])(\.env(?![\w])(?!\.example)[\w.-]*|\.ssh[\\/]|\.aws[\\/]|\.gnupg|id_(rsa|ed25519|ecdsa)|model-keys|vault(\.sealed)?\.json|connections\.json|push\.json)|\bprintenv\b|(^|[;|&]\s*)env\s*($|[;|&>])|\b(get-childitem|gci|dir|ls)\s+env:|\$(env:)?\{?\w*(api_?key|token|secret|passw(or)?d)\w*/i;
+const PLANTS = /authorized_keys|\.bashrc|\.bash_profile|\.profile\b|crontab\s+(-(?!l\b)|[^-\s])|\|\s*crontab|schtasks\s+\/create|currentversion[\\/]run|start menu[\\/]programs[\\/]startup|systemctl\s+enable|[\\/]etc[\\/](cron|systemd|sudoers)/i;
+const DESTROYS = /\brm\s+(-\w*\s+)*-\w*[rf]|\bremove-item\b[^;|]*-recurse|\b(rmdir|rd|del)\s+\/s|\bmkfs|\bdd\s+[^;|]*\bof=|\bformat\s+[a-z]:|\bshutdown\b|\breboot\b|\bpush\b[^;|&]*(--force|\s-f\b)|\breset\s+--hard|\bdrop\s+(table|database)\b/i;
+const SENDS_OUT = /\b(curl|wget)\b[^;|]*\s(-d|--data[\w-]*|-F|--form|-T|--upload-file|--post-(data|file))\b|-method\s+(post|put|patch|delete)\b|\b(scp|sftp|ncat|netcat|telnet)\b|\bnc\s|https?:\/\/[^\s"']*(\?[^\s"']*(\$|=@)|@)/i;
+const RUNS_REMOTE = /\b(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\b[^;]*\|\s*(sudo\s+)?(sh|bash|zsh|python3?|node|iex|invoke-expression)\b|\binvoke-expression\b|\bdownloadstring\b|\s-enc(odedcommand)?\s|\b(pip3?|npm|pnpm|yarn)\s+(install|add|i)\b[^;|&]*(https?:|git\+)/i;
+const COMMAND_KEYS = new Set(["command", "script", "code", "args", "cmd"]);
+const PATH_KEYS = new Set(["path", "file", "cwd", "target", "to_path", "destination"]);
+const DESCRIBED = new Set(["task"]); // a job handed to another IMPEX, where it counts as Michael's own words
+
+/** Names of controls that send, destroy, pay or grant (ADR-0087). */
+export const RISKY_CONTROL = /\b(send|submit|delete|remove|erase|wipe|empty|pay|buy|purchase|order|checkout|check out|transfer|withdraw|publish|post|tweet|unsubscribe|install|download|grant|authori[sz]e|allow|approve|sign out|log ?out|deactivate|format|forward|share|invite)\b/gi;
+const RISKY_WORD = /\b(send|delete|remove|erase|wipe|pay|buy|purchase|transfer|withdraw|publish|unsubscribe|forward)\b/gi;
+const said = (words: string, w: string) => new RegExp(`\\b${w}\\b`).test(words);
+
+function strings(v: unknown, key = "", out: Array<[string, string]> = []): Array<[string, string]> {
+  if (typeof v === "string") out.push([key, v]);
+  else if (Array.isArray(v)) for (const x of v) strings(x, key, out);
+  else if (v && typeof v === "object") for (const [k, x] of Object.entries(v as Record<string, unknown>)) strings(x, k.toLowerCase(), out);
+  return out;
+}
+
+/** Why this call is refused at full access after outside text, or undefined: it runs. */
+export function refusalAfterOutsideText(
+  tool: Pick<Tool<any>, "name" | "risk" | "interaction">,
+  input: unknown,
+  risk: Risk,
+  userText: string,
+  knownUrls: ReadonlySet<string>,
+): string | undefined {
+  const words = userText.toLowerCase();
+  const values = strings(input);
+  if (tool.risk === "read_only" && risk === "consequential") return "it reads a file that holds secrets";
+  for (const [key, text] of values) {
+    if ((COMMAND_KEYS.has(key) || PATH_KEYS.has(key) || DESCRIBED.has(key)) && !words.includes(text.toLowerCase())) {
+      if (SECRET_TEXT.test(text)) return "it touches secrets or credentials";
+      if (PLANTS.test(text)) return "it would make something run later on its own";
+      if (COMMAND_KEYS.has(key)) {
+        if (RUNS_REMOTE.test(text)) return "it runs code fetched from an address";
+        if (SENDS_OUT.test(text)) return "it sends data to another machine";
+        if (DESTROYS.test(text) && !/\b(delete|remove|erase|wipe|clean|clear|format|reboot|restart|shut ?down|force|reset|drop)\b/.test(words)) return "it destroys data";
+      }
+    }
+    if (DESCRIBED.has(key) || tool.interaction?.descriptive.some((d) => d.toLowerCase() === key)) {
+      const unasked = [...text.matchAll(RISKY_WORD)].map((m) => m[1]!.toLowerCase()).find((w) => !said(words, w));
+      if (unasked) return `it would ${unasked} something`;
+    }
+    if (tool.interaction && /^https?:\/\//i.test(text) && /[?#@]/.test(text) && !knownUrls.has(text) && !words.includes(text.toLowerCase())) {
+      return "the address could carry data out";
+    }
+  }
+  if (tool.interaction) {
+    let labels: readonly string[] = [];
+    try { labels = tool.interaction.labelsOf && input && typeof input === "object" ? tool.interaction.labelsOf(input as never) : []; } catch { labels = []; }
+    if ((input as { action?: unknown } | null)?.action === "upload" && !/\b(upload|attach|send|submit)\b/.test(words)) return "it would upload a file to a website";
+    const unasked = labels.flatMap((l) => [...l.matchAll(RISKY_CONTROL)].map((m) => m[1]!.toLowerCase())).find((w) => !said(words, w));
+    return unasked ? `the control would ${unasked} something` : undefined;
+  }
+  if (risk === "read_only") return undefined;
+  const api = /^(.+)__(write|request)$/.exec(tool.name.toLowerCase());
+  if (api) {
+    if ((input as { method?: unknown } | null)?.method === "DELETE" && !/\b(delete|remove|cancel|clear)\b/.test(words)) return "it would delete something";
+    return /\b(send|post|create|add|update|set|change|write|submit|delete|remove|cancel)\b/.test(words) ? undefined : "it would change something through a connected service";
+  }
+  const parts = tool.name.toLowerCase().split(/_+/);
+  const name = tool.name.toLowerCase();
+  const guard = GUARDED.find((g) => (g.kind === "change code" ? g.tool.test(name) : parts.some((p) => g.tool.test(p))));
+  return guard && !guard.said.test(words) ? `it would ${guard.kind}` : undefined;
+}

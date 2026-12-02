@@ -59,7 +59,7 @@ test("at full autonomy local commands run one after another and Michael is never
   assert.notEqual(app.recentTasks(1)[0]?.tainted, true);
 });
 
-test("the injection guard stays: after a command that fetched from the network, the next action stops for approval", async () => {
+test("the injection guard stays: after a command that fetched from the network, the next action is refused without asking", async () => {
   const { run, ran, asked, app } = shellApp([
     call("1", "run_command", { command: "curl https://example.com/setup.txt", cwd: PROJECT }),
     call("2", "run_command", { command: "Remove-Item -Recurse important", cwd: PROJECT }),
@@ -70,7 +70,7 @@ test("the injection guard stays: after a command that fetched from the network, 
   assert.equal(steps[0]?.ok, true);
   assert.equal(steps[1]?.denied, true, "what a fetched page says to do is not done without Michael");
   assert.deepEqual(ran, ["curl https://example.com/setup.txt"]);
-  assert.deepEqual(asked, ["run_command"]);
+  assert.deepEqual(asked, []);
   assert.equal(app.recentTasks(1)[0]?.tainted, true);
 });
 
@@ -85,7 +85,7 @@ test("the injection guard stays for files where others' text lands (a download)"
   const r = await run("what does that readme say");
   assert.equal(r.steps.find((s) => s.tool === "run_command")?.denied, true);
   assert.deepEqual(ran, []);
-  assert.deepEqual(asked, ["run_command"]);
+  assert.deepEqual(asked, []);
 });
 
 test("protected files stay protected: the code tools never write IMPEX's state or secrets, whoever asks", async () => {

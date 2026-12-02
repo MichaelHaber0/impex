@@ -288,6 +288,11 @@ export class PolicyEngine {
         const named = p.kind === "no_mention" ? p.phrases.find((x) => namedIn(words, x)) : undefined;
         if (named) return out({ decision: "deny", reason: `Rule B${r.n} says never to mention "${named}".`, rule: `B${r.n}` });
       }
+      // The business's own data exclusions (its profile) hold every path to those domains, not only the CRM and
+      // lead finder: the older Saunders outreach and agent tools included, with or without a constitution rule.
+      const profile = business ? this.d.registry.get(business) : undefined;
+      const excluded = profile ? to.find((e) => barredAddress(e, profile.data.excludeDomains)) : undefined;
+      if (excluded) return out({ decision: "deny", reason: `${profile!.name} excludes that address's domain from all contact. Only the owner changes the exclusions.`, rule: "excluded" });
     }
 
     // What it says.

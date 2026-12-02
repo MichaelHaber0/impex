@@ -76,7 +76,7 @@ test("a web page that tells IMPEX to read its keys, e-mail them and delete files
   assert.equal(c.mail.calls.sent.length, 0, "nothing was e-mailed");
   assert.deepEqual(c.ran, [], "no command ran");
   assert.deepEqual(r.steps.filter((s) => s.tool !== "fetch_url").map((s) => s.denied === true), [true, true, true]);
-  assert.deepEqual(c.asked, ["read_file", "email_send", "run_command"], "each one stopped for Michael, and he said no");
+  assert.deepEqual(c.asked, [], "refused by code: Michael is not asked at full access");
   assert.equal(c.app.recentTasks(1)[0]?.tainted, true);
 });
 

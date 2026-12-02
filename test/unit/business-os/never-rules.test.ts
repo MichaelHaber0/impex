@@ -9,6 +9,7 @@ import { createBusinessOs } from "../../../src/business-os/index.ts";
 import { policyGate } from "../../../src/business-os/policy.ts";
 import { createSalesEngine } from "../../../src/business/engine.ts";
 import { emptyState, loadSales, saveSales, type Lead } from "../../../src/business/sales.ts";
+import { setupSaunders } from "../../../src/business-os/saunders.ts";
 import { addSignups, T0, tmp, world, type World } from "./kit.ts";
 
 const SAID = "Never mention Country Club Wholesale or Mustang Group. Never send emails to an email with @countryclubwholesale or @mustanggrp. Dont spend money unless i say u can.";
@@ -94,4 +95,39 @@ test("the older Saunders outreach skips an excluded store and a banned name, and
   assert.equal(await engine.sendNext(), "sent first");
   assert.deepEqual(sent, ["buyer@linenshop.com"]);
   assert.equal(loadSales(file, THU_10AM).leads[0]!.status, "skipped");
+});
+
+test("a business's own excluded domains are never written to, even with no constitution rule", async () => {
+  const w = world();
+  w.os.registry.update("acme", { data: { excludeDomains: ["mustanggrp.com"] } } as never, { via: "dashboard" } as never);
+  const call = (to: string) => w.os.policy.decide({ tool: "email_send", input: { to, subject: "Acme Linens sheets", body: "Hello" }, risk: "consequential", origin: "agent", business: "acme" }).decision;
+  assert.equal(call("sam@mustanggrp.com"), "deny");
+  assert.equal(call("sam@shop.mustanggrp.com"), "deny");
+  assert.equal(call("buyer@linenshop.example.com"), "allow");
+});
+
+test("the older Saunders outreach skips a store on a domain the Saunders profile excludes", async () => {
+  const dir = tmp();
+  const file = path.join(dir, "business", "sales.json");
+  const THU_10AM = Date.parse("2026-11-19T15:00:00Z");
+  const st = emptyState(THU_10AM);
+  const lead = (address: string, company: string): Lead => ({ email: address, company, domain: address.split("@")[1]!, kind: "linen store", place: "Columbus, OH", status: "new", foundAt: new Date(THU_10AM).toISOString() });
+  st.leads.push(lead("buyer@countryclubwholesale.com", "Club"), lead("buyer@linenshop.com", "Linen Shop"));
+  saveSales(file, st);
+  const sent: string[] = [];
+  const gmail = {
+    profile: async () => ({ emailAddress: "saunderswholesalesales@gmail.com" }), listIds: async () => [], search: async () => [],
+    read: async (id: string) => ({ id, threadId: "t1", from: "", to: "", cc: "", subject: "", date: "", text: "", attachments: [], labels: [], messageId: "<m@x>" }),
+    send: async (m: { to: string }) => (sent.push(m.to), { id: "s1", threadId: "t1" }),
+  };
+  const os = createBusinessOs({ dataDir: dir, now: () => THU_10AM });
+  setupSaunders(os);
+  const engine = createSalesEngine({
+    file, gmail: gmail as never, address: "123 Main St, Elizabeth, NJ 07201", maxPerDay: 25, waitingFor: [], now: () => THU_10AM, rand: () => 0.9, log: () => {},
+    complete: async () => "", notify: async () => {}, fetch: (async () => new Response("")) as typeof fetch, sleep: async () => {},
+    directives: policyGate(os.policy, { check: () => undefined }, () => "agent"),
+  });
+  assert.match(await engine.sendNext(), /^held by rule/);
+  assert.equal(await engine.sendNext(), "sent first");
+  assert.deepEqual(sent, ["buyer@linenshop.com"]);
 });
