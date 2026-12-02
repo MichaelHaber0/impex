@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { describeCron, nextCron } from "./cron.ts";
+import { localZone, wallToInstant, zoneOffsetMin } from "./time.ts";
 import type { Trigger, TriggerState } from "./triggers.ts";
 
 export const REPEATS = ["none", "hourly", "daily", "weekly"] as const;
@@ -31,11 +32,22 @@ export interface Job {
   triggerState?: TriggerState;
 }
 
-/** The next run after `now` for a job last due at `at`; undefined for one-off jobs. Missed runs are skipped. */
-export function nextRun(at: number, repeat: Repeat, now: number, everyMs?: number): number | undefined {
+/**
+ * The next run after `now` for a job last due at `at`; undefined for one-off jobs. Missed runs are skipped.
+ * Daily and weekly repeats keep the same wall-clock time in Michael's zone across daylight saving (bug B-06:
+ * fixed 24 h steps moved a 7:00 reminder to 6:00 or 8:00 for half the year); hourly and every-N-minutes repeats
+ * are fixed steps.
+ */
+export function nextRun(at: number, repeat: Repeat, now: number, everyMs?: number, zone: string = localZone()): number | undefined {
   const step = everyMs ?? (repeat === "none" ? undefined : STEP[repeat]);
   if (!step) return undefined;
-  return at + (Math.floor((now - at) / step) + 1) * step;
+  if (everyMs || repeat === "hourly") return at + (Math.floor((now - at) / step) + 1) * step;
+  const wall = at + zoneOffsetMin(zone, at) * 60_000;
+  const nth = (k: number) => wallToInstant(wall + k * step, zone);
+  let k = Math.max(1, Math.floor((now - at) / step) + 1);
+  while (nth(k) <= now) k++;
+  while (k > 1 && nth(k - 1) > now) k--;
+  return nth(k);
 }
 
 /** The shape of a job id (store-made or minted by the PC for the server, bug B-05). */

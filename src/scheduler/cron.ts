@@ -1,6 +1,8 @@
-// Cron schedules (ADR-0049): the standard five fields, minute hour day-of-month month day-of-week, read in the
-// process's local time zone (IMPEX runs on Michael's, so "0 7 * * *" stays 7:00 across daylight saving).
+// Cron schedules (ADR-0049): the standard five fields, minute hour day-of-month month day-of-week, read in
+// Michael's time zone (localZone(): IMPEX_TIMEZONE, else the machine's, and New York on a UTC server), so
+// "0 7 * * *" stays 7:00 for him across daylight saving and on any machine.
 // Supports *, lists (1,3), ranges (1-5), steps (*/15, 0-30/10) and names (mon-fri, jan-dec). No dependency.
+import { localZone, wallToInstant, zoneOffsetMin } from "./time.ts";
 
 const NAMES: Record<string, number> = {
   sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6,
@@ -48,22 +50,30 @@ export function parseCron(expr: string): Cron {
   return { minute: m!, hour: h!, dom: dom!, month: mon!, dow: dow!, domAny: parts[2] === "*", dowAny: parts[4] === "*" };
 }
 
-/** The first moment strictly after `after` (ms) that the schedule matches, in local time. */
-export function nextCron(expr: string | Cron, after: number): number {
+/**
+ * The first moment strictly after `after` (ms) that the schedule matches, read in `zone` (Michael's zone by default,
+ * not the machine's: the server's clock is UTC, where "0 7 * * *" used to fire at 2 or 3 AM New York, bug B-06).
+ * The search runs on the zone's wall clock (a Date used through its UTC fields); each match is turned back into a
+ * real moment. A wall time skipped by the spring change runs right after the gap; in the repeated autumn hour
+ * the first occurrence counts.
+ */
+export function nextCron(expr: string | Cron, after: number, zone: string = localZone()): number {
   const c = typeof expr === "string" ? parseCron(expr) : expr;
-  const d = new Date(after);
-  d.setSeconds(0, 0);
-  d.setMinutes(d.getMinutes() + 1);
-  const limit = after + 4 * 366 * 86_400_000;
+  const d = new Date(after + zoneOffsetMin(zone, after) * 60_000); // the wall clock, in UTC fields
+  d.setUTCSeconds(0, 0);
+  d.setUTCMinutes(d.getUTCMinutes() + 1);
+  const limit = d.getTime() + 4 * 366 * 86_400_000;
   while (d.getTime() <= limit) {
-    if (!c.month.has(d.getMonth() + 1)) { d.setMonth(d.getMonth() + 1, 1); d.setHours(0, 0, 0, 0); continue; }
+    if (!c.month.has(d.getUTCMonth() + 1)) { d.setUTCMonth(d.getUTCMonth() + 1, 1); d.setUTCHours(0, 0, 0, 0); continue; }
     // Standard cron: when both day fields are restricted, either one matching is enough.
-    const domOk = c.dom.has(d.getDate()), dowOk = c.dow.has(d.getDay());
+    const domOk = c.dom.has(d.getUTCDate()), dowOk = c.dow.has(d.getUTCDay());
     const dayOk = c.domAny && c.dowAny ? true : c.domAny ? dowOk : c.dowAny ? domOk : domOk || dowOk;
-    if (!dayOk) { d.setDate(d.getDate() + 1); d.setHours(0, 0, 0, 0); continue; }
-    if (!c.hour.has(d.getHours())) { d.setHours(d.getHours() + 1, 0, 0, 0); continue; }
-    if (!c.minute.has(d.getMinutes())) { d.setMinutes(d.getMinutes() + 1, 0, 0); continue; }
-    return d.getTime();
+    if (!dayOk) { d.setUTCDate(d.getUTCDate() + 1); d.setUTCHours(0, 0, 0, 0); continue; }
+    if (!c.hour.has(d.getUTCHours())) { d.setUTCHours(d.getUTCHours() + 1, 0, 0, 0); continue; }
+    if (!c.minute.has(d.getUTCMinutes())) { d.setUTCMinutes(d.getUTCMinutes() + 1, 0, 0); continue; }
+    const at = wallToInstant(d.getTime(), zone);
+    if (at > after) return at;
+    d.setUTCMinutes(d.getUTCMinutes() + 1, 0, 0); // the autumn hour seen again: already past
   }
   throw new Error("That cron schedule never runs.");
 }
