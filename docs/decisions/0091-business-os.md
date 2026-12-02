@@ -40,9 +40,23 @@ A business is a profile plus its own data. Everything generic lives in `src/busi
 - Third-party text (customer email, web pages) is data. It reaches a model only to word a reply, and the reply is
   checked by code.
 - No new runtime dependency (`node:sqlite`, `zod`).
-- The Business OS does not run on a computer where IMPEX can use the computer without asking (PC or server control
-  with autonomy `auto` or `full`; today the governor treats the two alike): nothing is queued or sent, no business can
-  be switched on, and the owner is told. A shell command or a click run unasked could otherwise rewrite his controls.
+- Beside computer control at autonomy `auto` or `full` the Business OS runs only on a fenced server (below). Anywhere
+  else (the Windows PC) nothing is queued or sent, no business can be switched on, and the owner is told.
+- "Never email @domain" and "never mention <name>" are exact rules, refused by code for every task and by the older
+  Saunders outreach. A clause with a condition ("unless", "without asking") is not turned into a flat ban.
+
+## The server fence, 2026-12-02
+The owner decided: computer control stays, autonomy `auto`, no approval prompts. So the limits moved below the tools.
+With `IMPEX_BUSINESS_OS=on` and server control on Linux:
+- Every process IMPEX starts (shell, scripts, git, connectors, its Chrome) goes through `src/shell/fence.py`
+  (Landlock). It cannot read or write `data/` (except the logs and self-written tools, read only), `.env`, the backups
+  and keys in the home folder, or IMPEX's code; cannot connect to IMPEX's API or the local model; and cannot create a
+  symbolic link in the workspace. It writes in `workspace/` and `/tmp`. The fence is proven at start; if it cannot be,
+  the Business OS refuses as before.
+- Tools that work inside IMPEX's process refuse the same paths, links resolved, for every caller.
+- An excluded address is also refused when typed into a page, sent to the PC (`pc_do`), named as an invitee, or
+  hidden behind a connector's list send. `pc_do` is refused in unattended runs.
+- Tested on the server's kernel inside the same systemd sandbox (`test/unit/business-os/fence.test.ts`).
 
 ## Independent review, 2026-12-02
 A second agent reviewed the branch and found 3 critical, 7 important and 5 minor defects. All were fixed, each with a
@@ -57,10 +71,15 @@ lanes losing opt-outs and pauses under a hold, and permissions that were not che
 - An unclear opt-out stops marketing to that address and reaches the owner. There is no button to undo a suppression.
 - A send is given up on after 30 minutes without a campaign, or 15 minutes as an untouched draft.
 - Not verified against live Brevo, a live mailbox or live web research. Every provider in tests is a mock or a stub.
-- The protection of the controls matches paths, commands and addresses; a deliberately obfuscated shell command or
-  clicks on the owner's signed-in screen are not recognized by it. That is why such a computer must be at autonomy
-  `ask`. It does not cover the time the Business OS was refusing (files edited then stay edited), or another computer
-  that reaches this one (`server_shell` from the PC). A separate owner-only secret for the controls would close both.
+- **The PC is not fenced.** It holds an SSH key to the server, and at autonomy `auto` its shell can use it. A task the
+  owner starts from his phone may still be handed to the PC. There the limits are text checks only; a deliberately
+  disguised command on the PC is not recognized. Removing the key from the PC's reach, or autonomy `ask` there, closes it.
+- A fenced command can still stop IMPEX (same user; it restarts), and uses the same network allowlist.
+- Hidden-recipient and address checks on connectors and pages read what the call shows; the fence and the server's
+  egress allowlist are the hard limit.
+- The older `IMPEX_SALES_OPERATIONS` lanes' rule check is not given the recipient.
+- The server's egress allowlist has no `api.brevo.com` and no general web: live campaigns and web research cannot work
+  there until the owner allows those hosts. The browser connector there fails since ADR-0083 (it needs a Unix socket).
 - Free web search will rarely find 300 qualified, verified retailers in a day. The target is a ceiling.
 - Researched prospects are not emailed. Cold outreach stays with ADR-0064 until the owner decides otherwise.
 - Campaigns go to whole lists with one approved template; there is no per-segment copy.
