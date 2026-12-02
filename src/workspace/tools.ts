@@ -296,6 +296,9 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
     name: "workspace_deliver",
     description: "Hand a finished workspace file to Michael: it is checked (Office files, PDF, CSV, JSON, HTML, ZIP), stored as a private download and attached in chat. Include the exact Markdown link from the result in the answer.",
     risk: "reversible",
+    // Nothing leaves this computer: the file becomes a download only Michael's tenant can fetch, served as an attachment
+    // with nosniff (never rendered in IMPEX's origin), so handing over a report after browsing does not ask.
+    contained: true,
     group: WORKSPACE_GROUP,
     input: z.object({ workspace: id, path: rel }).strict(),
     async run(i): Promise<ToolOutput> {

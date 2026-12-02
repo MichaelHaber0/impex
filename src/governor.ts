@@ -23,7 +23,7 @@ type Checkable = Pick<Tool<any>, "name" | "risk" | "riskFor" | "askWhenTainted" 
 // Text the page wrote and the model copied into a call (a typed secret, a link, a command) still asks.
 const CONTROL_KEYS = new Set(["button", "modifiers", "key", "keys", "action", "direction", "space", "kind", "nth", "type", "mode", "timeout", "time", "level", "index", "doubleclick", "submit", "slowly", "fullpage", "depth", "boxes", "wait", "accept"]);
 const REF_LIKE = /^(f\d+)?e\d+$/;
-const RISKY_CONTROL = /\b(send|submit|delete|remove|erase|wipe|empty|pay|buy|purchase|order|checkout|check out|transfer|withdraw|publish|post|tweet|unsubscribe|install|download|grant|authori[sz]e|allow|approve|sign out|log ?out|deactivate|format|forward|share|invite)\b/gi;
+export const RISKY_CONTROL = /\b(send|submit|delete|remove|erase|wipe|empty|pay|buy|purchase|order|checkout|check out|transfer|withdraw|publish|post|tweet|unsubscribe|install|download|grant|authori[sz]e|allow|approve|sign out|log ?out|deactivate|format|forward|share|invite)\b/gi;
 
 const squash = (s: string) => s.toLowerCase().replace(/[\s"'`]+/g, " ").trim();
 const hostOf = (raw: string): { host: string; plain: boolean } | undefined => {

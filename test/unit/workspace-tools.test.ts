@@ -43,7 +43,7 @@ test("every workspace tool is in the workspace group and the writing ones are co
     assert.deepEqual(checkTool(t, new Set(), { input: {}, tainted: true, autonomy: "ask" }), { decision: "allow" }, `${name} runs without asking, even tainted, on ask`);
   }
   const deliver = tools.find((x) => x.name === "workspace_deliver")!;
-  assert.equal(checkTool(deliver, new Set(), { input: {}, autonomy: "ask" }).decision, "ask", "delivering outside the workspace is not contained");
+  assert.equal(checkTool(deliver, new Set(), { input: {}, autonomy: "ask", tainted: true }).decision, "allow", "delivering is a private download in Michael's own chat: nothing leaves the computer");
 });
 
 test("Test A: a website is built, checked by its own tests in the sandbox and delivered as a valid download", async () => {

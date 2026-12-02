@@ -73,6 +73,8 @@ import { assistantTools, driveTools, googleCalendarTools, spotifyTools } from ".
 import { githubTools } from "./tools/builtin/github.ts";
 import { hostExec, powershell } from "./tools/builtin/pc.ts";
 import { CODE_DESCRIPTION, CODE_GRANTED, CODE_GROUP, codeTools, type GitRunner } from "./tools/builtin/code.ts";
+import { WorkspaceBrowsers } from "./workspace/browser.ts";
+import { browserTools, SANDBOX_BROWSER_DESCRIPTION, SANDBOX_BROWSER_GROUP } from "./workspace/browser-tools.ts";
 import { CapabilityRegistry } from "./workspace/capabilities.ts";
 import { ContainerBackend, NodePermissionBackend } from "./workspace/sandbox.ts";
 import { WorkspaceStore } from "./workspace/store.ts";
@@ -228,6 +230,8 @@ export interface AppOverrides {
   browser?: InternalBrowser;
   /** Where delivered workspace files are also copied for the chat channels (default workspace/outputs). */
   workspaceOutputs?: string;
+  /** The workspace browser manager (tests point it at local pages). */
+  workspaceBrowsers?: WorkspaceBrowsers;
   adapters?: ProviderAdapter[];
   now?: () => number;
   stderr?: { write(s: string): unknown };
@@ -753,6 +757,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     store: workspaceStore, tenant: "owner", dataDir: config.dataDir, registry: workspaceCapabilities,
     backends: [new NodePermissionBackend(), new ContainerBackend()], outputsDir: overrides.workspaceOutputs ?? path.resolve("workspace", "outputs"),
   });
+  // Its private browser: started on first use only, behind the SSRF-blocking proxy (chained to IMPEX_WORKSPACE_PROXY when set).
+  const workspaceBrowsers = overrides.workspaceBrowsers ?? new WorkspaceBrowsers(process.env.IMPEX_WORKSPACE_PROXY ? { upstreamProxy: process.env.IMPEX_WORKSPACE_PROXY } : {});
+  const webTools = browserTools({ store: workspaceStore, tenant: "owner", browsers: workspaceBrowsers, registry: workspaceCapabilities });
   const tools = createToolRegistry([
     ...ruleTools(directives, { now }),
     getDatetime, dateMath, calculate, createArtifactTool(config.dataDir), getWeather, webSearch, fetchUrl,
@@ -780,9 +787,10 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       ...(config.secrets.openaiApiKey ? { openaiApiKey: config.secrets.openaiApiKey } : {}),
     }),
     ...pc, ...code, ...selfEdit, ...(customTools?.tools ?? []), ...(overrides.extraTools ?? []),
-    ...workspace,
+    ...workspace, ...webTools,
   ]);
   tools.describeGroup(WORKSPACE_GROUP, WORKSPACE_DESCRIPTION);
+  tools.describeGroup(SANDBOX_BROWSER_GROUP, SANDBOX_BROWSER_DESCRIPTION);
   tools.describeGroup(CODE_GROUP, CODE_DESCRIPTION);
   tools.describeGroup(SELF_GROUP, SELF_DESCRIPTION);
   tools.describeGroup(PC_GROUP, pcOn ? PC_GROUP_DESCRIPTION : SERVER_GROUP_DESCRIPTION);
@@ -1020,7 +1028,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const browser = pcToken && process.platform !== "win32" && !overrides.browser
     ? preferRemote(ownBrowser, { base: `http://127.0.0.1:${BRIDGE_PORT}`, token: pcToken, ...(overrides.fetch ? { fetch: overrides.fetch } : {}) })
     : ownBrowser;
-  const closers: Array<() => void> = [() => connections.close(), () => browser.close()];
+  const closers: Array<() => void> = [() => connections.close(), () => browser.close(), () => void workspaceBrowsers.closeAll()];
   // Documents (ADR-0073): Word and web pages by code; PDFs printed by IMPEX's own Chrome.
   tools.add([transcribeTool({ workspace: path.resolve("workspace"), transcribe: (a, m, s) => voice.transcribe(a, m, s), can: () => voice.canTranscribe() })]);
   tools.add(documentTools({ workspace: path.resolve("workspace"), ...(ownBrowser.printPdf ? { printPdf: (html: string) => ownBrowser.printPdf!(html) } : {}) }));
