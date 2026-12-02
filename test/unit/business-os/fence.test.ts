@@ -133,7 +133,7 @@ const onLinux = () => server(fs.mkdtempSync(path.join(os.homedir(), ".fence-test
 const probed = process.platform === "linux" ? onLinux() : undefined;
 const kernel = probed ? linuxFence(probed) : undefined;
 if (probed) fs.rmSync(probed.home, { recursive: true, force: true });
-const skip = !kernel || "error" in kernel ? `needs Linux with Landlock, run as an ordinary user${kernel && "error" in kernel ? ` (${kernel.error})` : ""}` : false;
+const skip = !kernel ? "needs Linux with Landlock" : "error" in kernel ? kernel.error : false;
 
 test("as root there is no fence: root keeps capabilities that step around Landlock", { skip: process.platform !== "linux" || process.getuid?.() !== 0 ? "Linux as root only" : false }, () => {
   const s = onLinux();
