@@ -21,3 +21,13 @@ Michael uses more than one Gmail account (his own, the Saunders Wholesale mailbo
 - Extra accounts are usable only while the vault is unlocked, as with the Google connection. After a restart they come back once the vault is unlocked: by itself with "remember this device" (ADR-0084), otherwise with Telegram `/vault unlock` or any setup page.
 - One extra Gmail profile call per send (the mailbox check). It is cached for reads.
 - Not live-verified: a real second-account sign-in. That needs Michael's click, and the Google Cloud consent screen must allow the other account (published, or listed as a test user).
+
+## Addendum (2026-12-02): the `.env` OAuth client was deleted
+
+The Desktop-type client behind `GMAIL_CLIENT_*` was deleted in Google Cloud, so every token it issued fails with `deleted_client`.
+
+- **Root cause on the PC.** With "remember this device" (ADR-0084), the vault opens while the app starts. The tools still used the `.env` client, because the switch to the Google connection's sign-in only ran after an unlock or a new sign-in. It now also runs at start-up.
+- **One client.** IMPEX signs in with `IMPEX_GOOGLE_CLIENT_*` or the client saved with the Google connection (a Web client). Extra accounts go through IMPEX's own callback page (`/oauth/google/callback`, the redirect already registered for that client). They still ask for Gmail only and still show the account chooser. The loopback sign-in remains only for an old Desktop client.
+- **Email watch** reads the main account's current sign-in at each check (`app.gmail`), not a token function fixed at start, and no longer needs the Calendar permission.
+- **Saunders outreach.** Both sales workers first use the registry account signed in to the sales address (`gmailAddress`, or the operations inbox address). That account carries its own client. The old saved token is used only when there is no such account. The main account is never used. Existing settings migrate by address: no file changes are needed.
+- **Server: not changed yet.** It cannot open the vault, so its sales mailbox will need the new client and a token issued by it. That migration is separate.

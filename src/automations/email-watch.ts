@@ -30,7 +30,12 @@ export function parseJudgement(text: string): Array<{ id: string; important: boo
 }
 
 export function startEmailWatch(app: App, state: { seen: Record<string, string> }, save: () => void): () => void {
-  const token = app.googleToken!;
+  // The main Gmail account as it is now: the Google connection's sign-in once the vault is open, not a client fixed at start.
+  const token = () => {
+    const gmail = app.gmail;
+    if (!gmail) throw new Error("Gmail is not connected");
+    return gmail.token();
+  };
   const api = async (url: string) => {
     const res = await fetch(url, { headers: { authorization: `Bearer ${await token()}` }, signal: AbortSignal.timeout(20_000) });
     if (!res.ok) throw new Error(`Gmail answered HTTP ${res.status}`);

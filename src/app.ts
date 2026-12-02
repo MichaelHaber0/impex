@@ -750,6 +750,10 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       if (!connectionSetupGmail) throw new Error("No Gmail sign-in app is set up (GMAIL_CLIENT_ID and GMAIL_CLIENT_SECRET in .env).");
       return connectionSetupGmail(label);
     },
+    addGmailAccount: (label, grant, address) => mailAccounts.add(label, grant, address),
+    onGmailAccount: (label, outcome) => void notifier.deliver("address" in outcome
+      ? `Gmail account ${label} <${outcome.address}> is connected. IMPEX can now read it and, with your approval, send from it.`
+      : `Adding the Gmail account ${label} did not finish: ${outcome.error}`, { title: "Gmail" }).catch(() => {}),
     ...(googleId && googleSecret ? { googleConfig: { clientId: googleId, clientSecret: googleSecret } } : {}),
   });
   const connections: Connections = {
@@ -772,17 +776,30 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     },
     remove(name) { return (name === "google" && connectionSetup.removeGoogle()) || hostedConnections.remove(name); },
   };
+  // The vault may already be open ("remember this device"): use the Google connection's sign-in from the start, not the
+  // .env one (whose OAuth client may be deleted). Before, this only happened after an unlock or a new sign-in.
+  refreshGoogleTools();
+  // An old Desktop-type client from .env (GMAIL_CLIENT_*) signs in through a one-time listener on 127.0.0.1; the current
+  // one (the Google connection's, a Web client) through IMPEX's own callback page. The current one is preferred.
   const gmailOAuth = config.secrets.gmailClient;
-  const signIn = gmailOAuth ? (label: string) => startAccountSignIn(mailAccounts, label, { client: gmailOAuth }) : undefined;
-  connectionSetupGmail = signIn ? async (label) => {
-    const { url, done } = await signIn(label);
+  const loopbackSignIn = gmailOAuth ? (label: string) => startAccountSignIn(mailAccounts, label, { client: gmailOAuth }) : undefined;
+  const signIn = async (label: string): Promise<{ url: string; done?: Promise<string> }> => {
+    const url = connectionSetup.beginGmailAccount(label);
+    if (url) return { url };
+    if (loopbackSignIn) return loopbackSignIn(label);
+    throw new Error(connectionSetup.clientConfig()
+      ? "Google sign-in needs the IMPEX app running (its callback page). Open the IMPEX app and try again."
+      : "No Google sign-in app is set up: connect Google Account first (it saves the OAuth client), or set IMPEX_GOOGLE_CLIENT_ID and IMPEX_GOOGLE_CLIENT_SECRET.");
+  };
+  connectionSetupGmail = loopbackSignIn ? async (label) => {
+    const { url, done } = await loopbackSignIn(label);
     done.then((address) => void notifier.deliver(`Gmail account ${label} <${address}> is connected.`, { title: "Gmail" }).catch(() => {}),
       (e) => void notifier.deliver(`Adding the Gmail account ${label} did not finish: ${e instanceof Error ? e.message : String(e)}`, { title: "Gmail" }).catch(() => {}));
     return url;
   } : undefined;
   tools.add(emailAccountTools({
     accounts: mailAccounts, vaultState: () => vault.state(), group: CONNECTIONS_GROUP,
-    ...(signIn ? { startSignIn: signIn } : {}),
+    startSignIn: signIn,
     setupLink: (label) => connectionSetup.requestGmailAccount(label),
     openUrl: overrides.openUrl ?? openInBrowser,
     report: (text) => void notifier.deliver(text, { title: "Gmail" }).catch(() => {}),

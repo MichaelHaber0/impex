@@ -49,6 +49,8 @@ export interface MailAccounts {
   verify(a: MailAccount, signal?: AbortSignal): Promise<string>;
   /** An id as shown to the model: prefixed with the label when there are several accounts. */
   showId(a: MailAccount, id: string): string;
+  /** The vault account signed in to exactly this address (e.g. the Saunders sales mailbox), if any. */
+  byAddress(address: string): MailAccount | undefined;
   /** "saunders <sales@x.com>" */
   describe(a: MailAccount): string;
   add(label: string, grant: GmailCredentials & { scope: string }, address: string): void;
@@ -143,6 +145,10 @@ export function createMailAccounts(o: {
     locked: () => Boolean(o.vault && o.vault.state() === "locked"),
     defaultLabel,
     describe,
+    byAddress: (address) => {
+      const a = address.trim().toLowerCase();
+      return a ? vaultAccounts().find((x) => x.address === a) : undefined;
+    },
     showId: (a, id) => (list().length > 1 ? `${a.label}:${id}` : id),
     async resolve({ account, id, purpose }, signal) {
       const all = list();

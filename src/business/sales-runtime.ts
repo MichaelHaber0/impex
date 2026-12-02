@@ -104,7 +104,7 @@ export function salesOpsStatus(dataDir: string) {
   } finally { db.close(); }
 }
 
-type WorkerApp = Pick<App, "config" | "vault" | "logger">;
+type WorkerApp = Pick<App, "config" | "vault" | "logger"> & Partial<Pick<App, "mailAccounts">>;
 const secret = (app: WorkerApp, env: string, vault: string, saved?: () => string | undefined) => () => {
   const value = process.env[env]?.trim() || (app.vault.state() === "unlocked" ? app.vault.get(vault) : undefined) || saved?.();
   if (!value) throw new Error("Missing sales credential " + env);
@@ -122,15 +122,20 @@ export function startSalesOperations(app: WorkerApp, settings: SalesOpsSettings)
   const getToken = secret(app, "IMPEX_SALES_GMAIL_REFRESH_TOKEN", "sales-gmail-refresh-token");
   let currentGmail: ReturnType<typeof createGmailClient> | undefined;
   let previousToken: string | undefined;
+  // The sales mailbox signed in as its own account in the registry (ADR-0085) comes first; it carries its own OAuth client.
+  const own = () => (settings.inbox ? app.mailAccounts?.byAddress(settings.inbox.address)?.client : undefined);
   const gmailClient = () => {
+    const registered = own();
+    if (registered) return registered;
+    if (!client) throw new Error("The sales mailbox is not signed in: add it with email_accounts");
     const token = getToken();
     if (!currentGmail || token !== previousToken) {
-      currentGmail = createGmailClient({ ...client!, refreshToken: token });
+      currentGmail = createGmailClient({ ...client, refreshToken: token });
       previousToken = token;
     }
     return currentGmail;
   };
-  const gmail: Pick<ReturnType<typeof createGmailClient>, "profile" | "token" | "read" | "send"> | undefined = client ? {
+  const gmail: Pick<ReturnType<typeof createGmailClient>, "profile" | "token" | "read" | "send"> | undefined = client || app.mailAccounts ? {
     profile: (...args) => gmailClient().profile(...args), token: (...args) => gmailClient().token(...args),
     read: (...args) => gmailClient().read(...args), send: (...args) => gmailClient().send(...args),
   } : undefined;

@@ -96,7 +96,7 @@ export function startAutomations(app: App): void {
     timers.push(setInterval(() => void check(), 60_000));
   }
   // Important mail becomes a banner (ADR-0059); IMPEX_EMAIL_ALERTS=off turns it off. Independent of the calendar.
-  const emailAlerts = primary && Boolean(app.googleToken) && process.env.IMPEX_EMAIL_ALERTS !== "off";
+  const emailAlerts = primary && Boolean(app.gmail) && process.env.IMPEX_EMAIL_ALERTS !== "off";
   if (emailAlerts) {
     const st = state as { announced: Record<string, string>; seen?: Record<string, string> };
     st.seen ??= {};

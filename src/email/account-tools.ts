@@ -8,7 +8,8 @@ export interface AccountToolDeps {
   accounts: MailAccounts;
   vaultState: () => "uninitialized" | "locked" | "unlocked";
   /** Starts Google's sign-in for a new account: undefined when no Gmail OAuth client is configured. */
-  startSignIn?: (label: string) => Promise<{ url: string; done: Promise<string> }>;
+  startSignIn?: (label: string) => Promise<{ url: string; done?: Promise<string> }>;
+  /** done absent: the sign-in ends on IMPEX's callback page, which reports it itself. */
   /** A setup page that unlocks the vault and then continues with Google (when the vault is locked). */
   setupLink?: (label: string) => string | undefined;
   openUrl?: (url: string) => void | Promise<void>;
@@ -44,14 +45,14 @@ export function emailAccountTools(d: AccountToolDeps): Tool<z.infer<typeof input
       if (action === "add") {
         const l = checkLabel(need());
         if (a.list().some((x) => x.label === l)) throw new Error(`There is already a Gmail account labelled ${l}.`);
-        if (!d.startSignIn) throw new Error("No Gmail sign-in app is set up: put GMAIL_CLIENT_ID and GMAIL_CLIENT_SECRET (a Google Cloud OAuth client of type Desktop app) in .env and restart IMPEX.");
+        if (!d.startSignIn) throw new Error("No Google sign-in app is set up: connect Google Account first (it saves the OAuth client), or set IMPEX_GOOGLE_CLIENT_ID and IMPEX_GOOGLE_CLIENT_SECRET.");
         if (d.vaultState() !== "unlocked") {
           const link = d.setupLink?.(l);
           if (!link) throw new Error("The account's sign-in is kept in the encrypted vault, which is locked. Unlock it (Telegram: /vault unlock <passphrase>) and try again.");
           return `Michael must open this link, enter his IMPEX vault passphrase, then choose the Google account to connect as ${l} and allow access: ${link}`;
         }
         const { url, done } = await d.startSignIn(l);
-        done.then(
+        done?.then(
           (address) => d.report?.(`Gmail account ${l} <${address}> is connected. IMPEX can now read it and, with your approval, send from it.`),
           (e) => d.report?.(`Adding the Gmail account ${l} did not finish: ${e instanceof Error ? e.message : String(e)}`),
         );

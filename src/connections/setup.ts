@@ -40,7 +40,8 @@ export interface SetupSpec extends ConnectionSpec {
 }
 interface Draft { spec: SetupSpec; base: string; google: boolean; at: number; busy?: boolean; gmailAccount?: string; }
 type GoogleClientConfig = Omit<GmailCredentials, "refreshToken">;
-interface GoogleAttempt { client: GoogleClientConfig; verifier: string; redirectUri: string; state: string; at: number; busy?: boolean; }
+interface GoogleAttempt { client: GoogleClientConfig; verifier: string; redirectUri: string; state: string; at: number; busy?: boolean; gmailAccount?: string; }
+const GMAIL_ONLY = "https://www.googleapis.com/auth/gmail.modify";
 
 export function createConnectionSetup(o: {
   vault: SecretVault;
@@ -51,6 +52,10 @@ export function createConnectionSetup(o: {
   openWebsite?: (url: string) => Promise<void>;
   /** One more Gmail account (ADR-0085): after the vault is unlocked, the Google sign-in link for `label`. */
   startGmailAccount?: (label: string) => Promise<string>;
+  /** Stores a signed-in extra Gmail account (the account registry, ADR-0085). */
+  addGmailAccount?: (label: string, grant: GoogleClientConfig & { refreshToken: string; scope: string }, address: string) => void;
+  /** How an extra account's sign-in ended (it finishes on Google's redirect, after the tool returned). */
+  onGmailAccount?: (label: string, outcome: { address: string } | { error: string }) => void;
   fetch?: typeof globalThis.fetch;
   now: () => number;
 }) {
@@ -78,6 +83,30 @@ export function createConnectionSetup(o: {
     return (cached = { value, client, gmail: scopes.has(gmailScope), driveRead: scopes.has(driveReadScope), driveFile: scopes.has(driveFileScope), calendar: scopes.has(calendarScope) });
   }
 
+  /** The Google OAuth client IMPEX signs in with now: IMPEX_GOOGLE_CLIENT_* or the one saved with the Google connection. */
+  function clientConfig(): GoogleClientConfig | undefined {
+    if (o.googleConfig) return o.googleConfig;
+    const value = o.vault.state() === "unlocked" ? o.vault.get(GOOGLE_SECRET) : undefined;
+    if (!value) return undefined;
+    try {
+      const g = grantSchema.parse(JSON.parse(value));
+      return { clientId: g.clientId, clientSecret: g.clientSecret };
+    } catch { return undefined; }
+  }
+  /** Google's sign-in for one more Gmail account through the same callback as the Google connection (ADR-0085). */
+  function beginGmailAccount(label: string): string | undefined {
+    const base = o.baseUrl();
+    const client = clientConfig();
+    if (!base || !client || !o.addGmailAccount) return undefined;
+    const origin = new URL(base);
+    if (origin.protocol !== "https:" && !(origin.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname))) return undefined;
+    const { verifier, challenge } = pkce();
+    const state = randomBytes(24).toString("base64url");
+    const redirectUri = `${origin.origin}${GOOGLE_CALLBACK}`;
+    googlePending = { client, verifier, state, redirectUri, at: o.now(), gmailAccount: label };
+    return buildAuthUrl({ clientId: client.clientId, redirectUri, state, codeChallenge: challenge, scope: GMAIL_ONLY, chooseAccount: true });
+  }
+
   function draftFor(id: string): Draft | undefined {
     const draft = drafts.get(id);
     if (draft && o.now() - draft.at < TTL) return draft;
@@ -96,6 +125,8 @@ export function createConnectionSetup(o: {
 
   return {
     account,
+    clientConfig,
+    beginGmailAccount,
     googleView(): ConnectionView | undefined {
       const a = account();
       if (a) return { name: "google", title: GOOGLE_CONNECTOR.title, url: "https://accounts.google.com", about: GOOGLE_CONNECTOR.about,
@@ -115,7 +146,8 @@ export function createConnectionSetup(o: {
     /** A setup page for one more Gmail account (ADR-0085): it unlocks the vault, then continues with Google's sign-in. */
     requestGmailAccount(label: string): string | undefined {
       const base = o.baseUrl();
-      if (!base || !o.startGmailAccount) return undefined;
+      // A locked vault may hold the Google connection's client: the page unlocks it first, then checks.
+      if (!base || (!o.startGmailAccount && !(o.addGmailAccount && (o.vault.state() === "locked" || clientConfig())))) return undefined;
       const origin = new URL(base);
       if (origin.protocol !== "https:" && !(origin.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname))) return undefined;
       for (const k of drafts.keys()) draftFor(k);
@@ -167,7 +199,8 @@ export function createConnectionSetup(o: {
       try {
         if (d.gmailAccount) {
           unlock(input.passphrase);
-          const url = await o.startGmailAccount!(d.gmailAccount);
+          const url = beginGmailAccount(d.gmailAccount) ?? (o.startGmailAccount ? await o.startGmailAccount(d.gmailAccount) : undefined);
+          if (!url) throw new Error("No Google OAuth client is set up: connect Google Account first.");
           drafts.delete(input.id);
           return { url };
         }
@@ -251,6 +284,27 @@ export function createConnectionSetup(o: {
         return { ok: false, message: "Google sign-in was cancelled. Open Google Account setup to try again." };
       }
       p.busy = true;
+      if (p.gmailAccount) {
+        const label = p.gmailAccount;
+        try {
+          const grant = await exchangeGrant({ ...p.client, code, verifier: p.verifier, redirectUri: p.redirectUri, fetch: o.fetch });
+          if (googlePending !== p) return { ok: false, message: "This Google sign-in was replaced. Use the latest link." };
+          const scope = grant.scope ?? GMAIL_ONLY;
+          if (!scope.split(/\s+/).includes(GMAIL_ONLY)) throw new Error("Gmail access was not allowed on Google's screen. Add the account again and tick Gmail.");
+          const { emailAddress } = await createGmailClient({ ...p.client, refreshToken: grant.refreshToken }, o.fetch ? { fetch: o.fetch } : {}).profile();
+          o.addGmailAccount!(label, { ...p.client, refreshToken: grant.refreshToken, scope }, emailAddress);
+          const address = emailAddress.toLowerCase();
+          o.onGmailAccount?.(label, { address });
+          return { ok: true, message: `Gmail account ${label} (${address}) is connected. You can return to IMPEX.` };
+        } catch (e) {
+          // Errors here never carry secrets: exchangeGrant scrubs the client secret, the registry names only labels and addresses.
+          const error = e instanceof Error ? e.message : "The sign-in could not be saved.";
+          o.onGmailAccount?.(label, { error });
+          return { ok: false, message: error };
+        } finally {
+          if (googlePending === p) googlePending = undefined;
+        }
+      }
       try {
         const grant = await exchangeGrant({ ...p.client, code, verifier: p.verifier, redirectUri: p.redirectUri, fetch: o.fetch });
         if (googlePending !== p) return { ok: false, message: "This Google sign-in was replaced. Use the latest setup link." };

@@ -5,12 +5,13 @@ import { Resolver } from "node:dns/promises";
 import type { App } from "../app.ts";
 import { saveClaudeReport } from "../self/claude.ts";
 import { createGmailClient, type GmailClient } from "../email/gmail.ts";
+import type { MailAccounts } from "../email/accounts.ts";
 import { htmlToText } from "../shared/html.ts";
 import {
   addLeads, BLOCKED_HOST, BUSINESS, bouncedAddress, bounceHold, cachedStores, cacheStores, checkBody, CLASSIFY_PROMPT, COMPOSE_PROMPT, composeInput, controlFile, dailyCap, extractEmails,
   FACTS, fallbackBody, followUpBody, footer, FREE_MAIL, inSendWindow, isBounce, isPaused, isSalesSendDay, loadControl, loadSales, nextAction, nextQuery, nyTime, osmCacheFile, OSM_UA, osmStores, overpassQuery, PLACE_COORDS, type OsmStore,
   parseJsonItems, parseTriage, pickVariant, loadSalesSettings, salesFile, salesWaitingFor, saveControl, saveSales, sentToday, SUBJECTS, suppress, recoveringFromBounces,
-  TRIAGE_PROMPT, weeklyReport, type Lead,
+  TRIAGE_PROMPT, weeklyReport, type Lead, type SalesSettings,
 } from "./sales.ts";
 
 export interface SalesDeps {
@@ -405,6 +406,18 @@ export function patientGmail<T extends object>(g: T, sleep = (ms: number) => new
 export const isTransient = (msg: string) =>
   /HTTP \d{3}|time(d)? ?out|abort|fetch failed|ENOTFOUND|ECONN\w+|EAI_AGAIN|socket|network|rate|limit|busy|unavailable|overloaded|model|provider|budget/i.test(msg);
 
+/**
+ * The Saunders mailbox the outreach sends from: the registry account signed in to that address (ADR-0085) first, which
+ * carries its own OAuth client; else the token saved by the old sales sign-in, which only works with the client that
+ * issued it (GMAIL_CLIENT_*). Never another account: the registry is searched by the sales address only.
+ */
+export function salesMailbox(accounts: Pick<MailAccounts, "byAddress"> | undefined, s: SalesSettings, client?: { clientId: string; clientSecret: string }): { gmail?: GmailClient; own: boolean } {
+  const own = s.gmailAddress ? accounts?.byAddress(s.gmailAddress) : undefined;
+  if (own) return { gmail: own.client, own: true };
+  if (s.gmailRefreshToken && client) return { gmail: createGmailClient({ ...client, refreshToken: s.gmailRefreshToken }), own: false };
+  return { own: false };
+}
+
 let refreshCurrent: (() => void) | undefined;
 /** The /sales page saved new settings: the running outreach picks them up at once (no restart). */
 export function refreshSales(): void {
@@ -429,7 +442,10 @@ export function startSales(app: App): () => void {
   const engine = createSalesEngine(deps); // reads deps on every step, so changing them takes effect at once
   const apply = () => {
     const s = loadSalesSettings(app.config.dataDir);
-    if (s.gmailRefreshToken && client) deps.gmail = patientGmail(createGmailClient({ ...client, refreshToken: s.gmailRefreshToken }));
+    // The Saunders mailbox signed in as its own account in the registry (ADR-0085) comes first: it carries its own OAuth
+    // client. The token saved by the old sales sign-in only works with the client that issued it (GMAIL_CLIENT_*).
+    const box = salesMailbox(app.mailAccounts, s, client);
+    if (box.gmail) deps.gmail = patientGmail(box.gmail);
     else delete deps.gmail;
     if (s.address) deps.address = s.address;
     else delete deps.address;
@@ -437,7 +453,7 @@ export function startSales(app: App): () => void {
     else delete deps.brevoKey;
     if (s.braveKey) deps.braveKey = s.braveKey;
     else delete deps.braveKey;
-    deps.waitingFor = salesWaitingFor(s, Boolean(client));
+    deps.waitingFor = box.own ? salesWaitingFor({ ...s, gmailRefreshToken: "registry" }, true) : salesWaitingFor(s, Boolean(client));
     engine.reset();
   };
   apply();
