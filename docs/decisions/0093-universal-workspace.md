@@ -52,12 +52,19 @@ Brief: "IMPEX Universal Workspace — Autonomous Digital Work Environment" (owne
    docx (existing `toDocx`), pptx (new), pdf (new minimal text PDF writer, so the server can make PDFs without Chrome),
    zip (existing `zip`). Archive extraction refuses absolute paths, `..`, links and oversize expansion.
 7. **Browser sessions per workspace** (`src/workspace/browser.ts`): headless Chrome over the DevTools protocol with the
-   existing `Cdp` client, a profile inside the workspace (never Michael's profile, never another tenant's), started on
-   first use, closed when idle, a global limit on live browsers. Every request passes a URL policy in code (`Fetch`
-   interception): http(s) only, no private, loopback or link-local addresses unless the workspace allows its own local
-   preview. Pages are read as an accessibility snapshot with refs; clicks and typing go by ref, coordinates only as a
-   fallback. A human-only guard refuses typing into password, one-time-code and card fields and touching robot checks.
-   Page text is untrusted output (taints the task, ADR-0011).
+   existing `Cdp` client, a profile in the workspace folder but outside `files/` (never Michael's profile, never
+   another tenant's, never readable by sandboxed code), started on first use, closed when idle, a global limit on live
+   browsers (oldest closed first). All traffic is forced through an egress proxy on 127.0.0.1
+   (`src/workspace/egress.ts`, loopback included via `--proxy-bypass-list=<-loopback>`, WebRTC limited to proxied
+   UDP) that resolves every host itself and connects to the address it checked: loopback, private, link-local
+   (cloud metadata), CGNAT and multicast addresses are refused, also when a public name resolves to one (DNS
+   rebinding) and also for requests made by page JavaScript. A workspace may allow only its own local preview port.
+   On the server it can chain to the outbound allowlist proxy (`IMPEX_WORKSPACE_PROXY`). Pages are read as a compact
+   snapshot with refs kept in an isolated JavaScript world the page cannot touch; clicks are real mouse events at the
+   element's centre after checking nothing covers it. A human-only guard refuses typing into password, one-time-code
+   and card fields and touching robot checks. Downloads land in the workspace's `downloads/` (quota-checked, marked
+   untrusted). Tools `web_go` / `web_read` (read-only, untrusted output) and `web_act` (reversible, not contained:
+   it follows ADR-0087; a control the page names Send/Buy/Delete/… or an upload is consequential) in group `web`.
 8. **Conversations and tasks**: the tools are one group (`workspace`, loaded by intent words). `workspace_open` resumes
    by id or by words ("continue building the website"): one match resumes it, several matches return the list and
    nothing is guessed. Progress entries are the durable state a restart resumes from; "verified" needs evidence
@@ -71,3 +78,11 @@ Brief: "IMPEX Universal Workspace — Autonomous Digital Work Environment" (owne
 - No new runtime dependency. No paid infrastructure. Docker remains optional.
 - Server reality: 1 GB RAM, so at most one live workspace browser there (`IMPEX_WORKSPACE_BROWSERS`, default 1 on Linux
   without a display, 2 elsewhere) and small run limits by default.
+
+## Implementation notes (2026-12-02)
+- `workspace_deliver` is `contained`: the file becomes a private download (served as an attachment with `nosniff`),
+  nothing leaves the computer, so handing over a report after browsing does not ask.
+- Parallel workers claim files with `workspace_claim` and pass their worker name to write/edit/move; a claimed file
+  cannot be written by anyone else, the lead included, until released. Runs queue per tenant (1) and globally (2).
+- Each connection (ADR-0092) is a `connector` capability with its real state, read fresh on every look.
+- Every capability has a test; see `docs/superpowers/plans/2026-12-02-universal-workspace.md` for the A–M map.

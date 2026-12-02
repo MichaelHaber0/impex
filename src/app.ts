@@ -758,7 +758,11 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     backends: [new NodePermissionBackend(), new ContainerBackend()], outputsDir: overrides.workspaceOutputs ?? path.resolve("workspace", "outputs"),
   });
   // Its private browser: started on first use only, behind the SSRF-blocking proxy (chained to IMPEX_WORKSPACE_PROXY when set).
-  const workspaceBrowsers = overrides.workspaceBrowsers ?? new WorkspaceBrowsers(process.env.IMPEX_WORKSPACE_PROXY ? { upstreamProxy: process.env.IMPEX_WORKSPACE_PROXY } : {});
+  const liveBrowsers = Number(process.env.IMPEX_WORKSPACE_BROWSERS);
+  const workspaceBrowsers = overrides.workspaceBrowsers ?? new WorkspaceBrowsers({
+    ...(process.env.IMPEX_WORKSPACE_PROXY ? { upstreamProxy: process.env.IMPEX_WORKSPACE_PROXY } : {}),
+    ...(Number.isInteger(liveBrowsers) && liveBrowsers >= 1 && liveBrowsers <= 8 ? { maxLive: liveBrowsers } : {}),
+  });
   const webTools = browserTools({ store: workspaceStore, tenant: "owner", browsers: workspaceBrowsers, registry: workspaceCapabilities });
   const tools = createToolRegistry([
     ...ruleTools(directives, { now }),
