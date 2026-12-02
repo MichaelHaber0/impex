@@ -55,10 +55,11 @@ import { createToolRegistry, type Risk, type Tool, type ToolRegistry } from "./t
 import { McpClient } from "./mcp/client.ts";
 import { loadMcpConfig } from "./mcp/config.ts";
 import { createInternalBrowser, preferRemote, useInternalBrowser, type InternalBrowser } from "./browser/internal.ts";
+import { preferLocalInstall } from "./mcp/local-install.ts";
 import { mcpTools } from "./mcp/tools.ts";
 import { createArtifactTool } from "./tools/builtin/artifacts.ts";
 import { dateMath, getDatetime } from "./tools/builtin/datetime.ts";
-import { fetchUrl } from "./tools/builtin/fetch-url.ts";
+import { egressProxy, fetchUrl } from "./tools/builtin/fetch-url.ts";
 import { webSearch } from "./tools/builtin/web-search.ts";
 import { calculate } from "./tools/builtin/calculate.ts";
 import { getWeather } from "./tools/builtin/weather.ts";
@@ -842,10 +843,12 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     store: workspaceStore, tenant: "owner", dataDir: config.dataDir, registry: workspaceCapabilities,
     backends: [new NodePermissionBackend(), new ContainerBackend()], outputsDir: overrides.workspaceOutputs ?? path.resolve("workspace", "outputs"),
   });
-  // Its private browser: started on first use only, behind the SSRF-blocking proxy (chained to IMPEX_WORKSPACE_PROXY when set).
+  // Its private browser: started on first use only, behind the SSRF-blocking proxy (chained to IMPEX_WORKSPACE_PROXY when
+  // set, else to the egress proxy this process itself must use, as on the server).
   const liveBrowsers = Number(process.env.IMPEX_WORKSPACE_BROWSERS);
+  const upstreamProxy = process.env.IMPEX_WORKSPACE_PROXY?.trim() || egressProxy();
   const workspaceBrowsers = overrides.workspaceBrowsers ?? new WorkspaceBrowsers({
-    ...(process.env.IMPEX_WORKSPACE_PROXY ? { upstreamProxy: process.env.IMPEX_WORKSPACE_PROXY } : {}),
+    ...(upstreamProxy ? { upstreamProxy } : {}),
     ...(Number.isInteger(liveBrowsers) && liveBrowsers >= 1 && liveBrowsers <= 8 ? { maxLive: liveBrowsers } : {}),
   });
   const webTools = browserTools({ store: workspaceStore, tenant: "owner", browsers: workspaceBrowsers, registry: workspaceCapabilities });
@@ -1408,9 +1411,11 @@ export async function connectMcp(app: App, configFile: string, opts: { timeoutMs
       try {
         // Playwright's browser server drives IMPEX's own Chrome (the one in the Browser panel), started first.
         // If that Chrome cannot start, the browser server starts its own as before.
-        let cfg = raw;
-        const inner = "command" in raw && process.env.IMPEX_INTERNAL_BROWSER !== "off" ? useInternalBrowser(raw, app.browser.endpoint) : raw;
-        if (inner !== raw) {
+        // An `npx <package>` server runs from its copy in ~/impex-tools when there is one (no registry download).
+        const local = "command" in raw ? preferLocalInstall(raw) : raw;
+        let cfg = local;
+        const inner = "command" in local && process.env.IMPEX_INTERNAL_BROWSER !== "off" ? useInternalBrowser(local, app.browser.endpoint) : local;
+        if (inner !== local) {
           try { await app.browser.ensure(); cfg = inner; } catch (e) { app.logger.warn("browser_failed", { detail: e instanceof Error ? e.message : String(e) }); }
         }
         const client = await McpClient.connect(name, cfg, { timeoutMs: opts.timeoutMs ?? ("command" in cfg && cfg.command === "npx" ? 90_000 : 20_000) });

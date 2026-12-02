@@ -25,6 +25,34 @@ Format:
 - Not verified: on the live server (not deployed); Chrome under the new fence on the server (the server has no Chrome).
 - Open: egress allowlist for fenced children (deploy change), `baseEnv()` for Chrome, see the report's "Open".
 
+## 2026-12-02: Server reads the public web; Codex's role is tester and QA (Claude Code, branch claude/project-thread-efrkbu)
+- Owner chose public web reads for the server (ADR-0083 amendment): egress proxy `IMPEX_EGRESS_PUBLIC=1` with paid
+  APIs refused by name; `fetch_url` and the workspace browser's proxy go through it. Tests: `egress-proxy.test.ts`.
+- The Playwright browser server cannot run inside `impex.service` (no AF_UNIX by design): removed from the server's
+  MCP list (backup in ~/impex-backups/pre-pr11-20261202T230433Z/), +53 MB free.
+- Owner set Codex's role: tester and QA (`AGENTS.md` "Roles", prompts in `docs/agents/codex-prompts.md`).
+- Open: deploy the proxy and unit change to the server (root), then check a real `web_search` and `fetch_url`
+  from inside the service with the PC off.
+
+## 2026-12-02: Server browser tool runs from ~/impex-tools again (Claude Code, branch claude/project-thread-efrkbu)
+- Cause: the ADR-0100 deploy copied the repo's impex.mcp.json over the server's own, so the browser server became
+  `npx -y @playwright/mcp@latest`, which the fence and egress allowlist block by design (npm refused, every boot).
+- Server fixed by hand 23:16Z (entry back to node + ~/impex-tools cli.js, `--browser chromium`; backup in
+  ~/impex-backups/pre-pr11-20261202T230433Z/): `mcp_connected browser tools 32`, fence on, website 200.
+- Code: `src/mcp/local-install.ts` runs any `npx <package>` MCP server from its copy in ~/impex-tools when one exists,
+  so a config overwrite can't break it again. Tests: `test/unit/mcp-local-install.test.ts`.
+- Not verified: a real page opened by the server's browser tool under the fence (Chromium starts on first use).
+- Rule: deploys to the server never copy impex.mcp.json or .env.
+
+## 2026-12-02: GitHub runs npm run check on every PR (Claude Code, branch claude/project-thread-efrkbu)
+- Changed: `.github/workflows/check.yml` (Node 24, `npm ci` without Electron, `npm run check`; read-only token,
+  no secrets); `AGENTS.md` mentions it.
+- Verified: `npm run check` as an ordinary (non-root) user on Linux, like GitHub's runner: 1497 tests, 1490 pass,
+  0 fail, 7 skipped (6 Windows-only, 1 root-only); the kernel fence test runs and passes there.
+- Not verified: the first real run on GitHub (shown on the PR). Private repository: it uses the account's included
+  Actions minutes (about 1.5 minutes a run); at the default $0 Actions budget it stops instead of billing.
+- Open: none.
+
 ## 2026-12-02: Codex cloud can work on the repository (Claude Code, branch claude/project-thread-efrkbu)
 - Changed: `AGENTS.md` (shared rules and commands), `scripts/codex-setup.sh` (Node 24 + `npm ci` in a Linux
   container), `npm run check`, this log; `CLAUDE.md` and `README.md` point to them.

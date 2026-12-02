@@ -23,8 +23,9 @@ ordinary user (Landlock active), then a regression test for every fix.
 ## Open (not fixed here; reasons given)
 
 - **Egress from fenced processes (medium).** `HTTPS_PROXY` is in every fenced child, and the server's allowlist
-  (`deploy/impex-egress.service`) includes `ntfy.sh` and `api.telegram.org`, where anyone can publish. Anything a fenced
-  process can read can leave that way. Fix: a separate, developer-only allowlist (package registries) for fenced
+  (`deploy/impex-egress.service`) includes `ntfy.sh` and `api.telegram.org`, where anyone can publish, and since PR #12
+  (`IMPEX_EGRESS_PUBLIC=1`) any public web host. Anything a fenced process can read can leave that way; the fixes above
+  narrow what it can read. Fix: a separate, developer-only allowlist (package registries) for fenced
   children, or none. Needs a deploy change on the server, so it waits for the owner's go.
 - **Chrome children get IMPEX's whole environment (low).** `browser/internal.ts`, `workspace/browser.ts` and
   `http/ui-check.ts` start Chrome without `env`, and it runs with `--no-sandbox` on Linux. No direct read path was

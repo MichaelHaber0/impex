@@ -3,7 +3,7 @@ import type { Tool } from "../registry.ts";
 import { htmlToText } from "../../shared/html.ts";
 import { lookup } from "node:dns";
 import { request as httpRequest } from "node:http";
-import { request as httpsRequest } from "node:https";
+import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
 import { Readable } from "node:stream";
 
 const input = z
@@ -49,28 +49,31 @@ export function isBlockedHost(hostname: string): boolean {
   return isBlockedIPv4(h);
 }
 
+/**
+ * The egress proxy this process must use, when it runs with one (the server: a loopback-only network, ADR-0083).
+ * The proxy resolves the name and refuses private addresses itself, so nothing is looked up here.
+ */
+export function egressProxy(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  if (env.NODE_USE_ENV_PROXY !== "1") return undefined;
+  return env.HTTPS_PROXY?.trim() || env.https_proxy?.trim() || undefined;
+}
+
 // Validate the addresses used by the socket, with no second resolution between validation and connection.
-export function fetchPublic(target: URL, signal: AbortSignal, init?: { method: string; headers: Record<string, string>; body?: string }): Promise<Response> {
+export function fetchPublic(target: URL, signal: AbortSignal, init?: { method: string; headers: Record<string, string>; body?: string }, env: NodeJS.ProcessEnv = process.env): Promise<Response> {
   if (!/^https?:$/.test(target.protocol) || target.username || target.password || isBlockedHost(target.hostname)) {
     return Promise.reject(new Error("Public HTTP requires an allowed destination without URL credentials."));
+  }
+  const proxy = egressProxy(env);
+  if (proxy && target.protocol !== "https:") {
+    return Promise.reject(new Error(`Only https pages can be read from here (this computer reaches the web through its egress proxy): try https://${target.host}${target.pathname}${target.search}`));
   }
   const request = target.protocol === "https:" ? httpsRequest : httpRequest;
   return new Promise((resolve, reject) => {
     const req = request(target, {
-      agent: false, signal, method: init?.method, headers: {
+      ...(proxy ? { agent: new HttpsAgent({ proxyEnv: { HTTPS_PROXY: proxy } } as never) } : { agent: false, lookup: checkedLookup }),
+      signal, method: init?.method, headers: {
         "user-agent": "IMPEX/0.1 (personal assistant)", "cache-control": "no-cache",
         ...init?.headers, ...(init?.body !== undefined ? { "content-length": Buffer.byteLength(init.body) } : {}),
-      },
-      lookup(host, options, callback) {
-        lookup(host, { all: true }, (error, addresses) => {
-          if (error) return callback(error, "", 0);
-          const first = addresses[0];
-          if (!first || addresses.some(({ address }) => isBlockedHost(address))) {
-            return callback(new Error("Public web lookup resolved to a disallowed address."), "", 0);
-          }
-          if (options.all) callback(null, addresses);
-          else callback(null, first.address, first.family);
-        });
       },
     }, (res) => {
       const status = res.statusCode ?? 502;
@@ -86,6 +89,18 @@ export function fetchPublic(target: URL, signal: AbortSignal, init?: { method: s
     req.end(init?.body);
   });
 }
+
+const checkedLookup = ((host: string, options: { all?: boolean }, callback: (error: Error | null, address: string | { address: string; family: number }[], family?: number) => void) => {
+  lookup(host, { all: true }, (error, addresses) => {
+    if (error) return callback(error, "", 0);
+    const first = addresses[0];
+    if (!first || addresses.some(({ address }) => isBlockedHost(address))) {
+      return callback(new Error("Public web lookup resolved to a disallowed address."), "", 0);
+    }
+    if (options.all) callback(null, addresses);
+    else callback(null, first.address, first.family);
+  });
+}) as never;
 
 function embeddedIPv4(h: string): string | undefined {
   const dotted = h.match(/^(?:::ffff:|64:ff9b::|::)(\d+\.\d+\.\d+\.\d+)$/);
