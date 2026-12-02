@@ -32,11 +32,19 @@ export interface SecretVault {
   unlockRemembered(): number | undefined;
   /** Called each time the vault opens (unlock, remembered unlock or create), e.g. to reconnect what was waiting for its secrets. */
   onUnlock(listener: () => void): void;
+  /**
+   * Encrypt a text with the open vault's key for a file that stays on this device (ADR-0092: a sign-in that belongs to
+   * one computer). The result is not a vault entry and never travels with the vault file. Needs the vault unlocked.
+   */
+  seal(text: string): string;
+  /** The text `seal` was given, or undefined when the vault is locked, the key is another one or the data was changed. */
+  unseal(sealed: string): string | undefined;
 }
 
 export interface VaultOptions { seal?: Sealer | undefined }
 
 const MIN_PASSPHRASE = 12;
+const DEVICE_AAD = Buffer.from("impex.device.v1");
 const NAME = /^[\p{L}\p{N}][\p{L}\p{N}_.:@-]{1,79}$/u;
 
 function derive(passphrase: string, salt: Buffer): Buffer {
@@ -196,6 +204,27 @@ export function createSecretVault(file: string, options: VaultOptions = {}): Sec
       }
     },
     onUnlock(listener) { listeners.push(listener); },
+    seal(text) {
+      requireUnlocked();
+      const nonce = randomBytes(12);
+      const cipher = createCipheriv("aes-256-gcm", key!, nonce);
+      cipher.setAAD(DEVICE_AAD); // never interchangeable with the vault file's own ciphertext
+      const body = Buffer.concat([cipher.update(text, "utf8"), cipher.final()]);
+      return Buffer.concat([nonce, cipher.getAuthTag(), body]).toString("base64");
+    },
+    unseal(sealed) {
+      if (!key) return undefined;
+      try {
+        const raw = Buffer.from(sealed, "base64");
+        if (raw.length < 28) return undefined;
+        const decipher = createDecipheriv("aes-256-gcm", key, raw.subarray(0, 12));
+        decipher.setAAD(DEVICE_AAD);
+        decipher.setAuthTag(raw.subarray(12, 28));
+        return Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]).toString("utf8");
+      } catch {
+        return undefined;
+      }
+    },
     lock() {
       key?.fill(0);
       key = undefined;

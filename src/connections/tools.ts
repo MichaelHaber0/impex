@@ -5,6 +5,7 @@ import { CATALOG, findInCatalog, searchRegistry } from "./catalog.ts";
 import { slug, type ConnectionView, type Connections } from "./manager.ts";
 import { GOOGLE_CONNECTOR, isGoogle, type SetupSpec } from "./setup.ts";
 import { discoverService } from "./discover.ts";
+import { findApi } from "./apis.ts";
 
 export const CONNECTIONS_GROUP = "connections";
 export const CONNECTIONS_DESCRIPTION = "Connect Google accounts and outside services with sign-in or private API setup";
@@ -12,7 +13,7 @@ export const CONNECTIONS_GRANTED = ["disconnect_service"] as const;
 
 export function describeConnection(c: ConnectionView): string {
   const state =
-    c.status === "connected" ? `connected, ${c.tools} tools in the group "${c.name}"${c.hidden ? ` (${c.hidden} more left out)` : ""}${c.evidence ? `, observed ${c.evidence.kind === "operation" ? "successful operation" : "tool discovery"} at ${c.evidence.at}${c.evidence.credentialPresented ? " with a credential presented; account identity was not independently checked" : ""}` : ""}`
+    c.status === "connected" ? `connected, ${c.tools} tools in the group "${c.name}"${c.hidden ? ` (${c.hidden} more left out)` : ""}${c.evidence ? `, observed ${c.evidence.kind === "operation" ? "successful operation" : c.evidence.kind === "sign_in_seen" ? "a sign-in completed in IMPEX's browser" : "tool discovery"} at ${c.evidence.at}${c.evidence.credentialPresented ? " with a credential presented; account identity was not independently checked" : ""}` : ""}`
     : c.status === "configured" ? "configured, access will be checked on the first request"
     : c.status === "sign_in" ? "waiting for Michael to sign in"
     : `not working: ${c.error ?? "unknown error"}`;
@@ -51,6 +52,7 @@ export function connectionTools(connections: Connections, deps: { fetch?: typeof
       apiKeySetup: z.boolean().optional().describe("Request a private setup link for a connector that uses an API key. Never put the key in a tool call or chat."),
       directApiSetup: z.boolean().optional().describe("Request a setup link for a documented HTTPS API endpoint that does not use MCP."),
       websiteSetup: z.boolean().optional().describe("Offer sign-in using the IMPEX browser when the service only has a website. Use its official website URL if known."),
+      route: z.enum(["api", "connector"]).optional().describe("For a service with an official API IMPEX knows: api (default: its own API with a key, works from the server with the PC off) or connector (its hosted MCP connector, signed in on this computer)."),
     })
     .strict();
   const connect: Tool<z.infer<typeof connectInput>> = {
@@ -58,9 +60,19 @@ export function connectionTools(connections: Connections, deps: { fetch?: typeof
     description:
       "Connect a service by name. For an unfamiliar name, this finds hosted connectors and API documentation and provides a setup link with a website sign-in option. Pass a URL only when the endpoint or official website is known. Include the exact setup link in the reply. Never ask for passwords or keys in chat.",
     risk: "reversible", // asks at the default autonomy; the new tools are themselves checked one by one
-    riskFor: ({ name, url, apiKeySetup, directApiSetup, websiteSetup }) => apiKeySetup || directApiSetup || websiteSetup || (!url && !findInCatalog(name)) ? "read_only" : "reversible",
+    riskFor: ({ name, url, apiKeySetup, directApiSetup, websiteSetup, route }) => apiKeySetup || directApiSetup || websiteSetup || (!url && route !== "connector" && findApi(name)) || (!url && !findInCatalog(name)) ? "read_only" : "reversible",
     input: connectInput,
-    async run({ name, url, about, tools, apiKeySetup, directApiSetup, websiteSetup }, ctx) {
+    async run({ name, url, about, tools, apiKeySetup, directApiSetup, websiteSetup, route }, ctx) {
+      // ADR-0092: a service with an official API IMPEX knows goes through that API first, with a key entered on the private setup page.
+      const officialApi = !url && !apiKeySetup && !directApiSetup && !websiteSetup && route !== "connector" && !isGoogle(name) && !findInCatalog(name)?.keySetup ? findApi(name) : undefined;
+      if (officialApi) {
+        const have = connections.get(officialApi.id);
+        if (have?.route === "api" && have.status === "connected") return `Connected ${have.title} through its API: load_tools {"group":"${have.name}"}.`;
+        const setup = deps.canSetup?.() ? deps.setup : undefined;
+        if (!setup) throw new Error("Start the IMPEX web app to open the private setup page.");
+        const c = setup({ name: officialApi.id, url: officialApi.base, api: { probe: officialApi.probe }, ...(about ? { about } : {}) });
+        return { text: `Open this one-time setup link to connect ${officialApi.title} through its own API: ${c.signInUrl}\nMichael pastes his ${officialApi.keyLabel} there (made at ${officialApi.keyUrl}); IMPEX checks it with one harmless read and keeps it in the vault. The link expires in 15 minutes.${findInCatalog(name) ? ` Its hosted connector is the other way: connect_service with route "connector".` : ""}`, urls: c.signInUrl ? [c.signInUrl] : [] };
+      }
       const spec: SetupSpec = { name, ...(url ? (websiteSetup ? { websiteUrl: url } : { url }) : {}), ...(about ? { about } : {}), ...(tools ? { tools } : {}), ...(directApiSetup ? { preferApi: true } : {}) };
       const setup = deps.canSetup?.() ? deps.setup : undefined;
       const unknown = !url && !isGoogle(name) && !findInCatalog(name);
@@ -89,6 +101,18 @@ export function connectionTools(connections: Connections, deps: { fetch?: typeof
     },
   };
 
+  const checkInput = z.object({ name: z.string().min(2).max(40) }).strict();
+  const check: Tool<z.infer<typeof checkInput>> = {
+    name: "check_connection",
+    description: "Check a connection now instead of repeating its last known state: one harmless read with its key, or a look at the open tab for a website sign-in. Says what only Michael can do when something is missing.",
+    risk: "read_only",
+    input: checkInput,
+    async run({ name }) {
+      const c = await connections.check(slug(name) === name ? name : slug(name));
+      return `- ${describeConnection(c)}${c.route ? ` Route: ${c.route}.` : ""}${c.needs ? ` Needs Michael: ${c.needs}` : ""}`;
+    },
+  };
+
   const none = z.object({}).strict();
   const list: Tool<z.infer<typeof none>> = {
     name: "list_connections",
@@ -113,5 +137,5 @@ export function connectionTools(connections: Connections, deps: { fetch?: typeof
     },
   };
 
-  return [find, connect, list, disconnect].map((t) => ({ ...t, group: CONNECTIONS_GROUP }));
+  return [find, connect, check, list, disconnect].map((t) => ({ ...t, group: CONNECTIONS_GROUP }));
 }

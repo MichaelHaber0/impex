@@ -15,7 +15,7 @@ export type Verdict = { decision: "allow" } | { decision: "ask"; reason: string 
 export const AUTONOMY_LEVELS = ["ask", "auto", "full"] as const;
 export type Autonomy = (typeof AUTONOMY_LEVELS)[number];
 
-type Checkable = Pick<Tool<any>, "name" | "risk" | "riskFor" | "askWhenTainted" | "mustAsk" | "interaction">;
+type Checkable = Pick<Tool<any>, "name" | "risk" | "riskFor" | "askWhenTainted" | "mustAsk" | "interaction" | "contained">;
 
 // ADR-0087: what the user asked for is not asked about again. Reading third-party text (a page, a mail) taints the task,
 // and a tainted task used to ask before every click. Now a call that is the user's own request goes through on auto/full:
@@ -23,7 +23,7 @@ type Checkable = Pick<Tool<any>, "name" | "risk" | "riskFor" | "askWhenTainted" 
 // Text the page wrote and the model copied into a call (a typed secret, a link, a command) still asks.
 const CONTROL_KEYS = new Set(["button", "modifiers", "key", "keys", "action", "direction", "space", "kind", "nth", "type", "mode", "timeout", "time", "level", "index", "doubleclick", "submit", "slowly", "fullpage", "depth", "boxes", "wait", "accept"]);
 const REF_LIKE = /^(f\d+)?e\d+$/;
-const RISKY_CONTROL = /\b(send|submit|delete|remove|erase|wipe|empty|pay|buy|purchase|order|checkout|check out|transfer|withdraw|publish|post|tweet|unsubscribe|install|download|grant|authori[sz]e|allow|approve|sign out|log ?out|deactivate|format|forward|share|invite)\b/gi;
+export const RISKY_CONTROL = /\b(send|submit|delete|remove|erase|wipe|empty|pay|buy|purchase|order|checkout|check out|transfer|withdraw|publish|post|tweet|unsubscribe|install|download|grant|authori[sz]e|allow|approve|sign out|log ?out|deactivate|format|forward|share|invite)\b/gi;
 
 const squash = (s: string) => s.toLowerCase().replace(/[\s"'`]+/g, " ").trim();
 const hostOf = (raw: string): { host: string; plain: boolean } | undefined => {
@@ -119,6 +119,8 @@ export function checkTool(
     if (why) return { decision: "ask", reason: why };
   }
   if (risk === "read_only") return { decision: "allow" };
+  // ADR-0093: effects that stay inside a sandboxed workspace change nothing outside it, so they never ask.
+  if (tool.contained && risk === "reversible") return { decision: "allow" };
   // The user's own words, not the page's: nothing here came from untrusted text (ADR-0087).
   if (ctx.tainted && (ctx.autonomy === "auto" || ctx.autonomy === "full") && ctx.userText !== undefined && ctx.input !== undefined && callIsUsersOwn(tool, ctx.input, ctx.userText)) return { decision: "allow" };
   if ((ctx.autonomy === "auto" || ctx.autonomy === "full") && !ctx.tainted) return { decision: "allow" };

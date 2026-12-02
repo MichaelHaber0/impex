@@ -36,6 +36,12 @@ export interface Tool<I = unknown> {
    * goal he did not ask for. Undefined: the usual rules decide.
    */
   mustAsk?(input: I): string | undefined;
+  /**
+   * Every effect of this tool stays inside a sandboxed workspace (ADR-0093): files in one tenant's workspace and runs
+   * without network or host access. A contained reversible call is allowed at every autonomy level, tainted or not,
+   * because nothing outside the workspace changes; consequential inputs (riskFor) still ask.
+   */
+  contained?: boolean;
   /** Output may contain text written by third parties (web pages, MCP servers): taints the task. */
   untrustedOutput?: boolean;
   /** Narrows `untrustedOutput` by what came back: true when this result shows only trusted text (pages on sites Michael trusts, ADR-0030). */

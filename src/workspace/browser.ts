@@ -1,0 +1,430 @@
+// A private headless browser per workspace (ADR-0093): its own Chrome profile inside the workspace folder (never
+// Michael's profile, never another tenant's, never readable by the sandboxed code), started on first use, closed when
+// idle, at most N alive. All its traffic goes through the egress proxy (no local, private or metadata addresses).
+// Pages are read as a compact snapshot of visible text and controls with refs; the refs live in an isolated JavaScript
+// world the page cannot touch, clicks are real mouse events at the element's centre after checking nothing covers it.
+// A human-only guard refuses typing into password, one-time-code and card fields and touching robot checks.
+import { spawn, type ChildProcess } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { Cdp, findChrome } from "../browser/internal.ts";
+import { startEgressProxy, type EgressPolicy, type EgressProxy } from "./egress.ts";
+import { resolveInside } from "./paths.ts";
+import type { Workspace } from "./store.ts";
+
+export interface BrowserOptions {
+  chrome?: string;
+  maxLive?: number;
+  idleMs?: number;
+  policy?: EgressPolicy;
+  upstreamProxy?: string;
+  headless?: boolean;
+}
+
+interface Live {
+  ws: Workspace;
+  proc: ChildProcess;
+  port: number;
+  page: Cdp;
+  pageId: string;
+  browser: Cdp;
+  world?: number;
+  labels: Map<string, string>;
+  lastUsed: number;
+  downloads: Map<string, { name: string; bytes: number; done: boolean; failed?: boolean }>;
+}
+
+export interface Snapshot { url: string; title: string; text: string; refs: number }
+
+const HUMAN_ONLY_FIELD = /pass(word|code|phrase)|\bpin\b|one[- ]?time|otp|2fa|two[- ]factor|verification code|security code|auth(entication)? code|card ?number|\bcvv\b|\bcvc\b|\bcc-?(number|csc|exp)\b|social security|\bssn\b/i;
+const ROBOT_CHECK = /recaptcha|hcaptcha|turnstile|captcha|arkose|funcaptcha|i'?m not a robot|verify you are human|are you a robot/i;
+
+// Runs in the isolated world. Keeps refs -> elements in a Map the page cannot reach.
+const SNAPSHOT_JS = String.raw`(() => {
+  const refs = new Map(); globalThis.__impex = refs;
+  const lines = []; let n = 0, size = 0; const MAX = 14000;
+  const push = (s) => { if (size < MAX) { lines.push(s); size += s.length + 1; } };
+  const visible = (el) => { const r = el.getBoundingClientRect(); if (r.width < 1 || r.height < 1) return false; const s = getComputedStyle(el); return s.visibility !== 'hidden' && s.display !== 'none' && Number(s.opacity) > 0.05; };
+  const clean = (s) => (s || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+  const label = (el) => clean(el.getAttribute('aria-label') || (el.labels && el.labels[0] && el.labels[0].innerText) || el.getAttribute('placeholder') || el.getAttribute('title') || (el.tagName === 'INPUT' ? '' : el.innerText) || el.getAttribute('alt') || el.getAttribute('name') || el.id || '');
+  const interactive = (el) => el.matches('a[href],button,input:not([type=hidden]),select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=tab],[role=menuitem],[contenteditable=""],[contenteditable=true]');
+  const ref = (el, kind) => { const id = 'e' + (++n); refs.set(id, el); return '[' + id + '] ' + kind; };
+  const walk = (node) => {
+    if (size >= MAX) return;
+    for (const el of node.children) {
+      const tag = el.tagName;
+      if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || tag === 'TEMPLATE' || tag === 'SVG') continue;
+      if (!visible(el)) continue;
+      if (tag === 'IFRAME') { const src = el.getAttribute('src') || ''; push(ref(el, 'frame') + ' ' + JSON.stringify(clean(el.title || src))); continue; }
+      if (interactive(el)) {
+        const t = el.getAttribute('type') || '';
+        if (tag === 'A') push(ref(el, 'link') + ' ' + JSON.stringify(label(el)) + ' -> ' + (el.getAttribute('href') || '').slice(0, 200));
+        else if (tag === 'INPUT' && (t === 'checkbox' || t === 'radio')) push(ref(el, t) + ' ' + JSON.stringify(label(el)) + (el.checked ? ' (checked)' : ''));
+        else if (tag === 'INPUT' || tag === 'TEXTAREA') push(ref(el, (tag === 'TEXTAREA' ? 'textarea' : 'input' + (t ? '[' + t + ']' : ''))) + ' ' + JSON.stringify(label(el)) + (t === 'password' ? (el.value ? ' (filled)' : '') : el.value ? ' value=' + JSON.stringify(String(el.value).slice(0, 120)) : ''));
+        else if (tag === 'SELECT') push(ref(el, 'select') + ' ' + JSON.stringify(label(el)) + ' options=' + JSON.stringify([...el.options].slice(0, 30).map((o) => (o.selected ? '*' : '') + clean(o.text))));
+        else push(ref(el, 'button') + ' ' + JSON.stringify(label(el)));
+        if (tag !== 'BUTTON' && tag !== 'A') continue;
+        continue;
+      }
+      if (/^H[1-6]$/.test(tag)) { push('#'.repeat(Number(tag[1])) + ' ' + clean(el.innerText)); continue; }
+      if (tag === 'TABLE') { const rows = [...el.rows].slice(0, 30).map((r) => [...r.cells].map((c) => clean(c.innerText)).join(' | ')); push('table: ' + rows.join(' / ')); continue; }
+      const own = [...el.childNodes].filter((c) => c.nodeType === 3).map((c) => c.textContent).join(' ');
+      if (clean(own)) push(clean(own));
+      walk(el);
+    }
+  };
+  walk(document.body || document.documentElement);
+  return { url: location.href, title: document.title, text: lines.join('\n'), refs: n };
+})()`;
+
+export class BrowserError extends Error {}
+
+export class WorkspaceBrowsers {
+  private live = new Map<string, Live>();
+  private proxy?: Promise<EgressProxy>;
+  private readonly o: Required<Pick<BrowserOptions, "maxLive" | "idleMs">> & BrowserOptions;
+  private timer?: NodeJS.Timeout;
+
+  constructor(o: BrowserOptions = {}) {
+    const headlessServer = process.platform === "linux" && !process.env.DISPLAY;
+    this.o = { maxLive: headlessServer ? 1 : 2, idleMs: 5 * 60_000, ...o };
+  }
+
+  status(): { state: "available" | "unavailable"; reason: string } {
+    const chrome = this.o.chrome ?? findChrome();
+    return chrome
+      ? { state: "available", reason: `Headless Chrome per workspace (${path.basename(chrome)}), at most ${this.o.maxLive} at once, behind a proxy that blocks local and private addresses.` }
+      : { state: "unavailable", reason: "No Chrome, Edge or Chromium was found on this computer (IMPEX_BROWSER_PATH can point at one)." };
+  }
+
+  liveCount(): number { return this.live.size; }
+  refused(): EgressProxy["refused"] { return []; }
+
+  private egress(): Promise<EgressProxy> {
+    this.proxy ??= startEgressProxy(this.o.policy ?? {}, { ...(this.o.upstreamProxy ? { upstream: this.o.upstreamProxy } : {}) });
+    return this.proxy;
+  }
+
+  async blocked(): Promise<EgressProxy["refused"]> { return this.proxy ? (await this.proxy).refused : []; }
+
+  /** The workspace's browser, started if needed. */
+  async open(ws: Workspace): Promise<Live> {
+    const have = this.live.get(ws.dir);
+    if (have && !have.page.closed && have.proc.exitCode === null) { have.lastUsed = Date.now(); return have; }
+    if (have) await this.close(ws);
+    while (this.live.size >= this.o.maxLive) {
+      const oldest = [...this.live.values()].sort((a, b) => a.lastUsed - b.lastUsed)[0]!;
+      await this.close(oldest.ws);
+    }
+    const chrome = this.o.chrome ?? findChrome();
+    if (!chrome) throw new BrowserError(this.status().reason);
+    const proxy = await this.egress();
+    const profile = path.join(ws.dir, "browser-profile");
+    fs.mkdirSync(profile, { recursive: true });
+    fs.rmSync(path.join(profile, "DevToolsActivePort"), { force: true });
+    const args = [
+      this.o.headless === false ? "--window-position=-2400,-2400" : "--headless=new",
+      "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1", `--user-data-dir=${profile}`,
+      `--proxy-server=${proxy.url}`, "--proxy-bypass-list=<-loopback>", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+      "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-sync", "--disable-background-networking",
+      "--disable-component-update", "--disable-default-apps", "--disable-features=Translate,MediaRouter,OptimizationHints,AutofillServerCommunication,IsolateOrigins,site-per-process",
+      "--renderer-process-limit=2", "--js-flags=--max-old-space-size=256", "--window-size=1280,900", "--mute-audio", "--password-store=basic",
+      ...(process.platform === "linux" ? ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"] : []),
+      "about:blank",
+    ];
+    const proc = spawn(chrome, args, { stdio: "ignore", windowsHide: true, detached: false });
+    proc.on("error", () => {});
+    const port = await new Promise<number>((resolve, reject) => {
+      const until = Date.now() + 20_000;
+      const tick = () => {
+        try {
+          const first = fs.readFileSync(path.join(profile, "DevToolsActivePort"), "utf8").split(/\r?\n/)[0];
+          if (first && Number(first) > 0) return resolve(Number(first));
+        } catch { /* not yet */ }
+        if (proc.exitCode !== null) return reject(new BrowserError("The browser exited while starting."));
+        if (Date.now() > until) { proc.kill(); return reject(new BrowserError("The browser did not start within 20 seconds.")); }
+        setTimeout(tick, 100);
+      };
+      tick();
+    });
+    const version = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json() as { webSocketDebuggerUrl: string };
+    const browser = await Cdp.open(version.webSocketDebuggerUrl);
+    const downloads = new Map<string, { name: string; bytes: number; done: boolean; failed?: boolean }>();
+    const dlDir = path.join(ws.filesDir, "downloads");
+    fs.mkdirSync(dlDir, { recursive: true });
+    await browser.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: dlDir, eventsEnabled: true });
+    const page = await this.firstPage(port);
+    const live: Live = { ws, proc, port, page: page.cdp, pageId: page.id, browser, labels: new Map(), lastUsed: Date.now(), downloads };
+    this.listenDownloads(live);
+    await this.prepare(live);
+    this.live.set(ws.dir, live);
+    this.timer ??= setInterval(() => void this.closeIdle(), 30_000);
+    this.timer.unref();
+    return live;
+  }
+
+  private async firstPage(port: number): Promise<{ id: string; cdp: Cdp }> {
+    const list = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json() as Array<{ id: string; type: string; webSocketDebuggerUrl?: string }>;
+    const p = list.find((t) => t.type === "page" && t.webSocketDebuggerUrl);
+    if (!p) throw new BrowserError("The browser has no page.");
+    return { id: p.id, cdp: await Cdp.open(p.webSocketDebuggerUrl!) };
+  }
+
+  private async prepare(l: Live): Promise<void> {
+    await l.page.send("Page.enable");
+    await l.page.send("Network.enable");
+    await l.page.send("Network.setBypassServiceWorker", { bypass: true });
+  }
+
+  private listenDownloads(l: Live): void {
+    // Cdp in internal.ts resolves replies only; events are read off the socket here.
+    const ws = (l.browser as unknown as { ws: WebSocket }).ws;
+    ws.addEventListener("message", (e) => {
+      let m: { method?: string; params?: Record<string, unknown> };
+      try { m = JSON.parse(String(e.data)); } catch { return; }
+      if (m.method === "Browser.downloadWillBegin") {
+        l.downloads.set(String(m.params!.guid), { name: String(m.params!.suggestedFilename ?? "download"), bytes: 0, done: false });
+      } else if (m.method === "Browser.downloadProgress") {
+        const d = l.downloads.get(String(m.params!.guid));
+        if (!d) return;
+        d.bytes = Number(m.params!.receivedBytes ?? 0);
+        const room = l.ws.quotas.workspaceBytes - l.ws.usage().bytes;
+        if (d.bytes > room && !d.done) {
+          d.failed = true; d.done = true;
+          void l.browser.send("Browser.cancelDownload", { guid: m.params!.guid }).catch(() => {});
+        }
+        if (m.params!.state === "completed") { d.done = true; l.ws.markUntrusted([`downloads/${d.name}`]); }
+        if (m.params!.state === "canceled") { d.done = true; d.failed = true; }
+      }
+    });
+  }
+
+  async close(ws: Workspace): Promise<void> {
+    const l = this.live.get(ws.dir);
+    if (!l) return;
+    this.live.delete(ws.dir);
+    try { await l.browser.send("Browser.close", {}, 3000); } catch { /* already gone */ }
+    l.page.close(); l.browser.close();
+    if (l.proc.exitCode === null) {
+      await new Promise<void>((r) => { const t = setTimeout(() => { try { l.proc.kill("SIGKILL"); } catch { /* */ } r(); }, 3000); l.proc.once("exit", () => { clearTimeout(t); r(); }); });
+    }
+  }
+
+  async closeIdle(): Promise<void> {
+    for (const l of [...this.live.values()]) if (Date.now() - l.lastUsed > this.o.idleMs) await this.close(l.ws);
+  }
+
+  async closeAll(): Promise<void> {
+    for (const l of [...this.live.values()]) await this.close(l.ws);
+    if (this.timer) { clearInterval(this.timer); delete this.timer; }
+    if (this.proxy) { const p = await this.proxy; delete this.proxy; await p.close(); }
+  }
+
+  // ------------------------------------------------------------------ page operations
+  private async evaluate<T>(l: Live, expression: string, world = true): Promise<T> {
+    const params: Record<string, unknown> = { expression, returnByValue: true, awaitPromise: true };
+    if (world) {
+      if (l.world === undefined) throw new BrowserError("Take a snapshot of the page first.");
+      params.contextId = l.world;
+    }
+    const r = await l.page.send("Runtime.evaluate", params);
+    if (r.exceptionDetails) {
+      const msg = String(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text ?? "");
+      if (/Cannot find context|context.*destroyed/i.test(msg)) throw new BrowserError("The page changed since the last snapshot; take a new one.");
+      throw new BrowserError(msg.split("\n")[0]!.slice(0, 300));
+    }
+    return r.result.value as T;
+  }
+
+  private async settle(l: Live, ms = 10_000): Promise<void> {
+    const until = Date.now() + ms;
+    await new Promise((r) => setTimeout(r, 150));
+    while (Date.now() < until) {
+      try {
+        const state = await this.evaluate<string>(l, "document.readyState", false);
+        if (state === "complete") return;
+      } catch { /* navigating */ }
+      await new Promise((r) => setTimeout(r, 150));
+    }
+  }
+
+  async snapshot(ws: Workspace): Promise<Snapshot> {
+    const l = await this.open(ws);
+    const tree = await l.page.send("Page.getFrameTree");
+    const world = await l.page.send("Page.createIsolatedWorld", { frameId: tree.frameTree.frame.id, worldName: "impex", grantUniveralAccess: false });
+    l.world = world.executionContextId;
+    const snap = await this.evaluate<Snapshot>(l, SNAPSHOT_JS);
+    l.labels = new Map();
+    for (const line of snap.text.split("\n")) {
+      const m = /^\[(e\d+)\] \w+(?:\[[^\]]*\])? ("(?:[^"\\]|\\.)*")/.exec(line);
+      if (m) l.labels.set(m[1]!, JSON.parse(m[2]!) as string);
+    }
+    l.lastUsed = Date.now();
+    return snap;
+  }
+
+  /** The name the page gives a ref in the newest snapshot (for the governor's risky-control check). */
+  labelOf(ws: Workspace, ref: string): string | undefined {
+    return this.live.get(ws.dir)?.labels.get(ref);
+  }
+
+  async navigate(ws: Workspace, to: string): Promise<{ ok: boolean; detail: string }> {
+    const l = await this.open(ws);
+    let url: URL;
+    if (to === "back" || to === "forward") {
+      const h = await l.page.send("Page.getNavigationHistory");
+      const entry = h.entries[h.currentIndex + (to === "back" ? -1 : 1)];
+      if (!entry) return { ok: false, detail: `There is no page to go ${to} to.` };
+      await l.page.send("Page.navigateToHistoryEntry", { entryId: entry.id });
+      await this.settle(l);
+      return { ok: true, detail: `Went ${to}.` };
+    }
+    if (to === "reload") { await l.page.send("Page.reload"); await this.settle(l); return { ok: true, detail: "Reloaded." }; }
+    try { url = new URL(to); } catch { return { ok: false, detail: "Give a full web address starting with https://." }; }
+    if (url.protocol !== "https:" && url.protocol !== "http:") return { ok: false, detail: "Only http and https pages open in the workspace browser." };
+    if (url.username || url.password) return { ok: false, detail: "Addresses with a user name or password are not opened." };
+    const before = (await this.blocked()).length;
+    const r = await l.page.send("Page.navigate", { url: url.href }, 30_000);
+    await this.settle(l);
+    const port = Number(url.port) || (url.protocol === "https:" ? 443 : 80);
+    const refused = (await this.blocked()).slice(before).filter((b) => b.host === url.hostname.replace(/^\[|\]$/g, "").toLowerCase() && b.port === port);
+    if (refused.length) return { ok: false, detail: `Blocked: ${url.hostname} (${refused[0]!.why}).` };
+    if (r.errorText) return { ok: false, detail: `The page did not load: ${r.errorText}.` };
+    return { ok: true, detail: `Opened ${url.href}.` };
+  }
+
+  private async element(l: Live, ref: string): Promise<{ tag: string; type: string; text: string; human: boolean; robot: boolean }> {
+    if (!/^e\d+$/.test(ref)) throw new BrowserError("Use a ref from the snapshot, like e12.");
+    return await this.evaluate(l, `(() => { const el = globalThis.__impex && globalThis.__impex.get(${JSON.stringify(ref)}); if (!el || !el.isConnected) throw new Error('No element ${ref} on the page now; take a new snapshot.');
+      const lab = [el.getAttribute('aria-label'), el.labels && el.labels[0] && el.labels[0].innerText, el.getAttribute('placeholder'), el.getAttribute('name'), el.id, el.getAttribute('autocomplete'), el.innerText, el.title].filter(Boolean).join(' ');
+      const frame = el.tagName === 'IFRAME' ? (el.src + ' ' + el.title) : '';
+      const around = el.closest('[class*=captcha],[id*=captcha],[class*=recaptcha],[class*=turnstile]') ? 'captcha' : '';
+      return { tag: el.tagName, type: (el.getAttribute('type') || '').toLowerCase(), text: lab.slice(0, 300), human: el.type === 'password' || /one-time-code|cc-/.test(el.getAttribute('autocomplete') || ''), robot: !!around || ${ROBOT_CHECK}.test(frame + ' ' + lab) };
+    })()`);
+  }
+
+  private humanOnly(info: { type: string; text: string; human: boolean; robot: boolean }, typing: boolean): string | undefined {
+    if (info.robot) return "This is a robot check (CAPTCHA). IMPEX never solves or clicks those: Michael does that step himself.";
+    if (typing && (info.human || info.type === "password" || HUMAN_ONLY_FIELD.test(info.text))) return "This field takes a password, a one-time code or card details. IMPEX never types those: Michael enters them himself.";
+    return undefined;
+  }
+
+  async click(ws: Workspace, ref: string): Promise<string> {
+    const l = await this.open(ws);
+    const info = await this.element(l, ref);
+    const stop = this.humanOnly(info, false);
+    if (stop) throw new BrowserError(stop);
+    const at = await this.evaluate<{ x: number; y: number; covered: boolean }>(l, `(() => { const el = globalThis.__impex.get(${JSON.stringify(ref)}); el.scrollIntoView({ block: 'center', inline: 'center' }); const r = el.getBoundingClientRect(); const x = r.left + r.width / 2, y = r.top + r.height / 2; const hit = document.elementFromPoint(x, y); return { x, y, covered: !!hit && hit !== el && !el.contains(hit) && !hit.contains(el) }; })()`);
+    if (at.covered) throw new BrowserError("Something on the page covers that control (an overlay or pop-up); take a new snapshot and close it first.");
+    for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) {
+      await l.page.send("Input.dispatchMouseEvent", { type, x: at.x, y: at.y, button: "left", clickCount: type === "mouseMoved" ? 0 : 1 });
+    }
+    await this.settle(l);
+    return `Clicked ${ref} (${info.text.slice(0, 60) || info.tag.toLowerCase()}).`;
+  }
+
+  async type(ws: Workspace, ref: string, text: string, o: { submit?: boolean; clear?: boolean } = {}): Promise<string> {
+    const l = await this.open(ws);
+    const info = await this.element(l, ref);
+    const stop = this.humanOnly(info, true);
+    if (stop) throw new BrowserError(stop);
+    await this.evaluate(l, `(() => { const el = globalThis.__impex.get(${JSON.stringify(ref)}); el.scrollIntoView({ block: 'center' }); el.focus(); if (${o.clear !== false} && 'value' in el) { el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); } return true; })()`);
+    await l.page.send("Input.insertText", { text });
+    await this.evaluate(l, `(() => { const el = globalThis.__impex.get(${JSON.stringify(ref)}); el.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+    if (o.submit) await this.press(ws, "Enter");
+    return `Typed ${text.length} characters into ${ref}${o.submit ? " and pressed Enter" : ""}.`;
+  }
+
+  async select(ws: Workspace, ref: string, value: string): Promise<string> {
+    const l = await this.open(ws);
+    const chosen = await this.evaluate<string>(l, `(() => { const el = globalThis.__impex.get(${JSON.stringify(ref)}); if (!el || el.tagName !== 'SELECT') throw new Error('${ref} is not a list to choose from.'); const want = ${JSON.stringify(value)}.toLowerCase(); const o = [...el.options].find((o) => o.value.toLowerCase() === want || o.text.trim().toLowerCase() === want) || [...el.options].find((o) => o.text.toLowerCase().includes(want)); if (!o) throw new Error('No option ' + ${JSON.stringify(value)}); el.value = o.value; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); return o.text.trim(); })()`);
+    return `Chose "${chosen}" in ${ref}.`;
+  }
+
+  async check(ws: Workspace, ref: string, on: boolean): Promise<string> {
+    const l = await this.open(ws);
+    const info = await this.element(l, ref);
+    const stop = this.humanOnly(info, false);
+    if (stop) throw new BrowserError(stop);
+    const state = await this.evaluate<boolean>(l, `(() => { const el = globalThis.__impex.get(${JSON.stringify(ref)}); return !!el.checked; })()`);
+    if (state !== on) return this.click(ws, ref);
+    return `${ref} is already ${on ? "checked" : "unchecked"}.`;
+  }
+
+  async press(ws: Workspace, key: string): Promise<string> {
+    const l = await this.open(ws);
+    const keys: Record<string, { code: string; vk: number; text?: string }> = { Enter: { code: "Enter", vk: 13, text: "\r" }, Tab: { code: "Tab", vk: 9 }, Escape: { code: "Escape", vk: 27 }, ArrowDown: { code: "ArrowDown", vk: 40 }, ArrowUp: { code: "ArrowUp", vk: 38 }, PageDown: { code: "PageDown", vk: 34 }, PageUp: { code: "PageUp", vk: 33 }, Backspace: { code: "Backspace", vk: 8 } };
+    const k = keys[key];
+    if (!k) throw new BrowserError(`Keys: ${Object.keys(keys).join(", ")}.`);
+    await l.page.send("Input.dispatchKeyEvent", { type: "keyDown", key, code: k.code, windowsVirtualKeyCode: k.vk, ...(k.text ? { text: k.text } : {}) });
+    await l.page.send("Input.dispatchKeyEvent", { type: "keyUp", key, code: k.code, windowsVirtualKeyCode: k.vk });
+    await this.settle(l);
+    return `Pressed ${key}.`;
+  }
+
+  async scroll(ws: Workspace, dy: number): Promise<string> {
+    const l = await this.open(ws);
+    await this.evaluate(l, `window.scrollBy(0, ${Math.max(-20000, Math.min(20000, Math.round(dy)))})`, false);
+    return `Scrolled ${dy > 0 ? "down" : "up"}.`;
+  }
+
+  async upload(ws: Workspace, ref: string, rel: string): Promise<string> {
+    const l = await this.open(ws);
+    const file = resolveInside(ws.filesDir, rel);
+    if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) throw new BrowserError(`No file ${rel} in this workspace.`);
+    if (l.world === undefined) throw new BrowserError("Take a snapshot first.");
+    const r = await l.page.send("Runtime.evaluate", { expression: `globalThis.__impex.get(${JSON.stringify(ref)})`, contextId: l.world });
+    if (!r.result?.objectId) throw new BrowserError(`No element ${ref}; take a new snapshot.`);
+    await l.page.send("DOM.enable");
+    await l.page.send("DOM.setFileInputFiles", { files: [file], objectId: r.result.objectId });
+    return `Attached ${rel} to ${ref}.`;
+  }
+
+  async extract(ws: Workspace, what: "text" | "links" | "tables"): Promise<unknown> {
+    const l = await this.open(ws);
+    if (l.world === undefined) await this.snapshot(ws);
+    if (what === "text") return await this.evaluate<string>(l, "(document.body ? document.body.innerText : '').slice(0, 40000)");
+    if (what === "links") return await this.evaluate(l, "[...document.querySelectorAll('a[href]')].slice(0, 500).map((a) => ({ text: (a.innerText || a.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim().slice(0, 160), href: a.href }))");
+    return await this.evaluate(l, "[...document.querySelectorAll('table')].slice(0, 20).map((t) => [...t.rows].slice(0, 1000).map((r) => [...r.cells].map((c) => c.innerText.replace(/\\s+/g, ' ').trim().slice(0, 500))))");
+  }
+
+  async screenshot(ws: Workspace): Promise<Buffer> {
+    const l = await this.open(ws);
+    const r = await l.page.send("Page.captureScreenshot", { format: "png" }, 30_000);
+    return Buffer.from(r.data as string, "base64");
+  }
+
+  async tabs(ws: Workspace, action: "list" | "new" | "switch" | "close", o: { tab?: string; url?: string } = {}): Promise<string> {
+    const l = await this.open(ws);
+    const list = async () => ((await (await fetch(`http://127.0.0.1:${l.port}/json/list`)).json()) as Array<{ id: string; type: string; url: string; title: string; webSocketDebuggerUrl?: string }>).filter((t) => t.type === "page");
+    if (action === "new") {
+      const t = await (await fetch(`http://127.0.0.1:${l.port}/json/new?about:blank`, { method: "PUT" })).json() as { id: string; webSocketDebuggerUrl: string };
+      l.page.close();
+      l.page = await Cdp.open(t.webSocketDebuggerUrl);
+      l.pageId = t.id; delete l.world;
+      await this.prepare(l);
+      if (o.url) return (await this.navigate(ws, o.url)).detail;
+      return `Opened a new tab (${t.id.slice(0, 8)}).`;
+    }
+    const tabs = await list();
+    if (action === "list") return tabs.map((t) => `${t.id === l.pageId ? "* " : "  "}${t.id.slice(0, 8)} ${t.title.slice(0, 60)} ${t.url.slice(0, 120)}`).join("\n");
+    const t = tabs.find((x) => x.id.startsWith(o.tab ?? "~"));
+    if (!t) throw new BrowserError("No such tab; list them first.");
+    if (action === "close") {
+      if (tabs.length === 1) throw new BrowserError("That is the only tab.");
+      await fetch(`http://127.0.0.1:${l.port}/json/close/${t.id}`);
+      if (t.id === l.pageId) return this.tabs(ws, "switch", { tab: tabs.find((x) => x.id !== t.id)!.id });
+      return `Closed ${t.id.slice(0, 8)}.`;
+    }
+    l.page.close();
+    l.page = await Cdp.open(t.webSocketDebuggerUrl!);
+    l.pageId = t.id; delete l.world;
+    await this.prepare(l);
+    await fetch(`http://127.0.0.1:${l.port}/json/activate/${t.id}`);
+    return `Switched to ${t.id.slice(0, 8)} (${t.title.slice(0, 60)}).`;
+  }
+
+  downloads(ws: Workspace): Array<{ name: string; bytes: number; done: boolean; failed?: boolean }> {
+    return [...(this.live.get(ws.dir)?.downloads.values() ?? [])];
+  }
+}

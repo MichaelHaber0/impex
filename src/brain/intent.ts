@@ -14,7 +14,9 @@ const HINTS: Record<string, RegExp> = {
   contacts: /\b(contacts?|customers?|clients?|suppliers?|vendors?|buyers?|leads?|partners?|who is|who's|who was|relationship|crm|address book|phone number|email address|follow[- ]?up with|last (talked|spoke|emailed|heard)|introduce|reach out|write to|email (him|her|them)|my (brother|sister|mom|dad|mother|father|wife|husband|friend|boss|cousin|uncle|aunt))\b/i,
   data: /\b(csv|tsv|xlsx|excel|spreadsheets?|sheets?|datasets?|data ?set|tables?|rows?|columns?|dedupe|de-?duplicate|duplicates?|averages?|totals?|sum (of|up)|group(ed)? by|pivot|clean (up )?(the |this |my )?(data|list|file)|merge (the |two )?(lists|files|sheets)|charts?|graphs?|plot|docx|word (doc|document|file)|pdfs?|documents?|reports?|proposals?|letters?|price ?lists?|quotes?|invoices?|one-?pagers?|brochures?)\b/i,
   pet: /\b(electron|desktop pet|(my|the|your|impex'?s?) pet|pet)\b/i,
-  learning: /\b(lessons?|learn(ed|ing)?|mistakes?|improve yourself|self[- ]improve|post-?mortem|what went wrong|get better)\b/i,
+  workspace: /\b(workspaces?|sandbox(ed)?|(build|make|create|code|write) (me |us )?(an? |the |my )?(new )?(app|web ?app|website|web ?site|site|landing page|game|dashboard|prototype|tool|program|calculator|script)|(make|create|build|generate|prepare) (me |us )?(an? |the )?(spreadsheet|excel( file| sheet)?|word (doc|document|file)|powerpoint|presentation|slide ?deck|slides|deck|pdf|zip( file)?)|pptx|xlsx|docx|continue (building|working on|the)|(the|my|that) project)\b/i,
+  web: /(\b(browse|browsing|scrape|scraping|crawl|visit|go to|look (it )?up on|open (the |this |that |their )?(site|page|website|web ?page|link|url)|(on|from|at|of) (the |this |that |their |a |his |her )?(site|page|website|web ?page|web ?site)|fill (in|out) (the |this |a )?(form|application)|extract|research|compare (the )?(prices|products|options|plans)|price comparison)\b|https?:\/\/|\bwww\.)/i,
+  learning:/\b(lessons?|learn(ed|ing)?|mistakes?|improve yourself|self[- ]improve|post-?mortem|what went wrong|get better)\b/i,
   connections: /\b(connect(ion|or|ed)?s?|integrat\w*|hook (it |this )?up|plug ?ins?|mcp|link (my|your|it)|sign in to|notion|slack|linear|canva|stripe|higgsfield|github|jira|asana|trello|discord|dropbox|figma|spotify|hubspot|salesforce|shopify|airtable|zapier|(g|e-?)?mail accounts?|(another|second|other|new) (g|e-?)mail( account)?|add (my |the )?[\w-]+ (g|e-?)mail)\b/i,
   world: /\b(chatgpt|chat gpt|openai|ask claude|second opinion|draw|image of|picture of|generate an? (image|picture|logo)|make an? (image|picture|logo)|wikipedia|wiki|news|headlines?|exchange rate|currenc(y|ies)|convert \d|usd|eur|ils|shekels?|dollars?|euros?|rss|feed|who (is|was)|what (is|was) (a|an|the)\b|encyclop\w*)\b/i,
   lookup: /\b(directions?|how (far|long) (is it |does it take )?(to|from)|distance|drive (to|from)|driving|route to|map of|where is|address of|coordinates|translat\w*|in (spanish|hebrew|french|german|arabic|russian|italian|chinese|japanese|portuguese)|define|definition|meaning of|what does .{1,30} mean|dictionary|synonyms?|holidays?|day off|research|papers?|studies|study on|scientific|academic|books?|authors?|qr ?codes?|domains?|whois|registrar|stocks?|shares?|ticker|share price|stock price|crypto\w*|bitcoin|ethereum|coins?|market price|npm|pypi|pip package|package|wayback|archived?|old version of|air quality|aqi|pollution|pollen|smog|sunrise|sunset)\b/i,
@@ -35,6 +37,12 @@ export function registerHint(group: string, words: string[]): void {
 
 // A group that cannot work without another: changing IMPEX's own code needs the coding tools.
 const NEEDS: Record<string, string[]> = { self: ["code"] };
+
+/** Groups a run-time group cannot work without (a website connection is worked on with the browser tools). */
+export function registerNeeds(group: string, needs: string[]): void {
+  if (group === "self") return; // the built-in pairs stay as they are
+  NEEDS[group] = needs.filter((n) => n !== group);
+}
 
 /** The groups whose tools this request will clearly need. Unknown groups (any MCP server) match by their own name. */
 export function groupsFor(text: string, groups: ToolGroup[]): string[] {

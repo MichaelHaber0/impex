@@ -136,9 +136,8 @@ export const SEED_SKILLS: readonly SeedSkill[] = [
     description: "When a task needs an outside service or app you have no tools for (Notion, Slack, Linear, Canva, a calendar, a CRM), or Michael says connect, link or integrate.",
     steps: steps(
       "load_tools connections; list_connections to see what is already connected.",
-      "find_connectors for the service.",
-      "connect_service with the known name, or with the https address find_connectors gave.",
-      "If it needs a sign-in, tell Michael the page is open in his browser on the PC and wait until he says it is done; then list_connections to check.",
+      "connect_service with the service's name: a service with an official API IMPEX knows goes through that API (Michael pastes a key on the private setup page; it then works from the server too). Otherwise find_connectors, then connect_service with the address it gave.",
+      "Give Michael the exact setup or sign-in link. Passwords, keys, one-time codes and robot checks are his alone: never ask for them in chat. Wait until he says it is done; then list_connections to check.",
       "load_tools with the connection's name and do the task.",
       "No connector exists: do the task through the browser group or web_search and fetch_url, and say so.",
     ),

@@ -28,3 +28,4 @@ IMPEX Animation Tools/
 
 # Local test output
 test/*.log
+!src/workspace/

@@ -73,6 +73,12 @@ import { assistantTools, driveTools, googleCalendarTools, spotifyTools } from ".
 import { githubTools } from "./tools/builtin/github.ts";
 import { hostExec, powershell } from "./tools/builtin/pc.ts";
 import { CODE_DESCRIPTION, CODE_GRANTED, CODE_GROUP, codeTools, type GitRunner } from "./tools/builtin/code.ts";
+import { WorkspaceBrowsers } from "./workspace/browser.ts";
+import { browserTools, SANDBOX_BROWSER_DESCRIPTION, SANDBOX_BROWSER_GROUP } from "./workspace/browser-tools.ts";
+import { CapabilityRegistry } from "./workspace/capabilities.ts";
+import { ContainerBackend, NodePermissionBackend } from "./workspace/sandbox.ts";
+import { WorkspaceStore } from "./workspace/store.ts";
+import { WORKSPACE_DESCRIPTION, WORKSPACE_GROUP, workspaceTools } from "./workspace/tools.ts";
 import { createJournal, type Journal } from "./self/journal.ts";
 import { reloading } from "./memory/reload.ts";
 import { checkpoint } from "./self/checkpoint.ts";
@@ -235,6 +241,10 @@ export interface AppOverrides {
   vaultSeal?: Sealer;
   /** Tests: a stand-in for IMPEX's own browser. */
   browser?: InternalBrowser;
+  /** Where delivered workspace files are also copied for the chat channels (default workspace/outputs). */
+  workspaceOutputs?: string;
+  /** The workspace browser manager (tests point it at local pages). */
+  workspaceBrowsers?: WorkspaceBrowsers;
   adapters?: ProviderAdapter[];
   now?: () => number;
   stderr?: { write(s: string): unknown };
@@ -704,7 +714,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // always ask, whatever is listed here (governor).
   const grants: ReadonlySet<string> = new Set<string>(
     [
-      "create_artifact",
+      "create_artifact", "workspace_deliver",
       ...MEMORY_TOOL_NAMES, ...SCHEDULE_GRANTED, ...GOALS_GRANTED, ...CONNECTIONS_GRANTED, ...MODELS_GRANTED, NOTIFY_TOOL, "learn_lesson", "forget_lesson",
       "generate_image", "spotify", "ask_chatgpt", "github_search", "github_read", "install_repo", "download_file", "ask_michael", "list_add", "list_done", "list_show", "list_clear", "pc_do", "server_shell", "google_calendar_delete", ...(pcOn ? PC_GRANTED : []), ...(hostOn ? CODE_GRANTED : []), ...(journal ? SELF_GRANTED : []), ...config.grants.add,
     ].filter((t) => !config.grants.remove.includes(t)),
@@ -760,6 +770,22 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const gate = businessOs.gate(directives, () => (currentTaskOrigin()?.unattended ? "agent" : "owner"));
   // The businesses IMPEX runs work for; a rule naming one covers only that business.
   const businessIds = () => [...new Set(["saunders", ...businessOs.ids()])];
+  // Project workspaces (ADR-0093): Michael's own tenant; files under data/workspaces (out of reach of the host code
+  // tools), runs in the Node permission sandbox, delivered files also copied to workspace/outputs for the chat channels.
+  const workspaceStore = new WorkspaceStore({ root: path.join(config.dataDir, "workspaces"), now });
+  try { workspaceStore.expireAll(); } catch (e) { stderr?.write(`workspace expiry failed: ${(e as Error).message}\n`); }
+  const workspaceCapabilities = new CapabilityRegistry();
+  const workspace = workspaceTools({
+    store: workspaceStore, tenant: "owner", dataDir: config.dataDir, registry: workspaceCapabilities,
+    backends: [new NodePermissionBackend(), new ContainerBackend()], outputsDir: overrides.workspaceOutputs ?? path.resolve("workspace", "outputs"),
+  });
+  // Its private browser: started on first use only, behind the SSRF-blocking proxy (chained to IMPEX_WORKSPACE_PROXY when set).
+  const liveBrowsers = Number(process.env.IMPEX_WORKSPACE_BROWSERS);
+  const workspaceBrowsers = overrides.workspaceBrowsers ?? new WorkspaceBrowsers({
+    ...(process.env.IMPEX_WORKSPACE_PROXY ? { upstreamProxy: process.env.IMPEX_WORKSPACE_PROXY } : {}),
+    ...(Number.isInteger(liveBrowsers) && liveBrowsers >= 1 && liveBrowsers <= 8 ? { maxLive: liveBrowsers } : {}),
+  });
+  const webTools = browserTools({ store: workspaceStore, tenant: "owner", browsers: workspaceBrowsers, registry: workspaceCapabilities });
   const tools = createToolRegistry([
     ...ruleTools(directives, { now }),
     ...businessTools(businessOs, { origin: () => (currentTaskOrigin()?.unattended ? "agent" : "owner") }),
@@ -788,7 +814,10 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       ...(config.secrets.openaiApiKey ? { openaiApiKey: config.secrets.openaiApiKey } : {}),
     }),
     ...pc, ...code, ...selfEdit, ...(customTools?.tools ?? []), ...(overrides.extraTools ?? []),
+    ...workspace, ...webTools,
   ]);
+  tools.describeGroup(WORKSPACE_GROUP, WORKSPACE_DESCRIPTION);
+  tools.describeGroup(SANDBOX_BROWSER_GROUP, SANDBOX_BROWSER_DESCRIPTION);
   tools.describeGroup(CODE_GROUP, CODE_DESCRIPTION);
   tools.describeGroup(SELF_GROUP, SELF_DESCRIPTION);
   tools.describeGroup(PC_GROUP, pcOn ? PC_GROUP_DESCRIPTION : SERVER_GROUP_DESCRIPTION);
@@ -824,6 +853,16 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     openUrl: overrides.openUrl ?? openInBrowser,
     ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
   });
+  // Each connection is a capability with its real state (ADR-0092/0093): connected and verified, waiting for Michael, or broken.
+  workspaceCapabilities.addSource(() => hostedConnections.list().map((c) => ({
+    id: `connector:${c.name}`, kind: "connector" as const, cost: "free" as const,
+    does: `${c.title} (${c.route ?? "mcp"}): ${c.about}`,
+    status: () => c.status === "connected"
+      ? { state: "available" as const, reason: c.verified ? "connected; a real request succeeded" : "connected; not yet proven by a real request" }
+      : c.status === "sign_in" ? { state: "unauthorized" as const, reason: c.needs ?? "waiting for Michael to sign in" }
+      : c.status === "configured" ? { state: "available" as const, reason: "configured; access is checked on the first request" }
+      : { state: "failed" as const, reason: c.needs ?? c.error ?? "not working" },
+  })));
   // Key-based connectors keep their key in the vault, which is locked after every restart: they come back the moment it opens.
   vault.onUnlock(() => void hostedConnections.reconnectLocked().catch((e: unknown) => logger.warn("connections_after_unlock_failed", { detail: logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) })));
   let activeGoogleTools = legacyGoogleTools;
@@ -1036,7 +1075,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const browser = pcToken && process.platform !== "win32" && !overrides.browser
     ? preferRemote(ownBrowser, { base: `http://127.0.0.1:${BRIDGE_PORT}`, token: pcToken, ...(overrides.fetch ? { fetch: overrides.fetch } : {}) })
     : ownBrowser;
-  const closers: Array<() => void> = [() => connections.close(), () => browser.close()];
+  const closers: Array<() => void> = [() => connections.close(), () => browser.close(), () => void workspaceBrowsers.closeAll()];
   // Documents (ADR-0073): Word and web pages by code; PDFs printed by IMPEX's own Chrome.
   tools.add([transcribeTool({ workspace: path.resolve("workspace"), transcribe: (a, m, s) => voice.transcribe(a, m, s), can: () => voice.canTranscribe() })]);
   tools.add(documentTools({ workspace: path.resolve("workspace"), ...(ownBrowser.printPdf ? { printPdf: (html: string) => ownBrowser.printPdf!(html) } : {}) }));

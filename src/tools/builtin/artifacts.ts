@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import { renameRetry } from "../../shared/fs-retry.ts";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Tool } from "../registry.ts";
 
@@ -27,11 +27,56 @@ function directory(dataDir: string) {
   return path.join(dataDir, "chat-artifacts");
 }
 
-export function readArtifact(dataDir: string, id: string) {
+const binMeta = z.object({
+  name: z.string().regex(fileName),
+  contentType: z.string().max(200),
+  bytes: z.number().int().nonnegative(),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  tenant: z.string().max(80),
+  workspace: z.string().max(40).optional(),
+  validation: z.string().max(400).optional(),
+  createdAt: z.number(),
+}).strict();
+export type StoredArtifact = z.infer<typeof binMeta>;
+export const MAX_BINARY_ARTIFACT = 20 * 1024 * 1024;
+
+/** Store any file (binary too) with its owner tenant and a receipt (ADR-0093). Read back and compared before it is reported. */
+export function storeArtifact(dataDir: string, a: { name: string; bytes: Buffer; contentType: string; tenant: string; workspace?: string; validation?: string; now?: number }): { id: string; path: string; meta: StoredArtifact } {
+  if (!fileName.test(a.name)) throw new Error("Artifact names use letters, digits, dot, dash and underscore (max 80).");
+  if (a.bytes.length > MAX_BINARY_ARTIFACT) throw new Error("The file is larger than the 20 MB artifact limit.");
+  const dir = directory(dataDir);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const id = randomUUID();
+  const meta = binMeta.parse({ name: a.name, contentType: a.contentType, bytes: a.bytes.length, sha256: createHash("sha256").update(a.bytes).digest("hex"), tenant: a.tenant, ...(a.workspace ? { workspace: a.workspace } : {}), ...(a.validation ? { validation: a.validation.slice(0, 400) } : {}), createdAt: a.now ?? Date.now() });
+  const bin = path.join(dir, `${id}.bin`), info = path.join(dir, `${id}.meta.json`);
+  try {
+    fs.writeFileSync(bin + ".partial", a.bytes, { flag: "wx", mode: 0o600 });
+    renameRetry(bin + ".partial", bin);
+    fs.writeFileSync(info + ".partial", JSON.stringify(meta), { flag: "wx", mode: 0o600 });
+    renameRetry(info + ".partial", info);
+    const back = readArtifact(dataDir, id, a.tenant);
+    if (!back?.bytes.equals(a.bytes)) throw new Error("Could not verify the stored artifact.");
+  } catch (error) {
+    for (const f of [bin, info, bin + ".partial", info + ".partial"]) fs.rmSync(f, { force: true });
+    throw error;
+  }
+  return { id, path: `/v1/artifacts/${id}`, meta };
+}
+
+/** A stored artifact, only for its own tenant (text artifacts made before ADR-0093 belong to the owner). */
+export function readArtifact(dataDir: string, id: string, tenant = "owner") {
   if (!ARTIFACT_PATH.test(`/v1/artifacts/${id}`)) return undefined;
   const file = path.join(directory(dataDir), id);
   const stat = fs.lstatSync(file, { throwIfNoEntry: false });
-  if (!stat?.isFile() || stat.size > MAX_BYTES * 6 + 256) return undefined;
+  if (!stat) {
+    const info = fs.lstatSync(`${file}.meta.json`, { throwIfNoEntry: false });
+    const bin = fs.lstatSync(`${file}.bin`, { throwIfNoEntry: false });
+    if (!info?.isFile() || !bin?.isFile() || bin.size > MAX_BINARY_ARTIFACT) return undefined;
+    const meta = binMeta.safeParse(JSON.parse(fs.readFileSync(`${file}.meta.json`, "utf8")));
+    if (!meta.success || meta.data.tenant !== tenant || meta.data.bytes !== bin.size) return undefined;
+    return { name: meta.data.name, bytes: fs.readFileSync(`${file}.bin`), contentType: meta.data.contentType, meta: meta.data };
+  }
+  if (tenant !== "owner" || !stat.isFile() || stat.size > MAX_BYTES * 6 + 256) return undefined;
   const data = stored.parse(JSON.parse(fs.readFileSync(file, "utf8")));
   const extension = format.safeParse(path.extname(data.name).slice(1).toLowerCase());
   return {
