@@ -49,11 +49,29 @@ export function reminderText(job: Pick<Job, "message" | "objective" | "trigger">
   return job.message?.trim() || OLD_REMINDER.exec(job.objective.trim())?.[1]?.trim() || undefined;
 }
 
-/** Run every due job once; returns how many ran. A job is advanced (or removed) even if it fails. */
+const claimed = new WeakMap<Schedule, Set<string>>();
+
+/**
+ * Run every due job once; returns how many ran. A job is advanced (or removed) even if it fails. Two passes over the
+ * same schedule at once (a second caller, a slow delivery) never run the same job twice: whichever reaches a job first
+ * takes it (stage 4b, bug B-33).
+ */
 export async function runDueJobs(app: App, schedule: Schedule, opts: RunnerOptions): Promise<number> {
+  const taken = claimed.get(schedule) ?? new Set<string>();
+  claimed.set(schedule, taken);
+  const mine: string[] = [];
+  try {
+    return await runDue(app, schedule, opts, (id) => (taken.has(id) ? false : (taken.add(id), mine.push(id), true)));
+  } finally {
+    for (const id of mine) taken.delete(id);
+  }
+}
+
+async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, claim: (id: string) => boolean): Promise<number> {
   let ran = 0;
   for (const job of schedule.due()) {
     if (opts.signal.aborted) break;
+    if (!claim(job.id)) continue;
     schedule.complete(job.id); // advance first: a crash or failure never causes a tight retry loop
     ran++;
     const session = app.orchestrator.createSession();
