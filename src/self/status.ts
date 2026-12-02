@@ -16,11 +16,11 @@ export interface LiveFacts {
   goals: number;
 }
 
-/** docs/changelog.md, made from git history: "2026-11-21 Message times ...". */
+/** docs/CHANGELOG.md, made from git history: "2026-11-21 Message times ...". */
 export function writeChangelog(root: string, max = 120): string {
   const log = execFileSync("git", ["-C", root, "log", `-${max}`, "--date=short", "--format=%ad %s"], { encoding: "utf8" });
   const text = `# IMPEX changelog\n\nNewest first, made from the git history (\`npm run changelog\`).\n\n${log.trim().split("\n").map((l) => `- ${l}`).join("\n")}\n`;
-  fs.writeFileSync(path.join(root, "docs", "changelog.md"), text);
+  fs.writeFileSync(path.join(root, "docs", "CHANGELOG.md"), text);
   return text;
 }
 
@@ -30,7 +30,7 @@ const read = (f: string) => { try { return fs.readFileSync(f, "utf8"); } catch {
 export function searchSelf(root: string, topic: string, max = 25): string[] {
   const words = topic.toLowerCase().split(/\W+/).filter((w) => w.length > 2);
   if (!words.length) return [];
-  const files = [path.join(root, "docs", "impex-status.md"), path.join(root, "docs", "changelog.md"), path.join(root, "docs", "capability-plan.md")];
+  const files = [path.join(root, "docs", "impex-status.md"), path.join(root, "docs", "CHANGELOG.md"), path.join(root, "docs", "capability-plan.md")];
   try { for (const n of fs.readdirSync(path.join(root, "docs", "decisions")).sort().reverse()) files.push(path.join(root, "docs", "decisions", n)); } catch { /* none */ }
   const hits: string[] = [];
   for (const f of files) {
@@ -56,7 +56,7 @@ export function selfStatusReport(root: string, live: LiveFacts, topic?: string):
   const status = read(path.join(root, "docs", "impex-status.md"));
   const known = /## Known issues and limits\n([\s\S]*?)\n## /.exec(status)?.[1]?.trim();
   if (known) out.push("", "Known issues and limits:", known);
-  const changes = read(path.join(root, "docs", "changelog.md")).split("\n").filter((l) => l.startsWith("- ")).slice(0, 15);
+  const changes = read(path.join(root, "docs", "CHANGELOG.md")).split("\n").filter((l) => l.startsWith("- ")).slice(0, 15);
   if (changes.length) out.push("", "Latest updates (newest first):", ...changes);
   out.push("", "More: self_status with a topic (e.g. \"whatsapp\", \"voice\", \"browser\") searches everything I know about myself; capabilities lists what I can do.");
   return out.join("\n");

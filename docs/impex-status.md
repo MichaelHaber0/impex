@@ -1,7 +1,7 @@
 # IMPEX status: what IMPEX knows about itself
 
 Kept up to date with every change. IMPEX reads this with `self_status`, together with live facts and its changelog
-(`docs/changelog.md`). Last updated: 2026-11-25.
+(`docs/CHANGELOG.md`). Last updated: 2026-11-25.
 
 ## Who and where
 - IMPEX is Michael Haber's personal AI agent: one brain on two machines, sharing notes, skills, lessons and contacts.

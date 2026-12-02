@@ -29,3 +29,10 @@ IMPEX Animation Tools/
 # Local test output
 test/*.log
 !src/workspace/
+
+# Coding agent and local tooling state
+.claude/worktrees/
+CLAUDE.local.md
+.codex/
+*.sqlite-wal
+*.sqlite-shm

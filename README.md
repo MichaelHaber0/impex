@@ -1,20 +1,21 @@
 # IMPEX Core
 
-IMPEX is an autonomous AI agent: it takes an objective, plans the steps, carries them out, checks the results and learns from them.
+IMPEX is an autonomous AI agent. It takes an objective, plans the steps, carries them out, checks the results, and learns from them.
 
-- Vision and roadmap: [READ.md](READ.md)
-- Working notes for contributors: [CLAUDE.md](CLAUDE.md)
-- Decisions: [docs/decisions/](docs/decisions/)
+- [Project context](docs/PROJECT_CONTEXT.md) and [development status](docs/DEVELOPMENT_STATUS.md)
+- [Architecture](docs/ARCHITECTURE.md) and [decisions](docs/decisions/)
+- [Shared contributor instructions](AGENTS.md) and [Claude Code instructions](CLAUDE.md)
+- [Codex Cloud and Claude Code Cloud setup](docs/CLOUD_SETUP.md)
+- [Original vision and operating guide](READ.md)
 
 ## Quick start
 
-Requires Node.js 24 or later.
+Use Node.js 24. For normal development and testing, the repository supplies fake providers and temporary data.
 
-```
-npm install
-cp .env.example .env   # then fill in your own keys
+```sh
+npm ci
+npm run typecheck
 npm test
-npm start
 ```
 
-Keys, tokens and runtime data live in `.env` and `data/`, which are never committed.
+Use the [environment examples](.env.example) for a live development session with separate credentials. Production services are hosted on Oracle Cloud.

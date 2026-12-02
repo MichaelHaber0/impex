@@ -1,6 +1,16 @@
 # IMPEX changelog
 
-Newest first, made from the git history (`npm run changelog`).
+Selected release entries, newest first. Run `npm run changelog` to regenerate the log from Git history.
+
+- 2026-12-02 Cloud handoff for Codex and Claude Code, with a shared setup and verification script.
+- 2026-12-02 Execution steering, conversation threads, hooks, process lifecycle, and desktop/cloud placement (ADRs 0095 and 0097).
+- 2026-12-02 Scheduled messages reach the phone from the server while the PC is off (ADR 0098).
+- 2026-12-02 Full Access refusals, outbound business exclusions, and vault conflict recovery (ADR 0099 and follow-ups).
+- 2026-12-02 Public account isolation, durable jobs, encrypted backups, and the zero-cost model gate (ADR 0096).
+- 2026-12-01 Business OS, universal connections and workspaces, and completion evidence (ADRs 0091–0094).
+- 2026-11-29 Guarded sales operations, Brevo setup verification, and a synthetic sales and prospecting evaluation.
+- 2026-11-28 Connector and approval lifecycle, memory and context fixes, and desktop-to-host publishing for shared web assets.
+- 2026-11-27 Durable engineering jobs with checkpoints, leases, isolated snapshots, and verification gates (ADR 0082).
 
 - 2026-11-25 Merge server-parity: IMPEX works with the PC off
 - 2026-11-25 Keep the server's Telegram fixes (no texting him on Telegram until he says so); no quoted message in front of Telegram replies; no 'conversation was summarized' notice
