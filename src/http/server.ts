@@ -82,8 +82,8 @@ const answer = z.object({ id: z.string().min(1).max(100), approve: z.boolean(), 
 const decision = z.object({ id: z.string().min(1).max(100), accept: z.boolean() }).strict();
 const manage = z
   .object({
-    kind: z.enum(["goal", "schedule", "workflow", "memory", "skill", "lesson", "connection", "tool"]),
-    action: z.enum(["cancel", "resume", "delete", "add", "update", "remove", "reconnect", "setup"]),
+    kind: z.enum(["goal", "schedule", "workflow", "memory", "skill", "lesson", "connection", "tool", "vault"]),
+    action: z.enum(["cancel", "resume", "delete", "add", "update", "remove", "reconnect", "setup", "status", "remember", "forget"]),
     id: z.string().min(1).max(100).optional(),
     preset: z.enum(["morning-briefing", "evening-recap", "weekly-improve", "news-watch", "model-health"]).optional(),
     hour: z.number().int().min(0).max(23).optional(),
@@ -337,6 +337,13 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
           const job = app.schedule.add({ objective: p.objective, at: nextAt(m.hour ?? p.hour, now()), repeat: p.repeat, ...(p.quiet ? { quiet: true } : {}) });
           return { status: 200, data: { ok: true, id: job.id, next: job.nextRunAt } };
         }
+      }
+      if (m.kind === "vault") {
+        const vault = app.vault;
+        const view = () => ({ state: vault.state(), canRemember: vault.canRemember(), remembered: vault.remembered() });
+        if (m.action === "status") return { status: 200, data: { ok: true, vault: view() } };
+        if (m.action === "remember") { vault.remember(); return { status: 200, data: { ok: true, vault: view() } }; }
+        if (m.action === "forget") { vault.forget(); return { status: 200, data: { ok: true, vault: view() } }; }
       }
       if (m.kind === "memory" && m.action === "delete") return done(app.memory.remove(need(m.id, "id")), "No such memory.");
       if (m.kind === "skill" && m.action === "delete") return done(app.skills.remove(need(m.id, "id")), "No such skill.");

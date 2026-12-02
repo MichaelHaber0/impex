@@ -18,6 +18,6 @@ Michael uses more than one Gmail account (his own, the Saunders Wholesale mailbo
 ## Consequences
 
 - With one account nothing changes: plain ids, and sending without naming the account. The only difference is an `Account:` line and "Sent from main <address>".
-- Extra accounts are usable only while the vault is unlocked, as with the Google connection. After a restart they come back once the vault is unlocked (Telegram `/vault unlock` or any setup page).
+- Extra accounts are usable only while the vault is unlocked, as with the Google connection. After a restart they come back once the vault is unlocked: by itself with "remember this device" (ADR-0084), otherwise with Telegram `/vault unlock` or any setup page.
 - One extra Gmail profile call per send (the mailbox check). It is cached for reads.
 - Not live-verified: a real second-account sign-in. That needs Michael's click, and the Google Cloud consent screen must allow the other account (published, or listed as a test user).

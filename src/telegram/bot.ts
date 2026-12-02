@@ -279,7 +279,7 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
     "/status · /tools · /models · /goals · /connections · /automations · /today · /list",
     "/screen (see IMPEX's browser) · /browse <site or search>",
     "/settings · /autonomy ask|auto|full confirm",
-    "/vault create <long passphrase> · /vault unlock <passphrase> · /vault lock",
+    "/vault create <long passphrase> · /vault unlock <passphrase> · /vault lock · /vault remember · /vault forget",
     "/secret set <name> <value> · /secret list · /secret get <name> · /secret delete <name>",
     "Unlock the vault first, then /key <provider> <api key> activates the provider and stores its key encrypted. Use /key pollinations <api key> for Telegram image generation.",
     "Credential commands are private-chat only and deleted before processing. Send /help for this list.",
@@ -312,8 +312,10 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
         if (action === "create" && phrase) { const n = app.vault.create(phrase); await send(chat, `Encrypted vault created and unlocked (${n} secrets). Keep the passphrase safe; it cannot be recovered.`); }
         else if (action === "unlock" && phrase) { const n = app.vault.unlock(phrase); const active = await app.activateVaultKeys(); await send(chat, `Vault unlocked (${n} secrets); ${active} saved model provider${active === 1 ? "" : "s"} activated.`); }
         else if (action === "lock" && !phrase) { app.vault.lock(); await send(chat, "Vault locked."); }
-        else if (action === "status" && !phrase) await send(chat, `Vault: ${app.vault.state()}.`);
-        else await send(chat, "Use /vault create <passphrase>, /vault unlock <passphrase>, /vault lock, or /vault status. Passphrases need at least 12 characters.");
+        else if (action === "status" && !phrase) await send(chat, `Vault: ${app.vault.state()}${app.vault.remembered() ? ", remembered on this device" : ""}.`);
+        else if (action === "remember" && !phrase) { app.vault.remember(); await send(chat, "This device will open the vault by itself after a restart: its key is sealed to this Windows account. Any program running as this user could read the vault, so use /vault forget on a PC you share. Other devices still need the passphrase once."); }
+        else if (action === "forget" && !phrase) { app.vault.forget(); await send(chat, "This device no longer opens the vault by itself; it asks for the passphrase after a restart."); }
+        else await send(chat, "Use /vault create <passphrase>, /vault unlock <passphrase>, /vault lock, /vault remember, /vault forget, or /vault status. Passphrases need at least 12 characters.");
       } catch (e) { await send(chat, app.logger.redact(e instanceof Error ? e.message : String(e))); }
       return true;
     }

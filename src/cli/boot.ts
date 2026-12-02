@@ -15,7 +15,7 @@ import { startAgent, type AgentParts } from "./agent-runner.ts";
 import { autonomyNote } from "./commands.ts";
 import { spawn } from "node:child_process";
 import { childEnv } from "../tools/builtin/pc.ts";
-import { syncMemory, syncTarget } from "./sync.ts";
+import { sshVaultTransport, syncMemory, syncTarget, syncVault } from "./sync.ts";
 import { startAutomations } from "../automations/index.ts";
 import { startBridge } from "../bridge.ts";
 import { SERVICE_RESTART_CODE, cleanEnv, installHelper, restartMode, startRelauncher, takeMarker, writeMarker } from "../self/restart.ts";
@@ -273,10 +273,20 @@ export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (
         } catch (e) {
           a.logger.warn("memory_sync_failed", { detail: a.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) });
         }
+        // The vault goes along as the sealed file it already is: the server never holds a key or a plain secret.
+        try {
+          const result = syncVault(a.config.dataDir, sshVaultTransport(target));
+          if (result === "pulled" || result === "conflict-resolved") a.vault.reload();
+          if (result !== "same") a.logger.info("vault_sync", { result });
+          if (result === "different-vault") a.logger.warn("vault_sync_different", { detail: "This device and the server made separate vaults; neither was changed. Keep one of them." });
+        } catch (e) {
+          a.logger.warn("vault_sync_failed", { detail: a.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) });
+        }
       };
       setTimeout(sync, 20_000).unref();
       setInterval(sync, 15 * 60_000).unref();
     }
+    setInterval(() => { try { a.vault.reload(); } catch { /* never in the way */ } }, 60_000).unref();
     hooks.onRunning?.(a);
     // It healed itself (ADR-0065): say so once.
     try {
