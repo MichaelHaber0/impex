@@ -30,7 +30,7 @@ without a test that proves the claim. MISSING: not in the code. BLOCKED: needs s
 | Several conversations run at once | Codex parallel tasks | PARTIAL → built here | per-session locks in `src/http/server.ts`; test `threads.test.ts` "two conversations run at the same time" |
 | Rename, search, archive, delete a conversation | Claude Code sessions, Codex task list | MISSING → built here | `threads.test.ts` |
 | Fork a conversation | Claude Code `--fork-session` | MISSING → built here | `threads.test.ts` |
-| Parent/child link for delegated work, result back to the parent | Claude Code subagents | PARTIAL | `delegate`/`team` return into the same task (`stage4b-agent.test.ts`); fork records `parent` (built here) |
+| Parent/child link for delegated work, result back to the parent | Claude Code subagents | VERIFIED | `delegate`/`team` return into the same task (`brain-upgrades.test.ts`); a goal runs as its own named thread under the conversation that started it and reports back (`goals.test.ts`, built here) |
 | New instructions while a task runs | Claude Code message queue during a turn | MISSING → built here | `steering.test.ts` |
 | Compaction of long conversations | Claude Code `/compact` | VERIFIED | `compressor.test.ts`, `orchestrator.test.ts` (ADR-0017) |
 | Resume an interrupted task after a restart | Codex task resume | PARTIAL → built here | before: recorded and reported only (`open-tasks.test.ts`); now resumed by itself when nothing it did changes anything: `resume.test.ts` |
@@ -74,7 +74,7 @@ without a test that proves the claim. MISSING: not in the code. BLOCKED: needs s
 
 | Capability | Reference | Status | Evidence |
 |---|---|---|---|
-| Sub-agents with own context, parallel specialists, checker | Claude Code subagents | VERIFIED | `delegate`/`team` (`stage4b-agent.test.ts`, ADR-0068) |
+| Sub-agents with own context, parallel specialists, checker | Claude Code subagents | VERIFIED | `delegate`/`team` (`brain-upgrades.test.ts`, ADR-0068) |
 | Parallel workers with file claims | Codex parallel tasks | VERIFIED at tool level | `workspace-tools.test.ts` G |
 | Long-term memory, project memory, lessons | Claude Code memory | VERIFIED | `memory.test.ts`, `learning.test.ts`, `experience.test.ts` |
 | Owner rules enforced in code | Claude Code permissions | VERIFIED | `directives.test.ts` (ADR-0090), Business OS policy engine |
@@ -92,6 +92,38 @@ without a test that proves the claim. MISSING: not in the code. BLOCKED: needs s
 | Cross-tenant isolation | Codex per-task containers | VERIFIED (workspaces); PARTIAL (core stores are one owner per data folder, by decision ADR-0094) | `workspace-tools.test.ts` J, `eval:reliability` G |
 | Structured logs, task records, usage | — | VERIFIED | `logger.test.ts`, `usage.test.ts` |
 | Planned / attempted / done / verified / failed / blocked kept apart | — | VERIFIED | `execution-evidence.test.ts` (task status from step records) |
+
+## The 22 acceptance tests of the spec
+
+Each is mapped to the test or evaluation that demonstrates it. "Scripted" means the models are `FakeProvider`
+scripts; tools, files, processes, HTTP and stores are real.
+
+| # | Acceptance test | Status | Evidence |
+|---|---|---|---|
+| 1 | Answer an ordinary question without launching execution | VERIFIED | `brain-guards.test.ts` (small talk: no tool list, fast lane) |
+| 2 | Build an application from a chat message | VERIFIED (scripted) | `eval:engineering` "build-a-word-count-module" |
+| 3 | Clone a repository and fix a real bug | PARTIAL | `install_repo` (`github-tools.test.ts`) and `eval:engineering` "repair-regression…" are separate; no single test clones and fixes |
+| 4 | Run tests and report verified results | VERIFIED | `run_checks`, code gate (`execution-evidence.test.ts`, `eval:engineering`) |
+| 5 | Create a separate thread for independent work | VERIFIED | `goals.test.ts` "a goal is its own named thread…" |
+| 6 | Run several assignments at once | VERIFIED | `threads.test.ts` "two conversations run at the same time" |
+| 7 | Delegate to several agents and consolidate | VERIFIED (scripted) | `brain-upgrades.test.ts` (`team`) |
+| 8 | Continue after the user disconnects | VERIFIED | `threads.test.ts` "closing the window while IMPEX works…" |
+| 9 | Recover an interrupted task after a restart | VERIFIED | `resume.test.ts` (read-only tasks carried on; others reported, never replayed: `open-tasks.test.ts`, `eval:reliability` restart 3/3) |
+| 10 | Resume a conversation with correct project context | VERIFIED | `sessions.test.ts`, `project-instructions.test.ts` |
+| 11 | Accept new instructions during execution | VERIFIED | `steering.test.ts` (7 tests) |
+| 12 | Create a branch and an authorized pull request | BLOCKED | branch and commit: `coding.test.ts` (`git`); a PR needs a GitHub token with write scope that is not configured |
+| 13 | Test a web application with browser tools | VERIFIED | `workspace-browser.test.ts` |
+| 14 | Generate and deliver working files | VERIFIED | `documents.test.ts`, `workspace-tools.test.ts` (DOCX/XLSX/PPTX/PDF validated) |
+| 15 | Create and reuse a validated skill | VERIFIED (scripted) | `brain-upgrades.test.ts` (`save_skill` asks, `use_skill`), `self-improve.test.ts` (outcomes) |
+| 16 | Execute a scheduled business workflow | VERIFIED (mocks) | `eval:business` (14 simulated days), `goals.test.ts` schedules |
+| 17 | Recover from an unavailable AI provider | VERIFIED | `router.test.ts`, `eval:reliability` C, `eval:engineering` "recover-from-provider-failure…" |
+| 18 | Cancel a running task and end its processes | VERIFIED | `processes.test.ts` (Stop, delete), `resume.test.ts` (Stop on a carried-on task) |
+| 19 | Prevent unauthorized external actions | VERIFIED | `autonomy.test.ts`, `eval:reliability` (injection 2/2), `hooks.test.ts` (block) |
+| 20 | Prevent cross-user leakage | VERIFIED for workspaces | `workspace-tools.test.ts` J, `eval:reliability` G; core stores are one owner per data folder (ADR-0094) |
+| 21 | Prevent uncontrolled resource use | VERIFIED | `workspace-sandbox.test.ts` limits, `processes.test.ts` limits, step, cost and time limits (`agent.test.ts` "cost limit stops the loop") |
+| 22 | Enforce budgets and the $0 rule | VERIFIED | `credit-policy.test.ts`, `eval:reliability` F |
+
+Test runs on this branch at the end: `npm test` 1403 tests, 1400 pass, 0 fail, 3 skipped (Windows-only or POSIX-only); `npm run typecheck` clean; `eval:reliability` 30/30; `eval:engineering` 5/5; `eval:business` all invariants over 14 days; `eval:sales` exit 0.
 
 ## What is not claimed
 
