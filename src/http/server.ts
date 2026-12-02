@@ -14,6 +14,7 @@
 //   GET  /v1/overview             goals, schedules, memory, skills, lessons, connections, recent tasks
 //   POST /v1/manage {kind, action, ...}   Michael's own changes from the window (cancel, delete, connect...)
 //   GET  /v1/models                the rotation and providers; POST /v1/models/key {provider, key}; POST /v1/models/refresh
+//   GET  /v1/machine (this machine's specs)   GET /v1/execution[?recheck=1] (both machines, advice, setting)
 //   GET  /v1/settings             POST /v1/settings {autonomy?, speakReplies?, ...}
 //   POST /v1/voice/transcribe     (audio body) -> { text }      POST /v1/voice/speak {text} -> audio
 // Binds to 127.0.0.1. Without `interactive: true` there is no approval channel: consequential actions are denied.
@@ -45,6 +46,7 @@ import { AUTONOMY_LEVELS } from "../governor.ts";
 import { serveSite } from "./sites.ts";
 import { createRemindersWidget } from "./reminders-widget.ts";
 import { ARTIFACT_PATH, readArtifact } from "../tools/builtin/artifacts.ts";
+import { executionReport } from "../execution/tools.ts";
 
 export interface HttpServer {
   port: number;
@@ -66,6 +68,8 @@ const body = z
     images: z.array(image).max(4).optional(),
     ultracode: z.boolean().optional(),
     deepcode: z.boolean().optional(),
+    /** A job handed over by the other IMPEX (cloud_do, ADR-0097): run as unattended, never as Michael's own message. */
+    relayed: z.literal("computer").optional(),
   })
   .strict();
 // The Scheduled panel's forms: the schedule_task tool's own inputs (it checks them), without triggers.
@@ -722,6 +726,18 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         const messages = s.messages.filter((m) => m.role !== "tool" && !m.internal && m.text.trim()).map((m) => ({ role: m.role, text: m.role === "user" && m.text.startsWith(STEER_PREFIX) ? m.text.slice(STEER_PREFIX.length) : m.text, ...(m.at ? { at: m.at } : {}) }));
         return send(res, 200, { id: s.id, messages, busy });
       }
+      // This machine's measured specs, for the other IMPEX (the server asks the PC through the bridge, ADR-0097).
+      if (route === "/v1/machine") {
+        if (!get) return send(res, 405, { error: "Use GET." });
+        return send(res, 200, app.machines.here());
+      }
+      // Where work runs: both machines, the advice and Michael's setting, for the Settings page (ADR-0097).
+      if (route === "/v1/execution") {
+        if (!get) return send(res, 405, { error: "Use GET; change the setting with POST /v1/settings {executionMode}." });
+        const seen = await app.machines.seen(url.searchParams.get("recheck") === "1");
+        const mode = app.settings.get().executionMode ?? "both";
+        return send(res, 200, { mode, here: app.machines.place(), machines: seen, report: executionReport(mode, app.machines.place(), seen) });
+      }
       if (route === "/v1/settings") {
         if (get) return send(res, 200, { settings: app.settings.get(), autonomy: app.autonomy(), levels: AUTONOMY_LEVELS });
         if (!post) return send(res, 405, { error: "Use GET or POST." });
@@ -961,6 +977,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         steerable.add(sessionId);
         return app.orchestrator.handle(session, seen?.length ? `${seen.join("\n")}\n\n${parsed.text}` : parsed.text, {
           signal: ac.signal,
+          ...(parsed.relayed ? { unattended: "a job handed over from Michael's computer" } : {}),
           ...(parsed.interactive ? { approve: approver(sessionId, ac.signal) } : {}),
           ...(parsed.images?.length ? { images: parsed.images } : {}),
           ...(parsed.spoken ? { spoken: true } : {}),

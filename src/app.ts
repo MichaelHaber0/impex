@@ -47,6 +47,9 @@ import { ultracodeTool } from "./brain/ultracode.ts";
 import { healthTool } from "./automations/health.ts";
 import { cloudflarePagesTool, sitesTools } from "./http/sites.ts";
 import { syncTarget } from "./cli/sync.ts";
+import { detectMachine, type Machine } from "./execution/machine.ts";
+import { placementRefusal, type ExecutionMode } from "./execution/placement.ts";
+import { executionTools, Machines, probeCloud, probePc, sshCloudRunner, EXECUTION_GROUP, EXECUTION_DESCRIPTION, type CloudRunner } from "./execution/tools.ts";
 import { createLogger, type Logger } from "./shared/logger.ts";
 import { createToolRegistry, type Risk, type Tool, type ToolRegistry } from "./tools/registry.ts";
 import { McpClient } from "./mcp/client.ts";
@@ -123,6 +126,8 @@ import type { CatalogEntry, ProviderAdapter, ProviderId } from "./models/types.t
 
 export interface App {
   config: Config;
+  /** This machine and the other one (computer and cloud server), as measured (ADR-0097). */
+  machines: Machines;
   orchestrator: Orchestrator;
   usage: UsageTracker;
   router: Router;
@@ -254,6 +259,9 @@ export interface AppOverrides {
   workspaceOutputs?: string;
   /** The workspace browser manager (tests point it at local pages). */
   workspaceBrowsers?: WorkspaceBrowsers;
+  /** Tests: how the computer reaches the cloud server's IMPEX (instead of SSH), and the machines it sees. */
+  cloudRunner?: CloudRunner;
+  machines?: Machines;
   adapters?: ProviderAdapter[];
   now?: () => number;
   stderr?: { write(s: string): unknown };
@@ -675,6 +683,31 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     name === "pc_do" && currentTaskOrigin()?.unattended
       ? "Michael's PC is not fenced from his business rules, so only a task he started himself may be sent there."
       : hiddenInput(input, folders, risk) : undefined;
+  // Where work runs (ADR-0097): Michael's computer (computer use) or the always-on cloud server, from measured specs and
+  // his setting. The setting is enforced before every tool call, whoever asks; "both" refuses nothing.
+  const executionMode = (): ExecutionMode => settings.get().executionMode ?? "both";
+  const onServerHere = Boolean(process.env.IMPEX_PUBLIC_URL?.trim());
+  const linkedServer = onServerHere ? undefined : syncTarget();
+  let cloudRunner = overrides.cloudRunner;
+  if (!cloudRunner && linkedServer) {
+    try { cloudRunner = sshCloudRunner(linkedServer); } catch (e) { logger.warn("cloud_link_unusable", { detail: (e as Error).message }); }
+  }
+  const pcLinkToken = onServerHere ? process.env.IMPEX_PC_TOKEN?.trim() : undefined;
+  let hereSeen: { m: Machine; at: number } | undefined;
+  const machines = overrides.machines ?? new Machines({
+    here: () => {
+      if (!hereSeen || now() - hereSeen.at > 30_000) hereSeen = { m: detectMachine({ dataDir: config.dataDir, pcControl: config.pcControl }), at: now() };
+      return hereSeen.m;
+    },
+    ...(cloudRunner ? { probeOther: probeCloud(cloudRunner) }
+      : pcLinkToken ? { probeOther: probePc({ token: pcLinkToken, port: BRIDGE_PORT, ...(overrides.fetch ? { fetch: overrides.fetch } : {}) }) } : {}),
+  });
+  const herePlace = machines.place();
+  const handoff = herePlace === "computer" ? (cloudRunner ? "cloud_do" as const : undefined) : (process.env.IMPEX_PC_TOKEN?.trim() ? "pc_do" as const : undefined);
+  const placed = (name: string, input: unknown, risk: Risk): string | undefined => {
+    const t = tools.get(name);
+    return placementRefusal({ name, group: t?.group, runsOnHost: t?.runsOnHost }, executionMode(), herePlace, handoff) ?? guard?.(name, input, risk);
+  };
   const baseShell = overrides.pcExec ?? hostExec(platform);
   // On the server IMPEX's own code changes only through edit_code and self_check, never a shell edit (as server_shell).
   const hostShell: PcExec = serverOn
@@ -847,7 +880,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     }),
     ...pc, ...code, ...selfEdit, ...(customTools?.tools ?? []), ...(overrides.extraTools ?? []),
     ...workspace, ...webTools,
-  ], { ...(guard ? { guard } : {}), hooks });
+    ...executionTools({ machines, mode: executionMode, ...(cloudRunner ? { cloud: cloudRunner } : {}) }),
+  ], { guard: placed, hooks });
+  tools.describeGroup(EXECUTION_GROUP, EXECUTION_DESCRIPTION);
   tools.describeGroup(WORKSPACE_GROUP, WORKSPACE_DESCRIPTION);
   tools.describeGroup(SANDBOX_BROWSER_GROUP, SANDBOX_BROWSER_DESCRIPTION);
   tools.describeGroup(CODE_GROUP, CODE_DESCRIPTION);
@@ -1169,7 +1204,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   });
 
   const app: App = {
-    config, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, workflows, vault, tools, modelPlan, grants,
+    config, machines, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, workflows, vault, tools, modelPlan, grants,
     get providers() { return registry.ids(); }, inbox, notifier, directives, businessOs, businessProviders, gate, prompts, lists, webPush, approvals, askMichael, settings, autonomy, voice, browser, connections, connectionSetup,
     mailAccounts, processes,
     get gmail() {
@@ -1380,7 +1415,9 @@ export async function connectMcp(app: App, configFile: string, opts: { timeoutMs
         }
         const client = await McpClient.connect(name, cfg, { timeoutMs: opts.timeoutMs ?? ("command" in cfg && cfg.command === "npx" ? 90_000 : 20_000) });
         app.onClose(() => client.close());
-        const tools = await mcpTools(name, client, cfg, (tool, why) => app.logger.warn("mcp_tool_skipped", { server: name, tool, reason: why }));
+        const listed = await mcpTools(name, client, cfg, (tool, why) => app.logger.warn("mcp_tool_skipped", { server: name, tool, reason: why }));
+        // A local server is a program on this machine: "where work runs" governs its tools (ADR-0097).
+        const tools = "command" in cfg ? listed.map((t) => ({ ...t, runsOnHost: true })) : listed;
         app.tools.add(tools);
         if (cfg.deferred && tools[0]?.group) app.tools.describeGroup(tools[0].group, cfg.deferred);
         status.connected.push({ name, tools: tools.length });
