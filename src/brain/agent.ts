@@ -241,7 +241,7 @@ const ACTION_REPEAT_LIMIT = 3; // the same action run this many times in a row i
 const PLAN_AFTER = 4; // tool steps allowed before a plan is asked for
 const progressText = (n: number) =>
   `[IMPEX progress check - automatic, not a message from Michael] You have made ${n} tool calls since your last plan update. ` +
-  "Call update_plan now with what you have learned, mark done steps with evidence, and take the next concrete action, or give your answer.";
+  "Call update_plan now with what you have learned, mark done steps with evidence, and take the next concrete action. Give your answer only when the plan's steps are done or you are blocked.";
 const PLAN_FIRST = "[IMPEX progress check - automatic, not a message from Michael] This task has taken several steps without a plan. Call update_plan first with the steps left, then continue.";
 
 function badArgs(input: unknown): string | undefined {
@@ -413,6 +413,11 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
   let sincePlan = 0; // tool steps since the last accepted plan update
   let window = 0; // tool steps since the last progress check
   let windowChanged = false;
+  // Reads in the window that brought something new: a call not made before whose answer is not one already seen.
+  // Research that only reads is progress while it keeps learning (bug B-09: three research tasks were stopped
+  // as "stalled" at 39-51 steps); repeats, failures and the same answer again are the circles the guard is for.
+  let windowFresh = 0;
+  const seenAnswers = new Set<string>();
   let checks = 0; // progress checks sent without a plan change since
   let askedForPlan = false;
   let planGated = false;
@@ -742,6 +747,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
             sincePlan = 0;
             window = 0;
             windowChanged = false;
+            windowFresh = 0;
             checks = 0;
           }
           opts.logger.info("plan_update", { ok: u.ok, steps: u.ok ? u.plan.steps.length : undefined });
@@ -855,8 +861,12 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
             succeeded.clear(); // reading again after a change (a file just edited, tests after a fix) is not a repeat
           } else {
             const first = succeeded.get(signature);
-            if (first === undefined) succeeded.set(signature, record.steps.length);
-            else result = { ...result, text: `${result.text}\n[You already ran this exact call at step ${first}. Note what you need from it in update_plan before reading more.]` };
+            if (first === undefined) {
+              succeeded.set(signature, record.steps.length);
+              const answer = result.text.trim().slice(0, 4000);
+              if (answer && !seenAnswers.has(answer)) windowFresh += 1;
+              seenAnswers.add(answer);
+            } else result = { ...result, text: `${result.text}\n[You already ran this exact call at step ${first}. Note what you need from it in update_plan before reading more.]` };
           }
         }
         const untrusted = ran && tool?.untrustedOutput && valid.ok && (tool.untrustedFor ? safeBool(() => tool.untrustedFor!(valid.input)) : true) && !(tool.trustedResult && !result.isError && !safeBool(() => !tool.trustedResult!(result.text)));
@@ -869,9 +879,10 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         opts.onStep?.(step);
         newMessages.push({ role: "tool", text: result.text, toolCallId: call.id, untrusted: Boolean(untrusted), ...(result.isError ? { isError: true } : {}), ...(ran && tool?.noReplay ? { actionAttempted: true } : {}), ...(result.images?.length ? { images: result.images } : {}) });
       }
-      // Progress guard: a run of calls that changes nothing and never updates the plan is going in circles.
+      // Progress guard: a run of calls that changes nothing, learns little and never updates the plan is going in
+      // circles. At least half the window bringing new information counts as progress (B-09).
       if (window >= CHECK_EVERY) {
-        if (!windowChanged) {
+        if (!windowChanged && windowFresh * 2 < window) {
           if (checks >= MAX_CHECKS) {
             stalled = `progress guard (${sincePlan} tool calls without a plan update)`;
             opts.logger.warn("task_stalled", { taskId: record.id, steps: record.steps.length, checks });
@@ -882,6 +893,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         }
         window = 0;
         windowChanged = false;
+        windowFresh = 0;
       } else if (!plan && !askedForPlan && sincePlan >= PLAN_AFTER) {
         askedForPlan = true;
         newMessages.push({ role: "user", text: PLAN_FIRST, internal: true });
