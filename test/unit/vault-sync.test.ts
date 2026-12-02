@@ -288,3 +288,47 @@ test("a sealer that distrusts its file keeps the vault locked", () => {
   v.remember();
   assert.equal(createSecretVault(file, { seal: distrust }).unlockRemembered(), undefined);
 });
+
+test("review F-3: an open vault never writes over a file another writer replaced (the server's open vault after a push)", () => {
+  const dir = tmp();
+  const file = path.join(dir, "vault.json");
+  const server = createSecretVault(file);
+  server.create(PASS);
+  server.put("brevo", "b-1");
+  // The PC's copy of the same vault gets a new secret, and its file is pushed over the server's (what syncVault does).
+  const pcDir = tmp();
+  fs.copyFileSync(file, path.join(pcDir, "vault.json"));
+  const pc = createSecretVault(path.join(pcDir, "vault.json"));
+  pc.unlock(PASS);
+  pc.put("gmail:saunders", "refresh-token");
+  fs.copyFileSync(path.join(pcDir, "vault.json"), file);
+  // Before the server's next reload, something on the server saves a secret of its own.
+  server.put("telegram", "t-1");
+  const check = createSecretVault(file);
+  check.unlock(PASS);
+  assert.deepEqual(check.list(), ["brevo", "gmail:saunders", "telegram"], "the pushed secret survived the server's own save");
+  assert.equal(server.get("gmail:saunders"), "refresh-token", "and the server's open vault sees it");
+  // Removing works from the file too.
+  fs.copyFileSync(path.join(pcDir, "vault.json"), file);
+  assert.equal(server.remove("gmail:saunders"), true);
+  const again = createSecretVault(file);
+  again.unlock(PASS);
+  assert.deepEqual(again.list(), ["brevo"], "removed from the replaced file; the server's earlier telegram save was in the older file the PC never had");
+});
+
+test("review F-3: a file replaced under another passphrase is never overwritten; the vault locks and asks again", () => {
+  const dir = tmp();
+  const file = path.join(dir, "vault.json");
+  const v = createSecretVault(file);
+  v.create(PASS);
+  v.put("alpha", "1");
+  const otherDir = tmp();
+  const other = createSecretVault(path.join(otherDir, "vault.json"));
+  other.create("another passphrase entirely");
+  other.put("beta", "2");
+  fs.copyFileSync(path.join(otherDir, "vault.json"), file);
+  const before = fs.readFileSync(file, "utf8");
+  assert.throws(() => v.put("gamma", "3"), /another passphrase/);
+  assert.equal(v.state(), "locked");
+  assert.equal(fs.readFileSync(file, "utf8"), before, "nothing was written");
+});

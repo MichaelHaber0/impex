@@ -63,6 +63,9 @@ export function createSecretVault(file: string, options: VaultOptions = {}): Sec
   const notifyOpened = () => { for (const l of listeners) { try { l(); } catch { /* a listener never blocks the vault */ } } };
   // The highest save count this process has seen: a file rewritten by older code (no count) never makes it go backwards.
   let lastRev = 0;
+  // The version of the file this process last read or wrote (its nonce). Another writer (a sync, the other device's
+  // push) changes it; a save then starts from the file, not from what is held in memory (review F-3, 2026-12-02).
+  let known: string | undefined;
 
   const state = (): "uninitialized" | "locked" | "unlocked" => key ? "unlocked" : fs.existsSync(vaultPath) ? "locked" : "uninitialized";
   const save = () => {
@@ -76,6 +79,7 @@ export function createSecretVault(file: string, options: VaultOptions = {}): Sec
     const tmp = `${vaultPath}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(data), { encoding: "utf8", mode: 0o600 });
     renameRetry(tmp, vaultPath);
+    known = data.nonce;
     try { fs.chmodSync(vaultPath, 0o600); } catch { /* Windows ACLs apply instead of Unix modes. */ }
   };
   /** Try a key on the vault file: opens it and returns the number of secrets, or undefined when the key is wrong. */
@@ -85,6 +89,7 @@ export function createSecretVault(file: string, options: VaultOptions = {}): Sec
       decipher.setAuthTag(Buffer.from(data.tag, "base64"));
       entries = validEntries(JSON.parse(Buffer.concat([decipher.update(Buffer.from(data.ciphertext, "base64")), decipher.final()]).toString("utf8")));
       key = candidate;
+      known = data.nonce;
       lastRev = Math.max(lastRev, data.rev ?? 0);
       return Object.keys(entries).length;
     } catch {
@@ -93,6 +98,18 @@ export function createSecretVault(file: string, options: VaultOptions = {}): Sec
     }
   };
   const requireUnlocked = () => { if (!key) throw new Error("Unlock the vault first with /vault unlock."); };
+  /** Before a change: when another writer replaced the file since this process last saw it, start from that file. */
+  const fresh = () => {
+    let data: VaultFile;
+    try { data = JSON.parse(fs.readFileSync(vaultPath, "utf8")) as VaultFile; } catch { return; } // unreadable: save() reports it
+    if (!data.nonce || data.nonce === known) return;
+    const old = key!;
+    if (open(Buffer.from(old), data) === undefined) {
+      old.fill(0); key = undefined; entries = {};
+      throw new Error("The vault file was replaced with one under another passphrase. Unlock it again; nothing was changed.");
+    }
+    old.fill(0);
+  };
 
   return {
     state,
@@ -112,6 +129,7 @@ export function createSecretVault(file: string, options: VaultOptions = {}): Sec
         const tmp = `${vaultPath}.tmp`;
         fs.writeFileSync(tmp, JSON.stringify(data), { encoding: "utf8", mode: 0o600 });
         renameRetry(tmp, vaultPath);
+        known = data.nonce;
       } catch (error) {
         key.fill(0);
         key = undefined;
@@ -190,12 +208,14 @@ export function createSecretVault(file: string, options: VaultOptions = {}): Sec
       const id = name.trim().toLowerCase();
       if (!NAME.test(id)) throw new Error("Use a 2-80 character secret name with letters, numbers, . _ : @ or -.");
       if (!value || value.length > 10_000) throw new Error("A secret must contain 1-10,000 characters.");
+      fresh();
       entries[id] = value;
       save();
     },
     remove(name) {
       requireUnlocked();
       const id = name.trim().toLowerCase();
+      fresh();
       if (!(id in entries)) return false;
       delete entries[id];
       save();
