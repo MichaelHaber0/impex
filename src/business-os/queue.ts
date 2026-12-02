@@ -47,12 +47,19 @@ export class JobQueue {
   private readonly db: BusinessDb;
   constructor(db: BusinessDb) { this.db = db; }
 
-  /** Adds a job. With a key, a second enqueue of the same key returns the existing job (idempotent). */
+  /** Adds a job. With a key, a second enqueue of the same key returns the existing job (idempotent), unless a stop
+   *  cancelled that one: then it is due again. */
   enqueue(kind: string, payload: Record<string, unknown>, o: { now: number; runAt?: number; key?: string; maxAttempts?: number }): { job: Job; created: boolean } {
     return this.db.transaction(() => {
       if (o.key) {
         const found = this.db.sql.prepare("SELECT * FROM jobs WHERE key = ?").get(o.key);
-        if (found) return { job: toJob(found), created: false };
+        if (found && String(found.status) !== "cancelled") return { job: toJob(found), created: false };
+        if (found) {
+          // Cancelled by a stop that is over now: due again. Anything it already sent is a once-only action.
+          this.db.sql.prepare("UPDATE jobs SET status = 'queued', run_at = ?, attempts = 0, last_error = NULL, updated_at = ? WHERE id = ?").run(o.runAt ?? o.now, o.now, String(found.id));
+          this.db.audit(o.now, "job_requeued", kind, { id: String(found.id), key: o.key });
+          return { job: this.get(String(found.id))!, created: true };
+        }
       }
       const id = newId("job");
       this.db.sql.prepare("INSERT INTO jobs (id, kind, key, payload, run_at, status, attempts, max_attempts, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'queued', 0, ?, ?, ?)")

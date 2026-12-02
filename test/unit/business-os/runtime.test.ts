@@ -123,8 +123,11 @@ test("runtime: the emergency stop cancels what is queued and nothing runs until 
   assert.equal((await rt.tick(T0 + HOUR)).ran, 0);
   assert.equal(w.mock.sent.length, 0);
   w.os.stop.resume({ owner: OWNER });
-  await rt.tick(T0 + DAY);
+  // The same day: what the stop cancelled is queued again, not lost until tomorrow.
+  await rt.tick(T0 + 2 * HOUR);
   assert.equal(w.mock.sent.length, 1);
+  await rt.tick(T0 + 3 * HOUR);
+  assert.equal(w.mock.sent.length, 1, "and still only once");
 });
 
 test("runtime: a business that is not switched on gets no jobs", async () => {
