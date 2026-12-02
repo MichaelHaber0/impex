@@ -207,7 +207,7 @@ test("billing error (402) rests Claude (credit can be topped up) and falls back"
   const { router } = setup({ anthropic: [{ fail: { status: 402 } }], groq: [{ reply: "g" }] });
   const r = await router.complete(req());
   assert.equal(r.provider, "groq");
-  assert.equal(router.providerStatus().anthropic, "cooling");
+  assert.equal(router.providerStatus().anthropic, "no_credit");
 });
 
 test("a bookkeeping failure after a successful call does not discard the reply", async () => {

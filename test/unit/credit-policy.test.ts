@@ -79,7 +79,7 @@ test("Claude out of credit: Groq answers now, and Claude is tried again six hour
   const first = await router.complete(req());
   assert.equal(first.provider, "groq");
   assert.equal(first.attempts[0]?.errorKind, "BILLING");
-  assert.equal(router.providerStatus().anthropic, "cooling");
+  assert.equal(router.providerStatus().anthropic, "no_credit");
   assert.equal((await router.complete(req())).text, "g2");
   assert.equal(anthropic?.calls.length, 1);
   clock.t += 31 * 60_000;

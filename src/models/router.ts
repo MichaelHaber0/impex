@@ -10,7 +10,8 @@ import { SLIM_BELOW, slimTools } from "./providers/fit.ts";
 import type { Effort } from "../config/index.ts";
 import type { Attempt, CatalogEntry, ChatMessage, ModelRequest, ModelResponse, ProviderId } from "./types.ts";
 
-export type ProviderHealth = "ok" | "disabled" | "cooling";
+/** no_credit: a paid provider held as out of credit (audit B-19); the free models keep answering. */
+export type ProviderHealth = "ok" | "disabled" | "cooling" | "no_credit";
 
 /** One model of the rotation, as it stands right now. */
 export interface ModelState {
@@ -689,12 +690,12 @@ export function createRouter(opts: RouterOptions): Router {
     const seen: Partial<Record<ProviderId, ProviderHealth[]>> = {};
     for (const c of listCandidates()) {
       if (!opts.registry.has(c.provider)) continue;
-      (seen[c.provider] ??= []).push(offWhy(c) ? "disabled" : cool(c).until > now() ? "cooling" : "ok");
+      (seen[c.provider] ??= []).push(offWhy(c) ? "disabled" : broke(c) ? "no_credit" : cool(c).until > now() ? "cooling" : "ok");
     }
     // A provider is cooling only while every one of its models is, and off only when all of them are.
     const out: Partial<Record<ProviderId, ProviderHealth>> = {};
     for (const [id, list] of Object.entries(seen) as Array<[ProviderId, ProviderHealth[]]>) {
-      out[id] = list.includes("ok") ? "ok" : list.includes("cooling") ? "cooling" : "disabled";
+      out[id] = list.includes("ok") ? "ok" : list.includes("no_credit") ? "no_credit" : list.includes("cooling") ? "cooling" : "disabled";
     }
     return out;
   }
