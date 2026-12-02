@@ -28,6 +28,7 @@ export interface WorkspaceToolOptions {
 
 const id = z.string().regex(/^w-[a-z0-9]{12}$/).describe("The workspace id from workspace_open.");
 const rel = z.string().min(1).max(400).describe("A path inside the workspace, e.g. site/index.html.");
+const worker = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,31}$/).optional().describe("Your worker name when several workers share this workspace (from workspace_claim).");
 const tail = (s: string, n: number) => (s.length > n ? `[…${s.length - n} earlier characters]\n${s.slice(-n)}` : s);
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "workspace";
 
@@ -139,43 +140,44 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
     },
   };
 
-  const write: Tool<{ workspace: string; path: string; content: string }> = {
+  const by = (w: string | undefined) => (w ? { worker: w } : {});
+  const write: Tool<{ workspace: string; path: string; content: string; worker?: string | undefined }> = {
     name: "workspace_write",
     description: "Create or replace a whole text file in a workspace (source code, HTML, CSS, JSON, Markdown, data). Folders are made as needed.",
     risk: "reversible",
     contained: true,
     group: WORKSPACE_GROUP,
-    input: z.object({ workspace: id, path: rel, content: z.string().max(1_000_000) }).strict(),
+    input: z.object({ workspace: id, path: rel, content: z.string().max(1_000_000), worker }).strict(),
     async run(i) {
-      const r = get(i.workspace).write(i.path, i.content);
+      const r = get(i.workspace).write(i.path, i.content, by(i.worker));
       return `${r.created ? "Created" : "Replaced"} ${r.path} (${r.bytes} bytes).`;
     },
   };
 
-  const edit: Tool<{ workspace: string; path: string; find: string; replace: string; all?: boolean | undefined }> = {
+  const edit: Tool<{ workspace: string; path: string; find: string; replace: string; all?: boolean | undefined; worker?: string | undefined }> = {
     name: "workspace_edit",
     description: "Change a workspace file by exact replacement: `find` must occur exactly once (give enough surrounding text) unless `all` is set.",
     risk: "reversible",
     contained: true,
     group: WORKSPACE_GROUP,
-    input: z.object({ workspace: id, path: rel, find: z.string().min(1).max(100_000), replace: z.string().max(200_000), all: z.boolean().optional() }).strict(),
+    input: z.object({ workspace: id, path: rel, find: z.string().min(1).max(100_000), replace: z.string().max(200_000), all: z.boolean().optional(), worker }).strict(),
     async run(i) {
-      const r = get(i.workspace).edit(i.path, i.find, i.replace, { all: i.all ?? false });
+      const r = get(i.workspace).edit(i.path, i.find, i.replace, { all: i.all ?? false, ...by(i.worker) });
       return `Edited ${r.path}: ${r.replaced} replacement${r.replaced === 1 ? "" : "s"}.`;
     },
   };
 
-  const remove: Tool<{ workspace: string; path: string; to?: string | undefined }> = {
+  const remove: Tool<{ workspace: string; path: string; to?: string | undefined; worker?: string | undefined }> = {
     name: "workspace_move",
     description: "Move or rename a workspace file (give `to`), or delete it (leave `to` out). A checkpoint can bring it back.",
     risk: "reversible",
     contained: true,
     group: WORKSPACE_GROUP,
-    input: z.object({ workspace: id, path: rel, to: rel.optional() }).strict(),
+    input: z.object({ workspace: id, path: rel, to: rel.optional(), worker }).strict(),
     async run(i) {
       const ws = get(i.workspace);
-      if (i.to) { ws.move(i.path, i.to); return `Moved ${cleanRelative(i.path)} to ${cleanRelative(i.to)}.`; }
-      ws.remove(i.path);
+      if (i.to) { ws.move(i.path, i.to, by(i.worker)); return `Moved ${cleanRelative(i.path)} to ${cleanRelative(i.to)}.`; }
+      ws.remove(i.path, by(i.worker));
       return `Deleted ${cleanRelative(i.path)}.`;
     },
   };
@@ -368,5 +370,21 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
     async run() { return registry.report() || "No backends registered."; },
   };
 
-  return [open, files, read, write, edit, remove, run, make, extract, deliver, progress, checkpoint, status];
+  const claim: Tool<{ workspace: string; worker: string; paths?: string[] | undefined; release?: boolean | undefined }> = {
+    name: "workspace_claim",
+    description: "For several workers on one workspace: claim the files you will write (others cannot write them until you release), or release all your claims when done. Pass the same worker name to workspace_write, workspace_edit and workspace_move.",
+    risk: "reversible",
+    contained: true,
+    group: WORKSPACE_GROUP,
+    input: z.object({ workspace: id, worker: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,31}$/), paths: z.array(rel).max(200).optional(), release: z.boolean().optional() }).strict(),
+    async run(i) {
+      const ws = get(i.workspace);
+      if (i.release) { ws.release(i.worker); return `Released every claim of ${i.worker}.`; }
+      if (!i.paths?.length) throw new Error("Give the paths to claim, or release: true.");
+      ws.claim(i.worker, i.paths);
+      return `${i.worker} claimed ${i.paths.map(cleanRelative).join(", ")}.`;
+    },
+  };
+
+  return [open, files, read, write, edit, remove, run, make, extract, deliver, progress, checkpoint, status, claim];
 }

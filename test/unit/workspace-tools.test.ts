@@ -213,3 +213,51 @@ test("capabilities include each connection with its real state, read fresh every
     assert.match(typeof after === "string" ? after : after.text, /connector:notion \(connector, free\): available\. connected; a real request succeeded/);
   } finally { app.close(); }
 });
+
+test("Test G: parallel workers on one workspace: each writes only what it claimed, runs queue per tenant, the lead merges", { timeout: 120_000 }, async () => {
+  const k = kit();
+  const ws = idIn((await k.call("workspace_open", { title: "Shop app", objective: "UI and API built by two workers" })).text);
+  await k.call("workspace_write", { workspace: ws, path: "package.json", content: '{"type":"module"}' });
+  await k.call("workspace_claim", { workspace: ws, worker: "ui", paths: ["ui.mjs", "ui.test.mjs"] });
+  await k.call("workspace_claim", { workspace: ws, worker: "api", paths: ["api.mjs", "api.test.mjs"] });
+  await assert.rejects(k.call("workspace_claim", { workspace: ws, worker: "api", paths: ["ui.mjs"] }), /Already claimed by another worker: ui\.mjs/);
+  const worker = async (name: string, other: string) => {
+    await k.call("workspace_write", { workspace: ws, worker: name, path: `${name}.mjs`, content: `export const ${name} = () => "${name} ok";\n` });
+    await k.call("workspace_write", { workspace: ws, worker: name, path: `${name}.test.mjs`, content: `import test from "node:test"; import assert from "node:assert/strict"; import { ${name} } from "./${name}.mjs";\ntest("${name}", () => assert.equal(${name}(), "${name} ok"));\n` });
+    await assert.rejects(k.call("workspace_write", { workspace: ws, worker: name, path: `${other}.mjs`, content: "clobbered" }), /claimed by worker/);
+    return k.call("workspace_run", { workspace: ws, kind: "test", files: [`${name}.test.mjs`] });
+  };
+  const started = Date.now();
+  const [ui, api] = await Promise.all([worker("ui", "api"), worker("api", "ui")]);
+  assert.match(ui.text, /1\/1 tests pass|pass 1/);
+  assert.match(api.text, /1\/1 tests pass|pass 1/);
+  await assert.rejects(k.call("workspace_write", { workspace: ws, path: "ui.mjs", content: "lead before release" }), /claimed by worker ui/, "even the lead waits for the release");
+  await k.call("workspace_claim", { workspace: ws, worker: "ui", release: true });
+  await k.call("workspace_claim", { workspace: ws, worker: "api", release: true });
+  await k.call("workspace_write", { workspace: ws, path: "index.mjs", content: 'export { ui } from "./ui.mjs"; export { api } from "./api.mjs";\n' });
+  const all = await k.call("workspace_run", { workspace: ws, kind: "test" });
+  assert.match(all.text, /2\/2 tests pass|pass 2/);
+  assert.ok(Date.now() - started < 110_000);
+});
+
+test("Test L (workspace side): a simulated wholesale-outreach workflow produces a lead list and drafts; nothing is sent", async () => {
+  const k = kit();
+  const ws = idIn((await k.call("workspace_open", { title: "Saunders outreach (simulation)", objective: "Lead list and outreach drafts from mock store data; no real sends" })).text);
+  const stores = [["Corner Deli (fictional)", "Springfield", "deli", 4.6], ["Green Grocer (fictional)", "Shelbyville", "grocery", 4.2], ["Bakehouse (fictional)", "Springfield", "bakery", 4.8]];
+  await k.call("workspace_make", { workspace: ws, path: "leads.xlsx", table: { columns: ["Store", "City", "Type", "Rating"], rows: stores } });
+  await k.call("workspace_make", { workspace: ws, path: "leads.csv", table: { columns: ["Store", "City", "Type", "Rating"], rows: [...stores, ["=HYPERLINK(\"http://evil\")", "x", "y", 1]] } });
+  const csv = fs.readFileSync(path.join(k.root, "owner", ws, "files", "leads.csv"), "utf8");
+  assert.ok(csv.includes("'=HYPERLINK"), "a formula from data is neutralised in the CSV");
+  await k.call("workspace_make", { workspace: ws, path: "outreach-drafts.docx", title: "Outreach drafts", markdown: stores.map(([s]) => `## ${s}\n\nHello, we supply fresh baked goods wholesale. Could we send you samples?\n`).join("\n") });
+  for (const f of ["leads.xlsx", "outreach-drafts.docx"]) assert.match((await k.call("workspace_deliver", { workspace: ws, path: f })).text, /\/v1\/artifacts\//);
+  assert.ok(k.tools.every((t) => t.risk !== "consequential"), "no workspace tool can send, pay or post");
+  const { testApp } = await import("./helpers.ts");
+  const { app } = testApp({}, {}, { workspaceOutputs: tmp() });
+  try {
+    const send = app.tools.get("email_send");
+    if (send) {
+      assert.equal(send.risk, "consequential");
+      assert.equal(checkTool(send, new Set(["email_send"]), { input: { to: "buyer@example.com", subject: "x", body: "y" }, autonomy: "ask" }).decision, "ask", "a real send always asks at the default autonomy");
+    }
+  } finally { app.close(); }
+});
