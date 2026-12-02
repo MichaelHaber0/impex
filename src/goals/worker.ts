@@ -68,7 +68,11 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
   const tell = (title: string, text: string, session?: string) =>
     app.notifier.notify(text, { title, kind: "result", ...(session ? { session } : {}) }).then(() => {}, () => {});
   const session = (goal.sessionId && app.sessions.load(goal.sessionId)) || app.orchestrator.createSession();
-  if (session.id !== goal.sessionId) app.goals.update(goal.id, { sessionId: session.id });
+  const fresh = session.id !== goal.sessionId;
+  if (fresh) app.goals.update(goal.id, { sessionId: session.id });
+  // The goal is its own thread in the list, named for it and shown under the conversation it came from (ADR-0095).
+  // Named once the conversation has been saved: an empty one is never written.
+  const name = () => { if (fresh) app.sessions.link(session.id, { title: `Goal: ${goal.title}`, ...(goal.parentSession ? { parent: goal.parentSession } : {}) }); };
   app.logger.info("goal_round", { goal: goal.id, round: goal.rounds + 1 });
   let reply: Reply;
   try {
@@ -77,7 +81,9 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
       unattended: "a background goal",
       ...(opts.approve ? { approve: (req: ApprovalRequest) => opts.approve!(goal, req, session.id) } : {}),
     });
+    name();
   } catch (e) {
+    name();
     if (opts.signal.aborted) return; // shutting down: the goal simply resumes next time
     // Every model is at its limit: not the goal's failure. It goes on when the first model is free again (ADR-0028).
     if (e instanceof ModelError && e.kind === "ALL_PROVIDERS_FAILED" && e.retryAfterMs !== undefined) {

@@ -18,6 +18,8 @@ export interface Goal {
   updatedAt: string;
   /** The goal's own conversation: every work session continues it. */
   sessionId?: string;
+  /** The conversation the goal was started from: its thread is shown as a child of it (ADR-0095). */
+  parentSession?: string;
   /** Work sessions done so far, and the most allowed. */
   rounds: number;
   maxRounds: number;
@@ -32,7 +34,7 @@ export interface Goal {
 }
 
 export interface GoalStore {
-  add(g: { title: string; objective: string; maxRounds: number }): Goal;
+  add(g: { title: string; objective: string; maxRounds: number; parentSession?: string }): Goal;
   list(): Goal[];
   get(id: string): Goal | undefined;
   /** Active goals whose next session is due, oldest first. */
@@ -70,10 +72,11 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
     renameRetry(tmp, file);
   };
   return {
-    add({ title, objective, maxRounds }) {
+    add({ title, objective, maxRounds, parentSession }) {
       const goal: Goal = {
         id: `g_${randomBytes(4).toString("hex")}`, title: title.trim(), objective: objective.trim(), status: "active",
         createdAt: stamp(), updatedAt: stamp(), rounds: 0, maxRounds, costUsd: 0, notes: "", nextRunAt: stamp(), errors: 0,
+        ...(parentSession ? { parentSession } : {}),
       };
       goals.push(goal);
       persist();

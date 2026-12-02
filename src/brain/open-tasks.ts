@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { StepRecord, TaskRecord } from "./agent.ts";
 
-interface StartLine { t: "start"; id: string; sessionId: string; objective: string; startedAt: string; pid: number }
+interface StartLine { t: "start"; id: string; sessionId: string; objective: string; startedAt: string; pid: number; unattended?: string }
 interface StepLine { t: "step"; id: string; tool: string; ok: boolean; denied?: boolean }
 interface EndLine { t: "end"; id: string }
 /** An action that must not run twice is about to start (ADR-0094); its step line follows when it returns. */
@@ -37,12 +37,12 @@ export interface OpenTask {
 }
 
 /** Note that a task has started. `objective` must already be redacted. */
-export function beginOpenTask(tasksFile: string, task: { id: string; sessionId: string; objective: string; startedAt: string }): OpenTask {
+export function beginOpenTask(tasksFile: string, task: { id: string; sessionId: string; objective: string; startedAt: string; unattended?: string }): OpenTask {
   const file = openTasksFile(tasksFile);
   let mine = openHere.get(file);
   if (!mine) openHere.set(file, (mine = new Set()));
   mine.add(task.id);
-  append(file, { t: "start", id: task.id, sessionId: task.sessionId, objective: task.objective.slice(0, 2000), startedAt: task.startedAt, pid: process.pid });
+  append(file, { t: "start", id: task.id, sessionId: task.sessionId, objective: task.objective.slice(0, 2000), startedAt: task.startedAt, pid: process.pid, ...(task.unattended ? { unattended: task.unattended } : {}) });
   let ended = false;
   return {
     step(step) {
@@ -94,7 +94,7 @@ export function recoverInterrupted(tasksFile: string, o: { now?: () => number; r
   const endedAt = new Date((o.now ?? Date.now)()).toISOString();
   const redact = o.redact ?? ((s: string) => s);
   const records = cut.map(({ start, steps, running }): TaskRecord => ({
-    id: start.id, sessionId: start.sessionId, objective: start.objective, status: "interrupted",
+    id: start.id, sessionId: start.sessionId, objective: start.objective, status: "interrupted", ...(start.unattended ? { unattended: start.unattended } : {}),
     startedAt: start.startedAt, endedAt, modelCalls: 0, tokens: { input: 0, output: 0 }, costUsd: 0,
     steps: [
       ...steps.map((s) => ({ tool: s.tool, input: {}, ok: s.ok, ...(s.denied ? { denied: true } : {}), output: "", latencyMs: 0 })),

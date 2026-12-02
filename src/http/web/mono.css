@@ -523,3 +523,20 @@ kbd { border: 1px solid var(--line) !important; background: #141414 !important; 
   button:not(:disabled):active { transform: none !important; }
 }
 }
+
+/* Conversations as threads (ADR-0095): search, archived view, and the row menu. */
+.chat-tools { display: flex; gap: 6px; padding: 2px 8px 6px; }
+.chat-search { flex: 1; min-width: 0; height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: var(--text); font: inherit; font-size: 13px; }
+.chat-search:focus { outline: none; border-color: var(--line-2); }
+.chat-archived { height: 30px; padding: 0 9px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: var(--dim); font: inherit; font-size: 12px; cursor: pointer; }
+.chat-archived[aria-pressed="true"] { background: var(--raised); color: var(--text); border-color: var(--line-2); }
+.chat-row .chat-more { flex: none; width: 26px; height: 26px; margin-right: 4px; border: 0; border-radius: 6px; background: transparent; color: var(--dim); cursor: pointer; opacity: 0; pointer-events: none; }
+.chat-row:is(:hover, :focus-within) .chat-more { opacity: 1; pointer-events: auto; }
+.chat-row .chat-more:hover { color: var(--text); background: var(--raised); }
+.chat-menu { position: fixed; z-index: 1000; min-width: 160px; padding: 4px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--raised); box-shadow: 0 10px 30px rgba(0,0,0,.35); display: flex; flex-direction: column; }
+.chat-menu-item { text-align: left; padding: 8px 10px; border: 0; border-radius: 7px; background: transparent; color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+.chat-menu-item:is(:hover, :focus) { background: var(--line); outline: none; }
+@media (hover: none) { .chat-row .chat-more { opacity: 1; pointer-events: auto; width: 44px; height: 44px; } }
+.chat-row .chat-more { position: absolute; inset-block: 0; inset-inline-end: 3px; margin: auto 0; }
+.chat-row .chat-side { inset-inline-end: 31px !important; }
+@media (hover: none) { .chat-row .chat-side { inset-inline-end: 47px !important; } }

@@ -23,6 +23,8 @@ import { SERVICE_RESTART_CODE, cleanEnv, installHelper, relaunchNote, restartMod
 import { createGuard } from "../self/guard.ts";
 import { wirePet } from "../pet/index.ts";
 import { describeInterrupted, recoverInterrupted } from "../brain/open-tasks.ts";
+import type { TaskRecord } from "../brain/agent.ts";
+import { resumeInterrupted, splitResumable } from "./resume.ts";
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export type InterfaceName = "telegram" | "email" | "http";
@@ -294,12 +296,16 @@ export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (
       a.notifier.addChannel(desktopChannel({ logger: a.logger, windowOpen: () => a.windowOpen(), speak: () => a.settings.get().speakNotifications === true }));
     }
     for (const w of config.warnings) warn(w);
-    // Tasks the last run was cut off in (B-10): recorded as interrupted and told, never run again.
+    // Tasks the last run was cut off in (B-10): recorded as interrupted. One that only looked is carried on once the
+    // tools are connected (ADR-0095); one that may have changed something is told, never run again.
+    let resumeLater: TaskRecord[] = [];
     try {
       const cut = recoverInterrupted(path.join(config.dataDir, "tasks.jsonl"), { redact: (t) => a.logger.redact(t) });
       if (cut.length) {
         a.logger.warn("tasks_interrupted", { count: cut.length, ids: cut.map((r) => r.id).slice(0, 10) });
-        void a.notifier.notify(describeInterrupted(cut, (tool) => (a.tools.get(tool)?.risk ?? "consequential") !== "read_only"), { title: "IMPEX: a task was cut off by a restart", kind: "message" }).catch(() => {});
+        const { resume, report } = splitResumable(cut, a.tools);
+        resumeLater = resume;
+        if (report.length) void a.notifier.notify(describeInterrupted(report, (tool) => (a.tools.get(tool)?.risk ?? "consequential") !== "read_only"), { title: "IMPEX: a task was cut off by a restart", kind: "message" }).catch(() => {});
       }
     } catch { /* never in the way of starting */ }
     const all = await collectParts(a, ac.signal, warn);
@@ -334,6 +340,8 @@ export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (
       onError: (name, e) => warn(`${name} stopped: ${a.logger.redact(e instanceof Error ? e.message : String(e))}`),
     });
     console.error(`IMPEX is running: ${running.join("; ")}.${autonomyNote(a)} Ctrl+C to stop.`);
+    // Once the window is up, so a carried-on task takes its turn there, shows as busy and can be stopped (ADR-0095).
+    if (resumeLater.length) void resumeInterrupted(a, resumeLater, ac.signal).catch(() => {});
     const label: Record<InterfaceName, string> = { telegram: "Telegram", email: "Email", http: "HTTP API" };
     for (const n of all.notes) if (!only || n.startsWith(label[only])) console.error(n);
     if (a.self) wireSelfRestart(a, a.self, parts.http?.port, () => ac.abort());

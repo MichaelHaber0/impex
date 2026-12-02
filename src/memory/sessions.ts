@@ -1,4 +1,6 @@
 // Working memory that survives restarts: each conversation is saved as data/sessions/<id>.json.
+// Conversations are threads (ADR-0095): a name Michael gives one, an archived mark and where a fork came from are kept
+// in data/sessions/_threads.json, beside the conversations, so saving a conversation never has to read it back first.
 import fs from "node:fs";
 import { renameRetry } from "../shared/fs-retry.ts";
 import path from "node:path";
@@ -14,21 +16,41 @@ export interface SessionSummary {
   title: string;
   updatedAt: string;
   messages: number;
+  archived?: boolean;
+  /** The conversation this one was forked from. */
+  parent?: string;
+  /** Search only: the matching words, with a little around them. */
+  snippet?: string;
 }
 
 export interface SessionStore {
   save(session: StoredSession): void;
   load(id: string): StoredSession | undefined;
   find(idPrefix: string): SessionSummary | undefined;
-  list(limit: number): SessionSummary[];
+  /** Newest first; archived conversations only when asked for (and then only they). */
+  list(limit: number, o?: { archived?: boolean }): SessionSummary[];
+  /** Title and what Michael and IMPEX said (never tool output), archived ones included. */
+  search(query: string, limit: number): SessionSummary[];
+  rename(id: string, title: string): boolean;
+  archive(id: string, archived: boolean): boolean;
+  /** Moves the conversation to data/sessions/deleted/: out of IMPEX, never destroyed. */
+  remove(id: string): boolean;
+  /** A copy under `newId` that goes its own way from here. */
+  fork(id: string, newId: string): SessionSummary | undefined;
+  /** Names a conversation IMPEX started for separate work, under the one it came from (ADR-0095). */
+  link(id: string, o: { title?: string; parent?: string }): boolean;
 }
 
 const TITLE_LEN = 60;
+const META = "_threads.json";
 const safeId = (id: string) => /^[\w-]+$/.test(id);
+
+interface ThreadMeta { title?: string; archived?: boolean; parent?: string }
 
 export function createSessionStore(dir: string, now: () => number = Date.now): SessionStore {
   fs.mkdirSync(dir, { recursive: true });
   const file = (id: string) => path.join(dir, `${id}.json`);
+  const metaFile = path.join(dir, META);
 
   function read(f: string): (StoredSession & { title: string; updatedAt: string }) | undefined {
     try {
@@ -39,16 +61,55 @@ export function createSessionStore(dir: string, now: () => number = Date.now): S
     }
   }
 
-  function all(): SessionSummary[] {
+  function readMeta(): Record<string, ThreadMeta> {
+    try {
+      const m = JSON.parse(fs.readFileSync(metaFile, "utf8")) as unknown;
+      return m && typeof m === "object" && !Array.isArray(m) ? (m as Record<string, ThreadMeta>) : {};
+    } catch {
+      return {};
+    }
+  }
+  function writeMeta(m: Record<string, ThreadMeta>): void {
+    const tmp = `${metaFile}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(m), "utf8");
+    renameRetry(tmp, metaFile);
+  }
+  function patchMeta(id: string, patch: ThreadMeta | undefined): void {
+    const m = readMeta();
+    if (patch === undefined) delete m[id];
+    else {
+      const next = { ...m[id], ...patch };
+      for (const k of Object.keys(next) as Array<keyof ThreadMeta>) if (next[k] === undefined || next[k] === false) delete next[k];
+      if (Object.keys(next).length) m[id] = next;
+      else delete m[id];
+    }
+    writeMeta(m);
+  }
+
+  function summary(s: StoredSession & { title: string; updatedAt: string }, meta: ThreadMeta | undefined): SessionSummary {
+    return {
+      id: s.id, title: meta?.title || s.title, updatedAt: s.updatedAt, messages: s.messages.length,
+      ...(meta?.archived ? { archived: true } : {}), ...(meta?.parent ? { parent: meta.parent } : {}),
+    };
+  }
+
+  function each(): Array<StoredSession & { title: string; updatedAt: string }> {
     return fs
       .readdirSync(dir)
-      .filter((n) => n.endsWith(".json"))
+      .filter((n) => n.endsWith(".json") && n !== META)
       .flatMap((n) => {
         const s = read(path.join(dir, n));
-        return s ? [{ id: s.id, title: s.title, updatedAt: s.updatedAt, messages: s.messages.length }] : [];
+        return s ? [s] : [];
       })
-      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
   }
+
+  function all(): SessionSummary[] {
+    const meta = readMeta();
+    return each().map((s) => summary(s, meta[s.id]));
+  }
+
+  const exists = (id: string) => safeId(id) && fs.existsSync(file(id));
 
   return {
     save(session) {
@@ -77,6 +138,69 @@ export function createSessionStore(dir: string, now: () => number = Date.now): S
       return hits.length === 1 ? hits[0] : undefined;
     },
 
-    list: (limit) => all().slice(0, limit),
+    list: (limit, o = {}) => all().filter((s) => Boolean(s.archived) === Boolean(o.archived)).slice(0, limit),
+
+    search(query, limit) {
+      const q = query.replace(/\s+/g, " ").trim().toLowerCase();
+      if (!q) return [];
+      const meta = readMeta();
+      const hits: SessionSummary[] = [];
+      for (const s of each()) {
+        const row = summary(s, meta[s.id]);
+        if (row.title.toLowerCase().includes(q)) {
+          hits.push(row);
+        } else {
+          for (const m of s.messages) {
+            if (m.role === "tool" || m.internal || typeof m.text !== "string") continue;
+            const text = m.text.replace(/\s+/g, " ");
+            const at = text.toLowerCase().indexOf(q);
+            if (at < 0) continue;
+            hits.push({ ...row, snippet: `${at > 40 ? "…" : ""}${text.slice(Math.max(0, at - 40), at + q.length + 80).trim()}` });
+            break;
+          }
+        }
+        if (hits.length >= limit) break;
+      }
+      return hits;
+    },
+
+    rename(id, title) {
+      const t = title.replace(/\s+/g, " ").trim().slice(0, 100);
+      if (!t || !exists(id)) return false;
+      patchMeta(id, { title: t });
+      return true;
+    },
+
+    archive(id, archived) {
+      if (!exists(id)) return false;
+      patchMeta(id, { archived });
+      return true;
+    },
+
+    remove(id) {
+      if (!exists(id)) return false;
+      const bin = path.join(dir, "deleted");
+      fs.mkdirSync(bin, { recursive: true });
+      renameRetry(file(id), path.join(bin, `${id}-${now()}.json`));
+      patchMeta(id, undefined);
+      return true;
+    },
+
+    fork(id, newId) {
+      if (!exists(id) || !safeId(newId) || exists(newId)) return undefined;
+      const s = read(file(id));
+      if (!s) return undefined;
+      const title = (readMeta()[id]?.title || s.title || "Conversation").slice(0, 90);
+      this.save({ id: newId, messages: s.messages.map((m) => ({ ...m })) });
+      patchMeta(newId, { title: `${title} (fork)`, parent: id });
+      return all().find((x) => x.id === newId);
+    },
+
+    link(id, o) {
+      if (!exists(id) || (o.parent !== undefined && !safeId(o.parent))) return false;
+      const title = o.title?.replace(/\s+/g, " ").trim().slice(0, 100);
+      patchMeta(id, { ...(title ? { title } : {}), ...(o.parent ? { parent: o.parent } : {}) });
+      return true;
+    },
   };
 }

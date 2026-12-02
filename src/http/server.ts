@@ -34,7 +34,7 @@ import { statusReport } from "../cli/commands.ts";
 import { CATALOG } from "../connections/catalog.ts";
 import { GOOGLE_CALLBACK, GOOGLE_CONNECTOR, setupInput } from "../connections/setup.ts";
 import { isUnfinished } from "../memory/tasks.ts";
-import { ModelError, PROVIDER_NAMES, type Reply } from "../orchestrator.ts";
+import { ModelError, PROVIDER_NAMES, STEER_PREFIX, type Reply } from "../orchestrator.ts";
 import { describeRepeat, REPEATS } from "../scheduler/store.ts";
 import { reminderText } from "../scheduler/runner.ts";
 import { describeTrigger } from "../scheduler/triggers.ts";
@@ -228,6 +228,14 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
   const locks = new Map<string, Promise<unknown>>(); // one request at a time per session
   const running = new Map<string, AbortController>(); // session -> the request working on it
   const reactions = new Map<string, string[]>(); // session -> reactions not yet shown to IMPEX
+  const steering = new Map<string, string[]>(); // session -> Michael's messages sent while it works (ADR-0095)
+  const steerable = new Set<string>(); // sessions whose running task takes such messages (a Siri request does not)
+  const endSteering = (sid: string): string[] => {
+    steerable.delete(sid);
+    const late = steering.get(sid) ?? [];
+    steering.delete(sid);
+    return late;
+  };
   const remindersWidget = createRemindersWidget(app.config.dataDir, app.schedules, app.inbox);
   const web = new URL("./web/", import.meta.url);
   // Size and change time of every file the app loads: cheap, and different after any edit or deploy.
@@ -605,7 +613,30 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
           return send(res, 404, { error: "No wallpaper picture." });
         }
       }
-      if (route === "/v1/sessions" && get) return send(res, 200, { sessions: app.sessions.list(60) });
+      if (route === "/v1/sessions" && get) {
+        const q = url.searchParams.get("q")?.slice(0, 200) ?? "";
+        const sessions = q ? app.sessions.search(q, 60) : app.sessions.list(60, { archived: url.searchParams.get("archived") === "1" });
+        return send(res, 200, { sessions: sessions.map((s) => ({ ...s, busy: running.has(s.id) })) });
+      }
+      // Michael's own changes to a conversation (ADR-0095): rename, fork, archive, bring back, delete.
+      if (route.startsWith("/v1/sessions/") && post) {
+        const id = route.slice("/v1/sessions/".length);
+        let b: { action?: unknown; title?: unknown } = {};
+        try { b = JSON.parse((await readBody(req, 4096)).toString("utf8")) as typeof b; } catch { /* empty */ }
+        const action = String(b.action ?? "");
+        if (!["rename", "fork", "archive", "unarchive", "delete"].includes(action)) return send(res, 400, { error: "action is one of rename, fork, archive, unarchive, delete." });
+        if ((action === "delete" || action === "archive") && running.has(id)) return send(res, 409, { error: "IMPEX is working in this conversation. Stop it first." });
+        if (!app.sessions.load(id)) return send(res, 404, { error: "No such conversation." });
+        if (action === "fork") {
+          const forked = app.sessions.fork(id, app.orchestrator.createSession().id);
+          return forked ? send(res, 200, { ok: true, session: forked.id, title: forked.title }) : send(res, 500, { error: "Could not fork it." });
+        }
+        const ok = action === "rename" ? app.sessions.rename(id, String(b.title ?? ""))
+          : action === "delete" ? app.sessions.remove(id)
+          : app.sessions.archive(id, action === "archive");
+        if (ok && action === "delete") app.processes?.stopOwner(id, "its conversation was deleted"); // nothing left running for a conversation that is gone
+        return ok ? send(res, 200, { ok: true }) : send(res, 400, { error: action === "rename" ? "Give a title." : "Could not do that." });
+      }
       // Notifications on this browser (ADR-0045): the key to subscribe with, the subscription, and a test.
       if (route === "/v1/push/key" && get) return send(res, 200, { key: app.webPush.publicKey, devices: app.webPush.count() });
       if (route === "/v1/push/subscribe" && post) {
@@ -666,14 +697,29 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         try { sid = String((JSON.parse((await readBody(req, 4096)).toString("utf8")) as { session?: unknown }).session ?? ""); } catch { /* none */ }
         const a = running.get(sid);
         a?.abort();
-        return send(res, 200, { stopped: Boolean(a) });
+        // Stop ends what the task started in the background too (ADR-0095).
+        const processes = sid ? app.processes?.stopOwner(sid) ?? 0 : 0;
+        return send(res, 200, { stopped: Boolean(a), processes });
+      }
+      // A message for a conversation IMPEX is working on (ADR-0095): it joins the running task at its next step.
+      if (route === "/v1/steer" && post) {
+        let b: { session?: unknown; text?: unknown } = {};
+        try { b = JSON.parse((await readBody(req, 64 * 1024)).toString("utf8")) as typeof b; } catch { /* empty */ }
+        const sid = String(b.session ?? ""), text = String(b.text ?? "").trim().slice(0, 20_000);
+        if (!sid || !text) return send(res, 400, { error: "session and text are needed." });
+        if (!steerable.has(sid)) return send(res, 200, { steered: false }); // nothing running that would read it: the window sends it as a message
+        const list = steering.get(sid) ?? [];
+        if (list.length >= 20) return send(res, 429, { error: "Too many messages are waiting for this task." });
+        list.push(text);
+        steering.set(sid, list);
+        return send(res, 200, { steered: true });
       }
       if (route.startsWith("/v1/sessions/") && get) {
         const s = app.sessions.load(route.slice("/v1/sessions/".length));
         if (!s) return send(res, 404, { error: "No such conversation." });
         const busy = running.has(s.id);
         // What Michael and IMPEX said; tool traffic and IMPEX's notes to itself are left out.
-        const messages = s.messages.filter((m) => m.role !== "tool" && !m.internal && m.text.trim()).map((m) => ({ role: m.role, text: m.text, ...(m.at ? { at: m.at } : {}) }));
+        const messages = s.messages.filter((m) => m.role !== "tool" && !m.internal && m.text.trim()).map((m) => ({ role: m.role, text: m.role === "user" && m.text.startsWith(STEER_PREFIX) ? m.text.slice(STEER_PREFIX.length) : m.text, ...(m.at ? { at: m.at } : {}) }));
         return send(res, 200, { id: s.id, messages, busy });
       }
       if (route === "/v1/settings") {
@@ -912,11 +958,17 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         const session = fresh ?? app.sessions.load(sessionId) ?? { id: sessionId, messages: [] };
         const seen = reactions.get(sessionId);
         reactions.delete(sessionId);
+        steerable.add(sessionId);
         return app.orchestrator.handle(session, seen?.length ? `${seen.join("\n")}\n\n${parsed.text}` : parsed.text, {
           signal: ac.signal,
           ...(parsed.interactive ? { approve: approver(sessionId, ac.signal) } : {}),
           ...(parsed.images?.length ? { images: parsed.images } : {}),
           ...(parsed.spoken ? { spoken: true } : {}),
+          inbox: () => {
+            const got = steering.get(sessionId) ?? [];
+            steering.delete(sessionId);
+            return got;
+          },
           ...(parsed.ultracode ? { ultracode: true } : {}),
           ...(parsed.deepcode ? { deepcode: true } : {}),
           ...(parsed.stream
@@ -927,9 +979,29 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
               }
             : {}),
         });
-      });
+      }).then(
+        // In the same step as it stops taking messages: one sent after this is answered "not steered" and goes as a
+        // message of its own; one that came after the task's last step goes back to the window to send next.
+        (reply) => {
+          const late = endSteering(sessionId);
+          return late.length ? { ...reply, unanswered: late } : reply;
+        },
+        (e: unknown) => {
+          const late = endSteering(sessionId);
+          if (late.length) {
+            const s = app.sessions.load(sessionId); // failed or stopped: kept in the conversation, so nothing he wrote is lost
+            if (s) {
+              s.messages.push(...late.map((t) => ({ role: "user" as const, text: t, at: new Date().toISOString() })));
+              app.sessions.save(s);
+            }
+          }
+          throw e;
+        },
+      );
       locks.set(sessionId, run);
-      void run.catch(() => {}).finally(() => { if (running.get(sessionId) === ac) running.delete(sessionId); });
+      void run.catch(() => {}).finally(() => {
+        if (running.get(sessionId) === ac) running.delete(sessionId);
+      });
       try {
         const reply = await run;
         if (parsed.stream) {
@@ -964,11 +1036,27 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
   const port = (server.address() as AddressInfo).port;
   app.setLocalUrl(process.env.IMPEX_PUBLIC_URL?.trim().replace(/\/+$/, "") || `http://127.0.0.1:${port}`);
   app.logger.info("http_started", { port });
+  // Work that does not come in through a request (a task carried on after a restart) takes its turn in the
+  // conversation like a message does: one at a time, shown as busy, and ended by Stop (review finding 5).
+  const runner = <T,>(sessionId: string, work: (signal: AbortSignal) => Promise<T>): Promise<T> => {
+    const ac = new AbortController();
+    running.set(sessionId, ac);
+    const previous = locks.get(sessionId) ?? Promise.resolve();
+    const run = previous.catch(() => {}).then(() => work(ac.signal));
+    locks.set(sessionId, run);
+    void run.catch(() => {}).finally(() => {
+      if (running.get(sessionId) === ac) running.delete(sessionId);
+      if (locks.get(sessionId) === run) locks.delete(sessionId);
+    });
+    return run;
+  };
+  app.sessionRunner = runner;
   return {
     port,
     close: () =>
       new Promise((resolve) => {
         app.setLocalUrl(undefined);
+        if (app.sessionRunner === runner) delete app.sessionRunner;
         server.close(() => resolve());
         server.closeIdleConnections?.();
       }),
