@@ -44,7 +44,7 @@ test("unknown tool and throwing tool become error results, not exceptions", asyn
   const unknown = await reg.execute({ id: "1", name: "nope", input: {} }, ctx());
   assert.equal(unknown.isError, true);
   assert.match(unknown.text, /^Unknown tool: nope\. Use only tools from your tool list\./);
-  assert.deepEqual(await reg.execute({ id: "2", name: "boom", input: {} }, ctx()), { text: "Tool boom failed: kaput", isError: true });
+  assert.deepEqual(await reg.execute({ id: "2", name: "boom", input: {} }, ctx()), { text: "Tool boom failed: kaput", isError: true, errorClass: "permanent" });
 });
 
 test("long output is truncated", async () => {
