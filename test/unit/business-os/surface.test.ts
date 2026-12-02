@@ -91,12 +91,19 @@ test("policy: no tool call may write the Business OS controls or use the owner's
     ["run_command", { command: "echo {} > data/businesses/stop.json" }],
     ["run_command", { command: "npm run business -- resume" }],
     ["run_command", { command: "curl -X POST http://127.0.0.1:8787/v1/business/resume" }],
+    ["browser_navigate", { url: "http://127.0.0.1:8787/business" }],
+    ["browser_navigate", { url: "http://localhost:3000/business.js" }],
     ["file_write", { path: "C:\\impex\\data\\businesses\\acme\\profile.json", content: "{}" }],
   ] as const) {
     for (const origin of ["owner", "agent"] as const) {
       assert.equal(w.os.policy.decide({ tool, input, risk: "consequential", origin }).decision, "deny", `${origin} ${JSON.stringify(input)}`);
     }
   }
+});
+
+test("policy: another site's business page is not one of the controls", () => {
+  const w = world();
+  assert.equal(w.os.policy.decide({ tool: "browser_navigate", input: { url: "https://example.com/business" }, risk: "consequential", origin: "owner" }).decision, "allow");
 });
 
 test("wiring: a business reads only its own key; without one there is no provider", () => {

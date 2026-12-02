@@ -8,6 +8,7 @@ import { braveDiscovery } from "./sales-discovery.ts";
 import { isSalesSendDay, loadSalesSettings } from "./sales.ts";
 import { SalesLedger } from "./sales-ledger.ts";
 import { emailKey } from "./sales-qualification.ts";
+import { heldInBackground } from "../directives/store.ts";
 import { createSalesOperations, type OperationsConfig } from "./sales-operations.ts";
 
 const http = z.url({ protocol: /^https$/ }).refine((value) => {
@@ -169,7 +170,7 @@ export function startSalesOperations(app: WorkerApp, settings: SalesOpsSettings)
   every("discovery", 120_000, service.discover);
   // Michael's standing rules and the business policy engine (ADR-0090, ADR-0091) hold these lanes too.
   const unlessHeld = (tool: string, kind: "email" | "bulk_email", run: () => Promise<unknown>) => async () =>
-    app.gate?.check({ tool, input: {}, risk: "consequential", kind, business: "saunders" }) ? undefined : run();
+    heldInBackground(app.gate, { tool, input: {}, risk: "consequential", kind, business: "saunders" }) ? undefined : run();
   every("inbox", 60_000, unlessHeld("saunders_answer", "email", service.inbox));
   every("marketing", 60_000, unlessHeld("saunders_campaign", "bulk_email", service.marketing));
   every("outcomes", 180_000, service.outcomes);

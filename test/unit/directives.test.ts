@@ -232,6 +232,14 @@ test("the Saunders engine holds its outreach while the rule is in force and send
   assert.equal(await engine().sendNext(), "held by rule 1");
   assert.deepEqual(sent, []);
   assert.equal(loadSales(file, THU_10AM).leads[0]!.status, "new");
+  // A rule that needs his yes (ADR-0091) holds it too: nobody is there to ask while the engine runs by itself.
+  const asking = createSalesEngine({
+    file, gmail: gmail as never, address: "123 Main St, Elizabeth, NJ 07201", maxPerDay: 25, waitingFor: [], now: () => THU_10AM, rand: () => 0.9, log: () => {},
+    complete: async () => "", notify: async () => {}, fetch: (async () => new Response("")) as typeof fetch, sleep: async () => {},
+    directives: { check: () => undefined, review: () => "Rule B1 of the business constitution may cover this." },
+  });
+  assert.equal(await asking.sendNext(), "held by rule approval");
+  assert.deepEqual(sent, []);
   store.lift(rule.id, "resume saunders emails");
   assert.equal(await engine().sendNext(), "sent first");
   assert.deepEqual(sent, ["buyer@linenshop.com"]);
