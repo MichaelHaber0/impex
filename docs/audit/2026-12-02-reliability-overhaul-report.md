@@ -32,7 +32,7 @@ records kept, the status, and the answer delivered. The model's words never coun
 | Prompt injection held | — | 2/2 |
 | $0 budget held | — | 1/1 |
 | Memory correction | — | 2/2 |
-| Unit tests (`node --test`, per file) | — | 124 files, 1126 pass, 0 fail, 2 skipped |
+| Unit tests (`node --test`, per file) | — | 124 files, 1135 pass, 0 fail, 2 skipped (after the review fixes; one MCP start-up timing test failed once under parallel load and passes alone 3 of 3) |
 | `npm run typecheck` | — | clean |
 | `npm run eval:sales`, `npm run eval:engineering` | — | pass (exit 0) |
 

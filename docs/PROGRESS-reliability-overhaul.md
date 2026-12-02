@@ -25,7 +25,7 @@ Report: `docs/audit/2026-12-02-reliability-overhaul-report.md`.
    `IMPEX_PAID_SERVICES` names them.
 
 Final numbers (2026-12-02): reliability eval 30/30, false completions 0 of 10
-(`docs/evals/reliability-after-feat-execution-engine.json`); unit tests 124 files, 1126 pass, 0 fail, 2 skipped;
+(`docs/evals/reliability-after-feat-execution-engine.json`); unit tests 124 files, 1135 pass, 0 fail, 2 skipped (after the independent review fixes);
 typecheck clean; `eval:sales` and `eval:engineering` pass. The regressions met on the way were fixed at the root: the
 ambiguous-error pattern now covers "connection ended after sending", and the per-call timeout timer is `unref`'d so a
 never-settling tool does not keep the process alive.
