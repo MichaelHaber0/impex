@@ -711,6 +711,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     openUrl: overrides.openUrl ?? openInBrowser,
     ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
   });
+  // Key-based connectors keep their key in the vault, which is locked after every restart: they come back the moment it opens.
+  vault.onUnlock(() => void hostedConnections.reconnectLocked().catch((e: unknown) => logger.warn("connections_after_unlock_failed", { detail: logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) })));
   let activeGoogleTools = legacyGoogleTools;
   let activeGoogleClient = legacyGmail;
   const googleId = process.env.IMPEX_GOOGLE_CLIENT_ID?.trim();
@@ -1085,6 +1087,11 @@ export async function connectMcp(app: App, configFile: string, opts: { timeoutMs
       for (const c of app.connections.list()) {
         if (c.status === "connected") status.connected.push({ name: c.name, tools: c.tools });
         else status.failed.push({ name: c.name, error: c.status === "sign_in" ? "waiting for a sign-in" : (c.error ?? "not connected") });
+      }
+      // Said once per start: without it these connectors looked forgotten after a restart.
+      const waiting = app.connections.list().filter((c) => c.waitingForVault);
+      if (waiting.length) {
+        void app.notifier.notify(`${waiting.map((c) => c.title).join(", ")} ${waiting.length === 1 ? "is" : "are"} set up but waiting for the vault, which locks whenever IMPEX restarts. Unlock the vault and ${waiting.length === 1 ? "it reconnects" : "they reconnect"} by ${waiting.length === 1 ? "itself" : "themselves"}; nothing needs setting up again.`, { title: "IMPEX: connectors waiting for the vault", kind: "message" }).catch(() => {});
       }
     }),
   ]);

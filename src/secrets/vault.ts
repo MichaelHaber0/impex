@@ -16,6 +16,8 @@ export interface SecretVault {
   get(name: string): string | undefined;
   put(name: string, value: string): void;
   remove(name: string): boolean;
+  /** Called each time the vault opens (unlock or create), e.g. to reconnect what was waiting for its secrets. */
+  onUnlock(listener: () => void): void;
 }
 
 const MIN_PASSPHRASE = 12;
@@ -39,6 +41,8 @@ export function createSecretVault(file: string): SecretVault {
   const vaultPath = path.resolve(file);
   let key: Buffer | undefined;
   let entries: Record<string, string> = {};
+  const listeners: Array<() => void> = [];
+  const opened = () => { for (const l of listeners) { try { l(); } catch { /* a listener never blocks the vault */ } } };
 
   const state = (): "uninitialized" | "locked" | "unlocked" => key ? "unlocked" : fs.existsSync(vaultPath) ? "locked" : "uninitialized";
   const save = () => {
@@ -78,6 +82,7 @@ export function createSecretVault(file: string): SecretVault {
         key = undefined;
         throw error;
       }
+      opened();
       return 0;
     },
     unlock(passphrase) {
@@ -95,17 +100,19 @@ export function createSecretVault(file: string): SecretVault {
         decipher.setAuthTag(Buffer.from(data.tag, "base64"));
         entries = validEntries(JSON.parse(Buffer.concat([decipher.update(Buffer.from(data.ciphertext, "base64")), decipher.final()]).toString("utf8")));
         key = candidate;
-        return Object.keys(entries).length;
       } catch {
         candidate.fill(0);
         throw new Error("That passphrase did not unlock the vault (or its contents are damaged).");
       }
+      opened();
+      return Object.keys(entries).length;
     },
     lock() {
       key?.fill(0);
       key = undefined;
       entries = {};
     },
+    onUnlock(listener) { listeners.push(listener); },
     list() { requireUnlocked(); return Object.keys(entries).sort((a, b) => a.localeCompare(b)); },
     get(name) { requireUnlocked(); return entries[name.toLowerCase()]; },
     put(name, value) {

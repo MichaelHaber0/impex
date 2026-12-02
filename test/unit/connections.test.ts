@@ -648,3 +648,93 @@ test("a new connection whose address is not there (HTTP 410) is reported and not
   assert.equal(connections.list().length, 0);
   assert.doesNotMatch(fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "", /spotty/);
 });
+
+// Stage 4 (architecture): honest status, and key-based connectors that come back when the vault opens.
+test("a key-based connector that waited for the locked vault reconnects by itself when the vault is unlocked", async (t) => {
+  const secret = "mock-mcp-token";
+  const srv = fakeServer({ needsToken: secret });
+  const first = testApp({}, {}, { fetch: srv.fetch });
+  first.app.setLocalUrl("http://127.0.0.1:7700");
+  const id = new URL(first.app.connectionSetup.request({ name: "notes", url: "https://svc.test/mcp" }).signInUrl!).searchParams.get("id")!;
+  await first.app.connectionSetup.submit({ id, key: `Bearer ${secret}`, passphrase: "my private vault phrase" });
+  first.app.close();
+  // A restart: the same data folder, the vault locked again.
+  const { app, stderr } = testApp({}, { IMPEX_DATA_DIR: first.dataDir }, { fetch: srv.fetch });
+  t.after(() => app.close());
+  await app.connections.connectAll();
+  const waiting = app.connections.get("notes")!;
+  assert.equal(waiting.status, "error");
+  assert.equal(waiting.waitingForVault, true);
+  assert.match(waiting.error!, /Unlock the IMPEX vault/);
+  assert.match(fs.readFileSync(path.join(first.dataDir, "log.jsonl"), "utf8"), /connection_waiting_for_vault/);
+  app.vault.unlock("my private vault phrase");
+  for (let i = 0; i < 200 && app.connections.get("notes")?.status !== "connected"; i++) await new Promise((r) => setTimeout(r, 10));
+  const back = app.connections.get("notes")!;
+  assert.equal(back.status, "connected");
+  assert.equal(back.waitingForVault, undefined);
+  assert.equal(back.tools, 2);
+  void stderr;
+});
+
+test("connected is not called verified until a real request succeeded; a refused request shows as an error", async () => {
+  const dir = tmp();
+  let refuse = false;
+  const srv = fakeServer();
+  const fetchFn = (async (input: string | URL, init: RequestInit = {}) => {
+    const body = typeof init.body === "string" ? init.body : "";
+    if (refuse && body.includes('"tools/call"')) {
+      const id = (JSON.parse(body) as { id: number }).id;
+      return sse({ jsonrpc: "2.0", id, result: { isError: true, content: [{ type: "text", text: "401 Unauthorized: invalid token" }] } });
+    }
+    return srv.fetch(input, init);
+  }) as typeof fetch;
+  const tools = createToolRegistry([]);
+  const conns = createConnections({ file: path.join(dir, "connections.json"), tools, logger: createLogger({ file: path.join(dir, "log.jsonl"), level: "info", secrets: [] }), redirectUri: () => undefined, fetch: fetchFn });
+  const added = await conns.add({ name: "svc", url: "https://svc.test/mcp" });
+  assert.equal(added.status, "connected");
+  assert.equal(added.verified, false); // only the tool list loaded
+  const tool = tools.get("svc__search")!;
+  await tool.run({}, { signal, now: Date.now, fetch: fetchFn });
+  assert.equal(conns.get("svc")!.verified, true);
+  refuse = true;
+  await tool.run({}, { signal, now: Date.now, fetch: fetchFn }).catch(() => {});
+  const refused = conns.get("svc")!;
+  assert.equal(refused.status, "error");
+  assert.match(refused.error!, /refused the last request/);
+  refuse = false;
+  await tool.run({}, { signal, now: Date.now, fetch: fetchFn });
+  assert.equal(conns.get("svc")!.status, "connected");
+  conns.close();
+});
+
+test("a catalog connector proves its sign-in with one read-only call at connect time", async () => {
+  const dir = tmp();
+  const hf = findInCatalog("higgsfield")!;
+  const calls: string[] = [];
+  let refuse = false;
+  const fetchFn = (async (input: string | URL, init: RequestInit = {}) => {
+    const body = typeof init.body === "string" ? init.body : "";
+    if (init.method === "DELETE") return new Response(null, { status: 204 });
+    if (String(input) !== hf.url) return json({}, 404);
+    const msg = JSON.parse(body) as { id?: number; method: string; params?: { name?: string } };
+    if (msg.method === "initialize") return json({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: "2025-06-18", capabilities: {} } }, 200, { "mcp-session-id": "s" });
+    if (msg.method === "notifications/initialized") return new Response(null, { status: 202 });
+    if (msg.method === "tools/list") return sse({ jsonrpc: "2.0", id: msg.id, result: { tools: [{ name: "balance", inputSchema: { type: "object", properties: {} } }, { name: "generate_image", inputSchema: { type: "object", properties: {} } }] } });
+    calls.push(msg.params?.name ?? "");
+    return sse({ jsonrpc: "2.0", id: msg.id, result: refuse ? { isError: true, content: [{ type: "text", text: "Unauthorized" }] } : { content: [{ type: "text", text: "120 credits" }] } });
+  }) as typeof fetch;
+  const make = () => createConnections({ file: path.join(dir, "connections.json"), tools: createToolRegistry([]), logger: createLogger({ file: path.join(dir, "log.jsonl"), level: "info", secrets: [] }), redirectUri: () => undefined, fetch: fetchFn });
+  const conns = make();
+  const ok = await conns.add({ name: "higgsfield" });
+  assert.deepEqual(calls, ["balance"]);
+  assert.equal(ok.status, "connected");
+  assert.equal(ok.verified, true);
+  conns.close();
+  refuse = true;
+  const again = make();
+  await again.connectAll();
+  const bad = again.get("higgsfield")!;
+  assert.equal(bad.status, "error");
+  assert.match(bad.error!, /refused a real request/);
+  again.close();
+});

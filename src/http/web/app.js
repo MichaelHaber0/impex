@@ -1534,14 +1534,14 @@ async function renderView(view) {
     for (const c of o.connections) {
       const provider = o.catalog.find((entry) => entry.id === c.name && entry.keySetup);
       const legacy = provider && c.url !== provider.url;
-      const tone = c.status === "connected" ? [c.tools + " tools", "ok"] : c.status === "configured" ? ["configured", "warn"] : c.status === "sign_in" ? ["sign in needed", "warn"] : ["needs attention", "bad"];
+      const tone = c.status === "connected" ? (c.verified === false ? [c.tools + " tools, sign-in not verified", "warn"] : [c.tools + " tools", "ok"]) : c.status === "configured" ? ["configured", "warn"] : c.status === "sign_in" ? ["sign in needed", "warn"] : ["needs attention", "bad"];
       const acts = [];
       if (c.status === "sign_in" && c.signInUrl) acts.push(["Sign in", "go", () => window.open(c.signInUrl, "_blank", "noopener")]);
       if (provider || c.usesKey || c.apiMethod) acts.push([legacy ? "Use official connector" : c.usesKey ? "Verify or update key" : "Set up", "", () => beginSetup({ name: c.name })]);
       else if (c.status !== "connected") acts.push(["Try again", "", (_n, b) => { b.disabled = true; manage({ kind: "connection", action: "reconnect", id: c.name }); }]);
       if (!provider && !c.usesKey && !c.apiMethod && c.status === "error") acts.push(["Edit setup", "", () => beginSetup({ name: c.name })]);
       acts.push(["Remove", "", (node) => leave(node, () => manage({ kind: "connection", action: "remove", id: c.name }))]);
-      list.appendChild(item(c.title, c.about, legacy ? "This connection uses a previous endpoint. Set up the first-party connector to switch." : c.error || (c.status === "configured" ? "Access is checked on the first successful request." : c.groups?.length > 1 ? "Tool groups: " + c.groups.join(", ") : ""), tone, acts));
+      list.appendChild(item(c.title, c.about, legacy ? "This connection uses a previous endpoint. Set up the first-party connector to switch." : c.error || (c.status === "connected" && c.verified === false ? "The tool list loaded. The sign-in is proven by the first request that succeeds." : c.status === "configured" ? "Access is checked on the first successful request." : c.groups?.length > 1 ? "Tool groups: " + c.groups.join(", ") : ""), tone, acts));
     }
     page.appendChild(o.connections.length ? list : el("div", "empty", "Nothing connected yet."));
     page.appendChild(el("h3", "", "Add a connection"));
