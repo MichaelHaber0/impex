@@ -239,14 +239,16 @@ test("the daily scout runs only when on, once a day, and speaks only when the ro
   const said: string[] = [];
   const closers: Array<() => void> = [];
   let runs = 0;
+  const sweeps: boolean[] = [];
   let change = true;
   const dataDir = fs.mkdtempSync(path.join(process.env.TMPDIR ?? process.env.TEMP ?? ".", "scout-"));
   const a = (on: boolean) => ({
     config: { ...loadConfig({ GROQ_API_KEY: "k", IMPEX_DATA_DIR: dataDir }), modelScout: on },
     logger: { warn() {} } as never,
     notifier: { notify: async (text: string) => (said.push(text), {} as never) } as never,
-    runModelScout: async () => {
+    runModelScout: async (o?: { sweep?: boolean }) => {
       runs++;
+      sweeps.push(Boolean(o?.sweep));
       fs.writeFileSync(path.join(dataDir, "model-scout.json"), JSON.stringify({ lastRunAt: new Date().toISOString() }));
       return { at: "", added: change ? ["groq/a"] : [], gone: [], verified: 1, providers: {}, summary: "Model scout: 1 free model." };
     },
@@ -263,5 +265,6 @@ test("the daily scout runs only when on, once a day, and speaks only when the ro
   fs.writeFileSync(path.join(dataDir, "model-scout.json"), JSON.stringify({ lastRunAt: "2026-01-01T00:00:00Z" }));
   await timers.shift()!();
   assert.deepEqual([runs, said.length], [2, 1]); // nothing changed: nothing said
+  assert.deepEqual(sweeps, [true, false]); // the first run ever is the big sweep
   for (const c of closers) c();
 });

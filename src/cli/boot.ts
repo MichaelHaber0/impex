@@ -162,10 +162,12 @@ export function dailyModelScout(a: Pick<App, "config" | "logger" | "notifier" | 
     (timer as { unref?: () => void }).unref?.();
   };
   const run = async () => {
-    const due = lastRun() + 23.5 * 3_600_000 - Date.now();
+    const last = lastRun();
+    const due = last + 23.5 * 3_600_000 - Date.now();
     if (due > 0) return next(Math.min(due, 3_600_000));
     try {
-      const r = await a.runModelScout();
+      // The very first run is the big sweep (larger test budgets); every later one the daily scan.
+      const r = await a.runModelScout(last ? {} : { sweep: true });
       if (r.added.length || r.gone.length) await a.notifier.notify(r.summary, { title: "IMPEX models" }).catch(() => {});
     } catch (e) {
       a.logger.warn("model_scout_failed", { detail: (e instanceof Error ? e.message : String(e)).slice(0, 200) });
