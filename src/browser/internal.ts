@@ -6,6 +6,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { browserNeeds, fencedPlan } from "../shell/fence.ts";
 
 export const HOME_PAGE = "https://www.google.com/";
 
@@ -205,7 +206,8 @@ export function createInternalBrowser(o: {
       const exe = findChrome();
       if (!exe) throw new Error("IMPEX's browser needs Chrome, Edge or Chromium on this computer (or IMPEX_BROWSER_PATH).");
       fs.mkdirSync(profile, { recursive: true });
-      child = spawn(exe, chromeArgs({ port, profile }), { stdio: "ignore", windowsHide: true });
+      const plan = fencedPlan(exe, chromeArgs({ port, profile }), browserNeeds([profile]));
+      child = spawn(plan.file, plan.args, { stdio: "ignore", windowsHide: true });
       child.on("error", (e) => o.logger?.warn("browser_failed", { detail: e.message }));
       child.on("exit", (code) => { child = undefined; o.logger?.info("browser_exited", { code }); });
       for (let i = 0; i < 60; i++) {

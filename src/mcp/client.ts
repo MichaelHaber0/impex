@@ -4,6 +4,16 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import readline from "node:readline";
 import { planSpawn } from "./spawn.ts";
+import path from "node:path";
+import { browserNeeds, fencedPlan, type FenceExtra } from "../shell/fence.ts";
+
+/** What a server needs beyond a shell inside the fence: a browser's profile and settings folders. */
+function fenceNeeds(args: string[], cwd = process.cwd()): FenceExtra {
+  const at = args.indexOf("--user-data-dir");
+  const profile = at >= 0 ? args[at + 1] : args.find((a) => a.startsWith("--user-data-dir="))?.slice(16);
+  if (!profile && !args.some((a) => /playwright/i.test(a))) return {};
+  return browserNeeds([path.resolve(cwd, ".playwright-mcp"), ...(profile ? [path.resolve(cwd, profile)] : [])]);
+}
 
 export const MCP_PROTOCOL_VERSION = "2025-06-18";
 
@@ -94,7 +104,8 @@ export class McpClient {
       throw new Error(`MCP server "${name}" needs ${cfg.missingEnv.join(", ")} (referenced in impex.mcp.json but not set in the environment or .env).`);
     }
     const env = { ...baseEnv(), ...cfg.env };
-    const plan = planSpawn(cfg.command, cfg.args ?? [], env);
+    const planned = planSpawn(cfg.command, cfg.args ?? [], env);
+    const plan = { ...planned, ...fencedPlan(planned.file, planned.args, fenceNeeds(cfg.args ?? [], cfg.cwd)) };
     const child = spawn(plan.file, plan.args, {
       cwd: cfg.cwd,
       env,

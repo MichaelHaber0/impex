@@ -8,6 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { realish } from "../../shared/realpath.ts";
+import { fencedPlan } from "../../shell/fence.ts";
 import type { Risk, Tool, ToolOutput } from "../registry.ts";
 import { LOADED_FROM_FILES } from "../../config/env-file.ts";
 import { renderScreen, screenActScript, screenReadScript } from "./screen.ts";
@@ -47,7 +48,8 @@ export function runProcess(
   return new Promise((resolve, reject) => {
     const windows = process.platform === "win32";
     // Its own process group off Windows, so a timeout can kill everything it started, not only the shell.
-    const child = spawn(file, args, { windowsHide: true, detached: !windows, ...(cwd ? { cwd } : {}), ...(env ? { env } : {}) });
+    const plan = fencedPlan(file, args); // on a fenced server the kernel keeps it from IMPEX's rules and keys (ADR-0091)
+    const child = spawn(plan.file, plan.args, { windowsHide: true, detached: !windows, ...(cwd ? { cwd } : {}), ...(env ? { env } : {}) });
     let stdout = "";
     let stderr = "";
     let settled = false;

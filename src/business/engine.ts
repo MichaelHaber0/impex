@@ -317,6 +317,19 @@ export function createSalesEngine(d: SalesDeps) {
       return `held by rule ${held.directive?.n ?? held.rule}`;
     }
     const lead = st.leads.find((l) => l.email === next.lead.email)!;
+    // A rule about this store or these words (never this address, never that name) drops this one store only.
+    const heldFor = (mail: { to: string; subject?: string; body?: string }) =>
+      heldInBackground(d.directives, { tool: "saunders_outreach", input: mail, risk: "consequential", kind: "bulk_email", business: "saunders" });
+    const skipHeld = (hold: NonNullable<ReturnType<typeof heldFor>>): string => {
+      const rule = hold.directive?.n ?? hold.rule;
+      lead.status = "skipped";
+      lead.note = `Held by rule ${rule}`;
+      saveSales(d.file, st);
+      d.log("sales_lead_held_by_rule", { rule });
+      return `held by rule ${rule}: skipped this store`;
+    };
+    const toThem = heldFor({ to: lead.email });
+    if (toThem) return skipHeld(toThem);
     if (recoveringFromBounces(st, now) && !await verifyRecoveryContact(lead)) {
       lead.status = "skipped";
       lead.note = "Could not reverify the business address during deliverability recovery";
@@ -348,9 +361,15 @@ export function createSalesEngine(d: SalesDeps) {
         d.log("sales_draft_rejected", { problems: problems.slice(0, 5), ...(stopReason ? { stopReason } : {}) });
         body = fallbackBody(lead);
       }
+      const subject = SUBJECTS[variant]!(lead);
+      if (heldFor({ to: lead.email, subject, body: body + footer(d.address) })) {
+        body = fallbackBody(lead);
+        const still = heldFor({ to: lead.email, subject, body: body + footer(d.address) });
+        if (still) return skipHeld(still);
+      }
       if (!inSendWindow(clock())) return "outside hours";
       if (isPaused(loadControl(ctlFile), clock())) return "paused";
-      const sent = await guardedSend(st, lead, { kind: "first", at: iso(now), variant }, { from, to: lead.email, subject: SUBJECTS[variant]!(lead), body: body + footer(d.address) });
+      const sent = await guardedSend(st, lead, { kind: "first", at: iso(now), variant }, { from, to: lead.email, subject, body: body + footer(d.address) });
       Object.assign(lead, { status: "sent", sentAt: iso(now), threadId: sent.threadId, variant });
       delete lead.pending;
       st.sends.push({ at: iso(now), kind: "first" });
@@ -365,6 +384,8 @@ export function createSalesEngine(d: SalesDeps) {
       if (!inSendWindow(clock())) return "outside hours";
       if (isPaused(loadControl(ctlFile), clock())) return "paused";
       const subject = `Re: ${SUBJECTS[lead.variant ?? "a"]!(lead)}`;
+      const hold = heldFor({ to: lead.email, subject, body: followUpBody(lead) + footer(d.address) });
+      if (hold) return skipHeld(hold);
       await guardedSend(st, lead, { kind: "follow", at: iso(now) }, {
         from, to: lead.email, subject, body: followUpBody(lead) + footer(d.address),
         ...(lead.threadId ? { replyTo: { threadId: lead.threadId, ...(lead.messageId ? { messageId: lead.messageId, references: lead.messageId } : {}) } } : {}),
@@ -443,7 +464,7 @@ export function createSalesEngine(d: SalesDeps) {
     }
     const answers = st.sends.filter((s) => s.kind === "answer" && s.lead === lead!.email).length;
     // A rule against all Saunders email holds the answers too: the store goes to Michael instead.
-    const answerHeld = t.kind === "question" ? heldInBackground(d.directives, { tool: "saunders_answer", input: {}, risk: "consequential", kind: "email", business: "saunders" }) : undefined;
+    const answerHeld = t.kind === "question" ? heldInBackground(d.directives, { tool: "saunders_answer", input: { to: lead.email, subject: full.subject, body: `${t.answer ?? ""}${d.address ? footer(d.address) : ""}` }, risk: "consequential", kind: "email", business: "saunders" }) : undefined;
     if (t.kind === "question" && !answerHeld && t.answer && !checkBody(t.answer, { minWords: 15, maxWords: 140 }).length && answers < 2 && d.address) {
       // Recorded first: a second run must never answer the same question twice. If the send then fails, the
       // store goes to Michael instead of being left without an answer.

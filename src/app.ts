@@ -1,6 +1,7 @@
 // Composition root: the only module that knows about concrete providers.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import type { Config, Effort } from "./config/index.ts";
 import { createSettings, type SettingsStore } from "./config/settings.ts";
@@ -47,7 +48,7 @@ import { healthTool } from "./automations/health.ts";
 import { cloudflarePagesTool, sitesTools } from "./http/sites.ts";
 import { syncTarget } from "./cli/sync.ts";
 import { createLogger, type Logger } from "./shared/logger.ts";
-import { createToolRegistry, type Tool, type ToolRegistry } from "./tools/registry.ts";
+import { createToolRegistry, type Risk, type Tool, type ToolRegistry } from "./tools/registry.ts";
 import { McpClient } from "./mcp/client.ts";
 import { loadMcpConfig } from "./mcp/config.ts";
 import { createInternalBrowser, preferRemote, useInternalBrowser, type InternalBrowser } from "./browser/internal.ts";
@@ -106,6 +107,8 @@ import { createNtfyChannel } from "./notify/ntfy.ts";
 import { createWebPush, type WebPush } from "./notify/webpush.ts";
 import { createPrompts, promptTool, type Prompts } from "./notify/prompts.ts";
 import { createLists, listTools, type ListStore } from "./memory/lists.ts";
+import { linuxFence, setFence, type Fence } from "./shell/fence.ts";
+import { hiddenInput } from "./shell/hidden.ts";
 import { BRIDGE_PORT, OWN_CODE_REFUSAL, editsOwnCode, pcBridgeTool, serverShellTool } from "./bridge.ts";
 import { NOTIFY_TOOL, notifyTools } from "./notify/tools.ts";
 import { createVoice, type Voice } from "./voice/voice.ts";
@@ -255,6 +258,8 @@ export interface AppOverrides {
   scriptRunner?: ScriptRunner;
   /** Runs PowerShell for the PC tools; tests pass a fake. */
   pcExec?: PcExec;
+  /** The kernel fence around processes on the server (ADR-0091); null: none. Default: tried when it is needed. */
+  fence?: Fence | null;
   /** Tests: what happens to a reminder, task or goal Michael did not ask for (otherwise IMPEX_INITIATIVE). */
   initiative?: InitiativeMode;
   /** Network access for voice, SMS and connections; tests pass a stub. */
@@ -648,6 +653,22 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const pcOn = config.pcControl && platform === "win32";
   const serverOn = platform === "linux" && (config.pcControl || process.env.IMPEX_SERVER_CONTROL === "on");
   const hostOn = pcOn || serverOn;
+  // The Business OS beside computer control on the server (ADR-0091): every process IMPEX starts is fenced by the
+  // kernel from its rules, keys and state, and its own tools refuse those paths. A fence that cannot be proven here
+  // leaves none, and the Business OS then refuses to run beside control.
+  const ownRoot = overrides.selfRoot ?? path.resolve(import.meta.dirname, "..");
+  const folders = { root: ownRoot, home: os.homedir(), dataDir: path.resolve(config.dataDir) };
+  let fence = overrides.fence ?? undefined;
+  if (overrides.fence === undefined && serverOn && process.platform === "linux" && process.env.IMPEX_BUSINESS_OS === "on") {
+    const tried = linuxFence(folders);
+    if ("error" in tried) logger.warn("fence_unavailable", { detail: tried.error });
+    else { fence = tried; logger.info("fence_on", {}); }
+  }
+  setFence(fence);
+  const guard = fence ? (name: string, input: unknown, risk: Risk): string | undefined =>
+    name === "pc_do" && currentTaskOrigin()?.unattended
+      ? "Michael's PC is not fenced from his business rules, so only a task he started himself may be sent there."
+      : hiddenInput(input, folders, risk) : undefined;
   const baseShell = overrides.pcExec ?? hostExec(platform);
   // On the server IMPEX's own code changes only through edit_code and self_check, never a shell edit (as server_shell).
   const hostShell: PcExec = serverOn
@@ -687,7 +708,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     : [];
   // Software engineering (ADR-0029): the code tools work on any project; with self-improvement on they may also
   // change IMPEX's own source, every changed file journalled first so it can be put back.
-  const selfRoot = overrides.selfRoot ?? path.resolve(import.meta.dirname, "..");
+  const selfRoot = ownRoot;
   const journal = hostOn && config.selfImprove ? createJournal(selfRoot, path.join(config.dataDir, "self-backups"), now) : undefined;
   let restarter: Restarter | undefined;
   const code = hostOn
@@ -766,7 +787,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // itself until the owner registers and activates a business.
   const businessOs = createBusinessOs({ dataDir: config.dataDir, now });
   businessOs.serviceOn = () => process.env.IMPEX_BUSINESS_OS === "on";
-  businessOs.unsafe = () => unsafeReason(hostOn, autonomy());
+  businessOs.unsafe = () => unsafeReason(hostOn, autonomy(), Boolean(fence));
   const gate = businessOs.gate(directives, () => (currentTaskOrigin()?.unattended ? "agent" : "owner"));
   // The businesses IMPEX runs work for; a rule naming one covers only that business.
   const businessIds = () => [...new Set(["saunders", ...businessOs.ids()])];
@@ -815,7 +836,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     }),
     ...pc, ...code, ...selfEdit, ...(customTools?.tools ?? []), ...(overrides.extraTools ?? []),
     ...workspace, ...webTools,
-  ]);
+  ], guard ? { guard } : {});
   tools.describeGroup(WORKSPACE_GROUP, WORKSPACE_DESCRIPTION);
   tools.describeGroup(SANDBOX_BROWSER_GROUP, SANDBOX_BROWSER_DESCRIPTION);
   tools.describeGroup(CODE_GROUP, CODE_DESCRIPTION);

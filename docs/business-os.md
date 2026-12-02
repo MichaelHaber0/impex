@@ -18,9 +18,11 @@ Then open **Businesses** in the IMPEX sidebar (`/business`).
 4. Look at the Brevo template campaign (the id defaults to 4, unconfirmed) and approve exactly what you see.
 5. Tick the confirmation that past customers and signups may receive Saunders marketing, only if that is true.
 6. Switch off the older engines (`IMPEX_SALES`, `IMPEX_SALES_OPERATIONS`) so nobody is mailed twice.
-7. Set `IMPEX_BUSINESS_OS=on` on **one** computer (the server) and restart it. If that computer has PC or server
-   control on (`IMPEX_PC_CONTROL`, `IMPEX_SERVER_CONTROL`), autonomy there must be **ask**; at `auto` or `full` the
-   Business OS refuses to run and says so.
+7. Set `IMPEX_BUSINESS_OS=on` on **one** computer (the server) and restart it. On the server, computer control may
+   stay on at `auto` or `full`: commands run inside a kernel fence that keeps them from IMPEX's rules, keys and state
+   (so `server_shell` no longer reads `data/`, except logs). On a computer that cannot be fenced (the Windows PC),
+   autonomy must be **ask**, or the Business OS refuses and says so. Live campaigns also need `api.brevo.com` in the
+   server's egress allowlist.
 8. Switch the business on. Start in **approval** mode: each send waits for your yes.
 9. Turn dry run off. When you trust it, change to **autonomous** and tick the standing permissions you grant.
 

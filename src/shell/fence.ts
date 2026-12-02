@@ -1,0 +1,103 @@
+// The fence around processes IMPEX starts on its server (ADR-0091). With the Business OS on and IMPEX allowed to
+// run commands without asking, every shell, script, git, browser and connector process is started through fence.py,
+// where the kernel keeps it from IMPEX's state and secrets, the backups and keys in the home folder, and IMPEX's own
+// API. When a fence is set, `runProcess` and the other starters use it; there is no per-command way around it.
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { openData } from "./hidden.ts";
+
+export interface FenceExtra {
+  read?: string[];
+  write?: string[];
+}
+
+export interface Fence {
+  wrap(file: string, args: string[], extra?: FenceExtra): { file: string; args: string[] };
+}
+
+let active: Fence | undefined;
+
+export function setFence(fence: Fence | undefined): void {
+  active = fence;
+}
+
+/** The command as it must be started: through the fence when one is set. */
+export function fencedPlan(file: string, args: string[], extra?: FenceExtra): { file: string; args: string[] } {
+  return active ? active.wrap(file, args, extra) : { file, args };
+}
+
+/** What a browser needs beyond a shell: where it writes, and the home settings it reads. */
+export function browserNeeds(write: string[]): FenceExtra {
+  return { write, read: [".config", ".cache", ".local", ".pki"].map((d) => path.join(os.homedir(), d)) };
+}
+
+export interface FenceFolders {
+  root: string;
+  home: string;
+  dataDir: string;
+  env?: NodeJS.ProcessEnv;
+}
+
+export interface FenceSpec {
+  list: string[];
+  read: string[];
+  write: string[];
+  /** Written to, but no symbolic link can be made there: IMPEX's own tools work in these and must not be led out. */
+  nolinks: string[];
+  /** TCP ports that may be connected to, as ranges. IMPEX's own API (7700, 17700) and the local model are outside. */
+  ports: Array<[number, number]>;
+}
+
+const SYSTEM = ["/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/etc", "/opt", "/proc", "/sys", "/dev", "/var/log", "/var/lib"];
+const HOME_FILES = [".profile", ".bashrc", ".bash_logout", "impex-tools", path.join(".cache", "ms-playwright")];
+// Development servers and ephemeral ports (a project's own tests keep working), and the debugging port of IMPEX's own
+// fenced Chrome, which the browser connector drives.
+const DEV_PORTS: Array<[number, number]> = [[3000, 3999], [5000, 5999], [8000, 8999], [9333, 9333], [32768, 60999]];
+
+export function fenceSpec(o: FenceFolders, extra: FenceExtra = {}): FenceSpec {
+  const root = path.resolve(o.root);
+  const data = path.resolve(o.dataDir);
+  let entries: string[] = [];
+  try { entries = fs.readdirSync(root); } catch { /* nothing of IMPEX's is then readable */ }
+  const code = entries
+    .filter((name) => name !== "workspace" && !(/^\.env(\.|$)/i.test(name) && !/^\.env\.example$/i.test(name)))
+    .map((name) => path.join(root, name))
+    .filter((p) => p !== data && !data.startsWith(p + path.sep));
+  let proxy: number | undefined;
+  try { proxy = Number(new URL(o.env?.HTTPS_PROXY ?? process.env.HTTPS_PROXY ?? "").port) || undefined; } catch { /* no proxy */ }
+  const write = [path.join(root, "workspace"), "/tmp", "/var/tmp", "/dev/shm", ...(extra.write ?? [])];
+  return {
+    list: [o.home, root],
+    nolinks: [path.join(root, "workspace")],
+    read: [...SYSTEM, ...code, ...openData(data), ...HOME_FILES.map((f) => path.join(o.home, f)), ...(extra.read ?? [])],
+    // Never a folder that holds the home or IMPEX itself.
+    write: write.filter((w) => !`${root}${path.sep}`.startsWith(path.resolve(w) + path.sep) || path.resolve(w) === "/tmp" && !root.startsWith("/tmp/")),
+    ports: [...(proxy ? [[proxy, proxy] as [number, number]] : [[80, 80], [443, 443]] as Array<[number, number]>), ...DEV_PORTS],
+  };
+}
+
+/** The real fence, proven on this computer before it is trusted, or why there is none. */
+export function linuxFence(o: FenceFolders, python = "python3"): Fence | { error: string } {
+  if (process.platform !== "linux") return { error: "only a Linux kernel with Landlock can fence processes" };
+  const script = path.join(import.meta.dirname, "fence.py");
+  const fence: Fence = {
+    wrap: (file, args, extra) => {
+      for (const dir of extra?.write ?? []) fs.mkdirSync(dir, { recursive: true }); // a rule needs the folder to exist
+      return { file: python, args: ["-I", script, JSON.stringify(fenceSpec(o, extra)), "--", file, ...args] };
+    },
+  };
+  const canary = path.join(o.dataDir, ".fence-canary");
+  try {
+    fs.mkdirSync(o.dataDir, { recursive: true });
+    fs.writeFileSync(canary, "canary");
+  } catch (e) {
+    return { error: `the fence could not be tried: ${(e as Error).message}` };
+  }
+  const probe = fence.wrap("/bin/sh", ["-c", 'if cat "$1" >/dev/null 2>&1; then exit 9; fi', "sh", canary]);
+  const r = spawnSync(probe.file, probe.args, { encoding: "utf8", timeout: 20_000, cwd: os.tmpdir() });
+  fs.rmSync(canary, { force: true });
+  if (r.status !== 0) return { error: r.status === 9 ? "the fence did not hold" : `the fence did not start: ${(r.stderr || r.error?.message || `exit ${r.status}`).trim().slice(0, 200)}` };
+  return fence;
+}

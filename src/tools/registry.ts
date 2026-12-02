@@ -273,7 +273,7 @@ function describeInput(schema: Record<string, unknown>): string {
 
 // Tools are stored type-erased; each validates its own input with its zod schema before running.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker } = {}): ToolRegistry {
+export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; guard?: (name: string, input: unknown, risk: Risk) => string | undefined } = {}): ToolRegistry {
   const map = new Map<string, Tool>();
   const breaker = o.breaker ?? createBreaker();
   let specs: ToolSpec[] = [];
@@ -370,6 +370,9 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker } 
       const noted = (text: string) => (p.note ? `${text}\n${p.note}` : text);
       let risk: Risk = tool.risk;
       try { if (tool.riskFor) risk = tool.riskFor(data); } catch { risk = "consequential"; }
+      // What no caller may do on this computer, whoever approved it.
+      const refused = o.guard?.(tool.name, data, risk);
+      if (refused) return { text: refused, isError: true, errorClass: "invalid" };
       let service = serviceOf(tool.name);
       try { if (tool.serviceFor) service = `${tool.name}:${tool.serviceFor(data)}`; } catch { /* the tool's own key */ }
       const held = breaker.open(service);
