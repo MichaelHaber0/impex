@@ -22,7 +22,10 @@ test("the Business page in a browser: set up, switch, rules, facts, import and s
   const ta = testApp({});
   const srv = await startHttpServer(ta.app, { token: TOKEN, port: 0 });
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "impex-business-page-"));
-  const child = spawn(findChrome()!, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-gpu", "about:blank"], { stdio: "ignore", windowsHide: true });
+  // On Linux the same flags IMPEX's own Chrome uses (src/browser/internal.ts): Ubuntu 24.04 (GitHub's runners) blocks
+  // the unprivileged user namespaces Chrome's sandbox needs, and root cannot use that sandbox at all.
+  const linux = process.platform === "linux" ? ["--no-sandbox", "--disable-dev-shm-usage"] : [];
+  const child = spawn(findChrome()!, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-gpu", ...linux, "about:blank"], { stdio: "ignore", windowsHide: true });
   let cdp: Cdp | undefined;
   t.after(async () => {
     cdp?.close();
@@ -37,6 +40,7 @@ test("the Business page in a browser: set up, switch, rules, facts, import and s
     await sleep(150);
     try { port = Number(fs.readFileSync(path.join(profile, "DevToolsActivePort"), "utf8").split("\n")[0]); } catch { /* not yet */ }
   }
+  assert.ok(port, `Chrome did not start (${findChrome()}, exit ${child.exitCode ?? "none yet"})`);
   const tabs = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as { type: string; webSocketDebuggerUrl?: string }[];
   cdp = await Cdp.open(tabs.find((x) => x.type === "page")!.webSocketDebuggerUrl!);
   await cdp.send("Page.enable");

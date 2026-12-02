@@ -51,12 +51,18 @@ export async function startEgressProxy(policy: EgressPolicy = {}, o: { upstream?
   const refused: EgressProxy["refused"] = [];
   const upstream = o.upstream ? new URL(o.upstream) : undefined;
 
-  /** The address to connect to, or why not. */
-  async function check(host: string, port: number): Promise<{ ip: string } | { why: string }> {
+  /**
+   * The address to connect to, or why not. With an upstream proxy, a name this computer cannot resolve (the server's
+   * loopback-only network) goes to the upstream by name: that proxy resolves it and refuses private addresses itself.
+   */
+  async function check(host: string, port: number): Promise<{ ip: string } | { upstreamByName: true } | { why: string }> {
     const h = host.replace(/^\[|\]$/g, "").toLowerCase();
     if (policy.allowHosts && !policy.allowHosts.some((a) => h === a || h.endsWith(`.${a}`))) return { why: "not on this workspace's host list" };
     let ips: string[];
-    try { ips = net.isIP(h) ? [h] : await lookup(h); } catch { return { why: "the name does not resolve" }; }
+    try { ips = net.isIP(h) ? [h] : await lookup(h); } catch {
+      if (upstream && !net.isIP(h) && h.includes(".") && ports.includes(port)) return { upstreamByName: true };
+      return { why: "the name does not resolve" };
+    }
     if (!ips.length) return { why: "the name does not resolve" };
     const local = ips.some(isPrivateAddress);
     const localOk = policy.allowLocal || (policy.localPorts?.includes(port) && ips.every((ip) => ip === "127.0.0.1" || ip === "::1"));
@@ -76,9 +82,9 @@ export async function startEgressProxy(policy: EgressPolicy = {}, o: { upstream?
     const port = Number(target.port) || 80;
     const c = await check(target.hostname, port);
     if ("why" in c) { refuse(target.hostname, port, c.why); res.writeHead(403, { "content-type": "text/plain" }).end(`Blocked by IMPEX: ${target.hostname} (${c.why}).`); return; }
-    const viaUpstream = upstream && !isPrivateAddress(c.ip);
+    const viaUpstream = upstream && ("upstreamByName" in c || !isPrivateAddress(c.ip));
     const out = http.request({
-      host: viaUpstream ? upstream!.hostname : c.ip, port: viaUpstream ? Number(upstream!.port) || 80 : port,
+      host: viaUpstream ? upstream!.hostname : (c as { ip: string }).ip, port: viaUpstream ? Number(upstream!.port) || 80 : port,
       method: req.method, path: viaUpstream ? target.href : `${target.pathname}${target.search}`,
       headers: { ...req.headers, host: target.host }, timeout: 30_000,
     }, (r) => { res.writeHead(r.statusCode ?? 502, r.headers); r.pipe(res); });
@@ -94,8 +100,8 @@ export async function startEgressProxy(policy: EgressPolicy = {}, o: { upstream?
     const host = m[1]!, port = Number(m[2]);
     const c = await check(host, port);
     if ("why" in c) { refuse(host, port, c.why); client.end(`HTTP/1.1 403 Forbidden\r\ncontent-type: text/plain\r\n\r\nBlocked by IMPEX: ${host} (${c.why}).`); return; }
-    const viaUpstream = upstream && !isPrivateAddress(c.ip);
-    const remote = net.connect(viaUpstream ? Number(upstream!.port) || 80 : port, viaUpstream ? upstream!.hostname : c.ip);
+    const viaUpstream = upstream && ("upstreamByName" in c || !isPrivateAddress(c.ip));
+    const remote = net.connect(viaUpstream ? Number(upstream!.port) || 80 : port, viaUpstream ? upstream!.hostname : (c as { ip: string }).ip);
     remote.setTimeout(120_000, () => remote.destroy());
     remote.on("error", () => client.destroy());
     remote.once("connect", () => {
