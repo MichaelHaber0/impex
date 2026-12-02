@@ -6,13 +6,17 @@
 //   npm run business -- stop [id] | resume [id]       emergency stop
 import fs from "node:fs";
 import path from "node:path";
-import { createBusinessOs } from "../business-os/index.ts";
+import { createBusinessOs, unsafeReason } from "../business-os/index.ts";
+import { createSettings } from "../config/settings.ts";
 import { setupSaunders } from "../business-os/saunders.ts";
 import { buildReport, reportText } from "../business-os/report.ts";
 
 const [command, first, ...rest] = process.argv.slice(2);
-const os = createBusinessOs({ dataDir: path.resolve(process.env.IMPEX_DATA_DIR || "data") });
+const dataDir = path.resolve(process.env.IMPEX_DATA_DIR || "data");
+const os = createBusinessOs({ dataDir });
 os.serviceOn = () => process.env.IMPEX_BUSINESS_OS === "on";
+const control = (process.env.IMPEX_PC_CONTROL === "on" && ["win32", "linux"].includes(process.platform)) || (process.platform === "linux" && process.env.IMPEX_SERVER_CONTROL === "on");
+os.unsafe = () => unsafeReason(control, createSettings(path.join(dataDir, "settings.json")).get().autonomy ?? process.env.IMPEX_AUTONOMY ?? "ask");
 try {
   switch (command) {
     case "saunders": {

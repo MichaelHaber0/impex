@@ -48,7 +48,7 @@ export function overview(d: ApiDeps): unknown {
       const ctx = os.open(p.id);
       const providers = d.providers(ctx);
       return {
-        profile: p, readiness: readiness(p, os.serviceOn()),
+        profile: p, readiness: readiness(p, os.serviceOn(), os.unsafe()),
         connected: { marketing: providers.marketing?.name, inbox: providers.inbox?.name, leadSources: providers.sources.map((s) => s.name) },
         report: buildReport(ctx, os, now, now - 7 * 86_400_000),
         approvals: listApprovals(ctx),
@@ -95,6 +95,8 @@ export async function businessApi(d: ApiDeps, route: string, method: string, bod
     const now = os.now();
     if (b === "settings") {
       const patch = read(settings);
+      const unsafe = patch.enabled ? os.unsafe() : undefined;
+      if (unsafe) return bad(409, `Not switched on: ${unsafe}.`);
       const live = patch.dryRun === false && ctx.profile().dryRun;
       return ok(os.registry.update(a, { ...patch, ...(live ? { activation: { at: new Date(now).toISOString(), via: "dashboard" } } : {}) } as never, OWNER));
     }

@@ -40,12 +40,16 @@ A business is a profile plus its own data. Everything generic lives in `src/busi
 - Third-party text (customer email, web pages) is data. It reaches a model only to word a reply, and the reply is
   checked by code.
 - No new runtime dependency (`node:sqlite`, `zod`).
+- The Business OS does not run on a computer where IMPEX can use the computer without asking (PC or server control
+  with autonomy `auto` or `full`; today the governor treats the two alike): nothing is queued or sent, no business can
+  be switched on, and the owner is told. A shell command or a click run unasked could otherwise rewrite his controls.
 
 ## Limits, stated plainly
 - Not verified against live Brevo, a live mailbox or live web research. Every provider in tests is a mock or a stub.
-- The protection of the controls matches paths, commands and addresses. A deliberately obfuscated shell command, or
-  clicks on the owner's own signed-in screen through PC control, are not recognized by it. At `IMPEX_AUTONOMY=full`
-  with PC control on, that is a real gap; a separate owner-only secret for the controls would close it.
+- The protection of the controls matches paths, commands and addresses; a deliberately obfuscated shell command or
+  clicks on the owner's signed-in screen are not recognized by it. That is why such a computer must be at autonomy
+  `ask`. It does not cover the time the Business OS was refusing (files edited then stay edited), or another computer
+  that reaches this one (`server_shell` from the PC). A separate owner-only secret for the controls would close both.
 - Free web search will rarely find 300 qualified, verified retailers in a day. The target is a ceiling.
 - Researched prospects are not emailed. Cold outreach stays with ADR-0064 until the owner decides otherwise.
 - Campaigns go to whole lists with one approved template; there is no per-segment copy.

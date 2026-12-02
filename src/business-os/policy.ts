@@ -38,6 +38,8 @@ export interface PolicyDeps {
   registry: BusinessRegistry;
   constitution: Constitution;
   stop: EmergencyStop;
+  /** Why no business work may run on this computer at all (see `unsafeReason`). */
+  unsafe?: () => string | undefined;
   /** Is this address on the business's suppression list (opt-out, bounce, complaint)? */
   suppressed?: (business: string, email: string) => boolean;
   /** Refusals and asks are recorded in the business's audit (business "" when none was resolved). */
@@ -145,6 +147,9 @@ export class PolicyEngine {
     if (call.origin !== "worker" && CONTROLS.test(`${call.tool} ${textOf(call.input)}`)) {
       return out({ decision: "deny", reason: "This reaches the Business OS controls (settings, rules, stop, budgets). Only Michael changes them, on the Business page or in his own message.", rule: "controls" });
     }
+
+    const unsafe = call.origin === "worker" ? this.d.unsafe?.() : undefined;
+    if (unsafe) return out({ decision: "deny", reason: `${unsafe}.`, rule: "unsafe" });
 
     // (a) The emergency stop. A stop for one business holds that business's actions, and business actions whose
     // business cannot be told; a global stop holds every consequential action and every business action.

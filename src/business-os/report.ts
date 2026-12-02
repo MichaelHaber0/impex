@@ -20,9 +20,10 @@ export interface DailyReport {
 }
 
 /** What still keeps a business from running by itself: each one is the owner's to do. */
-export function readiness(p: BusinessProfile, serviceOn = true): string[] {
+export function readiness(p: BusinessProfile, serviceOn = true, unsafe?: string): string[] {
   const out: string[] = [];
   if (!serviceOn) out.push("the Business OS service is off on this computer (IMPEX_BUSINESS_OS=on starts it)");
+  if (unsafe) out.push(unsafe);
   if (!p.enabled) out.push("not switched on");
   if (p.dryRun) out.push("in dry run: no real provider is used");
   if (p.mode !== "autonomous") out.push(`in ${p.mode} mode`);
@@ -64,7 +65,7 @@ export function buildReport(ctx: BusinessContext, os: BusinessOs, now: number, s
     approvalsWaiting: listApprovals(ctx).length, budgetCents: limits.month, spentMonthCents: spend.spentMonthCents,
     deadJobs: queue.list({ status: ["dead", "failed"], limit: 500 }).filter((j) => j.updatedAt > since).length,
     uncertain: db.openActions().filter((a) => a.status === "uncertain").length, refusals: audit("policy_deny"),
-    ...(stopped ? { stopped: stopped.reason } : {}), ...(paused ? { paused: paused.reason } : {}), blockers: readiness(p, os.serviceOn()),
+    ...(stopped ? { stopped: stopped.reason } : {}), ...(paused ? { paused: paused.reason } : {}), blockers: readiness(p, os.serviceOn(), os.unsafe()),
     opportunities: improver.list(undefined, 8).map((o) => ({ title: o.title, estimateCents: o.expectedValueCents, status: o.status })),
   };
 }

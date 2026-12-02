@@ -82,7 +82,7 @@ import { createSentLedger } from "./email/sent-ledger.ts";
 import { createDirectiveStore, type DirectiveStore } from "./directives/store.ts";
 import { applyOwnerMessage, changeNote } from "./directives/owner.ts";
 import { ruleTools, RULES_DESCRIPTION, RULES_GROUP } from "./directives/tools.ts";
-import { createBusinessOs, type BusinessContext, type BusinessOs } from "./business-os/index.ts";
+import { createBusinessOs, unsafeReason, type BusinessContext, type BusinessOs } from "./business-os/index.ts";
 import { businessTools } from "./business-os/tools.ts";
 import { connectProviders } from "./business-os/connect.ts";
 import type { Providers as BusinessProviders } from "./business-os/runtime.ts";
@@ -720,6 +720,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // itself until the owner registers and activates a business.
   const businessOs = createBusinessOs({ dataDir: config.dataDir, now });
   businessOs.serviceOn = () => process.env.IMPEX_BUSINESS_OS === "on";
+  businessOs.unsafe = () => unsafeReason(hostOn, autonomy());
   const gate = businessOs.gate(directives, () => (currentTaskOrigin()?.unattended ? "agent" : "owner"));
   // The businesses IMPEX runs work for; a rule naming one covers only that business.
   const businessIds = () => [...new Set(["saunders", ...businessOs.ids()])];

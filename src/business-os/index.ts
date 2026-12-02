@@ -33,6 +33,8 @@ export interface BusinessOs {
   now(): number;
   /** Whether the runtime that does the work is switched on here; the entry points say. */
   serviceOn(): boolean;
+  /** Why the Business OS must not run on this computer right now, if it must not; the entry points say. */
+  unsafe(): string | undefined;
   /** The context of a registered business. Throws for an unknown id. */
   open(id: string): BusinessContext;
   ids(): string[];
@@ -41,6 +43,13 @@ export interface BusinessOs {
   onOwnerMessage(text: string): string | undefined;
   close(): void;
 }
+
+/** A shell command or a click that IMPEX runs without asking could rewrite the owner's controls, so the Business OS
+ *  does not run beside it. `auto` and `full` are the same here: both run computer control unasked. */
+export const unsafeReason = (computerControl: boolean, autonomy: string): string | undefined =>
+  computerControl && autonomy !== "ask"
+    ? `IMPEX can use this computer without asking (computer control is on and autonomy is ${autonomy}), so the Business OS does not run here. Set autonomy to ask, or run the businesses on a computer without computer control`
+    : undefined;
 
 const LIFT = /\b(?:lift|remove|cancel|drop|delete|end)\s+(?:the\s+)?(?:business\s+)?rule\s+b\s?(\d{1,3})\b/i;
 
@@ -73,6 +82,7 @@ export function createBusinessOs(o: { dataDir: string; now?: () => number }): Bu
 
   const policy = new PolicyEngine({
     registry, constitution, stop,
+    unsafe: () => os.unsafe(),
     suppressed: (business, email) => { try { return open(business).crm.isSuppressed(email); } catch { return false; } },
     audit: (business, event, detail) => { if (business) try { open(business).db.audit(now(), event, String(detail.tool ?? ""), detail); } catch { /* an unknown business has no audit */ } },
   });
@@ -84,8 +94,8 @@ export function createBusinessOs(o: { dataDir: string; now?: () => number }): Bu
     }
   });
 
-  return {
-    dataDir: o.dataDir, registry, constitution, stop, policy, now, open, serviceOn: () => true,
+  const os: BusinessOs = {
+    dataDir: o.dataDir, registry, constitution, stop, policy, now, open, serviceOn: () => true, unsafe: () => undefined,
     ids: () => registry.list().map((p) => p.id),
     gate: (directives, origin) => policyGate(policy, directives, origin),
     onOwnerMessage(text) {
@@ -104,6 +114,7 @@ export function createBusinessOs(o: { dataDir: string; now?: () => number }): Bu
     },
     close() { for (const c of contexts.values()) c.db.close(); contexts.clear(); },
   };
+  return os;
 }
 
 export type { Origin } from "./policy.ts";

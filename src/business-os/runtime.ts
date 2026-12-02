@@ -70,6 +70,7 @@ export class BusinessRuntime {
   private readonly os: BusinessOs;
   private readonly d: RuntimeDeps;
   private busy = false;
+  private warned = false;
   constructor(os: BusinessOs, deps: RuntimeDeps) { this.os = os; this.d = deps; }
 
   /** Queues what is due for every enabled business that is not stopped. Returns how many jobs were new. */
@@ -145,6 +146,11 @@ export class BusinessRuntime {
   async tick(now: number = this.os.now(), max = 25): Promise<{ ran: number; failed: number }> {
     const out = { ran: 0, failed: 0 };
     if (this.busy) return out;
+    const unsafe = this.os.unsafe();
+    const waiting = unsafe ? this.os.registry.list().find((p) => p.enabled) : undefined;
+    if (waiting && !this.warned) this.d.notify(`No business work is running: ${unsafe}.`, true, waiting.id);
+    this.warned = Boolean(waiting);
+    if (unsafe) return out;
     this.busy = true;
     try {
       this.schedule(now);
