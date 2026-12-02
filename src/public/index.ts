@@ -5,6 +5,9 @@ import { Accounts } from "./accounts.ts";
 import { PublicAssistant } from "./assistant.ts";
 import { billingAdmin } from "./billing-admin.ts";
 import { e164, metaWhatsApp } from "./providers.ts";
+import { backup } from "./backup.ts";
+import { BACKUP_MAX } from "./platform-api.ts";
+import { createPlatform, loadPolicies } from "./platform.ts";
 import { publicServer } from "./server.ts";
 
 process.umask(0o077);
@@ -43,11 +46,27 @@ const whatsapp = meta && metaWhatsApp({
 const useBroker = env.IMPEX_PUBLIC_BILLING_BROKER === "1";
 const adminToken = env.IMPEX_BILLING_ADMIN_TOKEN;
 const assistant = new PublicAssistant(accounts, undefined, integer("IMPEX_PUBLIC_DAILY_CHAT", 100, 100_000));
-const { server, drained } = publicServer({
+const verification = useBroker ? brokerVerificationEmail() : undefined;
+// The platform (ADR-0096). Public AI stays off until the owner's reviewed provider file names a provider that allows
+// end users, and until a provider transport exists for this network-less service (see docs/implementation-progress.md).
+const reviewed = loadPolicies(env.IMPEX_PUBLIC_PROVIDERS || undefined);
+const backupDir = env.IMPEX_PUBLIC_BACKUP_DIR ? resolve(env.IMPEX_PUBLIC_BACKUP_DIR) : undefined;
+const platform = createPlatform({
+  accounts, policies: reviewed.policies, candidates: reviewed.candidates, dataDir: resolve(accountPath, ".."), log: console.error,
+  memoryLimit: integer("IMPEX_PUBLIC_MEMORY_MAX_MB", 180, 65_536) * 1024 * 1024,
+  ...(verification ? { sendCode: (email: string, code: string) => verification.send(email, code) } : {}),
+  ...(env.IMPEX_PUBLIC_ADMIN_TOKEN && env.IMPEX_PUBLIC_ADMIN_TOKEN.length >= 32 ? { adminToken: env.IMPEX_PUBLIC_ADMIN_TOKEN } : {}),
+  ...(backupDir ? { backupDir } : {}),
+});
+if (backupDir) setInterval(() => {
+  platform.jobs.prune();
+  accounts.attach((db, k) => backup(db, k, backupDir, { keep: 7, maxBytes: BACKUP_MAX })).catch(() => console.error("Public IMPEX backup failed."));
+}, 86_400_000).unref();
+const { server, drained } = publicServer({ platform: platform.api,
   accounts, assistant, origin: origin.origin, trustProxy: env.IMPEX_PUBLIC_TRUST_PROXY === "1",
   log: console.error,
   billingAdmin: billingAdmin(billing, adminToken, useBroker && adminToken ? (control) => brokerBilling(adminToken, control) : undefined),
-  ...(useBroker ? { verificationEmail: brokerVerificationEmail(), relayWebhook: relayBrokerWebhook } : {}),
+  ...(verification ? { verificationEmail: verification, relayWebhook: relayBrokerWebhook } : {}),
   ...(whatsapp && whatsappNumber ? { whatsapp, whatsappNumber } : {}), ...(env.IMPEX_PUBLIC_INSTALLER ? { installer: env.IMPEX_PUBLIC_INSTALLER } : {}),
 });
 server.listen(port, "127.0.0.1", () => console.log(`Public IMPEX listening on loopback port ${port}.`));

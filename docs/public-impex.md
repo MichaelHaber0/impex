@@ -15,6 +15,10 @@ Public IMPEX runs as an independent service on Oracle Cloud. Its SQLite database
 
 Check `/health`, `/api/bootstrap` and `/privacy` on the public hostname. Run `npm run typecheck` and `node --import ./test/temp-sandbox.ts --test test/unit/public-impex.test.ts` locally. The tests use simulated providers. Complete live signup only after verifying that each provider operation is free. Keep WhatsApp outbound disabled while account-specific pricing or quota is unverified.
 
+## Platform accounts (ADR-0096)
+
+`/app` is the multi-user web app: email + password accounts (verified by an emailed code), conversations, layered memory the user can view, edit, turn off, export and delete, background tasks, and account deletion. It needs only verification email delivery; WhatsApp is not required. Design, isolation and the capability matrix: [multi-tenancy](multi-tenancy.md). The $0 rules for its AI: [zero-cost policy](zero-cost-policy.md). Measured capacity: [capacity report](capacity-report.md). Backups and recovery: [disaster recovery](disaster-recovery.md). Progress and next steps: [implementation progress](implementation-progress.md).
+
 ## Billing & Usage
 
 Set `IMPEX_BILLING_ADMIN_TOKEN` to a separate random 64-hex-character secret and use it at `/admin/billing`. The dashboard shows the platform budget, estimated authorized cost, remaining verified allowances, reservations, blocks and emergency stops. Confirm actual charges and provider subscriptions in the provider consoles. Keep the optional policy file root-owned and outside the application workspace. Unavailable, withdrawn or expired policies disable new requests. A persistent emergency stop must be investigated before an operator restores the operation.
