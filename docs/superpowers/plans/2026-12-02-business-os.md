@@ -77,6 +77,20 @@ After the files below: `tsc` still clean. No tests written yet for them.
   (dedupe by externalId), `history`, `segments` (buyers, repeat, prospective, inactive, abandoned), `stats` (verified vs
   pending revenue, profit only when every order has cost), `exportOrdersCsv` (canonical maintained orders list).
 
+## Session 2 notes (2026-12-02, stopped by the usage limit: code read only, nothing written, no tests run)
+Ruling: the seven pre-written modules are kept and get tests after the fact (the handoff says so); every new module is test-first.
+Verified by reading:
+- Tests: flat `test/unit/*.test.ts`, glob `test/unit/**/*.test.ts`, so `test/unit/business-os/` is picked up. `npm test` imports `./test/temp-sandbox.ts`.
+- Gate sites in `src/brain/agent.ts`: line 777 (read-only lane) and 838 (`held`), used at 869-871 (`held.directive.n` in the log) and 891 (`denied`). `Hold.directive` is required today in `src/directives/store.ts:59`; make it optional when adding the policy hold.
+- The gate reaches the loop from `src/orchestrator.ts:375` (`opts.directives.gate`); owner messages are read at `orchestrator.ts:316-318` only when not `unattended`. Compose directives + policy in `src/app.ts:884-891`; `app.ts:707` is the hard-coded `["saunders"]`.
+- `delegate` and `team` (`src/brain/delegate.ts`) give sub-agents only `read_only` tools without `riskFor`, so they need no gate. `src/brain/ultracode.ts` was NOT checked.
+- Reuse for marketing/leads/support: `brevoMarketing` + `jsonCall` + `ProviderError` (`sales-adapters.ts`, `sales-operations.ts`), `braveDiscovery`/`readBusinessPages` (`sales-discovery.ts`), `qualify` (`sales-qualification.ts`, Saunders-specific: hard-codes saunderswholesale.com and bedding), `gmailSalesInbox` (DMARC check, thread safety).
+Suspected defects in the untested modules (confirm with a failing test first):
+- `queue.fail` does not check the lease token (a stale holder can fail a job someone else re-claimed); `queue.complete` audits `job_done` even when no row matched.
+- `registry.update` merges shallowly: a patch of `budget: { monthlyCents }` resets the other budget fields (same for `marketing`, `data`).
+- `Constitution.active()` without a business returns business-scoped rules too: fine for the prompt, but the policy engine must always pass the business, and treat an unresolved business as "all scoped rules apply" on purpose.
+- `crm.importOrdersCsv` throws for the whole file on one malformed row (`readSalesCsv`): decide and test.
+
 ## Remaining phases (in order)
 1. Policy engine `src/business-os/policy.ts` — `PolicyCall {business?, kind?, tool, input, risk, content?, recipients?,
    discountPct?, reserved?, origin: owner|worker|agent}` → `allow | deny(reason, rule) | ask(reason)`. Order: (a) stop:
