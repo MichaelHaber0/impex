@@ -5,7 +5,8 @@
 //   - Updates: IMPEX's code lives in this checkout, and IMPEX, Claude or Michael change it. The app watches it:
 //       a change to the app's pages (src/http/web)      -> the window reloads (when Michael is not typing in it)
 //       a change to this desktop app (src/desktop)      -> the desktop app restarts itself
-//       new code for IMPEX itself (a new commit in src) -> IMPEX restarts into it when the PC has been idle a while
+//       new code for IMPEX itself (a new commit in src) -> only when asked ("Check for updates"), or with IMPEX_AUTO_RESTART=on,
+//                                                           when it restarts into it once the PC has been idle a while
 //     "Check for updates" in the tray does all three now.
 "use strict";
 const { app, BrowserWindow, Menu, Tray, nativeTheme, shell, session, powerMonitor, Notification, nativeImage } = require("electron");
@@ -203,6 +204,8 @@ function watch(dir, onChange) {
   } catch { /* no watching: "Check for updates" still works */ }
 }
 
+function autoRestartOn() { return /^(on|1|true|yes)$/i.test(String(process.env.IMPEX_AUTO_RESTART || env().IMPEX_AUTO_RESTART || "").trim()); }
+
 function head() { try { return execFileSync("git", ["rev-parse", "HEAD"], { cwd: ROOT, windowsHide: true }).toString().trim(); } catch { return ""; } }
 let runningHead = head(); // the code IMPEX was started on (or last restarted into)
 
@@ -287,7 +290,10 @@ app.whenReady().then(() => {
   createWindow(process.argv.includes("--wake"));
   watch(WEB, () => { reloadWaiting = true; applyWaiting(); publishPhoneInBackground(); });
   watch(SELF, () => { relaunchWaiting = true; applyWaiting(); });
-  setInterval(() => { applyWaiting(); restartImpexIfNew(false); publishPhoneInBackground(); }, 30_000);
+  // IMPEX no longer restarts itself on every new commit: with several people and sessions committing in this checkout it
+  // restarted again and again, in the middle of work. "Check for updates" in the tray still restarts it on demand;
+  // IMPEX_AUTO_RESTART=on in .env brings the old behaviour back.
+  setInterval(() => { applyWaiting(); if (autoRestartOn()) restartImpexIfNew(false); publishPhoneInBackground(); }, 30_000);
   if (win) { win.on("blur", applyWaiting); win.on("hide", applyWaiting); }
 });
 app.on("window-all-closed", (e) => e.preventDefault()); // the tray keeps the app

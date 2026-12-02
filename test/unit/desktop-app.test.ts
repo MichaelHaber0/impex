@@ -14,3 +14,11 @@ test("the desktop app starts through Electron with IMPEX's node; without Electro
   assert.match(main, /requestSingleInstanceLock/); // one window, brought forward when opened again
   assert.match(main, /fs\.watch\(dir/); // updates arrive by themselves
 });
+
+test("the desktop app does not restart IMPEX on every new commit unless IMPEX_AUTO_RESTART is on", () => {
+  const main = fs.readFileSync(path.join(DESKTOP_APP_DIR, "main.cjs"), "utf8");
+  assert.match(main, /function autoRestartOn\(\)[^\n]*IMPEX_AUTO_RESTART/);
+  assert.match(main, /if \(autoRestartOn\(\)\) restartImpexIfNew\(false\)/); // the timer only restarts when asked to
+  assert.doesNotMatch(main, /applyWaiting\(\); restartImpexIfNew\(false\)/); // the old unconditional call is gone
+  assert.match(main, /checkForUpdates[\s\S]*restartImpexIfNew\(byHand\)/); // "Check for updates" still does it on demand
+});
