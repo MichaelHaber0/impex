@@ -234,7 +234,7 @@ test("cycle: Day B writes first to customers whose reorder is due", async () => 
   assert.equal(r.kind, "B");
   assert.ok(r.campaign.status === "sent");
   assert.deepEqual(w.mock.allSent, ["due@motel.example.com", "old@motel.example.com"]);
-  assert.equal(r.followUps, 1, "the due reorder follow-up is done");
+  assert.equal(r.followUps, 2, "both due reorder follow-ups are done");
   assert.equal(w.ctx.crm.dueFollowUps(T0).filter((f) => f.customerId === w.ctx.crm.find({ email: "due@motel.example.com" })!.id).length, 0);
 });
 
