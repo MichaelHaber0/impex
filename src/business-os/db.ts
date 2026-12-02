@@ -66,6 +66,7 @@ CREATE TABLE IF NOT EXISTS opportunities (
 export class BusinessDb {
   readonly sql: DatabaseSync;
   readonly file: string;
+  private depth = 0;
   constructor(file: string) {
     this.file = file;
     if (file !== ":memory:") fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -76,9 +77,15 @@ export class BusinessDb {
 
   close(): void { try { this.sql.close(); } catch { /* already closed */ } }
 
-  /** All-or-nothing, and serialized against every other connection to the same file (BEGIN IMMEDIATE). */
+  /** All-or-nothing, and serialized against every other connection to the same file (BEGIN IMMEDIATE).
+   *  A transaction inside a transaction is part of the outer one: its failure undoes the whole. */
   transaction<T>(fn: () => T): T {
+    if (this.depth > 0) {
+      this.depth++;
+      try { return fn(); } finally { this.depth--; }
+    }
     this.sql.exec("BEGIN IMMEDIATE");
+    this.depth = 1;
     try {
       const value = fn();
       this.sql.exec("COMMIT");
@@ -86,6 +93,8 @@ export class BusinessDb {
     } catch (error) {
       try { this.sql.exec("ROLLBACK"); } catch { /* the error that matters is the first one */ }
       throw error;
+    } finally {
+      this.depth = 0;
     }
   }
 

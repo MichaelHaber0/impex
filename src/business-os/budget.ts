@@ -35,6 +35,14 @@ export const zoned = (time: number, timeZone: string): string => {
   return f.format(time);
 };
 
+/** The first moment of a calendar day (YYYY-MM-DD) in a time zone, exact across clock changes. */
+export const zonedDayStart = (day: string, timeZone: string): number => {
+  // Every zone's offset is a multiple of 15 minutes and within 14 hours of UTC.
+  let t = Date.parse(`${day}T00:00:00Z`) - 14 * 3_600_000;
+  for (let i = 0; i < 4 * 29 && zoned(t, timeZone) !== day; i++) t += 15 * 60_000;
+  return t;
+};
+
 export interface Limits { month: number; day?: number; week?: number; transaction?: number; categories: string[]; merchants: string[]; recurringAllowed: boolean }
 
 /** The tightest of the profile's budget and the constitution's spend limits. */
@@ -71,13 +79,8 @@ export class Budget {
 
   private windows(now: number): Record<Exclude<Period, "transaction">, [number, number]> {
     const today = zoned(now, this.timeZone);
-    // Whole minutes: every time zone's midnight falls on one, so the day starts exactly there, not at now's seconds.
-    let dayStart = Math.floor(now / 60_000) * 60_000;
-    while (zoned(dayStart - 60_000, this.timeZone) === today) dayStart -= 60_000 * 15;
-    while (zoned(dayStart, this.timeZone) !== today) dayStart += 60_000;
-    const month = today.slice(0, 7);
-    let monthStart = dayStart;
-    while (zoned(monthStart - DAY, this.timeZone).slice(0, 7) === month) monthStart -= DAY;
+    const dayStart = zonedDayStart(today, this.timeZone);
+    const monthStart = zonedDayStart(`${today.slice(0, 7)}-01`, this.timeZone);
     return { day: [dayStart, now + 1], week: [now - 7 * DAY, now + 1], month: [monthStart, now + 1] };
   }
 

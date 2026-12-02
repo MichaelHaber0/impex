@@ -195,6 +195,10 @@ export class Crm {
       // Ask for the reorder a week before this customer usually runs out.
       const due = Math.max(now, last + (interval - 7) * DAY);
       this.scheduleFollowUp(id, "reorder", due, `usual reorder interval ~${interval} days`, now);
+    } else {
+      // No paid order left (refunded, cancelled): nothing to reorder, so the open reorder follow-up goes too.
+      this.db.sql.prepare("UPDATE follow_ups SET status = 'cancelled', updated_at = ? WHERE customer_id = ? AND kind = 'reorder' AND status = 'open'").run(now, id);
+      this.db.sql.prepare("UPDATE customers SET next_follow_up = (SELECT MIN(due_at) FROM follow_ups WHERE customer_id = ? AND status = 'open') WHERE id = ?").run(id, id);
     }
   }
 

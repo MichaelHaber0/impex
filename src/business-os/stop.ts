@@ -18,8 +18,19 @@ export class EmergencyStop {
     this.now = now;
   }
 
+  // No file: nothing is stopped. A file that cannot be read stops everything (never the other way round): a stop
+  // someone set must not disappear because the file was cut off.
   private read(): StopDoc {
-    try { return JSON.parse(fs.readFileSync(this.file, "utf8")) as StopDoc; } catch { return {}; }
+    let text: string;
+    try { text = fs.readFileSync(this.file, "utf8"); } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return {};
+      return { global: { at: new Date(this.now()).toISOString(), reason: "the stop file is unreadable: everything is held until the owner resumes", by: "system" } };
+    }
+    try {
+      const doc = JSON.parse(text) as StopDoc;
+      if (doc && typeof doc === "object" && !Array.isArray(doc)) return doc;
+    } catch { /* below */ }
+    return { global: { at: new Date(this.now()).toISOString(), reason: "the stop file is unreadable: everything is held until the owner resumes", by: "system" } };
   }
 
   private write(doc: StopDoc): void {

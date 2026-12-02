@@ -133,12 +133,19 @@ export class Constitution {
   }
 
   // Read from disk every time: the dashboard, the chat and the workers share it, and a sync may bring the other copy.
+  // No file: no rules yet. A file that cannot be read is an error, never an empty rule book: the callers fail closed.
   private load(): Rule[] {
+    let text: string;
+    try { text = fs.readFileSync(this.file, "utf8"); } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw new Error(`The business constitution cannot be read (${(e as Error).message}).`);
+    }
     try {
-      const doc = JSON.parse(fs.readFileSync(this.file, "utf8")) as { rules?: Rule[] };
-      return Array.isArray(doc.rules) ? doc.rules.filter((r) => r && typeof r.id === "string" && Array.isArray(r.policies)) : [];
-    } catch {
-      return [];
+      const doc = JSON.parse(text) as { rules?: Rule[] };
+      if (!doc || !Array.isArray(doc.rules)) throw new Error("no rules list");
+      return doc.rules.filter((r) => r && typeof r.id === "string" && Array.isArray(r.policies));
+    } catch (e) {
+      throw new Error(`The business constitution cannot be read (${(e as Error).message}). Restore data/businesses/constitution.json from a backup.`);
     }
   }
 
@@ -207,18 +214,26 @@ export class Constitution {
   }
 
   promptBlock(): string {
-    const act = this.active();
+    let act: Rule[];
+    try { act = this.active(); } catch {
+      return "The owner's business constitution cannot be read right now, so code holds every external business action. Tell Michael: data/businesses/constitution.json needs restoring from a backup.";
+    }
     if (!act.length) return "";
     return ["The owner's business constitution. Code enforces it before every action; only his own message changes it:",
       ...act.map((r) => `- rule B${r.n}${r.business ? ` (${r.business})` : ""}: "${r.said}" → ${r.policies.map(describePolicy).join("; ")}`)].join("\n");
   }
 }
 
-/** Should the owner's chat message be read as a constitution rule (parametric rules the directive reader would over-read)? */
+// A rule is an instruction: it opens with the modal ("Never ...", "Please don't ...", "For Saunders, always ..."),
+// so "I never said to change prices" and "The site never offers discounts, right" are not rules.
+const OPENS = /^(?:(?:impex|please|ok(?:ay)?|hey|(?:new |business )?rule|from now on|going forward|for [\w' -]{2,40}?)[,:]?\s+)*(?:never|don'?t|dont|do not|always|only|you must|must not|no more than)\b/i;
+
+/** Should the owner's chat message be read as a constitution rule (the business rules the directive reader would
+ *  over-read or not know)? "Never spend money" stays with the directive reader, which holds all spending. */
 export function constitutionRuleIn(text: string): boolean {
-  const t = text.trim();
-  if (!t || t.length > 400 || !MODAL.test(t)) return false;
+  const t = text.replace(/\s+/g, " ").trim();
+  if (!t || t.length > 400 || /\?\s*$/.test(t) || !OPENS.test(t)) return false;
   const { policies, exact } = compileRule(t);
   return exact && policies.some((p) => p.kind === "spend_limit" && p.cents > 0 || p.kind === "max_discount" || p.kind === "confidential" ||
-    p.kind === "professional" || p.kind === "require_owner" || (p.kind === "forbid" && p.action !== "contact_suppressed"));
+    p.kind === "professional" || p.kind === "require_owner" || p.kind === "forbid");
 }

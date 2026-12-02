@@ -102,10 +102,10 @@ export class JobQueue {
   }
 
   /** A failed attempt: retried after the backoff, or dead after maxAttempts (or at once for a permanent error).
-   *  A holder that lost the lease changes nothing and gets the job's current status back. */
-  fail(job: Job, now: number, error: unknown): JobStatus {
+   *  A holder that lost the lease changes nothing and gets undefined. */
+  fail(job: Job, now: number, error: unknown): JobStatus | undefined {
     const held = this.db.sql.prepare("SELECT status FROM jobs WHERE id = ? AND status = 'running' AND lease_token = ?").get(job.id, job.leaseToken ?? "");
-    if (!held) return this.get(job.id)?.status ?? "cancelled";
+    if (!held) return undefined;
     const message = (error instanceof Error ? error.message : String(error)).slice(0, 500);
     if (error instanceof Deferred) {
       // Not an attempt: the attempt count goes back down.

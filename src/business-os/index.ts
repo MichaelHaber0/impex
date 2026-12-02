@@ -40,7 +40,6 @@ export interface BusinessOs {
   close(): void;
 }
 
-const STARTS = /^(?:(?:impex|please|ok(?:ay)?|hey|from now on|going forward|for [\w' -]{2,40}?)[,:]?\s+)*(?:never|don'?t|dont|do not|always|only|you must|must not|no more than)\b/i;
 const LIFT = /\b(?:lift|remove|cancel|drop|delete|end)\s+(?:the\s+)?(?:business\s+)?rule\s+b\s?(\d{1,3})\b/i;
 
 export const ruleNote = (r: Rule): string =>
@@ -96,7 +95,7 @@ export function createBusinessOs(o: { dataDir: string; now?: () => number }): Bu
         return r ? `[Rule B${r.n} of the business constitution ("${r.said}") was lifted by Michael's message just now. Confirm it in one line.]`
           : `[There is no active business rule B${lift[1]}. Tell Michael which rules exist.]`;
       }
-      if (!STARTS.test(t) || !constitutionRuleIn(t)) return undefined;
+      if (!constitutionRuleIn(t)) return undefined;
       const lower = t.toLowerCase();
       const named = registry.list().filter((p) => new RegExp(`(?<![a-z0-9])(?:${[p.id, p.name.toLowerCase()].map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?![a-z0-9])`).test(lower));
       return ruleNote(constitution.add(t, { ...(named.length === 1 ? { business: named[0]!.id } : {}), owner }));

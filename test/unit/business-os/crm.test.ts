@@ -171,3 +171,14 @@ test("crm: the exported orders list is a maintained record and neutralizes sprea
   assert.ok(text.includes(`"'=HYPERLINK`), "a cell that starts with = is written as text");
   assert.ok(text.includes('"100.00"'));
 });
+
+test("crm: a refunded only-order leaves no reorder follow-up open", () => {
+  const { crm } = setup();
+  crm.recordOrder(order("o1", "pat@motel.example", 5), "store", T0);
+  const pat = crm.find({ email: "pat@motel.example" })!;
+  assert.ok(crm.get(pat.id)!.nextFollowUp);
+  crm.recordOrder(order("o1", "pat@motel.example", 5, 10_000, "refunded"), "store", T0);
+  assert.equal(crm.dueFollowUps(T0 + 400 * DAY).length, 0);
+  assert.equal(crm.get(pat.id)!.nextFollowUp, undefined);
+  assert.equal(crm.get(pat.id)!.ordersCount, 0);
+});

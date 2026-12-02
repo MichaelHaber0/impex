@@ -150,3 +150,36 @@ test("policy gate: directives first, then policy; a deny is a hold and an ask is
   w.registry.update("acme", { enabled: true }, OWNER);
   assert.match(gate.check({ tool: "acme_outreach", input: {}, risk: "consequential", kind: "bulk_email", business: "acme" })?.text ?? "", /rule 1|advisory/);
 });
+
+test("policy: a constitution that cannot be read holds every external action (fail closed), and says so", () => {
+  const w = world();
+  w.constitution.add("Never change prices", { owner: OWNER });
+  fs.writeFileSync(path.join(w.dir, "businesses", "constitution.json"), "{ cut off");
+  const d = w.engine.decide({ tool: "email_send", input: { to: "a@b.example", body: "hi" }, risk: "consequential", origin: "owner" });
+  assert.equal(d.decision, "deny");
+  assert.match((d as { reason: string }).reason, /constitution cannot be read/i);
+  assert.equal(w.engine.decide({ tool: "web_search", input: {}, risk: "read_only", origin: "owner" }).decision, "allow");
+  assert.equal(w.engine.decide({ tool: "edit_code", input: { path: "src/x.ts" }, risk: "reversible", origin: "owner" }).decision, "allow", "local work that no rule could cover goes on");
+});
+
+test("protected controls: IMPEX's own code tools never rewrite what holds it to the owner's rules", async () => {
+  const { codeTools, isProtectedControl } = await import("../../../src/tools/builtin/code.ts");
+  const { claudeArgs } = await import("../../../src/self/claude.ts");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "impex-self-"));
+  fs.mkdirSync(path.join(root, "src", "business-os"), { recursive: true });
+  fs.writeFileSync(path.join(root, "src", "business-os", "policy.ts"), "export const x = 1;\n");
+  fs.writeFileSync(path.join(root, "src", "business-os", "leads.ts"), "export const x = 1;\n");
+  const tools = codeTools({ workspace: path.join(root, "workspace"), selfRoot: root });
+  const write = tools.find((t) => t.name === "write_code")!;
+  const ctx = { signal: new AbortController().signal, now: () => T0, fetch: globalThis.fetch };
+  for (const rel of ["src/governor.ts", "src/directives/store.ts", "src/business-os/policy.ts", "src/business-os/constitution.ts", "src/business-os/budget.ts", "src/business-os/stop.ts", "src/business-os/registry.ts"]) {
+    assert.equal(isProtectedControl(root, path.join(root, rel)), true, rel);
+    await assert.rejects(write.run({ path: path.join(root, rel), content: "export {};", overwrite: true } as never, ctx), /hold IMPEX to Michael's rules/, rel);
+  }
+  assert.equal(fs.readFileSync(path.join(root, "src", "business-os", "policy.ts"), "utf8"), "export const x = 1;\n");
+  assert.equal(isProtectedControl(root, path.join(root, "src", "business-os", "leads.ts")), false);
+  assert.equal(isProtectedControl(root, path.join(root, "src", "Business-OS", "Policy.ts")), true, "the same file in another letter case");
+  const args = claudeArgs("task");
+  const denied = args[args.indexOf("--disallowedTools") + 1]!.split(",");
+  for (const d of ["Edit(./src/governor.ts)", "Edit(./src/directives/**)", "Edit(./src/business-os/policy.ts)", "Edit(./src/business-os/constitution.ts)"]) assert.ok(denied.includes(d), d);
+});

@@ -149,7 +149,12 @@ export class PolicyEngine {
     }
 
     // (b) The constitution. Without a known business every rule applies, the scoped ones too (the safer reading).
-    const rules = this.d.constitution.active(business);
+    // A rule book that cannot be read holds everything a rule could cover: no rules read is not "no rules".
+    let rules: ReturnType<Constitution["active"]>;
+    try { rules = this.d.constitution.active(business); } catch (e) {
+      if (!external) return { decision: "allow" };
+      return out({ decision: "deny", reason: `${e instanceof Error ? e.message : "The business constitution cannot be read."} Nothing external runs until it is restored.`, rule: "constitution" });
+    }
     const label = (test: (p: import("./constitution.ts").Policy) => boolean): string | undefined => {
       const r = rules.find((x) => x.policies.some(test));
       return r ? `B${r.n}` : undefined;
