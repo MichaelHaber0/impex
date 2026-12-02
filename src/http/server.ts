@@ -204,7 +204,18 @@ export function spokenText(s: string): string {
   return out || "Done.";
 }
 
-let loginFails: number[] = [];
+// Wrong sign-in tries per client (audit B-22): one shared list let anyone lock Michael out for 15 minutes.
+const loginFails = new Map<string, number[]>();
+const LOGIN_WINDOW_MS = 15 * 60_000;
+/** Who is signing in: the socket's address; behind a proxy on this machine (Caddy, cloudflared) the address it forwards. */
+export function clientKey(req: Pick<http.IncomingMessage, "socket" | "headers">): string {
+  const remote = req.socket?.remoteAddress ?? "unknown";
+  if (/^(::1|127\.0\.0\.1|::ffff:127\.0\.0\.1)$/.test(remote)) {
+    const fwd = String(req.headers["cf-connecting-ip"] ?? req.headers["x-forwarded-for"] ?? "").split(",")[0]?.trim();
+    if (fwd && fwd.length <= 64) return fwd;
+  }
+  return remote;
+}
 /** Email and password against IMPEX_LOGIN_EMAIL and IMPEX_LOGIN_HASH ("scrypt$salt$hash", base64url). */
 export function checkLogin(email: string, password: string, env: NodeJS.ProcessEnv = process.env): boolean {
   const want = (env.IMPEX_LOGIN_EMAIL ?? "").trim().toLowerCase();
@@ -434,15 +445,18 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       // Sign-in (ADR-0046): Michael's email and password, checked against a scrypt hash in .env, hand this browser
       // the API key once; it is remembered there. Five wrong tries lock sign-in for 15 minutes.
       if (route === "/v1/login" && req.method === "POST") {
-        loginFails = loginFails.filter((t) => now() - t < 15 * 60_000);
-        if (loginFails.length >= 5) return send(res, 429, { error: "Too many wrong tries. Wait 15 minutes and try again." });
+        const who = clientKey(req);
+        const mine = (loginFails.get(who) ?? []).filter((t) => now() - t < LOGIN_WINDOW_MS);
+        if (mine.length) loginFails.set(who, mine); else loginFails.delete(who);
+        if (loginFails.size > 1000) loginFails.clear(); // a flood of addresses must not grow memory
+        if (mine.length >= 5) return send(res, 429, { error: "Too many wrong tries. Wait 15 minutes and try again." });
         let body: { email?: unknown; password?: unknown } = {};
         try {
           body = JSON.parse((await readBody(req, 4096)).toString("utf8")) as typeof body;
         } catch { /* empty */ }
         if (checkLogin(String(body.email ?? ""), String(body.password ?? ""))) return send(res, 200, { token: opts.token });
-        loginFails.push(now());
-        app.logger.warn("login_failed", { recent: loginFails.length }); // never the email or password tried
+        loginFails.set(who, [...mine, now()]);
+        app.logger.warn("login_failed", { recent: mine.length + 1 }); // never the email or password tried
         await new Promise((r) => setTimeout(r, 800));
         return send(res, 401, { error: process.env.IMPEX_LOGIN_HASH ? "Wrong email or password." : "Sign-in with a password is not set up on this IMPEX." });
       }

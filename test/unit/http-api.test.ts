@@ -371,3 +371,11 @@ test("models: the window sees the rotation and can add a free provider's key, wh
   assert.equal((await post("/v1/models/refresh", {})).status, 200);
   assert.equal((await post("/v1/settings", { dictationSend: true })).data.settings.dictationSend, true);
 });
+
+test("wrong sign-in tries lock out only the client that made them, not Michael (audit B-22)", async (t) => {
+  const { base } = await server({}, t);
+  const login = (ip: string) => fetch(`${base}/v1/login`, { method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": ip }, body: JSON.stringify({ email: "a@b.c", password: "wrong" }) });
+  for (let i = 0; i < 5; i++) assert.equal((await login("203.0.113.9")).status, 401);
+  assert.equal((await login("203.0.113.9")).status, 429); // that client is locked out
+  assert.equal((await login("198.51.100.7")).status, 401); // another client still gets the normal answer
+});
