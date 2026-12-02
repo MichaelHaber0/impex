@@ -44,14 +44,19 @@ export interface GoalStore {
 
 const KEEP_FINISHED = 30;
 
-export function createGoalStore(file: string, now: () => number = Date.now): GoalStore {
+export function createGoalStore(file: string, now: () => number = Date.now, warn?: (detail: string) => void): GoalStore {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   let goals: Goal[] = [];
   try {
     const data = JSON.parse(fs.readFileSync(file, "utf8")) as { goals?: Goal[] };
     if (Array.isArray(data.goals)) goals = data.goals.filter((g) => g && typeof g.id === "string" && typeof g.objective === "string");
-  } catch {
-    // missing or unreadable: start empty
+  } catch (e) {
+    // Missing: start empty. Damaged: keep it aside, so the next save does not erase it (audit B-24).
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") {
+      const aside = `${file}.corrupt-${now()}`;
+      try { if (e instanceof SyntaxError) fs.renameSync(file, aside); } catch { /* left where it is */ }
+      warn?.(`goals.json could not be read (${e instanceof Error ? e.message : String(e)})${e instanceof SyntaxError ? `; it was moved to ${aside}` : ""}.`);
+    }
   }
   const stamp = () => new Date(now()).toISOString();
   const persist = () => {

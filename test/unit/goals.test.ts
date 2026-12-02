@@ -207,3 +207,13 @@ test("which model answered is left out of a scheduled message; an unfinished pla
   await runDueJobs(app, schedule, { signal, deliver: async (_job, text) => void delivered.push(text) });
   assert.equal(delivered[0], "Scheduled: Say good morning\n\nGood morning.");
 });
+
+test("a damaged goals file is kept aside, not erased by the next save (audit B-24)", () => {
+  const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "impex-goals-")), "goals.json");
+  fs.writeFileSync(f, '{"goals": [');
+  const told: string[] = [];
+  const store = createGoalStore(f, Date.now, (d) => told.push(d));
+  assert.equal(store.list().length, 0);
+  assert.equal(told.length, 1);
+  assert.ok(fs.readdirSync(path.dirname(f)).some((n) => n.includes(".corrupt-")));
+});

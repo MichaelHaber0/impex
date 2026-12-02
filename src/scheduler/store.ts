@@ -55,7 +55,7 @@ export interface Schedule {
 
 const MAX_RESULT = 600;
 
-export function createSchedule(file: string, now: () => number = Date.now): Schedule {
+export function createSchedule(file: string, now: () => number = Date.now, warn?: (detail: string) => void): Schedule {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   let jobs: Job[] = [];
   let seen = ""; // mtime and size of the file as last read or written
@@ -75,8 +75,14 @@ export function createSchedule(file: string, now: () => number = Date.now): Sche
         const data = JSON.parse(fs.readFileSync(file, "utf8")) as { jobs?: Job[] };
         jobs = Array.isArray(data.jobs) ? data.jobs.filter((j) => j && typeof j.objective === "string" && !Number.isNaN(Date.parse(j.nextRunAt))) : [];
       }
-    } catch {
-      fs.renameSync(file, `${file}.corrupt-${now()}`); // keeps the jobs in memory; the next save rewrites the file
+    } catch (e) {
+      // Only a file that is really damaged is set aside (audit B-25). A read that failed for another reason (the file
+      // locked by a sync client for a moment) must not move a good file away: the jobs in memory stay as they are.
+      if (e instanceof SyntaxError) {
+        const aside = `${file}.corrupt-${now()}`;
+        try { fs.renameSync(file, aside); } catch { /* left where it is */ }
+        warn?.(`schedule.json was unreadable and was moved to ${aside}; reminders in it are not running until they are put back.`);
+      } else warn?.(`schedule.json could not be read this time (${e instanceof Error ? e.message : String(e)}); using what is in memory.`);
     }
     seen = stamp();
   };

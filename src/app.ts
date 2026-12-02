@@ -584,8 +584,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ? createCustomTools({ dir: path.join(config.dataDir, "tools"), cwd: path.resolve("workspace"), now, ...(overrides.scriptRunner ? { runner: overrides.scriptRunner } : {}) })
     : undefined;
   const reflecting = new Set<Promise<void>>();
-  const schedule = createSchedule(path.join(config.dataDir, "schedule.json"), now);
-  const goals = createGoalStore(path.join(config.dataDir, "goals.json"), now);
+  const schedule = createSchedule(path.join(config.dataDir, "schedule.json"), now, (detail) => logger.warn("schedule_file_problem", { detail }));
+  const goals = createGoalStore(path.join(config.dataDir, "goals.json"), now, (detail) => logger.warn("goals_file_problem", { detail }));
   const workflows = new WorkflowStore(config.dataDir);
   workflows.ensureScheduled(schedule, now());
   // One schedule, on the always-on server (2026-11-26): the PC reaches it over the sync SSH link.

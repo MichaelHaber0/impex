@@ -125,3 +125,16 @@ test("a channel that throws does not lose the reminder or stop the other due job
   assert.deepEqual(delivered, ["first", "second"]);
   assert.ok(app.inbox.after(0).some((i) => i.text === "first"), "the reminder is still in the inbox");
 });
+
+test("a damaged schedule file is set aside and reported; a read that merely failed leaves the file alone (audit B-25)", () => {
+  const f = file();
+  const s0 = createSchedule(f, () => T0);
+  s0.add({ objective: "keep me", at: T0 + 60_000, repeat: "none" });
+  fs.writeFileSync(f, "{ not json");
+  const told: string[] = [];
+  const s = createSchedule(f, () => T0, (d) => told.push(d));
+  assert.equal(s.list().length, 0);
+  assert.equal(told.length, 1);
+  assert.match(told[0]!, /moved to/);
+  assert.ok(fs.readdirSync(path.dirname(f)).some((n) => n.includes(".corrupt-")));
+});
