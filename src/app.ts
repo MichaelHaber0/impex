@@ -75,6 +75,7 @@ import { githubTools } from "./tools/builtin/github.ts";
 import { hostExec, powershell } from "./tools/builtin/pc.ts";
 import { CODE_DESCRIPTION, CODE_GRANTED, CODE_GROUP, codeTools, type GitRunner } from "./tools/builtin/code.ts";
 import { createProcessManager, processTools, type ProcessManager } from "./tools/builtin/processes.ts";
+import { createHooks } from "./hooks/hooks.ts";
 import { WorkspaceBrowsers } from "./workspace/browser.ts";
 import { browserTools, SANDBOX_BROWSER_DESCRIPTION, SANDBOX_BROWSER_GROUP } from "./workspace/browser-tools.ts";
 import { CapabilityRegistry } from "./workspace/capabilities.ts";
@@ -813,6 +814,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...(Number.isInteger(liveBrowsers) && liveBrowsers >= 1 && liveBrowsers <= 8 ? { maxLive: liveBrowsers } : {}),
   });
   const webTools = browserTools({ store: workspaceStore, tenant: "owner", browsers: workspaceBrowsers, registry: workspaceCapabilities });
+  // Michael's lifecycle hooks (ADR-0095): data/hooks.json, read again whenever it changes.
+  const hooks = createHooks({ file: path.join(config.dataDir, "hooks.json"), redact: (t) => logger.redact(t), warn: (e, d) => logger.warn(e, d), platform });
   const tools = createToolRegistry([
     ...ruleTools(directives, { now }),
     ...businessTools(businessOs, { origin: () => (currentTaskOrigin()?.unattended ? "agent" : "owner") }),
@@ -842,7 +845,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     }),
     ...pc, ...code, ...selfEdit, ...(customTools?.tools ?? []), ...(overrides.extraTools ?? []),
     ...workspace, ...webTools,
-  ], guard ? { guard } : {});
+  ], { ...(guard ? { guard } : {}), hooks });
   tools.describeGroup(WORKSPACE_GROUP, WORKSPACE_DESCRIPTION);
   tools.describeGroup(SANDBOX_BROWSER_GROUP, SANDBOX_BROWSER_DESCRIPTION);
   tools.describeGroup(CODE_GROUP, CODE_DESCRIPTION);
@@ -1029,6 +1032,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       if (config.selfImprove && previous && isCorrection(text)) corrected.set(sessionId, { record: previous, text });
     },
     onTaskRecord: (r) => {
+      try {
+        hooks.taskEnded({ id: r.id, sessionId: r.sessionId, status: r.status, objective: r.objective, tools: r.steps.map((s) => s.tool) });
+      } catch { /* a hook never fails a task */ }
       if (r.models?.length && r.steps.some((s) => s.tool === "run_checks" || s.tool === "self_check" || s.tool === "edit_code")) {
         const passed = r.steps.some((s) => (s.tool === "run_checks" || s.tool === "self_check") && s.ok && /^PASSED/.test(s.output));
         const delta = r.status === "done" && passed ? 1 : r.status === "failed" || r.status === "limit" ? -1 : 0;

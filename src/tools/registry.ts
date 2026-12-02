@@ -275,7 +275,13 @@ function describeInput(schema: Record<string, unknown>): string {
 
 // Tools are stored type-erased; each validates its own input with its zod schema before running.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; guard?: (name: string, input: unknown, risk: Risk) => string | undefined } = {}): ToolRegistry {
+/** Michael's lifecycle hooks (ADR-0095, src/hooks/hooks.ts): a before hook may block a call, never allow one. */
+export interface ToolHooks {
+  before(tool: string, input: unknown, risk: Risk, sessionId?: string): Promise<string | undefined>;
+  after(tool: string, input: unknown, result: { ok: boolean; output: string }, sessionId?: string): void;
+}
+
+export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; guard?: (name: string, input: unknown, risk: Risk) => string | undefined; hooks?: ToolHooks } = {}): ToolRegistry {
   const map = new Map<string, Tool>();
   const breaker = o.breaker ?? createBreaker();
   let specs: ToolSpec[] = [];
@@ -366,6 +372,24 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
       return p.ok ? { ok: true, input: p.data } : { ok: false, error: p.error };
     },
     async execute(call, ctx) {
+      if (!o.hooks) return executeCall(call, ctx);
+      const p = parse(call);
+      if (p.ok) {
+        let risk: Risk = p.tool.risk;
+        try { if (p.tool.riskFor) risk = p.tool.riskFor(p.data); } catch { risk = "consequential"; }
+        const blocked = await o.hooks.before(p.tool.name, p.data, risk, ctx.sessionId);
+        if (blocked) return { text: blocked, isError: true, errorClass: "invalid" };
+      }
+      const result = await executeCall(call, ctx);
+      if (p.ok) {
+        try { o.hooks.after(p.tool.name, p.data, { ok: !result.isError, output: result.text }, ctx.sessionId); } catch { /* a hook never breaks a call */ }
+      }
+      return result;
+    },
+  };
+
+  async function executeCall(call: ToolCall, ctx: ToolContext): Promise<ToolResult> {
+    {
       const p = parse(call);
       if (!p.ok) return { text: p.error, isError: true, errorClass: "invalid" };
       const { tool, data } = p;
@@ -408,6 +432,6 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
           return { text: `Tool ${tool.name} failed${tried}: ${message}${advice ? `\n${advice}` : ""}`, isError: true, errorClass, ...(unknown ? { unknown: true } : {}) };
         }
       }
-    },
-  };
+    }
+  }
 }

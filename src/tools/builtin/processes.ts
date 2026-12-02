@@ -52,6 +52,17 @@ export interface ProcessManagerOptions {
 
 interface Entry { info: ProcessInfo; child: ChildProcess; out: string; total: number; timer: NodeJS.Timeout }
 
+/** One exit listener for every manager in the process. */
+const ON_EXIT = new Set<() => void>();
+let exitHooked = false;
+
+/** How a command line runs in this computer's shell: PowerShell (encoded, UTF-8 output) on Windows, bash elsewhere. */
+export function shellArgv(command: string, platform: NodeJS.Platform = process.platform): { file: string; args: string[] } {
+  return platform === "win32"
+    ? { file: "powershell.exe", args: ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(`${PS_PREAMBLE}${command}`, "utf16le").toString("base64")] }
+    : { file: "bash", args: ["-lc", command] };
+}
+
 export function createProcessManager(o: ProcessManagerOptions = {}): ProcessManager {
   const platform = o.platform ?? process.platform;
   const windows = platform === "win32";
@@ -86,17 +97,18 @@ export function createProcessManager(o: ProcessManagerOptions = {}): ProcessMana
 
   const running = (owner?: string) => [...procs.values()].filter((e) => e.info.state === "running" && (owner === undefined || e.info.owner === owner));
 
-  const onExit = () => { for (const e of running()) end(e, "IMPEX exited", true); };
-  process.once("exit", onExit);
+  ON_EXIT.add(() => { for (const e of running()) end(e, "IMPEX exited", true); });
+  if (!exitHooked) {
+    exitHooked = true;
+    process.once("exit", () => { for (const fn of ON_EXIT) fn(); });
+  }
 
   return {
     start({ command, cwd, owner, name }) {
       if (running(owner).length >= perOwner) throw new Error(`This conversation is already running ${perOwner} background process${perOwner === 1 ? "" : "es"}: stop one first (process_list, process_stop).`);
       if (running().length >= total) throw new Error(`IMPEX is already running ${total} background processes: stop one first.`);
       const dir = path.resolve(cwd ?? ".");
-      const argv = windows
-        ? { file: "powershell.exe", args: ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(`${PS_PREAMBLE}${command}`, "utf16le").toString("base64")] }
-        : { file: "bash", args: ["-lc", command] };
+      const argv = shellArgv(command, platform);
       const plan = fencedPlan(argv.file, argv.args); // on a fenced server the kernel keeps it from IMPEX's rules and keys
       const child = spawn(plan.file, plan.args, { cwd: dir, env: childEnv(), windowsHide: true, detached: !windows, stdio: ["ignore", "pipe", "pipe"] });
       const id = `p${++seq}`;
