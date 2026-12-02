@@ -15,6 +15,15 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-02: Codex's sweep merged; its 6 cloud-only failures fixed (Claude Code, branch claude/project-thread-efrkbu)
+- Codex's evidence fix (PR #15) cherry-picked onto main unchanged. The 6 failures it reported were real:
+  `processes.test.ts` counted zombies as alive when PID 1 does not reap (reproduced with `unshare --pid --fork`:
+  4 fail before, 6 pass after); `ui-check.ts` started Chromium without `--no-sandbox` on Linux, so it died as root
+  (reproduced with /opt/pw-browsers/chromium: fail before, pass after); `fence.test.ts` crashed loading on a
+  read-only home: it now skips with that reason (GitHub's runner still runs it).
+- Verified: `npm run check` on Node 24 as root: 1522 tests, 1515 pass, 0 fail, 7 skipped; reliability 31/31,
+  playbooks 8/8. Fence tests as an ordinary user: 7 pass, kernel test included. Node 22 cancels many tests: use 24.
+
 ## 2026-12-02: Main regression sweep (Codex, branch codex/regression-sweep-2026-12-02)
 - Changed: completion evidence considers only later successes. At `src/brain/evidence.ts:60`, two identical
   sample-add calls with outcomes success then failure used to report done. Expected incomplete and a failure note.

@@ -130,12 +130,14 @@ test("clicks, other computers and hidden recipient lists cannot reach an exclude
 
 // Under the home folder: /tmp is writable inside the fence.
 const onLinux = () => server(fs.mkdtempSync(path.join(os.homedir(), ".fence-test-")));
-const probed = process.platform === "linux" ? onLinux() : undefined;
+// Some containers mount the home folder read-only: then these tests cannot make their fixture and say so.
+const homeWritable = (() => { try { fs.rmSync(fs.mkdtempSync(path.join(os.homedir(), ".fence-probe-")), { recursive: true }); return true; } catch { return false; } })();
+const probed = process.platform === "linux" && homeWritable ? onLinux() : undefined;
 const kernel = probed ? linuxFence(probed) : undefined;
 if (probed) fs.rmSync(probed.home, { recursive: true, force: true });
-const skip = !kernel ? "needs Linux with Landlock" : "error" in kernel ? kernel.error : false;
+const skip = process.platform === "linux" && !homeWritable ? "the home folder is read-only here" : !kernel ? "needs Linux with Landlock" : "error" in kernel ? kernel.error : false;
 
-test("as root there is no fence: root keeps capabilities that step around Landlock", { skip: process.platform !== "linux" || process.getuid?.() !== 0 ? "Linux as root only" : false }, () => {
+test("as root there is no fence: root keeps capabilities that step around Landlock", { skip: process.platform !== "linux" || process.getuid?.() !== 0 ? "Linux as root only" : !homeWritable ? "the home folder is read-only here" : false }, () => {
   const s = onLinux();
   try {
     const r = linuxFence(s);
