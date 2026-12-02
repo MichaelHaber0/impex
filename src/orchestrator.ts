@@ -197,7 +197,7 @@ export interface OrchestratorOptions {
   /** Personality settings or getter. */
   personality?: PersonalitySettings | (() => PersonalitySettings);
   /**
-   * Michael's standing rules (ADR-0089): the gate every tool call passes, and the reader of his own messages, which saves a
+   * Michael's standing rules (ADR-0090): the gate every tool call passes, and the reader of his own messages, which saves a
    * rule he sets or lifts one he ends before the model runs and returns a note for the task.
    */
   directives?: { gate: DirectiveGate; onOwnerMessage?: (text: string) => string | undefined };

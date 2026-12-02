@@ -96,7 +96,7 @@ export interface TaskOptions {
   autonomy?: Autonomy; // Michael's setting: ask (default) | auto | full
   approve?: (req: ApprovalRequest) => Promise<boolean>; // the interface asks Michael
   onStep?: (step: StepRecord) => void;
-  /** Michael's standing rules (ADR-0089): checked by code before every tool call, at every autonomy level. */
+  /** Michael's standing rules (ADR-0090): checked by code before every tool call, at every autonomy level. */
   directives?: DirectiveGate;
   /**
    * The task so far, as it would be appended to the session (audit P7): after every tool turn, and before every action that
@@ -832,7 +832,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         const valid = opts.tools.validate(call); // never ask Michael about a call that can't run
         const started = lane.get(call.id); // already running with the rest of this turn's read-only calls
         // Michael's standing rules come before everything else that could let a call run: no autonomy level, grant or
-        // approval prompt reaches past one (ADR-0089).
+        // approval prompt reaches past one (ADR-0090).
         let risk: Risk = tool?.risk ?? "consequential";
         try { if (tool?.riskFor && valid.ok) risk = tool.riskFor(valid.input); } catch { risk = "consequential"; }
         const held = !started && tool && valid.ok && opts.directives ? opts.directives.check({ tool: call.name, input: valid.input, risk, earlier: record.steps }) : undefined;

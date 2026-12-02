@@ -19,7 +19,7 @@ import { childEnv } from "../tools/builtin/pc.ts";
 import { sshVaultTransport, syncMemory, syncTarget, syncVault } from "./sync.ts";
 import { startAutomations } from "../automations/index.ts";
 import { startBridge } from "../bridge.ts";
-import { SERVICE_RESTART_CODE, cleanEnv, installHelper, restartMode, startRelauncher, takeMarker, writeMarker } from "../self/restart.ts";
+import { SERVICE_RESTART_CODE, cleanEnv, installHelper, relaunchNote, restartMode, startRelauncher, takeMarker, writeMarker } from "../self/restart.ts";
 import { createGuard } from "../self/guard.ts";
 import { wirePet } from "../pet/index.ts";
 import { describeInterrupted, recoverInterrupted } from "../brain/open-tasks.ts";
@@ -80,6 +80,11 @@ function wireSelfRestart(a: App, self: NonNullable<App["self"]>, port: number | 
   } else if (marker) {
     self.journal.commit(marker.note);
     void a.notifier.notify(`I restarted and am now running my updated code: ${marker.note}\nSay "undo your last change" to put the previous code back.`, { title: "IMPEX updated itself", kind: "result" }).catch(() => {});
+  }
+  const how = marker ? relaunchNote(marker) : undefined;
+  if (how) {
+    a.logger.warn("relaunch_trouble", { tries: marker?.relaunchTries, failed: Boolean(marker?.relaunchFailed) });
+    void a.notifier.notify(how, { title: "IMPEX: restart trouble", kind: "message" }).catch(() => {});
   }
   const helper = installHelper(self.root, dataDir);
   const entry = process.argv[1];
@@ -320,7 +325,7 @@ export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (
       };
       setTimeout(sync, 20_000).unref();
       setInterval(sync, 15 * 60_000).unref();
-      // A standing rule Michael sets or lifts here reaches the other computer within seconds, not 15 minutes (ADR-0089).
+      // A standing rule Michael sets or lifts here reaches the other computer within seconds, not 15 minutes (ADR-0090).
       let soon: NodeJS.Timeout | undefined;
       a.directives.onChange(() => {
         if (soon) clearTimeout(soon);

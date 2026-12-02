@@ -165,7 +165,7 @@ export interface App {
   inbox: Inbox;
   /** Reaches Michael without being asked: the inbox plus whatever channels are running. */
   notifier: Notifier;
-  /** Michael's standing rules (ADR-0089). */
+  /** Michael's standing rules (ADR-0090). */
   directives: DirectiveStore;
   /** Michael's lists: to-dos, groceries and others (ADR-0056). */
   lists: ListStore;
@@ -702,7 +702,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       },
     }) : t;
   };
-  // Michael's standing rules (ADR-0089): kept in data/, enforced in the agent loop and the sales engine.
+  // Michael's standing rules (ADR-0090): kept in data/, enforced in the agent loop and the sales engine.
   const directives = createDirectiveStore({ dataDir: config.dataDir, now });
   const businesses = ["saunders"]; // the businesses IMPEX runs work for; a rule naming one covers only that business
   const tools = createToolRegistry([

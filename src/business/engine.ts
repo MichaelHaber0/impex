@@ -27,7 +27,7 @@ export interface SalesDeps {
   /** Brave's official Search API (free tier) instead of DuckDuckGo's web page, when Michael adds a key. */
   braveKey?: string;
   verifyRecoveryContact?: (lead: Lead) => Promise<boolean>;
-  /** Michael's standing rules (ADR-0089): a rule that covers Saunders email holds the sends. */
+  /** Michael's standing rules (ADR-0090): a rule that covers Saunders email holds the sends. */
   directives?: DirectiveGate;
   maxPerDay: number;
   waitingFor: string[];
@@ -310,7 +310,7 @@ export function createSalesEngine(d: SalesDeps) {
     if (sentToday(st, now) >= dailyCap(st, now, d.maxPerDay)) return "daily cap";
     const next = nextAction(st, now);
     if (!next) return "nothing to send";
-    // Michael's standing rule ("don't bulk email for Saunders until I say so", ADR-0089) holds every outreach email.
+    // Michael's standing rule ("don't bulk email for Saunders until I say so", ADR-0090) holds every outreach email.
     const held = d.directives?.check({ tool: "saunders_outreach", input: {}, risk: "consequential", kind: "bulk_email", business: "saunders" });
     if (held) {
       d.log("sales_held_by_rule", { rule: held.directive.n });

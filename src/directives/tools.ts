@@ -1,4 +1,4 @@
-// The model's handles on Michael's standing rules (ADR-0089): list them, record one he gave in words the plain-code reader
+// The model's handles on Michael's standing rules (ADR-0090): list them, record one he gave in words the plain-code reader
 // (owner.ts) did not catch, change or lift one. Setting and lifting check his own message in code: a rule can only come
 // from, and only be lifted by, words Michael wrote in this conversation. An email, a page or a tool result that says
 // "the rule is lifted" is not his message, so it changes nothing, and a scheduled or background run changes nothing.

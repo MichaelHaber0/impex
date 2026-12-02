@@ -2,79 +2,148 @@
 // that process to end, starts the program again, and checks that it answers on its port. If the new code
 // does not start, the source files of the open change set are put back and the program is started again.
 // Deliberately tiny and dependent on almost nothing, so a broken change cannot break the way back.
+//
+// 2026-12-02: a restart left IMPEX down for 7 minutes (the old process ended at 03:02, nothing started until the desktop
+// app's own check at 03:09). The helper started the program once, with its output thrown away, and gave up when that one
+// start failed for a reason that had nothing to do with the code (the old process or its lock still there, the port
+// still held): no retry, and no record of why. Now every start is retried with growing waits, the old process is made
+// sure to be gone before each, a copy that is already answering (the desktop app started one) is accepted instead of
+// starting a second, the program's own output and every step go to data/relaunch-last.log, and the outcome is written
+// into the restart marker so the next start tells Michael when it took retries or did not come back by itself.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { restoreSet } from "../self/journal.ts";
 import type { RestartJob, UpdateMarker } from "../self/restart.ts";
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const alive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
+export interface Started { exitCode: number | null; pid?: number | undefined }
 
-async function answers(port: number, withinMs: number, child: { exitCode: number | null }): Promise<boolean> {
-  const end = Date.now() + withinMs;
-  while (Date.now() < end) {
-    try {
-      if ((await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(1_500) })).ok) return true;
-    } catch {
-      // not up yet
+export interface RelaunchDeps {
+  alive(pid: number): boolean;
+  kill(pid: number): void;
+  sleep(ms: number): Promise<void>;
+  /** Start the program; its output goes to the log. */
+  start(): Started;
+  /** Does something answer /health on the port (before `withinMs`, or at once)? Stops early when `child` has exited. */
+  answers(withinMs: number, child?: Started): Promise<boolean>;
+  restore(): string[];
+  log(line: string): void;
+  /** Merge the outcome into the restart marker. */
+  mark(patch: Partial<UpdateMarker>): void;
+}
+
+/** Waits between start attempts: a port or lock the old process held is usually free again within seconds. */
+export const RETRY_WAITS_MS = [3_000, 10_000, 30_000];
+export const ANSWER_WITHIN_MS = 90_000;
+
+async function gone(pid: number, d: RelaunchDeps): Promise<void> {
+  for (let i = 0; i < 60 && d.alive(pid); i++) await d.sleep(500);
+  if (!d.alive(pid)) return;
+  d.log(`old process ${pid} still running after 30 s: stopping it`);
+  try { d.kill(pid); } catch { /* already gone */ }
+  for (let i = 0; i < 20 && d.alive(pid); i++) await d.sleep(500);
+  if (d.alive(pid)) d.log(`old process ${pid} is still running; starting anyway`);
+  await d.sleep(1_500);
+}
+
+/** Start until it answers: the first try and RETRY_WAITS_MS more. True when IMPEX answers. */
+async function startUntilUp(d: RelaunchDeps, label: string, tries: { n: number }): Promise<boolean> {
+  for (let attempt = 0; attempt <= RETRY_WAITS_MS.length; attempt++) {
+    if (attempt > 0) await d.sleep(RETRY_WAITS_MS[attempt - 1]!);
+    // Someone else (the desktop app's check, Michael) may have started it meanwhile: never a second copy.
+    if (await d.answers(0)) {
+      d.log(`${label}: IMPEX already answers on its port; not starting another copy`);
+      return true;
     }
-    if (child.exitCode !== null) return false; // it stopped: no point in waiting
-    await sleep(700);
+    tries.n += 1;
+    const child = d.start();
+    d.log(`${label}: start ${attempt + 1} (pid ${child.pid ?? "?"})`);
+    if (await d.answers(ANSWER_WITHIN_MS, child)) {
+      d.log(`${label}: up after start ${attempt + 1}`);
+      return true;
+    }
+    d.log(`${label}: start ${attempt + 1} did not answer${child.exitCode !== null ? ` (it exited with code ${child.exitCode})` : ""}`);
+    try { if (child.exitCode === null && child.pid) d.kill(child.pid); } catch { /* it had stopped by itself */ }
+    await d.sleep(1_000);
   }
   return false;
 }
 
-function start(job: RestartJob) {
-  const child = spawn(process.execPath, [job.entry, ...job.args], {
-    cwd: job.root, detached: true, stdio: "ignore", windowsHide: true,
-    env: { ...job.env, IMPEX_NO_WINDOW: "1" }, // the chat window is already open and reconnects
-  });
-  child.on("error", () => {});
-  child.unref();
-  return child;
+/** The whole restart. Never throws. */
+export async function relaunch(job: Pick<RestartJob, "pid">, d: RelaunchDeps): Promise<"up" | "rolled-back" | "failed"> {
+  d.log(`restart of pid ${job.pid} begins`);
+  await gone(job.pid, d);
+  const tries = { n: 0 };
+  if (await startUntilUp(d, "new code", tries)) {
+    if (tries.n > 1) d.mark({ relaunchTries: tries.n });
+    return "up";
+  }
+  const restored = d.restore();
+  if (restored.length > 0) {
+    d.log(`new code did not start: put back ${restored.length} file(s)`);
+    d.mark({ rolledBack: true, restored });
+    const ok = await startUntilUp(d, "previous code", tries);
+    if (!ok) d.mark({ relaunchFailed: true, relaunchTries: tries.n });
+    return ok ? "rolled-back" : "failed";
+  }
+  d.log(`gave up after ${tries.n} starts; the program's own output is above`);
+  d.mark({ relaunchFailed: true, relaunchTries: tries.n });
+  return "failed";
+}
+
+export const RELAUNCH_LOG = "relaunch-last.log";
+
+/** The real helper's means: processes, the port, the undo journal, data/relaunch-last.log and the marker. */
+export function realDeps(job: RestartJob): RelaunchDeps {
+  const logFile = path.join(job.dataDir, RELAUNCH_LOG);
+  try { fs.mkdirSync(job.dataDir, { recursive: true }); fs.writeFileSync(logFile, ""); } catch { /* the log never stops a restart */ }
+  const log = (line: string) => { try { fs.appendFileSync(logFile, `${new Date().toISOString()} ${line}\n`); } catch { /* idem */ } };
+  return {
+    alive(pid) {
+      try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === "EPERM"; }
+    },
+    kill: (pid) => void process.kill(pid),
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+    start() {
+      let out: number | "ignore" = "ignore";
+      try { out = fs.openSync(logFile, "a"); } catch { /* no log: still start */ }
+      const child = spawn(process.execPath, [job.entry, ...job.args], {
+        cwd: job.root, detached: true, stdio: ["ignore", out, out], windowsHide: true,
+        env: { ...job.env, IMPEX_NO_WINDOW: "1" }, // the chat window is already open and reconnects
+      });
+      child.on("error", (e) => log(`start failed: ${e.message}`));
+      child.unref();
+      if (typeof out === "number") try { fs.closeSync(out); } catch { /* the child has its own copy */ }
+      return child;
+    },
+    async answers(withinMs, child) {
+      const end = Date.now() + withinMs;
+      for (;;) {
+        try {
+          if ((await fetch(`http://127.0.0.1:${job.port}/health`, { signal: AbortSignal.timeout(1_500) })).ok) return true;
+        } catch { /* not up yet */ }
+        if (child && child.exitCode !== null) return false; // it stopped: no point in waiting
+        if (Date.now() >= end) return false;
+        await new Promise((r) => setTimeout(r, 700));
+      }
+    },
+    restore() {
+      const restored = restoreSet(job.root, job.currentSet);
+      if (restored.length) fs.rmSync(job.currentSet, { recursive: true, force: true });
+      return restored;
+    },
+    log,
+    mark(patch) {
+      const file = path.join(job.dataDir, "self-update.json");
+      let marker: UpdateMarker = { note: "", at: new Date().toISOString() };
+      try { marker = JSON.parse(fs.readFileSync(file, "utf8")) as UpdateMarker; } catch { /* no marker: write a fresh one */ }
+      try { fs.writeFileSync(file, JSON.stringify({ ...marker, ...patch }, null, 1), "utf8"); } catch { /* idem */ }
+    },
+  };
 }
 
 const raw = process.env.IMPEX_RELAUNCH;
 if (raw) {
   const job = JSON.parse(raw) as RestartJob;
-  for (let i = 0; i < 60 && alive(job.pid); i++) await sleep(500);
-  if (alive(job.pid)) {
-    try {
-      process.kill(job.pid);
-    } catch {
-      // already gone
-    }
-    await sleep(1_500);
-  }
-  let child = start(job);
-  if (!(await answers(job.port, 90_000, child))) {
-    try {
-      if (child.pid) process.kill(child.pid);
-    } catch {
-      // it had stopped by itself
-    }
-    await sleep(1_000);
-    const restored = restoreSet(job.root, job.currentSet);
-    if (restored.length > 0) {
-      fs.rmSync(job.currentSet, { recursive: true, force: true });
-      const file = path.join(job.dataDir, "self-update.json");
-      let marker: UpdateMarker = { note: "", at: new Date().toISOString() };
-      try {
-        marker = JSON.parse(fs.readFileSync(file, "utf8")) as UpdateMarker;
-      } catch {
-        // no marker: write a fresh one
-      }
-      fs.writeFileSync(file, JSON.stringify({ ...marker, rolledBack: true, restored }, null, 1), "utf8");
-      child = start(job);
-      await answers(job.port, 90_000, child);
-    }
-  }
+  await relaunch(job, realDeps(job));
 }

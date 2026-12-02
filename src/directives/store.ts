@@ -1,4 +1,4 @@
-// Michael's standing rules (owner directives, ADR-0089): "don't bulk email for Saunders until I say so". A rule is kept
+// Michael's standing rules (owner directives, ADR-0090): "don't bulk email for Saunders until I say so". A rule is kept
 // in data/directives.json, which survives restarts and model changes and is merged with the server's copy by the memory
 // sync. It is enforced by code before every tool call (the agent loop) and before every Saunders send (the sales
 // engine), whatever the autonomy level, so no model and no text a model read can talk its way past it. Only Michael's

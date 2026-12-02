@@ -14,7 +14,7 @@ const FILES = [
   { name: "skills.json", list: "skills", key: "name" },
   { name: "insights.json", list: "insights", key: "id" },
   { name: "contacts.json", list: "contacts", key: "id" }, // ADR-0069
-  // Michael's standing rules (ADR-0089): a rule set on one computer holds on the other; a lift is newer, so it wins.
+  // Michael's standing rules (ADR-0090): a rule set on one computer holds on the other; a lift is newer, so it wins.
   { name: "directives.json", list: "directives", key: "id" },
 ] as const;
 

@@ -27,6 +27,19 @@ export interface UpdateMarker {
   /** The new code did not start and the previous files were put back. */
   rolledBack?: boolean;
   restored?: string[];
+  /** Starts the helper needed (more than one: it had to retry). */
+  relaunchTries?: number;
+  /** The helper could not bring IMPEX back; something else started it later (data/relaunch-last.log says why). */
+  relaunchFailed?: boolean;
+}
+
+/** What Michael is told about how the restart itself went, when it did not go smoothly; undefined when it did. */
+export function relaunchNote(m: UpdateMarker): string | undefined {
+  if (m.relaunchFailed) {
+    return `My restart did not bring me back by itself (${m.relaunchTries ?? 0} start${m.relaunchTries === 1 ? "" : "s"} failed), so I was down until something else started me. Why is in data/relaunch-last.log.`;
+  }
+  if ((m.relaunchTries ?? 1) > 1) return `My restart needed ${m.relaunchTries} starts before I answered again (details in data/relaunch-last.log).`;
+  return undefined;
 }
 
 const MARKER = "self-update.json";

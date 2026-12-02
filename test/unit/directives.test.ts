@@ -1,4 +1,4 @@
-// Owner directives (ADR-0089): Michael texts "don't bulk email for Saunders until I say so" and IMPEX keeps to it, in
+// Owner directives (ADR-0090): Michael texts "don't bulk email for Saunders until I say so" and IMPEX keeps to it, in
 // code, across restarts, model changes and the PC/server sync, until his own message lifts it.
 import { test } from "node:test";
 import assert from "node:assert/strict";

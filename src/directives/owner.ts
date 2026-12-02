@@ -1,4 +1,4 @@
-// Reading Michael's own message for standing rules (ADR-0089). Plain code, run before any model sees the message, so a
+// Reading Michael's own message for standing rules (ADR-0090). Plain code, run before any model sees the message, so a
 // rule he texts is saved even when the model is a small free one that would only have said "OK". Only clear cases are
 // handled here; anything else is left to the rule tools, which check his words the same way.
 import { ACTIONS, isActive, type Directive, type DirectiveAction, type DirectiveStore } from "./store.ts";

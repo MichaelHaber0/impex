@@ -1,0 +1,55 @@
+# ADR-0090: Owner directives, verified "done", saved-as-it-goes tasks, no repeat sends, a restart that comes back
+
+Date: 2026-12-02. Status: accepted (Michael: "if I text it 'don't bulk email for Saunders until I say so' it won't; I can
+tell it stuff, it remembers, doesn't go against it, and follows up with me about them"). Also audit phases 2 and 3
+(`docs/audit/2026-11-27-impex-audit.md`, P4, P7, P8, P9) and the restart helper that did not always come back.
+
+## Owner directives (standing rules)
+- **Store:** `data/directives.json` (`src/directives/store.ts`). A rule keeps Michael's own words, what it forbids
+  (`bulk_email`, `email`, `messages`, `posting`, `spending`, `deleting`, or tools by name), an optional business
+  (`saunders`) and an optional end. It is re-read from disk on every check, so restarts and model changes cannot lose
+  it, and it is merged with the server's copy by the memory sync (`src/cli/sync.ts`); a lift has a newer `updatedAt`,
+  so it wins. A change on the PC triggers a sync after 5 seconds instead of waiting 15 minutes.
+- **Enforced in code:** the agent loop checks every tool call against the rules before grants, autonomy or approval
+  (`src/brain/agent.ts`, `directives` option), so `IMPEX_AUTONOMY=full` does not reach past one. The Saunders engine
+  checks before every outreach email and, for an all-email rule, before every answer (the store then goes to Michael).
+  Bulk means a campaign or outreach tool, three or more recipients, or a second recipient in the same task.
+- **Set and lift only by Michael's own message:** `src/directives/owner.ts` reads his message in plain code before the
+  model runs (only for messages he sent: not scheduled jobs, background goals or anything a task read). A clear rule
+  ("don't/never/stop/no … until I say so / for now / until Monday") is saved; a clear lift ("you can … again", "resume
+  …", "lift rule 2") is applied; the task is told so it confirms in one line. The `rules` tool group (`rules_list`,
+  `rule_set`, `rule_lift`) covers other wordings and changes (`replaces`); both writing tools check his own message in
+  code and refuse in unattended runs. An email, page or tool result saying a rule is lifted changes nothing.
+- **Prompt:** the rules in force are in every prompt, in his words, marked as enforced by code.
+- **Follow-up (no nagging):** every 15 minutes each computer checks: Michael is told the first time a rule holds
+  something back, then at most weekly while it still does; a rule with an end is closed when it runs out and he is told
+  once (by the computer it was set on). A rule that holds nothing produces no message. No tasks or reminders are made.
+
+## Done means verified (P4)
+- `update_plan` refuses to mark a step done unless a successful tool step ran since that step opened; a step first
+  written as done needs at least one successful tool step in the task. Answer steps ("Summarize", "Report") are exempt.
+- A background goal is done only when its session ended `done` and a tool step succeeded, not on `GOAL: done` alone.
+
+## Saved as it goes (P7)
+- After every tool turn, and before every action that must not run twice, the task so far is written into its
+  conversation (`onCheckpoint`); the action is recorded as attempted with its outcome unknown. After a restart,
+  "continue" sees what ran and the no-replay guard refuses to repeat an unconfirmed action. Any error, not only a model
+  error, keeps the steps that ran.
+
+## No repeat sends (P8, P9)
+- `email_send` keeps a hash-only ledger (`data/email-sent.json`, `src/email/sent-ledger.ts`): the same email (account,
+  recipients, subject, text) is refused for 7 days across tasks, retries and restarts. A send cut off before its receipt
+  stays "sending" and is settled by the SENT folder; a Gmail 4xx refusal is forgotten. `resend: true` works only when
+  Michael's own message asks for it again.
+- Saunders: a failed answer's hand-off is saved before Michael is told, so a failed notice cannot lose it.
+
+## The restart comes back
+- Evidence: on 2026-12-02 the old process ended at 03:02 and nothing started until the desktop app's check at 03:09.
+  The helper made one start with its output discarded and gave up when it failed.
+- `src/cli/relaunch.ts` now makes sure the old process is gone, starts up to four times (waits 3, 10, 30 s), accepts a
+  copy that already answers instead of starting a second, writes every step and the program's own output to
+  `data/relaunch-last.log`, and records retries or failure in the restart marker; the next start tells Michael.
+
+## Not done
+- The exact reason the 03:02 start failed is not known (nothing was recorded then); the log now captures it.
+- Rules are read from Michael's words with a word list; unusual wording falls to the model and the checked tools.
