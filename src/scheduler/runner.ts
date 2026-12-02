@@ -142,6 +142,7 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, claim: 
       const reply = await app.orchestrator.handle(session, prompt, {
         signal: opts.signal,
         unattended: "a scheduled task",
+        request: job.objective,
         ...(opts.approve ? { approve: (req: ApprovalRequest) => opts.approve!(job, req, session.id) } : {}),
       });
       if (job.quiet && NO_UPDATE.test(reply.text)) {
