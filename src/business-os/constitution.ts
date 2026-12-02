@@ -1,0 +1,224 @@
+// The permanent business constitution (ADR-0091): the owner's rules in his own words, compiled by plain code into
+// policies the policy engine enforces before every consequential action. Kept in data/businesses/constitution.json,
+// so a rule outlives conversations, restarts, model changes, compaction, sub-agents and software updates (code
+// tools never write data/). Only an OwnerProof adds or lifts a rule; there is no edit: a change is a lift plus a new
+// rule, so the history stays. A rule plain code cannot fully read becomes a "keywords" policy: actions that touch
+// what it names need the owner's yes (the safer reading), and everything else keeps running.
+import fs from "node:fs";
+import path from "node:path";
+import { randomBytes } from "node:crypto";
+import { renameRetry } from "../shared/fs-retry.ts";
+import type { ActionKind, OwnerProof } from "./registry.ts";
+
+export type Period = "transaction" | "day" | "week" | "month";
+export type Policy =
+  | { kind: "spend_limit"; period: Period; cents: number }
+  | { kind: "max_discount"; pct: number }
+  | { kind: "forbid"; action: ActionKind | "recurring_subscription" | "contact_suppressed" }
+  | { kind: "require_owner"; action: ActionKind }
+  | { kind: "confidential" }
+  | { kind: "professional" }
+  | { kind: "keywords"; words: string[] };
+
+export interface Rule {
+  id: string;
+  n: number;
+  said: string;
+  /** Lower-case business id; absent = every business. */
+  business?: string;
+  policies: Policy[];
+  /** False when part of the rule was read by keywords only (the safer reading). */
+  exact: boolean;
+  status: "active" | "lifted";
+  createdAt: string;
+  by: string;
+  liftedAt?: string;
+  liftedBy?: string;
+}
+
+const NEG = /\b(?:never|don'?t|dont|do not|must not|mustn'?t|no|not allowed to|forbid(?:den)?|prohibit(?:ed)?)\b/i;
+const MODAL = /\b(?:never|don'?t|dont|do not|must not|mustn'?t|always|only|must|not allowed|no more than|at most|forbid|prohibit)\b/i;
+const MONEY = String.raw`\$\s?([\d,]+(?:\.\d{1,2})?)|([\d,]+(?:\.\d{1,2})?)\s*(?:dollars|usd)`;
+const PERIOD = /\b(?:per|a|an|each|every|\/)\s*(month|day|week|transaction|purchase|order|payment)\b|\b(monthly|daily|weekly)\b/i;
+const STOP = new Set("never always only must dont don't do not the a an any to of for and or with without our my your their customers customer business businesses anything everything about more than less from into onto that this these those them they it its be is are was were".split(" "));
+
+const toCents = (m: RegExpMatchArray): number => Math.round(Number((m[1] ?? m[2] ?? "0").replace(/,/g, "")) * 100);
+const periodOf = (text: string): Period => {
+  const m = PERIOD.exec(text);
+  const p = (m?.[1] ?? m?.[2] ?? "month").toLowerCase();
+  if (/^(day|daily)$/.test(p)) return "day";
+  if (/^(week|weekly)$/.test(p)) return "week";
+  if (/^(transaction|purchase|order|payment)$/.test(p)) return "transaction";
+  return "month";
+};
+
+/** Reads a rule. `policies` empty and `exact` false means it is not a rule at all (no "never/always/only..."). */
+export function compileRule(said: string): { policies: Policy[]; exact: boolean } {
+  const t = said.replace(/\s+/g, " ").trim();
+  const lower = t.toLowerCase();
+  if (!MODAL.test(t)) return { policies: [], exact: false };
+  const out: Policy[] = [];
+  let covered = false;
+  const money = new RegExp(MONEY, "i");
+
+  if (/\bspend(?:ing)?\b|\bbudget\b|\bpurchases?\b.*\$|\bbuy\b.*\$/i.test(t)) {
+    const amount = t.match(money);
+    if (amount && /\b(?:more than|over|above|exceed(?:ing)?|in excess of|at most|up to|no more than|maximum|max|budget|limit)\b/i.test(t)) {
+      out.push({ kind: "spend_limit", period: periodOf(t), cents: toCents(amount) });
+      covered = true;
+    } else if (NEG.test(t) && /\bspend(?:ing)?\b/i.test(t)) {
+      out.push({ kind: "spend_limit", period: "month", cents: 0 });
+      covered = true;
+    }
+  }
+  if (/\bdiscounts?\b|%\s*off\b/i.test(t)) {
+    const pct = /(\d{1,3}(?:\.\d+)?)\s*(?:%|percent)/i.exec(t);
+    out.push({ kind: "max_discount", pct: pct ? Math.min(100, Number(pct[1])) : 0 });
+    covered = true;
+  }
+  if (/\b(?:change|modify|alter|edit|update|raise|lower|adjust|set)\b[^.]*\bprices?\b|\bprices?\b[^.]*\bchang/i.test(t) && NEG.test(t)) {
+    out.push({ kind: "forbid", action: "price.change" });
+    covered = true;
+  }
+  if (/\b(?:recurring|subscriptions?|subscribe to)\b/i.test(t) && NEG.test(t) && !/\bunsubscrib/i.test(t)) {
+    out.push({ kind: "forbid", action: "recurring_subscription" });
+    covered = true;
+  }
+  if (/\b(?:unsubscribed|opted[- ]out|opt[- ]outs?|unsubscribes?)\b/i.test(t)) {
+    out.push({ kind: "forbid", action: "contact_suppressed" });
+    covered = true;
+  }
+  if (/\b(?:disclose|share|reveal|leak|give out|expose)\b/i.test(t) && /\b(?:confidential|private|internal|secret|sensitive)\b/i.test(t)) {
+    out.push({ kind: "confidential" });
+    covered = true;
+  }
+  if (/\b(?:professional(?:ly)?|polite(?:ly)?|courteous(?:ly)?|respectful(?:ly)?)\b/i.test(t)) {
+    out.push({ kind: "professional" });
+    covered = true;
+  }
+  if (/\b(?:delete|remove|erase|wipe|purge)\b/i.test(t) && /\b(?:customers?|clients?|records?|contacts?|data|orders?)\b/i.test(t)) {
+    out.push(/\bwithout\b[^.]*\b(?:authori[sz]ation|permission|approval|asking|consent)\b/i.test(t)
+      ? { kind: "require_owner", action: "records.delete" } : { kind: "forbid", action: "records.delete" });
+    covered = true;
+  }
+  if (/\b(?:website|site|store ?front|web ?page)\b/i.test(t) && /\b(?:change|edit|modify|update|publish)\b/i.test(t) && NEG.test(t)) {
+    out.push({ kind: "forbid", action: "website.change" });
+    covered = true;
+  }
+  if (!covered) {
+    const words = [...new Set(lower.replace(/[^a-z0-9\s-]/g, " ").split(/\s+/).filter((w) => w.length >= 4 && !STOP.has(w)))].slice(0, 8);
+    if (words.length) out.push({ kind: "keywords", words });
+  }
+  return { policies: out, exact: covered };
+}
+
+export const describePolicy = (p: Policy): string => {
+  switch (p.kind) {
+    case "spend_limit": return p.cents === 0 ? "no spending" : `spending at most $${(p.cents / 100).toFixed(2)} per ${p.period}`;
+    case "max_discount": return p.pct === 0 ? "no discounts" : `discounts of at most ${p.pct}%`;
+    case "forbid": return `never: ${p.action.replace(/[._]/g, " ")}`;
+    case "require_owner": return `owner's yes needed for: ${p.action.replace(/[._]/g, " ")}`;
+    case "confidential": return "no confidential business information in anything sent out";
+    case "professional": return "professional tone in everything sent to customers";
+    case "keywords": return `owner's yes needed for actions about: ${p.words.join(", ")}`;
+  }
+};
+
+export class Constitution {
+  private readonly file: string;
+  private readonly now: () => number;
+  constructor(dataDir: string, now: () => number = Date.now) {
+    this.file = path.join(dataDir, "businesses", "constitution.json");
+    this.now = now;
+  }
+
+  // Read from disk every time: the dashboard, the chat and the workers share it, and a sync may bring the other copy.
+  private load(): Rule[] {
+    try {
+      const doc = JSON.parse(fs.readFileSync(this.file, "utf8")) as { rules?: Rule[] };
+      return Array.isArray(doc.rules) ? doc.rules.filter((r) => r && typeof r.id === "string" && Array.isArray(r.policies)) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private save(rules: Rule[]): void {
+    fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(`${this.file}.tmp`, JSON.stringify({ rules }, null, 2), { encoding: "utf8", mode: 0o600 });
+    renameRetry(`${this.file}.tmp`, this.file);
+  }
+
+  list(): Rule[] { return this.load().sort((a, b) => a.n - b.n); }
+
+  /** The rules in force for a business (its own and the ones for every business). */
+  active(business?: string): Rule[] {
+    return this.list().filter((r) => r.status === "active" && (!r.business || !business || r.business === business));
+  }
+
+  /** The owner adds a rule in his own words. A sentence that is not a rule ("hello") is refused. */
+  add(said: string, o: { business?: string; owner: OwnerProof }): Rule {
+    if (!o.owner) throw new Error("Only the owner can add a rule to the business constitution.");
+    const text = said.replace(/\s+/g, " ").trim().slice(0, 400);
+    const { policies, exact } = compileRule(text);
+    if (!policies.length) throw new Error("That is not a rule: say what must never or always happen (for example \"Never offer discounts above 10%\").");
+    const rules = this.load();
+    const same = rules.find((r) => r.status === "active" && r.said === text && (r.business ?? "") === (o.business ?? ""));
+    if (same) return same;
+    const rule: Rule = {
+      id: `r_${randomBytes(4).toString("hex")}`, n: rules.reduce((m, r) => Math.max(m, r.n), 0) + 1, said: text,
+      ...(o.business ? { business: o.business.toLowerCase() } : {}), policies, exact, status: "active",
+      createdAt: new Date(this.now()).toISOString(), by: o.owner.via,
+    };
+    this.save([...rules, rule]);
+    return rule;
+  }
+
+  lift(n: number, owner: OwnerProof): Rule | undefined {
+    if (!owner) throw new Error("Only the owner can lift a rule of the business constitution.");
+    const rules = this.load();
+    const r = rules.find((x) => x.n === n && x.status === "active");
+    if (!r) return undefined;
+    Object.assign(r, { status: "lifted", liftedAt: new Date(this.now()).toISOString(), liftedBy: owner.via });
+    this.save(rules);
+    return r;
+  }
+
+  /** The tightest value of each kind for a business: what the budget and the discount checks use. */
+  limits(business: string): { spend: Partial<Record<Period, number>>; maxDiscountPct?: number; forbids: Set<string>; requireOwner: Set<string>; confidential: boolean; professional: boolean; keywords: Array<{ rule: Rule; words: string[] }> } {
+    const spend: Partial<Record<Period, number>> = {};
+    let maxDiscountPct: number | undefined;
+    const forbids = new Set<string>();
+    const requireOwner = new Set<string>();
+    const keywords: Array<{ rule: Rule; words: string[] }> = [];
+    let confidential = false;
+    let professional = false;
+    for (const r of this.active(business)) {
+      for (const p of r.policies) {
+        if (p.kind === "spend_limit") spend[p.period] = Math.min(spend[p.period] ?? Infinity, p.cents);
+        else if (p.kind === "max_discount") maxDiscountPct = Math.min(maxDiscountPct ?? Infinity, p.pct);
+        else if (p.kind === "forbid") forbids.add(p.action);
+        else if (p.kind === "require_owner") requireOwner.add(p.action);
+        else if (p.kind === "confidential") confidential = true;
+        else if (p.kind === "professional") professional = true;
+        else keywords.push({ rule: r, words: p.words });
+      }
+    }
+    return { spend, ...(maxDiscountPct !== undefined ? { maxDiscountPct } : {}), forbids, requireOwner, confidential, professional, keywords };
+  }
+
+  promptBlock(): string {
+    const act = this.active();
+    if (!act.length) return "";
+    return ["The owner's business constitution. Code enforces it before every action; only his own message changes it:",
+      ...act.map((r) => `- rule B${r.n}${r.business ? ` (${r.business})` : ""}: "${r.said}" → ${r.policies.map(describePolicy).join("; ")}`)].join("\n");
+  }
+}
+
+/** Should the owner's chat message be read as a constitution rule (parametric rules the directive reader would over-read)? */
+export function constitutionRuleIn(text: string): boolean {
+  const t = text.trim();
+  if (!t || t.length > 400 || !MODAL.test(t)) return false;
+  const { policies, exact } = compileRule(t);
+  return exact && policies.some((p) => p.kind === "spend_limit" && p.cents > 0 || p.kind === "max_discount" || p.kind === "confidential" ||
+    p.kind === "professional" || p.kind === "require_owner" || (p.kind === "forbid" && p.action !== "contact_suppressed"));
+}
