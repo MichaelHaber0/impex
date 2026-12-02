@@ -497,7 +497,11 @@ export function createRouter(opts: RouterOptions): Router {
     let candidates = listCandidates().filter((c) => opts.registry.has(c.provider));
     if (req.onlyProvider) candidates = candidates.filter((c) => c.provider === req.onlyProvider);
     if (req.privateWorkspace) candidates = candidates.filter((c) => !freeProvider(c.provider)?.keyless);
-    if (req.freeOnly) candidates = candidates.filter((c) => isFree(c) && (!c.longPrompt || Object.values(c.longPrompt.priceUsdPerMTok).every((price) => price === 0)));
+    const priced = (c: CatalogEntry) => !isFree(c) || Boolean(c.longPrompt && Object.values(c.longPrompt.priceUsdPerMTok).some((price) => price > 0));
+    // Paid models this request may not use, so a failure can say why they were not tried (ADR-0094: never a silent
+    // paid fallback, and never a silent refusal of one either).
+    const paidHeld = req.freeOnly ? candidates.filter(priced).length : 0;
+    if (req.freeOnly) candidates = candidates.filter((c) => !priced(c));
     // A request with pictures goes to the models that can see first (the order is otherwise kept).
     if (req.messages.some((m) => m.images?.length)) candidates = [...candidates.filter((c) => c.vision), ...candidates.filter((c) => !c.vision)];
 
@@ -517,7 +521,8 @@ export function createRouter(opts: RouterOptions): Router {
       hold = opts.holdPaid?.();
     }
     if (candidates.length === 0) {
-      const which = req.onlyProvider ? `Provider "${req.onlyProvider}" is not enabled.` : "No model provider is enabled.";
+      const which = paidHeld ? `No free model is available, and ${paidHeld === 1 ? "the paid model was" : `${paidHeld} paid models were`} not used: ${opts.dailyBudgetUsd === 0 ? "the budget is $0" : "this request is limited to free models"}.`
+        : req.onlyProvider ? `Provider "${req.onlyProvider}" is not enabled.` : "No model provider is enabled.";
       throw new ModelError("NO_PROVIDER", which);
     }
     const usable = (hold ? free : candidates).filter((c) => !broke(c, req));
@@ -716,7 +721,10 @@ export function createRouter(opts: RouterOptions): Router {
     const back = soonestMs !== undefined && Number.isFinite(soonestMs) && soonestMs > 0
       ? ` Every model is at its limit; the first is free again in about ${soonestMs < 90_000 ? `${Math.ceil(soonestMs / 1000)} seconds` : `${Math.ceil(soonestMs / 60_000)} minutes`}.`
       : "";
-    throw new ModelError("ALL_PROVIDERS_FAILED", `All model providers failed.${back}`, { attempts, ...(soonestMs !== undefined && Number.isFinite(soonestMs) ? { retryAfterMs: soonestMs } : {}) });
+    const budgetNote = paidHeld
+      ? ` ${paidHeld === 1 ? "A paid model was" : `${paidHeld} paid models were`} not used: ${opts.dailyBudgetUsd === 0 ? "the budget is $0" : "this request is limited to free models"}, and IMPEX never falls back to a paid model without your permission.`
+      : "";
+    throw new ModelError("ALL_PROVIDERS_FAILED", `All model providers failed.${back}${budgetNote}`, { attempts, ...(soonestMs !== undefined && Number.isFinite(soonestMs) ? { retryAfterMs: soonestMs } : {}) });
   }
 
   function providerStatus() {
