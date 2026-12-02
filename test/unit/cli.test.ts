@@ -327,13 +327,13 @@ test("formatPlanUpdate prints the whole first plan, then only new or changed ste
 test("plan updates are printed as they happen, before the answer", async () => {
   const { app, state } = cli({
     gemini: [
-      { reply: "", stopReason: "tool_use", toolCalls: [{ id: "p1", name: "update_plan", input: { steps: [{ title: "Check the time", status: "done", note: "2am" }] } }] },
+      { reply: "", stopReason: "tool_use", toolCalls: [{ id: "p1", name: "update_plan", input: { steps: [{ title: "Report the time", status: "done", note: "2am" }] } }] },
       { reply: "It is 2am." },
     ],
   });
   const o = io();
   await processLine(app, state, "time?", o.io);
-  assert.equal(o.out[0], "  plan: [x] 1. Check the time - 2am");
+  assert.equal(o.out[0], "  plan: [x] 1. Report the time - 2am");
   assert.equal(o.out[1], "It is 2am.");
 });
 
@@ -341,6 +341,7 @@ test("/tasks lists recent tasks, newest first, and points out unfinished ones", 
   const { app, state } = cli({
     gemini: [
       { reply: "4." },
+      { reply: "", stopReason: "tool_use", toolCalls: [{ id: "t0", name: "get_datetime", input: {} }] }, // the search the plan records as done
       { reply: "", stopReason: "tool_use", toolCalls: [{ id: "p1", name: "update_plan", input: { steps: [{ title: "Search", status: "done", note: "ok" }, { title: "Summarize", status: "pending" }] } }] },
       { reply: "", stopReason: "tool_use", toolCalls: [{ id: "t1", name: "get_datetime", input: {} }] },
       { reply: "", stopReason: "tool_use", toolCalls: [{ id: "t2", name: "get_datetime", input: {} }] },

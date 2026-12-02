@@ -96,8 +96,8 @@ test("a deep code task is sent back until its change is tested, then reports", a
   const editCode: Tool<{ path: string }> = { name: "edit_code", description: "edit", risk: "reversible", input: z.object({ path: z.string() }).strict(), run: async () => (edits++, "Edited a.ts") };
   const runChecks: Tool<{ kind?: string }> = { name: "run_checks", description: "checks", risk: "read_only", input: z.object({ kind: z.string().optional() }).strict(), run: async () => "PASSED: npm test" };
   const { router, groq, logger, tasksFile } = rig([
-    { reply: "", stopReason: "tool_use", toolCalls: [call("p", "update_plan", { steps: [{ title: "Fix and test a.ts", status: "done", note: "ok" }] })] }, // plan before building
-    { reply: "", stopReason: "tool_use", toolCalls: [call("t1", "edit_code", { path: "a.ts" })] },
+    { reply: "", stopReason: "tool_use", toolCalls: [call("p", "update_plan", { steps: [{ title: "Fix and test a.ts", status: "in_progress" }] })] }, // plan before building
+    { reply: "", stopReason: "tool_use", toolCalls: [call("t1", "edit_code", { path: "a.ts" }), call("p2", "update_plan", { steps: [{ title: "Fix and test a.ts", status: "done", note: "edited" }] })] },
     { reply: "Done, I fixed it." }, // claims done without testing: the gate sends it back
     { reply: "", stopReason: "tool_use", toolCalls: [call("t2", "run_checks", { kind: "test" })] },
     { reply: "DEEP CODE REPORT: a.ts changed; npm test PASSED." },
@@ -229,7 +229,7 @@ test("an invented plan tool name (edit_plan) is read as update_plan; the same ac
   const shell: Tool<{ command: string }> = { name: "shell", description: "sh", risk: "reversible", input: z.object({ command: z.string() }).strict(), run: async () => (runs++, "exit code 0\nCOMPLETED") };
   const echo = () => ({ reply: "", stopReason: "tool_use" as const, toolCalls: [call(`e${runs}`, "shell", { command: "echo COMPLETED" })] });
   const { router, logger, tasksFile } = rig([
-    { reply: "", stopReason: "tool_use", toolCalls: [call("p", "edit_plan", { steps: [{ title: "Echo", status: "done", note: "ok" }] })] },
+    { reply: "", stopReason: "tool_use", toolCalls: [call("p", "edit_plan", { steps: [{ title: "Echo", status: "in_progress" }] })] },
     echo(), echo(), echo(), echo(),
     { reply: "Done." },
   ]);

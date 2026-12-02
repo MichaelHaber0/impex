@@ -258,7 +258,7 @@ function orch(script: FakeStep[], over: Record<string, unknown> = {}) {
 }
 
 test("'continue' carries on the previous task: its objective for recall, its results whole, its open plan", async () => {
-  const plan = { reply: "", stopReason: "tool_use" as const, toolCalls: [call("p", "update_plan", { steps: [{ title: "Read", status: "done", note: "ok" }, { title: "Summarize", status: "pending" }] }), call("l", "lookup", { q: "long" })] };
+  const plan = { reply: "", stopReason: "tool_use" as const, toolCalls: [call("l", "lookup", { q: "long" }), call("p", "update_plan", { steps: [{ title: "Read", status: "done", note: "ok" }, { title: "Summarize", status: "pending" }] })] };
   const { o, anthropic, queries } = orch([
     plan, toolTurn("l2", "lookup", { q: "more" }), { reply: "Read it; summary is left." },
     { reply: "Summary done." }, { reply: "OK" },
