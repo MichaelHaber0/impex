@@ -73,6 +73,10 @@ import { assistantTools, driveTools, googleCalendarTools, spotifyTools } from ".
 import { githubTools } from "./tools/builtin/github.ts";
 import { hostExec, powershell } from "./tools/builtin/pc.ts";
 import { CODE_DESCRIPTION, CODE_GRANTED, CODE_GROUP, codeTools, type GitRunner } from "./tools/builtin/code.ts";
+import { CapabilityRegistry } from "./workspace/capabilities.ts";
+import { ContainerBackend, NodePermissionBackend } from "./workspace/sandbox.ts";
+import { WorkspaceStore } from "./workspace/store.ts";
+import { WORKSPACE_DESCRIPTION, WORKSPACE_GROUP, workspaceTools } from "./workspace/tools.ts";
 import { createJournal, type Journal } from "./self/journal.ts";
 import { reloading } from "./memory/reload.ts";
 import { checkpoint } from "./self/checkpoint.ts";
@@ -222,6 +226,8 @@ export interface AppOverrides {
   vaultSeal?: Sealer;
   /** Tests: a stand-in for IMPEX's own browser. */
   browser?: InternalBrowser;
+  /** Where delivered workspace files are also copied for the chat channels (default workspace/outputs). */
+  workspaceOutputs?: string;
   adapters?: ProviderAdapter[];
   now?: () => number;
   stderr?: { write(s: string): unknown };
@@ -689,7 +695,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // always ask, whatever is listed here (governor).
   const grants: ReadonlySet<string> = new Set<string>(
     [
-      "create_artifact",
+      "create_artifact", "workspace_deliver",
       ...MEMORY_TOOL_NAMES, ...SCHEDULE_GRANTED, ...GOALS_GRANTED, ...CONNECTIONS_GRANTED, ...MODELS_GRANTED, NOTIFY_TOOL, "learn_lesson", "forget_lesson",
       "generate_image", "spotify", "ask_chatgpt", "github_search", "github_read", "install_repo", "download_file", "ask_michael", "list_add", "list_done", "list_show", "list_clear", "pc_do", "server_shell", "google_calendar_delete", ...(pcOn ? PC_GRANTED : []), ...(hostOn ? CODE_GRANTED : []), ...(journal ? SELF_GRANTED : []), ...config.grants.add,
     ].filter((t) => !config.grants.remove.includes(t)),
@@ -738,6 +744,15 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // Michael's standing rules (ADR-0090): kept in data/, enforced in the agent loop and the sales engine.
   const directives = createDirectiveStore({ dataDir: config.dataDir, now });
   const businesses = ["saunders"]; // the businesses IMPEX runs work for; a rule naming one covers only that business
+  // Project workspaces (ADR-0093): Michael's own tenant; files under data/workspaces (out of reach of the host code
+  // tools), runs in the Node permission sandbox, delivered files also copied to workspace/outputs for the chat channels.
+  const workspaceStore = new WorkspaceStore({ root: path.join(config.dataDir, "workspaces"), now });
+  try { workspaceStore.expireAll(); } catch (e) { stderr?.write(`workspace expiry failed: ${(e as Error).message}\n`); }
+  const workspaceCapabilities = new CapabilityRegistry();
+  const workspace = workspaceTools({
+    store: workspaceStore, tenant: "owner", dataDir: config.dataDir, registry: workspaceCapabilities,
+    backends: [new NodePermissionBackend(), new ContainerBackend()], outputsDir: overrides.workspaceOutputs ?? path.resolve("workspace", "outputs"),
+  });
   const tools = createToolRegistry([
     ...ruleTools(directives, { now }),
     getDatetime, dateMath, calculate, createArtifactTool(config.dataDir), getWeather, webSearch, fetchUrl,
@@ -765,7 +780,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       ...(config.secrets.openaiApiKey ? { openaiApiKey: config.secrets.openaiApiKey } : {}),
     }),
     ...pc, ...code, ...selfEdit, ...(customTools?.tools ?? []), ...(overrides.extraTools ?? []),
+    ...workspace,
   ]);
+  tools.describeGroup(WORKSPACE_GROUP, WORKSPACE_DESCRIPTION);
   tools.describeGroup(CODE_GROUP, CODE_DESCRIPTION);
   tools.describeGroup(SELF_GROUP, SELF_DESCRIPTION);
   tools.describeGroup(PC_GROUP, pcOn ? PC_GROUP_DESCRIPTION : SERVER_GROUP_DESCRIPTION);
