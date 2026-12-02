@@ -356,6 +356,8 @@ export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (
         } catch (e) {
           a.logger.warn("memory_sync_failed", { detail: a.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) });
         }
+        // Connections added or removed on the other computer, and keys that arrived with the vault (ADR-0092).
+        const refreshConnections = () => void a.connections.refresh().catch((e: unknown) => a.logger.warn("connections_refresh_failed", { detail: a.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) }));
         // The vault goes along as the sealed file it already is: the server never holds a key or a plain secret.
         try {
           const result = syncVault(a.config.dataDir, sshVaultTransport(target));
@@ -365,6 +367,7 @@ export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (
         } catch (e) {
           a.logger.warn("vault_sync_failed", { detail: a.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) });
         }
+        refreshConnections();
       };
       setTimeout(sync, 20_000).unref();
       setInterval(sync, 15 * 60_000).unref();
@@ -389,7 +392,11 @@ export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (
     };
     setTimeout(ruleFollowUps, 2 * 60_000).unref();
     setInterval(ruleFollowUps, 15 * 60_000).unref();
-    setInterval(() => { try { a.vault.reload(); } catch { /* never in the way */ } }, 60_000).unref();
+    // The server is synced by the PC (it has no sync of its own): the same minute timer takes in a changed vault and connection list.
+    setInterval(() => {
+      try { a.vault.reload(); } catch { /* never in the way */ }
+      void a.connections.refresh().catch(() => { /* logged by the manager; never in the way */ });
+    }, 60_000).unref();
     hooks.onRunning?.(a);
     // It healed itself (ADR-0065): say so once.
     try {

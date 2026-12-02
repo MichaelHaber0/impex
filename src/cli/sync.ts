@@ -16,7 +16,10 @@ const FILES = [
   { name: "contacts.json", list: "contacts", key: "id" }, // ADR-0069
   // Michael's standing rules (ADR-0090): a rule set on one computer holds on the other; a lift is newer, so it wins.
   { name: "directives.json", list: "directives", key: "id" },
-] as const;
+  // The list of connections (ADR-0092): settings only, removals as tombstones. Keys travel in the vault; sign-ins
+  // never travel (per computer). A copy written by older code still holds sign-ins (`auth`): then it is not synced.
+  { name: "connections.json", list: "connections", key: "name", skipWhenItemHas: "auth" },
+] as const satisfies ReadonlyArray<{ name: string; list: string; key: string; skipWhenItemHas?: string }>;
 
 export interface SyncTarget {
   host: string; // user@address
@@ -45,6 +48,15 @@ export function mergeDocs(local: Doc | undefined, remote: Doc | undefined, list:
   return { ...(remote ?? {}), ...(local ?? {}), ...(seeded ? { seeded } : {}), ...(deletedIds.length ? { deletedIds } : {}), [list]: [...byKey.values()] };
 }
 
+/** Why a file must not be merged this time, or undefined. connections.json: a copy by older code still holds sign-ins. */
+export function skipReason(name: string, local: Doc | undefined, remote: Doc | undefined): string | undefined {
+  const f = FILES.find((x) => x.name === name);
+  const guard = f && "skipWhenItemHas" in f ? f.skipWhenItemHas : undefined;
+  if (!f || !guard) return undefined;
+  const holds = (d: Doc | undefined) => ((d?.[f.list] as Array<Record<string, unknown>> | undefined) ?? []).some((x) => Boolean(x) && typeof x === "object" && guard in x);
+  return holds(local) || holds(remote) ? "a copy written by older IMPEX still holds sign-ins" : undefined;
+}
+
 export function ssh(t: SyncTarget, command: string, input?: string): string {
   const r = spawnSync("ssh", ["-i", t.keyFile, "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", t.host, command], { input, encoding: "utf8", windowsHide: true, timeout: 60_000 });
   if (r.status !== 0) throw new Error((r.stderr || `ssh exit ${r.status}`).trim().slice(0, 300));
@@ -70,6 +82,8 @@ export function syncMemory(localDir: string, t: SyncTarget): string[] {
     } catch {
       throw new Error(`The server's ${f.name} is not valid JSON; nothing was changed.`);
     }
+    const skip = skipReason(f.name, local, remote);
+    if (skip) { report.push(`${f.name}: skipped (${skip})`); continue; }
     const merged = mergeDocs(local, remote, f.list, f.key);
     const text = JSON.stringify(merged, null, 2);
     if (JSON.stringify(local) !== JSON.stringify(merged)) {

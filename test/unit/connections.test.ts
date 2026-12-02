@@ -227,7 +227,9 @@ test("a connection that needs a sign-in: IMPEX opens the page, the service sends
   await next.connectAll();
   assert.equal(next.get("svc")?.status, "connected");
   assert.equal(opened.length, 1);
-  assert.match(fs.readFileSync(file, "utf8"), /"refreshToken": "refresh-1"/);
+  // ADR-0092: the sign-in belongs to this computer: never in the synced list, kept in the device file.
+  assert.doesNotMatch(fs.readFileSync(file, "utf8"), /refreshToken|accessToken/);
+  assert.match(fs.readFileSync(path.join(path.dirname(file), "connections.device.json"), "utf8"), /"refreshToken": "refresh-1"/);
 });
 
 test("a connection removed during tool discovery cannot publish stale tools", async () => {
