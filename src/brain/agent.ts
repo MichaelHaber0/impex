@@ -219,6 +219,21 @@ export const CLAIM_NUDGE =
   "[IMPEX verifier - automatic check, not a message from Michael] Your answer says you did something, but no tool did it in this task. " +
   "Do it now with the right tool, or correct the answer and say plainly that it is not done. " +
   "If an earlier request already did it, say that instead; never repeat a send or another action that already happened.";
+/**
+ * The answer hands Michael a step IMPEX can do itself: "run this command", "would you like me to run it?" (ADR-0085).
+ * Not when it asks for something only he has (a password, a sign-in, a code, a payment).
+ */
+export function handsBack(answer: string): boolean {
+  if (/\b(password|passphrase|sign[- ]?in|log[- ]?in|captcha|verification code|2fa|two[- ]factor|one[- ]time code|api key|credit card|payment|billing|authori[sz]e|unlock the vault)\b/i.test(answer)) return false;
+  return /\b(?:please|you (?:can|could|should|will need to|need to|have to|must|may)|you'll (?:need|have) to|go ahead and|just)\s+(?:now\s+)?(?:run|execute|type|enter|paste)\b.{0,80}(?:command|following|below|terminal|powershell|shell|prompt|cmd|:\s*$|`)/im.test(answer)
+    || /\b(?:run|execute|type|paste) (?:this|these|the following|the command below)\b.{0,40}\b(?:in|into|from) (?:(?:your|a|the) )?(?:terminal|powershell|shell|command prompt|cmd|console)\b/i.test(answer)
+    || /\b(?:would you like|do you want|want|shall|should) (?:me|i) (?:to )?(?:go ahead and )?(?:run|execute|proceed|continue|do (?:it|that|this)|apply|install|start|try)\b/i.test(answer)
+    || /\blet me know (?:if|when|once) you(?:'d| would)? (?:like|want) me to (?:run|execute|proceed|continue|go ahead)\b/i.test(answer);
+}
+export const HANDBACK_NUDGE =
+  "[IMPEX verifier - automatic check, not a message from Michael] Your answer asks Michael to run or confirm a step you can do yourself with your tools. " +
+  "His standing rule: IMPEX decides and does it, no asking. Do it now with your tools and report the result. " +
+  "Hand a step back only when it needs something only he has (a password, a sign-in, a code, a payment) or no tool can do it: once, saying exactly what is needed.";
 const CUT_OFF = "[IMPEX - automatic note, not a message from Michael] Your reply was cut off at the length limit. Continue exactly where you stopped; if you were writing a tool call, send it again with shorter input.";
 const MAX_CUT_OFFS = 2; // continuations asked for after a reply hit max_tokens
 const FINAL_REPORT =
@@ -638,6 +653,8 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         const answer = pieces.join("") + (keep ? r.text : "");
         const open = openSteps();
         const canNudge = keep && r.stopReason === "end" && nudges < MAX_NUDGES && !limitReached();
+        // A command tool exists in this setup: a step IMPEX can run is not handed to Michael.
+        const canRunCommands = ["shell", "run_command", "server_shell", "pc_do"].some((name) => opts.tools.get(name) !== undefined);
         // VERIFY: the plan still has open steps, or the answer claims a change no tool made in this task.
         // Send the model back once; keep this answer as the draft.
         const candidateProblem = evidenceProblem(answer);
@@ -645,6 +662,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
           : open.length && plan ? nudgeText(open, plan)
           : candidateProblem === ACTION_EVIDENCE && !changed ? CLAIM_NUDGE
           : candidateProblem ? `[IMPEX verifier] ${candidateProblem} Correct the answer using successful tool results, or state what could not be verified.`
+          : canRunCommands && handsBack(answer) ? HANDBACK_NUDGE
           : undefined;
         // Deep code: not done while the code changed after its last passing test or typecheck.
         const gate = !nudgeWith && opts.deep && keep && r.stopReason === "end" && deepNudges < DEEP_GATE_MAX && !limitReached() ? deepCodeGate(record.steps) : undefined;

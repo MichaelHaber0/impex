@@ -2,6 +2,7 @@
 // Off unless IMPEX_PC_CONTROL=on. Everything that changes the computer asks first (governor); the shell
 // (PowerShell on Windows, bash on the Linux server) is the one way out of the process, injected as `exec` so
 // unit tests never start it. On Linux only the headless part exists: commands, files, system info.
+import { commandIsThirdParty, thirdPartyPath } from "./trust.ts";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -202,6 +203,8 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
       : "Run a bash command on IMPEX's own always-on Ubuntu server (this computer) and return its output and exit code. Use it to install, build, move files, query the system, or start programs. Michael's Windows PC is reached only through pc_do.",
     risk: "consequential",
     untrustedOutput: true,
+    // Local output is Michael's own computer; a command that fetches from the network, or works where others' text lands, is not (trust.ts).
+    untrustedFor: (i) => commandIsThirdParty(i.command, i.cwd),
     input: commandInput,
     async run({ command, cwd, timeout_s }, ctx) {
       const r = await exec(command, { signal: ctx.signal, timeoutMs: (timeout_s ?? 60) * 1000, ...(cwd ? { cwd } : {}) });
@@ -219,6 +222,7 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
     risk: "read_only",
     riskFor: (i): Risk => (isSensitivePath(i.path) ? "consequential" : "read_only"),
     untrustedOutput: true,
+    untrustedFor: (i) => thirdPartyPath(path.resolve(i.path)),
     input: readInput,
     async run({ path: p, max_chars }) {
       const file = path.resolve(p);
@@ -497,7 +501,8 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
     name: "find_files",
     description: `Find files on ${where} by name and, optionally, by words inside them. Returns paths with size and date, newest first.`,
     risk: "read_only",
-    untrustedOutput: true, // file names and matching lines can come from anywhere
+    untrustedOutput: true, // in the places where others' text lands; Michael's own folders are his
+    untrustedFor: (i) => thirdPartyPath(path.resolve(i.folder)),
     input: findInput,
     async run({ folder, name, contains, max_results }, ctx) {
       return findFilesIn(path.resolve(folder), { ...(name ? { name } : {}), ...(contains ? { contains } : {}), max: max_results ?? 40, signal: ctx.signal, now });
