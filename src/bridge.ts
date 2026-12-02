@@ -39,6 +39,7 @@ export function pcBridgeTool(o: { token: string; fetch?: typeof globalThis.fetch
   }).strict();
   return {
     name: "pc_do",
+    timeoutMs: 21 * 60_000, // it waits up to 20 minutes for the PC itself and reports that as unknown
     description:
       "Use only when Michael's request needs a resource that exists specifically on his Windows PC: its desktop apps or screen, a file stored only there, or its signed-in browser session. " +
       "Do not use this as a general task runner or for work the always-on IMPEX server can do, including web/API requests, image or media generation, and creating files. Run those directly with the server's tools and send results back in the requesting chat. " +

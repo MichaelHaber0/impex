@@ -51,6 +51,11 @@ export interface Config {
   maxWaitMs: number;
   /** The order in which configured providers are tried (IMPEX_MODEL_ORDER). */
   modelOrder: string[];
+  /**
+   * Per-use paid services Michael allowed although the daily budget is $0 (IMPEX_PAID_SERVICES: "sms", "elevenlabs").
+   * At a $0 budget the others stay off even when their keys are set (ADR-0094); with a budget above $0 they are on.
+   */
+  paidServices: string[];
   /** Outbound SMS: IMPEX's Twilio number and Michael's number, both with country code. */
   sms?: { from: string; to: string };
   /** A Windows notification when IMPEX has something to say and the chat window is not open. */
@@ -203,6 +208,8 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const maxTokens = read("IMPEX_MAX_TOKENS", 16_000);
   const timeoutMs = read("IMPEX_TIMEOUT_MS", 120_000);
   const dailyBudgetUsd = read("IMPEX_DAILY_BUDGET_USD", 0);
+  // Services that bill per use outside the model budget (ADR-0094): off at a $0 budget unless named here.
+  const paidServices = (env.IMPEX_PAID_SERVICES ?? "").split(",").map((s) => s.trim().toLowerCase()).filter((s) => s === "sms" || s === "elevenlabs");
   const dataDir = read("IMPEX_DATA_DIR", "./data");
   const mcpConfigFile = read("IMPEX_MCP_CONFIG", "./impex.mcp.json");
   const apiPort = read("IMPEX_API_PORT", 7700);
@@ -295,6 +302,8 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     warnings.push("The IMPEX WhatsApp integration has been retired. Its old settings are ignored.");
   }
   const smsSet = [twilioSid, twilioToken, smsFrom, smsTo].filter(Boolean).length;
+  if (smsSet === 4 && dailyBudgetUsd === 0 && !paidServices.includes("sms")) warnings.push("SMS is off: Twilio bills per message and the daily budget is $0. Set IMPEX_PAID_SERVICES=sms to allow it.");
+  if (elevenLabsApiKey && dailyBudgetUsd === 0 && !paidServices.includes("elevenlabs")) warnings.push("The ElevenLabs voice is off: it can bill beyond its free allowance and the daily budget is $0. Set IMPEX_PAID_SERVICES=elevenlabs to allow it.");
   if (smsSet > 0 && smsSet < 4) warnings.push("SMS not connected: set TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM and IMPEX_SMS_TO.");
   if ((gmailClientId || gmailClientSecret || gmailRefreshToken) && !(gmailClientId && gmailClientSecret && gmailRefreshToken)) {
     warnings.push(gmailClientId && gmailClientSecret
@@ -325,6 +334,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     maxTokens,
     timeoutMs,
     dailyBudgetUsd,
+    paidServices: Object.freeze(paidServices) as string[],
     dataDir: path.resolve(dataDir),
     mcpConfigFile: path.resolve(mcpConfigFile),
     apiPort,

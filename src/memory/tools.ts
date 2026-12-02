@@ -28,8 +28,9 @@ export function memoryTools(store: MemoryStore, semantic?: (query: string, items
         if (!item) throw new Error(`No memory with id ${replaces}.`);
         return `Updated [${item.id}]: ${item.text}`;
       }
-      const { item, created } = store.add(text, kind ?? "fact");
-      return created ? `Remembered [${item.id}]: ${item.text}` : `Already remembered as [${item.id}].`;
+      const { item, created, replaced } = store.add(text, kind ?? "fact");
+      const retired = replaced.length ? ` It replaces the older note${replaced.length > 1 ? "s" : ""} ${replaced.map((m) => `[${m.id}] "${m.text}"`).join(", ")}, now marked outdated; if both are true, save the older one again.` : "";
+      return created ? `Remembered [${item.id}]: ${item.text}${retired}` : `Already remembered as [${item.id}].`;
     },
   };
 
@@ -42,7 +43,7 @@ export function memoryTools(store: MemoryStore, semantic?: (query: string, items
     async run({ query }, ctx) {
       let hits = store.search(query, 10);
       if (semantic && hits.length < 10) {
-        const related = await semantic(query, store.list(), ctx.signal).catch(() => {
+        const related = await semantic(query, store.current(), ctx.signal).catch(() => {
           ctx.signal.throwIfAborted();
           return [];
         });

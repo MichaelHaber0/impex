@@ -2,12 +2,12 @@
 
 Branch `feat/universal-workspace` (worktree `.claude/worktrees/universal-workspace`, its own `node_modules`, not a
 junction). `feat/universal-connect` (worktree `impex-core-universal-connect`, real `node_modules`) is merged into it.
-Not pushed, not deployed: both need Michael's written approval in the project thread.
+Pushed for review as a draft PR (approved in the project thread); not merged, not deployed.
 
 ## Results (this PC: Windows 10, Node 24.12, Chrome found by `findChrome`)
 
-- Full suite: 1170 tests, 1168 pass, 0 fail, 2 skipped (baseline before this work: 1116 / 1114 / 0 / 2).
-- `npm run typecheck`: clean. `npm run eval:engineering`: 5/5 PASS. `npm run eval:sales`: exit 0.
+- Full suite after merging main 7912bcb (reliability overhaul): 1354 tests, 1352 pass, 0 fail, 2 skipped.
+- `npm run typecheck`: clean. `npm run eval:engineering`: 5/5 PASS. `npm run eval:reliability`: 30/30. `npm run eval:business`: all invariants held.
 
 ## Validation A–M
 

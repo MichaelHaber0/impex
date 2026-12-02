@@ -569,7 +569,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const notifier = createNotifier({ inbox, logger });
   // A task waiting on Michael also reaches his phone, so he knows to open IMPEX.
   const prompts = createPrompts((p) => void notifier.deliver(`${p.question}\n\nReply in Telegram with /answer ${p.id} <your answer>, or use the pop-up in the IMPEX window.`, { title: "IMPEX needs you" }).catch(() => {}));
-  if (config.sms && config.secrets.twilio) {
+  // Per-use paid services stay off at a $0 budget unless Michael named them (ADR-0094); config warns about it.
+  const paidAllowed = (service: string) => config.dailyBudgetUsd > 0 || config.paidServices.includes(service);
+  if (config.sms && config.secrets.twilio && paidAllowed("sms")) {
     notifier.addChannel(createSmsChannel({ ...config.secrets.twilio, ...config.sms, ...(overrides.fetch ? { fetch: overrides.fetch } : {}) }));
   }
   const webPush = createWebPush({ file: path.join(config.dataDir, "push.json"), ...(overrides.fetch ? { fetch: overrides.fetch } : {}), warn: (event, detail) => logger.warn(event, { detail }), onChange: () => pushOn() });
@@ -615,7 +617,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const voice = createVoice({
     ...(piper ? { piper } : {}),
     ...(config.voice.enabled && config.secrets.groqApiKey ? { groqApiKey: config.secrets.groqApiKey } : {}),
-    ...(config.voice.enabled && config.secrets.elevenLabsApiKey ? { elevenLabsApiKey: config.secrets.elevenLabsApiKey } : {}),
+    ...(config.voice.enabled && config.secrets.elevenLabsApiKey && paidAllowed("elevenlabs") ? { elevenLabsApiKey: config.secrets.elevenLabsApiKey } : {}),
     ...(config.voice.enabled && config.voice.localStt ? { localStt: config.voice.localStt } : {}),
     ...(config.voice.elevenLabsVoiceId ? { elevenLabsVoiceId: config.voice.elevenLabsVoiceId } : {}),
     sttModel: config.voice.sttModel, ttsModel: config.voice.ttsModel, ttsVoice: config.voice.ttsVoice, logger,

@@ -19,6 +19,23 @@ export const KEY_PATTERNS = [
 // written to disk, not for the Telegram key-paste check, because "the password is wrong" is a normal message. The value
 // must hold a digit or symbol, so "password is required" stays readable.
 const PASSWORD_WORDS = /\b(pass(?:word|wd|phrase)?|pwd)(\s*(?:is|are|was|=|:)\s*)(["']?)(?=[^\s"',;]*[\d!@#$%^&*_+=~-])[^\s"',;]{6,}\3/gi;
+// "the API key is 9f8e...": a credential named in words, followed by a long token (the shapes above miss unknown issuers).
+const NAMED_TOKEN = /\b(?:api[ _-]?key|access[ _-]?key|secret(?:[ _-]?key)?|client[ _-]?secret|token|bearer)\b\s*(?:is|was|=|:)?\s*["']?([A-Za-z0-9_\-./+=]{16,})/gi;
+// For memory only: a password named as one. Not "pass" alone: a boarding pass, a ski pass or a gate pass is not a
+// secret (review 2026-12-02).
+const MEMORY_PASSWORD = /\b(?:password|passwd|passphrase|pwd)\s*(?:is|are|was|=|:)\s*["']?(?=[^\s"',;]*[\d!@#$%^&*_+=~-])[^\s"',;]{6,}/i;
+/** A value that looks generated, not written: mixed case and digits, or a long run with no word separators. */
+const looksRandom = (v: string) => (/[A-Z]/.test(v) && /[a-z]/.test(v) && /\d/.test(v)) || (/\d/.test(v) && /^[A-Za-z0-9+/=]{24,}$/.test(v));
+/**
+ * The text holds a credential: a key of a known shape, a password said in words, or a generated-looking token named
+ * as a key or secret. Such text never goes into general memory (ADR-0094): memory is sent with prompts and synced to
+ * the server. "The secret: project-2026-codename-phoenix" is a code name, not a credential.
+ */
+export function containsCredential(text: string): boolean {
+  if (KEY_PATTERNS.some((p) => text.match(p) !== null) || MEMORY_PASSWORD.test(text) || /-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(text)) return true;
+  for (const m of text.matchAll(NAMED_TOKEN)) if (looksRandom(m[1]!)) return true;
+  return false;
+}
 export function redactRecord(text: string, secrets: readonly string[]): string {
   return redact(text, secrets).replace(PASSWORD_WORDS, "$1$2$3[REDACTED]$3");
 }
