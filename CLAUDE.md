@@ -5,6 +5,8 @@ chatbot — it understands an objective, plans steps, executes them,
 verifies results, and learns from experience. Motto: "You dream. IMPEX builds."
 
 Full vision and roadmap: `READ.md`. Decisions: `docs/decisions/`. Phase specs and plans: `docs/superpowers/`.
+Shared rules for every coding agent (Codex too), setup and `npm run check`: `AGENTS.md`. Read the newest entries
+of `docs/agents/HANDOFF.md` before starting and add one when you finish.
 
 ## Architecture
 - Primary model: Claude API
@@ -27,7 +29,7 @@ Built: model router (Claude → Groq, retries, rate-limit waits, budgets), agent
 
 ## Conventions
 - Node.js ≥ 24 running TypeScript directly (type stripping) — no build step. ESM, `strict`, `erasableSyntaxOnly`: no enums/namespaces/parameter properties. Imports use `.ts` extensions; type-only imports use `import type`.
-- Commands include `npm start`, `npm run agent`, `npm run mcp`, `npm run app`, `npm run setup:desktop`, `npm test` and `npm run typecheck`. The offline evaluations are `npm run eval:engineering` and `npm run eval:sales`. The provider-backed evaluation requires `npm run eval -- --live-groq`. Add a case for real failures. `npm run test:live` also uses real APIs.
+- Commands include `npm start`, `npm run agent`, `npm run mcp`, `npm run app`, `npm run setup:desktop`, `npm test` and `npm run typecheck`; `npm run check` runs typecheck, tests and the four offline evaluations (what every agent runs before calling work done; `scripts/codex-setup.sh` prepares a Linux container). The offline evaluations are `npm run eval:engineering` and `npm run eval:sales`. The provider-backed evaluation requires `npm run eval -- --live-groq`. Add a case for real failures. `npm run test:live` also uses real APIs.
 - TDD with `node:test`. Unit tests never touch the network: use `FakeProvider` (`src/models/providers/fake.ts`) or a stub `fetch` passed to the SDK.
 - Layering: interfaces (`src/cli/`, `src/http/`, `src/telegram/`, `src/whatsapp/`, `src/email/channel.ts`; chat interfaces share `src/chat/hub.ts`; long-running entry points share `src/cli/boot.ts` + `agent-runner.ts`) → `src/orchestrator.ts` → `src/brain/agent.ts` (loop, with `plan.ts` and `verifier.ts`) → `src/models/` + `src/tools/` + `src/memory/` + `src/mcp/` + `src/email/` (Gmail tools) + `src/scheduler/`; `src/governor.ts` gates every tool call. Only `src/app.ts` imports concrete providers. CLI imports model types via `orchestrator.ts`.
 - The system prompt must only describe tools that exist in this setup (`systemPromptFor`); naming absent tools made the model call them.

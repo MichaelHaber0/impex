@@ -193,9 +193,10 @@ export function saveClaudeReport(dataDir: string, title: string, text: string, n
   const dir = path.join(dataDir, "claude-reports");
   fs.mkdirSync(dir, { recursive: true });
   const stamp = new Date(now).toISOString().replace(/[:.]/g, "-");
-  // Two reports in the same millisecond must not overwrite each other: the second gets "-2", and so on.
+  // Two reports in the same millisecond must not overwrite each other: the second gets "_2", and so on. "_" sorts
+  // after ".", so the names still sort in the order the reports were written.
   for (let n = 1; ; n++) {
-    const file = path.join(dir, `${stamp}${n > 1 ? `-${n}` : ""}.md`);
+    const file = path.join(dir, `${stamp}${n > 1 ? `_${n}` : ""}.md`);
     try {
       fs.writeFileSync(file, `# ${title}\n\n${new Date(now).toISOString()}\n\n${text}\n`, { encoding: "utf8", flag: "wx" });
       return file;

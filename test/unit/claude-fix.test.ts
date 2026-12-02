@@ -99,4 +99,6 @@ test("two reports saved in the same millisecond are both kept", () => {
   assert.notEqual(a, b);
   assert.match(fs.readFileSync(a, "utf8"), /first/);
   assert.match(fs.readFileSync(b, "utf8"), /second/);
+  // Sorted by name, they come in the order they were written (readers take the newest last).
+  assert.deepEqual(fs.readdirSync(path.join(dir, "claude-reports")).sort(), [path.basename(a), path.basename(b)]);
 });
