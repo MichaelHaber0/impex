@@ -320,7 +320,27 @@ export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (
       };
       setTimeout(sync, 20_000).unref();
       setInterval(sync, 15 * 60_000).unref();
+      // A standing rule Michael sets or lifts here reaches the other computer within seconds, not 15 minutes (ADR-0089).
+      let soon: NodeJS.Timeout | undefined;
+      a.directives.onChange(() => {
+        if (soon) clearTimeout(soon);
+        soon = setTimeout(() => {
+          try { a.logger.info("memory_sync", { result: syncMemory(a.config.dataDir, target).join(", "), reason: "rule" }); }
+          catch (e) { a.logger.warn("memory_sync_failed", { detail: a.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) }); }
+        }, 5_000);
+        soon.unref();
+      });
     }
+    // Michael hears what his standing rules hold back (first time, then at most weekly) and when one runs out; nothing else.
+    const ruleFollowUps = () => {
+      try {
+        for (const text of a.directives.followUps()) void a.notifier.notify(text, { title: "IMPEX: your standing rule", kind: "message" }).catch(() => {});
+      } catch (e) {
+        a.logger.warn("directive_followup_failed", { detail: e instanceof Error ? e.message : String(e) });
+      }
+    };
+    setTimeout(ruleFollowUps, 2 * 60_000).unref();
+    setInterval(ruleFollowUps, 15 * 60_000).unref();
     setInterval(() => { try { a.vault.reload(); } catch { /* never in the way */ } }, 60_000).unref();
     hooks.onRunning?.(a);
     // It healed itself (ADR-0065): say so once.

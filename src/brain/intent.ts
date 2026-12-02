@@ -4,6 +4,7 @@
 import type { ToolGroup } from "../tools/registry.ts";
 
 const HINTS: Record<string, RegExp> = {
+  rules: /\b(rules?|directives?|standing (rules?|instructions?|orders?)|until i say( so)?|until (i tell you|further notice)|from now on|going forward|lift (the |that |rule)|what did i tell you not)\b/i,
   pc: /\b(spotify|music|song|playlist|play|pause|skip|next track|previous track|volume|opera( gx)?|files?|folders?|directory|desktop|downloads?|documents|open|launch|start|run|install|uninstall|apps?|programs?|windows?|click|type|press|screenshot|screen|pc|computer|laptop|powershell|command|terminal|clipboard|process(es)?|shut ?down|restart|volume|wi-?fi|bluetooth|settings|delete|rename|move|copy|notepad|chrome|edge|excel|word|spotify|say|speak|aloud|read (it |this )?out)\b/i,
   browser: /\b(browser|browse|websites?|web ?sites?|web ?pages?|sign ?up|log ?in|login|register|fill (in|out)|forms?|book|order|buy|purchase|checkout|cart|youtube|google|amazon|ebay|linkedin|twitter|facebook|instagram|reddit|online)\b/i,
   toolmaker: /\b((create|write|make|build)\s+(yourself\s+)?(a\s+|your own\s+)?(new\s+)?(tool|script)|custom tool|your own tools?|run_tool|create_tool)\b/i,

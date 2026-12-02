@@ -6,6 +6,7 @@ import type { App } from "../app.ts";
 import { saveClaudeReport } from "../self/claude.ts";
 import { createGmailClient, type GmailClient } from "../email/gmail.ts";
 import type { MailAccounts } from "../email/accounts.ts";
+import type { DirectiveGate } from "../directives/store.ts";
 import { htmlToText } from "../shared/html.ts";
 import {
   addLeads, BLOCKED_HOST, BUSINESS, bouncedAddress, bounceHold, cachedStores, cacheStores, checkBody, CLASSIFY_PROMPT, COMPOSE_PROMPT, composeInput, controlFile, dailyCap, extractEmails,
@@ -26,6 +27,8 @@ export interface SalesDeps {
   /** Brave's official Search API (free tier) instead of DuckDuckGo's web page, when Michael adds a key. */
   braveKey?: string;
   verifyRecoveryContact?: (lead: Lead) => Promise<boolean>;
+  /** Michael's standing rules (ADR-0089): a rule that covers Saunders email holds the sends. */
+  directives?: DirectiveGate;
   maxPerDay: number;
   waitingFor: string[];
   now?: () => number;
@@ -307,6 +310,12 @@ export function createSalesEngine(d: SalesDeps) {
     if (sentToday(st, now) >= dailyCap(st, now, d.maxPerDay)) return "daily cap";
     const next = nextAction(st, now);
     if (!next) return "nothing to send";
+    // Michael's standing rule ("don't bulk email for Saunders until I say so", ADR-0089) holds every outreach email.
+    const held = d.directives?.check({ tool: "saunders_outreach", input: {}, risk: "consequential", kind: "bulk_email", business: "saunders" });
+    if (held) {
+      d.log("sales_held_by_rule", { rule: held.directive.n });
+      return `held by rule ${held.directive.n}`;
+    }
     const lead = st.leads.find((l) => l.email === next.lead.email)!;
     if (recoveringFromBounces(st, now) && !await verifyRecoveryContact(lead)) {
       lead.status = "skipped";
@@ -433,7 +442,9 @@ export function createSalesEngine(d: SalesDeps) {
       return "handled";
     }
     const answers = st.sends.filter((s) => s.kind === "answer" && s.lead === lead!.email).length;
-    if (t.kind === "question" && t.answer && !checkBody(t.answer, { minWords: 15, maxWords: 140 }).length && answers < 2 && d.address) {
+    // A rule against all Saunders email holds the answers too: the store goes to Michael instead.
+    const answerHeld = t.kind === "question" ? d.directives?.check({ tool: "saunders_answer", input: {}, risk: "consequential", kind: "email", business: "saunders" }) : undefined;
+    if (t.kind === "question" && !answerHeld && t.answer && !checkBody(t.answer, { minWords: 15, maxWords: 140 }).length && answers < 2 && d.address) {
       // Recorded first: a second run must never answer the same question twice. If the send then fails, the
       // store goes to Michael instead of being left without an answer.
       st.processed.push(m.id);
@@ -553,6 +564,7 @@ export function startSales(app: App): () => void {
     maxPerDay: Math.min(50, Number(process.env.IMPEX_SALES_DAILY_CAP) || 25),
     waitingFor: [],
     log: (event, data) => app.logger.info(event, data ?? {}),
+    directives: app.directives,
   };
   const engine = createSalesEngine(deps); // reads deps on every step, so changing them takes effect at once
   const apply = () => {

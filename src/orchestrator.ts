@@ -11,6 +11,7 @@ import { clearOldResults, compactHistory, GO_ON, historyChars, lastTaskStart } f
 // The orchestrator is the public surface for interfaces (CLI, later WhatsApp/email):
 // they import model-layer types from here, never from models/ directly.
 import { ModelError } from "./models/errors.ts";
+import type { DirectiveGate } from "./directives/store.ts";
 export { ModelError };
 export type { ImagePart, ProviderId } from "./models/types.ts";
 export type { ApprovalRequest, StepRecord } from "./brain/agent.ts";
@@ -195,6 +196,11 @@ export interface OrchestratorOptions {
   groupPrompt?: (groups: string[]) => string;
   /** Personality settings or getter. */
   personality?: PersonalitySettings | (() => PersonalitySettings);
+  /**
+   * Michael's standing rules (ADR-0089): the gate every tool call passes, and the reader of his own messages, which saves a
+   * rule he sets or lifts one he ends before the model runs and returns a note for the task.
+   */
+  directives?: { gate: DirectiveGate; onOwnerMessage?: (text: string) => string | undefined };
   /** Told what Michael wrote before the task starts (to notice a correction of the previous answer). */
   onUserTurn?: (sessionId: string, text: string) => void;
   now?: () => number;
@@ -305,7 +311,16 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       const chit = Boolean(opts.preload) && !ultra && !deep && !continuing && !h.images?.length && !groups.has("code") && !groups.has("self") && isChitChat(text, wanted);
       const personalitySettings = h.personality ?? (typeof opts.personality === "function" ? opts.personality() : opts.personality);
       const personalityBlock = personalitySettings ? personalityPrompt(personalitySettings) : "";
-      const system = [base, AUTONOMY_PROMPT[autonomy], opts.groupPrompt?.([...groups]) ?? "", h.systemHint ?? "", personalityBlock, ultra ? ULTRA_CODE_PROMPT : "", deep ? DEEP_CODE_PROMPT : "", h.spoken ? SPOKEN_PROMPT : ""].filter(Boolean).join("\n\n");
+      // His own message only: a scheduled job, a background goal or anything it read can never set or lift a rule.
+      let ruleNote: string | undefined;
+      if (!h.unattended) {
+        try {
+          ruleNote = opts.directives?.onOwnerMessage?.(text);
+        } catch (e) {
+          opts.logger.error("directive_read_failed", { detail: e instanceof Error ? e.message : String(e) });
+        }
+      }
+      const system = [base, AUTONOMY_PROMPT[autonomy], opts.groupPrompt?.([...groups]) ?? "", h.systemHint ?? "", ruleNote ?? "", personalityBlock, ultra ? ULTRA_CODE_PROMPT : "", deep ? DEEP_CODE_PROMPT : "", h.spoken ? SPOKEN_PROMPT : ""].filter(Boolean).join("\n\n");
       try {
         opts.onUserTurn?.(session.id, text);
       } catch (e) {
@@ -357,6 +372,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(h.signal ? { signal: h.signal } : {}),
           ...(h.onlyProvider ? { onlyProvider: h.onlyProvider } : {}),
           ...(h.onStep ? { onStep: h.onStep } : {}),
+          ...(opts.directives ? { directives: opts.directives.gate } : {}),
           // Saved as it goes (audit P7): a restart in the middle leaves what already ran in the conversation.
           onCheckpoint: (partial) => {
             if (!opts.onSessionUpdated) return;

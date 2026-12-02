@@ -15,6 +15,7 @@ import { checkCompletion, contradictsCalculator, describeOpen, isAck, missingAct
 import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, deepCodeGate, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFIED, uiGate } from "./code-modes.ts";
 import { lastTaskStart } from "./compact.ts";
 import { createFailureMemory, HARD_LIMIT, REPEAT_LIMIT } from "./failures.ts";
+import type { DirectiveGate } from "../directives/store.ts";
 
 /** `custom` is renamed at start-up to whatever IMPEX_CUSTOM_NAME says (app.ts). */
 export const PROVIDER_NAMES: Record<ProviderId, string> = {
@@ -95,6 +96,8 @@ export interface TaskOptions {
   autonomy?: Autonomy; // Michael's setting: ask (default) | auto | full
   approve?: (req: ApprovalRequest) => Promise<boolean>; // the interface asks Michael
   onStep?: (step: StepRecord) => void;
+  /** Michael's standing rules (ADR-0089): checked by code before every tool call, at every autonomy level. */
+  directives?: DirectiveGate;
   /**
    * The task so far, as it would be appended to the session (audit P7): after every tool turn, and before every action that
    * must not run twice, with that action recorded as attempted and its outcome unknown. A restart then finds in the
@@ -771,6 +774,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         } catch {
           return false;
         }
+        if (opts.directives?.check({ tool: call.name, input: valid.input, risk, earlier: record.steps })) return false;
         return risk === "read_only" && checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, userText, ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) }).decision === "allow";
       };
       if (calls.length > 1 && calls.every(readOnly)) {
@@ -827,7 +831,12 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         const tool = opts.tools.get(call.name);
         const valid = opts.tools.validate(call); // never ask Michael about a call that can't run
         const started = lane.get(call.id); // already running with the rest of this turn's read-only calls
-        const verdict = !started && tool && valid.ok ? checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, userText, ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) }) : { decision: "allow" as const };
+        // Michael's standing rules come before everything else that could let a call run: no autonomy level, grant or
+        // approval prompt reaches past one (ADR-0089).
+        let risk: Risk = tool?.risk ?? "consequential";
+        try { if (tool?.riskFor && valid.ok) risk = tool.riskFor(valid.input); } catch { risk = "consequential"; }
+        const held = !started && tool && valid.ok && opts.directives ? opts.directives.check({ tool: call.name, input: valid.input, risk, earlier: record.steps }) : undefined;
+        const verdict = !held && !started && tool && valid.ok ? checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, userText, ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) }) : { decision: "allow" as const };
         const t0 = now();
         let approved: boolean | undefined;
         let ran = Boolean(started);
@@ -857,6 +866,9 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
           };
         } else if (!valid.ok) {
           result = { text: valid.error, isError: true };
+        } else if (held) {
+          result = { text: held.text, isError: true };
+          opts.logger.info("directive_held", { taskId: record.id, tool: call.name, rule: held.directive.n });
         } else if (verdict.decision === "ask" && tool) {
           if (!opts.approve) result = { text: `Denied: ${verdict.reason} No approval channel is available here.`, isError: true };
           else {
@@ -876,7 +888,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
           result = await (started ?? opts.tools.execute(call, toolCtx));
         }
         if (ran && tool?.noReplay) attempted.set(signature, result);
-        const denied = !priorAttempt && !blockedWhy && verdict.decision === "ask" && approved !== true;
+        const denied = !priorAttempt && !blockedWhy && (Boolean(held) || (verdict.decision === "ask" && approved !== true));
         if (result.isError && !denied && !blockedWhy) {
           const n = failedCalls.failed(signature, result.text);
           if (n === REPEAT_LIMIT) result = { ...result, text: `${result.text}\n[This exact call has now failed ${REPEAT_LIMIT} times. Change the approach before trying again; it will not be run again until something else has changed.]` };
