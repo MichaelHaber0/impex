@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { freeProvider } from "./free-providers.ts";
+import { freeProvider, isWeakModel } from "./free-providers.ts";
 import { classifyError, cooldownMs, ModelError, routerAction, type ErrorKind } from "./errors.ts";
 import { computeCost, type UsageTracker } from "./usage.ts";
 import type { Logger } from "../shared/logger.ts";
@@ -532,7 +532,6 @@ export function createRouter(opts: RouterOptions): Router {
       }
     }
     const wantsVision = req.messages.some((m) => m.images?.length);
-    const rank = (c: CatalogEntry) => (wantsVision && !c.vision ? 2 : 0) + (hot.has(key(c)) ? 1 : 0);
     // Engineering work (ADR-0033): among the free models, the families that are good at code go first. Paid Claude
     // keeps its place at the front, and a model that is being saved or cannot see still gives way as above.
     const coding = req.task === "code" || req.task === "deepcode";
@@ -544,9 +543,16 @@ export function createRouter(opts: RouterOptions): Router {
       if (CODING_FALLBACKS.test(c.id)) return deep ? 2 : 1;
       return deep ? 3 : 2;
     };
-    const reorder = (hot.size && hot.size < candidates.length) || coding;
+    // Hard work (high effort, code) goes to the stronger free models first (bug B-17): a small model gives way even to a
+    // stronger one that is being saved, whose allowance is best spent exactly here. Small models keep easy requests
+    // and remain the fallback. Never for a spoken or chit-chat answer (req.fast), where speed is the point.
+    const hard = !req.fast && (coding || req.effort === "high");
+    const weak = (c: CatalogEntry) => (hard && isFree(c) && isWeakModel(c.id) ? 1 : 0);
+    const anyWeak = hard && candidates.some((c) => weak(c)) && candidates.some((c) => isFree(c) && !weak(c));
+    const reorder = (hot.size && hot.size < candidates.length) || coding || anyWeak;
     const score = (c: CatalogEntry) => (coding && isFree(c) ? (opts.codeScore?.(key(c)) ?? 0) : 0);
-    const sorted = reorder ? [...candidates].sort((a, b) => rank(a) * 4 + coder(a) - (rank(b) * 4 + coder(b)) || score(b) - score(a)) : candidates;
+    const place = (c: CatalogEntry) => (wantsVision && !c.vision ? 32 : 0) + weak(c) * 16 + (hot.has(key(c)) ? 4 : 0) + coder(c);
+    const sorted = reorder ? [...candidates].sort((a, b) => place(a) - place(b) || score(b) - score(a)) : candidates;
     // A free model that is known to be slow (its answers take longer than the quick limit, or it timed out on 2 of
     // its last 5 tries) goes after the others, for every request: it rarely beats the limit and only burns it.
     const slowModel = (c: CatalogEntry) => {
