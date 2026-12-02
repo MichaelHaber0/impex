@@ -83,6 +83,13 @@ test("resolveBrowserTarget: a role-and-name description becomes the ref from the
   assert.equal(resolveBrowserTarget("Use another account", SNAP), "e41"); // several exact: the first link or button in the page
 });
 
+test("resolveBrowserTarget: a ref written as the snapshot prints it is cleaned up, even with no snapshot", () => {
+  assert.equal(resolveBrowserTarget("[ref=f3e60]", ""), "f3e60");
+  assert.equal(resolveBrowserTarget("ref=e41", SNAP), "e41");
+  assert.equal(resolveBrowserTarget("[ref=e41]", SNAP), "e41");
+  assert.equal(own(click, { target: "[ref=f3e60]" }), "allow");
+});
+
 test("resolveBrowserTarget: refs and real selectors pass through; unknown things are left for the server to report", () => {
   for (const t of ["text=Next", "e41", "f1e7", "#login", ".btn.primary", "//button[1]", "role=link[name=\"Next\"]", "[data-x=1]", "css=a", "internal:text=\"Next\"i", "a >> nth=1"]) assert.equal(resolveBrowserTarget(t, SNAP), undefined, t);
   assert.equal(resolveBrowserTarget("link 'Does not exist'", SNAP), undefined);

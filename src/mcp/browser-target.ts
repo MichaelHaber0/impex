@@ -37,6 +37,8 @@ function parse(target: string): { role?: string; name: string } | undefined {
 /** The ref a description points at in `snapshot`, or undefined (a ref, a selector, nothing found): then the call goes through unchanged. */
 export function resolveBrowserTarget(target: string, snapshot: string): string | undefined {
   const t = target.trim();
+  const wrapped = /^\[?\s*ref\s*[=:]\s*((?:f\d+)?e\d+)\s*\]?$/i.exec(t)?.[1]; // "[ref=f3e60]", "ref=e41": a ref written the way the snapshot prints it
+  if (wrapped) return wrapped;
   if (!t || !snapshot || REF.test(t) || SELECTOR.test(t)) return undefined;
   const want = parse(t);
   if (!want || !want.name) return undefined;
