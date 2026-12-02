@@ -51,6 +51,9 @@ test("Playwright's browser server is pointed at IMPEX's own Chrome instead of st
   assert.deepEqual(out.allowedTools, ["browser_navigate"]);
   const other = { command: "node", args: ["server.js"] };
   assert.equal(useInternalBrowser(other, "http://127.0.0.1:9333"), other, "other servers are left alone");
+  // A local copy on Windows: the program path is written with backslashes (~\impex-tools\node_modules\@playwright\mcp\cli.js).
+  const win = { command: "node", args: ["C:\\Users\\me\\impex-tools\\node_modules\\@playwright\\mcp\\cli.js", "--browser", "chrome"] };
+  assert.deepEqual(useInternalBrowser(win, "http://127.0.0.1:9333").args, [win.args[0], "--cdp-endpoint", "http://127.0.0.1:9333"]);
   const already = { command: "npx", args: ["@playwright/mcp", "--cdp-endpoint", "http://x"] };
   assert.equal(useInternalBrowser(already, "http://127.0.0.1:9333"), already);
 });
