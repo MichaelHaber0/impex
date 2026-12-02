@@ -45,7 +45,7 @@ export function delegateTool(deps: DelegateDeps): Tool<z.infer<typeof input>> {
         .filter((t): t is Tool => t !== undefined && t.risk === "read_only" && !t.riskFor && t.name !== DELEGATE_TOOL_NAME);
       const r = await runTask(
         {
-          router: deps.router, tools: createToolRegistry(readOnly), logger: deps.logger, system: SUB_PROMPT,
+          router: deps.router, tools: createToolRegistry(readOnly, deps.tools.guard ? { guard: deps.tools.guard } : {}), logger: deps.logger, system: SUB_PROMPT,
           maxTokens: deps.maxTokens, sessionId: `sub-${randomUUID()}`, tasksFile: deps.tasksFile,
           // A fraction of the parent's allowance: a delegated task must stay small.
           limits: { maxSteps: Math.min(6, deps.limits.maxSteps), maxTimeMs: deps.limits.maxTimeMs > 0 ? Math.min(120_000, deps.limits.maxTimeMs) : 120_000, maxCostUsd: deps.limits.maxCostUsd / 4, autoContinueMax: 0 },
@@ -94,7 +94,7 @@ export function teamTool(deps: DelegateDeps): Tool<z.infer<typeof teamInput>> {
       .filter((t): t is Tool => t !== undefined && t.risk === "read_only" && !t.riskFor && t.name !== DELEGATE_TOOL_NAME && t.name !== TEAM_TOOL_NAME);
     return runTask(
       {
-        router: deps.router, tools: createToolRegistry(readOnly), logger: deps.logger, system,
+        router: deps.router, tools: createToolRegistry(readOnly, deps.tools.guard ? { guard: deps.tools.guard } : {}), logger: deps.logger, system,
         maxTokens: deps.maxTokens, sessionId: `team-${randomUUID()}`, tasksFile: deps.tasksFile,
         limits: { maxSteps: Math.min(steps, deps.limits.maxSteps), maxTimeMs: deps.limits.maxTimeMs > 0 ? Math.min(180_000, deps.limits.maxTimeMs) : 180_000, maxCostUsd: deps.limits.maxCostUsd / 4, autoContinueMax: 0 },
         signal: ctx.signal, now: ctx.now, ...(ctx.fetch ? { fetch: ctx.fetch } : {}),

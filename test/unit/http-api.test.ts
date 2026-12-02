@@ -391,3 +391,21 @@ test("review F-1: a forged forwarded header does not give a fresh lock-out bucke
   for (let i = 0; i < 5; i++) assert.equal((await forged()).status, 401);
   assert.equal((await forged()).status, 429, "a new made-up address each try is still the same client");
 });
+
+test("a job handed over from the computer (cloud_do) runs as unattended, never as Michael's own message (ADR-0097)", async (t) => {
+  const { currentTaskOrigin } = await import("../../src/brain/initiative.ts");
+  const origins: Array<string | undefined> = [];
+  const probe = { name: "origin_probe", description: "x", risk: "read_only" as const, input: z.object({}).strict(), async run() { origins.push(currentTaskOrigin()?.unattended ?? "owner"); return "ok"; } };
+  const steps = (): FakeStep[] => [toolCall("1", "origin_probe", {}), { reply: "done" }];
+  const { post, get } = await server({ gemini: [...steps(), ...steps()] }, t, {}, { extraTools: [probe] });
+  assert.equal((await post("/v1/messages", { text: "check the origin please", relayed: "computer" })).status, 200);
+  assert.equal((await post("/v1/messages", { text: "check the origin please" })).status, 200);
+  assert.deepEqual(origins, ["a job handed over from Michael's computer", "owner"]);
+  assert.equal((await post("/v1/messages", { text: "x", relayed: "anything" })).status, 400);
+  const m = await get("/v1/machine");
+  assert.equal(m.status, 200);
+  assert.ok(["computer", "cloud"].includes(m.data.place));
+  const e = await get("/v1/execution");
+  assert.equal(e.data.mode, "both");
+  assert.match(e.data.report, /Where work runs/);
+});

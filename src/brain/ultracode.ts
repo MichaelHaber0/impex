@@ -102,7 +102,7 @@ export function ultracodeTool(deps: DelegateDeps): Tool<z.infer<typeof input>> {
       .flatMap((t) => (t && ![DELEGATE_TOOL_NAME, TEAM_TOOL_NAME, ULTRACODE_TOOL_NAME].includes(t.name) ? readOnlyView(t) : []));
     return runTask(
       {
-        router: deps.router, tools: createToolRegistry(readOnly), logger: deps.logger, system,
+        router: deps.router, tools: createToolRegistry(readOnly, deps.tools.guard ? { guard: deps.tools.guard } : {}), logger: deps.logger, system,
         maxTokens: deps.maxTokens, sessionId: `ultra-${randomUUID()}`, tasksFile: deps.tasksFile,
         limits: { maxSteps: Math.min(steps, deps.limits.maxSteps), maxTimeMs: deps.limits.maxTimeMs > 0 ? Math.min(180_000, deps.limits.maxTimeMs) : 180_000, maxCostUsd: deps.limits.maxCostUsd / 4, autoContinueMax: 0 },
         signal: ctx.signal, now: ctx.now, ...(ctx.fetch ? { fetch: ctx.fetch } : {}),

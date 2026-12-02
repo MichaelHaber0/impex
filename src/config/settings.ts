@@ -6,11 +6,14 @@ import { renameRetry } from "../shared/fs-retry.ts";
 import path from "node:path";
 import { z } from "zod";
 import { AUTONOMY_LEVELS } from "../governor.ts";
+import { EXECUTION_MODES } from "../execution/placement.ts";
 
 const schema = z
   .object({
     /** Overrides IMPEX_AUTONOMY until cleared. */
     autonomy: z.enum(AUTONOMY_LEVELS).optional(),
+    /** Where work runs (ADR-0097): both (IMPEX picks per job), computer use only, or cloud only. Unset is both. */
+    executionMode: z.enum(EXECUTION_MODES).optional(),
     /** Read notifications aloud on this PC when the chat window is closed. */
     speakNotifications: z.boolean().optional(),
     /** Words that wake hands-free listening in the chat window. */

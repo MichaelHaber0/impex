@@ -1857,6 +1857,45 @@ async function renderView(view) {
     }
     page.appendChild(grid);
 
+    // Where work runs (ADR-0097): computer use, the cloud server, or both; the advice comes from measured specs.
+    page.appendChild(el("h3", "", "Where work runs"));
+    const where = el("div", "");
+    page.appendChild(where);
+    const renderWhere = async (recheck) => {
+      let x;
+      try { x = await api("/v1/execution" + (recheck ? "?recheck=1" : "")); } catch (e) { where.textContent = ""; where.appendChild(el("p", "empty", "Could not check the machines: " + e.message)); return; }
+      where.textContent = "";
+      const modes = [
+        ["both", "Both", "IMPEX picks the better machine for each job, from the measured specs below."],
+        ["computer", "Computer use only", "Jobs run on your computer: its desktop, apps, Chrome and files. No job is handed to the cloud server (reminders and schedules keep living there so they fire while the computer is off)."],
+        ["cloud", "Cloud only", "Jobs go to the always-on cloud server. Nothing runs on your computer's desktop, command line, browser or local tools."],
+      ];
+      const g = el("div", "grid");
+      for (const [mode, name, desc] of modes) {
+        const tile = el("div", "tile");
+        const head = el("div", "name", name);
+        if (x.mode === mode) head.appendChild(el("span", "badge ok", "current"));
+        tile.append(head, el("div", "desc", desc));
+        if (x.mode !== mode) {
+          const b = el("button", "btn sm go", "Use this");
+          b.type = "button";
+          b.onclick = async () => {
+            try { await api("/v1/settings", { executionMode: mode === "both" ? null : mode }); toast("Where work runs: " + name); } catch (e) { toast(e.message); }
+            renderWhere(false);
+          };
+          tile.appendChild(b);
+        }
+        g.appendChild(tile);
+      }
+      const report = el("pre", "desc", x.report);
+      report.style.whiteSpace = "pre-wrap";
+      const again = el("button", "btn sm", "Check the machines again");
+      again.type = "button";
+      again.onclick = () => renderWhere(true);
+      where.append(g, report, again);
+    };
+    renderWhere(false);
+
     page.appendChild(el("h3", "", "Voice"));
     const setting = (name, desc, control) => {
       const s = el("div", "set");

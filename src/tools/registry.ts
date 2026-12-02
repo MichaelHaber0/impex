@@ -19,6 +19,8 @@ export interface Tool<I = unknown> {
   risk: Risk;
   /** Repeating an attempted side effect may duplicate it if its response was lost. */
   noReplay?: boolean;
+  /** Runs programs on this machine itself (a local MCP server's tools): "where work runs" governs it (ADR-0097). */
+  runsOnHost?: boolean;
   /** Longest a call may take before it is abandoned as hung (ADR-0094). Default DEFAULT_TOOL_TIMEOUT_MS; 0: no limit. */
   timeoutMs?: number;
   /**
@@ -118,7 +120,11 @@ export interface ToolRegistry {
   add(tools: Tool<any>[]): void;
   /** Take tools away again (a connection that was removed). Unknown names are ignored. */
   remove(names: string[]): void;
+  /** What no caller may do on this computer; a sub-agent's registry must carry it too (ADR-0097). */
+  readonly guard?: ToolGuard;
 }
+
+export type ToolGuard = (name: string, input: unknown, risk: Risk) => string | undefined;
 
 const MAX_OUTPUT_CHARS = 20_000;
 /** A backstop against a call that never returns (a hung page, a stuck server): a quarter of an hour. */
@@ -359,6 +365,7 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
       }
       return [...out.values()];
     },
+    ...(o.guard ? { guard: o.guard } : {}),
     groupOf: (name) => map.get(name)?.group,
     describeGroup: (group, description) => void descriptions.set(group, description),
     add,
