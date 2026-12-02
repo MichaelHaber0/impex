@@ -34,6 +34,9 @@ test("an npx server runs from its copy in ~/impex-tools: no registry download, t
   assert.deepEqual(out.allowedTools, ["browser_navigate"]);
   // The browser server is still pointed at IMPEX's own Chrome afterwards.
   assert.deepEqual(useInternalBrowser(out, "http://127.0.0.1:9333").args, [cli, "--caps", "vision,pdf", "--cdp-endpoint", "http://127.0.0.1:9333"]);
+  // A Windows path to the local copy is still the Playwright server (backslashes, on any OS running the test).
+  const winCli = String.raw`C:\Users\x\impex-tools\node_modules\@playwright\mcp\cli.js`;
+  assert.deepEqual(useInternalBrowser({ command: "node", args: [winCli, "--browser", "chrome", "--caps", "vision,pdf"] }, "http://127.0.0.1:9333").args, [winCli, "--caps", "vision,pdf", "--cdp-endpoint", "http://127.0.0.1:9333"]);
   // Windows spelling of npx too.
   assert.equal(preferLocalInstall({ command: "npx.cmd", args: ["@playwright/mcp"] }, { home: h, node: "node" }).command, "node");
 });

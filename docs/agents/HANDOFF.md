@@ -15,6 +15,14 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-02: Code Review Rules for Codex auto-review; Windows path fix (Claude Code, branch claude/project-thread-ucfhcp)
+- Changed: `AGENTS.md` gains `## Code Review Rules` (the section Codex's automatic PR review follows): money and
+  secrets, safety gates, honest results, deploy and server. `src/browser/internal.ts`: `useInternalBrowser` also
+  recognises a Windows path to the local `@playwright/mcp` copy (it looked only for `/`, so PR #12's test failed on Windows).
+- Verified: on Windows, the new assertion failed first, then `mcp-local-install` + `egress-proxy` 8/8; typecheck clean; full `npm test` in the PR.
+- Lesson: the ADR-0100 server deploy copied the repo's `impex.mcp.json` over the server's own; deploys must exclude it.
+- Open: owner turns on Automatic review at chatgpt.com/settings/code-review for this repository.
+
 ## 2026-12-02: Server reads the public web; Codex's role is tester and QA (Claude Code, branch claude/project-thread-efrkbu)
 - Owner chose public web reads for the server (ADR-0083 amendment): egress proxy `IMPEX_EGRESS_PUBLIC=1` with paid
   APIs refused by name; `fetch_url` and the workspace browser's proxy go through it. Tests: `egress-proxy.test.ts`.

@@ -106,7 +106,7 @@ export function chromeArgs(o: { port: number; profile: string; platform?: NodeJS
 /** Point the Playwright MCP server at this browser instead of letting it start a Chrome of its own. */
 export function useInternalBrowser<T extends { command?: string; args?: string[] }>(cfg: T, endpoint: string): T {
   const args = cfg.args;
-  if (!args || !args.some((a) => a.includes("@playwright/mcp")) || args.includes("--cdp-endpoint") || args.includes("--extension")) return cfg;
+  if (!args || !args.some((a) => a.replaceAll("\\", "/").includes("@playwright/mcp")) || args.includes("--cdp-endpoint") || args.includes("--extension")) return cfg;
   const out: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!;

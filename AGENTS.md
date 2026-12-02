@@ -58,6 +58,34 @@ New tools: zod schema and an honest `risk`. Details and the rest: `CLAUDE.md` "C
 - Two agents may work at once: keep PRs small, rebase on `main` before asking for review, and resolve conflicts
   by keeping both sides' intent; ask in the PR when they truly conflict.
 
+## Code Review Rules
+Read by Codex's automatic PR review and by any agent reviewing a PR. Flag only what breaks one of these; leave style
+and lint to CI.
+
+### Money and secrets
+- Anything that can spend money: a paid model, SMS, voice or payment API reachable without the $0 budget check, or a
+  paid model used as a fallback. Safe path: free providers only; paid paths held at a $0 budget (ADR-0094).
+- A key, token, password, email address, server address or customer data in code, tests, logs, fixtures, docs or PR
+  text, or prompt/reply text written to a log. Safe path: names of settings only; logs go through the redacting logger.
+
+### Safety gates
+- A tool call that can skip `src/governor.ts`, a tool that sends, deletes, pays or changes outside state without
+  `risk: "consequential"` (and `noReplay` where a repeat would do it twice), or a default autonomy other than `ask`.
+- Text from the web, email, MCP, a connector or the screen that no longer taints the task, or that reaches the system
+  prompt. Safe path: `untrustedOutput` / `untrustedFor` in `src/tools/builtin/trust.ts`.
+- Owner-only settings (directives, business constitution, autonomy, Business OS go-live) changeable by anything but
+  Michael's own message.
+
+### Honest results
+- A task, plan step or goal marked done from the model's words instead of step records, or a failed, refused or
+  unknown-outcome action not listed after the answer (ADR-0094, `src/brain/evidence.ts`).
+- A test that cannot fail, a test that touches the network, or a claim in the PR that no check shows.
+
+### Deploy and server
+- Server-owned files overwritten by a deploy (`.env`, `data/`, `impex.mcp.json`), or a new outbound host not added to
+  `deploy/impex-egress.service`.
+- Code that assumes one OS: paths compared with `/` only, or Windows-only commands outside the PC tools.
+
 ## Not in this repository
 Hardware (IMPEX Glasses, Energy, FEEL). Codex itself is not an IMPEX model or execution backend: it needs a paid
 plan, which the $0 rule rules out; IMPEX runs on free models (`src/models/free-providers.ts`).
