@@ -1,6 +1,8 @@
 # 0098: A reminder reaches the phone while the PC is off
 
-Date: 2026-12-02. Status: built and tested; the server change is not applied yet.
+Date: 2026-12-02. Status: deployed to the server 19:21 UTC. Verified there: a test reminder fired and the proxy
+allowed web.push.apple.com, fcm.googleapis.com and ntfy.sh with no push failure logged. Backup and rollback.sh:
+`~/impex-backups/pre-pcoff-20261202T191859Z/`.
 
 ## Context
 
@@ -25,7 +27,7 @@ So a reminder landed only in the app's inbox.
 - The server's egress proxy, relay and units are now in `deploy/`; `test/unit/pc-off.test.ts` simulates the
   server's network from that allowlist.
 
-## Applying it on the server (needs Michael's yes)
+## How it was applied on the server
 
 1. Back up `~/impex` and `/etc/systemd/system/impex-egress.service`.
 2. Copy `git archive` of the commit into `~/impex`.
