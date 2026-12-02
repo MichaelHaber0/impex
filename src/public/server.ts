@@ -20,6 +20,8 @@ const webFiles = [
   ["/", ["index.html", "text/html; charset=utf-8"]], ["/app.js", ["app.js", "text/javascript; charset=utf-8"]],
   ["/app.css", ["app.css", "text/css; charset=utf-8"]], ["/manifest.webmanifest", ["manifest.webmanifest", "application/manifest+json"]],
   ["/privacy", ["privacy.html", "text/html; charset=utf-8"]],
+  ["/app", ["platform.html", "text/html; charset=utf-8"]], ["/platform.js", ["platform.js", "text/javascript; charset=utf-8"]],
+  ["/platform.css", ["platform.css", "text/css; charset=utf-8"]],
   ["/icon.png", ["icon.png", "image/png"]],
   ["/apple-touch-icon.png", ["apple-touch-icon.png", "image/png"]],
   ["/favicon.ico", ["favicon.ico", "image/vnd.microsoft.icon"]],

@@ -62,6 +62,8 @@ export interface PlatformOptions {
   dataDir: string;
   backupDir?: string;
   memoryLimit: number;
+  /** Model turns at once (default 12); more wait up to 15 s in order. */
+  maxTurns?: number;
   log: (message: string) => void;
   now?: () => number;
 }
@@ -78,6 +80,22 @@ export function platformApi(o: PlatformOptions) {
     }
     return readings;
   };
+  // Backpressure: a bounded number of model turns at once; the rest wait briefly in order, then get a clear "busy".
+  const turns = { running: 0, waiting: [] as (() => void)[], max: o.maxTurns ?? 12, queue: 100 };
+  async function slot(): Promise<() => void> {
+    if (turns.running >= turns.max) {
+      if (turns.waiting.length >= turns.queue) throw new HttpError(503, "IMPEX is busy right now. Try again in a moment.");
+      await new Promise<void>((resolve, reject) => {
+        const go = () => { clearTimeout(timer); resolve(); };
+        const timer = setTimeout(() => { turns.waiting.splice(turns.waiting.indexOf(go), 1); reject(new HttpError(503, "IMPEX is busy right now. Try again in a moment.")); }, 15_000);
+        turns.waiting.push(go);
+      });
+    }
+    turns.running++;
+    let done = false;
+    return () => { if (done) return; done = true; turns.running--; turns.waiting.shift()?.(); };
+  }
+  const provisioned = new Set<string>();
   const started = now();
   const latency: number[] = [];
   let requests = 0, errors = 0;
@@ -244,7 +262,7 @@ export function platformApi(o: PlatformOptions) {
     if (control.isSuspended(account)) throw new HttpError(403, "This account is suspended.");
     if (s.maintenance) throw new HttpError(503, "IMPEX is under maintenance. Your data is safe; try again shortly.");
     limit([{ key: `request:${account}`, max: 60, window: 60_000 }], "Too many requests. Try again in a minute.");
-    store.provision(account, now());
+    if (!provisioned.has(account)) { store.provision(account, now()); if (provisioned.size > 50_000) provisioned.clear(); provisioned.add(account); }
     const t = store.tenant(account);
 
     if (path === "/api/logout-everywhere") { await input(req, S.none); accounts.endSessions(account); res.setHeader("set-cookie", cookie("", 0)); send(res, 200, { ok: true }); return true; }
@@ -262,8 +280,11 @@ export function platformApi(o: PlatformOptions) {
     if (path === "/api/say") {
       const b = await input(req, S.say);
       if (resources().level === "reject") throw new HttpError(503, "IMPEX is at capacity right now. Your conversations are safe; try again in a few minutes.");
-      const r = await quota(() => o.chat.turn(account, b.conversation, b.text, { private: Boolean(b.private) }));
-      send(res, 200, { ...r, usage: t.usage() }); return true;
+      const release = await slot();
+      try {
+        const r = await quota(() => o.chat.turn(account, b.conversation, b.text, { private: Boolean(b.private) }));
+        send(res, 200, { ...r, usage: t.usage() }); return true;
+      } finally { release(); }
     }
     if (path === "/api/memory/list") { const b = await input(req, S.memList); send(res, 200, t.memories({ ...(b.layer ? { layer: b.layer } : {}), history: Boolean(b.history), offset: b.offset ?? 0 })); return true; }
     if (path === "/api/memory/add") { const b = await input(req, S.memAdd); send(res, 200, quota(() => t.remember({ layer: b.layer, text: b.text, source: "user", ...(b.scope ? { scope: b.scope } : {}) }))); return true; }
@@ -289,7 +310,8 @@ export function platformApi(o: PlatformOptions) {
       const b = await input(req, S.deleteAccount);
       const pw = accounts.attach((db) => db.prepare("SELECT hash FROM passwords WHERE account = ?").get(account));
       if (!pw || !await verifyPassword(b.password, String(pw.hash))) throw new HttpError(401, "Wrong password.");
-      accounts.delete(account); // cascades: sessions, conversations, messages, memory, search terms, jobs, usage
+      accounts.delete(account); // cascades: sessions, conversations, messages, memory, search terms, jobs (usage counters expire within a day)
+      provisioned.delete(account);
       res.setHeader("set-cookie", cookie("", 0));
       send(res, 200, { ok: true }); return true;
     }

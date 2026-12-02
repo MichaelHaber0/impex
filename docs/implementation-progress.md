@@ -1,0 +1,40 @@
+# Implementation progress: multi-tenant platform
+
+Spec: project chat message "IMPEX — Production-Grade Multi-Tenant Cloud Architecture" (2026-12-02). Decision: [ADR-0096](decisions/0096-multi-tenant-platform.md). Branch `claude/project-thread-uiwotd`, worktree `../impex-core-multitenant`.
+
+A new session starts here: read this file, then `docs/multi-tenancy.md` (audit + capability matrix). Do not repeat the audit.
+
+## Done (milestone 1, 2026-12-02)
+
+- Phase 1 audit, Phase 2 design: docs/multi-tenancy.md, ADR-0096.
+- Phase 3: email + password accounts (`accounts.ts`, `passwords.ts`), codes for signup and reset, sessions per account, sign out everywhere, deletion, export; tenant store with isolation in three layers.
+- Phase 4: layered memory with blinded full-text recall, confirmation of model-written memory, supersede-not-overwrite; per-user and global storage quotas with warnings.
+- Phase 5: `model-gate.ts` ($0 gate, terms review, privacy, atomic user + provider-account pools, refunds, circuit breaker).
+- Phase 6: `jobs.ts` (fair durable queue) + background turns in `platform-api.ts`.
+- Phase 7: operator API (`/admin/metrics|audit|settings|suspend|unsuspend|jobs/stop|backup`), resource levels, backpressure.
+- Phase 8: encrypted backups with tested restore; docs/disaster-recovery.md.
+- Phase 9 (local): 36 new tests; load test on the PC (docs/capacity-report.md).
+- UI: `/app` (sign up, sign in, reset, conversations, background tasks, memory, usage, export, delete), checked in a browser on the PC with a mocked model.
+
+## Test results (this branch)
+
+- `npm test`: 1,400 tests, 1,397 pass, 0 fail, 3 skipped (run after the API commit); platform files 50/50 after the final changes. Re-run before merging.
+- `npm run typecheck`: clean.
+
+## Not done / blocked
+
+1. **Public AI is off**: no provider is reviewed for end users (Michael's call, docs/zero-cost-policy.md) and the public service has no network: a model broker (like `src/billing/broker.ts`) is needed to reach providers.
+2. Operator dashboard page (API exists; the existing `/admin/billing` page is the pattern).
+3. Shared business workspaces with roles; per-user connectors and credential vault; file uploads.
+4. Conversation summarisation (needs a model).
+5. Off-site backup copy (Oracle Object Storage).
+6. Server measurements: Oracle shape, free disk, Always Free allowances against Oracle's documentation, the public service's real deployment state. No server access was used in this session.
+7. Phase 10 final review and deployment: deploy needs Michael's own message, with backup and rollback.
+
+## Next steps, in order
+
+1. Independent review of this branch; fix findings.
+2. Model broker for the network-less service (unix socket, the gate stays in the public service, the broker holds keys and only forwards $0 calls it re-checks).
+3. Operator dashboard page.
+4. Measure on the server with `scripts/load-public.ts` (stop well before memory pressure; mocked model).
+5. Business workspaces with membership and roles.

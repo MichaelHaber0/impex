@@ -1,0 +1,13 @@
+#auth{max-width:27rem;margin:clamp(2rem,10vh,6rem) auto}
+nav{display:flex;gap:.4rem}
+.platform-layout{display:grid;grid-template-columns:minmax(9rem,14rem) 1fr;gap:1rem;padding:1rem 0}
+@media (max-width:640px){.platform-layout{grid-template-columns:1fr}}
+aside ul,#memories,#tasks{list-style:none;padding:0;margin:.5rem 0;display:grid;gap:.3rem}
+aside li button{width:100%;text-align:left}
+aside li button[aria-current=true]{border-color:var(--accent)}
+#memories li{display:flex;gap:.5rem;align-items:center;justify-content:space-between;border:1px solid var(--edge);border-radius:.5rem;padding:.4rem .6rem}
+#memories li.unconfirmed{border-style:dashed}
+#memories li.off{opacity:.55}
+#status:empty{display:none}
+select{font:inherit;background:var(--panel);color:var(--text);border:1px solid var(--edge);border-radius:.6rem}
+#delete-form{margin-top:2rem}
