@@ -206,7 +206,7 @@ export function createInternalBrowser(o: {
       const exe = findChrome();
       if (!exe) throw new Error("IMPEX's browser needs Chrome, Edge or Chromium on this computer (or IMPEX_BROWSER_PATH).");
       fs.mkdirSync(profile, { recursive: true });
-      const plan = fencedPlan(exe, chromeArgs({ port, profile }), browserNeeds([profile]));
+      const plan = fencedPlan(exe, chromeArgs({ port, profile }), browserNeeds([profile], { bind: [[port, port]] }));
       child = spawn(plan.file, plan.args, { stdio: "ignore", windowsHide: true });
       child.on("error", (e) => o.logger?.warn("browser_failed", { detail: e.message }));
       child.on("exit", (code) => { child = undefined; o.logger?.info("browser_exited", { code }); });

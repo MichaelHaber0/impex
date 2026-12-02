@@ -15,6 +15,16 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-02: Security audit of the newest surfaces (Claude Code, branch claude/project-thread-9flxk2, PR #17)
+- Changed: fence handles listening ports and keeps 9333 for IMPEX's Chrome only; no links in shared temp folders;
+  `hiddenInput` fails closed; durable owner stop in the model broker; owner's provider file overrides the catalog;
+  public "private" sticks to the account and to background tasks; reset/sign-in limits that leaked or locked people out.
+  Report: `docs/audit/2026-12-02-security-audit-new-surfaces.md` (8 fixed, open items with reasons).
+- Verified: `npm run check`: 1506 tests, 1499 pass, 0 fail, 7 skipped; offline evaluations pass (reliability 30/30).
+  Fence tests as an ordinary user (kernel fence active): 8 pass, the new kernel attacks fail without the fix.
+- Not verified: on the live server (not deployed); Chrome under the new fence on the server (the server has no Chrome).
+- Open: egress allowlist for fenced children (deploy change), `baseEnv()` for Chrome, see the report's "Open".
+
 ## 2026-12-02: Code Review Rules for Codex's automatic review; Windows browser path fix (Claude Code, branch claude/project-thread-efrkbu, PR #14)
 - Changed: `AGENTS.md` "Code Review Rules" (what Codex's automatic PR review flags as P0/P1; file stays under 6000
   characters for IMPEX's project-instructions reader). `src/browser/internal.ts` `useInternalBrowser` recognises a
