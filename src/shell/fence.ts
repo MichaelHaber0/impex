@@ -81,6 +81,9 @@ export function fenceSpec(o: FenceFolders, extra: FenceExtra = {}): FenceSpec {
 /** The real fence, proven on this computer before it is trusted, or why there is none. */
 export function linuxFence(o: FenceFolders, python = "python3"): Fence | { error: string } {
   if (process.platform !== "linux") return { error: "only a Linux kernel with Landlock can fence processes" };
+  // Landlock holds root too, but root keeps capabilities that step around it (CAP_SYS_PTRACE reads IMPEX's own
+  // environment through /proc/$PPID/environ). Fail closed: the server runs IMPEX as an ordinary user.
+  if (process.getuid?.() === 0) return { error: "the fence needs IMPEX to run as an ordinary user, not root" };
   const script = path.join(import.meta.dirname, "fence.py");
   const fence: Fence = {
     wrap: (file, args, extra) => {

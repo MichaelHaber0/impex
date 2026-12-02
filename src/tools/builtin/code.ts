@@ -43,7 +43,9 @@ const STATE_DIRS = new Set(["data", "node_modules", ".git"]);
 
 const top = (root: string, p: string): string | undefined => {
   if (!isInside(root, p)) return undefined;
-  return path.relative(realish(root), realish(p)).split(path.sep)[0]!.toLowerCase();
+  // Both slashes on every platform: on Linux `data\model-keys.json` is one odd file name, but it is still refused,
+  // so a path spelled for Windows never reaches IMPEX's state from the server either.
+  return path.relative(realish(root), realish(p)).split(/[\\/]/)[0]!.toLowerCase();
 };
 
 /** A file of IMPEX's own program: written by Michael and IMPEX, so reading it does not taint a task. */
@@ -70,7 +72,7 @@ export function isOwnState(selfRoot: string | undefined, p: string): boolean {
  */
 export function isProtectedControl(selfRoot: string | undefined, p: string): boolean {
   if (!selfRoot) return false;
-  const rel = path.relative(path.resolve(selfRoot), path.resolve(p)).split(path.sep).join("/").toLowerCase();
+  const rel = path.relative(path.resolve(selfRoot), path.resolve(p)).split(/[\\/]/).join("/").toLowerCase();
   if (!rel || rel.startsWith("..")) return false;
   return rel === "src/governor.ts" || rel.startsWith("src/directives/") || /^src\/business-os\/(?:policy|constitution|budget|stop|registry)\.ts$/.test(rel);
 }
