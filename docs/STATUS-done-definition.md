@@ -16,6 +16,20 @@ IMPEX is done for this release when all of these hold:
 
 Items 1 and 5 need Michael's own message (merge, deploy). Everything else is engineering.
 
+## Ranked against the goal
+Michael's goal (2026-12-02): a totally free AI that runs your business, does your assignments and anything digital,
+and does not bug you for information or permission. The open items, most important first:
+1. **No unnecessary questions.** Full access must never show an approval card: fixed on this branch (ADR-0099),
+   live once merged and deployed. Remaining asks are deliberate: money APIs, a business in approval mode.
+2. **Free only.** Paid paths are held at $0 in code (ADR-0094); the PC budget is 0. Public AI for other people needs
+   a provider whose free terms allow end users (Michael's review) and the model broker.
+3. **Runs a business.** Saunders is safe (exclusions now hold everywhere) but still in dry run; going live needs the
+   four owner steps below, then a live Brevo test.
+4. **Does anything digital.** Gaps in breadth: no browser on the server (PC-off work cannot use websites), goals made
+   on the PC do not run with the PC off, website sign-ins (`SiteBrowser`), sandboxed Python/npm (Docker), PRs from
+   IMPEX (GitHub token). The execution engine (PR 5) and computer-or-cloud (ADR-0097) add breadth once merged.
+5. **Reliability housekeeping.** F-6, F-7, stale folders.
+
 ## Fixed on this branch (verified by tests)
 | Gap | Evidence |
 |---|---|
