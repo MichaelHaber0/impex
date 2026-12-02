@@ -24,6 +24,14 @@ export interface Lead {
   messageId?: string;
   variant?: string; // subject line used
   note?: string;
+  /**
+   * An email to this lead was handed to Gmail and its outcome is not yet recorded (bug B-02). Saved before the
+   * send, so a crash, a lost answer or a failed save can never make the next run send it again blindly: the next
+   * run looks in the SENT folder first.
+   */
+  pending?: { kind: "first" | "follow"; at: string; variant?: string };
+  /** Sends that were refused or never reached Gmail; after 3 the lead is skipped. */
+  sendFailures?: number;
 }
 
 export interface SalesState {
@@ -152,9 +160,9 @@ const FOLLOW_AFTER_MS = 5 * 86_400_000;
 
 /** What to send next: a due follow-up first (one per lead, 5 days on), else the oldest new lead. */
 export function nextAction(state: SalesState, now: number): { type: "first" | "follow"; lead: Lead } | undefined {
-  const follow = state.leads.find((l) => l.status === "sent" && l.sentAt && now - Date.parse(l.sentAt) >= FOLLOW_AFTER_MS);
+  const follow = state.leads.find((l) => l.status === "sent" && !l.pending && l.sentAt && now - Date.parse(l.sentAt) >= FOLLOW_AFTER_MS);
   if (follow) return { type: "follow", lead: follow };
-  const fresh = state.leads.find((l) => l.status === "new");
+  const fresh = state.leads.find((l) => l.status === "new" && !l.pending);
   return fresh ? { type: "first", lead: fresh } : undefined;
 }
 
