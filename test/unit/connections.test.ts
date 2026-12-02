@@ -636,3 +636,15 @@ test("an expired provider session can refresh even before the advertised token e
   assert.equal(opened.length, 1);
   connections.close();
 });
+
+test("a new connection whose address is not there (HTTP 410) is reported and not kept (audit B-16)", async () => {
+  const gone = (async () => json({ error: "gone" }, 410)) as typeof fetch;
+  const dir = tmp();
+  const file = path.join(dir, "connections.json");
+  const connections = createConnections({ file, tools: createToolRegistry([]), logger: createLogger({ file: path.join(dir, "log.jsonl"), level: "info", secrets: [] }), redirectUri: () => "http://127.0.0.1:7700/oauth/callback", fetch: gone });
+  const c = await connections.add({ name: "Spotty", url: "https://api.spotty.test/v1", about: "music" });
+  assert.equal(c.status, "error");
+  assert.match(c.error ?? "", /HTTP 410[\s\S]*not saved/);
+  assert.equal(connections.list().length, 0);
+  assert.doesNotMatch(fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "", /spotty/);
+});

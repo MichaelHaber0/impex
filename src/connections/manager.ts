@@ -507,7 +507,17 @@ export function createConnections(o: ConnectionsOptions): Connections {
       }
       await connect(entry, true, prepared);
       if (!stored.includes(entry)) throw new Error("This connection was removed or replaced.");
-      return view(entry);
+      const added = view(entry);
+      // A new address that is simply not there (HTTP 404 or 410: a REST URL typed as an MCP server, a retired endpoint)
+      // is not kept to fail again at every start (audit B-16). A sign-in, a credential or a busy server may be put right later.
+      if (!previous && added.status === "error" && /HTTP (404|410)\b/.test(added.error ?? "")) {
+        drop(name);
+        stored = stored.filter((c) => c !== entry);
+        try { persist(); } catch { /* the entry stays; the next change saves */ }
+        o.logger.warn("connection_not_kept", { name, detail: added.error });
+        return { ...added, error: `${added.error ?? ""} It was not saved.`.trim() };
+      }
+      return added;
     },
 
     remove(name) {
