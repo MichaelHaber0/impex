@@ -20,6 +20,7 @@
     "app": "node src/cli/app.ts",
     "setup:desktop": "node src/cli/desktop-setup.ts",
     "doctor": "node src/cli/doctor.ts",
+    "models:scout": "node src/cli/model-scout.ts",
     "business": "node --env-file-if-exists=.env src/cli/business.ts",
     "eval:business": "node --import ./test/temp-sandbox.ts evals/business-os.ts",
     "sales:ops": "node --env-file-if-exists=.env src/cli/sales-ops.ts",

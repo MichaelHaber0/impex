@@ -259,7 +259,7 @@ test("free providers: the best few models are taken from a list IMPEX has never 
 test("keyless endpoints are on by default, tried last, and one switch turns them off", () => {
   const c = loadConfig({ GROQ_API_KEY: "gsk_x" });
   assert.equal(c.keyless, true);
-  assert.deepEqual(c.freeProviders.map((p) => p.id), ["ovh", "llm7", "pollinations"]);
+  assert.deepEqual(c.freeProviders.map((p) => p.id), ["ovh", "llm7", "pollinations", "kilo"]);
   assert.deepEqual(c.modelOrder.slice(-3), ["ovh", "llm7", "pollinations"]);
   assert.equal(c.maxWaitMs, 0);
   const off = loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_KEYLESS: "off", IMPEX_MAX_WAIT_MIN: "2" });

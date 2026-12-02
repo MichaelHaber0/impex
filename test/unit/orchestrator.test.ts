@@ -70,7 +70,7 @@ test("onlyProvider is passed through", async () => {
 
 test("createApp registers real adapters only for providers with keys", () => {
   const app = createApp(testConfig({ GEMINI_API_KEY: "" }), { stderr: { write: () => true } });
-  assert.deepEqual(app.providers, ["groq", "ovh", "llm7", "pollinations"]); // the keyless endpoints need no key (ADR-0028)
+  assert.deepEqual(app.providers, ["groq", "ovh", "llm7", "pollinations", "kilo"]); // the keyless endpoints need no key (ADR-0028)
   const off = createApp(testConfig({ GEMINI_API_KEY: "", IMPEX_KEYLESS: "off" }), { stderr: { write: () => true } });
   assert.deepEqual(off.providers, ["groq"]);
 });

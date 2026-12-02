@@ -9,6 +9,8 @@ import { GROQ_EFFORT, GroqProvider } from "./models/providers/groq.ts";
 import { OpenAiCompatProvider } from "./models/providers/openai-compat.ts";
 import { FREE_PROVIDERS, GROQ_BASE_URL, KEY_NAMES, freeProvider, groqChatModels, isClaudeModel, listModelRecords, modelVision, pickModels, strength, type FreeProviderId } from "./models/free-providers.ts";
 import { createLedger, type Ledger, type Limits } from "./models/limits.ts";
+import { classifyError } from "./models/errors.ts";
+import { BUDGETS, emptyState, runScout, scoutChoice, summarize, type ProbeCall, type ScoutReport, type ScoutSource, type ScoutState } from "./models/scout.ts";
 import { storeKey } from "./config/keys.ts";
 import { MODELS_DESCRIPTION, MODELS_GRANTED, MODELS_GROUP, modelTools } from "./models/tools.ts";
 import { createRegistry } from "./models/registry.ts";
@@ -149,6 +151,12 @@ export interface App {
   modelOf(provider: ProviderId): string;
   /** Ask each provider for its model list and settle on its best few (ADR-0027, ADR-0028). Never throws. */
   discoverModels(): Promise<Array<{ provider: ProviderId; model: string }>>;
+  /**
+   * The model scout (ADR-0089): read every free provider's list, test what is new with one tool call and one answer,
+   * keep the result in data/model-scout.json and, when IMPEX_MODEL_SCOUT is on, use the models that pass.
+   * `sweep` spends the larger test budgets (the one-time big sweep).
+   */
+  runModelScout(opts?: { sweep?: boolean; trial?: "skip" | "keep" }): Promise<ScoutReport & { summary: string }>;
   /** What IMPEX has learned about each model's allowance (data/model-limits.json). */
   ledger: Ledger;
   /** Every model in the rotation with its state, limits and use, in the order they are tried. */
@@ -308,6 +316,8 @@ function freeAdapter(p: { id: FreeProviderId; baseUrl: string; apiKey?: string }
 }
 
 const FREE_PRICE = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+/** The most models of one provider the scout puts in the rotation. */
+const MAX_SCOUTED = 40;
 
 function entry(provider: ProviderId, id: string): CatalogEntry {
   const e = findModel(provider, id);
@@ -419,8 +429,20 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const custom = config.custom ? [customEntry(config.custom)] : [];
   // The free providers that are on. Michael can add one while IMPEX runs (a key pasted on the Models page).
   const freeOn: Array<{ id: FreeProviderId; baseUrl: string; apiKey?: string; model?: string }> = [...config.freeProviders];
-  // Each one's models: the one Michael fixed, else the provider's best few as found in its own list.
-  const freeChosen = new Map<string, string[]>(freeOn.map((p) => [p.id, p.id === "openrouter" ? [] : p.model ? [p.model] : p.id === "ollama" ? [] : [freeProvider(p.id)!.fallbackModel]]));
+  // What the model scout found (ADR-0089). Used only while IMPEX_MODEL_SCOUT is on; otherwise the choice by name stands.
+  const scoutFile = path.join(config.dataDir, "model-scout.json");
+  const readScout = (): ScoutState | undefined => {
+    try {
+      const s = JSON.parse(fs.readFileSync(scoutFile, "utf8")) as ScoutState;
+      return s?.version === 1 && s.models && s.providers ? s : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  let scoutState = config.modelScout ? readScout() : undefined;
+  const scoutSays = (id: string): string[] | undefined => (config.modelScout ? scoutChoice(scoutState, id, config.scoutTrial)?.slice(0, MAX_SCOUTED) : undefined);
+  // Each one's models: the one Michael fixed, else what the scout verified, else the provider's best few as found in its own list.
+  const freeChosen = new Map<string, string[]>(freeOn.map((p) => [p.id, p.model && p.id !== "openrouter" ? [p.model] : scoutSays(p.id) ?? (p.id === "openrouter" || p.id === "ollama" ? [] : [freeProvider(p.id)!.fallbackModel])]));
   let openRouterVision = new Map<string, boolean>();
   let installedOllama = new Set<string>();
   const freeEntry = (id: string): CatalogEntry[] => {
@@ -461,10 +483,13 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
         return model ? [[model, m] as const] : [];
       }));
       const ids = [...listed.keys()];
-      const best = p.model ? (listed.has(p.model) ? [p.model] : []) : pickModels(meta, ids.filter((model) => !isClaudeModel(model)));
+      // The scout's verdict covers every model it saw, including those the provider's `usable` leaves out of `listed`.
+      const onList = new Set(records.flatMap((m) => (typeof m.id === "string" ? [m.id] : typeof m.name === "string" ? [m.name] : [])).map((id) => id.replace(/^models\//, "")));
+      const scouted = p.model ? undefined : scoutSays(p.id)?.filter((model) => onList.has(model));
+      const best = p.model ? (listed.has(p.model) ? [p.model] : []) : scouted ?? pickModels(meta, ids.filter((model) => !isClaudeModel(model)));
       if (p.id === "ollama") installedOllama = new Set(ids);
-      if (p.id === "openrouter") openRouterVision = new Map(best.map((model) => [model, modelVision(model, listed.get(model))]));
-      if (best.length || p.id === "ollama" || p.id === "openrouter") freeChosen.set(p.id, best);
+      if (p.id === "openrouter") openRouterVision = new Map(best.map((model) => [model, modelVision(model, listed.get(model) ?? records.find((m) => m.id === model))]));
+      if (best.length || p.id === "ollama" || p.id === "openrouter" || scouted) freeChosen.set(p.id, best);
       logger.info("models_chosen", { provider: p.id, models: freeChosen.get(p.id) });
       return freeChosen.get(p.id);
     } catch (e) {
@@ -492,7 +517,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       ? Object.entries(current).flatMap(([p, ids]) => (Array.isArray(before![p]) ? ids.filter((id) => !before![p]!.includes(id)).map((id) => `${PROVIDER_NAMES[p as ProviderId]} ${id}`) : []))
       : [];
     try {
-      if (fresh.length) inbox.add({ kind: "message", title: "New models", text: `New in my rotation: ${fresh.join(", ")}. I use them automatically.` });
+      // With the scout on, its daily summary says what joined and what left (once, not twice).
+      if (fresh.length && !config.modelScout) inbox.add({ kind: "message", title: "New models", text: `New in my rotation: ${fresh.join(", ")}. I use them automatically.` });
       fs.mkdirSync(config.dataDir, { recursive: true });
       fs.writeFileSync(rotationFile, JSON.stringify(current, null, 1), "utf8");
     } catch (e) {
@@ -511,6 +537,13 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       const fresh = live.filter((l) => !known.some((m) => m.id === l.id)).sort((x, y) => strength(y.id) - strength(x.id))
         .map((l): CatalogEntry => ({ provider: "groq", id: l.id, maxOutputTokens: l.maxOutputTokens, priceUsdPerMTok: FREE_PRICE, discovered: true, pricesCheckedOn: "free tier" }));
       groqChain = [...kept, ...fresh];
+      // The scout's verified Groq models, the configured one first, when it has any that Groq still lists.
+      const said = scoutSays("groq")?.filter((id) => live.some((l) => l.id === id));
+      if (said?.length) {
+        const byId = new Map(groqChain.map((m) => [m.id, m]));
+        groqChain = [...said].sort((a, b) => Number(b === config.groq.model) - Number(a === config.groq.model))
+          .map((id) => byId.get(id) ?? { provider: "groq", id, maxOutputTokens: live.find((l) => l.id === id)!.maxOutputTokens, priceUsdPerMTok: FREE_PRICE, discovered: true, pricesCheckedOn: "free tier" });
+      }
       logger.info("models_chosen", { provider: "groq", models: groqChain.map((m) => m.id) });
     } catch (e) {
       logger.warn("model_list_failed", { provider: "groq", detail: logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) });
@@ -1080,6 +1113,59 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       ]);
       noteRotation();
       return found;
+    },
+    async runModelScout(opts = {}) {
+      const sources: ScoutSource[] = [];
+      const add = (id: string, baseUrl: string, apiKey: string | undefined) => {
+        const b = BUDGETS[id];
+        if (!b || !registry.has(id as ProviderId)) return;
+        sources.push({ id, list: () => listModelRecords(baseUrl, apiKey, overrides.fetch, 20_000), budget: opts.sweep ? b.sweep : b.daily, gapMs: b.gapMs });
+      };
+      const groqKey = groqKeyAdded ?? config.secrets.groqApiKey;
+      if (groqKey) add("groq", GROQ_BASE_URL, groqKey);
+      for (const p of freeOn) if (!p.model || p.id === "openrouter") add(p.id, p.baseUrl, p.apiKey);
+      // One call to exactly this model, outside the router (no fallback), counted in the ledger like any other.
+      const call: ProbeCall = async (provider, model, req) => {
+        const key = `${provider}/${model}`;
+        // A second lock on the door: OpenRouter bills its other models to the account (Kilo is used without one).
+        if (provider === "openrouter" && !(model.endsWith(":free") || model === "openrouter/free")) {
+          return { ok: false, kind: "CONFIG", message: "not a free model", ms: 0 };
+        }
+        const timeout = AbortSignal.timeout(60_000);
+        const started = now();
+        ledger.begin(key, 400);
+        try {
+          const r = await registry.get(provider as ProviderId).complete({
+            model: { provider: provider as ProviderId, id: model, maxOutputTokens: req.maxTokens, priceUsdPerMTok: FREE_PRICE, pricesCheckedOn: "free tier" },
+            system: req.system, messages: req.messages, maxTokens: req.maxTokens, signal: timeout, tools: req.tools, effort: "low",
+          });
+          ledger.settled(key, { tokens: r.tokens.input + r.tokens.output, promptTokens: r.tokens.input, ...(r.rate ? { rate: r.rate } : {}) });
+          return { ok: true, text: r.text, ms: now() - started, native: r.native, ...(r.toolCalls ? { toolCalls: r.toolCalls } : {}), ...(r.rate ? { rate: r.rate } : {}) };
+        } catch (e) {
+          const me = classifyError(e, provider as ProviderId, { timeout });
+          if (me.kind === "RATE_LIMIT") ledger.limited(key, { message: me.message, ...(me.retryAfterMs !== undefined ? { retryAfterMs: me.retryAfterMs } : {}), ...(me.rate ? { rate: me.rate } : {}) });
+          return { ok: false, kind: me.kind, message: me.message, ms: now() - started, ...(me.status !== undefined ? { status: me.status } : {}), ...(me.rate ? { rate: me.rate } : {}) };
+        }
+      };
+      const { state, report } = await runScout({
+        sources, call, state: readScout() ?? emptyState(), trial: opts.trial ?? config.scoutTrial, now, ...(opts.sweep ? { retryBusy: true } : {}),
+        ...(overrides.sleep ? { sleep: overrides.sleep } : {}),
+      });
+      fs.mkdirSync(config.dataDir, { recursive: true });
+      const tmp = `${scoutFile}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(state, null, 1), "utf8");
+      fs.renameSync(tmp, scoutFile);
+      const summary = summarize(report);
+      logger.info("model_scout", {
+        verified: report.verified, added: report.added.length, gone: report.gone.length,
+        probes: Object.values(report.providers).reduce((n, p) => n + p.probes, 0),
+        providers: Object.fromEntries(Object.entries(report.providers).map(([id, p]) => [id, p.listError ? "list failed" : p.models.length])),
+      });
+      if (config.modelScout) {
+        scoutState = state;
+        await app.discoverModels();
+      }
+      return { ...report, summary };
     },
     models() {
       const used = new Map(ledger.snapshot().map((u) => [u.key, u]));

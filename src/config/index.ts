@@ -37,6 +37,10 @@ export interface Config {
   keyless: boolean;
   /** Ask each provider for its model list at start-up and every few hours (IMPEX_DISCOVER, default on). */
   discover: boolean;
+  /** Test the free models once a day and use the ones that pass (IMPEX_MODEL_SCOUT, default off; on for the server, ADR-0089). */
+  modelScout: boolean;
+  /** Models whose provider allows free use for trial / evaluation only: left out (skip, default) or kept (IMPEX_SCOUT_TRIAL). */
+  scoutTrial: "skip" | "keep";
   /** Switch to the next model when one has used this share of its minute or its day (IMPEX_SWITCH_AT percent, default 90; 100 waits for the limit). */
   switchAt: number;
   /** Michael's calendar as a private iCal address (IMPEX_CALENDAR_ICS). */
@@ -129,6 +133,8 @@ const FIELDS = {
   IMPEX_NTFY_TOPIC: { schema: z.string().regex(/^[\w-]{12,64}$/), expected: "a long random topic name (letters, digits, - and _)" },
   IMPEX_KEYLESS: { schema: z.enum(["on", "off"]), expected: "on | off" },
   IMPEX_DISCOVER: { schema: z.enum(["on", "off"]), expected: "on | off" },
+  IMPEX_MODEL_SCOUT: { schema: z.enum(["on", "off"]), expected: "on | off" },
+  IMPEX_SCOUT_TRIAL: { schema: z.enum(["skip", "keep"]), expected: "skip | keep" },
   IMPEX_SWITCH_AT: { schema: int(50, 100), expected: "an integer from 50 to 100 (percent)" },
   IMPEX_MAX_WAIT_MIN: { schema: int(0, 720), expected: "an integer from 0 to 720 (minutes)" },
   IMPEX_TTS_VOICE: { schema: z.string().regex(/^[\w -]{1,40}$/), expected: "a voice name" },
@@ -176,7 +182,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     const localOllamaDiscovery = p.id === "ollama" && configuredUrl && isLoopbackEndpoint(configuredUrl);
     if (p.keyless ? keyless : p.keyEnv ? apiKey : model || localOllamaDiscovery) freeProviders.push({ id: p.id, baseUrl, ...(apiKey ? { apiKey } : {}), ...(model ? { model } : {}) });
   }
-  const DEFAULT_ORDER = ["gemini", "cerebras", "custom", "groq", "mistral", "openrouter", "nvidia", "ollama", "ovh", "llm7", "pollinations"];
+  const DEFAULT_ORDER = ["gemini", "cerebras", "custom", "groq", "mistral", "openrouter", "nvidia", "ollama", "kilo", "ovh", "llm7", "pollinations"];
   const modelOrder = (clean(env.IMPEX_MODEL_ORDER) ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
   if (modelOrder.some((id) => !DEFAULT_ORDER.includes(id))) problems.push(`IMPEX_MODEL_ORDER: expected a comma-separated list of ${DEFAULT_ORDER.join(", ")}`);
   if (!groqApiKey && (!clean(env.IMPEX_CUSTOM_BASE_URL) || isClaudeModel(clean(env.IMPEX_CUSTOM_MODEL) ?? "")) && freeProviders.every((p) => FREE_PROVIDERS.find((f) => f.id === p.id)?.keyless)) {
@@ -235,6 +241,8 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const compactChars = read("IMPEX_COMPACT_CHARS", 120_000);
   read("IMPEX_KEYLESS", "on");
   const discover = read("IMPEX_DISCOVER", "on") === "on";
+  const modelScout = read("IMPEX_MODEL_SCOUT", "off") === "on";
+  const scoutTrial = read("IMPEX_SCOUT_TRIAL", "skip");
   const maxWaitMs = read("IMPEX_MAX_WAIT_MIN", 0) * 60_000;
   const switchAt = read("IMPEX_SWITCH_AT", 90) / 100;
   const calendarIcs = read("IMPEX_CALENDAR_ICS", "");
@@ -333,6 +341,8 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     freeProviders: Object.freeze(freeProviders) as Config["freeProviders"],
     keyless,
     discover,
+    modelScout,
+    scoutTrial,
     maxWaitMs,
     switchAt,
     ...(calendarIcs ? { calendarIcs } : {}),
