@@ -213,6 +213,23 @@ export class Workspace {
     this.touch();
   }
 
+  // ------------------------------------------------------------------ provenance
+  /** Files that came from outside (a download, an upload, an extracted archive, a page): reading them taints a task. */
+  untrusted(): Set<string> {
+    try { return new Set(JSON.parse(fs.readFileSync(path.join(this.dir, "untrusted.json"), "utf8")) as string[]); }
+    catch { return new Set(); }
+  }
+  markUntrusted(paths: string[]): void {
+    const set = this.untrusted();
+    for (const p of paths) set.add(cleanRelative(p));
+    writeAtomic(path.join(this.dir, "untrusted.json"), JSON.stringify([...set].sort()));
+  }
+  isUntrusted(rel: string): boolean {
+    const set = this.untrusted();
+    const clean = cleanRelative(rel);
+    return [...set].some((p) => p === clean || clean.startsWith(`${p}/`));
+  }
+
   // ------------------------------------------------------------------ checkpoints
   checkpoints(): Array<{ id: string; label: string; at: number }> {
     const dir = path.join(this.dir, "checkpoints");

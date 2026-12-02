@@ -15,7 +15,7 @@ export type Verdict = { decision: "allow" } | { decision: "ask"; reason: string 
 export const AUTONOMY_LEVELS = ["ask", "auto", "full"] as const;
 export type Autonomy = (typeof AUTONOMY_LEVELS)[number];
 
-type Checkable = Pick<Tool<any>, "name" | "risk" | "riskFor" | "askWhenTainted" | "mustAsk" | "interaction">;
+type Checkable = Pick<Tool<any>, "name" | "risk" | "riskFor" | "askWhenTainted" | "mustAsk" | "interaction" | "contained">;
 
 // ADR-0087: what the user asked for is not asked about again. Reading third-party text (a page, a mail) taints the task,
 // and a tainted task used to ask before every click. Now a call that is the user's own request goes through on auto/full:
@@ -119,6 +119,8 @@ export function checkTool(
     if (why) return { decision: "ask", reason: why };
   }
   if (risk === "read_only") return { decision: "allow" };
+  // ADR-0093: effects that stay inside a sandboxed workspace change nothing outside it, so they never ask.
+  if (tool.contained && risk === "reversible") return { decision: "allow" };
   // The user's own words, not the page's: nothing here came from untrusted text (ADR-0087).
   if (ctx.tainted && (ctx.autonomy === "auto" || ctx.autonomy === "full") && ctx.userText !== undefined && ctx.input !== undefined && callIsUsersOwn(tool, ctx.input, ctx.userText)) return { decision: "allow" };
   if ((ctx.autonomy === "auto" || ctx.autonomy === "full") && !ctx.tainted) return { decision: "allow" };
