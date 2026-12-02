@@ -9,6 +9,7 @@ Decisions: `docs/decisions/` (one ADR per decision). Where work stands: `docs/ag
   Node, runs `npm ci` without the Electron binary, and needs no keys. Node 24 is required (type stripping).
 - Before saying anything is done: `npm run check` (typecheck, all unit tests, the four offline evaluations).
   It is offline and free. On Linux the Windows-only tests are skipped by design; every other test must pass.
+  GitHub runs the same check on every pull request and push to `main` (`.github/workflows/check.yml`).
 - Single pieces: `npm run typecheck`, `npm test`, `node --import ./test/temp-sandbox.ts --test test/unit/<file>.test.ts`,
   `npm run eval:reliability` (add a scenario for every real false completion).
 - Never run in a cloud container: `npm run test:live`, `npm run eval -- --live-groq`, `npm start`/`agent`/`app`/

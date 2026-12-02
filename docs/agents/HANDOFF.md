@@ -15,6 +15,15 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-02: GitHub runs npm run check on every PR (Claude Code, branch claude/project-thread-efrkbu)
+- Changed: `.github/workflows/check.yml` (Node 24, `npm ci` without Electron, `npm run check`; read-only token,
+  no secrets); `AGENTS.md` mentions it.
+- Verified: `npm run check` as an ordinary (non-root) user on Linux, like GitHub's runner: 1497 tests, 1490 pass,
+  0 fail, 7 skipped (6 Windows-only, 1 root-only); the kernel fence test runs and passes there.
+- Not verified: the first real run on GitHub (shown on the PR). Private repository: it uses the account's included
+  Actions minutes (about 1.5 minutes a run); at the default $0 Actions budget it stops instead of billing.
+- Open: none.
+
 ## 2026-12-02: Codex cloud can work on the repository (Claude Code, branch claude/project-thread-efrkbu)
 - Changed: `AGENTS.md` (shared rules and commands), `scripts/codex-setup.sh` (Node 24 + `npm ci` in a Linux
   container), `npm run check`, this log; `CLAUDE.md` and `README.md` point to them.
