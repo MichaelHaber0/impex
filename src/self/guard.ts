@@ -6,6 +6,7 @@
 // Michael what happened. Node built-ins only: nothing a broken change can break.
 import crypto from "node:crypto";
 import fs from "node:fs";
+import { renameRetry } from "../shared/fs-retry.ts";
 import path from "node:path";
 
 export interface HealNote { at: string; reason: string; broken: string }
@@ -50,7 +51,7 @@ export function createGuard(o: { root: string; dataDir: string; now?: () => numb
       fs.rmSync(tmp, { recursive: true, force: true });
       fs.cpSync(src, tmp, { recursive: true });
       fs.rmSync(good, { recursive: true, force: true });
-      fs.renameSync(tmp, good);
+      renameRetry(tmp, good);
       fs.writeFileSync(stampFile, stamp);
       return true;
     },

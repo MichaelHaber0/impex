@@ -5,6 +5,7 @@
 // (data/model-limits.json). The router asks it before every call: "can this model take this request now,
 // and if not, when?" - so a model that is out of allowance is skipped instead of being asked and refused.
 import fs from "node:fs";
+import { renameRetry } from "../shared/fs-retry.ts";
 import path from "node:path";
 
 /** Requests or tokens, per minute or per day. */
@@ -273,7 +274,7 @@ export function createLedger(opts: LedgerOptions = {}): Ledger {
       fs.mkdirSync(path.dirname(opts.file), { recursive: true });
       const tmp = `${opts.file}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify({ version: 1, models, ...(holds.size ? { holds: Object.fromEntries(holds) } : {}) }, null, 1), "utf8");
-      fs.renameSync(tmp, opts.file);
+      renameRetry(tmp, opts.file);
     } catch {
       // Bookkeeping must never stop a model call.
     }

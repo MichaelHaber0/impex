@@ -4,6 +4,7 @@
 // Each connection's tools form an on-demand group named after it, so a connection costs nothing in the
 // prompt until a task needs it. Stored in data/connections.json, sign-in tokens included.
 import fs from "node:fs";
+import { renameRetry } from "../shared/fs-retry.ts";
 import path from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
 import { registerHint } from "../brain/intent.ts";
@@ -128,7 +129,7 @@ export function createConnections(o: ConnectionsOptions): Connections {
   const persist = () => {
     const tmp = `${o.file}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify({ version: 1, connections: stored }, null, 2), "utf8");
-    fs.renameSync(tmp, o.file);
+    renameRetry(tmp, o.file);
   };
   const live = new Map<string, Live>();
   const verifying = new Set<string>();

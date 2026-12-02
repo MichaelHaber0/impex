@@ -1,6 +1,7 @@
 // Lists (ADR-0056): Michael's to-dos, groceries and any other list, kept in data/lists.json and shared by every
 // channel ("add milk to my grocery list" on Telegram, "what's on my to-do list?" by voice, /list in a chat).
 import fs from "node:fs";
+import { renameRetry } from "../shared/fs-retry.ts";
 import path from "node:path";
 import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
@@ -16,7 +17,7 @@ export function createLists(file: string) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   let lists: Lists = {};
   try { lists = JSON.parse(fs.readFileSync(file, "utf8")) as Lists; } catch { /* first use */ }
-  const save = () => { const tmp = `${file}.tmp`; fs.writeFileSync(tmp, JSON.stringify(lists, null, 2)); fs.renameSync(tmp, file); };
+  const save = () => { const tmp = `${file}.tmp`; fs.writeFileSync(tmp, JSON.stringify(lists, null, 2)); renameRetry(tmp, file); };
   const find = (items: ListItem[], what: string) => {
     const w = what.trim().toLowerCase();
     const n = Number(w);

@@ -2,6 +2,7 @@
 // notify_michael) is kept here, so the chat window can show it whether or not a phone channel is set up.
 // Stored in data/inbox.json; ids only ever grow, so a window asks for "everything after the last one I showed".
 import fs from "node:fs";
+import { renameRetry } from "../shared/fs-retry.ts";
 import path from "node:path";
 
 export type InboxKind = "message" | "result" | "alert";
@@ -44,7 +45,7 @@ export function createInbox(file: string, now: () => number = Date.now): Inbox {
   const persist = () => {
     const tmp = `${file}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify({ last, items }), "utf8");
-    fs.renameSync(tmp, file);
+    renameRetry(tmp, file);
   };
   return {
     add({ kind, text, title, session, reminder }) {

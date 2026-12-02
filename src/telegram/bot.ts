@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import { renameRetry } from "../shared/fs-retry.ts";
 // Telegram interface: IMPEX on your phone, on the same engine as the CLI (READ.md §8).
 // - Only allowlisted chat ids are served; strangers are told their chat id (for setup) and nothing else.
 // - One conversation per chat, persisted (data/telegram.json maps chat -> session); /new starts over.
@@ -486,7 +487,7 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
     try {
       fs.mkdirSync(app.config.dataDir, { recursive: true });
       fs.writeFileSync(temp, JSON.stringify({ offset: next }) + "\n", { mode: 0o600 });
-      fs.renameSync(temp, offsetFile);
+      renameRetry(temp, offsetFile);
     } catch (e) {
       try { fs.rmSync(temp, { force: true }); } catch { /* best effort cleanup */ }
       app.logger.warn("telegram_offset_save_failed", { detail: e instanceof Error ? e.message : String(e) });

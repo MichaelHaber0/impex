@@ -2,6 +2,7 @@
 // on its own, each a normal task under the normal limits, and tells Michael when it is done or stuck.
 // Stored in data/goals.json.
 import fs from "node:fs";
+import { renameRetry } from "../shared/fs-retry.ts";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 
@@ -54,7 +55,7 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
     // Missing: start empty. Damaged: keep it aside, so the next save does not erase it (audit B-24).
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") {
       const aside = `${file}.corrupt-${now()}`;
-      try { if (e instanceof SyntaxError) fs.renameSync(file, aside); } catch { /* left where it is */ }
+      try { if (e instanceof SyntaxError) renameRetry(file, aside); } catch { /* left where it is */ }
       warn?.(`goals.json could not be read (${e instanceof Error ? e.message : String(e)})${e instanceof SyntaxError ? `; it was moved to ${aside}` : ""}.`);
     }
   }
@@ -66,7 +67,7 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
     goals = [...open, ...closed];
     const tmp = `${file}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify({ version: 1, goals }, null, 2), "utf8");
-    fs.renameSync(tmp, file);
+    renameRetry(tmp, file);
   };
   return {
     add({ title, objective, maxRounds }) {

@@ -4,6 +4,7 @@
 // sent to the server over the same SSH link the memory sync uses.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import { renameRetry } from "../shared/fs-retry.ts";
 import path from "node:path";
 import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
@@ -97,7 +98,7 @@ export function sitesTools(o: { sitesDir: string; workspace: string; publicUrl: 
         fs.rmSync(tmp, { recursive: true, force: true });
         fs.cpSync(src, tmp, { recursive: true, filter: (p) => !path.basename(p).startsWith(".") && !p.includes("node_modules") });
         fs.rmSync(dest, { recursive: true, force: true });
-        fs.renameSync(tmp, dest);
+        renameRetry(tmp, dest);
       }
       return `Published ${files.length} file${files.length === 1 ? "" : "s"} (${(bytes / 1024).toFixed(0)} KB): ${url(name)}`;
     },

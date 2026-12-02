@@ -1,5 +1,6 @@
 // Scheduled tasks: objectives IMPEX runs on its own at a given time (data/schedule.json).
 import fs from "node:fs";
+import { renameRetry } from "../shared/fs-retry.ts";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { describeCron, nextCron } from "./cron.ts";
@@ -97,7 +98,7 @@ export function createSchedule(file: string, now: () => number = Date.now, warn?
       // locked by a sync client for a moment) must not move a good file away: the jobs in memory stay as they are.
       if (e instanceof SyntaxError) {
         const aside = `${file}.corrupt-${now()}`;
-        try { fs.renameSync(file, aside); } catch { /* left where it is */ }
+        try { renameRetry(file, aside); } catch { /* left where it is */ }
         warn?.(`schedule.json was unreadable and was moved to ${aside}; reminders in it are not running until they are put back.`);
       } else warn?.(`schedule.json could not be read this time (${e instanceof Error ? e.message : String(e)}); using what is in memory.`);
     }
@@ -110,7 +111,7 @@ export function createSchedule(file: string, now: () => number = Date.now, warn?
   const save = () => {
     const tmp = `${file}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify({ jobs }, null, 2));
-    fs.renameSync(tmp, file);
+    renameRetry(tmp, file);
     seen = stamp();
   };
 

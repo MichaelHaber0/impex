@@ -3,6 +3,7 @@
 // file back. A change set is closed when IMPEX has restarted into it; the last few closed sets stay undoable.
 // Plain files under data/self-backups, so the restart helper can roll back without loading IMPEX itself.
 import fs from "node:fs";
+import { renameRetry } from "../shared/fs-retry.ts";
 import path from "node:path";
 
 interface Manifest {
@@ -101,7 +102,7 @@ export function createJournal(root: string, dir: string, now: () => number = Dat
       const m = load();
       if (Object.keys(m.files).length === 0) return;
       save({ ...m, ...(note ? { note } : {}) });
-      fs.renameSync(current, path.join(dir, `set-${new Date(now()).toISOString().replace(/[:.]/g, "-")}`));
+      renameRetry(current, path.join(dir, `set-${new Date(now()).toISOString().replace(/[:.]/g, "-")}`));
       for (const old of closed().slice(0, -KEEP_SETS)) fs.rmSync(path.join(dir, old), { recursive: true, force: true });
     },
   };

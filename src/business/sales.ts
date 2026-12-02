@@ -4,6 +4,7 @@
 // sign-ups and leads (never emails anyone already in the Saunders inbox or Brevo), and hands every order to him.
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import { renameRetry } from "../shared/fs-retry.ts";
 import path from "node:path";
 
 export type LeadStatus = "new" | "sent" | "followed_up" | "answered" | "handed_off" | "unsubscribed" | "bounced" | "existing" | "skipped";
@@ -566,5 +567,5 @@ export function saveSales(file: string, state: SalesState): void {
   state.tried = state.tried.slice(-5000);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(`${file}.tmp`, JSON.stringify(state, null, 1), "utf8");
-  fs.renameSync(`${file}.tmp`, file);
+  renameRetry(`${file}.tmp`, file);
 }

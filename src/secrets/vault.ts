@@ -2,6 +2,7 @@
 // The master passphrase is never saved; contents are authenticated AES-256-GCM ciphertext.
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from "node:crypto";
 import fs from "node:fs";
+import { renameRetry } from "../shared/fs-retry.ts";
 import path from "node:path";
 
 interface VaultFile { version: 1; salt: string; nonce: string; tag: string; ciphertext: string }
@@ -50,7 +51,7 @@ export function createSecretVault(file: string): SecretVault {
     fs.mkdirSync(path.dirname(vaultPath), { recursive: true });
     const tmp = `${vaultPath}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(data), { encoding: "utf8", mode: 0o600 });
-    fs.renameSync(tmp, vaultPath);
+    renameRetry(tmp, vaultPath);
     try { fs.chmodSync(vaultPath, 0o600); } catch { /* Windows ACLs apply instead of Unix modes. */ }
   };
   const requireUnlocked = () => { if (!key) throw new Error("Unlock the vault first with /vault unlock."); };
@@ -71,7 +72,7 @@ export function createSecretVault(file: string): SecretVault {
       try {
         const tmp = `${vaultPath}.tmp`;
         fs.writeFileSync(tmp, JSON.stringify(data), { encoding: "utf8", mode: 0o600 });
-        fs.renameSync(tmp, vaultPath);
+        renameRetry(tmp, vaultPath);
       } catch (error) {
         key.fill(0);
         key = undefined;

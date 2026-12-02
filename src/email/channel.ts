@@ -9,6 +9,7 @@
 // - One reader: scan() is the only code that takes mail from the inbox. It hands a message to the approval
 //   waiting on its thread, or queues it as a command, so a reply can never be both.
 import fs from "node:fs";
+import { renameRetry } from "../shared/fs-retry.ts";
 import path from "node:path";
 import type { App } from "../app.ts";
 import { formatError } from "../cli/commands.ts";
@@ -129,7 +130,7 @@ export function createEmailChannel(app: App, opts: EmailChannelOptions): EmailCh
       state.processed = [...processed].slice(-MAX_PROCESSED);
       const tmp = `${file}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify(state, null, 2));
-      fs.renameSync(tmp, file);
+      renameRetry(tmp, file);
     } catch (e) {
       app.logger.error("email_state_save_failed", { detail: e instanceof Error ? e.message : String(e) });
     }

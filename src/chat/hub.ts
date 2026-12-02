@@ -2,6 +2,7 @@
 // messages handled in order, /start and /new, and approvals asked in the chat ("Reply yes or no").
 // Interfaces only receive messages, check who is allowed, and send text.
 import fs from "node:fs";
+import { renameRetry } from "../shared/fs-retry.ts";
 import path from "node:path";
 import type { ImagePart } from "../models/types.ts";
 import type { App } from "../app.ts";
@@ -196,7 +197,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     try {
       const tmp = `${opts.mapFile}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify({ chats: sessionOf }, null, 2));
-      fs.renameSync(tmp, opts.mapFile);
+      renameRetry(tmp, opts.mapFile);
     } catch (e) {
       logErr("map_save_failed", e);
     }
