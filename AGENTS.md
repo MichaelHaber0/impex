@@ -47,6 +47,13 @@ New tools: zod schema and an honest `risk`. Details and the rest: `CLAUDE.md` "C
   findings on the PR: fixes them or says why not.
 - Ready-to-paste Codex tasks: `docs/agents/codex-prompts.md`.
 
+## Code Review Rules
+Flag as P0/P1: anything that can cost money or adds a paid path; a key, token, password, email or customer data in
+code, logs, tests or docs; a weaker safety default (`IMPEX_AUTONOMY` not `ask`, a sending/deleting tool not
+`consequential`, web/email/MCP text no longer tainting); a task marked done without evidence (ADR-0094); a test
+skipped, loosened or retried to pass; a new runtime dependency without an ADR; a deploy that would copy
+`impex.mcp.json` or `.env` to the server. Not P0/P1: style, naming, wording.
+
 ## Git and hand-off between agents
 - Work on your own branch (`codex/<topic>` or `claude/<topic>`), one task per branch, and open a draft PR.
   Never push to `main`, never force-push someone else's branch, never merge old side branches into `main`.
