@@ -203,6 +203,15 @@ const GIT_READ = new Set(["status", "diff", "log", "show", "blame", "ls-files", 
 const GIT_NETWORK = new Set(["push", "pull", "fetch", "clone", "submodule", "ls-remote", "archive"]);
 // Options that make a "looking" command run a program (-O / --open-files-in-pager, --ext-diff, --textconv), write a file (--output) or read outside the repository (--no-index): refused (audit B-13).
 const GIT_REFUSED = /^(-c|--exec(=|$)|--upload-pack|--receive-pack|--config-env|--git-dir|--work-tree|-C$|-O|--open-files-in-pager|--output|--ext-diff|--textconv|--no-index)/;
+// Git also accepts an unambiguous abbreviation of a long option (`git grep --open-fi=prog` runs prog) and a short option
+// glued to the flags before it (`git grep -nOprog`); both got past the list above (stage 4b, bug B-31).
+const GIT_DANGEROUS_LONG = ["--exec", "--upload-pack", "--receive-pack", "--config-env", "--git-dir", "--work-tree", "--open-files-in-pager", "--output", "--ext-diff", "--textconv", "--no-index"];
+function gitOptionRefused(a: string): boolean {
+  if (GIT_REFUSED.test(a) || /^-[A-Za-z]*O/.test(a)) return true;
+  if (!a.startsWith("--") || a.length < 3) return false;
+  const name = a.split("=")[0]!;
+  return GIT_DANGEROUS_LONG.some((d) => d.startsWith(name));
+}
 
 /**
  * Commands that throw away uncommitted work across the whole tree, not only IMPEX's own: on 2026-11-25 IMPEX ran
@@ -226,7 +235,7 @@ export function gitDiscards(args: string[]): string | undefined {
 /** How risky a git command is: looking is read-only, the network and history rewriting ask. */
 export function gitKind(args: string[]): "read" | "write" | "network" | "refused" {
   if (args[0] === "git") args = args.slice(1);
-  if (args.some((a) => GIT_REFUSED.test(a))) return "refused";
+  if (args.some(gitOptionRefused)) return "refused";
   const sub = args.find((a) => !a.startsWith("-"));
   if (!sub || sub === "config") return sub ? "refused" : "read";
   const rest = args.slice(args.indexOf(sub) + 1);
