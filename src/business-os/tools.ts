@@ -20,7 +20,7 @@ export function businessTools(os: BusinessOs, o: { origin: () => Origin }): Tool
       async run() {
         const list = os.registry.list();
         if (!list.length) return "No business is set up yet.";
-        return [...list.map((p) => `${p.id}: ${p.name}, ${p.enabled ? p.mode : "off"}${p.dryRun ? ", dry run" : ""}${os.stop.stopped(p.id) ? ", STOPPED" : ""}. ${readiness(p).join("; ") || "running"}`),
+        return [...list.map((p) => `${p.id}: ${p.name}, ${p.enabled ? p.mode : "off"}${p.dryRun ? ", dry run" : ""}${os.stop.stopped(p.id) ? ", STOPPED" : ""}. ${readiness(p, os.serviceOn()).join("; ") || "running"}`),
           os.constitution.promptBlock()].filter(Boolean).join("\n");
       },
     }),

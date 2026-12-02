@@ -719,6 +719,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // The Business OS (ADR-0091). Its policy engine is part of the check before every tool call; it does nothing by
   // itself until the owner registers and activates a business.
   const businessOs = createBusinessOs({ dataDir: config.dataDir, now });
+  businessOs.serviceOn = () => process.env.IMPEX_BUSINESS_OS === "on";
   const gate = businessOs.gate(directives, () => (currentTaskOrigin()?.unattended ? "agent" : "owner"));
   // The businesses IMPEX runs work for; a rule naming one covers only that business.
   const businessIds = () => [...new Set(["saunders", ...businessOs.ids()])];

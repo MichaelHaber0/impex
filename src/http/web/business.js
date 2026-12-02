@@ -22,7 +22,9 @@ function el(tag, props = {}, ...children) {
 }
 function say(text, good) { const m = $("msg"); m.textContent = text; m.className = `msg ${good ? "ok" : "bad"}`; }
 async function act(path, body, done = "Saved.") {
-  try { const r = await api(path, body); say(done, true); await load(); return r; } catch (e) { say(e.message, false); return undefined; }
+  say("", true);
+  // The page is redrawn before it says so: what he types after reading "Saved." is not thrown away by the redraw.
+  try { const r = await api(path, body); await load(); say(done, true); return r; } catch (e) { say(e.message, false); return undefined; }
 }
 const button = (text, onclick, className = "") => el("button", { textContent: text, className, onclick });
 const check = (text, on, change) => { const box = el("input", { type: "checkbox", checked: Boolean(on) }); box.onchange = () => change(box.checked); return el("label", {}, box, text); };

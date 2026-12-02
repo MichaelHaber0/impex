@@ -12,6 +12,7 @@ import { buildReport, reportText } from "../business-os/report.ts";
 
 const [command, first, ...rest] = process.argv.slice(2);
 const os = createBusinessOs({ dataDir: path.resolve(process.env.IMPEX_DATA_DIR || "data") });
+os.serviceOn = () => process.env.IMPEX_BUSINESS_OS === "on";
 try {
   switch (command) {
     case "saunders": {

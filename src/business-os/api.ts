@@ -47,7 +47,7 @@ export function overview(d: ApiDeps): unknown {
       const ctx = os.open(p.id);
       const providers = d.providers(ctx);
       return {
-        profile: p, readiness: readiness(p),
+        profile: p, readiness: readiness(p, os.serviceOn()),
         connected: { marketing: providers.marketing?.name, inbox: providers.inbox?.name, leadSources: providers.sources.map((s) => s.name) },
         report: buildReport(ctx, os, now, now - 7 * 86_400_000),
         approvals: listApprovals(ctx),

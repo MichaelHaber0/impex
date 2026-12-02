@@ -31,6 +31,8 @@ export interface BusinessOs {
   stop: EmergencyStop;
   policy: PolicyEngine;
   now(): number;
+  /** Whether the runtime that does the work is switched on here; the entry points say. */
+  serviceOn(): boolean;
   /** The context of a registered business. Throws for an unknown id. */
   open(id: string): BusinessContext;
   ids(): string[];
@@ -83,7 +85,7 @@ export function createBusinessOs(o: { dataDir: string; now?: () => number }): Bu
   });
 
   return {
-    dataDir: o.dataDir, registry, constitution, stop, policy, now, open,
+    dataDir: o.dataDir, registry, constitution, stop, policy, now, open, serviceOn: () => true,
     ids: () => registry.list().map((p) => p.id),
     gate: (directives, origin) => policyGate(policy, directives, origin),
     onOwnerMessage(text) {

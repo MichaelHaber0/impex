@@ -52,6 +52,19 @@ test("dashboard api: the owner switches on, adds rules, approves the template, d
   assert.equal((await api("/v1/business/nobody/settings", { mode: "advisory" })).status, 404);
 });
 
+test("a business is never shown as running while the service itself is off", async () => {
+  const w = world({ mode: "autonomous", marketing: { provider: "brevo", approvedFingerprint: "0".repeat(64) }, historical: true });
+  const shown = async () => {
+    const r = await businessApi({ os: w.os, providers: () => ({ sources: [] }), setSecret: () => {} }, "/v1/business", "GET", undefined);
+    const overview = businessTools(w.os, { origin: () => "owner" }).find((t) => t.name === "business_overview")!;
+    return [(r.data as { businesses: Array<{ readiness: string[] }> }).businesses[0]!.readiness.join("; "), String(await overview.run({} as never, {} as never))];
+  };
+  w.os.serviceOn = () => false;
+  for (const text of await shown()) assert.match(text, /IMPEX_BUSINESS_OS/);
+  w.os.serviceOn = () => true;
+  for (const text of await shown()) assert.doesNotMatch(text, /IMPEX_BUSINESS_OS/);
+});
+
 test("tools: the agent can read, stop and set up safely; it cannot resume, grant or overspend", async () => {
   const w = world();
   addSignups(w, 2);
