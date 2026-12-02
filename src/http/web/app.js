@@ -866,9 +866,19 @@ $("form").addEventListener("submit", (e) => {
   e.preventDefault();
   const queue = S.queueNext; // Ctrl/Cmd+Enter: line it up behind what IMPEX is doing now
   S.queueNext = false;
+  const typed = box.value.trim();
+  // While IMPEX works, Enter with a typed message adds it to the running task (ADR-0095). The send button stays Stop.
+  if (S.busy && !queue && !e.submitter && typed && !S.images.length && S.session) {
+    box.value = "";
+    grow();
+    addUser(typed, []);
+    const later = () => { S.msgQueue.push({ text: typed, opts: { hidden: true } }); updateQueueBadge(); };
+    api("/v1/steer", { session: S.session, text: typed }).then((r) => { if (!r || !r.steered) later(); }, later);
+    return;
+  }
   // While IMPEX works the send button is Stop, even with an empty box (the box keeps what he typed).
   if (S.busy && !queue) { if (S.abort) (S.abort.abort(), S.session && api("/v1/stop", { session: S.session }).catch(() => {})); return; }
-  const text = box.value.trim();
+  const text = typed;
   if (!text && !S.images.length) return;
   box.value = "";
   grow();

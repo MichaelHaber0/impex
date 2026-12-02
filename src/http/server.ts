@@ -34,7 +34,7 @@ import { statusReport } from "../cli/commands.ts";
 import { CATALOG } from "../connections/catalog.ts";
 import { GOOGLE_CALLBACK, GOOGLE_CONNECTOR, setupInput } from "../connections/setup.ts";
 import { isUnfinished } from "../memory/tasks.ts";
-import { ModelError, PROVIDER_NAMES, type Reply } from "../orchestrator.ts";
+import { ModelError, PROVIDER_NAMES, STEER_PREFIX, type Reply } from "../orchestrator.ts";
 import { describeRepeat, REPEATS } from "../scheduler/store.ts";
 import { reminderText } from "../scheduler/runner.ts";
 import { describeTrigger } from "../scheduler/triggers.ts";
@@ -228,6 +228,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
   const locks = new Map<string, Promise<unknown>>(); // one request at a time per session
   const running = new Map<string, AbortController>(); // session -> the request working on it
   const reactions = new Map<string, string[]>(); // session -> reactions not yet shown to IMPEX
+  const steering = new Map<string, string[]>(); // session -> Michael's messages sent while it works (ADR-0095)
   const remindersWidget = createRemindersWidget(app.config.dataDir, app.schedules, app.inbox);
   const web = new URL("./web/", import.meta.url);
   // Size and change time of every file the app loads: cheap, and different after any edit or deploy.
@@ -668,12 +669,25 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         a?.abort();
         return send(res, 200, { stopped: Boolean(a) });
       }
+      // A message for a conversation IMPEX is working on (ADR-0095): it joins the running task at its next step.
+      if (route === "/v1/steer" && post) {
+        let b: { session?: unknown; text?: unknown } = {};
+        try { b = JSON.parse((await readBody(req, 64 * 1024)).toString("utf8")) as typeof b; } catch { /* empty */ }
+        const sid = String(b.session ?? ""), text = String(b.text ?? "").trim().slice(0, 20_000);
+        if (!sid || !text) return send(res, 400, { error: "session and text are needed." });
+        if (!running.has(sid)) return send(res, 200, { steered: false });
+        const list = steering.get(sid) ?? [];
+        if (list.length >= 20) return send(res, 429, { error: "Too many messages are waiting for this task." });
+        list.push(text);
+        steering.set(sid, list);
+        return send(res, 200, { steered: true });
+      }
       if (route.startsWith("/v1/sessions/") && get) {
         const s = app.sessions.load(route.slice("/v1/sessions/".length));
         if (!s) return send(res, 404, { error: "No such conversation." });
         const busy = running.has(s.id);
         // What Michael and IMPEX said; tool traffic and IMPEX's notes to itself are left out.
-        const messages = s.messages.filter((m) => m.role !== "tool" && !m.internal && m.text.trim()).map((m) => ({ role: m.role, text: m.text, ...(m.at ? { at: m.at } : {}) }));
+        const messages = s.messages.filter((m) => m.role !== "tool" && !m.internal && m.text.trim()).map((m) => ({ role: m.role, text: m.role === "user" && m.text.startsWith(STEER_PREFIX) ? m.text.slice(STEER_PREFIX.length) : m.text, ...(m.at ? { at: m.at } : {}) }));
         return send(res, 200, { id: s.id, messages, busy });
       }
       if (route === "/v1/settings") {
@@ -917,6 +931,11 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
           ...(parsed.interactive ? { approve: approver(sessionId, ac.signal) } : {}),
           ...(parsed.images?.length ? { images: parsed.images } : {}),
           ...(parsed.spoken ? { spoken: true } : {}),
+          inbox: () => {
+            const got = steering.get(sessionId) ?? [];
+            steering.delete(sessionId);
+            return got;
+          },
           ...(parsed.ultracode ? { ultracode: true } : {}),
           ...(parsed.deepcode ? { deepcode: true } : {}),
           ...(parsed.stream
@@ -929,7 +948,20 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         });
       });
       locks.set(sessionId, run);
-      void run.catch(() => {}).finally(() => { if (running.get(sessionId) === ac) running.delete(sessionId); });
+      void run.catch(() => {}).finally(() => {
+        if (running.get(sessionId) !== ac) return;
+        running.delete(sessionId);
+        // Arrived after the task's last step: kept as a message of its own so nothing he wrote is lost.
+        const late = steering.get(sessionId);
+        steering.delete(sessionId);
+        if (late?.length) {
+          const s = app.sessions.load(sessionId);
+          if (s) {
+            s.messages.push(...late.map((t) => ({ role: "user" as const, text: t, at: new Date().toISOString() })));
+            app.sessions.save(s);
+          }
+        }
+      });
       try {
         const reply = await run;
         if (parsed.stream) {

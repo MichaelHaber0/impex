@@ -15,6 +15,7 @@ import type { DirectiveGate } from "./directives/store.ts";
 export { ModelError };
 export type { ImagePart, ProviderId } from "./models/types.ts";
 export type { ApprovalRequest, StepRecord } from "./brain/agent.ts";
+export { STEER_PREFIX } from "./brain/agent.ts";
 export type { Plan, PlanStep } from "./brain/plan.ts";
 import { applyPlanUpdate, PLAN_TOOL, type Plan } from "./brain/plan.ts";
 import { checkCompletion, describeOpen } from "./brain/verifier.ts";
@@ -159,6 +160,8 @@ export interface HandleOptions {
    * give IMPEX new reminders, tasks or goals of its own (ADR-0086).
    */
   unattended?: string;
+  /** Michael's messages that arrive while this task runs (ADR-0095); each is one message, drained by the task. */
+  inbox?: () => string[];
 }
 
 export interface Orchestrator {
@@ -353,6 +356,18 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           opts.logger.error("session_save_failed", { detail: e instanceof Error ? e.message : String(e) });
         }
       };
+      // A message sent while the task runs is his own message too: a standing rule in it is read (and enforced) at once.
+      const steered = (texts: string[]): string[] => texts.map((t) => {
+        if (h.unattended) return t;
+        origin.said.push(t); // a reminder he asks for mid-task is his own idea (ADR-0086)
+        try {
+          const note = opts.directives?.onOwnerMessage?.(t);
+          return note ? `${t}\n\n${note}` : t;
+        } catch (e) {
+          opts.logger.error("directive_read_failed", { detail: e instanceof Error ? e.message : String(e) });
+          return t;
+        }
+      });
       // Whose idea a new reminder, task or goal is: read from Michael's own words by the tools that create them (ADR-0086).
       const origin = { said: h.unattended ? [] : saidIn(text, session.messages), ...(h.unattended ? { unattended: h.unattended } : {}) };
       const r = await runWithOrigin(origin, () => runTask(
@@ -372,6 +387,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(h.signal ? { signal: h.signal } : {}),
           ...(h.onlyProvider ? { onlyProvider: h.onlyProvider } : {}),
           ...(h.onStep ? { onStep: h.onStep } : {}),
+          ...(h.inbox ? { inbox: () => steered(h.inbox!()) } : {}),
           ...(opts.directives ? { directives: opts.directives.gate } : {}),
           // Saved as it goes (audit P7): a restart in the middle leaves what already ran in the conversation.
           onCheckpoint: (partial) => {

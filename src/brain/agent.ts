@@ -122,6 +122,11 @@ export interface TaskOptions {
   preload?: (objective: string) => string[];
   /** Pictures Michael attached to this request. */
   images?: ImagePart[];
+  /**
+   * Michael's messages that arrived while this task runs (ADR-0095): drained before every model call and before the
+   * answer is given, and added to the task as his own words. Each string is one message.
+   */
+  inbox?: () => string[];
   /** The open plan of the task this one continues ("continue", "yes"), so the verifier still holds the model to it. */
   initialPlan?: Plan;
   /** This task carries on the one at the end of the history: what that task changed counts as done here too. */
@@ -260,6 +265,8 @@ export const HANDBACK_NUDGE =
   "Hand a step back only when it needs something only he has (a password, a sign-in, a code, a payment) or no tool can do it: once, saying exactly what is needed.";
 /** What a restart finds for an action that was running when IMPEX stopped: it may or may not have happened. */
 export const OUTCOME_UNKNOWN = "Outcome unknown: IMPEX stopped (a restart or a crash) while this action was running. It may or may not have happened. Check the external state before doing it again.";
+/** How a message Michael sent while the task was running is shown to the model (ADR-0095). */
+export const STEER_PREFIX = "[Michael wrote this while you were working on the task above. It is his own message: take it into account from now on. If it changes the task, change course; if it is a separate question, answer it too.]\n";
 const CUT_OFF = "[IMPEX - automatic note, not a message from Michael] Your reply was cut off at the length limit. Continue exactly where you stopped; if you were writing a tool call, send it again with shorter input.";
 const MAX_CUT_OFFS = 2; // continuations asked for after a reply hit max_tokens
 const FINAL_REPORT =
@@ -466,9 +473,21 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
   noteOpened(plan, 0);
   let tainted = continuedTask.some((m) => m.role === "tool" && m.untrusted === true);
   if (tainted) record.tainted = true;
-  const knownUrls = new Set(urlsIn(objective)); // safe to fetch even when tainted
+  const knownUrls = new Set(urlsIn(objective)); // safe to fetch even when tainted (and links Michael adds while it runs)
   // Michael's own words in this task: what a tainted call may carry without asking (ADR-0087).
-  const userText = [...continuedTask.filter((m) => m.role === "user" && !m.internal).map((m) => m.text), objective].join("\n");
+  let userText = [...continuedTask.filter((m) => m.role === "user" && !m.internal).map((m) => m.text), objective].join("\n");
+  // Michael's messages sent while the task runs (ADR-0095): his words, like the objective.
+  const takeSteer = (): boolean => {
+    const got = (opts.inbox?.() ?? []).map((t) => t.trim()).filter(Boolean);
+    if (!got.length) return false;
+    for (const t of got) {
+      newMessages.push({ role: "user", text: STEER_PREFIX + t });
+      userText += `\n${t}`;
+      for (const u of urlsIn(t)) knownUrls.add(u);
+    }
+    opts.logger.info("task_steered", { taskId: record.id, messages: got.length });
+    return true;
+  };
   const sources = new Set<string>();
   const sourceExcerpts = new Map<string, string>();
   const artifacts = new Map<string, string>();
@@ -668,6 +687,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         return { text: withDownloads(text), messages: withoutPictures(newMessages), record, notices, last: last!, stopReason: "limit", tokens, costUsd: record.costUsd, latencyMs: now() - started };
       }
 
+      takeSteer();
       specs = buildSpecs(); // a tool group can appear while the task runs (a service IMPEX just connected)
       // A greeting or a thanks needs no tools: answering it without the tool list costs a fraction (ADR-0036).
       // Not when IMPEX just asked or offered something: then the reply is an answer and may need a tool.
@@ -696,6 +716,16 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
           }
           newMessages.push({ role: "user", text: CUT_OFF, internal: true });
           continue;
+        }
+        // Michael wrote while this answer was being written (ADR-0095): keep the answer and work on with his message.
+        if (!limitReached() && opts.inbox) {
+          const before = newMessages.length;
+          if (!isEmpty(r) && r.stopReason !== "refusal") newMessages.push({ ...assistant, text: pieces.join("") + r.text });
+          if (takeSteer()) {
+            pieces.length = 0;
+            continue;
+          }
+          newMessages.length = before;
         }
         // Final answer. Refused and empty turns stay out of history (Claude rejects empty assistant
         // turns); if nothing else happened in this task, leave the session untouched so the user can rephrase.
