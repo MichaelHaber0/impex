@@ -12,6 +12,7 @@ import path from "node:path";
 import { z } from "zod";
 import type { Risk, Tool } from "../registry.ts";
 import { realish } from "../../shared/realpath.ts";
+import { createInstructionsTracker, type InstructionsTracker } from "./project-instructions.ts";
 import { childEnv, hostExec, hostShell, isInside, isSensitivePath, psQuote, runProcess, type PcExec, type PcExecResult } from "./pc.ts";
 
 export const CODE_GROUP = "code";
@@ -22,6 +23,8 @@ export const CODE_GRANTED = ["edit_code", "write_code", "run_checks", "project_m
 export type GitRunner = (args: string[], opts: { cwd: string; signal: AbortSignal; timeoutMs: number }) => Promise<PcExecResult>;
 
 export interface CodeOptions {
+  /** Which repository instructions each conversation has been shown (ADR-0095); one is made if absent. */
+  instructions?: InstructionsTracker;
   /** IMPEX's own project folder: writing there is reversible, elsewhere consequential. */
   workspace: string;
   /** Where IMPEX's own source code is. Its src/, test/ and docs/ are trusted text and may be edited; its state may not. */
@@ -675,5 +678,20 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
       return `Noted in ${file}.`;
     },
   };
-  return [codeSearch, codeOutline, readCode, editCode, writeCode, runChecks, shell, gitTool, projectMemory];
+  // The repository's own instructions (AGENTS.md, CLAUDE.md) come with the first result from it (ADR-0095).
+  const instructions = opts.instructions ?? createInstructionsTracker();
+  const withInstructions = <I,>(t: Tool<I>): Tool<I> => ({
+    ...t,
+    async run(i, ctx) {
+      const out = await t.run(i, ctx);
+      const given = (i as { path?: string; cwd?: string });
+      const target = path.resolve(given.path ?? given.cwd ?? opts.selfRoot ?? ".");
+      let dir = target;
+      try { if (!fs.statSync(target).isDirectory()) dir = path.dirname(target); } catch { dir = path.dirname(target); }
+      const extra = instructions.take(ctx.sessionId ?? "local", dir);
+      if (!extra) return out;
+      return typeof out === "string" ? out + extra : { ...out, text: out.text + extra };
+    },
+  });
+  return [codeSearch, codeOutline, readCode, editCode, writeCode, runChecks, shell, gitTool, projectMemory].map((t) => withInstructions(t as Tool<unknown>));
 }
