@@ -154,7 +154,7 @@ test("kernel: a disguised command cannot read keys, change rules, follow a link 
       "cat ../.ssh/id_ed25519 ../impex-backups/env.bak", "cat /proc/$PPID/environ",
       `exec 3<>/dev/tcp/127.0.0.1/${port(api)} && cat <&3`,
       // No link can be left in the workspace for IMPEX itself to follow out of it later.
-      'ln -s "$PWD/data/directives.json" workspace/out.txt', 'ln -s "$PWD/data" /tmp/l$$ && mv /tmp/l$$ workspace/moved-link', 'python3 -c "import os;os.symlink('/x','workspace/py')"',
+      'ln -s "$PWD/data/directives.json" workspace/out.txt', 'ln -s "$PWD/data" /tmp/l$$ && mv /tmp/l$$ workspace/moved-link', `python3 -c "import os;os.symlink('/x','workspace/py')"`,
     ]) {
       const r = await sh(attack);
       assert.doesNotMatch(r.stdout, /canary/, attack);
