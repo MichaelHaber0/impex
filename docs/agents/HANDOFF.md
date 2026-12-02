@@ -15,7 +15,7 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
-## 2026-12-02: Business playbooks, ADR-0101 (Claude Code, branch claude/project-thread-vlyisk, PR #PRNUM)
+## 2026-12-02: Business playbooks, ADR-0101 (Claude Code, branch claude/project-thread-vlyisk, PR #16)
 - Changed: `src/playbooks/` (8 playbooks as built-in skills, calculators `receivables_aging`, `compare_periods`,
   `plan_dates`, drafts-first hold composed into the app's gate), `data_table` `categorize` step, `data` intent words,
   `HandleOptions.request` / `TaskOrigin.objective` for unattended runs, `evals/playbooks.ts` added to `npm run check`.
