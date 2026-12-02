@@ -421,6 +421,8 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
   let tainted = continuedTask.some((m) => m.role === "tool" && m.untrusted === true);
   if (tainted) record.tainted = true;
   const knownUrls = new Set(urlsIn(objective)); // safe to fetch even when tainted
+  // Michael's own words in this task: what a tainted call may carry without asking (ADR-0087).
+  const userText = [...continuedTask.filter((m) => m.role === "user" && !m.internal).map((m) => m.text), objective].join("\n");
   const sources = new Set<string>();
   const sourceExcerpts = new Map<string, string>();
   const artifacts = new Map<string, string>();
@@ -742,7 +744,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         } catch {
           return false;
         }
-        return risk === "read_only" && checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) }).decision === "allow";
+        return risk === "read_only" && checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, userText, ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) }).decision === "allow";
       };
       if (calls.length > 1 && calls.every(readOnly)) {
         for (const call of calls) {
@@ -797,7 +799,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         const tool = opts.tools.get(call.name);
         const valid = opts.tools.validate(call); // never ask Michael about a call that can't run
         const started = lane.get(call.id); // already running with the rest of this turn's read-only calls
-        const verdict = !started && tool && valid.ok ? checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) }) : { decision: "allow" as const };
+        const verdict = !started && tool && valid.ok ? checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, userText, ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) }) : { decision: "allow" as const };
         const t0 = now();
         let approved: boolean | undefined;
         let ran = Boolean(started);

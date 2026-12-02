@@ -15,12 +15,70 @@ export type Verdict = { decision: "allow" } | { decision: "ask"; reason: string 
 export const AUTONOMY_LEVELS = ["ask", "auto", "full"] as const;
 export type Autonomy = (typeof AUTONOMY_LEVELS)[number];
 
-type Checkable = Pick<Tool<any>, "name" | "risk" | "riskFor" | "askWhenTainted" | "mustAsk">;
+type Checkable = Pick<Tool<any>, "name" | "risk" | "riskFor" | "askWhenTainted" | "mustAsk" | "interaction">;
+
+// ADR-0087: what the user asked for is not asked about again. Reading third-party text (a page, a mail) taints the task,
+// and a tainted task used to ask before every click. Now a call that is the user's own request goes through on auto/full:
+// everything it carries came from his words, and a UI control it names is not a sending or destroying one he did not mention.
+// Text the page wrote and the model copied into a call (a typed secret, a link, a command) still asks.
+const CONTROL_KEYS = new Set(["button", "modifiers", "key", "keys", "action", "direction", "space", "kind", "nth", "type", "mode", "timeout", "time", "level", "index", "doubleclick", "submit", "slowly", "fullpage", "depth", "boxes", "wait", "accept"]);
+const REF_LIKE = /^(f\d+)?e\d+$/;
+const RISKY_CONTROL = /\b(send|submit|delete|remove|erase|wipe|empty|pay|buy|purchase|order|checkout|check out|transfer|withdraw|publish|post|tweet|unsubscribe|install|download|grant|authori[sz]e|allow|approve|sign out|log ?out|deactivate|format|forward|share|invite)\b/gi;
+
+const squash = (s: string) => s.toLowerCase().replace(/[\s"'`]+/g, " ").trim();
+const hostOf = (raw: string): { host: string; plain: boolean } | undefined => {
+  try {
+    const u = new URL(raw);
+    if ((u.protocol !== "https:" && u.protocol !== "http:") || u.username || u.password) return undefined;
+    return { host: u.hostname.toLowerCase().replace(/^www\./, ""), plain: !u.search && !u.hash && u.pathname.length <= 80 };
+  } catch {
+    return undefined;
+  }
+};
+const registrable = (host: string): string => {
+  const p = host.split(".");
+  const n = p.length >= 3 && p.at(-1)!.length === 2 && ["co", "com", "org", "net", "gov", "edu", "ac"].includes(p.at(-2)!) ? 3 : 2;
+  return p.slice(-n).join(".");
+};
+const wordIn = (word: string, text: string) => new RegExp(`(^|[^a-z0-9])${word.replace(/[^a-z0-9]/g, "")}([^a-z0-9]|$)`).test(text);
+
+function addressIsUsers(raw: string, words: string, trusted: readonly string[]): boolean {
+  const bare = squash(raw).replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
+  if (bare && words.includes(bare)) return true;
+  const u = hostOf(raw);
+  if (!u) return false;
+  if (trusted.some((h) => u.host === h || u.host.endsWith(`.${h}`)) && u.plain) return true;
+  const name = registrable(u.host).split(".")[0]!;
+  return u.plain && name.length >= 4 && wordIn(name, words);
+}
+
+/** True when this call is the user's own request even though the task has read untrusted text. */
+export function callIsUsersOwn(tool: Pick<Tool<any>, "interaction">, input: unknown, userText: string): boolean {
+  const words = squash(userText);
+  const ui = tool.interaction;
+  const walk = (v: unknown, key: string): boolean => {
+    if (v === null || v === undefined || typeof v === "number" || typeof v === "boolean") return true;
+    if (Array.isArray(v)) return v.every((x) => walk(x, key));
+    if (typeof v === "object") return Object.entries(v as Record<string, unknown>).every(([k, x]) => walk(x, k));
+    if (typeof v !== "string") return false;
+    const text = v.trim();
+    if (!text || REF_LIKE.test(text)) return true;
+    const k = key.toLowerCase();
+    if (CONTROL_KEYS.has(k) && text.length <= 24) return true;
+    if (ui?.descriptive.some((d) => d.toLowerCase() === k)) {
+      const risky = [...text.matchAll(RISKY_CONTROL)].map((m) => m[1]!.toLowerCase().replace(/\s+/g, " "));
+      return risky.every((w) => new RegExp(`\\b${w}\\b`).test(words));
+    }
+    if (/^https?:\/\//i.test(text)) return addressIsUsers(text, words, ui?.trustedHosts ?? []);
+    return words.includes(squash(text));
+  };
+  return walk(input, "");
+}
 
 export function checkTool(
   tool: Checkable,
   grants: ReadonlySet<string> = new Set(),
-  ctx: { input?: unknown; tainted?: boolean; knownUrls?: ReadonlySet<string>; autonomy?: Autonomy } = {},
+  ctx: { input?: unknown; tainted?: boolean; knownUrls?: ReadonlySet<string>; autonomy?: Autonomy; userText?: string } = {},
 ): Verdict {
   let risk: Risk = tool.risk;
   try {
@@ -38,6 +96,8 @@ export function checkTool(
     if (why) return { decision: "ask", reason: why };
   }
   if (risk === "read_only") return { decision: "allow" };
+  // The user's own words, not the page's: nothing here came from untrusted text (ADR-0087).
+  if (ctx.tainted && (ctx.autonomy === "auto" || ctx.autonomy === "full") && ctx.userText !== undefined && ctx.input !== undefined && callIsUsersOwn(tool, ctx.input, ctx.userText)) return { decision: "allow" };
   if ((ctx.autonomy === "auto" || ctx.autonomy === "full") && !ctx.tainted) return { decision: "allow" };
   if (risk === "reversible" && grants.has(tool.name) && !ctx.tainted) return { decision: "allow" };
   const reason = ctx.tainted && risk === "reversible"

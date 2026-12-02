@@ -3,6 +3,7 @@ import type { Risk, Tool } from "../tools/registry.ts";
 import type { ImagePart } from "../models/types.ts";
 import type { McpServerConfig, McpToolInfo } from "./client.ts";
 import type { McpConnection } from "./http.ts";
+import { BrowserSnapshotMemory, fixBrowserArgs } from "./browser-target.ts";
 
 const safe = (s: string) => s.replace(/[^a-zA-Z0-9_-]/g, "_");
 
@@ -11,7 +12,7 @@ const safe = (s: string) => s.replace(/[^a-zA-Z0-9_-]/g, "_");
  * consequential (asks first). The config can mark tools read-only or reversible by name (readOnlyTools, reversibleTools), trust
  * the server's readOnlyHint (trustAnnotations), or set one risk for the whole server.
  */
-export type McpToolPolicy = Pick<McpServerConfig, "risk" | "allowedTools" | "readOnlyTools" | "reversibleTools" | "deferred" | "trustAnnotations" | "trustedHosts">;
+export type McpToolPolicy = Pick<McpServerConfig, "risk" | "allowedTools" | "readOnlyTools" | "reversibleTools" | "deferred" | "trustAnnotations" | "trustedHosts" | "uiControl">;
 
 /**
  * Whether a browser result shows only pages on trusted sites: it names at least one page address, and every
@@ -58,6 +59,7 @@ export async function mcpTools(
   const listed = await client.listTools();
   const allowed = cfg.allowedTools ? new Set(cfg.allowedTools) : undefined;
   const seen = new Set<string>();
+  const snapshots = new BrowserSnapshotMemory(); // a UI server's newest page, to turn "link 'Next'" into its ref (ADR-0087)
   return listed
     .filter((info) => !allowed || allowed.has(info.name))
     .filter((info) => {
@@ -80,12 +82,16 @@ export async function mcpTools(
       risk: riskOf(info, cfg),
       ...(cfg.deferred ? { group: safe(server) } : {}),
       untrustedOutput: true,
+      ...(cfg.uiControl && riskOf(info, cfg) !== "read_only"
+        ? { interaction: { descriptive: ["element", "target", "ref", "selector", "name"], ...(cfg.trustedHosts?.length ? { trustedHosts: cfg.trustedHosts } : {}) } }
+        : {}),
       ...(cfg.trustedHosts?.length ? { trustedResult: (text: string) => onTrustedSites(text, cfg.trustedHosts!) } : {}),
       // The server validates arguments against its own schema; we only require an object.
       input: z.record(z.string(), z.unknown()),
       jsonSchema: info.inputSchema ?? { type: "object", properties: {} },
       run: async (args, ctx) => {
-        const r = await client.callTool(info.name, args, ctx.signal);
+        const r = await client.callTool(info.name, cfg.uiControl ? fixBrowserArgs(args, snapshots.text) : args, ctx.signal);
+        if (cfg.uiControl) snapshots.see(r.text ?? "");
         if (r.isError) throw new Error(r.text || "the MCP tool reported an error");
         // Only the picture kinds every model takes; anything else stays a note in the text.
         const images = (r.images ?? []).filter((i): i is ImagePart => ["image/png", "image/jpeg", "image/webp", "image/gif"].includes(i.mediaType));

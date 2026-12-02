@@ -37,6 +37,13 @@ export interface Tool<I = unknown> {
   /** Once the task is tainted, ask before running with this input (e.g. a URL that carries data out).
    *  `knownUrls`: URLs from Michael's message or from search-engine results, which cannot carry data the model composed. */
   askWhenTainted?(input: I, ctx: { knownUrls: ReadonlySet<string> }): boolean;
+  /**
+   * The tool operates the controls of a UI (browser clicks, key presses). Once the task has read untrusted text, a call is
+   * still the user's own request when it carries nothing but what he said and names no sending or destroying control he did
+   * not mention (ADR-0087). `descriptive`: keys that name a control the model picked from the page (checked for risky
+   * words, not for provenance). `trustedHosts`: sites whose addresses may be opened without being in his words.
+   */
+  interaction?: { descriptive: readonly string[]; trustedHosts?: readonly string[] };
   /** The URLs in this tool's output come from a search engine, not from page content. */
   vouchesForUrls?: boolean;
   run(input: I, ctx: ToolContext): Promise<string | ToolOutput>;

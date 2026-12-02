@@ -17,6 +17,8 @@ const server = z
     deferred: z.string().min(1).max(200).optional(),
     trustAnnotations: z.boolean().optional(),
     trustedHosts: z.array(z.string().regex(/^[a-z0-9.-]{3,100}$/i, "a host name like console.groq.com")).max(60).optional(),
+    /** The server drives a UI (a browser): its clicks and key presses are the user's own request when he asked for them (ADR-0087), and descriptive targets are resolved to snapshot refs. */
+    uiControl: z.boolean().optional(),
   })
   .strict();
 
@@ -57,6 +59,7 @@ export function loadMcpConfig(path: string, env: Record<string, string | undefin
     if (cfg.reversibleTools) c.reversibleTools = cfg.reversibleTools;
     if (cfg.deferred) c.deferred = cfg.deferred;
     if (cfg.trustAnnotations !== undefined) c.trustAnnotations = cfg.trustAnnotations;
+    if (cfg.uiControl) c.uiControl = true;
     if (cfg.trustedHosts?.length) c.trustedHosts = cfg.trustedHosts.map((h) => h.toLowerCase());
     const missing: string[] = [];
     if (cfg.env) c.env = Object.fromEntries(Object.entries(cfg.env).map(([k, v]) => [k, expand(v, env, missing)]));
