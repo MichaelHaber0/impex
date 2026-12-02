@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
+import { realish } from "../shared/realpath.ts";
 import { childEnv, isInside, runProcess, type PcExecResult } from "../tools/builtin/pc.ts";
 
 const TYPES: Record<string, string> = {
@@ -31,7 +32,11 @@ export function siteFile(sitesDir: string, route: string): string | undefined {
   let file = path.resolve(base, "." + rel);
   if (file !== base && !file.startsWith(base + path.sep)) return undefined;
   try { if (fs.statSync(file).isDirectory()) file = path.join(file, "index.html"); } catch { return undefined; }
-  return fs.existsSync(file) ? file : undefined;
+  if (!fs.existsSync(file)) return undefined;
+  // A link inside a site that leads out of it is not served (audit B-30).
+  const real = realish(file);
+  const realBase = realish(base);
+  return real === realBase || real.startsWith(realBase + path.sep) ? file : undefined;
 }
 
 /** Serve a published file with the sandbox headers. Returns false when the address is not a published file. */

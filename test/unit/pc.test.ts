@@ -157,3 +157,15 @@ test("on Windows the command tools tell the model the host shell is PowerShell, 
   const linux = pcTools({ workspace: "w", shotsDir: "s", platform: "linux", exec: async () => ({ stdout: "", stderr: "", code: 0 }) });
   assert.doesNotMatch(linux.find((t) => t.name === "run_command")!.description, /PowerShell/);
 });
+
+test("a link inside a folder that leads outside it is not inside (audit B-29)", () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "impex-link-"));
+  const work = path.join(base, "workspace");
+  const outside = path.join(base, "outside");
+  fs.mkdirSync(work);
+  fs.mkdirSync(outside);
+  assert.equal(isInside(work, path.join(work, "new", "file.txt")), true); // not there yet: still inside
+  fs.symlinkSync(outside, path.join(work, "door"), "junction");
+  assert.equal(isInside(work, path.join(work, "door", "secret.txt")), false);
+  assert.equal(isInside(work, path.join(work, "door")), false);
+});

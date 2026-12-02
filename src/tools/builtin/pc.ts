@@ -6,6 +6,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import { realish } from "../../shared/realpath.ts";
 import type { Risk, Tool, ToolOutput } from "../registry.ts";
 import { LOADED_FROM_FILES } from "../../config/env-file.ts";
 import { renderScreen, screenActScript, screenReadScript } from "./screen.ts";
@@ -166,7 +167,7 @@ export function isSensitivePath(p: string): boolean {
 }
 
 export function isInside(dir: string, p: string): boolean {
-  const rel = path.relative(path.resolve(dir), path.resolve(p));
+  const rel = path.relative(realish(dir), realish(p)); // links resolved: a junction in the folder that leads out is not inside
   return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
 }
 

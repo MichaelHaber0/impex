@@ -10,6 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import type { Risk, Tool } from "../registry.ts";
+import { realish } from "../../shared/realpath.ts";
 import { childEnv, hostExec, hostShell, isInside, isSensitivePath, psQuote, runProcess, type PcExec, type PcExecResult } from "./pc.ts";
 
 export const CODE_GROUP = "code";
@@ -38,7 +39,7 @@ const STATE_DIRS = new Set(["data", "node_modules", ".git"]);
 
 const top = (root: string, p: string): string | undefined => {
   if (!isInside(root, p)) return undefined;
-  return path.relative(path.resolve(root), path.resolve(p)).split(path.sep)[0]!.toLowerCase();
+  return path.relative(realish(root), realish(p)).split(path.sep)[0]!.toLowerCase();
 };
 
 /** A file of IMPEX's own program: written by Michael and IMPEX, so reading it does not taint a task. */

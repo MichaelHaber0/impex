@@ -63,3 +63,13 @@ test("a site needs index.html, keys are never published, names are plain", async
   await assert.rejects(tools.site_publish!.run({ name: "saunders", folder: "shop" }, ctx), /never published/);
   assert.throws(() => tools.site_publish!.input.parse({ name: "../x", folder: "shop" }));
 });
+
+test("a link inside a published site that leads outside it is not served (audit B-30)", async () => {
+  const { sitesDir, tools } = setup();
+  await tools.site_publish!.run({ name: "saunders", folder: "shop" }, ctx);
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "impex-outside-"));
+  fs.writeFileSync(path.join(outside, "secret.txt"), "secret");
+  fs.symlinkSync(outside, path.join(sitesDir, "saunders", "door"), "junction");
+  assert.equal(siteFile(sitesDir, "/sites/saunders/door/secret.txt"), undefined);
+  assert.ok(siteFile(sitesDir, "/sites/saunders/"), "the site itself is still served");
+});
