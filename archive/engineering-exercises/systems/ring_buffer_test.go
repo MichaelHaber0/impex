@@ -2,6 +2,7 @@ package systems
 
 import (
 	"sync"
+	"sync/atomic"
 	"testing"
 )
 

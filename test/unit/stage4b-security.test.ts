@@ -116,7 +116,7 @@ test("the code tools write nowhere near IMPEX's secrets, however the path is spe
   fs.writeFileSync(path.join(root, "data", "model-keys.json"), '{"k":"SECRET"}');
   const write = codeTools({ workspace: path.join(root, "workspace"), selfRoot: root }).find((t) => t.name === "write_code")!;
   const ctx = { signal: new AbortController().signal, now: Date.now, fetch: globalThis.fetch };
-  for (const p of ["data/model-keys.json", "data\\model-keys.json", "data/../data/model-keys.json", "./data/vault.json", ".env", ".env.local", ".git/config"]) {
+  for (const p of ["data/model-keys.json", ...(process.platform === "win32" ? ["data\\model-keys.json"] : []), "data/../data/model-keys.json", "./data/vault.json", ".env", ".env.local", ".git/config"]) {
     await assert.rejects(write.run({ path: path.join(root, p), content: "x", overwrite: true } as never, ctx), /own state or secrets/, p);
   }
   assert.equal(fs.readFileSync(path.join(root, "data", "model-keys.json"), "utf8"), '{"k":"SECRET"}');

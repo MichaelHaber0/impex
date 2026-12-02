@@ -295,7 +295,7 @@ function pc(reply: (script: string) => Partial<PcExecResult> = () => ({}), canSe
   const dir = tmp();
   const scripts: string[] = [];
   const tools = createToolRegistry(pcTools({
-    workspace: path.join(dir, "workspace"), shotsDir: path.join(dir, "shots"), now: () => 42, canSee: () => canSee,
+    workspace: path.join(dir, "workspace"), shotsDir: path.join(dir, "shots"), now: () => 42, canSee: () => canSee, platform: "win32",
     exec: async (script) => { scripts.push(script); return { stdout: "", stderr: "", code: 0, ...reply(script) }; },
   }));
   const call = (name: string, input: unknown) => tools.execute({ id: "1", name, input }, { signal, now: () => 42, fetch });

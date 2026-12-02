@@ -15,7 +15,7 @@ function setup(reply: { stdout?: string; stderr?: string; code?: number | null }
     scripts.push(script);
     return { stdout: reply.stdout ?? "", stderr: reply.stderr ?? "", code: reply.code === undefined ? 0 : reply.code };
   };
-  const tools = pcTools({ workspace: path.join(dir, "workspace"), shotsDir: path.join(dir, "shots"), exec, now: () => 42 });
+  const tools = pcTools({ workspace: path.join(dir, "workspace"), shotsDir: path.join(dir, "shots"), exec, now: () => 42, platform: "win32" });
   const registry = createToolRegistry(tools);
   const ctx = { signal: new AbortController().signal, now: () => 42, fetch: globalThis.fetch };
   const call = (name: string, input: unknown) => registry.execute({ id: "1", name, input }, ctx);

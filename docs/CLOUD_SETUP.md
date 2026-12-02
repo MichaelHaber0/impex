@@ -26,11 +26,17 @@ If the image has a different version and provides nvm, run `nvm install && nvm u
 npm exec --yes --package=node@24.12.0 --package=npm@11.12.0 -- bash scripts/cloud-setup.sh verify
 ```
 
+For a full Linux run, use a runner where headless Chromium can launch normally and an init process reaps orphaned children. A restricted container can fail the browser startup and process-cleanup checks even after the HTTP and TypeScript checks pass. Use the actual failures to distinguish an environment prerequisite from an application regression.
+
 The app executes TypeScript directly in Node. The build check is `npm run typecheck`. The repository has no standalone lint command. `git diff --check` catches whitespace errors. Desktop packaging uses a Windows runner and the platform-specific commands in [scripts](../scripts/).
 
 `test/unit/helpers.ts` uses the [fake model provider](../src/models/providers/fake.ts), injected fetch and temporary data. For a fast HTTP smoke check, run `node --import ./test/temp-sandbox.ts --test test/unit/http.test.ts`. Use the checked-in fake MCP server for MCP tests. Standard verification requires zero credentials. Tests involving real APIs, `npm run test:live`, and the provider-backed evaluation are opt-in.
 
-## Set up Codex Cloud
+## Open IMPEX in Codex Cloud
+
+In a new chat choose **Work in → Cloud → IMPEX**. The private environment defaults to `main`. Until PR #9 is merged, ask Codex to fetch and check out `origin/codex/cloud-migration` in its isolated checkout. After the merge a fresh chat can use `main` directly.
+
+### Recreate the environment if needed
 
 1. Sign in to ChatGPT. In the web or desktop app go to **Settings → Codex Cloud → Environments → Create environment**. Select only `MichaelHaber0/impex` from your GitHub connection and choose **Get started**. If the repository is missing, grant the OpenAI GitHub integration access to this repository from your GitHub settings.
 2. Name the environment **IMPEX**, with **Private** access. Set Node to the version in `.nvmrc` and enable package-manager domains so installs can reach the npm registry. Leave environment variables and HTTP secrets empty for offline development. Use `bash scripts/cloud-setup.sh` as the install command from the repo root. Use the pinned npm wrapper above if the runner has no Node 24 selector.
