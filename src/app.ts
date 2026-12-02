@@ -779,7 +779,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       if (!connectionSetupGmail) throw new Error("No Gmail sign-in app is set up (GMAIL_CLIENT_ID and GMAIL_CLIENT_SECRET in .env).");
       return connectionSetupGmail(label);
     },
-    addGmailAccount: (label, grant, address) => mailAccounts.add(label, grant, address),
+    // The main account's address is learned first: a second label for the same mailbox is refused.
+    addGmailAccount: async (label, grant, address) => { await mailAccounts.learnAddresses(); mailAccounts.add(label, grant, address); },
     onGmailAccount: (label, outcome) => void notifier.deliver("address" in outcome
       ? `Gmail account ${label} <${outcome.address}> is connected. IMPEX can now read it and, with your approval, send from it.`
       : `Adding the Gmail account ${label} did not finish: ${outcome.error}`, { title: "Gmail" }).catch(() => {}),

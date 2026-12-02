@@ -158,3 +158,23 @@ test("the email watch takes the main account's current sign-in at each check", a
     globalThis.fetch = realFetch;
   }
 });
+
+test("regression 2026-12-02: signing in again with the main mailbox under a new label is refused", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-gc-"));
+  const vault = createSecretVault(path.join(dir, "vault.json"));
+  vault.create(PASS);
+  vault.put("account.google", JSON.stringify({ ...NEW_CLIENT, refreshToken: "1//MAIN", scope: GMAIL_SCOPE }));
+  const main = fakeGmail({ address: "MikeJHaber@gmail.com" });
+  const accounts = createMailAccounts({ vault, primary: () => main.gmail });
+  assert.equal(accounts.list()[0]!.address, undefined, "the main address is not known before Gmail is asked");
+  const outcomes: Array<[string, unknown]> = [];
+  const setup = createConnectionSetup({
+    vault, connections: {} as never, baseUrl: () => "http://127.0.0.1:7700", now: () => 0, refreshTools: () => {}, fetch: google({ address: "mikejhaber@gmail.com" }),
+    addGmailAccount: async (l, g, a) => { await accounts.learnAddresses(); accounts.add(l, g, a); }, onGmailAccount: (l, out) => outcomes.push([l, out]),
+  });
+  const url = new URL(setup.beginGmailAccount("personal")!);
+  const r = await setup.finishGoogle(url.searchParams.get("state")!, "c");
+  assert.equal(r.ok, false);
+  assert.match(r.message, /mikejhaber@gmail\.com is already connected as main/);
+  assert.deepEqual(accounts.list().map((a) => a.label), ["main"]);
+});
