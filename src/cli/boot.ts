@@ -139,6 +139,46 @@ function openWindow(port: number, token: string): void {
 }
 
 /** The whole unit suite once a night (03:30); a message only when it fails (ADR-0036). */
+/**
+ * The model scout once a day (ADR-0089), when IMPEX_MODEL_SCOUT is on: the server runs it, so the PC can be off.
+ * A restart does not run it again: the last run's time is in data/model-scout.json. Michael hears about it only when
+ * the rotation changed.
+ */
+export function dailyModelScout(a: Pick<App, "config" | "logger" | "notifier" | "runModelScout" | "onClose">, timers: { setTimeout: typeof setTimeout; clearTimeout: typeof clearTimeout } = globalThis): void {
+  if (!a.config.modelScout) return;
+  const file = path.join(a.config.dataDir, "model-scout.json");
+  const lastRun = () => {
+    try {
+      return Date.parse((JSON.parse(fs.readFileSync(file, "utf8")) as { lastRunAt?: string }).lastRunAt ?? "") || 0;
+    } catch {
+      return 0;
+    }
+  };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let stopped = false;
+  const next = (ms: number) => {
+    if (stopped) return;
+    timer = timers.setTimeout(run, ms);
+    (timer as { unref?: () => void }).unref?.();
+  };
+  const run = async () => {
+    const due = lastRun() + 23.5 * 3_600_000 - Date.now();
+    if (due > 0) return next(Math.min(due, 3_600_000));
+    try {
+      const r = await a.runModelScout();
+      if (r.added.length || r.gone.length) await a.notifier.notify(r.summary, { title: "IMPEX models" }).catch(() => {});
+    } catch (e) {
+      a.logger.warn("model_scout_failed", { detail: (e instanceof Error ? e.message : String(e)).slice(0, 200) });
+    }
+    next(3_600_000);
+  };
+  next(5 * 60_000); // not in the way of starting up
+  a.onClose(() => {
+    stopped = true;
+    if (timer) timers.clearTimeout(timer);
+  });
+}
+
 function nightlyTests(a: App): void {
   const root = path.resolve(import.meta.dirname, "../..");
   if (!fs.existsSync(path.join(root, "test", "unit"))) return;
@@ -297,6 +337,7 @@ export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (
     if (a.self) wireSelfRestart(a, a.self, parts.http?.port, () => ac.abort());
     if (process.env.IMPEX_TUNNEL === "on" && parts.http) startTunnel(a, parts.http.port);
     nightlyTests(a);
+    dailyModelScout(a);
     startAutomations(a);
     // The PC keeps a tunnel open to the server, so texts to the server can reach this PC (ADR-0057).
     { const t = syncTarget(); if (process.platform === "win32" && t && parts.http && process.env.IMPEX_BRIDGE !== "off") startBridge(a, parts.http.port, t); }

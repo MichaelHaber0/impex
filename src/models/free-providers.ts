@@ -41,7 +41,7 @@ export interface FreeProvider {
   limits?: Limits;
 }
 
-const NOT_CHAT = /embed|bge-|whisper|tts|speech|audio|image|imagen|veo|video|guard|moderation|rerank|ocr|vision-preview|learnlm|aqa|live|native-audio|robotics|computer-use|lyria|music|nano-banana|genie|pii|gliner|safety|nvclip|clip\b|calibration|reward|starcoder|santacoder|translate|riva|cosmos|parse|summar|retriev|embedqa|-base$|fim\b/i;
+export const NOT_CHAT = /embed|bge-|whisper|tts|speech|audio|image|imagen|veo|video|guard|moderation|rerank|ocr|vision-preview|learnlm|aqa|live|native-audio|robotics|computer-use|lyria|music|nano-banana|genie|pii|gliner|safety|nvclip|clip\b|calibration|reward|starcoder|santacoder|translate|riva|cosmos|parse|summar|retriev|embedqa|-base$|fim\b/i;
 
 export function isFreeOpenRouterModel(id: string): boolean {
   return id === "openrouter/free" || id.endsWith(":free");
@@ -154,7 +154,27 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
     count: 1, vision: false, requestChars: 24_000, maxOutputTokens: 4_096, timeoutMs: 60_000,
     limits: { rpm: 1 },
   },
+  // Checked live 2026-12-02: its free models answer a tool call without a key (ADR-0089). Its own allowance
+  // (200 requests an hour per IP) is separate from OpenRouter's 50 a day, though many of its free models are the same.
+  {
+    id: "kilo", name: "Kilo Gateway", keyless: true,
+    baseUrl: "https://api.kilo.ai/api/gateway",
+    keyUrl: "nothing to do: open to everyone", free: "no key: its free models, 200 requests an hour per IP",
+    fallbackModel: "kilo-auto/free",
+    prefer: [/gemma-4-31b/i, /ernie/i, /gemma-4/i, /:free$/i],
+    // NVIDIA's free endpoints there are for trial use only (NVIDIA's terms), so never chosen.
+    avoid: new RegExp(`${NOT_CHAT.source}|^nvidia\\/`, "i"),
+    usable: (m) => m.isFree === true && freePricing(m.pricing) && (!Array.isArray(m.supported_parameters) || m.supported_parameters.includes("tools")),
+    count: 8, vision: false, requestChars: 200_000, maxOutputTokens: 8_192, timeoutMs: 60_000,
+    limits: { rpm: 3 },
+  },
 ];
+
+/** Every price on a model list's entry is zero ("discount" is not a price). */
+export function freePricing(pricing: unknown): boolean {
+  const zero = (v: unknown) => v === 0 || (typeof v === "string" && /^0+(?:\.0+)?$/.test(v));
+  return Boolean(pricing) && typeof pricing === "object" && Object.entries(pricing as Record<string, unknown>).every(([unit, price]) => unit === "discount" || zero(price));
+}
 
 export const freeProvider = (id: string): FreeProvider | undefined => FREE_PROVIDERS.find((p) => p.id === id);
 /** The keys Michael may add from the Models page: one per keyed provider, plus the two built-in ones. */
