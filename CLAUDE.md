@@ -1,3 +1,11 @@
+# Claude Code in IMPEX
+
+Read [AGENTS.md](AGENTS.md) for the shared rules, then [project context](docs/PROJECT_CONTEXT.md) and [development status](docs/DEVELOPMENT_STATUS.md). The [cloud setup guide](docs/CLOUD_SETUP.md#synchronize-claude-code-cloud) describes repository selection, credential-free checks, and synchronization.
+
+Claude Code Cloud work stays in the existing private GitHub repository. Before handoff, commit and push your work to its topic branch and include the PR link and test results. For a new task, start from current `main` or select the specific published branch under review.
+
+The development reference below preserves the earlier implementation notes. For present behavior, use the current source and the most recent ADR for the subsystem.
+
 # IMPEX Core
 
 Autonomous AI agent (Michael Haber's "second brain with agency"). Not a

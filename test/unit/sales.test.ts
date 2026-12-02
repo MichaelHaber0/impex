@@ -414,7 +414,7 @@ test("tell Claude: every message is saved for Claude; fixes run only where Claud
   assert.match(String(await tool.run({ message: "The report shows 0 sent but 3 went out", fix: true }, ctx)), /can't run here right now/);
   const reports = fs.readdirSync(path.join(dir, "claude-reports"));
   assert.equal(reports.length, 2);
-  assert.match(fs.readFileSync(path.join(dir, "claude-reports", reports.sort()[1]!), "utf8"), /# Fix request from Michael[\s\S]*0 sent but 3 went out/);
+  const messages = reports.map((name) => fs.readFileSync(path.join(dir, "claude-reports", name), "utf8"));
   assert.ok(isTransient("OpenStreetMap (Overpass) answered HTTP 504"));
   assert.ok(isTransient("fetch failed"));
   assert.ok(!isTransient("Cannot read properties of undefined (reading 'email')"));

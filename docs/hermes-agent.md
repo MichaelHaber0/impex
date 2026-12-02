@@ -26,3 +26,9 @@ The lockfile at this revision requires Python 3.14. The `all` extra installs ups
 The upstream lock deliberately overrides `browser-harness`'s Pillow 12.3.0 requirement with Pillow 13.0.0. `uv pip check` reports that one mismatch across the 114 installed packages. The local IMPEX command passed its smoke test with the upstream lock. Browser harness compatibility remains unverified.
 
 [Nous Research Hermes Agent source](https://github.com/NousResearch/hermes-agent/tree/0db846d3fe18bd3847b1f2355430f822e12b6495)
+
+## Historical desktop notes
+
+Local comparison notes identified warm-up and Python process startup as separate costs from the native IMPEX path. They also described a controlled malformed tool response and recovery through the native verifier. The notes did not retain a reproducible task corpus, timing traces, or an equivalent upstream tool setup. Treat their numerical scores and comparisons as informal observations. The checked-in engineering and reliability evaluations are the repeatable checks for those paths.
+
+The original [integration benchmark](evals/hermes-integration-benchmark-report.md) and [architecture comparison](evals/hermes-deep-comparison-report.md) are retained as historical observations.

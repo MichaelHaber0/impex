@@ -1,0 +1,1802 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>IMPEX 6.0</title>
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;600;700;900&family=Rajdhani:wght@300;400;500;600&family=JetBrains+Mono:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+/* ═══════════════════════════════════════════════════════
+   IMPEX 6.0 — COMMAND INTERFACE
+   Aesthetic: Cyberpunk command room × dark energy × empire
+   Canvas: live particle wormhole background
+   Fonts: Orbitron (military sci-fi display) + Rajdhani (tactical body)
+   Colors: Void black → radioactive gold → electric cyan
+   ═══════════════════════════════════════════════════════ */
+:root{
+  --void:#010104;
+  --deep:#050510;
+  --surface:#080818;
+  --panel:#0c0c20;
+  --panel2:#0f0f28;
+  --gold:#f0c040;
+  --gold2:#ffd860;
+  --gold3:#b8902a;
+  --gold-glow:rgba(240,192,64,.35);
+  --gold-dim:rgba(240,192,64,.08);
+  --gold-mid:rgba(240,192,64,.16);
+  --cyan:#00e5ff;
+  --cyan2:#00b8cc;
+  --cyan-dim:rgba(0,229,255,.08);
+  --red:#ff3355;
+  --green:#00ff88;
+  --text:#e8eaf0;
+  --text2:#7a809a;
+  --ghost:rgba(232,234,240,.25);
+  --border:rgba(240,192,64,.1);
+  --border2:rgba(240,192,64,.22);
+  --border3:rgba(0,229,255,.15);
+  --shadow:0 4px 32px rgba(0,0,0,.7);
+  --glow-gold:0 0 20px rgba(240,192,64,.3),0 0 60px rgba(240,192,64,.12);
+  --glow-cyan:0 0 20px rgba(0,229,255,.3),0 0 60px rgba(0,229,255,.1);
+  --r:4px;
+  --rail-w:252px;
+  --chat-max:840px;
+}
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0;}
+html,body{height:100%;overflow:hidden;}
+body{
+  font-family:'Rajdhani',sans-serif;
+  background:var(--void);color:var(--text);
+  height:100vh;overflow:hidden;
+  /* grain overlay */
+  position:relative;
+}
+/* Grain */
+body::after{
+  content:'';position:fixed;inset:0;z-index:1000;pointer-events:none;
+  background-image:url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.04'/%3E%3C/svg%3E");
+  opacity:.4;mix-blend-mode:overlay;
+}
+button,input,textarea,select{font-family:'Rajdhani',sans-serif;}
+*{scrollbar-width:thin;scrollbar-color:rgba(240,192,64,.18) transparent;}
+::-webkit-scrollbar{width:3px;height:3px;}
+::-webkit-scrollbar-thumb{background:rgba(240,192,64,.18);border-radius:2px;}
+
+/* ═══ CANVAS BACKGROUND ═══ */
+#bg-canvas{position:fixed;inset:0;z-index:0;pointer-events:none;}
+
+/* ═══ SCAN LINES ═══ */
+.scanlines{
+  position:fixed;inset:0;z-index:2;pointer-events:none;
+  background:repeating-linear-gradient(
+    0deg,
+    transparent,transparent 2px,
+    rgba(0,0,0,.06) 2px,rgba(0,0,0,.06) 4px
+  );
+}
+/* ═══ CORNER HUD ELEMENTS ═══ */
+.hud{position:fixed;z-index:5;pointer-events:none;font-family:'Orbitron',monospace;font-size:.48rem;letter-spacing:.12em;color:rgba(240,192,64,.3);}
+.hud.tl{top:8px;left:10px;}
+.hud.tr{top:8px;right:10px;text-align:right;}
+.hud.bl{bottom:8px;left:10px;}
+.hud.br{bottom:8px;right:10px;text-align:right;}
+.hud-line{margin-bottom:2px;animation:hud-blink 4s ease-in-out infinite;}
+.hud-line:nth-child(2){animation-delay:1.3s;}
+.hud-line:nth-child(3){animation-delay:2.6s;}
+@keyframes hud-blink{0%,85%,100%{opacity:.3;}90%{opacity:1;}}
+
+/* Edge scan */
+.edge-scan{position:fixed;z-index:4;pointer-events:none;overflow:hidden;}
+.edge-scan.top{top:0;left:0;right:0;height:1px;background:linear-gradient(90deg,transparent,var(--gold),var(--cyan),transparent);animation:scan-h 6s ease-in-out infinite;}
+.edge-scan.bot{bottom:0;left:0;right:0;height:1px;background:linear-gradient(90deg,transparent,var(--cyan),var(--gold),transparent);animation:scan-h 6s ease-in-out infinite reverse;}
+.edge-scan.left{top:0;bottom:0;left:0;width:1px;background:linear-gradient(180deg,transparent,var(--gold),transparent);animation:scan-v 8s ease-in-out infinite;}
+.edge-scan.right{top:0;bottom:0;right:0;width:1px;background:linear-gradient(180deg,transparent,var(--cyan),transparent);animation:scan-v 8s ease-in-out infinite reverse;}
+@keyframes scan-h{0%,100%{opacity:.2;}50%{opacity:.7;}}
+@keyframes scan-v{0%,100%{opacity:.15;}50%{opacity:.5;}}
+
+/* ═══ LAYOUT ═══ */
+#app{position:relative;z-index:10;height:100vh;display:flex;flex-direction:column;}
+
+/* ═══ TOPBAR ═══ */
+.topbar{
+  height:48px;flex-shrink:0;
+  display:flex;align-items:center;padding:0 14px;gap:8px;
+  background:rgba(1,1,4,.92);
+  border-bottom:1px solid var(--border);
+  backdrop-filter:blur(20px);
+  position:relative;overflow:hidden;
+}
+/* topbar shimmer */
+.topbar::before{
+  content:'';position:absolute;top:0;left:-100%;right:-100%;height:1px;bottom:auto;
+  background:linear-gradient(90deg,transparent,var(--gold),var(--cyan),var(--gold),transparent);
+  animation:tb-shimmer 5s linear infinite;opacity:.5;
+}
+@keyframes tb-shimmer{from{transform:translateX(-60%);}to{transform:translateX(60%);}}
+
+/* Logo */
+.logo{
+  font-family:'Orbitron',monospace;font-size:.95rem;font-weight:900;
+  letter-spacing:.2em;color:var(--gold);
+  text-shadow:0 0 16px var(--gold-glow),0 0 40px rgba(240,192,64,.2);
+  position:relative;flex-shrink:0;cursor:default;user-select:none;
+}
+.logo::after{
+  content:'6.0';position:absolute;top:-4px;right:-22px;
+  font-size:.38rem;color:var(--cyan);letter-spacing:.08em;
+  font-weight:400;opacity:.8;
+}
+
+/* Main nav */
+.mnav{display:flex;gap:0;height:100%;}
+.mtab{
+  display:flex;align-items:center;gap:5px;
+  padding:0 13px;height:100%;
+  background:none;border:none;border-bottom:2px solid transparent;
+  font-family:'Orbitron',monospace;font-size:.5rem;letter-spacing:.1em;
+  color:var(--text2);cursor:pointer;transition:all .18s;
+  white-space:nowrap;text-transform:uppercase;
+}
+.mtab:hover{color:var(--text);}
+.mtab.on{color:var(--gold);border-bottom-color:var(--gold);text-shadow:0 0 8px var(--gold-glow);}
+.mtab svg{width:11px;height:11px;flex-shrink:0;}
+
+/* Right cluster */
+.tb-r{margin-left:auto;display:flex;align-items:center;gap:7px;}
+
+/* Model pill */
+.mpill-wrap{position:relative;}
+.mpill{
+  display:flex;align-items:center;gap:6px;
+  padding:4px 11px;border-radius:2px;
+  border:1px solid var(--border2);background:transparent;
+  font-family:'Orbitron',monospace;font-size:.48rem;letter-spacing:.1em;
+  color:var(--gold);cursor:pointer;transition:all .2s;text-transform:uppercase;
+}
+.mpill:hover{background:var(--gold-dim);box-shadow:var(--glow-gold);}
+.mdot{width:5px;height:5px;border-radius:50%;background:var(--gold);box-shadow:0 0 6px var(--gold-glow);animation:dot-pulse 2s ease-in-out infinite;}
+@keyframes dot-pulse{0%,100%{opacity:1;}50%{opacity:.4;}}
+.mdd{
+  position:absolute;top:calc(100%+4px);right:0;z-index:200;
+  min-width:230px;background:rgba(5,5,16,.98);
+  border:1px solid var(--border2);
+  box-shadow:var(--shadow),var(--glow-gold);
+  padding:4px;display:none;
+}
+.mdd.open{display:block;animation:dd-in .12s ease;}
+@keyframes dd-in{from{opacity:0;transform:translateY(-4px);}to{opacity:1;transform:translateY(0);}}
+.mdi{
+  display:flex;align-items:center;gap:8px;padding:8px 10px;
+  cursor:pointer;transition:all .12s;border:1px solid transparent;
+}
+.mdi:hover{background:var(--gold-dim);border-color:var(--border);}
+.mdi.on{background:rgba(240,192,64,.07);border-color:var(--border2);}
+.mdi-n{font-size:.77rem;font-weight:600;color:var(--text);}
+.mdi-d{font-size:.63rem;color:var(--text2);margin-top:1px;}
+.mdi-t{margin-left:auto;font-size:.55rem;padding:1px 5px;background:var(--gold-dim);color:var(--gold);border:1px solid var(--border);flex-shrink:0;}
+
+/* mode toggles */
+.mmode{display:flex;gap:3px;}
+.mmb{
+  padding:3px 9px;border:1px solid rgba(240,192,64,.12);
+  background:transparent;font-family:'Orbitron',monospace;
+  font-size:.45rem;letter-spacing:.1em;color:var(--text2);
+  cursor:pointer;transition:all .15s;text-transform:uppercase;
+}
+.mmb:hover{border-color:var(--gold);color:var(--gold);}
+.mmb.on{background:var(--gold-dim);border-color:var(--gold);color:var(--gold);}
+
+/* voice btn */
+.vbtn{
+  width:30px;height:30px;border-radius:50%;
+  border:1px solid var(--border2);background:transparent;
+  cursor:pointer;display:flex;align-items:center;justify-content:center;
+  color:var(--text2);font-size:.85rem;transition:all .2s;
+}
+.vbtn:hover{border-color:var(--gold);color:var(--gold);}
+.vbtn.listen{border-color:var(--cyan);color:var(--cyan);box-shadow:var(--glow-cyan);animation:vp 1.5s ease-in-out infinite;}
+.vbtn.speak{border-color:var(--gold);color:var(--gold);animation:vp .8s ease-in-out infinite;}
+@keyframes vp{0%,100%{transform:scale(1);}50%{transform:scale(1.1);}}
+
+/* status chip */
+.schip{
+  display:flex;align-items:center;gap:5px;
+  padding:4px 9px;border:1px solid var(--border);
+  background:rgba(1,1,4,.5);
+  font-family:'Orbitron',monospace;font-size:.44rem;letter-spacing:.08em;
+  color:var(--text2);cursor:pointer;transition:all .18s;text-transform:uppercase;
+}
+.schip:hover{border-color:var(--gold);color:var(--gold);}
+.sdot{width:5px;height:5px;border-radius:50%;background:#333;flex-shrink:0;transition:all .3s;}
+.sdot.on{background:var(--gold);box-shadow:0 0 6px var(--gold-glow);}
+.sdot.err{background:var(--red);box-shadow:0 0 6px rgba(255,51,85,.5);}
+
+/* ═══ BODY ═══ */
+.bwrap{flex:1;display:flex;overflow:hidden;}
+
+/* ═══ RAIL ═══ */
+.rail{
+  width:var(--rail-w);flex-shrink:0;
+  background:rgba(5,5,16,.96);
+  border-right:1px solid var(--border);
+  display:flex;flex-direction:column;
+  overflow:hidden;transition:width .28s cubic-bezier(.4,0,.2,1);
+  position:relative;
+}
+.rail::after{
+  content:'';position:absolute;top:0;right:0;bottom:0;width:1px;
+  background:linear-gradient(180deg,transparent,var(--gold-glow),rgba(0,229,255,.2),transparent);
+  pointer-events:none;
+}
+.rail.off{width:0;overflow:hidden;}
+
+.rail-top{
+  padding:12px 12px 8px;
+  display:flex;align-items:center;gap:7px;
+  border-bottom:1px solid rgba(240,192,64,.06);
+}
+.rail-logo{
+  font-family:'Orbitron',monospace;font-size:.88rem;font-weight:900;
+  color:var(--gold);letter-spacing:.18em;flex:1;
+  text-shadow:0 0 12px var(--gold-glow);
+}
+.rib{
+  width:24px;height:24px;border:none;background:transparent;
+  cursor:pointer;display:flex;align-items:center;justify-content:center;
+  color:var(--text2);font-size:.8rem;transition:all .15s;
+}
+.rib:hover{color:var(--gold);}
+
+.new-chat{
+  margin:8px 10px 6px;padding:8px 12px;
+  border:1px solid var(--border2);background:var(--gold-dim);
+  cursor:pointer;display:flex;align-items:center;gap:7px;
+  font-family:'Orbitron',monospace;font-size:.48rem;
+  color:var(--gold);transition:all .2s;letter-spacing:.1em;text-transform:uppercase;
+}
+.new-chat:hover{background:var(--gold-mid);box-shadow:var(--glow-gold);}
+.new-chat::before{content:'▸';font-size:.7rem;}
+
+.rlabel{
+  padding:8px 12px 3px;
+  font-family:'Orbitron',monospace;font-size:.42rem;
+  letter-spacing:.18em;text-transform:uppercase;
+  color:rgba(240,192,64,.28);
+}
+
+.convlist{flex:1;overflow-y:auto;padding:0 5px 8px;}
+.ci{
+  display:flex;align-items:center;gap:5px;
+  padding:7px 8px;cursor:pointer;
+  border:1px solid transparent;transition:all .12s;
+  position:relative;
+}
+.ci::before{content:'';position:absolute;left:0;top:0;bottom:0;width:2px;background:var(--gold);opacity:0;transition:opacity .15s;}
+.ci:hover{background:var(--gold-dim);border-color:var(--border);}
+.ci.on{background:rgba(240,192,64,.06);border-color:var(--border2);}
+.ci.on::before{opacity:1;}
+.ci-t{flex:1;font-size:.74rem;font-weight:500;color:var(--text2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.ci.on .ci-t{color:var(--gold);}
+.ci-d{font-size:.58rem;color:rgba(240,192,64,.3);flex-shrink:0;}
+.ci-x{display:none;width:14px;height:14px;border:none;background:transparent;cursor:pointer;color:var(--text2);font-size:.65rem;flex-shrink:0;align-items:center;justify-content:center;}
+.ci:hover .ci-x{display:flex;}
+.ci-x:hover{color:var(--red);}
+.cempty{text-align:center;padding:20px 12px;font-size:.68rem;color:rgba(240,192,64,.18);font-family:'Orbitron',monospace;letter-spacing:.08em;}
+
+.rail-foot{
+  padding:10px;border-top:1px solid rgba(240,192,64,.06);
+  display:flex;align-items:center;gap:7px;
+}
+.upill{flex:1;display:flex;align-items:center;gap:7px;padding:5px 6px;cursor:pointer;transition:all .15s;}
+.upill:hover{background:var(--gold-dim);}
+.uav{width:24px;height:24px;background:linear-gradient(135deg,var(--gold),var(--cyan2));display:flex;align-items:center;justify-content:center;font-size:.6rem;color:#000;font-weight:900;flex-shrink:0;}
+.uname{font-size:.72rem;color:var(--text2);}
+.ubond{font-size:.52rem;padding:1px 5px;background:var(--gold-dim);color:var(--gold);border:1px solid var(--border);font-family:'Orbitron',monospace;letter-spacing:.06em;}
+
+/* ═══ MAIN ═══ */
+.main{flex:1;display:flex;flex-direction:column;overflow:hidden;}
+.tabp{display:none;flex:1;flex-direction:column;overflow:hidden;}
+.tabp.on{display:flex;}
+
+/* ═══ CHAT ═══ */
+.chat-scroll{flex:1;overflow-y:auto;display:flex;flex-direction:column;}
+
+/* Welcome */
+.welcome{
+  flex:1;display:flex;flex-direction:column;
+  align-items:center;justify-content:center;
+  padding:32px 20px;text-align:center;
+  animation:w-in .6s ease;
+}
+@keyframes w-in{from{opacity:0;transform:translateY(18px);}to{opacity:1;transform:translateY(0);}}
+
+/* Animated logo mark */
+.sigil{width:100px;height:100px;position:relative;margin:0 auto 22px;}
+.sigil-svg{width:100%;height:100%;animation:sigil-rot 20s linear infinite;}
+@keyframes sigil-rot{to{transform:rotate(360deg);}}
+.sigil-inner{position:absolute;inset:20%;animation:sigil-rot 12s linear infinite reverse;}
+.sigil-core{
+  position:absolute;inset:36%;
+  background:radial-gradient(circle,var(--gold2),var(--gold3));
+  box-shadow:0 0 24px var(--gold-glow),0 0 60px rgba(240,192,64,.2);
+  animation:core-p 3s ease-in-out infinite;
+}
+@keyframes core-p{0%,100%{opacity:.8;transform:scale(1);}50%{opacity:1;transform:scale(1.15);box-shadow:0 0 40px var(--gold-glow),0 0 80px rgba(240,192,64,.3);}}
+
+.w-title{
+  font-family:'Orbitron',monospace;font-size:2.2rem;font-weight:900;
+  color:var(--gold);letter-spacing:.28em;
+  text-shadow:0 0 30px var(--gold-glow),0 0 80px rgba(240,192,64,.2);
+  margin-bottom:4px;
+  /* glitch animation */
+  animation:glitch-title 8s ease-in-out infinite;
+}
+@keyframes glitch-title{
+  0%,92%,100%{text-shadow:0 0 30px var(--gold-glow),0 0 80px rgba(240,192,64,.2);transform:none;}
+  93%{transform:translate(-2px,0);text-shadow:-2px 0 var(--cyan),2px 0 var(--red);}
+  94%{transform:translate(2px,0);text-shadow:2px 0 var(--cyan),-2px 0 var(--red);}
+  95%{transform:none;text-shadow:0 0 30px var(--gold-glow);}
+  96%{transform:translate(-1px,0);text-shadow:-1px 0 var(--cyan);}
+  97%{transform:none;text-shadow:0 0 30px var(--gold-glow),0 0 80px rgba(240,192,64,.2);}
+}
+
+.w-sub{
+  font-family:'Orbitron',monospace;font-size:.5rem;
+  letter-spacing:.22em;text-transform:uppercase;
+  color:var(--text2);margin-bottom:6px;
+}
+.w-bond{
+  font-size:.65rem;color:rgba(240,192,64,.38);
+  font-family:'Orbitron',monospace;letter-spacing:.12em;margin-bottom:28px;
+  animation:bond-fade 3s ease-in-out infinite;
+}
+@keyframes bond-fade{0%,100%{opacity:.38;}50%{opacity:.7;}}
+
+.starters{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;max-width:720px;width:100%;}
+@media(max-width:640px){.starters{grid-template-columns:1fr 1fr;}}
+.sc{
+  padding:12px;border:1px solid var(--border);
+  background:rgba(240,192,64,.02);
+  cursor:pointer;transition:all .22s;text-align:left;
+  position:relative;overflow:hidden;
+  clip-path:polygon(0 0,calc(100% - 8px) 0,100% 8px,100% 100%,8px 100%,0 calc(100% - 8px));
+}
+.sc::after{
+  content:'';position:absolute;inset:0;
+  background:linear-gradient(135deg,rgba(240,192,64,.06) 0%,transparent 50%);
+  opacity:0;transition:.22s;
+}
+.sc:hover{border-color:rgba(240,192,64,.35);transform:translateY(-2px);box-shadow:var(--glow-gold);}
+.sc:hover::after{opacity:1;}
+.sc-i{font-size:1rem;margin-bottom:5px;display:block;}
+.sc-t{font-size:.76rem;font-weight:600;color:var(--text);margin-bottom:2px;letter-spacing:.02em;}
+.sc-d{font-size:.66rem;color:var(--text2);line-height:1.4;}
+
+/* Messages */
+.msgs-wrap{max-width:var(--chat-max);margin:0 auto;width:100%;padding:18px 18px 8px;}
+.mb{margin-bottom:16px;animation:msg-in .2s ease;}
+@keyframes msg-in{from{opacity:0;transform:translateY(6px);}to{opacity:1;transform:translateY(0);}}
+.mb-meta{display:flex;align-items:center;gap:7px;margin-bottom:4px;font-size:.64rem;color:var(--text2);font-family:'Orbitron',monospace;letter-spacing:.06em;}
+.rav{width:20px;height:20px;display:flex;align-items:center;justify-content:center;font-size:.58rem;flex-shrink:0;}
+.rav.u{background:rgba(240,192,64,.1);border:1px solid rgba(240,192,64,.2);color:var(--gold);}
+.rav.b{background:linear-gradient(135deg,rgba(240,192,64,.15),rgba(0,229,255,.15));border:1px solid rgba(240,192,64,.18);color:var(--gold);}
+.tag{display:inline-flex;align-items:center;gap:3px;padding:1px 6px;background:rgba(0,229,255,.07);border:1px solid rgba(0,229,255,.18);font-size:.52rem;color:var(--cyan);font-family:'JetBrains Mono',monospace;margin-left:3px;letter-spacing:.04em;}
+.mc{padding:12px 15px;font-size:.84rem;line-height:1.78;white-space:pre-wrap;word-break:break-word;font-weight:400;}
+.mb.u .mc{
+  background:rgba(240,192,64,.04);
+  border:1px solid rgba(240,192,64,.1);
+  border-left:2px solid var(--gold3);
+  color:var(--text);
+}
+.mb.b .mc{
+  background:rgba(8,8,24,.96);
+  border:1px solid var(--border);
+  border-left:2px solid rgba(0,229,255,.35);
+  color:var(--text);
+}
+.fb{
+  display:inline-flex;align-items:center;gap:5px;
+  padding:3px 8px;background:rgba(240,192,64,.06);
+  border:1px solid var(--border);font-size:.65rem;color:var(--gold);
+  margin-bottom:6px;font-family:'JetBrains Mono',monospace;
+}
+.typing .mc{background:rgba(8,8,24,.96);border:1px solid var(--border);border-left:2px solid rgba(0,229,255,.35);}
+.dots{display:inline-flex;gap:4px;align-items:center;}
+.dots span{width:5px;height:5px;background:var(--gold);opacity:.3;animation:dp 1.4s infinite;}
+.dots span:nth-child(2){animation-delay:.2s;}
+.dots span:nth-child(3){animation-delay:.4s;}
+@keyframes dp{0%,80%,100%{transform:scale(1);opacity:.3;}40%{transform:scale(1.2);opacity:1;}}
+
+/* Research */
+.rp{padding:12px 14px;background:rgba(0,229,255,.04);border:1px solid rgba(0,229,255,.14);font-size:.73rem;line-height:1.9;}
+.rps{display:flex;align-items:center;gap:7px;padding:1px 0;}
+.rps.done{color:var(--gold);}
+.rps.cur{color:var(--text);font-weight:600;}
+.rps.wait{color:var(--text2);}
+
+/* ═══ INPUT AREA ═══ */
+.input-area{
+  flex-shrink:0;padding:9px 14px 12px;
+  background:rgba(1,1,4,.94);
+  border-top:1px solid var(--border);
+  backdrop-filter:blur(20px);
+}
+.input-wrap{
+  max-width:var(--chat-max);margin:0 auto;
+  background:rgba(8,8,24,.99);
+  border:1px solid var(--border2);
+  transition:border-color .2s,box-shadow .2s;
+  overflow:hidden;position:relative;
+  clip-path:polygon(0 0,calc(100% - 10px) 0,100% 10px,100% 100%,10px 100%,0 calc(100% - 10px));
+}
+.input-wrap:focus-within{border-color:rgba(240,192,64,.4);box-shadow:0 0 0 3px rgba(240,192,64,.06),var(--glow-gold);}
+.fstrip{display:none;padding:5px 12px;border-bottom:1px solid var(--border);gap:5px;align-items:center;flex-wrap:wrap;}
+.fstrip.has{display:flex;}
+.fp{display:flex;align-items:center;gap:4px;padding:2px 7px;background:var(--gold-dim);border:1px solid var(--border);font-size:.65rem;color:var(--gold);font-family:'JetBrains Mono',monospace;}
+.fp-r{border:none;background:transparent;color:var(--text2);cursor:pointer;font-size:.8rem;line-height:1;}
+.fp-r:hover{color:var(--red);}
+.ita{
+  width:100%;padding:11px 14px 4px;
+  background:transparent;border:none;outline:none;resize:none;
+  font-family:'Rajdhani',sans-serif;font-size:.9rem;color:var(--text);
+  line-height:1.55;min-height:42px;max-height:200px;
+  font-weight:400;
+}
+.ita::placeholder{color:rgba(232,234,240,.16);font-weight:300;}
+.ifoot{display:flex;align-items:center;padding:4px 10px 7px;gap:6px;}
+.ifb{
+  width:26px;height:26px;border:1px solid transparent;
+  background:transparent;cursor:pointer;
+  display:flex;align-items:center;justify-content:center;
+  color:var(--text2);font-size:.85rem;transition:all .15s;
+}
+.ifb:hover{background:var(--gold-dim);border-color:var(--border);color:var(--gold);}
+.ifb.on{color:var(--cyan);border-color:rgba(0,229,255,.3);animation:vp 1.5s infinite;}
+.sbtn{
+  width:28px;height:28px;border:1px solid rgba(240,192,64,.3);
+  background:var(--gold-dim);cursor:pointer;
+  display:flex;align-items:center;justify-content:center;
+  color:var(--gold);font-size:.85rem;transition:all .18s;flex-shrink:0;
+  clip-path:polygon(0 0,calc(100% - 4px) 0,100% 4px,100% 100%,4px 100%,0 calc(100% - 4px));
+}
+.sbtn:hover{background:var(--gold-mid);box-shadow:var(--glow-gold);}
+.sbtn:disabled{opacity:.3;cursor:not-allowed;}
+.sbtn svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:2.5;}
+.ihint{text-align:center;font-size:.57rem;color:rgba(240,192,64,.16);margin-top:4px;max-width:var(--chat-max);margin-left:auto;margin-right:auto;letter-spacing:.04em;font-family:'Orbitron',monospace;}
+
+/* ═══ SKILLS PANEL ═══ */
+.sp{flex:1;overflow-y:auto;padding:22px 26px;}
+.ph{font-family:'Orbitron',monospace;font-size:.85rem;font-weight:700;color:var(--gold);letter-spacing:.14em;margin-bottom:4px;}
+.psub{font-size:.78rem;color:var(--text2);margin-bottom:20px;line-height:1.6;font-weight:400;}
+.res-card{padding:15px;border:1px solid var(--border);background:rgba(240,192,64,.02);margin-bottom:18px;}
+.rc-lbl{font-family:'Orbitron',monospace;font-size:.45rem;letter-spacing:.14em;text-transform:uppercase;color:var(--text2);margin-bottom:7px;}
+.rc-in{width:100%;padding:8px 11px;border:1px solid var(--border2);background:rgba(240,192,64,.04);color:var(--text);font-family:'Rajdhani',sans-serif;font-size:.86rem;outline:none;margin-bottom:8px;transition:border-color .2s;}
+.rc-in:focus{border-color:rgba(240,192,64,.38);}
+.rc-row{display:flex;align-items:center;gap:8px;}
+.rc-sel{padding:7px 10px;border:1px solid var(--border2);background:rgba(8,8,24,.95);color:var(--text2);font-family:'Rajdhani',sans-serif;font-size:.76rem;outline:none;}
+.rc-btn{margin-left:auto;padding:7px 16px;background:var(--gold-dim);border:1px solid var(--border2);color:var(--gold);font-family:'Orbitron',monospace;font-size:.5rem;cursor:pointer;transition:all .15s;letter-spacing:.1em;text-transform:uppercase;}
+.rc-btn:hover{background:var(--gold-mid);}
+.rc-btn:disabled{opacity:.35;cursor:not-allowed;}
+.rc-prog{display:none;margin-top:9px;padding:9px 12px;background:rgba(0,229,255,.04);border:1px solid rgba(0,229,255,.12);font-size:.72rem;color:var(--text2);line-height:1.9;}
+.rc-prog.on{display:block;}
+.sgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:10px;}
+.scard{
+  padding:14px;border:1px solid var(--border);background:rgba(240,192,64,.02);
+  cursor:pointer;transition:all .2s;position:relative;overflow:hidden;
+  clip-path:polygon(0 0,calc(100% - 7px) 0,100% 7px,100% 100%,0 100%);
+}
+.scard::before{content:'';position:absolute;inset:0;background:linear-gradient(135deg,rgba(240,192,64,.05) 0%,transparent 50%);opacity:0;transition:.2s;}
+.scard:hover{border-color:rgba(240,192,64,.3);transform:translateY(-1px);}
+.scard:hover::before{opacity:1;}
+.sk-topic{font-size:.82rem;font-weight:600;color:var(--text);margin-bottom:3px;}
+.sk-meta{display:flex;align-items:center;gap:7px;font-size:.62rem;color:var(--text2);margin-bottom:7px;}
+.sk-used{padding:1px 5px;background:var(--gold-dim);color:var(--gold);border:1px solid var(--border);font-size:.58rem;}
+.sk-prev{font-size:.71rem;color:var(--text2);line-height:1.5;max-height:0;overflow:hidden;transition:max-height .3s;}
+.scard.open .sk-prev{max-height:200px;}
+.sk-acts{display:flex;gap:5px;margin-top:9px;}
+.sk-btn{padding:3px 9px;font-size:.62rem;border:1px solid var(--border2);background:transparent;color:var(--text2);cursor:pointer;transition:all .12s;font-family:'Orbitron',monospace;letter-spacing:.06em;font-size:.43rem;text-transform:uppercase;}
+.sk-btn:hover{background:var(--gold-dim);color:var(--gold);border-color:var(--gold);}
+.sk-empty{text-align:center;padding:40px 20px;font-family:'Orbitron',monospace;font-size:.6rem;color:rgba(240,192,64,.18);letter-spacing:.1em;}
+
+/* ═══ MEMORY PANEL ═══ */
+.mp{flex:1;overflow-y:auto;padding:22px 26px;}
+.mtabs{display:flex;gap:0;border-bottom:1px solid var(--border);margin-bottom:16px;}
+.mtb{padding:8px 13px;border-bottom:2px solid transparent;font-family:'Orbitron',monospace;font-size:.44rem;letter-spacing:.1em;color:var(--text2);cursor:pointer;transition:all .15s;background:none;border-top:none;border-left:none;border-right:none;text-transform:uppercase;}
+.mtb:hover{color:var(--gold);}
+.mtb.on{color:var(--gold);border-bottom-color:var(--gold);}
+.ms{display:none;}.ms.on{display:block;}
+.mcard{background:rgba(8,8,24,.95);border:1px solid var(--border);overflow:hidden;margin-bottom:10px;}
+.mc-hd{padding:8px 13px;border-bottom:1px solid var(--border);font-family:'Orbitron',monospace;font-size:.48rem;letter-spacing:.1em;color:var(--gold);display:flex;align-items:center;justify-content:space-between;text-transform:uppercase;}
+.mc-bd{padding:11px 13px;max-height:320px;overflow-y:auto;}
+.fi{font-size:.74rem;padding:5px 0;border-bottom:1px solid rgba(240,192,64,.06);color:var(--text2);line-height:1.5;}
+.fi:last-child{border:none;}
+.ti{display:flex;gap:8px;padding:6px 0;border-bottom:1px solid rgba(240,192,64,.06);align-items:flex-start;}
+.ti:last-child{border:none;}
+.td{width:5px;height:5px;flex-shrink:0;margin-top:5px;}
+.td.h{background:var(--red);}.td.m{background:var(--gold);}.td.l{background:rgba(240,192,64,.4);}
+.tt{font-size:.74rem;color:var(--text);}.tx{font-size:.62rem;color:var(--text2);margin-top:2px;}
+.ci2{padding:7px 0;border-bottom:1px solid rgba(240,192,64,.06);}
+.ci2:last-child{border:none;}
+.cn{font-size:.76rem;font-family:'Orbitron',monospace;color:var(--gold);letter-spacing:.05em;}
+.cm{font-size:.67rem;color:var(--text2);margin-top:2px;line-height:1.5;}
+.mbadge{font-size:.55rem;padding:1px 5px;border:1px solid var(--border2);color:var(--text2);}
+.mempty{text-align:center;padding:20px 0;font-family:'Orbitron',monospace;font-size:.55rem;color:rgba(240,192,64,.18);letter-spacing:.1em;}
+
+/* ═══ TERMINAL PANEL ═══ */
+.term-wrap{flex:1;display:flex;flex-direction:column;overflow:hidden;background:rgba(1,1,4,.98);}
+.term-out{flex:1;overflow-y:auto;padding:12px 15px;font-family:'JetBrains Mono',monospace;font-size:.77rem;line-height:1.75;}
+.tl{padding:0;animation:fadein .07s ease;}
+.tl.out{color:rgba(232,234,240,.82);}
+.tl.err{color:var(--red);}
+.tl.sys{color:var(--gold);opacity:.65;}
+.tl.echo{color:rgba(0,229,255,.55);}
+@keyframes fadein{from{opacity:0;}to{opacity:1;}}
+.t-ai{flex-shrink:0;display:flex;gap:5px;padding:5px 10px;border-top:1px solid rgba(240,192,64,.05);}
+.tai-btn{padding:3px 9px;border:1px solid var(--border);background:transparent;color:var(--text2);cursor:pointer;transition:all .12s;font-family:'JetBrains Mono',monospace;font-size:.63rem;}
+.tai-btn:hover{background:var(--gold-dim);color:var(--gold);border-color:var(--border2);}
+.t-inp-row{flex-shrink:0;display:flex;align-items:center;border-top:1px solid var(--border);background:rgba(5,5,16,.99);}
+.t-prompt{padding:9px 7px 9px 13px;color:var(--gold);font-family:'JetBrains Mono',monospace;font-size:.77rem;flex-shrink:0;}
+.t-in{flex:1;background:transparent;border:none;outline:none;font-family:'JetBrains Mono',monospace;font-size:.77rem;color:var(--text);padding:9px 6px;}
+.t-run{padding:8px 13px;border:none;border-left:1px solid var(--border);background:var(--gold-dim);color:var(--gold);font-family:'Orbitron',monospace;font-size:.45rem;cursor:pointer;letter-spacing:.1em;transition:all .15s;text-transform:uppercase;}
+.t-run:hover{background:var(--gold-mid);}
+
+/* ═══ MCP PANEL ═══ */
+.mcp-wrap{flex:1;overflow-y:auto;padding:22px 26px;}
+.mcp-stats{display:flex;gap:12px;padding:13px 16px;background:rgba(240,192,64,.03);border:1px solid var(--border);margin-bottom:18px;align-items:center;}
+.mss{text-align:center;}
+.mss-n{font-size:1.4rem;font-weight:700;color:var(--gold);font-family:'Orbitron',monospace;}
+.mss-l{font-size:.52rem;color:var(--text2);margin-top:1px;font-family:'Orbitron',monospace;letter-spacing:.06em;text-transform:uppercase;}
+.msd{width:1px;height:28px;background:var(--border);flex-shrink:0;}
+.msi{flex:1;font-size:.72rem;color:var(--text2);line-height:1.6;}
+.mcp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:9px;margin-bottom:20px;}
+.mcard{
+  padding:14px;border:1px solid var(--border);
+  background:rgba(240,192,64,.02);transition:all .2s;
+  position:relative;overflow:hidden;
+  clip-path:polygon(0 0,calc(100% - 7px) 0,100% 7px,100% 100%,0 100%);
+}
+.mcard::before{content:'';position:absolute;top:0;left:0;right:0;height:1px;background:linear-gradient(90deg,transparent,var(--gold-glow),transparent);opacity:0;transition:.2s;}
+.mcard:hover{border-color:rgba(240,192,64,.28);}
+.mcard:hover::before{opacity:1;}
+.mcard.live{border-color:rgba(0,255,136,.2);background:rgba(0,255,136,.02);}
+.mcard.live::before{background:linear-gradient(90deg,transparent,rgba(0,255,136,.35),transparent);opacity:1;}
+.mc-hd2{display:flex;align-items:flex-start;gap:9px;margin-bottom:9px;}
+.mc-ico{
+  width:32px;height:32px;flex-shrink:0;display:flex;align-items:center;justify-content:center;
+  font-size:.9rem;background:rgba(240,192,64,.07);border:1px solid var(--border2);
+  position:relative;clip-path:polygon(0 0,calc(100% - 4px) 0,100% 4px,100% 100%,0 100%);
+}
+.mc-ico.live{background:rgba(0,255,136,.08);border-color:rgba(0,255,136,.25);}
+.mc-pulse{
+  position:absolute;top:-3px;right:-3px;
+  width:7px;height:7px;background:var(--green);
+  box-shadow:0 0 7px rgba(0,255,136,.7);
+  animation:mpulse 2s ease-in-out infinite;
+}
+@keyframes mpulse{0%,100%{opacity:1;transform:scale(1);}50%{opacity:.5;transform:scale(.8);}}
+.mc-n{font-size:.8rem;font-weight:600;color:var(--text);margin-bottom:2px;}
+.mc-d{font-size:.67rem;color:var(--text2);line-height:1.4;}
+.mc-cat{margin-left:auto;font-size:.48rem;padding:1px 5px;background:var(--gold-dim);color:var(--gold);border:1px solid var(--border);white-space:nowrap;flex-shrink:0;font-family:'Orbitron',monospace;letter-spacing:.06em;text-transform:uppercase;}
+.mc-tools{font-size:.63rem;color:var(--text2);margin-bottom:9px;font-family:'JetBrains Mono',monospace;line-height:1.7;}
+.tch{display:inline-block;padding:1px 5px;margin:1px;background:rgba(0,229,255,.06);border:1px solid rgba(0,229,255,.14);color:var(--cyan);font-size:.58rem;}
+.mc-acts{display:flex;gap:5px;flex-wrap:wrap;}
+.mcbtn{padding:4px 10px;border:1px solid var(--border2);background:transparent;color:var(--text2);cursor:pointer;transition:all .12s;font-family:'Orbitron',monospace;font-size:.43rem;letter-spacing:.07em;text-transform:uppercase;}
+.mcbtn:hover{background:var(--gold-dim);border-color:var(--gold);color:var(--gold);}
+.mcbtn.p{background:var(--gold-dim);border-color:var(--border2);color:var(--gold);}
+.mcbtn.p:hover{background:var(--gold-mid);}
+.mcbtn.live2{border-color:rgba(0,255,136,.3);color:var(--green);background:rgba(0,255,136,.05);}
+.mcbtn.live2:hover{background:rgba(255,51,85,.08);border-color:rgba(255,51,85,.3);color:var(--red);}
+.mcbtn.d{border-color:rgba(255,51,85,.2);color:var(--red);}
+.mcbtn.d:hover{background:rgba(255,51,85,.08);}
+.mc-env{display:none;margin-top:9px;padding:9px;background:rgba(240,192,64,.04);border:1px solid var(--border);}
+.mc-env.show{display:block;}
+.mc-ek{font-size:.62rem;color:var(--gold);margin-bottom:3px;font-family:'JetBrains Mono',monospace;}
+.mc-ei{width:100%;padding:5px 8px;border:1px solid var(--border2);background:rgba(240,192,64,.04);color:var(--text);font-family:'JetBrains Mono',monospace;font-size:.7rem;outline:none;margin-bottom:5px;}
+.mc-ei:focus{border-color:rgba(240,192,64,.35);}
+.mcp-empty{text-align:center;padding:40px 20px;font-family:'Orbitron',monospace;font-size:.6rem;color:rgba(240,192,64,.18);letter-spacing:.1em;}
+
+/* ═══ SETTINGS ═══ */
+.set-wrap{flex:1;overflow-y:auto;padding:22px 26px;}
+.set-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;}
+@media(max-width:900px){.set-grid{grid-template-columns:1fr;}}
+.sc2{background:rgba(8,8,24,.96);border:1px solid var(--border);overflow:hidden;}
+.sc2-h{padding:10px 14px;border-bottom:1px solid var(--border);font-family:'Orbitron',monospace;font-size:.5rem;letter-spacing:.12em;color:var(--gold);text-transform:uppercase;}
+.sc2-b{padding:14px;}
+.sfl{margin-bottom:11px;}
+.sf-lbl{font-size:.68rem;color:var(--text2);margin-bottom:4px;font-weight:500;letter-spacing:.03em;}
+.sf-in{width:100%;padding:7px 10px;border:1px solid var(--border2);background:rgba(240,192,64,.04);color:var(--text);font-family:'Rajdhani',sans-serif;font-size:.82rem;outline:none;transition:border-color .2s;}
+.sf-in:focus{border-color:rgba(240,192,64,.38);}
+.sf-sel{width:100%;padding:7px 10px;border:1px solid var(--border2);background:rgba(8,8,24,.95);color:var(--text);font-family:'Rajdhani',sans-serif;font-size:.82rem;outline:none;}
+.sf-note{font-size:.65rem;color:var(--text2);margin-top:4px;line-height:1.55;}
+.sf-note code{background:var(--gold-dim);padding:1px 5px;color:var(--gold);font-family:'JetBrains Mono',monospace;}
+.sfb{padding:6px 13px;background:var(--gold-dim);border:1px solid var(--border2);color:var(--gold);font-family:'Orbitron',monospace;font-size:.48rem;cursor:pointer;transition:all .15s;letter-spacing:.1em;text-transform:uppercase;}
+.sfb:hover{background:var(--gold-mid);}
+.sfb.g{background:transparent;border-color:rgba(240,192,64,.15);color:var(--text2);margin-left:6px;}
+.sfb.g:hover{border-color:var(--gold);color:var(--gold);}
+.bond-bar{height:3px;background:rgba(240,192,64,.08);margin:7px 0;}
+.bond-fill{height:100%;background:linear-gradient(90deg,var(--gold3),var(--gold),var(--cyan2));transition:width .5s;}
+.lsstats{display:grid;grid-template-columns:1fr 1fr 1fr;gap:7px;margin-bottom:12px;}
+.lss{padding:9px;background:rgba(240,192,64,.04);border:1px solid var(--border);text-align:center;}
+.lss-n{font-size:1.3rem;font-weight:700;color:var(--gold);font-family:'Orbitron',monospace;}
+.lss-l{font-size:.55rem;color:var(--text2);margin-top:1px;letter-spacing:.04em;}
+.pi{padding:7px 9px;background:rgba(240,192,64,.03);border:1px solid var(--border);margin-bottom:4px;font-size:.72rem;}
+.pi-sc{font-size:.55rem;padding:1px 5px;background:var(--gold-dim);color:var(--gold);margin-right:5px;}
+.ic{padding:10px 12px;border:1px solid var(--border);background:rgba(240,192,64,.02);margin-bottom:6px;display:flex;align-items:flex-start;gap:8px;cursor:pointer;transition:all .15s;}
+.ic:hover{border-color:rgba(240,192,64,.2);background:var(--gold-dim);}
+.ic-n{font-size:.77rem;font-weight:500;color:var(--text);}
+.ic-d{font-size:.66rem;color:var(--text2);margin-top:1px;}
+.autop{display:none;margin-top:9px;padding:11px;background:rgba(240,192,64,.04);border:1px solid var(--border);}
+
+/* ═══ IMAGE MODAL ═══ */
+.imod{position:fixed;inset:0;z-index:200;background:rgba(0,0,0,.85);backdrop-filter:blur(10px);display:none;align-items:center;justify-content:center;}
+.imod.open{display:flex;}
+.ibox{
+  background:rgba(8,8,24,.99);border:1px solid var(--border2);
+  padding:20px;width:420px;max-width:94vw;
+  box-shadow:var(--shadow),var(--glow-gold);
+  clip-path:polygon(0 0,calc(100% - 12px) 0,100% 12px,100% 100%,12px 100%,0 calc(100% - 12px));
+}
+.i-title{font-family:'Orbitron',monospace;font-size:.7rem;color:var(--gold);letter-spacing:.14em;margin-bottom:12px;text-transform:uppercase;}
+.i-prev{width:100%;aspect-ratio:1;border:1px solid var(--border);display:flex;align-items:center;justify-content:center;margin-bottom:11px;overflow:hidden;background:rgba(240,192,64,.02);}
+.i-prev img{width:100%;height:100%;object-fit:cover;}
+.i-ph{font-family:'Orbitron',monospace;font-size:.55rem;color:rgba(240,192,64,.2);letter-spacing:.1em;}
+.ibtn{width:100%;padding:8px;background:var(--gold-dim);border:1px solid var(--border2);color:var(--gold);font-family:'Orbitron',monospace;font-size:.5rem;cursor:pointer;transition:all .15s;margin-top:5px;letter-spacing:.1em;text-transform:uppercase;}
+.ibtn:hover{background:var(--gold-mid);}
+.ibtn:disabled{opacity:.3;cursor:not-allowed;}
+
+/* ═══ MISC ═══ */
+.drop-ov{position:fixed;inset:0;z-index:500;background:rgba(0,0,0,.88);backdrop-filter:blur(6px);display:none;align-items:center;justify-content:center;font-family:'Orbitron',monospace;font-size:.9rem;color:var(--gold);letter-spacing:.2em;border:2px dashed rgba(240,192,64,.3);text-transform:uppercase;}
+.drop-ov.show{display:flex;}
+.vbar{position:fixed;bottom:76px;left:50%;transform:translateX(-50%) translateY(10px);z-index:50;padding:7px 16px;background:rgba(8,8,24,.97);border:1px solid rgba(0,229,255,.25);font-size:.7rem;color:var(--cyan);display:none;align-items:center;gap:7px;font-family:'Orbitron',monospace;letter-spacing:.06em;}
+.vbar.show{display:flex;transform:translateX(-50%) translateY(0);}
+.vb-d{width:5px;height:5px;background:var(--cyan);animation:dp .8s infinite;}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%) translateY(14px);z-index:999;padding:9px 17px;background:rgba(8,8,24,.99);border:1px solid var(--border2);color:var(--text);font-size:.75rem;box-shadow:var(--shadow),var(--glow-gold);opacity:0;transition:all .22s;pointer-events:none;white-space:nowrap;font-family:'Orbitron',monospace;letter-spacing:.06em;}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0);}
+.conn-st{font-size:.7rem;color:var(--text2);margin-top:7px;min-height:14px;}
+</style>
+</head>
+<body>
+
+<!-- CANVAS BACKGROUND (wormhole particle system) -->
+<canvas id="bg-canvas"></canvas>
+
+<!-- SCAN LINES -->
+<div class="scanlines"></div>
+
+<!-- EDGE ACCENTS -->
+<div class="edge-scan top"></div>
+<div class="edge-scan bot"></div>
+<div class="edge-scan left"></div>
+<div class="edge-scan right"></div>
+
+<!-- HUD CORNERS -->
+<div class="hud tl">
+  <div class="hud-line">IMPEX · v6.0 · MCP ACTIVE</div>
+  <div class="hud-line" id="rTime">SYS TIME —</div>
+  <div class="hud-line" id="hudStatus">STATUS: NOMINAL</div>
+</div>
+<div class="hud tr">
+  <div class="hud-line">MICHAEL HABER · EMPIRE OS</div>
+  <div class="hud-line">DISCIPLINE + ADAPTATION</div>
+  <div class="hud-line">= INEVITABILITY</div>
+</div>
+<div class="hud bl">
+  <div class="hud-line">NODE.JS · GROQ API · MCP PROTOCOL</div>
+</div>
+<div class="hud br">
+  <div class="hud-line" id="hudBond">BOND: INITIALIZING</div>
+  <div class="hud-line" id="hudMcp">MCP: 0 SERVERS</div>
+</div>
+
+<div id="app">
+
+  <!-- TOPBAR -->
+  <div class="topbar">
+    <button onclick="toggleRail()" style="width:26px;height:26px;border:none;background:transparent;cursor:pointer;color:var(--text2);font-size:1rem;flex-shrink:0;display:flex;align-items:center;justify-content:center;transition:color .15s;" onmouseover="this.style.color='var(--gold)'" onmouseout="this.style.color='var(--text2)'">☰</button>
+    <div class="logo">IMPEX</div>
+
+    <nav class="mnav" id="mnav">
+      <button class="mtab on" data-tab="chat"     onclick="goTab('chat',this)">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 2h12v9H2zM5 14l3-3 3 3"/></svg>CHAT
+      </button>
+      <button class="mtab" data-tab="skills"   onclick="goTab('skills',this)">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="5"/><path d="M8 3v5l3 3"/></svg>SKILLS
+      </button>
+      <button class="mtab" data-tab="memory"   onclick="goTab('memory',this)">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4h10v8H3zM6 4V2h4v2"/></svg>MEMORY
+      </button>
+      <button class="mtab" data-tab="terminal" onclick="goTab('terminal',this)">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="3,5 7,8 3,11"/><line x1="8" y1="11" x2="13" y2="11"/></svg>TERMINAL
+      </button>
+      <button class="mtab" data-tab="mcp"      onclick="goTab('mcp',this)">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><polygon points="8,1 14,4.5 14,11.5 8,15 2,11.5 2,4.5"/><circle cx="8" cy="8" r="1.5" fill="currentColor"/></svg>MCP
+      </button>
+      <button class="mtab" data-tab="settings" onclick="goTab('settings',this)">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="2.5"/><path d="M8 1v2M8 13v2M1 8h2M13 8h2M3 3l1.4 1.4M11.6 11.6L13 13M3 13l1.4-1.4M11.6 4.4L13 3"/></svg>SETTINGS
+      </button>
+    </nav>
+
+    <div class="tb-r">
+      <div class="mmode">
+        <button class="mmb on" id="mmAgent"   onclick="setMode('agent',this)">Agent</button>
+        <button class="mmb"    id="mmChat"    onclick="setMode('chat',this)">Chat</button>
+        <button class="mmb"    id="mmAnalyze" onclick="setMode('analyze',this)">Analyze</button>
+      </div>
+      <div class="mpill-wrap">
+        <button class="mpill" id="mBtn" onclick="toggleMDD()">
+          <span class="mdot"></span>
+          <span id="mLabel">AUTO</span>
+          <span style="font-size:.5rem;opacity:.5;margin-left:2px">▾</span>
+        </button>
+        <div class="mdd" id="mDD">
+          <div class="mdi on" onclick="pickModel('smart','AUTO',this)"><div><div class="mdi-n">Auto</div><div class="mdi-d">Best for task</div></div><div class="mdi-t">default</div></div>
+          <div class="mdi"    onclick="pickModel('smart','70B',this)"><div><div class="mdi-n">70B Smart</div><div class="mdi-d">llama-3.3-70b</div></div><div class="mdi-t">smart</div></div>
+          <div class="mdi"    onclick="pickModel('best','FRONTIER',this)"><div><div class="mdi-n">Frontier</div><div class="mdi-d">gpt-oss-120b</div></div><div class="mdi-t">best</div></div>
+          <div class="mdi"    onclick="pickModel('fast','FAST',this)"><div><div class="mdi-n">Fast</div><div class="mdi-d">llama-3.1-8b</div></div><div class="mdi-t">fast</div></div>
+        </div>
+      </div>
+      <button class="vbtn" id="vBtn" onclick="toggleVoice()" title="Voice mode">🎙</button>
+      <div class="schip" onclick="goTab('settings',document.querySelector('[data-tab=settings]'))" id="sChip">
+        <span class="sdot" id="aDot"></span>
+        <span id="aText">—</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- BODY -->
+  <div class="bwrap">
+
+    <!-- RAIL -->
+    <aside class="rail" id="rail">
+      <div class="rail-top">
+        <div class="rail-logo">IMPEX</div>
+        <button class="rib" onclick="goTab('settings',document.querySelector('[data-tab=settings]'))">⚙</button>
+      </div>
+      <button class="new-chat" onclick="newChat()">New Session</button>
+      <div class="rlabel">Sessions</div>
+      <div class="convlist" id="convList"><div class="cempty">No sessions yet</div></div>
+      <div class="rail-foot">
+        <div class="upill">
+          <div class="uav">M</div>
+          <div>
+            <div class="uname">Michael</div>
+            <div class="ubond" id="bondBadge">FORMAL</div>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- MAIN -->
+    <main class="main">
+
+      <!-- CHAT -->
+      <div class="tabp on" id="tp-chat">
+        <div class="chat-scroll" id="chatScroll">
+          <div class="welcome" id="welcome">
+            <!-- Animated sigil -->
+            <div class="sigil">
+              <svg class="sigil-svg" viewBox="0 0 100 100">
+                <circle cx="50" cy="50" r="46" fill="none" stroke="rgba(240,192,64,.2)" stroke-width="1"/>
+                <circle cx="50" cy="50" r="38" fill="none" stroke="rgba(240,192,64,.1)" stroke-width=".5" stroke-dasharray="4 3"/>
+                <polygon points="50,8 88,30 88,70 50,92 12,70 12,30" fill="none" stroke="rgba(240,192,64,.15)" stroke-width=".8"/>
+                <circle cx="50" cy="8" r="2.5" fill="rgba(240,192,64,.6)"/>
+                <circle cx="88" cy="30" r="2.5" fill="rgba(240,192,64,.6)"/>
+                <circle cx="88" cy="70" r="2.5" fill="rgba(240,192,64,.6)"/>
+                <circle cx="50" cy="92" r="2.5" fill="rgba(240,192,64,.6)"/>
+                <circle cx="12" cy="70" r="2.5" fill="rgba(240,192,64,.6)"/>
+                <circle cx="12" cy="30" r="2.5" fill="rgba(240,192,64,.6)"/>
+              </svg>
+              <div class="sigil-inner">
+                <svg viewBox="0 0 60 60" width="100%" height="100%">
+                  <polygon points="30,2 54,16 54,44 30,58 6,44 6,16" fill="none" stroke="rgba(0,229,255,.25)" stroke-width=".8"/>
+                  <circle cx="30" cy="2"  r="1.5" fill="rgba(0,229,255,.5)"/>
+                  <circle cx="54" cy="16" r="1.5" fill="rgba(0,229,255,.5)"/>
+                  <circle cx="54" cy="44" r="1.5" fill="rgba(0,229,255,.5)"/>
+                  <circle cx="30" cy="58" r="1.5" fill="rgba(0,229,255,.5)"/>
+                  <circle cx="6"  cy="44" r="1.5" fill="rgba(0,229,255,.5)"/>
+                  <circle cx="6"  cy="16" r="1.5" fill="rgba(0,229,255,.5)"/>
+                </svg>
+              </div>
+              <div class="sigil-core"></div>
+            </div>
+
+            <div class="w-title">IMPEX</div>
+            <div class="w-sub">Intelligent Model for Process EXecution</div>
+            <div class="w-bond" id="wBond">INITIALIZING BOND...</div>
+
+            <div class="starters">
+              <div class="sc" onclick="doStarter('Research the best marketing techniques according to Steve Jobs and save to memory')"><span class="sc-i">🔬</span><div class="sc-t">Deep Research</div><div class="sc-d">Multi-angle research saved to skill memory</div></div>
+              <div class="sc" onclick="doStarter('Build a SaaS landing page for Core CRM with pricing and demo section')"><span class="sc-i">🌐</span><div class="sc-t">Build Website</div><div class="sc-d">Full HTML, SaaS pages, dashboards</div></div>
+              <div class="sc" onclick="doStarter('What is my daily brief? Check tasks and priorities')"><span class="sc-i">📋</span><div class="sc-t">Daily Brief</div><div class="sc-d">Tasks, priorities, focus for today</div></div>
+              <div class="sc" onclick="doStarter('Analyze this business idea: ')"><span class="sc-i">💡</span><div class="sc-t">Analyze Idea</div><div class="sc-d">FLERDS 2.0 + Haber Decision Rule</div></div>
+              <div class="sc" onclick="openImgModal()"><span class="sc-i">🎨</span><div class="sc-t">Generate Image</div><div class="sc-d">Free AI images — flux, turbo, anime</div></div>
+              <div class="sc" onclick="doStarter('write a LinkedIn post for Core CRM about ')"><span class="sc-i">🤖</span><div class="sc-t">Auto-Post</div><div class="sc-d">Draft and publish to LinkedIn, Twitter</div></div>
+            </div>
+          </div>
+          <div class="msgs-wrap" id="msgsWrap" style="display:none"></div>
+        </div>
+
+        <div class="input-area">
+          <div class="input-wrap" id="iWrap" ondragover="onDragOver(event)" ondragleave="onDragLeave()" ondrop="onDrop(event)">
+            <div class="fstrip" id="fstrip"></div>
+            <textarea id="ta" class="ita" placeholder="Command IMPEX..." rows="1" onkeydown="onKey(event)" oninput="grow(this)"></textarea>
+            <div class="ifoot">
+              <input type="file" id="fileIn" multiple style="display:none" onchange="handleFiles(this.files)">
+              <button class="ifb" onclick="document.getElementById('fileIn').click()" title="Attach files">📎</button>
+              <button class="ifb" id="iVBtn" onclick="doOneShot()" title="Voice input">🎤</button>
+              <span style="font-size:.58rem;color:rgba(240,192,64,.18);margin-left:auto;font-family:'JetBrains Mono',monospace;" id="cHint"></span>
+              <button class="sbtn" id="sendBtn" onclick="send()">
+                <svg viewBox="0 0 24 24"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+              </button>
+            </div>
+          </div>
+          <div class="ihint">FULL TERMINAL PARITY · BUILD · SEARCH · CODE · CONTROL · AUTOMATE · RESEARCH · MCP</div>
+        </div>
+      </div><!-- /chat -->
+
+      <!-- SKILLS -->
+      <div class="tabp" id="tp-skills">
+        <div class="sp">
+          <div class="ph">✦ SKILL MEMORY</div>
+          <div class="psub">IMPEX permanently stores research and injects relevant knowledge into every response — exactly like Claude Projects. The more you research, the smarter every future conversation becomes.</div>
+          <div class="res-card">
+            <div class="rc-lbl">New Research Query</div>
+            <input id="rcIn" class="rc-in" placeholder="e.g. best SaaS pricing strategies" onkeydown="if(event.key==='Enter')runResearchPanel()">
+            <div class="rc-row">
+              <select id="rcDepth" class="rc-sel">
+                <option value="quick">Quick (2 angles)</option>
+                <option value="thorough" selected>Thorough (3 angles)</option>
+                <option value="deep">Deep (5 angles)</option>
+              </select>
+              <label style="font-size:.72rem;color:var(--text2);display:flex;align-items:center;gap:5px;"><input type="checkbox" id="rcSave" checked> Save to memory</label>
+              <button id="rcBtn" class="rc-btn" onclick="runResearchPanel()">Research →</button>
+            </div>
+            <div class="rc-prog" id="rcProg"></div>
+          </div>
+          <div style="font-family:'Orbitron',monospace;font-size:.45rem;letter-spacing:.15em;color:rgba(240,192,64,.35);margin-bottom:11px;text-transform:uppercase;">Stored Skills</div>
+          <div class="sgrid" id="skillGrid"><div class="sk-empty">No skills yet — research something to begin.</div></div>
+        </div>
+      </div>
+
+      <!-- MEMORY -->
+      <div class="tabp" id="tp-memory">
+        <div class="mp">
+          <div class="ph">🧠 MEMORY</div>
+          <div class="psub" style="margin-bottom:15px;">All facts, tasks, contacts, and skills IMPEX knows about you. Persists permanently across all sessions.</div>
+          <div class="mtabs">
+            <button class="mtb on" data-mtab="facts"    onclick="mTab('facts',this)">Facts</button>
+            <button class="mtb"    data-mtab="tasks"    onclick="mTab('tasks',this)">Tasks</button>
+            <button class="mtb"    data-mtab="contacts" onclick="mTab('contacts',this)">Contacts</button>
+            <button class="mtb"    data-mtab="skills2"  onclick="mTab('skills2',this)">Skills</button>
+          </div>
+          <div id="ms-facts"    class="ms on"><div class="mcard"><div class="mc-hd">Facts <span class="mbadge" id="mfc">0</span></div><div class="mc-bd" id="mb-facts"><div class="mempty">Loading...</div></div></div></div>
+          <div id="ms-tasks"    class="ms"><div class="mcard"><div class="mc-hd">Tasks <span class="mbadge" id="mtc">0</span></div><div class="mc-bd" id="mb-tasks"><div class="mempty">Loading...</div></div></div></div>
+          <div id="ms-contacts" class="ms"><div class="mcard"><div class="mc-hd">Contacts <span class="mbadge" id="mcc">0</span></div><div class="mc-bd" id="mb-contacts"><div class="mempty">Loading...</div></div></div></div>
+          <div id="ms-skills2"  class="ms"><div class="mcard"><div class="mc-hd">Skills <span class="mbadge" id="msc">0</span></div><div class="mc-bd" id="mb-skills2"><div class="mempty">Loading...</div></div></div></div>
+        </div>
+      </div>
+
+      <!-- TERMINAL -->
+      <div class="tabp" id="tp-terminal">
+        <div class="term-wrap">
+          <div class="term-out" id="termOut">
+            <div class="tl sys">IMPEX TERMINAL — Full Windows command access via API server</div>
+            <div class="tl sys">Commands: any shell command · "ask impex: &lt;question&gt;" for AI assist</div>
+            <div class="tl sys">MCP: "mcp status" · "mcp list" · "mcp add filesystem" · "mcp connect filesystem"</div>
+            <div class="tl sys">─────────────────────────────────────────────────────</div>
+          </div>
+          <div class="t-ai">
+            <button class="tai-btn" onclick="termAsk('dir')">dir</button>
+            <button class="tai-btn" onclick="termAsk('systeminfo | findstr /B /C:\"OS Name\" /C:\"Total Physical Memory\"')">sysinfo</button>
+            <button class="tai-btn" onclick="termAsk('tasklist /FO TABLE | sort')">processes</button>
+            <button class="tai-btn" onclick="termAsk('netstat -an | findstr LISTEN')">ports</button>
+            <button class="tai-btn" onclick="termAsk('ipconfig /all')">network</button>
+            <button class="tai-btn" onclick="termAsk('wmic logicaldisk get name,freespace,size')">disk</button>
+            <button class="tai-btn" onclick="termAsk('mcp status')">mcp</button>
+            <button class="tai-btn" onclick="termAsk('mcp list')">mcp list</button>
+            <button class="tai-btn" onclick="termClearOut()">clear</button>
+          </div>
+          <div class="t-inp-row">
+            <span class="t-prompt">C:\&gt;</span>
+            <input id="termIn" class="t-in" placeholder="command... (or 'ask impex: your question')" onkeydown="termKey(event)">
+            <button class="t-run" onclick="termRun()">RUN</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- MCP -->
+      <div class="tabp" id="tp-mcp">
+        <div class="mcp-wrap">
+          <div class="ph">⬡ MCP SERVERS</div>
+          <div class="psub">Model Context Protocol — the same connectivity Claude uses. Connect IMPEX to file systems, GitHub, databases, browsers, Slack, Stripe, and 15+ servers. Once connected, IMPEX calls these tools automatically when you ask.</div>
+          <div class="mcp-stats" id="mcpStats">
+            <div class="mss"><div class="mss-n" id="mcpConnected">0</div><div class="mss-l">Connected</div></div>
+            <div class="msd"></div>
+            <div class="mss"><div class="mss-n" id="mcpTools">0</div><div class="mss-l">Tools</div></div>
+            <div class="msd"></div>
+            <div class="mss"><div class="mss-n" id="mcpConfigured">0</div><div class="mss-l">Configured</div></div>
+            <div class="msd"></div>
+            <div class="msi" id="mcpMsg">Click <strong>+ Add</strong> on any free server below to get started. No API key required for filesystem, desktop-commander, fetch, git, sqlite, time.</div>
+          </div>
+          <div style="font-family:'Orbitron',monospace;font-size:.44rem;letter-spacing:.16em;color:rgba(240,192,64,.32);margin-bottom:12px;text-transform:uppercase;">Available Servers</div>
+          <div class="mcp-grid" id="mcpGrid"><div class="mcp-empty">Loading registry...</div></div>
+        </div>
+      </div>
+
+      <!-- SETTINGS -->
+      <div class="tabp" id="tp-settings">
+        <div class="set-wrap">
+          <div class="ph">⚙ SETTINGS</div>
+          <div class="psub">Configure connection, models, integrations, and view bond + learning data.</div>
+          <div class="set-grid">
+
+            <div class="sc2">
+              <div class="sc2-h">API Connection</div>
+              <div class="sc2-b">
+                <div class="sfl"><div class="sf-lbl">API URL</div><input id="sf-url" class="sf-in" placeholder="http://localhost:4242"></div>
+                <div class="sfl"><div class="sf-lbl">API Key</div><input id="sf-key" class="sf-in" type="password" placeholder="impex_xxxxxxxxxxxxxxxx"></div>
+                <button class="sfb" onclick="saveConn()">Save</button>
+                <button class="sfb g" onclick="testConn()">Test</button>
+                <div class="sf-note" style="margin-top:8px">Run <code>node impex-api-server.js</code> · Key printed on startup</div>
+                <div class="conn-st" id="connSt"></div>
+              </div>
+            </div>
+
+            <div class="sc2">
+              <div class="sc2-h">Custom Models</div>
+              <div class="sc2-b">
+                <div class="sfl"><div class="sf-lbl">API URL</div><input id="cm-url" class="sf-in" placeholder="https://api.x.ai/v1"></div>
+                <div class="sfl"><div class="sf-lbl">Model ID</div><input id="cm-id"  class="sf-in" placeholder="xai/grok-3"></div>
+                <div class="sfl"><div class="sf-lbl">API Key</div><input id="cm-key" class="sf-in" type="password" placeholder="xai-..."></div>
+                <button class="sfb" onclick="addModel()">Add Model</button>
+                <div class="sf-note" style="margin-top:7px">Grok, GPT-4o, Gemini, Claude API, Ollama, LM Studio</div>
+                <div id="modelSt" style="font-size:.7rem;color:var(--gold);margin-top:5px;"></div>
+              </div>
+            </div>
+
+            <div class="sc2">
+              <div class="sc2-h">Relationship Bond</div>
+              <div class="sc2-b">
+                <div style="display:flex;justify-content:space-between;margin-bottom:4px;">
+                  <span style="font-family:'Orbitron',monospace;font-size:.6rem;color:var(--gold);">Bond Level</span>
+                  <span style="font-size:.65rem;color:var(--text2);" id="bondPct">0/100</span>
+                </div>
+                <div class="bond-bar"><div class="bond-fill" id="bondFill" style="width:0%"></div></div>
+                <div style="font-size:.68rem;color:var(--text2);margin-top:5px;" id="bondStyle">—</div>
+                <div style="font-size:.72rem;color:var(--text2);margin-top:11px;line-height:1.8;" id="bondDetails">Say "relationship" in terminal to view bond data.</div>
+                <button class="sfb" style="width:100%;margin-top:10px;" onclick="loadBond()">↺ Refresh</button>
+              </div>
+            </div>
+
+            <div class="sc2">
+              <div class="sc2-h">Self-Learning</div>
+              <div class="sc2-b">
+                <div id="learnSt"><div style="font-size:.72rem;color:var(--text2);">Loading...</div></div>
+                <button class="sfb" style="width:100%;margin-top:9px;" onclick="loadLearn()">↺ Refresh</button>
+              </div>
+            </div>
+
+            <div class="sc2" style="grid-column:1/-1">
+              <div class="sc2-h">Integrations & Automation</div>
+              <div class="sc2-b" style="display:grid;grid-template-columns:1fr 1fr;gap:7px;">
+                <div class="ic" onclick="doStarter('write a LinkedIn post for Core CRM about ')"><div class="ic-n">💼 LinkedIn Post</div><div class="ic-d">AI drafts, Playwright publishes</div></div>
+                <div class="ic" onclick="doStarter('send outreach email to ')"><div class="ic-n">📧 Gmail Outreach</div><div class="ic-d">AI writes personalized emails</div></div>
+                <div class="ic" onclick="doStarter('show all cron jobs')"><div class="ic-n">⏰ Scheduled Tasks</div><div class="ic-d">Say "every morning do X"</div></div>
+                <div class="ic" onclick="setupWebhook()"><div class="ic-n">🔗 Webhook</div><div class="ic-d">POST trigger → AI task</div></div>
+              </div>
+              <div class="autop" id="automPanel">
+                <div id="automTitle" style="font-family:'Orbitron',monospace;font-size:.52rem;color:var(--gold);margin-bottom:8px;letter-spacing:.1em;text-transform:uppercase;">Credentials</div>
+                <div class="sfl"><div class="sf-lbl">Email</div><input id="autom-email" class="sf-in" placeholder="your@email.com"></div>
+                <div class="sfl"><div class="sf-lbl">Password</div><input id="autom-pass" class="sf-in" type="password"></div>
+                <button class="sfb" onclick="saveAutomCreds()">Save</button>
+                <button class="sfb g" onclick="closeAutomPanel()">Cancel</button>
+              </div>
+              <div id="integList" style="padding:0 14px 14px;"></div>
+            </div>
+
+          </div>
+        </div>
+      </div>
+
+    </main>
+  </div>
+</div>
+
+<!-- IMAGE MODAL -->
+<div class="imod" id="imgModal" onclick="if(event.target===this)closeImgModal()">
+  <div class="ibox">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:11px;">
+      <div class="i-title">✦ Generate Image</div>
+      <button onclick="closeImgModal()" style="border:none;background:transparent;color:var(--text2);font-size:1.1rem;cursor:pointer;">×</button>
+    </div>
+    <div class="i-prev" id="imgPrev"><div class="i-ph">✦ IMAGE MANIFESTS HERE</div></div>
+    <div style="margin-bottom:7px"><textarea id="imgPrompt" class="sf-in" placeholder="Describe the image..." style="resize:none;height:56px;width:100%;font-size:.84rem;"></textarea></div>
+    <div style="display:flex;gap:7px;margin-bottom:6px;">
+      <select id="imgModel" class="sf-sel" style="flex:1;"><option value="flux">Flux (best)</option><option value="turbo">Turbo (fast)</option><option value="flux-realism">Realism</option><option value="flux-anime">Anime</option><option value="flux-3d">3D</option></select>
+      <select id="imgSize"  class="sf-sel" style="flex:1;"><option value="1024">1024×1024</option><option value="896">896×896</option><option value="768">768×768</option></select>
+    </div>
+    <div style="font-size:.6rem;color:rgba(240,192,64,.25);margin-bottom:7px;font-family:'Orbitron',monospace;letter-spacing:.06em;">1/15s ANONYMOUS · <a href="https://auth.pollinations.ai" target="_blank" style="color:var(--gold);">GET TOKEN</a> → 1/5s</div>
+    <button class="ibtn" id="imgBtn" onclick="genImage()">Generate →</button>
+    <div id="imgSt" style="font-size:.66rem;color:var(--text2);margin-top:6px;min-height:14px;font-family:'Orbitron',monospace;letter-spacing:.04em;"></div>
+  </div>
+</div>
+
+<div class="drop-ov" id="dropOv">▸ DROP FILES TO SEND TO IMPEX ◂</div>
+<div class="vbar" id="vBar"><div class="vb-d"></div><span id="vBarTxt">LISTENING...</span><button onclick="stopVoice()" style="border:none;background:transparent;color:var(--cyan);cursor:pointer;font-size:.62rem;margin-left:8px;font-family:'Orbitron',monospace;">STOP</button></div>
+<div class="toast" id="toast"></div>
+
+<script>
+// ══════════════════════════════════════
+// CANVAS — WORMHOLE PARTICLE SYSTEM
+// ══════════════════════════════════════
+(()=>{
+  const c = document.getElementById('bg-canvas');
+  if(!c) return;
+  const ctx = c.getContext('2d');
+  let W,H,cx,cy,particles=[],frame=0;
+
+  function resize(){
+    W=c.width=window.innerWidth;
+    H=c.height=window.innerHeight;
+    cx=W/2; cy=H/2;
+  }
+  resize();
+  window.addEventListener('resize',resize);
+
+  // Particle types: wormhole stream, ambient drift, spark
+  class Particle {
+    constructor(){this.reset(true);}
+    reset(init=false){
+      // Start near center, drift outward
+      const a = Math.random()*Math.PI*2;
+      const r = init ? Math.random()*Math.max(W,H)*.5 : Math.random()*30+2;
+      this.x  = cx + Math.cos(a)*r;
+      this.y  = cy + Math.sin(a)*r;
+      this.vx = Math.cos(a)*(Math.random()*.8+.2);
+      this.vy = Math.sin(a)*(Math.random()*.8+.2);
+      this.life = 1;
+      this.decay= Math.random()*.004+.002;
+      this.size = Math.random()*1.5+.3;
+      // Colors: gold, cyan, white
+      const t = Math.random();
+      this.color = t<.55 ? `rgba(240,192,64,` : t<.8 ? `rgba(0,229,255,` : `rgba(255,255,255,`;
+      this.trail = [];
+      this.speed = Math.random()*2+.5;
+      this.angle = a;
+      this.spin  = (Math.random()-.5)*.02;
+    }
+    update(){
+      // Wormhole gravity pulls from edges back toward center
+      const dx=cx-this.x, dy=cy-this.y;
+      const dist=Math.sqrt(dx*dx+dy*dy)||1;
+      const gravity = dist > 200 ? .015 : -.008; // pull or push
+      this.vx += (dx/dist)*gravity;
+      this.vy += (dy/dist)*gravity;
+      this.angle += this.spin;
+      this.vx += Math.cos(this.angle)*.04;
+      this.vy += Math.sin(this.angle)*.04;
+      // Speed cap
+      const spd=Math.sqrt(this.vx*this.vx+this.vy*this.vy);
+      if(spd>3){this.vx=(this.vx/spd)*3;this.vy=(this.vy/spd)*3;}
+      this.trail.push({x:this.x,y:this.y});
+      if(this.trail.length>8) this.trail.shift();
+      this.x+=this.vx; this.y+=this.vy;
+      this.life-=this.decay;
+      if(this.life<=0||this.x<-50||this.x>W+50||this.y<-50||this.y>H+50) this.reset();
+    }
+    draw(){
+      const a=Math.max(0,this.life)*.6;
+      // Trail
+      if(this.trail.length>1){
+        ctx.beginPath();
+        ctx.moveTo(this.trail[0].x,this.trail[0].y);
+        for(let i=1;i<this.trail.length;i++) ctx.lineTo(this.trail[i].x,this.trail[i].y);
+        ctx.strokeStyle=this.color+a*.25+')';
+        ctx.lineWidth=this.size*.4;
+        ctx.stroke();
+      }
+      // Dot
+      ctx.beginPath();
+      ctx.arc(this.x,this.y,this.size,0,Math.PI*2);
+      ctx.fillStyle=this.color+a+')';
+      ctx.fill();
+    }
+  }
+
+  // Create particles
+  const N = Math.min(220, Math.floor(W*H/6000));
+  for(let i=0;i<N;i++) particles.push(new Particle());
+
+  // Central vortex ring
+  function drawVortex(){
+    const time = frame*.008;
+    for(let ring=0;ring<4;ring++){
+      const r = 60+ring*55;
+      const alpha = .04-ring*.008;
+      ctx.beginPath();
+      ctx.ellipse(cx,cy,r,r*.25,time+ring*.4,0,Math.PI*2);
+      ctx.strokeStyle=ring%2===0?`rgba(240,192,64,${alpha})`:`rgba(0,229,255,${alpha*.7})`;
+      ctx.lineWidth=.8;
+      ctx.stroke();
+    }
+    // Core glow
+    const grad=ctx.createRadialGradient(cx,cy,0,cx,cy,80);
+    grad.addColorStop(0,'rgba(240,192,64,.06)');
+    grad.addColorStop(.4,'rgba(0,229,255,.02)');
+    grad.addColorStop(1,'transparent');
+    ctx.fillStyle=grad;
+    ctx.fillRect(0,0,W,H);
+  }
+
+  function loop(){
+    frame++;
+    ctx.clearRect(0,0,W,H);
+    // Deep background
+    ctx.fillStyle='rgba(1,1,4,.94)';
+    ctx.fillRect(0,0,W,H);
+    drawVortex();
+    particles.forEach(p=>{p.update();p.draw();});
+    requestAnimationFrame(loop);
+  }
+  loop();
+})();
+
+// ══════════════════════════════════════
+// STATE
+// ══════════════════════════════════════
+let API   = (localStorage.getItem('impex_url') || 'http://localhost:4242').replace(/\/+$/,'');
+let KEY   = localStorage.getItem('impex_key') || '';
+let MODEL = 'smart';
+let MODE  = 'agent';
+let HIST  = [];
+let CONV_ID = null;
+let BUSY  = false;
+let RAIL_ON = true;
+let VA    = false;
+let _rec  = null;
+let _speak= false;
+let _imgRL= 0;
+let _autP = '';
+let _attachedFiles = [];
+
+const H   = () => ({'Content-Type':'application/json',...(KEY?{'X-API-Key':KEY}:{})});
+const esc = s => String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+const delay = ms => new Promise(r=>setTimeout(r,ms));
+async function apiFetch(path, opts={}){
+  const r = await fetch(API + path, opts);
+  const txt = await r.text();
+  let d = {};
+  try { d = txt ? JSON.parse(txt) : {}; } catch { d = { error: txt || ('HTTP ' + r.status) }; }
+  if (!r.ok) throw new Error(d?.error || ('HTTP ' + r.status + (r.statusText ? ' ' + r.statusText : '')));
+  return d;
+}
+
+// ══════════════════════════════════════
+// INIT
+// ══════════════════════════════════════
+document.addEventListener('DOMContentLoaded',()=>{
+  document.getElementById('sf-url').value = API;
+  document.getElementById('sf-key').value = KEY;
+  tickClock(); setInterval(tickClock,10000);
+  pingApi();   setInterval(pingApi,25000);
+  loadConvList();
+  loadBondBadge();
+  document.getElementById('ta').focus();
+  if(!KEY) setTimeout(()=>toast('NO API KEY — GO TO SETTINGS TAB',4500),1800);
+});
+
+function tickClock(){
+  const n=new Date();
+  const ts = n.toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'})+' · '+n.toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit'});
+  const el=document.getElementById('rTime');
+  if(el) el.textContent=ts;
+}
+
+// ══════════════════════════════════════
+// NAV
+// ══════════════════════════════════════
+function goTab(id,btn){
+  document.querySelectorAll('.tabp').forEach(p=>p.classList.remove('on'));
+  document.querySelectorAll('.mtab').forEach(b=>b.classList.remove('on'));
+  document.getElementById('tp-'+id)?.classList.add('on');
+  document.querySelector(`[data-tab="${id}"]`)?.classList.add('on');
+  if(id==='skills')   loadSkills();
+  if(id==='memory')   loadMemory();
+  if(id==='mcp')      loadMcpPanel();
+  if(id==='settings'){loadLearn();loadBond();loadIntegrations();}
+  if(id==='terminal') document.getElementById('termIn').focus();
+  if(id==='chat')     document.getElementById('ta').focus();
+}
+function toggleRail(){
+  RAIL_ON=!RAIL_ON;
+  document.getElementById('rail').classList.toggle('off',!RAIL_ON);
+}
+
+// ══════════════════════════════════════
+// MODEL / MODE
+// ══════════════════════════════════════
+function toggleMDD(){document.getElementById('mDD').classList.toggle('open');}
+function pickModel(v,l,el){
+  MODEL=v;document.getElementById('mLabel').textContent=l;
+  document.getElementById('mDD').classList.remove('open');
+  document.querySelectorAll('.mdi').forEach(i=>i.classList.remove('on'));
+  if(el) el.classList.add('on');
+}
+document.addEventListener('click',e=>{if(!e.target.closest('.mpill-wrap'))document.getElementById('mDD').classList.remove('open');});
+function setMode(m){
+  MODE=m;
+  ['Agent','Chat','Analyze'].forEach(x=>{
+    const b=document.getElementById('mm'+x);
+    if(!b)return;
+    const on=m===x.toLowerCase();
+    b.classList.toggle('on',on);
+  });
+  document.getElementById('ta').placeholder={agent:'Command IMPEX...',chat:'Talk to IMPEX...',analyze:'Describe your idea...'}[m]||'Command IMPEX...';
+}
+
+// ══════════════════════════════════════
+// FILE HANDLING
+// ══════════════════════════════════════
+async function handleFiles(files){
+  if(!files||!files.length) return;
+  const strip=document.getElementById('fstrip');
+  for(const file of Array.from(files)){
+    if(file.size>12*1024*1024){toast('File too large (max 12MB): '+file.name);continue;}
+    try{
+      let content='';
+      if(file.type.startsWith('image/')){
+        content=await fileToBase64(file);
+        _attachedFiles.push({name:file.name,content,type:'image',mime:file.type});
+      }else{
+        content=await readText(file);
+        _attachedFiles.push({name:file.name,content:content.substring(0,10000),type:'text',mime:file.type||'text/plain'});
+      }
+      const fp=document.createElement('div');
+      fp.className='fp'; fp.dataset.name=file.name;
+      fp.innerHTML=(file.type.startsWith('image/')?'🖼':'📄')+' '+esc(file.name)+' <button class="fp-r" type="button" onclick="removeFile(this)">×</button>';
+      strip.appendChild(fp);
+      toast('Attached: '+file.name);
+    }catch(e){toast('Could not read: '+file.name);}
+  }
+  strip.classList.toggle('has',_attachedFiles.length>0);
+  document.getElementById('fileIn').value='';
+}
+function removeFile(btn){
+  const fp=btn?.closest('.fp');
+  const name=fp?.dataset.name;
+  _attachedFiles=_attachedFiles.filter(f=>f.name!==name);
+  if(fp) fp.remove();
+  document.getElementById('fstrip').classList.toggle('has',_attachedFiles.length>0);
+}
+function readText(file){return new Promise((res,rej)=>{const r=new FileReader();r.onload=e=>res(e.target.result);r.onerror=()=>rej(new Error('fail'));r.readAsText(file);});}
+function fileToBase64(file){return new Promise((res,rej)=>{const r=new FileReader();r.onload=e=>res(e.target.result.split(',')[1]);r.onerror=rej;r.readAsDataURL(file);});}
+function onDragOver(e){e.preventDefault();document.getElementById('dropOv').classList.add('show');document.getElementById('iWrap').style.borderColor='rgba(0,229,255,.35)';}
+function onDragLeave(){document.getElementById('dropOv').classList.remove('show');document.getElementById('iWrap').style.borderColor='';}
+function onDrop(e){e.preventDefault();onDragLeave();if(e.dataTransfer.files.length)handleFiles(e.dataTransfer.files);}
+document.addEventListener('dragenter',e=>{if(e.dataTransfer?.types?.includes('Files'))document.getElementById('dropOv').classList.add('show');});
+document.addEventListener('dragleave',e=>{if(!e.relatedTarget)document.getElementById('dropOv').classList.remove('show');});
+document.addEventListener('drop',e=>{document.getElementById('dropOv').classList.remove('show');if(e.dataTransfer?.files?.length){handleFiles(e.dataTransfer.files);e.preventDefault();}});
+
+// ══════════════════════════════════════
+// SEND
+// ══════════════════════════════════════
+async function send(override){
+  const ta=document.getElementById('ta');
+  const txt=(override||ta.value).trim();
+  if(!txt&&!_attachedFiles.length)return;
+  if(BUSY)return;
+  if(!override){ta.value='';grow(ta);document.getElementById('cHint').textContent='';}
+  document.getElementById('welcome').style.display='none';
+  document.getElementById('msgsWrap').style.display='';
+  let display=txt;
+  if(_attachedFiles.length) display=txt+'\n[Attached: '+_attachedFiles.map(f=>f.name).join(', ')+']';
+  addBubble('u',display);
+  const files=[..._attachedFiles];
+  _attachedFiles=[];
+  document.getElementById('fstrip').innerHTML='';
+  document.getElementById('fstrip').classList.remove('has');
+  if(!KEY){addBubble('b','No API key. Go to Settings tab.');return;}
+  HIST.push({role:'user',content:txt||'Analyze the attached file(s).'});
+  BUSY=true;document.getElementById('sendBtn').disabled=true;
+  const thinkEl=addThink();
+  try{
+    let rep='',tokens=null;
+    if(files.length){
+      const file=files[0];
+      const d=await apiFetch('/upload',{method:'POST',headers:H(),body:JSON.stringify({filename:file.name,content:file.content,prompt:txt||'Analyze this file thoroughly.',model:MODEL})});
+      rep=d.result||d.error||'Analysis failed.';
+      tokens=d.tokens||null;
+      if(files.length>1) rep+='\n\n('+(files.length-1)+' more file(s) — ask me about them)';
+    }else if(MODE==='analyze'){
+      const d=await apiFetch('/analyze',{method:'POST',headers:H(),body:JSON.stringify({idea:txt})});
+      rep=d.verdict?'VERDICT: '+d.verdict+'\n\n'+d.analysis:d.error||'No response.';
+      tokens=d.tokens||null;
+    }else if(MODE==='chat'){
+      const d=await apiFetch('/chat',{method:'POST',headers:H(),body:JSON.stringify({messages:HIST,model:'fast'})});
+      rep=d.message?.content||d.error||'No response.';
+      tokens=d.tokens||null;
+    }else{
+      const d=await apiFetch('/ask',{method:'POST',headers:H(),body:JSON.stringify({prompt:txt,model:MODEL,context:HIST.slice(-4).map(m=>m.role+': '+m.content.slice(0,200)).join('\n')})});
+      rep=d.result||d.error||'No response.';
+      tokens=d.tokens||null;
+    }
+    thinkEl.remove();
+    HIST.push({role:'assistant',content:rep});
+    if(HIST.length>30)HIST=HIST.slice(-30);
+    addBubble('b',rep,tokens,MODEL);
+    if(VA)speakTTS(rep);
+    loadConvList();
+  }catch(e){
+    thinkEl.remove();
+    HIST.pop();
+    addBubble('b','Error: '+e.message+'\n\nRun: node impex-api-server.js');
+  }finally{
+    BUSY=false;document.getElementById('sendBtn').disabled=false;
+    document.getElementById('ta').focus();
+  }
+}
+
+// ══════════════════════════════════════
+// RESEARCH
+// ══════════════════════════════════════
+async function runResearch(topic,onDone,onError,depth='thorough',save=true){
+  if(!KEY){onError('No API key');return;}
+  try{
+    const d=await apiFetch('/ask',{method:'POST',headers:H(),body:JSON.stringify({
+      prompt:'Research "'+topic+'" deeply. Use deep_research tool. Topic="'+topic.replace(/"/g,"'")+'" depth="'+depth+'" save_skill='+Boolean(save)+'. Return full synthesis.',
+      model:'smart'
+    })});
+    if(d.error)throw new Error(d.error);
+    onDone(d.result||'Research complete.');
+  }catch(e){onError(e.message);}
+}
+async function runResearchPanel(){
+  const topic=document.getElementById('rcIn').value.trim();
+  if(!topic){toast('Enter a topic');return;}
+  const depth=document.getElementById('rcDepth')?.value||'thorough';
+  const save=document.getElementById('rcSave')?document.getElementById('rcSave').checked:true;
+  const btn=document.getElementById('rcBtn'),prog=document.getElementById('rcProg');
+  btn.disabled=true;btn.textContent='Researching...';
+  prog.className='rc-prog on';prog.innerHTML='▸ Starting: '+esc(topic);
+  await runResearch(topic,
+    rep=>{prog.innerHTML+='<br>▸ Synthesizing...<br><span style="color:var(--gold)">'+(save?'✓ Complete — saved to memory':'✓ Complete')+'</span><br><span style="font-size:.68rem;white-space:pre-wrap;color:var(--text2);">'+esc(rep.substring(0,600))+'</span>';if(save)loadSkills();},
+    err=>{prog.innerHTML+='<br><span style="color:var(--red)">✗ '+esc(err)+'</span>';},
+    depth,save
+  );
+  btn.disabled=false;btn.textContent='Research →';
+}
+
+// ══════════════════════════════════════
+// CONVERSATIONS
+// ══════════════════════════════════════
+async function loadConvList(){
+  if(!KEY)return;
+  try{
+    const d=await apiFetch('/conversations',{headers:H()});
+    const convs=d.conversations||[];
+    const list=document.getElementById('convList');
+    if(!convs.length){list.innerHTML='<div class="cempty">No sessions yet</div>';return;}
+    list.innerHTML=convs.map(c=>`<div class="ci${c.id===CONV_ID?' on':''}" data-id="${esc(c.id)}" onclick="loadConv(this.dataset.id)"><div class="ci-t">${esc(c.title||'Untitled')}</div><div class="ci-d">${fmtDate(c.updated)}</div><button class="ci-x" type="button" onclick="delConv(event,this.closest('.ci').dataset.id)">×</button></div>`).join('');
+  }catch{}
+}
+function fmtDate(iso){if(!iso)return'';const d=new Date(iso),n=new Date(),df=n-d;if(df<86400000)return d.toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit'});if(df<604800000)return d.toLocaleDateString('en-US',{weekday:'short'});return d.toLocaleDateString('en-US',{month:'short',day:'numeric'});}
+async function loadConv(id){
+  if(!id)return;
+  try{
+    const d=await apiFetch('/conversations/'+encodeURIComponent(id),{headers:H()});
+    HIST=d.messages||[];CONV_ID=id;renderHist();loadConvList();
+  }catch(e){toast('Failed to load: '+e.message);}
+}
+async function delConv(e,id){
+  e.stopPropagation();
+  try{await apiFetch('/conversations',{method:'DELETE',headers:H(),body:JSON.stringify({id})});}
+  catch(err){toast('Delete failed: '+err.message);return;}
+  if(CONV_ID===id)newChat();else loadConvList();
+}
+function newChat(){HIST=[];CONV_ID=null;document.getElementById('msgsWrap').innerHTML='';document.getElementById('msgsWrap').style.display='none';document.getElementById('welcome').style.display='';document.getElementById('ta').focus();loadConvList();}
+function renderHist(){
+  const w=document.getElementById('msgsWrap');
+  w.innerHTML='';
+  HIST.forEach(m=>{if(m.role==='user'||m.role==='assistant')addBubble(m.role==='user'?'u':'b',m.content,m.tokens||null,m.model||null);});
+  document.getElementById('welcome').style.display='none';w.style.display='';
+  const cs=document.getElementById('chatScroll');cs.scrollTop=cs.scrollHeight;
+}
+
+// ══════════════════════════════════════
+// MESSAGE DOM
+// ══════════════════════════════════════
+function addBubble(who,text,tokens,model){
+  const w=document.getElementById('msgsWrap');
+  const d=document.createElement('div');d.className='mb '+who;
+  const n=who==='u'?'YOU':'IMPEX';
+  const av=`<div class="rav ${who}">${who==='u'?'M':'◆'}</div>`;
+  const tag=who==='b'?`<span class="tag">${esc(model||MODE)}</span>`:'';
+  const tok=tokens?`<span style="font-size:.55rem;opacity:.3;margin-left:4px">[${esc(tokens)}t]</span>`:'';
+  d.innerHTML=`<div class="mb-meta">${av} ${n}${tag}${tok}</div><div class="mc">${fmt(text)}</div>`;
+  w.appendChild(d);
+  const cs=document.getElementById('chatScroll');cs.scrollTop=cs.scrollHeight;
+  return d;
+}
+function addThink(){const w=document.getElementById('msgsWrap');const d=document.createElement('div');d.className='mb b typing';d.innerHTML='<div class="mb-meta"><div class="rav b">◆</div> IMPEX</div><div class="mc"><div class="dots"><span></span><span></span><span></span></div></div>';w.appendChild(d);const cs=document.getElementById('chatScroll');cs.scrollTop=cs.scrollHeight;return d;}
+function addRProgress(topic,steps){const w=document.getElementById('msgsWrap');const d=document.createElement('div');d.className='mb b';d.innerHTML=`<div class="mb-meta"><div class="rav b">◆</div> IMPEX <span class="tag">🔬 research</span></div><div class="mc"><div style="font-size:.8rem;font-weight:600;margin-bottom:7px">Researching: ${esc(topic)}</div><div class="rp">${steps.map((s,i)=>`<div class="rps ${i===0?'cur':'wait'}"><span class="ri">${i===0?'→':'·'}</span>&nbsp;${esc(s)}</div>`).join('')}</div><div id="rpSaved" style="display:none;font-size:.67rem;color:var(--gold);margin-top:7px;font-family:'Orbitron',monospace;letter-spacing:.06em;"></div></div>`;w.appendChild(d);const cs=document.getElementById('chatScroll');cs.scrollTop=cs.scrollHeight;return d;}
+function fmt(t){
+  return esc(t)
+    .replace(/\*\*(.*?)\*\*/g,'<strong style="color:var(--gold)">$1</strong>')
+    .replace(/`([^`]+)`/g,'<code style="background:rgba(240,192,64,.08);padding:1px 5px;font-family:\'JetBrains Mono\',monospace;font-size:.82em;color:var(--gold)">$1</code>')
+    .replace(/VERDICT: (GO|IGNORE)/g,(_,v)=>`<strong style="color:${v==='GO'?'var(--green)':'var(--red)'}">● ${v}</strong>`)
+    .replace(/\n/g,'<br>');
+}
+function doStarter(text){
+  document.getElementById('ta').value=text;grow(document.getElementById('ta'));
+  document.getElementById('welcome').style.display='none';document.getElementById('msgsWrap').style.display='';
+  if(!text.endsWith(' ')&&!text.endsWith(':'))send();
+}
+function onKey(e){if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send();}}
+function grow(el){el.style.height='auto';el.style.height=Math.min(el.scrollHeight,200)+'px';}
+document.getElementById('ta').addEventListener('input',function(){const l=this.value.length;document.getElementById('cHint').textContent=l>200?l:'';});
+
+// ══════════════════════════════════════
+// VOICE
+// ══════════════════════════════════════
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+function toggleVoice(){VA?stopVoice():startVoice();}
+function startVoice(){
+  if(!SR){toast('Voice requires Chrome or Edge');return;}
+  VA=true;document.getElementById('vBtn').classList.add('listen');document.getElementById('iVBtn').classList.add('on');document.getElementById('vBar').classList.add('show');document.getElementById('vBarTxt').textContent='LISTENING...';
+  listenLoop();
+}
+function stopVoice(){
+  VA=false;if(_rec){try{_rec.stop();}catch{}_rec=null;}
+  if(window.speechSynthesis){try{window.speechSynthesis.cancel();}catch{}}
+  _speak=false;
+  document.getElementById('vBtn').classList.remove('listen','speak');document.getElementById('iVBtn').classList.remove('on');document.getElementById('vBar').classList.remove('show');
+}
+function doOneShot(){
+  if(!SR){toast('Voice requires Chrome or Edge');return;}
+  const btn=document.getElementById('iVBtn');
+  if(btn.classList.contains('on')){stopVoice();return;}
+  btn.classList.add('on');
+  const r=new SR();r.continuous=false;r.lang='en-US';
+  r.onresult=e=>{const t=e.results[0][0].transcript;document.getElementById('ta').value=t;grow(document.getElementById('ta'));btn.classList.remove('on');toast('Heard: '+t.slice(0,60));};
+  r.onerror=r.onend=()=>btn.classList.remove('on');r.start();
+}
+function listenLoop(){
+  if(!VA)return;
+  _rec=new SR();_rec.continuous=false;_rec.lang='en-US';
+  _rec.onresult=e=>{const t=e.results[0][0].transcript.trim();if(!t){if(VA)listenLoop();return;}document.getElementById('vBarTxt').textContent='Heard: '+t.slice(0,50)+'…';send(t);};
+  _rec.onend=()=>{if(VA&&!_speak)setTimeout(listenLoop,700);};
+  _rec.onerror=err=>{if(err.error!=='aborted'&&VA)setTimeout(listenLoop,2000);};
+  _rec.start();
+}
+function speakTTS(text){
+  if(!window.speechSynthesis)return;
+  const clean=text.replace(/[*#`│┌└─]/g,'').replace(/https?:\/\/\S+/g,'').trim();
+  const sent=(clean.match(/[^.!?]+[.!?]+/g)||[clean]).slice(0,2).join(' ').substring(0,180);
+  if(!sent)return;
+  window.speechSynthesis.cancel();
+  _speak=true;document.getElementById('vBtn').classList.add('speak');
+  const u=new SpeechSynthesisUtterance(sent);u.rate=1.05;u.pitch=0.9;u.volume=1;
+  const voices=window.speechSynthesis.getVoices();
+  const pref=voices.find(v=>v.name.includes('Daniel')||v.name.includes('Google UK English Male')||v.name.includes('Ryan'));
+  if(pref)u.voice=pref;
+  const done=()=>{_speak=false;document.getElementById('vBtn').classList.remove('speak');if(VA)setTimeout(listenLoop,400);};
+  u.onend=done;u.onerror=done;
+  window.speechSynthesis.speak(u);
+}
+
+// ══════════════════════════════════════
+// TERMINAL
+// ══════════════════════════════════════
+function termPrint(text,cls='out'){
+  const out=document.getElementById('termOut');
+  const d=document.createElement('div');d.className='tl '+cls;
+  d.textContent=text;out.appendChild(d);out.scrollTop=out.scrollHeight;return d;
+}
+function termClearOut(){document.getElementById('termOut').innerHTML='';termPrint('Terminal cleared.','sys');}
+async function termRun(){
+  const inp=document.getElementById('termIn');
+  const cmd=inp.value.trim();if(!cmd)return;
+  inp.value='';termPrint('> '+cmd,'echo');
+  if(!KEY){termPrint('ERROR: No API key — go to Settings','err');return;}
+  if(/^(ask impex:|ai:)/i.test(cmd)){
+    const q=cmd.replace(/^(ask impex:|ai:)\s*/i,'');
+    const ld=termPrint('IMPEX: thinking...','sys');
+    try{
+      const d=await apiFetch('/ask',{method:'POST',headers:H(),body:JSON.stringify({prompt:q,model:MODEL})});
+      ld.remove();
+      (d.result||d.error||'No response').split('\n').forEach(l=>termPrint('  '+l,'sys'));
+    }catch(e){ld.remove();termPrint('ERROR: '+e.message,'err');}
+    return;
+  }
+  const ld=termPrint('Running...','sys');
+  try{
+    const d=await apiFetch('/run/command',{method:'POST',headers:H(),body:JSON.stringify({command:cmd})});
+    ld.remove();
+    if(d.output) d.output.split('\n').filter(l=>l.trim()).slice(0,80).forEach(l=>termPrint(l,'out'));
+    if(d.error&&!d.output) termPrint('Error: '+d.error,'err');
+    if(!d.output&&!d.error) termPrint('(no output)','sys');
+  }catch(e){ld.remove();termPrint('Connection error: '+e.message+'\nRun: node impex-api-server.js','err');}
+}
+function termKey(e){if(e.key==='Enter')termRun();}
+function termAsk(cmd){document.getElementById('termIn').value=cmd;termRun();}
+
+// ══════════════════════════════════════
+// SKILLS
+// ══════════════════════════════════════
+async function loadSkills(){
+  const grid=document.getElementById('skillGrid');
+  if(!KEY){grid.innerHTML='<div class="sk-empty">Set API key in Settings to view skills.</div>';return;}
+  try{
+    const d=await apiFetch('/skills',{headers:H()});
+    const skills=d.skills||[];
+    if(!skills.length){grid.innerHTML='<div class="sk-empty">No skills yet — research a topic to begin.</div>';return;}
+    grid.innerHTML=skills.map(s=>`<div class="scard" onclick="this.classList.toggle('open')"><div class="sk-topic">${esc(s.topic)}</div><div class="sk-meta"><span class="sk-used">Used ${s.used||0}×</span><span>${s.saved?new Date(s.saved).toLocaleDateString():''}</span></div><div class="sk-prev">${esc((s.content||'').substring(0,600))}</div><div class="sk-acts"><button class="sk-btn" type="button" data-topic="${esc(s.topic)}" onclick="event.stopPropagation();useSkill(this.dataset.topic)">Use in Chat →</button><button class="sk-btn" type="button" data-topic="${esc(s.topic)}" onclick="event.stopPropagation();recallSkill(this.dataset.topic)">Recall</button></div></div>`).join('');
+  }catch(e){grid.innerHTML='<div class="sk-empty">Error: '+esc(e.message)+'</div>';}
+}
+function useSkill(t){goTab('chat',document.querySelector('[data-tab=chat]'));doStarter('Using my research on "'+t+'", ');}
+function recallSkill(t){goTab('chat',document.querySelector('[data-tab=chat]'));doStarter('recall '+t);}
+
+// ══════════════════════════════════════
+// MEMORY
+// ══════════════════════════════════════
+function mTab(id,btn){
+  document.querySelectorAll('.ms').forEach(s=>s.classList.remove('on'));
+  document.querySelectorAll('.mtb').forEach(b=>b.classList.remove('on'));
+  document.getElementById('ms-'+id)?.classList.add('on');
+  (btn||document.querySelector(`.mtb[data-mtab="${id}"]`))?.classList.add('on');
+}
+async function loadMemory(){
+  if(!KEY){['facts','tasks','contacts','skills2'].forEach(id=>{const el=document.getElementById('mb-'+id);if(el)el.innerHTML='<div class="mempty">Set API key in Settings</div>';});return;}
+  try{
+    const d=await apiFetch('/memory',{headers:H()});
+    const facts=d.facts||[];
+    document.getElementById('mfc').textContent=facts.length;
+    document.getElementById('mb-facts').innerHTML=facts.length?facts.map(f=>`<div class="fi">${esc(f)}</div>`).join(''):'<div class="mempty">Say "remember X" to IMPEX</div>';
+    const tasks=(d.tasks||[]).filter(t=>t.status==='todo');
+    tasks.sort((a,b)=>({high:0,medium:1,low:2}[a.priority]||1)-({high:0,medium:1,low:2}[b.priority]||1));
+    document.getElementById('mtc').textContent=tasks.length;
+    document.getElementById('mb-tasks').innerHTML=tasks.length?tasks.map(t=>`<div class="ti"><div class="td ${t.priority==='high'?'h':t.priority==='medium'?'m':'l'}"></div><div><div class="tt">${esc(t.title)}</div><div class="tx">[${esc(t.project||'General')}]</div></div></div>`).join(''):'<div class="mempty">Say "add task X"</div>';
+    const cs=d.contacts||[];
+    document.getElementById('mcc').textContent=cs.length;
+    document.getElementById('mb-contacts').innerHTML=cs.length?cs.map(c=>`<div class="ci2"><div class="cn">${esc(c.name)}</div><div class="cm">${c.role?esc(c.role):''}${c.company?' @ '+esc(c.company):''}${c.email?'<br>'+esc(c.email):''}</div></div>`).join(''):'<div class="mempty">Say "add contact X"</div>';
+    try{const sd=await apiFetch('/skills',{headers:H()});const sks=sd.skills||[];document.getElementById('msc').textContent=sks.length;document.getElementById('mb-skills2').innerHTML=sks.length?sks.map(s=>`<div class="ci2"><div class="cn">${esc(s.topic)}</div><div class="cm">Used ${s.used||0}× · ${s.saved?new Date(s.saved).toLocaleDateString():''}</div></div>`).join(''):'<div class="mempty">Run research to build skills</div>';}catch{document.getElementById('mb-skills2').innerHTML='<div class="mempty">Could not load skills</div>';}
+  }catch(e){['facts','tasks','contacts','skills2'].forEach(id=>{const el=document.getElementById('mb-'+id);if(el)el.innerHTML='<div class="mempty">'+esc(e.message||'Connect API server')+'</div>';});}
+}
+
+// ══════════════════════════════════════
+// MCP PANEL
+// ══════════════════════════════════════
+const MCP_REGISTRY=[
+  {id:'filesystem',        label:'Filesystem',          icon:'📁',cat:'Windows', desc:'Read, write, list, search any file or directory — full disk access',         pkg:'@modelcontextprotocol/server-filesystem',  envKeys:[],    free:true,  tools:['read_file','write_file','list_directory','create_directory','search_files']},
+  {id:'desktop-commander', label:'Desktop Commander',   icon:'🖥',cat:'Windows', desc:'Run commands, edit files with diff, search code, manage processes',           pkg:'@anthropic-ai/desktop-commander',           envKeys:[],    free:true,  tools:['execute_command','read_file','write_file','search_files','list_processes','kill_process']},
+  {id:'fetch',             label:'Web Fetch',           icon:'🌐',cat:'Web',     desc:'GET any URL, parse HTML/JSON, extract web content for AI analysis',            pkg:'@modelcontextprotocol/server-fetch',         envKeys:[],    free:true,  tools:['fetch']},
+  {id:'memory',            label:'MCP Memory',          icon:'🧠',cat:'Memory',  desc:'Persistent knowledge graph — entities, relations, observations across sessions', pkg:'@modelcontextprotocol/server-memory',         envKeys:[],    free:true,  tools:['create_entities','create_relations','search_nodes','open_nodes']},
+  {id:'git',               label:'Git',                 icon:'⎇', cat:'Dev',    desc:'git status, log, diff, commit, push, branch management for any local repo',    pkg:'@modelcontextprotocol/server-git',           envKeys:[],    free:true,  tools:['git_status','git_log','git_diff','git_commit','git_push','git_branch']},
+  {id:'github',            label:'GitHub',              icon:'🐙',cat:'Dev',     desc:'Create repos, issues, PRs, read/write files via GitHub API',                   pkg:'@modelcontextprotocol/server-github',         envKeys:['GITHUB_PERSONAL_ACCESS_TOKEN'], free:true, tools:['create_repository','create_issue','create_pull_request','get_file_contents','push_files']},
+  {id:'sqlite',            label:'SQLite',              icon:'🗄',cat:'Data',    desc:'Query, insert, update any SQLite .db file with full SQL support',              pkg:'@modelcontextprotocol/server-sqlite',         envKeys:[],    free:true,  tools:['read_query','write_query','create_table','list_tables']},
+  {id:'puppeteer',         label:'Puppeteer',           icon:'🤖',cat:'Browser', desc:'Full headless browser: navigate, click, fill forms, screenshot, scrape',       pkg:'@modelcontextprotocol/server-puppeteer',      envKeys:[],    free:true,  tools:['navigate','screenshot','click','fill','evaluate']},
+  {id:'brave-search',      label:'Brave Search',        icon:'🔍',cat:'Web',     desc:'Real-time web + news search via Brave Search API — better than DDG',          pkg:'@modelcontextprotocol/server-brave-search',   envKeys:['BRAVE_API_KEY'],      free:false, tools:['brave_web_search','brave_news_search']},
+  {id:'time',              label:'Time / Timezone',     icon:'🕐',cat:'Util',    desc:'Accurate time in any timezone, date arithmetic, scheduling calculations',       pkg:'@modelcontextprotocol/server-time',           envKeys:[],    free:true,  tools:['get_current_time','convert_timezone']},
+  {id:'postgres',          label:'PostgreSQL',          icon:'🐘',cat:'Data',    desc:'Full SQL access to any PostgreSQL database — query, schema, write',            pkg:'@modelcontextprotocol/server-postgres',       envKeys:['POSTGRES_CONNECTION_STRING'],  free:false, tools:['query','list_schemas','list_tables','describe_table']},
+  {id:'slack',             label:'Slack',               icon:'💬',cat:'Comms',   desc:'Send messages, read channels, search, list users in your Slack workspace',     pkg:'@modelcontextprotocol/server-slack',          envKeys:['SLACK_BOT_TOKEN','SLACK_TEAM_ID'], free:false, tools:['post_message','list_channels','get_history','search']},
+  {id:'gmail',             label:'Gmail MCP',           icon:'📧',cat:'Comms',   desc:'Read, send, search, label Gmail messages via direct MCP protocol',             pkg:'@gptscript-ai/mcp-server-google-gmail',      envKeys:['GMAIL_CREDENTIALS_JSON'], free:false, tools:['list_emails','read_email','send_email','search_emails']},
+  {id:'stripe',            label:'Stripe',              icon:'💳',cat:'Business', desc:'Customers, charges, subscriptions, payouts, refunds via Stripe API',           pkg:'stripe-mcp-server',                          envKeys:['STRIPE_API_KEY'],      free:false, tools:['list_customers','create_payment_intent','list_subscriptions','get_balance']},
+  {id:'google-calendar',   label:'Google Calendar',     icon:'📅',cat:'Comms',   desc:'Read, create, update, delete calendar events — full Google Calendar access',   pkg:'@modelcontextprotocol/server-google-calendar',envKeys:['GOOGLE_CALENDAR_CREDENTIALS'], free:false, tools:['list_events','create_event','update_event','delete_event']},
+];
+let MCP_STATE={configured:[],live:{}};
+
+async function loadMcpPanel(){
+  const grid=document.getElementById('mcpGrid');
+  if(!grid)return;
+  grid.innerHTML='<div class="mcp-empty">Loading...</div>';
+  if(KEY){
+    try{
+      const d=await apiFetch('/mcp',{headers:H()});
+      MCP_STATE.configured=d.configured||[];
+      document.getElementById('mcpConfigured').textContent=MCP_STATE.configured.length;
+    }catch(e){toast('MCP load error: '+e.message);}
+  }
+  grid.innerHTML=MCP_REGISTRY.map(s=>renderMcpCard(s)).join('');
+  const conn=MCP_STATE.configured.filter(s=>s.enabled).length;
+  document.getElementById('mcpConnected').textContent=conn;
+  const totalTools=MCP_REGISTRY.filter(s=>MCP_STATE.configured.find(c=>c.id===s.id&&c.enabled)).reduce((sum,s)=>sum+(s.tools?.length||0),0);
+  document.getElementById('mcpTools').textContent=totalTools+'*';
+  document.getElementById('mcpMsg').textContent=conn?conn+' server(s) configured. Restart IMPEX terminal to activate. In terminal: "mcp connect <id>" to connect without restart.':'No servers connected. Click + Add on free servers to start. No API key required for: filesystem, desktop-commander, fetch, git, sqlite, time.';
+  // HUD update
+  const hudMcp=document.getElementById('hudMcp');
+  if(hudMcp) hudMcp.textContent='MCP: '+conn+' SERVERS';
+}
+
+function renderMcpCard(srv){
+  const cfg=MCP_STATE.configured.find(c=>c.id===srv.id);
+  const isConf=!!cfg;const isEn=cfg?.enabled===true;
+  const hasEnv=srv.envKeys&&srv.envKeys.length>0;
+  const toolsP=(srv.tools||[]).slice(0,4).map(t=>`<span class="tch">${esc(t)}</span>`).join('');
+  const more=(srv.tools?.length||0)>4?`<span class="tch">+${srv.tools.length-4}</span>`:'';
+  const envInputs=hasEnv?srv.envKeys.map(k=>`<div class="mc-ek">${esc(k)}</div><input class="mc-ei" id="mce-${esc(srv.id)}-${esc(k)}" type="password" placeholder="${esc(k)}" autocomplete="off">`).join(''):'';
+  const acts=isConf
+    ?`<button class="mcbtn live2" onclick="mcpToggle('${srv.id}','${isEn?'disable':'enable'}')">${isEn?'● Disable':'○ Enable'}</button><button class="mcbtn" onclick="mcpViewTools('${srv.id}')">Tools</button>${hasEnv?`<button class="mcbtn" onclick="mcpToggleEnv('${srv.id}')">Keys</button>`:''}<button class="mcbtn d" onclick="mcpRemove('${srv.id}')">Remove</button>`
+    :`<button class="mcbtn p" onclick="mcpAdd('${srv.id}')">+ Add</button>${hasEnv?`<button class="mcbtn" onclick="mcpToggleEnv('${srv.id}')">Set Keys</button>`:''}`;
+  return`<div class="mcard${isEn?' live':''}" id="mc-${esc(srv.id)}">
+  <div class="mc-hd2">
+    <div class="mc-ico${isEn?' live':''}">${srv.icon}${isEn?'<div class="mc-pulse"></div>':''}</div>
+    <div style="flex:1;min-width:0"><div class="mc-n">${esc(srv.label)}</div><div class="mc-d">${esc(srv.desc.substring(0,60))}</div></div>
+    <div class="mc-cat">${esc(srv.cat)}${srv.free?'':' · KEY'}</div>
+  </div>
+  <div class="mc-tools">${toolsP}${more}</div>
+  <div class="mc-acts" id="mca-${esc(srv.id)}">${acts}</div>
+  ${hasEnv?`<div class="mc-env" id="mce-row-${esc(srv.id)}">${envInputs}<button class="mcbtn p" style="margin-top:5px" onclick="mcpSaveEnv('${srv.id}')">Save Keys</button></div>`:''}
+</div>`;
+}
+
+async function mcpAdd(id){
+  if(!KEY){toast('No API key');return;}
+  try{
+    const d=await apiFetch('/mcp',{method:'POST',headers:H(),body:JSON.stringify({action:'add',id})});
+    if(d.ok){toast(id+' added — restart IMPEX terminal or use "mcp connect '+id+'"');await loadMcpPanel();}
+    else toast('Error: '+(d.error||'failed'));
+  }catch(e){toast('Error: '+e.message);}
+}
+async function mcpToggle(id,action){
+  if(!KEY){toast('No API key');return;}
+  try{
+    const d=await apiFetch('/mcp',{method:'POST',headers:H(),body:JSON.stringify({action,id})});
+    if(d.ok===false) throw new Error(d.error||'failed');
+    toast(id+' '+action+'d');await loadMcpPanel();
+  }catch(e){toast('Error: '+e.message);}
+}
+async function mcpRemove(id){
+  if(!confirm('Remove '+id+'?'))return;
+  if(!KEY){toast('No API key');return;}
+  try{
+    const d=await apiFetch('/mcp',{method:'POST',headers:H(),body:JSON.stringify({action:'remove',id})});
+    if(d.ok===false) throw new Error(d.error||'failed');
+    toast(id+' removed');await loadMcpPanel();
+  }catch(e){toast('Error: '+e.message);}
+}
+function mcpToggleEnv(id){const r=document.getElementById('mce-row-'+id);if(r)r.classList.toggle('show');}
+async function mcpSaveEnv(id){
+  if(!KEY){toast('No API key');return;}
+  const srv=MCP_REGISTRY.find(s=>s.id===id);if(!srv)return;
+  const env={};(srv.envKeys||[]).forEach(k=>{const el=document.getElementById('mce-'+id+'-'+k);if(el&&el.value.trim())env[k]=el.value.trim();});
+  if(!Object.keys(env).length){toast('Enter at least one key');return;}
+  try{
+    await apiFetch('/mcp',{method:'POST',headers:H(),body:JSON.stringify({action:'add',id})});
+    await apiFetch('/mcp',{method:'POST',headers:H(),body:JSON.stringify({action:'env',id,env})});
+    toast('Keys saved for '+id);mcpToggleEnv(id);await loadMcpPanel();
+  }catch(e){toast('Error: '+e.message);}
+}
+function mcpViewTools(id){const s=MCP_REGISTRY.find(x=>x.id===id);if(!s)return;alert(s.label+' tools ('+s.tools.length+'):\n\n• '+s.tools.join('\n• ')+'\n\nSay "mcp tools" in terminal for live active tools.');}
+
+// ══════════════════════════════════════
+// SETTINGS
+// ══════════════════════════════════════
+function saveConn(){
+  API=(document.getElementById('sf-url').value.trim()||'http://localhost:4242').replace(/\/+$/,'');
+  KEY=document.getElementById('sf-key').value.trim();
+  document.getElementById('sf-url').value=API;
+  localStorage.setItem('impex_url',API);localStorage.setItem('impex_key',KEY);
+  pingApi();loadConvList();toast('Saved ✓');
+}
+async function testConn(){
+  const el=document.getElementById('connSt');el.textContent='Testing...';el.style.color='var(--text2)';
+  try{const d=await apiFetch('/status');el.textContent='✓ '+(d.version||'online')+' · '+(d.memory?.tasks||0)+' tasks';el.style.color='var(--gold)';toast('Connected ✓');}
+  catch(e){el.textContent='✗ '+e.message;el.style.color='var(--red)';}
+}
+async function addModel(){
+  const url=document.getElementById('cm-url').value.trim(),id=document.getElementById('cm-id').value.trim(),key=document.getElementById('cm-key').value.trim();
+  const st=document.getElementById('modelSt');
+  if(!url||!id||!key){toast('Fill all 3 fields');return;}
+  if(!KEY){toast('No API key');if(st){st.textContent='No API key';st.style.color='var(--red)';}return;}
+  try{
+    const d=await apiFetch('/ask',{method:'POST',headers:H(),body:JSON.stringify({prompt:'add model '+url+' '+id+' '+key,model:'fast'})});
+    if(d.error)throw new Error(d.error);
+    st.style.color='var(--gold)';st.textContent=d.result||'Added.';
+    ['cm-url','cm-id','cm-key'].forEach(i=>document.getElementById(i).value='');
+    toast('Model added ✓');
+  }catch(e){st.style.color='var(--red)';st.textContent='✗ '+e.message;toast('Error: '+e.message);}
+}
+async function loadBondBadge(){if(!KEY)return;const c=localStorage.getItem('impex_bond');if(c){try{updateBond(JSON.parse(c));}catch{}}}
+async function loadBond(){
+  if(!KEY)return;
+  try{
+    const d=await apiFetch('/ask',{method:'POST',headers:H(),body:JSON.stringify({prompt:'Return ONLY JSON: {"sessions":N,"streak":N,"intimacy":N,"style":"formal|natural|familiar|partner","vocab":[],"milestones":[]}',model:'fast'})});
+    let b={};try{b=JSON.parse((d.result||'{}').replace(/```json|```/g,'').trim());}catch{}
+    if(b.intimacy!==undefined){localStorage.setItem('impex_bond',JSON.stringify(b));updateBond(b);const det='Sessions: '+b.sessions+' · Streak: '+b.streak+' days'+(b.vocab?.length?'\nVocab: '+b.vocab.slice(0,6).join(', '):'');document.getElementById('bondDetails').textContent=det;}
+  }catch{}
+}
+function updateBond(b){
+  const tiers={formal:'🤝 FORMAL',natural:'🙂 NATURAL',familiar:'👊 FAMILIAR',partner:'🔗 PARTNER'};
+  const t=b.style||'formal';const pct=Math.round(b.intimacy||0);
+  const bb=document.getElementById('bondBadge');if(bb)bb.textContent=tiers[t]||t;
+  const bf=document.getElementById('bondFill');if(bf)bf.style.width=pct+'%';
+  const bp=document.getElementById('bondPct');if(bp)bp.textContent=pct+'/100';
+  const bs=document.getElementById('bondStyle');if(bs)bs.textContent=(tiers[t]||t)+' · Next: '+(pct<20?'Natural':pct<50?'Familiar':pct<75?'Partner':'MAX ✦');
+  const wb=document.getElementById('wBond');if(wb)wb.textContent=(tiers[t]||t)+(b.streak>2?' · '+b.streak+' DAY STREAK':'');
+  const hb=document.getElementById('hudBond');if(hb)hb.textContent='BOND: '+(tiers[t]||t).replace(/[🤝🙂👊🔗]/g,'').trim();
+}
+async function loadLearn(){
+  const box=document.getElementById('learnSt');
+  if(!KEY||!box){if(box)box.textContent='No API key';return;}
+  try{
+    const d=await apiFetch('/learning',{headers:H()});
+    const p=d.patterns||[],f=d.failures||[],s=d.sessions||0;
+    box.innerHTML='<div class="lsstats"><div class="lss"><div class="lss-n">'+s+'</div><div class="lss-l">Sessions</div></div><div class="lss"><div class="lss-n">'+p.length+'</div><div class="lss-l">Patterns</div></div><div class="lss"><div class="lss-n" style="color:'+(f.length>5?'var(--red)':'var(--gold)')+'">'+f.length+'</div><div class="lss-l">Failures</div></div></div>'+(p.length?p.slice(0,5).map(x=>'<div class="pi"><span class="pi-sc">'+esc(x.score)+'</span>'+esc(x.pattern||'')+'</div>').join(''):'<div style="font-size:.7rem;color:var(--text2);text-align:center;padding:10px">Use IMPEX for tasks to start learning.</div>');
+  }catch(e){box.textContent='Error: '+e.message;}
+}
+async function loadIntegrations(){
+  if(!KEY)return;
+  const il=document.getElementById('integList');
+  try{
+    const d=await apiFetch('/integrations',{headers:H()});
+    const ints=d.integrations||[];
+    il.innerHTML=ints.length
+      ?'<div style="font-size:.66rem;color:var(--text2);margin:10px 0 6px;font-family:\'Orbitron\',monospace;letter-spacing:.08em;text-transform:uppercase;">Active Webhooks</div>'+ints.map(i=>'<div style="display:flex;align-items:center;gap:8px;padding:6px 10px;border:1px solid var(--border);margin-bottom:5px;font-size:.7rem;"><span style="color:var(--text2)">🔌 '+esc(i.name)+'</span><button type="button" data-id="'+esc(i.id)+'" style="margin-left:auto;border:none;background:rgba(255,51,85,.08);color:var(--red);cursor:pointer;padding:2px 6px;font-size:.63rem;" onclick="delInteg(this.dataset.id)">Remove</button></div>').join('')
+      :'';
+  }catch(e){if(il)il.innerHTML='<div style="font-size:.68rem;color:var(--red);padding-top:8px;">Error loading integrations: '+esc(e.message)+'</div>';}
+}
+async function setupWebhook(){
+  if(!KEY){toast('No API key — go to Settings');return;}
+  const s='whsec_'+Math.random().toString(36).slice(2,18);
+  try{
+    await apiFetch('/integrations',{method:'POST',headers:H(),body:JSON.stringify({name:'Webhook',type:'webhook',config:{secret:s}})});
+    alert('Webhook Secret:\n'+s+'\n\nPOST to: '+API+'/webhook\nBody: {"secret":"'+s+'","event":"trigger","data":{"task":"X"}}');
+    await loadIntegrations();
+    toast('Webhook created ✓');
+  }catch(e){toast('Webhook error: '+e.message);}
+}
+function openAutomSetup(p){_autP=p;document.getElementById('automTitle').textContent=p.toUpperCase()+' CREDENTIALS';document.getElementById('automPanel').style.display='block';}
+function closeAutomPanel(){document.getElementById('automPanel').style.display='none';}
+async function saveAutomCreds(){
+  if(!KEY){toast('No API key');return;}
+  const e2=document.getElementById('autom-email').value.trim(),p=document.getElementById('autom-pass').value;
+  if(!e2||!p){toast('Enter email and password');return;}
+  try{
+    const d=await apiFetch('/ask',{method:'POST',headers:H(),body:JSON.stringify({prompt:'set automation '+_autP+' email='+e2+' password='+p,model:'fast'})});
+    if(d.error)throw new Error(d.error);
+    toast('Credentials saved for '+_autP);closeAutomPanel();
+  }catch(e){toast('Error: '+e.message);}
+}
+async function delInteg(id){
+  if(!KEY||!id)return;
+  try{await apiFetch('/integrations/'+encodeURIComponent(id),{method:'DELETE',headers:H()});await loadIntegrations();toast('Removed');}
+  catch(e){toast('Error: '+e.message);}
+}
+function toggleInteg(n,b){b.classList.toggle('off');}
+
+// ══════════════════════════════════════
+// IMAGE GEN
+// ══════════════════════════════════════
+function openImgModal(){document.getElementById('imgModal').classList.add('open');document.getElementById('imgPrompt').focus();}
+function closeImgModal(){document.getElementById('imgModal').classList.remove('open');}
+async function genImage(){
+  const prompt=document.getElementById('imgPrompt').value.trim();if(!prompt){toast('Enter a prompt');return;}if(!KEY){toast('No API key');return;}
+  const model=document.getElementById('imgModel').value,sz=parseInt(document.getElementById('imgSize').value)||1024;
+  const btn=document.getElementById('imgBtn'),st=document.getElementById('imgSt'),prev=document.getElementById('imgPrev');
+  const now=Date.now(),wait=Math.max(0,15500-(_imgRL===0?99999:now-_imgRL));
+  if(wait>500){btn.disabled=true;for(let i=Math.ceil(wait/1000);i>0;i--){st.textContent='⏱ RATE LIMIT — WAIT '+i+'S';btn.textContent='Wait '+i+'s...';await delay(1000);}btn.textContent='Generate →';btn.disabled=false;}
+  btn.disabled=true;btn.textContent='Manifesting...';st.textContent='Requesting...';prev.innerHTML='<div class="i-ph">✦ MANIFESTING...</div>';_imgRL=Date.now();
+  try{
+    const d=await apiFetch('/image',{method:'POST',headers:H(),body:JSON.stringify({prompt,model,width:sz,height:sz})});
+    if(!d.url)throw new Error('No image URL returned');
+    const img=new Image();
+    img.onload=()=>{prev.innerHTML='';prev.appendChild(img);st.textContent='✓ '+model+' · '+sz+'×'+sz;btn.disabled=false;btn.textContent='Generate →';};
+    img.onerror=()=>{_imgRL=0;prev.innerHTML='<div class="i-ph">Failed to load image</div>';st.textContent='⚠ Try again';btn.disabled=false;btn.textContent='Retry →';};
+    img.src=d.url;img.style.cssText='width:100%;height:100%;object-fit:cover;';
+  }catch(e){_imgRL=0;st.textContent='✗ '+e.message;btn.disabled=false;btn.textContent='Retry →';prev.innerHTML='<div class="i-ph">Failed</div>';}
+}
+
+// ══════════════════════════════════════
+// API STATUS + TOAST
+// ══════════════════════════════════════
+async function pingApi(){
+  const dot=document.getElementById('aDot'),txt=document.getElementById('aText'),hud=document.getElementById('hudStatus');
+  try{const r=await fetch(API+'/status');if(!r.ok)throw new Error();const d=await r.json();dot.className='sdot on';txt.textContent=d.version?'v'+d.version:'ONLINE';if(hud)hud.textContent='STATUS: NOMINAL';}
+  catch{dot.className='sdot err';txt.textContent='OFFLINE';if(hud)hud.textContent='STATUS: OFFLINE';}
+}
+function toast(msg,ms=2800){const t=document.getElementById('toast');t.textContent=msg;t.classList.add('show');clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove('show'),ms);}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeImgModal();stopVoice();}});
+</script>
+</body>
+</html>
