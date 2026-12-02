@@ -6,6 +6,7 @@ import { PublicAssistant } from "./assistant.ts";
 import { billingAdmin } from "./billing-admin.ts";
 import { e164, metaWhatsApp } from "./providers.ts";
 import { backup } from "./backup.ts";
+import { BACKUP_MAX } from "./platform-api.ts";
 import { createPlatform, loadPolicies } from "./platform.ts";
 import { publicServer } from "./server.ts";
 
@@ -58,7 +59,8 @@ const platform = createPlatform({
   ...(backupDir ? { backupDir } : {}),
 });
 if (backupDir) setInterval(() => {
-  try { accounts.attach((db, k) => backup(db, k, backupDir, { keep: 7 })); platform.jobs.prune(); } catch { console.error("Public IMPEX backup failed."); }
+  platform.jobs.prune();
+  accounts.attach((db, k) => backup(db, k, backupDir, { keep: 7, maxBytes: BACKUP_MAX })).catch(() => console.error("Public IMPEX backup failed."));
 }, 86_400_000).unref();
 const { server, drained } = publicServer({ platform: platform.api,
   accounts, assistant, origin: origin.origin, trustProxy: env.IMPEX_PUBLIC_TRUST_PROXY === "1",

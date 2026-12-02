@@ -227,6 +227,9 @@ export function publicServer(o: Options) {
       }
       const account = token ? accounts.signedIn(token, Date.now()) : undefined;
       if (!account) throw new HttpError(401, "Sign in to your IMPEX account.");
+      // Platform accounts (ADR-0096) use /api/say and the checks there (password for deletion, suspension); the legacy
+      // chat would let a session delete the account without its password.
+      if (accounts.hasPassword(account.id)) throw new HttpError(403, "Use IMPEX at /app.");
       if (path === "/api/disconnect-whatsapp") {
         await input(req, emptyInput);
         if (accounts.signedIn(token!, Date.now())?.id !== account.id) throw new HttpError(401, "Sign in to your IMPEX account.");

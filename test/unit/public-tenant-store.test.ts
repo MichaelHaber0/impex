@@ -102,7 +102,8 @@ test("deleting the account removes conversations, memories and search terms", ()
   accounts.delete(a);
   accounts.attach((db) => {
     for (const table of ["conversations", "messages", "memories", "storage"]) assert.equal(Number(db.prepare(`SELECT COUNT(*) n FROM ${table} WHERE account = ?`).get(a)!.n), 0, table);
-    assert.equal(Number(db.prepare("SELECT COUNT(*) n FROM memory_terms WHERE account = ?").get(a)!.n), 0);
+    assert.equal(Number(db.prepare("SELECT COUNT(*) n FROM term_refs WHERE account = ?").get(a)!.n), 0);
+    assert.equal(Number(db.prepare("SELECT COUNT(*) n FROM memory_terms").get()!.n), Number(db.prepare("SELECT COUNT(*) n FROM term_refs").get()!.n));
   });
   assert.equal(store.totals().accounts, 1);
 });
@@ -130,4 +131,18 @@ test("terms are tenant-keyed: the same word gives different index tokens for two
   const k1 = randomBytes(32), k2 = randomBytes(32);
   assert.notDeepEqual(terms(k1, "warehouse"), terms(k2, "warehouse"));
   assert.deepEqual(terms(k1, "The Warehouse, the warehouse!"), terms(k1, "warehouse"));
+});
+
+test("deleting a long conversation removes its search terms by key, quickly", () => {
+  const { A, accounts } = setup({ tenantBytes: 1e9 });
+  const c = A.createConversation("long");
+  for (let i = 0; i < 3000; i++) A.addMessage(c.id, "user", `message number ${i} about invoices`);
+  const other = A.createConversation("keep");
+  A.addMessage(other.id, "user", "keep this invoices note");
+  const t0 = performance.now();
+  assert.ok(A.deleteConversation(c.id));
+  const ms = performance.now() - t0;
+  assert.ok(ms < 2000, `took ${ms} ms`);
+  assert.equal(A.recall("invoices").messages.length, 1);
+  accounts.attach((db) => assert.equal(Number(db.prepare("SELECT COUNT(*) n FROM memory_terms").get()!.n), Number(db.prepare("SELECT COUNT(*) n FROM term_refs").get()!.n)));
 });

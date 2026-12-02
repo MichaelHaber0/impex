@@ -66,7 +66,7 @@ export class Accounts {
       );
       CREATE TABLE IF NOT EXISTS limits (bucket TEXT PRIMARY KEY, count INTEGER NOT NULL, expires INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS passwords (account TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE, hash TEXT NOT NULL, changed INTEGER NOT NULL);
-      CREATE TABLE IF NOT EXISTS email_codes (purpose TEXT NOT NULL, email TEXT NOT NULL, code TEXT NOT NULL, expires INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, payload TEXT, PRIMARY KEY (purpose, email));
+      CREATE TABLE IF NOT EXISTS email_codes (purpose TEXT NOT NULL, email TEXT NOT NULL, code TEXT NOT NULL, expires INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, payload TEXT, browser TEXT NOT NULL, PRIMARY KEY (purpose, email));
       CREATE INDEX IF NOT EXISTS sessions_account ON sessions(account);
       CREATE TABLE IF NOT EXISTS whatsapp_jobs (id TEXT PRIMARY KEY, payload TEXT, reply TEXT, created INTEGER NOT NULL, ready INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0);
     `);
@@ -234,26 +234,44 @@ export class Accounts {
   /** Signs the account out everywhere. */
   endSessions(account: string) { this.db.prepare("DELETE FROM sessions WHERE account = ?").run(account); }
 
-  /** A one-time six-digit code for an email (signup or password reset); the payload is sealed to the email. */
-  issueCode(purpose: "signup" | "reset", email: string, payload: unknown, now: number): string {
-    const code = String(randomInt(1_000_000)).padStart(6, "0");
-    const who = this.blind(`email:${email.trim().toLowerCase()}`);
-    this.db.prepare("INSERT OR REPLACE INTO email_codes VALUES (?, ?, ?, ?, 0, ?)")
-      .run(purpose, who, this.blind(`code:${purpose}:${who}:${code}`), now + CHALLENGE_TTL, this.seal(payload, `code:${purpose}:${who}`));
-    return code;
-  }
-
-  /** The payload when the code is right; five wrong tries end the code. A code works once. */
-  useCode<T>(purpose: "signup" | "reset", email: string, code: string, now: number): T | undefined {
+  /**
+   * A one-time six-digit code for an email (signup or password reset), bound to the browser that asked for it: the code
+   * works only together with that browser's secret, so a code requested by someone else cannot finish this browser's
+   * signup. An unexpired code of another browser is never replaced (undefined: no email is sent).
+   */
+  issueCode(purpose: "signup" | "reset", email: string, payload: unknown, now: number, browser: string): string | undefined {
     return this.transaction(() => {
       const who = this.blind(`email:${email.trim().toLowerCase()}`);
-      const row = this.db.prepare("UPDATE email_codes SET attempts = attempts + 1 WHERE purpose = ? AND email = ? AND expires > ? AND attempts < 5 RETURNING code, payload")
-        .get(purpose, who, now);
-      const candidate = this.blind(`code:${purpose}:${who}:${code}`);
-      if (!row || !timingSafeEqual(Buffer.from(String(row.code)), Buffer.from(candidate))) return undefined;
-      this.db.prepare("DELETE FROM email_codes WHERE purpose = ? AND email = ?").run(purpose, who);
-      return this.open<T>(String(row.payload), `code:${purpose}:${who}`);
+      const mine = digest(browser);
+      const prior = this.db.prepare("SELECT browser FROM email_codes WHERE purpose = ? AND email = ? AND expires > ?").get(purpose, who, now);
+      if (prior && prior.browser !== mine) return undefined;
+      const code = String(randomInt(1_000_000)).padStart(6, "0");
+      this.db.prepare("INSERT OR REPLACE INTO email_codes VALUES (?, ?, ?, ?, 0, ?, ?)")
+        .run(purpose, who, this.blind(`code:${purpose}:${who}:${mine}:${code}`), now + CHALLENGE_TTL, this.seal(payload, `code:${purpose}:${who}:${mine}`), mine);
+      return code;
     });
+  }
+
+  /** The payload when the code and browser are right; five wrong tries end the code. A code works once. */
+  useCode<T>(purpose: "signup" | "reset", email: string, code: string, now: number, browser: string): T | undefined {
+    return this.transaction(() => {
+      const who = this.blind(`email:${email.trim().toLowerCase()}`);
+      const mine = digest(browser);
+      const row = this.db.prepare("UPDATE email_codes SET attempts = attempts + 1 WHERE purpose = ? AND email = ? AND expires > ? AND attempts < 5 RETURNING code, payload, browser")
+        .get(purpose, who, now);
+      const candidate = this.blind(`code:${purpose}:${who}:${mine}:${code}`);
+      if (!row || row.browser !== mine || !timingSafeEqual(Buffer.from(String(row.code)), Buffer.from(candidate))) return undefined;
+      this.db.prepare("DELETE FROM email_codes WHERE purpose = ? AND email = ?").run(purpose, who);
+      return this.open<T>(String(row.payload), `code:${purpose}:${who}:${mine}`);
+    });
+  }
+
+  hasPassword(account: string): boolean { return Boolean(this.db.prepare("SELECT 1 FROM passwords WHERE account = ?").get(account)); }
+
+  /** Adds units to buckets without a limit check: usage that went past what was reserved is still counted. */
+  charge(limits: readonly { key: string; window: number; units: number }[], at: number) {
+    const write = this.db.prepare("INSERT INTO limits VALUES (?, ?, ?) ON CONFLICT(bucket) DO UPDATE SET count = count + excluded.count");
+    for (const { key, window, units } of limits) if (units > 0) write.run(`${key}:${Math.floor(at / window)}`, Math.ceil(units), (Math.floor(at / window) + 1) * window);
   }
 
   /** Signed-in account id for a session token (no decryption of the account). */

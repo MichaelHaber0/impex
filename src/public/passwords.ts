@@ -13,10 +13,17 @@ function derive(password: string, salt: Buffer, o: ScryptOptions): Promise<Buffe
   return new Promise((resolve, reject) => scrypt(password.normalize("NFKC"), salt, KEYLEN, o, (e, key) => (e ? reject(e) : resolve(key))));
 }
 
+/** Too many hashes are waiting: the caller answers "busy" instead of queueing without end. */
+export class HashBusy extends Error {}
+
 let running = 0;
 const waiting: (() => void)[] = [];
+const MAX_WAITING = 32;
 async function limited<T>(work: () => Promise<T>): Promise<T> {
-  if (running >= 2) await new Promise<void>((r) => waiting.push(r));
+  if (running >= 2) {
+    if (waiting.length >= MAX_WAITING) throw new HashBusy("Sign-in is busy. Try again in a moment.");
+    await new Promise<void>((r) => waiting.push(r));
+  }
   running++;
   try { return await work(); } finally { running--; waiting.shift()?.(); }
 }

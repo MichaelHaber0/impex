@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -31,7 +31,7 @@ test("settings changes are validated and audited; suspension is recorded", () =>
   assert.deepEqual(c.auditLog().map((r) => r.action), ["suspend", "settings"]);
 });
 
-test("encrypted backup restores with the key, refuses without it, and keeps a bounded number", () => {
+test("encrypted backup restores with the key, refuses without it, and keeps a bounded number", async () => {
   const dir = mkdtempSync(join(tmpdir(), "impex-backup-"));
   try {
     const key = randomBytes(32);
@@ -41,18 +41,22 @@ test("encrypted backup restores with the key, refuses without it, and keeps a bo
     store.provision(id);
     store.tenant(id).remember({ layer: "fact", text: "restore-me-fact", source: "user" });
     let last;
-    for (let i = 0; i < 4; i++) last = accounts.attach((db) => backup(db, key, join(dir, "bk"), { keep: 3, now: Date.now() + i * 1000 }));
+    mkdirSync(join(dir, "bk")); writeFileSync(join(dir, "bk", ".tmp-1-dead.sqlite"), "plain leftover");
+    for (let i = 0; i < 4; i++) last = await accounts.attach((db) => backup(db, key, join(dir, "bk"), { keep: 3, now: Date.now() + i * 1000 }));
+    assert.deepEqual(readdirSync(join(dir, "bk")).filter((n) => !n.endsWith(".impexbk")), []);
     assert.equal(list(join(dir, "bk")).length, 3);
     assert.ok(!readFileSync(last!.file).toString("latin1").includes("SQLite format")); // encrypted on disk
-    assert.throws(() => restore(last!.file, randomBytes(32), join(dir, "wrong.sqlite")));
-    restore(last!.file, key, join(dir, "restored.sqlite"));
+    await assert.rejects(restore(last!.file, randomBytes(32), join(dir, "wrong.sqlite")));
+    assert.equal(existsSync(join(dir, "wrong.sqlite")), false); // no unauthenticated plaintext left
+    await restore(last!.file, key, join(dir, "restored.sqlite"));
     const back = new Accounts(join(dir, "restored.sqlite"), key);
     const s2 = back.attach((db, k) => new TenantStore(db, k));
     assert.equal(s2.tenant(id).recall("restore fact").relevant[0]!.text, "restore-me-fact");
-    assert.throws(() => restore(last!.file, key, join(dir, "restored.sqlite")), /EEXIST/); // never overwrites
+    await assert.rejects(restore(last!.file, key, join(dir, "restored.sqlite")), /EEXIST/);
+    assert.ok(existsSync(join(dir, "restored.sqlite"))); // never overwrites
     const tampered = readFileSync(last!.file); tampered[tampered.length - 5]! ^= 1;
     writeFileSync(join(dir, "t.impexbk"), tampered);
-    assert.throws(() => restore(join(dir, "t.impexbk"), key, join(dir, "t.sqlite")));
+    await assert.rejects(restore(join(dir, "t.impexbk"), key, join(dir, "t.sqlite")));
     back.close(); accounts.close();
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

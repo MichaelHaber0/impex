@@ -78,27 +78,38 @@ export class PlatformChat {
         ...history.map((m) => ({ role: m.role, text: m.text })),
         { role: "user", text },
       ];
-      const estTokens = Math.ceil((SYSTEM.length + messages.reduce((n, m) => n + m.text.length, 0)) / 3.5) + 600;
+      const MAX_OUT = 800;
       const saved: string[] = [];
       const tools = this.tools(t, text, saved);
       let reply = "";
       let model: string | undefined;
+      const cancelled = () => Boolean(o.signal?.aborted);
       for (let round = 0; round < 3; round++) {
+        if (cancelled()) return { reply: "Cancelled.", limited: "cancelled" };
+        // Re-estimated every round (tool results grow the request) and the reply's maximum is reserved too.
+        const estTokens = Math.ceil((SYSTEM.length + messages.reduce((n, m) => n + m.text.length, 0)) / 3.5) + 300 + MAX_OUT;
         const choice = this.gate.choose({ account, text, estTokens, needsTools: true, private: Boolean(o.private) });
         if (!choice.ok) {
           t.addMessage(conversation, "assistant", choice.message);
           return { reply: choice.message, limited: choice.reason };
         }
         const adapter = this.providers(choice.candidate.provider);
-        if (!adapter) { choice.settle({ tokens: 0, ok: false }); reply = "The AI provider is not connected on this server."; break; }
+        if (!adapter) { choice.settle({ tokens: 0, outcome: "caller" }); reply = "The AI provider is not connected on this server."; break; }
         const req: AdapterRequest = {
-          model: { provider: choice.candidate.provider as ProviderId, id: choice.candidate.model, maxOutputTokens: 800, priceUsdPerMTok: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, pricesCheckedOn: "gate" },
-          system: SYSTEM, messages, maxTokens: 800, tools: tools.specs(),
+          model: { provider: choice.candidate.provider as ProviderId, id: choice.candidate.model, maxOutputTokens: MAX_OUT, priceUsdPerMTok: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, pricesCheckedOn: "gate" },
+          system: SYSTEM, messages, maxTokens: MAX_OUT, tools: tools.specs(),
           signal: AbortSignal.any([AbortSignal.timeout(30_000), ...(o.signal ? [o.signal] : [])]),
         };
         let res;
-        try { res = await adapter.complete(req); } catch { choice.settle({ tokens: 0, ok: false }); continue; } // next round may pick another provider
-        choice.settle({ tokens: (res.tokens?.input ?? 0) + (res.tokens?.output ?? 0) || estTokens, ok: true });
+        try { res = await adapter.complete(req); } catch (e) {
+          // Charged as if the whole reservation was used: a failed call may still have cost the provider allowance.
+          const status = (e as { status?: unknown }).status;
+          const outcome = cancelled() || (typeof status === "number" && status >= 400 && status < 500 && status !== 429) ? "caller" : "provider";
+          choice.settle({ tokens: estTokens, outcome });
+          if (cancelled()) return { reply: "Cancelled.", limited: "cancelled" };
+          continue; // the next round may pick another provider
+        }
+        choice.settle({ tokens: (res.tokens?.input ?? 0) + (res.tokens?.output ?? 0) || estTokens, outcome: "ok" });
         model = choice.candidate.model;
         const calls: ToolCall[] = res.toolCalls ?? [];
         if (!calls.length) { reply = res.text.trim(); break; }
@@ -109,6 +120,7 @@ export class PlatformChat {
         }
         reply = res.text.trim();
       }
+      if (cancelled()) return { reply: "Cancelled.", limited: "cancelled" };
       reply = (reply || "I couldn't produce an answer. Try again.").slice(0, 6000);
       t.addMessage(conversation, "assistant", reply);
       return { reply, ...(model ? { model } : {}), ...(saved.length ? { memorySaved: saved } : {}) };

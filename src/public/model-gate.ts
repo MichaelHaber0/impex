@@ -29,11 +29,14 @@ export interface Candidate {
   tools: boolean;
 }
 
+/** "ok" and "provider" feed the circuit breaker; "caller" (an abort, a request the provider refused as invalid) does not. */
+export type Outcome = "ok" | "provider" | "caller";
+
 export interface UserAllowance { requestsPerDay: number; tokensPerDay: number }
 export interface GateSettings { inferenceOff: boolean; disabledProviders: ReadonlySet<string> }
 
 export type Choice =
-  | { ok: true; candidate: Candidate; settle(used: { tokens: number; ok: boolean }): void }
+  | { ok: true; candidate: Candidate; settle(used: { tokens: number; outcome: Outcome }): void }
   | { ok: false; reason: "off" | "no-free-model" | "user-limit" | "pool-limit"; message: string; retryAt?: number };
 
 /** How hard a request looks, from the text alone (no model call). */
@@ -45,7 +48,7 @@ export function complexity(text: string): "simple" | "complex" {
 const SAFETY = 0.9;
 
 export class ModelGate {
-  private readonly accounts: Pick<Accounts, "take" | "refund" | "used">;
+  private readonly accounts: Pick<Accounts, "take" | "refund" | "used" | "charge">;
   private readonly policies: Map<string, ProviderPolicy>;
   private readonly candidates: Candidate[];
   private readonly user: UserAllowance;
@@ -53,7 +56,7 @@ export class ModelGate {
   private readonly now: () => number;
   private readonly breaker = new Map<string, { fails: number; openUntil: number }>();
 
-  constructor(o: { accounts: Pick<Accounts, "take" | "refund" | "used">; policies: ProviderPolicy[]; candidates: Candidate[]; user: UserAllowance; settings: () => GateSettings; now?: () => number }) {
+  constructor(o: { accounts: Pick<Accounts, "take" | "refund" | "used" | "charge">; policies: ProviderPolicy[]; candidates: Candidate[]; user: UserAllowance; settings: () => GateSettings; now?: () => number }) {
     this.accounts = o.accounts;
     this.policies = new Map(o.policies.map((p) => [p.provider, p]));
     this.candidates = o.candidates;
@@ -104,12 +107,14 @@ export class ModelGate {
       let settled = false;
       return {
         ok: true, candidate: c,
-        settle: ({ tokens: used, ok }) => {
+        settle: ({ tokens: used, outcome }) => {
           if (settled) return;
           settled = true;
-          this.record(c.provider, ok);
-          const unused = tokens - Math.max(0, used);
-          if (unused > 0) this.accounts.refund([{ key: userLimits[1]!.key, window: DAY, units: unused }, { key: pool[1]!.key, window: DAY, units: unused }], now);
+          if (outcome !== "caller") this.record(c.provider, outcome === "ok");
+          const diff = Math.ceil(Math.max(0, used)) - tokens;
+          const keys = [{ key: userLimits[1]!.key, window: DAY, units: Math.abs(diff) }, { key: pool[1]!.key, window: DAY, units: Math.abs(diff) }];
+          if (diff < 0) this.accounts.refund(keys, now);
+          else if (diff > 0) this.accounts.charge(keys, now); // what was used beyond the reservation still counts
         },
       };
     }

@@ -126,8 +126,14 @@ export class JobQueue {
     return this.db.prepare("UPDATE jobs SET status = 'cancelled', lease = NULL, error = 'stopped by operator', updated = ? WHERE id = ? AND status IN ('queued','running')").run(this.now(), id).changes === 1;
   }
 
+  /** The user's retry of a dead job: within the waiting limit, and at most three times. */
   retryDead(account: string, id: string): boolean {
-    return this.db.prepare("UPDATE jobs SET status = 'queued', attempts = 0, run_at = ?, updated = ? WHERE id = ? AND account = ? AND status = 'dead'").run(this.now(), this.now(), id, account).changes === 1;
+    return this.tx(() => {
+      const waiting = Number(this.db.prepare("SELECT COUNT(*) n FROM jobs WHERE account = ? AND status IN ('queued','running')").get(account)!.n);
+      if (waiting >= this.limits.queuedPerAccount) return false;
+      return this.db.prepare(`UPDATE jobs SET status = 'queued', attempts = 0, max_attempts = max_attempts + 1, run_at = ?, updated = ?
+        WHERE id = ? AND account = ? AND status = 'dead' AND max_attempts < 6`).run(this.now(), this.now(), id, account).changes === 1;
+    });
   }
 
   list(account: string, limit = 50): JobView[] {

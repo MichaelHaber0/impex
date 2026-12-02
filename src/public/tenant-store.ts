@@ -75,9 +75,11 @@ CREATE TABLE IF NOT EXISTS memories (
   body TEXT NOT NULL, source TEXT NOT NULL, confirmed INTEGER NOT NULL, disabled INTEGER NOT NULL DEFAULT 0, superseded_by TEXT,
   created INTEGER NOT NULL, updated INTEGER NOT NULL, bytes INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS memories_account ON memories(account, layer);
-CREATE VIRTUAL TABLE IF NOT EXISTS memory_terms USING fts5(terms, account UNINDEXED, ref UNINDEXED, tokenize = 'ascii');
-CREATE TRIGGER IF NOT EXISTS memories_gone AFTER DELETE ON memories BEGIN DELETE FROM memory_terms WHERE ref = 'k' || old.id; END;
-CREATE TRIGGER IF NOT EXISTS messages_gone AFTER DELETE ON messages BEGIN DELETE FROM memory_terms WHERE ref = 'm' || old.id; END;
+CREATE VIRTUAL TABLE IF NOT EXISTS memory_terms USING fts5(terms, tokenize = 'ascii');
+CREATE TABLE IF NOT EXISTS term_refs (id INTEGER PRIMARY KEY, account TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, ref TEXT NOT NULL UNIQUE);
+CREATE TRIGGER IF NOT EXISTS term_refs_gone AFTER DELETE ON term_refs BEGIN DELETE FROM memory_terms WHERE rowid = old.id; END;
+CREATE TRIGGER IF NOT EXISTS memories_gone AFTER DELETE ON memories BEGIN DELETE FROM term_refs WHERE ref = 'k' || old.id; END;
+CREATE TRIGGER IF NOT EXISTS messages_gone AFTER DELETE ON messages BEGIN DELETE FROM term_refs WHERE ref = 'm' || old.id; END;
 `;
 
 export class TenantStore {
@@ -147,7 +149,10 @@ export class Tenant {
 
   private indexText(ref: string, text: string) {
     const t = terms(this.index, text);
-    if (t.length) this.db.prepare("INSERT INTO memory_terms (terms, account, ref) VALUES (?, ?, ?)").run(t.join(" "), this.account, ref);
+    if (!t.length) return;
+    // The index row's rowid is the ref's id, so deleting a memory or message removes its terms by key, never by scan.
+    const id = Number(this.db.prepare("INSERT INTO term_refs (account, ref) VALUES (?, ?) RETURNING id").get(this.account, ref)!.id);
+    this.db.prepare("INSERT INTO memory_terms (rowid, terms) VALUES (?, ?)").run(id, t.join(" "));
   }
 
   usage(): { bytes: number; limit: number; warn: boolean } {
@@ -241,20 +246,23 @@ export class Tenant {
   // ---- Memory ----
 
   remember(o: { layer: Layer; text: string; source: "user" | "assistant"; scope?: string }, now = Date.now()): Memory {
+    return this.tx(() => this.insertMemory(o, now));
+  }
+
+  /** Inside a transaction. */
+  private insertMemory(o: { layer: Layer; text: string; source: "user" | "assistant"; scope?: string }, now: number): Memory {
     const id = randomUUID();
     const text = o.text.trim().slice(0, 2000);
     if (!text) throw new Error("Nothing to remember.");
     const scope = o.scope ?? "";
     const body = seal(this.key, text, `memory:${this.account}:${id}`);
-    return this.tx(() => {
-      const count = Number(this.db.prepare("SELECT COUNT(*) n FROM memories WHERE account = ? AND superseded_by IS NULL").get(this.account)!.n);
-      if (count >= this.limits.memories) throw new QuotaError(`You have ${count} memories, the limit. Delete some first.`);
-      this.charge(body.length);
-      const confirmed = o.source === "user" ? 1 : 0;
-      this.db.prepare("INSERT INTO memories VALUES (?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?)").run(id, this.account, o.layer, scope, body, o.source, confirmed, now, now, body.length);
-      this.indexText(`k${id}`, text);
-      return { id, layer: o.layer, scope, text, source: o.source, confirmed: Boolean(confirmed), disabled: false, created: now, updated: now };
-    });
+    const count = Number(this.db.prepare("SELECT COUNT(*) n FROM memories WHERE account = ? AND superseded_by IS NULL").get(this.account)!.n);
+    if (count >= this.limits.memories) throw new QuotaError(`You have ${count} memories, the limit. Delete some first.`);
+    this.charge(body.length);
+    const confirmed = o.source === "user" ? 1 : 0;
+    this.db.prepare("INSERT INTO memories VALUES (?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?)").run(id, this.account, o.layer, scope, body, o.source, confirmed, now, now, body.length);
+    this.indexText(`k${id}`, text);
+    return { id, layer: o.layer, scope, text, source: o.source, confirmed: Boolean(confirmed), disabled: false, created: now, updated: now };
   }
 
   private readMemory(r: Record<string, unknown>): Memory {
@@ -286,13 +294,15 @@ export class Tenant {
     return this.db.prepare("UPDATE memories SET disabled = ?, updated = ? WHERE id = ? AND account = ?").run(disabled ? 1 : 0, Date.now(), id, this.account).changes === 1;
   }
 
-  /** A user's edit: a new memory takes the old one's place; the old one is kept as history. */
+  /** A user's edit: a new memory takes the old one's place; the old one is kept as history. One transaction: two edits cannot both win. */
   update(id: string, text: string): Memory {
-    const old = this.memory(id);
-    if (!old || old.supersededBy) throw new NotFound("Memory not found.");
-    const next = this.remember({ layer: old.layer, scope: old.scope, text, source: "user" });
-    this.db.prepare("UPDATE memories SET superseded_by = ? WHERE id = ? AND account = ?").run(next.id, id, this.account);
-    return next;
+    return this.tx(() => {
+      const old = this.memory(id);
+      if (!old || old.supersededBy) throw new NotFound("Memory not found.");
+      const next = this.insertMemory({ layer: old.layer, scope: old.scope, text, source: "user" }, Date.now());
+      this.db.prepare("UPDATE memories SET superseded_by = ? WHERE id = ? AND account = ?").run(next.id, id, this.account);
+      return next;
+    });
   }
 
   forget(id: string): boolean {
@@ -315,7 +325,8 @@ export class Tenant {
       .all(this.account, ...ALWAYS, o.scope ?? "", o.maxRules ?? 20).map((r) => this.readMemory(r));
     const t = terms(this.index, query);
     if (!t.length) return { rules, relevant: [], messages: [] };
-    const hits = this.db.prepare("SELECT ref FROM memory_terms WHERE memory_terms MATCH ? AND account = ? ORDER BY bm25(memory_terms) LIMIT 40")
+    const hits = this.db.prepare(`SELECT r.ref FROM memory_terms m JOIN term_refs r ON r.id = m.rowid
+      WHERE memory_terms MATCH ? AND r.account = ? ORDER BY bm25(memory_terms) LIMIT 40`)
       .all(t.join(" OR "), this.account).map((r) => String(r.ref));
     const relevant: Memory[] = [];
     const messages: Recall["messages"] = [];

@@ -77,7 +77,7 @@ test("unused tokens are given back; operator switches and the circuit breaker st
   const g = gate({ user: { requestsPerDay: 100, tokensPerDay: 1000 } });
   const r = g.choose({ ...ask(), estTokens: 900 });
   assert.ok(r.ok);
-  r.ok && r.settle({ tokens: 100, ok: true });
+  r.ok && r.settle({ tokens: 100, outcome: "ok" });
   assert.ok(g.choose({ ...ask(), estTokens: 800 }).ok); // 100 + 800 fits only because 800 came back
   assert.equal((gate({ off: true }).choose(ask()) as { reason: string }).reason, "off");
   const d = gate({ disabled: ["p1"] }).choose(ask());
@@ -87,4 +87,16 @@ test("unused tokens are given back; operator switches and the circuit breaker st
   const c = g2.choose(ask());
   assert.equal(c.ok && c.candidate.provider, "p2");
   assert.equal(g2.health().find((h) => h.provider === "p1")!.open, true);
+});
+
+test("usage beyond the reservation is charged; caller-side failures never open the breaker", () => {
+  const g = gate({ user: { requestsPerDay: 100, tokensPerDay: 1000 } });
+  const r = g.choose({ ...ask(), estTokens: 100 });
+  assert.ok(r.ok);
+  r.ok && r.settle({ tokens: 950, outcome: "ok" });
+  const next = g.choose({ ...ask(), estTokens: 100 });
+  assert.equal(!next.ok && next.reason, "user-limit"); // 950 + 100 > 1000
+  const g2 = gate();
+  for (let i = 0; i < 5; i++) { const c = g2.choose(ask()); assert.ok(c.ok); c.ok && c.settle({ tokens: 0, outcome: "caller" }); }
+  assert.equal(g2.health().every((h) => !h.open), true);
 });

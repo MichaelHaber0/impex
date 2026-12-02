@@ -34,18 +34,20 @@ async function setup(t: TestContext, o: { userRequestsPerDay?: number } = {}) {
     }),
   });
   if (o.userRequestsPerDay !== undefined) platform.control.update("test", { userRequestsPerDay: o.userRequestsPerDay });
-  const { server } = publicServer({ accounts, assistant: new PublicAssistant(accounts), origin, platform: platform.api });
+  const { server } = publicServer({ accounts, assistant: new PublicAssistant(accounts), origin, platform: platform.api, trustProxy: true });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   t.after(() => new Promise<void>((r) => server.close(() => { accounts.close(); rmSync(dir, { recursive: true, force: true }); r(); })));
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-  const post = async (path: string, body: unknown = {}, cookie = "") => {
-    const res = await fetch(`${base}${path}`, { method: "POST", headers: { origin, cookie, "content-type": "application/json" }, body: JSON.stringify(body) });
-    return { status: res.status, body: await res.json() as any, cookie: res.headers.get("set-cookie")?.split(";")[0] ?? "" };
+  const post = async (path: string, body: unknown = {}, cookie = "", headers: Record<string, string> = {}) => {
+    const res = await fetch(`${base}${path}`, { method: "POST", headers: { origin, cookie, "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+    const cookies = res.headers.getSetCookie().map((c) => c.split(";")[0]!);
+    return { status: res.status, body: await res.json() as any, cookie: cookies.find((c) => c.startsWith("__Host-impex=")) ?? "", code: cookies.find((c) => c.startsWith("__Host-impex-code=")) ?? "" };
   };
   const register = async (email: string, password = "a strong password") => {
-    assert.equal((await post("/api/register", { email, password, consent: true })).status, 200);
+    const r0 = await post("/api/register", { email, password, consent: true });
+    assert.equal(r0.status, 200);
     const code = codes.filter((c) => c.email === email).at(-1)!.code;
-    const r = await post("/api/register/verify", { email, code });
+    const r = await post("/api/register/verify", { email, code }, r0.code);
     assert.equal(r.status, 200);
     return r.cookie;
   };
@@ -102,13 +104,14 @@ test("login, wrong password, logout everywhere, password reset ends old sessions
   assert.equal((await post("/api/logout-everywhere", {}, second)).status, 200);
   assert.equal((await post("/api/usage", {}, first)).status, 401);
   const third = (await post("/api/login", { email: "c@example.test", password: "first password!" })).cookie;
-  await post("/api/password/forgot", { email: "c@example.test" });
+  const browser = (await post("/api/password/forgot", { email: "c@example.test" })).code;
   const code = codes.at(-1)!.code;
-  const reset = await post("/api/password/reset", { email: "c@example.test", code, password: "second password!" });
+  assert.equal((await post("/api/password/reset", { email: "c@example.test", code, password: "second password!" })).status, 400); // not without the browser that asked
+  const reset = await post("/api/password/reset", { email: "c@example.test", code, password: "second password!" }, browser);
   assert.equal(reset.status, 200);
   assert.equal((await post("/api/usage", {}, third)).status, 401);
   assert.equal((await post("/api/usage", {}, reset.cookie)).status, 200);
-  assert.equal((await post("/api/password/reset", { email: "c@example.test", code, password: "third password!!" })).status, 400); // once only
+  assert.equal((await post("/api/password/reset", { email: "c@example.test", code, password: "third password!!" }, browser)).status, 400); // once only
 });
 
 test("an existing email gets the same answer and no code; a used signup code does not work twice", async (t) => {
@@ -173,4 +176,43 @@ test("account deletion needs the password and removes everything", async (t) => 
   const m = await (await admin("/admin/metrics")).json() as { users: number; storage: { memories: number } };
   assert.equal(m.users, 0);
   assert.equal(m.storage.memories, 0);
+});
+
+test("someone else registering the same email cannot take over the signup", async (t) => {
+  const { post, codes } = await setup(t);
+  const victim = await post("/api/register", { email: "v@example.test", password: "victim password", consent: true });
+  const victimCode = codes.at(-1)!.code;
+  const attacker = await post("/api/register", { email: "v@example.test", password: "attacker password", consent: true }, "", { "x-impex-client-ip": "203.0.113.9" });
+  assert.equal(attacker.status, 200); // same answer
+  assert.equal(codes.length, 1); // but no new code replaced the victim's
+  assert.equal((await post("/api/register/verify", { email: "v@example.test", code: victimCode }, attacker.code)).status, 400);
+  const ok = await post("/api/register/verify", { email: "v@example.test", code: victimCode }, victim.code);
+  assert.equal(ok.status, 200);
+  assert.equal((await post("/api/login", { email: "v@example.test", password: "attacker password" })).status, 401);
+  assert.equal((await post("/api/login", { email: "v@example.test", password: "victim password" })).status, 200);
+});
+
+test("wrong passwords from one place do not lock the owner out elsewhere", async (t) => {
+  const { post, register } = await setup(t);
+  await register("w@example.test", "right password!");
+  const elsewhere = { "x-impex-client-ip": "2001:db8:1:2:aaaa::1" };
+  for (let i = 0; i < 10; i++) assert.equal((await post("/api/login", { email: "w@example.test", password: "wrong password" }, "", elsewhere)).status, 401);
+  assert.equal((await post("/api/login", { email: "w@example.test", password: "right password!" }, "", elsewhere)).status, 429);
+  // Another address in the same /64 counts as the same place.
+  assert.equal((await post("/api/login", { email: "w@example.test", password: "right password!" }, "", { "x-impex-client-ip": "2001:db8:1:2:bbbb::7" })).status, 429);
+  assert.equal((await post("/api/login", { email: "w@example.test", password: "right password!" }, "", { "x-impex-client-ip": "198.51.100.4" })).status, 200);
+});
+
+test("a platform account cannot use the legacy chat route", async (t) => {
+  const { post, register } = await setup(t);
+  const u = await register("l@example.test");
+  assert.equal((await post("/api/chat", { text: "/delete-account confirm" }, u)).status, 403);
+  assert.equal((await post("/api/usage", {}, u)).status, 200);
+});
+
+test("sourceKey groups IPv6 by /64 and keeps IPv4", async () => {
+  const { sourceKey } = await import("../../src/public/platform-api.ts");
+  assert.equal(sourceKey("2001:db8:1:2:aaaa::1"), sourceKey("2001:0db8:0001:0002:ffff:1:2:3"));
+  assert.notEqual(sourceKey("2001:db8:1:2::1"), sourceKey("2001:db8:1:3::1"));
+  assert.equal(sourceKey("::ffff:198.51.100.4"), "198.51.100.4");
 });

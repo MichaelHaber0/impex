@@ -13,13 +13,18 @@ A new session starts here: read this file, then `docs/multi-tenancy.md` (audit +
 - Phase 6: `jobs.ts` (fair durable queue) + background turns in `platform-api.ts`.
 - Phase 7: operator API (`/admin/metrics|audit|settings|suspend|unsuspend|jobs/stop|backup`), resource levels, backpressure.
 - Phase 8: encrypted backups with tested restore; docs/disaster-recovery.md.
-- Phase 9 (local): 36 new tests; load test on the PC (docs/capacity-report.md).
+- Phase 9 (local): 42 new tests; load test on the PC (docs/capacity-report.md).
 - UI: `/app` (sign up, sign in, reset, conversations, background tasks, memory, usage, export, delete), checked in a browser on the PC with a mocked model.
 
 ## Test results (this branch)
 
-- `npm test`: 1,400 tests, 1,397 pass, 0 fail, 3 skipped (run after the API commit); platform files 50/50 after the final changes. Re-run before merging.
+- `npm test` after the review fixes: 1,406 tests, 1,403 pass, 0 fail, 3 skipped (56 of them platform tests).
 - `npm run typecheck`: clean.
+
+## Independent review (2026-12-02)
+
+A separate reviewer found 2 high, 7 medium and 5 low issues. Fixed with regression tests: signup takeover by a second registration (codes now bound to the asking browser, never replaced while valid), search-index deletes that scanned the whole index (rowid-keyed index), legacy chat deleting a password account without the password (refused), token use beyond the reservation (re-estimated per round, excess charged), user-caused errors opening the provider breaker (not counted), unbounded password-hash queue (32 waiting, then 503; IPv6 limited by /64), signup/reset timing enumeration (emails sent in the background, same answers), backup memory use (streamed), login lockout by strangers (only failures count, per email and source, plus a per-email ceiling), code guessing across reissues (20 wrong codes per email per day), cancelled jobs still answering, unbounded dead-letter retries, concurrent memory edits, plaintext backup leftovers, backup retention in the privacy notice.
+Known and accepted: message ids are global integers, so a user can estimate platform-wide message volume (low).
 
 ## Not done / blocked
 
