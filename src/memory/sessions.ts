@@ -37,6 +37,8 @@ export interface SessionStore {
   remove(id: string): boolean;
   /** A copy under `newId` that goes its own way from here. */
   fork(id: string, newId: string): SessionSummary | undefined;
+  /** Names a conversation IMPEX started for separate work, under the one it came from (ADR-0095). */
+  link(id: string, o: { title?: string; parent?: string }): boolean;
 }
 
 const TITLE_LEN = 60;
@@ -192,6 +194,13 @@ export function createSessionStore(dir: string, now: () => number = Date.now): S
       this.save({ id: newId, messages: s.messages.map((m) => ({ ...m })) });
       patchMeta(newId, { title: `${title} (fork)`, parent: id });
       return all().find((x) => x.id === newId);
+    },
+
+    link(id, o) {
+      if (!exists(id) || (o.parent !== undefined && !safeId(o.parent))) return false;
+      const title = o.title?.replace(/\s+/g, " ").trim().slice(0, 100);
+      patchMeta(id, { ...(title ? { title } : {}), ...(o.parent ? { parent: o.parent } : {}) });
+      return true;
     },
   };
 }

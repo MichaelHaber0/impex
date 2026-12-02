@@ -27,13 +27,13 @@ export function goalTools(store: GoalStore, limits: { maxRounds: number }): Tool
       "You then work on it by yourself in sessions, each under the normal limits and approval rules, and message Michael when it is done or you need him. Michael is asked to approve each new goal.",
     risk: "reversible", // not granted: like a schedule, it creates future autonomous work
     input: startInput,
-    async run({ title, objective, max_sessions }) {
+    async run({ title, objective, max_sessions }, ctx) {
       // The same goal again (ADR-0086): the one already running or waiting is enough.
       const twin = store.list().find((g) => (g.status === "active" || g.status === "blocked") && (nearlySame(g.title, title) || nearlySame(g.objective, objective)));
       if (twin) return `Already a goal: [${twin.id}] "${twin.title}" (${twin.status}). Nothing was added; use resume_goal or list_goals.`;
       const open = store.list().filter((g) => g.status === "active").length;
       if (open >= 5) throw new Error("Five goals are already running. Finish or cancel one first (list_goals).");
-      const goal = store.add({ title, objective, maxRounds: max_sessions ?? limits.maxRounds });
+      const goal = store.add({ title, objective, maxRounds: max_sessions ?? limits.maxRounds, ...(ctx?.sessionId ? { parentSession: ctx.sessionId } : {}) });
       return `Started goal [${goal.id}] "${goal.title}". The first work session begins within a minute; Michael is told when it is done or blocked.`;
     },
   };

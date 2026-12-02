@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { createGoalStore } from "../../src/goals/store.ts";
 import { goalPrompt, parseOutcome, runGoalRound, runGoals } from "../../src/goals/worker.ts";
+import { goalTools } from "../../src/goals/tools.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 import { jobPrompt, NO_UPDATE, runDueJobs } from "../../src/scheduler/runner.ts";
 import { createSchedule, describeRepeat, nextRun } from "../../src/scheduler/store.ts";
@@ -226,4 +227,17 @@ test("a damaged goals file is kept aside, not erased by the next save (audit B-2
   assert.equal(store.list().length, 0);
   assert.equal(told.length, 1);
   assert.ok(fs.readdirSync(path.dirname(f)).some((n) => n.includes(".corrupt-")));
+});
+
+test("a goal is its own named thread, linked to the conversation that started it (ADR-0095)", async () => {
+  const { app } = testApp({ gemini: [{ reply: "Sorted.\nGOAL: done" }] });
+  const parent = app.orchestrator.createSession();
+  app.sessions.save(parent);
+  const start = goalTools(app.goals, { maxRounds: 3 }).find((t) => t.name === "start_goal")!;
+  await start.run({ title: "Tax folder", objective: "Sort the 2025 tax documents into folders" }, { signal, now: Date.now, fetch: globalThis.fetch, sessionId: parent.id });
+  const goal = app.goals.list()[0]!;
+  assert.equal(goal.parentSession, parent.id);
+  await runGoalRound(app, goal, { signal, restMs: 0 });
+  const row = app.sessions.list(10).find((s) => s.id === app.goals.get(goal.id)!.sessionId)!;
+  assert.deepEqual([row.title, row.parent], ["Goal: Tax folder", parent.id]);
 });

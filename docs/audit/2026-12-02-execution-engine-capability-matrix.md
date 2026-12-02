@@ -16,7 +16,7 @@ without a test that proves the claim. MISSING: not in the code. BLOCKED: needs s
 | Capability | Reference | Status | Evidence |
 |---|---|---|---|
 | One chat for everything, no separate coding mode | Claude Code / Codex single session | VERIFIED | `orchestrator.test.ts`; code tools load by intent (`src/brain/intent.ts`) |
-| Small talk answered without tools or heavy models | — | VERIFIED | `brain-upgrades.test.ts` (chit-chat fast lane, ADR-0036) |
+| Small talk answered without tools or heavy models | — | VERIFIED | `brain-guards.test.ts` (chit-chat fast lane, ADR-0036) |
 | Tool groups loaded from the request's words | Codex tool discovery | VERIFIED | `upgrades.test.ts`, `capabilities.test.ts` (`load_tools`, intent groups) |
 | Effort and model strength chosen by task | Claude Code model/effort | VERIFIED | `router-strength.test.ts` (`isWeakModel`, hard requests to stronger models) |
 | Provider fallback without losing task state | — | VERIFIED | `router.test.ts`, `router-waits.test.ts`, `eval:reliability` C |
@@ -26,7 +26,7 @@ without a test that proves the claim. MISSING: not in the code. BLOCKED: needs s
 | Capability | Reference | Status | Evidence |
 |---|---|---|---|
 | Conversations persist across restarts | Claude Code `--resume` | VERIFIED | `sessions.test.ts` |
-| Work continues after the browser disconnects | Codex cloud tasks | VERIFIED | `http-api.test.ts` (stream close does not abort; ADR-0047) |
+| Work continues after the browser disconnects | Codex cloud tasks | PARTIAL → tested here | existed (ADR-0047) without a test; `threads.test.ts` "closing the window while IMPEX works does not stop the work" |
 | Several conversations run at once | Codex parallel tasks | PARTIAL → built here | per-session locks in `src/http/server.ts`; test `threads.test.ts` "two conversations run at the same time" |
 | Rename, search, archive, delete a conversation | Claude Code sessions, Codex task list | MISSING → built here | `threads.test.ts` |
 | Fork a conversation | Claude Code `--fork-session` | MISSING → built here | `threads.test.ts` |
@@ -41,7 +41,7 @@ without a test that proves the claim. MISSING: not in the code. BLOCKED: needs s
 |---|---|---|---|
 | Sandboxed JS/TS runs with time, memory, output, disk limits | Codex sandbox | VERIFIED | `workspace-sandbox.test.ts` (Node permission sandbox, not an OS boundary) |
 | OS-level fence for every process on the server | Codex Landlock/seatbelt | VERIFIED on Linux | `shell-guard.test.ts`, fence tests (ADR-0091); none on Windows |
-| Commands with per-call time limits, cancel kills the process tree | Claude Code Bash tool | VERIFIED | `pc.test.ts` (`runProcess` timeout and abort) |
+| Commands with per-call time limits, cancel kills the process tree | Claude Code Bash tool | VERIFIED on Linux | `tools-business.test.ts` (`runProcess` timeout and cancel; skipped on Windows, where `processes.test.ts` covers taskkill /T) |
 | Background processes (dev servers) started, read, stopped | Claude Code background Bash, `/bashes` | MISSING → built here | `processes.test.ts` |
 | Stop a task ends the processes it started | Codex cancel | MISSING → built here | `processes.test.ts` "stopping the conversation ends its processes" |
 | Durable queue and scheduled/recurring work | Codex cloud, Claude Code scheduled tasks | VERIFIED | `scheduler.test.ts`, `goals.test.ts`, `cron.test.ts` |
