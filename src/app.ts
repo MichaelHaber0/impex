@@ -107,7 +107,7 @@ import { createNtfyChannel } from "./notify/ntfy.ts";
 import { createWebPush, type WebPush } from "./notify/webpush.ts";
 import { createPrompts, promptTool, type Prompts } from "./notify/prompts.ts";
 import { createLists, listTools, type ListStore } from "./memory/lists.ts";
-import { fenced, linuxFence, setFence, type Fence } from "./shell/fence.ts";
+import { linuxFence, setFence, type Fence } from "./shell/fence.ts";
 import { hiddenInput } from "./shell/hidden.ts";
 import { BRIDGE_PORT, OWN_CODE_REFUSAL, editsOwnCode, pcBridgeTool, serverShellTool } from "./bridge.ts";
 import { NOTIFY_TOOL, notifyTools } from "./notify/tools.ts";
@@ -1360,8 +1360,7 @@ export async function connectMcp(app: App, configFile: string, opts: { timeoutMs
         // Playwright's browser server drives IMPEX's own Chrome (the one in the Browser panel), started first.
         // If that Chrome cannot start, the browser server starts its own as before.
         let cfg = raw;
-        // Fenced, the browser server starts its own Chrome inside the fence.
-        const inner = "command" in raw && process.env.IMPEX_INTERNAL_BROWSER !== "off" && !fenced() ? useInternalBrowser(raw, app.browser.endpoint) : raw;
+        const inner = "command" in raw && process.env.IMPEX_INTERNAL_BROWSER !== "off" ? useInternalBrowser(raw, app.browser.endpoint) : raw;
         if (inner !== raw) {
           try { await app.browser.ensure(); cfg = inner; } catch (e) { app.logger.warn("browser_failed", { detail: e instanceof Error ? e.message : String(e) }); }
         }

@@ -23,11 +23,14 @@ export function setFence(fence: Fence | undefined): void {
   active = fence;
 }
 
-export const fenced = (): boolean => active !== undefined;
-
 /** The command as it must be started: through the fence when one is set. */
 export function fencedPlan(file: string, args: string[], extra?: FenceExtra): { file: string; args: string[] } {
   return active ? active.wrap(file, args, extra) : { file, args };
+}
+
+/** What a browser needs beyond a shell: where it writes, and the home settings it reads. */
+export function browserNeeds(write: string[]): FenceExtra {
+  return { write, read: [".config", ".cache", ".local", ".pki"].map((d) => path.join(os.homedir(), d)) };
 }
 
 export interface FenceFolders {
@@ -47,8 +50,9 @@ export interface FenceSpec {
 
 const SYSTEM = ["/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/etc", "/opt", "/proc", "/sys", "/dev", "/var/log", "/var/lib"];
 const HOME_FILES = [".profile", ".bashrc", ".bash_logout", "impex-tools", path.join(".cache", "ms-playwright")];
-// Development servers and ephemeral ports: a project's own tests keep working.
-const DEV_PORTS: Array<[number, number]> = [[3000, 3999], [5000, 5999], [8000, 8999], [32768, 60999]];
+// Development servers and ephemeral ports (a project's own tests keep working), and the debugging port of IMPEX's own
+// fenced Chrome, which the browser connector drives.
+const DEV_PORTS: Array<[number, number]> = [[3000, 3999], [5000, 5999], [8000, 8999], [9333, 9333], [32768, 60999]];
 
 export function fenceSpec(o: FenceFolders, extra: FenceExtra = {}): FenceSpec {
   const root = path.resolve(o.root);
@@ -76,7 +80,10 @@ export function linuxFence(o: FenceFolders, python = "python3"): Fence | { error
   if (process.platform !== "linux") return { error: "only a Linux kernel with Landlock can fence processes" };
   const script = path.join(import.meta.dirname, "fence.py");
   const fence: Fence = {
-    wrap: (file, args, extra) => ({ file: python, args: ["-I", script, JSON.stringify(fenceSpec(o, extra)), "--", file, ...args] }),
+    wrap: (file, args, extra) => {
+      for (const dir of extra?.write ?? []) fs.mkdirSync(dir, { recursive: true }); // a rule needs the folder to exist
+      return { file: python, args: ["-I", script, JSON.stringify(fenceSpec(o, extra)), "--", file, ...args] };
+    },
   };
   const canary = path.join(o.dataDir, ".fence-canary");
   try {

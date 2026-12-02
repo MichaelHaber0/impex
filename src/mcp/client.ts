@@ -2,21 +2,17 @@
 // Covers what IMPEX needs now: initialize, tools/list (paginated), tools/call, ping.
 // See docs/decisions/0004-mcp-client.md for why this is not the official SDK (yet).
 import { spawn, type ChildProcess } from "node:child_process";
-import fs from "node:fs";
 import readline from "node:readline";
 import { planSpawn } from "./spawn.ts";
-import os from "node:os";
 import path from "node:path";
-import { fencedPlan, type FenceExtra } from "../shell/fence.ts";
+import { browserNeeds, fencedPlan, type FenceExtra } from "../shell/fence.ts";
 
 /** What a server needs beyond a shell inside the fence: a browser's profile and settings folders. */
 function fenceNeeds(args: string[], cwd = process.cwd()): FenceExtra {
   const at = args.indexOf("--user-data-dir");
   const profile = at >= 0 ? args[at + 1] : args.find((a) => a.startsWith("--user-data-dir="))?.slice(16);
-  if (!profile) return {};
-  const write = [path.resolve(cwd, profile), path.resolve(cwd, ".playwright-mcp")];
-  for (const dir of write) fs.mkdirSync(dir, { recursive: true });
-  return { write, read: [".config", ".cache", ".local", ".pki"].map((d) => path.join(os.homedir(), d)) };
+  if (!profile && !args.some((a) => /playwright/i.test(a))) return {};
+  return browserNeeds([path.resolve(cwd, ".playwright-mcp"), ...(profile ? [path.resolve(cwd, profile)] : [])]);
 }
 
 export const MCP_PROTOCOL_VERSION = "2025-06-18";
