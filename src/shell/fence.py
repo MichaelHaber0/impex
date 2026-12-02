@@ -9,7 +9,7 @@ ALL_FS = (1 << 15) - 1  # everything Landlock handles up to ABI 3
 TRUNCATE = 1 << 14
 MAKE_SYM = 1 << 12
 ON_A_FILE = EXECUTE | WRITE_FILE | READ_FILE | TRUNCATE
-CONNECT_TCP = 2
+BIND_TCP, CONNECT_TCP = 1, 2
 PATH_RULE, PORT_RULE = 1, 2
 
 
@@ -42,7 +42,9 @@ def main():
 
     if libc.syscall(n(CREATE), None, n(0), n(1)) < 4:
         fail("this kernel's Landlock cannot fence files and the network")
-    attr = Ruleset(ALL_FS, CONNECT_TCP)
+    # Both connecting and listening are fenced: a process that could listen on any port could stand in for IMPEX's
+    # own API or its Chrome before they start.
+    attr = Ruleset(ALL_FS, CONNECT_TCP | BIND_TCP)
     ruleset = libc.syscall(n(CREATE), ctypes.byref(attr), n(ctypes.sizeof(attr)), n(0))
     if ruleset < 0:
         fail("no ruleset")
@@ -68,11 +70,15 @@ def main():
         allow(p, ALL_FS & ~MAKE_SYM if p in spec["nolinks"] else ALL_FS)
     for p in ("/dev/null", "/dev/zero", "/dev/tty"):
         allow(p, READ_FILE | WRITE_FILE | TRUNCATE)
-    for first, last in spec["ports"]:
-        for port in range(first, last + 1):
-            rule = PortRule(CONNECT_TCP, port)
-            if libc.syscall(n(ADD), n(ruleset), n(PORT_RULE), ctypes.byref(rule), n(0)) != 0:
-                fail("could not allow port %d" % port)
+    ports = {}
+    for key, right in (("ports", CONNECT_TCP), ("bind", BIND_TCP)):
+        for first, last in spec[key]:
+            for port in range(first, last + 1):
+                ports[port] = ports.get(port, 0) | right
+    for port, right in sorted(ports.items()):
+        rule = PortRule(right, port)
+        if libc.syscall(n(ADD), n(ruleset), n(PORT_RULE), ctypes.byref(rule), n(0)) != 0:
+            fail("could not allow port %d" % port)
 
     if libc.prctl(38, 1, 0, 0, 0) != 0:  # no new privileges, which restricting needs
         fail("no_new_privs refused")

@@ -4,6 +4,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import readline from "node:readline";
 import { planSpawn } from "./spawn.ts";
+import os from "node:os";
 import path from "node:path";
 import { browserNeeds, fencedPlan, type FenceExtra } from "../shell/fence.ts";
 
@@ -12,7 +13,12 @@ function fenceNeeds(args: string[], cwd = process.cwd()): FenceExtra {
   const at = args.indexOf("--user-data-dir");
   const profile = at >= 0 ? args[at + 1] : args.find((a) => a.startsWith("--user-data-dir="))?.slice(16);
   if (!profile && !args.some((a) => /playwright/i.test(a))) return {};
-  return browserNeeds([path.resolve(cwd, ".playwright-mcp"), ...(profile ? [path.resolve(cwd, profile)] : [])]);
+  // Pointed at IMPEX's own Chrome (useInternalBrowser): only this process may connect to its debugging port.
+  const at2 = args.indexOf("--cdp-endpoint");
+  const cdp = at2 >= 0 ? args[at2 + 1] : args.find((a) => a.startsWith("--cdp-endpoint="))?.slice(15);
+  let port: number | undefined;
+  try { port = cdp ? Number(new URL(cdp).port) || undefined : undefined; } catch { /* no port */ }
+  return browserNeeds([path.resolve(cwd, ".playwright-mcp"), ...(profile ? [path.resolve(cwd, profile)] : []), os.tmpdir()], port ? { ports: [[port, port]] } : {});
 }
 
 export const MCP_PROTOCOL_VERSION = "2025-06-18";

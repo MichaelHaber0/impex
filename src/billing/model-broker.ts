@@ -55,7 +55,14 @@ export class ModelPool {
   private readonly db: DatabaseSync;
   constructor(db: DatabaseSync) {
     this.db = db;
-    db.exec(`CREATE TABLE IF NOT EXISTS model_pool (provider TEXT NOT NULL, day INTEGER NOT NULL, requests INTEGER NOT NULL, tokens INTEGER NOT NULL, stopped TEXT, PRIMARY KEY (provider, day));`);
+    db.exec(`CREATE TABLE IF NOT EXISTS model_pool (provider TEXT NOT NULL, day INTEGER NOT NULL, requests INTEGER NOT NULL, tokens INTEGER NOT NULL, stopped TEXT, PRIMARY KEY (provider, day));
+      CREATE TABLE IF NOT EXISTS model_stops (provider TEXT PRIMARY KEY, reason TEXT NOT NULL, stopped_at INTEGER NOT NULL);`);
+  }
+
+  /** A stop that outlives the day (the owner's emergency stop): only the owner lifts it, by removing the row. */
+  private halted(provider: string): string | undefined {
+    const r = this.db.prepare("SELECT reason FROM model_stops WHERE provider IN ('*', ?) LIMIT 1").get(provider) as { reason: string } | undefined;
+    return r?.reason;
   }
 
   private row(provider: string, day: number) {
@@ -69,7 +76,7 @@ export class ModelPool {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const r = this.row(provider, day);
-      if (r.stopped) { this.db.exec("COMMIT"); return "stopped"; }
+      if (r.stopped || this.halted(provider)) { this.db.exec("COMMIT"); return "stopped"; }
       if (r.requests + 1 > Math.floor(pool.requestsPerDay * BROKER_SAFETY) || r.tokens + tokens > Math.floor(pool.tokensPerDay * BROKER_SAFETY)) {
         this.db.exec("COMMIT");
         return "pool-limit";
@@ -85,15 +92,24 @@ export class ModelPool {
     this.db.prepare("UPDATE model_pool SET tokens = MAX(0, tokens + ?) WHERE provider = ? AND day = ?").run(diff, provider, Math.floor(now / DAY));
   }
 
-  /** Stops a provider until the next UTC day (a billing complaint, or the owner's emergency stop). */
+  /** Stops a provider until the next UTC day (a billing complaint the provider reported). */
   stop(provider: string, reason: string, now: number) {
     const day = Math.floor(now / DAY);
     this.row(provider, day);
     this.db.prepare("UPDATE model_pool SET stopped = ? WHERE provider = ? AND day = ?").run(reason.slice(0, 80), provider, day);
   }
 
+  /**
+   * Stops a provider ("*": every provider, also ones whose key is added later) until the owner lifts it. The owner's
+   * emergency stop must not lift itself at 00:00 UTC, like the billing firewall's own stop (billing_stops).
+   */
+  halt(provider: string, reason: string, now: number) {
+    this.db.prepare("INSERT INTO model_stops VALUES (?, ?, ?) ON CONFLICT DO NOTHING").run(provider, reason.slice(0, 80), now);
+  }
+
   usage(now: number): { provider: string; requests: number; tokens: number; stopped: string | null }[] {
-    return this.db.prepare("SELECT provider, requests, tokens, stopped FROM model_pool WHERE day = ? ORDER BY provider").all(Math.floor(now / DAY)) as never;
+    const rows = this.db.prepare("SELECT provider, requests, tokens, stopped FROM model_pool WHERE day = ? ORDER BY provider").all(Math.floor(now / DAY)) as { provider: string; requests: number; tokens: number; stopped: string | null }[];
+    return rows.map((r) => ({ ...r, stopped: r.stopped ?? this.halted(r.provider) ?? null }));
   }
 }
 
@@ -177,7 +193,7 @@ export function modelBroker(o: ModelBrokerOptions) {
   return {
     complete,
     usage: () => o.pool.usage(now()),
-    stopAll: () => { const t = now(); for (const p of o.transports.keys()) o.pool.stop(p, "owner-emergency-stop", t); },
+    stopAll: () => o.pool.halt("*", "owner-emergency-stop", now()),
   };
 }
 export type ModelBroker = ReturnType<typeof modelBroker>;

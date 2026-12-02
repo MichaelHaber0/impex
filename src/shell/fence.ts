@@ -10,7 +10,12 @@ import { openData } from "./hidden.ts";
 
 export interface FenceExtra {
   read?: string[];
+  /** Also written to, and symbolic links may be made there (a browser's profile needs its lock link). */
   write?: string[];
+  /** TCP ports this process may also connect to (the browser connector to IMPEX's own Chrome). */
+  ports?: Array<[number, number]>;
+  /** TCP ports this process may also listen on (IMPEX's own Chrome on its debugging port). */
+  bind?: Array<[number, number]>;
 }
 
 export interface Fence {
@@ -28,9 +33,9 @@ export function fencedPlan(file: string, args: string[], extra?: FenceExtra): { 
   return active ? active.wrap(file, args, extra) : { file, args };
 }
 
-/** What a browser needs beyond a shell: where it writes, and the home settings it reads. */
-export function browserNeeds(write: string[]): FenceExtra {
-  return { write, read: [".config", ".cache", ".local", ".pki"].map((d) => path.join(os.homedir(), d)) };
+/** What a browser needs beyond a shell: where it writes (links allowed: Chrome's profile lock is one), and the home settings it reads. */
+export function browserNeeds(write: string[], more: Pick<FenceExtra, "ports" | "bind"> = {}): FenceExtra {
+  return { write, read: [".config", ".cache", ".local", ".pki"].map((d) => path.join(os.homedir(), d)), ...more };
 }
 
 export interface FenceFolders {
@@ -48,13 +53,20 @@ export interface FenceSpec {
   nolinks: string[];
   /** TCP ports that may be connected to, as ranges. IMPEX's own API (7700, 17700) and the local model are outside. */
   ports: Array<[number, number]>;
+  /** TCP ports that may be listened on (0: a port the kernel picks). IMPEX's API and its Chrome's port are outside, so
+   *  a fenced process cannot stand in for either. */
+  bind: Array<[number, number]>;
 }
 
 const SYSTEM = ["/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/etc", "/opt", "/proc", "/sys", "/dev", "/var/log", "/var/lib"];
 const HOME_FILES = [".profile", ".bashrc", ".bash_logout", "impex-tools", path.join(".cache", "ms-playwright")];
-// Development servers and ephemeral ports (a project's own tests keep working), and the debugging port of IMPEX's own
-// fenced Chrome, which the browser connector drives.
-const DEV_PORTS: Array<[number, number]> = [[3000, 3999], [5000, 5999], [8000, 8999], [9333, 9333], [32768, 60999]];
+// Development servers and ephemeral ports (a project's own tests keep working). Not the debugging port of IMPEX's own
+// Chrome (9333), which holds Michael's sign-ins: only the browser connector's process gets it (FenceExtra.ports), and
+// only that Chrome may listen there (FenceExtra.bind), so no shell can drive it or stand in for it.
+const DEV_PORTS: Array<[number, number]> = [[3000, 3999], [5000, 5999], [8000, 8999], [32768, 60999]];
+// Shared temporary folders take no symbolic links from a fenced process: a link swapped in after IMPEX's own tools
+// checked a path (read_code /tmp/x) would lead them to its keys.
+const TEMP = ["/tmp", "/var/tmp", "/dev/shm"];
 
 export function fenceSpec(o: FenceFolders, extra: FenceExtra = {}): FenceSpec {
   const root = path.resolve(o.root);
@@ -67,14 +79,15 @@ export function fenceSpec(o: FenceFolders, extra: FenceExtra = {}): FenceSpec {
     .filter((p) => p !== data && !data.startsWith(p + path.sep));
   let proxy: number | undefined;
   try { proxy = Number(new URL(o.env?.HTTPS_PROXY ?? process.env.HTTPS_PROXY ?? "").port) || undefined; } catch { /* no proxy */ }
-  const write = [path.join(root, "workspace"), "/tmp", "/var/tmp", "/dev/shm", ...(extra.write ?? [])];
+  const write = [path.join(root, "workspace"), ...TEMP, ...(extra.write ?? [])];
   return {
     list: [o.home, root],
-    nolinks: [path.join(root, "workspace")],
+    nolinks: [path.join(root, "workspace"), ...TEMP.filter((t) => !(extra.write ?? []).includes(t))],
     read: [...SYSTEM, ...code, ...openData(data), ...HOME_FILES.map((f) => path.join(o.home, f)), ...(extra.read ?? [])],
     // Never a folder that holds the home or IMPEX itself.
     write: write.filter((w) => !`${root}${path.sep}`.startsWith(path.resolve(w) + path.sep) || path.resolve(w) === "/tmp" && !root.startsWith("/tmp/")),
-    ports: [...(proxy ? [[proxy, proxy] as [number, number]] : [[80, 80], [443, 443]] as Array<[number, number]>), ...DEV_PORTS],
+    ports: [...(proxy ? [[proxy, proxy] as [number, number]] : [[80, 80], [443, 443]] as Array<[number, number]>), ...DEV_PORTS, ...(extra.ports ?? [])],
+    bind: [[0, 0], ...DEV_PORTS, ...(extra.bind ?? [])],
   };
 }
 
