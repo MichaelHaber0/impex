@@ -52,8 +52,33 @@ const periodOf = (text: string): Period => {
   return "month";
 };
 
-/** Reads a rule. `policies` empty and `exact` false means it is not a rule at all (no "never/always/only..."). */
+// Where one instruction ends and the next begins: only before a word that opens a new one.
+const CLAUSE = /(?:[;.]\s+|,?\s+\b(?:and|but)\b\s+|,\s+)(?=(?:(?:also|please)\s+)?(?:never|don'?t|dont|do not|must not|always|only|you must|no more than)\b)/i;
+const clauses = (said: string): string[] => said.replace(/\s+/g, " ").trim().split(CLAUSE).filter((c) => c.trim());
+
+/** The clauses of a rule that plain code cannot read exactly: the directive reader is shown them too. */
+export const unreadClauses = (said: string): string[] => clauses(said).filter((c) => !compileClause(c).exact);
+
+/** Reads a rule, clause by clause. `policies` empty and `exact` false means it is not a rule at all (no "never/always/only..."). */
 export function compileRule(said: string): { policies: Policy[]; exact: boolean } {
+  const policies: Policy[] = [];
+  let exact = true;
+  let spending = false;
+  for (const clause of clauses(said)) {
+    let read = compileClause(clause);
+    // "…and never more than $1,000 a month" carries on about spending.
+    const amount = clause.match(new RegExp(MONEY, "i"));
+    if (!read.exact && spending && amount && /\b(?:more than|over|above|exceed(?:ing)?|at most|up to|maximum|max)\b/i.test(clause)) {
+      read = { policies: [{ kind: "spend_limit", period: periodOf(clause), cents: toCents(amount) }], exact: true };
+    }
+    spending = read.policies.some((p) => p.kind === "spend_limit") || (spending && !read.policies.length);
+    policies.push(...read.policies);
+    if (!read.exact) exact = false;
+  }
+  return { policies, exact: exact && policies.length > 0 };
+}
+
+function compileClause(said: string): { policies: Policy[]; exact: boolean } {
   const t = said.replace(/\s+/g, " ").trim();
   const lower = t.toLowerCase();
   if (!MODAL.test(t)) return { policies: [], exact: false };
@@ -233,7 +258,7 @@ const OPENS = /^(?:(?:impex|please|ok(?:ay)?|hey|(?:new |business )?rule|from no
 export function constitutionRuleIn(text: string): boolean {
   const t = text.replace(/\s+/g, " ").trim();
   if (!t || t.length > 400 || /\?\s*$/.test(t) || !OPENS.test(t)) return false;
-  const { policies, exact } = compileRule(t);
-  return exact && policies.some((p) => p.kind === "spend_limit" && p.cents > 0 || p.kind === "max_discount" || p.kind === "confidential" ||
+  const { policies } = compileRule(t);
+  return policies.some((p) => p.kind === "spend_limit" && p.cents > 0 || p.kind === "max_discount" || p.kind === "confidential" ||
     p.kind === "professional" || p.kind === "require_owner" || p.kind === "forbid");
 }

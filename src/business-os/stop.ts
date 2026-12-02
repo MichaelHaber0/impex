@@ -53,22 +53,47 @@ export class EmergencyStop {
 
   state(): StopDoc { return this.read(); }
 
+  /** One writer at a time, so a stop and a resume at the same moment cannot lose the stop. A lock older than ten
+   *  seconds was left by a process that died. Stopping goes ahead even without the lock; resuming does not. */
+  private locked<T>(must: boolean, work: () => T): T {
+    const lock = `${this.file}.lock`;
+    fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
+    let held = false;
+    for (let i = 0; i < 40 && !held; i++) {
+      try { fs.closeSync(fs.openSync(lock, "wx")); held = true; } catch {
+        try { if (Date.now() - fs.statSync(lock).mtimeMs > 10_000) { fs.rmSync(lock, { force: true }); continue; } } catch { continue; }
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
+      }
+    }
+    if (!held && must) throw new Error("The stop file is busy: try again in a moment.");
+    try { return work(); } finally { if (held) fs.rmSync(lock, { force: true }); }
+  }
+
   stop(o: { business?: string; reason: string; by: string }): StopEntry {
+    const entry = this.locked(false, () => this.put(o));
+    for (const fn of this.listeners) try { fn(o.business ?? "*"); } catch { /* a listener never blocks the stop */ }
+    return entry;
+  }
+
+  private put(o: { business?: string; reason: string; by: string }): StopEntry {
     const doc = this.read();
     const entry: StopEntry = { at: new Date(this.now()).toISOString(), reason: o.reason.slice(0, 300), by: o.by.slice(0, 60) };
     if (o.business) doc.businesses = { ...(doc.businesses ?? {}), [o.business]: entry };
     else doc.global = entry;
     this.write(doc);
-    for (const fn of this.listeners) try { fn(o.business ?? "*"); } catch { /* a listener never blocks the stop */ }
     return entry;
   }
 
   resume(o: { business?: string; owner: OwnerProof }): boolean {
     if (!o.owner) throw new Error("Only the owner can lift the emergency stop.");
+    return this.locked(true, () => this.take(o.business));
+  }
+
+  private take(business: string | undefined): boolean {
     const doc = this.read();
-    if (o.business) {
-      if (!doc.businesses?.[o.business]) return false;
-      delete doc.businesses[o.business];
+    if (business) {
+      if (!doc.businesses?.[business]) return false;
+      delete doc.businesses[business];
     } else {
       if (!doc.global) return false;
       delete doc.global;

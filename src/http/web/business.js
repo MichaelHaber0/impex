@@ -54,6 +54,7 @@ function businessCard(b, stop) {
   const key = el("input", { type: "password", placeholder: "Brevo API key (stored in the vault)" });
   const campaign = el("input", { type: "number", min: 1, value: p.marketing.templateCampaignId || "" });
   const templateView = el("div");
+  const address = el("input", { type: "email", placeholder: "address@example.com" });
   const limit = el("input", { type: "number", min: 1, max: 300, value: p.marketing.dailyLimit });
   limit.dataset.field = "dailyLimit";
   const file = el("input", { type: "file", accept: ".csv" });
@@ -111,6 +112,9 @@ function businessCard(b, stop) {
     }, "ghost"),
     el("p", { textContent: p.marketing.approvedFingerprint ? "A template is approved." : "No template approved yet." }),
     templateView,
+
+    el("h3", { textContent: "Never email an address again" }),
+    address, button("Stop emailing it", () => act(`${base}/suppress`, { address: address.value.trim() }, "It will not be emailed again.")),
 
     el("h3", { textContent: "Import orders or signups (CSV export)" }),
     file,

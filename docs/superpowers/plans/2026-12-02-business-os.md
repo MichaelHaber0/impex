@@ -163,3 +163,6 @@ Suspected defects in the untested modules (confirm with a failing test first):
    eval:business` simulated 14-day run. Then full `npm test` + `tsc`.
 9. Docs: ADR-0091, CLAUDE.md status line, activation steps (owner one-time activation: confirm historical data, approve
    template fingerprint, set mode autonomous + permissions, dryRun false, Brevo key in vault, `IMPEX_BUSINESS_OS=on`).
+
+Independent review (2026-12-02): 15 findings, all fixed test-first (`test/unit/business-os/review.test.ts`). After the
+fixes: `npm test` 1277 pass, 0 fail, 2 skipped; `tsc` clean; `eval:business` holds. Still unverified against live services.

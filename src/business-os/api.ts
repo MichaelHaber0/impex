@@ -70,11 +70,11 @@ export async function businessApi(d: ApiDeps, route: string, method: string, bod
     const [a, b, c] = parts;
     if (a === "stop" && !b) {
       const i = read(z.object({ business: z.string().max(40).optional(), reason: text.optional() }).strict());
-      return ok(os.stop.stop({ ...(i.business ? { business: i.business } : {}), reason: i.reason ?? "stopped from the Business page", by: "dashboard" }));
+      return ok(os.stop.stop({ ...(i.business ? { business: os.idOf(i.business) } : {}), reason: i.reason ?? "stopped from the Business page", by: "dashboard" }));
     }
     if (a === "resume" && !b) {
       const i = read(z.object({ business: z.string().max(40).optional() }).strict());
-      return ok({ resumed: os.stop.resume({ ...(i.business ? { business: i.business } : {}), owner: OWNER }) });
+      return ok({ resumed: os.stop.resume({ ...(i.business ? { business: os.idOf(i.business) } : {}), owner: OWNER }) });
     }
     if (a === "saunders" && !b) return ok(setupSaunders(os));
     if (a === "create" && !b) {
@@ -121,6 +121,11 @@ export async function businessApi(d: ApiDeps, route: string, method: string, bod
       if (provider) new Marketing(ctx, { provider, policy: os.policy }).resume(now);
       else ctx.db.set("marketing_paused", undefined);
       return ok({ resumed: true });
+    }
+    if (b === "suppress") {
+      const { address } = read(z.object({ address: z.email().max(254) }).strict());
+      ctx.crm.suppress(address, "owner", now);
+      return ok({ suppressed: true });
     }
     if (b === "import") {
       const csv = read(z.object({ text: z.string().min(5).max(5_000_000) }).strict()).text;

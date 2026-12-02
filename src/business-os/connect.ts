@@ -3,11 +3,11 @@
 // the runtime reports it and the rest keeps working.
 import { braveDiscovery } from "../business/sales-discovery.ts";
 import { gmailSalesInbox } from "../business/sales-adapters.ts";
-import { SalesScheduleHold, type Query } from "../business/sales-operations.ts";
+import { SalesScheduleHold, SalesUnidentified, type Query } from "../business/sales-operations.ts";
 import type { Segment } from "../business/sales-qualification.ts";
 import type { MailAccounts } from "../email/accounts.ts";
 import { brevoProvider, MockMarketing, type MarketingProvider } from "./marketing.ts";
-import { NotSent, type Composer, type Inbound, type InboxProvider } from "./support.ts";
+import { NotSent, Unsendable, type Composer, type Inbound, type InboxProvider } from "./support.ts";
 import { ownsSecret } from "./registry.ts";
 import type { LeadCandidate, LeadSource } from "./leads.ts";
 import type { Providers } from "./runtime.ts";
@@ -20,6 +20,7 @@ export interface ConnectDeps {
   compose?: Composer;
   /** Web search returning result addresses. */
   search?: (query: string) => Promise<string[]>;
+  fetch?: typeof fetch;
 }
 
 interface Verified { name: string; website: string; source: string; contactSource: string; locationSource: string; city: string; state: string; category: string; email?: string; phone?: string; productEvidence?: string; bulkEvidence?: string; independenceEvidence?: string }
@@ -47,17 +48,22 @@ export function webLeadSource(o: { search: (query: string) => Promise<string[]>;
   };
 }
 
-function gmailInbox(mail: MailAccounts, label: string): InboxProvider | undefined {
+/** More pages than this in one window is not read in part: the read fails and says so. */
+const MAX_PAGES = 200;
+
+function gmailInbox(mail: MailAccounts, label: string, fetcher: typeof fetch): InboxProvider | undefined {
   const account = mail.list().find((a) => a.label === label && a.address);
   if (!account) return undefined;
-  const make = (startAt: number) => gmailSalesInbox(account.client, { label: "INBOX", address: account.address!.toLowerCase(), startAt });
+  const make = (startAt: number) => gmailSalesInbox(account.client, { label: "INBOX", address: account.address!.toLowerCase(), startAt }, fetcher);
   return {
     name: "gmail", live: true,
     async list(since) {
       const inbox = make(since);
       const out: Inbound[] = [];
       let cursor: string | undefined;
-      for (let page = 0; page < 4; page++) {
+      // Gmail lists newest first, so a window read in part would skip its oldest messages for good.
+      for (let page = 0; ; page++) {
+        if (page === MAX_PAGES) throw new Error("Too much unread mail to read safely in one go");
         const r = await inbox.pull(cursor);
         for (const m of r.records) {
           const subject = (await account.client.read(m.id, AbortSignal.timeout(20_000))).subject;
@@ -73,6 +79,7 @@ function gmailInbox(mail: MailAccounts, label: string): InboxProvider | undefine
         return { id: await make(to.receivedAt).reply({ id: to.id, thread: to.thread ?? "", email: to.from, text: to.text, authenticated: to.authenticated, receivedAt: to.receivedAt }, text) };
       } catch (e) {
         if (e instanceof SalesScheduleHold) throw new NotSent(e.message);
+        if (e instanceof SalesUnidentified) throw new Unsendable(e.message);
         throw e;
       }
     },
@@ -100,7 +107,7 @@ export function connectProviders(d: ConnectDeps): (ctx: BusinessContext) => Prov
       const checker = braveDiscovery(() => "");
       sources.push(webLeadSource({ search: d.search, verify: (url, q) => checker.verify(url, q) }));
     }
-    const inbox = p.support.mailAccount && d.mail ? gmailInbox(d.mail, p.support.mailAccount) : undefined;
+    const inbox = p.support.mailAccount && d.mail ? gmailInbox(d.mail, p.support.mailAccount, d.fetch ?? fetch) : undefined;
     return { ...(marketing ? { marketing } : {}), ...(inbox ? { inbox } : {}), ...(d.compose ? { compose: d.compose } : {}), sources };
   };
 }

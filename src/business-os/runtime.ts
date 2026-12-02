@@ -97,6 +97,11 @@ export class BusinessRuntime {
     return new Marketing(ctx, { provider: p.marketing ?? NO_MARKETING, policy: this.os.policy, notify: (text, critical) => this.d.notify(text, critical, ctx.id) });
   }
 
+  private mayResearch(ctx: BusinessContext): boolean {
+    const d = this.os.policy.decide({ business: ctx.id, kind: "leads.discover", tool: "lead_research", input: {}, risk: "reversible", origin: "worker" });
+    return d.decision === "allow" || (d.decision === "ask" && Boolean(ctx.profile().permissions["leads.discover"]));
+  }
+
   private async run(ctx: BusinessContext, job: Job, now: number): Promise<unknown> {
     const providers = this.d.providers(ctx);
     const notify = (text: string, critical: boolean) => this.d.notify(text, critical, ctx.id);
@@ -119,7 +124,7 @@ export class BusinessRuntime {
       }
       case "cycle": {
         importDrop(ctx, now);
-        const cycle = new Cycle(ctx, { leads: new Leads(ctx), marketing: this.marketing(ctx, providers), sources: providers.sources });
+        const cycle = new Cycle(ctx, { leads: new Leads(ctx), marketing: this.marketing(ctx, providers), sources: this.mayResearch(ctx) ? providers.sources : [] });
         const result = await cycle.run(now);
         if (!result) return { skipped: "today's cycle is done" };
         const c = result.campaign;
@@ -152,6 +157,7 @@ export class BusinessRuntime {
     this.warned = Boolean(waiting);
     if (unsafe) return out;
     this.busy = true;
+    const began = this.os.now();
     try {
       this.schedule(now);
       for (const p of this.os.registry.list()) {
@@ -159,18 +165,22 @@ export class BusinessRuntime {
         const ctx = this.os.open(p.id);
         for (let i = 0; i < max; i++) {
           if (this.os.stop.stopped(p.id)) break;
-          const job = ctx.queue.claim(now, LEASE);
+          // Each job is timed when it runs, not when the round began.
+          const clock = () => now + Math.max(0, this.os.now() - began);
+          const at = clock();
+          const job = ctx.queue.claim(at, LEASE);
           if (!job) break;
           const memory = new BusinessMemory(ctx.db);
           try {
-            ctx.queue.complete(job, now, await this.run(ctx, job, now));
-            memory.tool(`job:${job.kind}`, true, now);
+            const result = await this.run(ctx, job, at);
+            ctx.queue.complete(job, clock(), result);
+            memory.tool(`job:${job.kind}`, true, clock());
             out.ran++;
           } catch (e) {
-            const status = ctx.queue.fail(job, now, e);
+            const status = ctx.queue.fail(job, clock(), e);
             if (e instanceof Deferred) continue;
             out.failed++;
-            memory.tool(`job:${job.kind}`, false, now);
+            memory.tool(`job:${job.kind}`, false, clock());
             this.d.log?.("business_job_failed", { business: p.id, kind: job.kind, error: e instanceof Error ? e.name : "unknown" });
             if (status === "dead") this.d.notify(`${p.name}: the ${job.kind} job failed ${job.attempts} times and was given up: ${(e instanceof Error ? e.message : String(e)).slice(0, 200)}`, true, p.id);
           }

@@ -41,11 +41,11 @@ try {
       break;
     }
     case "stop":
-      os.stop.stop({ ...(first ? { business: first } : {}), reason: "stopped from the command line", by: "cli" });
+      os.stop.stop({ ...(first ? { business: os.idOf(first) } : {}), reason: "stopped from the command line", by: "cli" });
       console.log(`Stopped ${first ?? "every business"}.`);
       break;
     case "resume":
-      console.log(os.stop.resume({ ...(first ? { business: first } : {}), owner: { via: "cli" } }) ? "Resumed." : "Nothing was stopped there.");
+      console.log(os.stop.resume({ ...(first ? { business: os.idOf(first) } : {}), owner: { via: "cli" } }) ? "Resumed." : "Nothing was stopped there.");
       break;
     default:
       throw new Error("Commands: saunders | import <id> <files> | status [id] | stop [id] | resume [id]");

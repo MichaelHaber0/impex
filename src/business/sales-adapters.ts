@@ -3,7 +3,7 @@ import { hashKey, isSalesSendDay } from "./sales.ts";
 import type { GmailClient, Mail } from "../email/gmail.ts";
 import { itemSchema, quoteSchema, type Ordering } from "./sales-dialog.ts";
 import { consentSchema } from "./sales-qualification.ts";
-import { outcomeSchema, ProviderError, SalesScheduleHold, type Campaign, type Consents, type Inbox, type Marketing } from "./sales-operations.ts";
+import { outcomeSchema, ProviderError, SalesScheduleHold, SalesUnidentified, type Campaign, type Consents, type Inbox, type Marketing } from "./sales-operations.ts";
 import { retryAfter } from "./sales-discovery.ts";
 
 const timed = () => AbortSignal.timeout(15_000);
@@ -182,7 +182,7 @@ export function gmailSalesInbox(client: Pick<GmailClient, "token" | "read" | "se
     async reply(message, body, expectedLatest = message.id) {
       await authorize();
       const original = await client.read(message.id, timed());
-      if (original.threadId !== message.thread || sender(original.from) !== message.email || !gmailAuthenticated(original, message.email) || !original.messageId || !original.labels.includes(options.label) || !await isLatest(message.thread, expectedLatest)) throw new Error("Cannot safely identify the Gmail thread");
+      if (original.threadId !== message.thread || sender(original.from) !== message.email || !gmailAuthenticated(original, message.email) || !original.messageId || !original.labels.includes(options.label) || !await isLatest(message.thread, expectedLatest)) throw new SalesUnidentified("Cannot safely identify the Gmail thread");
       if (!isSalesSendDay(now())) throw new SalesScheduleHold("Saturday sales sending hold");
       const sent = await client.send({
         to: message.email, subject: /^Re:/i.test(original.subject) ? original.subject : "Re: " + original.subject,

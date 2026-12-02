@@ -141,6 +141,11 @@ export function startSalesOperations(app: WorkerApp, settings: SalesOpsSettings)
     read: (...args) => gmailClient().read(...args), send: (...args) => gmailClient().send(...args),
   } : undefined;
   const service = createSalesOperations(db, config, {
+    // Michael's standing rules and the business policy engine (ADR-0090, ADR-0091) hold answering and campaigns;
+    // reading opt-outs and pausing a campaign go on.
+    held: (what) => Boolean(heldInBackground(app.gate, what === "answer"
+      ? { tool: "saunders_answer", input: {}, risk: "consequential", kind: "email", business: "saunders" }
+      : { tool: "saunders_campaign", input: {}, risk: "consequential", kind: "bulk_email", business: "saunders" })),
     ...(settings.discovery ? { discovery: braveDiscovery(secret(app, "BRAVE_SEARCH_API_KEY", "brave-search-api-key")) } : {}),
     ...(settings.brevo ? { marketing: brevoMarketing(secret(app, "BREVO_API_KEY", "sales-brevo-api-key", () => loadSalesSettings(app.config.dataDir).brevoKey), (email) => db.blocked(emailKey(email))) } : {}),
     ...(settings.brevo?.consentUrl ? { consent: consentGateway(settings.brevo.consentUrl, secret(app, "IMPEX_SALES_CONSENT_TOKEN", "sales-consent-token")) } : {}),
@@ -168,11 +173,8 @@ export function startSalesOperations(app: WorkerApp, settings: SalesOpsSettings)
     timers.push(timer);
   };
   every("discovery", 120_000, service.discover);
-  // Michael's standing rules and the business policy engine (ADR-0090, ADR-0091) hold these lanes too.
-  const unlessHeld = (tool: string, kind: "email" | "bulk_email", run: () => Promise<unknown>) => async () =>
-    heldInBackground(app.gate, { tool, input: {}, risk: "consequential", kind, business: "saunders" }) ? undefined : run();
-  every("inbox", 60_000, unlessHeld("saunders_answer", "email", service.inbox));
-  every("marketing", 60_000, unlessHeld("saunders_campaign", "bulk_email", service.marketing));
+  every("inbox", 60_000, service.inbox);
+  every("marketing", 60_000, service.marketing);
   every("outcomes", 180_000, service.outcomes);
   every("report", 300_000, service.dailyReport);
   app.logger.info("sales_operations_started", { mode: settings.mode, target: settings.target });

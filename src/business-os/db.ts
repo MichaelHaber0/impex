@@ -153,9 +153,9 @@ export class BusinessDb {
     this.audit(now, `action_${status}`, id);
   }
 
-  /** An action that never reached its provider (the steps before the send failed) may be begun again. */
+  /** An action that is known not to have reached anyone (never sent, or the provider says so) may be begun again. */
   clearAction(id: string, now: number): void {
-    const n = this.sql.prepare("DELETE FROM actions WHERE id = ? AND status = 'pending'").run(id).changes;
+    const n = this.sql.prepare("DELETE FROM actions WHERE id = ? AND status <> 'done'").run(id).changes;
     if (n) this.audit(now, "action_cleared", id);
   }
 

@@ -38,6 +38,8 @@ export interface BusinessOs {
   /** The context of a registered business. Throws for an unknown id. */
   open(id: string): BusinessContext;
   ids(): string[];
+  /** The id of the business he or a tool named, by id or name. Throws for a name that is no business. */
+  idOf(name: string): string;
   gate(directives: DirectiveGate, origin: () => Origin): DirectiveGate;
   /** The owner's own chat message, read for a constitution rule or the lifting of one. Returns a note for the model. */
   onOwnerMessage(text: string): string | undefined;
@@ -51,7 +53,9 @@ export const unsafeReason = (computerControl: boolean, autonomy: string): string
     ? `IMPEX can use this computer without asking (computer control is on and autonomy is ${autonomy}), so the Business OS does not run here. Set autonomy to ask, or run the businesses on a computer without computer control`
     : undefined;
 
-const LIFT = /\b(?:lift|remove|cancel|drop|delete|end)\s+(?:the\s+)?(?:business\s+)?rule\s+b\s?(\d{1,3})\b/i;
+// An instruction that opens the message: not a question, a negation, a condition or a mention.
+const LIFT = /^(?:(?:impex|please|ok(?:ay)?|hey|yes)[,:]?\s+)*(?:lift|remove|cancel|drop|delete|end)\s+(?:the\s+)?(?:business\s+)?rule\s+b\s?(\d{1,3})\b/i;
+const NOT_A_LIFT = /\?\s*$|\b(?:don'?t|do not|never|not|keep|if|when|unless|after|until|before)\b/i;
 
 export const ruleNote = (r: Rule): string =>
   `[Saved by code as rule B${r.n} of the business constitution${r.business ? ` for ${r.business}` : " for every business"}: "${r.said}" → ${r.policies.map(describePolicy).join("; ")}. ` +
@@ -97,12 +101,19 @@ export function createBusinessOs(o: { dataDir: string; now?: () => number }): Bu
   const os: BusinessOs = {
     dataDir: o.dataDir, registry, constitution, stop, policy, now, open, serviceOn: () => true, unsafe: () => undefined,
     ids: () => registry.list().map((p) => p.id),
+    idOf(name) {
+      const wanted = name.trim().toLowerCase();
+      const all = registry.list();
+      const hit = all.find((p) => p.id === wanted) ?? all.find((p) => p.name.toLowerCase() === wanted);
+      if (!hit) throw new Error(`No business "${name.trim()}". Known: ${all.map((p) => p.id).join(", ") || "none"}.`);
+      return hit.id;
+    },
     gate: (directives, origin) => policyGate(policy, directives, origin),
     onOwnerMessage(text) {
       const t = text.replace(/\s+/g, " ").trim();
       const owner: OwnerProof = { via: "message", said: t.slice(0, 400) };
       const lift = LIFT.exec(t);
-      if (lift && t.length <= 200) {
+      if (lift && t.length <= 200 && !NOT_A_LIFT.test(t)) {
         const r = constitution.lift(Number(lift[1]), owner);
         return r ? `[Rule B${r.n} of the business constitution ("${r.said}") was lifted by Michael's message just now. Confirm it in one line.]`
           : `[There is no active business rule B${lift[1]}. Tell Michael which rules exist.]`;

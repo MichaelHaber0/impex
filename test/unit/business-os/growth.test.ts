@@ -249,6 +249,8 @@ test("brevo adapter (stub fetch only): requests, credits and the blocklist are r
     if (url.startsWith("/contacts/folders")) return json({ folders: [{ id: 7 }] });
     if (url === "/contacts/lists") return json({ id: 31 }, 201);
     if (url === "/contacts/import") return json({ processId: 9 }, 202);
+    if (url === "/processes/9") return json({ id: 9, status: "completed" });
+    if (url === "/contacts/lists/31/contacts?limit=500&offset=0") return json({ contacts: [{ email: "b@x.example.com" }], count: 1 });
     if (url === "/contacts/a%40x.example.com") return json({ emailBlacklisted: true });
     if (url === "/contacts/b%40x.example.com") return json({ code: "document_not_found" }, 404);
     if (url === "/emailCampaigns" && init?.method === "POST") return json({ id: 55 }, 201);

@@ -44,7 +44,18 @@ A business is a profile plus its own data. Everything generic lives in `src/busi
   with autonomy `auto` or `full`; today the governor treats the two alike): nothing is queued or sent, no business can
   be switched on, and the owner is told. A shell command or a click run unasked could otherwise rewrite his controls.
 
+## Independent review, 2026-12-02
+A second agent reviewed the branch and found 3 critical, 7 important and 5 minor defects. All were fixed, each with a
+test in `test/unit/business-os/review.test.ts` that failed first: stops and rule lifts that did the wrong thing, rule
+clauses that were dropped, a send that could be reconciled away while running, sending before Brevo had imported the
+list, opt-outs and old mail that were missed, answers that could state unlisted numbers or actions, the older Saunders
+lanes losing opt-outs and pauses under a hold, and permissions that were not checked.
+
 ## Limits, stated plainly
+- An answer is checked by patterns, not understood: a false sentence without a number, term or claimed action can still
+  pass. Approval mode shows every draft first.
+- An unclear opt-out stops marketing to that address and reaches the owner. There is no button to undo a suppression.
+- A send is given up on after 30 minutes without a campaign, or 15 minutes as an untouched draft.
 - Not verified against live Brevo, a live mailbox or live web research. Every provider in tests is a mock or a stub.
 - The protection of the controls matches paths, commands and addresses; a deliberately obfuscated shell command or
   clicks on the owner's signed-in screen are not recognized by it. That is why such a computer must be at autonomy

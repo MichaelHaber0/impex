@@ -55,7 +55,15 @@ export function dueHeadsUps(events: CalEvent[], announced: Record<string, string
   return out;
 }
 
+// One runtime per app: the timer and a round the owner asks for share it, so two rounds never overlap.
+const runtimes = new WeakMap<App, BusinessRuntime>();
 export function businessRuntime(app: App): BusinessRuntime {
+  let runtime = runtimes.get(app);
+  if (!runtime) runtimes.set(app, runtime = newRuntime(app));
+  return runtime;
+}
+
+function newRuntime(app: App): BusinessRuntime {
   return new BusinessRuntime(app.businessOs, {
     providers: app.businessProviders,
     notify: (text, critical, business) => void app.notifier.notify(text, { title: critical ? `${business}: needs you` : business, kind: "message" }).catch(() => app.logger.warn("business_notify_failed", { business })),

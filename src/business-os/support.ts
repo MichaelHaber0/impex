@@ -23,9 +23,23 @@ export type Composer = (prompt: { system: string; user: string }) => Promise<str
 
 /** The mailbox refused before trying (a sending hold): nothing left, so the reply is sent later. */
 export class NotSent extends Error {}
+/** Nothing left and trying again cannot work (the thread cannot be identified): the owner answers it himself. */
+export class Unsendable extends Error {}
 
-export type Kind = "optout"| "escalate" | "auto" | "question";
-const OPTOUT = /\b(?:unsubscribe|opt(?:ing)?[- ]?out|remove me|take me off|stop (?:emailing|sending|contacting|mailing)|do not (?:email|contact)|don'?t (?:email|contact) me|no more emails?)\b/i;
+export type Kind = "optout" | "doubtful" | "escalate" | "auto" | "question";
+const MAIL = "(?:e-?mails?|messages|newsletters?|mailings?)";
+const NOT = "(?:do not|don'?t|dont)";
+const OPTOUT = new RegExp(`\\b(?:${[
+  "unsubscribe", "opt(?:ing)?[- ]?out", "remove me", "take me off", "(?:stop|quit|cease) (?:emailing|sending|contacting|mailing)",
+  `stop (?:the |these |those |your |all )?${MAIL}`, `${NOT} (?:email|contact)`, `no more ${MAIL}`,
+  `${NOT} send (?:me |us )?(?:any ?)?(?:more )?(?:of (?:these|your) )?${MAIL}`,
+  "(?:take|remove|delete) (?:my (?:e-?mail(?: address)?|address|name)|us|this (?:e-?mail|address)) (?:off|from) (?:your |the |this )?(?:\\w+ )?(?:list|mailing|database)",
+  `(?:${NOT}|no longer) (?:want|wish) to (?:receive|get) (?:these|this|them|your|any|more)`,
+].join("|")})\\b`, "i");
+// "STOP" on its own, the way text message lists are left.
+const BARE_STOP = /^\W*stop(?: please)?\W*(?:\n|$)/i;
+// Perhaps asking to be left alone: marketing stops and the owner looks.
+const DOUBTFUL = /\b(?:stop|quit|cease|no more|remove|take|delete)\b[^.?!\n]{0,40}\b(?:e-?mails?|newsletters?|mailing(?: list)?|your list|contacting (?:me|us)|sending (?:me|us))\b/i;
 const ESCALATE = /\b(?:refund|charge ?back|dispute|lawyer|attorney|legal|lawsuit|sue|court|complain(?:t|ing)?|damaged|defective|broken|fraud|scam|stolen|unauthori[sz]ed|bbb|report you|cancel my order|never (?:arrived|received)|wrong (?:item|order)|allerg\w+|injur\w+)\b/i;
 const AUTO = /^(?:mailer-daemon|postmaster|no-?reply|noreply|do-?not-?reply|bounce)\b|auto(?:matic)?[- ]?reply|out of (?:the )?office|delivery (?:status|failure)|undeliverable/i;
 
@@ -38,7 +52,8 @@ export function ownWords(text: string): string {
 export function classify(m: Pick<Inbound, "from" | "subject" | "text">): Kind {
   if (AUTO.test(m.from) || AUTO.test(m.subject)) return "auto";
   const body = `${m.subject}\n${ownWords(m.text)}`;
-  if (OPTOUT.test(body)) return "optout";
+  if (OPTOUT.test(body) || BARE_STOP.test(ownWords(m.text).trim())) return "optout";
+  if (DOUBTFUL.test(body)) return "doubtful";
   if (ESCALATE.test(body)) return "escalate";
   return "question";
 }
@@ -57,6 +72,14 @@ export function knowledge(profile: BusinessProfile): string[] {
     `${p.name}${p.priceCents !== undefined ? `: $${(p.priceCents / 100).toFixed(2)}` : ""}${p.unit ? ` per ${p.unit}` : ""}${p.sizes.length ? ` (sizes: ${p.sizes.join(", ")})` : ""}`)];
 }
 
+// Things only the facts may say: amounts in words, things done or to be done to an order or an account, and how money
+// or goods move.
+const COUNT_WORDS = /\b(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|dozens?)\b/gi;
+const CLAIM = /(?:\b(?:we|i)(?:'ll|'ve| will| have| shall| can)\b|\balready\b|\b(?:has|have) been\b|\b(?:is|are) being\b)[^.!?\n]{0,40}?\b(?:ship(?:ped|ping)?|sen[dt]|refund\w*|cancel\w*|credit\w*|replac\w*|remov\w*|unsubscrib\w*|charg\w*|process\w*|dispatch\w*)\b/gi;
+const DONE = /\b(?:(?:been )?(?:removed|unsubscribed)|taken (?:you )?off|will not (?:e-?mail|contact)|won'?t (?:e-?mail|contact)|no longer receive)\b/gi;
+const TERMS = /\b(?:net[- ]?\d+|ship(?:s|ping)? to (?:the )?\w+|invoic\w+|wir(?:e|ing) (?:to|transfer)|iban|swift code|bank (?:account|transfer|details)|account number|routing number|paypal|venmo|zelle|western union|gift cards?|credit cards?|bitcoin|crypto\w*)\b/gi;
+const digits = (s: string): string[] => (s.match(/\d[\d,]*(?:\.\d+)?/g) ?? []).map((n) => n.replace(/,/g, "").replace(/\.00$/, ""));
+
 /** Why this answer may not be sent, or undefined when it may. */
 export function validateReply(reply: string, profile: BusinessProfile): string | undefined {
   const text = reply.trim();
@@ -67,6 +90,17 @@ export function validateReply(reply: string, profile: BusinessProfile): string |
   const known = new Set((facts.match(NUMBERS) ?? []).map(norm));
   const unknown = (text.match(NUMBERS) ?? []).map(norm).filter((n) => !known.has(n));
   if (unknown.length) return `it states ${unknown.slice(0, 3).join(", ")}, which is not in the business's facts`;
+  const own = `${facts}\n${profile.knowledge.signature}\n${profile.name}\n${profile.website ?? ""}`.toLowerCase();
+  const figures = new Set(digits(own));
+  const figure = digits(text).find((n) => !figures.has(n));
+  if (figure) return `it states the number ${figure}, which is not in the business's facts`;
+  const unsaid = (pattern: RegExp) => (text.match(pattern) ?? []).find((x) => !own.includes(x.toLowerCase()));
+  const count = unsaid(COUNT_WORDS);
+  if (count) return `it states an amount ("${count}") the business's facts do not`;
+  const claim = unsaid(DONE) ?? unsaid(CLAIM);
+  if (claim) return `it claims something is or will be done ("${claim.slice(0, 60)}"), which nothing here does`;
+  const terms = unsaid(TERMS);
+  if (terms) return `it states terms ("${terms}") the business's facts do not`;
   const offer = (text.match(OFFER) ?? []).find((x) => !facts.toLowerCase().includes(x.toLowerCase()));
   if (offer) return `it offers something ("${offer}") the business's facts do not offer`;
   const g = GUARANTEE.exec(text);
@@ -137,7 +171,10 @@ export class Support {
     if (prior) return { status: "uncertain", reason: "An earlier attempt to send this reply did not confirm its outcome: it is not sent again." };
     if (p.dryRun && this.d.inbox.live) return this.escalate(m, "the business is in dry run: no real mailbox is used", now, text);
     if (!db.reserve(day, "replies", p.support.replyPerDay)) return this.escalate(m, "today's reply limit is reached", now, text);
-    db.beginAction(actionId, now);
+    if (!db.beginAction(actionId, now)) {
+      db.release(day, "replies", 1);
+      return { status: "uncertain", reason: "Another run is sending this reply." };
+    }
     try {
       const sent = await this.d.inbox.reply(m, text);
       db.transaction(() => {
@@ -150,6 +187,14 @@ export class Support {
       if (e instanceof NotSent) {
         db.transaction(() => { db.clearAction(actionId, now); db.release(day, "replies", 1); });
         return { status: "held", reason: e.message };
+      }
+      if (e instanceof Unsendable) {
+        db.transaction(() => {
+          db.clearAction(actionId, now);
+          db.release(day, "replies", 1);
+          db.sql.prepare("UPDATE approvals SET status = 'unsendable' WHERE key = ? AND status = 'approved'").run(actionId);
+        });
+        return this.escalate(m, `it could not be sent (${e.message.slice(0, 120)}); answer it yourself`, now);
       }
       db.finishAction(actionId, "uncertain", now);
       this.d.notify?.(`${p.name}: a reply to ${m.from} may or may not have been sent (${e instanceof Error ? e.message : String(e)}). It will not be sent again automatically.`, true);
@@ -173,6 +218,10 @@ export class Support {
     if (kind === "optout") {
       crm.suppress(email, "unsubscribed", now);
       return done({ status: "opted_out" });
+    }
+    if (kind === "doubtful") {
+      crm.suppress(email, "unsubscribed", now);
+      return done(this.escalate(m, "it may be asking to be left alone: marketing to this address is stopped; see whether it needs anything else", now));
     }
     if (!m.authenticated) return done(this.escalate(m, "the sender could not be verified (it may not be who it says)", now));
     if (kind === "escalate") return done(this.escalate(m, "it is about a refund, a complaint, a damaged order or a legal matter", now));

@@ -10,7 +10,7 @@ import type { Origin } from "./policy.ts";
 export const BUSINESS_GROUP = "business";
 
 export function businessTools(os: BusinessOs, o: { origin: () => Origin }): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
-  const open = (id: string): BusinessContext => os.open(id.trim().toLowerCase());
+  const open = (name: string): BusinessContext => os.open(os.idOf(name));
   const id = z.string().min(2).max(40).describe("The business id");
   const tool = <S extends z.ZodType>(t: Omit<Tool<z.infer<S>>, "group" | "input"> & { input: S }): Tool<z.infer<S>> => ({ ...t, group: BUSINESS_GROUP } as Tool<z.infer<S>>);
   return [
@@ -47,6 +47,7 @@ export function businessTools(os: BusinessOs, o: { origin: () => Origin }): Tool
       name: "business_setup", description: "Register a new business. It starts switched off, advisory, with no permissions and $0; the owner switches it on on the Business page.",
       risk: "reversible", input: z.object({ id, name: z.string().min(2).max(120), website: z.string().max(200).optional() }).strict(),
       async run(i) {
+        if (o.origin() !== "owner") throw new Error("Only Michael registers a business: ask him in chat, or he adds it on the Business page.");
         os.registry.create({ id: i.id, name: i.name, ...(i.website ? { website: i.website } : {}) });
         return `${i.name} is registered (id ${i.id}). It is off until Michael switches it on at /business.`;
       },
@@ -55,8 +56,9 @@ export function businessTools(os: BusinessOs, o: { origin: () => Origin }): Tool
       name: "business_stop", description: "Emergency stop: cancels queued business work and holds every external business action until the owner resumes. Without a business: all of them.",
       risk: "reversible", input: z.object({ business: id.optional(), reason: z.string().min(2).max(200) }).strict(),
       async run(i) {
-        os.stop.stop({ ...(i.business ? { business: i.business } : {}), reason: i.reason, by: "chat" });
-        return `Stopped ${i.business ?? "every business"}. Only Michael can resume, on the Business page.`;
+        const business = i.business ? os.idOf(i.business) : undefined;
+        os.stop.stop({ ...(business ? { business } : {}), reason: i.reason, by: "chat" });
+        return `Stopped ${business ?? "every business"}. Only Michael can resume, on the Business page.`;
       },
     }),
     tool({

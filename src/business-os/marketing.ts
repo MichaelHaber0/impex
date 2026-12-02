@@ -5,7 +5,7 @@
 // a reserve kept for customer replies, each recipient's consent, the cooldown for this template, the gap since the
 // last marketing email, and the provider's own blocklist. The send itself is a once-only action: an unclear answer
 // is never replayed, it is reconciled against the provider. Development and tests use MockMarketing only.
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { ProviderError } from "../business/sales-operations.ts";
 import { retryAfter } from "../business/sales-discovery.ts";
@@ -25,7 +25,8 @@ export interface MarketingProvider {
   account(): Promise<{ remainingCredits?: number; plan: string }>;
   campaign(id: number): Promise<TemplateCampaign>;
   createList(name: string): Promise<number>;
-  importContacts(listId: number, contacts: Array<{ email: string; name?: string }>): Promise<void>;
+  /** Resolves once the contacts are on the list. A provider that can tell returns the addresses that are. */
+  importContacts(listId: number, contacts: Array<{ email: string; name?: string }>): Promise<string[] | void>;
   /** The addresses the provider itself will not send to (blocklisted or unsubscribed there). */
   blocked(emails: string[]): Promise<string[]>;
   /** A new campaign with the template's content for one list. The template is not changed. */
@@ -33,6 +34,9 @@ export interface MarketingProvider {
   sendNow(id: number): Promise<void>;
   stats(id: number): Promise<CampaignStats>;
 }
+
+/** Past these, an open send is taken to be abandoned rather than still running. */
+const PREPARING = 30 * 60_000, SENDING = 15 * 60_000;
 
 /** What the owner approved: the subject, the sender and the content. A changed template is another template. */
 export const fingerprint = (t: Pick<TemplateCampaign, "subject" | "sender" | "html">): string =>
@@ -48,7 +52,7 @@ export type DispatchResult =
   | { status: "duplicate"; campaign: string }
   | { status: "uncertain"; campaign: string; reason: string };
 
-interface CampaignRecord { key: string; label: string; day: string; listId?: number; providerCampaignId?: number; emails: string[]; at: number; status: "pending" | "sent" | "uncertain" | "cancelled"; stats?: CampaignStats }
+interface CampaignRecord { key: string; label: string; day: string; listId?: number; providerCampaignId?: number; emails: string[]; at: number; sendAt?: number; status: "pending" | "sent" | "uncertain" | "cancelled"; stats?: CampaignStats }
 
 export interface MarketingDeps {
   provider: MarketingProvider;
@@ -109,6 +113,8 @@ export class Marketing {
 
     const verdict = this.d.policy.decide({ business: this.ctx.id, kind: "marketing.send", tool: "campaign_send", input: { label: o.label }, risk: "consequential", origin: "worker" });
     if (verdict.decision === "deny") return { status: "refused", reason: verdict.reason };
+    const importing = this.d.policy.decide({ business: this.ctx.id, kind: "marketing.import", tool: "contact_import", input: {}, risk: "consequential", origin: "worker" });
+    if (importing.decision === "deny") return { status: "refused", reason: importing.reason };
 
     const template = await this.d.provider.campaign(m.templateCampaignId);
     if (fingerprint(template) !== m.approvedFingerprint) {
@@ -149,26 +155,31 @@ export class Marketing {
       recipients = recipients.filter((c) => !blocked.has(c.email!));
     }
     if (!recipients.length) return { status: "nothing", reason: "Nobody eligible to receive it today.", skipped };
-    const emails = recipients.map((c) => c.email!);
+    let emails = recipients.map((c) => c.email!);
     const policyRecipients = this.d.policy.decide({ business: this.ctx.id, kind: "marketing.send", tool: "campaign_send", input: {}, recipients: emails, risk: "consequential", origin: "worker" });
     if (policyRecipients.decision === "deny") return { status: "refused", reason: policyRecipients.reason };
 
-    if (verdict.decision === "ask") {
-      const approvalId = requestApproval(this.ctx, { key: actionId, kind: "marketing.send", summary: `Send the approved template to ${emails.length} ${o.label === "A" ? "prospective" : "existing"} customers`, payload: { label: o.label, day, count: emails.length }, reason: verdict.reason }, o.now);
-      if (approvalState(this.ctx, actionId) !== "approved") return { status: "needs_approval", reason: verdict.reason, approvalId };
+    const asking = verdict.decision === "ask" ? verdict : importing.decision === "ask" ? importing : undefined;
+    if (asking) {
+      const approvalId = requestApproval(this.ctx, { key: actionId, kind: "marketing.send", summary: `Send the approved template to ${emails.length} ${o.label === "A" ? "prospective" : "existing"} customers`, payload: { label: o.label, day, count: emails.length }, reason: asking.reason }, o.now);
+      if (approvalState(this.ctx, actionId) !== "approved") return { status: "needs_approval", reason: asking.reason, approvalId };
     }
 
     // Reserve the sends, record who is being exposed and begin the once-only action, all or nothing.
+    const token = randomUUID(), started = Date.now();
     const begun = db.transaction(() => {
       if (!db.reserve(day, "sends", m.dailyLimit - m.reserveForCustomers, emails.length)) return false;
-      if (!db.beginAction(actionId, o.now, { emails: emails.length })) { db.release(day, "sends", emails.length); return false; }
+      if (!db.beginAction(actionId, o.now, { emails: emails.length, token })) { db.release(day, "sends", emails.length); return false; }
       for (const e of emails) db.sql.prepare("INSERT OR IGNORE INTO exposure VALUES (?, ?, ?, ?)").run(e, templateKey, key, o.now);
       return true;
     });
     if (!begun) return { status: "nothing", reason: "Another run took today's sending capacity first.", skipped };
     const rec: CampaignRecord = { key, label: o.label, day, emails, at: o.now, status: "pending" };
     this.save(rec);
+    // This run's claim on the action: gone once a reconciliation has given up on it.
+    const ours = () => db.actionStatus(actionId) === "pending" && db.actionDetail<{ token?: string }>(actionId)?.token === token;
     const undo = () => db.transaction(() => {
+      if (!ours()) return;
       db.release(day, "sends", emails.length);
       db.sql.prepare("DELETE FROM exposure WHERE campaign = ?").run(key);
       db.clearAction(actionId, o.now);
@@ -177,12 +188,39 @@ export class Marketing {
     try {
       rec.listId = await this.d.provider.createList(`IMPEX ${profile.id} ${key}`);
       this.save(rec);
-      await this.d.provider.importContacts(rec.listId, recipients.map((c) => ({ email: c.email!, ...(c.name ? { name: c.name } : {}) })));
+      const listed = await this.d.provider.importContacts(rec.listId, recipients.map((c) => ({ email: c.email!, ...(c.name ? { name: c.name } : {}) })));
+      if (listed) {
+        // Only who is on the list is sent to, counted and remembered as having received it.
+        const on = new Set(listed.map((e) => e.toLowerCase()));
+        const off = recipients.filter((c) => !on.has(c.email!));
+        if (off.length === recipients.length) { undo(); return { status: "nothing", reason: "The provider put none of them on the list.", skipped }; }
+        if (off.length) {
+          recipients = recipients.filter((c) => on.has(c.email!));
+          emails = recipients.map((c) => c.email!);
+          rec.emails = emails;
+          db.transaction(() => {
+            if (!ours()) return;
+            db.release(day, "sends", off.length);
+            for (const c of off) { db.sql.prepare("DELETE FROM exposure WHERE campaign = ? AND email = ?").run(key, c.email!); skip("not put on the list by the provider"); }
+            this.save(rec);
+          });
+        }
+      }
       rec.providerCampaignId = await this.d.provider.createCampaign({ name: `IMPEX ${profile.id} ${key}`, template, listId: rec.listId });
       this.save(rec);
     } catch (e) {
       undo(); // nothing was sent: the next attempt may begin again
       throw e;
+    }
+    const still = db.transaction(() => {
+      if (!ours()) return false;
+      rec.sendAt = o.now + (Date.now() - started);
+      this.save(rec);
+      return true;
+    });
+    if (!still) {
+      this.save({ ...rec, status: "cancelled" });
+      return { status: "nothing", reason: "This send took so long that it was given up on. Nothing was sent.", skipped };
     }
     try {
       await this.d.provider.sendNow(rec.providerCampaignId);
@@ -220,13 +258,9 @@ export class Marketing {
       const rec = this.record(key);
       if (!rec) continue;
       if (!rec.providerCampaignId) {
-        // The crash came before the campaign existed at the provider: nothing can have been sent.
-        this.ctx.db.transaction(() => {
-          this.ctx.db.release(rec.day, "sends", rec.emails.length);
-          this.ctx.db.sql.prepare("DELETE FROM exposure WHERE campaign = ?").run(key);
-          this.ctx.db.finishAction(a.id, "cancelled", now);
-          this.save({ ...rec, status: "cancelled" });
-        });
+        // No campaign at the provider yet. It may still be on its way; much later, the run died and nothing went.
+        if (now - rec.at <= PREPARING) { out.push({ campaign: key, outcome: "unknown" }); continue; }
+        this.abandon(rec, a.id, now);
         out.push({ campaign: key, outcome: "not_sent" });
         continue;
       }
@@ -235,17 +269,25 @@ export class Marketing {
       if (stats.sent > 0 || /^(sent|in_process|queued)$/i.test(stats.status)) {
         this.finish(rec, rec.emails.map((email) => ({ email })), "(campaign)", now);
         out.push({ campaign: key, outcome: "sent" });
-      } else if (/^draft$/i.test(stats.status) && now - rec.at > 15 * 60_000) {
-        this.ctx.db.transaction(() => {
-          this.ctx.db.release(rec.day, "sends", rec.emails.length);
-          this.ctx.db.sql.prepare("DELETE FROM exposure WHERE campaign = ?").run(key);
-          this.ctx.db.finishAction(a.id, "cancelled", now);
-          this.save({ ...rec, status: "cancelled" });
-        });
+      } else if (/^draft$/i.test(stats.status) && now - (rec.sendAt ?? rec.at) > SENDING) {
+        this.abandon(rec, a.id, now);
         out.push({ campaign: key, outcome: "not_sent" });
       } else out.push({ campaign: key, outcome: "unknown" });
     }
     return out;
+  }
+
+  /** Takes back a send that is known not to have happened: its capacity, its exposures and its claim. */
+  private abandon(rec: CampaignRecord, actionId: string, now: number): void {
+    const { db } = this.ctx;
+    db.transaction(() => {
+      const status = db.actionStatus(actionId);
+      if (status !== "pending" && status !== "uncertain") return;
+      db.release(rec.day, "sends", rec.emails.length);
+      db.sql.prepare("DELETE FROM exposure WHERE campaign = ?").run(rec.key);
+      db.clearAction(actionId, now);
+      this.save({ ...rec, status: "cancelled" });
+    });
   }
 
   /** Reads the results of recent campaigns; too many bounces or any complaint pauses marketing and tells the owner. */
@@ -321,7 +363,7 @@ export class MockMarketing implements MarketingProvider {
   async account() { this.trip("account"); return { ...(this.credits !== undefined ? { remainingCredits: this.credits } : {}), plan: "free" }; }
   async campaign(id: number) { this.trip("campaign"); return { ...this.template, id }; }
   async createList(name: string) { this.trip("createList"); const id = ++this.n; this.lists.set(id, []); void name; return id; }
-  async importContacts(listId: number, contacts: Array<{ email: string; name?: string }>) { this.trip("importContacts"); this.lists.set(listId, [...(this.lists.get(listId) ?? []), ...contacts]); }
+  async importContacts(listId: number, contacts: Array<{ email: string; name?: string }>): Promise<string[] | void> { this.trip("importContacts"); this.lists.set(listId, [...(this.lists.get(listId) ?? []), ...contacts]); }
   async blocked(emails: string[]) { return emails.filter((e) => this.blocklist.has(e.toLowerCase())); }
   async createCampaign(o: { name: string; template: TemplateCampaign; listId: number }) {
     this.trip("createCampaign");
@@ -358,7 +400,7 @@ const brevoCampaign = z.object({
   statistics: z.object({ globalStats: z.object({ sent: num.default(0), delivered: num.default(0), hardBounces: num.default(0), softBounces: num.default(0), complaints: num.default(0), unsubscriptions: num.default(0), uniqueViews: num.default(0), uniqueClicks: num.default(0) }).partial().optional() }).partial().optional(),
 }).passthrough();
 
-export function brevoProvider(apiKey: () => string, fetcher: typeof fetch = fetch): MarketingProvider {
+export function brevoProvider(apiKey: () => string, fetcher: typeof fetch = fetch, sleep: (ms: number) => Promise<unknown> = (ms) => new Promise((r) => setTimeout(r, ms))): MarketingProvider {
   async function call<T>(route: string, schema: z.ZodType<T>, o: { method?: string; body?: unknown; missingOk?: boolean } = {}): Promise<T | undefined> {
     const res = await fetcher(`https://api.brevo.com/v3${route}`, {
       method: o.method ?? "GET", headers: { accept: "application/json", "api-key": apiKey(), ...(o.body !== undefined ? { "content-type": "application/json" } : {}) },
@@ -375,7 +417,7 @@ export function brevoProvider(apiKey: () => string, fetcher: typeof fetch = fetc
     name: "brevo", live: true,
     async account() {
       const a = (await call("/account", z.object({ plan: z.array(z.object({ type: z.string(), credits: z.number().optional(), creditsType: z.string().optional() }).passthrough()).default([]) }).passthrough()))!;
-      const send = a.plan.find((p) => p.creditsType === "sendLimit" && typeof p.credits === "number");
+      const send = a.plan.find((p) => p.type !== "sms" && p.creditsType === "sendLimit" && typeof p.credits === "number");
       return { ...(send ? { remainingCredits: Math.max(0, Math.floor(send.credits!)) } : {}), plan: a.plan.map((p) => p.type).join("+") || "unknown" };
     },
     async campaign(id) {
@@ -388,7 +430,21 @@ export function brevoProvider(apiKey: () => string, fetcher: typeof fetch = fetc
       return (await call("/contacts/lists", idOnly, { method: "POST", body: { name: name.slice(0, 120), folderId } }))!.id;
     },
     async importContacts(listId, contacts) {
-      await call("/contacts/import", z.unknown(), { method: "POST", body: { listIds: [listId], updateExistingContacts: true, emailBlacklist: false, jsonBody: contacts.map((c) => ({ email: c.email, attributes: c.name ? { FIRSTNAME: c.name.split(/\s+/)[0] } : {} })) } });
+      // Brevo imports in the background: sending before it finishes would reach only part of the list.
+      const { processId } = (await call("/contacts/import", z.object({ processId: z.number().int() }).passthrough(), { method: "POST", body: { listIds: [listId], updateExistingContacts: true, emailBlacklist: false, jsonBody: contacts.map((c) => ({ email: c.email, attributes: c.name ? { FIRSTNAME: c.name.split(/\s+/)[0] } : {} })) } }))!;
+      for (let tries = 0; ; tries++) {
+        const { status } = (await call(`/processes/${processId}`, z.object({ status: z.string() }).passthrough()))!;
+        if (status === "completed") break;
+        if (tries >= 59 || /fail|cancel/i.test(status)) throw new Error(`Brevo did not finish the contact import (${status.slice(0, 40)}). Nothing was sent.`);
+        await sleep(2_000);
+      }
+      const listed = new Set<string>();
+      for (let offset = 0; offset <= contacts.length; offset += 500) {
+        const page = (await call(`/contacts/lists/${listId}/contacts?limit=500&offset=${offset}`, z.object({ contacts: z.array(z.object({ email: z.string().default("") }).passthrough()).default([]) }).passthrough()))!.contacts;
+        for (const c of page) listed.add(c.email.toLowerCase());
+        if (page.length < 500) break;
+      }
+      return contacts.map((c) => c.email.toLowerCase()).filter((e) => listed.has(e));
     },
     async blocked(emails) {
       const out: string[] = [];

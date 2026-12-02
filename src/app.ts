@@ -84,6 +84,7 @@ import { createSentLedger } from "./email/sent-ledger.ts";
 import { createDirectiveStore, type DirectiveStore } from "./directives/store.ts";
 import { applyOwnerMessage, changeNote } from "./directives/owner.ts";
 import { ruleTools, RULES_DESCRIPTION, RULES_GROUP } from "./directives/tools.ts";
+import { unreadClauses } from "./business-os/constitution.ts";
 import { createBusinessOs, unsafeReason, type BusinessContext, type BusinessOs } from "./business-os/index.ts";
 import { businessTools } from "./business-os/tools.ts";
 import { connectProviders } from "./business-os/connect.ts";
@@ -940,7 +941,13 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
         // A rule with a number in it ("never spend more than $100 a month") belongs to the business constitution:
         // the directive reader would keep it as "no spending".
         const business = businessOs.onOwnerMessage(text);
-        if (business) { logger.info("constitution_changed", {}); return business; }
+        if (business) {
+          logger.info("constitution_changed", {});
+          // Clauses the constitution reader cannot read exactly are the directive reader's too.
+          const rest = business.startsWith("[Saved by code") ? unreadClauses(text).join(". ") : "";
+          const also = rest ? applyOwnerMessage(directives, rest, { businesses: businessIds(), now: now() }) : undefined;
+          return also ? `${business}\n${changeNote(also)}` : business;
+        }
         const change = applyOwnerMessage(directives, text, { businesses: businessIds(), now: now() });
         if (change) logger.info("directive_changed", { kind: change.kind, rules: change.kind === "set" ? [change.rule.n] : change.rules.map((d) => d.n) });
         return change ? changeNote(change) : undefined;

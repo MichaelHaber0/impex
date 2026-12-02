@@ -34,12 +34,16 @@ campaign emails) and read the report.
 | A permanent rule | Text IMPEX: "Never offer discounts above 10%", or add it on the page |
 | End a rule | "lift rule B1", or Lift on the page |
 | Allow spending | Set a monthly budget and categories, and the spend permission. Default is $0 |
+| Never email an address again | "Never email an address again" on the page. It cannot be undone there |
 | Give it orders | Upload the CSV on the page, or drop files in `data/businesses/<id>/import/` |
 
 ## What it does each day
 Syncs dropped files, reads the support mailbox, alternates a prospect day (research leads, write to signups who have
 not bought) and a customer day (reorders, unpaid orders, best customers), looks for opportunities, and sends you a
 report. At most 300 campaign emails a day, less a reserve for replies, and never more than Brevo has left.
+
+A reply is sent only if every number, term and promised action in it is in your facts; otherwise it comes to you. A
+message that may be asking to be left alone stops marketing to that address and is shown to you.
 
 ## Another business
 Create it (`business_setup` from chat), then give it its own facts, segments, markets, credentials

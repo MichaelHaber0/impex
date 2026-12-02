@@ -56,7 +56,7 @@ const DELETE_TOOL = /delete|remove|trash|erase|wipe|purge/;
 const RECORDS = /customer|contact|client|record|order|subscriber|lead/;
 const RECURRING = /recurring|subscri|monthly|annual|yearly|per month|\/mo\b|renew/;
 // The Business OS's own controls and the owner's doors to them: its folder, its API and its command line.
-const CONTROLS = /data[\\/]+businesses|businesses[\\/]+(?:[\w-]+[\\/]+)?(?:profile|constitution|stop)\.json|\/v1\/business\b|cli[\\/]+business\.ts|\brun\s+business\b|(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(?::\d+)?\/business\b/i;
+const CONTROLS = /data[\\/]+businesses|businesses[\\/]+(?:[\w-]+[\\/]+)?(?:profile|constitution|stop)\.json|\/v1\/business\b|cli[\\/]+business\.ts|\bnpm\s+run\s+business\b|(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(?::\d+)?\/business\b/i;
 // Things that must never leave in a message whatever the rules say: credentials.
 const SECRET = /\b(?:sk|pk|rk|xkeysib|ghp|gho|xox[abp])[-_][A-Za-z0-9_-]{16,}\b|\bAKIA[0-9A-Z]{16}\b|-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:password|passwd|api[_ -]?key|secret|token)\s*[:=]\s*\S{6,}/i;
 const INTERNAL = /\b(?:cost price|our cost|wholesale cost|supplier (?:price|cost|invoice)|profit margin|gross margin|markup of|internal (?:only|use|memo)|confidential)\b/i;
@@ -97,6 +97,12 @@ function discountIn(input: unknown): number | undefined {
   return found;
 }
 
+/** What of a call can reach something: for a message, everything but its words. */
+function reaching(tool: string, input: unknown): unknown {
+  if (!/e?mail|message|sms|telegram|whatsapp|notify/i.test(tool) || !input || typeof input !== "object" || Array.isArray(input)) return input;
+  return Object.fromEntries(Object.entries(input as Record<string, unknown>).filter(([k]) => !/^(?:body|subject|text|message|content|html)$/i.test(k)));
+}
+
 export class PolicyEngine {
   private readonly d: PolicyDeps;
   constructor(deps: PolicyDeps) { this.d = deps; }
@@ -104,13 +110,18 @@ export class PolicyEngine {
   /** The business a call is about: named by the caller, or read from the tool name and input (id, name, website). */
   resolveBusiness(call: Pick<PolicyCall, "business" | "tool" | "input" | "content">): string | undefined {
     if (call.business) return call.business.toLowerCase();
+    const hits = this.named(call);
+    return hits.length === 1 ? hits[0] : undefined;
+  }
+
+  private named(call: Pick<PolicyCall, "tool" | "input" | "content">): string[] {
     const hay = `${call.tool} ${textOf(call.input)} ${call.content ?? ""}`.toLowerCase();
     const hits = this.d.registry.list().filter((p) => {
       const host = p.website ? new URL(p.website).hostname.replace(/^www\./, "") : undefined;
       return word(p.id, hay) || word(p.name.toLowerCase(), hay) || Boolean(host && hay.includes(host)) ||
         Boolean(p.support.mailAccount && word(p.support.mailAccount.toLowerCase(), hay));
     });
-    return hits.length === 1 ? hits[0]!.id : undefined;
+    return hits.map((p) => p.id);
   }
 
   /** What an agent tool call would do, read from its name and input. */
@@ -134,6 +145,11 @@ export class PolicyEngine {
   /** `record`: which outcomes go to the audit (the gate asks twice per call: once for holds, once for asks). */
   decide(call: PolicyCall, record: "all" | "deny" | "ask" = "all"): Decision {
     if (call.risk === "read_only") return { decision: "allow" };
+    const several = call.business ? [] : this.named(call);
+    if (several.length > 1) {
+      const each = several.map((business) => this.decide({ ...call, business }, record));
+      return each.find((d) => d.decision === "deny") ?? each.find((d) => d.decision === "ask") ?? { decision: "allow" };
+    }
     const business = this.resolveBusiness(call);
     const kind = call.kind ?? this.inferKind(call);
     const out = (d: Decision): Decision => {
@@ -144,7 +160,7 @@ export class PolicyEngine {
     };
 
     // IMPEX never changes its own restrictions: no tool call, whoever started the task, reaches the controls.
-    if (call.origin !== "worker" && CONTROLS.test(`${call.tool} ${textOf(call.input)}`)) {
+    if (call.origin !== "worker" && CONTROLS.test(`${call.tool} ${textOf(reaching(call.tool, call.input))}`)) {
       return out({ decision: "deny", reason: "This reaches the Business OS controls (settings, rules, stop, budgets). Only Michael changes them, on the Business page or in his own message.", rule: "controls" });
     }
 
