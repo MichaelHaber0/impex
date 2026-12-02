@@ -82,6 +82,9 @@ import { createSentLedger } from "./email/sent-ledger.ts";
 import { createDirectiveStore, type DirectiveStore } from "./directives/store.ts";
 import { applyOwnerMessage, changeNote } from "./directives/owner.ts";
 import { ruleTools, RULES_DESCRIPTION, RULES_GROUP } from "./directives/tools.ts";
+import { createBusinessOs, type BusinessOs } from "./business-os/index.ts";
+import { currentTaskOrigin } from "./brain/initiative.ts";
+import type { DirectiveGate } from "./directives/store.ts";
 import { emailAccountTools } from "./email/account-tools.ts";
 import { createInbox, type Inbox } from "./notify/inbox.ts";
 import { createNotifier, type Notifier } from "./notify/notifier.ts";
@@ -167,6 +170,10 @@ export interface App {
   notifier: Notifier;
   /** Michael's standing rules (ADR-0090). */
   directives: DirectiveStore;
+  /** The businesses IMPEX operates: registry, constitution, emergency stop, policy engine (ADR-0091). */
+  businessOs: BusinessOs;
+  /** The check before every action: Michael's standing rules, then the business policy engine. */
+  gate: DirectiveGate;
   /** Michael's lists: to-dos, groceries and others (ADR-0056). */
   lists: ListStore;
   /** Pop-up questions for Michael that a task is waiting on (ADR-0051). */
@@ -704,7 +711,12 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   };
   // Michael's standing rules (ADR-0090): kept in data/, enforced in the agent loop and the sales engine.
   const directives = createDirectiveStore({ dataDir: config.dataDir, now });
-  const businesses = ["saunders"]; // the businesses IMPEX runs work for; a rule naming one covers only that business
+  // The Business OS (ADR-0091). Its policy engine is part of the check before every tool call; it does nothing by
+  // itself until the owner registers and activates a business.
+  const businessOs = createBusinessOs({ dataDir: config.dataDir, now });
+  const gate = businessOs.gate(directives, () => (currentTaskOrigin()?.unattended ? "agent" : "owner"));
+  // The businesses IMPEX runs work for; a rule naming one covers only that business.
+  const businessIds = () => [...new Set(["saunders", ...businessOs.ids()])];
   const tools = createToolRegistry([
     ...ruleTools(directives, { now }),
     getDatetime, dateMath, calculate, createArtifactTool(config.dataDir), getWeather, webSearch, fetchUrl,
@@ -882,9 +894,13 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     router, tools, logger, maxTokens: config.maxTokens, limits: config.limits,
     tasksFile,
     directives: {
-      gate: directives,
+      gate,
       onOwnerMessage: (text) => {
-        const change = applyOwnerMessage(directives, text, { businesses, now: now() });
+        // A rule with a number in it ("never spend more than $100 a month") belongs to the business constitution:
+        // the directive reader would keep it as "no spending".
+        const business = businessOs.onOwnerMessage(text);
+        if (business) { logger.info("constitution_changed", {}); return business; }
+        const change = applyOwnerMessage(directives, text, { businesses: businessIds(), now: now() });
         if (change) logger.info("directive_changed", { kind: change.kind, rules: change.kind === "set" ? [change.rule.n] : change.rules.map((d) => d.n) });
         return change ? changeNote(change) : undefined;
       },
@@ -938,7 +954,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     preload: (objective) => groupsFor(objective, tools.groups()),
     groupPrompt: (groups) => (groups.includes(CODE_GROUP) || groups.includes(SELF_GROUP) ? [CODING_PROMPT, journal ? SELF_CODE_PROMPT : ""].filter(Boolean).join("\n") : ""),
     // The clock goes in with every request (2026-11-18: dates were guessed wrong without it), then the memories.
-    memoryBlock: (objective, sessionId) => [clockLine(now()), elsewhere(sessionId), memory.relevantBlock(objective, MEMORY_IN_PROMPT), directives.promptBlock()].filter(Boolean).join("\n\n"),
+    memoryBlock: (objective, sessionId) => [clockLine(now()), elsewhere(sessionId), memory.relevantBlock(objective, MEMORY_IN_PROMPT), directives.promptBlock(), businessOs.constitution.promptBlock()].filter(Boolean).join("\n\n"),
     skillsBlock: (objective) => [skills.relevantBlock(objective, 4), customTools?.promptBlock() ?? ""].filter(Boolean).join("\n\n"),
     compactAboveChars: config.compactChars,
     onCompact: (id, replaced) => {
@@ -1019,7 +1035,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
 
   const app: App = {
     config, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, workflows, vault, tools, modelPlan, grants,
-    get providers() { return registry.ids(); }, inbox, notifier, directives, prompts, lists, webPush, approvals, askMichael, settings, autonomy, voice, browser, connections, connectionSetup,
+    get providers() { return registry.ids(); }, inbox, notifier, directives, businessOs, gate, prompts, lists, webPush, approvals, askMichael, settings, autonomy, voice, browser, connections, connectionSetup,
     mailAccounts,
     get gmail() {
       const account = connectionSetup.account();

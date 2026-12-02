@@ -313,8 +313,8 @@ export function createSalesEngine(d: SalesDeps) {
     // Michael's standing rule ("don't bulk email for Saunders until I say so", ADR-0090) holds every outreach email.
     const held = d.directives?.check({ tool: "saunders_outreach", input: {}, risk: "consequential", kind: "bulk_email", business: "saunders" });
     if (held) {
-      d.log("sales_held_by_rule", { rule: held.directive.n });
-      return `held by rule ${held.directive.n}`;
+      d.log("sales_held_by_rule", { rule: held.directive?.n ?? held.rule });
+      return `held by rule ${held.directive?.n ?? held.rule}`;
     }
     const lead = st.leads.find((l) => l.email === next.lead.email)!;
     if (recoveringFromBounces(st, now) && !await verifyRecoveryContact(lead)) {
@@ -564,7 +564,7 @@ export function startSales(app: App): () => void {
     maxPerDay: Math.min(50, Number(process.env.IMPEX_SALES_DAILY_CAP) || 25),
     waitingFor: [],
     log: (event, data) => app.logger.info(event, data ?? {}),
-    directives: app.directives,
+    directives: app.gate, // Michael's standing rules, then the business policy engine (stop, constitution; ADR-0091)
   };
   const engine = createSalesEngine(deps); // reads deps on every step, so changing them takes effect at once
   const apply = () => {

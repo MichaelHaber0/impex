@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { beginOpenTask } from "./open-tasks.ts";
-import { checkTool, type Autonomy } from "../governor.ts";
+import { checkTool, type Autonomy, type Verdict } from "../governor.ts";
 import { ModelError } from "../models/errors.ts";
 import type { Router } from "../models/router.ts";
 import type { ChatMessage, ImagePart, ModelResponse, ProviderId, StopReason, TokenCounts, ToolCall, ToolSpec } from "../models/types.ts";
@@ -774,6 +774,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         } catch {
           return false;
         }
+        if (risk !== "read_only") return false;
         if (opts.directives?.check({ tool: call.name, input: valid.input, risk, earlier: record.steps })) return false;
         return risk === "read_only" && checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, userText, ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) }).decision === "allow";
       };
@@ -836,7 +837,10 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         let risk: Risk = tool?.risk ?? "consequential";
         try { if (tool?.riskFor && valid.ok) risk = tool.riskFor(valid.input); } catch { risk = "consequential"; }
         const held = !started && tool && valid.ok && opts.directives ? opts.directives.check({ tool: call.name, input: valid.input, risk, earlier: record.steps }) : undefined;
-        const verdict = !held && !started && tool && valid.ok ? checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, userText, ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) }) : { decision: "allow" as const };
+        // A control that needs Michael's own yes for this call (a business rule, approval mode: ADR-0091) asks at every autonomy level.
+        const review = !held && !started && tool && valid.ok ? opts.directives?.review?.({ tool: call.name, input: valid.input, risk, earlier: record.steps }) : undefined;
+        const verdict: Verdict = review ? { decision: "ask", reason: review }
+          : !held && !started && tool && valid.ok ? checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, userText, ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) }) : { decision: "allow" };
         const t0 = now();
         let approved: boolean | undefined;
         let ran = Boolean(started);
@@ -868,7 +872,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
           result = { text: valid.error, isError: true };
         } else if (held) {
           result = { text: held.text, isError: true };
-          opts.logger.info("directive_held", { taskId: record.id, tool: call.name, rule: held.directive.n });
+          opts.logger.info("directive_held", { taskId: record.id, tool: call.name, rule: held.directive?.n ?? held.rule });
         } else if (verdict.decision === "ask" && tool) {
           if (!opts.approve) result = { text: `Denied: ${verdict.reason} No approval channel is available here.`, isError: true };
           else {
