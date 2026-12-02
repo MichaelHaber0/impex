@@ -39,7 +39,10 @@ largest scale.
    (`BUDGETS`: OpenRouter 6 a day, 24 in the sweep) and a pause between calls. New models are tested strongest first;
    what does not fit waits for the next day.
 6. **Joining and leaving.** A verified model joins the rotation. A model missing from its provider's list leaves at
-   once and is forgotten after two scans. A verified model leaves after two failed tests in a row; a rate limit, a
+   once and is forgotten after two scans. A provider whose every tested model was refused for billing (Cerebras, 402
+   "payment required" on 2026-12-02) is held out of the rotation entirely; refused models are retested daily
+   (results otherwise weekly), so the provider returns the day its free tier does. Without the scout the router's
+   own hold covers the same case (bug B-18: the provider rests 1 hour, doubling to a day, across restarts). A verified model leaves after two failed tests in a row; a rate limit, a
    timeout or a server error never removes one. A list that cannot be read changes nothing.
 7. **Rotation.** With `IMPEX_MODEL_SCOUT=on`, each provider's rotation is its verified models that it still lists (up
    to 40), none for a provider ruled out by terms, and the old choice by name while the scout has verified nothing

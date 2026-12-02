@@ -116,6 +116,22 @@ test("a model the list prices or rules out is never tested, not even once (the s
   assert.equal(later.state.models["openrouter/qwen/qwen3.5-397b-a17b"]!.status, "not-free");
 });
 
+test("a provider that wants payment for every model is held out, and comes back the day its free tier does", async () => {
+  const records = [{ id: "gpt-oss-120b" }, { id: "qwen-3.8-27b" }];
+  const pay = () => fail("BILLING", 402, "Payment required to access this resource.");
+  const { call, calls } = scripted({ "cerebras/gpt-oss-120b": [pay(), pay(), ...passes], "cerebras/qwen-3.8-27b": [pay(), pay(), pay()] });
+  const opts = { call, sleep: async () => {} };
+  let r = await runScout({ ...opts, sources: [source("cerebras", records)], now: day(0) });
+  assert.deepEqual(scoutChoice(r.state, "cerebras", "skip"), []); // held: not in the rotation at all
+  r = await runScout({ ...opts, sources: [source("cerebras", records)], state: r.state, now: () => day(0)() + 3_600_000 });
+  assert.equal(calls.length, 2); // not asked again within the day
+  r = await runScout({ ...opts, sources: [source("cerebras", records)], state: r.state, now: day(1) });
+  assert.deepEqual(scoutChoice(r.state, "cerebras", "skip"), []);
+  r = await runScout({ ...opts, sources: [source("cerebras", records)], state: r.state, now: day(2) });
+  assert.deepEqual(scoutChoice(r.state, "cerebras", "skip"), ["gpt-oss-120b"]);
+  assert.deepEqual(r.report.added, ["cerebras/gpt-oss-120b"]);
+});
+
 test("the sweep tries again, once and after a rest, what a rate limit stopped", async () => {
   const { call, calls } = scripted({ "groq/a": [fail("RATE_LIMIT", 429, "slow down"), ...passes], "groq/b": [fail("TIMEOUT"), fail("TIMEOUT")] });
   const rests: number[] = [];

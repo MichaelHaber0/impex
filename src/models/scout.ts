@@ -297,7 +297,8 @@ export async function runScout(opts: ScoutOptions): Promise<{ state: ScoutState;
 
     // What to test this run: new models (strongest first), those a rate limit stopped, then week-old results.
     const mine = Object.values(state.models).filter((m) => m.provider === source.id && m.misses === 0 && testable.has(m.model));
-    const stale = (m: ScoutModel) => !m.lastChecked || now() - Date.parse(m.lastChecked) >= RECHECK_MS;
+    // A model refused for billing is asked again daily, so a free tier that comes back is noticed the next day.
+    const stale = (m: ScoutModel) => !m.lastChecked || now() - Date.parse(m.lastChecked) >= (m.status === "not-free" ? DAY - 3_600_000 : RECHECK_MS);
     const rank = (m: ScoutModel) => (m.status === "unchecked" ? 0 : m.status === "busy" ? 1 : m.status === "verified" ? 2 : 3);
     const due = mine
       .filter((m) => m.status === "unchecked" || m.status === "busy" || (["verified", "failed", "not-free", "unavailable"].includes(m.status) && stale(m)))
@@ -375,7 +376,12 @@ export function scoutChoice(state: ScoutState | undefined, provider: string, tri
   if (trial === "skip" && scan.terms.verdict === "trial") return [];
   if (scan.terms.verdict === "no") return [];
   const ids = verifiedModels(state, provider);
-  return ids.length ? ids : undefined;
+  if (ids.length) return ids;
+  // Every model it has was refused for billing (Cerebras on 2026-12-02: 402 "payment required"): the provider is held
+  // out until a daily test passes again.
+  const tested = Object.values(state!.models).filter((m) => m.provider === provider && m.misses === 0 && m.lastChecked);
+  if (tested.length && tested.every((m) => m.status === "not-free")) return [];
+  return undefined;
 }
 
 const NAMES: Record<string, string> = { groq: "Groq", gemini: "Gemini", cerebras: "Cerebras", mistral: "Mistral", openrouter: "OpenRouter", nvidia: "NVIDIA", ovh: "OVHcloud", llm7: "LLM7", pollinations: "Pollinations", kilo: "Kilo" };
