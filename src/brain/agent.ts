@@ -13,6 +13,7 @@ import { PLAN_TOOL, applyPlanUpdate, planFromObjective, type Plan } from "./plan
 import { checkCompletion, contradictsCalculator, describeOpen, isAck, missingActionEvidence, nudgeText, unsupportedCitations } from "./verifier.ts";
 import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, deepCodeGate, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFIED, uiGate } from "./code-modes.ts";
 import { lastTaskStart } from "./compact.ts";
+import { createFailureMemory, HARD_LIMIT, REPEAT_LIMIT } from "./failures.ts";
 
 /** `custom` is renamed at start-up to whatever IMPEX_CUSTOM_NAME says (app.ts). */
 export const PROVIDER_NAMES: Record<ProviderId, string> = {
@@ -203,7 +204,6 @@ export function effortFor(objective: string, o: { fast?: boolean; code?: boolean
 
 // Greetings and thanks only: "ok", "cool" or "great" are usually a go-ahead to an offer, which needs tools.
 const SMALL_TALK = /^(hi|hey|hello|yo|hiya|thanks|thank you|thx|good (morning|afternoon|evening|night)|how are you)( impex| jarvis)?[!. ]*$/i;
-const REPEAT_LIMIT = 2; // identical failing calls allowed before the loop refuses to run another
 
 /** The last thing IMPEX said asked something or offered to act: a short reply to it is an answer, not small talk. */
 export function endsWithOffer(history: ChatMessage[]): boolean {
@@ -333,7 +333,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
   };
   let specs = buildSpecs();
   const newMessages: ChatMessage[] = [{ role: "user", text: objective, continuation: opts.continues === true, ...(opts.images?.length ? { images: opts.images } : {}) }];
-  const failedCalls = new Map<string, number>(); // "tool input" -> times it failed in this task
+  const failedCalls = createFailureMemory(); // "tool input" -> its failures in this task (ADR-0084)
   const notices: string[] = [];
   const connectionLinks = new Set<string>();
   const tokens: TokenCounts = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -708,7 +708,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         if (call.name === PLAN_TOOL.name || call.name === LOAD_TOOLS || badInput.has(call.id)) return false;
         const tool = opts.tools.get(call.name);
         const valid = opts.tools.validate(call);
-        if (!tool || !valid.ok || tool.noReplay || (failedCalls.get(actionSignature(call.name, valid.input)) ?? 0) >= REPEAT_LIMIT) return false;
+        if (!tool || !valid.ok || tool.noReplay || failedCalls.blocked(actionSignature(call.name, valid.input))) return false;
         let risk = tool.risk;
         try {
           if (tool.riskFor) risk = tool.riskFor(valid.input);
@@ -778,7 +778,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         // Debugging discipline (ADR-0021): the same call that already failed twice is not run a third time.
         const signature = actionSignature(call.name, valid.ok ? valid.input : call.input);
         const priorAttempt = tool?.noReplay ? attempted.get(signature) : undefined;
-        const failedBefore = failedCalls.get(signature) ?? 0;
+        const blockedWhy = failedCalls.blocked(signature);
         if (priorAttempt) {
           result = priorAttempt.isError
             ? { text: "The earlier attempt did not confirm its outcome. Verify the external state before trying the action again.", isError: true }
@@ -793,9 +793,9 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
           // for a plan. Once only, so a model that will not plan is never stuck.
           planGated = true;
           result = { text: PLAN_BEFORE_BUILD, isError: true };
-        } else if (failedBefore >= REPEAT_LIMIT) {
+        } else if (blockedWhy) {
           result = {
-            text: `Not run: this exact call has already failed ${failedBefore} times in this task. Do not send it again. Read the earlier error, find the cause, and take a different approach: other input, another tool, or tell Michael what is blocking you.`,
+            text: `Not run: ${blockedWhy} in this task. Do not send it again. Read the earlier error, find the cause, and take a different approach: other input, another tool, or tell Michael what is blocking you.`,
             isError: true,
           };
         } else if (!valid.ok) {
@@ -817,14 +817,16 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
           result = await (started ?? opts.tools.execute(call, toolCtx));
         }
         if (ran && tool?.noReplay) attempted.set(signature, result);
-        const denied = !priorAttempt && failedBefore < REPEAT_LIMIT && verdict.decision === "ask" && approved !== true;
-        if (result.isError && !denied && failedBefore < REPEAT_LIMIT) {
-          failedCalls.set(signature, failedBefore + 1);
-          if (failedBefore + 1 === REPEAT_LIMIT) result = { ...result, text: `${result.text}\n[This exact call has now failed ${REPEAT_LIMIT} times. Change the approach before trying again; it will not be run a third time.]` };
-        }
-        // Something changed (a file written, a command run): calls that failed before may work now, so they may
-        // be tried again (2026-11-26: a Deep code run stayed blocked from its tests after fixing the cause).
-        if (!result.isError && tool && tool.risk !== "read_only") failedCalls.clear();
+        const denied = !priorAttempt && !blockedWhy && verdict.decision === "ask" && approved !== true;
+        if (result.isError && !denied && !blockedWhy) {
+          const n = failedCalls.failed(signature, result.text);
+          if (n === REPEAT_LIMIT) result = { ...result, text: `${result.text}\n[This exact call has now failed ${REPEAT_LIMIT} times. Change the approach before trying again; it will not be run again until something else has changed.]` };
+          else if (n >= HARD_LIMIT) result = { ...result, text: `${result.text}\n[This exact call has now failed ${n} times with the same error, with changes in between. It will not be run again in this task.]` };
+        } else if (!result.isError && !priorAttempt) failedCalls.succeeded(signature);
+        // Something changed (a file written, a command run): a blocked call may be tried once more, and a new error
+        // starts its count again (2026-11-26: a Deep code run stayed blocked from its tests after fixing the cause).
+        // The same error keeps counting, so alternating it with a harmless write ends at HARD_LIMIT (ADR-0084).
+        if (!result.isError && tool && tool.risk !== "read_only") failedCalls.changed();
         const artifactInput = call.name === "create_artifact" && isPlainObject(call.input) ? { name: call.input.name, format: call.input.format } : undefined;
         const step: StepRecord = {
           tool: call.name, input: artifactInput ?? call.input, ok: !result.isError,
