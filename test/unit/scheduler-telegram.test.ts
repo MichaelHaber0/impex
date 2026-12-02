@@ -225,14 +225,15 @@ test("Telegram: reminders go to the IMPEX app, not Telegram, even one set from T
 // Bug B-08: two copies (the PC and the server) polled the same bot and split Michael's messages.
 const CONFLICT = new Error("Telegram getUpdates failed: Conflict: terminated by other getUpdates request; make sure that only one bot instance is running");
 
-test("Telegram standby: steps back after two Conflicts, does not poll while the primary works, and takes over when messages sit unread", async () => {
+test("Telegram standby: starts by watching, steps back after two Conflicts, does not poll while the primary works, and takes over when messages sit unread", async () => {
   const { app, dataDir } = testApp({ gemini: [{ reply: "I have it now" }] });
   const told: string[] = [];
   app.notifier.addChannel({ name: "test", priority: 1, kind: "push", send: async (text) => void told.push(text) });
   const ac = new AbortController();
   const sent: string[] = [];
   const order: string[] = [];
-  const pending = [0, 0, 1, 0, 1, 1, 1]; // the primary reads its messages at first; then it stops and they pile up
+  // At start nobody reads (three unread looks: take over); after stepping back the primary reads at first, then stops.
+  const pending = [1, 1, 1, 0, 1, 1, 1];
   let polls = 0;
   const tg: TelegramApi = {
     async getUpdates() {
@@ -248,13 +249,14 @@ test("Telegram standby: steps back after two Conflicts, does not poll while the 
     async pendingUpdates() { order.push("look"); return pending.shift() ?? 1; },
   };
   await runTelegramBot(app, { api: tg, allowedChats: new Set([ME]), signal: ac.signal, role: "standby", conflictRetryMs: 1, standbyProbeMs: 1 });
-  assert.deepEqual(order.slice(0, 10), ["poll", "poll", "look", "look", "look", "look", "look", "look", "look", "poll"], "no poll while standing by; three unread looks in a row before taking over");
+  assert.deepEqual(order.slice(0, 11), ["look", "look", "look", "poll", "poll", "look", "look", "look", "look", "poll", "poll"],
+    "it starts by looking (F-6), stands by after two Conflicts, takes over after three unread looks, and confirms the batch before answering");
   assert.deepEqual(sent, ["I have it now"]);
   const log = fs.readFileSync(path.join(dataDir, "log.jsonl"), "utf8");
   assert.match(log, /telegram_standby/);
   assert.match(log, /telegram_takeover/);
   await new Promise((r) => setTimeout(r, 20));
-  assert.equal(told.filter((x) => /stands by/.test(x)).length, 1);
+  assert.equal(told.filter((x) => /stands by/.test(x)).length, 1, "told once, when it met the other copy; not at start-up");
   assert.equal(told.filter((x) => /Two IMPEX copies/.test(x)).length, 0, "a standby stepping back is not an alarm");
 });
 

@@ -505,10 +505,13 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
   let conflicts = 0;
   const role: TelegramRole = opts.role ?? "primary";
   let standbyTold = false;
-  /** Another copy answers Telegram: stop polling (every poll of ours cuts its poll off) and watch for unread messages. */
-  async function standBy(): Promise<void> {
-    app.logger.info("telegram_standby", {});
-    if (!standbyTold) {
+  /**
+   * Another copy answers Telegram: stop polling (every poll of ours cuts its poll off) and watch for unread messages.
+   * `atStart`: a standby copy begins here, without polling at all (F-6), and says nothing: no other copy was seen yet.
+   */
+  async function standBy(atStart = false): Promise<void> {
+    app.logger.info("telegram_standby", atStart ? { atStart } : {});
+    if (!standbyTold && !atStart) {
       standbyTold = true;
       void app.notifier.notify("Another IMPEX copy is answering Telegram with the same bot, so this copy has stopped listening there and stands by. It takes over by itself if that copy stops.", { title: "IMPEX", kind: "message" }).catch(() => {});
     }
@@ -597,6 +600,11 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
     hub.onMessage(chat, text, undefined, m.message_id);
   }
 
+  // A standby copy starts by watching, not polling (F-6). Telegram lets the newest poll win, so a standby that polled at
+  // start-up cut the primary off and could take a message the primary then received again: both answered it. Watching
+  // the count of unread messages costs nothing while the primary answers, and the standby takes over only when
+  // messages sit unread, as it does after stepping back.
+  if (role === "standby" && opts.api.pendingUpdates) await standBy(true);
   while (!opts.signal.aborted) {
     checkSchedule();
     let updates: TgUpdate[];
@@ -628,6 +636,25 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
       continue;
     }
     conflicts = 0;
+    // The standby confirms a batch at Telegram BEFORE it answers it (F-6). Telegram lets the newest poll win: when the
+    // standby starts, its poll cuts the primary's off and can receive a message, which stays unconfirmed until our next
+    // poll; if the primary polls first it gets the same message and both would answer. A confirming poll that succeeds
+    // means nobody else can get these any more; one that fails (a Conflict: the primary is polling) leaves them to the
+    // primary, so this copy drops them. Updates the confirming poll returns are not confirmed and come again.
+    if (role === "standby" && updates.length) {
+      const next = Math.max(offset, ...updates.map((u) => u.update_id + 1));
+      try {
+        await opts.api.getUpdates(next, 0, opts.signal);
+      } catch (e) {
+        if (opts.signal.aborted) break;
+        const msg = e instanceof Error ? e.message : String(e);
+        if (CONFLICT.test(msg)) conflicts++;
+        app.logger.info("telegram_standby_left_batch", { count: updates.length, conflict: CONFLICT.test(msg) });
+        continue;
+      }
+      offset = next;
+      saveOffset(offset);
+    }
     for (const u of updates) {
       await handleUpdate(u);
       offset = Math.max(offset, u.update_id + 1);

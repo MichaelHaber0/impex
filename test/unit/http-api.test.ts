@@ -409,3 +409,35 @@ test("a job handed over from the computer (cloud_do) runs as unattended, never a
   assert.equal(e.data.mode, "both");
   assert.match(e.data.report, /Where work runs/);
 });
+
+test("a goal handed over from the PC is added on this machine once, within its session limit (ADR-0100)", async (t) => {
+  const { post, app } = await server({}, t);
+  const add = (o: Record<string, unknown> = {}) => post("/v1/manage", { kind: "goal", action: "add", title: "Price watch", prompt: "Track the price of the blue kettle every day and report", sessions: 99, ...o });
+  const first = await add();
+  assert.equal(first.status, 200);
+  assert.match(first.data.text, /^Started goal \[g_[0-9a-f]{8}\]/);
+  const goal = app.goals.list()[0]!;
+  assert.equal(goal.maxRounds, app.config.goals.maxRounds, "never more sessions than this machine allows");
+  assert.match((await add()).data.text, /^Already a goal/);
+  assert.equal(app.goals.list().length, 1);
+  assert.equal((await add({ prompt: "short" })).status, 400);
+  assert.equal(app.goals.list().length, 1);
+});
+
+test("the cloud link's goal command adds and lists goals through the server's own API (src/cli/cloud.ts goal)", async (t) => {
+  const { base, app } = await server({}, t);
+  const { execFile } = await import("node:child_process");
+  const cloud = (input: unknown) => new Promise<{ ok: boolean; text?: string; goals?: Array<{ title: string }>; error?: string }>((resolve, reject) => {
+    const child = execFile(process.execPath, ["src/cli/cloud.ts", "goal"], {
+      env: { ...process.env, IMPEX_API_TOKEN: TOKEN, IMPEX_API_PORT: new URL(base).port }, timeout: 30_000,
+    }, (err, stdout) => (err ? reject(err) : resolve(JSON.parse(stdout.trim().split("\n").pop()!))));
+    child.stdin!.end(JSON.stringify(input));
+  });
+  const added = await cloud({ op: "add", title: "Server goal", objective: "Research free CRM tools and write a short comparison", maxRounds: 3 });
+  assert.equal(added.ok, true, added.error);
+  assert.match(added.text ?? "", /^Started goal/);
+  assert.equal(app.goals.list()[0]?.maxRounds, 3);
+  const listed = await cloud({ op: "list" });
+  assert.deepEqual(listed.goals?.map((g) => g.title), ["Server goal"]);
+  assert.equal((await cloud({ op: "nope" })).ok, false);
+});

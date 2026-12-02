@@ -65,7 +65,7 @@ Verified = automated test or measurement in this branch. Partial = built, part o
 | Provider health / circuit breaker | Verified | same |
 | Free-model discovery for public use | Partial | scout exists for the owner; public candidates = catalog free models + reviewed file |
 | Provider terms allow end users | Blocked | needs Michael's review; none marked allowed |
-| Public inference transport | Blocked | service has no network; needs a model broker |
+| Public inference transport | Built, off | model broker route on the free broker (ADR-0100); waits for the provider terms review |
 | Durable fair job queue, leases, idempotency, dead letters, restart recovery | Verified | `public-jobs.test.ts` |
 | Task cancel / retry / history / result | Verified | API test |
 | Arbitrary code / browser for public users | Blocked (disabled) | no OS-level isolation available at $0 on the server |

@@ -53,20 +53,19 @@ test "the older Saunders outreach skips an excluded store and a banned name"). C
   `IMPEX_SALES` (the older outreach) on the server, allow `api.brevo.com` in the server egress allowlist. Until then
   live Brevo sending is untested and the Business OS stays in dry run.
 - **Older outreach sends nothing since 2026-11-27** (`queryMx` ECONNREFUSED, likely the egress isolation). Moot if
-  `IMPEX_SALES` is switched off as above; otherwise needs DNS for MX lookups through the fence.
-- **Public AI:** off until Michael reviews a provider's terms for end users (`IMPEX_PUBLIC_PROVIDERS`). The model
-  broker (next item) is useless before that.
+  `IMPEX_SALES` is switched off as above. Deliberately not fixed while Saunders is held back (2026-12-02): a working
+  lookup would restart the older Saunders outreach (ADR-0100).
+- **Public AI:** off until Michael reviews a provider's terms for end users (`IMPEX_PUBLIC_PROVIDERS` and the
+  broker's own copy). The model broker exists (ADR-0100); the enabling steps are listed there.
 - **Server browser:** the server has no Chrome and 956 MB RAM; the browser connector needs AF_UNIX, which is not added
   on purpose. Real fix: Oracle's free Ampere A1 machine, which only Michael can create.
 - **Paid or credentialed paths:** Claude and vision (no credit), Twilio, ElevenLabs, a GitHub write token for PRs from
   IMPEX, Docker for sandboxed Python and npm.
 
 ## Missing (engineering, not blocked)
-- **Model broker** for the network-less public service (ADR-0096 next step 2).
-- **Goals on the server:** goals made on the PC stay on the PC (`goals` are not in `src/cli/sync.ts` FILES). Syncing
-  them needs one owner per goal so two machines never run it twice.
-- **F-6** Telegram fake models the wrong Conflict rule. (F-7, secrets lost in a vault sync conflict, is fixed on
-  this branch: the set-aside copy is merged back by itself.)
+- Done 2026-12-02 (ADR-0100, not yet deployed): the **model broker** for the public service (public AI still off),
+  **goals on the cloud server** (`start_goal` `where: cloud`, runs with the PC off) and **F-6** (the Telegram
+  standby no longer polls at start-up; the fake models newest-poll-wins). F-7 was fixed earlier the same day.
 - **Website sign-in adapter** for universal connect (`SiteBrowser`).
 - **Operator dashboard page** for the platform.
 

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { metaWhatsApp } from "../public/providers.ts";
 import { brevoVerificationEmail } from "../public/verification-email.ts";
 import type { BillingFirewall } from "./firewall.ts";
+import { MAX_BODY, type ModelBroker } from "./model-broker.ts";
 
 const emailRequest = z.object({ email: z.email().max(254), code: z.string().regex(/^\d{6}$/) }).strict();
 const brevoAccount = z.object({
@@ -24,6 +25,8 @@ export interface BrokerOptions {
   brevo?: { key: string; sender: string; account: string; keySha256: string };
   meta?: { token: string; appSecret: string; numberId: string; wabaId: string; version: string; recipientPrefix: string; recipient: string };
   claimMetaMessage: (id: string, now: number) => boolean;
+  /** Free model completions for the public service (ADR-0100); absent until the owner enables public AI. */
+  models?: ModelBroker;
   fetch?: typeof fetch;
   now?: () => number;
 }
@@ -135,9 +138,10 @@ export function billingBroker(o: BrokerOptions) {
       const authorization = Buffer.from(req.headers.authorization ?? "");
       const authorized = expected && expected.length === authorization.length && timingSafeEqual(expected, authorization);
       if (req.method === "GET" && req.url === "/v1/readiness") return json(res, 200, { enrollment: Boolean(emailAllowance()) });
-      if (req.method === "GET" && req.url === "/v1/usage" && authorized) return json(res, 200, billing.snapshot());
+      if (req.method === "GET" && req.url === "/v1/usage" && authorized) return json(res, 200, { ...billing.snapshot(), ...(o.models ? { models: o.models.usage() } : {}) });
       if (req.method === "POST" && authorized && ["/v1/stop/whatsapp", "/v1/stop/all"].includes(req.url ?? "")) {
         billing.halt(req.url === "/v1/stop/whatsapp" ? "whatsapp" : "*", "owner-emergency-stop");
+        if (req.url === "/v1/stop/all") o.models?.stopAll();
         return json(res, 200, { stopped: true });
       }
       if (req.method === "POST" && req.url === "/v1/registration/email") {
@@ -145,6 +149,14 @@ export function billingBroker(o: BrokerOptions) {
         const body = bytes && emailRequest.safeParse(JSON.parse(bytes.toString("utf8")));
         if (!body?.success) return json(res, 400, { accepted: false });
         return json(res, await deliverEmail(body.data) ? 200 : 503, {});
+      }
+      if (req.method === "POST" && req.url === "/v1/model/complete") {
+        if (!o.models) return json(res, 503, { error: "not-connected" });
+        const bytes = await read(req, MAX_BODY);
+        let body: unknown;
+        try { body = bytes ? JSON.parse(bytes.toString("utf8")) : undefined; } catch { body = undefined; }
+        const answer = await o.models.complete(body);
+        return json(res, answer.status, answer.body);
       }
       if (req.method === "POST" && req.url === "/v1/whatsapp/webhook") {
         const bytes = await read(req, 256 * 1024);
