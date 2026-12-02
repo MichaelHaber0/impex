@@ -1,4 +1,4 @@
-// Which exact tool calls have failed in a task, and whether one may run again (ADR-0084, bug B-15 part 3).
+// Which exact tool calls have failed in a task, and whether one may run again (ADR-0088, bug B-15 part 3).
 //
 // Before: the same call failing twice was refused, but ANY successful change (a write, a command) wiped the whole
 // memory, so a model that alternated a failing call with a harmless write was never stopped. The wipe existed for

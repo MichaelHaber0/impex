@@ -1,4 +1,4 @@
-// Failed-call memory in the agent loop (ADR-0084, bug B-15 part 3).
+// Failed-call memory in the agent loop (ADR-0088, bug B-15 part 3).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { z } from "zod";

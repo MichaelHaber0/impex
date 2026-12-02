@@ -18,10 +18,13 @@ function fakeTelegram() {
   let ownerSeen = 0;
   const sentBy: Record<string, string[]> = {};
   const conflicts: Record<string, number> = {};
+  const polls: Record<string, number> = {};
   const api = (who: string): TelegramApi => ({
     async getUpdates(offset, _t, signal) {
+      polls[who] = (polls[who] ?? 0) + 1;
       const now = Date.now();
-      if (owner && owner !== who && now - ownerSeen < 40) { conflicts[who] = (conflicts[who] ?? 0) + 1; throw CONFLICT; }
+      // 100 ms (was 40): on a busy test machine the holder's gap between two polls alone passed 40 ms (review, 2026-12-02).
+      if (owner && owner !== who && now - ownerSeen < 100) { conflicts[who] = (conflicts[who] ?? 0) + 1; throw CONFLICT; }
       owner = who;
       ownerSeen = now;
       acked = Math.max(acked, offset);
@@ -37,7 +40,7 @@ function fakeTelegram() {
     async sendMessage(_c, text) { (sentBy[who] ??= []).push(text); return 1; },
     async pendingUpdates() { return updates.filter((u) => u.update_id >= acked).length; },
   });
-  return { updates, api, sentBy, conflicts };
+  return { updates, api, sentBy, conflicts, polls };
 }
 
 test("two copies, one bot: the primary answers everything once, the standby stays quiet, and takes over when the primary is gone", { timeout: 30_000 }, async (t) => {
@@ -47,15 +50,20 @@ test("two copies, one bot: the primary answers everything once, the standby stay
   const stopA = new AbortController();
   const stopB = new AbortController();
   t.after(() => { stopA.abort(); stopB.abort(); });
-  const common = { allowedChats: new Set([ME]), conflictRetryMs: 1, standbyProbeMs: 30, scheduleEveryMs: 60_000 };
+  // standbyProbes 5: on a busy test machine the primary can take ~100 ms between polls; the standby must not read that as "gone".
+  const common = { allowedChats: new Set([ME]), conflictRetryMs: 1, standbyProbeMs: 30, standbyProbes: 5, scheduleEveryMs: 60_000 };
+  const until = async (cond: () => boolean) => { for (let i = 0; i < 600 && !cond(); i++) await new Promise((r) => setTimeout(r, 10)); };
   const runA = runTelegramBot(a.app, { ...common, api: tg.api("A"), signal: stopA.signal, role: "primary" });
-  await new Promise((r) => setTimeout(r, 15));
+  // Deterministic start (was a 15 ms sleep, which lost the race on a busy machine): the primary polls first, and the
+  // standby has stepped back before any message arrives.
+  await until(() => (tg.polls.A ?? 0) >= 1);
   const runB = runTelegramBot(b.app, { ...common, api: tg.api("B"), signal: stopB.signal, role: "standby" });
+  await until(() => (tg.conflicts.B ?? 0) >= 2);
+  assert.ok((tg.conflicts.B ?? 0) >= 2, "the standby met the primary and stepped back before any message");
   const within = async (pr: Promise<unknown>, what: string) => {
     let timer: NodeJS.Timeout | undefined;
     try { await Promise.race([pr, new Promise((_, rej) => { timer = setTimeout(() => rej(new Error(`${what} did not finish: A=${a.gemini.calls.length} B=${b.gemini.calls.length} sentBy=${JSON.stringify(tg.sentBy)} conflicts=${JSON.stringify(tg.conflicts)}`)), 8000); })]); } finally { clearTimeout(timer); }
   };
-  const until = async (cond: () => boolean) => { for (let i = 0; i < 600 && !cond(); i++) await new Promise((r) => setTimeout(r, 10)); };
 
   for (const n of [1, 2, 3]) { tg.updates.push(msg(n)); await new Promise((r) => setTimeout(r, 25)); }
   await until(() => (tg.sentBy.A ?? []).length >= 3);

@@ -1,4 +1,4 @@
-# ADR-0084 — Failed-call memory survives harmless changes
+# ADR-0088 — Failed-call memory survives harmless changes
 
 Date 2026-12-01. Status accepted. Bug B-15 part 3 (docs/BUGS-2026-12-01.md).
 

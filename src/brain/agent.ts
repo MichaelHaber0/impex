@@ -350,7 +350,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
   };
   let specs = buildSpecs();
   const newMessages: ChatMessage[] = [{ role: "user", text: objective, continuation: opts.continues === true, ...(opts.images?.length ? { images: opts.images } : {}) }];
-  const failedCalls = createFailureMemory(); // "tool input" -> its failures in this task (ADR-0084)
+  const failedCalls = createFailureMemory(); // "tool input" -> its failures in this task (ADR-0088)
   const notices: string[] = [];
   const connectionLinks = new Set<string>();
   const tokens: TokenCounts = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -854,7 +854,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         } else if (!result.isError && !priorAttempt) failedCalls.succeeded(signature);
         // Something changed (a file written, a command run): a blocked call may be tried once more, and a new error
         // starts its count again (2026-11-26: a Deep code run stayed blocked from its tests after fixing the cause).
-        // The same error keeps counting, so alternating it with a harmless write ends at HARD_LIMIT (ADR-0084).
+        // The same error keeps counting, so alternating it with a harmless write ends at HARD_LIMIT (ADR-0088).
         if (!result.isError && tool && tool.risk !== "read_only") failedCalls.changed();
         const artifactInput = call.name === "create_artifact" && isPlainObject(call.input) ? { name: call.input.name, format: call.input.format } : undefined;
         const step: StepRecord = {

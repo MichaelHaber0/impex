@@ -109,7 +109,7 @@ if (import.meta.main) {
 // The vault file is already end-to-end encrypted: AES-256-GCM under a key derived from the passphrase, which is never
 // saved and never leaves a device. Syncing it moves that sealed file only, so the server stores and hands on bytes it
 // cannot read. Every device that signs in to the same IMPEX server (the SSH link above) gets the same vault and opens
-// it with the same passphrase, typed once per device. The file counts its saves (rev): the higher one wins.
+// it with the same passphrase, typed once per device. Which copy wins is decided by the version both sides last agreed on (vault.sync.json, ADR-0084 amendment), not by the save count.
 
 export interface VaultTransport { read(): string | undefined; write(text: string): void }
 
