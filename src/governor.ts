@@ -91,7 +91,11 @@ export function callIsUsersOwn(tool: Pick<Tool<any>, "interaction">, input: unkn
     carried = true;
     return inWords(text);
   };
-  return walk(input, "") && (Boolean(ui) || carried);
+  // A UI control is judged by the name the page gives it too: a bare ref, or "account" that resolves to "Delete account".
+  let labels: readonly string[] = [];
+  try { labels = ui?.labelsOf && input && typeof input === "object" ? ui.labelsOf(input as never) : []; } catch { labels = []; }
+  const labelsOk = labels.every((label) => [...label.matchAll(RISKY_CONTROL)].every((m) => new RegExp(`\\b${m[1]!.toLowerCase().replace(/\s+/g, " ")}\\b`).test(words)));
+  return walk(input, "") && labelsOk && (Boolean(ui) || carried);
 }
 
 export function checkTool(

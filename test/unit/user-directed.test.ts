@@ -184,3 +184,13 @@ test("review 2026-12-02: outside UI tools, a call without any of the user's word
   assert.equal(own(tool("run_command"), { command: "mail" }, read), "ask", "'mail' is not a word of 'emails'");
   assert.equal(own(tool("run_command"), { command: "dir" }, "run dir for me"), "allow", "his own command still runs");
 });
+
+test("review 2026-12-02: a browser control is judged by the name the page gives it, not only by what the model wrote", async () => {
+  const { controlLabels } = await import("../../src/mcp/browser-target.ts");
+  const snapshot = [`- button "Delete account" [ref=e9]`, `- link "Inbox" [ref=e3]`].join("\n");
+  const labelled = { ...click, interaction: { ...ui, labelsOf: (i: Record<string, unknown>) => controlLabels(i, snapshot) } };
+  assert.equal(own(labelled, { target: "e9" }), "ask", "a bare ref to a destroying button");
+  assert.equal(own(labelled, { target: "account" }), "ask", "a vague description that resolves to it");
+  assert.equal(own(labelled, { target: "e3" }), "allow", "a harmless control still runs");
+  assert.equal(own(labelled, { target: "e9" }, "open my account settings and delete my account"), "allow", "he said delete");
+});

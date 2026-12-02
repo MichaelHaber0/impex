@@ -44,3 +44,6 @@ The first version let a tainted call through when it carried *no* text at all: a
 words as a substring, so `mail` counted as said in "read my emails". Now refs and short control words pass without
 provenance only for UI tools (`interaction`); any other tool must carry at least one value that is in his words, matched
 as whole words. Regression test: "outside UI tools, a call without any of the user's words is not his request".
+A browser click is also judged by the name the newest snapshot gives the control it acts on (`interaction.labelsOf`,
+`controlLabels` in `src/mcp/browser-target.ts`): a bare ref such as `e9`, or a vague `account` that resolves to
+"Delete account", asks unless he used that word. Test: "a browser control is judged by the name the page gives it".

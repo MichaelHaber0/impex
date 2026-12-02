@@ -53,6 +53,26 @@ export function resolveBrowserTarget(target: string, snapshot: string): string |
   return (handy[0] ?? pool[0])!.ref;
 }
 
+/**
+ * The names the page gives the controls a call would act on (`target` or `ref`, resolved as `fixBrowserArgs` does), for
+ * the governor's sending/destroying check (ADR-0087 amendment): a bare ref, or a vague description that resolves to
+ * "Delete account", is judged by that name, not only by what the model wrote.
+ */
+export function controlLabels(args: Record<string, unknown>, snapshot: string): string[] {
+  if (!snapshot) return [];
+  const all = entries(snapshot);
+  const labels: string[] = [];
+  for (const key of ["target", "ref"]) {
+    const v = args[key];
+    if (typeof v !== "string") continue;
+    const t = v.trim();
+    const ref = REF.test(t) ? t : resolveBrowserTarget(t, snapshot);
+    const name = ref ? all.find((e) => e.ref === ref)?.name : undefined;
+    if (name) labels.push(name);
+  }
+  return labels;
+}
+
 /** The newest browser snapshot that carries refs, from any browser tool's result (a click returns the new page too). */
 export class BrowserSnapshotMemory {
   text = "";

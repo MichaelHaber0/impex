@@ -3,7 +3,7 @@ import type { Risk, Tool } from "../tools/registry.ts";
 import type { ImagePart } from "../models/types.ts";
 import type { McpServerConfig, McpToolInfo } from "./client.ts";
 import type { McpConnection } from "./http.ts";
-import { BrowserSnapshotMemory, fixBrowserArgs } from "./browser-target.ts";
+import { BrowserSnapshotMemory, controlLabels, fixBrowserArgs } from "./browser-target.ts";
 
 const safe = (s: string) => s.replace(/[^a-zA-Z0-9_-]/g, "_");
 
@@ -83,7 +83,7 @@ export async function mcpTools(
       ...(cfg.deferred ? { group: safe(server) } : {}),
       untrustedOutput: true,
       ...(cfg.uiControl && riskOf(info, cfg) !== "read_only"
-        ? { interaction: { descriptive: ["element", "target", "ref", "selector", "name"], ...(cfg.trustedHosts?.length ? { trustedHosts: cfg.trustedHosts } : {}) } }
+        ? { interaction: { descriptive: ["element", "target", "ref", "selector", "name"], labelsOf: (args: Record<string, unknown>) => controlLabels(args, snapshots.text), ...(cfg.trustedHosts?.length ? { trustedHosts: cfg.trustedHosts } : {}) } }
         : {}),
       ...(cfg.trustedHosts?.length ? { trustedResult: (text: string) => onTrustedSites(text, cfg.trustedHosts!) } : {}),
       // The server validates arguments against its own schema; we only require an object.

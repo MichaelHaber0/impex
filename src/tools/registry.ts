@@ -43,7 +43,12 @@ export interface Tool<I = unknown> {
    * not mention (ADR-0087). `descriptive`: keys that name a control the model picked from the page (checked for risky
    * words, not for provenance). `trustedHosts`: sites whose addresses may be opened without being in his words.
    */
-  interaction?: { descriptive: readonly string[]; trustedHosts?: readonly string[] };
+  interaction?: {
+    descriptive: readonly string[];
+    trustedHosts?: readonly string[];
+    /** The names the UI itself gives the controls this call acts on (from the newest snapshot), checked like `descriptive`. */
+    labelsOf?(input: I): readonly string[];
+  };
   /** The URLs in this tool's output come from a search engine, not from page content. */
   vouchesForUrls?: boolean;
   run(input: I, ctx: ToolContext): Promise<string | ToolOutput>;
