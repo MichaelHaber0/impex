@@ -112,6 +112,7 @@ export async function runDueJobs(app: App, schedule: Schedule, opts: RunnerOptio
     try {
       const reply = await app.orchestrator.handle(session, prompt, {
         signal: opts.signal,
+        unattended: "a scheduled task",
         ...(opts.approve ? { approve: (req: ApprovalRequest) => opts.approve!(job, req, session.id) } : {}),
       });
       if (job.quiet && NO_UPDATE.test(reply.text)) {

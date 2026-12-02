@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
 import type { Goal, GoalStore } from "./store.ts";
+import { nearlySame } from "../brain/initiative.ts";
 
 export const GOALS_GROUP = "goals";
 export const GOALS_DESCRIPTION = "long work you keep doing in the background across sessions";
@@ -27,6 +28,9 @@ export function goalTools(store: GoalStore, limits: { maxRounds: number }): Tool
     risk: "reversible", // not granted: like a schedule, it creates future autonomous work
     input: startInput,
     async run({ title, objective, max_sessions }) {
+      // The same goal again (ADR-0085): the one already running or waiting is enough.
+      const twin = store.list().find((g) => (g.status === "active" || g.status === "blocked") && (nearlySame(g.title, title) || nearlySame(g.objective, objective)));
+      if (twin) return `Already a goal: [${twin.id}] "${twin.title}" (${twin.status}). Nothing was added; use resume_goal or list_goals.`;
       const open = store.list().filter((g) => g.status === "active").length;
       if (open >= 5) throw new Error("Five goals are already running. Finish or cancel one first (list_goals).");
       const goal = store.add({ title, objective, maxRounds: max_sessions ?? limits.maxRounds });

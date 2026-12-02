@@ -23,6 +23,11 @@ export interface Tool<I = unknown> {
   jsonSchema?: Record<string, unknown>;
   /** Raise the risk for particular inputs (e.g. a memory write that is a standing instruction). */
   riskFor?(input: I): Risk;
+  /**
+   * A reason to ask Michael before this call whatever the autonomy level and grants (ADR-0085): e.g. a reminder or
+   * goal he did not ask for. Undefined: the usual rules decide.
+   */
+  mustAsk?(input: I): string | undefined;
   /** Output may contain text written by third parties (web pages, MCP servers): taints the task. */
   untrustedOutput?: boolean;
   /** Narrows `untrustedOutput` by what came back: true when this result shows only trusted text (pages on sites Michael trusts, ADR-0030). */

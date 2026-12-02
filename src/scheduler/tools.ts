@@ -5,6 +5,7 @@ import { nextCron, parseCron } from "./cron.ts";
 import { checkTriggerUrl, describeTrigger, type Trigger } from "./triggers.ts";
 import { localIso, localWhen, localZone, parseLocal, relative } from "./time.ts";
 import { currentOrigin } from "./origin.ts";
+import { nearlySame } from "../brain/initiative.ts";
 
 export const SCHEDULE_GRANTED = ["list_schedules", "cancel_schedule"] as const; // safe without asking
 export const SCHEDULE_GROUP = "schedule";
@@ -49,6 +50,8 @@ export function scheduleTools(schedule: Schedule): Tool<any>[] {
           ? { kind: "email", query: trigger.query!, ...(trigger.notify_only ? { notifyOnly: true } : {}) }
           : { kind: trigger.kind, url: trigger.url!, ...(trigger.contains && trigger.kind !== "uptime" ? { contains: trigger.contains } : {}), ...(trigger.notify_only ? { notifyOnly: true } : {}) } as Trigger;
         const minutes = every_minutes ?? (t.kind === "uptime" ? 5 : 15);
+        const same = schedule.list().find((j) => j.trigger && JSON.stringify(j.trigger) === JSON.stringify(t) && nearlySame(j.objective, objective));
+        if (same) return `Already set up as [${same.id}]: ${describeTrigger(t)}. Nothing was added.`;
         const from = currentOrigin();
         const job = schedule.add({ objective, at: ctx.now(), repeat: "none", everyMs: minutes * 60_000, trigger: t, ...(from?.channel === "telegram" ? { chatId: from.chatId } : {}) });
         return `Set up [${job.id}]: ${describeTrigger(t)}, checked every ${minutes} minutes, ${t.notifyOnly ? "I tell Michael" : `I then: ${objective}`}. The first check only takes a baseline.`;
@@ -69,6 +72,12 @@ export function scheduleTools(schedule: Schedule): Tool<any>[] {
       if (when < now - 60_000 && !repeating) {
         throw new Error(`That time (${localIso(when, zone)}) is in the past; it is now ${localWhen(now, zone)} (${localIso(now, zone)}, Michael's time, ${zone}). Use a time after now, or in_seconds for a delay.`);
       }
+      // The same reminder or task again (a model that repeats itself, a retry): the one that exists is enough (ADR-0085).
+      const text = message ?? objective;
+      const twin = schedule.list().find((j) => !j.trigger && nearlySame(j.message ?? j.objective, text)
+        && (repeating ? (j.cron ?? "") === (cron ?? "") && (j.everyMs ?? 0) === (every_minutes ?? 0) * 60_000 && j.repeat === repeat && (Boolean(j.cron) || Boolean(j.everyMs) || j.repeat !== "none")
+          : !j.cron && !j.everyMs && j.repeat === "none" && Math.abs(Date.parse(j.nextRunAt) - when) <= 5 * 60_000));
+      if (twin) return `Already scheduled as [${twin.id}] for ${localWhen(Date.parse(twin.nextRunAt), zone)}: ${twin.message ? `"${twin.message}"` : twin.objective.slice(0, 120)}. Nothing was added.`;
       // Asked for in Telegram: it is sent back to that chat when due (Michael, 2026-11-25). From the app: the app.
       const origin = currentOrigin();
       const chatId = origin?.channel === "telegram" ? origin.chatId : undefined;
