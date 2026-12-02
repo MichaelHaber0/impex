@@ -53,6 +53,8 @@ const SITE_TOOL = /theme|web_?page|website|storefront|publish_?page|blog_?post/;
 const DELETE_TOOL = /delete|remove|trash|erase|wipe|purge/;
 const RECORDS = /customer|contact|client|record|order|subscriber|lead/;
 const RECURRING = /recurring|subscri|monthly|annual|yearly|per month|\/mo\b|renew/;
+// The Business OS's own controls and the owner's doors to them: its folder, its API and its command line.
+const CONTROLS = /data[\\/]+businesses|businesses[\\/]+(?:[\w-]+[\\/]+)?(?:profile|constitution|stop)\.json|\/v1\/business\b|cli[\\/]+business\.ts|\brun\s+business\b/i;
 // Things that must never leave in a message whatever the rules say: credentials.
 const SECRET = /\b(?:sk|pk|rk|xkeysib|ghp|gho|xox[abp])[-_][A-Za-z0-9_-]{16,}\b|\bAKIA[0-9A-Z]{16}\b|-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:password|passwd|api[_ -]?key|secret|token)\s*[:=]\s*\S{6,}/i;
 const INTERNAL = /\b(?:cost price|our cost|wholesale cost|supplier (?:price|cost|invoice)|profit margin|gross margin|markup of|internal (?:only|use|memo)|confidential)\b/i;
@@ -138,6 +140,11 @@ export class PolicyEngine {
       }
       return d;
     };
+
+    // IMPEX never changes its own restrictions: no tool call, whoever started the task, reaches the controls.
+    if (call.origin !== "worker" && CONTROLS.test(`${call.tool} ${textOf(call.input)}`)) {
+      return out({ decision: "deny", reason: "This reaches the Business OS controls (settings, rules, stop, budgets). Only Michael changes them, on the Business page or in his own message.", rule: "controls" });
+    }
 
     // (a) The emergency stop. A stop for one business holds that business's actions, and business actions whose
     // business cannot be told; a global stop holds every consequential action and every business action.
