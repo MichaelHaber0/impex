@@ -76,6 +76,8 @@ import { checkpoint } from "./self/checkpoint.ts";
 import { SELF_DESCRIPTION, SELF_GRANTED, SELF_GROUP, selfTools, type Restarter, type Runner } from "./self/tools.ts";
 import { createGmailClient, type GmailClient } from "./email/gmail.ts";
 import { emailTools } from "./email/tools.ts";
+import { createMailAccounts, startAccountSignIn, type MailAccounts } from "./email/accounts.ts";
+import { emailAccountTools } from "./email/account-tools.ts";
 import { createInbox, type Inbox } from "./notify/inbox.ts";
 import { createNotifier, type Notifier } from "./notify/notifier.ts";
 import { createApprovalDesk, type ApprovalDesk } from "./notify/approvals.ts";
@@ -151,6 +153,8 @@ export interface App {
   activateVaultKeys(): Promise<number>;
   /** Michael's Gmail, when connected (GMAIL_* settings). */
   gmail?: GmailClient;
+  /** All of Michael's Gmail accounts: the main one (`gmail`) and those added with email_accounts (ADR-0085). */
+  mailAccounts: MailAccounts;
   /** What IMPEX said on its own initiative, for the chat window (data/inbox.json). */
   inbox: Inbox;
   /** Reaches Michael without being asked: the inbox plus whatever channels are running. */
@@ -598,6 +602,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     });
   })();
   const vault = createSecretVault(path.join(config.dataDir, "vault.json"));
+  // Michael's Gmail accounts (ADR-0085): the main one is whichever client the email tools use now.
+  let mailPrimary: GmailClient | undefined = legacyGmail;
+  const mailAccounts = createMailAccounts({ vault, primary: () => mailPrimary });
   const pc = hostOn
     ? pcTools({ workspace: path.resolve("workspace"), shotsDir: path.join(config.dataDir, "screenshots"), canSee: () => router.canSee(), platform, exec: hostShell })
     : [];
@@ -637,7 +644,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   );
   function googleTools(client: GmailClient, access = { gmail: true, driveRead: true, driveFile: true, calendar: true }) {
     // Everyone IMPEX emails becomes a contact, with the last contact recorded (ADR-0077).
-    const mail = access.gmail ? emailTools(client, config.email.address ? { selfAddress: config.email.address } : {}).map((t) => t.name !== "email_send" ? t : {
+    const mail = access.gmail ? emailTools(mailAccounts, config.email.address ? { selfAddress: config.email.address } : {}).map((t) => t.name !== "email_send" ? t : {
       ...t,
       run: async (i: { to: string; cc?: string; subject: string }, ctx: Parameters<typeof t.run>[1]) => {
         const out = await t.run(i, ctx);
@@ -712,6 +719,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
   });
   let activeGoogleTools = legacyGoogleTools;
+  let connectionSetupGmail: ((label: string) => Promise<string>) | undefined;
   let activeGoogleClient = legacyGmail;
   const googleId = process.env.IMPEX_GOOGLE_CLIENT_ID?.trim();
   const googleSecret = process.env.IMPEX_GOOGLE_CLIENT_SECRET?.trim();
@@ -722,11 +730,16 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     tools.remove(activeGoogleTools.map((t) => t.name));
     activeGoogleTools = account ? googleTools(account.client, account) : legacyGoogleTools;
     activeGoogleClient = client;
+    mailPrimary = account ? (account.gmail ? account.client : undefined) : legacyGmail;
     tools.add(activeGoogleTools);
   }
   const connectionSetup: ConnectionSetup = createConnectionSetup({
     vault, connections: hostedConnections, baseUrl: () => localUrl, now, fetch: overrides.fetch, refreshTools: refreshGoogleTools,
     openWebsite: (url) => browser.act({ do: "go", to: url }),
+    startGmailAccount: (label) => {
+      if (!connectionSetupGmail) throw new Error("No Gmail sign-in app is set up (GMAIL_CLIENT_ID and GMAIL_CLIENT_SECRET in .env).");
+      return connectionSetupGmail(label);
+    },
     ...(googleId && googleSecret ? { googleConfig: { clientId: googleId, clientSecret: googleSecret } } : {}),
   });
   const connections: Connections = {
@@ -749,6 +762,21 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     },
     remove(name) { return (name === "google" && connectionSetup.removeGoogle()) || hostedConnections.remove(name); },
   };
+  const gmailOAuth = config.secrets.gmailClient;
+  const signIn = gmailOAuth ? (label: string) => startAccountSignIn(mailAccounts, label, { client: gmailOAuth }) : undefined;
+  connectionSetupGmail = signIn ? async (label) => {
+    const { url, done } = await signIn(label);
+    done.then((address) => void notifier.deliver(`Gmail account ${label} <${address}> is connected.`, { title: "Gmail" }).catch(() => {}),
+      (e) => void notifier.deliver(`Adding the Gmail account ${label} did not finish: ${e instanceof Error ? e.message : String(e)}`, { title: "Gmail" }).catch(() => {}));
+    return url;
+  } : undefined;
+  tools.add(emailAccountTools({
+    accounts: mailAccounts, vaultState: () => vault.state(), group: CONNECTIONS_GROUP,
+    ...(signIn ? { startSignIn: signIn } : {}),
+    setupLink: (label) => connectionSetup.requestGmailAccount(label),
+    openUrl: overrides.openUrl ?? openInBrowser,
+    report: (text) => void notifier.deliver(text, { title: "Gmail" }).catch(() => {}),
+  }));
   tools.add(connectionTools(connections, { fetch: overrides.fetch, setup: connectionSetup.request, canSetup: () => Boolean(localUrl) }));
 
   const experience = createExperience(tasksFile, (name) => tools.get(name) !== undefined);
@@ -914,6 +942,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const app: App = {
     config, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, workflows, vault, tools, modelPlan, grants,
     get providers() { return registry.ids(); }, inbox, notifier, prompts, lists, webPush, approvals, askMichael, settings, autonomy, voice, browser, connections, connectionSetup,
+    mailAccounts,
     get gmail() {
       const account = connectionSetup.account();
       return account ? (account.gmail ? account.client : undefined) : legacyGmail;

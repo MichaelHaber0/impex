@@ -38,7 +38,7 @@ export interface SetupSpec extends ConnectionSpec {
   preferApi?: boolean;
   suggestedEndpoint?: string;
 }
-interface Draft { spec: SetupSpec; base: string; google: boolean; at: number; busy?: boolean; }
+interface Draft { spec: SetupSpec; base: string; google: boolean; at: number; busy?: boolean; gmailAccount?: string; }
 type GoogleClientConfig = Omit<GmailCredentials, "refreshToken">;
 interface GoogleAttempt { client: GoogleClientConfig; verifier: string; redirectUri: string; state: string; at: number; busy?: boolean; }
 
@@ -49,6 +49,8 @@ export function createConnectionSetup(o: {
   googleConfig?: GoogleClientConfig;
   refreshTools: () => void;
   openWebsite?: (url: string) => Promise<void>;
+  /** One more Gmail account (ADR-0085): after the vault is unlocked, the Google sign-in link for `label`. */
+  startGmailAccount?: (label: string) => Promise<string>;
   fetch?: typeof globalThis.fetch;
   now: () => number;
 }) {
@@ -105,10 +107,22 @@ export function createConnectionSetup(o: {
       const pending = Boolean(googlePending || googleLink);
       googlePending = undefined;
       googleLink = undefined;
-      for (const [id, draft] of drafts) if (draft.google) drafts.delete(id);
+      for (const [id, draft] of drafts) if (draft.google && !draft.gmailAccount) drafts.delete(id);
       const removed = o.vault.state() === "unlocked" && o.vault.remove(GOOGLE_SECRET);
       if (removed) o.refreshTools();
       return removed || pending;
+    },
+    /** A setup page for one more Gmail account (ADR-0085): it unlocks the vault, then continues with Google's sign-in. */
+    requestGmailAccount(label: string): string | undefined {
+      const base = o.baseUrl();
+      if (!base || !o.startGmailAccount) return undefined;
+      const origin = new URL(base);
+      if (origin.protocol !== "https:" && !(origin.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(origin.hostname))) return undefined;
+      for (const k of drafts.keys()) draftFor(k);
+      if (drafts.size >= MAX_PENDING) throw new Error("Too many setup links are open. Wait for a link to expire and try again.");
+      const id = randomBytes(24).toString("base64url");
+      drafts.set(id, { spec: { name: `Gmail account ${label}` }, base: origin.origin, google: true, gmailAccount: label, at: o.now() });
+      return `${origin.origin}/connect/setup?id=${id}`;
     },
     request(spec: SetupSpec): ConnectionView {
       const base = o.baseUrl();
@@ -135,6 +149,8 @@ export function createConnectionSetup(o: {
     inspect(id: string) {
       const d = draftFor(id);
       if (!d) return undefined;
+      if (d.gmailAccount) return { google: true, gmailAccount: d.gmailAccount, title: `Gmail account ${d.gmailAccount}`, endpoint: "", apiMethod: undefined, suggestedEndpoint: undefined, choices: [], docs: [],
+        websiteUrl: undefined, preferApi: undefined, browserAvailable: false, keySetup: undefined, reuseKey: false, vault: o.vault.state(), callback: "", configured: true };
       const k = findInCatalog(d.spec.url ?? d.spec.name);
       const existing = o.connections.get(k?.id ?? slug(d.spec.name));
       const reuseKey = Boolean(existing?.usesKey && existing.url === (d.spec.url ?? k?.url));
@@ -149,6 +165,12 @@ export function createConnectionSetup(o: {
       if (d.busy) throw new Error("This connection is already being set up.");
       d.busy = true;
       try {
+        if (d.gmailAccount) {
+          unlock(input.passphrase);
+          const url = await o.startGmailAccount!(d.gmailAccount);
+          drafts.delete(input.id);
+          return { url };
+        }
         if (d.google) {
           unlock(input.passphrase);
           if (account()) {

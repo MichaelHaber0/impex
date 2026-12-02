@@ -10,7 +10,7 @@ import { isBlockedHost } from "../tools/builtin/fetch-url.ts";
 export type Trigger =
   | { kind: "web"; url: string; contains?: string; notifyOnly?: boolean }
   | { kind: "feed"; url: string; contains?: string; notifyOnly?: boolean }
-  | { kind: "email"; query: string; notifyOnly?: boolean }
+  | { kind: "email"; query: string; account?: string; notifyOnly?: boolean }
   | { kind: "uptime"; url: string; notifyOnly?: boolean };
 
 export interface TriggerState {
@@ -31,7 +31,8 @@ export interface TriggerResult { fired: boolean; what?: string; state: TriggerSt
 export interface TriggerDeps {
   fetch?: typeof fetch;
   /** Gmail search, when Gmail is connected. */
-  searchMail?: (query: string, max: number, signal?: AbortSignal) => Promise<Array<{ id: string; from: string; subject: string; date: string; snippet: string }>>;
+  /** `account`: which Gmail account (ADR-0085); `ref` is the id as the email tools take it (with its account). */
+  searchMail?: (query: string, max: number, signal?: AbortSignal, account?: string) => Promise<Array<{ id: string; ref?: string; from: string; subject: string; date: string; snippet: string }>>;
   signal?: AbortSignal;
 }
 
@@ -43,7 +44,7 @@ export function describeTrigger(t: Trigger): string {
   switch (t.kind) {
     case "web": return `when ${t.url} changes${t.contains ? ` (lines with "${t.contains}")` : ""}${how}`;
     case "feed": return `when ${t.url} has a new item${t.contains ? ` about "${t.contains}"` : ""}${how}`;
-    case "email": return `when an email matching "${t.query}" arrives${how}`;
+    case "email": return `when an email matching "${t.query}" arrives${t.account ? ` in the ${t.account} account` : ""}${how}`;
     case "uptime": return `when ${t.url} goes down or comes back${how}`;
   }
 }
@@ -109,12 +110,12 @@ export async function checkTrigger(t: Trigger, prev: TriggerState, deps: Trigger
     }
     case "email": {
       if (!deps.searchMail) throw new Error("Gmail is not connected, so emails cannot be watched.");
-      const mails = await deps.searchMail(t.query, 20, deps.signal);
+      const mails = await deps.searchMail(t.query, 20, deps.signal, t.account);
       const seen = new Set(prev.seen ?? []);
       const fresh = mails.filter((m) => !seen.has(m.id));
       const state: TriggerState = { seen: [...new Set([...mails.map((m) => m.id), ...(prev.seen ?? [])])].slice(0, SEEN_MAX), ready: true };
       if (!prev.ready || !fresh.length) return { fired: false, state };
-      return { fired: true, what: `${fresh.length} new email${fresh.length === 1 ? "" : "s"} matching "${t.query}":\n${fresh.slice(0, 10).map((m) => `- From ${clip(m.from, 80)}: "${clip(m.subject, 120)}" (${m.date}, id ${m.id}). ${clip(m.snippet, 160)}`).join("\n")}`, state };
+      return { fired: true, what: `${fresh.length} new email${fresh.length === 1 ? "" : "s"} matching "${t.query}"${t.account ? ` in the ${t.account} account` : ""}:\n${fresh.slice(0, 10).map((m) => `- From ${clip(m.from, 80)}: "${clip(m.subject, 120)}" (${m.date}, id ${m.ref ?? m.id}). ${clip(m.snippet, 160)}`).join("\n")}`, state };
     }
     case "uptime": {
       let ok = false;

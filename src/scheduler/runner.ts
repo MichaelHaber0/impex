@@ -94,7 +94,12 @@ export async function runDueJobs(app: App, schedule: Schedule, opts: RunnerOptio
       try {
         fired = await checkTrigger(job.trigger, job.triggerState ?? {}, {
           signal: opts.signal,
-          ...(app.gmail ? { searchMail: (q: string, max: number, signal?: AbortSignal) => app.gmail!.search(q, max, signal) } : {}),
+          ...(app.mailAccounts?.list().length ? {
+            searchMail: async (q: string, max: number, signal?: AbortSignal, account?: string) => {
+              const { account: a } = await app.mailAccounts.resolve({ ...(account ? { account } : {}), purpose: "read" }, signal);
+              return (await a.client.search(q, max, signal)).map((m) => ({ ...m, ref: app.mailAccounts.showId(a, m.id) }));
+            },
+          } : {}),
         });
       } catch (e) {
         app.logger.warn("trigger_check_failed", { job: job.id, detail: app.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) });

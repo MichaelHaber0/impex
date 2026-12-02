@@ -25,6 +25,7 @@ export function scheduleTools(schedule: Schedule): Tool<any>[] {
         kind: z.enum(["web", "feed", "email", "uptime"]).describe("web: a page changes. feed: an RSS/Atom feed has a new item. email: a new Gmail message matches a search. uptime: a site goes down or comes back."),
         url: z.string().max(500).optional().describe("The page, feed or site (web, feed, uptime)."),
         query: z.string().max(300).optional().describe('A Gmail search for kind email, e.g. "from:acme.com" or "subject:(quote OR pricing) bamboo".'),
+        account: z.string().max(200).optional().describe("kind email: which Gmail account to watch (its label or address); default: the default account."),
         contains: z.string().max(100).optional().describe("web: watch only the lines with this text (e.g. a price or product name). feed: only items about this."),
         notify_only: z.boolean().optional().describe("true: just tell Michael what happened, without a model run. false (default): run the objective with what happened."),
       }).strict().optional().describe("Run only when something happens (\"when X happens, do Y\"): checked for free by code every every_minutes (default 15; 5 for uptime), and the objective runs only when it fires, with what happened. No time needed."),
@@ -46,7 +47,7 @@ export function scheduleTools(schedule: Schedule): Tool<any>[] {
         if (trigger.kind === "email") { if (!trigger.query) throw new Error("An email trigger needs a Gmail search (query)."); }
         else { if (!trigger.url) throw new Error(`A ${trigger.kind} trigger needs a url.`); checkTriggerUrl(trigger.url); }
         const t: Trigger = trigger.kind === "email"
-          ? { kind: "email", query: trigger.query!, ...(trigger.notify_only ? { notifyOnly: true } : {}) }
+          ? { kind: "email", query: trigger.query!, ...(trigger.account ? { account: trigger.account.trim().toLowerCase() } : {}), ...(trigger.notify_only ? { notifyOnly: true } : {}) }
           : { kind: trigger.kind, url: trigger.url!, ...(trigger.contains && trigger.kind !== "uptime" ? { contains: trigger.contains } : {}), ...(trigger.notify_only ? { notifyOnly: true } : {}) } as Trigger;
         const minutes = every_minutes ?? (t.kind === "uptime" ? 5 : 15);
         const from = currentOrigin();
