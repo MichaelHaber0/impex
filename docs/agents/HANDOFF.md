@@ -15,6 +15,17 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-02: Main regression sweep (Codex, branch codex/regression-sweep-2026-12-02)
+- Changed: completion evidence considers only later successes. At `src/brain/evidence.ts:60`, two identical
+  sample-add calls with outcomes success then failure used to report done. Expected incomplete and a failure note.
+  Added a unit test and a reliability scenario that both failed before the fix, plus MCP named-bin coverage.
+- Verified: `npm run check` at main `3823388`: 1486 pass, 6 fail, 6 skip. Branch: 1488 pass, same 6 fail, 6 skip.
+  Typecheck passed both. 55 focused tests and all four offline evaluations passed separately, reliability 31/31.
+- Not verified: live integrations and deployment. Reviewed recent broker, cloud goal, Telegram, MCP, egress,
+  and Linux test changes against their offline coverage.
+- Open: Codex Cloud has a read-only home for the fence fixture, Chromium startup fails in the owner UI check,
+  and four process cleanup tests time out because PID 1 leaves terminated children unreaped.
+
 ## 2026-12-02: Server reads the public web; Codex's role is tester and QA (Claude Code, branch claude/project-thread-efrkbu)
 - Owner chose public web reads for the server (ADR-0083 amendment): egress proxy `IMPEX_EGRESS_PUBLIC=1` with paid
   APIs refused by name; `fetch_url` and the workspace browser's proxy go through it. Tests: `egress-proxy.test.ts`.
