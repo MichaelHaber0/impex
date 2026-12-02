@@ -166,3 +166,38 @@ test("the Scheduled panel's API: list with local times, add a reminder or a repe
   assert.equal((await call("/v1/schedules")).data.jobs.some((j: { id: string }) => j.id === stretch.id), false);
   app.close();
 });
+
+test("B-05: a schedule_task the server saved but answered too late is not created twice", async () => {
+  const remote = createSchedule(file(), () => NOW);
+  const pc = createSchedule(file(), () => NOW);
+  let slow = true;
+  const sent: ScheduleCommand[] = [];
+  // The server runs the command, but its answer never arrives (the SSH timeout fired).
+  const send: ScheduleTransport = async (cmd) => {
+    sent.push(cmd);
+    const r = await handleScheduleCommand(remote, JSON.parse(JSON.stringify(cmd)) as ScheduleCommand, () => NOW);
+    if (slow) throw new Unreachable("The server took too long to answer.");
+    return r;
+  };
+  const svc = remoteScheduleService({ local: pc, send, now: () => NOW });
+  const out = await svc.tool("schedule_task", { message: "Call mom", in_seconds: 3600 }, ctx());
+  assert.match(out, /could not be reached/);
+  assert.equal(remote.list().length, 1);
+  assert.equal(pc.list().length, 1);
+  assert.equal(pc.list()[0]!.id, remote.list()[0]!.id); // the PC minted the id and both sides used it
+  assert.equal((sent[0] as { id?: string }).id, pc.list()[0]!.id);
+  slow = false;
+  assert.equal(await svc.migrate(), 1);
+  assert.equal(remote.list().length, 1); // moved, found already there: still one
+  assert.equal(pc.list().length, 0);
+});
+
+test("B-05: the same minted id sent twice makes one job; a bad id is refused", async () => {
+  const s = createSchedule(file(), () => NOW);
+  const cmd: ScheduleCommand = { op: "tool", name: "schedule_task", input: { message: "Stretch", in_seconds: 600 }, id: "j_minted01" };
+  assert.ok((await handleScheduleCommand(s, cmd, () => NOW)).ok);
+  assert.ok((await handleScheduleCommand(s, cmd, () => NOW)).ok);
+  assert.deepEqual(s.list().map((j) => j.id), ["j_minted01"]);
+  const bad = await handleScheduleCommand(s, { ...cmd, id: "../etc" }, () => NOW);
+  assert.ok(!bad.ok);
+});

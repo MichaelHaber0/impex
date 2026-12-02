@@ -38,8 +38,13 @@ export function nextRun(at: number, repeat: Repeat, now: number, everyMs?: numbe
   return at + (Math.floor((now - at) / step) + 1) * step;
 }
 
+/** The shape of a job id (store-made or minted by the PC for the server, bug B-05). */
+export const JOB_ID = /^j_[\w-]{1,40}$/;
+export const newJobId = () => `j_${randomBytes(4).toString("hex")}`;
+
 export interface Schedule {
-  add(job: { objective: string; message?: string; at: number; repeat: Repeat; chatId?: number; everyMs?: number; quiet?: boolean; cron?: string; trigger?: Trigger }): Job;
+  /** With `id` (minted by the caller), adding the same id again returns the job already there instead of a copy. */
+  add(job: { id?: string; objective: string; message?: string; at: number; repeat: Repeat; chatId?: number; everyMs?: number; quiet?: boolean; cron?: string; trigger?: Trigger }): Job;
   list(): Job[];
   due(): Job[];
   complete(id: string): void;
@@ -98,10 +103,13 @@ export function createSchedule(file: string, now: () => number = Date.now, warn?
   };
 
   return {
-    add({ objective, message, at, repeat, chatId, everyMs, quiet, cron, trigger }) {
+    add({ id, objective, message, at, repeat, chatId, everyMs, quiet, cron, trigger }) {
       load();
+      if (id !== undefined && !JOB_ID.test(id)) throw new Error(`Not a job id: ${id}`);
+      const already = id === undefined ? undefined : jobs.find((j) => j.id === id);
+      if (already) return { ...already };
       const job: Job = {
-        id: `j_${randomBytes(4).toString("hex")}`,
+        id: id ?? newJobId(),
         objective,
         ...(message ? { message } : {}),
         repeat,
@@ -152,7 +160,7 @@ export function createSchedule(file: string, now: () => number = Date.now, warn?
     importJobs(incoming) {
       load();
       const have = new Set(jobs.map((j) => j.id));
-      const ok = incoming.filter((j) => j && typeof j.id === "string" && /^j_[\w-]{1,40}$/.test(j.id) && typeof j.objective === "string" && !Number.isNaN(Date.parse(j.nextRunAt)));
+      const ok = incoming.filter((j) => j && typeof j.id === "string" && JOB_ID.test(j.id) && typeof j.objective === "string" && !Number.isNaN(Date.parse(j.nextRunAt)));
       const fresh = ok.filter((j) => !have.has(j.id));
       if (fresh.length) {
         jobs.push(...fresh.map((j) => ({ ...j })));
