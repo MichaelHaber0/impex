@@ -71,7 +71,8 @@ export class Budget {
 
   private windows(now: number): Record<Exclude<Period, "transaction">, [number, number]> {
     const today = zoned(now, this.timeZone);
-    let dayStart = now;
+    // Whole minutes: every time zone's midnight falls on one, so the day starts exactly there, not at now's seconds.
+    let dayStart = Math.floor(now / 60_000) * 60_000;
     while (zoned(dayStart - 60_000, this.timeZone) === today) dayStart -= 60_000 * 15;
     while (zoned(dayStart, this.timeZone) !== today) dayStart += 60_000;
     const month = today.slice(0, 7);

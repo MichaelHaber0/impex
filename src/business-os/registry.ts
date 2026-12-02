@@ -102,7 +102,9 @@ export const secretName = (business: string, name: string): string => `biz.${bus
 
 /** A business may read only its own credentials: `biz.<its id>.*`. */
 export function ownsSecret(business: string, ref: string): boolean {
-  return ref.startsWith(`biz.${business}.`) && !ref.slice(business.length + 5).includes("..");
+  if (!ref.startsWith(`biz.${business}.`)) return false;
+  const name = ref.slice(business.length + 5);
+  return /^[a-z0-9][a-z0-9_-]{0,60}$/.test(name);
 }
 
 export class BusinessRegistry {
@@ -163,7 +165,14 @@ export class BusinessRegistry {
     if (!current) throw new Error(`No business "${id}".`);
     const touched = PROTECTED_FIELDS.filter((f) => f in patch);
     if (touched.length && !owner) throw new Error(`Only the owner can change ${touched.join(", ")} for ${current.name}.`);
-    const next = profileSchema.parse({ ...current, ...patch, id: current.id, createdAt: current.createdAt, updatedAt: new Date(this.now()).toISOString() });
+    // Sections merge one level deep: a patch of { budget: { monthlyCents } } keeps the other budget fields.
+    const merged: Record<string, unknown> = { ...current };
+    for (const [k, v] of Object.entries(patch)) {
+      const cur = (current as Record<string, unknown>)[k];
+      merged[k] = v && cur && typeof v === "object" && typeof cur === "object" && !Array.isArray(v) && !Array.isArray(cur) && k !== "integrations"
+        ? { ...(cur as Record<string, unknown>), ...(v as Record<string, unknown>) } : v;
+    }
+    const next = profileSchema.parse({ ...merged, id: current.id, createdAt: current.createdAt, updatedAt: new Date(this.now()).toISOString() });
     for (const [name, integ] of Object.entries(next.integrations)) {
       if (integ.secretRef && !ownsSecret(id, integ.secretRef)) throw new Error(`Integration ${name}: a business's credentials must be named ${secretName(id, "...")}.`);
     }

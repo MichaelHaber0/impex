@@ -93,26 +93,31 @@ export class JobQueue {
     return Boolean(this.db.sql.prepare("SELECT 1 FROM jobs WHERE id = ? AND status = 'running' AND lease_token = ? AND lease_until > ?").get(job.id, job.leaseToken ?? "", now));
   }
 
-  complete(job: Job, now: number, result?: unknown): void {
-    this.db.sql.prepare("UPDATE jobs SET status = 'done', result = ?, lease_token = NULL, lease_until = NULL, last_error = NULL, updated_at = ? WHERE id = ? AND lease_token = ?")
-      .run(result === undefined ? null : JSON.stringify(result), now, job.id, job.leaseToken ?? "");
-    this.db.audit(now, "job_done", job.kind, { id: job.id });
+  /** Finishes the job. False when this holder lost the lease (another holder owns it now): nothing changes. */
+  complete(job: Job, now: number, result?: unknown): boolean {
+    const n = this.db.sql.prepare("UPDATE jobs SET status = 'done', result = ?, lease_token = NULL, lease_until = NULL, last_error = NULL, updated_at = ? WHERE id = ? AND status = 'running' AND lease_token = ?")
+      .run(result === undefined ? null : JSON.stringify(result), now, job.id, job.leaseToken ?? "").changes;
+    if (n) this.db.audit(now, "job_done", job.kind, { id: job.id });
+    return Boolean(n);
   }
 
-  /** A failed attempt: retried after the backoff, or dead after maxAttempts (or at once for a permanent error). */
+  /** A failed attempt: retried after the backoff, or dead after maxAttempts (or at once for a permanent error).
+   *  A holder that lost the lease changes nothing and gets the job's current status back. */
   fail(job: Job, now: number, error: unknown): JobStatus {
+    const held = this.db.sql.prepare("SELECT status FROM jobs WHERE id = ? AND status = 'running' AND lease_token = ?").get(job.id, job.leaseToken ?? "");
+    if (!held) return this.get(job.id)?.status ?? "cancelled";
     const message = (error instanceof Error ? error.message : String(error)).slice(0, 500);
     if (error instanceof Deferred) {
       // Not an attempt: the attempt count goes back down.
-      this.db.sql.prepare("UPDATE jobs SET status = 'queued', run_at = ?, attempts = MAX(0, attempts - 1), lease_token = NULL, lease_until = NULL, last_error = ?, updated_at = ? WHERE id = ?")
-        .run(error.untilMs, message, now, job.id);
+      this.db.sql.prepare("UPDATE jobs SET status = 'queued', run_at = ?, attempts = MAX(0, attempts - 1), lease_token = NULL, lease_until = NULL, last_error = ?, updated_at = ? WHERE id = ? AND lease_token = ?")
+        .run(error.untilMs, message, now, job.id, job.leaseToken ?? "");
       return "queued";
     }
     const permanent = error instanceof Permanent;
     const dead = permanent || job.attempts >= job.maxAttempts;
     const status: JobStatus = dead ? (permanent ? "failed" : "dead") : "queued";
-    this.db.sql.prepare("UPDATE jobs SET status = ?, run_at = ?, lease_token = NULL, lease_until = NULL, last_error = ?, updated_at = ? WHERE id = ?")
-      .run(status, dead ? job.runAt : now + backoffMs(job.attempts), message, now, job.id);
+    this.db.sql.prepare("UPDATE jobs SET status = ?, run_at = ?, lease_token = NULL, lease_until = NULL, last_error = ?, updated_at = ? WHERE id = ? AND lease_token = ?")
+      .run(status, dead ? job.runAt : now + backoffMs(job.attempts), message, now, job.id, job.leaseToken ?? "");
     this.db.audit(now, dead ? "job_dead" : "job_retry", job.kind, { id: job.id, attempts: job.attempts, error: message.slice(0, 200) });
     return status;
   }

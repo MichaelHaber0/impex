@@ -28,10 +28,16 @@ export class EmergencyStop {
     renameRetry(`${this.file}.tmp`, this.file);
   }
 
-  /** The stop that covers this business (or any stop, without one), if any. */
+  /** The stop that covers this business (without one: only the global stop), if any. */
   stopped(business?: string): StopEntry | undefined {
     const doc = this.read();
     return doc.global ?? (business ? doc.businesses?.[business] : undefined);
+  }
+
+  /** Any stop at all, global or for one business (a business action whose business is unknown is held by any). */
+  anyStopped(): boolean {
+    const doc = this.read();
+    return Boolean(doc.global || Object.keys(doc.businesses ?? {}).length);
   }
 
   state(): StopDoc { return this.read(); }

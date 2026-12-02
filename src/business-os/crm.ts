@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { readSalesCsv } from "../business/sales-history.ts";
+import { renameRetry } from "../shared/fs-retry.ts";
 import { newId, type BusinessDb } from "./db.ts";
 import type { BusinessProfile } from "./registry.ts";
 
@@ -328,12 +329,13 @@ export class Crm {
   /** The canonical orders list, rewritten from the database (the sheet becomes a maintained record, not a static file). */
   exportOrdersCsv(file: string): number {
     const rows = this.db.sql.prepare("SELECT o.ref, o.at, o.status, o.total_cents, o.items, c.email, c.name FROM orders o LEFT JOIN customers c ON c.id = o.customer_id ORDER BY o.at").all();
-    const q = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    // A cell a customer wrote that starts with = + - @ would run as a formula in a spreadsheet: written as text.
+    const q = (v: unknown) => { const t = String(v ?? "").trimStart(); return `"${(/^[-=+@]/.test(t) ? `'${t}` : t).replace(/"/g, '""')}"`; };
     const lines = ["Reference,Date,Name,Email,Status,Items,Total", ...rows.map((r) => [r.ref, new Date(Number(r.at)).toISOString().slice(0, 10), r.name, r.email, r.status,
       (JSON.parse(String(r.items)) as OrderItem[]).map((i) => `${i.qty}x ${i.name}`).join("; "), (Number(r.total_cents) / 100).toFixed(2)].map(q).join(","))];
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     fs.writeFileSync(`${file}.tmp`, lines.join("\n") + "\n", { encoding: "utf8", mode: 0o600 });
-    fs.renameSync(`${file}.tmp`, file);
+    renameRetry(`${file}.tmp`, file);
     return rows.length;
   }
 }
