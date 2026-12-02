@@ -68,6 +68,22 @@ export function cleanEnv(env: NodeJS.ProcessEnv = process.env): Record<string, s
   return out;
 }
 
+/** The helper and every local module it imports at run time (type-only imports are erased), relative to src/. */
+export function helperFiles(src: string, entry = "cli/relaunch.ts"): string[] {
+  const seen = new Set<string>();
+  const visit = (rel: string) => {
+    const norm = rel.split(path.sep).join("/");
+    if (seen.has(norm)) return;
+    seen.add(norm);
+    const text = fs.readFileSync(path.join(src, norm), "utf8");
+    for (const m of text.matchAll(/^\s*(?:import|export)\s+(?!type\b)[^;]*?from\s+["'](\.{1,2}\/[^"']+\.ts)["']/gm)) {
+      visit(path.posix.normalize(path.posix.join(path.posix.dirname(norm), m[1]!)));
+    }
+  };
+  visit(entry);
+  return [...seen];
+}
+
 /**
  * Keep a copy of the restart helper as it is in the code that is running now. A later change to IMPEX's own
  * code could break the helper itself; the copy from the last good start still knows the way back.
@@ -75,7 +91,9 @@ export function cleanEnv(env: NodeJS.ProcessEnv = process.env): Record<string, s
 export function installHelper(root: string, dataDir: string): string | undefined {
   try {
     const dir = path.join(dataDir, "self-backups", "helper");
-    for (const rel of ["cli/relaunch.ts", "self/journal.ts"]) {
+    // Every module the helper loads, followed through its imports. 2026-12-02: the copy was a fixed list of two files;
+    // journal.ts had since started importing shared/fs-retry.ts, so the copy failed to load and no restart came back.
+    for (const rel of helperFiles(path.join(root, "src"))) {
       const to = path.join(dir, rel);
       fs.mkdirSync(path.dirname(to), { recursive: true });
       fs.copyFileSync(path.join(root, "src", rel), to);

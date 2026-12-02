@@ -49,7 +49,11 @@ tell it stuff, it remembers, doesn't go against it, and follows up with me about
 - `src/cli/relaunch.ts` now makes sure the old process is gone, starts up to four times (waits 3, 10, 30 s), accepts a
   copy that already answers instead of starting a second, writes every step and the program's own output to
   `data/relaunch-last.log`, and records retries or failure in the restart marker; the next start tells Michael.
+- **Root cause (found while deploying this, 03:43):** IMPEX restarts through the copy of the helper it keeps in
+  `data/self-backups/helper/`. That copy was a fixed list of two files, and since B-27 (2026-12-01) `self/journal.ts`
+  imports `shared/fs-retry.ts`, which was not copied: the copy failed with ERR_MODULE_NOT_FOUND before doing anything,
+  so every window restart on the PC left IMPEX down until the desktop app's own check started it. `installHelper` now
+  copies the helper's whole import closure (`helperFiles`), and a test runs the installed copy on its own.
 
 ## Not done
-- The exact reason the 03:02 start failed is not known (nothing was recorded then); the log now captures it.
 - Rules are read from Michael's words with a word list; unusual wording falls to the model and the checked tools.

@@ -110,3 +110,18 @@ setTimeout(() => { server.close(); process.exit(0); }, 15000);
   assert.match(log, /new code: up after start 2/);
   assert.equal(JSON.parse(fs.readFileSync(path.join(dataDir, "self-update.json"), "utf8")).relaunchTries, 2);
 });
+
+test("the installed copy of the helper loads on its own: every module it imports is copied with it (the 2026-12-02 outage)", async () => {
+  const { helperFiles, installHelper } = await import("../../src/self/restart.ts");
+  const files = helperFiles(path.resolve("src"));
+  assert.ok(files.includes("cli/relaunch.ts") && files.includes("self/journal.ts") && files.includes("shared/fs-retry.ts"), files.join(", "));
+  assert.ok(!files.includes("self/restart.ts"), "type-only imports are erased, not needed");
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-helper-"));
+  const helper = installHelper(path.resolve("."), dataDir);
+  assert.ok(helper);
+  const env = { ...process.env };
+  delete env.IMPEX_RELAUNCH;
+  const run = spawnSync(process.execPath, [helper!], { env, encoding: "utf8" });
+  assert.equal(run.status, 0, run.stderr);
+  assert.doesNotMatch(run.stderr, /ERR_MODULE_NOT_FOUND|Cannot find module/);
+});
