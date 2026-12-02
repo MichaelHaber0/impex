@@ -22,15 +22,23 @@ export interface Choice {
 }
 
 export class CapabilityRegistry {
-  private items: Capability[] = [];
+  private fixed: Capability[] = [];
+  /** Capabilities that come and go at run time (each connection is one, ADR-0092), read fresh on every look. */
+  private sources: Array<() => Capability[]> = [];
+  private get items(): Capability[] {
+    const live: Capability[] = [];
+    for (const s of this.sources) { try { live.push(...s()); } catch { /* a broken source shows nothing rather than everything failing */ } }
+    return [...this.fixed, ...live];
+  }
   private readonly budgetUsd: () => number;
   constructor(o: { budgetUsd?: () => number } = {}) {
     this.budgetUsd = o.budgetUsd ?? (() => 0);
   }
   add(c: Capability): void {
-    this.items = this.items.filter((x) => x.id !== c.id);
-    this.items.push(c);
+    this.fixed = this.fixed.filter((x) => x.id !== c.id);
+    this.fixed.push(c);
   }
+  addSource(source: () => Capability[]): void { this.sources.push(source); }
   list(): Array<{ id: string; kind: CapabilityKind; cost: string; does: string; state: CapabilityState; reason: string }> {
     return this.items.map((c) => {
       let s: { state: CapabilityState; reason: string };

@@ -826,6 +826,16 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     openUrl: overrides.openUrl ?? openInBrowser,
     ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
   });
+  // Each connection is a capability with its real state (ADR-0092/0093): connected and verified, waiting for Michael, or broken.
+  workspaceCapabilities.addSource(() => hostedConnections.list().map((c) => ({
+    id: `connector:${c.name}`, kind: "connector" as const, cost: "free" as const,
+    does: `${c.title} (${c.route ?? "mcp"}): ${c.about}`,
+    status: () => c.status === "connected"
+      ? { state: "available" as const, reason: c.verified ? "connected; a real request succeeded" : "connected; not yet proven by a real request" }
+      : c.status === "sign_in" ? { state: "unauthorized" as const, reason: c.needs ?? "waiting for Michael to sign in" }
+      : c.status === "configured" ? { state: "available" as const, reason: "configured; access is checked on the first request" }
+      : { state: "failed" as const, reason: c.needs ?? c.error ?? "not working" },
+  })));
   // Key-based connectors keep their key in the vault, which is locked after every restart: they come back the moment it opens.
   vault.onUnlock(() => void hostedConnections.reconnectLocked().catch((e: unknown) => logger.warn("connections_after_unlock_failed", { detail: logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) })));
   let activeGoogleTools = legacyGoogleTools;

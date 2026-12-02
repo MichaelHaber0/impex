@@ -194,3 +194,22 @@ test("Test M: a chargeable backend is never used while the budget is $0, even wh
   assert.equal(paidRuns, 0);
   assert.match((await k.call("workspace_capabilities", {})).text, /cloud-computer \(execution, chargeable\): available/);
 });
+
+test("capabilities include each connection with its real state, read fresh every time", async () => {
+  const { testApp } = await import("./helpers.ts");
+  const api = (async (url: string | URL | Request, init?: RequestInit) => {
+    const ok = new Headers(init?.headers).get("authorization") === "Bearer sk_test_capabilityKEY123";
+    return new Response(ok ? "{}" : "{\"error\":\"bad key\"}", { status: ok ? 200 : 401 });
+  }) as typeof fetch;
+  const { app } = testApp({}, {}, { fetch: api, workspaceOutputs: fs.mkdtempSync(path.join(os.tmpdir(), "cap-")) });
+  try {
+    const caps = app.tools.get("workspace_capabilities")!;
+    const ctx = { signal: new AbortController().signal, now: Date.now, fetch: api } as unknown as ToolContext;
+    const before = await caps.run({}, ctx);
+    assert.doesNotMatch(typeof before === "string" ? before : before.text, /connector:/);
+    app.vault.create("my private vault phrase");
+    await app.connections.add({ name: "notion", url: "https://api.notion.com", api: { probe: "/v1/users/me" }, credential: { header: "authorization", value: "Bearer sk_test_capabilityKEY123" } });
+    const after = await caps.run({}, ctx);
+    assert.match(typeof after === "string" ? after : after.text, /connector:notion \(connector, free\): available\. connected; a real request succeeded/);
+  } finally { app.close(); }
+});

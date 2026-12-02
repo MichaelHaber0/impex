@@ -361,7 +361,7 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
 
   const status: Tool<Record<string, never>> = {
     name: "workspace_capabilities",
-    description: "What the workspace can run right now (sandbox, browser, container), from a real check: available, unavailable, unauthorized, unsupported or failed, and why.",
+    description: "What IMPEX can use right now (sandbox, browser, container, and each connected service), from a real check: available, unavailable, unauthorized, unsupported or failed, and why.",
     risk: "read_only",
     group: WORKSPACE_GROUP,
     input: z.object({}).strict(),
