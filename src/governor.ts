@@ -56,23 +56,42 @@ function addressIsUsers(raw: string, words: string, trusted: readonly string[]):
 export function callIsUsersOwn(tool: Pick<Tool<any>, "interaction">, input: unknown, userText: string): boolean {
   const words = squash(userText);
   const ui = tool.interaction;
+  // Review 2026-12-02: a call proves nothing about Michael's words by carrying no text. Outside UI tools, numbers, refs,
+  // control words and empty inputs are not his request (mouse x/y, keyboard {ENTER}, a no-argument upload were
+  // allowed after reading an injected mail); at least one value must be his own words. And his words are matched as
+  // whole words: "mail" is not in "read my emails".
+  let carried = false;
+  const inWords = (s: string) => {
+    const t = squash(s);
+    if (!t) return false;
+    const i = words.indexOf(t);
+    for (let at = i; at >= 0; at = words.indexOf(t, at + 1)) {
+      const before = at === 0 ? "" : words[at - 1]!;
+      const after = words[at + t.length] ?? "";
+      if (!/[a-z0-9]/.test(before) && !/[a-z0-9]/.test(after)) return true;
+    }
+    return false;
+  };
   const walk = (v: unknown, key: string): boolean => {
-    if (v === null || v === undefined || typeof v === "number" || typeof v === "boolean") return true;
+    if (v === null || v === undefined || typeof v === "boolean" || typeof v === "number") return true; // never counts as carried words
     if (Array.isArray(v)) return v.every((x) => walk(x, key));
     if (typeof v === "object") return Object.entries(v as Record<string, unknown>).every(([k, x]) => walk(x, k));
     if (typeof v !== "string") return false;
     const text = v.trim();
-    if (!text || REF_LIKE.test(text)) return true;
+    if (!text) return true;
     const k = key.toLowerCase();
-    if (CONTROL_KEYS.has(k) && text.length <= 24) return true;
+    if (ui && REF_LIKE.test(text)) return true;
+    if (ui && CONTROL_KEYS.has(k) && text.length <= 24) return true;
     if (ui?.descriptive.some((d) => d.toLowerCase() === k)) {
       const risky = [...text.matchAll(RISKY_CONTROL)].map((m) => m[1]!.toLowerCase().replace(/\s+/g, " "));
+      carried = true;
       return risky.every((w) => new RegExp(`\\b${w}\\b`).test(words));
     }
-    if (/^https?:\/\//i.test(text)) return addressIsUsers(text, words, ui?.trustedHosts ?? []);
-    return words.includes(squash(text));
+    if (/^https?:\/\//i.test(text)) { carried = true; return addressIsUsers(text, words, ui?.trustedHosts ?? []); }
+    carried = true;
+    return inWords(text);
   };
-  return walk(input, "");
+  return walk(input, "") && (Boolean(ui) || carried);
 }
 
 export function checkTool(

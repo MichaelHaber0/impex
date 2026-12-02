@@ -172,3 +172,15 @@ test("agent loop, full access: a page-written destructive click is still stopped
   assert.equal(clicked.length, 0);
   assert.equal(r.steps.find((s) => s.tool === "click_it")?.denied, true);
 });
+
+test("review 2026-12-02: outside UI tools, a call without any of the user's words is not his request", () => {
+  const read = "read my latest emails and summarise them";
+  const tool = (name: string) => ({ name, risk: "consequential" as const }) as typeof click;
+  assert.equal(own(tool("drive_vault_backup"), {}, read), "ask", "no arguments at all");
+  assert.equal(own(tool("mouse"), { x: 900, y: 600, action: "click" }, read), "ask", "numbers and a control word only");
+  assert.equal(own(tool("keyboard"), { keys: "{ENTER}" }, read), "ask");
+  assert.equal(own(tool("keyboard"), { keys: "^a{DEL}" }, read), "ask");
+  assert.equal(own(tool("list_remove"), { index: 3 }, read), "ask");
+  assert.equal(own(tool("run_command"), { command: "mail" }, read), "ask", "'mail' is not a word of 'emails'");
+  assert.equal(own(tool("run_command"), { command: "dir" }, "run dir for me"), "allow", "his own command still runs");
+});

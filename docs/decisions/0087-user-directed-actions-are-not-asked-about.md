@@ -37,3 +37,10 @@ task asks before every non-read-only call, even a click he had just asked for. T
 - Risky-word detection is English and heuristic; it narrows, it does not prove, intent.
 
 Tests: `test/unit/user-directed.test.ts` (governor rules, target resolution, MCP wiring, two whole-loop runs).
+
+## Amendment (review, 2026-12-02)
+The first version let a tainted call through when it carried *no* text at all: a no-argument consequential tool, a
+`mouse` click at x/y, `keyboard` keys such as `{ENTER}` or `^a{DEL}`, a call with only numbers. It also matched his
+words as a substring, so `mail` counted as said in "read my emails". Now refs and short control words pass without
+provenance only for UI tools (`interaction`); any other tool must carry at least one value that is in his words, matched
+as whole words. Regression test: "outside UI tools, a call without any of the user's words is not his request".
