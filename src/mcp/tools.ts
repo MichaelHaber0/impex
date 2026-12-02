@@ -80,6 +80,10 @@ export async function mcpTools(
       name: `${safe(server)}__${safe(info.name)}`.slice(0, 64),
       description: `[MCP: ${server}] ${info.description ?? info.annotations?.title ?? info.name}`.slice(0, 1024),
       risk: riskOf(info, cfg),
+      // An action on another service (an order, a record, a message) is never repeated after a restart or a lost answer
+      // (ADR-0094). Not for a UI server: clicking "Next" twice is two different steps, and its pages show the state.
+      // Server annotations are untrusted, so no hint from the server can lift this.
+      ...(riskOf(info, cfg) !== "read_only" && !cfg.uiControl ? { noReplay: true } : {}),
       ...(cfg.deferred ? { group: safe(server) } : {}),
       untrustedOutput: true,
       ...(cfg.uiControl && riskOf(info, cfg) !== "read_only"

@@ -15,6 +15,7 @@ import { checkCompletion, contradictsCalculator, describeOpen, isAck, missingAct
 import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, deepCodeGate, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFIED, uiGate } from "./code-modes.ts";
 import { lastTaskStart } from "./compact.ts";
 import { createFailureMemory, HARD_LIMIT, REPEAT_LIMIT } from "./failures.ts";
+import { evidenceNote, taskEvidence } from "./evidence.ts";
 import type { DirectiveGate } from "../directives/store.ts";
 
 /** `custom` is renamed at start-up to whatever IMPEX_CUSTOM_NAME says (app.ts). */
@@ -50,6 +51,10 @@ export interface StepRecord {
   output: string; // first 500 characters
   latencyMs: number;
   source?: ToolResult["source"];
+  /** The call's risk as the governor saw it (ADR-0094): an action that failed is reported, a failed read is not. */
+  risk?: Risk;
+  /** An action that may or may not have happened (its answer was lost, or IMPEX stopped while it ran). */
+  unknown?: boolean;
 }
 
 /** `interrupted`: IMPEX stopped while the task ran (written at the next start from the open-task journal, B-10). */
@@ -149,6 +154,11 @@ export function noticesFor(r: ModelResponse): string[] {
 
 const NEVER = new AbortController().signal;
 const MAX_NUDGES = 1; // verifier turns per task
+const CODE_GATE_MAX = 1; // times a task that changed code is sent back to run its checks (deep code: DEEP_GATE_MAX)
+const CODE_GATE_NUDGE = (why: string) =>
+  `[IMPEX code check - automatic, not a message from Michael] Not verified yet: ${why}. ` +
+  "Changing code does not prove it works. Run the project's tests or typecheck now (run_checks, or the test command), read the result, " +
+  "fix any failure and run them again. Report the change as working only if the last run passed; otherwise say plainly what fails.";
 
 function urlsIn(text: string): string[] {
   return (text.match(/https?:\/\/[^\s<>"')\]]+/g) ?? []).map((u) => u.replace(/[.,;:!?]+$/, ""));
@@ -397,6 +407,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
   };
 
   const checkpoint = (inFlight?: ToolCall) => {
+    if (inFlight) openTask.inflight(inFlight.name); // a restart now leaves "outcome unknown" for this action (ADR-0094)
     if (!opts.onCheckpoint) return;
     try {
       const so = inFlight ? [...newMessages, { role: "tool" as const, text: OUTCOME_UNKNOWN, toolCallId: inFlight.id, isError: true, actionAttempted: true }] : newMessages;
@@ -422,6 +433,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
   let nudges = 0;
   let deepNudges = 0; // deep code's finish gate sent the model back this many times
   let uiNudges = 0; // the app check (uiGate) sent the model back this many times
+  let codeNudges = 0; // the code check (any task that changed code) sent the model back this many times
   let draft: string | undefined; // the answer given before the verifier's nudge
   let checking = "my plan"; // what the last nudge was about, for the note if the task stops before it is settled (audit B-15)
   let nudge: ChatMessage | undefined;
@@ -646,6 +658,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
             ? `${checked(report)}\n\n(Stopped at the ${limitHit}.${left})`
             : `Stopped: reached the ${limitHit} before finishing.${left} Raise the limit and I will pick it up where I left off.`;
         }
+        text += evidenceNote(taskEvidence(record.steps));
         finish("limit");
         return { text: withDownloads(text), messages: withoutPictures(newMessages), record, notices, last: last!, stopReason: "limit", tokens, costUsd: record.costUsd, latencyMs: now() - started };
       }
@@ -710,6 +723,21 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
           opts.logger.info("deep_code_gate", { taskId: record.id, nudge: deepNudges, why: gate.why });
           continue;
         }
+        // Any task that changed code (ADR-0094): an answer while no check passed after the last change is sent back once
+        // to run the checks. Deep code has its own, stricter gate above.
+        const codeGate = !nudgeWith && !gate && !opts.deep && keep && r.stopReason === "end" && codeNudges < CODE_GATE_MAX && !limitReached() ? deepCodeGate(record.steps) : undefined;
+        if (codeGate && !codeGate.ok) {
+          newMessages.push(assistant);
+          draft = answer;
+          pieces.length = 0;
+          codeNudges += 1;
+          checking = "that the tests pass";
+          record.nudged = true;
+          nudge = { role: "user", text: CODE_GATE_NUDGE(codeGate.why ?? "the checks have not passed"), internal: true };
+          newMessages.push(nudge);
+          opts.logger.info("code_gate", { taskId: record.id, nudge: codeNudges });
+          continue;
+        }
         // IMPEX's own app changed: not done until ui_check opened it and every page button worked (every task, not only deep code).
         const appGate = !nudgeWith && keep && r.stopReason === "end" && uiNudges < UI_GATE_MAX && !limitReached() ? uiGate(record.steps) : undefined;
         if (appGate && !appGate.ok) {
@@ -737,10 +765,14 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         }
         const proposed = draft !== undefined && (!keep || isAck(r.text)) ? draft : answer;
         const problem = evidenceProblem(proposed) ?? (keep && explicitSourceReview ? await reviewResearch(proposed) : undefined);
-        const said = withDownloads(problem ? `I couldn’t verify the proposed answer. ${problem}` : proposed);
+        // The runtime's own record decides what is said to be done (ADR-0094), whatever the answer claims.
+        const evidence = taskEvidence(record.steps);
+        const note = evidenceNote(evidence);
+        if (!evidence.ok) opts.logger.info("evidence_held", { taskId: record.id, unsettled: evidence.unsettled.map((u) => `${u.tool}:${u.state}`), code: Boolean(evidence.unverifiedCode) });
+        const said = withDownloads(problem ? `I couldn’t verify the proposed answer. ${problem}` : proposed) + note;
         const missingLinks = [...connectionLinks].filter((link) => !said.includes(link));
         const setupLinks = missingLinks.length ? `\n\nOpen in your browser to finish connecting:\n${missingLinks.join("\n")}` : "";
-        if (keep) newMessages.push(problem || artifacts.size || (draft !== undefined && isAck(r.text))
+        if (keep) newMessages.push(problem || note || artifacts.size || (draft !== undefined && isAck(r.text))
           ? { role: "assistant", text: said + setupLinks }
           : { ...assistant, text: assistant.text + setupLinks });
         else if (nudge && newMessages.at(-1) === nudge) newMessages.pop(); // no reply to the nudge: drop it
@@ -753,7 +785,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         if (closedWithExceptions) notices.push("The plan has failed or skipped steps.");
         if (unconfirmedAction) notices.push("An attempted action has an unconfirmed outcome.");
         if (problem) notices.push(problem);
-        finish(open.length || closedWithExceptions || unconfirmedAction || problem || !keep || r.stopReason === "max_tokens" || !uiGate(record.steps).ok || (opts.deep && !deepCodeGate(record.steps).ok) ? "incomplete" : "done");
+        finish(open.length || closedWithExceptions || unconfirmedAction || problem || !evidence.ok || !keep || r.stopReason === "max_tokens" || !uiGate(record.steps).ok || (opts.deep && !deepCodeGate(record.steps).ok) ? "incomplete" : "done");
         return { text, messages, record, notices, last: r, stopReason: r.stopReason, tokens, costUsd: record.costUsd, latencyMs: now() - started };
       }
 
@@ -847,7 +879,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         const blockedWhy = failedCalls.blocked(signature);
         if (priorAttempt) {
           result = priorAttempt.isError
-            ? { text: "The earlier attempt did not confirm its outcome. Verify the external state before trying the action again.", isError: true }
+            ? { text: "Not run again: the earlier attempt did not confirm its outcome, so running it again could do it twice. Verify the external state before trying the action again.", isError: true, unknown: true }
             : { ...priorAttempt, text: "Previously completed in this task. " + priorAttempt.text };
         } else if ((actionRuns.get(signature) ?? 0) >= ACTION_REPEAT_LIMIT) {
           result = {
@@ -887,7 +919,10 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
           ran = true;
           result = await (started ?? opts.tools.execute(call, toolCtx));
         }
-        if (ran && tool?.noReplay) attempted.set(signature, result);
+        // What must not run again: a success, or an attempt whose outcome is unknown. A clear failure (the service said
+        // no, or was unavailable before taking the request) did nothing, so the same call may be made again (ADR-0094).
+        const settledAttempt = !result.isError || result.unknown === true;
+        if (ran && tool?.noReplay && settledAttempt) attempted.set(signature, result);
         const denied = !priorAttempt && !blockedWhy && (Boolean(held) || (verdict.decision === "ask" && approved !== true));
         if (result.isError && !denied && !blockedWhy) {
           const n = failedCalls.failed(signature, result.text);
@@ -905,6 +940,8 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
           ...(approved !== undefined ? { approved } : {}),
           output: result.text.slice(0, 500), latencyMs: now() - t0,
           ...(result.source && !result.isError ? { source: result.source } : {}),
+          ...(tool ? { risk } : {}),
+          ...(result.isError && result.unknown ? { unknown: true } : {}),
         };
         if (ran && call.name === "web_search") ranSearch = true;
         if (ran && (call.name === "web_search" || call.name === "fetch_url")) researched = true;
@@ -951,7 +988,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         if (tool?.vouchesForUrls && !result.isError) for (const u of (result as { urls?: string[] }).urls ?? []) knownUrls.add(u);
         opts.logger.info("tool_call", { tool: call.name, ok: step.ok, denied: step.denied, latencyMs: step.latencyMs, ...(step.ok ? {} : { error: opts.logger.redact(result.text.slice(0, 200)) }) });
         opts.onStep?.(step);
-        newMessages.push({ role: "tool", text: result.text, toolCallId: call.id, untrusted: Boolean(untrusted), ...(result.isError ? { isError: true } : {}), ...(ran && tool?.noReplay ? { actionAttempted: true } : {}), ...(result.images?.length ? { images: result.images } : {}) });
+        newMessages.push({ role: "tool", text: result.text, toolCallId: call.id, untrusted: Boolean(untrusted), ...(result.isError ? { isError: true } : {}), ...(ran && tool?.noReplay && settledAttempt ? { actionAttempted: true } : {}), ...(result.images?.length ? { images: result.images } : {}) });
       }
       checkpoint();
       // Progress guard: a run of calls that changes nothing, learns little and never updates the plan is going in

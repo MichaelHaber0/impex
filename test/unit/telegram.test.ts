@@ -131,7 +131,7 @@ test("a message sent before the approval question is never taken as the answer",
         sent.push({ chat: 0, text: "__answered" });
         return [msg("no")]; // the real answer, after the question
       }
-      if (sent.some((m) => m.text === "answer to the queued message") || step > 200) ac.abort();
+      if (sent.some((m) => m.text.startsWith("answer to the queued message")) || step > 200) ac.abort();
       return [];
     },
     async sendMessage(chat, text) {
@@ -140,7 +140,7 @@ test("a message sent before the approval question is never taken as the answer",
   };
   await runTelegramBot(app, { api, allowedChats: new Set([ME]), signal: ac.signal });
   assert.equal(sentNotes(), 0, "the early 'ok' did not approve");
-  assert.ok(sent.some((m) => m.text === "answer to the queued message"), "the queued 'ok' was handled as its own request");
+  assert.ok(sent.some((m) => m.text.startsWith("answer to the queued message")), "the queued 'ok' was handled as its own request");
 });
 
 test("allowlisted group chats only accept allowlisted senders", async () => {
