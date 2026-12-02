@@ -11,6 +11,7 @@ import { startEmailWatch } from "./email-watch.ts";
 import { startSales } from "../business/engine.ts";
 import { readSalesOps, startSalesOperations } from "../business/sales-runtime.ts";
 import { startHealth } from "./health.ts";
+import { BusinessRuntime } from "../business-os/runtime.ts";
 
 const LOG_MAX = 20 * 1024 * 1024;
 const LOG_KEEP = 8 * 1024 * 1024;
@@ -52,6 +53,19 @@ export function dueHeadsUps(events: CalEvent[], announced: Record<string, string
     out.push(e);
   }
   return out;
+}
+
+export function businessRuntime(app: App): BusinessRuntime {
+  return new BusinessRuntime(app.businessOs, {
+    providers: app.businessProviders,
+    notify: (text, critical, business) => void app.notifier.notify(text, { title: critical ? `${business}: needs you` : business, kind: "message" }).catch(() => app.logger.warn("business_notify_failed", { business })),
+    log: (event, detail) => app.logger.warn(event, detail),
+  });
+}
+
+function startBusinessOs(app: App): () => void {
+  app.logger.info("business_os_started", { businesses: app.businessOs.ids().length });
+  return businessRuntime(app).start();
 }
 
 export function startAutomations(app: App): void {
@@ -116,6 +130,8 @@ export function startAutomations(app: App): void {
       app.logger.warn("sales_operations_start_failed", { error: error instanceof Error ? error.name : "unknown" });
     }
   } else if (primary && process.env.IMPEX_SALES === "on") app.onClose(startSales(app));
+  // The Business OS (ADR-0091): off unless switched on for this machine. Switch it on on one machine only.
+  if (process.env.IMPEX_BUSINESS_OS === "on") app.onClose(startBusinessOs(app));
   for (const t of timers) t.unref();
   app.onClose(() => timers.forEach(clearInterval));
 }

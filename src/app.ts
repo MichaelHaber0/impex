@@ -82,7 +82,10 @@ import { createSentLedger } from "./email/sent-ledger.ts";
 import { createDirectiveStore, type DirectiveStore } from "./directives/store.ts";
 import { applyOwnerMessage, changeNote } from "./directives/owner.ts";
 import { ruleTools, RULES_DESCRIPTION, RULES_GROUP } from "./directives/tools.ts";
-import { createBusinessOs, type BusinessOs } from "./business-os/index.ts";
+import { createBusinessOs, type BusinessContext, type BusinessOs } from "./business-os/index.ts";
+import { businessTools } from "./business-os/tools.ts";
+import { connectProviders } from "./business-os/connect.ts";
+import type { Providers as BusinessProviders } from "./business-os/runtime.ts";
 import { currentTaskOrigin } from "./brain/initiative.ts";
 import type { DirectiveGate } from "./directives/store.ts";
 import { emailAccountTools } from "./email/account-tools.ts";
@@ -172,6 +175,8 @@ export interface App {
   directives: DirectiveStore;
   /** The businesses IMPEX operates: registry, constitution, emergency stop, policy engine (ADR-0091). */
   businessOs: BusinessOs;
+  /** The real services connected for one business (ADR-0091). */
+  businessProviders: (ctx: BusinessContext) => BusinessProviders;
   /** The check before every action: Michael's standing rules, then the business policy engine. */
   gate: DirectiveGate;
   /** Michael's lists: to-dos, groceries and others (ADR-0056). */
@@ -719,6 +724,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const businessIds = () => [...new Set(["saunders", ...businessOs.ids()])];
   const tools = createToolRegistry([
     ...ruleTools(directives, { now }),
+    ...businessTools(businessOs, { origin: () => (currentTaskOrigin()?.unattended ? "agent" : "owner") }),
     getDatetime, dateMath, calculate, createArtifactTool(config.dataDir), getWeather, webSearch, fetchUrl,
     ...memoryTools(memory), ...contactTools(contacts), ...skillTools(skills), ...notifyTools(notifier),
     ...serviceScheduleTools(schedule, schedules).map(restrain), ...goalTools(goals, { maxRounds: config.goals.maxRounds }).map(restrain), ...worldTools(), ...lookupTools(path.resolve("workspace")),
@@ -1033,9 +1039,20 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     return { ok: true, models: freeChosen.get(mine.id) ?? [] };
   }
 
+  // What each business may reach (ADR-0091): its own keys and mailbox, the model router, and web search.
+  const businessProviders = connectProviders({
+    secret: (name) => (vault.state() === "unlocked" ? vault.get(name) : undefined),
+    mail: mailAccounts,
+    compose: async (p) => (await router.complete({ system: p.system, messages: [{ role: "user", text: p.user }], maxTokens: 700, sessionId: "business-support" })).text,
+    search: async (query) => {
+      const text = String(await webSearch.run({ query, maxResults: 8 }, { signal: AbortSignal.timeout(25_000), fetch: overrides.fetch ?? fetch } as never));
+      return [...new Set(text.match(/https:\/\/[^\s)]+/g) ?? [])];
+    },
+  });
+
   const app: App = {
     config, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, workflows, vault, tools, modelPlan, grants,
-    get providers() { return registry.ids(); }, inbox, notifier, directives, businessOs, gate, prompts, lists, webPush, approvals, askMichael, settings, autonomy, voice, browser, connections, connectionSetup,
+    get providers() { return registry.ids(); }, inbox, notifier, directives, businessOs, businessProviders, gate, prompts, lists, webPush, approvals, askMichael, settings, autonomy, voice, browser, connections, connectionSetup,
     mailAccounts,
     get gmail() {
       const account = connectionSetup.account();

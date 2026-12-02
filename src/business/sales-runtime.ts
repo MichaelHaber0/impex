@@ -104,7 +104,7 @@ export function salesOpsStatus(dataDir: string) {
   } finally { db.close(); }
 }
 
-type WorkerApp = Pick<App, "config" | "vault" | "logger"> & Partial<Pick<App, "mailAccounts">>;
+type WorkerApp = Pick<App, "config" | "vault" | "logger"> & Partial<Pick<App, "mailAccounts" | "gate">>;
 const secret = (app: WorkerApp, env: string, vault: string, saved?: () => string | undefined) => () => {
   const value = process.env[env]?.trim() || (app.vault.state() === "unlocked" ? app.vault.get(vault) : undefined) || saved?.();
   if (!value) throw new Error("Missing sales credential " + env);
@@ -167,8 +167,11 @@ export function startSalesOperations(app: WorkerApp, settings: SalesOpsSettings)
     timers.push(timer);
   };
   every("discovery", 120_000, service.discover);
-  every("inbox", 60_000, service.inbox);
-  every("marketing", 60_000, service.marketing);
+  // Michael's standing rules and the business policy engine (ADR-0090, ADR-0091) hold these lanes too.
+  const unlessHeld = (tool: string, kind: "email" | "bulk_email", run: () => Promise<unknown>) => async () =>
+    app.gate?.check({ tool, input: {}, risk: "consequential", kind, business: "saunders" }) ? undefined : run();
+  every("inbox", 60_000, unlessHeld("saunders_answer", "email", service.inbox));
+  every("marketing", 60_000, unlessHeld("saunders_campaign", "bulk_email", service.marketing));
   every("outcomes", 180_000, service.outcomes);
   every("report", 300_000, service.dailyReport);
   app.logger.info("sales_operations_started", { mode: settings.mode, target: settings.target });
