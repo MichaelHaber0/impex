@@ -43,7 +43,7 @@ export function memoryTools(store: MemoryStore, semantic?: (query: string, items
     async run({ query }, ctx) {
       let hits = store.search(query, 10);
       if (semantic && hits.length < 10) {
-        const related = await semantic(query, store.list(), ctx.signal).catch(() => {
+        const related = await semantic(query, store.current(), ctx.signal).catch(() => {
           ctx.signal.throwIfAborted();
           return [];
         });

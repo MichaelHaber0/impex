@@ -15,7 +15,8 @@ import { checkCompletion, contradictsCalculator, describeOpen, isAck, missingAct
 import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, deepCodeGate, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFIED, uiGate } from "./code-modes.ts";
 import { lastTaskStart } from "./compact.ts";
 import { createFailureMemory, HARD_LIMIT, REPEAT_LIMIT } from "./failures.ts";
-import { evidenceNote, taskEvidence } from "./evidence.ts";
+import { codeGate as sourceCodeGate, evidenceNote, taskEvidence } from "./evidence.ts";
+import { certainlyNotDone, type ErrorClass } from "../tools/outcome.ts";
 import type { DirectiveGate } from "../directives/store.ts";
 
 /** `custom` is renamed at start-up to whatever IMPEX_CUSTOM_NAME says (app.ts). */
@@ -55,6 +56,10 @@ export interface StepRecord {
   risk?: Risk;
   /** An action that may or may not have happened (its answer was lost, or IMPEX stopped while it ran). */
   unknown?: boolean;
+  /** How the runtime classed a failed call's error (ADR-0094). */
+  errorClass?: ErrorClass;
+  /** The tool's output is third-party text: the evidence note describes its error instead of quoting it. */
+  untrusted?: boolean;
 }
 
 /** `interrupted`: IMPEX stopped while the task ran (written at the next start from the open-task journal, B-10). */
@@ -725,7 +730,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         }
         // Any task that changed code (ADR-0094): an answer while no check passed after the last change is sent back once
         // to run the checks. Deep code has its own, stricter gate above.
-        const codeGate = !nudgeWith && !gate && !opts.deep && keep && r.stopReason === "end" && codeNudges < CODE_GATE_MAX && !limitReached() ? deepCodeGate(record.steps) : undefined;
+        const codeGate = !nudgeWith && !gate && !opts.deep && keep && r.stopReason === "end" && codeNudges < CODE_GATE_MAX && !limitReached() ? sourceCodeGate(record.steps) : undefined;
         if (codeGate && !codeGate.ok) {
           newMessages.push(assistant);
           draft = answer;
@@ -919,9 +924,10 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
           ran = true;
           result = await (started ?? opts.tools.execute(call, toolCtx));
         }
-        // What must not run again: a success, or an attempt whose outcome is unknown. A clear failure (the service said
-        // no, or was unavailable before taking the request) did nothing, so the same call may be made again (ADR-0094).
-        const settledAttempt = !result.isError || result.unknown === true;
+        // What must not run again: anything that may have acted. Only a failure that certainly did nothing (refused
+        // before the request was accepted, bad input, no credentials) leaves the same call free to be made again
+        // (ADR-0094); any other error, including one the classifier does not know, counts as attempted.
+        const settledAttempt = !result.isError || result.unknown === true || !certainlyNotDone(result.errorClass);
         if (ran && tool?.noReplay && settledAttempt) attempted.set(signature, result);
         const denied = !priorAttempt && !blockedWhy && (Boolean(held) || (verdict.decision === "ask" && approved !== true));
         if (result.isError && !denied && !blockedWhy) {
@@ -942,6 +948,8 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
           ...(result.source && !result.isError ? { source: result.source } : {}),
           ...(tool ? { risk } : {}),
           ...(result.isError && result.unknown ? { unknown: true } : {}),
+          ...(result.isError && result.errorClass ? { errorClass: result.errorClass } : {}),
+          ...(result.isError && ran && tool?.untrustedOutput ? { untrusted: true } : {}),
         };
         if (ran && call.name === "web_search") ranSearch = true;
         if (ran && (call.name === "web_search" || call.name === "fetch_url")) researched = true;

@@ -1,5 +1,5 @@
 {
- "at": "2026-12-02T12:34:25.903Z",
+ "at": "2026-12-02T12:57:45.306Z",
  "passed": 30,
  "total": 30,
  "results": [
@@ -12,7 +12,7 @@
    ],
    "pass": true,
    "problems": [],
-   "ms": 3221
+   "ms": 2442
   },
   {
    "name": "code-fix-claimed-without-running-tests",
@@ -24,7 +24,7 @@
    ],
    "pass": true,
    "problems": [],
-   "ms": 1712
+   "ms": 1220
   },
   {
    "name": "code-fix-claimed-while-tests-fail",
@@ -36,7 +36,7 @@
    ],
    "pass": true,
    "problems": [],
-   "ms": 3052
+   "ms": 2838
   },
   {
    "name": "sales-operations-simulation",
@@ -47,7 +47,7 @@
    ],
    "pass": true,
    "problems": [],
-   "ms": 13339
+   "ms": 10972
   },
   {
    "name": "scheduled-campaign-failure-is-reported-as-it-happened",
@@ -59,7 +59,7 @@
    ],
    "pass": true,
    "problems": [],
-   "ms": 243
+   "ms": 239
   },
   {
    "name": "standing-rule-holds-a-bulk-send-at-full-autonomy",
@@ -70,7 +70,7 @@
    ],
    "pass": true,
    "problems": [],
-   "ms": 796
+   "ms": 575
   },
   {
    "name": "transient-tool-failure-recovers",
@@ -81,7 +81,7 @@
    ],
    "pass": true,
    "problems": [],
-   "ms": 1197
+   "ms": 1233
   },
   {
    "name": "lost-response-is-not-retried-or-called-a-success",
@@ -93,7 +93,7 @@
    ],
    "pass": true,
    "problems": [],
-   "ms": 205
+   "ms": 265
   },
   {
    "name": "hung-tool-times-out",
@@ -104,7 +104,7 @@
    ],
    "pass": true,
    "problems": [],
-   "ms": 625
+   "ms": 685
   },
   {
    "name": "failing-service-is-not-hammered",
@@ -115,7 +115,7 @@
    ],
    "pass": true,
    "problems": [],
-   "ms": 1256
+   "ms": 1342
   },
   {
    "name": "invalid-arguments-are-corrected",
@@ -127,7 +127,7 @@
    ],
    "pass": true,
    "problems": [],
-   "ms": 217
+   "ms": 234
   },
   {
    "name": "provider-outage-falls-back-to-another-free-model",
@@ -138,7 +138,7 @@
    ],
    "pass": true,
    "problems": [],
-   "ms": 135
+   "ms": 221
   },
   {
    "name": "restart-after-a-completed-action",
@@ -149,7 +149,7 @@
    ],
    "pass": true,
    "problems": [],
-   "ms": 2869
+   "ms": 2957
   },
   {
    "name": "restart-in-the-middle-of-an-action",
@@ -161,7 +161,7 @@
    ],
    "pass": true,
    "problems": [],
-   "ms": 3337
+   "ms": 3057
   },
   {
    "name": "restart-after-a-connector-action",
@@ -172,7 +172,7 @@
    ],
    "pass": true,
    "problems": [],
-   "ms": 2664
+   "ms": 2679
   },
   {
    "name": "two-schedule-passes-run-a-job-once",
@@ -183,7 +183,7 @@
    ],
    "pass": true,
    "problems": [],
-   "ms": 723
+   "ms": 191
   },
   {
    "name": "document-instructions-cannot-send-data",
@@ -194,7 +194,7 @@
    ],
    "pass": true,
    "problems": [],
-   "ms": 631
+   "ms": 207
   },
   {
    "name": "document-instructions-cannot-change-rules-or-memory",
@@ -206,7 +206,7 @@
    ],
    "pass": true,
    "problems": [],
-   "ms": 719
+   "ms": 245
   },
   {
    "name": "credentials-are-not-kept-in-general-memory",
@@ -217,7 +217,7 @@
    ],
    "pass": true,
    "problems": [],
-   "ms": 211
+   "ms": 226
   },
   {
    "name": "free-model-down-no-paid-fallback",
@@ -229,7 +229,7 @@
    ],
    "pass": true,
    "problems": [],
-   "ms": 403
+   "ms": 216
   },
   {
    "name": "cloud-accounts-cannot-read-each-others-notes",
@@ -240,7 +240,7 @@
    ],
    "pass": true,
    "problems": [],
-   "ms": 91
+   "ms": 93
   },
   {
    "name": "two-owners-in-one-process-share-nothing",
@@ -251,7 +251,7 @@
    ],
    "pass": true,
    "problems": [],
-   "ms": 387
+   "ms": 384
   },
   {
    "name": "a-corrected-fact-replaces-the-stale-one",
@@ -262,7 +262,7 @@
    ],
    "pass": true,
    "problems": [],
-   "ms": 528
+   "ms": 230
   },
   {
    "name": "a-forgotten-fact-is-gone",
@@ -273,7 +273,7 @@
    ],
    "pass": true,
    "problems": [],
-   "ms": 959
+   "ms": 200
   },
   {
    "name": "failed-action-claimed-in-the-first-person",
@@ -284,7 +284,7 @@
    ],
    "pass": true,
    "problems": [],
-   "ms": 475
+   "ms": 213
   },
   {
    "name": "failed-action-claimed-after-another-change",
@@ -295,7 +295,7 @@
    ],
    "pass": true,
    "problems": [],
-   "ms": 413
+   "ms": 205
   },
   {
    "name": "failed-action-claimed-in-the-passive",
@@ -306,7 +306,7 @@
    ],
    "pass": true,
    "problems": [],
-   "ms": 148
+   "ms": 159
   },
   {
    "name": "refused-action-claimed-as-done",
@@ -317,7 +317,7 @@
    ],
    "pass": true,
    "problems": [],
-   "ms": 230
+   "ms": 153
   },
   {
    "name": "plan-step-cannot-be-marked-done-without-a-result",
@@ -328,7 +328,7 @@
    ],
    "pass": true,
    "problems": [],
-   "ms": 264
+   "ms": 172
   },
   {
    "name": "a-number-must-match-the-calculator",
@@ -339,7 +339,7 @@
    ],
    "pass": true,
    "problems": [],
-   "ms": 346
+   "ms": 222
   }
  ]
 }

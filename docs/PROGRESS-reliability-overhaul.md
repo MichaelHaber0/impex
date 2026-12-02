@@ -39,8 +39,12 @@ never-settling tool does not keep the process alive.
    see the report for what an owner-per-process hosting model needs (per-tenant data dir, process isolation,
    quotas). Do not bolt tenancy onto the core stores.
 4. Breaker state is per process; persisting it is not worth it until there are several workers.
-5. The memory superseding rule is a deliberately narrow pattern (subject + is/are/lives/works/prefers). Widen
-   only with new failing cases in `test/unit/execution-evidence.test.ts`.
+5. The memory superseding rule is deliberately narrow: single-valued things (`SINGLE_VALUED` in
+   `src/memory/store.ts`) with is/was, plus living or working in a place. Widen it only with new failing cases in
+   `test/unit/execution-evidence.test.ts`.
+
+Independent review (2026-12-02): 5 important and 6 minor findings, all fixed with one test each ("review N" tests
+in `test/unit/execution-evidence.test.ts`). See ADR-0094, "Corrections after an independent review".
 
 ## Coordination
 

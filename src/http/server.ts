@@ -282,7 +282,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       settings: s,
       personalitySettings: true,
       counts: {
-        memory: app.memory.list().length, skills: app.skills.list().length, lessons: app.insights.list().length,
+        memory: app.memory.current().length, skills: app.skills.list().length, lessons: app.insights.list().length,
         schedules: app.schedule.list().length, goals: app.goals.list().filter((g) => g.status === "active" || g.status === "blocked").length, workflows: app.workflows.list().length,
         connections: app.connections.list().length, tools: app.tools.specs().length,
       },
@@ -296,7 +296,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       goals: app.goals.list().slice(0, 30),
       workflows: app.workflows.list(),
       schedules: app.schedule.list().map((j) => ({ id: j.id, objective: j.objective, next: j.nextRunAt, repeat: describeRepeat(j), quiet: Boolean(j.quiet) })),
-      memory: app.memory.list().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 100),
+      memory: app.memory.current().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 100),
       skills: app.skills.list().map((s) => ({ name: s.name, description: s.description, steps: s.steps, uses: s.uses, wins: s.wins ?? 0, fails: s.fails ?? 0 })),
       lessons: app.insights.list().slice(0, 150),
       failures: app.experience.lessons(20),

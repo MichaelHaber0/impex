@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { ImagePart, ToolCall, ToolSpec } from "../models/types.ts";
-import { classifyError, createBreaker, guidance, outcomeUnknown, retryable, serviceOf, type Breaker, type ErrorClass } from "./outcome.ts";
+import { classifyError, countsAgainstService, createBreaker, guidance, outcomeUnknown, retryable, serviceOf, type Breaker, type ErrorClass } from "./outcome.ts";
 
 /** READ.md §7: read-only, reversible, consequential (sends, deletes, payments). */
 export type Risk = "read_only" | "reversible" | "consequential";
@@ -19,6 +19,11 @@ export interface Tool<I = unknown> {
   noReplay?: boolean;
   /** Longest a call may take before it is abandoned as hung (ADR-0094). Default DEFAULT_TOOL_TIMEOUT_MS; 0: no limit. */
   timeoutMs?: number;
+  /**
+   * The service one call goes to, for the circuit breaker (ADR-0094). Default: the MCP server for `server__tool`, else
+   * the tool. A tool that reaches many independent services (fetch_url: any web site) names the one for this input.
+   */
+  serviceFor?(input: I): string;
   /** Tools in a group are not sent to the model until it asks for the group with load_tools (ADR-0019). */
   group?: string;
   input: z.ZodType<I>;
@@ -147,8 +152,9 @@ async function runWithin(tool: Tool, data: unknown, ctx: ToolContext): Promise<s
 
 const pause = (ms: number, signal: AbortSignal) => new Promise<void>((resolve) => {
   if (signal.aborted) return resolve();
-  const t = setTimeout(resolve, ms);
-  signal.addEventListener("abort", () => { clearTimeout(t); resolve(); }, { once: true });
+  const stop = () => { clearTimeout(t); resolve(); };
+  const t = setTimeout(() => { signal.removeEventListener("abort", stop); resolve(); }, ms);
+  signal.addEventListener("abort", stop, { once: true });
 });
 
 function truncate(text: string): string {
@@ -358,7 +364,8 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker } 
       const noted = (text: string) => (p.note ? `${text}\n${p.note}` : text);
       let risk: Risk = tool.risk;
       try { if (tool.riskFor) risk = tool.riskFor(data); } catch { risk = "consequential"; }
-      const service = serviceOf(tool.name);
+      let service = serviceOf(tool.name);
+      try { if (tool.serviceFor) service = `${tool.name}:${tool.serviceFor(data)}`; } catch { /* the tool's own key */ }
       const held = breaker.open(service);
       if (held) return { text: held, isError: true, errorClass: "transient" };
       // Only a read-only call is made again by the runtime; an action is never repeated blindly (ADR-0094).
@@ -371,9 +378,15 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker } 
         } catch (e) {
           const message = e instanceof Error ? e.message : String(e);
           const errorClass = e instanceof ToolTimeout ? "ambiguous" : classifyError(message);
-          if (ctx.signal.aborted) return { text: `Tool ${tool.name} failed: ${message}`, isError: true, errorClass, ...(risk !== "read_only" ? { unknown: true } : {}) };
-          if (retryable(errorClass)) breaker.failed(service, message);
-          const again = risk === "read_only" && retryable(errorClass) && !(e instanceof ToolTimeout) && attempt < READ_RETRIES.length && !breaker.open(service);
+          if (ctx.signal.aborted) {
+            breaker.abandoned(service);
+            return { text: `Tool ${tool.name} failed: ${message}`, isError: true, errorClass, ...(risk !== "read_only" ? { unknown: true } : {}) };
+          }
+          // A service-level failure counts against the service; an answer about this input (bad input, a missing
+          // host, a refusal) shows the service is up.
+          if (countsAgainstService(errorClass, message)) breaker.failed(service, message);
+          else breaker.succeeded(service);
+          const again = risk === "read_only" && retryable(errorClass) && !(e instanceof ToolTimeout) && attempt < READ_RETRIES.length && !breaker.holding(service);
           if (again) {
             await pause(READ_RETRIES[attempt]!, ctx.signal);
             continue;

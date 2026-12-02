@@ -52,7 +52,7 @@ function tools(app: App): Record<string, ServedTool<unknown>> {
       description: "Read IMPEX's long-term memory (facts, preferences, standing instructions). With `query`, only the most relevant items.",
       input: z.object({ query: z.string().min(1).max(300).optional() }).strict(),
       async run({ query }) {
-        const items = query ? app.memory.search(query, 10) : app.memory.list();
+        const items = query ? app.memory.search(query, 10) : app.memory.current();
         return items.length ? items.map((m) => `[${m.id}] (${m.kind}) ${m.text}`).join("\n") : "No memories.";
       },
     }),

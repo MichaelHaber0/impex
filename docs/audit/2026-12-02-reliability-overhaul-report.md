@@ -62,6 +62,22 @@ There were three regressions in existing tests during the work. All three are fi
 - Two test assertions compared exact text or shape that now legitimately carry the `errorClass` field and the
   evidence note. Only those assertions changed.
 
+### Independent review
+
+The branch was reviewed independently, read-only, with probe scripts. The review found 5 important problems and
+6 minor ones. All of them are fixed, and each has a regression test. The details are in ADR-0094, "Corrections
+after an independent review". The most serious problem:
+- The first version weakened the existing replay guard. After an error that may have acted (a 500, an exited MCP
+  server, "fetch failed" after the request was sent), the same order could be placed twice.
+- The guard is now at least as strict as on main. Only a failure that certainly did nothing frees a call to run
+  again.
+
+The other important problems:
+- One mistyped URL closed `fetch_url` for every task for a minute.
+- An unrelated later success hid a real failure.
+- Editing a README left a task "incomplete".
+- Memory retired true facts ("vegan" replaced "Israeli").
+
 ## 5. Files changed
 
 - New: `src/tools/outcome.ts`, `src/brain/evidence.ts`, `test/unit/execution-evidence.test.ts`
@@ -83,6 +99,9 @@ There were three regressions in existing tests during the work. All three are fi
   - `CLAUDE.md`
   - `test/unit/tools.test.ts`
   - `test/unit/telegram.test.ts`
+  - After the review: `src/tools/builtin/fetch-url.ts` (`serviceFor`), `src/bridge.ts` and `src/notify/prompts.ts`
+    (their own time limits), `src/cli/commands.ts`, `src/http/server.ts` and `src/mcp/server.ts` (current notes
+    only), and `test/unit/agent.test.ts`
 - The changes add up to about 320 lines, plus about 360 new lines. There are no new dependencies and nothing in
   `src/business-os`.
 
@@ -123,7 +142,8 @@ There were three regressions in existing tests during the work. All three are fi
 - A code edit in a project with no tests ends `incomplete` ("no test or typecheck ran"). That is true, and it is
   accepted.
 - Exactly-once delivery to external services is not claimed. Unknown outcomes are reported, not resolved.
-- The superseding rule is narrow on purpose (subject plus is/are/lives/works/prefers). "Likes" holds several values.
+- The superseding rule is narrow on purpose. It covers single-valued things (an office, an email, a favourite thing)
+  with is/was, and living or working in a place. Any other correction needs `replaces`.
 
 ## 9. Next steps (in order of value)
 

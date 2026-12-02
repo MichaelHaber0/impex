@@ -23,7 +23,10 @@ export interface MemoryItem {
 export const CREDENTIAL_REFUSED = "Not saved: this looks like a credential (an API key, token or password). Credentials never go into long-term memory, which is sent with prompts and synced; keep keys in the key vault (add_model_key, or the Models and Connections pages).";
 
 export interface MemoryStore {
+  /** Every note, retired ones included (for sync and the record). */
   list(): MemoryItem[];
+  /** The notes that are current: what Michael and the model are shown. */
+  current(): MemoryItem[];
   get(id: string): MemoryItem | undefined;
   /** `replaced`: older notes about the same subject that this one superseded. Throws for a credential. */
   add(text: string, kind: MemoryKind): { item: MemoryItem; created: boolean; replaced: MemoryItem[] };
@@ -40,15 +43,29 @@ const duplicateKey = (s: string) => s.trim().toLowerCase().replace(/[.!?]+$/, ""
 const STOP = new Set(["the", "a", "an", "is", "are", "do", "does", "i", "my", "me", "you", "what", "of", "to", "in", "and", "or", "on", "for", "like"]);
 const words = (s: string) => new Set(normalize(s).split(" ").filter((w) => w.length > 1 && !STOP.has(w)));
 
-// "Michael's office is in Boston" -> subject "michael s office", verb "is", rest "in boston". Only verbs whose
-// object is one current value: "likes tea" and "likes coffee" can both be true, "lives in X" cannot.
-const CLAIM = /^(.{3,80}?)\s+(is|are|was|were|lives|live|works|work|prefers|prefer)\s+(.+)$/;
+// "Michael's office is in Boston" -> subject "michael s office", verb "is", rest "in boston". Only claims that hold
+// one current value retire an older note: a single-valued thing ("office", "email", "favourite colour") with
+// is/was, or someone living or working somewhere. "Michael is vegan" and "Michael is Israeli", "allergic to cats"
+// and "to peanuts", "prefers short emails" and "short answers" are all true together (review 2026-12-02).
+const CLAIM = /^(.{3,80}?)\s+(is|are|was|were|lives|live|works|work)\s+(.+)$/;
 const ARTICLES = new Set(["a", "an", "the"]);
+const SINGLE_VALUED = new Set([
+  "office", "email", "phone", "number", "address", "birthday", "timezone", "zone", "age", "title", "role", "job",
+  "manager", "boss", "wife", "husband", "partner", "city", "country", "hometown", "home", "budget", "deadline",
+  "salary", "employer", "company", "nickname", "accountant", "lawyer", "doctor", "dentist", "bank",
+]);
+const PLACE_WORDS = new Set(["in", "at", "for", "from", "near"]);
 function claimOf(text: string): { subject: string; verb: string; rest: string[] } | undefined {
   const m = CLAIM.exec(normalize(text));
   if (!m) return undefined;
+  const subject = m[1]!;
+  const verb = m[2] === "was" ? "is" : m[2] === "were" ? "are" : m[2]!.replace(/^(live|work)s$/, "$1");
   const rest = m[3]!.split(" ").filter(Boolean);
-  return rest.length ? { subject: m[1]!, verb: m[2]!.replace(/s$/, ""), rest } : undefined;
+  if (!rest.length) return undefined;
+  const head = subject.split(" ").at(-1)!;
+  const single = verb === "is" && (SINGLE_VALUED.has(head) || /\bfavou?rite \w+$/.test(subject));
+  const placed = (verb === "live" || verb === "work") && PLACE_WORDS.has(rest[0]!);
+  return single || placed ? { subject, verb, rest } : undefined;
 }
 /**
  * The newer note states another value for the same thing: same subject and verb, a different rest that starts the
@@ -99,6 +116,7 @@ export function createMemoryStore(file: string, now: () => number = Date.now): M
 
   return {
     list: () => [...items],
+    current,
     get: (id) => items.find((m) => m.id === id),
 
     add(text, kind) {
@@ -114,7 +132,8 @@ export function createMemoryStore(file: string, now: () => number = Date.now): M
       // ever replaced on purpose. Saying an older note again brings it back (it is the restated one that is current).
       const replaced = kind === "instruction" ? [] : items.filter((m) => m.kind === kind && !m.supersededBy && (m === existing || supersedes(text, m.text)));
       const retired = new Set(replaced);
-      save([...items.map((m) => (retired.has(m) ? { ...m, supersededBy: id, updatedAt: stamp() } : m)).filter((m) => m !== existing), item]);
+      // The restated older note is removed with a tombstone, so a sync does not bring it back.
+      save([...items.map((m) => (retired.has(m) ? { ...m, supersededBy: id, updatedAt: stamp() } : m)).filter((m) => m !== existing), item], existing ? new Set([...deleted, existing.id]) : deleted);
       return { item, created: true, replaced };
     },
 
