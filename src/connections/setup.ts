@@ -53,7 +53,7 @@ export function createConnectionSetup(o: {
   /** One more Gmail account (ADR-0085): after the vault is unlocked, the Google sign-in link for `label`. */
   startGmailAccount?: (label: string) => Promise<string>;
   /** Stores a signed-in extra Gmail account (the account registry, ADR-0085). */
-  addGmailAccount?: (label: string, grant: GoogleClientConfig & { refreshToken: string; scope: string }, address: string) => void;
+  addGmailAccount?: (label: string, grant: GoogleClientConfig & { refreshToken: string; scope: string }, address: string) => void | Promise<void>;
   /** How an extra account's sign-in ended (it finishes on Google's redirect, after the tool returned). */
   onGmailAccount?: (label: string, outcome: { address: string } | { error: string }) => void;
   fetch?: typeof globalThis.fetch;
@@ -292,7 +292,7 @@ export function createConnectionSetup(o: {
           const scope = grant.scope ?? GMAIL_ONLY;
           if (!scope.split(/\s+/).includes(GMAIL_ONLY)) throw new Error("Gmail access was not allowed on Google's screen. Add the account again and tick Gmail.");
           const { emailAddress } = await createGmailClient({ ...p.client, refreshToken: grant.refreshToken }, o.fetch ? { fetch: o.fetch } : {}).profile();
-          o.addGmailAccount!(label, { ...p.client, refreshToken: grant.refreshToken, scope }, emailAddress);
+          await o.addGmailAccount!(label, { ...p.client, refreshToken: grant.refreshToken, scope }, emailAddress);
           const address = emailAddress.toLowerCase();
           o.onGmailAccount?.(label, { address });
           return { ok: true, message: `Gmail account ${label} (${address}) is connected. You can return to IMPEX.` };

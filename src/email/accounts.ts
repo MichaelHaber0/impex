@@ -54,6 +54,8 @@ export interface MailAccounts {
   /** "saunders <sales@x.com>" */
   describe(a: MailAccount): string;
   add(label: string, grant: GmailCredentials & { scope: string }, address: string): void;
+  /** Learn the main account's address from Gmail, so add() can refuse a second label for the same mailbox. */
+  learnAddresses(signal?: AbortSignal): Promise<void>;
   rename(from: string, to: string): void;
   setDefault(label: string): void;
   remove(label: string): boolean;
@@ -191,6 +193,9 @@ export function createMailAccounts(o: {
       }
       return addr;
     },
+    async learnAddresses(signal) {
+      for (const a of list()) await addressOf(a, signal);
+    },
     add(label, grant, address) {
       const l = checkLabel(label);
       requireVault();
@@ -266,6 +271,7 @@ export async function startAccountSignIn(accounts: MailAccounts, label: string, 
       const grant = await (deps.exchange ?? exchangeGrant)({ ...deps.client, code, verifier, redirectUri: lb.redirectUri });
       const creds = { ...deps.client, refreshToken: grant.refreshToken };
       const { emailAddress } = await (deps.makeClient ?? ((c) => createGmailClient(c)))(creds).profile();
+      await accounts.learnAddresses();
       accounts.add(l, { ...creds, scope: grant.scope ?? GMAIL_ONLY_SCOPE }, emailAddress);
       return emailAddress.toLowerCase();
     } finally {
