@@ -142,6 +142,7 @@ export function createSecretVault(file: string, options: VaultOptions = {}): Sec
       const tmp = `${sealedPath}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify({ version: 1, sealed: sealed.toString("base64") }), { encoding: "utf8", mode: 0o600 });
       renameRetry(tmp, sealedPath);
+      try { fs.chmodSync(sealedPath, 0o600); } catch { /* Windows ACLs apply instead */ }
     },
     forget() {
       fs.rmSync(sealedPath, { force: true });
@@ -159,6 +160,7 @@ export function createSecretVault(file: string, options: VaultOptions = {}): Sec
     unlockRemembered() {
       if (key) return Object.keys(entries).length;
       if (!seal || !fs.existsSync(sealedPath)) return undefined;
+      if (seal.check?.(sealedPath)) return undefined; // not trusted (loose rights, other owner): the passphrase is asked for
       try {
         const data = JSON.parse(fs.readFileSync(vaultPath, "utf8")) as VaultFile;
         const sealed = (JSON.parse(fs.readFileSync(sealedPath, "utf8")) as { sealed?: unknown }).sealed;

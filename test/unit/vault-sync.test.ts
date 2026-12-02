@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createSecretVault } from "../../src/secrets/vault.ts";
-import { windowsSealer, type Sealer } from "../../src/secrets/seal.ts";
+import { serverKeySealer, windowsSealer, type Sealer } from "../../src/secrets/seal.ts";
 import { reconcileVault, syncVault, type VaultTransport } from "../../src/cli/sync.ts";
 
 const PASS = "correct horse battery staple";
@@ -210,4 +210,46 @@ test("Windows: the real account sealer round-trips a key and hides it", { skip: 
   assert.deepEqual(sealer.unprotect(sealed), key);
   assert.throws(() => sealer.unprotect(Buffer.from("not a sealed blob")), /could not/);
   assert.equal(windowsSealer("linux"), undefined);
+});
+
+test("server key file: off unless the server's own .env asks for it, never on Windows", () => {
+  assert.equal(serverKeySealer({}, "linux"), undefined);
+  assert.equal(serverKeySealer({ IMPEX_VAULT_REMEMBER: "no" }, "linux"), undefined);
+  assert.equal(serverKeySealer({ IMPEX_VAULT_REMEMBER: "file" }, "win32"), undefined);
+  assert.ok(serverKeySealer({ IMPEX_VAULT_REMEMBER: "file" }, "linux"));
+});
+
+test("server key file: opens the vault after a restart, is never synced, and is refused when its rights are loose", () => {
+  const seal = serverKeySealer({ IMPEX_VAULT_REMEMBER: "file" }, "linux", process.getuid?.())!;
+  const dir = tmp();
+  const file = path.join(dir, "vault.json");
+  const v = createSecretVault(file, { seal });
+  v.create(PASS);
+  v.put("brevo-key", "xkeysib-secret");
+  v.remember();
+  const restarted = createSecretVault(file, { seal });
+  assert.equal(restarted.unlockRemembered(), 1);
+  assert.equal(restarted.get("brevo-key"), "xkeysib-secret");
+
+  // the key file never travels: syncing sends vault.json only, and the key is not inside it
+  const srv = server();
+  syncVault(dir, srv.transport);
+  const sentKey = Buffer.from(JSON.parse(fs.readFileSync(`${file}.sealed`, "utf8")).sealed, "base64").subarray(9).toString("base64");
+  for (const text of srv.writes) assert.equal(text.includes(sentKey) || text.includes("FILEKEY1"), false);
+
+  if (process.platform !== "win32") {
+    assert.equal(fs.statSync(`${file}.sealed`).mode & 0o777, 0o600);
+    fs.chmodSync(`${file}.sealed`, 0o644);
+    assert.equal(createSecretVault(file, { seal }).unlockRemembered(), undefined); // world-readable: not trusted
+    assert.match(seal.check!(`${file}.sealed`) ?? "", /must be 600/);
+  }
+});
+
+test("a sealer that distrusts its file keeps the vault locked", () => {
+  const distrust: Sealer = { ...fakeSealer("alice"), check: () => "too many people can read this" };
+  const file = path.join(tmp(), "vault.json");
+  const v = createSecretVault(file, { seal: distrust });
+  v.create(PASS);
+  v.remember();
+  assert.equal(createSecretVault(file, { seal: distrust }).unlockRemembered(), undefined);
 });

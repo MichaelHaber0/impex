@@ -8,6 +8,8 @@ import { spawnSync } from "node:child_process";
 export interface Sealer {
   protect(plain: Buffer): Buffer;
   unprotect(sealed: Buffer): Buffer;
+  /** Looked at before the sealed file is used: a problem (in words) means it is not trusted and the passphrase is asked for. */
+  check?(sealedFile: string): string | undefined;
 }
 
 const SCRIPT = (op: "Protect" | "Unprotect") =>
@@ -30,4 +32,36 @@ function run(op: "Protect" | "Unprotect", input: Buffer): Buffer {
 export function windowsSealer(platform: NodeJS.Platform = process.platform): Sealer | undefined {
   if (platform !== "win32") return undefined;
   return { protect: (plain) => run("Protect", plain), unprotect: (sealed) => run("Unprotect", sealed) };
+}
+
+// ---------- the always-on server: a key file only the service account can read ----------
+// The server (Linux) has no account-bound sealer, and it has to come back after a restart with nobody to type a
+// passphrase (Brevo, Gmail, scheduled work while the PC is off). So, when the server's own .env says
+// IMPEX_VAULT_REMEMBER=file AND a person has run the one-time "remember" there, the vault key sits in
+// data/vault.json.sealed: mode 0600, owned by the account IMPEX runs as, and never synced (only vault.json travels),
+// never in git, never inside vault.json. Trade-off, stated plainly: anyone who gets into that account on the server
+// can read the connector keys. A file with looser rights, or another owner, is refused.
+import fs from "node:fs";
+
+const FILE_TAG = Buffer.from("FILEKEY1:");
+
+export function serverKeySealer(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, uid: number | undefined = process.getuid?.()): Sealer | undefined {
+  if (platform === "win32" || env.IMPEX_VAULT_REMEMBER?.trim().toLowerCase() !== "file") return undefined;
+  return {
+    protect: (plain) => Buffer.concat([FILE_TAG, plain]),
+    unprotect(sealed) {
+      if (!sealed.subarray(0, FILE_TAG.length).equals(FILE_TAG)) throw new Error("This is not a server key file.");
+      return sealed.subarray(FILE_TAG.length);
+    },
+    check(file) {
+      try {
+        const st = fs.statSync(file);
+        if (process.platform !== "win32" && st.mode & 0o077) return `${file} can be read by other accounts (mode ${(st.mode & 0o777).toString(8)}); it must be 600. Run /vault forget, then /vault remember again.`;
+        if (uid !== undefined && st.uid !== uid) return `${file} belongs to another account than the one IMPEX runs as.`;
+        return undefined;
+      } catch (e) {
+        return e instanceof Error ? e.message : String(e);
+      }
+    },
+  };
 }
