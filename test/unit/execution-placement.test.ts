@@ -89,7 +89,7 @@ test("the setting is enforced on tools: host work on a ruled-out machine and han
   // cloud only, on the PC: no computer use, no local runs; hand-over to the cloud allowed
   assert.match(r("screen_act", "pc", "cloud", "computer")!, /cloud server only.*cloud_do/);
   assert.match(r("browser__browser_click", "browser", "cloud", "computer")!, /cloud_do/);
-  for (const host of ["web_go", "workspace_run", "shell", "run_tool", "install_repo", "download_file", "claude_fix", "tell_claude"]) assert.ok(r(host, host === "web_go" ? "web" : "x", "cloud", "computer"), host);
+  for (const host of ["web_go", "workspace_run", "shell", "run_tool", "install_repo", "download_file", "claude_fix", "tell_claude", "process_start"]) assert.ok(r(host, host === "web_go" ? "web" : "x", "cloud", "computer"), host);
   assert.ok(r("files__write", "files", "cloud", "computer", { runsOnHost: true }), "a local MCP server's tools are host work");
   assert.equal(r("notion__search", "notion", "cloud", "computer"), undefined, "a hosted connection is not");
   assert.equal(r("read_code", "code", "cloud", "computer"), undefined, "reading IMPEX's own code is not host work");

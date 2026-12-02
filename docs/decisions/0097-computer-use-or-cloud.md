@@ -51,7 +51,7 @@ change touches neither and is kept small so both can be rebased over it.
    - The registry exposes its guard, and the `delegate`, `team` and `ultracode` sub-agents build their registries with
      it, so neither the placement setting nor the server fence can be bypassed through a sub-agent (the fence part was
      a pre-existing gap).
-   - "Host" tools also cover `run_tool`, `install_repo`, `download_file`, `claude_fix`, `tell_claude` and every tool of
+   - "Host" tools also cover `run_tool`, `install_repo`, `download_file`, `claude_fix`, `tell_claude`, `process_start` (ADR-0095) and every tool of
      a local (stdio) MCP server (`runsOnHost`); hosted connections are not host work.
    - The other machine's report must name the other place, or it is treated as not checked (a server without
      `IMPEX_PUBLIC_URL` in its `.env` would otherwise look like a second computer).

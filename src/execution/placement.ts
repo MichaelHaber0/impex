@@ -104,7 +104,7 @@ export function recommendation(here: Place, seen: Partial<Record<Place, Seen>>):
  * Tools outside those groups that run commands, code or installs on the machine itself: the code tools' shell, checks
  * and git, sandbox runs, self-written tools, repository installs and downloads, and Claude Code started on the PC.
  */
-const HOST_COMMANDS = new Set(["workspace_run", "server_shell", "shell", "run_checks", "git", "run_tool", "install_repo", "download_file", "claude_fix", "tell_claude"]);
+const HOST_COMMANDS = new Set(["workspace_run", "server_shell", "shell", "run_checks", "git", "run_tool", "install_repo", "download_file", "claude_fix", "tell_claude", "process_start"]);
 
 export interface ToolFacts { name: string; group?: string | undefined; runsOnHost?: boolean | undefined }
 
