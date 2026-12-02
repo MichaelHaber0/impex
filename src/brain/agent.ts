@@ -365,7 +365,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
   const now = opts.now ?? Date.now;
   const started = now();
   const signal = opts.signal ?? NEVER;
-  const toolCtx = { signal, now, fetch: opts.fetch ?? globalThis.fetch };
+  const toolCtx = { signal, now, fetch: opts.fetch ?? globalThis.fetch, sessionId: opts.sessionId };
   // Tool groups load on demand (ADR-0019): a group stays loaded for the rest of the conversation once
   // the model asked for it or used one of its tools, which is read back from the history.
   const active = new Set<string>();

@@ -74,6 +74,7 @@ import { assistantTools, driveTools, googleCalendarTools, spotifyTools } from ".
 import { githubTools } from "./tools/builtin/github.ts";
 import { hostExec, powershell } from "./tools/builtin/pc.ts";
 import { CODE_DESCRIPTION, CODE_GRANTED, CODE_GROUP, codeTools, type GitRunner } from "./tools/builtin/code.ts";
+import { createProcessManager, processTools, type ProcessManager } from "./tools/builtin/processes.ts";
 import { WorkspaceBrowsers } from "./workspace/browser.ts";
 import { browserTools, SANDBOX_BROWSER_DESCRIPTION, SANDBOX_BROWSER_GROUP } from "./workspace/browser-tools.ts";
 import { CapabilityRegistry } from "./workspace/capabilities.ts";
@@ -237,6 +238,8 @@ export interface App {
   onClose(fn: () => void): void;
   /** Stop child processes (MCP servers). */
   close(): void;
+  /** Background processes the code tools started (ADR-0095). */
+  processes?: ProcessManager;
 }
 
 export interface AppOverrides {
@@ -728,6 +731,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
         },
       })
     : [];
+  // Background processes (dev servers, watchers) belong to the conversation that started them (ADR-0095).
+  const processes = createProcessManager({ platform, maxLifetimeMs: Math.max(1, Number(process.env.IMPEX_PROCESS_MAX_MIN) || 120) * 60_000 });
+  if (hostOn) code.push(...processTools(processes));
   const selfEdit = journal
     ? selfTools({ root: selfRoot, journal, platform, restarter: () => restarter, ...(overrides.selfRun ? { run: overrides.selfRun } : {}), ...(overrides.selfBoot ? { boot: overrides.selfBoot } : {}) })
     : [];
@@ -1096,7 +1102,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const browser = pcToken && process.platform !== "win32" && !overrides.browser
     ? preferRemote(ownBrowser, { base: `http://127.0.0.1:${BRIDGE_PORT}`, token: pcToken, ...(overrides.fetch ? { fetch: overrides.fetch } : {}) })
     : ownBrowser;
-  const closers: Array<() => void> = [() => connections.close(), () => browser.close(), () => void workspaceBrowsers.closeAll()];
+  const closers: Array<() => void> = [() => connections.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), () => processes.stopAll()];
   // Documents (ADR-0073): Word and web pages by code; PDFs printed by IMPEX's own Chrome.
   tools.add([transcribeTool({ workspace: path.resolve("workspace"), transcribe: (a, m, s) => voice.transcribe(a, m, s), can: () => voice.canTranscribe() })]);
   tools.add(documentTools({ workspace: path.resolve("workspace"), ...(ownBrowser.printPdf ? { printPdf: (html: string) => ownBrowser.printPdf!(html) } : {}) }));
@@ -1157,7 +1163,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const app: App = {
     config, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, workflows, vault, tools, modelPlan, grants,
     get providers() { return registry.ids(); }, inbox, notifier, directives, businessOs, businessProviders, gate, prompts, lists, webPush, approvals, askMichael, settings, autonomy, voice, browser, connections, connectionSetup,
-    mailAccounts,
+    mailAccounts, processes,
     get gmail() {
       const account = connectionSetup.account();
       return account ? (account.gmail ? account.client : undefined) : legacyGmail;

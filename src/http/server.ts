@@ -689,7 +689,9 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         try { sid = String((JSON.parse((await readBody(req, 4096)).toString("utf8")) as { session?: unknown }).session ?? ""); } catch { /* none */ }
         const a = running.get(sid);
         a?.abort();
-        return send(res, 200, { stopped: Boolean(a) });
+        // Stop ends what the task started in the background too (ADR-0095).
+        const processes = sid ? app.processes?.stopOwner(sid) ?? 0 : 0;
+        return send(res, 200, { stopped: Boolean(a), processes });
       }
       // A message for a conversation IMPEX is working on (ADR-0095): it joins the running task at its next step.
       if (route === "/v1/steer" && post) {

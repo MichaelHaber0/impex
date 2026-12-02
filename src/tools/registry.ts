@@ -9,6 +9,8 @@ export interface ToolContext {
   signal: AbortSignal;
   now: () => number;
   fetch: typeof globalThis.fetch;
+  /** The conversation the call belongs to (ADR-0095: background processes are kept per conversation). */
+  sessionId?: string;
 }
 
 export interface Tool<I = unknown> {
