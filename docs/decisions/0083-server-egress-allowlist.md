@@ -49,3 +49,21 @@ acceptance checks below are run again after that deploy.
 - A request to any host outside the list fails from inside the service and from a child process.
 - A reminder scheduled a few minutes ahead fires and is delivered while the PC is off.
 - `impex-network-check` is updated to test the allowlist, not only loopback.
+
+## Amendment 2026-12-02 23:22 UTC: public web reads
+
+The owner chose "Yes, public web reads" (decision card: "Let the server search and read the web when your PC is off?").
+Cloud goals (ADR-0100) were nearly blind: `web_search` and `fetch_url` failed on the server, so a goal running with the
+PC off could not look anything up.
+
+- `impex-egress-proxy.js`: `IMPEX_EGRESS_PUBLIC=1` also allows any host on port 443 whose every address is public
+  (names only, no bare addresses); `IMPEX_EGRESS_DENY` refuses named paid APIs and their subdomains first, whatever
+  else allows them. The allowlist stays for the services IMPEX signs in to. The socket goes to the address checked.
+- `fetch_url` (`fetchPublic`) goes through the proxy when the process runs with `NODE_USE_ENV_PROXY=1`, as the server
+  does, and reads https pages only there (the proxy carries CONNECT to 443 only). `web_search` already used the proxy.
+- The workspace browser's own SSRF proxy hands a name it cannot resolve to the upstream proxy, which resolves and
+  checks it (`src/workspace/egress.ts`); the upstream defaults to this process's egress proxy.
+- Unchanged: loopback-only network namespace, the Landlock fence, `RestrictAddressFamilies=AF_INET AF_INET6` for
+  `impex.service` (so the Playwright browser server cannot run there and was removed from the server's MCP list),
+  the $0 budget, the governor and taint rules (text from the web taints the task as before).
+- Tests: `test/unit/egress-proxy.test.ts`.

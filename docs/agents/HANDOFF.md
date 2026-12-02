@@ -15,6 +15,15 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-02: Server reads the public web; Codex's role is tester and QA (Claude Code, branch claude/project-thread-efrkbu)
+- Owner chose public web reads for the server (ADR-0083 amendment): egress proxy `IMPEX_EGRESS_PUBLIC=1` with paid
+  APIs refused by name; `fetch_url` and the workspace browser's proxy go through it. Tests: `egress-proxy.test.ts`.
+- The Playwright browser server cannot run inside `impex.service` (no AF_UNIX by design): removed from the server's
+  MCP list (backup in ~/impex-backups/pre-pr11-20261202T230433Z/), +53 MB free.
+- Owner set Codex's role: tester and QA (`AGENTS.md` "Roles", prompts in `docs/agents/codex-prompts.md`).
+- Open: deploy the proxy and unit change to the server (root), then check a real `web_search` and `fetch_url`
+  from inside the service with the PC off.
+
 ## 2026-12-02: Server browser tool runs from ~/impex-tools again (Claude Code, branch claude/project-thread-efrkbu)
 - Cause: the ADR-0100 deploy copied the repo's impex.mcp.json over the server's own, so the browser server became
   `npx -y @playwright/mcp@latest`, which the fence and egress allowlist block by design (npm refused, every boot).

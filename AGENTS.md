@@ -36,6 +36,17 @@ Layers: interfaces (`src/cli`, `src/http`, `src/telegram`, ...) -> `src/orchestr
 -> models, tools, memory, MCP. `src/governor.ts` gates every tool call; model calls go through the router only.
 New tools: zod schema and an honest `risk`. Details and the rest: `CLAUDE.md` "Conventions".
 
+## Roles
+- **Codex: tester and quality assurance.** Write and strengthen tests (unit tests, `evals/reliability.ts` scenarios
+  for real false completions), run `npm run check`, review other agents' PRs independently and adversarially, hunt
+  regressions, flaky tests and claims a test does not prove. Fix test code freely; fix a product bug only when it is
+  small and shown by a failing test first. No architecture changes, new features, deploys or dependency changes
+  unless the owner assigns them. Report findings as a PR review or in `docs/agents/HANDOFF.md`, each with the
+  file, the failing command or input, and what was expected.
+- **Claude Code: architecture, features, security, deploys** (deploys only on the owner's word). It answers Codex's
+  findings on the PR: fixes them or says why not.
+- Ready-to-paste Codex tasks: `docs/agents/codex-prompts.md`.
+
 ## Git and hand-off between agents
 - Work on your own branch (`codex/<topic>` or `claude/<topic>`), one task per branch, and open a draft PR.
   Never push to `main`, never force-push someone else's branch, never merge old side branches into `main`.

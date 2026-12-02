@@ -59,7 +59,7 @@ import { preferLocalInstall } from "./mcp/local-install.ts";
 import { mcpTools } from "./mcp/tools.ts";
 import { createArtifactTool } from "./tools/builtin/artifacts.ts";
 import { dateMath, getDatetime } from "./tools/builtin/datetime.ts";
-import { fetchUrl } from "./tools/builtin/fetch-url.ts";
+import { egressProxy, fetchUrl } from "./tools/builtin/fetch-url.ts";
 import { webSearch } from "./tools/builtin/web-search.ts";
 import { calculate } from "./tools/builtin/calculate.ts";
 import { getWeather } from "./tools/builtin/weather.ts";
@@ -843,10 +843,12 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     store: workspaceStore, tenant: "owner", dataDir: config.dataDir, registry: workspaceCapabilities,
     backends: [new NodePermissionBackend(), new ContainerBackend()], outputsDir: overrides.workspaceOutputs ?? path.resolve("workspace", "outputs"),
   });
-  // Its private browser: started on first use only, behind the SSRF-blocking proxy (chained to IMPEX_WORKSPACE_PROXY when set).
+  // Its private browser: started on first use only, behind the SSRF-blocking proxy (chained to IMPEX_WORKSPACE_PROXY when
+  // set, else to the egress proxy this process itself must use, as on the server).
   const liveBrowsers = Number(process.env.IMPEX_WORKSPACE_BROWSERS);
+  const upstreamProxy = process.env.IMPEX_WORKSPACE_PROXY?.trim() || egressProxy();
   const workspaceBrowsers = overrides.workspaceBrowsers ?? new WorkspaceBrowsers({
-    ...(process.env.IMPEX_WORKSPACE_PROXY ? { upstreamProxy: process.env.IMPEX_WORKSPACE_PROXY } : {}),
+    ...(upstreamProxy ? { upstreamProxy } : {}),
     ...(Number.isInteger(liveBrowsers) && liveBrowsers >= 1 && liveBrowsers <= 8 ? { maxLive: liveBrowsers } : {}),
   });
   const webTools = browserTools({ store: workspaceStore, tenant: "owner", browsers: workspaceBrowsers, registry: workspaceCapabilities });
