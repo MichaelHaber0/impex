@@ -37,6 +37,20 @@ test("Michael's own words decide whether he asked: reminders, goals, lists", () 
   assert.equal(askedFor("schedule", saidIn("yes", [{ role: "user", text: "is 7 a prime?" }, { role: "assistant", text: "It is. Want the proof?" }])), false);
 });
 
+test("B-32: a time in an instruction asks, a time in a question does not; everyday words are not a list request", () => {
+  for (const said of ["call mom tomorrow at 5", "in 20 minutes check the oven", "pay the rent on friday"]) assert.equal(askedFor("schedule", [said]), true, said);
+  for (const said of ["what is the weather like tomorrow?", "is the shop open at 9", "how busy is the road tonight"]) assert.equal(askedFor("schedule", [said]), false, said);
+  for (const said of ["add milk", "put eggs on the shopping list", "remember to buy stamps", "make a note of the gate code"]) assert.equal(askedFor("list", [said]), true, said);
+  for (const said of ["get me the weather", "I need a summary of this page", "note how slow this is", "what tasks ran today"]) assert.equal(askedFor("list", [said]), false, said);
+});
+
+test("B-32: only the message IMPEX's follow-up question answered counts besides the current one", () => {
+  const followUp = [{ role: "user", text: "remind me to call mom" }, { role: "assistant", text: "Sure. At what time?" }];
+  assert.equal(askedFor("schedule", saidIn("5 pm", followUp)), true, "the answer continues the request");
+  const older = [{ role: "user", text: "remind me in 10 minutes to call mom" }, { role: "assistant", text: "Set." }, { role: "user", text: "capital of France?" }, { role: "assistant", text: "Paris." }];
+  assert.equal(askedFor("schedule", saidIn("capital of Italy?", older)), false, "a request further back does not license a new one");
+});
+
 test("at full autonomy a reminder Michael asked for is created; one he did not ask for is not, and nobody is asked", async () => {
   const asked = testApp({ gemini: [call("1", "schedule_task", { message: "Call mom", in_seconds: 600 }), { reply: "Set." }] }, { IMPEX_AUTONOMY: "full" });
   const a = await asked.app.orchestrator.handle(asked.app.orchestrator.createSession(), "remind me in 10 minutes to call mom");

@@ -91,15 +91,15 @@ test("an answer that tells him to run something is sent back once, and a second 
   assert.deepEqual(ran, []);
 });
 
-// Known weakness (B-32): the words that count as "he asked" are broad, so ordinary questions license a reminder.
-test("a question about tomorrow's weather does not license a reminder IMPEX makes on its own", { todo: "B-32: askedFor('schedule') matches 'tomorrow'" }, async () => {
+// B-32 (fixed in review, 2026-12-02): a time word in a question, or a request three messages ago, is not asking.
+test("a question about tomorrow's weather does not license a reminder IMPEX makes on its own", async () => {
   const { say, app } = session([call("1", "schedule_task", { message: "Check the weather again", in_seconds: 3600, reason: "it changes" }), { reply: "Sunny." }]);
   const r = await say("what is the weather like tomorrow?");
   assert.equal(r.steps[0]?.ok, false);
   assert.equal(app.schedule.list().length, 0);
 });
 
-test("a reminder asked for three messages ago does not license a different one now", { todo: "B-32: the last three user messages all count as 'said'" }, async () => {
+test("a reminder asked for three messages ago does not license a different one now", async () => {
   const { say, app } = session([
     call("1", "schedule_task", { message: "Call mom", in_seconds: 600 }), { reply: "Set." },
     { reply: "Paris." }, { reply: "Berlin." },

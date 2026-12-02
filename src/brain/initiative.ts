@@ -36,15 +36,22 @@ export const runWithOrigin = <T>(origin: TaskOrigin, fn: () => T): T => store.ru
 export const currentTaskOrigin = (): TaskOrigin | undefined => store.getStore();
 
 const ASKS: Record<InitiativeKind, RegExp> = {
-  schedule: /\b(remind\w*|schedul\w*|every (?:day|morning|evening|night|week|weekday|month|hour|minute|other|few|\d+|mon|tue|wed|thu|fri|sat|sun)\w*|each (?:day|morning|evening|week|month|hour)|daily|nightly|weekly|hourly|monthly|recurring|tomorrow|tonight|later (?:today|tonight|this)|in (?:a|an|one|two|three|four|five|ten|fifteen|twenty|thirty|half an?|\d+) ?(?:sec|min|hour|hr|day|week)\w*|at \d{1,2}(?::\d\d)? ?(?:am|pm|o'?clock)?|wake me|alarm|timer|(?:tell|text|message|email|notify|alert|ping|warn) me (?:when|if|once|as soon as|every)|let me know (?:when|if|once|as soon as)|as soon as|when(?:ever)? .{0,80}\b(?:changes?|drops?|arrives?|posts?|replies|answers|is (?:back|up|down|available|out|released|ready))|watch (?:for|the|this|that|my|out)|monitor\w*|keep (?:an eye|checking|track|watching)|track (?:the|this|that|my)|follow up|check (?:back|again|every|on)|briefing|digest|automat\w*|cron)\b/i,
+  schedule: /\b(remind\w*|schedul\w*|every (?:day|morning|evening|night|week|weekday|month|hour|minute|other|few|\d+|mon|tue|wed|thu|fri|sat|sun)\w*|each (?:day|morning|evening|week|month|hour)|daily|nightly|weekly|hourly|monthly|recurring|wake me|alarm|timer|(?:tell|text|message|email|notify|alert|ping|warn) me (?:when|if|once|as soon as|every)|let me know (?:when|if|once|as soon as)|as soon as|when(?:ever)? .{0,80}\b(?:changes?|drops?|arrives?|posts?|replies|answers|is (?:back|up|down|available|out|released|ready))|watch (?:for|the|this|that|my|out)|monitor\w*|keep (?:an eye|checking|track|watching)|track (?:the|this|that|my)|follow up|check (?:back|again|every|on)|briefing|digest|automat\w*|cron)\b/i,
   goal: /\b(goals?|background|keep (?:working|going|at it|on it)|work on (?:this|it|that)|while i(?:'| a)?m (?:away|asleep|gone|out|sleeping|at work)|overnight|until (?:it(?:'| i)?s )?(?:done|finished|complete)|don'?t stop|do not stop|long[- ]term|by yourself|on your own|autonomous\w*|take (?:your|as much) time|over the next|project|build (?:me |us )?(?:a|an|the|my)|research (?:everything|all|deeply|thoroughly)|deep (?:research|dive))\b/i,
-  list: /\b(add|put|lists?|to-?dos?|grocer\w*|shopping|buy|get|pick up|need(?:s|ed)?|remember|tasks?|note|jot|write (?:that|this|it) down|don'?t forget)\b/i,
+  // B-32: no everyday words such as "get", "need", "note" or "task" on their own.
+  list: /\b(add|put .{0,60}\bon|lists?|to-?dos?|grocer\w*|shopping|buy|pick up|remember (?:to|that)|make a note|note (?:that|down|this|it)|jot|write (?:that|this|it) down|don'?t forget)\b/i,
 };
+/**
+ * A time on its own ("tomorrow", "at 7", "in 20 minutes") asks for a reminder only in an instruction ("call mom
+ * tomorrow at 5", "in 20 minutes check the oven"), not in a question ("what is the weather like tomorrow?"). B-32.
+ */
+const WHEN = /\b(tomorrow|tonight|later (?:today|tonight|this)|in (?:a|an|one|two|three|four|five|ten|fifteen|twenty|thirty|half an?|\d+) ?(?:sec|min|hour|hr|day|week)\w*|at \d{1,2}(?::\d\d)? ?(?:am|pm|o'?clock)?|on (?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/i;
+const QUESTION = /\?\s*$|^\s*(?:what|when|where|who|why|how|which|is|are|was|were|will|would|could|can|do|does|did|should)\b/i;
 const YES = /^\s*(?:y|yes|yeah|yep|yup|sure|ok(?:ay)?|please|do it|go ahead|go for it|sounds good|that works|correct|right|exactly|absolutely|definitely)\b.{0,40}$/i;
 
 /** Whether Michael's own words ask for this kind of thing. Read by plain code, so a model cannot talk its way past it. */
 export function askedFor(kind: InitiativeKind, said: readonly string[]): boolean {
-  return said.some((text) => ASKS[kind].test(text));
+  return said.some((text) => ASKS[kind].test(text) || (kind === "schedule" && WHEN.test(text) && !QUESTION.test(text)));
 }
 
 const NOUN: Record<InitiativeKind, string> = { schedule: "a reminder or scheduled task", goal: "a background goal", list: "a list item" };
@@ -57,13 +64,19 @@ export function whoseIdea(kind: InitiativeKind): { by: "michael" } | { by: "impe
   return askedFor(kind, origin.said) ? { by: "michael" } : { by: "impex" };
 }
 
-/** What to put in a task's origin: Michael's message, the ones before it, and IMPEX's last offer when he just said yes. */
+/** What to put in a task's origin: Michael's message, the one IMPEX's follow-up question answered, and IMPEX's last offer when he just said yes. */
 export function saidIn(text: string, history: ReadonlyArray<{ role: string; text: string; internal?: boolean }>): string[] {
   const said = [text];
   const earlier = history.filter((m) => !m.internal && m.text.trim());
-  said.push(...earlier.filter((m) => m.role === "user").slice(-3).map((m) => m.text));
-  // "yes" to "Want me to remind you tomorrow?" is asking for the reminder.
   const offer = [...earlier].reverse().find((m) => m.role === "assistant");
+  // An answer to IMPEX's follow-up question ("Remind you of what?", "At what time?") continues the request before it,
+  // so that one message counts too. Older ones do not: a reminder asked for three messages ago licensed a different
+  // one now (B-32).
+  if (offer && /\?\s*$/.test(offer.text.trim())) {
+    const before = earlier.slice(0, earlier.lastIndexOf(offer)).reverse().find((m) => m.role === "user");
+    if (before) said.push(before.text);
+  }
+  // "yes" to "Want me to remind you tomorrow?" is asking for the reminder.
   if (offer && YES.test(text)) said.push(offer.text.slice(-600));
   return said;
 }
