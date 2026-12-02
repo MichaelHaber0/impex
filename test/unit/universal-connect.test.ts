@@ -223,3 +223,42 @@ test("a key connection whose key arrives later (vault sync) connects by itself",
   await s2.connections.refresh();
   assert.equal(s2.connections.get("airtable")?.status, "connected");
 });
+
+test("connect_service: a service with an official API goes through that API first; the key is entered on the private page, checked, kept in the vault", async (t) => {
+  const { testApp } = await import("./helpers.ts");
+  const api = stubApi();
+  const { app, dataDir } = testApp({}, {}, { fetch: api.fetch });
+  t.after(() => app.close());
+  app.setLocalUrl("http://127.0.0.1:7700");
+  const connect = app.tools.get("connect_service")!;
+  assert.equal(checkTool(connect, new Set(), { input: { name: "notion" }, autonomy: "ask" }).decision, "allow", "making a setup link changes nothing");
+  const out = await connect.run({ name: "notion" }, { signal, now: Date.now, fetch: api.fetch } as never);
+  const text = typeof out === "string" ? out : out.text;
+  assert.match(text, /connect Notion through its own API/);
+  assert.match(text, /hosted connector is the other way/);
+  assert.equal(api.calls.length, 0, "nothing is contacted before Michael enters a key");
+  const id = new URL(/https?:\/\/\S+/.exec(text)![0]).searchParams.get("id")!;
+  const draft = app.connectionSetup.inspect(id)!;
+  assert.equal(draft.keySetup?.label, "Notion integration secret");
+  await assert.rejects(app.connectionSetup.submit({ id, key: "wrong key", passphrase: "my private vault phrase" }), /Enter your Notion integration secret/);
+  const done = await app.connectionSetup.submit({ id, key: KEY, passphrase: "my private vault phrase" });
+  assert.match(done.message!, /Notion is connected: IMPEX read from its API with your key/);
+  assert.equal(api.calls.at(-1)!.url, "https://api.notion.com/v1/users/me");
+  assert.equal(app.connections.get("notion")?.route, "api");
+  assert.ok(app.tools.get("notion__read") && app.tools.get("notion__write"));
+  assert.doesNotMatch(fs.readFileSync(path.join(dataDir, "connections.json"), "utf8"), new RegExp(KEY));
+  const again = await connect.run({ name: "notion" }, { signal, now: Date.now, fetch: api.fetch } as never);
+  assert.match(typeof again === "string" ? again : again.text, /Connected Notion through its API/);
+});
+
+test("sync of connections.json: newer copy per name wins, tombstones included; a copy that still holds sign-ins is not synced", async () => {
+  const { mergeDocs, skipReason } = await import("../../src/cli/sync.ts");
+  const local = { version: 1, connections: [{ name: "notion", url: "https://api.notion.com", updatedAt: "2026-12-01T10:00:00.000Z" }] };
+  const remote = { version: 1, connections: [{ name: "notion", removed: true, updatedAt: "2026-12-02T10:00:00.000Z" }, { name: "shop", url: "https://shop.example.com", browser: true, updatedAt: "2026-12-01T09:00:00.000Z" }] };
+  const merged = mergeDocs(local, remote, "connections", "name") as { connections: Array<{ name: string; removed?: boolean }> };
+  assert.deepEqual(merged.connections.map((c) => `${c.name}${c.removed ? ":removed" : ""}`).sort(), ["notion:removed", "shop"]);
+  assert.equal(skipReason("connections.json", local, remote), undefined);
+  const old = { connections: [{ name: "linear", url: "https://mcp.linear.app/mcp", auth: { tokens: { refreshToken: "r" } } }] };
+  assert.match(skipReason("connections.json", local, old)!, /older IMPEX still holds sign-ins/);
+  assert.equal(skipReason("memory.json", old, old), undefined);
+});

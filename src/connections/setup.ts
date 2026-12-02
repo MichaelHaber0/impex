@@ -5,6 +5,7 @@ import { buildAuthUrl, exchangeGrant, pkce } from "../email/oauth.ts";
 import type { SecretVault } from "../secrets/vault.ts";
 import { findInCatalog } from "./catalog.ts";
 import { apiMethod } from "./api.ts";
+import { findApi, type ApiEntry } from "./apis.ts";
 import { publicConnectorUrl, type ConnectorChoice } from "./discover.ts";
 import { slug, type ConnectionSpec, type ConnectionView, type Connections } from "./manager.ts";
 
@@ -15,6 +16,8 @@ const GOOGLE_SECRET = "account.google";
 const TTL = 15 * 60_000;
 const MAX_PENDING = 64;
 const [gmailScope, driveReadScope, driveFileScope, calendarScope] = GMAIL_SCOPE.split(" ") as [string, string, string, string];
+/** The official API a setup draft is for (ADR-0092): only when connect_service chose the API route. */
+const apiOf = (spec: ConnectionSpec): ApiEntry | undefined => (spec.api ? findApi(spec.url ?? spec.name) ?? findApi(spec.name) : undefined);
 const grantSchema = z.object({ clientId: z.string(), clientSecret: z.string(), refreshToken: z.string(), scope: z.string() });
 
 export const setupInput = z.object({
@@ -165,14 +168,16 @@ export function createConnectionSetup(o: {
       }
       const google = isGoogle(spec.name) && !spec.url && !spec.websiteUrl && !spec.preferApi;
       const named = findInCatalog(spec.name);
-      const known = named?.keySetup && !spec.preferApi && !spec.websiteUrl ? named : findInCatalog(spec.url ?? spec.name);
+      const api = apiOf(spec);
+      if (api) spec = { ...spec, name: api.id, url: api.base, title: api.title, about: spec.about ?? api.about };
+      const known = api ? undefined : named?.keySetup && !spec.preferApi && !spec.websiteUrl ? named : findInCatalog(spec.url ?? spec.name);
       if (known?.keySetup && spec.url !== known.url) spec = { ...spec, url: known.url };
       const id = randomBytes(24).toString("base64url");
       for (const k of drafts.keys()) draftFor(k);
       if (drafts.size >= MAX_PENDING) throw new Error("Too many setup links are open. Wait for a link to expire and try again.");
       drafts.set(id, { spec, base: origin.origin, google, at: o.now() });
-      const c: ConnectionView = { name: google ? "google" : known?.id ?? slug(spec.name),
-        title: google ? GOOGLE_CONNECTOR.title : known?.title ?? spec.name, url: spec.url ?? known?.url ?? "",
+      const c: ConnectionView = { name: google ? "google" : api?.id ?? known?.id ?? slug(spec.name),
+        title: google ? GOOGLE_CONNECTOR.title : api?.title ?? known?.title ?? spec.name, url: spec.url ?? known?.url ?? "",
         about: google ? GOOGLE_CONNECTOR.about : spec.about ?? known?.about ?? "Hosted MCP connector",
         status: "sign_in", tools: 0, hidden: 0, signInUrl: `${origin.origin}/connect/setup?id=${id}`, addedAt: new Date(o.now()).toISOString() };
       if (google) googleLink = { id, view: c };
@@ -183,13 +188,15 @@ export function createConnectionSetup(o: {
       if (!d) return undefined;
       if (d.gmailAccount) return { google: true, gmailAccount: d.gmailAccount, title: `Gmail account ${d.gmailAccount}`, endpoint: "", apiMethod: undefined, suggestedEndpoint: undefined, choices: [], docs: [],
         websiteUrl: undefined, preferApi: undefined, browserAvailable: false, keySetup: undefined, reuseKey: false, vault: o.vault.state(), callback: "", configured: true };
-      const k = findInCatalog(d.spec.url ?? d.spec.name);
-      const existing = o.connections.get(k?.id ?? slug(d.spec.name));
-      const reuseKey = Boolean(existing?.usesKey && existing.url === (d.spec.url ?? k?.url));
-      return { google: d.google, title: d.google ? GOOGLE_CONNECTOR.title : k?.title ?? d.spec.name, endpoint: d.spec.url ?? k?.url ?? "",
+      const api = apiOf(d.spec);
+      const k = api ? undefined : findInCatalog(d.spec.url ?? d.spec.name);
+      const existing = o.connections.get(api?.id ?? k?.id ?? slug(d.spec.name));
+      const reuseKey = Boolean(existing?.usesKey && existing.url === (d.spec.url ?? k?.url) && existing.route === (api ? "api" : existing.route));
+      const keySetup = api ? { label: api.keyLabel, url: api.keyUrl, help: `${api.help} IMPEX checks the key with one harmless read before keeping it.` } : k?.keySetup;
+      return { google: d.google, title: d.google ? GOOGLE_CONNECTOR.title : api?.title ?? k?.title ?? d.spec.name, endpoint: d.spec.url ?? k?.url ?? "",
         apiMethod: d.spec.apiMethod, suggestedEndpoint: d.spec.suggestedEndpoint, choices: d.spec.choices ?? [], docs: d.spec.docs ?? [], websiteUrl: d.spec.websiteUrl,
         preferApi: d.spec.preferApi, browserAvailable: Boolean(o.openWebsite),
-        keySetup: k?.keySetup, reuseKey, vault: o.vault.state(), callback: `${d.base}${GOOGLE_CALLBACK}`, configured: Boolean(o.googleConfig) };
+        keySetup, reuseKey, vault: o.vault.state(), callback: `${d.base}${GOOGLE_CALLBACK}`, configured: Boolean(o.googleConfig) };
     },
     async submit(input: z.infer<typeof setupInput>): Promise<{ message?: string; url?: string }> {
       const d = draftFor(input.id);
@@ -227,6 +234,28 @@ export function createConnectionSetup(o: {
           await o.openWebsite(input.browserUrl);
           drafts.delete(input.id);
           return { url: "/?open=browser" };
+        }
+        const api = apiOf(d.spec);
+        if (api) {
+          if (input.apiMethod || input.choice !== undefined || input.endpoint && input.endpoint !== api.base) throw new Error(`Use ${api.title}'s official API address.`);
+          unlock(input.passphrase);
+          const existing = o.connections.get(api.id);
+          let connection: ConnectionView;
+          if (input.key) {
+            const key = input.key.replace(/^Bearer\s+/i, "").trim();
+            if (!key || /\s/.test(key)) throw new Error(`Enter your ${api.keyLabel}.`);
+            connection = await o.connections.add({
+              name: api.id, title: api.title, url: api.base, about: d.spec.about ?? api.about, keywords: api.keywords,
+              api: { probe: api.probe, docs: api.docs, ...(api.headers ? { headers: api.headers } : {}), ...(api.money ? { money: true } : {}) },
+              credential: { header: api.header, value: `${api.prefix ?? ""}${key}` },
+            });
+          } else if (input.reuseKey && existing?.usesKey && existing.route === "api" && existing.url === api.base) {
+            connection = await o.connections.reconnect(api.id);
+          } else throw new Error(`Enter your ${api.keyLabel}.`);
+          if (connection.status === "error") throw new Error(connection.error ?? `Could not check ${api.title}.`);
+          drafts.delete(input.id);
+          return { message: connection.verified ? `${api.title} is connected: IMPEX read from its API with your key. You can return to IMPEX.`
+            : `${api.title} is set up. Its key was not refused; it is proven by the first request that succeeds.` };
         }
         const provider = findInCatalog(d.spec.url ?? d.spec.name);
         if (provider?.keySetup) {
