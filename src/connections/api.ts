@@ -75,3 +75,142 @@ export function apiTool(o: {
     },
   };
 }
+
+// ---------- an API reached by its base address (ADR-0092): every documented endpoint under it, not one fixed call ----------
+
+/** What an API connection keeps besides its base address and its key (nothing here is secret). */
+export const apiBase = z.object({
+  /** Fixed headers the API wants on every request (a version, an Accept type). */
+  headers: z.record(z.string().regex(/^[a-z][a-z0-9-]{0,79}$/), z.string().regex(/^[\x20-\x7e]{1,200}$/)).optional(),
+  /** A read under the base that needs the key and changes nothing: proves the key works. */
+  probe: z.string().regex(/^\/[\x21-\x7e]{0,300}$/).optional(),
+  docs: z.string().url().max(300).optional(),
+  /** The API can move or spend money: a request that is not a read always asks first. */
+  money: z.boolean().optional(),
+}).strict();
+export type ApiBase = z.infer<typeof apiBase>;
+
+/**
+ * The address of one request: `path` under `base`, never anywhere else. A path that climbs out ("/../x"), names
+ * another host ("//evil.example", "https://...") or carries its own query or fragment is refused; the query comes
+ * as separate values.
+ */
+export function joinApiUrl(base: string, path: string, query?: Record<string, string>): URL {
+  if (!isPublicApiUrl(base)) throw new Error("The connection endpoint must be a public HTTPS URL.");
+  const root = new URL(base);
+  if (typeof path !== "string" || !path.startsWith("/") || path.startsWith("//") || /[\\?#\s]/.test(path) || path.length > 2000) {
+    throw new Error('Give the path under the API\'s base address, starting with "/", and the query as separate values.');
+  }
+  const rootPath = root.pathname.replace(/\/+$/, "");
+  const url = new URL(root.origin + rootPath + path);
+  if (url.origin !== root.origin || url.username || url.password || !(url.pathname === rootPath || url.pathname.startsWith(`${rootPath}/`))) {
+    throw new Error("That path leaves this API's base address, so it was not requested.");
+  }
+  for (const [name, value] of Object.entries(query ?? {})) url.searchParams.set(name, value);
+  if (url.href.length > 8192) throw new Error("The API request URL is too long.");
+  return url;
+}
+
+interface BaseOptions {
+  name: string; title: string; base: string; api: ApiBase;
+  credential?: () => { header: string; value: string };
+  onStatus?: (status: number) => void;
+  fetch?: typeof globalThis.fetch;
+}
+
+async function send(o: BaseOptions, method: ApiMethod, url: URL, json: string | undefined, signal: AbortSignal, ambient: typeof globalThis.fetch): Promise<Response> {
+  const credential = o.credential?.();
+  const init = {
+    method,
+    headers: { accept: "application/json, text/plain", ...(o.api.headers ?? {}), ...(json ? { "content-type": "application/json" } : {}),
+      ...(credential ? { [credential.header]: credential.value } : {}) },
+    ...(json ? { body: json } : {}),
+  };
+  const request = o.fetch ?? ambient;
+  // A redirect is an error: the key is sent to the base address only.
+  return request === globalThis.fetch ? await fetchPublic(url, signal, init) : await request(url, { ...init, signal, redirect: "error" });
+}
+
+function scrub(text: string, value: string | undefined): string {
+  if (!value) return text;
+  const token = value.replace(/^\S+\s+(?=\S)/, ""); // the key without "Bearer " or another scheme word
+  return text.split(value).join("[REDACTED]").split(token).join("[REDACTED]");
+}
+
+export type ProbeResult = { ok: true; status: number } | { ok: false; status?: number; reason: "rejected" | "denied" | "missing" | "unreachable" | "failed" };
+
+/** One harmless read with the key. `rejected`: the API says the key is wrong (401); `denied`: the key lacks the right (403). */
+export async function probeApi(o: BaseOptions, signal: AbortSignal, ambient: typeof globalThis.fetch = globalThis.fetch): Promise<ProbeResult> {
+  if (!o.api.probe) return { ok: false, reason: "missing" };
+  let res: Response;
+  try {
+    const [path, search] = o.api.probe.split("?") as [string, string | undefined];
+    res = await send(o, "GET", joinApiUrl(o.base, path, search ? Object.fromEntries(new URLSearchParams(search)) : undefined), undefined, signal, ambient);
+  } catch {
+    return { ok: false, reason: "unreachable" };
+  }
+  await res.body?.cancel().catch(() => {});
+  if (res.ok) return { ok: true, status: res.status };
+  return { ok: false, status: res.status, reason: res.status === 401 ? "rejected" : res.status === 403 ? "denied" : res.status === 404 ? "missing" : "failed" };
+}
+
+const readInput = z.object({
+  path: z.string().min(1).max(2000).describe('The endpoint under the base address, starting with "/", e.g. "/v1/customers".'),
+  query: z.record(z.string().min(1).max(100), z.string().max(2000)).optional().describe("Query parameters, as documented for the endpoint."),
+}).strict();
+const writeInput = readInput.extend({
+  method: z.enum(["POST", "PUT", "PATCH", "DELETE"]),
+  body: z.record(z.string(), z.json()).optional().describe("The JSON body, as documented for the endpoint."),
+}).strict();
+
+/**
+ * The two tools of an API connection: `<name>__read` (GET, read-only) and `<name>__write` (everything that changes
+ * something: consequential, never replayed). Both stay under the base address; the key never appears in a result.
+ */
+export function apiBaseTools(o: BaseOptions): [Tool<z.infer<typeof readInput>>, Tool<z.infer<typeof writeInput>>] {
+  const docs = o.api.docs ? ` Endpoints are documented at ${o.api.docs}.` : "";
+  async function run(method: ApiMethod, input: { path: string; query?: Record<string, string> | undefined; body?: Record<string, unknown> | undefined }, ctx: { signal: AbortSignal; fetch: typeof globalThis.fetch }): Promise<string> {
+    const url = joinApiUrl(o.base, input.path, input.query);
+    const json = input.body ? JSON.stringify(input.body) : undefined;
+    if (json && Buffer.byteLength(json) > 64_000) throw new Error("The API request body exceeds 64 KB.");
+    const value = o.credential?.().value;
+    let res: Response;
+    try {
+      res = await send(o, method, url, json, AbortSignal.any([ctx.signal, AbortSignal.timeout(30_000)]), ctx.fetch);
+    } catch {
+      throw new Error(`${o.title} could not be reached. Check the connection under Connectors.`);
+    }
+    o.onStatus?.(res.status);
+    let response: Awaited<ReturnType<typeof readCapped>>;
+    try {
+      response = res.body ? await readCapped(res, MAX_RESPONSE_BYTES) : { text: "", cut: false };
+    } catch {
+      throw new Error(`${o.title} stopped sending its response.`);
+    }
+    const text = `HTTP ${res.status}${response.text ? `\n${scrub(response.text, value)}` : ""}${response.cut ? "\n[Response truncated]" : ""}`;
+    // The API's own error text is what tells the model which field was wrong: it is kept, scrubbed.
+    if (!res.ok) throw new Error(`${o.title} answered ${text.slice(0, 2000)}`);
+    return text;
+  }
+  const read: Tool<z.infer<typeof readInput>> = {
+    name: `${o.name}__read`,
+    group: o.name,
+    description: `Read from ${o.title}'s API: a GET request under ${o.base}.${docs}`,
+    risk: "read_only",
+    untrustedOutput: true,
+    input: readInput,
+    run: (input, ctx) => run("GET", input, ctx),
+  };
+  const write: Tool<z.infer<typeof writeInput>> = {
+    name: `${o.name}__write`,
+    group: o.name,
+    description: `Change something through ${o.title}'s API: POST, PUT, PATCH or DELETE under ${o.base}.${docs}${o.api.money ? " This service can move or spend money: every call asks Michael first." : ""}`,
+    risk: "consequential",
+    noReplay: true,
+    untrustedOutput: true,
+    ...(o.api.money ? { mustAsk: (input: z.infer<typeof writeInput>) => `${o.title} can move or spend money, so ${input.method} ${input.path} needs Michael's yes.` } : {}),
+    input: writeInput,
+    run: (input, ctx) => run(input.method, input, ctx),
+  };
+  return [read, write];
+}

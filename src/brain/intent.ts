@@ -35,6 +35,12 @@ export function registerHint(group: string, words: string[]): void {
 // A group that cannot work without another: changing IMPEX's own code needs the coding tools.
 const NEEDS: Record<string, string[]> = { self: ["code"] };
 
+/** Groups a run-time group cannot work without (a website connection is worked on with the browser tools). */
+export function registerNeeds(group: string, needs: string[]): void {
+  if (group === "self") return; // the built-in pairs stay as they are
+  NEEDS[group] = needs.filter((n) => n !== group);
+}
+
 /** The groups whose tools this request will clearly need. Unknown groups (any MCP server) match by their own name. */
 export function groupsFor(text: string, groups: ToolGroup[]): string[] {
   const t = text.slice(0, 2000);
