@@ -198,14 +198,20 @@ function showPrompt(p) {
   const wrap = document.createElement("div");
   wrap.className = "pop";
   wrap.dataset.id = p.id;
-  wrap.innerHTML = `<form class="pop-card"><div class="pop-title">IMPEX needs you</div><p class="pop-q"></p>${p.kind === "text" ? '<input class="pop-in" autocomplete="off">' : ""}<div class="pop-row"><button type="button" class="pop-skip">Not now</button><button type="submit" class="pop-ok">${p.kind === "text" ? "Send" : "Done"}</button></div></form>`;
+  wrap.innerHTML = `<form class="pop-card"><div class="pop-title">IMPEX needs you</div><p class="pop-q"></p>${p.kind === "text" ? '<input class="pop-in" autocomplete="off">' : ""}<div class="pop-row"><button type="button" class="pop-skip">Not now</button>${p.kind === "done" ? '<button type="button" class="pop-skip pop-browser">Show browser</button>' : ""}<button type="submit" class="pop-ok">${p.kind === "text" ? "Send" : "Done"}</button></div></form>`;
   wrap.querySelector(".pop-q").textContent = p.question;
   const input = wrap.querySelector(".pop-in");
   if (input && p.placeholder) input.placeholder = p.placeholder;
   const reply = async (answer) => { wrap.remove(); try { await api("/v1/prompts", { id: p.id, answer }); } catch { /* gone */ } };
   wrap.querySelector("form").onsubmit = (e) => { e.preventDefault(); reply(input ? input.value.trim() : "done"); };
   wrap.querySelector(".pop-skip").onclick = () => reply(input ? "(Michael chose not to answer now)" : "(Michael could not do it now)");
+  // "Sign in on my browser, then press Done": IMPEX's Chrome window sits off-screen on purpose, so its page is shown
+  // here, in the Browser panel. Open it with the pop-up, or nobody can see where to sign in.
+  const showBrowser = () => { if ($("browser")?.hidden) $("browser-btn")?.click(); };
+  const browserBtn = wrap.querySelector(".pop-browser");
+  if (browserBtn) browserBtn.onclick = showBrowser;
   document.body.appendChild(wrap);
+  if (p.kind === "done") showBrowser();
   if (input) setTimeout(() => input.focus(), 50);
   if (document.hidden) notifyLocal("IMPEX needs you", p.question);
 }
