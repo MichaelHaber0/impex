@@ -25,6 +25,14 @@ Format:
 - Not verified: on the live server (not deployed); Chrome under the new fence on the server (the server has no Chrome).
 - Open: egress allowlist for fenced children (deploy change), `baseEnv()` for Chrome, see the report's "Open".
 
+## 2026-12-02: Code Review Rules for Codex's automatic review; Windows browser path fix (Claude Code, branch claude/project-thread-efrkbu, PR #14)
+- Changed: `AGENTS.md` "Code Review Rules" (what Codex's automatic PR review flags as P0/P1; file stays under 6000
+  characters for IMPEX's project-instructions reader). `src/browser/internal.ts` `useInternalBrowser` recognises a
+  Windows (backslash) path to a local `@playwright/mcp` copy.
+- Verified: new assertion in `internal-browser.test.ts` failed without the fix, passes with it; GitHub check green.
+- Open: owner turns on Automatic review at chatgpt.com/settings/code-review. PR #12's server deploy goes out together
+  with PR #16 (one combined deploy).
+
 ## 2026-12-02: Business playbooks, ADR-0101 (Claude Code, branch claude/project-thread-vlyisk, PR #16)
 - Changed: `src/playbooks/` (8 playbooks as built-in skills, calculators `receivables_aging`, `compare_periods`,
   `plan_dates`, drafts-first hold composed into the app's gate), `data_table` `categorize` step, `data` intent words,
