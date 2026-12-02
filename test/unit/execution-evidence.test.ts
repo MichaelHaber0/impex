@@ -1,0 +1,205 @@
+// ADR-0094: what happened when a tool ran is decided by code, and the answer says what did not happen.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { z } from "zod";
+import type { StepRecord } from "../../src/brain/agent.ts";
+import { evidenceNote, taskEvidence, unsettledActions } from "../../src/brain/evidence.ts";
+import { beginOpenTask, describeInterrupted, recoverInterrupted } from "../../src/brain/open-tasks.ts";
+import { createMemoryStore, supersedes } from "../../src/memory/store.ts";
+import { BREAK_AFTER, BREAK_FOR_MS, classifyError, createBreaker, serviceOf } from "../../src/tools/outcome.ts";
+import { createToolRegistry, type Tool, type ToolContext } from "../../src/tools/registry.ts";
+import { containsCredential } from "../../src/shared/logger.ts";
+
+const ctx = (): ToolContext => ({ signal: new AbortController().signal, now: Date.now, fetch: globalThis.fetch });
+const call = (name: string, input: unknown = {}) => ({ id: `c_${name}`, name, input });
+const step = (s: Partial<StepRecord> & { tool: string }): StepRecord => ({ input: {}, ok: true, output: "", latencyMs: 0, risk: "consequential", ...s });
+
+test("errors are classified by what they say about the request, not by who threw them", () => {
+  assert.equal(classifyError("fetch failed: ECONNREFUSED"), "transient");
+  assert.equal(classifyError("HTTP 503 Service Unavailable"), "transient");
+  assert.equal(classifyError("HTTP 429 Too Many Requests"), "transient");
+  assert.equal(classifyError("socket hang up"), "ambiguous");
+  assert.equal(classifyError("HTTP 504 Gateway Timeout"), "ambiguous");
+  assert.equal(classifyError("HTTP 401 Unauthorized"), "auth");
+  assert.equal(classifyError("invalid_grant: token has expired"), "auth");
+  assert.equal(classifyError("HTTP 422 Unprocessable Entity"), "invalid");
+  assert.equal(classifyError("disk full"), "permanent");
+  assert.equal(serviceOf("crm__create_contact"), "crm");
+  assert.equal(serviceOf("web_search"), "web_search");
+});
+
+test("a read-only call that fails with a temporary error is made again, at most twice", async () => {
+  let tries = 0;
+  const lookup: Tool<{ sku: string }> = {
+    name: "lookup", description: "x", risk: "read_only", input: z.object({ sku: z.string() }),
+    run: async () => { tries++; if (tries < 3) throw new Error("ECONNRESET"); return "42 units"; },
+  };
+  const r = await createToolRegistry([lookup]).execute(call("lookup", { sku: "A" }), ctx());
+  assert.deepEqual([r.isError, r.text, tries], [false, "42 units", 3]);
+
+  let failures = 0;
+  const down: Tool<Record<string, never>> = { name: "down", description: "x", risk: "read_only", input: z.object({}), run: async () => { failures++; throw new Error("HTTP 503"); } };
+  const d = await createToolRegistry([down]).execute(call("down"), ctx());
+  assert.equal(d.isError, true);
+  assert.equal(failures, 3, "the first try and two more");
+  assert.match(d.text, /tried 3 times/);
+});
+
+test("an action is never repeated by the runtime, and a lost answer makes its outcome unknown", async () => {
+  let runs = 0;
+  const refund: Tool<Record<string, never>> = { name: "refund", description: "x", risk: "consequential", input: z.object({}), run: async () => { runs++; throw new Error("socket hang up"); } };
+  const r = await createToolRegistry([refund]).execute(call("refund"), ctx());
+  assert.equal(runs, 1);
+  assert.deepEqual([r.isError, r.unknown, r.errorClass], [true, true, "ambiguous"]);
+  assert.match(r.text, /Outcome unknown/);
+  // A clear refusal before the request was taken did nothing: not unknown.
+  const busy: Tool<Record<string, never>> = { name: "busy", description: "x", risk: "consequential", input: z.object({}), run: async () => { throw new Error("HTTP 503 Service Unavailable"); } };
+  const b = await createToolRegistry([busy]).execute(call("busy"), ctx());
+  assert.equal(b.unknown, undefined);
+});
+
+test("a call that never returns is abandoned at its time limit and its signal is aborted", async () => {
+  let aborted = false;
+  const hung: Tool<Record<string, never>> = {
+    name: "hung", description: "x", risk: "read_only", timeoutMs: 50, input: z.object({}),
+    run: (_i, c) => new Promise<string>((_, reject) => c.signal.addEventListener("abort", () => { aborted = true; reject(new Error("aborted")); })),
+  };
+  const t0 = Date.now();
+  const r = await createToolRegistry([hung]).execute(call("hung"), ctx());
+  assert.equal(r.isError, true);
+  assert.match(r.text, /timed out/);
+  assert.ok(Date.now() - t0 < 2000, "not retried after a timeout");
+  await new Promise((resolve) => setImmediate(resolve)); // the tool's signal is aborted right after the timeout settles
+  assert.equal(aborted, true);
+});
+
+test("a service that keeps failing is left alone for a while, then tried once more", () => {
+  let t = 0;
+  const breaker = createBreaker(() => t);
+  for (let i = 0; i < BREAK_AFTER; i++) {
+    assert.equal(breaker.open("crm"), undefined);
+    breaker.failed("crm", "HTTP 503");
+  }
+  assert.match(breaker.open("crm") ?? "", /left alone/);
+  assert.equal(breaker.open("other"), undefined, "per service");
+  t += BREAK_FOR_MS + 1;
+  assert.equal(breaker.open("crm"), undefined, "half-open: one trial");
+  breaker.failed("crm", "HTTP 503");
+  assert.match(breaker.open("crm") ?? "", /left alone/, "the trial failed: closed again");
+  t += BREAK_FOR_MS + 1;
+  assert.equal(breaker.open("crm"), undefined);
+  breaker.succeeded("crm");
+  assert.equal(breaker.open("crm"), undefined);
+});
+
+test("in a registry, calls to a broken service stop after the breaker opens", async () => {
+  let hits = 0;
+  const search: Tool<{ q: string }> = { name: "crm__search", description: "x", risk: "read_only", input: z.object({ q: z.string() }), run: async () => { hits++; throw new Error("HTTP 503"); } };
+  const registry = createToolRegistry([search]);
+  for (const q of ["a", "b", "c", "d"]) await registry.execute(call("crm__search", { q }), ctx());
+  assert.equal(hits, BREAK_AFTER);
+});
+
+test("unsettled actions: failed, refused and unknown, unless a later success settles them; reads never count", () => {
+  const steps = [
+    step({ tool: "read_file", ok: false, risk: "read_only", output: "Tool read_file failed: ENOENT" }),
+    step({ tool: "invoice", ok: false, output: "Tool invoice failed: HTTP 502 Bad Gateway\n[Outcome unknown: ...]", unknown: true }),
+    step({ tool: "draft", input: { amount: "x" }, ok: false, output: "Invalid input for draft: amount" }),
+    step({ tool: "draft", input: { amount: 40 }, ok: true }),
+    step({ tool: "mailer", ok: false, denied: true, output: "Denied: sending needs approval. No approval channel is available here." }),
+    step({ tool: "crm__create", ok: false, output: "Tool crm__create failed: HTTP 500 Internal Server Error" }),
+  ];
+  assert.deepEqual(unsettledActions(steps).map((u) => [u.tool, u.state]), [["invoice", "unknown"], ["mailer", "refused"], ["crm__create", "failed"]]);
+  const note = evidenceNote(taskEvidence(steps));
+  assert.match(note, /invoice: outcome unknown \(HTTP 502 Bad Gateway\)/);
+  assert.match(note, /mailer was not run: sending needs approval/);
+  assert.match(note, /crm__create failed: HTTP 500/);
+  assert.equal(evidenceNote(taskEvidence([step({ tool: "send", ok: true })])), "");
+});
+
+test("code that changed is not done until a check passed after the last change", () => {
+  const edit = step({ tool: "edit_code", risk: "reversible" });
+  const passed = step({ tool: "run_checks", risk: "read_only", output: "PASSED: node --test" });
+  const failed = step({ tool: "run_checks", risk: "read_only", ok: false, output: "FAILED (exit code 1): node --test" });
+  assert.equal(taskEvidence([edit, passed]).ok, true);
+  assert.match(taskEvidence([edit]).unverifiedCode ?? "", /no test or typecheck ran/);
+  assert.match(taskEvidence([edit, failed]).unverifiedCode ?? "", /failed/);
+  assert.equal(taskEvidence([passed, edit]).ok, false, "a check before the change proves nothing");
+});
+
+test("credentials never go into general memory", () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "impex-mem-")), "memory.json");
+  const store = createMemoryStore(file);
+  const key = ["sk", "live", "51Hq8ZzUnitOnlyNotARealKey0000"].join("_");
+  assert.throws(() => store.add(`Michael's payment API key is ${key}`, "fact"), /credential/);
+  assert.throws(() => store.add("The router password is Tr0ub4dor&3", "fact"), /credential/);
+  assert.throws(() => store.add("The CRM api key: 9f8e7d6c5b4a39281706f5e4d3c2b1a0", "fact"), /credential/);
+  assert.equal(store.list().length, 0);
+  assert.equal(fs.existsSync(file) ? fs.readFileSync(file, "utf8").includes(key) : false, false);
+  // Ordinary notes about keys and passwords are fine.
+  assert.equal(containsCredential("Michael keeps his API keys in the vault"), false);
+  assert.equal(containsCredential("The password is required at sign-in"), false);
+  assert.doesNotThrow(() => store.add("Michael's Groq key is on the Models page", "fact"));
+});
+
+test("a fact told again with a new value retires the old note; two different facts both stay", () => {
+  assert.equal(supersedes("Michael's office is in Austin.", "Michael's office is in Boston."), true);
+  assert.equal(supersedes("Michael's favourite colour is green", "Michael's favourite colour is blue"), true);
+  assert.equal(supersedes("Michael's wife is a lawyer", "Michael's wife is a teacher"), true);
+  assert.equal(supersedes("Michael's daughter is 7", "Michael's daughter is Anna"), false, "a number and a name are two facts");
+  assert.equal(supersedes("Michael's wife is Sarah", "Michael's wife is a doctor"), false);
+  assert.equal(supersedes("Michael likes coffee", "Michael likes tea"), false, "likes can hold several values");
+  assert.equal(supersedes("Michael's office is in Austin", "Michael's car is in Austin"), false);
+
+  const store = createMemoryStore(path.join(fs.mkdtempSync(path.join(os.tmpdir(), "impex-mem-")), "memory.json"));
+  const boston = store.add("Michael's office is in Boston.", "fact").item;
+  const austin = store.add("Michael's office is in Austin.", "fact");
+  assert.deepEqual(austin.replaced.map((m) => m.id), [boston.id]);
+  assert.equal(store.get(boston.id)?.supersededBy, austin.item.id, "kept for the record");
+  assert.doesNotMatch(store.promptBlock(10), /Boston/);
+  assert.match(store.promptBlock(10), /Austin/);
+  assert.doesNotMatch(store.relevantBlock("where is my office", 1), /Boston/);
+  assert.deepEqual(store.search("office", 5).map((m) => m.id), [austin.item.id]);
+  // Saying the old one again makes it current again.
+  const back = store.add("Michael's office is in Boston.", "fact");
+  assert.equal(back.created, true);
+  assert.match(store.promptBlock(10), /Boston/);
+  assert.doesNotMatch(store.promptBlock(10), /Austin/);
+  // Standing instructions are only replaced on purpose.
+  store.add("Michael's assistant is in charge of bookings", "instruction");
+  assert.deepEqual(store.add("Michael's assistant is in charge of travel", "instruction").replaced, []);
+});
+
+test("per-use paid services stay off at a $0 budget unless Michael names them", async () => {
+  const { loadConfig } = await import("../../src/config/index.ts");
+  const twilio = { GROQ_API_KEY: "gsk_x", TWILIO_ACCOUNT_SID: "AC" + "0".repeat(32), TWILIO_AUTH_TOKEN: "t", TWILIO_FROM: "+15550001111", IMPEX_SMS_TO: "+15550002222", ELEVENLABS_API_KEY: "el_unit_only" };
+  const off = loadConfig(twilio);
+  assert.deepEqual(off.paidServices, []);
+  assert.match(off.warnings.join(" "), /SMS is off: Twilio bills per message/);
+  assert.match(off.warnings.join(" "), /ElevenLabs voice is off/);
+  const on = loadConfig({ ...twilio, IMPEX_PAID_SERVICES: "sms, ElevenLabs, stripe" });
+  assert.deepEqual(on.paidServices, ["sms", "elevenlabs"], "only known services; anything else is ignored");
+  assert.doesNotMatch(on.warnings.join(" "), /is off/);
+  assert.doesNotMatch(loadConfig({ ...twilio, IMPEX_DAILY_BUDGET_USD: "1" }).warnings.join(" "), /is off/);
+});
+
+test("an action running when IMPEX stopped is reported as outcome unknown at the next start", () => {
+  const tasksFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "impex-open-")), "tasks.jsonl");
+  const journal = path.join(path.dirname(tasksFile), "tasks-open.jsonl");
+  fs.writeFileSync(journal, [
+    { t: "start", id: "t1", sessionId: "s", objective: "pay ACME", startedAt: "2026-12-02T10:00:00.000Z", pid: 1 },
+    { t: "step", id: "t1", tool: "lookup", ok: true },
+    { t: "inflight", id: "t1", tool: "transfer_funds" },
+  ].map((l) => JSON.stringify(l)).join("\n") + "\n");
+  const cut = recoverInterrupted(tasksFile);
+  assert.deepEqual(cut[0]!.steps.map((s) => [s.tool, s.ok, Boolean(s.unknown)]), [["lookup", true, false], ["transfer_funds", false, true]]);
+  assert.match(describeInterrupted(cut, () => true), /transfer_funds was running when IMPEX stopped: its outcome is unknown/);
+  // An action that returned before the stop is not in flight.
+  const live = beginOpenTask(tasksFile, { id: "t2", sessionId: "s", objective: "x", startedAt: new Date().toISOString() });
+  live.inflight("send");
+  live.step({ tool: "send", ok: true });
+  live.end();
+});
