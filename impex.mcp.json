@@ -26,6 +26,7 @@
         "browser_mouse_move_xy",
         "browser_close"
       ],
+      "uiControl": true,
       "deferred": "full control of your own Chrome (Michael watches it live): pages, screenshots, click by element or position, type, forms, uploads, dialogs, tabs, JavaScript, PDFs, sign-ins",
       "trustedHosts": [
         "accounts.google.com",

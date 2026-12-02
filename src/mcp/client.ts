@@ -24,6 +24,8 @@ export interface McpServerConfig {
    * hosts does not taint the task. For a browser server: the sign-in and key pages of services Michael uses.
    */
   trustedHosts?: string[];
+  /** The server drives a UI: see `uiControl` in config.ts. */
+  uiControl?: boolean;
   /** ${VAR}s in env that were not set; the server is not started. */
   missingEnv?: string[];
 }
