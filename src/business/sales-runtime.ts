@@ -8,6 +8,7 @@ import { braveDiscovery } from "./sales-discovery.ts";
 import { isSalesSendDay, loadSalesSettings } from "./sales.ts";
 import { SalesLedger } from "./sales-ledger.ts";
 import { emailKey } from "./sales-qualification.ts";
+import { heldInBackground } from "../directives/store.ts";
 import { createSalesOperations, type OperationsConfig } from "./sales-operations.ts";
 
 const http = z.url({ protocol: /^https$/ }).refine((value) => {
@@ -104,7 +105,7 @@ export function salesOpsStatus(dataDir: string) {
   } finally { db.close(); }
 }
 
-type WorkerApp = Pick<App, "config" | "vault" | "logger"> & Partial<Pick<App, "mailAccounts">>;
+type WorkerApp = Pick<App, "config" | "vault" | "logger"> & Partial<Pick<App, "mailAccounts" | "gate">>;
 const secret = (app: WorkerApp, env: string, vault: string, saved?: () => string | undefined) => () => {
   const value = process.env[env]?.trim() || (app.vault.state() === "unlocked" ? app.vault.get(vault) : undefined) || saved?.();
   if (!value) throw new Error("Missing sales credential " + env);
@@ -140,6 +141,11 @@ export function startSalesOperations(app: WorkerApp, settings: SalesOpsSettings)
     read: (...args) => gmailClient().read(...args), send: (...args) => gmailClient().send(...args),
   } : undefined;
   const service = createSalesOperations(db, config, {
+    // Michael's standing rules and the business policy engine (ADR-0090, ADR-0091) hold answering and campaigns;
+    // reading opt-outs and pausing a campaign go on.
+    held: (what) => Boolean(heldInBackground(app.gate, what === "answer"
+      ? { tool: "saunders_answer", input: {}, risk: "consequential", kind: "email", business: "saunders" }
+      : { tool: "saunders_campaign", input: {}, risk: "consequential", kind: "bulk_email", business: "saunders" })),
     ...(settings.discovery ? { discovery: braveDiscovery(secret(app, "BRAVE_SEARCH_API_KEY", "brave-search-api-key")) } : {}),
     ...(settings.brevo ? { marketing: brevoMarketing(secret(app, "BREVO_API_KEY", "sales-brevo-api-key", () => loadSalesSettings(app.config.dataDir).brevoKey), (email) => db.blocked(emailKey(email))) } : {}),
     ...(settings.brevo?.consentUrl ? { consent: consentGateway(settings.brevo.consentUrl, secret(app, "IMPEX_SALES_CONSENT_TOKEN", "sales-consent-token")) } : {}),

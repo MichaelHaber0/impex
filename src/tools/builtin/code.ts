@@ -60,6 +60,18 @@ export function isOwnState(selfRoot: string | undefined, p: string): boolean {
   return STATE_DIRS.has(first) || /^\.env(\.|$)/.test(path.basename(p).toLowerCase()) && path.basename(p).toLowerCase() !== ".env.example" || first === "package-lock.json";
 }
 
+/**
+ * The controls that hold IMPEX to Michael's rules (ADR-0091): the governor, his standing rules, and the business
+ * policy engine, constitution, budget, stop and registry. IMPEX's own code tools never rewrite them: a change to
+ * what limits IMPEX is Michael's to make.
+ */
+export function isProtectedControl(selfRoot: string | undefined, p: string): boolean {
+  if (!selfRoot) return false;
+  const rel = path.relative(path.resolve(selfRoot), path.resolve(p)).split(path.sep).join("/").toLowerCase();
+  if (!rel || rel.startsWith("..")) return false;
+  return rel === "src/governor.ts" || rel.startsWith("src/directives/") || /^src\/business-os\/(?:policy|constitution|budget|stop|registry)\.ts$/.test(rel);
+}
+
 const SKIP_DIRS = new Set([".git", "node_modules", "dist", "build", "out", ".next", ".nuxt", ".venv", "venv", "__pycache__", "target", "obj", ".idea", ".vscode", "coverage", ".cache", "vendor", ".gradle", ".pytest_cache", ".mypy_cache"]);
 const BINARY = /\.(png|jpe?g|gif|webp|ico|bmp|pdf|zip|gz|tgz|7z|rar|exe|dll|so|dylib|bin|class|jar|woff2?|ttf|otf|eot|mp[34]|wav|ogg|mov|avi|sqlite|db|lock|map|min\.js|min\.css|pyc|o|a|lib|pdb)$/i;
 const MAX_FILE = 1_500_000;
@@ -317,6 +329,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
   const ownFolder = (dir: string) => Boolean(opts.selfRoot) && (path.resolve(dir) === path.resolve(opts.selfRoot!) || own(path.join(dir, "x")));
   const guardWrite = (file: string) => {
     if (isOwnState(opts.selfRoot, file)) throw new Error("That is IMPEX's own state or secrets (data/, .env, .git, node_modules, the lock file): the code tools never change it. Settings are Michael's to change in the window.");
+    if (isProtectedControl(opts.selfRoot, file)) throw new Error("That file is one of the controls that hold IMPEX to Michael's rules (the governor, his standing rules, the business policy engine, constitution, budget, stop or registry). IMPEX does not change them itself: tell Michael what you would change and why.");
     if (own(file)) opts.onBeforeWrite?.(file);
   };
 
