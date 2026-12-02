@@ -1,0 +1,90 @@
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { test } from "node:test";
+import { Accounts } from "../../src/public/accounts.ts";
+import { complexity, ModelGate, type Candidate, type ProviderPolicy } from "../../src/public/model-gate.ts";
+
+const allowed = (provider: string, requestsPerDay = 100, trains: boolean | "unknown" = false): ProviderPolicy =>
+  ({ provider, endUsers: "allowed", reviewedOn: "2026-12-02", trainsOnPrompts: trains, pool: { requestsPerDay, tokensPerDay: 1_000_000 } });
+const free = (provider: string, model: string, tier: Candidate["tier"] = "efficient"): Candidate => ({ provider, model, price: { input: 0, output: 0 }, tier, context: 32_000, tools: true });
+
+function gate(o: { policies?: ProviderPolicy[]; candidates?: Candidate[]; user?: { requestsPerDay: number; tokensPerDay: number }; off?: boolean; disabled?: string[] } = {}) {
+  const accounts = new Accounts(":memory:", randomBytes(32));
+  return new ModelGate({
+    accounts, policies: o.policies ?? [allowed("p1"), allowed("p2")],
+    candidates: o.candidates ?? [free("p1", "small"), free("p2", "big", "strong")],
+    user: o.user ?? { requestsPerDay: 50, tokensPerDay: 100_000 },
+    settings: () => ({ inferenceOff: Boolean(o.off), disabledProviders: new Set(o.disabled ?? []) }),
+  });
+}
+const ask = (text = "hi", account = "u1") => ({ account, text, estTokens: 500, needsTools: false, private: false });
+
+test("only priced-at-zero models of providers reviewed for end users are ever chosen", () => {
+  const g = gate({
+    policies: [allowed("free-ok"), { ...allowed("unreviewed"), endUsers: "unreviewed" }, { ...allowed("banned"), endUsers: "forbidden" }],
+    candidates: [
+      { ...free("free-ok", "paid"), price: { input: 0.1, output: 0 } },
+      { ...free("free-ok", "unknown-price"), price: undefined },
+      free("unreviewed", "m"), free("banned", "m"), free("nopolicy", "m"),
+    ],
+  });
+  const r = g.choose(ask());
+  assert.equal(r.ok, false);
+  assert.equal(!r.ok && r.reason, "no-free-model");
+  assert.deepEqual(g.eligible(), []);
+});
+
+test("hard requests go to strong models, simple ones to efficient", () => {
+  const g = gate();
+  const a = g.choose(ask("hello"));
+  const b = g.choose(ask("Please analyze and compare these two strategies step by step"));
+  assert.ok(a.ok && b.ok);
+  assert.equal(a.ok && a.candidate.model, "small");
+  assert.equal(b.ok && b.candidate.model, "big");
+  assert.equal(complexity("x".repeat(700)), "complex");
+});
+
+test("private requests skip providers that may train on or keep prompts", () => {
+  const g = gate({ policies: [allowed("p1", 100, "unknown"), allowed("p2", 100, false)] });
+  const r = g.choose({ ...ask("hello"), private: true });
+  assert.equal(r.ok && r.candidate.provider, "p2");
+});
+
+test("a provider account's pool is shared by all its models and falls over to the next provider", () => {
+  const g = gate({ policies: [allowed("p1", 3), allowed("p2", 1000)], candidates: [free("p1", "a"), free("p1", "b"), free("p2", "c")] });
+  const used = Array.from({ length: 5 }, (_, i) => g.choose(ask("hi", `u${i}`))).map((r) => r.ok && r.candidate.provider);
+  assert.deepEqual(used, ["p1", "p1", "p2", "p2", "p2"]); // 90% of 3 = 2 on p1, never 3+
+});
+
+test("user allowance: refused with a reset time, never charged when refused", () => {
+  const g = gate({ user: { requestsPerDay: 2, tokensPerDay: 100_000 } });
+  assert.ok(g.choose(ask()).ok);
+  assert.ok(g.choose(ask()).ok);
+  const r = g.choose(ask());
+  assert.equal(!r.ok && r.reason, "user-limit");
+  assert.ok(!r.ok && r.retryAt! > Date.now());
+  assert.ok(g.choose(ask("hi", "someone-else")).ok); // one heavy user does not block others
+});
+
+test("concurrent reservations never exceed a pool", async () => {
+  const g = gate({ policies: [allowed("p1", 11)], candidates: [free("p1", "a")], user: { requestsPerDay: 1000, tokensPerDay: 10_000_000 } });
+  const results = await Promise.all(Array.from({ length: 50 }, (_, i) => Promise.resolve().then(() => g.choose(ask("hi", `u${i % 7}`)))));
+  assert.equal(results.filter((r) => r.ok).length, 9);
+  assert.ok(results.filter((r) => !r.ok).every((r) => !r.ok && r.reason === "pool-limit"));
+});
+
+test("unused tokens are given back; operator switches and the circuit breaker stop providers", () => {
+  const g = gate({ user: { requestsPerDay: 100, tokensPerDay: 1000 } });
+  const r = g.choose({ ...ask(), estTokens: 900 });
+  assert.ok(r.ok);
+  r.ok && r.settle({ tokens: 100, ok: true });
+  assert.ok(g.choose({ ...ask(), estTokens: 800 }).ok); // 100 + 800 fits only because 800 came back
+  assert.equal((gate({ off: true }).choose(ask()) as { reason: string }).reason, "off");
+  const d = gate({ disabled: ["p1"] }).choose(ask());
+  assert.equal(d.ok && d.candidate.provider, "p2");
+  const g2 = gate();
+  for (let i = 0; i < 3; i++) g2.record("p1", false);
+  const c = g2.choose(ask());
+  assert.equal(c.ok && c.candidate.provider, "p2");
+  assert.equal(g2.health().find((h) => h.provider === "p1")!.open, true);
+});

@@ -101,15 +101,26 @@ export class Accounts {
   }
 
   /** Reserve every applicable quota, or reserve none. Buckets expire independently. */
-  take(limits: readonly { key: string; max: number; window: number }[], now: number): boolean {
+  take(limits: readonly { key: string; max: number; window: number; units?: number }[], now: number): boolean {
     return this.transaction(() => {
-      const buckets = limits.map(({ key, max, window }) => ({ id: `${key}:${Math.floor(now / window)}`, max, expires: (Math.floor(now / window) + 1) * window }));
+      const buckets = limits.map(({ key, max, window, units }) => ({ id: `${key}:${Math.floor(now / window)}`, max, units: Math.max(1, Math.ceil(units ?? 1)), expires: (Math.floor(now / window) + 1) * window }));
       const read = this.db.prepare("SELECT count FROM limits WHERE bucket = ?");
-      if (buckets.some(({ id, max }) => Number(read.get(id)?.count ?? 0) >= max)) return false;
-      const write = this.db.prepare("INSERT INTO limits VALUES (?, 1, ?) ON CONFLICT(bucket) DO UPDATE SET count = count + 1");
-      for (const { id, expires } of buckets) write.run(id, expires);
+      if (buckets.some(({ id, max, units }) => Number(read.get(id)?.count ?? 0) + units > max)) return false;
+      const write = this.db.prepare("INSERT INTO limits VALUES (?, ?, ?) ON CONFLICT(bucket) DO UPDATE SET count = count + excluded.count");
+      for (const { id, units, expires } of buckets) write.run(id, units, expires);
       return true;
     });
+  }
+
+  /** Gives back units a reservation did not use (never below zero). */
+  refund(limits: readonly { key: string; window: number; units: number }[], at: number) {
+    const write = this.db.prepare("UPDATE limits SET count = MAX(0, count - ?) WHERE bucket = ?");
+    for (const { key, window, units } of limits) if (units > 0) write.run(Math.floor(units), `${key}:${Math.floor(at / window)}`);
+  }
+
+  /** How much of a bucket is used in the current window. */
+  used(key: string, window: number, now: number): number {
+    return Number(this.db.prepare("SELECT count FROM limits WHERE bucket = ?").get(`${key}:${Math.floor(now / window)}`)?.count ?? 0);
   }
 
   beginSignup(email: string, phone: string, now: number, existingSession?: string) {

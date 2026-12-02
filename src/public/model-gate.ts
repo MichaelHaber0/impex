@@ -1,0 +1,132 @@
+// The $0 gate for public inference (ADR-0096). Every model call for a public user passes through choose(): it picks
+// the best model that is (1) priced at exactly zero, (2) from a provider whose terms the owner has reviewed and found
+// to allow end users of a multi-user app, (3) not switched off, not failing, and (4) has room in the provider
+// ACCOUNT's daily pool and in the user's own allowance, reserved atomically before the call. Anything unknown is
+// refused: an unknown price, unreviewed terms, an unknown training policy for a private request. There is no owner
+// override; the platform budget is $0 and nothing here can spend.
+import type { Accounts } from "./accounts.ts";
+import { DAY } from "./accounts.ts";
+
+export interface ProviderPolicy {
+  provider: string;
+  /** Do the provider's terms allow serving end users of a multi-user app on the free tier? Only "allowed" is used. */
+  endUsers: "allowed" | "unreviewed" | "forbidden";
+  reviewedOn?: string;
+  source?: string;
+  /** May the provider use prompts to train or keep them? "unknown" counts as yes. */
+  trainsOnPrompts: boolean | "unknown";
+  /** The provider account's own daily allowance, shared by all its models (a safety margin is kept below it). */
+  pool: { requestsPerDay: number; tokensPerDay: number };
+}
+
+export interface Candidate {
+  provider: string;
+  model: string;
+  /** USD per million tokens; undefined = unknown, which is refused. */
+  price?: { input: number; output: number };
+  tier: "strong" | "efficient";
+  context: number;
+  tools: boolean;
+}
+
+export interface UserAllowance { requestsPerDay: number; tokensPerDay: number }
+export interface GateSettings { inferenceOff: boolean; disabledProviders: ReadonlySet<string> }
+
+export type Choice =
+  | { ok: true; candidate: Candidate; settle(used: { tokens: number; ok: boolean }): void }
+  | { ok: false; reason: "off" | "no-free-model" | "user-limit" | "pool-limit"; message: string; retryAt?: number };
+
+/** How hard a request looks, from the text alone (no model call). */
+export function complexity(text: string): "simple" | "complex" {
+  if (text.length > 600) return "complex";
+  return /\b(plan|analy[sz]e|compare|strategy|write (?:a|an) (?:report|essay|plan)|debug|code|step[- ]by[- ]step|research|explain why)\b/i.test(text) ? "complex" : "simple";
+}
+
+const SAFETY = 0.9;
+
+export class ModelGate {
+  private readonly accounts: Pick<Accounts, "take" | "refund" | "used">;
+  private readonly policies: Map<string, ProviderPolicy>;
+  private readonly candidates: Candidate[];
+  private readonly user: UserAllowance;
+  private readonly settings: () => GateSettings;
+  private readonly now: () => number;
+  private readonly breaker = new Map<string, { fails: number; openUntil: number }>();
+
+  constructor(o: { accounts: Pick<Accounts, "take" | "refund" | "used">; policies: ProviderPolicy[]; candidates: Candidate[]; user: UserAllowance; settings: () => GateSettings; now?: () => number }) {
+    this.accounts = o.accounts;
+    this.policies = new Map(o.policies.map((p) => [p.provider, p]));
+    this.candidates = o.candidates;
+    this.user = o.user;
+    this.settings = o.settings;
+    this.now = o.now ?? Date.now;
+  }
+
+  /** Why a candidate may never be used for public users, or undefined when it may. */
+  static refusal(c: Candidate, p: ProviderPolicy | undefined, privateRequest: boolean): string | undefined {
+    if (!c.price) return "price unknown";
+    if (c.price.input !== 0 || c.price.output !== 0) return "not free";
+    if (!p || p.endUsers !== "allowed") return "terms not reviewed for end users";
+    if (privateRequest && p.trainsOnPrompts !== false) return "provider may keep or train on prompts";
+    return undefined;
+  }
+
+  /** Candidates that pass the fixed rules, for the operator's view. */
+  eligible(privateRequest = false): Candidate[] {
+    return this.candidates.filter((c) => !ModelGate.refusal(c, this.policies.get(c.provider), privateRequest));
+  }
+
+  choose(req: { account: string; text: string; estTokens: number; needsTools: boolean; private: boolean }): Choice {
+    const s = this.settings();
+    if (s.inferenceOff) return { ok: false, reason: "off", message: "IMPEX's AI is paused by the operator. Your messages are saved; try again later." };
+    const now = this.now();
+    const want = complexity(req.text);
+    const usable = this.eligible(req.private).filter((c) => !s.disabledProviders.has(c.provider) && (!req.needsTools || c.tools) && c.context >= req.estTokens * 1.2
+      && (this.breaker.get(c.provider)?.openUntil ?? 0) <= now);
+    if (!usable.length) return { ok: false, reason: "no-free-model", message: "No verified free AI model is available right now. Your message is saved; try again later." };
+    usable.sort((a, b) => Number(b.tier === (want === "complex" ? "strong" : "efficient")) - Number(a.tier === (want === "complex" ? "strong" : "efficient")));
+    const tokens = Math.max(1, Math.ceil(req.estTokens));
+    const userLimits = [
+      { key: `user:${req.account}:requests`, max: this.user.requestsPerDay, window: DAY },
+      { key: `user:${req.account}:tokens`, max: this.user.tokensPerDay, window: DAY, units: tokens },
+    ];
+    const tomorrow = (Math.floor(now / DAY) + 1) * DAY;
+    if (this.accounts.used(userLimits[0]!.key, DAY, now) >= this.user.requestsPerDay || this.accounts.used(userLimits[1]!.key, DAY, now) + tokens > this.user.tokensPerDay) {
+      return { ok: false, reason: "user-limit", message: "You have used today's free AI allowance. It resets at 00:00 UTC.", retryAt: tomorrow };
+    }
+    for (const c of usable) {
+      const p = this.policies.get(c.provider)!;
+      const pool = [
+        { key: `pool:${c.provider}:requests`, max: Math.floor(p.pool.requestsPerDay * SAFETY), window: DAY },
+        { key: `pool:${c.provider}:tokens`, max: Math.floor(p.pool.tokensPerDay * SAFETY), window: DAY, units: tokens },
+      ];
+      if (!this.accounts.take([...userLimits, ...pool], now)) continue; // all or nothing: two requests cannot both take the last unit
+      let settled = false;
+      return {
+        ok: true, candidate: c,
+        settle: ({ tokens: used, ok }) => {
+          if (settled) return;
+          settled = true;
+          this.record(c.provider, ok);
+          const unused = tokens - Math.max(0, used);
+          if (unused > 0) this.accounts.refund([{ key: userLimits[1]!.key, window: DAY, units: unused }, { key: pool[1]!.key, window: DAY, units: unused }], now);
+        },
+      };
+    }
+    return { ok: false, reason: "pool-limit", message: "IMPEX's free AI capacity for today is used up. Your message is saved; it resets at 00:00 UTC.", retryAt: tomorrow };
+  }
+
+  /** Circuit breaker per provider: three failures in a row stop it for a minute, then one try decides. */
+  record(provider: string, ok: boolean) {
+    if (ok) { this.breaker.delete(provider); return; }
+    const b = this.breaker.get(provider) ?? { fails: 0, openUntil: 0 };
+    b.fails++;
+    if (b.fails >= 3) b.openUntil = this.now() + 60_000;
+    this.breaker.set(provider, b);
+  }
+
+  health(): { provider: string; open: boolean; fails: number }[] {
+    const now = this.now();
+    return [...this.policies.keys()].map((provider) => { const b = this.breaker.get(provider); return { provider, open: (b?.openUntil ?? 0) > now, fails: b?.fails ?? 0 }; });
+  }
+}
