@@ -15,7 +15,7 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
-## 2026-12-02: Security audit of the newest surfaces (Claude Code, branch claude/project-thread-9flxk2)
+## 2026-12-02: Security audit of the newest surfaces (Claude Code, branch claude/project-thread-9flxk2, PR #17)
 - Changed: fence handles listening ports and keeps 9333 for IMPEX's Chrome only; no links in shared temp folders;
   `hiddenInput` fails closed; durable owner stop in the model broker; owner's provider file overrides the catalog;
   public "private" sticks to the account and to background tasks; reset/sign-in limits that leaked or locked people out.
@@ -24,6 +24,18 @@ Format:
   Fence tests as an ordinary user (kernel fence active): 8 pass, the new kernel attacks fail without the fix.
 - Not verified: on the live server (not deployed); Chrome under the new fence on the server (the server has no Chrome).
 - Open: egress allowlist for fenced children (deploy change), `baseEnv()` for Chrome, see the report's "Open".
+
+## 2026-12-02: Business playbooks, ADR-0101 (Claude Code, branch claude/project-thread-vlyisk, PR #16)
+- Changed: `src/playbooks/` (8 playbooks as built-in skills, calculators `receivables_aging`, `compare_periods`,
+  `plan_dates`, drafts-first hold composed into the app's gate), `data_table` `categorize` step, `data` intent words,
+  `HandleOptions.request` / `TaskOrigin.objective` for unattended runs, `evals/playbooks.ts` added to `npm run check`.
+- Verified: `npm run check` on Linux (Node 24): 1512 tests, 1505 pass, 0 fail, 7 skipped (Windows-only and root);
+  engineering, sales, business, reliability (30/30) and playbooks (8/8) evaluations pass. With the hold switched
+  off, 3 of the 8 playbook scenarios fail.
+- Not verified / assumed: real Gmail drafts, real accounting or bank exports, live lead research; the reply quality of
+  a free model following a playbook (only scripted models run offline).
+- Open: playbooks are seeded only with `IMPEX_SELF_IMPROVE=on`; if the server runs without it, the calculators and the
+  hold still work but the playbook steps are not offered there.
 
 ## 2026-12-02: Server reads the public web; Codex's role is tester and QA (Claude Code, branch claude/project-thread-efrkbu)
 - Owner chose public web reads for the server (ADR-0083 amendment): egress proxy `IMPEX_EGRESS_PUBLIC=1` with paid

@@ -1,3 +1,4 @@
+import { PLAYBOOKS } from "../../src/playbooks/library.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -239,12 +240,12 @@ test("a task that reads third-party text is marked, so what it learned is not tr
 
 test("the built-in skills name only tools that exist, and only the matching ones reach the prompt", () => {
   const { app } = testApp({}, { IMPEX_SELF_IMPROVE: "on", IMPEX_PC_CONTROL: "on" });
-  const known = new Set([...app.tools.specs().map((s) => s.name), "update_plan", "load_tools", "max_results", "every_minutes", "set_text", "newer_than", // parameter names, an action value and a Gmail search word
+  const known = new Set([...app.tools.specs().map((s) => s.name), "update_plan", "load_tools", "max_results", "every_minutes", "set_text", "newer_than", "save_as", // parameter names, an action value and a Gmail search word
 
     // tools of optional groups a skill may mention after checking that the group exists
-    "email_search", "email_read", "email_draft", "browser_navigate", "browser_snapshot", "browser_fill_form",
+    "email_search", "email_read", "email_draft", "email_accounts", "web_go", "web_read", "browser_navigate", "browser_snapshot", "browser_fill_form",
     "balance", "models_explore", "generate_image", "generate_video", "generate_audio", "jobs_wait"]);
-  for (const s of SEED_SKILLS) {
+  for (const s of [...SEED_SKILLS, ...PLAYBOOKS]) {
     assert.match(s.name, /^[a-z0-9][a-z0-9-]{1,39}$/);
     assert.ok(s.description.length <= 200, s.name);
     for (const word of s.steps.match(/\b[a-z]+_[a-z_]+\b/g) ?? []) {
@@ -255,7 +256,7 @@ test("the built-in skills name only tools that exist, and only the matching ones
   }
   const skills = createSkillStore(path.join(tmp(), "skills.json"));
   seedSkills(skills);
-  assert.equal(skills.list().length, SEED_SKILLS.length + 1);
+  assert.equal(skills.list().length, SEED_SKILLS.length + PLAYBOOKS.length + 1);
   const block = skills.relevantBlock("remind me to call the bank at 5", 6);
   assert.match(block, /^Skills that match this request/);
   assert.match(block, /- set-reminder:/);

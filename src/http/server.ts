@@ -987,7 +987,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         steerable.add(sessionId);
         return app.orchestrator.handle(session, seen?.length ? `${seen.join("\n")}\n\n${parsed.text}` : parsed.text, {
           signal: ac.signal,
-          ...(parsed.relayed ? { unattended: "a job handed over from Michael's computer" } : {}),
+          ...(parsed.relayed ? { unattended: "a job handed over from Michael's computer", request: parsed.text } : {}),
           ...(parsed.interactive ? { approve: approver(sessionId, ac.signal) } : {}),
           ...(parsed.images?.length ? { images: parsed.images } : {}),
           ...(parsed.spoken ? { spoken: true } : {}),

@@ -8,6 +8,7 @@ import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
 import { LEARNING_GROUP, keywords } from "./insights.ts";
 import { SEED_SKILLS } from "./skill-library.ts";
+import { PLAYBOOKS } from "../playbooks/library.ts";
 
 export interface Skill {
   name: string;
@@ -207,5 +208,6 @@ export function seedSkills(store: SkillStore): void {
   // (Twice so far: when lessons and connections arrived, and when it learned to change its own code with self_check, ADR-0029.)
   const stale = mine !== undefined && mine.steps.includes("Never merge, push, change approval rules or autonomy, or touch .env") && (!mine.steps.includes("learn_lesson") || !mine.steps.includes("self_check"));
   if (!mine || stale) store.save(IMPROVE_SKILL.name, IMPROVE_SKILL.description, IMPROVE_SKILL.steps);
-  for (const s of SEED_SKILLS) if (!store.get(s.name)) store.save(s.name, s.description, s.steps);
+  // The business playbooks (ADR-0101) are built-in skills too.
+  for (const s of [...SEED_SKILLS, ...PLAYBOOKS]) if (!store.get(s.name)) store.save(s.name, s.description, s.steps);
 }
