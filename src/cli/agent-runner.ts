@@ -7,7 +7,7 @@ import type { EmailChannel } from "../email/channel.ts";
 import { startHttpServer, type HttpServer } from "../http/server.ts";
 import { runGoals } from "../goals/worker.ts";
 import { runScheduler } from "../scheduler/runner.ts";
-import { runTelegramBot, type TelegramApi } from "../telegram/bot.ts";
+import { runTelegramBot, telegramRole, type TelegramApi } from "../telegram/bot.ts";
 
 export interface AgentParts {
   telegram?: { api: TelegramApi; allowedChats: ReadonlySet<number> };
@@ -50,7 +50,7 @@ export async function startAgent(app: App, parts: AgentParts): Promise<{ running
   // On the PC the server holds the schedule: jobs kept here while it was unreachable move there before each run.
   const sched = { ...(parts.scheduleEveryMs ? { everyMs: parts.scheduleEveryMs } : {}), ...(app.schedules.remote ? { before: () => app.schedules.migrate() } : {}) };
   if (parts.telegram) {
-    watch("Telegram", runTelegramBot(app, { ...parts.telegram, signal: parts.signal }));
+    watch("Telegram", runTelegramBot(app, { role: telegramRole(), ...parts.telegram, signal: parts.signal }));
     running.push("Telegram (and scheduled tasks)");
   }
   if (parts.email) {
