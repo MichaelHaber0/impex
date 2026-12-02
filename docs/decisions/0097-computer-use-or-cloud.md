@@ -4,8 +4,7 @@ Date: 2026-12-02. Status: accepted, built on `claude/project-thread-fcpkm3` (not
 Ask (owner, 2026-12-02): IMPEX can run work through computer use or the cloud. It checks the machine's specs (and the
 cloud server's limits) and tells Michael which is better, but he can choose computer use, cloud, both, or either alone.
 
-Numbering: 0095 is the execution engine (PR 5, unmerged) and 0096 the multi-tenant platform (unmerged branch); this
-change touches neither and is kept small so both can be rebased over it.
+Built on main after the execution engine (ADR-0095, PR 5) and the multi-tenant platform (ADR-0096) were merged.
 
 ## Context (verified)
 - Computer use already exists on the PC: the `pc` group (apps, windows, mouse, keyboard, screen, files, commands,
