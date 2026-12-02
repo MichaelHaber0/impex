@@ -14,7 +14,7 @@ export type Cell = string | number | null;
 export interface Table { columns: string[]; rows: Cell[][] }
 
 export const DATA_GROUP = "data";
-export const DATA_DESCRIPTION = "tables: CSV, Excel and JSON files cleaned, deduped, filtered, grouped, summed, joined, profiled and saved as CSV or Excel";
+export const DATA_DESCRIPTION = "tables: CSV, Excel and JSON files cleaned, deduped, categorized, grouped, summed, joined, profiled and saved as CSV or Excel; overdue invoices (receivables_aging), this period against the last (compare_periods), dated plans (plan_dates), Word and PDF documents";
 
 const MAX_BYTES = 60 * 1024 * 1024;
 const MAX_ROWS = 300_000;
@@ -232,6 +232,11 @@ const step = z.discriminatedUnion("op", [
   z.object({ op: z.literal("fill"), column: z.string(), value: z.union([z.string(), z.number()]) }).strict(),
   z.object({ op: z.literal("join"), file: z.string(), on: z.string(), other_on: z.string().optional(), sheet: z.string().optional(), how: z.enum(["left", "inner"]).optional() }).strict(),
   z.object({ op: z.literal("limit"), n: z.number().int().min(1).max(MAX_ROWS) }).strict(),
+  z.object({
+    op: z.literal("categorize"), column: z.string(), into: z.string().min(1).describe("the new (or existing) column to write the category into"),
+    rules: z.array(z.object({ contains: z.string().min(1), category: z.string().min(1) }).strict()).min(1).max(200).describe("first match wins; case ignored"),
+    default: z.string().optional().describe("for rows no rule matches (default: Uncategorized)"),
+  }).strict().describe("label rows by words in a column, e.g. bank lines: [{contains:'uber',category:'Travel'}]"),
 ]);
 export type Step = z.infer<typeof step>;
 
@@ -328,6 +333,15 @@ export function apply(t: Table, s: Step, resolve: (f: string) => string): Table 
       return { columns, rows };
     }
     case "limit": return { columns: t.columns, rows: t.rows.slice(0, s.n) };
+    case "categorize": {
+      const i = col(t, s.column);
+      const rules = s.rules.map((r) => ({ word: r.contains.toLowerCase(), category: r.category }));
+      const label = (v: Cell) => rules.find((r) => key(v).includes(r.word))?.category ?? s.default ?? "Uncategorized";
+      let j = t.columns.findIndex((c) => c.toLowerCase() === s.into.toLowerCase());
+      const columns = j < 0 ? [...t.columns, s.into] : t.columns;
+      if (j < 0) j = t.columns.length;
+      return { columns, rows: t.rows.map((r) => { const out = [...r]; while (out.length < columns.length) out.push(null); out[j] = label(r[i] ?? null); return out; }) };
+    }
   }
 }
 

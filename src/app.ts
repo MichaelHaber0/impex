@@ -70,6 +70,8 @@ import { LIBRARY_DESCRIPTION, LIBRARY_GROUP, libraryTools } from "./tools/builti
 import { imageTools } from "./tools/builtin/image.ts";
 import { officeTools } from "./tools/builtin/office.ts";
 import { DATA_DESCRIPTION, DATA_GROUP, dataTools } from "./tools/builtin/data.ts";
+import { playbookTools } from "./playbooks/tools.ts";
+import { withPlaybookHolds } from "./playbooks/gate.ts";
 import { documentTools, transcribeTool } from "./tools/builtin/docs.ts";
 import { capabilitiesTool } from "./tools/builtin/capabilities.ts";
 import { selfStatusTool } from "./self/status.ts";
@@ -831,7 +833,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const businessOs = createBusinessOs({ dataDir: config.dataDir, now });
   businessOs.serviceOn = () => process.env.IMPEX_BUSINESS_OS === "on";
   businessOs.unsafe = () => unsafeReason(hostOn, autonomy(), Boolean(fence));
-  const gate = businessOs.gate(directives, () => (currentTaskOrigin()?.unattended ? "agent" : "owner"));
+  // Business playbooks hold what they prepare (sends, posts, payments) until Michael's own words ask for it (ADR-0101).
+  const gate = withPlaybookHolds(businessOs.gate(directives, () => (currentTaskOrigin()?.unattended ? "agent" : "owner")), currentTaskOrigin);
   // The businesses IMPEX runs work for; a rule naming one covers only that business.
   const businessIds = () => [...new Set(["saunders", ...businessOs.ids()])];
   // Project workspaces (ADR-0093): Michael's own tenant; files under data/workspaces (out of reach of the host code
@@ -863,7 +866,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...imageTools(path.resolve("workspace"), {
       getApiKey: () => process.env.POLLINATIONS_API_KEY?.trim() || (vault.state() === "unlocked" ? vault.get("pollinations-api-key") : undefined),
     }),
-    ...dataTools({ workspace: path.resolve("workspace") }),
+    ...dataTools({ workspace: path.resolve("workspace") }), ...playbookTools({ workspace: path.resolve("workspace") }),
     ...officeTools({ ...(hostOn ? { exec: hostShell, platform } : {}), ...(config.calendarIcs ? { calendarIcs: config.calendarIcs } : {}) }),
     ...libraryTools({ reposDir: path.resolve("workspace", "repos"), dataDir: config.dataDir, now }),
     ...(config.selfImprove ? insightTools(insights) : []),

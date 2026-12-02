@@ -79,6 +79,7 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
     reply = await app.orchestrator.handle(session, goalPrompt(goal), {
       signal: opts.signal,
       unattended: "a background goal",
+      request: goal.objective,
       ...(opts.approve ? { approve: (req: ApprovalRequest) => opts.approve!(goal, req, session.id) } : {}),
     });
     name();

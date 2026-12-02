@@ -23,6 +23,18 @@ Format:
 - Open: owner turns on Automatic review at chatgpt.com/settings/code-review. PR #12's server deploy goes out together
   with PR #16 (one combined deploy).
 
+## 2026-12-02: Business playbooks, ADR-0101 (Claude Code, branch claude/project-thread-vlyisk, PR #16)
+- Changed: `src/playbooks/` (8 playbooks as built-in skills, calculators `receivables_aging`, `compare_periods`,
+  `plan_dates`, drafts-first hold composed into the app's gate), `data_table` `categorize` step, `data` intent words,
+  `HandleOptions.request` / `TaskOrigin.objective` for unattended runs, `evals/playbooks.ts` added to `npm run check`.
+- Verified: `npm run check` on Linux (Node 24): 1512 tests, 1505 pass, 0 fail, 7 skipped (Windows-only and root);
+  engineering, sales, business, reliability (30/30) and playbooks (8/8) evaluations pass. With the hold switched
+  off, 3 of the 8 playbook scenarios fail.
+- Not verified / assumed: real Gmail drafts, real accounting or bank exports, live lead research; the reply quality of
+  a free model following a playbook (only scripted models run offline).
+- Open: playbooks are seeded only with `IMPEX_SELF_IMPROVE=on`; if the server runs without it, the calculators and the
+  hold still work but the playbook steps are not offered there.
+
 ## 2026-12-02: Server reads the public web; Codex's role is tester and QA (Claude Code, branch claude/project-thread-efrkbu)
 - Owner chose public web reads for the server (ADR-0083 amendment): egress proxy `IMPEX_EGRESS_PUBLIC=1` with paid
   APIs refused by name; `fetch_url` and the workspace browser's proxy go through it. Tests: `egress-proxy.test.ts`.

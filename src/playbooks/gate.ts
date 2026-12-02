@@ -1,0 +1,77 @@
+// Drafts first (ADR-0101). While a business playbook is in force, the outbound actions it lists (sending email or
+// messages, posting, paying) are held unless Michael's own words ask for that kind of action. Plain code reads his
+// words, so a model that "helpfully" sends the chasing emails it was asked to prepare cannot. The hold is a result,
+// not a question: the drafts stay, the task finishes, and the reply says what is waiting for his word. It never
+// loosens anything: it is checked after his standing rules and the Business OS, and only adds holds.
+import type { TaskOrigin } from "../brain/initiative.ts";
+import { actionsOf, type ActionCall, type DirectiveAction, type DirectiveGate, type Hold } from "../directives/store.ts";
+import { PLAYBOOKS, type Playbook } from "./library.ts";
+
+/** His words that ask for each kind of action. "Draft" without "send" asks for drafts; "don't send" asks for nothing. */
+const GO: Record<DirectiveAction, RegExp> = {
+  email: /\b(send|reply|respond|answer|forward|e-?mail (it|them|this|that|these|those|him|her|each|every|all|out|the \w+))\b/,
+  bulk_email: /\b(send|e-?mail (them|these|those|each|every|all|out))\b/,
+  messages: /\b(send|reply|respond|answer|text (him|her|them|it)|message (him|her|them))\b/,
+  posting: /\b(publish|go live|post (it|them|this|that|these|those|now|today|the \w+)|upload (it|them))\b/,
+  spending: /\b(pay|buy|purchase|order|spend|transfer|subscribe)\b/,
+  deleting: /\b(delete|remove|cancel|trash|clear|unsubscribe)\b/,
+};
+const NOT = /\b(don'?t|do not|never|without|no need to|not yet|hold off on|before you)\s+(\w+\s+){0,2}?(send|post|publish|pay|reply|answer|e-?mail)/;
+const DRAFT_ONLY = /\bdrafts?\b|\bdraft (it|them|a|the|some|replies)\b/;
+
+const VERB: Record<DirectiveAction, string> = {
+  email: "send email", bulk_email: "send bulk email", messages: "send messages", posting: "post or publish", spending: "spend money", deleting: "delete",
+};
+
+/** Whether these words ask for this kind of action. */
+export function wordsAskFor(action: DirectiveAction, words: string): boolean {
+  const w = words.toLowerCase().replace(/[’']/g, "'");
+  if (NOT.test(w)) return false;
+  if ((action === "email" || action === "bulk_email" || action === "messages") && DRAFT_ONLY.test(w) && !/\bsend\b/.test(w)) return false;
+  return GO[action].test(w);
+}
+
+/** The playbook Michael's words name (first match), for a task that has not loaded one. */
+export function playbookFor(words: string): Playbook | undefined {
+  return PLAYBOOKS.find((p) => p.when.test(words));
+}
+
+/** The playbook in force for a call: the newest one this task loaded with use_skill, else the one his words name. */
+export function playbookInForce(words: string, earlier: ActionCall["earlier"] = []): Playbook | undefined {
+  for (const s of [...earlier].reverse()) {
+    if (s.tool !== "use_skill" || !s.ok) continue;
+    const name = (s.input as { name?: unknown } | undefined)?.name;
+    const p = PLAYBOOKS.find((x) => x.name === name);
+    if (p) return p;
+  }
+  return playbookFor(words);
+}
+
+/** Michael's words for this task: what he wrote, or the request of a scheduled task or goal (made from his words). */
+export const wordsOf = (origin: TaskOrigin): string => (origin.unattended ? origin.objective ?? "" : origin.said.join("\n"));
+
+export function playbookHold(call: ActionCall, origin: TaskOrigin | undefined): Hold | undefined {
+  if (!origin || call.risk === "read_only") return undefined;
+  const acts = actionsOf(call);
+  if (!acts.size) return undefined;
+  const words = wordsOf(origin);
+  const p = playbookInForce(words, call.earlier);
+  if (!p) return undefined;
+  const held = p.holds.filter((a) => acts.has(a) && !wordsAskFor(a, words));
+  if (!held.length) return undefined;
+  const what = [...new Set(held.map((a) => VERB[a]))].join(" and ");
+  return {
+    rule: `playbook ${p.name}`,
+    text: `Held, not run: the ${p.name} playbook prepares this but does not ${what} unless Michael's own words ask for it, and they did not. ` +
+      "This is the expected result, not an error to work around: keep it as a draft (email_draft for email), do not retry, finish the rest of the job, " +
+      "and end your reply with one line saying what is ready and that he can say 'send them' (or 'post them', 'pay it').",
+  };
+}
+
+/** The gate with the playbooks' holds added after everything it already checks. */
+export function withPlaybookHolds(gate: DirectiveGate, origin: () => TaskOrigin | undefined): DirectiveGate {
+  return {
+    check: (call) => gate.check(call) ?? playbookHold(call, origin()),
+    ...(gate.review ? { review: (call: ActionCall) => gate.review!(call) } : {}),
+  };
+}
