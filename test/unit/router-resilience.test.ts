@@ -1,4 +1,4 @@
-// Free-model resilience (ADR-0101): a refusal is never for good, one allowance shared by a provider's free models
+// Free-model resilience (ADR-0102): a refusal is never for good, one allowance shared by a provider's free models
 // rests them all, a provider that is down is not asked model by model, and a model's record fades with time and is
 // kept per kind of work.
 import { test } from "node:test";

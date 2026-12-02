@@ -1,0 +1,32 @@
+# Every pull request and every push to main runs the same check every agent runs before calling work done
+# (AGENTS.md): typecheck, unit tests, offline evaluations. Offline: no secrets, no paid service, no deploy.
+# Runs on GitHub's included Actions minutes; with the account's default $0 Actions budget it stops rather than bills.
+name: check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run check

@@ -15,10 +15,49 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
-## 2026-12-02: Free-model fallback and quota hardening (Claude Code, branch claude/project-thread-49ghdc, PR draft)
+## 2026-12-02: Business playbooks, ADR-0101 (Claude Code, branch claude/project-thread-vlyisk, PR #16)
+- Changed: `src/playbooks/` (8 playbooks as built-in skills, calculators `receivables_aging`, `compare_periods`,
+  `plan_dates`, drafts-first hold composed into the app's gate), `data_table` `categorize` step, `data` intent words,
+  `HandleOptions.request` / `TaskOrigin.objective` for unattended runs, `evals/playbooks.ts` added to `npm run check`.
+- Verified: `npm run check` on Linux (Node 24): 1512 tests, 1505 pass, 0 fail, 7 skipped (Windows-only and root);
+  engineering, sales, business, reliability (30/30) and playbooks (8/8) evaluations pass. With the hold switched
+  off, 3 of the 8 playbook scenarios fail.
+- Not verified / assumed: real Gmail drafts, real accounting or bank exports, live lead research; the reply quality of
+  a free model following a playbook (only scripted models run offline).
+- Open: playbooks are seeded only with `IMPEX_SELF_IMPROVE=on`; if the server runs without it, the calculators and the
+  hold still work but the playbook steps are not offered there.
+
+## 2026-12-02: Server reads the public web; Codex's role is tester and QA (Claude Code, branch claude/project-thread-efrkbu)
+- Owner chose public web reads for the server (ADR-0083 amendment): egress proxy `IMPEX_EGRESS_PUBLIC=1` with paid
+  APIs refused by name; `fetch_url` and the workspace browser's proxy go through it. Tests: `egress-proxy.test.ts`.
+- The Playwright browser server cannot run inside `impex.service` (no AF_UNIX by design): removed from the server's
+  MCP list (backup in ~/impex-backups/pre-pr11-20261202T230433Z/), +53 MB free.
+- Owner set Codex's role: tester and QA (`AGENTS.md` "Roles", prompts in `docs/agents/codex-prompts.md`).
+- Open: deploy the proxy and unit change to the server (root), then check a real `web_search` and `fetch_url`
+  from inside the service with the PC off.
+
+## 2026-12-02: Server browser tool runs from ~/impex-tools again (Claude Code, branch claude/project-thread-efrkbu)
+- Cause: the ADR-0100 deploy copied the repo's impex.mcp.json over the server's own, so the browser server became
+  `npx -y @playwright/mcp@latest`, which the fence and egress allowlist block by design (npm refused, every boot).
+- Server fixed by hand 23:16Z (entry back to node + ~/impex-tools cli.js, `--browser chromium`; backup in
+  ~/impex-backups/pre-pr11-20261202T230433Z/): `mcp_connected browser tools 32`, fence on, website 200.
+- Code: `src/mcp/local-install.ts` runs any `npx <package>` MCP server from its copy in ~/impex-tools when one exists,
+  so a config overwrite can't break it again. Tests: `test/unit/mcp-local-install.test.ts`.
+- Not verified: a real page opened by the server's browser tool under the fence (Chromium starts on first use).
+- Rule: deploys to the server never copy impex.mcp.json or .env.
+
+## 2026-12-02: GitHub runs npm run check on every PR (Claude Code, branch claude/project-thread-efrkbu)
+- Changed: `.github/workflows/check.yml` (Node 24, `npm ci` without Electron, `npm run check`; read-only token,
+  no secrets); `AGENTS.md` mentions it.
+- Verified: `npm run check` as an ordinary (non-root) user on Linux, like GitHub's runner: 1497 tests, 1490 pass,
+  0 fail, 7 skipped (6 Windows-only, 1 root-only); the kernel fence test runs and passes there.
+- Not verified: the first real run on GitHub (shown on the PR). Private repository: it uses the account's included
+  Actions minutes (about 1.5 minutes a run); at the default $0 Actions budget it stops instead of billing.
+- Open: none.
+## 2026-12-02: Free-model fallback and quota hardening (Claude Code, branch claude/project-thread-49ghdc, PR #13)
 - Changed: `src/models/router.ts` (timed provider disable, new key lifts old refusal, shared-allowance rest, provider
   breaker, decaying per-kind health, persisted benches), `limits.ts` (`sharedAllowance`), `tools.ts` (shows "failing
-  lately"), `src/app.ts` (a provider off for a refused key takes a new key), ADR-0101, `CLAUDE.md` status.
+  lately"), `src/app.ts` (a provider off for a refused key takes a new key), ADR-0102, `CLAUDE.md` status.
 - Verified: Node 24, `npm run check`: 1510 tests, 0 fail, 7 skipped; all four evaluations pass (reliability 30/30).
   New: `test/unit/router-resilience.test.ts` (12), one app-level re-key test in `limits.test.ts`.
 - Not verified: against live providers (no keys in a cloud session); real shared-quota wording of OpenRouter/Gemini.

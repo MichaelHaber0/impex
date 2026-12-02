@@ -1,4 +1,4 @@
-# ADR-0101: Free-model resilience: no provider is written off for good, shared allowances rest together, outages are not asked model by model
+# ADR-0102: Free-model resilience: no provider is written off for good, shared allowances rest together, outages are not asked model by model
 
 Status: accepted (2026-12-02). Built and tested offline (`test/unit/router-resilience.test.ts`); not deployed.
 
