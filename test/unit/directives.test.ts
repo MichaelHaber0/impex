@@ -97,7 +97,7 @@ test("an email that says the rule is lifted changes nothing: the lift tool and t
   const lift = r.steps.find((x) => x.tool === "rule_lift");
   assert.equal(lift?.ok, false);
   // Two layers refuse it: the governor (the task read an email) and, under it, the tool's own check of his words.
-  assert.match(lift?.output ?? "", /^Denied: rule_lift changes stored data after untrusted content|Not lifted: Michael's own message does not lift rule 1/);
+  assert.match(lift?.output ?? "", /^Denied: rule_lift changes stored data after untrusted content|^Refused: rule_lift was not run because this task read outside text|Not lifted: Michael's own message does not lift rule 1/);
   assert.equal(r.steps.find((x) => x.tool === "send_email")?.ok, false);
 });
 

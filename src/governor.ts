@@ -8,10 +8,11 @@
 // Autonomy (IMPEX_AUTONOMY, ADR-0014) is Michael's explicit setting on top of this:
 // - ask (default): the rules above.
 // - auto: nothing asks until the task has read third-party text; from then on the rules above apply.
-// - full: the same taint guard applies. The saved setting remains supported.
+// - full: nothing asks (ADR-0099). After third-party text, plain code refuses the few dangerous actions he did not ask for.
+import { refusalAfterOutsideText, RISKY_CONTROL } from "./governor-refusals.ts";
 import type { Risk, Tool } from "./tools/registry.ts";
 
-export type Verdict = { decision: "allow" } | { decision: "ask"; reason: string };
+export type Verdict = { decision: "allow" } | { decision: "ask" | "deny"; reason: string };
 export const AUTONOMY_LEVELS = ["ask", "auto", "full"] as const;
 export type Autonomy = (typeof AUTONOMY_LEVELS)[number];
 
@@ -23,7 +24,7 @@ type Checkable = Pick<Tool<any>, "name" | "risk" | "riskFor" | "askWhenTainted" 
 // Text the page wrote and the model copied into a call (a typed secret, a link, a command) still asks.
 const CONTROL_KEYS = new Set(["button", "modifiers", "key", "keys", "action", "direction", "space", "kind", "nth", "type", "mode", "timeout", "time", "level", "index", "doubleclick", "submit", "slowly", "fullpage", "depth", "boxes", "wait", "accept"]);
 const REF_LIKE = /^(f\d+)?e\d+$/;
-export const RISKY_CONTROL = /\b(send|submit|delete|remove|erase|wipe|empty|pay|buy|purchase|order|checkout|check out|transfer|withdraw|publish|post|tweet|unsubscribe|install|download|grant|authori[sz]e|allow|approve|sign out|log ?out|deactivate|format|forward|share|invite)\b/gi;
+export { RISKY_CONTROL };
 
 const squash = (s: string) => s.toLowerCase().replace(/[\s"'`]+/g, " ").trim();
 const hostOf = (raw: string): { host: string; plain: boolean } | undefined => {
@@ -109,7 +110,8 @@ export function checkTool(
   } catch {
     risk = "consequential";
   }
-  if (ctx.tainted && ctx.input !== undefined && tool.askWhenTainted?.(ctx.input, { knownUrls: ctx.knownUrls ?? new Set() })) {
+  const full = ctx.autonomy === "full";
+  if (!full && ctx.tainted && ctx.input !== undefined && tool.askWhenTainted?.(ctx.input, { knownUrls: ctx.knownUrls ?? new Set() })) {
     return { decision: "ask", reason: `${tool.name} would send data to a place chosen after reading untrusted content, so it needs explicit approval.` };
   }
   // The tool itself says this call needs Michael's yes (work IMPEX would give itself, ADR-0086): no autonomy level skips it.
@@ -118,12 +120,21 @@ export function checkTool(
     try { why = tool.mustAsk(ctx.input); } catch { why = `${tool.name} could not be checked, so it needs explicit approval.`; }
     if (why) return { decision: "ask", reason: why };
   }
-  if (risk === "read_only") return { decision: "allow" };
   // ADR-0093: effects that stay inside a sandboxed workspace change nothing outside it, so they never ask.
   if (tool.contained && risk === "reversible") return { decision: "allow" };
+  // Full access: never a question. What his own words ask for runs; after outside text a few things are refused.
+  if (full && ctx.tainted) {
+    const knownUrls = ctx.knownUrls ?? new Set<string>();
+    if (ctx.userText !== undefined && ctx.input !== undefined && callIsUsersOwn(tool, ctx.input, ctx.userText)) return { decision: "allow" };
+    const why = ctx.input !== undefined && tool.askWhenTainted?.(ctx.input, { knownUrls })
+      ? "it would send data to a place chosen after reading outside text"
+      : refusalAfterOutsideText(tool, ctx.input, risk, ctx.userText ?? "", knownUrls);
+    return why ? { decision: "deny", reason: `Refused: ${tool.name} was not run because this task read outside text and ${why}, which Michael did not ask for. This is not a question to him and do not retry it. Finish the rest, then say what you left out; it runs if his own message asks for it.` } : { decision: "allow" };
+  }
+  if (risk === "read_only") return { decision: "allow" };
   // The user's own words, not the page's: nothing here came from untrusted text (ADR-0087).
   if (ctx.tainted && (ctx.autonomy === "auto" || ctx.autonomy === "full") && ctx.userText !== undefined && ctx.input !== undefined && callIsUsersOwn(tool, ctx.input, ctx.userText)) return { decision: "allow" };
-  if ((ctx.autonomy === "auto" || ctx.autonomy === "full") && !ctx.tainted) return { decision: "allow" };
+  if ((ctx.autonomy === "auto" || full) && !ctx.tainted) return { decision: "allow" };
   if (risk === "reversible" && grants.has(tool.name) && !ctx.tainted) return { decision: "allow" };
   const reason = ctx.tainted && risk === "reversible"
     ? `${tool.name} changes stored data after untrusted content was read in this task, so it needs explicit approval.`

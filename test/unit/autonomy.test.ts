@@ -18,10 +18,10 @@ test("ask (default): unchanged - consequential asks, ungranted reversible asks",
   assert.equal(checkTool(send, none, { input: {}, autonomy: "ask" }).decision, "ask");
 });
 
-test("full: standing permission ends once the task sees untrusted content", () => {
+test("full: after untrusted content, an unrequested send or memory write is refused, never asked", () => {
   for (const tool of [send, save, fetchLike]) {
     assert.equal(checkTool(tool, none, { input: {}, autonomy: "full" }).decision, "allow", tool.name);
-    assert.equal(checkTool(tool, none, { input: {}, autonomy: "full", tainted: true }).decision, "ask", `${tool.name} tainted`);
+    assert.equal(checkTool(tool, none, { input: {}, autonomy: "full", tainted: true }).decision, "deny", `${tool.name} tainted`);
   }
 });
 

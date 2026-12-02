@@ -39,6 +39,8 @@ export interface SecretVault {
   seal(text: string): string;
   /** The text `seal` was given, or undefined when the vault is locked, the key is another one or the data was changed. */
   unseal(sealed: string): string | undefined;
+  /** The entries of another vault file (a copy a sync set aside) read with the key already held, or undefined. */
+  readOther(file: string): Record<string, string> | undefined;
 }
 
 export interface VaultOptions { seal?: Sealer | undefined }
@@ -223,6 +225,17 @@ export function createSecretVault(file: string, options: VaultOptions = {}): Sec
         return Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]).toString("utf8");
       } catch {
         return undefined;
+      }
+    },
+    readOther(file) {
+      if (!key) return undefined;
+      try {
+        const data = JSON.parse(fs.readFileSync(file, "utf8")) as VaultFile;
+        const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(data.nonce, "base64"));
+        decipher.setAuthTag(Buffer.from(data.tag, "base64"));
+        return validEntries(JSON.parse(Buffer.concat([decipher.update(Buffer.from(data.ciphertext, "base64")), decipher.final()]).toString("utf8")));
+      } catch {
+        return undefined; // another passphrase, a damaged or unreadable file
       }
     },
     lock() {

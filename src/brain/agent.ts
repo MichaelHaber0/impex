@@ -947,6 +947,9 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         } else if (held) {
           result = { text: held.text, isError: true };
           opts.logger.info("directive_held", { taskId: record.id, tool: call.name, rule: held.directive?.n ?? held.rule });
+        } else if (verdict.decision === "deny") {
+          result = { text: verdict.reason, isError: true };
+          opts.logger.info("governor_refused", { taskId: record.id, tool: call.name });
         } else if (verdict.decision === "ask" && tool) {
           if (!opts.approve) result = { text: `Denied: ${verdict.reason} No approval channel is available here.`, isError: true };
           else {
@@ -970,7 +973,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         // (ADR-0094); any other error, including one the classifier does not know, counts as attempted.
         const settledAttempt = !result.isError || result.unknown === true || !certainlyNotDone(result.errorClass);
         if (ran && tool?.noReplay && settledAttempt) attempted.set(signature, result);
-        const denied = !priorAttempt && !blockedWhy && (Boolean(held) || (verdict.decision === "ask" && approved !== true));
+        const denied = !priorAttempt && !blockedWhy && (Boolean(held) || verdict.decision === "deny" || (verdict.decision === "ask" && approved !== true));
         if (result.isError && !denied && !blockedWhy) {
           const n = failedCalls.failed(signature, result.text);
           if (n === REPEAT_LIMIT) result = { ...result, text: `${result.text}\n[This exact call has now failed ${REPEAT_LIMIT} times. Change the approach before trying again; it will not be run again until something else has changed.]` };

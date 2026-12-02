@@ -16,7 +16,7 @@ import { autonomyNote } from "./commands.ts";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { childEnv } from "../tools/builtin/pc.ts";
-import { sshVaultTransport, syncMemory, syncTarget, syncVault } from "./sync.ts";
+import { mergeVaultConflicts, sshVaultTransport, syncMemory, syncTarget, syncVault } from "./sync.ts";
 import { startAutomations } from "../automations/index.ts";
 import { startBridge } from "../bridge.ts";
 import { SERVICE_RESTART_CODE, cleanEnv, installHelper, relaunchNote, restartMode, startRelauncher, takeMarker, writeMarker } from "../self/restart.ts";
@@ -358,6 +358,15 @@ export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (
     // One memory with the server (ADR-0037): merge now and every 15 minutes, when IMPEX_SYNC_HOST is set.
     const target = syncTarget();
     if (target) {
+      const mergeAside = () => {
+        try {
+          const r = mergeVaultConflicts(a.config.dataDir, a.vault);
+          if (r && r.files) a.logger.info("vault_conflicts_merged", r);
+        } catch (e) {
+          a.logger.warn("vault_conflicts_merge_failed", { detail: a.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) });
+        }
+      };
+      a.vault.onUnlock(mergeAside);
       const sync = () => {
         try {
           a.logger.info("memory_sync", { result: syncMemory(a.config.dataDir, target).join(", ") });
@@ -371,6 +380,7 @@ export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (
           const result = syncVault(a.config.dataDir, sshVaultTransport(target));
           if (result === "pulled" || result === "conflict-resolved") a.vault.reload();
           if (result !== "same") a.logger.info("vault_sync", { result });
+          mergeAside(); // F-7: a copy set aside by a conflict goes back into the vault; the next sync carries it over
           if (result === "different-vault") a.logger.warn("vault_sync_different", { detail: "This device and the server made separate vaults; neither was changed. Keep one of them." });
         } catch (e) {
           a.logger.warn("vault_sync_failed", { detail: a.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) });

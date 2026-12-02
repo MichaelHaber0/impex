@@ -20,7 +20,10 @@ confirmed until its next successful poll, so the primary may get it and answer i
 wins" in the fake, add a test for that overlap, and check `getWebhookInfo.pending_update_count` under long polling
 against the live API.
 
-## F-7 (Medium): vault sync conflicts are only logged
+## F-7 (Medium): vault sync conflicts are only logged — DONE 2026-12-02
+Fixed without asking anyone: `mergeVaultConflicts` (`src/cli/sync.ts`) puts every secret the set-aside copy holds and
+the open vault lacks back in, after each sync and on unlock; a fully merged copy is removed, one with a different value
+for the same name is kept. Tests in `test/unit/vault-sync.test.ts`. Original note:
 `syncVault` puts the losing copy aside as `data/vault.json.conflict-<time>` and boot logs `vault_sync`. Nobody is
 told, so a secret in the set-aside file is lost in practice. To do: notify Michael once on `conflict-resolved` and
 offer a merge (both files open with the same key: entries can be merged one by one). Also expect one conflict file per
