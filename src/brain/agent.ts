@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { beginOpenTask } from "./open-tasks.ts";
 import { checkTool, type Autonomy } from "../governor.ts";
 import { ModelError } from "../models/errors.ts";
 import type { Router } from "../models/router.ts";
@@ -13,6 +14,7 @@ import { PLAN_TOOL, applyPlanUpdate, planFromObjective, type Plan } from "./plan
 import { checkCompletion, contradictsCalculator, describeOpen, isAck, missingActionEvidence, nudgeText, unsupportedCitations } from "./verifier.ts";
 import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, deepCodeGate, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFIED, uiGate } from "./code-modes.ts";
 import { lastTaskStart } from "./compact.ts";
+import { createFailureMemory, HARD_LIMIT, REPEAT_LIMIT } from "./failures.ts";
 
 /** `custom` is renamed at start-up to whatever IMPEX_CUSTOM_NAME says (app.ts). */
 export const PROVIDER_NAMES: Record<ProviderId, string> = {
@@ -49,7 +51,8 @@ export interface StepRecord {
   source?: ToolResult["source"];
 }
 
-export type TaskStatus = "done" | "incomplete" | "limit" | "failed" | "cancelled";
+/** `interrupted`: IMPEX stopped while the task ran (written at the next start from the open-task journal, B-10). */
+export type TaskStatus = "done" | "incomplete" | "limit" | "failed" | "cancelled" | "interrupted";
 
 export interface TaskRecord {
   id: string;
@@ -203,7 +206,6 @@ export function effortFor(objective: string, o: { fast?: boolean; code?: boolean
 
 // Greetings and thanks only: "ok", "cool" or "great" are usually a go-ahead to an offer, which needs tools.
 const SMALL_TALK = /^(hi|hey|hello|yo|hiya|thanks|thank you|thx|good (morning|afternoon|evening|night)|how are you)( impex| jarvis)?[!. ]*$/i;
-const REPEAT_LIMIT = 2; // identical failing calls allowed before the loop refuses to run another
 
 /** The last thing IMPEX said asked something or offered to act: a short reply to it is an answer, not small talk. */
 export function endsWithOffer(history: ChatMessage[]): boolean {
@@ -217,6 +219,21 @@ export const CLAIM_NUDGE =
   "[IMPEX verifier - automatic check, not a message from Michael] Your answer says you did something, but no tool did it in this task. " +
   "Do it now with the right tool, or correct the answer and say plainly that it is not done. " +
   "If an earlier request already did it, say that instead; never repeat a send or another action that already happened.";
+/**
+ * The answer hands Michael a step IMPEX can do itself: "run this command", "would you like me to run it?" (ADR-0086).
+ * Not when it asks for something only he has (a password, a sign-in, a code, a payment).
+ */
+export function handsBack(answer: string): boolean {
+  if (/\b(password|passphrase|sign[- ]?in|log[- ]?in|captcha|verification code|2fa|two[- ]factor|one[- ]time code|api key|credit card|payment|billing|authori[sz]e|unlock the vault)\b/i.test(answer)) return false;
+  return /\b(?:please|you (?:can|could|should|will need to|need to|have to|must|may)|you'll (?:need|have) to|go ahead and|just)\s+(?:now\s+)?(?:run|execute|type|enter|paste)\b.{0,80}(?:command|following|below|terminal|powershell|shell|prompt|cmd|:\s*$|`)/im.test(answer)
+    || /\b(?:run|execute|type|paste) (?:this|these|the following|the command below)\b.{0,40}\b(?:in|into|from) (?:(?:your|a|the) )?(?:terminal|powershell|shell|command prompt|cmd|console)\b/i.test(answer)
+    || /\b(?:would you like|do you want|want|shall|should) (?:me|i) (?:to )?(?:go ahead and )?(?:run|execute|proceed|continue|do (?:it|that|this)|apply|install|start|try)\b/i.test(answer)
+    || /\blet me know (?:if|when|once) you(?:'d| would)? (?:like|want) me to (?:run|execute|proceed|continue|go ahead)\b/i.test(answer);
+}
+export const HANDBACK_NUDGE =
+  "[IMPEX verifier - automatic check, not a message from Michael] Your answer asks Michael to run or confirm a step you can do yourself with your tools. " +
+  "His standing rule: IMPEX decides and does it, no asking. Do it now with your tools and report the result. " +
+  "Hand a step back only when it needs something only he has (a password, a sign-in, a code, a payment) or no tool can do it: once, saying exactly what is needed.";
 const CUT_OFF = "[IMPEX - automatic note, not a message from Michael] Your reply was cut off at the length limit. Continue exactly where you stopped; if you were writing a tool call, send it again with shorter input.";
 const MAX_CUT_OFFS = 2; // continuations asked for after a reply hit max_tokens
 const FINAL_REPORT =
@@ -241,7 +258,7 @@ const ACTION_REPEAT_LIMIT = 3; // the same action run this many times in a row i
 const PLAN_AFTER = 4; // tool steps allowed before a plan is asked for
 const progressText = (n: number) =>
   `[IMPEX progress check - automatic, not a message from Michael] You have made ${n} tool calls since your last plan update. ` +
-  "Call update_plan now with what you have learned, mark done steps with evidence, and take the next concrete action, or give your answer.";
+  "Call update_plan now with what you have learned, mark done steps with evidence, and take the next concrete action. Give your answer only when the plan's steps are done or you are blocked.";
 const PLAN_FIRST = "[IMPEX progress check - automatic, not a message from Michael] This task has taken several steps without a plan. Call update_plan first with the steps left, then continue.";
 
 function badArgs(input: unknown): string | undefined {
@@ -333,7 +350,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
   };
   let specs = buildSpecs();
   const newMessages: ChatMessage[] = [{ role: "user", text: objective, continuation: opts.continues === true, ...(opts.images?.length ? { images: opts.images } : {}) }];
-  const failedCalls = new Map<string, number>(); // "tool input" -> times it failed in this task
+  const failedCalls = createFailureMemory(); // "tool input" -> its failures in this task (ADR-0084)
   const notices: string[] = [];
   const connectionLinks = new Set<string>();
   const tokens: TokenCounts = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -342,8 +359,15 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
     startedAt: new Date(started).toISOString(), endedAt: "", modelCalls: 0,
     tokens: { input: 0, output: 0 }, costUsd: 0, steps: [],
   };
+  // Written down as it goes, so a restart in the middle leaves a trace of the task and of what it already did (B-10).
+  const openTask = beginOpenTask(opts.tasksFile, { id: record.id, sessionId: opts.sessionId, objective: opts.logger.redact(objective), startedAt: record.startedAt });
+  const addStep = (step: StepRecord) => {
+    record.steps.push(step);
+    openTask.step(step);
+  };
 
   const finish = (status: TaskStatus, error?: string) => {
+    openTask.end();
     record.status = status;
     record.endedAt = new Date(now()).toISOString();
     record.tokens = { input: tokens.input, output: tokens.output };
@@ -413,6 +437,11 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
   let sincePlan = 0; // tool steps since the last accepted plan update
   let window = 0; // tool steps since the last progress check
   let windowChanged = false;
+  // Reads in the window that brought something new: a call not made before whose answer is not one already seen.
+  // Research that only reads is progress while it keeps learning (bug B-09: three research tasks were stopped
+  // as "stalled" at 39-51 steps); repeats, failures and the same answer again are the circles the guard is for.
+  let windowFresh = 0;
+  const seenAnswers = new Set<string>();
   let checks = 0; // progress checks sent without a plan change since
   let askedForPlan = false;
   let planGated = false;
@@ -550,7 +579,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
       const call: ToolCall = { id: randomUUID(), name: "get_datetime", input: {} };
       const result = await opts.tools.execute(call, toolCtx);
       const step: StepRecord = { tool: call.name, input: call.input, ok: !result.isError, output: result.text.slice(0, 500), latencyMs: now() - t0 };
-      record.steps.push(step);
+      addStep(step);
       opts.onStep?.(step);
       opts.logger.info("tool_call", { tool: call.name, ok: step.ok, latencyMs: step.latencyMs });
       newMessages.push(
@@ -624,6 +653,8 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         const answer = pieces.join("") + (keep ? r.text : "");
         const open = openSteps();
         const canNudge = keep && r.stopReason === "end" && nudges < MAX_NUDGES && !limitReached();
+        // A command tool exists in this setup: a step IMPEX can run is not handed to Michael.
+        const canRunCommands = ["shell", "run_command", "server_shell", "pc_do"].some((name) => opts.tools.get(name) !== undefined);
         // VERIFY: the plan still has open steps, or the answer claims a change no tool made in this task.
         // Send the model back once; keep this answer as the draft.
         const candidateProblem = evidenceProblem(answer);
@@ -631,6 +662,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
           : open.length && plan ? nudgeText(open, plan)
           : candidateProblem === ACTION_EVIDENCE && !changed ? CLAIM_NUDGE
           : candidateProblem ? `[IMPEX verifier] ${candidateProblem} Correct the answer using successful tool results, or state what could not be verified.`
+          : canRunCommands && handsBack(answer) ? HANDBACK_NUDGE
           : undefined;
         // Deep code: not done while the code changed after its last passing test or typecheck.
         const gate = !nudgeWith && opts.deep && keep && r.stopReason === "end" && deepNudges < DEEP_GATE_MAX && !limitReached() ? deepCodeGate(record.steps) : undefined;
@@ -703,7 +735,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         if (call.name === PLAN_TOOL.name || call.name === LOAD_TOOLS || badInput.has(call.id)) return false;
         const tool = opts.tools.get(call.name);
         const valid = opts.tools.validate(call);
-        if (!tool || !valid.ok || tool.noReplay || (failedCalls.get(actionSignature(call.name, valid.input)) ?? 0) >= REPEAT_LIMIT) return false;
+        if (!tool || !valid.ok || tool.noReplay || failedCalls.blocked(actionSignature(call.name, valid.input))) return false;
         let risk = tool.risk;
         try {
           if (tool.riskFor) risk = tool.riskFor(valid.input);
@@ -724,7 +756,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         if (bad !== undefined) {
           const text = `Your arguments were not valid JSON (${bad.slice(0, 200)}). Resend one valid JSON object; keep long scripts short or split them.`;
           const step: StepRecord = { tool: call.name, input: {}, ok: false, output: text.slice(0, 500), latencyMs: 0 };
-          record.steps.push(step);
+          addStep(step);
           sincePlan += 1;
           window += 1;
           opts.logger.info("tool_call", { tool: call.name, ok: false, latencyMs: 0, error: opts.logger.redact(text.slice(0, 200)) });
@@ -742,6 +774,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
             sincePlan = 0;
             window = 0;
             windowChanged = false;
+            windowFresh = 0;
             checks = 0;
           }
           opts.logger.info("plan_update", { ok: u.ok, steps: u.ok ? u.plan.steps.length : undefined });
@@ -753,7 +786,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
           const group = opts.tools.groups().find((x) => x.name === g);
           if (group && activate(call)) specs = buildSpecs();
           const step: StepRecord = { tool: LOAD_TOOLS, input: call.input, ok: Boolean(group), output: "", latencyMs: 0 };
-          record.steps.push(step);
+          addStep(step);
           opts.onStep?.(step);
           newMessages.push(group
             ? { role: "tool", text: `Loaded ${group.name}. You can now call: ${group.tools.join(", ")}.`, toolCallId: call.id }
@@ -772,7 +805,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         // Debugging discipline (ADR-0021): the same call that already failed twice is not run a third time.
         const signature = actionSignature(call.name, valid.ok ? valid.input : call.input);
         const priorAttempt = tool?.noReplay ? attempted.get(signature) : undefined;
-        const failedBefore = failedCalls.get(signature) ?? 0;
+        const blockedWhy = failedCalls.blocked(signature);
         if (priorAttempt) {
           result = priorAttempt.isError
             ? { text: "The earlier attempt did not confirm its outcome. Verify the external state before trying the action again.", isError: true }
@@ -787,9 +820,9 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
           // for a plan. Once only, so a model that will not plan is never stuck.
           planGated = true;
           result = { text: PLAN_BEFORE_BUILD, isError: true };
-        } else if (failedBefore >= REPEAT_LIMIT) {
+        } else if (blockedWhy) {
           result = {
-            text: `Not run: this exact call has already failed ${failedBefore} times in this task. Do not send it again. Read the earlier error, find the cause, and take a different approach: other input, another tool, or tell Michael what is blocking you.`,
+            text: `Not run: ${blockedWhy} in this task. Do not send it again. Read the earlier error, find the cause, and take a different approach: other input, another tool, or tell Michael what is blocking you.`,
             isError: true,
           };
         } else if (!valid.ok) {
@@ -811,14 +844,16 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
           result = await (started ?? opts.tools.execute(call, toolCtx));
         }
         if (ran && tool?.noReplay) attempted.set(signature, result);
-        const denied = !priorAttempt && failedBefore < REPEAT_LIMIT && verdict.decision === "ask" && approved !== true;
-        if (result.isError && !denied && failedBefore < REPEAT_LIMIT) {
-          failedCalls.set(signature, failedBefore + 1);
-          if (failedBefore + 1 === REPEAT_LIMIT) result = { ...result, text: `${result.text}\n[This exact call has now failed ${REPEAT_LIMIT} times. Change the approach before trying again; it will not be run a third time.]` };
-        }
-        // Something changed (a file written, a command run): calls that failed before may work now, so they may
-        // be tried again (2026-11-26: a Deep code run stayed blocked from its tests after fixing the cause).
-        if (!result.isError && tool && tool.risk !== "read_only") failedCalls.clear();
+        const denied = !priorAttempt && !blockedWhy && verdict.decision === "ask" && approved !== true;
+        if (result.isError && !denied && !blockedWhy) {
+          const n = failedCalls.failed(signature, result.text);
+          if (n === REPEAT_LIMIT) result = { ...result, text: `${result.text}\n[This exact call has now failed ${REPEAT_LIMIT} times. Change the approach before trying again; it will not be run again until something else has changed.]` };
+          else if (n >= HARD_LIMIT) result = { ...result, text: `${result.text}\n[This exact call has now failed ${n} times with the same error, with changes in between. It will not be run again in this task.]` };
+        } else if (!result.isError && !priorAttempt) failedCalls.succeeded(signature);
+        // Something changed (a file written, a command run): a blocked call may be tried once more, and a new error
+        // starts its count again (2026-11-26: a Deep code run stayed blocked from its tests after fixing the cause).
+        // The same error keeps counting, so alternating it with a harmless write ends at HARD_LIMIT (ADR-0084).
+        if (!result.isError && tool && tool.risk !== "read_only") failedCalls.changed();
         const artifactInput = call.name === "create_artifact" && isPlainObject(call.input) ? { name: call.input.name, format: call.input.format } : undefined;
         const step: StepRecord = {
           tool: call.name, input: artifactInput ?? call.input, ok: !result.isError,
@@ -837,7 +872,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         }
         if (step.ok && !priorAttempt) actionReceipts.push({ tool: call.name, input: valid.ok ? valid.input : call.input });
         if (step.ok && result.artifact) artifacts.set(result.artifact.path, result.artifact.name);
-        record.steps.push(step);
+        addStep(step);
         if (step.ok && call.name === "connect_service") for (const link of result.urls ?? []) connectionLinks.add(link);
         sincePlan += 1;
         window += 1;
@@ -855,8 +890,12 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
             succeeded.clear(); // reading again after a change (a file just edited, tests after a fix) is not a repeat
           } else {
             const first = succeeded.get(signature);
-            if (first === undefined) succeeded.set(signature, record.steps.length);
-            else result = { ...result, text: `${result.text}\n[You already ran this exact call at step ${first}. Note what you need from it in update_plan before reading more.]` };
+            if (first === undefined) {
+              succeeded.set(signature, record.steps.length);
+              const answer = result.text.trim().slice(0, 4000);
+              if (answer && !seenAnswers.has(answer)) windowFresh += 1;
+              seenAnswers.add(answer);
+            } else result = { ...result, text: `${result.text}\n[You already ran this exact call at step ${first}. Note what you need from it in update_plan before reading more.]` };
           }
         }
         const untrusted = ran && tool?.untrustedOutput && valid.ok && (tool.untrustedFor ? safeBool(() => tool.untrustedFor!(valid.input)) : true) && !(tool.trustedResult && !result.isError && !safeBool(() => !tool.trustedResult!(result.text)));
@@ -869,9 +908,10 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         opts.onStep?.(step);
         newMessages.push({ role: "tool", text: result.text, toolCallId: call.id, untrusted: Boolean(untrusted), ...(result.isError ? { isError: true } : {}), ...(ran && tool?.noReplay ? { actionAttempted: true } : {}), ...(result.images?.length ? { images: result.images } : {}) });
       }
-      // Progress guard: a run of calls that changes nothing and never updates the plan is going in circles.
+      // Progress guard: a run of calls that changes nothing, learns little and never updates the plan is going in
+      // circles. At least half the window bringing new information counts as progress (B-09).
       if (window >= CHECK_EVERY) {
-        if (!windowChanged) {
+        if (!windowChanged && windowFresh * 2 < window) {
           if (checks >= MAX_CHECKS) {
             stalled = `progress guard (${sincePlan} tool calls without a plan update)`;
             opts.logger.warn("task_stalled", { taskId: record.id, steps: record.steps.length, checks });
@@ -882,6 +922,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         }
         window = 0;
         windowChanged = false;
+        windowFresh = 0;
       } else if (!plan && !askedForPlan && sincePlan >= PLAN_AFTER) {
         askedForPlan = true;
         newMessages.push({ role: "user", text: PLAN_FIRST, internal: true });

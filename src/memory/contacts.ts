@@ -2,6 +2,7 @@
 // what was said and when. One file (data/contacts.json), synced with the server like notes and skills, so IMPEX
 // knows who someone is wherever Michael talks to it. Before writing to anyone IMPEX looks them up; after, it notes it.
 import fs from "node:fs";
+import { renameRetry } from "../shared/fs-retry.ts";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
@@ -62,9 +63,9 @@ export function createContactStore(file: string, now: () => number = Date.now): 
       if (Array.isArray(d.contacts)) contacts = d.contacts.filter((c) => c && typeof c.name === "string" && typeof c.id === "string");
     }
   } catch {
-    fs.renameSync(file, `${file}.corrupt-${now()}`);
+    renameRetry(file, `${file}.corrupt-${now()}`);
   }
-  const save = () => { fs.writeFileSync(`${file}.tmp`, JSON.stringify({ contacts }, null, 1)); fs.renameSync(`${file}.tmp`, file); };
+  const save = () => { fs.writeFileSync(`${file}.tmp`, JSON.stringify({ contacts }, null, 1)); renameRetry(`${file}.tmp`, file); };
   const stamp = () => new Date(now()).toISOString();
   const touch = (c: Contact) => { c.updatedAt = stamp(); };
 

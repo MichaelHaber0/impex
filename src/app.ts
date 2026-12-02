@@ -91,6 +91,7 @@ import { BRIDGE_PORT, OWN_CODE_REFUSAL, editsOwnCode, pcBridgeTool, serverShellT
 import { NOTIFY_TOOL, notifyTools } from "./notify/tools.ts";
 import { createVoice, type Voice } from "./voice/voice.ts";
 import { createConnections, type Connections } from "./connections/manager.ts";
+import { createInitiativeLedger, restrained, type InitiativeKind, type InitiativeMode } from "./brain/initiative.ts";
 import { createConnectionSetup, isGoogle, type ConnectionSetup } from "./connections/setup.ts";
 import { CONNECTIONS_DESCRIPTION, CONNECTIONS_GRANTED, CONNECTIONS_GROUP, connectionTools } from "./connections/tools.ts";
 import type { Autonomy } from "./governor.ts";
@@ -217,6 +218,8 @@ export interface AppOverrides {
   scriptRunner?: ScriptRunner;
   /** Runs PowerShell for the PC tools; tests pass a fake. */
   pcExec?: PcExec;
+  /** Tests: what happens to a reminder, task or goal Michael did not ask for (otherwise IMPEX_INITIATIVE). */
+  initiative?: InitiativeMode;
   /** Network access for voice, SMS and connections; tests pass a stub. */
   fetch?: typeof globalThis.fetch;
   /** Where IMPEX's own source is; tests point it at a throwaway folder. */
@@ -667,10 +670,34 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     return [...mail, ...drive, ...(access.calendar ? googleCalendarTools((signal) => client.token(signal), overrides.fetch) : [])];
   }
   const legacyGoogleTools = legacyGmail ? googleTools(legacyGmail) : [];
+  // Work IMPEX would give itself (ADR-0086): a reminder, task, goal or list item Michael did not ask for needs his yes
+  // at every autonomy level, a run nobody watches cannot create one, and each of IMPEX's own ideas is counted and told.
+  const ownIdeas = createInitiativeLedger(path.join(config.dataDir, "initiative.json"), now);
+  const initiativeMode = (): InitiativeMode => {
+    if (overrides.initiative) return overrides.initiative;
+    const m = process.env.IMPEX_INITIATIVE?.trim().toLowerCase();
+    return m === "ask" || m === "allow" ? m : "never";
+  };
+  const DESCRIBE: Record<string, { kind: InitiativeKind; describe: (i: Record<string, unknown>) => string }> = {
+    schedule_task: { kind: "schedule", describe: (i) => `${i.cron || i.repeat || i.every_minutes || i.trigger ? "a repeating task" : "a reminder"}: ${String(i.message ?? i.objective ?? "")}` },
+    start_goal: { kind: "goal", describe: (i) => `a background goal "${String(i.title ?? "")}"` },
+    list_add: { kind: "list", describe: (i) => `add to the ${String(i.list ?? "to-do")} list: ${Array.isArray(i.items) ? i.items.join(", ") : ""}` },
+  };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const restrain = (t: Tool<any>): Tool<any> => {
+    const d = DESCRIBE[t.name];
+    return d ? restrained(t, {
+      ...d, ledger: ownIdeas, mode: initiativeMode, maxPerDay: Math.max(0, Number(process.env.IMPEX_INITIATIVE_MAX ?? 3) || 0),
+      onOwnIdea: (idea) => {
+        logger.info("own_idea", { kind: idea.kind });
+        inbox.add({ kind: "message", title: "IMPEX set something up on its own", text: `${idea.what}\nWhy: ${idea.why}\nYou did not ask for this. Tell me to cancel it if you do not want it.` });
+      },
+    }) : t;
+  };
   const tools = createToolRegistry([
     getDatetime, dateMath, calculate, createArtifactTool(config.dataDir), getWeather, webSearch, fetchUrl,
     ...memoryTools(memory), ...contactTools(contacts), ...skillTools(skills), ...notifyTools(notifier),
-    ...serviceScheduleTools(schedule, schedules), ...goalTools(goals, { maxRounds: config.goals.maxRounds }), ...worldTools(), ...lookupTools(path.resolve("workspace")),
+    ...serviceScheduleTools(schedule, schedules).map(restrain), ...goalTools(goals, { maxRounds: config.goals.maxRounds }).map(restrain), ...worldTools(), ...lookupTools(path.resolve("workspace")),
     ...imageTools(path.resolve("workspace"), {
       getApiKey: () => process.env.POLLINATIONS_API_KEY?.trim() || (vault.state() === "unlocked" ? vault.get("pollinations-api-key") : undefined),
     }),
@@ -683,7 +710,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...githubTools({ reposDir: path.resolve("workspace", "repos"), getToken: () => vault.state() === "unlocked" ? vault.get("github-token") : undefined }), // private reads use a read-only token held in the encrypted vault
     cloudflarePagesTool({ workspace: path.resolve("workspace") }),
     promptTool(prompts),
-    ...listTools(lists),
+    ...listTools(lists).map(restrain),
     // The Saunders Wholesale outreach the server runs by itself (ADR-0064).
     ...(process.env.IMPEX_SALES === "on" ? salesTools({ dataDir: config.dataDir, hasGmailClient: Boolean(config.secrets.gmailClient), maxPerDay: Math.min(50, Number(process.env.IMPEX_SALES_DAILY_CAP) || 25) }) : []),
     // The server reaches Michael's PC through the bridge, and may run commands on itself (ADR-0057).
@@ -728,6 +755,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     openUrl: overrides.openUrl ?? openInBrowser,
     ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
   });
+  // Key-based connectors keep their key in the vault, which is locked after every restart: they come back the moment it opens.
+  vault.onUnlock(() => void hostedConnections.reconnectLocked().catch((e: unknown) => logger.warn("connections_after_unlock_failed", { detail: logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) })));
   let activeGoogleTools = legacyGoogleTools;
   let connectionSetupGmail: ((label: string) => Promise<string>) | undefined;
   let activeGoogleClient = legacyGmail;
@@ -1141,6 +1170,11 @@ export async function connectMcp(app: App, configFile: string, opts: { timeoutMs
       for (const c of app.connections.list()) {
         if (c.status === "connected") status.connected.push({ name: c.name, tools: c.tools });
         else status.failed.push({ name: c.name, error: c.status === "sign_in" ? "waiting for a sign-in" : (c.error ?? "not connected") });
+      }
+      // Said once per start: without it these connectors looked forgotten after a restart.
+      const waiting = app.connections.list().filter((c) => c.waitingForVault);
+      if (waiting.length) {
+        void app.notifier.notify(`${waiting.map((c) => c.title).join(", ")} ${waiting.length === 1 ? "is" : "are"} set up but waiting for the vault, which locks whenever IMPEX restarts. Unlock the vault and ${waiting.length === 1 ? "it reconnects" : "they reconnect"} by ${waiting.length === 1 ? "itself" : "themselves"}; nothing needs setting up again.`, { title: "IMPEX: connectors waiting for the vault", kind: "message" }).catch(() => {});
       }
     }),
   ]);

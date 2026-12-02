@@ -3,6 +3,7 @@
 // (both are consequential). Scripts get a minimal environment: no API keys, no IMPEX token.
 // Only names and one-line descriptions go into the prompt; three tool specs cover any number of scripts.
 import fs from "node:fs";
+import { renameRetry } from "../shared/fs-retry.ts";
 import path from "node:path";
 import { z } from "zod";
 import { baseEnv } from "../mcp/client.ts";
@@ -107,7 +108,7 @@ export function createCustomTools(opts: CustomToolsOptions): CustomTools {
           throw new Error(`the test run did not pass (wanted exit code 0 and output containing "${i.expect}"). Nothing was saved.\n${out.slice(0, 3000)}`);
         }
         if (existing) fs.rmSync(fileOf(existing), { force: true });
-        fs.renameSync(candidate, fileOf(i));
+        renameRetry(candidate, fileOf(i));
         const entry: CustomTool = { name: i.name, description: i.description.trim(), language: i.language, createdAt: new Date(now()).toISOString(), runs: 0, fails: 0 };
         items = [...items.filter((t) => t.name !== i.name), entry];
         persist();

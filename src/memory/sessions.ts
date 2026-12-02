@@ -1,5 +1,6 @@
 // Working memory that survives restarts: each conversation is saved as data/sessions/<id>.json.
 import fs from "node:fs";
+import { renameRetry } from "../shared/fs-retry.ts";
 import path from "node:path";
 import type { ChatMessage } from "../models/types.ts";
 
@@ -62,7 +63,7 @@ export function createSessionStore(dir: string, now: () => number = Date.now): S
       };
       const tmp = `${file(session.id)}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify(record), "utf8");
-      fs.renameSync(tmp, file(session.id));
+      renameRetry(tmp, file(session.id));
     },
 
     load(id) {

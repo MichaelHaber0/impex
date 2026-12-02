@@ -2,6 +2,7 @@
 // messages handled in order, /start and /new, and approvals asked in the chat ("Reply yes or no").
 // Interfaces only receive messages, check who is allowed, and send text.
 import fs from "node:fs";
+import { renameRetry } from "../shared/fs-retry.ts";
 import path from "node:path";
 import type { ImagePart } from "../models/types.ts";
 import type { App } from "../app.ts";
@@ -32,6 +33,12 @@ export interface ChatHubOptions<K extends string | number> {
   taskInstructions?: string;
   /** Put an emoji reaction on one of Michael's messages (a reply's [react:EMOJI] marker). */
   react?: (chat: K, messageId: number, emoji: string) => Promise<void>;
+  /**
+   * Where messages that were received but not yet answered are kept (bug B-10: the queue lived in memory only, so a
+   * restart dropped it without a word). At the next start a message that never began is handled, and one that was
+   * being worked on is reported, never run again. Unset: nothing is kept (as before).
+   */
+  queueFile?: string;
 }
 
 const REACT_MARK = /[*_]{0,2}\[react:([^\]]{1,8})\][*_]{0,2}/g;
@@ -160,7 +167,10 @@ export function buildTodaySummary(data: TodayData, now: number = Date.now()): st
   return `Today, ${day}\n\n${sections.join("\n\n")}`;
 }
 
-interface Item { text: string; attachments?: Attachments; /** Runs alongside the main task, in a session of its own. */ side?: boolean; messageId?: number }
+interface Item { text: string; attachments?: Attachments; /** Runs alongside the main task, in a session of its own. */ side?: boolean; messageId?: number; /** Its entry in the queue file. */ entry?: string }
+interface QueueEntry<K> { id: string; chat: K; text: string; files?: string[]; messageId?: number; state: "queued" | "running"; at: string }
+/** A message that waited longer than this across a restart is reported, not run: it may no longer be wanted. */
+const QUEUE_MAX_AGE_MS = 12 * 3_600_000;
 interface ChatState {
   inbox: Item[];
   /** Michael's reactions not yet shown to IMPEX. */
@@ -196,10 +206,36 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     try {
       const tmp = `${opts.mapFile}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify({ chats: sessionOf }, null, 2));
-      fs.renameSync(tmp, opts.mapFile);
+      renameRetry(tmp, opts.mapFile);
     } catch (e) {
       logErr("map_save_failed", e);
     }
+  };
+  // Messages received and not yet answered, on disk (B-10). Commands (/new, /restart) are never kept: they are instant,
+  // and a /restart read back after the restart would restart again.
+  let queue: QueueEntry<K>[] = [];
+  let entrySeq = 0;
+  const saveQueue = () => {
+    if (!opts.queueFile) return;
+    try {
+      const tmp = `${opts.queueFile}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify({ queue }, null, 1));
+      renameRetry(tmp, opts.queueFile);
+    } catch (e) {
+      logErr("queue_save_failed", e);
+    }
+  };
+  const keep = (chat: K, item: Item): void => {
+    if (!opts.queueFile || item.text.trim().startsWith("/") || (!item.text.trim() && !item.attachments?.files?.length)) return;
+    item.entry = `${Date.now().toString(36)}-${++entrySeq}`;
+    queue.push({ id: item.entry, chat, text: app.logger.redact(item.text), ...(item.attachments?.files?.length ? { files: item.attachments.files } : {}), ...(item.messageId !== undefined ? { messageId: item.messageId } : {}), state: "queued", at: new Date().toISOString() });
+    saveQueue();
+  };
+  const forget = (ids: Array<string | undefined>): void => {
+    const gone = new Set(ids.filter(Boolean));
+    if (!gone.size || !queue.some((q) => gone.has(q.id))) return;
+    queue = queue.filter((q) => !gone.has(q.id));
+    saveQueue();
   };
   const chats = new Map<K, ChatState>();
   const stateOf = (chat: K): ChatState => {
@@ -330,6 +366,8 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     const timeLimit = timeoutMs > 0 ? setTimeout(() => { timedOut = true; deadline.abort(); }, timeoutMs) : undefined;
     timeLimit?.unref?.();
     if (item.side) state.side.add(stop); else state.abort = stop;
+    const entry = queue.find((q) => q.id === item.entry);
+    if (entry) { entry.state = "running"; saveQueue(); }
     if (opts.typing) typing = setInterval(() => void opts.typing!(chat).catch(() => {}), 4500);
     void opts.typing?.(chat).catch(() => {});
     progress = setTimeout(() => {
@@ -394,10 +432,12 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       if (typing) clearInterval(typing);
       taskSignal.removeEventListener("abort", onAbort);
       if (item.side) state.side.delete(stop); else state.abort = undefined;
+      // IMPEX itself is stopping (a restart): the entry stays, so the next start says this request was cut off.
+      if (!opts.signal.aborted || stop.signal.aborted) forget([item.entry]);
     }
   }
 
-  return {
+  const hub: ChatHub<K> = {
     send,
     askApproval,
     noteReaction(chat, line) {
@@ -407,6 +447,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     onMessage(chat, text, attachments, messageId) {
       const state = stateOf(chat);
       if (text.trim().toLowerCase() === "/stop") {
+        forget(state.inbox.map((i) => i.entry));
         state.inbox.length = 0;
         if (state.waiter) state.waiter("no");
         const any = Boolean(state.abort) || state.side.size > 0;
@@ -416,13 +457,29 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
         return;
       }
       if (state.waiter && !attachments) return state.waiter(text); // answer to the approval question just asked
-      state.inbox.push({ text, ...(attachments ? { attachments } : {}), ...(messageId !== undefined ? { messageId } : {}) });
+      enqueue(chat, { text, ...(attachments ? { attachments } : {}), ...(messageId !== undefined ? { messageId } : {}) });
+    },
+    async idle() {
+      for (;;) {
+        await Promise.all([...chats.values()].map((s) => s.running));
+        if ([...chats.values()].every((s) => s.side.size === 0)) break;
+        await new Promise((r) => setTimeout(r, 20));
+      }
+    },
+  };
+
+  /** Put a message in its chat's queue (kept on disk first) and start the chat's loop if it is idle. */
+  function enqueue(chat: K, item: Item): void {
+      const state = stateOf(chat);
+      const { text, attachments, messageId } = item;
+      if (!item.entry) keep(chat, item);
+      state.inbox.push(item);
       // Busy with another task: a new request starts right away alongside it (up to MAX_SIDE), instead of waiting.
       // Commands and attachments keep the queue; so does everything once MAX_SIDE side tasks are running.
       if (state.running && !text.trim().startsWith("/") && !attachments && state.side.size < MAX_SIDE && !opts.signal.aborted) {
         state.inbox.pop();
-        const item: Item = { text, side: true, ...(messageId !== undefined ? { messageId } : {}) };
-        void process(chat, item).catch((e) => logErr("task_failed", e));
+        const side: Item = { text, side: true, ...(messageId !== undefined ? { messageId } : {}), ...(item.entry ? { entry: item.entry } : {}) };
+        void process(chat, side).catch((e) => logErr("task_failed", e));
         return;
       }
       if (state.running) return; // the running loop picks it up next
@@ -435,16 +492,36 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
             logErr("task_failed", e); // never let one message take the interface down
           }
         }
-        s.inbox.length = 0;
+        s.inbox.length = 0; // IMPEX is stopping: what is left stays in the queue file for the next start
         s.running = undefined;
       })();
-    },
-    async idle() {
-      for (;;) {
-        await Promise.all([...chats.values()].map((s) => s.running));
-        if ([...chats.values()].every((s) => s.side.size === 0)) break;
-        await new Promise((r) => setTimeout(r, 20));
-      }
-    },
-  };
+  }
+
+  // What the last run left behind (B-10).
+  if (opts.queueFile && fs.existsSync(opts.queueFile)) {
+    let left: QueueEntry<K>[] = [];
+    try {
+      const data = (JSON.parse(fs.readFileSync(opts.queueFile, "utf8")) as { queue?: unknown }).queue;
+      if (Array.isArray(data)) left = data.filter((q): q is QueueEntry<K> => Boolean(q) && typeof q.id === "string" && typeof q.text === "string" && (typeof q.chat === "string" || typeof q.chat === "number"));
+    } catch {
+      app.logger.warn(`${opts.name}_queue_unreadable`, {});
+    }
+    const cut: QueueEntry<K>[] = [];
+    for (const q of left) {
+      const old = Date.now() - Date.parse(q.at) > QUEUE_MAX_AGE_MS;
+      if (q.state === "running" || old) { cut.push(q); continue; }
+      // It never started, so running it now repeats nothing.
+      queue.push(q);
+      enqueue(q.chat, { text: q.text, entry: q.id, ...(q.files?.length ? { attachments: { files: q.files } } : {}), ...(q.messageId !== undefined ? { messageId: q.messageId } : {}) });
+    }
+    saveQueue();
+    if (left.length) app.logger.warn(`${opts.name}_queue_recovered`, { resumed: left.length - cut.length, interrupted: cut.length });
+    const byChat = new Map<K, QueueEntry<K>[]>();
+    for (const q of cut) byChat.set(q.chat, [...(byChat.get(q.chat) ?? []), q]);
+    for (const [chat, list] of byChat) {
+      const what = list.map((q) => `"${q.text.replace(/\s+/g, " ").slice(0, 120)}"`).join(", ");
+      void send(chat, `I restarted while ${list.length === 1 ? "this request was" : "these requests were"} not finished: ${what}. I did not run ${list.length === 1 ? "it" : "them"} again, so nothing is done twice. Send ${list.length === 1 ? "it" : "them"} again (or say "continue") if you still want ${list.length === 1 ? "it" : "them"}.`);
+    }
+  }
+  return hub;
 }

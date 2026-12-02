@@ -60,8 +60,17 @@ export function parseLocal(at: string, zone: string): number {
   if (/(Z|[+-]\d{2}:?\d{2})$/i.test(text)) return Date.parse(text);
   const m = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?$/.exec(text);
   if (!m) return Date.parse(text);
-  const wall = Date.UTC(+m[1]!, +m[2]! - 1, +m[3]!, +m[4]!, +m[5]!, +(m[6] ?? 0));
+  return wallToInstant(Date.UTC(+m[1]!, +m[2]! - 1, +m[3]!, +m[4]!, +m[5]!, +(m[6] ?? 0)), zone);
+}
+
+/** A wall-clock time in `zone` (given as if it were UTC) as a real moment. */
+export function wallToInstant(wall: number, zone: string): number {
   // Two passes, so a time next to a daylight-saving change gets the offset that holds at that moment.
+  // In the repeated autumn hour this is the first of the two moments.
   const first = wall - zoneOffsetMin(zone, wall) * 60_000;
-  return wall - zoneOffsetMin(zone, first) * 60_000;
+  const at = wall - zoneOffsetMin(zone, first) * 60_000;
+  if (at + zoneOffsetMin(zone, at) * 60_000 === wall) return at;
+  // A time the spring change skips (2:30 when clocks jump from 2:00 to 3:00): read with the offset from before
+  // the change, so it lands as far past the jump as it was past 2:00 (3:30), never an hour early.
+  return wall - zoneOffsetMin(zone, wall - 86_400_000) * 60_000;
 }

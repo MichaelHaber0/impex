@@ -1,6 +1,7 @@
 // Long-term memory: facts, preferences and standing instructions that persist across sessions.
 // READ.md §5. Stored as one JSON file; small enough for a personal agent, swappable later.
 import fs from "node:fs";
+import { renameRetry } from "../shared/fs-retry.ts";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 
@@ -49,7 +50,7 @@ export function createMemoryStore(file: string, now: () => number = Date.now): M
       return Array.isArray(data.items) ? data.items.filter((item) => !deleted.has(item.id)) : [];
     } catch {
       // Keep the unreadable file for inspection instead of overwriting it.
-      fs.renameSync(file, `${file}.corrupt-${now()}`);
+      renameRetry(file, `${file}.corrupt-${now()}`);
       return [];
     }
   }
@@ -57,7 +58,7 @@ export function createMemoryStore(file: string, now: () => number = Date.now): M
   function save(next: MemoryItem[], nextDeleted = deleted): void {
     const tmp = `${file}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify({ version: 1, items: next, ...(nextDeleted.size ? { deletedIds: [...nextDeleted] } : {}) }, null, 2), "utf8");
-    fs.renameSync(tmp, file);
+    renameRetry(tmp, file);
     items = next;
     deleted = nextDeleted;
   }

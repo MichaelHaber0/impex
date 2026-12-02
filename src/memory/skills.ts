@@ -2,6 +2,7 @@
 // Only names and one-line descriptions go into the prompt; the steps are loaded on demand with
 // use_skill, so many skills cost almost nothing until one is needed. Stored in data/skills.json.
 import fs from "node:fs";
+import { renameRetry } from "../shared/fs-retry.ts";
 import path from "node:path";
 import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
@@ -43,7 +44,7 @@ export function createSkillStore(file: string, now: () => number = Date.now): Sk
       const data = JSON.parse(fs.readFileSync(file, "utf8")) as { skills?: Skill[] };
       return Array.isArray(data.skills) ? data.skills : [];
     } catch {
-      fs.renameSync(file, `${file}.corrupt-${now()}`); // keep the unreadable file for inspection
+      renameRetry(file, `${file}.corrupt-${now()}`); // keep the unreadable file for inspection
       return [];
     }
   }
@@ -51,7 +52,7 @@ export function createSkillStore(file: string, now: () => number = Date.now): Sk
   function persist(): void {
     const tmp = `${file}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify({ version: 1, skills }, null, 2), "utf8");
-    fs.renameSync(tmp, file);
+    renameRetry(tmp, file);
   }
 
   const ranked = () => [...skills].sort((a, b) => b.uses - a.uses || b.updatedAt.localeCompare(a.updatedAt));

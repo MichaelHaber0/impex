@@ -15,7 +15,7 @@ export type Verdict = { decision: "allow" } | { decision: "ask"; reason: string 
 export const AUTONOMY_LEVELS = ["ask", "auto", "full"] as const;
 export type Autonomy = (typeof AUTONOMY_LEVELS)[number];
 
-type Checkable = Pick<Tool<any>, "name" | "risk" | "riskFor" | "askWhenTainted">;
+type Checkable = Pick<Tool<any>, "name" | "risk" | "riskFor" | "askWhenTainted" | "mustAsk">;
 
 export function checkTool(
   tool: Checkable,
@@ -30,6 +30,12 @@ export function checkTool(
   }
   if (ctx.tainted && ctx.input !== undefined && tool.askWhenTainted?.(ctx.input, { knownUrls: ctx.knownUrls ?? new Set() })) {
     return { decision: "ask", reason: `${tool.name} would send data to a place chosen after reading untrusted content, so it needs explicit approval.` };
+  }
+  // The tool itself says this call needs Michael's yes (work IMPEX would give itself, ADR-0086): no autonomy level skips it.
+  if (ctx.input !== undefined && tool.mustAsk) {
+    let why: string | undefined;
+    try { why = tool.mustAsk(ctx.input); } catch { why = `${tool.name} could not be checked, so it needs explicit approval.`; }
+    if (why) return { decision: "ask", reason: why };
   }
   if (risk === "read_only") return { decision: "allow" };
   if ((ctx.autonomy === "auto" || ctx.autonomy === "full") && !ctx.tainted) return { decision: "allow" };

@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { freeProvider } from "./free-providers.ts";
+import { freeProvider, isWeakModel } from "./free-providers.ts";
 import { classifyError, cooldownMs, ModelError, routerAction, type ErrorKind } from "./errors.ts";
 import { computeCost, type UsageTracker } from "./usage.ts";
 import type { Logger } from "../shared/logger.ts";
@@ -109,6 +109,10 @@ const NOT_SERVED = "CONFIG 404";
 const OUT_OF_CREDIT = "out of credit";
 /** A paid account out of credit: 6 hours, doubling each time in a row, at most a day. */
 const creditRestMs = (n: number) => Math.min(DAY_MS, 6 * 3_600_000 * 2 ** (n - 1));
+/** A provider's free models refused for billing (B-18): an hour, doubling each time in a row, at most a day. */
+const FREE_REFUSED = "free tier refused (billing)";
+const freeRestMs = (n: number) => Math.min(DAY_MS, 3_600_000 * 2 ** (n - 1));
+const freeHoldKey = (provider: string) => `${provider}#free`;
 /** The least output a free model is given: reasoning models spend a small cap on thinking and write nothing (seen live). */
 const FREE_MIN_OUTPUT = 4_096;
 const CUT_OFF = "cut off at max_tokens with no reply";
@@ -214,8 +218,12 @@ export function createRouter(opts: RouterOptions): Router {
   const key = (e: CatalogEntry) => `${e.provider}/${e.id}`;
   const offWhy = (e: CatalogEntry): ErrorKind | undefined =>
     state(e.provider).disabled ?? modelOff.get(key(e)) ?? (ledger.held(key(e))?.why === NOT_SERVED ? "CONFIG" : undefined);
-  /** A paid provider whose account is out of credit (kept across restarts); a request for that provider alone still asks it. */
-  const broke = (e: CatalogEntry, req?: ModelRequest) => (!isFree(e) && req?.onlyProvider !== e.provider ? ledger.held(e.provider) : undefined);
+  /**
+   * A paid provider whose account is out of credit, or a provider whose free models were refused for billing (both
+   * kept across restarts); a request for that provider alone still asks it.
+   */
+  const broke = (e: CatalogEntry, req?: ModelRequest) =>
+    req?.onlyProvider === e.provider ? undefined : isFree(e) ? ledger.held(freeHoldKey(e.provider)) : ledger.held(e.provider);
   const sizes = new WeakMap<object, number>();
   const sizeOf = (req: ModelRequest): number => {
     let n = sizes.get(req);
@@ -372,8 +380,14 @@ export function createRouter(opts: RouterOptions): Router {
           strikes.set(k, n);
           ms = Math.min(ms * 2 ** (n - 1), 300_000);
           modelCooldowns.set(k, { until: now() + ms, hard: false });
+        } else if (err.kind === "BILLING" && isFree(entry)) {
+          // A free model refused for billing (402): the account wants something (a card, a paid plan, a new month),
+          // and every free model of that provider would say the same. They all rest, across restarts, from an hour
+          // up to a day, instead of each model being asked again every half hour (bug B-18: Cerebras 402s).
+          safely("ledger", () => void ledger.hold(freeHoldKey(entry.provider), FREE_REFUSED, freeRestMs));
+          modelCooldowns.set(k, { until: now() + ms, hard: true });
         } else if (err.kind === "BILLING" && listCandidates().filter((c) => c.provider === entry.provider).length > 1) {
-          if (!isFree(entry)) safely("ledger", () => void ledger.hold(entry.provider, OUT_OF_CREDIT, creditRestMs));
+          safely("ledger", () => void ledger.hold(entry.provider, OUT_OF_CREDIT, creditRestMs));
           modelCooldowns.set(k, { until: now() + ms, hard: true }); // the provider's other (free) models go on
         } else {
           // An empty paid account is kept in the ledger, so a restart does not ask it again at once.
@@ -440,7 +454,7 @@ export function createRouter(opts: RouterOptions): Router {
     s.hardCooldown = false;
     modelCooldowns.delete(k);
     strikes.delete(k);
-    if (!isFree(entry)) safely("ledger", () => ledger.release(entry.provider));
+    safely("ledger", () => ledger.release(isFree(entry) ? freeHoldKey(entry.provider) : entry.provider));
     safely("health", () => outcome(entry, true));
     safely("speed", () => { const prev = speed.get(k); speed.set(k, prev === undefined ? now() - start : prev * 0.7 + (now() - start) * 0.3); saveSpeed(); });
     const t = result.tokens;
@@ -518,7 +532,6 @@ export function createRouter(opts: RouterOptions): Router {
       }
     }
     const wantsVision = req.messages.some((m) => m.images?.length);
-    const rank = (c: CatalogEntry) => (wantsVision && !c.vision ? 2 : 0) + (hot.has(key(c)) ? 1 : 0);
     // Engineering work (ADR-0033): among the free models, the families that are good at code go first. Paid Claude
     // keeps its place at the front, and a model that is being saved or cannot see still gives way as above.
     const coding = req.task === "code" || req.task === "deepcode";
@@ -530,9 +543,16 @@ export function createRouter(opts: RouterOptions): Router {
       if (CODING_FALLBACKS.test(c.id)) return deep ? 2 : 1;
       return deep ? 3 : 2;
     };
-    const reorder = (hot.size && hot.size < candidates.length) || coding;
+    // Hard work (high effort, code) goes to the stronger free models first (bug B-17): a small model gives way even to a
+    // stronger one that is being saved, whose allowance is best spent exactly here. Small models keep easy requests
+    // and remain the fallback. Never for a spoken or chit-chat answer (req.fast), where speed is the point.
+    const hard = !req.fast && (coding || req.effort === "high");
+    const weak = (c: CatalogEntry) => (hard && isFree(c) && isWeakModel(c.id) ? 1 : 0);
+    const anyWeak = hard && candidates.some((c) => weak(c)) && candidates.some((c) => isFree(c) && !weak(c));
+    const reorder = (hot.size && hot.size < candidates.length) || coding || anyWeak;
     const score = (c: CatalogEntry) => (coding && isFree(c) ? (opts.codeScore?.(key(c)) ?? 0) : 0);
-    const sorted = reorder ? [...candidates].sort((a, b) => rank(a) * 4 + coder(a) - (rank(b) * 4 + coder(b)) || score(b) - score(a)) : candidates;
+    const place = (c: CatalogEntry) => (wantsVision && !c.vision ? 32 : 0) + weak(c) * 16 + (hot.has(key(c)) ? 4 : 0) + coder(c);
+    const sorted = reorder ? [...candidates].sort((a, b) => place(a) - place(b) || score(b) - score(a)) : candidates;
     // A free model that is known to be slow (its answers take longer than the quick limit, or it timed out on 2 of
     // its last 5 tries) goes after the others, for every request: it rarely beats the limit and only burns it.
     const slowModel = (c: CatalogEntry) => {
@@ -572,8 +592,20 @@ export function createRouter(opts: RouterOptions): Router {
 
     const attempts: Attempt[] = [];
     const slow: CatalogEntry[] = [];
-    for (const entry of order) {
+    // Bug B-18: one model of a provider timed out, or refused this request as too large, and the provider's other
+    // models were asked next with the same request (each NVIDIA timeout a full wait; Groq's 413 three times in a
+    // row). They now go to the end of this request's queue: the other providers are asked first, and the
+    // provider's siblings still get their turn when nobody else answers.
+    const queue = [...order];
+    const troubled = new Set<string>();
+    const deferred = new Set<CatalogEntry>();
+    for (const entry of queue) {
       const base = { provider: entry.provider, model: entry.id } as const;
+      if (troubled.has(entry.provider) && !deferred.has(entry) && queue.slice(queue.indexOf(entry) + 1).some((c) => c.provider !== entry.provider)) {
+        deferred.add(entry);
+        queue.push(entry);
+        continue;
+      }
       if (hold && !isFree(entry)) {
         attempts.push({ ...base, outcome: "skipped", detail: hold, latencyMs: 0 });
         continue;
@@ -595,10 +627,11 @@ export function createRouter(opts: RouterOptions): Router {
         continue;
       }
       // Another model that could answer right now? Then this one gets the short limit and no second try.
-      const others = order.slice(order.indexOf(entry) + 1).some((c) => usable.includes(c) && !offWhy(c) && coolFor(c).until <= now());
+      const others = queue.slice(queue.lastIndexOf(entry) + 1).some((c) => c !== entry && usable.includes(c) && !offWhy(c) && coolFor(c).until <= now());
       const quick = others ? quickFor(entry) : undefined;
       let r = await attempt(entry, req, attempts, quick);
       const failed = () => attempts.at(-1)?.errorKind ?? "UNKNOWN";
+      if (!r && (failed() === "TIMEOUT" || failed() === "TOO_LARGE")) troubled.add(entry.provider);
       if (!r && failed() === "TIMEOUT" && (quick || entry.timeoutMs)) slow.push(entry);
       // A reply cut off before any text goes to the next model, not to the same one again.
       for (let n = 0; !r && n < retry.attempts && RETRYABLE.has(failed()) && (!skipCooldowns || (failed() !== "OVERLOADED" && failed() !== "SERVER")) && attempts.at(-1)?.detail !== CUT_OFF && (!others || !isFree(entry) || failed() === "BAD_OUTPUT" || failed() === "NETWORK"); n++) {
@@ -616,7 +649,7 @@ export function createRouter(opts: RouterOptions): Router {
 
     const waiting = (hard: boolean) =>
       usable
-        .filter((c) => !offWhy(c))
+        .filter((c) => !offWhy(c) && !broke(c, req))
         .map((c) => ({ c, cool: coolFor(c) }))
         .filter((x) => x.cool.hard === hard && x.cool.until > now() && Number.isFinite(x.cool.until))
         .sort((a, b) => a.cool.until - b.cool.until)[0];
@@ -643,7 +676,7 @@ export function createRouter(opts: RouterOptions): Router {
         failedHere.filter((a) => `${a.provider}/${a.model}` === key(c)).every((a) => a.errorKind === "TOO_LARGE") && coolFor(c).until <= now();
       const resting = usable
         // A provider's own "come back at" (Retry-After, a used-up allowance) and an empty account are facts, not guesses.
-        .filter((c) => !offWhy(c) && !(hold && !isFree(c)) && (!asked.has(key(c)) || refit(c)) && !coolFor(c).hard && state(c.provider).cooldownUntil <= now() && (!skipCooldowns || coolFor(c).until <= now()))
+        .filter((c) => !offWhy(c) && !broke(c, req) && !(hold && !isFree(c)) && (!asked.has(key(c)) || refit(c)) && !coolFor(c).hard && state(c.provider).cooldownUntil <= now() && (!skipCooldowns || coolFor(c).until <= now()))
         .sort((a, b) => coolFor(a).until - coolFor(b).until)
         .slice(0, 20);
       for (const c of resting) {

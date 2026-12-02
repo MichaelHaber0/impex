@@ -3,6 +3,7 @@
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { renameRetry } from "../shared/fs-retry.ts";
 import type { Sealer } from "./seal.ts";
 
 /** `rev` and `updatedAt` are plain metadata for syncing the sealed file between devices (it counts the saves); the rest is ciphertext. */
@@ -29,6 +30,8 @@ export interface SecretVault {
   forget(): void;
   /** Open the vault with the sealed key, if there is one. Returns the number of secrets, or undefined when it did not open. */
   unlockRemembered(): number | undefined;
+  /** Called each time the vault opens (unlock, remembered unlock or create), e.g. to reconnect what was waiting for its secrets. */
+  onUnlock(listener: () => void): void;
 }
 
 export interface VaultOptions { seal?: Sealer | undefined }
@@ -56,6 +59,8 @@ export function createSecretVault(file: string, options: VaultOptions = {}): Sec
   const seal = options.seal;
   let key: Buffer | undefined;
   let entries: Record<string, string> = {};
+  const listeners: Array<() => void> = [];
+  const notifyOpened = () => { for (const l of listeners) { try { l(); } catch { /* a listener never blocks the vault */ } } };
 
   const state = (): "uninitialized" | "locked" | "unlocked" => key ? "unlocked" : fs.existsSync(vaultPath) ? "locked" : "uninitialized";
   const save = () => {
@@ -68,7 +73,7 @@ export function createSecretVault(file: string, options: VaultOptions = {}): Sec
     fs.mkdirSync(path.dirname(vaultPath), { recursive: true });
     const tmp = `${vaultPath}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(data), { encoding: "utf8", mode: 0o600 });
-    fs.renameSync(tmp, vaultPath);
+    renameRetry(tmp, vaultPath);
     try { fs.chmodSync(vaultPath, 0o600); } catch { /* Windows ACLs apply instead of Unix modes. */ }
   };
   /** Try a key on the vault file: opens it and returns the number of secrets, or undefined when the key is wrong. */
@@ -103,12 +108,13 @@ export function createSecretVault(file: string, options: VaultOptions = {}): Sec
       try {
         const tmp = `${vaultPath}.tmp`;
         fs.writeFileSync(tmp, JSON.stringify(data), { encoding: "utf8", mode: 0o600 });
-        fs.renameSync(tmp, vaultPath);
+        renameRetry(tmp, vaultPath);
       } catch (error) {
         key.fill(0);
         key = undefined;
         throw error;
       }
+      notifyOpened();
       return 0;
     },
     unlock(passphrase) {
@@ -123,6 +129,7 @@ export function createSecretVault(file: string, options: VaultOptions = {}): Sec
       const candidate = derive(passphrase, salt);
       const opened = open(candidate, data);
       if (opened === undefined) throw new Error("That passphrase did not unlock the vault (or its contents are damaged).");
+      notifyOpened();
       return opened;
     },
     canRemember: () => seal !== undefined,
@@ -134,7 +141,7 @@ export function createSecretVault(file: string, options: VaultOptions = {}): Sec
       fs.mkdirSync(path.dirname(sealedPath), { recursive: true });
       const tmp = `${sealedPath}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify({ version: 1, sealed: sealed.toString("base64") }), { encoding: "utf8", mode: 0o600 });
-      fs.renameSync(tmp, sealedPath);
+      renameRetry(tmp, sealedPath);
     },
     forget() {
       fs.rmSync(sealedPath, { force: true });
@@ -158,11 +165,14 @@ export function createSecretVault(file: string, options: VaultOptions = {}): Sec
         if (typeof sealed !== "string") return undefined;
         const candidate = seal.unprotect(Buffer.from(sealed, "base64"));
         if (candidate.length !== 32) return undefined;
-        return open(candidate, data);
+        const count = open(candidate, data);
+        if (count !== undefined) notifyOpened();
+        return count;
       } catch {
         return undefined; // another account, another PC, a changed vault or a damaged file: the passphrase is asked for as usual
       }
     },
+    onUnlock(listener) { listeners.push(listener); },
     lock() {
       key?.fill(0);
       key = undefined;

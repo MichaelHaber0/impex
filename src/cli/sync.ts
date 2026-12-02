@@ -3,6 +3,7 @@
 // Keys, settings and conversations are not synced. Memory deletions travel with the notes.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import { renameRetry } from "../shared/fs-retry.ts";
 import path from "node:path";
 import { memoryDeletionIds } from "../memory/store.ts";
 import type { VaultFile } from "../secrets/vault.ts";
@@ -70,7 +71,7 @@ export function syncMemory(localDir: string, t: SyncTarget): string[] {
     const text = JSON.stringify(merged, null, 2);
     if (JSON.stringify(local) !== JSON.stringify(merged)) {
       fs.writeFileSync(`${localFile}.tmp`, text, "utf8");
-      fs.renameSync(`${localFile}.tmp`, localFile);
+      renameRetry(`${localFile}.tmp`, localFile);
     }
     if (JSON.stringify(remote) !== JSON.stringify(merged)) ssh(t, `cat > '${remoteFile}.tmp' && mv '${remoteFile}.tmp' '${remoteFile}'`, text);
     report.push(`${f.name}: ${(merged[f.list] as unknown[]).length}`);

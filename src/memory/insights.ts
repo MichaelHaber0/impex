@@ -3,6 +3,7 @@
 // the request at hand go into the prompt, so a long list costs nothing until a lesson is relevant.
 // Stored in data/insights.json. The deterministic failure notes in experience.ts are separate and stay.
 import fs from "node:fs";
+import { renameRetry } from "../shared/fs-retry.ts";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
@@ -71,7 +72,7 @@ export function createInsightStore(file: string, now: () => number = Date.now, o
   const persist = () => {
     const tmp = `${file}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify({ version: 1, seeded, insights: items }, null, 2), "utf8");
-    fs.renameSync(tmp, file);
+    renameRetry(tmp, file);
   };
 
   function add(i: { when: string; advice: string; source: InsightSource }): { insight: Insight; created: boolean } {

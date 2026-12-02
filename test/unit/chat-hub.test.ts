@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import path from "node:path";
 import { createChatHub, splitMessage } from "../../src/chat/hub.ts";
 import type { ApprovalRequest } from "../../src/orchestrator.ts";
@@ -60,4 +61,56 @@ test("approvals in different chats do not wait for each other", async () => {
 test("splitMessage honors a custom limit", () => {
   assert.deepEqual(splitMessage("aaaa\nbbbb", 6), ["aaaa", "bbbb"]);
   assert.deepEqual(splitMessage("", 6), ["(empty reply)"]);
+});
+
+// Bug B-10: the queue of received messages lived in memory only; a restart dropped it without a word.
+test("a restart: a message that never started is handled, one that was being worked on is reported and not run again", async () => {
+  const { app, gemini, dataDir } = testApp({ gemini: [{ reply: "the weather is fine" }] });
+  const queueFile = path.join(dataDir, "test-queue.json");
+  const at = new Date().toISOString();
+  fs.writeFileSync(queueFile, JSON.stringify({ queue: [
+    { id: "a-1", chat: 1, text: "email the report to Bob", state: "running", at },
+    { id: "a-2", chat: 1, text: "what is the weather", state: "queued", at },
+    { id: "a-3", chat: 1, text: "an old question", state: "queued", at: new Date(Date.now() - 13 * 3_600_000).toISOString() },
+  ] }));
+  const sent: string[] = [];
+  const hub = createChatHub<number>(app, { name: "test", signal: new AbortController().signal, mapFile: path.join(dataDir, "chat.json"), queueFile, sendOne: async (_c, text) => void sent.push(text) });
+  await hub.idle();
+  await tick();
+  assert.equal(gemini.calls.length, 1, "only the message that never started is run");
+  assert.equal(gemini.calls[0]?.messages.at(-1)?.text, "what is the weather");
+  assert.ok(sent.includes("the weather is fine"));
+  const told = sent.find((t) => /I restarted while/.test(t)) ?? "";
+  assert.match(told, /email the report to Bob/);
+  assert.match(told, /an old question/, "a message that waited half a day is reported, not run");
+  assert.match(told, /did not run them again/);
+  assert.deepEqual(JSON.parse(fs.readFileSync(queueFile, "utf8")), { queue: [] });
+});
+
+test("a received message is on disk until it is answered; one cut off by IMPEX stopping stays there; commands are never kept", async () => {
+  const { app, dataDir } = testApp({ gemini: [{ reply: "one" }] });
+  const queueFile = path.join(dataDir, "test-queue.json");
+  const stopping = new AbortController();
+  const seen: string[] = [];
+  const hub = createChatHub<number>(app, { name: "test", signal: stopping.signal, mapFile: path.join(dataDir, "chat.json"), queueFile,
+    sendOne: async (_c, text) => { seen.push(fs.existsSync(queueFile) ? fs.readFileSync(queueFile, "utf8") : ""); void text; } });
+  hub.onMessage(1, "/new");
+  hub.onMessage(1, "first");
+  await hub.idle();
+  assert.ok(seen.some((q) => /"text": "first"/.test(q) && /"state": "running"/.test(q)), "it was on disk while it ran");
+  assert.deepEqual(JSON.parse(fs.readFileSync(queueFile, "utf8")), { queue: [] }, "answered: gone");
+  assert.doesNotMatch(seen.join(""), /\/new/);
+
+  // IMPEX stops (a restart) while a request is running: the request stays in the file for the next start.
+  const slow = testApp({ gemini: [] });
+  const file2 = path.join(slow.dataDir, "test-queue.json");
+  const stop2 = new AbortController();
+  slow.app.orchestrator.handle = (_s, _t, o) => new Promise((_resolve, reject) => o?.signal?.addEventListener("abort", () => reject(new Error("Cancelled.")), { once: true }));
+  const hub2 = createChatHub<number>(slow.app, { name: "test", signal: stop2.signal, mapFile: path.join(slow.dataDir, "chat.json"), queueFile: file2, sendOne: async () => {} });
+  hub2.onMessage(1, "a long job");
+  await tick();
+  stop2.abort();
+  await hub2.idle();
+  const left = (JSON.parse(fs.readFileSync(file2, "utf8")) as { queue: Array<{ text: string; state: string }> }).queue;
+  assert.deepEqual(left.map((q) => [q.text, q.state]), [["a long job", "running"]]);
 });

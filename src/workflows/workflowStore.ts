@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { renameRetry } from "../shared/fs-retry.ts";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import type { Schedule } from "../scheduler/store.ts";
@@ -48,7 +49,7 @@ export class WorkflowStore {
     fs.mkdirSync(dir, { recursive: true });
     const tmp = `${this.filePath}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(this.workflows, null, 2), "utf-8");
-    fs.renameSync(tmp, this.filePath);
+    renameRetry(tmp, this.filePath);
   }
 
   list(): Workflow[] {

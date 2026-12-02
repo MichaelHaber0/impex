@@ -85,8 +85,9 @@ test("a repeated identical successful call is noted; a plan is asked for after 4
   assert.equal(texts(anthropic.calls[4]!.messages).filter((t) => /Call update_plan first/.test(t)).length, 1);
 });
 
-test("progress checks every 8 read-only steps; after 3 ignored checks the task stops with a final report", async () => {
-  const turns = Array.from({ length: 32 }, (_, i) => toolTurn(`t${i}`, "lookup", { q: `q${i}` }));
+test("progress checks every 8 read-only steps that bring nothing new; after 3 ignored checks the task stops with a final report", async () => {
+  // Going in circles: the same three reads again and again (B-09: new reads are progress, repeats are not).
+  const turns = Array.from({ length: 32 }, (_, i) => toolTurn(`t${i}`, "lookup", { q: `q${i % 3}` }));
   const { opts, anthropic } = setup([...turns, { reply: "Report: read 32 things, nothing changed. Next: decide." }]);
   const r = await runTask(opts, [], "dig");
   assert.equal(r.record.status, "limit");
@@ -97,6 +98,24 @@ test("progress checks every 8 read-only steps; after 3 ignored checks the task s
   assert.equal(texts(final.messages).filter((t) => /^\[IMPEX progress check.*since your last plan update/.test(t)).length, 3);
   assert.match(final.messages.at(-1)!.text, /You have reached your limit/);
   assert.equal(r.messages.at(-1)?.text, "Report: read 32 things, nothing changed. Next: decide.");
+});
+
+test("B-09: long research that keeps reading new things is not stopped as stalled", async () => {
+  const turns = Array.from({ length: 40 }, (_, i) => toolTurn(`t${i}`, "lookup", { q: `q${i}` }));
+  const { opts, anthropic } = setup([...turns, { reply: "Findings from 40 sources." }]);
+  const r = await runTask(opts, [], "research this");
+  assert.equal(r.record.status, "done");
+  assert.equal(r.text, "Findings from 40 sources.");
+  assert.equal(texts(anthropic.calls.at(-1)!.messages).filter((t) => /since your last plan update/.test(t)).length, 0);
+});
+
+test("B-09: different calls that keep returning the same answer are circles, not progress", async () => {
+  const same: Tool<{ q: string }> = { name: "lookup", description: "x", risk: "read_only", input: z.object({ q: z.string() }).strict(), run: async () => "no results" };
+  const turns = Array.from({ length: 32 }, (_, i) => toolTurn(`t${i}`, "lookup", { q: `variant ${i}` }));
+  const { opts } = setup([...turns, { reply: "Nothing found." }], { tools: createToolRegistry([same, note]) });
+  const r = await runTask(opts, [], "find it");
+  assert.equal(r.record.status, "limit");
+  assert.match(r.text, /progress guard/);
 });
 
 test("a step that changes something resets the progress window: no check", async () => {

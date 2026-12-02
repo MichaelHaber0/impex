@@ -2,6 +2,7 @@
 // data/model-keys.json so he never has to edit .env for a free provider. Like connection tokens they are
 // stored unencrypted on this PC; only names on a fixed list are accepted, and a value set in .env wins.
 import fs from "node:fs";
+import { renameRetry } from "../shared/fs-retry.ts";
 import path from "node:path";
 import { KEY_NAMES } from "../models/free-providers.ts";
 import { LOADED_FROM_FILES } from "./env-file.ts";
@@ -38,5 +39,5 @@ export function storeKey(dataDir: string, name: string, value: string): void {
   const file = path.join(dataDir, FILE);
   const tmp = `${file}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(all, null, 1), { encoding: "utf8", mode: 0o600 });
-  fs.renameSync(tmp, file);
+  renameRetry(tmp, file);
 }

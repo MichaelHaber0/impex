@@ -129,7 +129,7 @@ function api(batches: TgUpdate[][], failWith?: Error) {
   const tg: TelegramApi = {
     async getUpdates() {
       polls++;
-      if (failWith) { if (polls > 2) ac.abort(); throw failWith; }
+      if (failWith) { if (polls > 3) ac.abort(); throw failWith; } // the primary tells Michael at the third Conflict in a row
       await new Promise((r) => setTimeout(r, 10));
       const batch = batches.shift();
       if (!batch) { if (++idle > 20) ac.abort(); return []; }
@@ -220,4 +220,88 @@ test("Telegram: reminders go to the IMPEX app, not Telegram, even one set from T
   clearInterval(watch);
   assert.deepEqual(seen, []);
   assert.deepEqual(app.inbox.after(0).filter((i) => i.kind === "result").map((i) => i.text).sort(), ["Call Carl.", "Water the plants."]);
+});
+
+// Bug B-08: two copies (the PC and the server) polled the same bot and split Michael's messages.
+const CONFLICT = new Error("Telegram getUpdates failed: Conflict: terminated by other getUpdates request; make sure that only one bot instance is running");
+
+test("Telegram standby: steps back after two Conflicts, does not poll while the primary works, and takes over when messages sit unread", async () => {
+  const { app, dataDir } = testApp({ gemini: [{ reply: "I have it now" }] });
+  const told: string[] = [];
+  app.notifier.addChannel({ name: "test", priority: 1, kind: "push", send: async (text) => void told.push(text) });
+  const ac = new AbortController();
+  const sent: string[] = [];
+  const order: string[] = [];
+  const pending = [0, 0, 1, 0, 1, 1, 1]; // the primary reads its messages at first; then it stops and they pile up
+  let polls = 0;
+  const tg: TelegramApi = {
+    async getUpdates() {
+      polls++;
+      order.push("poll");
+      if (polls <= 2) throw CONFLICT;
+      await new Promise((r) => setTimeout(r, 5));
+      if (polls === 3) return [msg(1, 10, "are you there")];
+      if (sent.length || polls > 60) ac.abort();
+      return [];
+    },
+    async sendMessage(_chat, text) { sent.push(text); return 1; },
+    async pendingUpdates() { order.push("look"); return pending.shift() ?? 1; },
+  };
+  await runTelegramBot(app, { api: tg, allowedChats: new Set([ME]), signal: ac.signal, role: "standby", conflictRetryMs: 1, standbyProbeMs: 1 });
+  assert.deepEqual(order.slice(0, 10), ["poll", "poll", "look", "look", "look", "look", "look", "look", "look", "poll"], "no poll while standing by; three unread looks in a row before taking over");
+  assert.deepEqual(sent, ["I have it now"]);
+  const log = fs.readFileSync(path.join(dataDir, "log.jsonl"), "utf8");
+  assert.match(log, /telegram_standby/);
+  assert.match(log, /telegram_takeover/);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(told.filter((x) => /stands by/.test(x)).length, 1);
+  assert.equal(told.filter((x) => /Two IMPEX copies/.test(x)).length, 0, "a standby stepping back is not an alarm");
+});
+
+test("Telegram primary: keeps polling through a Conflict and never stands by", async () => {
+  const { app, dataDir } = testApp({ gemini: [{ reply: "still me" }] });
+  const ac = new AbortController();
+  const sent: string[] = [];
+  let polls = 0;
+  let looks = 0;
+  const tg: TelegramApi = {
+    async getUpdates() {
+      polls++;
+      if (polls <= 2) throw CONFLICT;
+      await new Promise((r) => setTimeout(r, 5));
+      if (polls === 3) return [msg(1, 10, "hello")];
+      if (sent.length || polls > 60) ac.abort();
+      return [];
+    },
+    async sendMessage(_chat, text) { sent.push(text); return 1; },
+    async pendingUpdates() { looks++; return 5; },
+  };
+  await runTelegramBot(app, { api: tg, allowedChats: new Set([ME]), signal: ac.signal, role: "primary", conflictRetryMs: 1 });
+  assert.deepEqual(sent, ["still me"]);
+  assert.equal(looks, 0);
+  assert.doesNotMatch(fs.readFileSync(path.join(dataDir, "log.jsonl"), "utf8"), /telegram_standby/);
+});
+
+test("Telegram role: the server is the primary, a PC that knows of a server stands by, a copy on its own is the primary", async () => {
+  const { telegramRole } = await import("../../src/telegram/bot.ts");
+  assert.equal(telegramRole({}), "primary");
+  assert.equal(telegramRole({ IMPEX_SYNC_HOST: "ubuntu@1.2.3.4" }), "standby");
+  assert.equal(telegramRole({ IMPEX_SYNC_HOST: "ubuntu@1.2.3.4", IMPEX_PUBLIC_URL: "https://x.example" }), "primary");
+  assert.equal(telegramRole({ IMPEX_SYNC_HOST: "ubuntu@1.2.3.4", IMPEX_TELEGRAM_ROLE: "primary" }), "primary");
+  assert.equal(telegramRole({ IMPEX_TELEGRAM_ROLE: "Standby" }), "standby");
+});
+
+test("one Telegram listener per bot on a computer, whatever the data folder; the lock never holds the token", async () => {
+  const { takeTelegramLock } = await import("../../src/cli/boot.ts");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-tglock-"));
+  const token = "123456:SECRET_bot_token_value";
+  const first = takeTelegramLock(token, dir);
+  assert.equal(typeof first, "function");
+  assert.deepEqual(takeTelegramLock(token, dir, process.pid + 1), { heldBy: String(process.pid) });
+  assert.equal(typeof takeTelegramLock("999:another_bot", dir, process.pid + 1), "function", "another bot is free");
+  const names = fs.readdirSync(dir).join(" ");
+  assert.doesNotMatch(names, /SECRET|123456/);
+  assert.doesNotMatch(fs.readdirSync(dir).map((f) => fs.readFileSync(path.join(dir, f), "utf8")).join(" "), /SECRET/);
+  (first as () => void)();
+  assert.equal(typeof takeTelegramLock(token, dir, process.pid + 1), "function", "free again once released");
 });

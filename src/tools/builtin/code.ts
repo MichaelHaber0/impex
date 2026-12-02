@@ -6,6 +6,7 @@
 // Risk: reading is read-only; writing is reversible inside IMPEX's workspace folder and consequential
 // anywhere else (so it asks). IMPEX's state and secrets (data/, .env, .git, node_modules of its own folder)
 // are never written by these tools at all.
+import { commandIsThirdParty, thirdPartyPath } from "./trust.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
@@ -325,7 +326,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     risk: "read_only",
     group: CODE_GROUP,
     untrustedOutput: true,
-    untrustedFor: (i) => !own(path.resolve(i.path ?? ".", "x")) && !own(path.resolve(i.path ?? ".")),
+    untrustedFor: (i) => !own(path.resolve(i.path ?? ".", "x")) && !own(path.resolve(i.path ?? ".")) && thirdPartyPath(path.resolve(i.path ?? ".")),
     input: searchInput,
     async run(i) {
       const root = path.resolve(i.path ?? ".");
@@ -380,7 +381,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     risk: "read_only",
     group: CODE_GROUP,
     untrustedOutput: true,
-    untrustedFor: (i) => !own(path.resolve(i.path, "x")) && !own(path.resolve(i.path)),
+    untrustedFor: (i) => !own(path.resolve(i.path, "x")) && !own(path.resolve(i.path)) && thirdPartyPath(path.resolve(i.path)),
     input: outlineInput,
     async run(i) {
       const target = path.resolve(i.path);
@@ -427,7 +428,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     riskFor: (i): Risk => (isSensitivePath(i.path) ? "consequential" : "read_only"),
     group: CODE_GROUP,
     untrustedOutput: true,
-    untrustedFor: (i) => !own(i.path),
+    untrustedFor: (i) => !own(i.path) && thirdPartyPath(path.resolve(i.path)),
     input: readInput,
     async run(i) {
       const file = path.resolve(i.path);
@@ -554,7 +555,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     },
     group: CODE_GROUP,
     untrustedOutput: true,
-    untrustedFor: (i) => !ownFolder(path.resolve(i.path ?? ".")),
+    untrustedFor: (i) => !ownFolder(path.resolve(i.path ?? ".")) && thirdPartyPath(path.resolve(i.path ?? ".")),
     input: checkInput,
     async run(i, ctx) {
       const dir = path.resolve(i.path ?? ".");
@@ -579,6 +580,8 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     risk: "consequential",
     group: CODE_GROUP,
     untrustedOutput: true,
+    // Local output is Michael's own computer; a command that fetches from the network, or works where others' text lands, is not (trust.ts).
+    untrustedFor: (i) => commandIsThirdParty(i.command, i.cwd),
     input: shellInput,
     async run(i, ctx) {
       const r = await exec(i.command, { signal: ctx.signal, timeoutMs: (i.timeout_s ?? 120) * 1000, ...(i.cwd ? { cwd: path.resolve(i.cwd) } : {}) });
@@ -604,7 +607,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     },
     group: CODE_GROUP,
     untrustedOutput: true,
-    untrustedFor: (i) => !ownFolder(path.resolve(i.cwd ?? ".")) || gitKind(splitArgs(i.args)) === "network",
+    untrustedFor: (i) => (!ownFolder(path.resolve(i.cwd ?? ".")) && thirdPartyPath(path.resolve(i.cwd ?? "."))) || gitKind(splitArgs(i.args)) === "network",
     input: gitInput,
     async run(i, ctx) {
       const args = splitArgs(i.args);
@@ -633,7 +636,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     riskFor: (i): Risk => (i.note === undefined ? "read_only" : writeRisk(path.join(i.path, NOTES))),
     group: CODE_GROUP,
     untrustedOutput: true,
-    untrustedFor: (i) => !ownFolder(path.resolve(i.path)),
+    untrustedFor: (i) => !ownFolder(path.resolve(i.path)) && thirdPartyPath(path.resolve(i.path)),
     input: memoryInput,
     async run(i, ctx) {
       const dir = path.resolve(i.path);

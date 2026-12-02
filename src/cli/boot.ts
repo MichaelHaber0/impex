@@ -14,6 +14,7 @@ import { createTelegramApi } from "../telegram/bot.ts";
 import { startAgent, type AgentParts } from "./agent-runner.ts";
 import { autonomyNote } from "./commands.ts";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { childEnv } from "../tools/builtin/pc.ts";
 import { sshVaultTransport, syncMemory, syncTarget, syncVault } from "./sync.ts";
 import { startAutomations } from "../automations/index.ts";
@@ -21,6 +22,7 @@ import { startBridge } from "../bridge.ts";
 import { SERVICE_RESTART_CODE, cleanEnv, installHelper, restartMode, startRelauncher, takeMarker, writeMarker } from "../self/restart.ts";
 import { createGuard } from "../self/guard.ts";
 import { wirePet } from "../pet/index.ts";
+import { describeInterrupted, recoverInterrupted } from "../brain/open-tasks.ts";
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export type InterfaceName = "telegram" | "email" | "http";
@@ -175,9 +177,9 @@ function impexAlive(pid: number): boolean {
  * One IMPEX per data folder (2026-11-25: a second copy, started by IMPEX itself, split the Telegram chats and
  * wiped saved reminders). Takes data/impex.lock, replacing one left by a process that is gone; returns its release.
  */
-export function takeLock(dataDir: string, pid: number = process.pid): () => void {
+export function takeLock(dataDir: string, pid: number = process.pid, name = "impex.lock"): () => void {
   fs.mkdirSync(dataDir, { recursive: true });
-  const file = path.join(dataDir, "impex.lock");
+  const file = path.join(dataDir, name);
   for (let attempt = 0; ; attempt++) {
     try {
       const fd = fs.openSync(file, "wx");
@@ -209,6 +211,21 @@ export function takeLock(dataDir: string, pid: number = process.pid): () => void
   };
 }
 
+/**
+ * One Telegram listener per bot on this computer, whatever data folder each copy uses (bug B-08: data/impex.lock
+ * only stops a second copy in the same folder; a copy of the repository with the same .env polled the same bot).
+ * The lock is named after a hash of the token, never the token. Returns the release, or the pid that holds it.
+ */
+export function takeTelegramLock(token: string, dir: string = process.env.IMPEX_LOCK_DIR?.trim() || path.join(os.homedir(), ".impex"), pid: number = process.pid): (() => void) | { heldBy: string } {
+  const name = `telegram-${createHash("sha256").update(token).digest("hex").slice(0, 16)}.lock`;
+  try {
+    return takeLock(dir, pid, name);
+  } catch (e) {
+    if (e instanceof ConfigError) return { heldBy: /pid (\d+)/.exec(e.message)?.[1] ?? "?" };
+    return () => {}; // the lock folder cannot be written: never a reason to lose Telegram
+  }
+}
+
 /** Run the configured interfaces (or just `only`) until Ctrl+C. Sets the exit code on a fatal error. */
 export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (app: App) => void } = {}): Promise<void> {
   loadEnvFile(".env");
@@ -230,8 +247,26 @@ export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (
       a.notifier.addChannel(desktopChannel({ logger: a.logger, windowOpen: () => a.windowOpen(), speak: () => a.settings.get().speakNotifications === true }));
     }
     for (const w of config.warnings) warn(w);
+    // Tasks the last run was cut off in (B-10): recorded as interrupted and told, never run again.
+    try {
+      const cut = recoverInterrupted(path.join(config.dataDir, "tasks.jsonl"), { redact: (t) => a.logger.redact(t) });
+      if (cut.length) {
+        a.logger.warn("tasks_interrupted", { count: cut.length, ids: cut.map((r) => r.id).slice(0, 10) });
+        void a.notifier.notify(describeInterrupted(cut, (tool) => (a.tools.get(tool)?.risk ?? "consequential") !== "read_only"), { title: "IMPEX: a task was cut off by a restart", kind: "message" }).catch(() => {});
+      }
+    } catch { /* never in the way of starting */ }
     const all = await collectParts(a, ac.signal, warn);
     let parts = all.parts;
+    if (parts.telegram && config.secrets.telegramToken) {
+      const lock = takeTelegramLock(config.secrets.telegramToken);
+      if (typeof lock === "function") process.once("exit", lock);
+      else {
+        warn(`Telegram not started: another IMPEX on this computer (pid ${lock.heldBy}) already answers this bot. This copy runs without Telegram.`);
+        a.logger.warn("telegram_not_started", { reason: "another copy on this computer holds the bot", pid: lock.heldBy });
+        const { telegram: _taken, ...rest } = parts;
+        parts = rest;
+      }
+    }
     if (only) {
       const part = parts[only];
       if (!part) throw new ConfigError(SETUP[only]);

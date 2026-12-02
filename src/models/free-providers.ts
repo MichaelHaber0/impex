@@ -187,6 +187,16 @@ export function strength(id: string): number {
   return s;
 }
 
+/**
+ * A model too small for hard work (planning, debugging, code): named small ("lite", "nano", "mini", "xs", "small",
+ * "instant", "lightning", "edge") or under 30 billion parameters by its id. Bug B-17: 78% of all calls went to two
+ * such models because the router ordered by speed and room only. They stay in the rotation, for easy requests and
+ * as the fallback; for hard requests the others are asked first.
+ */
+export function isWeakModel(id: string): boolean {
+  return /(?:^|[-_/:.])(?:lite|nano|mini|tiny|xs|small|instant|lightning|edge|e?[1-9]b|[12]\d(?:\.\d+)?b)(?:$|[-_/:.])/i.test(id);
+}
+
 /** The best `n` models of `ids` for this provider, best first: the preferred families, then the strongest of the rest. */
 export function pickModels(p: FreeProvider, ids: string[], n: number = p.count): string[] {
   const usable = [...new Set(ids.map((id) => id.replace(/^models\//, "")).filter((id) => !p.avoid.test(id)))];

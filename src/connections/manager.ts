@@ -4,6 +4,7 @@
 // Each connection's tools form an on-demand group named after it, so a connection costs nothing in the
 // prompt until a task needs it. Stored in data/connections.json, sign-in tokens included.
 import fs from "node:fs";
+import { renameRetry } from "../shared/fs-retry.ts";
 import path from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
 import { registerHint } from "../brain/intent.ts";
@@ -50,6 +51,13 @@ export interface ConnectionView {
   apiMethod?: ApiMethod;
   addedAt: string;
   evidence?: { kind: "tool_discovery" | "operation"; at: string; credentialPresented: boolean };
+  /**
+   * True only after a real request to the service succeeded (a read-only check at connect time, or a tool call).
+   * "connected" alone means the tool list loaded: many services list their tools without checking the sign-in.
+   */
+  verified?: boolean;
+  /** Its key is in the vault, which is locked: it reconnects by itself when the vault is unlocked. */
+  waitingForVault?: boolean;
 }
 
 export interface ConnectionSpec {
@@ -74,6 +82,8 @@ export interface ConnectionsOptions {
   fetch?: typeof globalThis.fetch;
   now?: () => number;
   timeoutMs?: number;
+  /** How long the read-only sign-in check at connect time may take. */
+  probeTimeoutMs?: number;
   vault?: SecretVault;
 }
 
@@ -89,6 +99,8 @@ export interface Connections {
   finishSignIn(state: string, code: string | undefined, error?: string): Promise<{ ok: boolean; name?: string; message: string }>;
   /** Connect everything stored. Failures are recorded per connection, never thrown. */
   connectAll(): Promise<void>;
+  /** The vault was unlocked: connect every key-based connection that was waiting for it. */
+  reconnectLocked(): Promise<void>;
   close(): void;
 }
 
@@ -111,6 +123,15 @@ interface Live {
   error?: string;
   signInUrl?: string;
   evidence?: ConnectionView["evidence"];
+  /** The vault was locked when this was tried. */
+  waitingForVault?: boolean;
+  /** The service refused the last call in a way that looks like a sign-in problem; cleared by the next success. */
+  refused?: string;
+}
+
+/** A tool error that reads like a rejected sign-in (not a missing permission on one item). Short texts only: a long one is content. */
+export function looksLikeAuthRefusal(text: string): boolean {
+  return text.length <= 600 && /\b(401|unauthori[sz]ed|unauthenticated|not authenticated|authentication (?:failed|required|error)|bad credentials|invalid[ _-](?:api[ _-]?key|token|credentials?|grant)|(?:token|session|api key) (?:has |is )?(?:expired|revoked|invalid)|expired (?:token|session))\b/i.test(text);
 }
 
 export function createConnections(o: ConnectionsOptions): Connections {
@@ -128,7 +149,7 @@ export function createConnections(o: ConnectionsOptions): Connections {
   const persist = () => {
     const tmp = `${o.file}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify({ version: 1, connections: stored }, null, 2), "utf8");
-    fs.renameSync(tmp, o.file);
+    renameRetry(tmp, o.file);
   };
   const live = new Map<string, Live>();
   const verifying = new Set<string>();
@@ -145,8 +166,10 @@ export function createConnections(o: ConnectionsOptions): Connections {
   };
   const view = (c: StoredConnection): ConnectionView => {
     const active = live.get(c.name) ?? disconnected();
-    const l = c.credentialHeader && o.vault?.state() !== "unlocked"
-      ? { ...active, status: "error" as const, error: "Unlock the IMPEX vault to use this connection." }
+    const locked = Boolean(c.credentialHeader && o.vault?.state() !== "unlocked");
+    const l = locked
+      ? { ...active, status: "error" as const, error: "Unlock the IMPEX vault to use this connection. It reconnects by itself then." }
+      : active.refused && active.status === "connected" ? { ...active, status: "error" as const, error: active.refused }
       : active;
     return {
       name: c.name, title: c.title, url: c.url, about: c.about, status: l.status, tools: l.toolNames.length, hidden: l.hidden, addedAt: c.addedAt,
@@ -156,6 +179,8 @@ export function createConnections(o: ConnectionsOptions): Connections {
       ...(c.credentialHeader ? { usesKey: true } : {}),
       ...(c.apiMethod ? { apiMethod: c.apiMethod } : {}),
       ...(l.evidence ? { evidence: l.evidence } : {}),
+      ...(l.status === "connected" ? { verified: l.evidence?.kind === "operation" } : {}),
+      ...(locked || active.waitingForVault ? { waitingForVault: true } : {}),
     };
   };
   const detail = (e: unknown) => o.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 300);
@@ -328,6 +353,11 @@ export function createConnections(o: ConnectionsOptions): Connections {
             const result = await client.callTool(tool, args, signal, ms);
             if (!result.isError && current(c, l)) {
               l.evidence = { kind: "operation", at: new Date(now()).toISOString(), credentialPresented: Boolean(header || c.auth?.tokens) };
+              delete l.refused;
+            } else if (result.isError && current(c, l) && looksLikeAuthRefusal(result.text)) {
+              // The tool list loaded, but the service turns the real request away: do not go on calling it "connected".
+              l.refused = `${c.title} refused the last request in a way that looks like a sign-in problem. Reconnect it under Connectors.`;
+              o.logger.warn("connection_refused", { name: c.name });
             }
             if (secret) {
               const token = secret.replace(/^(?:Bearer|Basic)\s+/i, "");
@@ -380,12 +410,30 @@ export function createConnections(o: ConnectionsOptions): Connections {
       Object.assign(l, { status: "connected", groups, toolNames: fresh.map((t) => t.name), hidden: all.length - fresh.length });
       l.evidence = { kind: "tool_discovery", at: new Date(now()).toISOString(), credentialPresented: Boolean(header || c.auth?.tokens) };
       delete l.error;
-      o.logger.info("connection_ready", { name: c.name, tools: fresh.length });
+      // Prove the sign-in with one harmless read where the catalog names one; otherwise the first tool call proves it.
+      const probe = provider?.url === c.url ? provider.probe : undefined;
+      if (probe && fresh.some((t) => t.name.split("__")[1] === probe.tool)) {
+        const ms = o.probeTimeoutMs ?? 15_000;
+        try {
+          const result = await client.callTool(probe.tool, probe.args ?? {}, AbortSignal.timeout(ms), ms);
+          if (!current(c, l)) return;
+          if (!result.isError) l.evidence = { kind: "operation", at: new Date(now()).toISOString(), credentialPresented: Boolean(header || c.auth?.tokens) };
+          else if (looksLikeAuthRefusal(result.text)) l.refused = `${c.title} listed its tools but refused a real request: the sign-in or key is not working. Reconnect it under Connectors.`;
+        } catch (e) {
+          if (e instanceof McpAuthRequired) throw e; // handled below like any refused sign-in
+          // a slow or failing check leaves it unverified; the first tool call settles it
+        }
+        if (!current(c, l)) return;
+      }
+      o.logger.info("connection_ready", { name: c.name, tools: fresh.length, verified: l.evidence?.kind === "operation" && !l.refused });
     } catch (e) {
       if (!current(c, l)) return;
       unregister(l);
       if (c.credentialHeader) {
-        Object.assign(l, { status: "error", error: credentialError(c, e) });
+        const waiting = o.vault?.state() !== "unlocked";
+        Object.assign(l, { status: "error", error: credentialError(c, e), ...(waiting ? { waitingForVault: true } : {}) });
+        // Bug: this failed without a trace, so key-based connectors looked forgotten after every restart.
+        o.logger.warn(waiting ? "connection_waiting_for_vault" : "connection_failed", { name: c.name, detail: l.error });
         return;
       }
       if (e instanceof McpAuthRequired && allowSignIn) {
@@ -575,6 +623,13 @@ export function createConnections(o: ConnectionsOptions): Connections {
     async connectAll() {
       // A connection that needs a new sign-in waits for Michael: start-up never opens browser pages by itself.
       await Promise.all(stored.map((c) => connect(c, false)));
+    },
+
+    async reconnectLocked() {
+      if (closed || o.vault?.state() !== "unlocked") return;
+      const waiting = stored.filter((c) => c.credentialHeader && (live.get(c.name)?.waitingForVault || !live.has(c.name)));
+      await Promise.all(waiting.map((c) => connect(c, false)));
+      if (waiting.length) o.logger.info("connections_after_unlock", { tried: waiting.length, connected: waiting.filter((c) => live.get(c.name)?.status === "connected").length });
     },
 
     close() {

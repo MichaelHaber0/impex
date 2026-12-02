@@ -545,3 +545,111 @@ test("an unreadable sales file is kept and refused, never replaced by an empty s
   assert.equal(fs.readFileSync(file, "utf8"), '{"leads": [');
   assert.ok(fs.readdirSync(path.dirname(file)).some((n) => n.includes(".corrupt-")));
 });
+
+// --- B-02: a send is recorded before it happens, and an unknown outcome is checked, never resent blindly ---
+
+function flakyGmail(o: { sendError?: string; sentFolder?: string[] }) {
+  const g = fakeGmail();
+  const base = g.send;
+  let fail = o.sendError;
+  return Object.assign(g, {
+    sentFolder: o.sentFolder ?? [],
+    queries: [] as string[],
+    async listIds(q: string) { this.queries.push(q); return q.startsWith("in:sent") ? this.sentFolder : []; },
+    async send(mail: Record<string, any>) { // eslint-disable-line @typescript-eslint/no-explicit-any
+      if (fail) { const m = fail; fail = undefined; g.sent.push({ ...mail, lost: true }); throw new Error(m); }
+      return base(mail);
+    },
+  });
+}
+
+function salesEngine(file: string, gmail: unknown, now: () => number, extra: Partial<Parameters<typeof createSalesEngine>[0]> = {}) {
+  return createSalesEngine({
+    file, gmail: gmail as any, address: "123 Main St, Elizabeth, NJ 07201", maxPerDay: 25, waitingFor: [], now, rand: () => 0.9, log: () => {}, // eslint-disable-line @typescript-eslint/no-explicit-any
+    complete: async () => "", notify: async () => {}, fetch: (async () => new Response("")) as typeof fetch, sleep: async () => {}, ...extra,
+  });
+}
+
+test("B-02: a send whose answer is lost is found in the SENT folder and recorded, not sent again", async () => {
+  const file = tmpFile();
+  const st = emptyState(THU_10AM);
+  st.leads.push(lead());
+  saveSales(file, st);
+  const gmail = flakyGmail({ sendError: "Gmail send request failed: socket hang up" });
+  let now = THU_10AM;
+  const e = salesEngine(file, gmail, () => now);
+  await assert.rejects(e.sendNext(), /socket hang up/);
+  const mid = loadSales(file, now).leads[0]!;
+  assert.equal(mid.pending?.kind, "first"); // saved before the send
+  assert.equal(await e.sendNext(), "checking an earlier send"); // SENT folder empty, too soon to call it lost
+  gmail.sentFolder = ["s-lost"]; // Gmail did send it
+  now += 15 * 60_000;
+  assert.notEqual(await e.sendNext(), "sent first");
+  const after = loadSales(file, now).leads[0]!;
+  assert.equal(after.status, "sent");
+  assert.equal(after.pending, undefined);
+  assert.equal(gmail.sent.length, 1); // only the lost attempt; nothing went out twice
+  assert.ok(gmail.queries.some((q) => q.includes("to:owner@corner-linens.com")));
+});
+
+test("B-02: a send that never reached Gmail is tried again after the check; a refusal (HTTP 4xx) is retried at once", async () => {
+  const file = tmpFile();
+  const st = emptyState(THU_10AM);
+  st.leads.push(lead());
+  saveSales(file, st);
+  let now = THU_10AM;
+  const lost = flakyGmail({ sendError: "Gmail send request failed: fetch failed" });
+  const e = salesEngine(file, lost, () => now);
+  await assert.rejects(e.sendNext());
+  now += 15 * 60_000; // still not in SENT: it never left
+  assert.equal(await e.sendNext(), "sent first");
+  assert.equal(loadSales(file, now).leads[0]!.sendFailures, 1);
+
+  const file2 = tmpFile();
+  saveSales(file2, { ...emptyState(THU_10AM), leads: [lead()] });
+  const refused = flakyGmail({ sendError: "Gmail send failed: HTTP 400 Invalid To header" });
+  const e2 = salesEngine(file2, refused, () => THU_10AM);
+  await assert.rejects(e2.sendNext(), /HTTP 400/);
+  assert.equal(loadSales(file2, THU_10AM).leads[0]!.pending, undefined);
+  assert.equal(await e2.sendNext(), "sent first");
+});
+
+test("B-02: an error on one reply does not lose an opt-out handled in the same run", async () => {
+  const file = tmpFile();
+  const st = emptyState(THU_10AM);
+  const sentAt = new Date(THU_10AM - DAY).toISOString();
+  st.leads.push(
+    lead({ email: "no@a.com", domain: "a.com", company: "A", status: "sent", sentAt, threadId: "ta" }),
+    lead({ email: "q@b.com", domain: "b.com", company: "B", status: "sent", sentAt, threadId: "tb" }),
+  );
+  saveSales(file, st);
+  const gmail = fakeGmail([
+    { id: "1", threadId: "ta", from: "no@a.com", subject: "Re: x", text: "Please remove me." },
+    { id: "2", threadId: "tb", from: "q@b.com", subject: "Re: x", text: "How many?" },
+  ]);
+  const e = salesEngine(file, gmail, () => THU_10AM, {
+    complete: async (_s, text) => { if (text.includes("How many?")) throw new Error("model exploded"); return '{"items":[{"kind":"stop"}]}'; },
+  });
+  await assert.rejects(e.checkReplies(), /model exploded/);
+  const after = loadSales(file, THU_10AM);
+  assert.ok(isSuppressed(after, "no@a.com"));
+  assert.deepEqual(after.processed, ["1"]); // the failed one is tried again next time
+});
+
+test("B-02: a failed answer is never re-sent; the store goes to Michael", async () => {
+  const file = tmpFile();
+  const st = emptyState(THU_10AM);
+  st.leads.push(lead({ email: "q@b.com", domain: "b.com", company: "B", status: "sent", sentAt: new Date(THU_10AM - DAY).toISOString(), threadId: "tb" }));
+  saveSales(file, st);
+  const gmail = fakeGmail([{ id: "2", threadId: "tb", from: "q@b.com", subject: "Re: x", text: "How many sets in a case?" }]);
+  gmail.send = async () => { throw new Error("Gmail send request failed: timeout"); };
+  const notes: string[] = [];
+  const e = salesEngine(file, gmail, () => THU_10AM, {
+    complete: async () => '{"items":[{"kind":"question","summary":"case size","answer":"Hi, each case of our bamboo 6-piece sheet sets holds 12 sets, at $180 a case ($15 a set). You can order online at saunderswholesale.com/products."}]}',
+    notify: async (t) => void notes.push(t),
+  });
+  assert.equal(await e.checkReplies(), 1);
+  assert.equal(loadSales(file, THU_10AM).leads[0]!.status, "handed_off");
+  assert.equal(notes.length, 1);
+  assert.equal(await e.checkReplies(), 0);
+});

@@ -1,0 +1,183 @@
+// Restraint for work IMPEX gives itself (ADR-0086). Michael, 2026-12-01: "IMPEX gives itself unnecessary things
+// like reminders and tasks; give it common sense." The cause: at autonomy `auto` and `full` nothing asks, and
+// asking was the only thing between the model and schedule_task / start_goal / list_add. So the model set up
+// reminders, recurring tasks and background goals nobody asked for.
+//
+// The rule here is code, not prompt text:
+// - A reminder, task, goal or list item Michael asked for (his own recent words say so) is created as before.
+// - One he did not ask for is IMPEX's own idea: it is not created. IMPEX may suggest it in its reply, and his yes
+//   is then him asking. (IMPEX_INITIATIVE=ask puts the question to him instead, at every autonomy level.)
+// - A run nobody is watching (a scheduled job, a background goal session) cannot create new ones at all.
+// - Where its own ideas are allowed (ask, allow): at most a few a day, each written down with its reason and told.
+import { AsyncLocalStorage } from "node:async_hooks";
+import fs from "node:fs";
+import path from "node:path";
+import { renameRetry } from "../shared/fs-retry.ts";
+import { z } from "zod";
+import type { Tool } from "../tools/registry.ts";
+
+export type InitiativeKind = "schedule" | "goal" | "list";
+/**
+ * IMPEX_INITIATIVE. never (default): refused, and the model is told to suggest it in its reply; Michael's "yes" to
+ * that suggestion is then him asking (he said the same day: "no asking me"). ask: he is asked first, at every
+ * autonomy level. allow: created, counted and told.
+ */
+export type InitiativeMode = "ask" | "never" | "allow";
+
+export interface TaskOrigin {
+  /** What Michael wrote: this message and the few before it in the conversation. */
+  said: string[];
+  /** Set when no message from Michael started this run: what did ("a scheduled task", "a background goal"). */
+  unattended?: string;
+}
+
+const store = new AsyncLocalStorage<TaskOrigin>();
+export const runWithOrigin = <T>(origin: TaskOrigin, fn: () => T): T => store.run(origin, fn);
+export const currentTaskOrigin = (): TaskOrigin | undefined => store.getStore();
+
+const ASKS: Record<InitiativeKind, RegExp> = {
+  schedule: /\b(remind\w*|schedul\w*|every (?:day|morning|evening|night|week|weekday|month|hour|minute|other|few|\d+|mon|tue|wed|thu|fri|sat|sun)\w*|each (?:day|morning|evening|week|month|hour)|daily|nightly|weekly|hourly|monthly|recurring|tomorrow|tonight|later (?:today|tonight|this)|in (?:a|an|one|two|three|four|five|ten|fifteen|twenty|thirty|half an?|\d+) ?(?:sec|min|hour|hr|day|week)\w*|at \d{1,2}(?::\d\d)? ?(?:am|pm|o'?clock)?|wake me|alarm|timer|(?:tell|text|message|email|notify|alert|ping|warn) me (?:when|if|once|as soon as|every)|let me know (?:when|if|once|as soon as)|as soon as|when(?:ever)? .{0,80}\b(?:changes?|drops?|arrives?|posts?|replies|answers|is (?:back|up|down|available|out|released|ready))|watch (?:for|the|this|that|my|out)|monitor\w*|keep (?:an eye|checking|track|watching)|track (?:the|this|that|my)|follow up|check (?:back|again|every|on)|briefing|digest|automat\w*|cron)\b/i,
+  goal: /\b(goals?|background|keep (?:working|going|at it|on it)|work on (?:this|it|that)|while i(?:'| a)?m (?:away|asleep|gone|out|sleeping|at work)|overnight|until (?:it(?:'| i)?s )?(?:done|finished|complete)|don'?t stop|do not stop|long[- ]term|by yourself|on your own|autonomous\w*|take (?:your|as much) time|over the next|project|build (?:me |us )?(?:a|an|the|my)|research (?:everything|all|deeply|thoroughly)|deep (?:research|dive))\b/i,
+  list: /\b(add|put|lists?|to-?dos?|grocer\w*|shopping|buy|get|pick up|need(?:s|ed)?|remember|tasks?|note|jot|write (?:that|this|it) down|don'?t forget)\b/i,
+};
+const YES = /^\s*(?:y|yes|yeah|yep|yup|sure|ok(?:ay)?|please|do it|go ahead|go for it|sounds good|that works|correct|right|exactly|absolutely|definitely)\b.{0,40}$/i;
+
+/** Whether Michael's own words ask for this kind of thing. Read by plain code, so a model cannot talk its way past it. */
+export function askedFor(kind: InitiativeKind, said: readonly string[]): boolean {
+  return said.some((text) => ASKS[kind].test(text));
+}
+
+const NOUN: Record<InitiativeKind, string> = { schedule: "a reminder or scheduled task", goal: "a background goal", list: "a list item" };
+
+/** Whose idea a creation is, in the task that is running now. No task at all (Michael's own panel, a script): his. */
+export function whoseIdea(kind: InitiativeKind): { by: "michael" } | { by: "impex"; unattended?: string } {
+  const origin = currentTaskOrigin();
+  if (!origin) return { by: "michael" };
+  if (origin.unattended) return { by: "impex", unattended: origin.unattended };
+  return askedFor(kind, origin.said) ? { by: "michael" } : { by: "impex" };
+}
+
+/** What to put in a task's origin: Michael's message, the ones before it, and IMPEX's last offer when he just said yes. */
+export function saidIn(text: string, history: ReadonlyArray<{ role: string; text: string; internal?: boolean }>): string[] {
+  const said = [text];
+  const earlier = history.filter((m) => !m.internal && m.text.trim());
+  said.push(...earlier.filter((m) => m.role === "user").slice(-3).map((m) => m.text));
+  // "yes" to "Want me to remind you tomorrow?" is asking for the reminder.
+  const offer = [...earlier].reverse().find((m) => m.role === "assistant");
+  if (offer && YES.test(text)) said.push(offer.text.slice(-600));
+  return said;
+}
+
+export interface OwnIdea { at: string; kind: InitiativeKind; what: string; why: string }
+
+export interface InitiativeLedger {
+  /** IMPEX's own ideas carried out today. */
+  today(): OwnIdea[];
+  all(): OwnIdea[];
+  add(idea: Omit<OwnIdea, "at">): void;
+}
+
+/** data/initiative.json: what IMPEX set up on its own and why. The last 200 are kept. */
+export function createInitiativeLedger(file: string, now: () => number = Date.now): InitiativeLedger {
+  const load = (): OwnIdea[] => {
+    try {
+      const items = (JSON.parse(fs.readFileSync(file, "utf8")) as { items?: unknown }).items;
+      return Array.isArray(items) ? items.filter((i): i is OwnIdea => Boolean(i) && typeof i.at === "string" && typeof i.what === "string") : [];
+    } catch {
+      return [];
+    }
+  };
+  const day = (t: number) => new Date(t).toDateString();
+  return {
+    all: load,
+    today: () => load().filter((i) => day(Date.parse(i.at)) === day(now())),
+    add(idea) {
+      const items = [...load(), { ...idea, at: new Date(now()).toISOString() }].slice(-200);
+      try {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(`${file}.tmp`, JSON.stringify({ items }, null, 1), "utf8");
+        renameRetry(`${file}.tmp`, file);
+      } catch {
+        // the record is for Michael's eyes; failing to write it never undoes what was created
+      }
+    },
+  };
+}
+
+export interface RestraintOptions<I> {
+  kind: InitiativeKind;
+  /** A short line saying what this call would create. */
+  describe: (input: I) => string;
+  ledger: InitiativeLedger;
+  mode?: () => InitiativeMode;
+  /** How many of its own ideas IMPEX may carry out in a day (default 3). */
+  maxPerDay?: number;
+  /** Told once something was created on IMPEX's own idea. */
+  onOwnIdea?: (idea: OwnIdea) => void;
+}
+
+const REASON = z.string().min(3).max(300).optional().describe("Why this is being set up: Michael's own words that ask for it. Required when he did not ask in this conversation; he is then shown this reason and asked first.");
+
+/**
+ * The tool, held to the rule above. It gains an optional `reason` input (taken off again before the tool runs, so
+ * the tool's own schema is unchanged) and a `mustAsk` the governor obeys at every autonomy level.
+ */
+export function restrained<I extends Record<string, unknown>>(tool: Tool<I>, o: RestraintOptions<I>): Tool<I & { reason?: string }> {
+  const mode = o.mode ?? (() => "never" as const);
+  const max = o.maxPerDay ?? 3;
+  const input = (tool.input as unknown as z.ZodObject).extend({ reason: REASON }) as unknown as z.ZodType<I & { reason?: string }>;
+  const strip = (given: I & { reason?: string }): { rest: I; reason: string } => {
+    const { reason, ...rest } = given;
+    return { rest: rest as unknown as I, reason: (reason ?? "").trim() };
+  };
+  return {
+    ...tool,
+    input,
+    ...(tool.riskFor ? { riskFor: (given) => tool.riskFor!(strip(given).rest) } : {}),
+    ...(tool.askWhenTainted ? { askWhenTainted: (given, ctx) => tool.askWhenTainted!(strip(given).rest, ctx) } : {}),
+    ...(tool.untrustedFor ? { untrustedFor: (given) => tool.untrustedFor!(strip(given).rest) } : {}),
+    mustAsk(given) {
+      const who = whoseIdea(o.kind);
+      if (who.by === "michael" || who.unattended || mode() !== "ask") return undefined; // refused or allowed in run()
+      const { rest, reason } = strip(given);
+      return `Michael did not ask for ${NOUN[o.kind]} in this conversation. IMPEX wants to set one up on its own: ${o.describe(rest).slice(0, 200)}. Its reason: ${reason || "none given"}.`;
+    },
+    async run(given, ctx) {
+      const { rest, reason } = strip(given);
+      const who = whoseIdea(o.kind);
+      if (who.by === "michael") return tool.run(rest, ctx);
+      const what = o.describe(rest).slice(0, 200);
+      if (who.unattended && mode() !== "allow") {
+        throw new Error(`Not created. This run was started by ${who.unattended}, not by a message from Michael, so it may not set up ${NOUN[o.kind]} of its own. If one would really help him, say so in your reply and he can ask for it.`);
+      }
+      if (mode() === "never") {
+        throw new Error(`Not created. Michael did not ask for ${NOUN[o.kind]}, and IMPEX does not set them up on its own. Suggest it in your reply instead; create it only after he says yes.`);
+      }
+      if (!reason) throw new Error(`Not created. Michael did not ask for ${NOUN[o.kind]} in this conversation. If it is truly needed, call again with reason (what in his words calls for it); he is asked first. Otherwise leave it out and just answer him.`);
+      const done = o.ledger.today();
+      if (done.length >= max) {
+        throw new Error(`Not created. IMPEX has already set up ${done.length} things on its own today (the limit is ${max}). Suggest this one in your reply; Michael can ask for it.`);
+      }
+      const out = await tool.run(rest, ctx);
+      const idea: OwnIdea = { at: new Date(ctx.now()).toISOString(), kind: o.kind, what, why: reason };
+      o.ledger.add({ kind: o.kind, what, why: reason });
+      try { o.onOwnIdea?.(idea); } catch { /* telling Michael never fails the tool */ }
+      const note = " (Set up on IMPEX's own idea, not asked for by Michael: tell him so plainly in your reply, with the reason.)";
+      return typeof out === "string" ? out + note : { ...out, text: out.text + note };
+    },
+  };
+}
+
+/** Words that carry the meaning of a reminder or task, for telling near-identical ones apart. */
+function words(text: string): Set<string> {
+  return new Set(text.toLowerCase().replace(/^remind michael:\s*/i, "").replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter((w) => w.length > 2 && !/^(the|and|for|that|this|with|his|him|you|your|michael|please|about|from|into|have|will)$/.test(w)));
+}
+
+/** Two texts that say nearly the same thing (four fifths of their words in common). */
+export function nearlySame(a: string, b: string): boolean {
+  const x = words(a), y = words(b);
+  if (x.size === 0 || y.size === 0) return a.trim().toLowerCase() === b.trim().toLowerCase();
+  let both = 0;
+  for (const w of x) if (y.has(w)) both++;
+  return both / (x.size + y.size - both) >= 0.8;
+}

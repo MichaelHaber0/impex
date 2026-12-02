@@ -2,6 +2,7 @@
 // or restarting. Stored in data/settings.json. Only the owner changes them (the token-protected local API);
 // no tool gives the model a way to.
 import fs from "node:fs";
+import { renameRetry } from "../shared/fs-retry.ts";
 import path from "node:path";
 import { z } from "zod";
 import { AUTONOMY_LEVELS } from "../governor.ts";
@@ -63,7 +64,7 @@ export function createSettings(file: string): SettingsStore {
       if (!parsed.success) throw new Error(parsed.error.issues.map((i) => `${i.path.join(".") || "settings"}: ${i.message}`).join("; "));
       const tmp = `${file}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify(parsed.data, null, 2), "utf8");
-      fs.renameSync(tmp, file);
+      renameRetry(tmp, file);
       current = parsed.data;
       return { ...current };
     },

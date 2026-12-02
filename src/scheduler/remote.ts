@@ -7,13 +7,14 @@
 import { spawn } from "node:child_process";
 import type { Tool, ToolContext } from "../tools/registry.ts";
 import type { Logger } from "../shared/logger.ts";
-import type { Job, Schedule } from "./store.ts";
+import { JOB_ID, newJobId, type Job, type Schedule } from "./store.ts";
 import { scheduleTools } from "./tools.ts";
 
 export type Where = "server" | "pc";
 export type ScheduleCommand =
   | { op: "list" }
-  | { op: "tool"; name: string; input: unknown }
+  /** `id`: for schedule_task, the job id the PC minted, so a retried or timed-out command never makes a copy (B-05). */
+  | { op: "tool"; name: string; input: unknown; id?: string }
   | { op: "import"; jobs: Job[] };
 export type ScheduleAnswer = { ok: true; text?: string; jobs: Job[]; ids?: string[] } | { ok: false; error: string };
 
@@ -30,7 +31,8 @@ export async function handleScheduleCommand(schedule: Schedule, cmd: ScheduleCom
     }
     if (cmd.op === "tool") {
       if (!TOOL_NAMES.includes(cmd.name)) throw new Error(`Unknown schedule tool: ${cmd.name}`);
-      const tool = scheduleTools(schedule).find((t) => t.name === cmd.name)!;
+      if (cmd.id !== undefined && (typeof cmd.id !== "string" || !JOB_ID.test(cmd.id))) throw new Error("Not a job id.");
+      const tool = scheduleTools(cmd.id ? withId(schedule, cmd.id) : schedule).find((t) => t.name === cmd.name)!;
       const parsed = tool.input.safeParse(cmd.input ?? {});
       if (!parsed.success) throw new Error(parsed.error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; "));
       const out = await tool.run(parsed.data, { signal: new AbortController().signal, now, fetch: globalThis.fetch });
@@ -40,6 +42,11 @@ export async function handleScheduleCommand(schedule: Schedule, cmd: ScheduleCom
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) };
   }
+}
+
+/** The schedule, but a job added through it gets the given id (and adding it twice returns the first). */
+export function withId(schedule: Schedule, id: string): Schedule {
+  return { ...schedule, add: (job) => schedule.add({ ...job, id }) };
 }
 
 /** The server could not be reached (as opposed to the server refusing a bad request). */
@@ -133,8 +140,11 @@ export function remoteScheduleService(o: RemoteOptions): ScheduleService {
         const id = (input as { id?: unknown } | undefined)?.id;
         if (typeof id === "string" && o.local.list().some((j) => j.id === id)) return localTools.tool(name, input, ctx);
       }
+      // The PC names a new job itself (bug B-05): if the server saved it but its answer was slow or lost, the PC's
+      // fallback copy has the same id, and moving it to the server later finds it already there.
+      const id = name === "schedule_task" ? newJobId() : undefined;
       try {
-        const r = await call({ op: "tool", name, input });
+        const r = await call({ op: "tool", name, input, ...(id ? { id } : {}) });
         const here = o.local.list();
         if (name === "list_schedules" && here.length) {
           return `${r.text ?? ""}\nOn this PC (${here.length}): ${here.map((j) => `[${j.id}] ${j.objective.slice(0, 80)}`).join("; ")}`;
@@ -143,7 +153,7 @@ export function remoteScheduleService(o: RemoteOptions): ScheduleService {
       } catch (e) {
         if (!(e instanceof Unreachable)) throw e;
         o.logger?.warn("schedule_server_unreachable", { detail: e.message.slice(0, 200) });
-        const text = await localTools.tool(name, input, ctx);
+        const text = await (id ? localScheduleService(withId(o.local, id)) : localTools).tool(name, input, ctx);
         return name === "schedule_task"
           ? `${text} (The IMPEX server could not be reached, so this PC keeps it for now and moves it to the server when it can; until then it runs only while the PC is on.)`
           : `${text} (The IMPEX server could not be reached: this is only what the PC holds.)`;

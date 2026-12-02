@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import { renameRetry } from "../shared/fs-retry.ts";
 // Telegram interface: IMPEX on your phone, on the same engine as the CLI (READ.md §8).
 // - Only allowlisted chat ids are served; strangers are told their chat id (for setup) and nothing else.
 // - One conversation per chat, persisted (data/telegram.json maps chat -> session); /new starts over.
@@ -55,6 +56,8 @@ export interface TelegramApi {
   typing?(chatId: number): Promise<void>;
   /** The command menu shown next to the message box. */
   setCommands?(): Promise<void>;
+  /** How many messages wait unread at Telegram. Asking does not disturb another copy's long poll (getUpdates would). */
+  pendingUpdates?(signal?: AbortSignal): Promise<number>;
 }
 
 export function createTelegramApi(token: string, fetchFn: typeof globalThis.fetch = globalThis.fetch): TelegramApi {
@@ -117,6 +120,7 @@ export function createTelegramApi(token: string, fetchFn: typeof globalThis.fetc
     typing: async (chatId) => {
       await call("sendChatAction", { chat_id: chatId, action: "typing" });
     },
+    pendingUpdates: async (signal) => Number((await call<{ pending_update_count?: number }>("getWebhookInfo", {}, signal))?.pending_update_count) || 0,
     setCommands: async () => {
       await call("setMyCommands", { commands: [
         { command: "new", description: "Start a fresh conversation" },
@@ -169,6 +173,28 @@ export interface BotOptions {
   /** Wait after a poll failure (default 5 s) and after a Conflict from another bot copy (default 60 s). */
   retryMs?: number;
   conflictRetryMs?: number;
+  /**
+   * Which copy answers when two IMPEX copies hold the same bot (bug B-08: the PC and the server split Michael's
+   * messages between them). `primary` (default) keeps polling. `standby` steps back at a Conflict and takes over
+   * only when messages sit unread, which means the primary has stopped.
+   */
+  role?: TelegramRole;
+  /** Standby: how often to look for unread messages (default 20 s) and how many looks in a row mean the primary is gone (default 3). */
+  standbyProbeMs?: number;
+  standbyProbes?: number;
+}
+
+export type TelegramRole = "primary" | "standby";
+
+/**
+ * The role of this copy: IMPEX_TELEGRAM_ROLE when set; otherwise the always-on server (it has IMPEX_PUBLIC_URL) is
+ * the primary, and a PC that knows of a server (IMPEX_SYNC_HOST) stands by for it. A copy on its own is the primary.
+ */
+export function telegramRole(env: Record<string, string | undefined> = process.env): TelegramRole {
+  const set = env.IMPEX_TELEGRAM_ROLE?.trim().toLowerCase();
+  if (set === "primary" || set === "standby") return set;
+  if (env.IMPEX_PUBLIC_URL?.trim()) return "primary";
+  return env.IMPEX_SYNC_HOST?.trim() ? "standby" : "primary";
 }
 
 const FATAL = /unauthorized|not found|\b401\b|\b404\b/i; // bad token: retrying won't help
@@ -208,6 +234,7 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
   }
   const hub = createChatHub<number>(app, {
     name: "telegram", signal: opts.signal, mapFile: path.join(app.config.dataDir, "telegram.json"),
+    queueFile: path.join(app.config.dataDir, "telegram-queue.json"),
     taskInstructions: TELEGRAM_INSTRUCTIONS,
     sendOne: async (chat, text) => {
       const id = await sendText(chat, text);
@@ -474,6 +501,31 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
   scheduleTimer.unref();
   opts.signal.addEventListener("abort", () => clearInterval(scheduleTimer), { once: true });
   let conflictTold = false;
+  let conflicts = 0;
+  const role: TelegramRole = opts.role ?? "primary";
+  let standbyTold = false;
+  /** Another copy answers Telegram: stop polling (every poll of ours cuts its poll off) and watch for unread messages. */
+  async function standBy(): Promise<void> {
+    app.logger.info("telegram_standby", {});
+    if (!standbyTold) {
+      standbyTold = true;
+      void app.notifier.notify("Another IMPEX copy is answering Telegram with the same bot, so this copy has stopped listening there and stands by. It takes over by itself if that copy stops.", { title: "IMPEX", kind: "message" }).catch(() => {});
+    }
+    const need = opts.standbyProbes ?? 3;
+    for (let unread = 0; !opts.signal.aborted;) {
+      await pause(opts.standbyProbeMs ?? 20_000, opts.signal);
+      if (opts.signal.aborted) return;
+      try {
+        unread = (await opts.api.pendingUpdates!(opts.signal)) > 0 ? unread + 1 : 0;
+      } catch {
+        continue; // offline: neither copy can know; look again
+      }
+      if (unread >= need) {
+        app.logger.warn("telegram_takeover", { unreadLooks: unread });
+        return;
+      }
+    }
+  }
 
   const offsetFile = path.join(app.config.dataDir, "telegram-offset.json");
   let offset = 0;
@@ -488,7 +540,7 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
     try {
       fs.mkdirSync(app.config.dataDir, { recursive: true });
       fs.writeFileSync(temp, JSON.stringify({ offset: next }) + "\n", { mode: 0o600 });
-      fs.renameSync(temp, offsetFile);
+      renameRetry(temp, offsetFile);
     } catch (e) {
       try { fs.rmSync(temp, { force: true }); } catch { /* best effort cleanup */ }
       app.logger.warn("telegram_offset_save_failed", { detail: e instanceof Error ? e.message : String(e) });
@@ -554,18 +606,27 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
       const msg = e instanceof Error ? e.message : String(e);
       if (FATAL.test(msg)) throw new Error(`${msg} (check TELEGRAM_BOT_TOKEN)`);
       if (CONFLICT.test(msg)) {
-        app.logger.warn("telegram_conflict", { detail: msg });
-        if (!conflictTold) {
+        conflicts++;
+        app.logger.warn("telegram_conflict", { detail: msg, role, conflicts });
+        // The standby steps back for good after the second Conflict in a row (one alone can be its own stale poll).
+        if (role === "standby" && opts.api.pendingUpdates && conflicts >= 2) {
+          await standBy();
+          conflicts = 0;
+          continue;
+        }
+        // The primary keeps its place. Conflicts that go on mean the other copy is not stepping back: tell Michael once.
+        if (role === "primary" && conflicts >= 3 && !conflictTold) {
           conflictTold = true;
           void app.notifier.notify(`Two IMPEX copies are polling Telegram with the same bot (pid ${process.pid} is one), so your messages are split between them. Stop the extra copy; restart IMPEX only with /restart or self_restart.`, { title: "IMPEX", kind: "alert" }).catch(() => {});
         }
-        await pause(opts.conflictRetryMs ?? 60_000, opts.signal);
+        await pause(opts.conflictRetryMs ?? (role === "primary" && conflicts < 3 ? 3_000 : 60_000), opts.signal);
         continue;
       }
       app.logger.warn("telegram_poll_failed", { detail: msg });
       await pause(opts.retryMs ?? 5_000, opts.signal);
       continue;
     }
+    conflicts = 0;
     for (const u of updates) {
       await handleUpdate(u);
       offset = Math.max(offset, u.update_id + 1);

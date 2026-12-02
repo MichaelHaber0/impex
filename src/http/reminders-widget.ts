@@ -1,5 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
+import { renameRetry } from "../shared/fs-retry.ts";
 import path from "node:path";
 import type { Inbox, InboxItem } from "../notify/inbox.ts";
 import type { ScheduleService } from "../scheduler/remote.ts";
@@ -50,7 +51,7 @@ export function createRemindersWidget(dataDir: string, schedules: ScheduleServic
       fs.mkdirSync(dataDir, { recursive: true });
       fs.writeFileSync(temp, hash(key).toString("hex"), { flag: "wx", mode: 0o600 });
       try {
-        fs.renameSync(temp, file);
+        renameRetry(temp, file);
       } finally {
         fs.rmSync(temp, { force: true });
       }

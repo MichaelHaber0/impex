@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { renameRetry } from "../../shared/fs-retry.ts";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -73,7 +74,7 @@ export function createArtifactTool(dataDir: string): Tool<z.infer<typeof input>>
       const file = path.join(dir, id);
       try {
         fs.writeFileSync(file + ".partial", JSON.stringify({ name: args.name, content }), { flag: "wx", mode: 0o600 });
-        fs.renameSync(file + ".partial", file);
+        renameRetry(file + ".partial", file);
         const recorded = readArtifact(dataDir, id);
         if (!recorded?.bytes.equals(Buffer.from(content, "utf8")) || recorded.name !== args.name) throw new Error("Could not verify the stored artifact.");
       } catch (error) {

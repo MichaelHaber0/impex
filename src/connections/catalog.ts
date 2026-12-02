@@ -17,6 +17,11 @@ export interface CatalogEntry {
   open?: boolean;
   /** Provider-specific setup on a fixed first-party MCP endpoint. */
   keySetup?: { label: string; url: string; help: string };
+  /**
+   * A harmless read that needs the sign-in: called once after connecting to prove the account works, so "connected"
+   * is not claimed from the tool list alone. Skipped when the server does not offer the tool.
+   */
+  probe?: { tool: string; args?: Record<string, unknown> };
 }
 
 export const CATALOG: readonly CatalogEntry[] = [
@@ -28,6 +33,7 @@ export const CATALOG: readonly CatalogEntry[] = [
     keywords: ["higgsfield", "generate an image", "generate a video", "make a video", "make an image", "create a video", "create an image", "ai video", "ai image", "picture of", "animation of"],
     tools: ["balance", "models_explore", "generate_image", "generate_video", "generate_audio", "jobs_wait", "job_display", "show_generations", "media_import_url", "upscale_image", "remove_background"],
     readOnlyTools: ["balance", "models_explore", "jobs_wait", "job_display", "show_generations"],
+    probe: { tool: "balance" },
   },
   {
     id: "notion",
@@ -83,9 +89,9 @@ export const CATALOG: readonly CatalogEntry[] = [
     open: true,
   },
   // ADR-0034: addresses as each vendor publishes them, not each one tested; a wrong one fails to connect.
-  { id: "github", title: "GitHub", url: "https://api.githubcopilot.com/mcp/", about: "Repositories, issues, pull requests, actions and other tools your GitHub token permits.", keywords: ["github", "pull request", "repo"],
+  { id: "github", title: "GitHub", url: "https://api.githubcopilot.com/mcp/", about: "Repositories, issues, pull requests, actions and other tools your GitHub token permits.", keywords: ["github", "pull request", "repo"], probe: { tool: "get_me" },
     keySetup: { label: "GitHub personal access token", url: "https://github.com/settings/personal-access-tokens/new", help: "Choose the repositories and read or write permissions IMPEX needs. Organization approval or SSO may also be required." } },
-  { id: "brevo", title: "Brevo", url: "https://mcp.brevo.com/v1/brevo/mcp", about: "Use Brevo’s own MCP tools for contacts, campaigns, deals and other account operations.", keywords: ["brevo"],
+  { id: "brevo", title: "Brevo", url: "https://mcp.brevo.com/v1/brevo/mcp", about: "Use Brevo’s own MCP tools for contacts, campaigns, deals and other account operations.", keywords: ["brevo"], probe: { tool: "accounts_get_account" },
     keySetup: { label: "Brevo MCP key", url: "https://app.brevo.com/settings/keys/api", help: "When generating a key, turn on Create MCP server API key. That key grants access to your Brevo tools. Saunders Sales setup uses its own REST API key." } },
   { id: "atlassian", title: "Jira & Confluence", url: "https://mcp.atlassian.com/v1/mcp", about: "Jira issues and Confluence pages", keywords: ["jira","confluence","atlassian"] },
   { id: "asana", title: "Asana", url: "https://mcp.asana.com/v2/mcp", about: "Asana tasks and projects", keywords: ["asana"] },
