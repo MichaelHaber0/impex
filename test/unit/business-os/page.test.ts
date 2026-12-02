@@ -86,6 +86,11 @@ test("the Business page in a browser: set up, switch, rules, facts, import and s
   await until("the rule", text("B1"));
   assert.equal(ta.app.businessOs.constitution.active("saunders").length, 1);
 
+  await js(`document.querySelector('input[data-field="dailyLimit"]').value = "40"`);
+  await press("Save limit");
+  await until("saved", `document.getElementById("msg").textContent === "Saved."`);
+  assert.deepEqual([saunders().marketing.dailyLimit, saunders().marketing.templateCampaignId], [40, 4]);
+
   await js(`document.querySelector("textarea").value = "Orders ship within 3 business days."`);
   await press("Save facts");
   await until("saved", `document.getElementById("msg").textContent === "Saved."`);

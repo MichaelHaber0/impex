@@ -33,6 +33,8 @@ test("dashboard api: the owner switches on, adds rules, approves the template, d
   assert.equal((await api("/v1/business/acme/settings", { mode: "autonomous", permissions: { "marketing.send": true }, budget: { monthlyCents: 0 } })).status, 200);
   assert.equal(w.ctx.profile().mode, "autonomous");
   assert.equal((await api("/v1/business/acme/settings", { id: "other" })).status, 400);
+  assert.equal((await api("/v1/business/acme/settings", { leads: { markets: ["Tampa, FL"], segments: [{ name: "inns", keywords: ["inn"], points: 40 }] } })).status, 200);
+  assert.deepEqual([w.ctx.profile().leads.markets, w.ctx.profile().leads.minScore], [["Tampa, FL"], 50], "the rest of the section is kept");
   const seen = await api("/v1/business/acme/template", { campaignId: 7 });
   const shown = seen.data as { fingerprint: string; subject: string };
   assert.equal(shown.subject, mock.template.subject);

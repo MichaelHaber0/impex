@@ -54,6 +54,8 @@ function businessCard(b, stop) {
   const key = el("input", { type: "password", placeholder: "Brevo API key (stored in the vault)" });
   const campaign = el("input", { type: "number", min: 1, value: p.marketing.templateCampaignId || "" });
   const templateView = el("div");
+  const limit = el("input", { type: "number", min: 1, max: 300, value: p.marketing.dailyLimit });
+  limit.dataset.field = "dailyLimit";
   const file = el("input", { type: "file", accept: ".csv" });
   file.onchange = async () => { if (file.files[0]) await act(`${base}/import`, { text: await file.files[0].text() }, "Imported."); };
   const r = b.report;
@@ -95,6 +97,8 @@ function businessCard(b, stop) {
 
     el("h3", { textContent: "Email marketing" }),
     el("p", { textContent: b.connected.marketing ? `Connected: ${b.connected.marketing}.` : "Not connected." }),
+    el("p", { textContent: `Campaign emails per day (at most 300; ${p.marketing.reserveForCustomers} of them are kept for replies):` }),
+    limit, button("Save limit", () => set({ marketing: { dailyLimit: Number(limit.value) } })),
     key, button("Save key", () => act(`${base}/brevo-key`, { key: key.value })),
     campaign,
     button("Look at template", async () => {

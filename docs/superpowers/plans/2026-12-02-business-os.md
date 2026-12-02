@@ -6,6 +6,20 @@ System" message, root of the project thread (2026-12-01). Stopped 2026-12-02 04:
 the next thread continues from here. ADR not written yet: write `docs/decisions/0091-business-os.md` from the
 "Design decisions" section below (0089 = model scout on another branch, 0090 = owner directives).
 
+## Status 2026-12-02: built and verified on mocks (successor thread)
+All phases below are done and committed on `feat/business-os`; nothing is pushed, merged, deployed or switched on.
+- Verified: `npm test` 1248 tests, 1246 pass, 0 fail, 2 skipped; `npx tsc --noEmit` clean; `npm run eval:business`
+  holds all 16 invariants over 14 simulated days; `/business` tested in headless Chrome.
+- Both customer CSVs imported locally into an ignored folder as a check (orders: 225 created, 21 duplicate rows;
+  signups: 560 created, 23 duplicate, 6 invalid; re-import creates nothing), then the local copies were deleted.
+- Review was a self-review (no fresh reviewer agent). It fixed: older Saunders engines ignored rules that need the
+  owner's yes; browser tools could reach the local `/business` page; work cancelled by a stop was not due again.
+- Not live-verified: Brevo, a live mailbox, live web research, template campaign id 4.
+- Next: the owner's written approval to push/merge/deploy, then the activation steps in `docs/business-os.md`.
+- Later work: page editing of segments/markets; an owner-only secret for the controls (ADR-0091 "Limits").
+
+Everything below is the earlier resume notes, kept as history.
+
 ## Hard constraints (development)
 - No real email, no spend, no live campaign, no customer contact. Every provider in tests is a mock or stub `fetch`.
 - Customer CSVs stay out of git. Real files on the PC: `C:\Users\Mikej\Downloads\orders-2026-11-02.csv` (382 rows; headers

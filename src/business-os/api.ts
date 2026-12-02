@@ -30,6 +30,7 @@ const settings = z.object({
   marketing: z.object({ dailyLimit: z.number().int(), reserveForCustomers: z.number().int(), maxPerRun: z.number().int(), cooldownDays: z.number().int(), minGapDays: z.number().int() }).partial().strict(),
   knowledge: z.object({ facts: z.array(text).max(100), confidentialTerms: z.array(text).max(100), signature: text }).partial().strict(),
   objectives: z.array(text).max(20),
+  leads: z.object({ targetPerDay: z.number().int(), minScore: z.number().int(), segments: z.array(z.object({ name: text, keywords: z.array(text).max(30), points: z.number().int() }).strict()).max(30), negativeKeywords: z.array(text).max(100), markets: z.array(text).max(100) }).partial().strict(),
   support: z.object({ mailAccount: z.string().max(40), replyPerDay: z.number().int() }).partial().strict(),
 }).partial().strict();
 
