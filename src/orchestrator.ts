@@ -163,6 +163,8 @@ export interface HandleOptions {
    * give IMPEX new reminders, tasks or goals of its own (ADR-0086).
    */
   unattended?: string;
+  /** For an unattended run: the request it carries out, as written when Michael asked (a scheduled task's or goal's objective), without the run's own instructions. */
+  request?: string;
   /** Michael's messages that arrive while this task runs (ADR-0095); each is one message, drained by the task. */
   inbox?: () => string[];
 }
@@ -372,7 +374,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
         }
       });
       // Whose idea a new reminder, task or goal is: read from Michael's own words by the tools that create them (ADR-0086).
-      const origin = { said: h.unattended ? [] : saidIn(text, session.messages), ...(h.unattended ? { unattended: h.unattended } : {}) };
+      const origin = { said: h.unattended ? [] : saidIn(text, session.messages), ...(h.unattended ? { unattended: h.unattended, ...(h.request !== undefined ? { objective: h.request } : {}) } : {}) };
       const r = await runWithOrigin(origin, () => runTask(
         {
           router: opts.router, tools: opts.tools, logger: opts.logger,

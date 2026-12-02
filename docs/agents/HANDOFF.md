@@ -15,6 +15,18 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-02: Business playbooks, ADR-0101 (Claude Code, branch claude/project-thread-vlyisk, PR #PRNUM)
+- Changed: `src/playbooks/` (8 playbooks as built-in skills, calculators `receivables_aging`, `compare_periods`,
+  `plan_dates`, drafts-first hold composed into the app's gate), `data_table` `categorize` step, `data` intent words,
+  `HandleOptions.request` / `TaskOrigin.objective` for unattended runs, `evals/playbooks.ts` added to `npm run check`.
+- Verified: `npm run check` on Linux (Node 24): 1512 tests, 1505 pass, 0 fail, 7 skipped (Windows-only and root);
+  engineering, sales, business, reliability (30/30) and playbooks (8/8) evaluations pass. With the hold switched
+  off, 3 of the 8 playbook scenarios fail.
+- Not verified / assumed: real Gmail drafts, real accounting or bank exports, live lead research; the reply quality of
+  a free model following a playbook (only scripted models run offline).
+- Open: playbooks are seeded only with `IMPEX_SELF_IMPROVE=on`; if the server runs without it, the calculators and the
+  hold still work but the playbook steps are not offered there.
+
 ## 2026-12-02: Codex cloud can work on the repository (Claude Code, branch claude/project-thread-efrkbu)
 - Changed: `AGENTS.md` (shared rules and commands), `scripts/codex-setup.sh` (Node 24 + `npm ci` in a Linux
   container), `npm run check`, this log; `CLAUDE.md` and `README.md` point to them.

@@ -7,7 +7,7 @@ Decisions: `docs/decisions/` (one ADR per decision). Where work stands: `docs/ag
 ## Setup and checks (Linux container, no secrets needed)
 - Setup and maintenance script: `bash scripts/codex-setup.sh`. It installs Node.js 24 if the image has an older
   Node, runs `npm ci` without the Electron binary, and needs no keys. Node 24 is required (type stripping).
-- Before saying anything is done: `npm run check` (typecheck, all unit tests, the four offline evaluations).
+- Before saying anything is done: `npm run check` (typecheck, all unit tests, the five offline evaluations).
   It is offline and free. On Linux the Windows-only tests are skipped by design; every other test must pass.
 - Single pieces: `npm run typecheck`, `npm test`, `node --import ./test/temp-sandbox.ts --test test/unit/<file>.test.ts`,
   `npm run eval:reliability` (add a scenario for every real false completion).

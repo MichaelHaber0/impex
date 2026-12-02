@@ -30,6 +30,8 @@ export interface TaskOrigin {
   said: string[];
   /** Set when no message from Michael started this run: what did ("a scheduled task", "a background goal"). */
   unattended?: string;
+  /** The request of an unattended run (a scheduled task's or goal's objective, written when he asked for it). */
+  objective?: string;
 }
 
 const store = new AsyncLocalStorage<TaskOrigin>();
