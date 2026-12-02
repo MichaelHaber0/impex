@@ -1061,9 +1061,66 @@ async function pollInbox() {
 }
 
 // ---------------------------------------------------------------- chats, state
+// Conversations are threads (ADR-0095): search them, show the archived ones, and rename, fork, archive or delete one.
+let chatQuery = "";
+let chatArchived = false;
+function chatTools() {
+  if ($("chat-search")) return;
+  const wrap = el("div", "chat-tools");
+  const input = el("input", "chat-search");
+  input.id = "chat-search";
+  input.type = "search";
+  input.placeholder = "Search chats";
+  input.setAttribute("aria-label", "Search conversations");
+  let t;
+  input.oninput = () => { clearTimeout(t); t = setTimeout(() => { chatQuery = input.value.trim(); loadChats(); }, 250); };
+  const arch = el("button", "chat-archived", "Archived");
+  arch.type = "button";
+  arch.setAttribute("aria-pressed", "false");
+  arch.onclick = () => { chatArchived = !chatArchived; arch.setAttribute("aria-pressed", String(chatArchived)); loadChats(); };
+  wrap.append(input, arch);
+  $("chats").before(wrap);
+}
+function closeChatMenu() { const m = $("chat-menu"); if (m) m.remove(); }
+document.addEventListener("click", (e) => { if (!e.target.closest || !e.target.closest("#chat-menu")) closeChatMenu(); });
+function chatMenu(s, x, y) {
+  closeChatMenu();
+  const menu = el("div", "chat-menu");
+  menu.id = "chat-menu";
+  menu.setAttribute("role", "menu");
+  const act = async (action, body = {}) => {
+    closeChatMenu();
+    try {
+      const r = await api("/v1/sessions/" + encodeURIComponent(s.id), { action, ...body });
+      if (action === "fork" && r.session) await openChat(r.session, r.title);
+      if (action === "delete" && s.id === S.session) { S.session = null; store.set("impex.session", ""); msgs.textContent = ""; showHello(true); }
+      loadChats();
+    } catch (err) { toast(err.message || "That did not work"); }
+  };
+  const items = [
+    ["Rename", () => { const t = prompt("New name for this chat", s.title || ""); if (t && t.trim()) act("rename", { title: t.trim() }); }],
+    ["Fork", () => act("fork")],
+    [s.archived ? "Bring back" : "Archive", () => act(s.archived ? "unarchive" : "archive")],
+    ["Delete", () => { if (confirm("Delete “" + (s.title || "this chat") + "”? It moves to IMPEX's deleted folder.")) act("delete"); }],
+  ];
+  for (const [label, fn] of items) {
+    const b = el("button", "chat-menu-item", label);
+    b.type = "button";
+    b.setAttribute("role", "menuitem");
+    b.onclick = (e) => { e.stopPropagation(); fn(); };
+    menu.appendChild(b);
+  }
+  document.body.appendChild(menu);
+  menu.style.left = Math.min(x, window.innerWidth - 180) + "px";
+  menu.style.top = Math.min(y, window.innerHeight - 180) + "px";
+  menu.querySelector("button").focus();
+}
+
 async function loadChats() {
   let list = [];
-  try { list = (await api("/v1/sessions")).sessions; } catch { return; }
+  chatTools();
+  const query = chatQuery ? "?q=" + encodeURIComponent(chatQuery) : chatArchived ? "?archived=1" : "";
+  try { list = (await api("/v1/sessions" + query)).sessions; } catch { return; }
   const box_ = $("chats");
   const scrollTop = box_.scrollTop;
   box_.textContent = "";
@@ -1082,7 +1139,14 @@ async function loadChats() {
     side.setAttribute("aria-label", `Open ${title} as a side chat`);
     side.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M14 4v16m2-8h3m-1.5-1.5v3"/></svg>';
     side.onclick = () => SC.openSession?.(s.id, s.title);
-    row.append(b, side);
+    const more = el("button", "chat-more", "⋯");
+    more.type = "button";
+    more.title = "Rename, fork, archive or delete";
+    more.setAttribute("aria-label", `More for ${title}`);
+    more.onclick = (e) => { e.stopPropagation(); const r = more.getBoundingClientRect(); chatMenu(s, r.left, r.bottom); };
+    row.oncontextmenu = (e) => { e.preventDefault(); chatMenu(s, e.clientX, e.clientY); };
+    if (s.snippet) b.title = title + "\n" + s.snippet;
+    row.append(b, side, more);
     box_.appendChild(row);
   }
   box_.scrollTop = scrollTop;

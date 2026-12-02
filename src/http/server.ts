@@ -606,7 +606,29 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
           return send(res, 404, { error: "No wallpaper picture." });
         }
       }
-      if (route === "/v1/sessions" && get) return send(res, 200, { sessions: app.sessions.list(60) });
+      if (route === "/v1/sessions" && get) {
+        const q = url.searchParams.get("q")?.slice(0, 200) ?? "";
+        const sessions = q ? app.sessions.search(q, 60) : app.sessions.list(60, { archived: url.searchParams.get("archived") === "1" });
+        return send(res, 200, { sessions: sessions.map((s) => ({ ...s, busy: running.has(s.id) })) });
+      }
+      // Michael's own changes to a conversation (ADR-0095): rename, fork, archive, bring back, delete.
+      if (route.startsWith("/v1/sessions/") && post) {
+        const id = route.slice("/v1/sessions/".length);
+        let b: { action?: unknown; title?: unknown } = {};
+        try { b = JSON.parse((await readBody(req, 4096)).toString("utf8")) as typeof b; } catch { /* empty */ }
+        const action = String(b.action ?? "");
+        if (!["rename", "fork", "archive", "unarchive", "delete"].includes(action)) return send(res, 400, { error: "action is one of rename, fork, archive, unarchive, delete." });
+        if ((action === "delete" || action === "archive") && running.has(id)) return send(res, 409, { error: "IMPEX is working in this conversation. Stop it first." });
+        if (!app.sessions.load(id)) return send(res, 404, { error: "No such conversation." });
+        if (action === "fork") {
+          const forked = app.sessions.fork(id, app.orchestrator.createSession().id);
+          return forked ? send(res, 200, { ok: true, session: forked.id, title: forked.title }) : send(res, 500, { error: "Could not fork it." });
+        }
+        const ok = action === "rename" ? app.sessions.rename(id, String(b.title ?? ""))
+          : action === "delete" ? app.sessions.remove(id)
+          : app.sessions.archive(id, action === "archive");
+        return ok ? send(res, 200, { ok: true }) : send(res, 400, { error: action === "rename" ? "Give a title." : "Could not do that." });
+      }
       // Notifications on this browser (ADR-0045): the key to subscribe with, the subscription, and a test.
       if (route === "/v1/push/key" && get) return send(res, 200, { key: app.webPush.publicKey, devices: app.webPush.count() });
       if (route === "/v1/push/subscribe" && post) {
