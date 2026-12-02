@@ -21,7 +21,13 @@ export function checkpoint(root: string, label: string, now: () => number = Date
   const index = path.join(os.tmpdir(), `impex-index-${process.pid}-${now()}`);
   try {
     const env = { GIT_INDEX_FILE: index };
-    git(root, ["add", "-A", "--", "."], env);
+    try {
+      git(root, ["add", "-A", "--ignore-errors", "--", "."], env);
+    } catch (e) {
+      // A nested git repository without a commit (a third-party checkout) makes git exit 1 after adding everything else.
+      // The checkpoint of IMPEX's own files is still good; only a failure that added nothing is fatal (audit B-21).
+      if (!/embedded git repository|does not have a commit checked out|adding (?:files|an embedded)/i.test(e instanceof Error ? e.message : String(e))) throw e;
+    }
     const tree = git(root, ["write-tree"], env);
     let parent: string[] = [];
     try {

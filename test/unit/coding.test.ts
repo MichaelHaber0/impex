@@ -455,3 +455,20 @@ test("a failed ui_check is a failed step, not a success with FAILED in its text 
   assert.equal((result as { failed?: boolean }).failed, true);
   assert.match((result as { text: string }).text, /^FAILED/);
 });
+
+test("a checkpoint still works when the folder holds a nested git repository with no commit (audit B-21)", async () => {
+  const { checkpoint, listCheckpoints } = await import("../../src/self/checkpoint.ts");
+  const { spawnSync } = await import("node:child_process");
+  const repo = tmp("impex-git-");
+  spawnSync("git", ["init", "-q"], { cwd: repo });
+  write(repo, "src/a.ts", "one\n");
+  const nested = path.join(repo, "Third Party Tool");
+  fs.mkdirSync(nested);
+  spawnSync("git", ["init", "-q"], { cwd: nested });
+  fs.writeFileSync(path.join(nested, "x.js"), "x");
+  const name = checkpoint(repo, "with a nested repo", () => Date.UTC(2026, 10, 16, 2));
+  assert.ok(name);
+  assert.equal(listCheckpoints(repo).length, 1);
+  const files = spawnSync("git", ["ls-tree", "-r", "--name-only", `refs/impex/checkpoints/${name}`], { cwd: repo, encoding: "utf8" }).stdout;
+  assert.match(files, /src\/a\.ts/);
+});
