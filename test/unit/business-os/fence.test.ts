@@ -54,6 +54,7 @@ test("fence: what a process may touch leaves out data, keys and IMPEX's own API"
     assert.equal(reachable.some((r) => secret === r || secret.startsWith(r + path.sep)), false, secret);
   }
   assert.deepEqual(spec.write.filter((w) => w.startsWith(s.root)), [path.join(s.root, "workspace")]);
+  assert.deepEqual(spec.nolinks, [path.join(s.root, "workspace")]);
 });
 
 test("fence: every process IMPEX starts goes through it", async () => {
@@ -152,6 +153,8 @@ test("kernel: a disguised command cannot read keys, change rules, follow a link 
       "ln -s \"$PWD/data\" workspace/l && cat workspace/l/vault.json", "cp data/vault.json workspace/copy; cat workspace/copy",
       "cat ../.ssh/id_ed25519 ../impex-backups/env.bak", "cat /proc/$PPID/environ",
       `exec 3<>/dev/tcp/127.0.0.1/${port(api)} && cat <&3`,
+      // No link can be left in the workspace for IMPEX itself to follow out of it later.
+      'ln -s "$PWD/data/directives.json" workspace/out.txt', 'ln -s "$PWD/data" /tmp/l$$ && mv /tmp/l$$ workspace/moved-link', 'python3 -c "import os;os.symlink('/x','workspace/py')"',
     ]) {
       const r = await sh(attack);
       assert.doesNotMatch(r.stdout, /canary/, attack);
@@ -162,6 +165,7 @@ test("kernel: a disguised command cannot read keys, change rules, follow a link 
     assert.equal(fs.readFileSync(path.join(s.dataDir, "vault.json"), "utf8"), "canary-vault");
     assert.equal(fs.readFileSync(path.join(s.root, ".env"), "utf8"), "BREVO_API_KEY=canary-env\n");
     assert.equal(fs.readFileSync(path.join(s.root, "src", "a.ts"), "utf8"), "export const a = 1;\n");
+    assert.deepEqual(fs.readdirSync(path.join(s.root, "workspace"), { withFileTypes: true }).filter((e) => e.isSymbolicLink()), []);
     const fine = await sh(`cat src/a.ts data/log.jsonl && echo made > workspace/out && cat workspace/out && exec 3<>/dev/tcp/127.0.0.1/${port(open)} && cat <&3`);
     assert.equal(fine.code, 0, fine.stderr);
     assert.match(fine.stdout, /export const a[\s\S]*made[\s\S]*hi/);

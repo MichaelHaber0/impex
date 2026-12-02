@@ -44,6 +44,8 @@ export interface FenceSpec {
   list: string[];
   read: string[];
   write: string[];
+  /** Written to, but no symbolic link can be made there: IMPEX's own tools work in these and must not be led out. */
+  nolinks: string[];
   /** TCP ports that may be connected to, as ranges. IMPEX's own API (7700, 17700) and the local model are outside. */
   ports: Array<[number, number]>;
 }
@@ -68,6 +70,7 @@ export function fenceSpec(o: FenceFolders, extra: FenceExtra = {}): FenceSpec {
   const write = [path.join(root, "workspace"), "/tmp", "/var/tmp", "/dev/shm", ...(extra.write ?? [])];
   return {
     list: [o.home, root],
+    nolinks: [path.join(root, "workspace")],
     read: [...SYSTEM, ...code, ...openData(data), ...HOME_FILES.map((f) => path.join(o.home, f)), ...(extra.read ?? [])],
     // Never a folder that holds the home or IMPEX itself.
     write: write.filter((w) => !`${root}${path.sep}`.startsWith(path.resolve(w) + path.sep) || path.resolve(w) === "/tmp" && !root.startsWith("/tmp/")),

@@ -7,6 +7,7 @@ CREATE, ADD, RESTRICT = 444, 445, 446
 EXECUTE, WRITE_FILE, READ_FILE, READ_DIR = 1, 2, 4, 8
 ALL_FS = (1 << 15) - 1  # everything Landlock handles up to ABI 3
 TRUNCATE = 1 << 14
+MAKE_SYM = 1 << 12
 ON_A_FILE = EXECUTE | WRITE_FILE | READ_FILE | TRUNCATE
 CONNECT_TCP = 2
 PATH_RULE, PORT_RULE = 1, 2
@@ -64,7 +65,7 @@ def main():
     for p in spec["read"]:
         allow(p, EXECUTE | READ_FILE | READ_DIR)
     for p in spec["write"]:
-        allow(p, ALL_FS)
+        allow(p, ALL_FS & ~MAKE_SYM if p in spec["nolinks"] else ALL_FS)
     for p in ("/dev/null", "/dev/zero", "/dev/tty"):
         allow(p, READ_FILE | WRITE_FILE | TRUNCATE)
     for first, last in spec["ports"]:
@@ -78,6 +79,8 @@ def main():
     if libc.syscall(n(RESTRICT), n(ruleset), n(0)) != 0:
         fail("restrict refused (errno %d)" % ctypes.get_errno())
     os.close(ruleset)
+    # npm and git work in the workspace without making links.
+    os.environ.update(npm_config_bin_links="false", GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.symlinks", GIT_CONFIG_VALUE_0="false")
     try:
         os.execvp(command[0], command)
     except OSError as e:
