@@ -139,6 +139,15 @@ export function parseRateMessage(text: string): { meter?: Meter; limit?: number;
   return out;
 }
 
+/**
+ * Whether a "rate limit" refusal is about an allowance that all of a provider's free models share, not one model's own
+ * (OpenRouter: "free-models-per-day"; Gemini quota ids that name the project but not the model). Then every free model
+ * of that provider is out, and asking the others is a refusal each.
+ */
+export function sharedAllowance(text: string): boolean {
+  return /free-models-per-(?:day|min)|\b(?:for|across) all (?:the )?(?:free )?models\b|\bper (?:account|organi[sz]ation)\b|PerProject(?!PerModel)/i.test(text);
+}
+
 /** One model as the ledger knows it, for the Models page and the model_status tool. */
 export interface ModelUsage {
   key: string;
