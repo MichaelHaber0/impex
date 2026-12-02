@@ -28,8 +28,9 @@ export function memoryTools(store: MemoryStore, semantic?: (query: string, items
         if (!item) throw new Error(`No memory with id ${replaces}.`);
         return `Updated [${item.id}]: ${item.text}`;
       }
-      const { item, created } = store.add(text, kind ?? "fact");
-      return created ? `Remembered [${item.id}]: ${item.text}` : `Already remembered as [${item.id}].`;
+      const { item, created, replaced } = store.add(text, kind ?? "fact");
+      const retired = replaced.length ? ` It replaces the older note${replaced.length > 1 ? "s" : ""} ${replaced.map((m) => `[${m.id}] "${m.text}"`).join(", ")}, now marked outdated; if both are true, save the older one again.` : "";
+      return created ? `Remembered [${item.id}]: ${item.text}${retired}` : `Already remembered as [${item.id}].`;
     },
   };
 

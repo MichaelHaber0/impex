@@ -19,6 +19,15 @@ export const KEY_PATTERNS = [
 // written to disk, not for the Telegram key-paste check, because "the password is wrong" is a normal message. The value
 // must hold a digit or symbol, so "password is required" stays readable.
 const PASSWORD_WORDS = /\b(pass(?:word|wd|phrase)?|pwd)(\s*(?:is|are|was|=|:)\s*)(["']?)(?=[^\s"',;]*[\d!@#$%^&*_+=~-])[^\s"',;]{6,}\3/gi;
+// "the API key is 9f8e...": a credential named in words, followed by a long token (the shapes above miss unknown issuers).
+const NAMED_TOKEN = /\b(?:api[ _-]?key|access[ _-]?key|secret(?:[ _-]?key)?|client[ _-]?secret|token|bearer)\b\s*(?:is|was|=|:)?\s*["']?(?=[A-Za-z0-9_\-./+=]*\d)[A-Za-z0-9_\-./+=]{16,}/i;
+/**
+ * The text holds a credential: a key of a known shape, a password said in words, or a long token named as a key or
+ * secret. Such text never goes into general memory (ADR-0094): memory is sent with prompts and synced to the server.
+ */
+export function containsCredential(text: string): boolean {
+  return KEY_PATTERNS.some((p) => text.match(p) !== null) || text.match(PASSWORD_WORDS) !== null || NAMED_TOKEN.test(text) || /-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(text);
+}
 export function redactRecord(text: string, secrets: readonly string[]): string {
   return redact(text, secrets).replace(PASSWORD_WORDS, "$1$2$3[REDACTED]$3");
 }
