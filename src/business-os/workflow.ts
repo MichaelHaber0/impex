@@ -18,6 +18,8 @@ export interface OrderFeed {
 export interface CycleResult { day: string; kind: DayKind; leads?: DiscoverResult; synced?: { orders: number; signups: number }; campaign: DispatchResult; followUps?: number }
 
 interface Last { kind: DayKind; day: string }
+/** Follow-ups a campaign answers (a support check is a conversation, not a campaign). */
+const SALES = (f: { kind: string }): boolean => f.kind === "reorder" || f.kind === "abandoned" || f.kind === "reactivate";
 
 export class Cycle {
   private readonly ctx: BusinessContext;
@@ -58,8 +60,9 @@ export class Cycle {
   /** Day B's audience: reorder due first, then by recency, frequency and value. */
   audienceB(now: number): Customer[] {
     const { crm } = this.ctx;
-    const due = new Set(crm.dueFollowUps(now, 1000).filter((f) => f.kind === "reorder").map((f) => f.customerId));
-    const buyers = crm.segments(now).buyers;
+    const due = new Set(crm.dueFollowUps(now, 1000).filter(SALES).map((f) => f.customerId));
+    // Buyers, and whoever else has a follow-up due (an unpaid order, a lapsed customer).
+    const buyers = [...new Map([...crm.segments(now).buyers, ...[...due].map((id) => crm.get(id)).filter((c): c is Customer => Boolean(c))].map((c) => [c.id, c])).values()];
     const maxRevenue = Math.max(1, ...buyers.map((c) => c.revenueCents));
     const score = (c: Customer): number => {
       const days = c.lastOrderAt ? (now - c.lastOrderAt) / 86_400_000 : 9999;
@@ -91,11 +94,11 @@ export class Cycle {
       result = { day, kind, leads, campaign };
     } else {
       const synced = await this.syncOrders(now);
-      const dueBefore = crm.dueFollowUps(now, 1000).filter((f) => f.kind === "reorder");
+      const dueBefore = crm.dueFollowUps(now, 1000).filter(SALES);
       const campaign = await this.d.marketing.dispatch({ audience: this.audienceB(now), label: "B", now });
       let followUps = 0;
       if (campaign.status === "sent") {
-        // The reorder reminder went out with the campaign: that follow-up is done; the next one comes with the next order.
+        // The campaign went out to them: that follow-up is done.
         const sent = new Set(this.ctx.db.sql.prepare("SELECT email FROM exposure WHERE campaign = ?").all(campaign.campaign).map((r) => String(r.email)));
         for (const f of dueBefore) {
           const c = crm.get(f.customerId);

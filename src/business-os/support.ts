@@ -21,7 +21,10 @@ export interface InboxProvider {
 /** Words an answer. Has no tools: its text is checked by `validateReply` before anything is sent. */
 export type Composer = (prompt: { system: string; user: string }) => Promise<string>;
 
-export type Kind = "optout" | "escalate" | "auto" | "question";
+/** The mailbox refused before trying (a sending hold): nothing left, so the reply is sent later. */
+export class NotSent extends Error {}
+
+export type Kind = "optout"| "escalate" | "auto" | "question";
 const OPTOUT = /\b(?:unsubscribe|opt(?:ing)?[- ]?out|remove me|take me off|stop (?:emailing|sending|contacting|mailing)|do not (?:email|contact)|don'?t (?:email|contact) me|no more emails?)\b/i;
 const ESCALATE = /\b(?:refund|charge ?back|dispute|lawyer|attorney|legal|lawsuit|sue|court|complain(?:t|ing)?|damaged|defective|broken|fraud|scam|stolen|unauthori[sz]ed|bbb|report you|cancel my order|never (?:arrived|received)|wrong (?:item|order)|allerg\w+|injur\w+)\b/i;
 const AUTO = /^(?:mailer-daemon|postmaster|no-?reply|noreply|do-?not-?reply|bounce)\b|auto(?:matic)?[- ]?reply|out of (?:the )?office|delivery (?:status|failure)|undeliverable/i;
@@ -76,7 +79,7 @@ export function validateReply(reply: string, profile: BusinessProfile): string |
   return undefined;
 }
 
-export type Handled = { status: "replied" | "drafted" | "escalated" | "opted_out" | "ignored" | "duplicate" | "uncertain"; reason?: string; reply?: string; approvalId?: string };
+export type Handled = { status: "replied" | "drafted" | "escalated" | "opted_out" | "ignored" | "duplicate" | "uncertain" | "held"; reason?: string; reply?: string; approvalId?: string };
 
 export interface SupportDeps {
   inbox: InboxProvider;
@@ -144,6 +147,10 @@ export class Support {
       });
       return { status: "replied", reply: text };
     } catch (e) {
+      if (e instanceof NotSent) {
+        db.transaction(() => { db.clearAction(actionId, now); db.release(day, "replies", 1); });
+        return { status: "held", reason: e.message };
+      }
       db.finishAction(actionId, "uncertain", now);
       this.d.notify?.(`${p.name}: a reply to ${m.from} may or may not have been sent (${e instanceof Error ? e.message : String(e)}). It will not be sent again automatically.`, true);
       return { status: "uncertain", reason: "the mailbox did not confirm the send" };
@@ -153,7 +160,7 @@ export class Support {
   /** One inbound message, start to finish. Safe to call twice for the same message. */
   async handle(m: Inbound, now: number): Promise<Handled> {
     const { db, crm } = this.ctx;
-    const done = (h: Handled): Handled => { db.set(`handled:${m.id}`, { status: h.status, at: now }); return h; };
+    const done = (h: Handled): Handled => { if (h.status !== "held") db.set(`handled:${m.id}`, { status: h.status, at: now }); return h; };
     const email = normEmail(m.from);
     if (!email) return done({ status: "ignored", reason: "no usable sender address" });
     const customer = crm.find({ email }) ?? crm.upsert({ email, ...(m.name ? { name: m.name } : {}), source: "inbox" }, now);
@@ -185,7 +192,7 @@ export class Support {
 
   /** Reads the inbox since the last read and handles each message; then sends the drafts the owner approved. */
   async poll(now: number): Promise<Record<Handled["status"], number>> {
-    const out: Record<Handled["status"], number> = { replied: 0, drafted: 0, escalated: 0, opted_out: 0, ignored: 0, duplicate: 0, uncertain: 0 };
+    const out: Record<Handled["status"], number> = { replied: 0, drafted: 0, escalated: 0, opted_out: 0, ignored: 0, duplicate: 0, uncertain: 0, held: 0 };
     const since = this.ctx.db.get<number>("inbox_since") ?? now - 7 * 86_400_000;
     const messages = (await this.d.inbox.list(since)).sort((a, b) => a.receivedAt - b.receivedAt);
     for (const m of messages.slice(0, 100)) out[(await this.handle(m, now)).status]++;
