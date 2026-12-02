@@ -27,7 +27,9 @@ Kept up to date with every change. IMPEX reads this with `self_status`, together
   raises that to 5,000.
 - **The server has little memory** (956 MB, Oracle's free E2.1.Micro). Ubuntu takes about 400 MB. IMPEX uses about 300 MB: itself plus the
   browser tool server about 180, Chrome (started blank) about 80, and the voice about 40. It leans on swap. Already trimmed (2026-11-21): the
-  the browser tool server runs from ~/impex-tools without an npx wrapper. The
+  the browser tool server runs from ~/impex-tools without an npx wrapper (since 2026-12-02 IMPEX does this by itself
+  for any `npx <package>` server installed there, `src/mcp/local-install.ts`; deploys must still leave the server's
+  own impex.mcp.json out of the copy, an overwrite on 2026-12-02 broke the browser tool there). The
   real fix is to move to Oracle's free Ampere A1 machine (up to 4 CPUs and 24 GB), which Michael creates in the Oracle console.
 - **Alexa:** the IMPEX Alexa skill still needs Michael's setup in Amazon's developer console.
 - **Dynamic Island** (iPhone) is not built: it needs a Mac and Apple's $99/year developer account.

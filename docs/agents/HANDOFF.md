@@ -15,6 +15,16 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-02: Server browser tool runs from ~/impex-tools again (Claude Code, branch claude/project-thread-efrkbu)
+- Cause: the ADR-0100 deploy copied the repo's impex.mcp.json over the server's own, so the browser server became
+  `npx -y @playwright/mcp@latest`, which the fence and egress allowlist block by design (npm refused, every boot).
+- Server fixed by hand 23:16Z (entry back to node + ~/impex-tools cli.js, `--browser chromium`; backup in
+  ~/impex-backups/pre-pr11-20261202T230433Z/): `mcp_connected browser tools 32`, fence on, website 200.
+- Code: `src/mcp/local-install.ts` runs any `npx <package>` MCP server from its copy in ~/impex-tools when one exists,
+  so a config overwrite can't break it again. Tests: `test/unit/mcp-local-install.test.ts`.
+- Not verified: a real page opened by the server's browser tool under the fence (Chromium starts on first use).
+- Rule: deploys to the server never copy impex.mcp.json or .env.
+
 ## 2026-12-02: GitHub runs npm run check on every PR (Claude Code, branch claude/project-thread-efrkbu)
 - Changed: `.github/workflows/check.yml` (Node 24, `npm ci` without Electron, `npm run check`; read-only token,
   no secrets); `AGENTS.md` mentions it.

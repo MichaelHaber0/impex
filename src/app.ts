@@ -55,6 +55,7 @@ import { createToolRegistry, type Risk, type Tool, type ToolRegistry } from "./t
 import { McpClient } from "./mcp/client.ts";
 import { loadMcpConfig } from "./mcp/config.ts";
 import { createInternalBrowser, preferRemote, useInternalBrowser, type InternalBrowser } from "./browser/internal.ts";
+import { preferLocalInstall } from "./mcp/local-install.ts";
 import { mcpTools } from "./mcp/tools.ts";
 import { createArtifactTool } from "./tools/builtin/artifacts.ts";
 import { dateMath, getDatetime } from "./tools/builtin/datetime.ts";
@@ -1408,9 +1409,11 @@ export async function connectMcp(app: App, configFile: string, opts: { timeoutMs
       try {
         // Playwright's browser server drives IMPEX's own Chrome (the one in the Browser panel), started first.
         // If that Chrome cannot start, the browser server starts its own as before.
-        let cfg = raw;
-        const inner = "command" in raw && process.env.IMPEX_INTERNAL_BROWSER !== "off" ? useInternalBrowser(raw, app.browser.endpoint) : raw;
-        if (inner !== raw) {
+        // An `npx <package>` server runs from its copy in ~/impex-tools when there is one (no registry download).
+        const local = "command" in raw ? preferLocalInstall(raw) : raw;
+        let cfg = local;
+        const inner = "command" in local && process.env.IMPEX_INTERNAL_BROWSER !== "off" ? useInternalBrowser(local, app.browser.endpoint) : local;
+        if (inner !== local) {
           try { await app.browser.ensure(); cfg = inner; } catch (e) { app.logger.warn("browser_failed", { detail: e instanceof Error ? e.message : String(e) }); }
         }
         const client = await McpClient.connect(name, cfg, { timeoutMs: opts.timeoutMs ?? ("command" in cfg && cfg.command === "npx" ? 90_000 : 20_000) });
