@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IMPEX businesses</title>
+<link rel="icon" href="/icon-512.png?v=mascot-fit" type="image/png">
+<style>
+  :root { --bg: #f6f1ea; --card: #fffdf9; --ink: #2b2420; --muted: #7a6d63; --line: #e4d9cc; --clay: #b5653d; --ok: #2f7d4f; --bad: #b3261e; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #1b1714; --card: #24201c; --ink: #f1e9df; --muted: #a8998b; --line: #3a322b; --clay: #d9845a; --ok: #6cc08b; --bad: #f28b82; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 680px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 17px; margin: 0 0 6px; }
+  h3 { font-size: 14px; margin: 14px 0 4px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin: 0 0 14px; }
+  p, li { margin: 4px 0; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
+  ul { padding-left: 20px; margin: 4px 0; }
+  pre { white-space: pre-wrap; font: 13px/1.45 ui-monospace, Consolas, monospace; color: var(--muted); margin: 6px 0; }
+  input[type=text], input[type=password], input[type=number], textarea, select { width: 100%; padding: 9px 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--ink); font: inherit; margin: 4px 0; }
+  label { display: inline-flex; gap: 6px; align-items: center; font-size: 14px; margin: 2px 12px 2px 0; }
+  button { background: var(--clay); color: #fff; border: 0; border-radius: 10px; padding: 9px 14px; font: inherit; font-weight: 600; cursor: pointer; margin: 4px 6px 4px 0; }
+  button.ghost { background: transparent; color: var(--clay); border: 1px solid var(--clay); }
+  button.stop { background: var(--bad); }
+  .msg { font-size: 14px; min-height: 1em; position: sticky; bottom: 0; background: var(--bg); padding: 6px 0; }
+  .bad { color: var(--bad); } .ok { color: var(--ok); }
+  a { color: var(--clay); }
+</style>
+</head>
+<body>
+<main>
+  <p><a href="/">&larr; IMPEX</a></p>
+  <h1>Businesses</h1>
+  <p id="summary">Loading…</p>
+  <div id="app"></div>
+  <p class="msg" id="msg"></p>
+</main>
+<script src="/business.js"></script>
+</body>
+</html>

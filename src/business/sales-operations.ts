@@ -47,6 +47,8 @@ export const outcomeSchema = z.object({
 }).refine((record) => record.contributionCents <= record.revenueCents && (record.status === "fulfilled" || record.revenueCents === 0));
 
 export class SalesScheduleHold extends Error {}
+/** The message to answer cannot be identified with certainty. Thrown before anything is sent. */
+export class SalesUnidentified extends Error {}
 
 export class ProviderError extends Error {
   readonly provider: string;
@@ -60,7 +62,9 @@ export class ProviderError extends Error {
   }
 }
 
-type Dependencies = { discovery?: Discovery; consent?: Consents; marketing?: Marketing; inbox?: Inbox; ordering?: Ordering; clock?: () => number };
+type Dependencies = { discovery?: Discovery; consent?: Consents; marketing?: Marketing; inbox?: Inbox; ordering?: Ordering; clock?: () => number;
+  /** Whether the owner's rules hold answering, or campaigns, right now. Opt-outs and pausing are never held. */
+  held?: (what: "answer" | "campaign") => boolean };
 const ttl = 10 * 60_000;
 const active = new Set(["queued", "inProcess", "in_process", "inprocess", "scheduled", "running"]);
 const segmentOrder = Object.keys(segments) as Segment[];
@@ -204,6 +208,7 @@ export function createSalesOperations(db: SalesLedger, config: OperationsConfig,
       // A review of an ambiguous send is mandatory before other campaigns start.
       if (approved.some((p) => active.has(p.status) || ["pending", "uncertain"].includes(db.actionStatus("brevo-send:" + p.id) ?? ""))) return;
       if (!await syncConsent(owns) || !owns() || !config.allowCampaignSend || !config.consentOrigin || !inSendWindow(clock())) return;
+      if (services.held?.("campaign")) return;
       const sendDate = day();
       const daySlot = "campaign-dispatch:" + sendDate;
       if (db.get(daySlot)) return;
@@ -239,7 +244,7 @@ export function createSalesOperations(db: SalesLedger, config: OperationsConfig,
         const action = "brevo-send:" + plan.id;
         const hashes = final.map((m) => emailKey(m.email));
         const acquired = db.transaction(() => {
-          if (!owns() || day() !== sendDate || !inSendWindow(clock()) || db.get(daySlot) || db.get("marketing_pause") ||
+          if (!owns() || day() !== sendDate || !inSendWindow(clock()) || db.get(daySlot) || db.get("marketing_pause") || services.held?.("campaign") ||
             hashes.some((hash) => db.blocked(hash) || db.exposed(hash))) return false;
           if (db.actionStatus(action) || !db.reserve(sendDate, "campaign-recipients", config.marketingRecipientsPerDay ?? 100, hashes.length)) return false;
           if (!db.beginAction(action, clock())) return false;
@@ -276,14 +281,16 @@ export function createSalesOperations(db: SalesLedger, config: OperationsConfig,
         const record = (disposition: string, memory?: Relationship) => db.recordMessage(message.id, message.thread, email, memory, clock(), disposition, message.receivedAt);
         if (!db.canUseThread(message.thread, email) || !message.authenticated) { record("escalate: unverified or changed sender"); continue; }
         const memory = db.relationship<Relationship>(message.thread, email) ?? {};
-        if (!Number.isFinite(message.receivedAt) || message.receivedAt < Date.parse("2020-01-01") || message.receivedAt > clock() || clock() - message.receivedAt > 7 * 86_400_000) { record("escalate: message requires age review"); continue; }
+        // An opt-out counts however old it is.
         if (isSalesOptOut(message.text)) {
           db.suppress(email, "customer opt-out", clock());
           record("unsubscribe", memory);
           continue;
         }
+        if (!Number.isFinite(message.receivedAt) || message.receivedAt < Date.parse("2020-01-01") || message.receivedAt > clock() || clock() - message.receivedAt > 7 * 86_400_000) { record("escalate: message requires age review"); continue; }
         if (db.blocked(email)) { record("ignore: suppressed contact"); continue; }
         if (!isSalesSendDay(clock())) { db.deferMessage(message, clock()); continue; }
+        if (services.held?.("answer")) { db.deferMessage(message, clock(), "held by the owner's rules"); continue; }
         if (db.newerMessage(message.thread, message.receivedAt)) { record("ignore: newer message already handled"); continue; }
         if (!services.ordering) { record("escalate: ordering source unavailable"); continue; }
         const decision = await decideSalesMessage(message.text, memory, services.ordering, config, clock(), db.preferredProducts());
@@ -346,7 +353,7 @@ export function createSalesOperations(db: SalesLedger, config: OperationsConfig,
         }
       }
       if (page.next !== undefined) db.set("inbox_cursor", page.next);
-      if (!config.allowInboxReplies || !config.allowFollowUp || !mailbox.isLatest || !inSendWindow(clock()) || db.get("inbox_pause")) return;
+      if (!config.allowInboxReplies || !config.allowFollowUp || !mailbox.isLatest || !inSendWindow(clock()) || db.get("inbox_pause") || services.held?.("answer")) return;
       for (const reminder of db.dueFollowUps(clock())) {
         const key = emailKey(reminder.email);
         if (db.blocked(key) || db.newerMessage(reminder.thread, reminder.receivedAt) || !await mailbox.isLatest(reminder.thread, reminder.sent)) {

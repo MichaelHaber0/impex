@@ -17,6 +17,8 @@
 //   GET  /v1/settings             POST /v1/settings {autonomy?, speakReplies?, ...}
 //   POST /v1/voice/transcribe     (audio body) -> { text }      POST /v1/voice/speak {text} -> audio
 // Binds to 127.0.0.1. Without `interactive: true` there is no approval channel: consequential actions are denied.
+import { businessApi } from "../business-os/api.ts";
+import { businessRuntime } from "../automations/index.ts";
 import http from "node:http";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -153,6 +155,8 @@ const STATIC: Record<string, { file: string; type: string }> = {
   "/manifest.webmanifest": { file: "manifest.webmanifest", type: "application/manifest+json" },
   "/sales": { file: "sales.html", type: "text/html; charset=utf-8" }, // Saunders outreach setup (ADR-0064)
   "/sales.js": { file: "sales.js", type: "text/javascript; charset=utf-8" },
+  "/business": { file: "business.html", type: "text/html; charset=utf-8" }, // the Business OS controls (ADR-0091)
+  "/business.js": { file: "business.js", type: "text/javascript; charset=utf-8" },
   "/connect/setup": { file: "connect.html", type: "text/html; charset=utf-8" },
   "/connect/setup.js": { file: "connect.js", type: "text/javascript; charset=utf-8" },
   "/siri": { file: "siri.html", type: "text/html; charset=utf-8" }, // how to set up "Hey Siri, IMPEX" (ADR-0065); holds no key
@@ -691,6 +695,19 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         }
       }
       // Michael's own restart button (ADR-0029): the same hand-over IMPEX uses after changing its code.
+      if (route === "/v1/business" || route.startsWith("/v1/business/")) {
+        let body: unknown;
+        if (post) {
+          body = await json(z.record(z.string(), z.unknown()), "Send JSON.", 6 * 1024 * 1024);
+          if (!body) return;
+        }
+        const r = await businessApi({
+          os: app.businessOs, providers: app.businessProviders,
+          setSecret: (name, value) => { if (app.vault.state() !== "unlocked") throw new Error("Unlock the vault first (in the IMPEX window)."); app.vault.put(name, value); },
+          ...(process.env.IMPEX_BUSINESS_OS === "on" ? { runNow: () => businessRuntime(app).tick() } : {}),
+        }, route, req.method ?? "GET", body);
+        return send(res, r.status, r.data);
+      }
       if (route === "/v1/sales" || route.startsWith("/v1/sales/")) {
         let body: z.infer<typeof salesBody> | undefined;
         if (post) {

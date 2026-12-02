@@ -56,11 +56,23 @@ export interface ActionCall {
   earlier?: ReadonlyArray<{ tool: string; ok: boolean; input: unknown }>;
 }
 
-export interface Hold { directive: Directive; text: string }
+/** `directive`: the standing rule that holds the call. `rule`: the label of another control that does (a rule of the
+ *  business constitution "B2", the emergency stop "stop"; ADR-0091). */
+export interface Hold { directive?: Directive; rule?: string; text: string }
 
 export interface DirectiveGate {
   /** The rule this call would break, recorded as held; undefined when it may run. */
   check(call: ActionCall): Hold | undefined;
+  /** A reason this call needs Michael's yes whatever the autonomy level and grants (ADR-0091); undefined: the usual rules. */
+  review?(call: ActionCall): string | undefined;
+}
+
+/** For work nobody is watching (an engine on a timer): a call that needs his yes is held, as there is nobody to ask. */
+export function heldInBackground(gate: DirectiveGate | undefined, call: ActionCall): Hold | undefined {
+  const held = gate?.check(call);
+  if (held) return held;
+  const why = gate?.review?.(call);
+  return why ? { rule: "approval", text: `Not run: ${why}` } : undefined;
 }
 
 // What a tool does, read from its name. Michael's own channels (notify_michael, ask_michael) are never "messages".
