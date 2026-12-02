@@ -35,6 +35,9 @@ and does not bug you for information or permission. The open items, most importa
 |---|---|
 | The older Saunders outreach (and any agent tool) could email a domain the Saunders profile excludes (`countryclubwholesale.com`, `mustanggrp.com`) whenever no constitution rule also named it. Profile exclusions were only enforced by the CRM and the lead finder. | Two failing tests first in `test/unit/business-os/never-rules.test.ts` (policy said `allow`; engine said `sent first`), now pass. Fix in `src/business-os/policy.ts`: the business's own `data.excludeDomains` deny every outbound path. |
 | At Full access an approval card still appeared after IMPEX read outside text (the `pip install boto3` card). The fix was written in an earlier thread but left uncommitted in the `impex-core-noask` folder. | Recovered as ADR-0099 (`docs/decisions/0099-full-access-never-asks.md`, `src/governor-refusals.ts`); `test/unit/full-never-asks.test.ts` and the four governor suites pass (48/48). `auto` and `ask` unchanged. |
+| A page could make IMPEX type its text into a form at Full access (the original fix let typing through; a page's scripts see typed text even unsent). | `workspace-web-agent.test.ts` Test I failed, now passes: typing text not in Michael's words is refused after outside text. |
+| That same test hung every full test run for hours (its cleanup was skipped on failure, leaving a server open). | Cleanup in `finally`; the file now ends in seconds. |
+| F-7: a vault sync conflict set a copy aside and nobody was told, so a secret could be lost. | Two new tests in `vault-sync.test.ts`; merged back automatically, no question. |
 
 Banned names and banned addresses in the constitution were already enforced for the older outreach (commit bf9cdf0,
 test "the older Saunders outreach skips an excluded store and a banned name"). Confirmed, not changed.
@@ -62,7 +65,8 @@ test "the older Saunders outreach skips an excluded store and a banned name"). C
 - **Model broker** for the network-less public service (ADR-0096 next step 2).
 - **Goals on the server:** goals made on the PC stay on the PC (`goals` are not in `src/cli/sync.ts` FILES). Syncing
   them needs one owner per goal so two machines never run it twice.
-- **F-6** Telegram fake models the wrong Conflict rule; **F-7** a vault sync conflict is only logged, never told.
+- **F-6** Telegram fake models the wrong Conflict rule. (F-7, secrets lost in a vault sync conflict, is fixed on
+  this branch: the set-aside copy is merged back by itself.)
 - **Website sign-in adapter** for universal connect (`SiteBrowser`).
 - **Operator dashboard page** for the platform.
 

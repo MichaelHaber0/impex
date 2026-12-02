@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { createSecretVault } from "../../src/secrets/vault.ts";
 import { serverKeySealer, windowsSealer, type Sealer } from "../../src/secrets/seal.ts";
-import { syncVault, type VaultTransport } from "../../src/cli/sync.ts";
+import { mergeVaultConflicts, syncVault, type VaultTransport } from "../../src/cli/sync.ts";
 
 const PASS = "correct horse battery staple";
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "impex-vault-"));
@@ -331,4 +331,49 @@ test("review F-3: a file replaced under another passphrase is never overwritten;
   assert.throws(() => v.put("gamma", "3"), /another passphrase/);
   assert.equal(v.state(), "locked");
   assert.equal(fs.readFileSync(file, "utf8"), before, "nothing was written");
+});
+
+test("F-7: after a conflict the set-aside vault is merged back with the key already held: no secret is lost and nobody is asked", () => {
+  const srv = server();
+  const [dirA, dirB] = [tmp(), tmp()];
+  const a = createSecretVault(path.join(dirA, "vault.json"));
+  a.create(PASS);
+  a.put("shared", "old");
+  syncVault(dirA, srv.transport);
+  syncVault(dirB, srv.transport);
+  const b = createSecretVault(path.join(dirB, "vault.json"));
+  b.unlock(PASS);
+  a.put("from-a", "1");
+  b.put("from-b", "2");
+  syncVault(dirA, srv.transport, () => 1);
+  assert.equal(syncVault(dirB, srv.transport, () => 2), "conflict-resolved");
+  b.reload();
+  const merged = mergeVaultConflicts(dirB, b);
+  assert.deepEqual(merged, { merged: 1, files: 1, kept: 0 });
+  assert.equal(b.get("from-a"), "1");
+  assert.equal(b.get("from-b"), "2");
+  assert.equal(fs.readdirSync(dirB).filter((n) => n.startsWith("vault.json.conflict-")).length, 0, "a fully merged file is removed");
+  // the merged vault travels back, and the other device gets both secrets
+  assert.equal(syncVault(dirB, srv.transport), "pushed");
+  assert.equal(syncVault(dirA, srv.transport), "pulled");
+  a.reload();
+  assert.equal(a.get("from-b"), "2");
+});
+
+test("F-7: a set-aside vault waits while the vault is locked, and a differing value keeps the file", () => {
+  const dir = tmp();
+  const v = createSecretVault(path.join(dir, "vault.json"));
+  v.create(PASS);
+  v.put("kk", "new");
+  fs.copyFileSync(path.join(dir, "vault.json"), path.join(dir, "older.json"));
+  const older = createSecretVault(path.join(dir, "older.json"));
+  older.unlock(PASS);
+  older.put("kk", "old");
+  fs.renameSync(path.join(dir, "older.json"), path.join(dir, "vault.json.conflict-5"));
+  v.lock();
+  assert.equal(mergeVaultConflicts(dir, v), undefined, "locked: nothing read, nothing removed");
+  v.unlock(PASS);
+  assert.deepEqual(mergeVaultConflicts(dir, v), { merged: 0, files: 1, kept: 1 });
+  assert.equal(v.get("kk"), "new", "the newer value stays");
+  assert.ok(fs.existsSync(path.join(dir, "vault.json.conflict-5")), "a file with a different value is kept");
 });

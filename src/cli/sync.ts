@@ -7,7 +7,7 @@ import fs from "node:fs";
 import { renameRetry } from "../shared/fs-retry.ts";
 import path from "node:path";
 import { memoryDeletionIds } from "../memory/store.ts";
-import type { VaultFile } from "../secrets/vault.ts";
+import type { SecretVault, VaultFile } from "../secrets/vault.ts";
 
 const FILES = [
   { name: "memory.json", list: "items", key: "id" },
@@ -190,4 +190,31 @@ export function syncVault(localDir: string, transport: VaultTransport, now: () =
   fs.writeFileSync(`${localFile}.conflict-${now()}`, newer ? remoteText! : localText!, { encoding: "utf8", mode: 0o600 });
   if (newer) push(); else take();
   return "conflict-resolved";
+}
+
+/**
+ * F-7: put the secrets of the vault copies a sync set aside back into the open vault, so a conflict never loses one
+ * and Michael is not asked. Only names the open vault lacks are added; where both hold a name the open (newer) value
+ * stays. A copy is removed once everything in it is in the vault; a copy with a different value, or one another
+ * passphrase sealed, is kept. Undefined while the vault is locked: it runs again after unlock.
+ */
+export function mergeVaultConflicts(localDir: string, vault: Pick<SecretVault, "state" | "readOther" | "get" | "put">): { merged: number; files: number; kept: number } | undefined {
+  if (vault.state() !== "unlocked") return undefined;
+  let names: string[] = [];
+  try { names = fs.readdirSync(localDir).filter((n) => /^vault\.json\.conflict-\d+$/.test(n)).sort(); } catch { return { merged: 0, files: 0, kept: 0 }; }
+  let merged = 0;
+  let kept = 0;
+  for (const name of names) {
+    const file = path.join(localDir, name);
+    const entries = vault.readOther(file);
+    if (!entries) { kept++; continue; }
+    let differs = false;
+    for (const [k, v] of Object.entries(entries)) {
+      const have = vault.get(k);
+      if (have === undefined) { vault.put(k, v); merged++; } else if (have !== v) differs = true;
+    }
+    if (differs) kept++;
+    else fs.rmSync(file, { force: true });
+  }
+  return { merged, files: names.length, kept };
 }

@@ -21,6 +21,7 @@ const SENDS_OUT = /\b(curl|wget)\b[^;|]*\s(-d|--data[\w-]*|-F|--form|-T|--upload
 const RUNS_REMOTE = /\b(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\b[^;]*\|\s*(sudo\s+)?(sh|bash|zsh|python3?|node|iex|invoke-expression)\b|\binvoke-expression\b|\bdownloadstring\b|\s-enc(odedcommand)?\s|\b(pip3?|npm|pnpm|yarn)\s+(install|add|i)\b[^;|&]*(https?:|git\+)/i;
 const COMMAND_KEYS = new Set(["command", "script", "code", "args", "cmd"]);
 const PATH_KEYS = new Set(["path", "file", "cwd", "target", "to_path", "destination"]);
+const TYPED_KEYS = new Set(["text", "value", "values"]);
 const DESCRIBED = new Set(["task"]); // a job handed to another IMPEX, where it counts as Michael's own words
 
 /** Names of controls that send, destroy, pay or grant (ADR-0087). */
@@ -59,6 +60,10 @@ export function refusalAfterOutsideText(
     if (DESCRIBED.has(key) || tool.interaction?.descriptive.some((d) => d.toLowerCase() === key)) {
       const unasked = [...text.matchAll(RISKY_WORD)].map((m) => m[1]!.toLowerCase()).find((w) => !said(words, w));
       if (unasked) return `it would ${unasked} something`;
+    }
+    // Text typed into a page reaches that page's scripts even unsent: after outside text only his own words are typed.
+    if (tool.interaction && TYPED_KEYS.has(key) && text.trim() && !words.includes(text.trim().toLowerCase())) {
+      return "it would type text he did not give into a page";
     }
     if (tool.interaction && /^https?:\/\//i.test(text) && /[?#@]/.test(text) && !knownUrls.has(text) && !words.includes(text.toLowerCase())) {
       return "the address could carry data out";

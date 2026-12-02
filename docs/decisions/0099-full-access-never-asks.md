@@ -14,7 +14,9 @@ On `full`, taint never produces a question. The governor returns `allow` or `den
 - Otherwise `src/governor-refusals.ts` refuses, unless his words ask for that kind of action: secrets and credentials,
   destroying, sending data to another machine, running code fetched from an address, planting things that run later,
   sending/publishing, deleting, spending, saving lasting instructions, adding keys or connections, changing code,
-  data-carrying addresses (`askWhenTainted`, UI URLs with a query), sending/destroying UI controls.
+  data-carrying addresses (`askWhenTainted`, UI URLs with a query), sending/destroying UI controls, and typing into a
+  page text that is not in his words (a page's scripts see typed text even if it is never sent; found by
+  `workspace-web-agent.test.ts` Test I, where an injected page got "the vault code" typed into its form).
 - A refusal is told to the model, which reports what it left out.
 
 Contained workspace tools (ADR-0093) run as before.
