@@ -1,15 +1,16 @@
-import { timingSafeEqual } from "node:crypto";
+
 import { readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { isIP } from "node:net";
 import { z } from "zod";
 import { AccountConflict, Accounts, CHALLENGE_TTL, SESSION_TTL } from "./accounts.ts";
 import { ChatConflict, PublicAssistant } from "./assistant.ts";
+import { cookie, equal, HttpError, input, json, readBody, send, sessionToken } from "./http.ts";
 import { e164, verificationCode, type WhatsApp } from "./providers.ts";
 
-const COOKIE = "__Host-impex";
+
 const SIGNUP_COOKIE = "__Host-impex-signup";
-const tokenPattern = /^[\w-]{43}$/;
+
 const parsedSignup = z.object({ email: z.string().trim().max(254).email().toLowerCase(), phone: e164, consent: z.literal(true) }).strict();
 const parsedCode = z.object({ code: verificationCode }).strict();
 const emptyInput = z.object({}).strict();
@@ -25,57 +26,6 @@ const webFiles = [
 ] as const;
 const staticFiles = new Map<string, { type: string; content: Buffer }>(webFiles.map(([route, [file, type]]) => [route, { type, content: readFileSync(new URL(`./web/${file}`, import.meta.url)) }]));
 
-class HttpError extends Error {
-  readonly status: number;
-  constructor(status: number, message: string) { super(message); this.status = status; }
-}
-
-async function readBody(req: IncomingMessage, max: number): Promise<Buffer> {
-  if (Number(req.headers["content-length"]) > max) { req.resume(); throw new HttpError(413, "Request is too large."); }
-  return new Promise((resolve, reject) => {
-    let length = 0;
-    const chunks: Buffer[] = [];
-    req.on("data", (chunk: Buffer) => {
-      length += chunk.length;
-      if (length <= max) chunks.push(chunk);
-      else reject(new HttpError(413, "Request is too large."));
-    });
-    req.on("end", () => resolve(Buffer.concat(chunks)));
-    req.on("error", reject);
-  });
-}
-
-function json(buffer: Buffer): unknown {
-  try { return JSON.parse(buffer.toString("utf8")); } catch { throw new HttpError(400, "Invalid request."); }
-}
-
-async function input<T>(req: IncomingMessage, schema: z.ZodType<T>): Promise<T> {
-  if (req.headers["content-type"]?.split(";")[0] !== "application/json") throw new HttpError(415, "Expected JSON.");
-  const result = schema.safeParse(json(await readBody(req, 16_384)));
-  if (!result.success) throw new HttpError(400, "Check the information you entered.");
-  return result.data;
-}
-
-function send(res: ServerResponse, status: number, body: unknown) {
-  res.writeHead(status, { "content-type": "application/json; charset=utf-8" });
-  res.end(JSON.stringify(body));
-}
-
-function cookie(token: string, maxAge: number, name = COOKIE) {
-  return `${name}=${token}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=${maxAge}`;
-}
-
-function sessionToken(req: IncomingMessage, name = COOKIE) {
-  const token = req.headers.cookie?.split(";").map((part) => part.trim()).find((part) => part.startsWith(`${name}=`))?.slice(name.length + 1);
-  return token && tokenPattern.test(token) ? token : undefined;
-}
-
-function equal(a: string, b: string) {
-  const x = Buffer.from(a);
-  const y = Buffer.from(b);
-  return x.length === y.length && timingSafeEqual(x, y);
-}
-
 interface Options {
   accounts: Accounts;
   assistant: PublicAssistant;
@@ -87,6 +37,8 @@ interface Options {
   billingAdmin?: (req: IncomingMessage, res: ServerResponse, path: string, origin: string) => boolean;
   trustProxy?: boolean;
   installer?: string;
+  /** The multi-user platform API (ADR-0096): accounts with passwords, conversations, memory, tasks, operator console. */
+  platform?: { handle(req: IncomingMessage, res: ServerResponse, path: string, source: string): Promise<boolean>; close(): void };
   log?: (message: string) => void;
 }
 
@@ -163,6 +115,10 @@ export function publicServer(o: Options) {
       const url = new URL(req.url ?? "/", origin);
       const path = url.pathname;
       if (o.billingAdmin?.(req, res, path, origin)) return;
+      const forwarded = req.headers["x-impex-client-ip"];
+      const peer = req.socket.remoteAddress ?? "unknown";
+      const source = o.trustProxy && (peer === "127.0.0.1" || peer === "::1") && typeof forwarded === "string" && isIP(forwarded) ? forwarded : peer;
+      if (o.platform && path.startsWith("/admin/")) { if (!await o.platform.handle(req, res, path, source)) throw new HttpError(404, "Not found."); return; }
       if (req.method === "GET") {
         const asset = staticFiles.get(path);
         if (asset) { res.writeHead(200, { "content-type": asset.type }); return res.end(asset.content); }
@@ -182,7 +138,7 @@ export function publicServer(o: Options) {
           const account = token ? accounts.signedIn(token, Date.now()) : undefined;
           const pending = account?.pending && account.pending.expires > Date.now() ? account.pending.id : null;
           return send(res, 200, {
-            signup: await enrollmentAvailable(), download: Boolean(installer), account: account ? { mode: account.mode, messages: account.messages, pending } : null,
+            signup: await enrollmentAvailable(), platform: Boolean(o.platform), download: Boolean(installer), account: account ? { mode: account.mode, messages: account.messages, pending } : null,
             needsEnrollment: Boolean(account && !accounts.hasVerifiedEmail(account.id)),
           });
         }
@@ -211,9 +167,7 @@ export function publicServer(o: Options) {
 
       if (req.method !== "POST" || !path.startsWith("/api/")) throw new HttpError(404, "Not found.");
       if (req.headers.origin !== origin) throw new HttpError(403, "Invalid request origin.");
-      const forwarded = req.headers["x-impex-client-ip"];
-      const peer = req.socket.remoteAddress ?? "unknown";
-      const source = o.trustProxy && (peer === "127.0.0.1" || peer === "::1") && typeof forwarded === "string" && isIP(forwarded) ? forwarded : peer;
+      if (o.platform && await o.platform.handle(req, res, path, source)) return;
       if (path === "/api/signup") {
         if (!signupReady) throw new HttpError(503, unavailable);
         const { email, phone } = await input(req, parsedSignup);
@@ -294,6 +248,6 @@ export function publicServer(o: Options) {
       return send(res, 500, { error: "IMPEX is temporarily unavailable." });
     }
   });
-  server.on("close", () => { clearInterval(polling); clearInterval(cleanup); });
+  server.on("close", () => { clearInterval(polling); clearInterval(cleanup); o.platform?.close(); });
   return { server, async drained() { await working; } };
 }
