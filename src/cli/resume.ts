@@ -22,7 +22,8 @@ export function splitResumable(records: TaskRecord[], tools: ToolRegistry, now =
   const report: TaskRecord[] = [];
   for (const r of records) {
     const fresh = now - Date.parse(r.startedAt) < MAX_AGE_MS;
-    const ok = fresh && r.objective.trim() && !r.steps.some((s) => s.unknown) && r.steps.every((s) => safe(s.tool));
+    // A schedule, watch or goal is never re-run from its saved request: that text is not Michael's (review finding 1).
+    const ok = fresh && !r.unattended && r.objective.trim() && !r.steps.some((s) => s.unknown) && r.steps.every((s) => safe(s.tool));
     (ok && resume.length < MAX_RESUMED ? resume : report).push(r);
   }
   return { resume, report };
@@ -31,30 +32,35 @@ export function splitResumable(records: TaskRecord[], tools: ToolRegistry, now =
 export interface ResumeResult { id: string; status: string }
 
 /** Runs each task again in its own conversation, one after another, and tells Michael what came of it. */
-export async function resumeInterrupted(app: Pick<App, "sessions" | "orchestrator" | "notifier" | "logger">, records: TaskRecord[], signal?: AbortSignal): Promise<ResumeResult[]> {
+export async function resumeInterrupted(app: Pick<App, "sessions" | "orchestrator" | "notifier" | "logger" | "sessionRunner">, records: TaskRecord[], signal?: AbortSignal): Promise<ResumeResult[]> {
   const out: ResumeResult[] = [];
   for (const r of records) {
-    const session = app.sessions.load(r.sessionId);
-    if (!session) {
-      out.push({ id: r.id, status: "skipped" });
-      continue;
-    }
-    // His request as the conversation holds it (the journal's copy is redacted and may be cut): the conversation goes
-    // back to just before it, and the request is handled again from there, so it is not asked twice.
-    const want = r.objective.trim();
-    const at = session.messages.findLastIndex((m) => m.role === "user" && !m.internal && (m.text.trim() === want || m.text.trim().startsWith(want.slice(0, 200))));
-    const text = at >= 0 ? session.messages[at]!.text : r.objective;
-    if (at >= 0) session.messages.splice(at);
-    try {
-      app.logger.info("task_resumed", { taskId: r.id, sessionId: r.sessionId });
-      const reply = await app.orchestrator.handle(session, text, signal ? { signal } : {});
-      out.push({ id: r.id, status: reply.status ?? "done" });
-      await app.notifier.notify(`IMPEX restarted while it was working on "${text.replace(/\s+/g, " ").slice(0, 120)}", and carried on by itself (nothing it had done could happen twice):\n\n${reply.text}`, { title: "IMPEX: finished after a restart", kind: "message", session: r.sessionId }).catch(() => {});
-    } catch (e) {
-      out.push({ id: r.id, status: "failed" });
-      app.logger.warn("task_resume_failed", { taskId: r.id, detail: app.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) });
-      await app.notifier.notify(`IMPEX restarted while it was working on "${text.replace(/\s+/g, " ").slice(0, 120)}" and could not finish it after the restart. Send it again if you still want it.`, { title: "IMPEX: a task was cut off by a restart", kind: "message", session: r.sessionId }).catch(() => {});
-    }
+    // Through the window's own turn-taking when it runs: busy in the list, Stop ends it, a message waits its turn.
+    const turn = <T,>(work: (s: AbortSignal | undefined) => Promise<T>): Promise<T> =>
+      app.sessionRunner ? app.sessionRunner(r.sessionId, (s) => work(signal ? AbortSignal.any([s, signal]) : s)) : work(signal);
+    const result = await turn((sig) => carryOn(app, r, sig));
+    out.push(result);
   }
   return out;
+}
+
+async function carryOn(app: Pick<App, "sessions" | "orchestrator" | "notifier" | "logger">, r: TaskRecord, signal: AbortSignal | undefined): Promise<ResumeResult> {
+  const session = app.sessions.load(r.sessionId);
+  if (!session) return { id: r.id, status: "skipped" };
+  // His request as the conversation holds it (the journal's copy is redacted and may be cut): the conversation goes
+  // back to just before it, and the request is handled again from there, so it is not asked twice.
+  const want = r.objective.trim();
+  const at = session.messages.findLastIndex((m) => m.role === "user" && !m.internal && (m.text.trim() === want || m.text.trim().startsWith(want.slice(0, 200))));
+  const text = at >= 0 ? session.messages[at]!.text : r.objective;
+  if (at >= 0) session.messages.splice(at);
+  try {
+    app.logger.info("task_resumed", { taskId: r.id, sessionId: r.sessionId });
+    const reply = await app.orchestrator.handle(session, text, signal ? { signal } : {});
+    await app.notifier.notify(`IMPEX restarted while it was working on "${text.replace(/\s+/g, " ").slice(0, 120)}", and carried on by itself (nothing it had done could happen twice):\n\n${reply.text}`, { title: "IMPEX: finished after a restart", kind: "message", session: r.sessionId }).catch(() => {});
+    return { id: r.id, status: reply.status ?? "done" };
+  } catch (e) {
+    app.logger.warn("task_resume_failed", { taskId: r.id, detail: app.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) });
+    await app.notifier.notify(`IMPEX restarted while it was working on "${text.replace(/\s+/g, " ").slice(0, 120)}" and could not finish it after the restart. Send it again if you still want it.`, { title: "IMPEX: a task was cut off by a restart", kind: "message", session: r.sessionId }).catch(() => {});
+    return { id: r.id, status: "failed" };
+  }
 }

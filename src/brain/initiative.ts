@@ -9,6 +9,7 @@
 //   is then him asking. (IMPEX_INITIATIVE=ask puts the question to him instead, at every autonomy level.)
 // - A run nobody is watching (a scheduled job, a background goal session) cannot create new ones at all.
 // - Where its own ideas are allowed (ask, allow): at most a few a day, each written down with its reason and told.
+import { withoutSteer } from "./steer.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs";
 import path from "node:path";
@@ -74,7 +75,7 @@ export function saidIn(text: string, history: ReadonlyArray<{ role: string; text
   // one now (B-32).
   if (offer && /\?\s*$/.test(offer.text.trim())) {
     const before = earlier.slice(0, earlier.lastIndexOf(offer)).reverse().find((m) => m.role === "user");
-    if (before) said.push(before.text);
+    if (before) said.push(withoutSteer(before.text));
   }
   // "yes" to "Want me to remind you tomorrow?" is asking for the reminder.
   if (offer && YES.test(text)) said.push(offer.text.slice(-600));

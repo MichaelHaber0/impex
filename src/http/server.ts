@@ -229,6 +229,13 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
   const running = new Map<string, AbortController>(); // session -> the request working on it
   const reactions = new Map<string, string[]>(); // session -> reactions not yet shown to IMPEX
   const steering = new Map<string, string[]>(); // session -> Michael's messages sent while it works (ADR-0095)
+  const steerable = new Set<string>(); // sessions whose running task takes such messages (a Siri request does not)
+  const endSteering = (sid: string): string[] => {
+    steerable.delete(sid);
+    const late = steering.get(sid) ?? [];
+    steering.delete(sid);
+    return late;
+  };
   const remindersWidget = createRemindersWidget(app.config.dataDir, app.schedules, app.inbox);
   const web = new URL("./web/", import.meta.url);
   // Size and change time of every file the app loads: cheap, and different after any edit or deploy.
@@ -627,6 +634,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         const ok = action === "rename" ? app.sessions.rename(id, String(b.title ?? ""))
           : action === "delete" ? app.sessions.remove(id)
           : app.sessions.archive(id, action === "archive");
+        if (ok && action === "delete") app.processes?.stopOwner(id, "its conversation was deleted"); // nothing left running for a conversation that is gone
         return ok ? send(res, 200, { ok: true }) : send(res, 400, { error: action === "rename" ? "Give a title." : "Could not do that." });
       }
       // Notifications on this browser (ADR-0045): the key to subscribe with, the subscription, and a test.
@@ -699,7 +707,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         try { b = JSON.parse((await readBody(req, 64 * 1024)).toString("utf8")) as typeof b; } catch { /* empty */ }
         const sid = String(b.session ?? ""), text = String(b.text ?? "").trim().slice(0, 20_000);
         if (!sid || !text) return send(res, 400, { error: "session and text are needed." });
-        if (!running.has(sid)) return send(res, 200, { steered: false });
+        if (!steerable.has(sid)) return send(res, 200, { steered: false }); // nothing running that would read it: the window sends it as a message
         const list = steering.get(sid) ?? [];
         if (list.length >= 20) return send(res, 429, { error: "Too many messages are waiting for this task." });
         list.push(text);
@@ -950,6 +958,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         const session = fresh ?? app.sessions.load(sessionId) ?? { id: sessionId, messages: [] };
         const seen = reactions.get(sessionId);
         reactions.delete(sessionId);
+        steerable.add(sessionId);
         return app.orchestrator.handle(session, seen?.length ? `${seen.join("\n")}\n\n${parsed.text}` : parsed.text, {
           signal: ac.signal,
           ...(parsed.interactive ? { approve: approver(sessionId, ac.signal) } : {}),
@@ -970,21 +979,28 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
               }
             : {}),
         });
-      });
+      }).then(
+        // In the same step as it stops taking messages: one sent after this is answered "not steered" and goes as a
+        // message of its own; one that came after the task's last step goes back to the window to send next.
+        (reply) => {
+          const late = endSteering(sessionId);
+          return late.length ? { ...reply, unanswered: late } : reply;
+        },
+        (e: unknown) => {
+          const late = endSteering(sessionId);
+          if (late.length) {
+            const s = app.sessions.load(sessionId); // failed or stopped: kept in the conversation, so nothing he wrote is lost
+            if (s) {
+              s.messages.push(...late.map((t) => ({ role: "user" as const, text: t, at: new Date().toISOString() })));
+              app.sessions.save(s);
+            }
+          }
+          throw e;
+        },
+      );
       locks.set(sessionId, run);
       void run.catch(() => {}).finally(() => {
-        if (running.get(sessionId) !== ac) return;
-        running.delete(sessionId);
-        // Arrived after the task's last step: kept as a message of its own so nothing he wrote is lost.
-        const late = steering.get(sessionId);
-        steering.delete(sessionId);
-        if (late?.length) {
-          const s = app.sessions.load(sessionId);
-          if (s) {
-            s.messages.push(...late.map((t) => ({ role: "user" as const, text: t, at: new Date().toISOString() })));
-            app.sessions.save(s);
-          }
-        }
+        if (running.get(sessionId) === ac) running.delete(sessionId);
       });
       try {
         const reply = await run;
@@ -1020,11 +1036,27 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
   const port = (server.address() as AddressInfo).port;
   app.setLocalUrl(process.env.IMPEX_PUBLIC_URL?.trim().replace(/\/+$/, "") || `http://127.0.0.1:${port}`);
   app.logger.info("http_started", { port });
+  // Work that does not come in through a request (a task carried on after a restart) takes its turn in the
+  // conversation like a message does: one at a time, shown as busy, and ended by Stop (review finding 5).
+  const runner = <T,>(sessionId: string, work: (signal: AbortSignal) => Promise<T>): Promise<T> => {
+    const ac = new AbortController();
+    running.set(sessionId, ac);
+    const previous = locks.get(sessionId) ?? Promise.resolve();
+    const run = previous.catch(() => {}).then(() => work(ac.signal));
+    locks.set(sessionId, run);
+    void run.catch(() => {}).finally(() => {
+      if (running.get(sessionId) === ac) running.delete(sessionId);
+      if (locks.get(sessionId) === run) locks.delete(sessionId);
+    });
+    return run;
+  };
+  app.sessionRunner = runner;
   return {
     port,
     close: () =>
       new Promise((resolve) => {
         app.setLocalUrl(undefined);
+        if (app.sessionRunner === runner) delete app.sessionRunner;
         server.close(() => resolve());
         server.closeIdleConnections?.();
       }),

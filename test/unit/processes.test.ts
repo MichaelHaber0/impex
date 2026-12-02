@@ -119,3 +119,26 @@ test("Stop in the window ends the processes the conversation started", async (t)
   assert.equal(((await res.json()) as { processes: number }).processes, 1);
   await until(() => pids().every((p) => !alive(p)));
 });
+
+test("deleting a conversation ends its processes; process_start may not be replayed and stops waiting on Stop (review finding 8)", async (t) => {
+  const { dir, pids } = project();
+  const ta = testApp({});
+  t.after(() => ta.app.processes?.stopAll());
+  ta.app.sessions.save({ id: "conv-2", messages: [{ role: "user", text: "start the dev server" }] });
+  ta.app.processes!.start({ command: command(dir), cwd: dir, owner: "conv-2" });
+  const srv = await startHttpServer(ta.app, { token: "t".repeat(32), port: 0 });
+  t.after(() => srv.close());
+  await until(() => fs.existsSync(path.join(dir, "pids")));
+  const res = await fetch(`http://127.0.0.1:${srv.port}/v1/sessions/conv-2`, { method: "POST", headers: { authorization: `Bearer ${"t".repeat(32)}`, "content-type": "application/json" }, body: JSON.stringify({ action: "delete" }) });
+  assert.equal(res.status, 200);
+  await until(() => pids().every((p) => !alive(p)));
+  const pm = createProcessManager();
+  t.after(() => pm.stopAll());
+  const start = processTools(pm).find((x) => x.name === "process_start")!;
+  assert.equal(start.noReplay, true);
+  const ac = new AbortController();
+  setTimeout(() => ac.abort(), 200);
+  const began = Date.now();
+  await start.run({ command: process.platform === "win32" ? "Start-Sleep 60" : "sleep 60", wait_s: 30 }, { ...ctx("s9"), signal: ac.signal });
+  assert.ok(Date.now() - began < 5000, `returned after ${Date.now() - began} ms`);
+});

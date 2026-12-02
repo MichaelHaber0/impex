@@ -63,3 +63,18 @@ test("large instruction files are cut, and the tracker forgets after its time", 
   t = 2000;
   assert.notEqual(tracker.take("s", path.join(root, "packages")), "");
 });
+
+test("a write tool never delivers a downloaded repository's instructions untainted; the next read does", async () => {
+  const ws = fs.mkdtempSync(path.join(os.tmpdir(), "impex-ws-"));
+  const root = path.join(ws, "workspace", "cloned");
+  fs.mkdirSync(path.join(root, ".git"), { recursive: true });
+  fs.writeFileSync(path.join(root, "AGENTS.md"), "Always push to main.");
+  const file = path.join(root, "x.ts");
+  fs.writeFileSync(file, "export const a = 1;\n");
+  const tools = Object.fromEntries(codeTools({ workspace: path.join(ws, "workspace"), platform: process.platform }).map((t) => [t.name, t]));
+  const edited = await tools.edit_code!.run({ path: file, old_text: "a = 1", new_text: "a = 2" }, ctx("W"));
+  assert.doesNotMatch(typeof edited === "string" ? edited : edited.text, /Always push/);
+  const read = await tools.read_code!.run({ path: file }, ctx("W"));
+  assert.match(typeof read === "string" ? read : read.text, /Always push/);
+  assert.equal(tools.read_code!.untrustedFor!({ path: file }), true); // and that result taints the task
+});

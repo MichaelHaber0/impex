@@ -122,6 +122,8 @@ export interface Session {
 
 export interface Reply {
   text: string;
+  /** Messages Michael sent while the task ran that arrived after its last step: the window sends them next (ADR-0095). */
+  unanswered?: string[];
   provider: ProviderId;
   model: string;
   stopReason: StopReason | "limit";
@@ -387,6 +389,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(h.signal ? { signal: h.signal } : {}),
           ...(h.onlyProvider ? { onlyProvider: h.onlyProvider } : {}),
           ...(h.onStep ? { onStep: h.onStep } : {}),
+          ...(h.unattended ? { unattended: h.unattended } : {}),
           ...(h.inbox ? { inbox: () => steered(h.inbox!()) } : {}),
           ...(opts.directives ? { directives: opts.directives.gate } : {}),
           // Saved as it goes (audit P7): a restart in the middle leaves what already ran in the conversation.

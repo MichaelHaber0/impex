@@ -170,6 +170,7 @@ export function processTools(pm: ProcessManager): Tool<any>[] { // eslint-disabl
     name: "process_start",
     description: "Start a command that keeps running in the background (a dev server, a watcher, a long build) and return at once with its first output. Read more with process_output, end it with process_stop. Use shell for commands that finish.",
     risk: "consequential",
+    noReplay: true, // a second copy of a server or a job is not the same as one
     group: CODE_GROUP,
     untrustedOutput: true,
     untrustedFor: (i) => commandIsThirdParty(i.command, i.cwd),
@@ -177,8 +178,8 @@ export function processTools(pm: ProcessManager): Tool<any>[] { // eslint-disabl
     async run(i, ctx): Promise<ToolOutput> {
       const p = pm.start({ command: i.command, owner: ownerOf(ctx), ...(i.cwd ? { cwd: i.cwd } : {}), ...(i.name ? { name: i.name } : {}) });
       const until = Date.now() + (i.wait_s ?? 5) * 1000;
-      while (Date.now() < until && p.state === "running" && !(pm.output(p.id)?.text.trim())) await new Promise((r) => setTimeout(r, 100));
-      if (p.state === "running" && Date.now() < until) await new Promise((r) => setTimeout(r, Math.min(500, until - Date.now()))); // a little more of it
+      while (Date.now() < until && !ctx.signal.aborted && p.state === "running" && !(pm.output(p.id)?.text.trim())) await new Promise((r) => setTimeout(r, 100));
+      if (p.state === "running" && !ctx.signal.aborted && Date.now() < until) await new Promise((r) => setTimeout(r, Math.min(500, until - Date.now()))); // a little more of it
       const out = pm.output(p.id)!;
       const failed = p.state === "exited" && p.exitCode !== 0;
       const head = p.state === "running" ? `Started ${p.id} (pid ${p.pid}); it is running.` : `${p.id} exited with code ${p.exitCode}.`;

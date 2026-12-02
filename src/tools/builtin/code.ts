@@ -688,6 +688,9 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
       const target = path.resolve(given.path ?? given.cwd ?? opts.selfRoot ?? ".");
       let dir = target;
       try { if (!fs.statSync(target).isDirectory()) dir = path.dirname(target); } catch { dir = path.dirname(target); }
+      // A tool whose result never taints the task does not carry a downloaded repository's instructions: they come
+      // with the next tool that reads there, whose own untrustedFor marks the task (review finding, ADR-0095).
+      if (!t.untrustedOutput && thirdPartyPath(dir)) return out;
       const extra = instructions.take(ctx.sessionId ?? "local", dir);
       if (!extra) return out;
       return typeof out === "string" ? out + extra : { ...out, text: out.text + extra };

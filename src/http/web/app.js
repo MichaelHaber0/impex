@@ -750,6 +750,11 @@ async function sendMessage(text, opts = {}) {
       } else throw e;
     }
     if (!reply) throw new Error("The connection to IMPEX ended before it answered.");
+    // Messages he wrote after the task's last step: they go next, as messages of their own (ADR-0095).
+    if (Array.isArray(reply.unanswered) && reply.unanswered.length) {
+      S.msgQueue.unshift(...reply.unanswered.map((t) => ({ text: String(t), opts: { hidden: true } })));
+      updateQueueBadge();
+    }
     // IMPEX reacted to Michael's message: show it on his bubble, not as text.
     const rt = /^\s*\[react:([^\]]{1,8})\]\s*/.exec(reply.text || "");
     if (rt) { reply = { ...reply, text: reply.text.slice(rt[0].length) }; const mine = [...msgs.querySelectorAll(".msg.me")].pop(); if (mine) setReaction(mine, rt[1], "it"); }
@@ -872,7 +877,11 @@ $("form").addEventListener("submit", (e) => {
     box.value = "";
     grow();
     addUser(typed, []);
-    const later = () => { S.msgQueue.push({ text: typed, opts: { hidden: true } }); updateQueueBadge(); };
+    const later = () => {
+      if (!S.busy) return sendMessage(typed, { hidden: true }); // the task ended while this was on its way
+      S.msgQueue.push({ text: typed, opts: { hidden: true } });
+      updateQueueBadge();
+    };
     api("/v1/steer", { session: S.session, text: typed }).then((r) => { if (!r || !r.steered) later(); }, later);
     return;
   }

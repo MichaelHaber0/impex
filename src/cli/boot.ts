@@ -334,13 +334,14 @@ export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (
     rediscover.unref();
     a.onClose(() => clearInterval(rediscover));
     for (const s of mcp.connected) console.error(`MCP: ${s.name} (${s.tools} tools)`);
-    if (resumeLater.length) void resumeInterrupted(a, resumeLater, ac.signal).catch(() => {});
     for (const f of mcp.failed) warn(`MCP server ${f.name} unavailable: ${f.error}`);
     const { running, done } = await startAgent(a, {
       ...parts, signal: ac.signal,
       onError: (name, e) => warn(`${name} stopped: ${a.logger.redact(e instanceof Error ? e.message : String(e))}`),
     });
     console.error(`IMPEX is running: ${running.join("; ")}.${autonomyNote(a)} Ctrl+C to stop.`);
+    // Once the window is up, so a carried-on task takes its turn there, shows as busy and can be stopped (ADR-0095).
+    if (resumeLater.length) void resumeInterrupted(a, resumeLater, ac.signal).catch(() => {});
     const label: Record<InterfaceName, string> = { telegram: "Telegram", email: "Email", http: "HTTP API" };
     for (const n of all.notes) if (!only || n.startsWith(label[only])) console.error(n);
     if (a.self) wireSelfRestart(a, a.self, parts.http?.port, () => ac.abort());

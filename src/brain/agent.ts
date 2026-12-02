@@ -1,5 +1,6 @@
 // The execution loop: model → tools → model … until the model answers or a limit is hit.
 // Every tool call passes the governor first. READ.md §3 (execution cycle) and §7 (autonomy).
+import { STEER_PREFIX, withoutSteer } from "./steer.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -83,6 +84,8 @@ export interface TaskRecord {
   autoContinues?: number; // times the step budget auto-extended so the task kept working (Michael prefers it to)
   /** The task read third-party text (web, MCP, the PC): what it learned is not saved without Michael (ADR-0021). */
   tainted?: boolean;
+  /** Not started by Michael (a schedule, a watch, a goal): its request is not his words, and it is never re-run by itself (ADR-0095). */
+  unattended?: string;
   error?: string;
 }
 
@@ -100,6 +103,8 @@ export interface TaskOptions {
   sessionId: string;
   limits: TaskLimits;
   tasksFile: string;
+  /** What started the task when Michael did not (ADR-0090/0095): recorded so a restart never replays it as his request. */
+  unattended?: string;
   signal?: AbortSignal;
   onlyProvider?: ProviderId;
   grants?: ReadonlySet<string>; // reversible tools allowed without asking
@@ -266,7 +271,7 @@ export const HANDBACK_NUDGE =
 /** What a restart finds for an action that was running when IMPEX stopped: it may or may not have happened. */
 export const OUTCOME_UNKNOWN = "Outcome unknown: IMPEX stopped (a restart or a crash) while this action was running. It may or may not have happened. Check the external state before doing it again.";
 /** How a message Michael sent while the task was running is shown to the model (ADR-0095). */
-export const STEER_PREFIX = "[Michael wrote this while you were working on the task above. It is his own message: take it into account from now on. If it changes the task, change course; if it is a separate question, answer it too.]\n";
+export { STEER_PREFIX } from "./steer.ts";
 const CUT_OFF = "[IMPEX - automatic note, not a message from Michael] Your reply was cut off at the length limit. Continue exactly where you stopped; if you were writing a tool call, send it again with shorter input.";
 const MAX_CUT_OFFS = 2; // continuations asked for after a reply hit max_tokens
 const FINAL_REPORT =
@@ -390,10 +395,10 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
   const record: TaskRecord = {
     id: randomUUID(), sessionId: opts.sessionId, objective, status: "done",
     startedAt: new Date(started).toISOString(), endedAt: "", modelCalls: 0,
-    tokens: { input: 0, output: 0 }, costUsd: 0, steps: [],
+    tokens: { input: 0, output: 0 }, costUsd: 0, steps: [], ...(opts.unattended ? { unattended: opts.unattended } : {}),
   };
   // Written down as it goes, so a restart in the middle leaves a trace of the task and of what it already did (B-10).
-  const openTask = beginOpenTask(opts.tasksFile, { id: record.id, sessionId: opts.sessionId, objective: opts.logger.redact(objective), startedAt: record.startedAt });
+  const openTask = beginOpenTask(opts.tasksFile, { id: record.id, sessionId: opts.sessionId, objective: opts.logger.redact(objective), startedAt: record.startedAt, ...(opts.unattended ? { unattended: opts.unattended } : {}) });
   const addStep = (step: StepRecord) => {
     record.steps.push(step);
     openTask.step(step);
@@ -475,11 +480,13 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
   if (tainted) record.tainted = true;
   const knownUrls = new Set(urlsIn(objective)); // safe to fetch even when tainted (and links Michael adds while it runs)
   // Michael's own words in this task: what a tainted call may carry without asking (ADR-0087).
-  let userText = [...continuedTask.filter((m) => m.role === "user" && !m.internal).map((m) => m.text), objective].join("\n");
+  let userText = [...continuedTask.filter((m) => m.role === "user" && !m.internal).map((m) => withoutSteer(m.text)), objective].join("\n");
   // Michael's messages sent while the task runs (ADR-0095): his words, like the objective.
+  let steered = false; // a steered message makes even small talk a real request (it may need tools)
   const takeSteer = (): boolean => {
     const got = (opts.inbox?.() ?? []).map((t) => t.trim()).filter(Boolean);
     if (!got.length) return false;
+    steered = true;
     for (const t of got) {
       newMessages.push({ role: "user", text: STEER_PREFIX + t });
       userText += `\n${t}`;
@@ -691,7 +698,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
       specs = buildSpecs(); // a tool group can appear while the task runs (a service IMPEX just connected)
       // A greeting or a thanks needs no tools: answering it without the tool list costs a fraction (ADR-0036).
       // Not when IMPEX just asked or offered something: then the reply is an answer and may need a tool.
-      const chat = record.modelCalls === 0 && SMALL_TALK.test(objective.trim()) && !endsWithOffer(history);
+      const chat = !steered && record.modelCalls === 0 && SMALL_TALK.test(objective.trim()) && !endsWithOffer(history);
       const r = await ask([...history, ...keepRecentResults(newMessages)], !chat);
       account(r);
 

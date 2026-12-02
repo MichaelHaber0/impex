@@ -241,6 +241,8 @@ export interface App {
   close(): void;
   /** Background processes the code tools started (ADR-0095). */
   processes?: ProcessManager;
+  /** Set by the HTTP server while it runs: work in a conversation takes its turn there, shows as busy and Stop ends it (ADR-0095). */
+  sessionRunner?: <T>(sessionId: string, work: (signal: AbortSignal) => Promise<T>) => Promise<T>;
 }
 
 export interface AppOverrides {

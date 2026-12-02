@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { startHttpServer } from "../../src/http/server.ts";
 import { STEER_PREFIX } from "../../src/orchestrator.ts";
+import { saidIn } from "../../src/brain/initiative.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 import { testApp } from "./helpers.ts";
 
@@ -91,4 +92,55 @@ test("steering a conversation that is not working says so, and asks for a sessio
   const { post } = await server([], t);
   assert.deepEqual((await post("/v1/steer", { session: "nope", text: "hi" })).data, { steered: false });
   assert.equal((await post("/v1/steer", { session: "x" })).status, 400);
+});
+
+test("a message that comes after the task's last step goes back to the window to send next, never silently kept (review finding 3)", async (t) => {
+  const { app, post, stream } = await server([{ reply: "Done." }], t);
+  const real = app.orchestrator.handle.bind(app.orchestrator);
+  let sid = "";
+  let lateAnswer: unknown;
+  app.orchestrator.handle = async (s, text, o) => {
+    const r = await real(s, text, o);
+    lateAnswer = (await post("/v1/steer", { session: s.id, text: "one more thing" })).data; // after the last step, before the run ends
+    return r;
+  };
+  const run = await stream("Do it.");
+  sid = run.session;
+  const events = await run.done;
+  assert.deepEqual(lateAnswer, { steered: true });
+  assert.deepEqual(events.at(-1)!.reply.unanswered, ["one more thing"]);
+  assert.deepEqual((await post("/v1/steer", { session: sid, text: "now" })).data, { steered: false }); // ended: sent as a message
+});
+
+test("a request IMPEX cannot steer (Siri) says not steered, so nothing waits for a later task (review finding 4)", async (t) => {
+  const { app, post, base, headers } = await server([{ reply: "Done." }], t);
+  const real = app.orchestrator.handle.bind(app.orchestrator);
+  let answer: unknown;
+  app.orchestrator.handle = async (s, text, o) => {
+    answer = (await post("/v1/steer", { session: s.id, text: "hi" })).data; // while the Siri request runs
+    return real(s, text, o);
+  };
+  const res = await fetch(`${base}/v1/ask`, { method: "POST", headers: { authorization: headers.authorization, "content-type": "text/plain" }, body: "do it" });
+  assert.equal(res.status, 200);
+  assert.deepEqual(answer, { steered: false });
+});
+
+test("IMPEX's framing of a steered message never counts as Michael's words (review finding 6)", () => {
+  const said = saidIn("yes", [
+    { role: "user", text: `${STEER_PREFIX}remind me to call Bob` },
+    { role: "assistant", text: "Want me to set that reminder?" },
+  ]);
+  assert.ok(said.some((s) => s === "remind me to call Bob"), said.join(" | "));
+  assert.ok(!said.some((s) => s.includes("Michael wrote this")), said.join(" | "));
+});
+
+test("a greeting followed by a real request mid-task is answered with the tools (review finding 7)", async (t) => {
+  const { app, gemini, post, stream } = await server([{ reply: "It is noon in Rome." }], t);
+  const real = app.orchestrator.handle.bind(app.orchestrator);
+  app.orchestrator.handle = async (s, text, o) => {
+    await post("/v1/steer", { session: s.id, text: "what time is it in Rome?" });
+    return real(s, text, o);
+  };
+  await (await stream("thanks!")).done;
+  assert.ok((gemini.calls[0]!.tools ?? []).length > 0, "the first model call has the tool list");
 });
