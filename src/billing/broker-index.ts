@@ -4,6 +4,8 @@ import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { BillingFirewall, parseFreeQuotaPolicies } from "./firewall.ts";
 import { billingBroker } from "./broker.ts";
+import { modelBroker, modelTransports, ModelPool } from "./model-broker.ts";
+import { providerPolicies } from "../public/model-gate.ts";
 import { e164 } from "../public/providers.ts";
 
 const env = process.env;
@@ -31,25 +33,35 @@ const meta = env.IMPEX_BROKER_META_TOKEN ? z.object({
 }) : undefined;
 
 const file = join(env.STATE_DIRECTORY, "billing.sqlite");
-const billing = new BillingFirewall(file, () => {
-  const descriptor = openSync("/etc/impex-broker/free-quota-policies.json", constants.O_RDONLY | constants.O_NOFOLLOW);
+/** A root-owned file nobody else can write, read without following links. */
+function rootFile(path: string): unknown {
+  const descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     const stat = fstatSync(descriptor);
     if (stat.uid !== 0 || (stat.mode & 0o022) !== 0 || !stat.isFile() || stat.size > 131_072) throw new Error("Invalid policy file.");
-    return parseFreeQuotaPolicies(JSON.parse(readFileSync(descriptor, "utf8"))).filter((p) => {
-      const source = new URL(p.source);
-      return p.service === "whatsapp" ? source.origin === "https://developers.facebook.com" :
-        p.service === "brevo" && ["https://developers.brevo.com", "https://help.brevo.com"].includes(source.origin);
-    });
+    return JSON.parse(readFileSync(descriptor, "utf8"));
   } finally { closeSync(descriptor); }
-});
+}
+const billing = new BillingFirewall(file, () =>
+  parseFreeQuotaPolicies(rootFile("/etc/impex-broker/free-quota-policies.json")).filter((p) => {
+    const source = new URL(p.source);
+    return p.service === "whatsapp" ? source.origin === "https://developers.facebook.com" :
+      p.service === "brevo" && ["https://developers.brevo.com", "https://help.brevo.com"].includes(source.origin);
+  }));
 const receipts = new DatabaseSync(file);
 receipts.exec(`PRAGMA busy_timeout=5000;
   CREATE TABLE IF NOT EXISTS whatsapp_broker_receipts (id TEXT PRIMARY KEY, seen_at INTEGER NOT NULL);`);
 const save = receipts.prepare("INSERT OR IGNORE INTO whatsapp_broker_receipts VALUES (?, ?)");
 const prune = receipts.prepare("DELETE FROM whatsapp_broker_receipts WHERE seen_at < ?");
 if (env.IMPEX_BROKER_META_EMERGENCY_STOP === "1") billing.halt("whatsapp", "historical-billable-status");
-const server = billingBroker({ billing, subjectKey, adminToken, brevo, meta, claimMetaMessage(id, now) {
+// Public AI (ADR-0100): only when the owner turned it on, with his reviewed provider file copied root-owned for the
+// broker. Without the file nothing is eligible, so a missing or unreviewed file refuses every request.
+const transports = modelTransports(env);
+const models = env.IMPEX_BROKER_MODELS === "1" && transports.size ? modelBroker({
+  policies: () => providerPolicies(rootFile("/etc/impex-broker/model-providers.json")),
+  transports, pool: new ModelPool(receipts),
+}) : undefined;
+const server = billingBroker({ billing, subjectKey, adminToken, brevo, meta, ...(models ? { models } : {}), claimMetaMessage(id, now) {
   prune.run(now - 24 * 60 * 60_000);
   return save.run(id, now).changes === 1;
 } });

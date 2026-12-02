@@ -12,7 +12,10 @@ does not taint the task. This was the owner's trade-off (no asking), so it was l
 - treat a folder inside a git repository whose remote is not Michael's as third-party;
 - longer term, an allow-list of Michael's own project roots instead of "anything not on the deny-list".
 
-## F-6 (Medium): the Telegram fake models the opposite of real Telegram
+## F-6 (Medium): the Telegram fake models the opposite of real Telegram — DONE 2026-12-02 (ADR-0100)
+Fixed: the fake models newest-poll-wins, the standby starts by watching the unread count instead of polling, and after
+a takeover it confirms a batch before answering it. Live `pending_update_count` under long polling is still unchecked.
+Original note:
 The flake in `stage4b-telegram.test.ts` is fixed (deterministic start, wider windows). The fake still lets the *first*
 poller keep the bot; real Telegram ends the *older* request with the Conflict. The bot still converges under the
 real rule (read from `src/telegram/bot.ts`), but while the two copies meet, an update the standby received is not

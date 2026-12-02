@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { brokerBilling, brokerVerificationEmail, relayBrokerWebhook } from "../billing/broker-client.ts";
 import { BillingFirewall } from "../billing/firewall.ts";
+import { brokerModels } from "../billing/model-broker-client.ts";
 import { Accounts } from "./accounts.ts";
 import { PublicAssistant } from "./assistant.ts";
 import { billingAdmin } from "./billing-admin.ts";
@@ -48,11 +49,13 @@ const adminToken = env.IMPEX_BILLING_ADMIN_TOKEN;
 const assistant = new PublicAssistant(accounts, undefined, integer("IMPEX_PUBLIC_DAILY_CHAT", 100, 100_000));
 const verification = useBroker ? brokerVerificationEmail() : undefined;
 // The platform (ADR-0096). Public AI stays off until the owner's reviewed provider file names a provider that allows
-// end users, and until a provider transport exists for this network-less service (see docs/implementation-progress.md).
+// end users AND IMPEX_PUBLIC_MODEL_BROKER=1 connects the model broker (ADR-0100), which checks every call again.
 const reviewed = loadPolicies(env.IMPEX_PUBLIC_PROVIDERS || undefined);
 const backupDir = env.IMPEX_PUBLIC_BACKUP_DIR ? resolve(env.IMPEX_PUBLIC_BACKUP_DIR) : undefined;
 const platform = createPlatform({
-  accounts, policies: reviewed.policies, candidates: reviewed.candidates, dataDir: resolve(accountPath, ".."), log: console.error,
+  accounts, policies: reviewed.policies, candidates: reviewed.candidates,
+  ...(env.IMPEX_PUBLIC_MODEL_BROKER === "1" ? { providers: brokerModels() } : {}),
+  dataDir: resolve(accountPath, ".."), log: console.error,
   memoryLimit: integer("IMPEX_PUBLIC_MEMORY_MAX_MB", 180, 65_536) * 1024 * 1024,
   ...(verification ? { sendCode: (email: string, code: string) => verification.send(email, code) } : {}),
   ...(env.IMPEX_PUBLIC_ADMIN_TOKEN && env.IMPEX_PUBLIC_ADMIN_TOKEN.length >= 32 ? { adminToken: env.IMPEX_PUBLIC_ADMIN_TOKEN } : {}),

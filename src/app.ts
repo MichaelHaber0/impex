@@ -49,7 +49,7 @@ import { cloudflarePagesTool, sitesTools } from "./http/sites.ts";
 import { syncTarget } from "./cli/sync.ts";
 import { detectMachine, type Machine } from "./execution/machine.ts";
 import { placementRefusal, type ExecutionMode } from "./execution/placement.ts";
-import { executionTools, Machines, probeCloud, probePc, sshCloudRunner, EXECUTION_GROUP, EXECUTION_DESCRIPTION, type CloudRunner } from "./execution/tools.ts";
+import { cloudGoals, executionTools, Machines, probeCloud, probePc, sshCloudRunner, EXECUTION_GROUP, EXECUTION_DESCRIPTION, type CloudRunner } from "./execution/tools.ts";
 import { createLogger, type Logger } from "./shared/logger.ts";
 import { createToolRegistry, type Risk, type Tool, type ToolRegistry } from "./tools/registry.ts";
 import { McpClient } from "./mcp/client.ts";
@@ -856,7 +856,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...businessTools(businessOs, { origin: () => (currentTaskOrigin()?.unattended ? "agent" : "owner") }),
     getDatetime, dateMath, calculate, createArtifactTool(config.dataDir), getWeather, webSearch, fetchUrl,
     ...memoryTools(memory), ...contactTools(contacts), ...skillTools(skills), ...notifyTools(notifier),
-    ...serviceScheduleTools(schedule, schedules).map(restrain), ...goalTools(goals, { maxRounds: config.goals.maxRounds }).map(restrain), ...worldTools(), ...lookupTools(path.resolve("workspace")),
+    ...serviceScheduleTools(schedule, schedules).map(restrain), ...goalTools(goals, { maxRounds: config.goals.maxRounds }, herePlace === "computer" && cloudRunner ? cloudGoals(cloudRunner, executionMode) : undefined).map(restrain), ...worldTools(), ...lookupTools(path.resolve("workspace")),
     ...imageTools(path.resolve("workspace"), {
       getApiKey: () => process.env.POLLINATIONS_API_KEY?.trim() || (vault.state() === "unlocked" ? vault.get("pollinations-api-key") : undefined),
     }),

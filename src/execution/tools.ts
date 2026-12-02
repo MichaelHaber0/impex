@@ -3,6 +3,8 @@
 import { spawn } from "node:child_process";
 import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
+import type { Goal } from "../goals/store.ts";
+import { describeGoal, type CloudGoals } from "../goals/tools.ts";
 import { describeMachine, parseMachine, type Machine, type Place } from "./machine.ts";
 import { allowedPlaces, measured, recommendation, route, WORK_KIND_HELP, WORK_KINDS, type ExecutionMode, type Seen } from "./placement.ts";
 
@@ -10,7 +12,7 @@ export const EXECUTION_GROUP = "machines";
 export const EXECUTION_DESCRIPTION = "where work runs: Michael's computer (computer use) or the always-on cloud server, both machines' measured specs and which is better for a job";
 
 /** Runs one command of src/cli/cloud.ts on the server over SSH, with stdin, and returns its stdout. */
-export type CloudRunner = (command: "machine" | "task", stdin: string, o: { signal?: AbortSignal; timeoutMs: number }) => Promise<string>;
+export type CloudRunner = (command: "machine" | "task" | "goal", stdin: string, o: { signal?: AbortSignal; timeoutMs: number }) => Promise<string>;
 
 export function sshCloudRunner(t: { host: string; keyFile: string; remoteDir: string }): CloudRunner {
   const root = t.remoteDir.replace(/\/+$/, "").replace(/\/data$/, "") || "/home/ubuntu/impex";
@@ -72,6 +74,25 @@ export class Machines {
     }
     return { [here.place]: here, [otherPlace]: this.other.seen };
   }
+}
+
+/** The cloud server's background goals through a CloudRunner (ADR-0100): start_goal's `where: "cloud"` and list_goals. */
+export function cloudGoals(run: CloudRunner, mode: () => ExecutionMode): CloudGoals {
+  const ask = async (input: unknown) => {
+    const line = (await run("goal", JSON.stringify(input), { timeoutMs: 60_000 })).trim().split("\n").pop() ?? "";
+    let data: { ok?: boolean; text?: string; error?: string; goals?: Goal[] };
+    try { data = JSON.parse(line); } catch { throw new Error("the server did not answer (it may run an older IMPEX without goals over the cloud link)"); }
+    if (!data.ok) throw new Error(data.error ?? "no reason given");
+    return data;
+  };
+  return {
+    mode,
+    add: async (g) => String((await ask({ op: "add", ...g })).text ?? "Started."),
+    list: async () => {
+      const goals = (await ask({ op: "list" })).goals ?? [];
+      return goals.length ? goals.map((g) => describeGoal(g)).join("\n") : "No goals.";
+    },
+  };
 }
 
 /** The other machine's specs, read through a CloudRunner (from the PC). */

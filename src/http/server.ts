@@ -47,6 +47,7 @@ import { serveSite } from "./sites.ts";
 import { createRemindersWidget } from "./reminders-widget.ts";
 import { ARTIFACT_PATH, readArtifact } from "../tools/builtin/artifacts.ts";
 import { executionReport } from "../execution/tools.ts";
+import { addGoal } from "../goals/tools.ts";
 
 export interface HttpServer {
   port: number;
@@ -94,6 +95,7 @@ const manage = z
     id: z.string().min(1).max(100).optional(),
     preset: z.enum(["morning-briefing", "evening-recap", "weekly-improve", "news-watch", "model-health"]).optional(),
     hour: z.number().int().min(0).max(23).optional(),
+    sessions: z.number().int().min(1).max(100).optional(),
     name: z.string().min(2).max(40).optional(),
     url: z.string().url().max(300).optional(),
     title: z.string().min(1).max(100).optional(),
@@ -331,6 +333,14 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
     };
     const done = (ok: boolean, missing: string) => (ok ? { status: 200, data: { ok: true } } : { status: 404, data: { error: missing } });
     try {
+      if (m.kind === "goal" && m.action === "add") {
+        // A goal handed over from the PC's start_goal (ADR-0100): the PC already checked that Michael asked for it.
+        const title = need(m.title, "title").trim();
+        const objective = need(m.prompt, "prompt").trim();
+        if (title.length < 3 || objective.length < 10 || objective.length > 2000) return { status: 400, data: { error: "A goal needs a title of 3+ characters and an objective of 10 to 2000." } };
+        const maxRounds = Math.min(m.sessions ?? app.config.goals.maxRounds, app.config.goals.maxRounds);
+        return { status: 200, data: { ok: true, text: addGoal(app.goals, { title: title.slice(0, 80), objective, maxRounds }) } };
+      }
       if (m.kind === "goal") {
         const id = need(m.id, "id");
         if (m.action === "cancel") return done(Boolean(app.goals.update(id, { status: "cancelled" })), "No such goal.");

@@ -4,6 +4,8 @@
 // ACCOUNT's daily pool and in the user's own allowance, reserved atomically before the call. Anything unknown is
 // refused: an unknown price, unreviewed terms, an unknown training policy for a private request. There is no owner
 // override; the platform budget is $0 and nothing here can spend.
+import { z } from "zod";
+import { CATALOG, isFree } from "../models/catalog.ts";
 import type { Accounts } from "./accounts.ts";
 import { DAY } from "./accounts.ts";
 
@@ -38,6 +40,31 @@ export interface GateSettings { inferenceOff: boolean; disabledProviders: Readon
 export type Choice =
   | { ok: true; candidate: Candidate; settle(used: { tokens: number; outcome: Outcome }): void }
   | { ok: false; reason: "off" | "no-free-model" | "user-limit" | "pool-limit"; message: string; retryAt?: number };
+
+const policyFile = z.object({
+  providers: z.array(z.object({
+    provider: z.string().min(1).max(40), endUsers: z.enum(["allowed", "unreviewed", "forbidden"]), reviewedOn: z.string().optional(), source: z.string().url().optional(),
+    trainsOnPrompts: z.union([z.boolean(), z.literal("unknown")]), pool: z.object({ requestsPerDay: z.number().int().positive(), tokensPerDay: z.number().int().positive() }),
+  }).strict()),
+  models: z.array(z.object({
+    provider: z.string(), model: z.string(), price: z.object({ input: z.number(), output: z.number() }).optional(),
+    tier: z.enum(["strong", "efficient"]), context: z.number().int().positive(), tools: z.boolean(),
+  }).strict()).default([]),
+}).strict();
+
+/**
+ * The owner's reviewed provider file, parsed (the same format for the public service and the model broker). Without a
+ * file every provider is "unreviewed" and nothing is eligible. Candidates are the catalog's free models plus any the
+ * file lists; a listed model without a price is refused by the gate.
+ */
+export function providerPolicies(raw?: unknown): { policies: ProviderPolicy[]; candidates: Candidate[] } {
+  const builtIn: Candidate[] = CATALOG.filter(isFree).map((m) => ({
+    provider: m.provider, model: m.id, price: { input: 0, output: 0 }, tier: /120b|70b|large|pro/i.test(m.id) ? "strong" : "efficient", context: 128_000, tools: true,
+  }));
+  if (raw === undefined) return { policies: [], candidates: builtIn };
+  const parsed = policyFile.parse(raw);
+  return { policies: parsed.providers as ProviderPolicy[], candidates: [...builtIn, ...parsed.models as Candidate[]] };
+}
 
 /** How hard a request looks, from the text alone (no model call). */
 export function complexity(text: string): "simple" | "complex" {

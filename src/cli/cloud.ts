@@ -2,6 +2,8 @@
 //   node src/cli/cloud.ts machine   -> this server's measured specs
 //   node src/cli/cloud.ts task      -> stdin {"task": "..."}; the job goes to this server's own IMPEX through its local
 //                                      API (127.0.0.1, its own token, which never leaves the server), and the reply comes back.
+//   node src/cli/cloud.ts goal      -> stdin {"op":"add","title","objective","maxRounds"} or {"op":"list"}: a background goal
+//                                      placed on this server from the PC's start_goal (ADR-0100), so it runs with the PC off.
 // The job text arrives on stdin only, never on the command line, so nothing in it is ever run by a shell.
 import path from "node:path";
 import { loadEnvFile } from "../config/env-file.ts";
@@ -38,6 +40,35 @@ if (process.argv[2] === "machine") {
       say({ ok: false, timeout: e instanceof Error && e.name === "TimeoutError", error: e instanceof Error ? e.message : String(e) });
     }
   }
+} else if (process.argv[2] === "goal") {
+  const chunks: Buffer[] = [];
+  for await (const c of process.stdin) chunks.push(c as Buffer);
+  let input: { op?: unknown; title?: unknown; objective?: unknown; maxRounds?: unknown } = {};
+  try { input = JSON.parse(Buffer.concat(chunks).toString("utf8")) as typeof input; } catch { /* answered below */ }
+  const token = process.env.IMPEX_API_TOKEN?.trim();
+  const port = Number(process.env.IMPEX_API_PORT) || 7700;
+  const api = (route: string, body?: unknown) => fetch(`http://127.0.0.1:${port}${route}`, {
+    method: body ? "POST" : "GET",
+    headers: { authorization: `Bearer ${token}`, ...(body ? { "content-type": "application/json" } : {}) },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!token) say({ ok: false, error: "The server's IMPEX has no API set up (IMPEX_API_TOKEN)." });
+  else {
+    try {
+      if (input.op === "list") {
+        const res = await api("/v1/overview");
+        const data = (await res.json().catch(() => ({}))) as { goals?: unknown };
+        say(res.ok && Array.isArray(data.goals) ? { ok: true, goals: data.goals } : { ok: false, error: `HTTP ${res.status}` });
+      } else if (input.op === "add") {
+        const res = await api("/v1/manage", { kind: "goal", action: "add", title: String(input.title ?? ""), prompt: String(input.objective ?? ""), sessions: Number(input.maxRounds) || undefined });
+        const data = (await res.json().catch(() => ({}))) as { text?: string; error?: string };
+        say(res.ok ? { ok: true, text: data.text } : { ok: false, error: data.error ?? `HTTP ${res.status}` });
+      } else say({ ok: false, error: "Use op add or list." });
+    } catch (e) {
+      say({ ok: false, error: e instanceof Error ? e.message : String(e) });
+    }
+  }
 } else {
-  say({ ok: false, error: "Use: machine | task" });
+  say({ ok: false, error: "Use: machine | task | goal" });
 }

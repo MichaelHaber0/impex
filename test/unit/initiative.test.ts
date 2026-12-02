@@ -30,6 +30,7 @@ test("Michael's own words decide whether he asked: reminders, goals, lists", () 
   }
   assert.equal(askedFor("goal", ["keep working on this overnight until it is done"]), true);
   assert.equal(askedFor("goal", ["what time is it"]), false);
+  assert.equal(askedFor("goal", ["keep researching cheap flights while my PC is off"]), true); // ADR-0100
   assert.equal(askedFor("list", ["add eggs to groceries"]), true);
   assert.equal(askedFor("list", ["what is the weather"]), false);
   // A yes to IMPEX's own offer is asking; a yes to something else is not.

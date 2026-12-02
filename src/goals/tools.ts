@@ -12,29 +12,66 @@ export function describeGoal(g: Goal): string {
   return `[${g.id}] ${g.title} (${state}, session ${g.rounds}/${g.maxRounds}, $${g.costUsd.toFixed(2)})`;
 }
 
-export function goalTools(store: GoalStore, limits: { maxRounds: number }): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
-  const startInput = z
+/**
+ * Adds a goal unless the same one is already open; the one place both start_goal and the cloud server's owner API
+ * (a goal handed over from the PC, ADR-0100) create goals, so both keep the same rules.
+ */
+export function addGoal(store: GoalStore, g: { title: string; objective: string; maxRounds: number; parentSession?: string }): string {
+  // The same goal again (ADR-0086): the one already running or waiting is enough.
+  const twin = store.list().find((x) => (x.status === "active" || x.status === "blocked") && (nearlySame(x.title, g.title) || nearlySame(x.objective, g.objective)));
+  if (twin) return `Already a goal: [${twin.id}] "${twin.title}" (${twin.status}). Nothing was added; use resume_goal or list_goals.`;
+  const open = store.list().filter((x) => x.status === "active").length;
+  if (open >= 5) throw new Error("Five goals are already running. Finish or cancel one first (list_goals).");
+  const goal = store.add(g);
+  return `Started goal [${goal.id}] "${goal.title}". The first work session begins within a minute; Michael is told when it is done or blocked.`;
+}
+
+/**
+ * The always-on cloud server's goals, reached from the PC over the cloud link (ADR-0100). A goal placed there keeps
+ * running while the PC is off; it cannot use the PC's apps, files, screen or signed-in browser.
+ */
+export interface CloudGoals {
+  add(g: { title: string; objective: string; maxRounds: number }): Promise<string>;
+  list(): Promise<string>;
+  /** Michael's "Where work runs" setting. */
+  mode(): "both" | "computer" | "cloud";
+}
+
+export function goalTools(store: GoalStore, limits: { maxRounds: number }, cloud?: CloudGoals): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
+  const baseInput = z
     .object({
       title: z.string().min(3).max(80).describe("A short name for the goal."),
       objective: z.string().min(10).max(2000).describe("The whole goal as a complete brief: what to achieve, what 'done' looks like, any limits. It runs later without this conversation."),
       max_sessions: z.number().int().min(1).max(limits.maxRounds).optional().describe(`Work sessions allowed before you stop and report. Default ${limits.maxRounds}.`),
     })
     .strict();
-  const start: Tool<z.infer<typeof startInput>> = {
+  const placedInput = baseInput.extend({
+    where: z.enum(["here", "cloud"]).optional().describe("here = this computer (can use its apps, files and browser; runs only while it is on). cloud = the always-on server (keeps going while this computer is off; no desktop, files or sign-ins of this computer). Default here, or cloud when Michael chose cloud only."),
+  });
+  // `where` is offered only when a cloud server is linked: naming an absent choice made models use it.
+  const startInput = (cloud ? placedInput : baseInput) as z.ZodType<z.infer<typeof placedInput>>;
+  const start: Tool<z.infer<typeof placedInput>> = {
     name: "start_goal",
     description:
       "Start a background goal: work that is too long for this conversation (research across many sources, a multi-part build, anything Michael wants done while he is away). " +
       "You then work on it by yourself in sessions, each under the normal limits and approval rules, and message Michael when it is done or you need him. Michael is asked to approve each new goal.",
     risk: "reversible", // not granted: like a schedule, it creates future autonomous work
     input: startInput,
-    async run({ title, objective, max_sessions }, ctx) {
-      // The same goal again (ADR-0086): the one already running or waiting is enough.
-      const twin = store.list().find((g) => (g.status === "active" || g.status === "blocked") && (nearlySame(g.title, title) || nearlySame(g.objective, objective)));
-      if (twin) return `Already a goal: [${twin.id}] "${twin.title}" (${twin.status}). Nothing was added; use resume_goal or list_goals.`;
-      const open = store.list().filter((g) => g.status === "active").length;
-      if (open >= 5) throw new Error("Five goals are already running. Finish or cancel one first (list_goals).");
-      const goal = store.add({ title, objective, maxRounds: max_sessions ?? limits.maxRounds, ...(ctx?.sessionId ? { parentSession: ctx.sessionId } : {}) });
-      return `Started goal [${goal.id}] "${goal.title}". The first work session begins within a minute; Michael is told when it is done or blocked.`;
+    async run({ title, objective, max_sessions, where }, ctx) {
+      const maxRounds = max_sessions ?? limits.maxRounds;
+      if (cloud) {
+        const mode = cloud.mode();
+        const place = mode === "cloud" ? "cloud" : where ?? "here";
+        if (place === "cloud") {
+          if (mode === "computer") throw new Error("Michael chose to run work on his computer only, so the goal is not sent to the cloud server. Start it here instead (where: here).");
+          let out: string;
+          try { out = await cloud.add({ title, objective, maxRounds }); } catch (e) {
+            throw new Error(`The cloud server could not take the goal, so nothing was started there: ${e instanceof Error ? e.message : String(e)}`);
+          }
+          return `On the cloud server: ${out}`;
+        }
+      }
+      return addGoal(store, { title, objective, maxRounds, ...(ctx?.sessionId ? { parentSession: ctx.sessionId } : {}) });
     },
   };
 
@@ -46,7 +83,11 @@ export function goalTools(store: GoalStore, limits: { maxRounds: number }): Tool
     input: none,
     async run() {
       const goals = store.list();
-      return goals.length ? goals.map((g) => `${describeGoal(g)}${g.notes ? `\n   ${g.notes.replace(/\s+/g, " ").slice(0, 300)}` : ""}`).join("\n") : "No goals.";
+      const here = goals.length ? goals.map((g) => `${describeGoal(g)}${g.notes ? `\n   ${g.notes.replace(/\s+/g, " ").slice(0, 300)}` : ""}`).join("\n") : "No goals.";
+      if (!cloud) return here;
+      let there: string;
+      try { there = await cloud.list(); } catch (e) { there = `(could not be read: ${e instanceof Error ? e.message : String(e)})`; }
+      return `On this computer:\n${here}\n\nOn the cloud server (to cancel or resume one of these, hand that to the server with cloud_do):\n${there}`;
     },
   };
 

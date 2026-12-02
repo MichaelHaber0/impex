@@ -1,0 +1,181 @@
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { test, type TestContext } from "node:test";
+import { billingBroker } from "../../src/billing/broker.ts";
+import { BillingFirewall } from "../../src/billing/firewall.ts";
+import { brokerModels, toBrokerRequest } from "../../src/billing/model-broker-client.ts";
+import { modelBroker, ModelPool, modelTransports } from "../../src/billing/model-broker.ts";
+import { ProviderFailure } from "../../src/models/errors.ts";
+import type { AdapterRequest, AdapterResult } from "../../src/models/types.ts";
+import { Accounts } from "../../src/public/accounts.ts";
+import type { Candidate, ProviderPolicy } from "../../src/public/model-gate.ts";
+import { hashPasswordSync } from "../../src/public/passwords.ts";
+import { createPlatform } from "../../src/public/platform.ts";
+
+const DAY = 86_400_000;
+const T0 = 20_000 * DAY + 3_600_000;
+const allowed = (provider: string, requestsPerDay = 100): ProviderPolicy =>
+  ({ provider, endUsers: "allowed", reviewedOn: "2026-12-02", trainsOnPrompts: false, pool: { requestsPerDay, tokensPerDay: 1_000_000 } });
+const free = (provider: string, model: string): Candidate => ({ provider, model, price: { input: 0, output: 0 }, tier: "efficient", context: 32_000, tools: true });
+const ok = (text = "hello"): AdapterResult => ({ text, model: "m", stopReason: "end", tokens: { input: 40, output: 10, cacheRead: 0, cacheWrite: 0 }, native: { secret: "raw provider answer" } });
+const ask = (o: Record<string, unknown> = {}) => ({ provider: "p1", model: "m", system: "be brief", messages: [{ role: "user", text: "hi" }], maxTokens: 200, ...o });
+
+function setup(o: { policies?: ProviderPolicy[]; candidates?: Candidate[]; reply?: (req: AdapterRequest) => Promise<AdapterResult>; maxInFlight?: number } = {}) {
+  let now = T0;
+  const calls: AdapterRequest[] = [];
+  const db = new DatabaseSync(":memory:");
+  const pool = new ModelPool(db);
+  const transport = { complete: async (req: AdapterRequest) => { calls.push(req); return (o.reply ?? (async () => ok()))(req); } };
+  const broker = modelBroker({
+    policies: () => ({ policies: o.policies ?? [allowed("p1")], candidates: o.candidates ?? [free("p1", "m")] }),
+    transports: new Map([["p1", transport]]), pool, now: () => now, ...(o.maxInFlight ? { maxInFlight: o.maxInFlight } : {}),
+  });
+  return { broker, calls, pool, tick: (ms: number) => { now += ms; } };
+}
+
+test("the broker forwards only $0 models of providers reviewed for end users, from its own provider file", async () => {
+  const { broker, calls } = setup({
+    policies: [allowed("p1"), { ...allowed("p2"), endUsers: "unreviewed" }],
+    candidates: [free("p1", "m"), { ...free("p1", "paid"), price: { input: 0.1, output: 0 } }, { ...free("p1", "unpriced"), price: undefined }, free("p2", "m")],
+  });
+  for (const [o, reason] of [[{ model: "paid" }, "not free"], [{ model: "unpriced" }, "price unknown"], [{ model: "absent" }, "model not listed"], [{ provider: "p2" }, "terms not reviewed for end users"]] as const) {
+    const r = await broker.complete(ask(o));
+    assert.equal(r.status, 403, JSON.stringify(o));
+    assert.equal("reason" in r.body && r.body.reason, reason);
+  }
+  assert.equal(calls.length, 0, "nothing refused reached a provider");
+  const r = await broker.complete(ask());
+  assert.equal(r.status, 200);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0]!.model.priceUsdPerMTok, { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+  assert.equal(r.status === 200 && r.body.text, "hello");
+  assert.ok(!("native" in r.body), "the provider's raw answer never leaves the broker");
+});
+
+test("a provider the broker has no key for is refused, and so is anything outside the request shape", async () => {
+  const { broker, calls } = setup({ policies: [allowed("p1"), allowed("p3")], candidates: [free("p1", "m"), free("p3", "m")] });
+  assert.equal((await broker.complete(ask({ provider: "p3" }))).status, 503);
+  for (const bad of [undefined, "x", ask({ maxTokens: 100_000 }), ask({ baseUrl: "https://evil.example" }), ask({ messages: [{ role: "user", text: "hi", images: [{ mediaType: "image/png", data: "AA" }] }] }), ask({ messages: [{ role: "system", text: "hi" }] }), ask({ messages: [] })]) {
+    assert.equal((await broker.complete(bad)).status, 400, JSON.stringify(bad));
+  }
+  assert.equal(calls.length, 0);
+});
+
+test("the provider account's daily pool is kept below its allowance and resets the next UTC day", async () => {
+  const { broker, tick } = setup({ policies: [allowed("p1", 10)] });
+  for (let i = 0; i < 9; i++) assert.equal((await broker.complete(ask())).status, 200, `call ${i}`); // 90% of 10
+  const r = await broker.complete(ask());
+  assert.equal(r.status, 429);
+  assert.equal("error" in r.body && r.body.error, "pool-limit");
+  tick(DAY);
+  assert.equal((await broker.complete(ask())).status, 200);
+});
+
+test("tokens are reserved before the call and corrected to what the provider reported", async () => {
+  const { broker, pool } = setup();
+  await broker.complete(ask());
+  assert.deepEqual(pool.usage(T0).map((u) => [u.provider, u.requests, u.tokens]), [["p1", 1, 50]]);
+});
+
+test("a provider that reports a billing problem is stopped for the rest of the day; a failed call keeps its reservation", async () => {
+  let fail: ProviderFailure | undefined = new ProviderFailure("insufficient_quota", { status: 402, billing: true });
+  const { broker, pool, calls, tick } = setup({ reply: async () => { if (fail) throw fail; return ok(); } });
+  assert.equal((await broker.complete(ask())).status, 502);
+  assert.equal(pool.usage(T0)[0]!.tokens, Math.ceil(("be brief".length + 2) / 3.5) + 200);
+  fail = undefined;
+  const r = await broker.complete(ask());
+  assert.equal(r.status, 503);
+  assert.equal("error" in r.body && r.body.error, "stopped");
+  assert.equal(calls.length, 1);
+  tick(DAY);
+  assert.equal((await broker.complete(ask())).status, 200);
+});
+
+test("provider errors map to statuses the conversation already understands", async () => {
+  const cases: [ProviderFailure | Error, number][] = [
+    [new ProviderFailure("slow down", { status: 429, retryAfterMs: 5000 }), 429],
+    [new ProviderFailure("bad request", { status: 400 }), 400],
+    [new ProviderFailure("bad key", { status: 401 }), 502],
+    [new ProviderFailure("malformed tool call", { status: 400, badOutput: true }), 502],
+    [new ProviderFailure("down", { status: 503 }), 502],
+    [new Error("socket hang up"), 502],
+  ];
+  for (const [err, status] of cases) {
+    const { broker } = setup({ reply: async () => { throw err; } });
+    assert.equal((await broker.complete(ask())).status, status, err.message);
+  }
+});
+
+test("calls in flight per provider are limited", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const { broker } = setup({ maxInFlight: 1, reply: async () => { await gate; return ok(); } });
+  const first = broker.complete(ask());
+  const second = await broker.complete(ask());
+  assert.equal(second.status, 429);
+  assert.equal("error" in second.body && second.body.error, "busy");
+  release();
+  assert.equal((await first).status, 200);
+  assert.equal((await broker.complete(ask())).status, 200, "the slot is freed afterwards");
+});
+
+test("transports exist only for keys given to the broker, with base URLs fixed in code and no keyless endpoints", async () => {
+  const urls: string[] = [];
+  const stub = (async (url: string) => { urls.push(String(url)); return new Response(JSON.stringify({ choices: [{ message: { content: "ok" }, finish_reason: "stop" }] }), { status: 200 }); }) as unknown as typeof fetch;
+  const t = modelTransports({ IMPEX_BROKER_GROQ_API_KEY: "k1", GEMINI_API_KEY: "not-for-the-broker", IMPEX_BROKER_CEREBRAS_API_KEY: "k2" }, stub);
+  assert.deepEqual([...t.keys()].sort(), ["cerebras", "groq"]);
+  await t.get("groq")!.complete({ model: { provider: "groq", id: "m", maxOutputTokens: 10, priceUsdPerMTok: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, pricesCheckedOn: "x" }, system: "s", messages: [{ role: "user", text: "hi" }], maxTokens: 10, signal: AbortSignal.timeout(1000) });
+  assert.deepEqual(urls, ["https://api.groq.com/openai/v1/chat/completions"]);
+  assert.equal(modelTransports({}).size, 0);
+});
+
+test("the client sends only what the broker accepts: no images, no provider-native content", () => {
+  const body = toBrokerRequest({
+    model: { provider: "groq", id: "m", maxOutputTokens: 10, priceUsdPerMTok: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, pricesCheckedOn: "x" },
+    system: "s", maxTokens: 10, signal: AbortSignal.timeout(10),
+    messages: [{ role: "user", text: "hi", images: [{ mediaType: "image/png", data: "AA" }], native: { provider: "groq", content: 1 }, internal: true }],
+  });
+  assert.deepEqual(body, { provider: "groq", model: "m", system: "s", maxTokens: 10, messages: [{ role: "user", text: "hi" }] });
+});
+
+async function platformThroughBroker(t: TestContext, policies: { gate: ProviderPolicy[]; broker: ProviderPolicy[] }) {
+  const dir = mkdtempSync(join(tmpdir(), "impex-broker-"));
+  const billing = new BillingFirewall(":memory:", () => []);
+  const seen: AdapterRequest[] = [];
+  const models = modelBroker({
+    policies: () => ({ policies: policies.broker, candidates: [free("p1", "m")] }),
+    transports: new Map([["p1", { complete: async (req: AdapterRequest) => { seen.push(req); return ok(`echo: ${req.messages.at(-1)!.text}`); } }]]),
+    pool: new ModelPool(new DatabaseSync(":memory:")),
+  });
+  const server = billingBroker({ billing, subjectKey: "k", models, claimMetaMessage: () => true });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const accounts = new Accounts(":memory:", randomBytes(32));
+  t.after(() => new Promise<void>((r) => server.close(() => { billing.close(); accounts.close(); rmSync(dir, { recursive: true, force: true }); r(); })));
+  const platform = createPlatform({
+    accounts, dataDir: dir, memoryLimit: 1e12, policies: policies.gate, candidates: [free("p1", "m")],
+    providers: brokerModels({ url: `http://127.0.0.1:${(server.address() as { port: number }).port}` }),
+  });
+  const account = accounts.createPasswordAccount("a@example.test", hashPasswordSync("correct horse battery"), Date.now())!;
+  platform.store.provision(account);
+  const conversation = platform.store.tenant(account).createConversation("t").id;
+  return { turn: (text: string) => platform.chat.turn(account, conversation, text), seen };
+}
+
+test("a public chat turn reaches the provider through the broker socket protocol and back", async (t) => {
+  const { turn, seen } = await platformThroughBroker(t, { gate: [allowed("p1")], broker: [allowed("p1")] });
+  const r = await turn("what is 2+2?");
+  assert.equal(r.reply, "echo: what is 2+2?");
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0]!.model.id, "m");
+});
+
+test("when the broker's own file has not reviewed the provider, nothing reaches it even if the public gate allows it", async (t) => {
+  const { turn, seen } = await platformThroughBroker(t, { gate: [allowed("p1")], broker: [] });
+  const r = await turn("hello");
+  assert.equal(seen.length, 0);
+  assert.match(r.reply, /couldn't produce an answer/i);
+});

@@ -28,7 +28,7 @@ Known and accepted: message ids are global integers, so a user can estimate plat
 
 ## Not done / blocked
 
-1. **Public AI is off**: no provider is reviewed for end users (Michael's call, docs/zero-cost-policy.md) and the public service has no network: a model broker (like `src/billing/broker.ts`) is needed to reach providers.
+1. **Public AI is off**: no provider is reviewed for end users (Michael's call, docs/zero-cost-policy.md). The model broker that reaches providers for the network-less service exists (ADR-0100, `src/billing/model-broker.ts`); the steps to enable it are in that ADR.
 2. Operator dashboard page (API exists; the existing `/admin/billing` page is the pattern).
 3. Shared business workspaces with roles; per-user connectors and credential vault; file uploads.
 4. Conversation summarisation (needs a model).
@@ -39,7 +39,7 @@ Known and accepted: message ids are global integers, so a user can estimate plat
 ## Next steps, in order
 
 1. Independent review of this branch; fix findings.
-2. Model broker for the network-less service (unix socket, the gate stays in the public service, the broker holds keys and only forwards $0 calls it re-checks).
+2. ~~Model broker for the network-less service~~ done (ADR-0100): the gate stays in the public service, the broker holds the keys and forwards only $0 calls it re-checks against its own provider file and pool.
 3. Operator dashboard page.
 4. Measure on the server with `scripts/load-public.ts` (stop well before memory pressure; mocked model).
 5. Business workspaces with membership and roles.
