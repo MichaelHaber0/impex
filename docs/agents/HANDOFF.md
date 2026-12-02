@@ -15,6 +15,16 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-02: Free-model fallback and quota hardening (Claude Code, branch claude/project-thread-49ghdc, PR draft)
+- Changed: `src/models/router.ts` (timed provider disable, new key lifts old refusal, shared-allowance rest, provider
+  breaker, decaying per-kind health, persisted benches), `limits.ts` (`sharedAllowance`), `tools.ts` (shows "failing
+  lately"), `src/app.ts` (a provider off for a refused key takes a new key), ADR-0101, `CLAUDE.md` status.
+- Verified: Node 24, `npm run check`: 1510 tests, 0 fail, 7 skipped; all four evaluations pass (reliability 30/30).
+  New: `test/unit/router-resilience.test.ts` (12), one app-level re-key test in `limits.test.ts`.
+- Not verified: against live providers (no keys in a cloud session); real shared-quota wording of OpenRouter/Gemini.
+- Open: owner decides on deploy. Under Node 22 the sandbox tests fail (need Node 24: `export PATH=$HOME/.local/node24/bin:$PATH`
+  after `bash scripts/codex-setup.sh`).
+
 ## 2026-12-02: Codex cloud can work on the repository (Claude Code, branch claude/project-thread-efrkbu)
 - Changed: `AGENTS.md` (shared rules and commands), `scripts/codex-setup.sh` (Node 24 + `npm ci` in a Linux
   container), `npm run check`, this log; `CLAUDE.md` and `README.md` point to them.

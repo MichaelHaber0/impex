@@ -397,3 +397,21 @@ test("a Gemini 'malformed function call' with no text is a failed call (next mod
     (e: unknown) => (e as { badOutput?: boolean }).badOutput === true,
   );
 });
+
+test("a provider whose key was refused takes a new key pasted on the Models page, and answers with it at once", async () => {
+  const fetchFn = (async (url: string, init?: RequestInit) => {
+    const auth = String((init?.headers as Record<string, string> | undefined)?.authorization ?? "");
+    const fresh = auth.endsWith("new-gemini-key-4567");
+    if (String(url).endsWith("/models")) return auth.endsWith("old-gemini-key-1234") || fresh ? json({ data: [{ id: "models/gemini-3.1-flash" }] }) : json({ error: "bad key" }, 401);
+    if (String(url).endsWith("/chat/completions")) return fresh ? json({ model: "gemini-3.1-flash", choices: [{ finish_reason: "stop", message: { content: "hello again" } }], usage: { prompt_tokens: 12, completion_tokens: 3 } }) : json({ error: "key revoked" }, 401);
+    return json({}, 404);
+  }) as typeof fetch;
+  const { app } = testApp({}, { GEMINI_API_KEY: "" }, { fetch: fetchFn });
+  assert.equal((await app.addKey("gemini", "old-gemini-key-1234")).ok, true);
+  assert.deepEqual(await app.addKey("gemini", "new-gemini-key-4567"), { ok: false, error: "That provider is already active." }, "a working provider is not re-keyed");
+  await assert.rejects(app.router.complete(req())); // the key is refused: the provider is off
+  assert.equal(app.router.providerStatus().gemini, "disabled");
+  assert.equal((await app.addKey("gemini", "new-gemini-key-4567")).ok, true);
+  assert.equal((await app.router.complete(req())).text, "hello again");
+  assert.equal(app.router.providerStatus().gemini, "ok");
+});

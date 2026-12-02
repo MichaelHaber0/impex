@@ -1163,7 +1163,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     const keyEnv = providerId === "groq" ? "GROQ_API_KEY" : meta?.keyEnv;
     if (!keyEnv || !KEY_NAMES.includes(keyEnv)) return { ok: false, error: "That provider takes no key here." };
     if (!/^[\w.:-]{12,400}$/.test(key)) return { ok: false, error: "That does not look like an API key." };
-    if (registry.has(providerId as ProviderId)) return { ok: false, error: "That provider is already active." };
+    // A provider whose key was refused is not "active": a new key replaces it, and the router forgets the refusal.
+    if (registry.has(providerId as ProviderId) && router.providerStatus()[providerId as ProviderId] !== "disabled") return { ok: false, error: "That provider is already active." };
     const baseUrl = providerId === "groq" ? GROQ_BASE_URL : (freeOn.find((p) => p.id === providerId)?.baseUrl ?? meta!.baseUrl);
     try {
       await listModelRecords(baseUrl, key, overrides.fetch);
