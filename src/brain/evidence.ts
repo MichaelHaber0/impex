@@ -49,7 +49,7 @@ const isCheckRun = (s: StepRecord) => s.tool === "run_checks" || s.tool === "sel
 
 /**
  * Actions (anything not read-only) that did not succeed and were not settled later in the task. Settled: the very
- * same call succeeded, or (for a clear failure, not an unknown outcome) a later action of the same kind succeeded on
+ * same call succeeded later, or (for a clear failure, not an unknown outcome) a later action of the same kind succeeded on
  * the same target, the model having corrected its input. A read never settles an action.
  */
 export function unsettledActions(steps: readonly StepRecord[]): Unsettled[] {
@@ -57,11 +57,11 @@ export function unsettledActions(steps: readonly StepRecord[]): Unsettled[] {
   steps.forEach((s, i) => {
     if (s.ok || !s.risk || s.risk === "read_only" || isCheckRun(s)) return;
     const sig = signature(s);
-    if (steps.some((x) => x.ok && signature(x) === sig)) return;
+    const later = steps.slice(i + 1);
+    if (later.some((x) => x.ok && signature(x) === sig)) return;
     const prior = out.get(sig);
     const unknown = Boolean(s.unknown) || prior?.state === "unknown";
     if (!unknown) {
-      const later = steps.slice(i + 1);
       if (later.some((x) => x.ok && x.risk && x.risk !== "read_only" && familyOf(x.tool) === familyOf(s.tool) && target(x) === target(s))) return;
     }
     const state: Unsettled["state"] = unknown ? "unknown" : s.approved === false ? "declined" : s.denied ? "refused" : "failed";
