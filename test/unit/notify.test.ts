@@ -202,7 +202,7 @@ test("notify_michael reaches Michael without asking, and says where the message 
 test("the chat window's autonomy setting overrides .env while it is set, and only then", async () => {
   const steps = (): FakeStep[] => [toolCall("1", "schedule_task", { objective: "say hi", at: "2030-01-01T08:00:00+00:00" }), { reply: "ok" }];
   const { app } = testApp({ gemini: [...steps(), ...steps(), ...steps()] });
-  // Michael asks for it: a schedule he did not ask for needs his yes at every autonomy level (ADR-0085, initiative.test.ts).
+  // Michael asks for it: a schedule he did not ask for needs his yes at every autonomy level (ADR-0086, initiative.test.ts).
   const run = async () => (await app.orchestrator.handle(app.orchestrator.createSession(), "remind me to say hi on new year's day 2030")).steps[0];
   assert.equal(app.autonomy(), "ask");
   assert.equal((await run())?.denied, true); // no approval channel here, so asking means no

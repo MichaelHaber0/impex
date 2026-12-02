@@ -1,4 +1,4 @@
-# ADR-0085 — Stage 4 architecture: restarts, one Telegram listener, honest connectors, stronger models, restraint, no asking
+# ADR-0086 — Stage 4 architecture: restarts, one Telegram listener, honest connectors, stronger models, restraint, no asking
 
 Date 2026-12-01. Status accepted. Bugs B-08, B-10, B-17 and four owner requests (docs/BUGS-2026-12-01.md, section 8).
 Branch `fix/architecture`, on top of `fix/complex-bugs`.

@@ -1,4 +1,4 @@
-// ADR-0085. Michael, 2026-12-01: "make sure IMPEX stops asking me to run shell or anything, just run it; IMPEX
+// ADR-0086. Michael, 2026-12-01: "make sure IMPEX stops asking me to run shell or anything, just run it; IMPEX
 // decides, IMPEX does, no asking me." The cause in the data: every local command's output counted as third-party
 // text, so after the first `shell` call every later action asked him (126 shell questions in 250 tasks at
 // autonomy full). The guard stays for what really comes from others.

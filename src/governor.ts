@@ -31,7 +31,7 @@ export function checkTool(
   if (ctx.tainted && ctx.input !== undefined && tool.askWhenTainted?.(ctx.input, { knownUrls: ctx.knownUrls ?? new Set() })) {
     return { decision: "ask", reason: `${tool.name} would send data to a place chosen after reading untrusted content, so it needs explicit approval.` };
   }
-  // The tool itself says this call needs Michael's yes (work IMPEX would give itself, ADR-0085): no autonomy level skips it.
+  // The tool itself says this call needs Michael's yes (work IMPEX would give itself, ADR-0086): no autonomy level skips it.
   if (ctx.input !== undefined && tool.mustAsk) {
     let why: string | undefined;
     try { why = tool.mustAsk(ctx.input); } catch { why = `${tool.name} could not be checked, so it needs explicit approval.`; }

@@ -1,4 +1,4 @@
-// ADR-0085. Michael, 2026-12-01: "IMPEX gives itself unnecessary things like reminders and tasks; give it common
+// ADR-0086. Michael, 2026-12-01: "IMPEX gives itself unnecessary things like reminders and tasks; give it common
 // sense." At autonomy full nothing asked, so nothing stood between the model and schedule_task / start_goal.
 import { test } from "node:test";
 import assert from "node:assert/strict";

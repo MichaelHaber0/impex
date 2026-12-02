@@ -155,7 +155,7 @@ export interface HandleOptions {
   personality?: PersonalitySettings;
   /**
    * No message from Michael started this run: what did ("a scheduled task", "a background goal"). Such a run may not
-   * give IMPEX new reminders, tasks or goals of its own (ADR-0085).
+   * give IMPEX new reminders, tasks or goals of its own (ADR-0086).
    */
   unattended?: string;
 }
@@ -338,7 +338,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           opts.logger.error("session_save_failed", { detail: e instanceof Error ? e.message : String(e) });
         }
       };
-      // Whose idea a new reminder, task or goal is: read from Michael's own words by the tools that create them (ADR-0085).
+      // Whose idea a new reminder, task or goal is: read from Michael's own words by the tools that create them (ADR-0086).
       const origin = { said: h.unattended ? [] : saidIn(text, session.messages), ...(h.unattended ? { unattended: h.unattended } : {}) };
       const r = await runWithOrigin(origin, () => runTask(
         {

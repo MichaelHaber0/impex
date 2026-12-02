@@ -653,7 +653,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     return [...mail, ...drive, ...(access.calendar ? googleCalendarTools((signal) => client.token(signal), overrides.fetch) : [])];
   }
   const legacyGoogleTools = legacyGmail ? googleTools(legacyGmail) : [];
-  // Work IMPEX would give itself (ADR-0085): a reminder, task, goal or list item Michael did not ask for needs his yes
+  // Work IMPEX would give itself (ADR-0086): a reminder, task, goal or list item Michael did not ask for needs his yes
   // at every autonomy level, a run nobody watches cannot create one, and each of IMPEX's own ideas is counted and told.
   const ownIdeas = createInitiativeLedger(path.join(config.dataDir, "initiative.json"), now);
   const initiativeMode = (): InitiativeMode => {

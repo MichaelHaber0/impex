@@ -28,7 +28,7 @@ export function goalTools(store: GoalStore, limits: { maxRounds: number }): Tool
     risk: "reversible", // not granted: like a schedule, it creates future autonomous work
     input: startInput,
     async run({ title, objective, max_sessions }) {
-      // The same goal again (ADR-0085): the one already running or waiting is enough.
+      // The same goal again (ADR-0086): the one already running or waiting is enough.
       const twin = store.list().find((g) => (g.status === "active" || g.status === "blocked") && (nearlySame(g.title, title) || nearlySame(g.objective, objective)));
       if (twin) return `Already a goal: [${twin.id}] "${twin.title}" (${twin.status}). Nothing was added; use resume_goal or list_goals.`;
       const open = store.list().filter((g) => g.status === "active").length;

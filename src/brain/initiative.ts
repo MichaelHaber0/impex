@@ -1,4 +1,4 @@
-// Restraint for work IMPEX gives itself (ADR-0085). Michael, 2026-12-01: "IMPEX gives itself unnecessary things
+// Restraint for work IMPEX gives itself (ADR-0086). Michael, 2026-12-01: "IMPEX gives itself unnecessary things
 // like reminders and tasks; give it common sense." The cause: at autonomy `auto` and `full` nothing asks, and
 // asking was the only thing between the model and schedule_task / start_goal / list_add. So the model set up
 // reminders, recurring tasks and background goals nobody asked for.

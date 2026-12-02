@@ -220,7 +220,7 @@ export const CLAIM_NUDGE =
   "Do it now with the right tool, or correct the answer and say plainly that it is not done. " +
   "If an earlier request already did it, say that instead; never repeat a send or another action that already happened.";
 /**
- * The answer hands Michael a step IMPEX can do itself: "run this command", "would you like me to run it?" (ADR-0085).
+ * The answer hands Michael a step IMPEX can do itself: "run this command", "would you like me to run it?" (ADR-0086).
  * Not when it asks for something only he has (a password, a sign-in, a code, a payment).
  */
 export function handsBack(answer: string): boolean {

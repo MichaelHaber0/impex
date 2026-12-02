@@ -1,4 +1,4 @@
-// What counts as third-party text on this computer (ADR-0085). The injection guard (READ.md §7) makes a task that
+// What counts as third-party text on this computer (ADR-0086). The injection guard (READ.md §7) makes a task that
 // has read third-party text ask Michael before every further action. It used to treat every command's output and
 // every file outside IMPEX's own source as third-party, so in any coding task the first `shell` call made every
 // later one ask: 126 shell questions in 250 tasks at autonomy "full". Michael, 2026-12-01: "IMPEX decides, IMPEX

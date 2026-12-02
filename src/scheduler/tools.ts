@@ -72,7 +72,7 @@ export function scheduleTools(schedule: Schedule): Tool<any>[] {
       if (when < now - 60_000 && !repeating) {
         throw new Error(`That time (${localIso(when, zone)}) is in the past; it is now ${localWhen(now, zone)} (${localIso(now, zone)}, Michael's time, ${zone}). Use a time after now, or in_seconds for a delay.`);
       }
-      // The same reminder or task again (a model that repeats itself, a retry): the one that exists is enough (ADR-0085).
+      // The same reminder or task again (a model that repeats itself, a retry): the one that exists is enough (ADR-0086).
       const text = message ?? objective;
       const twin = schedule.list().find((j) => !j.trigger && nearlySame(j.message ?? j.objective, text)
         && (repeating ? (j.cron ?? "") === (cron ?? "") && (j.everyMs ?? 0) === (every_minutes ?? 0) * 60_000 && j.repeat === repeat && (Boolean(j.cron) || Boolean(j.everyMs) || j.repeat !== "none")
