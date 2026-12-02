@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#151515">
+  <title>IMPEX</title>
+  <link rel="icon" href="/favicon.ico?v=mascot-fit" type="image/vnd.microsoft.icon">
+  <link rel="stylesheet" href="/app.css">
+  <link rel="stylesheet" href="/platform.css">
+  <script type="module" src="/platform.js"></script>
+</head>
+<body>
+  <header><a class="brand" href="/app"><img src="/icon.png?v=mascot-fit" alt="" width="52" height="52">IMPEX</a><nav id="nav" hidden><button class="quiet" data-view="chat">Chat</button><button class="quiet" data-view="memory">Memory</button><button class="quiet" data-view="settings">Account</button></nav></header>
+  <main>
+    <p id="status" role="status" aria-live="polite"></p>
+    <section id="auth">
+      <h1>Your own IMPEX.</h1>
+      <p>Create an account with your email, or sign in. Nothing to install.</p>
+      <form id="login-form">
+        <label for="email">Email</label><input id="email" type="email" autocomplete="email" maxlength="254" required>
+        <label for="password">Password (10 characters or more)</label><input id="password" type="password" autocomplete="current-password" minlength="10" maxlength="200" required>
+        <label><input id="consent" type="checkbox"> I accept the <a href="/privacy#terms">terms</a> and <a href="/privacy#privacy">privacy notice</a> (needed to create an account).</label>
+        <button type="submit" id="login">Sign in</button>
+        <button type="button" id="register" class="quiet">Create account</button>
+        <button type="button" id="forgot" class="quiet">Forgot password</button>
+      </form>
+      <form id="code-form" hidden>
+        <label for="code">Six-digit code from your email</label><input id="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required>
+        <label for="new-password" id="new-password-label" hidden>New password</label><input id="new-password" type="password" minlength="10" maxlength="200" autocomplete="new-password" hidden>
+        <button type="submit">Continue</button><button type="button" id="back" class="quiet">Back</button>
+      </form>
+    </section>
+    <section id="chat" hidden>
+      <div class="platform-layout">
+        <aside><button id="new-conv">New conversation</button><ul id="conversations"></ul></aside>
+        <div>
+          <div id="history" aria-live="polite"></div>
+          <form id="say-form" class="composer"><textarea id="text" rows="2" maxlength="8000" required placeholder="Message IMPEX"></textarea><button type="submit">Send</button></form>
+          <small><label><input id="background" type="checkbox"> Run in the background</label> · <label><input id="private" type="checkbox"> Private (only providers that do not keep prompts)</label></small>
+          <ul id="tasks"></ul>
+        </div>
+      </div>
+    </section>
+    <section id="memory" hidden>
+      <h2>Memory</h2>
+      <p>What IMPEX remembers about you. Suggestions IMPEX made itself are used only after you confirm them.</p>
+      <form id="mem-form" class="composer"><select id="mem-layer"><option value="fact">Fact</option><option value="preference">Preference</option><option value="instruction">Instruction</option><option value="rule">Rule</option><option value="decision">Decision</option><option value="business">Business</option></select><input id="mem-text" maxlength="2000" required placeholder="Something to remember"><button type="submit">Add</button></form>
+      <ul id="memories"></ul>
+    </section>
+    <section id="settings" hidden>
+      <h2>Account</h2>
+      <p id="usage"></p>
+      <button id="export">Download my data</button>
+      <button id="logout-all" class="quiet">Sign out everywhere</button>
+      <form id="delete-form"><label for="delete-password">Delete my account and all its data (cannot be undone). Password:</label><input id="delete-password" type="password" autocomplete="current-password" required><button type="submit" class="quiet">Delete account</button></form>
+    </section>
+  </main>
+</body>
+</html>
