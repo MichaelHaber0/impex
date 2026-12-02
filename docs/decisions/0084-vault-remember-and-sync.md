@@ -23,3 +23,10 @@ The vault (`data/vault.json`) holds the connector keys, the Google sign-in and s
 
 ## Tests
 `test/unit/vault-sync.test.ts`: remember/forget/stranger, no sealer, stale sealed key, two-device sync both ways, the server never being sent the passphrase, key or any secret, conflict, separate vaults, old files without `rev`, and the real DPAPI round trip on Windows.
+
+## Addendum: the always-on server (Linux), same day
+The goal of IMPEX running 24/7 on the server with the PC off (Brevo, Gmail, scheduled work) cannot work if a person must type the passphrase after every server restart. So the server gets the same "remember" option with a different sealer, `serverKeySealer` (`src/secrets/seal.ts`):
+- **Off unless asked twice.** It exists only when the server's own `.env` says `IMPEX_VAULT_REMEMBER=file`, and it does nothing until a person unlocks the vault there and runs `/vault remember` once. `/vault forget` deletes it.
+- **Where the key lives:** `data/vault.json.sealed` on the server only. Mode 0600, owned by the account IMPEX runs as. It is never synced (only `vault.json` travels), never in git, never inside the vault file. A copy with looser rights, or another owner, is not trusted and the passphrase is asked for instead.
+- **The honest trade-off:** anyone who gets into that account on the server can read the connector keys, so a server compromise exposes them. The synced vault file is still useless without the passphrase or this key file. This is a deliberate step down from "the server can't read your secrets", chosen so the server can run unattended.
+- **Not verified on this PC:** the Linux file-mode checks run only on Linux; here the mode test is skipped. They must be run on the server before relying on them.

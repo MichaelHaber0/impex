@@ -30,7 +30,7 @@ import { SCHEDULE_DESCRIPTION, SCHEDULE_GRANTED, SCHEDULE_GROUP } from "./schedu
 import { localScheduleService, remoteScheduleService, serviceScheduleTools, sshTransport, type ScheduleService } from "./scheduler/remote.ts";
 import { WorkflowStore } from "./workflows/workflowStore.ts";
 import { createSecretVault, type SecretVault } from "./secrets/vault.ts";
-import { windowsSealer, type Sealer } from "./secrets/seal.ts";
+import { serverKeySealer, windowsSealer, type Sealer } from "./secrets/seal.ts";
 import { createGoalStore, type GoalStore } from "./goals/store.ts";
 import { goalTools, GOALS_DESCRIPTION, GOALS_GRANTED, GOALS_GROUP } from "./goals/tools.ts";
 import { salesTools, SALES_DESCRIPTION, SALES_GROUP } from "./business/tools.ts";
@@ -600,7 +600,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       keepLocal: (j) => workflows.list().some((w) => w.scheduleId === j.id), // workflows are this PC's (data/workflows.json)
     });
   })();
-  const vault = createSecretVault(path.join(config.dataDir, "vault.json"), { seal: overrides.vaultSeal ?? windowsSealer() });
+  const vault = createSecretVault(path.join(config.dataDir, "vault.json"), { seal: overrides.vaultSeal ?? windowsSealer() ?? serverKeySealer() });
   // "Remember this device" (opt-in): the vault opens by itself with the key sealed to this Windows account, before any connection starts.
   try {
     const opened = vault.unlockRemembered();
