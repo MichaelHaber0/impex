@@ -9,3 +9,5 @@ node --test "archive/engineering-exercises/**/*.test.js"
 ```
 
 The independent Go module is under `systems/` and uses Go 1.22 or later.
+
+The scripting folder also preserves the standalone `word_count.mjs` tool and its JSON input convention.

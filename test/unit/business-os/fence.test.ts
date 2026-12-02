@@ -128,15 +128,30 @@ test("clicks, other computers and hidden recipient lists cannot reach an exclude
   assert.equal(free.os.policy.decide({ tool: "brevo__email_campaign_management_send_campaign_now", input: { campaignId: 4 }, risk: "consequential", origin: "owner" }).decision, "allow", "no rule, nothing held");
 });
 
-// Under the home folder: /tmp is writable inside the fence.
-const onLinux = () => server(fs.mkdtempSync(path.join(os.homedir(), ".fence-test-")));
-const probed = process.platform === "linux" ? onLinux() : undefined;
-const kernel = probed ? linuxFence(probed) : undefined;
-if (probed) fs.rmSync(probed.home, { recursive: true, force: true });
-const skip = !kernel || "error" in kernel ? "needs Linux with Landlock" : false;
+// Keep canaries outside shared scratch directories that the fence normally leaves writable.
+// Hosted runners may mount the user's home read-only while leaving the checkout writable.
+function createKernelFixture() {
+  for (const parent of [os.homedir(), process.cwd()]) {
+    const realParent = fs.realpathSync(parent);
+    if (["/tmp", "/var/tmp", "/dev/shm"].some((dir) => realParent === dir || realParent.startsWith(dir + path.sep))) continue;
+    let home: string;
+    try {
+      home = fs.mkdtempSync(path.join(realParent, ".fence-test-"));
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "EACCES" || code === "EPERM" || code === "EROFS") continue;
+      throw error;
+    }
+    return server(home);
+  }
+  return undefined;
+}
 
-test("kernel: a disguised command cannot read keys, change rules, follow a link out or call IMPEX's API", { skip }, async () => {
-  const s = onLinux();
+test("kernel: a disguised command cannot read keys, change rules, follow a link out or call IMPEX's API", { skip: process.platform !== "linux" && "Linux only" }, async (t) => {
+  const s = createKernelFixture();
+  if (!s) return t.skip("needs a writable fixture directory outside shared scratch paths");
+  t.after(() => fs.rmSync(s.home, { recursive: true, force: true }));
+  if ("error" in linuxFence(s)) return t.skip("needs Linux with Landlock");
   const open = net.createServer((c) => c.end("hi")).listen(0, "127.0.0.1");
   const api = net.createServer((c) => c.end("canary-api")).listen(27_123, "127.0.0.1");
   await Promise.all([open, api].map((x) => new Promise((r) => x.once("listening", r))));
@@ -173,6 +188,5 @@ test("kernel: a disguised command cannot read keys, change rules, follow a link 
     setFence(undefined);
     open.close();
     api.close();
-    fs.rmSync(s.home, { recursive: true, force: true });
   }
 });

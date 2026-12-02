@@ -4,7 +4,7 @@ Use the existing private [MichaelHaber0/impex](https://github.com/MichaelHaber0/
 
 ## Runtime and commands
 
-Use Linux, Git, Bash, Node.js 24 (reference version **24.12.0**, see [the runtime pin](../.nvmrc)), and npm (verified reference version **11.12.0**). The lockfile pins dependency versions. The Linux install skips Electron's desktop binary. Chrome or Chromium is optional for browser-backed tests, and Python 3 is needed for the Linux Landlock test. Docker is optional for executing real engineering sandbox workloads.
+Use Linux, Git, Bash, Node.js 24 (reference version **24.12.0**, see [the runtime pin](../.nvmrc)), and npm (verified reference version **11.12.0**). The lockfile pins dependency versions. The Linux install skips Electron's desktop binary. Chrome or Chromium is optional for browser-backed tests, and Python 3 plus a writable fixture directory outside shared scratch paths are needed for the Linux Landlock test. Docker is optional for executing real engineering sandbox workloads.
 
 From the repository root:
 
