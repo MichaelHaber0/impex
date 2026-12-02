@@ -373,9 +373,21 @@ test("models: the window sees the rotation and can add a free provider's key, wh
 });
 
 test("wrong sign-in tries lock out only the client that made them, not Michael (audit B-22)", async (t) => {
-  const { base } = await server({}, t);
-  const login = (ip: string) => fetch(`${base}/v1/login`, { method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": ip }, body: JSON.stringify({ email: "a@b.c", password: "wrong" }) });
+  const ta = testApp({});
+  const srv = await startHttpServer(ta.app, { token: TOKEN, port: 0, trustProxy: "xff" }); // behind a proxy that appends the client's address
+  t.after(() => srv.close());
+  const login = (ip: string) => fetch(`http://127.0.0.1:${srv.port}/v1/login`, { method: "POST", headers: { "content-type": "application/json", "x-forwarded-for": ip }, body: JSON.stringify({ email: "a@b.c", password: "wrong" }) });
   for (let i = 0; i < 5; i++) assert.equal((await login("203.0.113.9")).status, 401);
   assert.equal((await login("203.0.113.9")).status, 429); // that client is locked out
   assert.equal((await login("198.51.100.7")).status, 401); // another client still gets the normal answer
+});
+
+test("review F-1: a forged forwarded header does not give a fresh lock-out bucket when no proxy is configured", async (t) => {
+  const ta = testApp({});
+  const srv = await startHttpServer(ta.app, { token: TOKEN, port: 0, trustProxy: "none" });
+  t.after(() => srv.close());
+  let n = 0;
+  const forged = () => fetch(`http://127.0.0.1:${srv.port}/v1/login`, { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": `10.0.0.${++n}`, "x-forwarded-for": `10.1.0.${n}` }, body: JSON.stringify({ email: "a@b.c", password: "wrong" }) });
+  for (let i = 0; i < 5; i++) assert.equal((await forged()).status, 401);
+  assert.equal((await forged()).status, 429, "a new made-up address each try is still the same client");
 });

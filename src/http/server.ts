@@ -24,6 +24,7 @@ import path from "node:path";
 import { timingSafeEqual } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { z } from "zod";
+import { clientKey, createLoginGuard, trustedProxy, type LoginGuardOptions, type TrustedProxy } from "./login-guard.ts";
 import { createSalesApi } from "../business/web.ts";
 import { refreshSales } from "../business/engine.ts";
 import type { App } from "../app.ts";
@@ -204,18 +205,6 @@ export function spokenText(s: string): string {
   return out || "Done.";
 }
 
-// Wrong sign-in tries per client (audit B-22): one shared list let anyone lock Michael out for 15 minutes.
-const loginFails = new Map<string, number[]>();
-const LOGIN_WINDOW_MS = 15 * 60_000;
-/** Who is signing in: the socket's address; behind a proxy on this machine (Caddy, cloudflared) the address it forwards. */
-export function clientKey(req: Pick<http.IncomingMessage, "socket" | "headers">): string {
-  const remote = req.socket?.remoteAddress ?? "unknown";
-  if (/^(::1|127\.0\.0\.1|::ffff:127\.0\.0\.1)$/.test(remote)) {
-    const fwd = String(req.headers["cf-connecting-ip"] ?? req.headers["x-forwarded-for"] ?? "").split(",")[0]?.trim();
-    if (fwd && fwd.length <= 64) return fwd;
-  }
-  return remote;
-}
 /** Email and password against IMPEX_LOGIN_EMAIL and IMPEX_LOGIN_HASH ("scrypt$salt$hash", base64url). */
 export function checkLogin(email: string, password: string, env: NodeJS.ProcessEnv = process.env): boolean {
   const want = (env.IMPEX_LOGIN_EMAIL ?? "").trim().toLowerCase();
@@ -227,7 +216,10 @@ export function checkLogin(email: string, password: string, env: NodeJS.ProcessE
   return got.length === expected.length && crypto.timingSafeEqual(got, expected) && emailOk;
 }
 
-export async function startHttpServer(app: App, opts: { token: string; port: number; host?: string; approvalTimeoutMs?: number; wallpaper?: string }): Promise<HttpServer> {
+export async function startHttpServer(app: App, opts: { token: string; port: number; host?: string; approvalTimeoutMs?: number; wallpaper?: string; trustProxy?: TrustedProxy | "none"; loginGuard?: LoginGuardOptions }): Promise<HttpServer> {
+  // Wrong sign-in tries (B-22, review F-1): per client, a slow-down across all clients, and forwarded headers only from a named proxy.
+  const trust = opts.trustProxy === "none" ? undefined : opts.trustProxy ?? trustedProxy();
+  const loginGuard = createLoginGuard(opts.loginGuard);
   if (opts.token.length < 24) throw new Error("IMPEX_API_TOKEN must be at least 24 characters.");
   const locks = new Map<string, Promise<unknown>>(); // one request at a time per session
   const running = new Map<string, AbortController>(); // session -> the request working on it
@@ -452,18 +444,16 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       // Sign-in (ADR-0046): Michael's email and password, checked against a scrypt hash in .env, hand this browser
       // the API key once; it is remembered there. Five wrong tries lock sign-in for 15 minutes.
       if (route === "/v1/login" && req.method === "POST") {
-        const who = clientKey(req);
-        const mine = (loginFails.get(who) ?? []).filter((t) => now() - t < LOGIN_WINDOW_MS);
-        if (mine.length) loginFails.set(who, mine); else loginFails.delete(who);
-        if (loginFails.size > 1000) loginFails.clear(); // a flood of addresses must not grow memory
-        if (mine.length >= 5) return send(res, 429, { error: "Too many wrong tries. Wait 15 minutes and try again." });
+        const who = clientKey(req, trust);
+        const gate = loginGuard.check(who);
+        if (!gate.ok) return send(res, gate.status, { error: gate.error });
         let body: { email?: unknown; password?: unknown } = {};
         try {
           body = JSON.parse((await readBody(req, 4096)).toString("utf8")) as typeof body;
         } catch { /* empty */ }
-        if (checkLogin(String(body.email ?? ""), String(body.password ?? ""))) return send(res, 200, { token: opts.token });
-        loginFails.set(who, [...mine, now()]);
-        app.logger.warn("login_failed", { recent: mine.length + 1 }); // never the email or password tried
+        if (checkLogin(String(body.email ?? ""), String(body.password ?? ""))) { loginGuard.succeeded(who); return send(res, 200, { token: opts.token }); }
+        loginGuard.failed(who);
+        app.logger.warn("login_failed", {}); // never the email or password tried
         await new Promise((r) => setTimeout(r, 800));
         return send(res, 401, { error: process.env.IMPEX_LOGIN_HASH ? "Wrong email or password." : "Sign-in with a password is not set up on this IMPEX." });
       }
