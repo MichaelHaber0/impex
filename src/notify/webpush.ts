@@ -132,7 +132,8 @@ export function createWebPush(o: { file: string; fetch?: typeof globalThis.fetch
     channel: () => ({
       name: "webpush", priority: 5, kind: "local",
       send: async (text, { title }) => {
-        if (!data.subs.length) return;
+        // Never counted as delivered when there is nothing to deliver to: the email fallback depends on it (ADR-0098).
+        if (!data.subs.length) throw new Error("No device has notifications turned on.");
         const r = await send(title ?? "IMPEX", text);
         if (!r.sent && r.failed) throw new Error("No browser accepted the notification.");
       },

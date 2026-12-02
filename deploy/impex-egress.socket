@@ -1,0 +1,10 @@
+[Unit]
+Description=Allowlist egress proxy socket for IMPEX (ADR-0083)
+[Socket]
+ListenStream=/run/impex-egress.sock
+SocketMode=0660
+SocketUser=root
+SocketGroup=impex-egress
+RemoveOnStop=yes
+[Install]
+WantedBy=sockets.target

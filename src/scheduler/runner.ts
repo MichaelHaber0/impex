@@ -10,6 +10,8 @@ export interface RunnerOptions {
   /** `sessionId`: the job's conversation, so an interface can let Michael reply to continue it. */
   deliver: (job: Job, text: string, sessionId?: string) => Promise<void>;
   signal: AbortSignal;
+  /** Notifier channels this interface's `deliver` already handles (or must never use for scheduled messages). */
+  covers?: string[];
   approve?: (job: Job, req: ApprovalRequest, sessionId: string) => Promise<boolean>;
 }
 
@@ -89,10 +91,14 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, claim: 
       } catch (e) {
         app.logger.warn("schedule_deliver_failed", { job: job.id, detail: app.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) });
       }
-      // Also a notification on every device that turned them on (the iPhone app, the PC browser): a reminder
-      // must reach the lock screen, not only a chat.
+      // And to his phone, through every push channel that is set up (browsers and iPhone, ntfy): with the PC off
+      // this is how a reminder reaches him (ADR-0098). Email and SMS only when no push got through.
       try {
-        await app.webPush?.send(`Reminder: ${short(job.objective)}`, body);
+        const title = `Reminder: ${short(job.objective)}`;
+        const covers = opts.covers ?? [];
+        let sent = await app.notifier.deliver(body, { title, skipChannels: [...covers, "email", "sms"] });
+        if (!sent.delivered.some((c) => c !== "desktop")) sent = await app.notifier.deliver(body, { title, skipChannels: [...covers, ...sent.delivered, ...sent.failed.map((f) => f.channel)] });
+        if (sent.failed.length && !sent.delivered.some((c) => c !== "desktop")) app.logger.warn("schedule_not_on_phone", { job: job.id, failed: sent.failed.map((f) => f.channel) });
       } catch (e) {
         app.logger.warn("push_failed", { detail: e instanceof Error ? e.message : String(e) });
       }

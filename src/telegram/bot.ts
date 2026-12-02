@@ -485,6 +485,7 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
     lastScheduleCheck = Date.now();
     scheduleRun = runDueJobs(app, app.schedule, {
       signal: opts.signal,
+      covers: ["telegram"],
       // Scheduled results always go to the IMPEX app (inbox and phone notification, done by the runner). Reminders stay
       // there: "DONT TEXT ME ON TELEGRAM UNTIL I SAY SO" (Michael, 2026-11-26). A task set up from Telegram still
       // reports there. IMPEX_SCHEDULE_TO_TELEGRAM=on sends every result to Telegram too.

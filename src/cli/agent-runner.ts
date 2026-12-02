@@ -72,7 +72,7 @@ export async function startAgent(app: App, parts: AgentParts): Promise<{ running
   } else if (parts.email) {
     const channel = parts.email.channel;
     watch("scheduler", runScheduler(app, app.schedule, {
-      signal: parts.signal, ...sched,
+      signal: parts.signal, ...sched, covers: ["email"],
       deliver: (job, text, sessionId) => channel.notify(`IMPEX: ${short(job.objective)}`, text, sessionId),
       approve: (job, req, sessionId) => channel.ask(`IMPEX: approve a step of "${short(job.objective)}"`, req, sessionId),
     }));
@@ -81,7 +81,7 @@ export async function startAgent(app: App, parts: AgentParts): Promise<{ running
     // The chat window alone: results wait in its inbox (and reach any channel the notifier has, such as SMS).
     watch("scheduler", runScheduler(app, app.schedule, {
       signal: parts.signal, ...sched,
-      deliver: async (job, text) => void (await app.notifier.deliver(text, { title: "Scheduled: " + short(job.objective) })),
+      deliver: async () => {}, // the runner itself sends to every notification channel
       approve: (job, req) => app.askMichael(req, "scheduled task \"" + short(job.objective) + "\""),
     }));
     running.push("scheduled tasks (results in the IMPEX window)");
