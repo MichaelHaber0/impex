@@ -1,8 +1,9 @@
-import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { ChatMessage, ToolCall } from "../models/types.ts";
+import { seal, unseal } from "./seal.ts";
 
 export type Access = "full" | "ask";
 export interface Account {
@@ -63,6 +64,9 @@ export class Accounts {
         account TEXT REFERENCES accounts(id) ON DELETE CASCADE, legacy_account TEXT REFERENCES accounts(id) ON DELETE CASCADE
       );
       CREATE TABLE IF NOT EXISTS limits (bucket TEXT PRIMARY KEY, count INTEGER NOT NULL, expires INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS passwords (account TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE, hash TEXT NOT NULL, changed INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS email_codes (purpose TEXT NOT NULL, email TEXT NOT NULL, code TEXT NOT NULL, expires INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, payload TEXT, PRIMARY KEY (purpose, email));
+      CREATE INDEX IF NOT EXISTS sessions_account ON sessions(account);
       CREATE TABLE IF NOT EXISTS whatsapp_jobs (id TEXT PRIMARY KEY, payload TEXT, reply TEXT, created INTEGER NOT NULL, ready INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0);
     `);
   }
@@ -71,19 +75,12 @@ export class Accounts {
 
   blind(value: string) { return createHmac("sha256", this.key).update(`index:${value}`).digest("hex"); }
 
-  private seal(value: unknown, binding: string) {
-    const nonce = randomBytes(12);
-    const cipher = createCipheriv("aes-256-gcm", this.key, nonce).setAAD(Buffer.from(binding));
-    const data = Buffer.concat([cipher.update(JSON.stringify(value), "utf8"), cipher.final()]);
-    return Buffer.concat([nonce, cipher.getAuthTag(), data]).toString("base64url");
-  }
+  private seal(value: unknown, binding: string) { return seal(this.key, value, binding); }
 
-  private open<T>(value: string, binding: string): T {
-    const bytes = Buffer.from(value, "base64url");
-    const cipher = createDecipheriv("aes-256-gcm", this.key, bytes.subarray(0, 12)).setAAD(Buffer.from(binding));
-    cipher.setAuthTag(bytes.subarray(12, 28));
-    return JSON.parse(Buffer.concat([cipher.update(bytes.subarray(28)), cipher.final()]).toString("utf8")) as T;
-  }
+  private open<T>(value: string, binding: string): T { return unseal<T>(this.key, value, binding); }
+
+  /** The database and key, for the tenant store and job queue that share this file (account deletion cascades). */
+  attach<T>(make: (db: DatabaseSync, key: Buffer) => T): T { return make(this.db, this.key); }
 
   private readAccount(id: string, data: string): Account {
     const account = this.open<Account>(data, `account:${id}`);
@@ -178,6 +175,79 @@ export class Accounts {
       this.db.prepare("INSERT INTO sessions VALUES (?, ?, ?)").run(digest(token), account.id, now + SESSION_TTL);
       return { token, account };
     });
+  }
+
+  // ---- Email and password accounts (ADR-0096): no phone needed. The email is stored only blinded (HMAC). ----
+
+  /** A new account for a verified email, or undefined when the email already has one. */
+  createPasswordAccount(email: string, hash: string, now: number): string | undefined {
+    return this.transaction(() => {
+      const blinded = this.blind(`email:${email.trim().toLowerCase()}`);
+      if (this.db.prepare("SELECT 1 FROM account_emails WHERE email = ?").get(blinded)) return undefined;
+      const id = randomUUID();
+      const account: Account = { id, mode: "full", messages: [], notes: {} };
+      this.db.prepare("INSERT INTO accounts (id, phone, data) VALUES (?, ?, ?)").run(id, this.blind(`no-phone:${id}`), this.seal(account, `account:${id}`));
+      this.db.prepare("INSERT INTO account_emails VALUES (?, ?)").run(id, blinded);
+      this.db.prepare("INSERT INTO passwords VALUES (?, ?, ?)").run(id, hash, now);
+      return id;
+    });
+  }
+
+  /** The account and password hash for an email; both undefined when there is none (the caller still hashes). */
+  passwordFor(email: string): { account?: string; hash?: string } {
+    const row = this.db.prepare(`SELECT account_emails.account AS account, hash FROM account_emails JOIN passwords ON passwords.account = account_emails.account
+      WHERE account_emails.email = ?`).get(this.blind(`email:${email.trim().toLowerCase()}`));
+    return row ? { account: String(row.account), hash: String(row.hash) } : {};
+  }
+
+  accountForEmail(email: string): string | undefined {
+    const row = this.db.prepare("SELECT account FROM account_emails WHERE email = ?").get(this.blind(`email:${email.trim().toLowerCase()}`));
+    return row ? String(row.account) : undefined;
+  }
+
+  /** A new password ends every session of the account. */
+  setPassword(account: string, hash: string, now: number) {
+    this.transaction(() => {
+      this.db.prepare("INSERT INTO passwords VALUES (?, ?, ?) ON CONFLICT(account) DO UPDATE SET hash = excluded.hash, changed = excluded.changed").run(account, hash, now);
+      this.db.prepare("DELETE FROM sessions WHERE account = ?").run(account);
+    });
+  }
+
+  startSession(account: string, now: number): string {
+    const token = opaque();
+    this.db.prepare("INSERT INTO sessions VALUES (?, ?, ?)").run(digest(token), account, now + SESSION_TTL);
+    return token;
+  }
+
+  /** Signs the account out everywhere. */
+  endSessions(account: string) { this.db.prepare("DELETE FROM sessions WHERE account = ?").run(account); }
+
+  /** A one-time six-digit code for an email (signup or password reset); the payload is sealed to the email. */
+  issueCode(purpose: "signup" | "reset", email: string, payload: unknown, now: number): string {
+    const code = String(randomInt(1_000_000)).padStart(6, "0");
+    const who = this.blind(`email:${email.trim().toLowerCase()}`);
+    this.db.prepare("INSERT OR REPLACE INTO email_codes VALUES (?, ?, ?, ?, 0, ?)")
+      .run(purpose, who, this.blind(`code:${purpose}:${who}:${code}`), now + CHALLENGE_TTL, this.seal(payload, `code:${purpose}:${who}`));
+    return code;
+  }
+
+  /** The payload when the code is right; five wrong tries end the code. A code works once. */
+  useCode<T>(purpose: "signup" | "reset", email: string, code: string, now: number): T | undefined {
+    return this.transaction(() => {
+      const who = this.blind(`email:${email.trim().toLowerCase()}`);
+      const row = this.db.prepare("UPDATE email_codes SET attempts = attempts + 1 WHERE purpose = ? AND email = ? AND expires > ? AND attempts < 5 RETURNING code, payload")
+        .get(purpose, who, now);
+      const candidate = this.blind(`code:${purpose}:${who}:${code}`);
+      if (!row || !timingSafeEqual(Buffer.from(String(row.code)), Buffer.from(candidate))) return undefined;
+      this.db.prepare("DELETE FROM email_codes WHERE purpose = ? AND email = ?").run(purpose, who);
+      return this.open<T>(String(row.payload), `code:${purpose}:${who}`);
+    });
+  }
+
+  /** Signed-in account id for a session token (no decryption of the account). */
+  sessionAccount(token: string, now: number): string | undefined {
+    const row = this.db.prepare("SELECT account FROM sessions WHERE token = ? AND expires > ?").get(digest(token), now);
+    return row ? String(row.account) : undefined;
   }
 
   hasVerifiedEmail(id: string): boolean { return Boolean(this.db.prepare("SELECT 1 FROM account_emails WHERE account = ?").get(id)); }
@@ -280,7 +350,7 @@ export class Accounts {
   }
 
   prune(now: number) {
-    for (const table of ["sessions", "whatsapp_sessions", "whatsapp_signup", "registrations", "limits", "chat_receipts"]) this.db.prepare(`DELETE FROM ${table} WHERE expires <= ?`).run(now);
+    for (const table of ["sessions", "whatsapp_sessions", "whatsapp_signup", "registrations", "limits", "chat_receipts", "email_codes"]) this.db.prepare(`DELETE FROM ${table} WHERE expires <= ?`).run(now);
     this.db.prepare("UPDATE whatsapp_jobs SET payload = NULL, reply = NULL WHERE payload IS NOT NULL AND created <= ?").run(now - CHALLENGE_TTL);
     this.db.prepare("DELETE FROM whatsapp_jobs WHERE created <= ?").run(now - 8 * DAY);
   }
