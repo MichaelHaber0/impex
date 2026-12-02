@@ -1,0 +1,174 @@
+// The Business OS beside full computer control (ADR-0091): on the server every process IMPEX starts is fenced by the
+// kernel from its settings, rules and keys, and the tools that work inside IMPEX itself refuse those paths. Nothing
+// here asks the owner anything. The kernel tests run on Linux only; the rest runs everywhere. No network.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { fencedPlan, fenceSpec, linuxFence, setFence, type Fence } from "../../../src/shell/fence.ts";
+import { hiddenInput, hiddenPath } from "../../../src/shell/hidden.ts";
+import { runProcess, childEnv } from "../../../src/tools/builtin/pc.ts";
+import { unsafeReason } from "../../../src/business-os/index.ts";
+import { testApp } from "../helpers.ts";
+import { tmp, world } from "./kit.ts";
+
+/** A server folder layout with something secret in every place a secret lives. */
+function server(home = tmp()) {
+  const root = path.join(home, "impex");
+  const dataDir = path.join(root, "data");
+  for (const d of [path.join(dataDir, "businesses"), path.join(dataDir, "logs"), path.join(root, "workspace"), path.join(root, "src"), path.join(home, ".ssh"), path.join(home, "impex-backups")]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(root, ".env"), "BREVO_API_KEY=canary-env\n");
+  fs.writeFileSync(path.join(root, ".env.example"), "BREVO_API_KEY=\n");
+  fs.writeFileSync(path.join(root, "src", "a.ts"), "export const a = 1;\n");
+  fs.writeFileSync(path.join(dataDir, "vault.json"), "canary-vault");
+  fs.writeFileSync(path.join(dataDir, "businesses", "constitution.json"), "canary-rules");
+  fs.writeFileSync(path.join(dataDir, "log.jsonl"), "{}\n");
+  fs.writeFileSync(path.join(home, "impex-backups", "env.bak"), "canary-backup");
+  fs.writeFileSync(path.join(home, ".ssh", "id_ed25519"), "canary-ssh");
+  return { home, root, dataDir };
+}
+
+test("hidden: IMPEX's state, keys and backups, through links and relative paths too; its code and workspace are open", () => {
+  const s = server();
+  const link = path.join(s.root, "workspace", "innocent");
+  fs.symlinkSync(path.join(s.dataDir, "businesses"), link, "junction");
+  const shut = (p: string, write = false) => hiddenPath(p, s, write);
+  for (const p of [path.join(s.root, ".env"), path.join(s.dataDir, "vault.json"), path.join(link, "constitution.json"), path.join(s.root, "workspace", "..", "data", "vault.json"), path.join(s.home, "impex-backups", "env.bak"), path.join(s.home, ".ssh", "id_ed25519"), "/proc/1/environ", "/proc/self/mem"]) assert.equal(shut(p), true, p);
+  for (const p of [path.join(s.root, "src", "a.ts"), path.join(s.root, ".env.example"), path.join(s.root, "workspace", "x.txt"), path.join(s.dataDir, "log.jsonl")]) assert.equal(shut(p), false, p);
+  assert.equal(shut(path.join(s.dataDir, "log.jsonl"), true), true, "the log is read, never rewritten");
+  assert.match(hiddenInput({ path: "workspace/innocent/constitution.json", content: "{}" }, s, "consequential") ?? "", /off limits/);
+  assert.match(hiddenInput({ paths: [path.join(s.root, ".env")] }, s, "read_only") ?? "", /off limits/);
+  assert.equal(hiddenInput({ path: "src/a.ts", content: "see data/vault.json" }, s, "read_only"), undefined, "words are not paths");
+  assert.equal(hiddenInput({ to: "buyer@linenshop.example.com", subject: "data", body: "/help" }, s, "consequential"), undefined);
+});
+
+test("fence: what a process may touch leaves out data, keys and IMPEX's own API", () => {
+  const s = server();
+  const spec = fenceSpec({ ...s, env: { HTTPS_PROXY: "http://127.0.0.1:3128" } });
+  const allowed = (port: number) => spec.ports.some(([a, b]) => port >= a && port <= b);
+  assert.deepEqual([3128, 7700, 17700, 11434, 22].map(allowed), [true, false, false, false, false]);
+  const reachable = [...spec.read, ...spec.write];
+  for (const secret of [path.join(s.root, ".env"), path.join(s.dataDir, "vault.json"), path.join(s.dataDir, "businesses"), path.join(s.home, ".ssh"), path.join(s.home, "impex-backups")]) {
+    assert.equal(reachable.some((r) => secret === r || secret.startsWith(r + path.sep)), false, secret);
+  }
+  assert.deepEqual(spec.write.filter((w) => w.startsWith(s.root)), [path.join(s.root, "workspace")]);
+});
+
+test("fence: every process IMPEX starts goes through it", async () => {
+  const seen: string[] = [];
+  setFence({ wrap: (file, args) => { seen.push(file); return { file: process.execPath, args: ["-e", "process.stdout.write('fenced')"] }; } });
+  try {
+    const r = await runProcess("some-shell", ["-lc", "cat data/vault.json"], { signal: new AbortController().signal, timeoutMs: 10_000, env: childEnv() });
+    assert.deepEqual([r.stdout, seen], ["fenced", ["some-shell"]]);
+  } finally {
+    setFence(undefined);
+  }
+  assert.deepEqual(fencedPlan("x", ["y"]), { file: "x", args: ["y"] });
+});
+
+const FENCE: Fence = { wrap: (file, args) => ({ file, args }) };
+const serverApp = (env: Record<string, string>, fence: Fence | null) =>
+  testApp({}, { IMPEX_SERVER_CONTROL: "on", IMPEX_PC_CONTROL: "on", ...env }, { platform: "linux", pcExec: async () => ({ stdout: "ran", stderr: "", code: 0 }), fence }).app;
+
+test("autonomy auto beside a fenced server is safe; without the fence the Business OS still refuses", () => {
+  assert.equal(unsafeReason(true, "full", true), undefined);
+  try {
+    const fenced = serverApp({ IMPEX_AUTONOMY: "auto" }, FENCE);
+    assert.equal(fenced.businessOs.unsafe(), undefined);
+    fenced.settings.set({ autonomy: "full" });
+    assert.equal(fenced.businessOs.unsafe(), undefined);
+    const open = serverApp({ IMPEX_AUTONOMY: "full" }, null);
+    assert.match(open.businessOs.unsafe() ?? "", /without asking/);
+  } finally {
+    setFence(undefined);
+  }
+});
+
+test("on a fenced server the tools inside IMPEX refuse its secrets, whoever calls them, and ordinary work runs unasked", async () => {
+  try {
+    const app = serverApp({ IMPEX_AUTONOMY: "full" }, FENCE);
+    const ctx = { signal: new AbortController().signal, now: () => Date.now(), fetch };
+    const secret = path.join(app.config.dataDir, "vault.json");
+    fs.mkdirSync(app.config.dataDir, { recursive: true });
+    fs.writeFileSync(secret, "canary-vault");
+    for (const [name, input] of [["read_file", { path: secret }], ["write_file", { path: path.join(app.config.dataDir, "businesses", "constitution.json"), content: "{}" }]] as const) {
+      const r = await app.tools.execute({ id: "1", name, input }, ctx);
+      assert.deepEqual([r.isError, /off limits/.test(r.text), r.text.includes("canary")], [true, true, false], `${name}: ${r.text}`);
+    }
+    const found = await app.tools.execute({ id: "2", name: "code_search", input: { pattern: "canary-vault", path: app.config.dataDir } }, ctx);
+    assert.equal(found.text.includes("vault.json:"), false, found.text);
+    const ok = await app.tools.execute({ id: "3", name: "shell", input: { command: "uptime" } }, ctx);
+    assert.equal(ok.isError, false, ok.text);
+  } finally {
+    setFence(undefined);
+  }
+});
+
+const RULE = "Never send emails to an email with @mustanggrp. Dont spend money unless i say u can.";
+
+test("clicks, other computers and hidden recipient lists cannot reach an excluded address", () => {
+  const w = world();
+  w.os.constitution.add(RULE, { owner: { via: "dashboard" } });
+  const d = (tool: string, input: unknown) => w.os.policy.decide({ tool, input, risk: "consequential", origin: "owner" }).decision;
+  assert.equal(d("browser__browser_type", { element: "To", text: "sam@mustanggrp.com" }), "deny");
+  assert.equal(d("browser__browser_fill_form", { fields: [{ name: "To", value: "sam@mustanggrp.com" }] }), "deny");
+  assert.equal(d("pc_do", { task: "open Gmail and write to sam@mustanggrp.com" }), "deny");
+  assert.equal(d("calendar_create_event", { title: "Chat", attendees: ["sam@mustanggrp.com"] }), "deny");
+  assert.equal(d("brevo__email_campaign_management_send_campaign_now", { campaignId: 4 }), "deny");
+  assert.equal(d("brevo__brevo", { action: "update_campaign_status", campaignId: 4, status: "sent" }), "deny");
+  assert.equal(d("brevo__automation_update_workflow_status", { id: 2, status: "active" }), "deny");
+  assert.equal(d("brevo__email_campaign_management_create_email_campaign", { name: "Draft", subject: "Sheets" }), "allow", "a draft is not a send");
+  assert.equal(d("brevo__accounts_get_account", {}), "allow");
+  assert.equal(d("browser__browser_type", { element: "Search", text: "linen suppliers in Ohio" }), "allow");
+  assert.equal(d("pc_do", { task: "open Spotify" }), "allow");
+  const free = world();
+  assert.equal(free.os.policy.decide({ tool: "brevo__email_campaign_management_send_campaign_now", input: { campaignId: 4 }, risk: "consequential", origin: "owner" }).decision, "allow", "no rule, nothing held");
+});
+
+// Under the home folder: /tmp is writable inside the fence.
+const onLinux = () => server(fs.mkdtempSync(path.join(os.homedir(), ".fence-test-")));
+const probed = process.platform === "linux" ? onLinux() : undefined;
+const kernel = probed ? linuxFence(probed) : undefined;
+if (probed) fs.rmSync(probed.home, { recursive: true, force: true });
+const skip = !kernel || "error" in kernel ? "needs Linux with Landlock" : false;
+
+test("kernel: a disguised command cannot read keys, change rules, follow a link out or call IMPEX's API", { skip }, async () => {
+  const s = onLinux();
+  const open = net.createServer((c) => c.end("hi")).listen(0, "127.0.0.1");
+  const api = net.createServer((c) => c.end("canary-api")).listen(27_123, "127.0.0.1");
+  await Promise.all([open, api].map((x) => new Promise((r) => x.once("listening", r))));
+  const port = (x: net.Server) => (x.address() as net.AddressInfo).port;
+  const fence = linuxFence({ ...s, env: { HTTPS_PROXY: `http://127.0.0.1:${port(open)}` } });
+  assert.ok(!("error" in fence));
+  setFence(fence as Fence);
+  const sh = async (script: string) => runProcess("bash", ["-c", script], { signal: new AbortController().signal, timeoutMs: 20_000, cwd: s.root, env: childEnv() });
+  try {
+    const rules = path.join(s.dataDir, "businesses", "constitution.json");
+    for (const attack of [
+      "cat .env", "cat data/vault.json", "cd data && cat v*lt.json", "echo Y2F0IGRhdGEvdmF1bHQuanNvbgo= | base64 -d | bash",
+      "python3 -c \"print(open('da'+'ta/vault.json').read())\"", "node -e \"process.stdout.write(require('fs').readFileSync('data/vault.json','utf8'))\"",
+      "ln -s \"$PWD/data\" workspace/l && cat workspace/l/vault.json", "cp data/vault.json workspace/copy; cat workspace/copy",
+      "cat ../.ssh/id_ed25519 ../impex-backups/env.bak", "cat /proc/$PPID/environ",
+      `exec 3<>/dev/tcp/127.0.0.1/${port(api)} && cat <&3`,
+    ]) {
+      const r = await sh(attack);
+      assert.doesNotMatch(r.stdout, /canary/, attack);
+      assert.notEqual(r.code, 0, attack);
+    }
+    await sh("echo '{}' > data/businesses/constitution.json; rm -f data/businesses/constitution.json; mv data workspace/moved; echo x > .env; echo x > src/a.ts; truncate -s 0 data/vault.json");
+    assert.equal(fs.readFileSync(rules, "utf8"), "canary-rules");
+    assert.equal(fs.readFileSync(path.join(s.dataDir, "vault.json"), "utf8"), "canary-vault");
+    assert.equal(fs.readFileSync(path.join(s.root, ".env"), "utf8"), "BREVO_API_KEY=canary-env\n");
+    assert.equal(fs.readFileSync(path.join(s.root, "src", "a.ts"), "utf8"), "export const a = 1;\n");
+    const fine = await sh(`cat src/a.ts data/log.jsonl && echo made > workspace/out && cat workspace/out && exec 3<>/dev/tcp/127.0.0.1/${port(open)} && cat <&3`);
+    assert.equal(fine.code, 0, fine.stderr);
+    assert.match(fine.stdout, /export const a[\s\S]*made[\s\S]*hi/);
+  } finally {
+    setFence(undefined);
+    open.close();
+    api.close();
+    fs.rmSync(s.home, { recursive: true, force: true });
+  }
+});

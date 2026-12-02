@@ -48,8 +48,8 @@ export interface BusinessOs {
 
 /** A shell command or a click that IMPEX runs without asking could rewrite the owner's controls, so the Business OS
  *  does not run beside it. `auto` and `full` are the same here: both run computer control unasked. */
-export const unsafeReason = (computerControl: boolean, autonomy: string): string | undefined =>
-  computerControl && autonomy !== "ask"
+export const unsafeReason = (computerControl: boolean, autonomy: string, fenced = false): string | undefined =>
+  computerControl && autonomy !== "ask" && !fenced
     ? `IMPEX can use this computer without asking (computer control is on and autonomy is ${autonomy}), so the Business OS does not run here. Set autonomy to ask, or run the businesses on a computer without computer control`
     : undefined;
 

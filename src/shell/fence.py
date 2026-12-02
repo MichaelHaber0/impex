@@ -1,0 +1,87 @@
+# Start a command inside a Landlock fence (ADR-0091): it and everything it starts can touch only the paths and TCP
+# ports the spec names. The kernel holds this, so no disguise of a command gets around it. Any failure means the
+# command is not run. Usage: python3 -I fence.py <spec json> -- <file> [args...]
+import ctypes, json, os, stat, sys
+
+CREATE, ADD, RESTRICT = 444, 445, 446
+EXECUTE, WRITE_FILE, READ_FILE, READ_DIR = 1, 2, 4, 8
+ALL_FS = (1 << 15) - 1  # everything Landlock handles up to ABI 3
+TRUNCATE = 1 << 14
+ON_A_FILE = EXECUTE | WRITE_FILE | READ_FILE | TRUNCATE
+CONNECT_TCP = 2
+PATH_RULE, PORT_RULE = 1, 2
+
+
+class Ruleset(ctypes.Structure):
+    _fields_ = [("fs", ctypes.c_uint64), ("net", ctypes.c_uint64)]
+
+
+class PathRule(ctypes.Structure):
+    _pack_ = 1
+    _fields_ = [("allowed", ctypes.c_uint64), ("fd", ctypes.c_int32)]
+
+
+class PortRule(ctypes.Structure):
+    _fields_ = [("allowed", ctypes.c_uint64), ("port", ctypes.c_uint64)]
+
+
+def fail(why):
+    sys.stderr.write("fence: %s; not run\n" % why)
+    sys.exit(126)
+
+
+def main():
+    if len(sys.argv) < 4 or sys.argv[2] != "--":
+        fail("bad arguments")
+    spec = json.loads(sys.argv[1])
+    command = sys.argv[3:]
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.syscall.restype = ctypes.c_long
+    n = ctypes.c_long
+
+    if libc.syscall(n(CREATE), None, n(0), n(1)) < 4:
+        fail("this kernel's Landlock cannot fence files and the network")
+    attr = Ruleset(ALL_FS, CONNECT_TCP)
+    ruleset = libc.syscall(n(CREATE), ctypes.byref(attr), n(ctypes.sizeof(attr)), n(0))
+    if ruleset < 0:
+        fail("no ruleset")
+
+    def allow(path, access):
+        try:
+            fd = os.open(path, os.O_PATH | os.O_CLOEXEC)
+        except FileNotFoundError:
+            return
+        if not stat.S_ISDIR(os.fstat(fd).st_mode):
+            access &= ON_A_FILE
+        if access:
+            rule = PathRule(access, fd)
+            if libc.syscall(n(ADD), n(ruleset), n(PATH_RULE), ctypes.byref(rule), n(0)) != 0:
+                fail("could not allow %s (errno %d)" % (path, ctypes.get_errno()))
+        os.close(fd)
+
+    for p in spec["list"]:
+        allow(p, READ_DIR)
+    for p in spec["read"]:
+        allow(p, EXECUTE | READ_FILE | READ_DIR)
+    for p in spec["write"]:
+        allow(p, ALL_FS)
+    for p in ("/dev/null", "/dev/zero", "/dev/tty"):
+        allow(p, READ_FILE | WRITE_FILE | TRUNCATE)
+    for first, last in spec["ports"]:
+        for port in range(first, last + 1):
+            rule = PortRule(CONNECT_TCP, port)
+            if libc.syscall(n(ADD), n(ruleset), n(PORT_RULE), ctypes.byref(rule), n(0)) != 0:
+                fail("could not allow port %d" % port)
+
+    if libc.prctl(38, 1, 0, 0, 0) != 0:  # no new privileges, which restricting needs
+        fail("no_new_privs refused")
+    if libc.syscall(n(RESTRICT), n(ruleset), n(0)) != 0:
+        fail("restrict refused (errno %d)" % ctypes.get_errno())
+    os.close(ruleset)
+    try:
+        os.execvp(command[0], command)
+    except OSError as e:
+        fail("cannot start %s: %s" % (command[0], e.strerror))
+
+
+main()

@@ -64,6 +64,20 @@ const INTERNAL = /\b(?:cost price|our cost|wholesale cost|supplier (?:price|cost
 const PROFANITY = /\b(?:fuck\w*|shit\w*|bitch\w*|asshole\w*|bastard\w*|damn(?:ed)?|crap|idiot\w*|stupid|moron\w*|screw you|shut up)\b/i;
 const OUTBOUND: ReadonlySet<string> = new Set(["marketing.send", "support.reply", "followup.send"]);
 
+// Calls that hand the job on to something that cannot check rules itself: a browser, the other computer.
+const RELAY = /(?:^|__)browser_|^pc_do$|^web_act$/;
+const TO_KEY = /^(?:to|cc|bcc|recipients?|attendees|invitees|guests|e-?mails?|email_?to|send_?to)$/i;
+const LIST_SEND = /campaign|automation|workflow|sms/i;
+const SENDS = /send|schedul|activat|launch|"status":"(?:sent|active|queued|scheduled)"/i;
+
+/** The addresses a call is aimed at, wherever in it they are named as recipients. */
+function addressedTo(v: unknown, key = "", depth = 0): string[] {
+  if (depth > 5) return [];
+  if (typeof v === "string") return TO_KEY.test(key) ? v.match(ADDRESS) ?? [] : [];
+  if (!v || typeof v !== "object") return [];
+  return Object.entries(v as Record<string, unknown>).flatMap(([k, x]) => addressedTo(x, Array.isArray(v) || TO_KEY.test(key) ? key : k, depth + 1));
+}
+
 const KIND_OF: Record<DirectiveAction, ActionKind> = {
   bulk_email: "marketing.send", email: "support.reply", messages: "external.other", posting: "external.other", spending: "spend", deleting: "records.delete",
 };
@@ -247,6 +261,20 @@ export class PolicyEngine {
       if (noContact || kind === "marketing.send" || kind === "followup.send") {
         const hit = recipients.filter((e) => this.d.suppressed!(business, e)).length;
         if (hit) return out({ decision: "deny", reason: `${hit} recipient${hit === 1 ? " has" : "s have"} opted out, bounced or complained: never contacted${noContact ? ` (rule ${noContact})` : ""}.`, ...(noContact ? { rule: noContact } : {}) });
+      }
+    }
+
+    // The other ways to the same address: typed into a page, sent to the other computer, an invitation, or a list
+    // held elsewhere whose members cannot be seen here.
+    const excluding = rules.find((r) => r.policies.some((p) => p.kind === "no_contact"));
+    if (excluding) {
+      const to = RELAY.test(t) ? textOf(call.input).match(ADDRESS) ?? [] : addressedTo(call.input);
+      for (const r of rules) for (const p of r.policies) {
+        if (p.kind === "no_contact" && to.some((e) => barredAddress(e, p.domains))) return out({ decision: "deny", reason: `Rule B${r.n} says never to email that address.`, rule: `B${r.n}` });
+      }
+      const body = textOf(call.input);
+      if (t.includes("__") && !RELAY.test(t) && LIST_SEND.test(`${t} ${body}`) && SENDS.test(`${t} ${body}`) && !body.match(ADDRESS)) {
+        return out({ decision: "deny", reason: `This sends to a list held elsewhere, so rule B${excluding.n}'s excluded addresses cannot be left out. Send campaigns through the Business OS, which leaves them out.`, rule: `B${excluding.n}` });
       }
     }
 

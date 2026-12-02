@@ -6,6 +6,7 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
+import { fencedPlan } from "../shell/fence.ts";
 import path from "node:path";
 import { Cdp, findChrome } from "../browser/internal.ts";
 
@@ -75,8 +76,9 @@ export async function checkUi(base: string, token: string, o: { chrome?: string;
   const exe = o.chrome ?? findChrome();
   if (!exe) return { ok: false, problems: [], checked: [], skipped: "No Chrome or Edge on this computer to check the app with." };
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "impex-ui-check-"));
-  const child = spawn(exe, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check",
-    "--disable-extensions", "--disable-gpu", `--window-size=${o.width ?? 1280},${o.height ?? 860}`, "about:blank"], { stdio: "ignore", windowsHide: true });
+  const plan = fencedPlan(exe, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check",
+    "--disable-extensions", "--disable-gpu", `--window-size=${o.width ?? 1280},${o.height ?? 860}`, "about:blank"]);
+  const child = spawn(plan.file, plan.args, { stdio: "ignore", windowsHide: true });
   const problems: string[] = [];
   const checked: string[] = [];
   let cdp: Cdp | undefined;

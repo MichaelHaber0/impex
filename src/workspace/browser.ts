@@ -7,6 +7,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { fencedPlan } from "../shell/fence.ts";
 import { Cdp, findChrome } from "../browser/internal.ts";
 import { startEgressProxy, type EgressPolicy, type EgressProxy } from "./egress.ts";
 import { resolveInside } from "./paths.ts";
@@ -132,7 +133,8 @@ export class WorkspaceBrowsers {
       ...(process.platform === "linux" ? ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"] : []),
       "about:blank",
     ];
-    const proc = spawn(chrome, args, { stdio: "ignore", windowsHide: true, detached: false });
+    const plan = fencedPlan(chrome, args, { write: [profile] });
+    const proc = spawn(plan.file, plan.args, { stdio: "ignore", windowsHide: true, detached: false });
     proc.on("error", () => {});
     const port = await new Promise<number>((resolve, reject) => {
       const until = Date.now() + 20_000;
