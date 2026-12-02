@@ -1,0 +1,25 @@
+# ADR-0084: the vault is remembered per device and synced across devices
+
+Date: 2026-12-02. Status: built on `feat/vault-remember`, not merged. Nothing is switched on by default.
+
+## Problem
+The vault (`data/vault.json`) holds the connector keys, the Google sign-in and some model keys. Its passphrase is never saved, so every IMPEX restart locked it again and the connectors that live in it (Brevo, GitHub, Google) stopped working until the passphrase was typed. Michael also uses IMPEX on several devices and wants one vault, not one per device.
+
+## Decision
+1. **Same vault on every device, through the existing sync link.** `vault.json` is already end-to-end encrypted (AES-256-GCM under a scrypt key from the passphrase). It now carries two plain fields, `rev` (a save counter) and `updatedAt`. `syncVault` (in `src/cli/sync.ts`, next to the memory sync, same SSH link and 15-minute rhythm) copies only that sealed file: the higher `rev` wins and the other side is replaced. The server stores bytes it cannot read; it never gets the passphrase, the key or a plain secret.
+2. **The passphrase is typed once per device.** A device that pulls the vault asks for the passphrase on first use. An open vault re-reads the new file with the key it holds (`vault.reload()`).
+3. **Remember this device (opt-in, off by default).** `/vault remember` (Telegram) or `POST /v1/manage {kind:"vault",action:"remember"}` seals the unlocked vault's key with Windows DPAPI (current user) into `data/vault.json.sealed`. At start-up IMPEX opens the vault with it before any connection starts. `forget` deletes it. Only Windows has a sealer; elsewhere the option does not exist. Trade-off, stated to the user: any program running as the same Windows user can read the vault on that PC.
+
+## Safe defaults where only Michael can decide
+- **Forgot passphrase:** no recovery. That is what end-to-end means; the vault would have to be made again and the connectors re-entered. No recovery key is stored anywhere.
+- **Conflict** (two devices saved the same revision): the newer file wins; the other is kept as `vault.json.conflict-<time>`, still sealed and openable with the same passphrase.
+- **Two vaults made separately** (different salt): neither is overwritten; `vault_sync_different` is logged. Michael keeps one.
+- **OAuth sign-ins** (Higgsfield) live in `connections.json`, not the vault, and are not synced because that would send tokens to the server in the clear. Each device signs in once.
+
+## Not done (follow-up)
+- Syncing the connector *list* (names, URLs, which tools are allowed) between devices. It needs removal tracking so a removed connector does not come back. Key-based connectors already work on a second device once the vault is there and the connector is added.
+- A button for remember/forget in the web app (the API and Telegram commands exist).
+- Changing the passphrase.
+
+## Tests
+`test/unit/vault-sync.test.ts`: remember/forget/stranger, no sealer, stale sealed key, two-device sync both ways, the server never being sent the passphrase, key or any secret, conflict, separate vaults, old files without `rev`, and the real DPAPI round trip on Windows.
