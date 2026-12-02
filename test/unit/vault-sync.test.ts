@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { createSecretVault } from "../../src/secrets/vault.ts";
 import { serverKeySealer, windowsSealer, type Sealer } from "../../src/secrets/seal.ts";
-import { reconcileVault, syncVault, type VaultTransport } from "../../src/cli/sync.ts";
+import { syncVault, type VaultTransport } from "../../src/cli/sync.ts";
 
 const PASS = "correct horse battery staple";
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "impex-vault-"));
@@ -175,16 +175,51 @@ test("two vaults made separately are never overwritten by a sync", () => {
   assert.equal(JSON.parse(srv.stored!).salt, JSON.parse(fs.readFileSync(path.join(dirA, "vault.json"), "utf8")).salt);
 });
 
-test("reconcileVault decides by salt, then by how many saves each side has", () => {
-  const f = (o: Record<string, unknown> = {}) => ({ version: 1 as const, salt: "s", nonce: "n", tag: "t", ciphertext: "c", rev: 1, ...o });
-  assert.equal(reconcileVault(undefined, undefined), "same");
-  assert.equal(reconcileVault(f(), undefined), "push");
-  assert.equal(reconcileVault(undefined, f()), "pull");
-  assert.equal(reconcileVault(f({ salt: "x" }), f()), "different-vault");
-  assert.equal(reconcileVault(f({ rev: 3 }), f({ rev: 2 })), "push");
-  assert.equal(reconcileVault(f({ rev: 2 }), f({ rev: 3 })), "pull");
-  assert.equal(reconcileVault(f(), f()), "same");
-  assert.equal(reconcileVault(f({ ciphertext: "d" }), f()), "conflict");
+test("regression 2026-12-02: a new secret on this device is never replaced by the server's copy, whatever the save counts say", () => {
+  const srv = server();
+  const dir = tmp();
+  const file = path.join(dir, "vault.json");
+  const v = createSecretVault(file);
+  v.create(PASS);
+  v.put("account.google", "g");
+  assert.equal(syncVault(dir, srv.transport), "pushed"); // the server and this device agree on revision 2
+  // Something rewrote the file without a save count (older code), then the new sign-in was saved: the local count is now
+  // lower than the server's although the local file is the newer one.
+  const stale = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
+  delete stale.rev;
+  fs.writeFileSync(file, JSON.stringify(stale));
+  const fresh = createSecretVault(file);
+  fresh.unlock(PASS);
+  fresh.put("gmail.account.saunders", "signed-in");
+  assert.equal(syncVault(dir, srv.transport), "pushed", "the server's copy did not change, so this device's newer file goes up");
+  const onServer = path.join(tmp(), "vault.json");
+  fs.writeFileSync(onServer, srv.stored!);
+  const check = createSecretVault(onServer);
+  check.unlock(PASS);
+  assert.equal(check.get("gmail.account.saunders"), "signed-in");
+});
+
+test("sync by the version both sides last agreed on: pull only an unchanged device, push only over an unchanged server", () => {
+  const srv = server();
+  const [dirA, dirB] = [tmp(), tmp()];
+  const a = createSecretVault(path.join(dirA, "vault.json"));
+  a.create(PASS);
+  assert.equal(syncVault(dirA, srv.transport), "pushed");
+  assert.equal(syncVault(dirB, srv.transport), "pulled");
+  assert.equal(syncVault(dirA, srv.transport), "same");
+  a.put("one", "1");
+  assert.equal(syncVault(dirB, srv.transport), "same", "nothing new on the server yet");
+  assert.equal(syncVault(dirA, srv.transport), "pushed");
+  assert.equal(syncVault(dirB, srv.transport), "pulled");
+  // A device whose file went backwards (an old copy put back) but the server did not change: it is the device's change.
+  // Both sides changed: nothing is dropped, one of them is kept aside.
+  const b = createSecretVault(path.join(dirB, "vault.json"));
+  b.unlock(PASS);
+  b.put("two", "2");
+  a.put("three", "3");
+  assert.equal(syncVault(dirA, srv.transport), "pushed");
+  assert.equal(syncVault(dirB, srv.transport, () => 7), "conflict-resolved");
+  assert.equal(fs.readdirSync(dirB).filter((n) => n.startsWith("vault.json.conflict-")).length, 1);
 });
 
 test("a vault file from before syncing existed (no revision) still syncs", () => {
