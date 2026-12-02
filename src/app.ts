@@ -78,6 +78,7 @@ import { SELF_DESCRIPTION, SELF_GRANTED, SELF_GROUP, selfTools, type Restarter, 
 import { createGmailClient, type GmailClient } from "./email/gmail.ts";
 import { emailTools } from "./email/tools.ts";
 import { createMailAccounts, startAccountSignIn, type MailAccounts } from "./email/accounts.ts";
+import { createSentLedger } from "./email/sent-ledger.ts";
 import { emailAccountTools } from "./email/account-tools.ts";
 import { createInbox, type Inbox } from "./notify/inbox.ts";
 import { createNotifier, type Notifier } from "./notify/notifier.ts";
@@ -657,7 +658,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   );
   function googleTools(client: GmailClient, access = { gmail: true, driveRead: true, driveFile: true, calendar: true }) {
     // Everyone IMPEX emails becomes a contact, with the last contact recorded (ADR-0077).
-    const mail = access.gmail ? emailTools(mailAccounts, config.email.address ? { selfAddress: config.email.address } : {}).map((t) => t.name !== "email_send" ? t : {
+    // Sent emails are remembered (hashes only) so no later task, retry or restart sends the same one again (audit P8).
+    const ledger = createSentLedger(path.join(config.dataDir, "email-sent.json"), now);
+    const mail = access.gmail ? emailTools(mailAccounts, { ledger, ...(config.email.address ? { selfAddress: config.email.address } : {}) }).map((t) => t.name !== "email_send" ? t : {
       ...t,
       run: async (i: { to: string; cc?: string; subject: string }, ctx: Parameters<typeof t.run>[1]) => {
         const out = await t.run(i, ctx);

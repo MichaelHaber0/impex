@@ -450,6 +450,8 @@ export function createSalesEngine(d: SalesDeps) {
         d.log("sales_answer_failed", { detail: (e instanceof Error ? e.message : String(e)).slice(0, 200) });
         lead.status = "handed_off";
         lead.note = "IMPEX's answer could not be confirmed as sent";
+        // Saved before telling Michael: a failed notice must not lose the hand-off (it is retried by the weekly report).
+        saveSales(d.file, st);
         await d.notify(
           `${lead.company} (${lead.email}) asked: ${t.summary || full.subject}\nIMPEX tried to answer but the send failed or was not confirmed, so it may or may not have gone out; check the ${me} SENT folder. IMPEX won't reply to them again; it's yours.`,
           "Saunders: question needs you",

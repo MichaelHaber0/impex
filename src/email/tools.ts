@@ -5,6 +5,8 @@ import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
 import { createMailAccounts, type MailAccount, type MailAccounts } from "./accounts.ts";
 import type { GmailClient, OutgoingMail } from "./gmail.ts";
+import { DUPLICATE_WINDOW_MS, mailKey, UNCLEAR_FOR_MS, type SentLedger } from "./sent-ledger.ts";
+import { currentTaskOrigin } from "../brain/initiative.ts";
 
 const accountArg = z.string().min(1).max(200).optional()
   .describe("Which Gmail account: its label (e.g. personal, saunders) or address. Optional with one account; email_accounts lists them.");
@@ -20,10 +22,24 @@ const outgoing = z.object({
 
 type Outgoing = z.infer<typeof outgoing>;
 
+const sendInput = outgoing.extend({
+  resend: z.boolean().optional().describe("Only when Michael's own message asks to send this same email again: an identical email sent in the last 7 days is otherwise refused."),
+}).strict();
+type SendInput = z.infer<typeof sendInput>;
+
+/** Michael's own message in this task asks for the same email again (read by code, not by the model). */
+const AGAIN = /\b(?:again|resend|re-send|one more time|another copy|send it twice)\b/i;
+function askedAgain(): boolean {
+  const origin = currentTaskOrigin();
+  if (!origin) return true; // not inside a task: Michael's own panel or a script
+  return !origin.unattended && AGAIN.test(origin.said[0] ?? "");
+}
+
 const isAccounts = (s: GmailClient | MailAccounts): s is MailAccounts => typeof (s as MailAccounts).resolve === "function";
 
 /** `selfAddress`: IMPEX's own address when set explicitly (IMPEX_EMAIL_ADDRESS); +impex addresses are always refused. */
-export function emailTools(source: GmailClient | MailAccounts, opts: { selfAddress?: string } = {}): Tool<any>[] {
+/** `ledger`: remembers sent emails so the same one is not sent twice by another task or after a restart (audit P8). */
+export function emailTools(source: GmailClient | MailAccounts, opts: { selfAddress?: string; ledger?: SentLedger } = {}): Tool<any>[] {
   const accounts = isAccounts(source) ? source : createMailAccounts({ primary: () => source });
   const self = opts.selfAddress?.toLowerCase();
   const tag = (a: MailAccount) => `Account: ${accounts.describe(a)}`;
@@ -99,15 +115,46 @@ export function emailTools(source: GmailClient | MailAccounts, opts: { selfAddre
     },
   };
 
-  const emailSend: Tool<Outgoing> = {
+  const emailSend: Tool<SendInput> = {
     name: "email_send",
-    description: "Send an email from one of Michael's Gmail accounts. Michael is always asked to approve first. Use replyTo to answer a message in its thread (it goes from the account that received it).",
+    description: "Send an email from one of Michael's Gmail accounts. Michael is always asked to approve first. Use replyTo to answer a message in its thread (it goes from the account that received it). The same email is never sent twice.",
     risk: "consequential",
     noReplay: true,
-    input: outgoing,
-    async run(input, ctx) {
+    input: sendInput,
+    async run({ resend, ...input }, ctx) {
       const { account, from, mail } = await compose(input, ctx.signal);
-      const s = await account.client.send(mail, ctx.signal);
+      const ledger = opts.ledger;
+      const key = mailKey({ from, to: input.to, ...(input.cc ? { cc: input.cc } : {}), subject: input.subject, body: input.body, ...(mail.replyTo ? { thread: mail.replyTo.threadId } : {}) });
+      let prior = ledger?.get(key);
+      if (prior && ctx.now() - Date.parse(prior.at) >= DUPLICATE_WINDOW_MS) prior = undefined;
+      if (ledger && prior?.state === "sending") {
+        // An earlier identical send whose outcome was never recorded: the SENT folder decides (as for the Saunders outreach).
+        const first = (input.to.toLowerCase().match(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/) ?? [""])[0];
+        const since = Math.floor(Date.parse(prior.at) / 1000) - 120;
+        const found = await account.client.listIds(`in:sent to:${first} after:${since} subject:"${input.subject.replace(/["\\]/g, "").slice(0, 100)}"`, 1, ctx.signal);
+        if (found.length) {
+          ledger.sent(key, found[0]!);
+          prior = { ...prior, state: "sent", id: found[0]! };
+        } else if (ctx.now() - Date.parse(prior.at) >= UNCLEAR_FOR_MS) {
+          ledger.drop(key);
+          prior = undefined;
+        } else {
+          throw new Error(`Not sent: an identical email was being sent at ${prior.at} and its outcome is not confirmed yet. Check the SENT folder (email_search with in:sent) in a few minutes before sending anything.`);
+        }
+      }
+      if (prior?.state === "sent" && !(resend && askedAgain())) {
+        throw new Error(`Not sent: this exact email (same account, recipients, subject and text) already went out at ${prior.at}${prior.id ? ` (message id ${accounts.showId(account, prior.id)})` : ""}. Sending it again would duplicate it; tell Michael it was already sent. Only if his own message asks to send it again, use resend: true.`);
+      }
+      ledger?.begin(key);
+      let s: Awaited<ReturnType<GmailClient["send"]>>;
+      try {
+        s = await account.client.send(mail, ctx.signal);
+      } catch (e) {
+        // Refused by Gmail (HTTP 4xx): nothing went out. Anything else may have gone out: the "sending" mark stays.
+        if (/failed: HTTP 4\d\d\b/.test(e instanceof Error ? e.message : String(e))) ledger?.drop(key);
+        throw e;
+      }
+      ledger?.sent(key, s.id);
       // Gmail accepting a message is not the recipient getting it (audit P28): say "sent", never "delivered" or "received".
       return `Sent from ${account.label} <${from}>: Gmail accepted the email to ${input.to}, subject "${input.subject}" (message id ${accounts.showId(account, s.id)}). Delivery to their inbox is not confirmed; a bounce would arrive later in that account's inbox.`;
     },

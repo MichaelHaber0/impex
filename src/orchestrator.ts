@@ -357,6 +357,12 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(h.signal ? { signal: h.signal } : {}),
           ...(h.onlyProvider ? { onlyProvider: h.onlyProvider } : {}),
           ...(h.onStep ? { onStep: h.onStep } : {}),
+          // Saved as it goes (audit P7): a restart in the middle leaves what already ran in the conversation.
+          onCheckpoint: (partial) => {
+            if (!opts.onSessionUpdated) return;
+            const at = new Date().toISOString();
+            opts.onSessionUpdated({ ...session, messages: [...session.messages, ...partial.map((m) => (m.at ? m : { ...m, at }))] });
+          },
           ...(h.onPlan ? { onPlan: h.onPlan } : {}),
           ...(h.approve ? { approve: h.approve } : {}),
           ...(h.onWait ? { onWait: h.onWait } : {}),
@@ -372,8 +378,9 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           : clearOldResults([...session.messages, { role: "user", text, continuation: false }]).slice(0, -1),
         text,
       )).catch((e: unknown) => {
-        if (e instanceof ModelError && e.completed?.length) {
-          session.messages.push(...e.completed); // keep what already happened
+        const completed = e instanceof Error ? (e as Error & { completed?: ChatMessage[] }).completed : undefined;
+        if (completed?.length) {
+          session.messages.push(...completed); // keep what already happened
           save();
         }
         throw e;

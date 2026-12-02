@@ -156,12 +156,12 @@ test("completed actions stay in the session when a later step fails", async () =
 test("the reply carries the task's plan", async () => {
   const { app } = testApp({
     gemini: [
-      { reply: "", stopReason: "tool_use", toolCalls: [{ id: "p1", name: "update_plan", input: { goal: "G", steps: [{ title: "A", status: "done", note: "ok" }] } }] },
+      { reply: "", stopReason: "tool_use", toolCalls: [{ id: "p1", name: "update_plan", input: { goal: "G", steps: [{ title: "A", status: "in_progress" }] } }] },
       { reply: "done" },
     ],
   });
   const r = await app.orchestrator.handle(app.orchestrator.createSession(), "x");
-  assert.deepEqual(r.plan, { goal: "G", steps: [{ title: "A", status: "done", note: "ok" }] });
+  assert.deepEqual(r.plan, { goal: "G", steps: [{ title: "A", status: "in_progress" }] });
   const r2 = await testApp({ gemini: [{ reply: "hi" }] }).app.orchestrator.handle(app.orchestrator.createSession(), "y");
   assert.equal(r2.plan, undefined);
 });

@@ -161,3 +161,25 @@ test("timers that fire together are run one after the other (the caller's chain)
   assert.equal(g.count("a@alpha.com"), 1, results.join(", "));
   assert.deepEqual(results.slice(1), ["nothing to send", "nothing to send"]);
 });
+
+test("an answer whose send fails is handed to Michael and saved even when the notice fails too (audit P9)", async () => {
+  const f = file();
+  const st = emptyState(THU_10AM);
+  st.leads.push(lead("q@qq.com", { status: "sent", sentAt: new Date(THU_10AM - DAY).toISOString(), threadId: "tq" }));
+  saveSales(f, st);
+  const g = world();
+  g.inbox.push({ id: "1", threadId: "tq", from: "q@qq.com", subject: "Re: x", text: "How many sets in a case?" });
+  g.send = async () => { g.sends++; throw new Error("Gmail send request failed: socket hang up"); };
+  const answer = '{"items":[{"kind":"question","summary":"case size","answer":"Hi, each case of our bamboo 6-piece sheet sets holds 12 sets, at $180 a case ($15 a set). You can order online at saunderswholesale.com/products."}]}';
+  const engine = createSalesEngine({
+    file: f, gmail: g as any, address: "123 Main St, Elizabeth, NJ 07201", maxPerDay: 25, waitingFor: [], now: () => THU_10AM, rand: () => 0.9, log: () => {}, // eslint-disable-line @typescript-eslint/no-explicit-any
+    complete: async () => answer, notify: async () => { throw new Error("push service down"); }, fetch: (async () => new Response("")) as typeof fetch, sleep: async () => {},
+  });
+  await assert.rejects(engine.checkReplies(), /push service down/);
+  const saved = loadSales(f, THU_10AM).leads[0]!;
+  assert.equal(saved.status, "handed_off");
+  assert.match(saved.note ?? "", /could not be confirmed/);
+  // The next run does not answer again.
+  await tick(f, g, THU_10AM, async () => answer).checkReplies();
+  assert.equal(g.sends, 1);
+});

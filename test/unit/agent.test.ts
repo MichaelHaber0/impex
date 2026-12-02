@@ -343,17 +343,17 @@ const planTurn = (id: string, steps: unknown[], extra: ReturnType<typeof call>[]
 test("update_plan is handled by the loop: not a tool step, fires onPlan, result is the rendered plan", async () => {
   const plans: unknown[] = [];
   const { opts, anthropic, steps } = setup({
-    anthropic: [planTurn("p1", [planStep("Look up x", "done", "result for x")]), { reply: "x is result" }],
+    anthropic: [planTurn("p1", [planStep("Report x", "done", "result for x")]), { reply: "x is result" }],
   }, { onPlan: (p) => plans.push(p) });
   const r = await runTask(opts, history, "find x");
   assert.equal(r.text, "x is result");
   assert.deepEqual(steps, []);
   assert.equal(r.record.steps.length, 0);
   assert.equal(plans.length, 1);
-  assert.deepEqual(r.record.plan, { steps: [{ title: "Look up x", status: "done", note: "result for x" }] });
+  assert.deepEqual(r.record.plan, { steps: [{ title: "Report x", status: "done", note: "result for x" }] });
   const toolMsg = anthropic.calls[1]?.messages.at(-1);
   assert.equal(toolMsg?.role, "tool");
-  assert.match(toolMsg?.text ?? "", /1\. \[done\] Look up x/);
+  assert.match(toolMsg?.text ?? "", /1\. \[done\] Report x/);
   assert.equal(toolMsg?.isError, undefined);
   assert.equal(r.record.nudged, undefined);
 });
@@ -424,7 +424,7 @@ test("no nudge when no model call is left: the answer stands with a 'plan not fi
 test("a step-limit stop lists the open plan steps so 'continue' can resume", async () => {
   const loop: FakeStep = { reply: "", stopReason: "tool_use", toolCalls: [call("t", "lookup", { q: "again" })] };
   const { opts } = setup({
-    anthropic: [planTurn("p1", [planStep("Search the web", "done", "3 hits"), planStep("Read the top result", "in_progress"), planStep("Summarize", "pending")]), loop, loop, loop, loop, loop],
+    anthropic: [loop, planTurn("p1", [planStep("Search the web", "done", "3 hits"), planStep("Read the top result", "in_progress"), planStep("Summarize", "pending")]), loop, loop, loop, loop, loop],
   }, { limits: { maxSteps: 2, maxTimeMs: 10_000, maxCostUsd: 1 } });
   const r = await runTask(opts, history, "research x");
   assert.equal(r.record.status, "limit");
@@ -666,4 +666,21 @@ test("a limit reached while checking a claimed action says so, not 'checking my 
   assert.equal(r.record.status, "limit");
   assert.match(r.text, /while checking my answer\./);
   assert.doesNotMatch(r.text, /checking my plan/);
+});
+
+test("done means verified in the loop: a step marked done with no tool run since it opened is refused (audit P4)", async () => {
+  const { opts, anthropic } = setup({
+    anthropic: [
+      planTurn("p1", [planStep("Email the supplier", "in_progress")]),
+      planTurn("p2", [planStep("Email the supplier", "done", "emailed them")]),
+      { reply: "", stopReason: "tool_use", toolCalls: [call("t1", "lookup", { q: "supplier" })] },
+      planTurn("p3", [planStep("Email the supplier", "failed", "no send tool")]),
+      { reply: "I could not email the supplier." },
+    ],
+  });
+  const r = await runTask(opts, history, "email the supplier");
+  const refusal = anthropic.calls[2]?.messages.at(-1);
+  assert.equal(refusal?.isError, true);
+  assert.match(refusal?.text ?? "", /cannot be marked done/);
+  assert.equal(r.record.plan?.steps[0]?.status, "failed");
 });

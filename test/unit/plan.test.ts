@@ -84,3 +84,23 @@ test("isAck accepts a bare OK only", () => {
   for (const t of ["OK", "ok", " OK. ", "Ok!"]) assert.equal(isAck(t), true, t);
   for (const t of ["OK, here is more", "", "Done"]) assert.equal(isAck(t), false, t);
 });
+
+test("done means verified: a step that was open cannot be marked done without a successful tool step since it opened (audit P4)", () => {
+  const open = applyPlanUpdate(undefined, { steps: [step("Send the email", "in_progress"), step("Summarize for Michael", "pending")] });
+  assert.ok(open.ok);
+  const openedAt = new Map([["send the email", 2], ["summarize for michael", 2]]);
+  const claimed = { steps: [step("Send the email", "done", "sent"), step("Summarize for Michael", "pending")] };
+  const refused = applyPlanUpdate(open.plan, claimed, { okSteps: 2, openedAt });
+  assert.equal(refused.ok, false);
+  assert.match(!refused.ok ? refused.error : "", /Step 1 cannot be marked done/);
+  assert.ok(applyPlanUpdate(open.plan, claimed, { okSteps: 3, openedAt }).ok, "a tool step since it opened backs it");
+  // The answer itself is the evidence of a summary step; skipped/failed need only a reason.
+  assert.ok(applyPlanUpdate(open.plan, { steps: [step("Send the email", "failed", "Gmail refused"), step("Summarize for Michael", "done", "in my reply")] }, { okSteps: 2, openedAt }).ok);
+});
+
+test("a step first written as done needs at least one successful tool step in the task", () => {
+  const plan = { steps: [step("Find 10 companies", "done", "10 found")] };
+  assert.equal(applyPlanUpdate(undefined, plan, { okSteps: 0, openedAt: new Map() }).ok, false);
+  assert.ok(applyPlanUpdate(undefined, plan, { okSteps: 1, openedAt: new Map() }).ok);
+  assert.ok(applyPlanUpdate(undefined, plan).ok, "replaying a saved plan (no evidence given) is not re-judged");
+});

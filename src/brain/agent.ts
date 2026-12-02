@@ -10,7 +10,7 @@ import type { Router } from "../models/router.ts";
 import type { ChatMessage, ImagePart, ModelResponse, ProviderId, StopReason, TokenCounts, ToolCall, ToolSpec } from "../models/types.ts";
 import type { Logger } from "../shared/logger.ts";
 import { isPlainObject, type Risk, type ToolGroup, type ToolRegistry, type ToolResult } from "../tools/registry.ts";
-import { PLAN_TOOL, applyPlanUpdate, planFromObjective, type Plan } from "./plan.ts";
+import { OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, planFromObjective, type Plan } from "./plan.ts";
 import { checkCompletion, contradictsCalculator, describeOpen, isAck, missingActionEvidence, nudgeText, unsupportedCitations } from "./verifier.ts";
 import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, deepCodeGate, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFIED, uiGate } from "./code-modes.ts";
 import { lastTaskStart } from "./compact.ts";
@@ -95,6 +95,12 @@ export interface TaskOptions {
   autonomy?: Autonomy; // Michael's setting: ask (default) | auto | full
   approve?: (req: ApprovalRequest) => Promise<boolean>; // the interface asks Michael
   onStep?: (step: StepRecord) => void;
+  /**
+   * The task so far, as it would be appended to the session (audit P7): after every tool turn, and before every action that
+   * must not run twice, with that action recorded as attempted and its outcome unknown. A restart then finds in the
+   * conversation what already ran, and "continue" does not do it again.
+   */
+  onCheckpoint?: (messages: ChatMessage[]) => void;
   onPlan?: (plan: Plan) => void; // after each accepted update_plan
   onWait?: (provider: ProviderId, ms: number) => void;
   /** Called with every finished task record (done, limit, failed or cancelled). */
@@ -234,6 +240,8 @@ export const HANDBACK_NUDGE =
   "[IMPEX verifier - automatic check, not a message from Michael] Your answer asks Michael to run or confirm a step you can do yourself with your tools. " +
   "His standing rule: IMPEX decides and does it, no asking. Do it now with your tools and report the result. " +
   "Hand a step back only when it needs something only he has (a password, a sign-in, a code, a payment) or no tool can do it: once, saying exactly what is needed.";
+/** What a restart finds for an action that was running when IMPEX stopped: it may or may not have happened. */
+export const OUTCOME_UNKNOWN = "Outcome unknown: IMPEX stopped (a restart or a crash) while this action was running. It may or may not have happened. Check the external state before doing it again.";
 const CUT_OFF = "[IMPEX - automatic note, not a message from Michael] Your reply was cut off at the length limit. Continue exactly where you stopped; if you were writing a tool call, send it again with shorter input.";
 const MAX_CUT_OFFS = 2; // continuations asked for after a reply hit max_tokens
 const FINAL_REPORT =
@@ -385,6 +393,16 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
     }
   };
 
+  const checkpoint = (inFlight?: ToolCall) => {
+    if (!opts.onCheckpoint) return;
+    try {
+      const so = inFlight ? [...newMessages, { role: "tool" as const, text: OUTCOME_UNKNOWN, toolCallId: inFlight.id, isError: true, actionAttempted: true }] : newMessages;
+      opts.onCheckpoint(withoutPictures(pairUp(so)));
+    } catch (e) {
+      opts.logger.warn("checkpoint_failed", { taskId: record.id, detail: e instanceof Error ? e.message.slice(0, 200) : String(e).slice(0, 200) });
+    }
+  };
+
   let last: ModelResponse | undefined;
   // Time spent waiting for a model's allowance is not the task's own time: a rate limit must not end a task (ADR-0028).
   let waitedMs = 0;
@@ -418,6 +436,14 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
     : record.costUsd >= opts.limits.maxCostUsd ? `cost limit ($${opts.limits.maxCostUsd.toFixed(2)})`
     : undefined;
   const continuedTask = opts.continues ? history.slice(Math.max(0, lastTaskStart(history))) : [];
+  // "Done" means verified (audit P4): successful tool steps so far, and that count when each plan step first opened.
+  let okSteps = continuedTask.reduce((n, m) => n + (m.toolCalls ?? []).filter((c) => c.name !== PLAN_TOOL.name && c.name !== LOAD_TOOLS
+    && continuedTask.some((r) => r.role === "tool" && r.toolCallId === c.id && !r.isError)).length, 0);
+  const openedAt = new Map<string, number>();
+  const noteOpened = (p: Plan | undefined, at: number) => {
+    for (const s of p?.steps ?? []) if (OPEN_STATUSES.has(s.status) && !openedAt.has(s.title.toLowerCase())) openedAt.set(s.title.toLowerCase(), at);
+  };
+  noteOpened(plan, 0);
   let tainted = continuedTask.some((m) => m.role === "tool" && m.untrusted === true);
   if (tainted) record.tainted = true;
   const knownUrls = new Set(urlsIn(objective)); // safe to fetch even when tainted
@@ -582,6 +608,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
       const result = await opts.tools.execute(call, toolCtx);
       const step: StepRecord = { tool: call.name, input: call.input, ok: !result.isError, output: result.text.slice(0, 500), latencyMs: now() - t0 };
       addStep(step);
+      if (step.ok) okSteps += 1;
       opts.onStep?.(step);
       opts.logger.info("tool_call", { tool: call.name, ok: step.ok, latencyMs: step.latencyMs });
       newMessages.push(
@@ -768,9 +795,10 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         }
         if (call.name === PLAN_TOOL.name) {
           // Bookkeeping inside the task: no governor, not a tool step.
-          const u = applyPlanUpdate(plan, call.input);
+          const u = applyPlanUpdate(plan, call.input, { okSteps, openedAt });
           if (u.ok) {
             plan = u.plan;
+            noteOpened(plan, okSteps);
             record.plan = plan;
             opts.onPlan?.(plan);
             sincePlan = 0;
@@ -837,11 +865,13 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
             if (!approved) result = { text: "Michael declined this action. Do not retry it; ask what he wants instead.", isError: true };
             else if (opts.tools.get(call.name) !== tool) result = { text: "This tool changed while approval was pending. Reload its group and request approval for the current action.", isError: true };
             else {
+              if (tool.noReplay) checkpoint(call);
               ran = true;
               result = await opts.tools.execute(call, toolCtx);
             }
           }
         } else {
+          if (tool?.noReplay && !started) checkpoint(call);
           ran = true;
           result = await (started ?? opts.tools.execute(call, toolCtx));
         }
@@ -872,6 +902,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
           sources.add(url.href);
           sourceExcerpts.set(url.href, JSON.stringify({ ...step.source, excerpt: result.text.slice(0, 2400) }));
         }
+        if (step.ok && !priorAttempt) okSteps += 1;
         if (step.ok && !priorAttempt) actionReceipts.push({ tool: call.name, input: valid.ok ? valid.input : call.input });
         if (step.ok && result.artifact) artifacts.set(result.artifact.path, result.artifact.name);
         addStep(step);
@@ -910,6 +941,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         opts.onStep?.(step);
         newMessages.push({ role: "tool", text: result.text, toolCallId: call.id, untrusted: Boolean(untrusted), ...(result.isError ? { isError: true } : {}), ...(ran && tool?.noReplay ? { actionAttempted: true } : {}), ...(result.images?.length ? { images: result.images } : {}) });
       }
+      checkpoint();
       // Progress guard: a run of calls that changes nothing, learns little and never updates the plan is going in
       // circles. At least half the window bringing new information counts as progress (B-09).
       if (window >= CHECK_EVERY) {
@@ -955,7 +987,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
     finish(cancelled ? "cancelled" : "failed", e instanceof Error ? e.message : String(e));
     const err = cancelled && !(e instanceof ModelError && e.kind === "CANCELLED") ? new ModelError("CANCELLED", "Cancelled.") : e;
     // Actions that already ran must stay in history, or the model may plan to repeat them.
-    if (record.steps.length > 0 && err instanceof ModelError) err.completed = withoutPictures(pairUp(newMessages));
+    if (record.steps.length > 0 && err instanceof Error) (err as Error & { completed?: ChatMessage[] }).completed = withoutPictures(pairUp(newMessages));
     throw err;
   }
 }

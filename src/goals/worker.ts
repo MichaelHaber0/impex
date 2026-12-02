@@ -34,12 +34,16 @@ export interface Outcome {
 }
 
 /** Read the last GOAL: line. Without one: an unfinished task continues, a finished one with its plan complete is done. */
-export function parseOutcome(reply: Pick<Reply, "text" | "status" | "plan">): Outcome {
+export function parseOutcome(reply: Pick<Reply, "text" | "status" | "plan"> & { steps?: Reply["steps"] }): Outcome {
   const marks = [...reply.text.matchAll(MARK)];
   const last = marks.at(-1);
   const report = reply.text.replace(MARK, "").trim();
   if (last) {
-    const state = last[1]!.toLowerCase() as Outcome["state"];
+    let state = last[1]!.toLowerCase() as Outcome["state"];
+    // "Done" is the model's word; it counts only when the session itself finished and a tool step succeeded (audit P4).
+    // A session that stopped at a limit, or did nothing, keeps the goal going.
+    const verified = reply.status === "done" && (reply.steps === undefined || reply.steps.some((s) => s.ok && !s.denied));
+    if (state === "done" && !verified) state = "continue";
     const needs = last[2]?.trim().replace(/^[<"']+|[>"']+$/g, "");
     return { state, report, ...(state === "blocked" ? { needs: needs || "It did not say what it needs; open the goal's conversation." } : {}) };
   }

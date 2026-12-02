@@ -46,10 +46,20 @@ test("a goal session's last GOAL line decides what happens next", () => {
   assert.equal(parseOutcome({ text: "All sorted.", status: "done", plan: plan("done") }).state, "done");
   assert.equal(parseOutcome({ text: "All sorted.", status: "done", plan: plan("pending") }).state, "continue");
   assert.equal(parseOutcome({ text: "Some words.", status: "done" }).state, "continue");
+  // "GOAL: done" is only the model's word (audit P4): a session that hit a limit or ran no successful tool keeps going.
+  const ran = [{ tool: "calculate", input: {}, ok: true, output: "", latencyMs: 0 }];
+  assert.equal(parseOutcome({ text: "GOAL: done", status: "limit", steps: ran }).state, "continue");
+  assert.equal(parseOutcome({ text: "GOAL: done", status: "done", steps: [] }).state, "continue");
+  assert.equal(parseOutcome({ text: "GOAL: done", status: "done", steps: [{ ...ran[0]!, ok: false }] }).state, "continue");
+  assert.equal(parseOutcome({ text: "GOAL: done", status: "done", steps: ran }).state, "done");
 });
 
 test("a goal is worked on in sessions: notes carry over, and Michael is told when it is done", async () => {
-  const { app, gemini } = testApp({ gemini: [{ reply: "Listed the files. Next: sort them.\nGOAL: continue" }, { reply: "Sorted all 40 files into folders.\nGOAL: done" }] });
+  const { app, gemini } = testApp({ gemini: [
+    { reply: "Listed the files. Next: sort them.\nGOAL: continue" },
+    toolCall("c1", "calculate", { expression: "38+2" }),
+    { reply: "Sorted all 40 files into folders.\nGOAL: done" },
+  ] });
   const sent: string[] = [];
   app.notifier.addChannel({ name: "telegram", priority: 10, kind: "push", send: async (text, { title }) => void sent.push(`${title}|${text}`) });
   const goal = app.goals.add({ title: "Tax folder", objective: "Sort the 2025 tax documents", maxRounds: 5 });
@@ -65,7 +75,7 @@ test("a goal is worked on in sessions: notes carry over, and Michael is told whe
   assert.deepEqual(sent, ["Goal finished: Tax folder|Sorted all 40 files into folders."]);
   const inbox = app.inbox.after(0);
   assert.equal(inbox[0]?.session, g.sessionId); // Michael can open the goal's conversation from the message
-  assert.equal(app.sessions.load(g.sessionId!)?.messages.length, 4); // both sessions are one conversation
+  assert.equal(app.sessions.load(g.sessionId!)?.messages.length, 6); // both sessions are one conversation
 });
 
 test("a blocked goal says what it needs; one that runs out of sessions pauses and says so", async () => {
@@ -117,7 +127,7 @@ test("background work asks for approval through whatever can ask; a goal cancell
 });
 
 test("the goal worker runs due goals until it is told to stop", async () => {
-  const { app } = testApp({ gemini: [{ reply: "Done already.\nGOAL: done" }] });
+  const { app } = testApp({ gemini: [toolCall("1", "calculate", { expression: "1+1" }), { reply: "Done.\nGOAL: done" }] });
   const goal = app.goals.add({ title: "Z", objective: "Something quick but long-lived", maxRounds: 2 });
   const ac = new AbortController();
   const worker = runGoals(app, { signal: ac.signal, everyMs: 5, sleep: async () => { if (app.goals.get(goal.id)?.status === "done") ac.abort(); } });
