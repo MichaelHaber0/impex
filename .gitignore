@@ -25,3 +25,6 @@ test/fixtures/alexa/
 
 # Third-party checkouts (have their own git repos)
 IMPEX Animation Tools/
+
+# Local test output
+test/*.log
