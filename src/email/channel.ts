@@ -58,7 +58,9 @@ export function senderAddress(from: string): string {
 }
 
 export function isAuthentic(mail: Mail): boolean {
-  if (mail.labels.includes("SENT")) return true; // the account sent it itself
+  // IMPEX's own mail is never Michael's command (bug B-14), however it got to IMPEX's address.
+  if (mail.fromImpex) return false;
+  if (mail.labels.includes("SENT")) return true; // the account sent it itself (Michael, not IMPEX: see above)
   const ar = mail.authResults ?? "";
   return /^\s*mx\.google\.com\b/i.test(ar) && /\bdmarc=pass\b/i.test(ar);
 }
@@ -73,10 +75,23 @@ export function stripQuoted(text: string): string {
   return (cut >= 0 ? lines.slice(0, cut) : lines).filter((l) => !/^\s*>/.test(l)).join("\n").trim();
 }
 
+/** An answer whose send failed: kept and sent again on the next polls (bug B-14), never silently dropped. */
+interface Unsent {
+  to: string;
+  subject: string;
+  body: string;
+  replyTo: { threadId: string; messageId?: string; references?: string };
+  mailId: string;
+  tries: number;
+}
+
+const MAX_SEND_TRIES = 5;
+
 interface State {
   threads: Record<string, string>; // Gmail thread id -> session id
   processed: string[]; // message ids already handled (answered, used as an approval, or ignored)
   since?: number; // start of the last poll that left nothing waiting (ms)
+  outbox?: Unsent[];
 }
 
 function loadState(file: string, warn: (detail: string) => void): State {
@@ -84,7 +99,10 @@ function loadState(file: string, warn: (detail: string) => void): State {
   try {
     const s = JSON.parse(fs.readFileSync(file, "utf8")) as Partial<State>;
     if (s && typeof s.threads === "object" && Array.isArray(s.processed)) {
-      return { threads: { ...s.threads }, processed: s.processed.filter((x) => typeof x === "string"), ...(typeof s.since === "number" ? { since: s.since } : {}) };
+      return {
+        threads: { ...s.threads }, processed: s.processed.filter((x) => typeof x === "string"), ...(typeof s.since === "number" ? { since: s.since } : {}),
+        ...(Array.isArray(s.outbox) ? { outbox: s.outbox } : {}),
+      };
     }
   } catch {
     // fall through
@@ -217,12 +235,44 @@ export function createEmailChannel(app: App, opts: EmailChannelOptions): EmailCh
     } catch (e) {
       reply = app.logger.redact(formatError(e));
     }
-    await send(sender, reSubject(mail), reply, mail);
-    await opts.gmail.markRead(mail.id, opts.signal);
+    const unsent: Unsent = {
+      to: sender, subject: reSubject(mail), body: reply, mailId: mail.id, tries: 0,
+      replyTo: { threadId: mail.threadId, ...(mail.messageId ? { messageId: mail.messageId } : {}), ...(mail.references ? { references: mail.references } : {}) },
+    };
+    await deliver(unsent);
+  }
+
+  /** Sends an answer; a failure keeps it in the saved outbox for the next polls instead of losing it. */
+  async function deliver(u: Unsent): Promise<boolean> {
+    try {
+      await opts.gmail.send({ from: `IMPEX <${opts.account}>`, replyToAddress: opts.address, to: u.to, subject: u.subject, body: u.body, replyTo: u.replyTo }, opts.signal);
+    } catch (e) {
+      u.tries += 1;
+      app.logger.warn("email_reply_failed", { tries: u.tries, detail: why(e) });
+      const outbox = (state.outbox ??= []);
+      if (!outbox.includes(u)) outbox.push(u);
+      if (u.tries >= MAX_SEND_TRIES) {
+        // Gmail keeps refusing: the answer goes to the app's inbox so Michael still sees it.
+        state.outbox = outbox.filter((x) => x !== u);
+        app.inbox.add({ kind: "message", title: `Email reply not sent: ${u.subject}`.slice(0, 120), text: `I could not email this answer after ${u.tries} tries (${why(e).slice(0, 200)}):\n\n${u.body}` });
+      }
+      save();
+      return false;
+    }
+    if (state.outbox?.includes(u)) {
+      state.outbox = state.outbox.filter((x) => x !== u);
+      save();
+    }
+    await opts.gmail.markRead(u.mailId, opts.signal).catch((e: unknown) => app.logger.warn("email_mark_read_failed", { detail: why(e) }));
+    return true;
   }
 
   async function pollOnce(): Promise<number> {
     const pollStart = now();
+    for (const u of [...(state.outbox ?? [])]) {
+      if (opts.signal.aborted) break;
+      await deliver(u);
+    }
     await scan(Math.max(state.since ?? startedAt, pollStart - LOOKBACK_MS) - OVERLAP_MS);
     let answered = 0;
     for (let next = queue.shift(); next && !opts.signal.aborted; next = queue.shift()) {

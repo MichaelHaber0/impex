@@ -46,6 +46,8 @@ export interface Mail extends Omit<MailSummary, "snippet"> {
   authResults?: string;
   receivedAt?: number;
   automated?: boolean;
+  /** IMPEX wrote this message itself (it carries IMPEX_HEADER): never a command from Michael. */
+  fromImpex?: boolean;
   text: string;
   attachments: string[];
   /** Gmail labels, e.g. SENT for mail the account itself sent (outsiders cannot set it). */
@@ -182,6 +184,9 @@ function addressList(name: string, value: string): string {
 
 const MSG_ID = /^<[^<>\s]+>$/;
 
+/** The header on every message IMPEX itself writes (send or draft). */
+export const IMPEX_HEADER = "X-IMPEX";
+
 export function buildRawMessage(mail: OutgoingMail): string {
   const lines = mail.from ? [`From: ${addressList("from", mail.from)}`] : [];
   lines.push(`To: ${addressList("to", mail.to)}`);
@@ -199,6 +204,9 @@ export function buildRawMessage(mail: OutgoingMail): string {
     }
     if (refs.length) lines.push(`References: ${refs.join(" ")}`);
   }
+  // Every mail IMPEX writes is marked (bug B-14): it carries the account's SENT label like Michael's own mail, so
+  // without the mark a message IMPEX was talked into sending to its own address would read as his command.
+  lines.push(`${IMPEX_HEADER}: sent`);
   lines.push("MIME-Version: 1.0", "Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64");
   const body = Buffer.from(mail.body.replace(/\r?\n/g, "\r\n"), "utf8").toString("base64").replace(/.{76}(?=.)/g, "$&\r\n");
   return `${lines.join("\r\n")}\r\n\r\n${body}`;
@@ -314,6 +322,7 @@ export function createGmailClient(creds: GmailCredentials, opts: GmailOptions = 
         ...(opt("References") ? { references: opt("References")! } : {}),
         ...(opt("Authentication-Results") ? { authResults: opt("Authentication-Results")! } : {}),
         ...(m.internalDate && /^\d+$/.test(m.internalDate) ? { receivedAt: Number(m.internalDate) } : {}),
+        ...(opt(IMPEX_HEADER) !== undefined ? { fromImpex: true } : {}),
         ...(opt("Auto-Submitted") && opt("Auto-Submitted")!.toLowerCase() !== "no" || /^(bulk|list|junk)$/i.test(opt("Precedence") ?? "") || opt("List-Id") ? { automated: true } : {}),
         text, attachments, unread: m.labelIds?.includes("UNREAD") ?? false, labels: m.labelIds ?? [],
       };
