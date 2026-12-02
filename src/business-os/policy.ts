@@ -4,6 +4,7 @@
 // plain code over the owner's own settings: allow, deny (with the rule), or ask (the owner's yes is needed).
 // Order: read-only passes → emergency stop → the business constitution → the business's mode and standing
 // permissions. A model's text never reaches a decision here except as the content being checked.
+import { barredAddress, namedIn } from "./constitution.ts";
 import type { Risk } from "../tools/registry.ts";
 import { actionsOf, type ActionCall, type DirectiveAction, type DirectiveGate, type Hold } from "../directives/store.ts";
 import type { Constitution } from "./constitution.ts";
@@ -97,6 +98,13 @@ function discountIn(input: unknown): number | undefined {
   return found;
 }
 
+/** The words a call carries, as written. */
+function wordsOf(v: unknown, depth = 0): string {
+  if (typeof v === "string") return v;
+  if (!v || typeof v !== "object" || depth > 5) return "";
+  return Object.values(v as Record<string, unknown>).map((x) => wordsOf(x, depth + 1)).join("\n");
+}
+
 /** What of a call can reach something: for a message, everything but its words. */
 function reaching(tool: string, input: unknown): unknown {
   if (!/e?mail|message|sms|telegram|whatsapp|notify/i.test(tool) || !input || typeof input !== "object" || Array.isArray(input)) return input;
@@ -122,6 +130,12 @@ export class PolicyEngine {
         Boolean(p.support.mailAccount && word(p.support.mailAccount.toLowerCase(), hay));
     });
     return hits.map((p) => p.id);
+  }
+
+  /** The rule that says never to write to this address, if one does. */
+  barred(business: string, email: string): string | undefined {
+    const r = this.d.constitution.active(business).find((x) => x.policies.some((p) => p.kind === "no_contact" && barredAddress(email, p.domains)));
+    return r ? `B${r.n}` : undefined;
   }
 
   /** What an agent tool call would do, read from its name and input. */
@@ -233,6 +247,18 @@ export class PolicyEngine {
       if (noContact || kind === "marketing.send" || kind === "followup.send") {
         const hit = recipients.filter((e) => this.d.suppressed!(business, e)).length;
         if (hit) return out({ decision: "deny", reason: `${hit} recipient${hit === 1 ? " has" : "s have"} opted out, bounced or complained: never contacted${noContact ? ` (rule ${noContact})` : ""}.`, ...(noContact ? { rule: noContact } : {}) });
+      }
+    }
+
+    // Addresses and names he ruled out: refused for everyone, his own tasks too.
+    const aimed = Boolean(kind && (OUTBOUND.has(kind) || kind === "external.other")) || call.recipients !== undefined;
+    if (aimed || call.content !== undefined) {
+      const to = aimed ? call.recipients ?? textOf(reaching(call.tool, call.input)).match(ADDRESS) ?? [] : [];
+      const words = call.content ?? wordsOf(call.input);
+      for (const r of rules) for (const p of r.policies) {
+        if (p.kind === "no_contact" && to.some((e) => barredAddress(e, p.domains))) return out({ decision: "deny", reason: `Rule B${r.n} says never to email that address.`, rule: `B${r.n}` });
+        const named = p.kind === "no_mention" ? p.phrases.find((x) => namedIn(words, x)) : undefined;
+        if (named) return out({ decision: "deny", reason: `Rule B${r.n} says never to mention "${named}".`, rule: `B${r.n}` });
       }
     }
 

@@ -14,6 +14,10 @@ export type Period = "transaction" | "day" | "week" | "month";
 export type Policy =
   | { kind: "spend_limit"; period: Period; cents: number }
   | { kind: "max_discount"; pct: number }
+  /** Never written to: whole addresses (`a@b.com`), domains (`b.com`) or a name within a domain (`b`). */
+  | { kind: "no_contact"; domains: string[] }
+  /** Never named in anything sent. */
+  | { kind: "no_mention"; phrases: string[] }
   | { kind: "forbid"; action: ActionKind | "recurring_subscription" | "contact_suppressed" }
   | { kind: "require_owner"; action: ActionKind }
   | { kind: "confidential" }
@@ -41,6 +45,46 @@ const MODAL = /\b(?:never|don'?t|dont|do not|must not|mustn'?t|always|only|must|
 const MONEY = String.raw`\$\s?([\d,]+(?:\.\d{1,2})?)|([\d,]+(?:\.\d{1,2})?)\s*(?:dollars|usd)`;
 const PERIOD = /\b(?:per|a|an|each|every|\/)\s*(month|day|week|transaction|purchase|order|payment)\b|\b(monthly|daily|weekly)\b/i;
 const STOP = new Set("never always only must dont don't do not the a an any to of for and or with without our my your their customers customer business businesses anything everything about more than less from into onto that this these those them they it its be is are was were".split(" "));
+
+// A ban with a condition on it is not a flat ban: it stays with the keyword reading, which asks him.
+const CONDITION = /\b(?:unless|until|without|except)\b/i;
+const WRITES = /\b(?:send|e-?mail|contact|message|write|reply)\w*\b/i;
+const ADDRESSED = /(?<!\bfrom )(?<![\w.+-])((?:[\w.+-]+)?@[a-z0-9-]+(?:\.[a-z0-9-]+)*|(?:[a-z0-9-]+\.)+(?:com|net|org|io|co|biz|us|shop|store|info))(?![\w-])/gi;
+const NAMING = /\b(?:mention(?:ing)?|name[- ]?drop(?:ping)?|refer(?:ring)? to|talk(?:ing)? about|bring(?:ing)? up)\s+(.+)$/i;
+const NAME = /^(?:"[^"]{3,60}"|[A-Z][\w'&.-]+(?:\s+(?:(?:&|of)\s+)?[A-Z0-9][\w'&.-]*)*)$/;
+
+/** The addresses a rule bars from being written to. */
+function bannedAddresses(t: string): string[] {
+  if (!NEG.test(t) || CONDITION.test(t) || !WRITES.test(t)) return [];
+  return [...new Set([...t.matchAll(ADDRESSED)].map((m) => m[1]!.toLowerCase().replace(/^@/, "")))];
+}
+
+/** The names a rule bars from being mentioned: only when they read as names (capitals or quotes), never a topic. */
+function bannedNames(t: string): string[] {
+  if (!NEG.test(t) || CONDITION.test(t) || t === t.toUpperCase()) return [];
+  const said = NAMING.exec(t.replace(/[.!\s]+$/, ""));
+  if (!said) return [];
+  const target = said[1]!.replace(/\s+(?:to|in|with|at|on|when|anywhere|ever)\b[^A-Z"]*$/, "");
+  const parts = target.split(/\s*,\s*(?:(?:or|and|nor)\s+)?|\s+(?:or|and|nor)\s+/).map((x) => x.replace(/^(?:the|our|a)\s+/i, "").trim()).filter(Boolean);
+  return parts.length && parts.every((x) => NAME.test(x)) ? parts.map((x) => x.replace(/^"|"$/g, "")) : [];
+}
+
+const literal = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+export const barredAddress = (email: string, domains: string[]): boolean => {
+  const e = email.toLowerCase();
+  const host = e.slice(e.lastIndexOf("@") + 1);
+  return domains.some((d) => (d.includes("@") ? e === d : d.includes(".") ? host === d || host.endsWith(`.${d}`) : host.split(".").includes(d)));
+};
+/** Whether a text names the phrase, however it is spaced ("Mustang Group", "mustanggroup", "mustang-group"). */
+export const namedIn = (text: string, phrase: string): boolean =>
+  new RegExp(`(?<![a-z0-9])${phrase.split(/\s+/).map(literal).join("[\\s_.-]*")}(?![a-z0-9])`, "i").test(text);
+
+/** A rule saved before the reader knew these bans was kept as keywords: it is read again from his own words. */
+function reread(r: Rule): Rule {
+  if (r.exact || typeof r.said !== "string") return r;
+  const read = compileRule(r.said);
+  return read.policies.some((p) => p.kind === "no_contact" || p.kind === "no_mention") ? { ...r, policies: read.policies, exact: read.exact } : r;
+}
 
 const toCents = (m: RegExpMatchArray): number => Math.round(Number((m[1] ?? m[2] ?? "0").replace(/,/g, "")) * 100);
 const periodOf = (text: string): Period => {
@@ -130,6 +174,10 @@ function compileClause(said: string): { policies: Policy[]; exact: boolean } {
     out.push({ kind: "forbid", action: "website.change" });
     covered = true;
   }
+  const names = bannedNames(t);
+  if (names.length) { out.push({ kind: "no_mention", phrases: names }); covered = true; }
+  const addresses = bannedAddresses(t);
+  if (addresses.length) { out.push({ kind: "no_contact", domains: addresses }); covered = true; }
   if (!covered) {
     const words = [...new Set(lower.replace(/[^a-z0-9\s-]/g, " ").split(/\s+/).filter((w) => w.length >= 4 && !STOP.has(w)))].slice(0, 8);
     if (words.length) out.push({ kind: "keywords", words });
@@ -143,6 +191,8 @@ export const describePolicy = (p: Policy): string => {
     case "max_discount": return p.pct === 0 ? "no discounts" : `discounts of at most ${p.pct}%`;
     case "forbid": return `never: ${p.action.replace(/[._]/g, " ")}`;
     case "require_owner": return `owner's yes needed for: ${p.action.replace(/[._]/g, " ")}`;
+    case "no_contact": return `never email: ${p.domains.map((d) => (d.includes("@") ? d : `@${d}`)).join(", ")}`;
+    case "no_mention": return `never mention: ${p.phrases.join(", ")}`;
     case "confidential": return "no confidential business information in anything sent out";
     case "professional": return "professional tone in everything sent to customers";
     case "keywords": return `owner's yes needed for actions about: ${p.words.join(", ")}`;
@@ -168,7 +218,7 @@ export class Constitution {
     try {
       const doc = JSON.parse(text) as { rules?: Rule[] };
       if (!doc || !Array.isArray(doc.rules)) throw new Error("no rules list");
-      return doc.rules.filter((r) => r && typeof r.id === "string" && Array.isArray(r.policies));
+      return doc.rules.filter((r) => r && typeof r.id === "string" && Array.isArray(r.policies)).map(reread);
     } catch (e) {
       throw new Error(`The business constitution cannot be read (${(e as Error).message}). Restore data/businesses/constitution.json from a backup.`);
     }
@@ -232,7 +282,7 @@ export class Constitution {
         else if (p.kind === "require_owner") requireOwner.add(p.action);
         else if (p.kind === "confidential") confidential = true;
         else if (p.kind === "professional") professional = true;
-        else keywords.push({ rule: r, words: p.words });
+        else if (p.kind === "keywords") keywords.push({ rule: r, words: p.words });
       }
     }
     return { spend, ...(maxDiscountPct !== undefined ? { maxDiscountPct } : {}), forbids, requireOwner, confidential, professional, keywords };
@@ -260,5 +310,5 @@ export function constitutionRuleIn(text: string): boolean {
   if (!t || t.length > 400 || /\?\s*$/.test(t) || !OPENS.test(t)) return false;
   const { policies } = compileRule(t);
   return policies.some((p) => p.kind === "spend_limit" && p.cents > 0 || p.kind === "max_discount" || p.kind === "confidential" ||
-    p.kind === "professional" || p.kind === "require_owner" || p.kind === "forbid");
+    p.kind === "professional" || p.kind === "require_owner" || p.kind === "forbid" || p.kind === "no_contact" || p.kind === "no_mention");
 }

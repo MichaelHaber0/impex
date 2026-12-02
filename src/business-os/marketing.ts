@@ -140,6 +140,7 @@ export class Marketing {
       if (chosen.length >= capacity) { skip("over today's capacity"); continue; }
       if (!c.email || seen.has(c.email)) { skip(c.email ? "duplicate" : "no email address"); continue; }
       seen.add(c.email);
+      if (this.d.policy.barred(this.ctx.id, c.email)) { skip("excluded by your rules"); continue; }
       const e = crm.eligibility(c);
       if (!e.eligible) { skip(e.reason); continue; }
       const exposed = db.sql.prepare("SELECT MAX(at) AS at FROM exposure WHERE email = ? AND template = ?").get(c.email, templateKey)?.at;
