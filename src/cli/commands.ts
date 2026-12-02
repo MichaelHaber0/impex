@@ -157,7 +157,7 @@ export function statusReport(app: App): string {
     `Autonomy: ${app.autonomy()}${app.autonomy() !== config.autonomy ? " (set in the IMPEX window)" : ""}`,
     `Interfaces: Telegram ${onOff(Boolean(config.secrets.telegramToken))}, Email ${onOff(Boolean(app.gmail))}, HTTP API ${onOff(Boolean(config.secrets.apiToken))}`,
     `Tools: ${specs.length}${mcpTools ? ` (${mcpTools} from MCP servers)` : ""}`,
-    `Memory: ${plural(app.memory.list().length, "item")} | Skills: ${app.skills.list().length} | Lessons: ${app.insights.list().length} | Schedule: ${plural(app.schedule.list().length, "job")} | Goals: ${app.goals.list().filter((g) => g.status === "active").length} active | Unfinished tasks: ${app.recentTasks(50).filter(isUnfinished).length}`,
+    `Memory: ${plural(app.memory.current().length, "item")} | Skills: ${app.skills.list().length} | Lessons: ${app.insights.list().length} | Schedule: ${plural(app.schedule.list().length, "job")} | Goals: ${app.goals.list().filter((g) => g.status === "active").length} active | Unfinished tasks: ${app.recentTasks(50).filter(isUnfinished).length}`,
     `Connections: ${app.connections.list().map((c) => `${c.name} (${c.status === "connected" ? `${c.tools} tools` : c.status === "sign_in" ? "needs sign-in" : "error"})`).join(", ") || "none"} | Reaches you on: ${["the IMPEX window", ...app.notifier.channels()].join(", ")}`,
     `Voice: ${app.voice.canTranscribe() ? "hears you (Whisper)" : "browser only"}${app.voice.speechEngine() ? `, speaks with ${app.voice.speechEngine()}` : ""} | Vision: ${app.router.canSee() ? "can see pictures" : "no model that sees pictures is available"}`,
   ].join("\n");
@@ -290,7 +290,7 @@ export function runCommand(app: App, state: CliState, cmd: { name: string; arg?:
       return "continue";
     }
     case "memory": {
-      const items = app.memory.list();
+      const items = app.memory.current();
       io.out(items.length ? items.map((m) => `[${m.id}] (${m.kind}) ${m.text}`).join("\n") : "No memories yet.");
       return "continue";
     }

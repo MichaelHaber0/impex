@@ -634,6 +634,25 @@ test("a write with an ambiguous outcome is never replayed within the task", asyn
   assert.match(result.record.steps[1]!.output, /Verify the external state/);
 });
 
+test("an action that failed in a way that may have acted is not run again; one refused before acting may be", async () => {
+  // Review 2026-12-02: a 500 or an exited MCP server after the order was placed allowed a second order.
+  for (const [error, expectedRuns] of [["MCP error -32603: Internal error", 1], ['MCP server "crm" exited (code 1)', 1], ["the disk said no", 1], ["HTTP 503 Service Unavailable", 2], ["HTTP 422 Unprocessable Entity", 2]] as const) {
+    let runs = 0;
+    const order: Tool = {
+      ...sendEmail, name: "crm__create_order", noReplay: true, input: z.object({ sku: z.string() }).strict(),
+      run: async () => { runs++; throw new Error(error); },
+    };
+    const { opts } = setup({ anthropic: [
+      { reply: "", stopReason: "tool_use", toolCalls: [call("first", order.name, { sku: "A1" })] },
+      { reply: "", stopReason: "tool_use", toolCalls: [call("second", order.name, { sku: "A1" })] },
+      { reply: "The order could not be confirmed." },
+    ] }, { tools: createToolRegistry([order]), approve: async () => true });
+    const result = await runTask(opts, [], "Order one A1");
+    assert.equal(runs, expectedRuns, error);
+    assert.equal(result.record.status, "incomplete", error);
+  }
+});
+
 test("noticesFor: a provider that recovered after a wait or retry is not reported as unavailable", async () => {
   const { noticesFor } = await import("../../src/brain/agent.ts");
   const base = { text: "ok", model: "openai/gpt-oss-120b", stopReason: "end" as const, tokens: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 }, native: [], provider: "groq" as const, costUsd: 0, priceEstimated: false, latencyMs: 1 };

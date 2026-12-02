@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { ImagePart, ToolCall, ToolSpec } from "../models/types.ts";
+import { classifyError, countsAgainstService, createBreaker, guidance, outcomeUnknown, retryable, serviceOf, type Breaker, type ErrorClass } from "./outcome.ts";
 
 /** READ.md §7: read-only, reversible, consequential (sends, deletes, payments). */
 export type Risk = "read_only" | "reversible" | "consequential";
@@ -16,6 +17,13 @@ export interface Tool<I = unknown> {
   risk: Risk;
   /** Repeating an attempted side effect may duplicate it if its response was lost. */
   noReplay?: boolean;
+  /** Longest a call may take before it is abandoned as hung (ADR-0094). Default DEFAULT_TOOL_TIMEOUT_MS; 0: no limit. */
+  timeoutMs?: number;
+  /**
+   * The service one call goes to, for the circuit breaker (ADR-0094). Default: the MCP server for `server__tool`, else
+   * the tool. A tool that reaches many independent services (fetch_url: any web site) names the one for this input.
+   */
+  serviceFor?(input: I): string;
   /** Tools in a group are not sent to the model until it asks for the group with load_tools (ADR-0019). */
   group?: string;
   input: z.ZodType<I>;
@@ -70,6 +78,10 @@ export interface ToolOutput {
 export interface ToolResult {
   text: string;
   isError: boolean;
+  /** Why a call failed, decided by code from the error (ADR-0094). */
+  errorClass?: ErrorClass;
+  /** An action that may or may not have happened: its answer was lost, or it was cut off while it ran. */
+  unknown?: boolean;
   urls?: string[];
   source?: ToolOutput["source"];
   artifact?: ToolOutput["artifact"];
@@ -101,6 +113,49 @@ export interface ToolRegistry {
 }
 
 const MAX_OUTPUT_CHARS = 20_000;
+/** A backstop against a call that never returns (a hung page, a stuck server): a quarter of an hour. */
+export const DEFAULT_TOOL_TIMEOUT_MS = 15 * 60_000;
+/** A read-only call that failed with a temporary error is made again this many times, after these pauses. */
+export const READ_RETRIES = [250, 750];
+
+/** A call's own time limit: the tool's, or the default, or longer when its input asks for a longer run (timeout_s). */
+function timeoutFor(tool: Tool, input: unknown): number {
+  if (tool.timeoutMs !== undefined) return tool.timeoutMs;
+  const asked = isPlainObject(input) && typeof input.timeout_s === "number" && Number.isFinite(input.timeout_s) ? input.timeout_s * 1000 + 60_000 : 0;
+  return Math.max(DEFAULT_TOOL_TIMEOUT_MS, asked);
+}
+
+class ToolTimeout extends Error {}
+
+/** Runs one call with its time limit. On timeout the call's signal is aborted, so a well-behaved tool stops too. */
+async function runWithin(tool: Tool, data: unknown, ctx: ToolContext): Promise<string | ToolOutput> {
+  const ms = timeoutFor(tool, data);
+  if (!ms) return tool.run(data, ctx);
+  const stop = new AbortController();
+  let timer: NodeJS.Timeout | undefined;
+  const timedOut = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      // Settle as a timeout first: aborting makes a well-behaved tool reject at once with its own "aborted".
+      setImmediate(() => stop.abort());
+      reject(new ToolTimeout(`timed out after ${ms >= 60_000 ? `${Math.round(ms / 60_000)} min` : `${Math.round(ms / 1000)} s`} without an answer`));
+    }, ms);
+    timer.unref(); // a time limit alone never keeps the process alive
+  });
+  try {
+    const work = tool.run(data, { ...ctx, signal: AbortSignal.any([ctx.signal, stop.signal]) });
+    void work.catch(() => {}); // a tool that rejects after its timeout is not an unhandled rejection
+    return await Promise.race([work, timedOut]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+const pause = (ms: number, signal: AbortSignal) => new Promise<void>((resolve) => {
+  if (signal.aborted) return resolve();
+  const stop = () => { clearTimeout(t); resolve(); };
+  const t = setTimeout(() => { signal.removeEventListener("abort", stop); resolve(); }, ms);
+  signal.addEventListener("abort", stop, { once: true });
+});
 
 function truncate(text: string): string {
   if (text.length <= MAX_OUTPUT_CHARS) return text;
@@ -212,8 +267,9 @@ function describeInput(schema: Record<string, unknown>): string {
 
 // Tools are stored type-erased; each validates its own input with its zod schema before running.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function createToolRegistry(tools: Tool<any>[]): ToolRegistry {
+export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker } = {}): ToolRegistry {
   const map = new Map<string, Tool>();
+  const breaker = o.breaker ?? createBreaker();
   let specs: ToolSpec[] = [];
   function add(more: Tool<any>[]): void {
     const names = new Set<string>();
@@ -303,16 +359,43 @@ export function createToolRegistry(tools: Tool<any>[]): ToolRegistry {
     },
     async execute(call, ctx) {
       const p = parse(call);
-      if (!p.ok) return { text: p.error, isError: true };
+      if (!p.ok) return { text: p.error, isError: true, errorClass: "invalid" };
       const { tool, data } = p;
-      const parsed = { data };
       const noted = (text: string) => (p.note ? `${text}\n${p.note}` : text);
-      try {
-        const out = await tool.run(parsed.data, ctx);
-        if (typeof out === "string") return { text: noted(truncate(out)), isError: false };
-        return { text: noted(truncate(out.text)), isError: out.failed === true, ...(out.urls ? { urls: out.urls } : {}), ...(out.source ? { source: out.source } : {}), ...(out.artifact ? { artifact: out.artifact } : {}), ...(out.images?.length ? { images: out.images } : {}) };
-      } catch (e) {
-        return { text: `Tool ${tool.name} failed: ${e instanceof Error ? e.message : String(e)}`, isError: true };
+      let risk: Risk = tool.risk;
+      try { if (tool.riskFor) risk = tool.riskFor(data); } catch { risk = "consequential"; }
+      let service = serviceOf(tool.name);
+      try { if (tool.serviceFor) service = `${tool.name}:${tool.serviceFor(data)}`; } catch { /* the tool's own key */ }
+      const held = breaker.open(service);
+      if (held) return { text: held, isError: true, errorClass: "transient" };
+      // Only a read-only call is made again by the runtime; an action is never repeated blindly (ADR-0094).
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const out = await runWithin(tool, data, ctx);
+          breaker.succeeded(service);
+          if (typeof out === "string") return { text: noted(truncate(out)), isError: false };
+          return { text: noted(truncate(out.text)), isError: out.failed === true, ...(out.urls ? { urls: out.urls } : {}), ...(out.source ? { source: out.source } : {}), ...(out.artifact ? { artifact: out.artifact } : {}), ...(out.images?.length ? { images: out.images } : {}) };
+        } catch (e) {
+          const message = e instanceof Error ? e.message : String(e);
+          const errorClass = e instanceof ToolTimeout ? "ambiguous" : classifyError(message);
+          if (ctx.signal.aborted) {
+            breaker.abandoned(service);
+            return { text: `Tool ${tool.name} failed: ${message}`, isError: true, errorClass, ...(risk !== "read_only" ? { unknown: true } : {}) };
+          }
+          // A service-level failure counts against the service; an answer about this input (bad input, a missing
+          // host, a refusal) shows the service is up.
+          if (countsAgainstService(errorClass, message)) breaker.failed(service, message);
+          else breaker.succeeded(service);
+          const again = risk === "read_only" && retryable(errorClass) && !(e instanceof ToolTimeout) && attempt < READ_RETRIES.length && !breaker.holding(service);
+          if (again) {
+            await pause(READ_RETRIES[attempt]!, ctx.signal);
+            continue;
+          }
+          const unknown = outcomeUnknown(errorClass, risk);
+          const tried = attempt > 0 ? ` (tried ${attempt + 1} times)` : "";
+          const advice = guidance(errorClass, risk);
+          return { text: `Tool ${tool.name} failed${tried}: ${message}${advice ? `\n${advice}` : ""}`, isError: true, errorClass, ...(unknown ? { unknown: true } : {}) };
+        }
       }
     },
   };

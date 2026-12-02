@@ -45,6 +45,7 @@ export function promptTool(prompts: Prompts): Tool<any> {
   }).strict();
   return {
     name: "ask_michael",
+    timeoutMs: 0, // its own 15-minute wait ends with "did not answer in time", not an error
     description:
       "Pop up a question for Michael on his PC and phone and wait for his answer (up to 15 minutes). Use kind 'done' when he must act himself, " +
       "above all to sign in: open the sign-in page in your browser first, then ask him to sign in there and press Done; afterwards you are signed in and can continue. " +
