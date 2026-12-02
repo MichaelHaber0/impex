@@ -35,3 +35,48 @@ export function ordersCsv(rows: CsvOrder[]): string {
 export function signupsCsv(rows: Array<{ date: string; phone?: string; email?: string; name?: string }>): string {
   return ["Date,Phone,Email,Name", ...rows.map((r) => [r.date, r.phone ?? "", r.email ?? "", r.name ?? ""].map(q).join(","))].join("\r\n") + "\r\n";
 }
+
+// A whole business on mocks: registered, switched on by the "owner", with the approved template's fingerprint.
+import { createBusinessOs, type BusinessOs, type BusinessContext } from "../../../src/business-os/index.ts";
+import { Marketing, MockMarketing, fingerprint } from "../../../src/business-os/marketing.ts";
+import { Leads, type LeadCandidate } from "../../../src/business-os/leads.ts";
+
+export interface World { os: BusinessOs; ctx: BusinessContext; mock: MockMarketing; marketing: Marketing; leads: Leads; clk: ReturnType<typeof clock>; notes: Array<{ text: string; critical: boolean }>; dataDir: string }
+export function world(o: { id?: string; mode?: "advisory" | "approval" | "autonomous"; permissions?: Record<string, boolean>; historical?: boolean; os?: BusinessOs; marketing?: Record<string, unknown>; start?: number } = {}): World {
+  const clk = clock(o.start ?? T0);
+  const dataDir = o.os?.dataDir ?? tmp();
+  const os = o.os ?? createBusinessOs({ dataDir, now: clk.now });
+  const id = o.id ?? "acme";
+  const mock = new MockMarketing();
+  os.registry.create({
+    id, name: id === "acme" ? "Acme Linens" : `${id[0]!.toUpperCase()}${id.slice(1)} Co`, website: `https://${id}-linens.example.com`,
+    leads: { segments: [{ name: "hotels", keywords: ["hotel", "motel", "inn"], points: 40 }, { name: "rentals", keywords: ["vacation rental", "airbnb"], points: 30 }], negativeKeywords: ["casino"], markets: ["Austin TX", "Dallas TX"], minScore: 50, targetPerDay: 300 },
+    knowledge: { facts: ["Orders ship within 3 business days.", "The minimum order is 1 case.", "Returns are accepted within 30 days."], products: [{ sku: "BS-Q", name: "Bamboo Sheet Set", priceCents: 24_000, unit: "case of 12", sizes: ["Queen", "King"] }], signature: "Acme Linens Sales" },
+  });
+  os.registry.update(id, {
+    enabled: true, mode: o.mode ?? "autonomous",
+    permissions: o.permissions ?? { "leads.discover": true, "crm.write": true, "marketing.import": true, "marketing.send": true, "support.reply": true, "followup.send": true, "orders.sync": true },
+    data: { historicalAuthorized: o.historical ?? true },
+    marketing: { provider: "mock", templateCampaignId: 1, approvedFingerprint: fingerprint(mock.template), ...(o.marketing ?? {}) },
+  } as never, OWNER);
+  const ctx = os.open(id);
+  const notes: Array<{ text: string; critical: boolean }> = [];
+  const marketing = new Marketing(ctx, { provider: mock, policy: os.policy, notify: (text, critical) => notes.push({ text, critical }) });
+  return { os, ctx, mock, marketing, leads: new Leads(ctx), clk, notes, dataDir };
+}
+
+/** n opted-in signups (synthetic), the newest last. */
+export function addSignups(w: World, n: number, prefix = "buyer", optIn = true): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < n; i++) {
+    const email = `${prefix}${i}@inn${i}.example.com`;
+    w.ctx.crm.addSignup({ email, name: `Buyer ${i}`, at: T0 - (n - i) * 60_000, source: "form", optIn }, T0);
+    out.push(email);
+  }
+  return out;
+}
+
+export const hotel = (i: number, over: Partial<LeadCandidate> = {}): LeadCandidate => ({
+  name: `Lone Star Hotel ${i}`, website: `https://lonestar${i}.example.com`, email: `gm@lonestar${i}.example.com`, phone: `512555${String(1000 + i).slice(-4)}`,
+  city: "Austin", state: "TX", description: "Independent hotel with 80 rooms; purchasing replaces sheet sets twice a year.", evidence: [`https://lonestar${i}.example.com/about`, "state hotel registry"], verified: true, ...over,
+});

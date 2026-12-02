@@ -57,6 +57,9 @@ CREATE TABLE IF NOT EXISTS transactions (
 CREATE TABLE IF NOT EXISTS memory (
   key TEXT PRIMARY KEY, kind TEXT NOT NULL, text TEXT NOT NULL, evidence TEXT, confidence REAL NOT NULL, verified INTEGER NOT NULL,
   uses INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS approvals (
+  id TEXT PRIMARY KEY, key TEXT UNIQUE, kind TEXT NOT NULL, summary TEXT NOT NULL, payload TEXT NOT NULL, reason TEXT NOT NULL, status TEXT NOT NULL,
+  created_at INTEGER NOT NULL, decided_at INTEGER, decided_by TEXT);
 CREATE TABLE IF NOT EXISTS opportunities (
   id TEXT PRIMARY KEY, key TEXT UNIQUE, title TEXT NOT NULL, principle TEXT NOT NULL, action TEXT NOT NULL, expected_profit_cents INTEGER NOT NULL,
   cost_cents INTEGER NOT NULL, risk TEXT NOT NULL, confidence REAL NOT NULL, days_to_result INTEGER NOT NULL, score REAL NOT NULL,
@@ -148,6 +151,21 @@ export class BusinessDb {
   finishAction(id: string, status: Exclude<ActionStatus, "pending">, now: number): void {
     this.sql.prepare("UPDATE actions SET status = ?, at = ? WHERE id = ?").run(status, now, id);
     this.audit(now, `action_${status}`, id);
+  }
+
+  /** An action that never reached its provider (the steps before the send failed) may be begun again. */
+  clearAction(id: string, now: number): void {
+    const n = this.sql.prepare("DELETE FROM actions WHERE id = ? AND status = 'pending'").run(id).changes;
+    if (n) this.audit(now, "action_cleared", id);
+  }
+
+  actionDetail<T>(id: string): T | undefined {
+    const row = this.sql.prepare("SELECT detail FROM actions WHERE id = ?").get(id);
+    return row?.detail ? (JSON.parse(String(row.detail)) as T) : undefined;
+  }
+
+  setActionDetail(id: string, detail: Record<string, unknown>): void {
+    this.sql.prepare("UPDATE actions SET detail = ? WHERE id = ?").run(JSON.stringify(detail), id);
   }
 
   openActions(): Array<{ id: string; at: number; status: ActionStatus }> {
