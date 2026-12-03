@@ -16,6 +16,15 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-03: Fixed the flaky sign-in limit test at its root (Claude Code, branch claude/project-thread-9smnjt, PR see ISSUES E-36)
+- Changed: `src/public/accounts.ts` (sliding buckets live one window longer; `charge` takes `sliding`), `src/public/platform-api.ts` (wrong-password counters
+  are sliding), `src/public/server.ts` (`now` option, one clock for clean-up and everything else), tests in `public-platform-api.test.ts` (2 new, daily-allowance test
+  frozen), `limits.test.ts` and `switching.test.ts` (no wall-clock bound: the general limit is above the hang).
+- Verified: both new tests fail without their fix (200 instead of 429); load alone never reproduced the flake (24 parallel runs of the test, 8 of the file, full suite).
+  Node 24.23 downloaded and checked against its SHA-256; `npm run check` results are in the PR text.
+- Not verified: that this was exactly the failure the E-26..E-34 thread saw (their output was not kept); the mechanism needs a run of over a minute, which a loaded machine can reach.
+- Open: only the public-*, model-broker, limits and switching tests were swept for real-clock use; the Telegram, goals and scheduler tests were not.
+
 ## 2026-12-03: E-25, a payment no longer runs twice after HTTP 503 (Claude Code, branch claude/project-thread-k3bo5o, PR #36)
 - Changed: `src/tools/outcome.ts` (503 / "service unavailable" / "upstream connect error" are `ambiguous`; reads keep
   the temporary-failure advice), `src/connections/api.ts` (`noAnswer`: a lost answer to an API write is "did not

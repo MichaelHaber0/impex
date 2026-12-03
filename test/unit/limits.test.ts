@@ -149,7 +149,7 @@ test("ledger: it learns how a model counts tokens, and sizes requests to a share
 const entryOf = (provider: CatalogEntry["provider"], id: string): CatalogEntry => ({ provider, id, maxOutputTokens: 4096, priceUsdPerMTok: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, pricesCheckedOn: "test" });
 const req = () => ({ system: "s".repeat(400), messages: [{ role: "user" as const, text: "hi" }], maxTokens: 100, sessionId: "s" });
 
-function routerWith(scripts: Partial<Record<"groq" | "ovh" | "llm7", FakeStep[]>>, candidates: CatalogEntry[], maxWait = 600_000) {
+function routerWith(scripts: Partial<Record<"groq" | "ovh" | "llm7", FakeStep[]>>, candidates: CatalogEntry[], maxWait = 600_000, timeoutMs = 1000) {
   const dir = tmp();
   const clock = { t: Date.UTC(2026, 10, 15, 12) };
   const waits: number[] = [];
@@ -158,7 +158,7 @@ function routerWith(scripts: Partial<Record<"groq" | "ovh" | "llm7", FakeStep[]>
   const fakes = Object.fromEntries(Object.entries(scripts).map(([id, steps]) => [id, new FakeProvider(id as "groq", steps!)])) as Record<string, FakeProvider>;
   const ledger = createLedger({ file: path.join(dir, "model-limits.json"), now: () => clock.t });
   const router = createRouter({
-    candidates, usage, logger, ledger, now: () => clock.t, timeoutMs: 1000, dailyBudgetUsd: 5, registry: createRegistry(Object.values(fakes)),
+    candidates, usage, logger, ledger, now: () => clock.t, timeoutMs, dailyBudgetUsd: 5, registry: createRegistry(Object.values(fakes)),
     maxRateLimitWaitMs: maxWait, sleep: async (ms) => void (waits.push(ms), (clock.t += ms)),
   });
   return { router, fakes, waits, clock, ledger };
@@ -362,11 +362,11 @@ test("time spent waiting for a model's allowance is not the task's own time", as
 test("a model that hangs is given up on quickly and left alone for a while; its provider's other models carry on", async () => {
   const slow: CatalogEntry = { ...entryOf("ovh", "slow"), timeoutMs: 30 };
   const fine = entryOf("ovh", "fine");
-  const { router, fakes } = routerWith({ ovh: [{ delayMs: 5_000, then: { reply: "too late" } }, { reply: "from the other model" }, { reply: "again" }] }, [slow, fine]);
-  const started = Date.now();
+  // The general limit (20 s) is far above the hang (5 s): only the model's own 30 ms limit can cut the call, so no wall-clock
+  // bound is needed. Without it the hung call would answer "too late" after 5 s.
+  const { router, fakes } = routerWith({ ovh: [{ delayMs: 5_000, then: { reply: "too late" } }, { reply: "from the other model" }, { reply: "again" }] }, [slow, fine], 600_000, 20_000);
   const r = await router.complete(req());
-  assert.equal(r.text, "from the other model");
-  assert.ok(Date.now() - started < 900, "the hung call was cut at its own short limit, not the general one");
+  assert.equal(r.text, "from the other model", "the hung call was cut at its own short limit, not the general one");
   assert.equal(r.attempts[0]!.errorKind, "TIMEOUT");
   assert.equal(router.models().find((m) => m.model === "slow")!.state, "resting");
   assert.deepEqual(fakes.ovh!.calls.map((c) => c.model.id), ["slow", "fine"]);

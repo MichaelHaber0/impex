@@ -21,6 +21,13 @@ export const SESSION_TTL = 7 * DAY;
 export const CHALLENGE_TTL = 600_000;
 export class AccountConflict extends Error {}
 
+/**
+ * When a counter bucket may be deleted. A calendar window is finished at its own end. A `sliding` limit still weighs the
+ * bucket during the whole next window (see `counted`), so it must live one window longer: clean-up that ran at the edge
+ * dropped it at once and the limit became a calendar window again.
+ */
+const bucketExpiry = (at: number, window: number, sliding?: boolean) => (Math.floor(at / window) + (sliding ? 2 : 1)) * window;
+
 export interface WhatsAppJob {
   id: string;
   sender: string;
@@ -119,7 +126,7 @@ export class Accounts {
    */
   take(limits: readonly { key: string; max: number; window: number; units?: number; sliding?: boolean }[], now: number): boolean {
     return this.transaction(() => {
-      const buckets = limits.map(({ key, max, window, units, sliding }) => ({ key, window, sliding, id: `${key}:${Math.floor(now / window)}`, max, units: Math.max(1, Math.ceil(units ?? 1)), expires: (Math.floor(now / window) + 1) * window }));
+      const buckets = limits.map(({ key, max, window, units, sliding }) => ({ key, window, sliding, id: `${key}:${Math.floor(now / window)}`, max, units: Math.max(1, Math.ceil(units ?? 1)), expires: bucketExpiry(now, window, sliding) }));
       if (buckets.some(({ key, window, sliding, max, units }) => this.counted(key, window, now, sliding) + units > max)) return false;
       const write = this.db.prepare("INSERT INTO limits VALUES (?, ?, ?) ON CONFLICT(bucket) DO UPDATE SET count = count + excluded.count");
       for (const { id, units, expires } of buckets) write.run(id, units, expires);
@@ -283,9 +290,9 @@ export class Accounts {
   hasPassword(account: string): boolean { return Boolean(this.db.prepare("SELECT 1 FROM passwords WHERE account = ?").get(account)); }
 
   /** Adds units to buckets without a limit check: usage that went past what was reserved is still counted. */
-  charge(limits: readonly { key: string; window: number; units: number }[], at: number) {
+  charge(limits: readonly { key: string; window: number; units: number; sliding?: boolean }[], at: number) {
     const write = this.db.prepare("INSERT INTO limits VALUES (?, ?, ?) ON CONFLICT(bucket) DO UPDATE SET count = count + excluded.count");
-    for (const { key, window, units } of limits) if (units > 0) write.run(`${key}:${Math.floor(at / window)}`, Math.ceil(units), (Math.floor(at / window) + 1) * window);
+    for (const { key, window, units, sliding } of limits) if (units > 0) write.run(`${key}:${Math.floor(at / window)}`, Math.ceil(units), bucketExpiry(at, window, sliding));
   }
 
   /**

@@ -42,10 +42,13 @@ interface Options {
   /** The multi-user platform API (ADR-0096): accounts with passwords, conversations, memory, tasks, operator console. */
   platform?: { handle(req: IncomingMessage, res: ServerResponse, path: string, source: string): Promise<boolean>; close(): void };
   log?: (message: string) => void;
+  /** The one clock of this server. It must be the clock the limits were counted with (`createPlatform`'s `now`): clean-up compares expiry times with it. */
+  now?: () => number;
 }
 
 export function publicServer(o: Options) {
   const { accounts, assistant } = o;
+  const clock = o.now ?? Date.now;
   // Every limit in this file guards against guessing or abuse: count the last window, not a calendar window.
   const rate = (limits: readonly { key: string; max: number; window: number }[], now: number) => accounts.take(limits.map((l) => ({ ...l, sliding: true })), now);
   const log = o.log ?? (() => {});
@@ -76,23 +79,23 @@ export function publicServer(o: Options) {
     const channel = o.whatsapp;
     if (!channel) return;
     for (let i = 0; i < 5; i++) {
-      const job = accounts.next(Date.now());
+      const job = accounts.next(clock());
       if (!job) return;
       if (job.receivedAt === undefined) { accounts.finish(job); continue; }
       const activation = /^\/start ([\w-]{43})$/.exec(job.text)?.[1];
       if (activation) {
-        accounts.linkWhatsApp(job.sender, activation, Date.now());
+        accounts.linkWhatsApp(job.sender, activation, clock());
         accounts.finish(job);
         continue;
       }
-      const account = accounts.whatsappAccount(job.sender, Date.now());
+      const account = accounts.whatsappAccount(job.sender, clock());
       let reply: string | undefined;
       try {
         reply = await whatsappReply(job.sender, job.text, job.id, account?.id);
       } catch (error) {
         if (!(error instanceof ChatConflict || error instanceof AccountConflict)) throw error;
         if (job.attempts < 3) {
-          accounts.retry(job, Date.now() + 3000 * (2 ** job.attempts));
+          accounts.retry(job, clock() + 3000 * (2 ** job.attempts));
           continue;
         }
         reply = "IMPEX could not process that message while another request was active. Send it again.";
@@ -106,8 +109,8 @@ export function publicServer(o: Options) {
 
   const kick = () => { working ??= processWhatsApp().catch(() => log("Public WhatsApp worker will retry an interrupted job.")).finally(() => { working = undefined; }); };
   const polling = setInterval(kick, 2000).unref();
-  const cleanup = setInterval(() => accounts.prune(Date.now()), 60_000).unref();
-  accounts.prune(Date.now());
+  const cleanup = setInterval(() => accounts.prune(clock()), 60_000).unref();
+  accounts.prune(clock());
 
   const server = createServer({ requestTimeout: 25_000, headersTimeout: 10_000, maxHeaderSize: 12_288 }, async (req, res) => {
     res.setHeader("cache-control", "no-store");
@@ -139,8 +142,8 @@ export function publicServer(o: Options) {
         }
         if (path === "/api/bootstrap") {
           const token = sessionToken(req);
-          const account = token ? accounts.signedIn(token, Date.now()) : undefined;
-          const pending = account?.pending && account.pending.expires > Date.now() ? account.pending.id : null;
+          const account = token ? accounts.signedIn(token, clock()) : undefined;
+          const pending = account?.pending && account.pending.expires > clock() ? account.pending.id : null;
           return send(res, 200, {
             signup: await enrollmentAvailable(), platform: Boolean(o.platform), download: Boolean(installer), account: account ? { mode: account.mode, messages: account.messages, pending } : null,
             needsEnrollment: Boolean(account && !accounts.hasVerifiedEmail(account.id)),
@@ -152,7 +155,7 @@ export function publicServer(o: Options) {
         const bytes = await readBody(req, 256 * 1024);
         const signature = String(req.headers["x-hub-signature-256"] ?? "");
         if (!o.whatsapp.verify(bytes, signature)) throw new HttpError(403, "Invalid signature.");
-        const now = Date.now();
+        const now = clock();
         const payload = json(bytes);
         o.whatsapp.observeStatus?.(payload);
         for (const { id, sender, text, receivedAt } of o.whatsapp.messages(payload, now)) {
@@ -175,7 +178,7 @@ export function publicServer(o: Options) {
       if (path === "/api/signup") {
         if (!signupReady) throw new HttpError(503, unavailable);
         const { email, phone } = await input(req, parsedSignup);
-        const now = Date.now();
+        const now = clock();
         if (!rate([
           { key: `signup:source:${accounts.blind(source)}`, max: 20, window: 600_000 },
           { key: `signup:phone:${accounts.blind(phone)}`, max: 5, window: CHALLENGE_TTL },
@@ -196,7 +199,7 @@ export function publicServer(o: Options) {
       if (path === "/api/verify") {
         if (!signupReady) throw new HttpError(503, unavailable);
         const { code } = await input(req, parsedCode);
-        const now = Date.now();
+        const now = clock();
         if (!rate([{ key: `verify:source:${accounts.blind(source)}`, max: 60, window: CHALLENGE_TTL }], now)) {
           throw new HttpError(429, "Too many verification attempts. Try again in 10 minutes.");
         }
@@ -209,7 +212,7 @@ export function publicServer(o: Options) {
       }
       if (path === "/api/activate") {
         await input(req, emptyInput);
-        const now = Date.now();
+        const now = clock();
         if (!rate([{ key: `activate:source:${accounts.blind(source)}`, max: 60, window: 60_000 }], now)) {
           throw new HttpError(429, "Too many activation checks. Try again in a minute.");
         }
@@ -227,21 +230,21 @@ export function publicServer(o: Options) {
         res.setHeader("set-cookie", cookie("", 0));
         return send(res, 200, { ok: true });
       }
-      const account = token ? accounts.signedIn(token, Date.now()) : undefined;
+      const account = token ? accounts.signedIn(token, clock()) : undefined;
       if (!account) throw new HttpError(401, "Sign in to your IMPEX account.");
       // Platform accounts (ADR-0096) use /api/say and the checks there (password for deletion, suspension); the legacy
       // chat would let a session delete the account without its password.
       if (accounts.hasPassword(account.id)) throw new HttpError(403, "Use IMPEX at /app.");
       if (path === "/api/disconnect-whatsapp") {
         await input(req, emptyInput);
-        if (accounts.signedIn(token!, Date.now())?.id !== account.id) throw new HttpError(401, "Sign in to your IMPEX account.");
+        if (accounts.signedIn(token!, clock())?.id !== account.id) throw new HttpError(401, "Sign in to your IMPEX account.");
         accounts.disconnectWhatsApp(account.id);
         return send(res, 200, { ok: true });
       }
       if (path === "/api/chat" || path === "/api/mode") {
-        if (!rate([{ key: `request:${account.id}`, max: 40, window: 60_000 }], Date.now())) throw new HttpError(429, "Too many requests. Try again in a minute.");
+        if (!rate([{ key: `request:${account.id}`, max: 40, window: 60_000 }], clock())) throw new HttpError(429, "Too many requests. Try again in a minute.");
         const { text, requestId } = path === "/api/chat" ? await input(req, parsedChat) : { text: `/mode ${(await input(req, parsedMode)).mode}`, requestId: undefined };
-        if (accounts.signedIn(token!, Date.now())?.id !== account.id) throw new HttpError(401, "Sign in to your IMPEX account.");
+        if (accounts.signedIn(token!, clock())?.id !== account.id) throw new HttpError(401, "Sign in to your IMPEX account.");
         const reply = await assistant.message(account.id, text, requestId);
         const saved = accounts.account(account.id);
         if (!saved) res.setHeader("set-cookie", cookie("", 0));
