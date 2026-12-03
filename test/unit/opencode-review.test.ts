@@ -583,7 +583,8 @@ test("E-21: the diff leaves room for what the OpenCode action adds (PR descripti
   assert.ok(busy.out.prompt_groq!.length < lightPrompt.length - 3000, "the long description and comments cost diff");
 
   // Too long for the provider at all: Groq is dropped; with nothing else chosen the run is skipped with a reason, not sent.
-  const huge = harness({ HAS_GROQ: "true" }, { files, comments: [human(100, "c".repeat(12_000))] });
+  // OpenCode Zen free is keyless and always a candidate now, so the scenario is limited to Groq to keep testing "no provider has room".
+  const huge = harness({ HAS_GROQ: "true", OPENCODE_REVIEW_PROVIDERS: "groq" }, { files, comments: [human(100, "c".repeat(12_000))] });
   await plan(huge.io);
   assert.equal(huge.out.run, "false");
   assert.match(huge.out.reason!, /too long for every free provider/);
