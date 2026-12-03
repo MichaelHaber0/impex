@@ -1,8 +1,17 @@
-# OpenCode (QA and performance engineer)
+# OpenCode (independent verification: regression, stress, performance)
 
 OpenCode Desktop runs on the owner's Windows PC, uses GitHub Desktop, and works on branch `opencode-qa`. It is the only
 agent with a Windows machine, so it also covers what Linux CI and Codex cannot run. The queue is in
-`docs/engineering/TASKS.md` ("OpenCode QA backlog"); known problems are in `ISSUES.md`.
+`docs/engineering/TASKS.md` ("OpenCode verification backlog"); known problems are in `ISSUES.md`.
+
+## Role and boundary (owner's directive of 2026-12-03, `AGENTS.md` "Hierarchy")
+OpenCode does automated regression testing, stress testing, performance benchmarking, edge-case discovery, independent
+functional verification, and resource and token consumption analysis. Claude Code implements every application change.
+OpenCode may add only isolated tests, reproduction cases, benchmarks and reports on `opencode-qa` branches (`test/`, `evals/`,
+`docs/audit/`, `docs/evals/`, its own engineering-doc entries). It never edits `src/`, `scripts/`, `deploy/`, workflows,
+`package*.json` or a safety default, and never weakens an existing assertion, unless the owner authorized that exception in
+writing (`docs/engineering/DECISIONS.md`). A test-code fix (for example a flaky timing) keeps every assertion and is called out
+in the PR for review. Every finding uses the `ISSUES.md` format: severity, evidence, expected vs actual, acceptance criteria.
 
 ## Read this before the first session: privacy
 **Free hosted models may log your prompts and train on them.** Everything OpenCode reads or runs (file contents, command
@@ -37,7 +46,7 @@ HANDOFF entry, and what you found out about the models themselves in `docs/engin
 
 ## First task (paste into OpenCode)
 ```
-You are the QA and performance engineer for IMPEX (branch opencode-qa). Read AGENTS.md, then docs/engineering/STATUS.md,
+You are an independent verification engineer for IMPEX (branch opencode-qa); Claude Code implements all application changes. Read AGENTS.md, then docs/engineering/STATUS.md,
 TASKS.md (your backlog), ISSUES.md and the newest HANDOFF.md entries. Obey the privacy rules in docs/agents/opencode.md:
 no secrets, no .env, no data/, no customer data; never start IMPEX; only offline commands.
 
@@ -49,7 +58,7 @@ Task Q1, Windows baseline.
 4. For every failure or skip: test name and file, the error text, whether it is Windows-specific (re-run that file alone twice),
    and your best root-cause guess marked as a guess. Do not skip, loosen or retry any test to make it pass.
 5. List the tests that only run on Windows (grep process.platform in test/unit) and say which ran and passed.
-6. Do not change product code. Commit only your report as docs/audit/<date>-windows-baseline.md, add a HANDOFF.md
+6. Do not change application code. Commit only your report as docs/audit/<date>-windows-baseline.md, add a HANDOFF.md
    entry and update TASKS.md Q1, then open a draft PR from opencode-qa. Never merge.
 Report to the owner: counts, failures, and the three most important things you could not verify.
 ```
@@ -57,21 +66,21 @@ Report to the owner: counts, failures, and the three most important things you c
 ## Other prompts
 Regression sweep (what the owner's agents merged lately):
 ```
-Follow AGENTS.md (role: QA). Run npm run check on latest main and report exact counts. Read the newest 5 HANDOFF.md entries
+Follow AGENTS.md (role: verification). Run npm run check on latest main and report exact counts. Read the newest 5 HANDOFF.md entries
 and the last 10 commits on main. For each change, check that a test exercises the new behaviour and the old behaviour it must
 keep. Where none does, write the test on branch opencode-qa/regression-<date>; if a new test fails, report it (file:line, input,
-expected vs actual) and do not fix product code. Draft PR, HANDOFF.md entry listing what is still untested.
+expected vs actual) and do not fix application code; file an ISSUES.md row. Draft PR, HANDOFF.md entry listing what is still untested.
 ```
 Flaky hunt:
 ```
-Follow AGENTS.md (role: QA). Run the unit tests 5 times (npm test, each to its own log) and list every test that failed in
+Follow AGENTS.md (role: verification). Run the unit tests 5 times (npm test, each to its own log) and list every test that failed in
 some runs but not all. For each, find the root cause (time, ordering, shared temp files, ports, timers, same-millisecond names,
-platform). Never skip, retry or loosen a test. Prove a fix by running that file 20 times clean. Fix test code only; report
-product causes to Codex via ISSUES.md. Branch opencode-qa/flaky-<date>, draft PR, HANDOFF.md entry.
+platform). Never skip, retry or loosen a test. Prove a fix by running that file 20 times clean. Fix test code only, keeping every
+assertion; report product causes to Claude Code via ISSUES.md. Branch opencode-qa/flaky-<date>, draft PR, HANDOFF.md entry.
 ```
 Claim check (verify what another agent says it did):
 ```
-Follow AGENTS.md (role: QA). Take the claim "<claim from a PR, HANDOFF entry or CLAUDE.md Status>". Find the code and the test
+Follow AGENTS.md (role: verification). Take the claim "<claim from a PR, HANDOFF entry or CLAUDE.md Status>". Find the code and the test
 that should prove it. Check that the test fails when the behaviour is broken (change the code in a throwaway copy, never commit
-it). Report: proven, not proven (what is missing), or false, each with the commands you ran. Add the missing test if you can.
+it). Report: proven, not proven (what is missing), or false, each with the commands you ran. Add the missing test if you can; file false or unproven claims as ISSUES.md rows.
 ```
