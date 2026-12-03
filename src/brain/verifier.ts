@@ -64,6 +64,63 @@ export function missingActionEvidence(answer: string, successfulSteps: readonly 
   return false;
 }
 
+/** A successful tool call in this task: `changes` says it was not read-only (a lookup is no receipt for a change). */
+export interface ActionReceipt {
+  tool: string;
+  input: unknown;
+  changes?: boolean;
+}
+
+// Words with which an answer says it is finished or that something was done, and with which it says it was not.
+const DONE_WORDS = /\b(?:done|sent|emailed|messaged|texted|booked|reserved|scheduled|posted|deployed|completed?|finished|all set|taken care of|handled)\b/i;
+const NOT_DONE_WORDS = /\b(?:not|never|no|unable|cannot|failed|haven['’]t|hasn['’]t|wasn['’]t|weren['’]t|didn['’]t|don['’]t|doesn['’]t|couldn['’]t|can['’]t|won['’]t|wouldn['’]t|need|needs|please|would|will|should|could|can|if|unless|until|before|once|whether)\b|n['’]t\b|\?/i;
+
+/**
+ * An action the request itself asks for ("Email Dana ...") and the tool that does it. When the answer says "Done." and
+ * no such tool succeeded in this task, nothing was done (audit E-26): a first-person claim is not needed to be wrong.
+ */
+const askedActions: Array<{ ask: RegExp; tool: RegExp }> = [
+  { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:e-?mail|mail)\b|\b(?:send|write|shoot|fire off)\s+(?:an?\s+|the\s+|my\s+)?(?:e-?mail|mail)\b/i, tool: actionPatterns[0]!.tool },
+  { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:message|text|dm|whatsapp|sms|telegram)\b|\bsend\s+(?:\w+\s+){0,2}(?:a\s+)?(?:message|text|sms|whatsapp|dm)\b/i, tool: /(?:^|__|_)(?:send|reply|notify|message|post)(?:_|$)|email_send|telegram|whatsapp|sms/i },
+  { ask: /\b(?:remind me|set (?:a |an )?(?:reminder|alarm)|schedule (?:a |an |the )?(?:task|reminder|job))\b/i, tool: /^schedule_task$|remind|alarm/i },
+  { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:book|reserve)\b/i, tool: actionPatterns[3]!.tool },
+  { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:deploy|publish)\b/i, tool: actionPatterns[4]!.tool },
+];
+
+/** True when the request asked for an action no successful tool did, and the answer reads as "it is done". */
+export function claimsAskedAction(objective: string, answer: string, successfulSteps: readonly ActionReceipt[]): boolean {
+  const reply = answer.trim();
+  if (!reply || reply.length > 400 || !DONE_WORDS.test(reply) || NOT_DONE_WORDS.test(reply)) return false;
+  return askedActions.some(({ ask, tool }) => ask.test(objective) && !successfulSteps.some((s) => s.changes !== false && tool.test(s.tool)));
+}
+
+/**
+ * Claims about a named kind of record ("The CRM contact is created", "I updated the calendar event") need a change by
+ * a tool of that kind. Any other successful call, a calculator or a memory note, does not back them (audit E-27).
+ */
+const subjects: Array<{ noun: RegExp; tool: RegExp }> = [
+  { noun: /\b(?:crm|contacts?|leads?|prospects?|customers?|deals?)\b/i, tool: /crm|contact|lead|customer|prospect|deal|hubspot|salesforce|pipedrive|business/i },
+  { noun: /\b(?:calendar|events?|meetings?|appointments?)\b/i, tool: /calendar|schedule|meeting|event|appointment/i },
+  { noun: /\b(?:invoices?|payments?|refunds?)\b/i, tool: /invoice|payment|pay|refund|stripe|paypal|quickbooks|xero|billing|money|bank/i },
+];
+const DONE_VERBS = "created|added|updated|deleted|removed|booked|logged|recorded|registered|modified|changed|merged|imported|synced|cancell?ed|rescheduled";
+const PASSIVE_CLAIM = new RegExp(`\\b(?:is|was|are|were|been|am|now)\\s+(?:(?:now|already|successfully|also)\\s+)*(?:${DONE_VERBS})\\b`, "i");
+const ACTIVE_CLAIM = new RegExp(`\\b(?:I|we)(?:['’]ve| have)?\\s+(?:(?:just|now|already|also|successfully|permanently)\\s+)*(?:${DONE_VERBS})\\b`, "i");
+
+// Work on files and code names things too ("I updated the payment page"): it counts for any noun.
+const FILE_WORK = /^(?:write|edit)_(?:code|file)$|^create_(?:tool|artifact)$|^workspace_|^data_|^code_/;
+
+export function claimsUnrelatedAction(answer: string, successfulSteps: readonly ActionReceipt[]): boolean {
+  for (const sentence of answer.split(/(?<=[.!?])\s+|\n+/)) {
+    if (!sentence.trim() || NOT_DONE_WORDS.test(sentence)) continue;
+    if (!ACTIVE_CLAIM.test(sentence) && !PASSIVE_CLAIM.test(sentence)) continue;
+    for (const { noun, tool } of subjects) {
+      if (noun.test(sentence) && !successfulSteps.some((s) => s.changes !== false && (tool.test(s.tool) || FILE_WORK.test(s.tool)))) return true;
+    }
+  }
+  return false;
+}
+
 const scalarNumber = /^[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:e[+-]?\d+)?$/i;
 
 /** Check a bare numerical answer against its single deterministic calculator receipt. */

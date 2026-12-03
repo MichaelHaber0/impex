@@ -97,16 +97,22 @@ export interface PlanEvidence {
 /** A step whose result is the answer itself ("Summarize", "Report back"): the reply is its evidence, not a tool. */
 const ANSWER_STEP = /\b(?:answer|reply|respond|report|summari[sz]e|summary|explain|tell|write[- ]?up|present|conclu(?:de|sion))\b/i;
 
-/** Which steps newly marked done have no tool result behind them (1-based numbers). */
+/**
+ * Which steps newly marked done have no tool result of their own behind them (1-based numbers).
+ * A step needs a successful tool step since it opened, and one success backs one step: marking two steps done after a
+ * single success leaves one of them without evidence (audit E-28). The steps opened latest have the fewest successes
+ * to choose from, so they are matched first.
+ */
 export function unbackedDone(steps: readonly PlanStep[], previous: Plan | undefined, evidence: PlanEvidence): number[] {
   const before = new Map((previous?.steps ?? []).map((s) => [s.title.toLowerCase(), s.status]));
-  return steps.flatMap((s, i) => {
+  const claims = steps.flatMap((s, i) => {
     if (s.status !== "done" || before.get(s.title.toLowerCase()) === "done" || ANSWER_STEP.test(s.title)) return [];
     // A step that was open needs a successful tool step since it opened; one first written as done records work
     // already done in this task, so at least one tool step must have succeeded.
-    const opened = evidence.openedAt.get(s.title.toLowerCase()) ?? 0;
-    return evidence.okSteps > opened ? [] : [i + 1];
+    return [{ number: i + 1, opened: evidence.openedAt.get(s.title.toLowerCase()) ?? 0 }];
   });
+  claims.sort((a, b) => b.opened - a.opened || a.number - b.number);
+  return claims.filter((c, rank) => evidence.okSteps - c.opened < rank + 1).map((c) => c.number).sort((a, b) => a - b);
 }
 
 export function applyPlanUpdate(previous: Plan | undefined, input: unknown, evidence?: PlanEvidence): PlanUpdate {
@@ -132,7 +138,7 @@ export function applyPlanUpdate(previous: Plan | undefined, input: unknown, evid
     if (unbacked.length) {
       return {
         ok: false,
-        error: `Step ${unbacked.join(", ")} cannot be marked done: no successful tool result since ${unbacked.length === 1 ? "it" : "they"} started shows it happened. ` +
+        error: `Step ${unbacked.join(", ")} cannot be marked done: no successful tool result of its own since ${unbacked.length === 1 ? "it" : "they"} started shows it happened (one tool result backs one step). ` +
           "Do it with a tool first and mark it done with what the result showed, or mark it skipped or failed with the reason. The plan was not changed.",
       };
     }
