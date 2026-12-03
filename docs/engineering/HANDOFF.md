@@ -29,6 +29,7 @@ Format:
   (already fixed; mutations of five go-ahead fixes each fail one test). OpenCode's ten expected-red tests were run: all ten still fail.
 - Not verified: a real GitHub run (needs a provider key); that the OpenCode action follows the `.git` pointer file for its own `git fetch`
   (git does; checked locally with git only).
+- Also: E-35 (from PR #34): `Accounts.take/used` have a `sliding` mode, used by every rate limit in `src/public/` (daily quotas stay calendar). Reproduced (100 + 100 guesses across an hour edge all allowed), fixed, test fails with `sliding` ignored.
 - Open: E-25 (P0, a payment can run twice after HTTP 503) and E-26..E-33 need their own threads; the owner's word to merge.
 
 ## 2026-12-03: Standing go-aheads for playbooks, ADR-0105 (renumbered from 0103, which the zero-config PR #22 took first) (Claude Code, branch claude/project-thread-vlyisk, PR #21)
