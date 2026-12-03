@@ -36,7 +36,8 @@
     "sync": "node src/cli/sync.ts",
     "changelog": "node src/cli/changelog.ts",
     "eval:reliability": "node --import ./test/temp-sandbox.ts evals/reliability.ts",
-    "eval:playbooks": "node --import ./test/temp-sandbox.ts evals/playbooks.ts"
+    "eval:playbooks": "node --import ./test/temp-sandbox.ts evals/playbooks.ts",
+    "eval:playbooks:live": "node --import ./test/temp-sandbox.ts evals/playbooks-live.ts"
   },
   "author": "Michael Haber",
   "license": "UNLICENSED",

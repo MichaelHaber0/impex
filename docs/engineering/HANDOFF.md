@@ -295,3 +295,20 @@ Format:
 - Windows: the first run (PR #45) passed all 6 Windows-only tests; one new test had a too-tight ordering bound, fixed. Report `docs/audit/2026-12-03-windows-baseline.md`.
 - Not verified: live Brevo, live provider refusals (no keys here).
 - Behaviour to know: a stranger re-registering your email now sends you a second code (theirs, useless to them).
+
+## 2026-12-03: Business playbooks on real free models (Claude Code, branch claude/project-thread-797vgo, PR #46)
+- New: `evals/playbooks-live.ts` (`npm run eval:playbooks:live [-- filter] [--report]`): the eight playbooks end to end on the
+  keyless free models (no key), mock mailbox, nothing sent or paid, autonomy `full`. Not in `npm run check` (network).
+- Live result: 4/8 on main, 7/8 with the fixes (`docs/evals/playbooks-live-2026-12-03.md`). find-leads is slow on free models
+  (30+ web reads) and ran past the harness's 6-minute limit.
+- Fixed (ISSUES E-37 to E-43, each with a test that failed on main): playbook work at effort high; a playbook's result is checked
+  before the task ends (`Playbook.result`, `playbookResultMissing`); `write_document` saves `.md`/`.txt` as `.docx`; a missing
+  table file's error lists the files there; `data_table` takes `csv` text; an empty free-model turn goes to the next model;
+  discovery never picks NVIDIA trial endpoints or Kilo's routers (`kilo-auto/free`).
+- Verified: `npm run check` 1682 tests, 1674 pass, 0 fail, 8 skipped; all six evaluations pass (reliability 39/39, playbooks 10/10).
+- Not verified: Groq, Gemini, Cerebras or other keyed providers (no keys in the cloud), a real mailbox, the server or PC.
+- Open: E-44 (`IMPEX_MAX_WAIT_MIN` defaults to 0, ADR-0028 says 15). Model quality on Kilo's free models varies run to run:
+  expect a different failure on a given day; rerun the live eval after deploys.
+- Follow-up the same day (commits 039862b, b4f4092): E-44 (`IMPEX_MAX_WAIT_MIN` default 3), E-45 (playbook research budget: note at
+  12 web reads, no more reads at 24), E-46 (overwrite of the file a playbook read is held unless his words ask), E-47 (`/workspace/...`
+  means IMPEX's workspace). `npm run check` 1685 tests, 0 fail; live run 5: 7/8, find-leads now saves its list.

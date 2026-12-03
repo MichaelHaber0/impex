@@ -193,6 +193,36 @@ function fromJson(data: unknown): Table {
   return { columns, rows: list.slice(0, MAX_ROWS).map((o) => columns.map((c) => cell(o && typeof o === "object" ? (o as Record<string, unknown>)[c] : undefined))) };
 }
 
+/**
+ * A file name in IMPEX's workspace. "/workspace/x" and "workspace/x" mean the workspace itself: seen live (2026-12-03),
+ * a free model saved a quote at /workspace/quotes/... on the machine's root, where nobody would find it. Any other
+ * absolute path is kept as written.
+ */
+export function inWorkspace(workspace: string, f: string): string {
+  const m = /^(?:\/|\.\/)?workspace(?:[\\/](.*))?$/i.exec(f.trim());
+  if (m) return path.resolve(workspace, m[1] ?? ".");
+  return path.resolve(workspace, f);
+}
+
+/**
+ * The answer for a table file that is not there: the data files that are in that folder, newest first, so the next
+ * call can name the right one. Seen live (2026-12-03): with PC control off (the server) a playbook had no find_files,
+ * and a free model spent ten steps looking for "sales.csv" in other places.
+ */
+export function noTableFile(file: string): Error {
+  const dir = path.dirname(file);
+  let names: string[] = [];
+  try {
+    names = fs.readdirSync(dir, { withFileTypes: true })
+      .filter((d) => d.isFile() && /\.(csv|tsv|txt|xlsx|json)$/i.test(d.name))
+      .map((d) => ({ name: d.name, at: fs.statSync(path.join(dir, d.name)).mtimeMs }))
+      .sort((a, b) => b.at - a.at)
+      .slice(0, 25)
+      .map((d) => d.name);
+  } catch { /* the folder itself is missing: say so below */ }
+  return new Error(`No file at ${file}. ${names.length ? `Data files in ${dir} (newest first): ${names.join(", ")}.` : `There are no data files in ${dir}.`}`);
+}
+
 export function loadTable(file: string, sheet?: string): { table: Table; note: string } {
   const st = fs.statSync(file);
   if (st.size > MAX_BYTES) throw new Error(`That file is ${Math.round(st.size / 1e6)} MB; the data tool reads up to ${MAX_BYTES / 1e6} MB.`);
@@ -373,9 +403,10 @@ export function preview(t: Table, n: number): string {
 
 // ---------------------------------------------------------------- the tool
 export function dataTools(opts: { workspace: string }): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
-  const resolve = (f: string) => path.resolve(opts.workspace, f);
+  const resolve = (f: string) => inWorkspace(opts.workspace, f);
   const input = z.object({
-    file: z.string().min(1).max(500).describe("A .csv, .tsv, .xlsx, .json or .jsonl file (relative paths are in IMPEX's workspace)."),
+    file: z.string().min(1).max(500).optional().describe("A .csv, .tsv, .xlsx, .json or .jsonl file (relative paths are in IMPEX's workspace). Give this or csv."),
+    csv: z.string().min(1).max(200_000).optional().describe("The table itself as CSV text with a header row, instead of a file: a list you put together (leads, prices, a plan). Save it with save_as."),
     sheet: z.string().max(100).optional().describe("Excel: which sheet (default the first)."),
     steps: z.array(step).max(30).optional().describe("Done in order, e.g. [{op:'clean'},{op:'dedupe',by:['email']},{op:'filter',column:'state',is:'=',value:'NY'},{op:'group',by:['city'],aggregates:[{fn:'count'},{fn:'sum',column:'revenue'}]},{op:'sort',by:'sum of revenue',desc:true}]."),
     save_as: z.string().max(500).optional().describe("Save the result: .csv, .xlsx (a real Excel file) or .json."),
@@ -395,15 +426,28 @@ export function dataTools(opts: { workspace: string }): Tool<any>[] { // eslint-
       "Work with a table in a CSV, Excel (.xlsx) or JSON file: profile it (columns, types, gaps, min/average/max/total), then optionally clean, dedupe, filter, select, rename, sort, " +
       "group with counts/sums/averages, fill blanks, join with another file, save the result as CSV, a real Excel file or JSON, and draw it as a bar, line or pie chart (.svg or a phone-friendly .html page). Use it for any spreadsheet or dataset question instead of reading the file as text.",
     risk: "read_only",
-    riskFor: (i): Risk => (isSensitivePath(resolve(i.file)) || (i.save_as && isSensitivePath(resolve(i.save_as))) || (i.chart && isSensitivePath(resolve(i.chart.save_as))) ? "consequential" : i.save_as || i.chart ? "reversible" : "read_only"),
+    riskFor: (i): Risk => ((i.file !== undefined && isSensitivePath(resolve(i.file))) || (i.save_as && isSensitivePath(resolve(i.save_as))) || (i.chart && isSensitivePath(resolve(i.chart.save_as))) ? "consequential" : i.save_as || i.chart ? "reversible" : "read_only"),
     group: DATA_GROUP,
     input,
     async run(i) {
-      const file = resolve(i.file);
-      if (!fs.existsSync(file)) throw new Error(`No file at ${file}.`);
-      const { table: start, note } = loadTable(file, i.sheet);
+      // A list the model put together (seen live, 2026-12-03: with no file tool on the server, a lead list could not be saved).
+      if ((i.file === undefined) === (i.csv === undefined)) throw new Error("Give either file (a table file) or csv (the table as CSV text), not both.");
+      let start: Table;
+      let from: string;
+      if (i.csv !== undefined) {
+        const grid = parseCsv(i.csv);
+        if (!grid.length || !grid[0]!.length) throw new Error("The csv text has no header row.");
+        start = { columns: grid[0]!.map(String), rows: grid.slice(1).filter((r) => r.some((c) => c !== null && String(c).trim() !== "")) };
+        from = "the csv text";
+      } else {
+        const file = resolve(i.file!);
+        if (!fs.existsSync(file)) throw noTableFile(file);
+        const loaded = loadTable(file, i.sheet);
+        start = loaded.table;
+        from = `${file}${loaded.note}`;
+      }
       let t = start;
-      const lines = [`Loaded ${start.rows.length} rows × ${start.columns.length} columns from ${file}${note}.`];
+      const lines = [`Loaded ${start.rows.length} rows × ${start.columns.length} columns from ${from}.`];
       for (const s of i.steps ?? []) {
         const before = t.rows.length;
         t = apply(t, s, resolve);

@@ -36,9 +36,10 @@ test("the Business page in a browser: set up, switch, rules, facts, import and s
   });
 
   let port = 0;
-  for (let i = 0; i < 80 && !port; i++) {
+  for (let i = 0; i < 200 && !port; i++) { // up to 30 s: a cold start on a busy CI runner took over 12 s
     await sleep(150);
     try { port = Number(fs.readFileSync(path.join(profile, "DevToolsActivePort"), "utf8").split("\n")[0]); } catch { /* not yet */ }
+    if (!port && child.exitCode !== null) break; // gone without a port: no point waiting
   }
   assert.ok(port, `Chrome did not start (${findChrome()}, exit ${child.exitCode ?? "none yet"})`);
   const tabs = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as { type: string; webSocketDebuggerUrl?: string }[];

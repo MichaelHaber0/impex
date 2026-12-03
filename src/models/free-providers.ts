@@ -87,8 +87,10 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
     baseUrl: "https://openrouter.ai/api/v1",
     keyUrl: "openrouter.ai/keys", free: "many free models (ids end in :free): 20 requests a minute, 50 a day (1,000 a day after a one-time $10 top-up)",
     fallbackModel: "openrouter/free",
-    prefer: [/(coder|codestral|devstral).*:free$/, /gpt-oss-120b:free$/, /deepseek.*:free$/, /qwen.*(coder|235b|max).*:free$/, /nemotron.*ultra.*:free$/, /(?:-vl|vision|gemma-4).*:free$/, /(ultra|large).*:free$/],
-    avoid: new RegExp(`${NOT_CHAT.source}|^(?!.*:free$)(?!openrouter/free$)`, "i"), // only the free ones (and its own free router), ever
+    prefer: [/(coder|codestral|devstral).*:free$/, /gpt-oss-120b:free$/, /deepseek.*:free$/, /qwen.*(coder|235b|max).*:free$/, /(?:-vl|vision|gemma-4).*:free$/, /(ultra|large).*:free$/],
+    // Only the free ones (and its own free router), ever; never NVIDIA's free endpoints, which are for trial use only
+    // (NVIDIA's terms, ADR-0089; E-43: start-up discovery chose them while only the scout knew the rule).
+    avoid: new RegExp(`${NOT_CHAT.source}|^(?!.*:free$)(?!openrouter/free$)|^nvidia\\/`, "i"),
     // A refused call still counts against the day there, so only models that take tools are listed.
     usable: (m) => {
       if (Array.isArray(m.supported_parameters) && !m.supported_parameters.includes("tools")) return false;
@@ -160,10 +162,12 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
     id: "kilo", name: "Kilo Gateway", keyless: true,
     baseUrl: "https://api.kilo.ai/api/gateway",
     keyUrl: "nothing to do: open to everyone", free: "no key: its free models, 200 requests an hour per IP",
-    fallbackModel: "kilo-auto/free",
+    fallbackModel: "baidu/ernie-5.5-flash-preview:free",
     prefer: [/gemma-4-31b/i, /ernie/i, /gemma-4/i, /:free$/i],
-    // NVIDIA's free endpoints there are for trial use only (NVIDIA's terms), so never chosen.
-    avoid: new RegExp(`${NOT_CHAT.source}|^nvidia\\/`, "i"),
+    // NVIDIA's free endpoints there are for trial use only (NVIDIA's terms), so never chosen. Nor are its routers
+    // (kilo-auto/free, openrouter/free): they pick the model per request, and were seen live answering from NVIDIA's
+    // trial endpoints (E-43, 2026-12-03).
+    avoid: new RegExp(`${NOT_CHAT.source}|^nvidia\\/|^kilo-auto\\/|^openrouter\\/(?:free|auto)$`, "i"),
     usable: (m) => m.isFree === true && freePricing(m.pricing) && (!Array.isArray(m.supported_parameters) || m.supported_parameters.includes("tools")),
     count: 8, vision: false, requestChars: 200_000, maxOutputTokens: 8_192, timeoutMs: 60_000,
     limits: { rpm: 3 },
