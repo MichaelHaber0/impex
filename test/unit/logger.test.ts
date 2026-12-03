@@ -96,3 +96,27 @@ test("records scrub a password said in words; ordinary talk about passwords stay
   // the key-paste check in Telegram uses plain redact, so a normal sentence is never deleted
   assert.equal(redact("my password is Secret1!", []), "my password is Secret1!");
 });
+
+test("records: credentials handed to a command or config by name are redacted, ordinary fields are kept (audit 2026-12-02)", () => {
+  // A task step as it is written to data/tasks.jsonl: the command sits inside a JSON string.
+  const step = JSON.stringify({ tool: "server_shell", input: { command: "export AWS_ACCESS_KEY_ID=AKIAABCDEFGHIJKLMNOP AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY && HF_TOKEN=Zx9yW8vU7tS6rQ5pO4nM3lK2 aws s3 ls" } });
+  const out = redactRecord(step, []);
+  for (const leaked of ["AKIAABCDEFGHIJKLMNOP", "wJalrXUtnFEMI", "Zx9yW8vU7tS6rQ5pO4nM3lK2"]) assert.doesNotMatch(out, new RegExp(leaked), leaked);
+  assert.match(out, /AWS_SECRET_ACCESS_KEY=\[REDACTED\]/);
+  assert.match(out, /aws s3 ls/, "the rest of the command stays readable");
+  assert.doesNotThrow(() => JSON.parse(out), "the record is still valid JSON");
+  const cases: [string, RegExp][] = [
+    ['{"input":{"apiKey":"q8Hk2Lm9Pz7Rt4Vw"}}', /q8Hk2Lm9/],
+    ["curl https://api.example.com/v1?api_key=q8Hk2Lm9Pz7Rt4Vw&q=1", /q8Hk2Lm9/],
+    ["oci setup --secret-key q8Hk2Lm9Pz7Rt4Vw --region eu", /q8Hk2Lm9/],
+    ["tool --token=hunterhunter2 go", /hunterhunter2/],
+    ["git clone https://bob:q8Hk2Lm9Pz@example.com/r.git", /q8Hk2Lm9Pz/],
+    ["the bearer token is q8Hk2Lm9Pz7Rt4Vw0x", /q8Hk2Lm9/],
+    [JSON.stringify({ text: JSON.stringify({ client_secret: "q8Hk2Lm9Pz7Rt4Vw" }) }), /q8Hk2Lm9/],
+  ];
+  for (const [text, secret] of cases) assert.doesNotMatch(redactRecord(text, []), secret, text);
+  // Left alone: counts, references, plain names, ids and ordinary flags.
+  for (const text of ['{"maxTokens":4096,"tokens":{"input":123456789}}', "echo $HF_TOKEN", '{"primaryKey":"customer_email"}', "keyboard=us-intl", "--max-tokens 4096", "--secret-name prod-db", "https://example.com:8443/a@b", "risk_assessment task-1234"]) {
+    assert.equal(redactRecord(text, []), text, text);
+  }
+});

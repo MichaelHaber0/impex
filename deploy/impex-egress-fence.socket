@@ -1,0 +1,10 @@
+[Unit]
+Description=Egress proxy socket for fenced processes IMPEX starts (security audit 2026-12-02)
+[Socket]
+ListenStream=/run/impex-egress-fence.sock
+SocketMode=0660
+SocketUser=root
+SocketGroup=impex-egress
+RemoveOnStop=yes
+[Install]
+WantedBy=sockets.target

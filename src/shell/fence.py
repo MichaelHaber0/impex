@@ -87,6 +87,14 @@ def main():
     os.close(ruleset)
     # npm and git work in the workspace without making links.
     os.environ.update(npm_config_bin_links="false", GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.symlinks", GIT_CONFIG_VALUE_0="false")
+    # The fence proxy (IMPEX_FENCE_PROXY): the only way out the ports above leave, so the process is pointed at it;
+    # null means no way out, and no proxy setting is left to try.
+    if "proxy" in spec:
+        for key in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+            if spec["proxy"]:
+                os.environ[key] = spec["proxy"]
+            else:
+                os.environ.pop(key, None)
     try:
         os.execvp(command[0], command)
     except OSError as e:
