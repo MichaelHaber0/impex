@@ -86,13 +86,15 @@ export async function checkUi(base: string, token: string, o: { chrome?: string;
   const checked: string[] = [];
   let cdp: Cdp | undefined;
   try {
-    // Chrome writes the port it chose into the profile.
+    // Chrome writes the port it chose into the profile. A cold start on a busy machine can take well over 12 s (seen on
+    // GitHub's runners, 2026-12-03, Linux and Windows), so wait up to 30 s unless Chrome has already exited.
     let port = 0;
-    for (let i = 0; i < 80 && !port; i++) {
+    for (let i = 0; i < 200 && !port; i++) {
       await sleep(150);
       try { port = Number(fs.readFileSync(path.join(profile, "DevToolsActivePort"), "utf8").split("\n")[0]); } catch { /* not yet */ }
+      if (!port && child.exitCode !== null) break; // gone without a port: no point waiting
     }
-    if (!port) throw new Error("the headless browser did not start");
+    if (!port) throw new Error(child.exitCode === null ? "the headless browser did not start within 30 seconds" : `the headless browser exited while starting (code ${child.exitCode})`);
     const list = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()) as { type: string; webSocketDebuggerUrl?: string }[];
     const page = list.find((t) => t.type === "page" && t.webSocketDebuggerUrl);
     if (!page) throw new Error("the headless browser has no tab");

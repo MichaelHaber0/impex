@@ -31,3 +31,18 @@ if (profile) fs.writeFileSync(path.join(profile, "DevToolsActivePort"), "1\\n/de
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a Chrome that exits while starting is reported at once, not after the whole start-up wait", { skip: process.platform === "win32" ? "a shebang script stands in for Chrome" : false }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "chrome-exit-"));
+  const fake = path.join(dir, "chrome");
+  fs.writeFileSync(fake, `#!${process.execPath}\nprocess.exit(3);\n`, { mode: 0o755 });
+  try {
+    const started = Date.now();
+    const r = await checkUi("http://127.0.0.1:1", "t", { chrome: fake, timeoutMs: 5_000 });
+    assert.equal(r.ok, false);
+    assert.match(r.problems.join("\n"), /exited while starting/);
+    assert.ok(Date.now() - started < 8_000, "no waiting for a port from a process that is gone");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
