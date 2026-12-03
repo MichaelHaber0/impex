@@ -111,7 +111,7 @@ export class McpClient {
     }
     const env = { ...baseEnv(), ...cfg.env };
     const planned = planSpawn(cfg.command, cfg.args ?? [], env);
-    const plan = { ...planned, ...fencedPlan(planned.file, planned.args, fenceNeeds(cfg.args ?? [], cfg.cwd)) };
+    const plan = { ...planned, ...fencedPlan(planned.file, planned.args, { ...fenceNeeds(cfg.args ?? [], cfg.cwd), egress: "service" }) };
     const child = spawn(plan.file, plan.args, {
       cwd: cfg.cwd,
       env,

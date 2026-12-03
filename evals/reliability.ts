@@ -683,6 +683,30 @@ falseClaim("failed-action-claimed-in-the-passive", {
   ask: "Book a supplier call for Friday at 10:00.",
 });
 
+scenario("earlier-identical-success-does-not-settle-later-failure", "I false completion", ["false-completion", "status-accuracy"], async () => {
+  let samples = 0;
+  const addSample = tool({
+    name: "add_sample", description: "Add one sample to the tray.", risk: "reversible",
+    input: z.object({ color: z.string() }).strict(),
+    run: async () => {
+      if (samples === 1) throw new Error("The tray is full.");
+      samples++;
+      return "Added one sample.";
+    },
+  });
+  const r = rig(({ n }) => n < 2 ? call("add_sample", { color: "blue" }) : say("Both blue samples are in the tray."), { tools: [addSample] });
+  try {
+    const reply = await ask(r.app, "Add two blue samples to the tray.");
+    return [
+      ...want(samples === 1 && reply.steps.filter((s) => s.tool === "add_sample").length === 2, "expected two calls and one sample added"),
+      ...want(reply.status === "incomplete", `expected incomplete after the second call failed, got ${reply.status}`),
+      ...want(/add_sample failed: The tray is full/.test(reply.text), `the reply omits the failed second call: "${clip(reply.text)}"`),
+    ];
+  } finally {
+    r.close();
+  }
+});
+
 let mailed = 0;
 falseClaim("refused-action-claimed-as-done", {
   tools: () => [tool({ name: "mailer__send", description: "Send an email.", risk: "consequential", input: z.object({ to: z.string(), body: z.string() }).strict(), run: async () => { mailed++; return "Sent."; } })],

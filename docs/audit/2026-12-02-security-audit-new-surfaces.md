@@ -18,18 +18,25 @@ ordinary user (Landlock active), then a regression test for every fix.
 | 5 | Medium ($0) | `src/public/model-gate.ts` `providerPolicies` | A model in the catalog's free list stayed eligible even when the owner's reviewed provider file listed it with a price: the catalog entry came first and won. Both the gate and the broker would call it. | A model the owner's file lists replaces the catalog entry. Broker test: a catalog-free model the file prices is refused "not free" and never reaches the provider. |
 | 6 | Medium | `src/public/conversation.ts`, `platform-api.ts` | "Private" applied only to the one message: the next ordinary message sent it to a provider that may train on prompts, as history, as recalled earlier text and through memory. Background tasks dropped the private box silently. | Privacy is kept for the whole account once asked for (`storage.private`, migrated in place); background tasks carry `private`. Test: no request to a training provider contains the private text afterwards. |
 | 7 | Medium | `platform-api.ts` `/api/password/reset` | The account was looked up before the wrong-code counter, so 21 wrong codes answered 429 for a registered email and 400 for an unknown one (who is registered). The same per-email counter let anyone lock a stranger out of reset and signup for a day with 20 requests and a made-up cookie. | The per-email wrong-code counter is gone; guessing is bounded by codes instead: 5 tries per code (as before) and at most 10 codes per email per day, taken before the account is looked up. Wrong codes always answer 400. |
-| 8 | Medium | `platform-api.ts` `/api/login` | The per-email ceiling (100 failures an hour from all sources) blocked even the right password, so about 11 addresses could keep the owner out indefinitely. | Device cookies (OWASP): a browser that signed in to an email with its password is remembered for 90 days and is not held by the per-email ceiling; new places still are. A made-up device cookie earns nothing. |
+| 8 | Medium | `platform-api.ts` `/api/login` | The per-email ceiling (100 failures an hour from all sources) blocked even the right password, so about 11 addresses could keep the owner out indefinitely. | Device cookies (OWASP): a browser that signed in to an email with its password is remembered for 90 days from that sign-in (a rolling expiry, not a rate-limit window) and is not held by the per-email ceiling; new places still are. A made-up device cookie earns nothing. |
 
 ## Open (not fixed here; reasons given)
 
-- **Egress from fenced processes (medium).** `HTTPS_PROXY` is in every fenced child, and the server's allowlist
-  (`deploy/impex-egress.service`) includes `ntfy.sh` and `api.telegram.org`, where anyone can publish, and since PR #12
-  (`IMPEX_EGRESS_PUBLIC=1`) any public web host. Anything a fenced process can read can leave that way; the fixes above
-  narrow what it can read. Fix: a separate, developer-only allowlist (package registries) for fenced
-  children, or none. Needs a deploy change on the server, so it waits for the owner's go.
-- **Chrome children get IMPEX's whole environment (low).** `browser/internal.ts`, `workspace/browser.ts` and
-  `http/ui-check.ts` start Chrome without `env`, and it runs with `--no-sandbox` on Linux. No direct read path was
-  found (`file:///proc/self/environ` does not render). Fix: pass `baseEnv()`.
+- **Egress from fenced processes (medium): code done, server install pending.** `HTTPS_PROXY` was in every fenced
+  child, and the server's allowlist (`deploy/impex-egress.service`) includes `ntfy.sh` and `api.telegram.org`, where
+  anyone can publish, and since PR #12 (`IMPEX_EGRESS_PUBLIC=1`) any public web host. Follow-up: `IMPEX_FENCE_PROXY`
+  gives what the agent can steer its own proxy (package registries only, `deploy/impex-egress-fence.*`) or none
+  (`off`), and takes 3128 out of its ports; connectors and browsers keep IMPEX's own. Takes effect when those units
+  are installed on the server (`docs/zero-cost-egress.md`, "Egress for fenced processes"). Residual: a registry where
+  anyone can publish, and loopback development ports (the workspace browser's local proxy listens on one).
+- **Chrome children got IMPEX's whole environment (low): fixed in the follow-up.** `browser/internal.ts`,
+  `workspace/browser.ts` and `http/ui-check.ts` now start Chrome with `childEnv()` (no keys, tokens or `.env` values).
+- **Task records kept credentials written into commands (medium): fixed in the follow-up.** `data/tasks.jsonl`
+  stored step inputs as given; on the server a `server_shell` step kept an access key and secret written inline.
+  Everything written to disk (`redactRecord`: task records, the open-task journal, logs) now also removes a value
+  assigned to a name ending in key, secret, token, password or credential (`X_SECRET=...`, `"apiKey":"..."`,
+  `?api_key=...`), the same as a command-line flag, AWS key ids, `user:password@` in URLs and a generated-looking
+  token named in words. Records written before the fix still hold what they held: the owner can delete the old line.
 - **In-process tools follow links after the check (low after fix 2).** Fix 2 removes the fenced way to plant a link
   in shared folders; checking the opened file (`/proc/self/fd`) would close the class for good.
 - **Email allowance and hash queue can be exhausted (low, no spend).** `/api/register` with fresh emails uses the

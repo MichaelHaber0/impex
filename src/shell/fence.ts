@@ -16,6 +16,12 @@ export interface FenceExtra {
   ports?: Array<[number, number]>;
   /** TCP ports this process may also listen on (IMPEX's own Chrome on its debugging port). */
   bind?: Array<[number, number]>;
+  /**
+   * "service": IMPEX's own egress proxy (HTTPS_PROXY), for the connector servers and browsers IMPEX configures.
+   * Otherwise (shells, scripts, background processes: what the agent can steer) the fence proxy, IMPEX_FENCE_PROXY,
+   * when one is set: a narrower allowlist, so what a fenced process can read cannot leave through any public host.
+   */
+  egress?: "service";
 }
 
 export interface Fence {
@@ -35,7 +41,7 @@ export function fencedPlan(file: string, args: string[], extra?: FenceExtra): { 
 
 /** What a browser needs beyond a shell: where it writes (links allowed: Chrome's profile lock is one), and the home settings it reads. */
 export function browserNeeds(write: string[], more: Pick<FenceExtra, "ports" | "bind"> = {}): FenceExtra {
-  return { write, read: [".config", ".cache", ".local", ".pki"].map((d) => path.join(os.homedir(), d)), ...more };
+  return { write, read: [".config", ".cache", ".local", ".pki"].map((d) => path.join(os.homedir(), d)), egress: "service", ...more };
 }
 
 export interface FenceFolders {
@@ -56,6 +62,8 @@ export interface FenceSpec {
   /** TCP ports that may be listened on (0: a port the kernel picks). IMPEX's API and its Chrome's port are outside, so
    *  a fenced process cannot stand in for either. */
   bind: Array<[number, number]>;
+  /** The proxy the process is given (fence.py sets HTTPS_PROXY and the like); null: none, every proxy variable removed. */
+  proxy?: string | null;
 }
 
 const SYSTEM = ["/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/etc", "/opt", "/proc", "/sys", "/dev", "/var/log", "/var/lib"];
@@ -68,6 +76,16 @@ const DEV_PORTS: Array<[number, number]> = [[3000, 3999], [5000, 5999], [8000, 8
 // checked a path (read_code /tmp/x) would lead them to its keys.
 const TEMP = ["/tmp", "/var/tmp", "/dev/shm"];
 
+function portOf(url: string | undefined): number | undefined {
+  try { return url ? Number(new URL(url).port) || undefined : undefined; } catch { return undefined; }
+}
+
+/** The ranges without one port. */
+function without(ranges: Array<[number, number]>, port: number | undefined): Array<[number, number]> {
+  if (port === undefined) return ranges;
+  return ranges.flatMap(([a, b]): Array<[number, number]> => port < a || port > b ? [[a, b]] : [...(port > a ? [[a, port - 1] as [number, number]] : []), ...(port < b ? [[port + 1, b] as [number, number]] : [])]);
+}
+
 export function fenceSpec(o: FenceFolders, extra: FenceExtra = {}): FenceSpec {
   const root = path.resolve(o.root);
   const data = path.resolve(o.dataDir);
@@ -77,8 +95,11 @@ export function fenceSpec(o: FenceFolders, extra: FenceExtra = {}): FenceSpec {
     .filter((name) => name !== "workspace" && !(/^\.env(\.|$)/i.test(name) && !/^\.env\.example$/i.test(name)))
     .map((name) => path.join(root, name))
     .filter((p) => p !== data && !data.startsWith(p + path.sep));
-  let proxy: number | undefined;
-  try { proxy = Number(new URL(o.env?.HTTPS_PROXY ?? process.env.HTTPS_PROXY ?? "").port) || undefined; } catch { /* no proxy */ }
+  const env = o.env ?? process.env;
+  // IMPEX_FENCE_PROXY: "off" (no egress at all for what the agent can steer) or the address of a narrower proxy.
+  const fenceProxy = extra.egress === "service" ? undefined : env.IMPEX_FENCE_PROXY?.trim() || undefined;
+  const proxyUrl = fenceProxy === "off" ? null : fenceProxy ?? env.HTTPS_PROXY;
+  const proxy = portOf(proxyUrl ?? undefined);
   const write = [path.join(root, "workspace"), ...TEMP, ...(extra.write ?? [])];
   return {
     list: [o.home, root],
@@ -86,8 +107,10 @@ export function fenceSpec(o: FenceFolders, extra: FenceExtra = {}): FenceSpec {
     read: [...SYSTEM, ...code, ...openData(data), ...HOME_FILES.map((f) => path.join(o.home, f)), ...(extra.read ?? [])],
     // Never a folder that holds the home or IMPEX itself.
     write: write.filter((w) => !`${root}${path.sep}`.startsWith(path.resolve(w) + path.sep) || path.resolve(w) === "/tmp" && !root.startsWith("/tmp/")),
-    ports: [...(proxy ? [[proxy, proxy] as [number, number]] : [[80, 80], [443, 443]] as Array<[number, number]>), ...DEV_PORTS, ...(extra.ports ?? [])],
+    // With a fence proxy, IMPEX's own proxy port is taken out of the development ranges too (3128 sits in 3000-3999).
+    ports: [...(proxy ? [[proxy, proxy] as [number, number]] : proxyUrl === null ? [] : [[80, 80], [443, 443]] as Array<[number, number]>), ...without(DEV_PORTS, fenceProxy ? portOf(env.HTTPS_PROXY) : undefined), ...(extra.ports ?? [])],
     bind: [[0, 0], ...DEV_PORTS, ...(extra.bind ?? [])],
+    ...(fenceProxy ? { proxy: proxyUrl } : {}),
   };
 }
 

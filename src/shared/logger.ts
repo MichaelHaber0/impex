@@ -36,8 +36,29 @@ export function containsCredential(text: string): boolean {
   for (const m of text.matchAll(NAMED_TOKEN)) if (looksRandom(m[1]!)) return true;
   return false;
 }
+// A credential handed to a command or a config by name (security audit 2026-12-02: a server_shell step in
+// data/tasks.jsonl kept an access key and secret written inline): `AWS_SECRET_ACCESS_KEY=...`, `HF_TOKEN: ...`,
+// `"apiKey":"..."`, `?api_key=...`. The name must end in key, secret, token, password or credential(s), so
+// `maxTokens` and `keyboard` stay; the value must hold a digit or symbol, so `"primaryKey":"customer_email"` stays.
+// `$HF_TOKEN` (a reference, not a value) stays readable.
+const NAMED_VALUE = /\b([A-Za-z0-9_.-]*(?:key|secret|token|password|passwd|passphrase|credentials?))(\\?"?\s*[=:]\s*\\?"?)(?![$[])(?=[^\s"'\\,;&|)]*[\d!@#%^*+=/~])([^\s"'\\,;&|)]{8,})/gi;
+// The same handed as a command-line flag: `--aws-secret-access-key abc...`, `--token=abc...`.
+const FLAG_VALUE = /(--[\w-]*(?:key|secret|token|password|passwd|credentials?)(?:-id)?)([ =]+)(?![$[])([^\s"'\\,;&|)]{8,})/gi;
+// AWS-style access key ids, and a user and password inside a URL (`https://user:pass@host`).
+const ACCESS_KEY_ID = /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g;
+const URL_USERINFO = /(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@"'\\]+:[^\s/@"'\\]+@/gi;
+
+/**
+ * For anything written to disk (logs, task records, journals): known secrets and key shapes, a password in words, a
+ * credential named as an assignment, flag or "the token is ...", AWS key ids and passwords in URLs.
+ */
 export function redactRecord(text: string, secrets: readonly string[]): string {
-  return redact(text, secrets).replace(PASSWORD_WORDS, "$1$2$3[REDACTED]$3");
+  let out = redact(text, secrets).replace(PASSWORD_WORDS, "$1$2$3[REDACTED]$3");
+  out = out.replace(ACCESS_KEY_ID, "[REDACTED]").replace(URL_USERINFO, "$1[REDACTED]@");
+  out = out.replace(NAMED_VALUE, "$1$2[REDACTED]");
+  out = out.replace(FLAG_VALUE, "$1$2[REDACTED]");
+  out = out.replace(NAMED_TOKEN, (m, value: string) => (looksRandom(value) ? m.replace(value, "[REDACTED]") : m));
+  return out;
 }
 const RANK: Record<LogLevel, number> = { debug: 10, info: 20, warn: 30, error: 40 };
 

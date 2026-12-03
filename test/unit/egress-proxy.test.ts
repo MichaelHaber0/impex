@@ -90,3 +90,17 @@ test("the workspace browser's proxy hands a name it cannot resolve to the upstre
     await p.close(); await alone.close(); upstream.close();
   }
 });
+
+test("the fence's own proxy unit lets fenced processes reach package registries only", async () => {
+  const unit = fs.readFileSync(path.join(import.meta.dirname, "..", "..", "deploy", "impex-egress-fence.service"), "utf8");
+  const env: Record<string, string> = {};
+  for (const m of unit.matchAll(/^Environment=(\w+)=(.*)$/gm)) env[m[1]!] = m[2]!;
+  const policy = proxy.policyFrom(env);
+  const lookup = async () => [{ address: "93.184.215.14" }];
+  for (const host of ["registry.npmjs.org", "pypi.org", "files.pythonhosted.org"]) assert.ok((await proxy.decide(host, 443, policy, lookup)).address, host);
+  for (const host of ["ntfy.sh", "api.telegram.org", "example.com", "api.groq.com", "api.anthropic.com"]) assert.ok((await proxy.decide(host, 443, policy, lookup)).deny, host);
+  // The relay serves both proxies; the fence's runs on 3129 for its own socket.
+  const relay = fs.readFileSync(path.join(import.meta.dirname, "..", "..", "deploy", "impex-egress-fence-relay.service"), "utf8");
+  assert.match(relay, /IMPEX_RELAY_PORT=3129 IMPEX_RELAY_SOCKET=\/run\/impex-egress-fence\.sock/);
+  assert.match(fs.readFileSync(path.join(import.meta.dirname, "..", "..", "deploy", "impex.service.d", "97-fence-egress.conf"), "utf8"), /IMPEX_FENCE_PROXY=http:\/\/127\.0\.0\.1:3129/);
+});

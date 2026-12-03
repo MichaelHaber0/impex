@@ -28,7 +28,10 @@ function project(): { dir: string; pids: () => number[] } {
 }
 const node = JSON.stringify(process.execPath);
 const command = (dir: string) => (process.platform === "win32" ? `& ${node} server.cjs` : `${node} server.cjs`) + (dir ? "" : "");
-const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+// A stopped child whose parent is gone waits for PID 1 to reap it; where PID 1 does not reap (some containers) it stays
+// a zombie, which signal 0 still finds. A zombie runs nothing: count it as ended.
+const zombie = (pid: number) => { try { return / Z /.test(fs.readFileSync(`/proc/${pid}/stat`, "utf8").replace(/^.*\)/, ")")); } catch { return false; } };
+const alive = (pid: number) => { try { process.kill(pid, 0); } catch { return false; } return !zombie(pid); };
 async function until(fn: () => boolean, ms = 8000): Promise<void> {
   const end = Date.now() + ms;
   while (!fn()) {
