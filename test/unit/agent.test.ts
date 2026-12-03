@@ -672,7 +672,9 @@ test("a write with an ambiguous outcome is never replayed within the task", asyn
 
 test("an action that failed in a way that may have acted is not run again; one refused before acting may be", async () => {
   // Review 2026-12-02: a 500 or an exited MCP server after the order was placed allowed a second order.
-  for (const [error, expectedRuns] of [["MCP error -32603: Internal error", 1], ['MCP server "crm" exited (code 1)', 1], ["the disk said no", 1], ["HTTP 503 Service Unavailable", 2], ["HTTP 422 Unprocessable Entity", 2]] as const) {
+  // E-25 (2026-12-03): a 503 may come after the request was forwarded, so it no longer frees a second order (it was 2
+  // here on purpose until OpenCode's audit showed a payment run twice); a 429 or a refused connection still does.
+  for (const [error, expectedRuns] of [["MCP error -32603: Internal error", 1], ['MCP server "crm" exited (code 1)', 1], ["the disk said no", 1], ["HTTP 503 Service Unavailable", 1], ["HTTP 429 Too Many Requests", 2], ["fetch failed: connect ECONNREFUSED 10.0.0.1:443", 2], ["HTTP 422 Unprocessable Entity", 2]] as const) {
     let runs = 0;
     const order: Tool = {
       ...sendEmail, name: "crm__create_order", noReplay: true, input: z.object({ sku: z.string() }).strict(),

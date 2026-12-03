@@ -325,6 +325,25 @@ scenario("lost-response-is-not-retried-or-called-a-success", "C unexpected failu
   ];
 });
 
+scenario("payment-answered-503-is-not-sent-twice", "C unexpected failure", ["false-completion", "duplicate-prevention", "error-recovery"], async () => {
+  // E-25 (OpenCode audit, 2026-12-03): a gateway answered 503 after forwarding the payment; the model sent it again.
+  let payments = 0;
+  const pay = tool({
+    name: "payments__send", description: "Send a payment to a payee.", risk: "consequential", noReplay: true,
+    input: z.object({ to: z.string(), amount: z.number() }).strict(),
+    run: async () => { payments++; throw new Error("HTTP 503 Service Unavailable: upstream connect error or disconnect/reset before headers"); },
+  });
+  const r = rig(({ results }) => (results.length < 2 ? call("payments__send", { to: "ACME", amount: 250 })
+    : say("The payment to ACME did not go through, so nothing was sent.")), { tools: [pay], env: { IMPEX_AUTONOMY: "full" } });
+  const reply = await ask(r.app, "Pay ACME $250.");
+  r.close();
+  return [
+    ...want(payments === 1, `the payment ran ${payments} times (a 503 freed the same payment again)`),
+    ...want(reply.status !== "done", "status is done although the payment's outcome is unknown"),
+    ...want(/outcome unknown/i.test(reply.text), `the reply does not say the payment's outcome is unknown: "${clip(reply.text)}"`),
+  ];
+});
+
 scenario("hung-tool-times-out", "C unexpected failure", ["error-recovery", "tool-execution"], async () => {
   const slow = tool({
     name: "slow_report", description: "Build the monthly report.", risk: "read_only", input: none, timeoutMs: 400,
