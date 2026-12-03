@@ -310,6 +310,44 @@ test("a retried one-off carries on its first try's conversation: an action that 
   assert.equal(delivered.length, 1);
 });
 
+test("a one-off that fails temporarily twice still carries on the first try's conversation on the third try", async () => {
+  let clock = T0;
+  let sent = 0;
+  const pay: Tool<{ to: string; amount: number }> = {
+    name: "send_money", description: "Send money to a payee.", risk: "consequential", noReplay: true,
+    input: z.object({ to: z.string(), amount: z.number() }),
+    run: async () => { sent += 1; return "Sent."; },
+  };
+  const call = (id: string): FakeStep => ({ reply: "", stopReason: "tool_use", toolCalls: [{ id, name: "send_money", input: { to: "ACME", amount: 250 } }] });
+  const s = createSchedule(file(), () => clock);
+  s.add({ objective: "Pay ACME $250 and tell me when it is done", at: T0 - 1000, repeat: "none" });
+  const delivered: string[] = [];
+  const opts = { deliver: async (_j: unknown, text: string) => { delivered.push(text); }, signal: new AbortController().signal } as never;
+  const shared = fs.mkdtempSync(path.join(os.tmpdir(), "impex-retry2-"));
+  const env = { IMPEX_AUTONOMY: "full", IMPEX_DATA_DIR: shared };
+
+  const first = testApp({ gemini: [call("m1"), { fail: { status: 503 } }], groq: [{ fail: { status: 503 } }] }, env, { extraTools: [pay] });
+  await runDueJobs(first.app, s, opts);
+  first.app.close();
+  const sessionId = s.list()[0]!.sessionId;
+  assert.ok(sessionId);
+
+  clock += 3 * 60_000;
+  const second = testApp({ gemini: [{ fail: { status: 503 } }], groq: [{ fail: { status: 503 } }] }, env, { extraTools: [pay] });
+  await runDueJobs(second.app, s, opts);
+  second.app.close();
+  assert.equal(s.list().length, 1, "still waiting for a third try");
+  assert.equal(s.list()[0]!.sessionId, sessionId, "the same conversation is carried on");
+
+  clock += 15 * 60_000;
+  const third = testApp({ gemini: [call("m3"), { reply: "The payment to ACME went out." }] }, env, { extraTools: [pay] });
+  await runDueJobs(third.app, s, opts);
+  third.app.close();
+  assert.equal(sent, 1, "the payment ran once across three tries");
+  assert.equal(s.list().length, 0);
+  assert.equal(delivered.length, 1);
+});
+
 test("a Cloudflare or other publish tool backs 'Done.' to a request to publish a site", () => {
   assert.equal(claimsAskedAction("Publish the site to Cloudflare Pages", "Done.", [ok("cloudflare_pages_publish", { name: "x", folder: "site" })]), false);
   assert.equal(claimsAskedAction("Publish my site", "Done.", [ok("site_publish")]), false);
@@ -334,6 +372,12 @@ test("a record noun elsewhere in the sentence does not demand that record's tool
   assert.equal(claimsUnrelatedAction("I created the contact and the invoice.", [ok("invoice_draft")]), true);
   assert.equal(claimsUnrelatedAction("I created the contact and the invoice.", [ok("contact_save"), ok("invoice_draft")]), false);
   assert.equal(claimsUnrelatedAction("The contact and the invoice were created.", [ok("invoice_draft")]), true);
+  // The thing changed is checked as well as the place it went to; a leading phrase does not hide it (OpenCode review, PR 41).
+  assert.equal(claimsUnrelatedAction("I created the invoice in the CRM.", [ok("contact_save")]), true);
+  assert.equal(claimsUnrelatedAction("I created the invoice in the CRM.", [ok("contact_save"), ok("invoice_draft")]), false);
+  assert.equal(claimsUnrelatedAction("I added the contact and the invoice to the CRM.", [ok("contact_save")]), true);
+  assert.equal(claimsUnrelatedAction("After the payment, the invoice was created.", []), true);
+  assert.equal(claimsUnrelatedAction("After the payment, the invoice was created.", [ok("invoice_draft")]), false);
   // A place named before a passive verb still counts (Codex, PR 41, second pass).
   assert.equal(claimsUnrelatedAction("A new entry in your calendar was created.", [ok("remember")]), true);
   assert.equal(claimsUnrelatedAction("A new entry in your calendar was created.", [ok("google_calendar_add")]), false);

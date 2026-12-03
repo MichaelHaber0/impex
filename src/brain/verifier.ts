@@ -121,25 +121,31 @@ function claimedKinds(sentence: string): Array<(typeof subjects)[number]> {
   const hit = active ?? passive;
   if (!hit) return [];
   const after = sentence.slice(hit.index + hit[0].length);
-  // The thing changed: what comes after "I added" (up to its first preposition), or what comes before "was created".
-  const thing = active ? after.split(PREPOSITION)[0]! : sentence.slice(0, hit.index).split(PREPOSITION)[0]!;
+  // The thing changed: what comes after "I added" (up to its first preposition), or what comes before "was created"
+  // without a leading phrase of place or time ("After the payment, the invoice was created").
+  const cut = (text: string) => text.split(PREPOSITION)[0]!.trim() || text;
+  const before = sentence.slice(0, hit.index).replace(new RegExp(`^\\W*${PREPOSITION.source}[^,;:]*[,;:]\\s*`, "i"), "");
+  const thing = active ? cut(after) : cut(before);
+  // The last record noun of a piece of text, and whether it ends the text (the head noun, not a modifier).
   const head = (text: string) => {
-    let best: { at: number; kind: (typeof subjects)[number] } | undefined;
-    for (const kind of subjects) for (const m of text.matchAll(new RegExp(kind.noun.source, "gi"))) if (!best || m.index > best.at) best = { at: m.index, kind };
-    return best?.kind;
+    let best: { at: number; len: number; kind: (typeof subjects)[number] } | undefined;
+    for (const kind of subjects) for (const m of text.matchAll(new RegExp(kind.noun.source, "gi"))) if (!best || m.index > best.at) best = { at: m.index, len: m[0].length, kind };
+    return best && { kind: best.kind, final: best.at + best.len >= text.trimEnd().replace(/\W+$/, "").length };
   };
-  // "I added Dana to the CRM": the thing is a name, the record kind is where it went. A calendar or the CRM named as
-  // the place decides ("the invoice review" added to a calendar is a calendar entry); other nouns after "to" do not.
-  // The place may come before a passive verb too ("A new entry in your calendar was created", "In your CRM, the contact was created").
+  // A calendar or the CRM named as the place ("I added Dana to the CRM"; "A new entry in your calendar was created";
+  // "In your CRM, the contact was created") is a record kind too, and a thing that is only a modifier of another
+  // word ("the invoice review" added to a calendar) is then not the record changed.
   const places = [...sentence.matchAll(DESTINATION)].map((m) => m[1]!);
   const named = places.find((place) => /\b(?:calendar|crm)\b/i.test(place));
-  if (named) { const k = head(named); return k ? [k] : []; }
-  const place = places.join(" ");
+  const kinds: Array<(typeof subjects)[number]> = [];
   // Things joined by "and" or a comma are changed one by one, and each needs its own evidence.
-  const kinds = thing.split(/\band\b|&|,/i).map(head).filter((k): k is (typeof subjects)[number] => k !== undefined);
-  if (kinds.length) return [...new Set(kinds)];
-  const k = head(place);
-  return k ? [k] : [];
+  for (const piece of thing.split(/\band\b|&|,/i)) {
+    const h = head(piece);
+    if (h && (h.final || !named)) kinds.push(h.kind);
+  }
+  const placeKind = head(named ?? places.join(" "))?.kind;
+  if (placeKind && (named || !kinds.length)) kinds.push(placeKind);
+  return [...new Set(kinds)];
 }
 
 export function claimsUnrelatedAction(answer: string, successfulSteps: readonly ActionReceipt[]): boolean {
