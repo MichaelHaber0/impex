@@ -7,6 +7,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import { fencedPlan } from "../shell/fence.ts";
+import { childEnv } from "../tools/builtin/pc.ts";
 import path from "node:path";
 import { Cdp, findChrome } from "../browser/internal.ts";
 
@@ -78,7 +79,7 @@ export async function checkUi(base: string, token: string, o: { chrome?: string;
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "impex-ui-check-"));
   const plan = fencedPlan(exe, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check",
     "--disable-extensions", "--disable-gpu", `--window-size=${o.width ?? 1280},${o.height ?? 860}`, "about:blank"], { write: [profile] }); // Chrome's profile lock is a link
-  const child = spawn(plan.file, plan.args, { stdio: "ignore", windowsHide: true });
+  const child = spawn(plan.file, plan.args, { stdio: "ignore", windowsHide: true, env: childEnv() }); // no IMPEX keys in Chrome
   const problems: string[] = [];
   const checked: string[] = [];
   let cdp: Cdp | undefined;

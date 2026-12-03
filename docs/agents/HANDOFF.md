@@ -15,6 +15,16 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-03: Security audit follow-up: fence egress, Chrome without keys (Claude Code, branch claude/project-thread-9flxk2)
+- Changed: `IMPEX_FENCE_PROXY` (fence.ts, fence.py): shells and scripts leave only through the fence's own proxy or
+  none; connectors and browsers keep IMPEX's (`egress: "service"`). Units `deploy/impex-egress-fence.*`,
+  `impex-egress-fence-relay.service`, drop-in `97-fence-egress.conf`; the relay takes its port and socket from env.
+  Chrome is started with `childEnv()` in all three places.
+- Verified: fence tests as an ordinary user with the kernel fence (proxy env set and removed, 3128 refused with "off");
+  `chrome-env.test.ts`; `egress-proxy.test.ts` (fence unit refuses ntfy.sh, Telegram, public web). Full check below.
+- Not verified: the units on the server (not installed; needs the owner's deploy).
+- Open: install the fence egress units on the server (steps in `docs/zero-cost-egress.md`).
+
 ## 2026-12-02: Security audit of the newest surfaces (Claude Code, branch claude/project-thread-9flxk2, PR #17)
 - Changed: fence handles listening ports and keeps 9333 for IMPEX's Chrome only; no links in shared temp folders;
   `hiddenInput` fails closed; durable owner stop in the model broker; owner's provider file overrides the catalog;

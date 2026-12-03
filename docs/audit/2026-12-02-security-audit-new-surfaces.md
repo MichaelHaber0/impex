@@ -22,14 +22,15 @@ ordinary user (Landlock active), then a regression test for every fix.
 
 ## Open (not fixed here; reasons given)
 
-- **Egress from fenced processes (medium).** `HTTPS_PROXY` is in every fenced child, and the server's allowlist
-  (`deploy/impex-egress.service`) includes `ntfy.sh` and `api.telegram.org`, where anyone can publish, and since PR #12
-  (`IMPEX_EGRESS_PUBLIC=1`) any public web host. Anything a fenced process can read can leave that way; the fixes above
-  narrow what it can read. Fix: a separate, developer-only allowlist (package registries) for fenced
-  children, or none. Needs a deploy change on the server, so it waits for the owner's go.
-- **Chrome children get IMPEX's whole environment (low).** `browser/internal.ts`, `workspace/browser.ts` and
-  `http/ui-check.ts` start Chrome without `env`, and it runs with `--no-sandbox` on Linux. No direct read path was
-  found (`file:///proc/self/environ` does not render). Fix: pass `baseEnv()`.
+- **Egress from fenced processes (medium): code done, server install pending.** `HTTPS_PROXY` was in every fenced
+  child, and the server's allowlist (`deploy/impex-egress.service`) includes `ntfy.sh` and `api.telegram.org`, where
+  anyone can publish, and since PR #12 (`IMPEX_EGRESS_PUBLIC=1`) any public web host. Follow-up: `IMPEX_FENCE_PROXY`
+  gives what the agent can steer its own proxy (package registries only, `deploy/impex-egress-fence.*`) or none
+  (`off`), and takes 3128 out of its ports; connectors and browsers keep IMPEX's own. Takes effect when those units
+  are installed on the server (`docs/zero-cost-egress.md`, "Egress for fenced processes"). Residual: a registry where
+  anyone can publish, and loopback development ports (the workspace browser's local proxy listens on one).
+- **Chrome children got IMPEX's whole environment (low): fixed in the follow-up.** `browser/internal.ts`,
+  `workspace/browser.ts` and `http/ui-check.ts` now start Chrome with `childEnv()` (no keys, tokens or `.env` values).
 - **In-process tools follow links after the check (low after fix 2).** Fix 2 removes the fenced way to plant a link
   in shared folders; checking the opened file (`/proc/self/fd`) would close the class for good.
 - **Email allowance and hash queue can be exhausted (low, no spend).** `/api/register` with fresh emails uses the

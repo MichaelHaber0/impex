@@ -7,6 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { browserNeeds, fencedPlan } from "../shell/fence.ts";
+import { childEnv } from "../tools/builtin/pc.ts";
 
 export const HOME_PAGE = "https://www.google.com/";
 
@@ -207,7 +208,8 @@ export function createInternalBrowser(o: {
       if (!exe) throw new Error("IMPEX's browser needs Chrome, Edge or Chromium on this computer (or IMPEX_BROWSER_PATH).");
       fs.mkdirSync(profile, { recursive: true });
       const plan = fencedPlan(exe, chromeArgs({ port, profile }), browserNeeds([profile], { bind: [[port, port]] }));
-      child = spawn(plan.file, plan.args, { stdio: "ignore", windowsHide: true });
+      // childEnv: Chrome runs pages (with --no-sandbox on Linux) and never needs IMPEX's keys or tokens.
+      child = spawn(plan.file, plan.args, { stdio: "ignore", windowsHide: true, env: childEnv() });
       child.on("error", (e) => o.logger?.warn("browser_failed", { detail: e.message }));
       child.on("exit", (code) => { child = undefined; o.logger?.info("browser_exited", { code }); });
       for (let i = 0; i < 60; i++) {
