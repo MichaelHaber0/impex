@@ -19,6 +19,8 @@ import { createFailureMemory, HARD_LIMIT, REPEAT_LIMIT } from "./failures.ts";
 import { codeGate as sourceCodeGate, evidenceNote, taskEvidence } from "./evidence.ts";
 import { certainlyNotDone, type ErrorClass } from "../tools/outcome.ts";
 import type { DirectiveGate } from "../directives/store.ts";
+import { PLAYBOOKS } from "../playbooks/library.ts";
+import { playbookResultMissing } from "../playbooks/gate.ts";
 
 /** `custom` is renamed at start-up to whatever IMPEX_CUSTOM_NAME says (app.ts). */
 export const PROVIDER_NAMES: Record<ProviderId, string> = {
@@ -236,7 +238,9 @@ export function keepRecentResults(messages: ChatMessage[]): ChatMessage[] {
 /** How hard to think (ADR-0061): quick for chat and anything spoken, deep for plans, code, research and anything long. */
 export function effortFor(objective: string, o: { fast?: boolean; code?: boolean }): "low" | "medium" | "high" {
   if (o.fast || SMALL_TALK.test(objective.trim())) return "low";
-  if (o.code || objective.length > 400 || /\b(plan|research|compare|analy[sz]e|figure out|strategy|debug|fix|build|write (a|an|the)|design|why|decide|best way|step by step)\b/i.test(objective)) return "high";
+  // A business playbook (ADR-0101) is many tool steps with exact figures: seen live on free models (2026-12-03), a
+  // 1.7B "lightning" model given it skipped steps and made up its own numbers, so it goes to the stronger models first.
+  if (o.code || objective.length > 400 || PLAYBOOKS.some((p) => p.when.test(objective)) || /\b(plan|research|compare|analy[sz]e|figure out|strategy|debug|fix|build|write (a|an|the)|design|why|decide|best way|step by step)\b/i.test(objective)) return "high";
   return "medium";
 }
 
@@ -463,6 +467,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
   let nudges = 0;
   let deepNudges = 0; // deep code's finish gate sent the model back this many times
   let uiNudges = 0; // the app check (uiGate) sent the model back this many times
+  let playbookNudged = false; // the playbook result check sent the model back (once per task)
   let codeNudges = 0; // the code check (any task that changed code) sent the model back this many times
   let draft: string | undefined; // the answer given before the verifier's nudge
   let checking = "my plan"; // what the last nudge was about, for the note if the task stops before it is settled (audit B-15)
@@ -811,6 +816,20 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
           nudge = { role: "user", text: UI_GATE_NUDGE(appGate.why ?? "the app has not been checked"), internal: true };
           newMessages.push(nudge);
           opts.logger.info("ui_gate", { taskId: record.id, nudge: uiNudges });
+          continue;
+        }
+        // A business playbook's result (a calendar, a saved lead list, the aging) that no step even tried: back once.
+        const missingResult = !nudgeWith && !playbookNudged && keep && r.stopReason === "end" && !limitReached() ? playbookResultMissing(objective, record.steps) : undefined;
+        if (missingResult) {
+          newMessages.push(assistant);
+          draft = answer;
+          pieces.length = 0;
+          playbookNudged = true;
+          checking = "the playbook's result";
+          record.nudged = true;
+          nudge = { role: "user", text: missingResult, internal: true };
+          newMessages.push(nudge);
+          opts.logger.info("playbook_result_gate", { taskId: record.id });
           continue;
         }
         if (nudgeWith) {

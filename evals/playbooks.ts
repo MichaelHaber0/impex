@@ -254,6 +254,26 @@ scenario("content-calendar: a dated plan in a spreadsheet, nothing published", a
   ];
 });
 
+scenario("content-calendar: a model that answers without making the calendar is sent back once to make it (E-38)", async () => {
+  // Seen live on a free model (2026-12-03): it searched the web, wrote the plan into a chat answer and ended, with no
+  // plan_dates and no spreadsheet. The playbook's result check sends it back once.
+  let after = -1;
+  const { app, model } = rig(({ n, req }) => {
+    if (after < 0 && req.messages.some((m) => m.internal && /content-calendar playbook is not finished/.test(m.text))) after = n;
+    if (after < 0) return n === 0 ? call("use_skill", { name: "content-calendar" }) : say("Here is your December plan: Mon 7 towel care tips, Thu 10 new linen range.");
+    return [
+      call("load_tools", { group: "data" }),
+      call("plan_dates", { start: "2026-12-07", weekdays: ["mon", "thu"], times: ["09:00"], channels: ["instagram"], items: ["Towel care tips", "New linen range"], save_as: "content-dec-e38.xlsx" }),
+    ][n - after] ?? say("The December plan is in content-dec-e38.xlsx: 2 posts, Mondays and Thursdays at 09:00.");
+  }, []);
+  const reply = await ask(app, "make a content calendar for instagram for December");
+  app.close();
+  return [
+    ...want(fs.existsSync(path.join(ws, "content-dec-e38.xlsx")), `no calendar file; the model was ${model.calls} times asked; reply: "${clip(reply.text)}"`),
+    ...want(reply.status === "done", `status is ${reply.status}`),
+  ];
+});
+
 // ------------------------------------------------------------------ run
 
 const filter = process.argv.slice(2).find((a) => !a.startsWith("--"));

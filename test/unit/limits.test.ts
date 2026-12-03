@@ -239,9 +239,10 @@ test("free providers: the best few models are taken from a list IMPEX has never 
   const openrouter = freeProvider("openrouter")!;
   // The free models OpenRouter listed on 2026-11-15.
   const ids = ["inclusionai/ling-3.2-flash:free", "liquid/lfm-3-1.7b:free", "nvidia/nemotron-3.5-super-vl:free", "cohere/north-mini-code:free", "nvidia/nemotron-3-ultra-550b-a55b:free", "google/gemma-4-26b-a4b-it:free", "google/gemma-4-31b-it:free", "openai/gpt-9:paid", "x/embed-large:free"];
-  const picked = pickModels(openrouter, ids, 5);
-  assert.equal(picked.length, 5);
-  assert.equal(picked[0], "nvidia/nemotron-3-ultra-550b-a55b:free"); // the biggest first
+  const picked = pickModels(openrouter, ids, 4);
+  assert.equal(picked.length, 4);
+  assert.ok(!picked.some((id) => id.startsWith("nvidia/")), "NVIDIA's free endpoints are trial-only (E-43)");
+  assert.equal(picked[0], "google/gemma-4-31b-it:free"); // the preferred family, the biggest first
   assert.ok(!picked.includes("openai/gpt-9:paid") && !picked.includes("x/embed-large:free") && !picked.includes("liquid/lfm-3-1.7b:free"));
   assert.ok(strength("qwen3.5-397b") > strength("gemma-4-31b") && strength("gemma-4-31b") > strength("lfm-3-1.7b"));
   assert.deepEqual(pickModels(freeProvider("gemini")!, ["models/gemini-3.1-flash", "models/gemini-3.1-flash-lite", "models/gemini-2.5-flash", "models/gemma-3-27b-it"]), ["gemini-3.1-flash", "gemini-3.1-flash-lite", "gemini-2.5-flash"]);

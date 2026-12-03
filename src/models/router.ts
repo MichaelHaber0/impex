@@ -143,6 +143,10 @@ const taskClass = (req: Pick<ModelRequest, "task" | "tools">): string => req.tas
 /** The least output a free model is given: reasoning models spend a small cap on thinking and write nothing (seen live). */
 const FREE_MIN_OUTPUT = 4_096;
 const CUT_OFF = "cut off at max_tokens with no reply";
+/** A free model ended its turn with no text and no tool call (seen live on OVHcloud, 2026-12-03, after 11 tool steps). */
+const EMPTY_REPLY = "ended with an empty reply";
+/** A slip on one turn, not a broken model: the next model is asked, and this one is not asked again at once. */
+const slipped = (detail: string | undefined) => detail === CUT_OFF || detail === EMPTY_REPLY;
 /** The 413 wording of Groq and others: "... (TPM): Limit 8000, Used 500, Requested 12304". */
 const TOO_LARGE_SAID = /Limit:?\s*(\d[\d,]*)\s*,\s*(?:Used:?\s*\d[\d,]*\s*,\s*)?Requested:?\s*(\d[\d,]*)/i;
 
@@ -549,14 +553,17 @@ export function createRouter(opts: RouterOptions): Router {
 
     // Workspace requests disable provider-side fallback, so keep the selected catalog identity in logs.
     const model = req.privateWorkspace ? entry.id : result.model;
-    if (isFree(entry) && result.stopReason === "max_tokens" && !result.toolCalls?.length && result.text.trim().length < 20) {
-      // It thought until the cap and said nothing: a slip on this turn, not a broken model. The next model is asked,
-      // nobody is benched, and this reply is given back only when nobody does better.
+    const cutOff = result.stopReason === "max_tokens" && result.text.trim().length < 20;
+    const empty = result.stopReason === "end" && result.text.trim() === "" && Boolean(req.tools?.length);
+    if (isFree(entry) && !result.toolCalls?.length && (cutOff || empty)) {
+      // It thought until the cap and said nothing, or ended with nothing at all: a slip on this turn, not a broken
+      // model. The next model is asked, nobody is benched, and this reply is given back only when nobody does better.
       const latency = now() - start;
       const t = result.tokens;
+      const detail = cutOff ? CUT_OFF : EMPTY_REPLY;
       safely("ledger", () => ledger.settled(k, { tokens: t.input + t.output + t.cacheRead + t.cacheWrite, ...(result.rate ? { rate: result.rate } : {}) }));
-      attempts.push({ ...base, outcome: "failed", errorKind: "BAD_OUTPUT", detail: CUT_OFF, latencyMs: latency });
-      safely("log", () => logger.warn("model_attempt_failed", { provider: entry.provider, model: entry.id, kind: "BAD_OUTPUT", detail: CUT_OFF, output: t.output }));
+      attempts.push({ ...base, outcome: "failed", errorKind: "BAD_OUTPUT", detail, latencyMs: latency });
+      safely("log", () => logger.warn("model_attempt_failed", { provider: entry.provider, model: entry.id, kind: "BAD_OUTPUT", detail, output: t.output }));
       forRequest(req).cutOff ??= { ...result, model, provider: entry.provider, costUsd: 0, priceEstimated: false, latencyMs: latency, attempts: [] };
       req.onAttemptUsage?.(t, 0);
       return null;
@@ -762,7 +769,7 @@ export function createRouter(opts: RouterOptions): Router {
       if (!r && (failed() === "TIMEOUT" || failed() === "TOO_LARGE" || failed() === "SERVER" || failed() === "OVERLOADED" || failed() === "NETWORK")) troubled.add(entry.provider);
       if (!r && failed() === "TIMEOUT" && (quick || entry.timeoutMs)) slow.push(entry);
       // A reply cut off before any text goes to the next model, not to the same one again.
-      for (let n = 0; !r && n < retry.attempts && RETRYABLE.has(failed()) && (!skipCooldowns || (failed() !== "OVERLOADED" && failed() !== "SERVER")) && attempts.at(-1)?.detail !== CUT_OFF && (!others || !isFree(entry) || failed() === "BAD_OUTPUT" || failed() === "NETWORK") && !providerDown(entry.provider); n++) {
+      for (let n = 0; !r && n < retry.attempts && RETRYABLE.has(failed()) && (!skipCooldowns || (failed() !== "OVERLOADED" && failed() !== "SERVER")) && !slipped(attempts.at(-1)?.detail) && (!others || !isFree(entry) || failed() === "BAD_OUTPUT" || failed() === "NETWORK") && !providerDown(entry.provider); n++) {
         await sleep(retry.delayMs * (n + 1), req.signal);
         r = await attempt(entry, req, attempts, quick);
       }
@@ -833,7 +840,7 @@ export function createRouter(opts: RouterOptions): Router {
       const r = await attempt(nextFree, req, attempts);
       if (r) return r;
       const kind = attempts[before]?.errorKind;
-      if (kind === "BAD_OUTPUT" && attempts[before]?.detail !== CUT_OFF) {
+      if (kind === "BAD_OUTPUT" && !slipped(attempts[before]?.detail)) {
         const again = await attempt(nextFree, req, attempts); // the model slipped: one more go while it is free
         if (again) return again;
       } else if (kind !== "RATE_LIMIT" && kind !== "TOO_LARGE" && kind !== "TIMEOUT" && kind !== "SERVER" && kind !== "OVERLOADED" && kind !== "NETWORK" && kind !== "BAD_REQUEST") break; // a failure waiting will not fix

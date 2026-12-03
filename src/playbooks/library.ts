@@ -13,6 +13,13 @@ import type { SeedSkill } from "../memory/skill-library.ts";
 export interface Playbook extends SeedSkill {
   when: RegExp;
   holds: readonly DirectiveAction[];
+  /**
+   * What the job hands over, checked by plain code before the task may end (the result check in gate.ts): one of
+   * `tools` was at least tried, with a file named (`save_as` or `path`) when `saved`. `asked`: only when his words ask
+   * for this result (a "report"), so a quick question is not made to write a file. Seen live on free models
+   * (2026-12-03): they skipped the calculator or the save step and answered from their own text instead.
+   */
+  result?: { tools: readonly string[]; saved?: boolean; asked?: RegExp; what: string };
 }
 
 const steps = (...lines: string[]) => lines.map((l, i) => `${i + 1}. ${l}`).join("\n");
@@ -40,8 +47,9 @@ export const PLAYBOOKS: readonly Playbook[] = [
     description: "When Michael asks who owes him money, about overdue, unpaid or outstanding invoices or payments, receivables, or to chase, collect or remind customers to pay.",
     when: /\b(overdue|unpaid|outstanding|late|owed|owing|past due)\b[\w\s',-]{0,30}\b(invoices?|bills?|payments?|money|customers?|clients?|accounts?)\b|\b(chase|chasing|collect|follow up on|remind)\b[\w\s',-]{0,30}\b(invoices?|payments?|debts?|money|customers? to pay|clients? to pay)\b|\breceivables?\b|\bpayment reminders?\b|\bwho owes\b/i,
     holds: OUTBOUND,
+    result: { tools: ["receivables_aging"], what: "the exact aging from receivables_aging on the invoices file (load_tools data first)" },
     steps: steps(
-      "Find the invoices: a file Michael named or the newest invoices or receivables export in the workspace (load_tools pc; find_files), otherwise the accounting connection (load_tools connections; list_connections). None anywhere: say what file you need (an export with customer, amount, due date, paid) and stop.",
+      "Find the invoices: a file Michael named or the newest invoices or receivables export in the workspace (find_files after load_tools pc, where that group exists; else load_tools data and call the data tool on the likeliest name: a missing file's answer lists the data files there), otherwise the accounting connection (load_tools connections; list_connections). None anywhere: say what file you need (an export with customer, amount, due date, paid) and stop.",
       "load_tools data. receivables_aging on the file (save_as receivables-<date>.xlsx). Use its numbers, buckets and next steps exactly; never recompute them.",
       "For each customer it lists to chase now: one email_draft covering all their overdue invoices: numbers, amounts, due dates, and how to pay (from your notes). Friendly reminder: polite and short. Firm: state the days late and ask for a payment date. Final notice: say what happens next only if Michael's notes say so. 'Michael decides': no draft, list it for him.",
       "No email address in the file: contact_find (load_tools contacts), else list the customer for Michael.",
@@ -54,9 +62,10 @@ export const PLAYBOOKS: readonly Playbook[] = [
     description: "When Michael asks for a weekly, monthly or daily business report, how sales or the business are doing, KPIs, numbers this week against last week, or a business review.",
     when: /\b(weekly|monthly|daily|quarterly|end of (the )?(week|month))\b[\w\s',-]{0,30}\b(report|summary|numbers|review|kpis?|figures|update|recap)\b|\bhow (is|are|was|were|did) (my |the |our )?(business|sales|shop|store|revenue|orders)\b|\b(business|sales) (report|review|numbers|update)\b|\bkpis?\b|\b(week|month) (over|on) (week|month)\b/i,
     holds: OUTBOUND,
+    result: { tools: ["write_document"], saved: true, asked: /\b(write|make|create|prepare|put together|give me|send me|need|want)\b[\w\s',-]{0,40}\b(report|summary|recap)\b|\b(report|summary|recap)\b[\w\s',-]{0,30}\b(docx|word|document|file|pdf)\b/i, what: "the report as a Word file: write_document with path report-<date>.docx (load_tools data first)" },
     steps: steps(
       "get_datetime. The period is the last whole week unless he said otherwise.",
-      "Gather the numbers that exist: business_report and business_overview for each business IMPEX runs (load_tools business); sales, orders or expense exports in the workspace (load_tools pc; find_files); invoices for money owed.",
+      "Gather the numbers that exist: business_report and business_overview for each business IMPEX runs (load_tools business); sales, orders or expense exports in the workspace (find_files after load_tools pc, where that group exists; else load_tools data and call the data tool on the likeliest name: a missing file's answer lists the data files there); invoices for money owed.",
       "load_tools data. compare_periods on each export with period week (or his period), values = the money and quantity columns, by = product, customer or channel. receivables_aging for money owed. Copy the figures exactly.",
       "If he has email tools: email_search newer_than:7d for orders, enquiries and complaints, and count them; read none you do not need.",
       "Write the report with write_document as report-<date>.docx: the headline numbers with their change, what went up and down most, money owed, problems, and three concrete actions for next week. Every figure from a tool result, none estimated.",
@@ -69,13 +78,14 @@ export const PLAYBOOKS: readonly Playbook[] = [
     description: "When Michael asks to find, research or build a list of leads, prospects, potential customers or clients, stores or companies that could buy from him.",
     when: /\b(find|research|look for|search for|build|get|generate|list)\b[\w\s',-]{0,30}\b(leads?|prospects?|potential (customers?|clients?|buyers?)|new (customers?|clients?|buyers?)|(stores?|shops?|companies|businesses|retailers|distributors) (that|who|which) (could|might|would|sell|stock|buy))\b|\blead (list|research|generation)\b/i,
     holds: OUTBOUND,
+    result: { tools: ["data_table", "write_document"], saved: true, what: "the lead list saved as a file: data_table with the leads as csv text and save_as leads-<date>.xlsx (load_tools data first)" },
     steps: steps(
       "Write the ideal customer in one line with update_plan: kind of business, place, size, and the signal that they would buy. Use his words and your notes; decide the rest yourself.",
       "If a business IMPEX runs covers this (load_tools business; business_overview), its own lead finding does the work: report its leads instead of starting a second list.",
       "web_search with three or four different phrasings (directories, 'near', trade lists, marketplaces). Open the best pages with fetch_url; when a page needs a real browser, load_tools web and use web_go and web_read.",
       "Keep a lead only with evidence: name, website, city, why they fit, and the page that shows it. Contact details only from their own site. Never invent or guess an email address.",
       "Remove duplicates and anyone already a customer or contact (contact_find, load_tools contacts). Score each 1 to 3 by fit.",
-      "Save the list with data_table (write a CSV in the workspace first, then save_as leads-<date>.xlsx). A lead is not a marketing contact: nobody is emailed, added to a campaign or messaged.",
+      "Save the list with data_table: the leads as csv text (name, website, city, why, source, score), save_as leads-<date>.xlsx. A lead is not a marketing contact: nobody is emailed, added to a campaign or messaged.",
       FINISH + " Say how many were found, the best five, and where the file is.",
     ),
   },
@@ -84,6 +94,7 @@ export const PLAYBOOKS: readonly Playbook[] = [
     description: "When Michael asks for a content calendar, social media or newsletter plan, post ideas, or what to post and when on Instagram, LinkedIn, Facebook, TikTok or a blog.",
     when: /\b(content|social( media)?|posts?|posting|instagram|linkedin|facebook|tiktok|newsletters?|blog)\b[\w\s',-]{0,30}\b(calendar|plan|schedule|ideas|strategy|for (the|this|next) (week|month))\b|\bcontent calendar\b|\bwhat (should|to) (i |we )?post\b/i,
     holds: OUTBOUND,
+    result: { tools: ["plan_dates"], saved: true, what: "the dated plan from plan_dates with save_as content-<month>.xlsx (load_tools data first)" },
     steps: steps(
       "Work out the business, audience, channels and how often from his words and your notes (recall). Missing: two posts a week per channel he named, starting next Monday.",
       "Find what to say: products, offers, seasons and dates ahead (get_datetime), customer questions from the inbox, and two or three web_search results for what similar businesses post. Ideas only; never copy someone's post.",
@@ -97,10 +108,11 @@ export const PLAYBOOKS: readonly Playbook[] = [
   {
     name: "spreadsheet-job",
     description: "When Michael asks to clean, sort, merge, total, dedupe, split or tidy a spreadsheet, Excel or CSV file: a customer list, price list, orders, stock or a mailing list.",
-    when: /\b(clean|tidy|sort|merge|combine|dedupe|de-?duplicate|total|sum|split|fix|update|filter)\b[\w\s',-]{0,30}\b(spreadsheets?|sheets?|excel|csv|xlsx|price ?lists?|customer lists?|mailing lists?|stock lists?|inventory)\b/i,
+    when: /\b(clean|tidy|sort|merge|combine|dedupe|de-?duplicate|total|sum|split|fix|update|filter)\b[\w\s.',-]{0,30}\b(spreadsheets?|sheets?|excel|csv|xlsx|price ?lists?|customer lists?|mailing lists?|stock lists?|inventory)\b/i,
     holds: ["email", "bulk_email", "messages"],
+    result: { tools: ["data_table"], saved: true, what: "the changed table saved as a new file: data_table with save_as <name>-clean.xlsx (load_tools data first)" },
     steps: steps(
-      "Find the file (his path, or load_tools pc; find_files). load_tools data.",
+      "Find the file (his path; else find_files after load_tools pc, where that group exists; else the data tool's answer for a missing file lists the files there). load_tools data.",
       "data_table on it with no steps first: read the columns, types and gaps before changing anything.",
       "Do the job with data_table steps (clean, dedupe by the key columns, filter, categorize by words, group with sums, join another file, sort). For dates against dates use compare_periods; for invoices receivables_aging.",
       "Check the result: row counts before and after each step add up, totals match the original where they should (calculate), nothing was dropped by accident.",
@@ -113,6 +125,7 @@ export const PLAYBOOKS: readonly Playbook[] = [
     description: "When Michael asks to write a quote, proposal, invoice, estimate, price list, contract draft, letter, one-pager or business plan as a Word or PDF document.",
     when: /\b(write|draft|make|create|prepare|put together|do)\b[\w\s',-]{0,30}\b(quotes?|quotations?|proposals?|invoices?|estimates?|price ?lists?|contracts?|letters?|one-?pagers?|business plans?|statements? of work|sow)\b/i,
     holds: ["email", "bulk_email", "messages"],
+    result: { tools: ["write_document"], saved: true, what: "the document itself: write_document with a .docx path (load_tools data first)" },
     steps: steps(
       "Collect the facts: the customer (contact_find, load_tools contacts), the items, prices, terms and his business details from your notes (recall) and earlier documents in the workspace. A price or term you cannot find: use a clearly marked placeholder and list it at the end.",
       "Do every sum, tax and discount with calculate, line by line, and keep the results.",
@@ -127,8 +140,9 @@ export const PLAYBOOKS: readonly Playbook[] = [
     description: "When Michael asks to go through expenses, a bank or card statement, transactions, spending, bookkeeping, or to categorise costs and find what to cut.",
     when: /\b(expenses?|spending|costs?|transactions?|bank statements?|card statements?|bookkeeping|books)\b[\w\s',-]{0,30}\b(review|categori[sz]e|sort|check|go through|analy[sz]e|cut|report|summary|where)\b|\b(categori[sz]e|go through|review|check)\b[\w\s',-]{0,30}\b(expenses?|spending|transactions?|statements?|books)\b|\bwhere (does|did) (my |the |our )?money go\b/i,
     holds: ["spending", "email", "bulk_email", "messages"],
+    result: { tools: ["data_table", "compare_periods"], what: "the figures from data_table (categorize, group with sums) or compare_periods on the export (load_tools data first)" },
     steps: steps(
-      "Find the export (his path, or load_tools pc; find_files for the newest statement or transactions file). load_tools data. data_table it with no steps to see the columns.",
+      "Find the export (his path; else find_files after load_tools pc for the newest statement or transactions file, where that group exists; else the data tool's answer for a missing file lists the files there). load_tools data. data_table it with no steps to see the columns.",
       "Write category rules from the descriptions you see (rent, software, travel, supplies, payroll, fees, ads, meals, other), then data_table with a categorize step on the description column, save_as <name>-categorised.xlsx.",
       "compare_periods with period month, values = the amount column, by = the category. data_table group by category with sums for the whole file.",
       "Flag, with the rows: duplicates (dedupe on date, amount and description, and compare counts), subscriptions that repeat every month, anything much larger than usual, and new merchants this month.",

@@ -166,9 +166,17 @@ export function documentTools(opts: { workspace: string; printPdf?: (html: strin
     group: DATA_GROUP,
     input,
     async run(i) {
-      const out = resolve(i.path);
-      const ext = path.extname(out).toLowerCase();
-      if (![".docx", ".pdf", ".html", ".htm"].includes(ext)) throw new Error("Save a document as .docx, .pdf or .html.");
+      let out = resolve(i.path);
+      let ext = path.extname(out).toLowerCase();
+      // A name for the same text in another form (.md, .txt, .doc, none) is a Word file under that name: seen live on
+      // free models (2026-12-03), which named their report "report.md" three times in a row and ended with no file.
+      let renamed = "";
+      if ([".md", ".markdown", ".txt", ".text", ".doc", ""].includes(ext)) {
+        out = out.slice(0, out.length - ext.length) + ".docx";
+        renamed = ` Saved as Word (.docx): this tool writes .docx, .pdf or .html, not ${ext || "a name without an extension"}.`;
+        ext = ".docx";
+      }
+      if (![".docx", ".pdf", ".html", ".htm"].includes(ext)) throw new Error(`Save a document as .docx, .pdf or .html (not ${ext}), for example ${path.basename(out, ext)}.docx.`);
       if (fs.existsSync(out) && !i.overwrite) throw new Error(`${out} already exists; set overwrite to replace it, or pick another name.`);
       const blocks = parseMarkdown(i.content);
       const title = i.title ?? (blocks.find((b) => b.kind === "heading") as { text?: string } | undefined)?.text ?? path.basename(out, ext);
@@ -179,7 +187,7 @@ export function documentTools(opts: { workspace: string; printPdf?: (html: strin
         fs.writeFileSync(out, await opts.printPdf(toHtml(blocks, title)));
       } else fs.writeFileSync(out, toHtml(blocks, title));
       const kinds = blocks.reduce((m, b) => m.set(b.kind, (m.get(b.kind) ?? 0) + 1), new Map<string, number>());
-      return `Wrote ${out} (${(fs.statSync(out).size / 1024).toFixed(0)} KB: ${[...kinds].map(([k, n]) => `${n} ${k}${n === 1 ? "" : "s"}`).join(", ")}).`;
+      return `Wrote ${out} (${(fs.statSync(out).size / 1024).toFixed(0)} KB: ${[...kinds].map(([k, n]) => `${n} ${k}${n === 1 ? "" : "s"}`).join(", ")}).${renamed}`;
     },
   };
   return [write];

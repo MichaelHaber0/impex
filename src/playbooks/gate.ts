@@ -111,3 +111,23 @@ export function withPlaybookHolds(gate: DirectiveGate, origin: () => TaskOrigin 
     },
   };
 }
+
+/**
+ * The result check (seen live on free models, 2026-12-03): the task is about to end while the playbook in force names
+ * a result that no step even tried to make (the calendar never went through plan_dates, the lead list was never
+ * saved). Returns the words that send the model back once; undefined when the result was tried (a failed try is
+ * reported by the task's evidence instead) or when this playbook names no result for these words.
+ */
+export function playbookResultMissing(words: string, steps: ReadonlyArray<{ tool: string; ok: boolean; input: unknown }>): string | undefined {
+  const p = playbookInForce(words, steps);
+  const want = p?.result;
+  if (!p || !want || (want.asked && !want.asked.test(words))) return undefined;
+  const named = (input: unknown) => {
+    const i = (input ?? {}) as { save_as?: unknown; path?: unknown };
+    return (typeof i.save_as === "string" && i.save_as.trim() !== "") || (typeof i.path === "string" && i.path.trim() !== "");
+  };
+  if (steps.some((s) => want.tools.includes(s.tool) && (!want.saved || named(s.input)))) return undefined;
+  return `[IMPEX verifier - automatic check, not a message from Michael] The ${p.name} playbook is not finished: its result is ${want.what}, ` +
+    "and no step has made it yet. Make it now with that tool, then give the answer again with the real figures and file name. " +
+    "If it cannot be made (no data file, a tool missing), say plainly what is missing instead.";
+}
