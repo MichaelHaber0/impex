@@ -56,7 +56,9 @@ run.
 - **P2-3** measures the first provider request of a plain question through the real router and compares it with the
   smallest `requestChars` in `src/models/free-providers.ts`, leaving 2,000 characters for the conversation.
 - **P2-4** fails a one-off job with 503 and asserts the schedule still holds it. The concurrent guard runs two
-  passes over one schedule and asserts a single delivery.
+  passes over one schedule and asserts a single delivery. Cross-process double-run is **not** covered: the runner
+  advances the file before its first await, so two in-process stores serialize, and there is no seam to pause
+  between `due()` and `complete()`. That needs a real two-process test once a job lease is added.
 
 ## Benchmarks
 
