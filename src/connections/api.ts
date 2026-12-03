@@ -18,6 +18,38 @@ const input = z.object({
 }).strict();
 const MAX_RESPONSE_BYTES = 24_000;
 
+// Connection errors that mean the request never left this computer: no connection was made.
+const NEVER_SENT = /^(?:ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH)$/;
+
+/**
+ * Why a request got no answer, in words the outcome classifier reads (ADR-0094, E-25): a request refused before a
+ * connection was made names its code ("could not be reached (ECONNREFUSED)": certainly not done), anything else (a
+ * reset, a time limit, a body that went out and no answer came back) is "did not answer": for a write, the service
+ * may have acted. Before, every failure here read "could not be reached", so a payment that timed out after being
+ * sent was reported as never sent.
+ */
+export function noAnswer(title: string, e: unknown): Error {
+  const codes: string[] = [];
+  const seen = new Set<unknown>();
+  const walk = (x: unknown, depth: number) => {
+    if (!x || typeof x !== "object" || seen.has(x) || depth > 4) return;
+    seen.add(x);
+    const { code, name, cause, errors } = x as { code?: unknown; name?: unknown; cause?: unknown; errors?: unknown };
+    if (typeof code === "string") codes.push(code);
+    if (name === "TimeoutError") codes.push("timed out");
+    walk(cause, depth + 1);
+    if (Array.isArray(errors)) for (const inner of errors) walk(inner, depth + 1);
+  };
+  walk(e, 0);
+  const refused = codes.find((c) => NEVER_SENT.test(c));
+  if (refused) return new Error(`${title} could not be reached (${refused}). Check the connection under Connectors.`);
+  // The public-fetch guard refuses some addresses before connecting: its own words say so.
+  const message = e instanceof Error ? e.message : String(e);
+  if (/^(?:Public HTTP requires|Only https pages|Public web lookup resolved)/.test(message)) return new Error(`${title}: ${message}`);
+  const why = [...new Set(codes)].slice(0, 2).join(", ");
+  return new Error(`${title} did not answer${why ? ` (${why})` : ""}: the request may have reached it before the connection was lost.`);
+}
+
 export function apiTool(o: {
   name: string; title: string; url: string; method: ApiMethod; onStatus?: (status: number) => void; credential?: () => { header: string; value: string }; fetch?: typeof globalThis.fetch;
 }): Tool<z.infer<typeof input>> {
@@ -49,8 +81,8 @@ export function apiTool(o: {
         const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(30_000)]);
         const request = o.fetch ?? ctx.fetch;
         res = request === globalThis.fetch ? await fetchPublic(url, signal, init) : await request(url, { ...init, signal, redirect: "error" });
-      } catch {
-        throw new Error(`${o.title} could not complete the request. Check the endpoint in Connectors.`);
+      } catch (e) {
+        throw noAnswer(o.title, e);
       }
       if (!res.ok) {
         o.onStatus?.(res.status);
@@ -65,7 +97,9 @@ export function apiTool(o: {
       try {
         response = await readCapped(res, MAX_RESPONSE_BYTES);
       } catch {
-        throw new Error(`${o.title} stopped sending its response.`);
+        // The status already said the request was accepted: the action happened, only the rest of the answer is lost.
+        o.onStatus?.(res.status);
+        return `HTTP ${res.status}\n[The connection ended before the whole response arrived.]`;
       }
       o.onStatus?.(res.status);
       const value = credential?.value;
@@ -177,15 +211,17 @@ export function apiBaseTools(o: BaseOptions): [Tool<z.infer<typeof readInput>>, 
     let res: Response;
     try {
       res = await send(o, method, url, json, AbortSignal.any([ctx.signal, AbortSignal.timeout(30_000)]), ctx.fetch);
-    } catch {
-      throw new Error(`${o.title} could not be reached. Check the connection under Connectors.`);
+    } catch (e) {
+      throw noAnswer(o.title, e);
     }
     o.onStatus?.(res.status);
     let response: Awaited<ReturnType<typeof readCapped>>;
     try {
       response = res.body ? await readCapped(res, MAX_RESPONSE_BYTES) : { text: "", cut: false };
     } catch {
-      throw new Error(`${o.title} stopped sending its response.`);
+      // The status is known; only the rest of the answer was lost. A 2xx write did happen; an error keeps its status.
+      if (res.ok) return `HTTP ${res.status}\n[The connection ended before the whole response arrived.]`;
+      throw new Error(`${o.title} answered HTTP ${res.status} (the rest of the response was lost).`);
     }
     const text = `HTTP ${res.status}${response.text ? `\n${scrub(response.text, value)}` : ""}${response.cut ? "\n[Response truncated]" : ""}`;
     // The API's own error text is what tells the model which field was wrong: it is kept, scrubbed.

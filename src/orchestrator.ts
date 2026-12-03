@@ -167,6 +167,12 @@ export interface HandleOptions {
   request?: string;
   /** Michael's messages that arrive while this task runs (ADR-0095); each is one message, drained by the task. */
   inbox?: () => string[];
+  /**
+   * This message carries on the task the conversation was cut off in (IMPEX stopped in the middle of it): handled as
+   * a continuation of that task, so its actions that may have happened are not run again (the replay guard of
+   * ADR-0094 sees them), its plan is carried and its taint stays.
+   */
+  resume?: boolean;
 }
 
 export interface Orchestrator {
@@ -269,10 +275,12 @@ export function personalityPrompt(settings: PersonalitySettings): string {
 
 // Goes after the memory in the system prompt, so the cached prefix is unchanged. Open steps by number and
 // status only: plan titles are model-written and may repeat text from a web page.
-function continuingNote(objective: string, plan: Plan | undefined): string {
+function continuingNote(objective: string, plan: Plan | undefined, afterStop = false): string {
   const c = checkCompletion(plan);
   const open = plan && !c.ok ? ` Open plan steps: ${describeOpen(c.open, plan)}.` : "";
-  return `Continuing: ${objective.slice(0, 300)}.${open} Michael's message below says to carry on with that task.`;
+  return afterStop
+    ? `Continuing after IMPEX stopped in the middle of this task: ${objective.slice(0, 300)}.${open} Everything above already happened.`
+    : `Continuing: ${objective.slice(0, 300)}.${open} Michael's message below says to carry on with that task.`;
 }
 
 /** Short single-line chat with nothing that asks for a tool group: answered by the fastest models. */
@@ -299,7 +307,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       const autonomy = autonomyNow();
       const previous = lastTasks.get(session.id);
       const taskStart = lastTaskStart(session.messages);
-      const continuing = taskStart >= 0 && isContinuation(text, previous);
+      const continuing = taskStart >= 0 && (h.resume === true || isContinuation(text, previous));
       // For a continuation, recall and preload work from what is being continued, not from the word "continue".
       const objective = continuing ? session.messages[taskStart]!.text : text;
       const lastSaid = continuing ? ([...session.messages].reverse().find((m) => m.role === "assistant" && !m.internal && m.text.trim())?.text ?? "") : "";
@@ -378,7 +386,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       const r = await runWithOrigin(origin, () => runTask(
         {
           router: opts.router, tools: opts.tools, logger: opts.logger,
-          system: [system, memory, continuing ? continuingNote(objective, carried) : ""].filter(Boolean).join("\n\n"),
+          system: [system, memory, continuing ? continuingNote(objective, carried, h.resume === true) : ""].filter(Boolean).join("\n\n"),
           ...(opts.grants ? { grants: opts.grants } : {}),
           autonomy,
           maxTokens: opts.maxTokens, sessionId: session.id, limits: deep ? deepLimits(opts.limits) : opts.limits, tasksFile: opts.tasksFile,
@@ -387,7 +395,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(opts.preload || ultra || deep ? { preload: () => wanted } : {}),
           ...(h.images?.length ? { images: h.images } : {}),
           ...(carried ? { initialPlan: carried } : {}),
-          ...(continuing ? { continues: true } : {}),
+          ...(continuing ? { continues: true, askedFor: objective } : {}),
           ...(h.spoken || chit ? { fast: true } : {}),
           ...(h.signal ? { signal: h.signal } : {}),
           ...(h.onlyProvider ? { onlyProvider: h.onlyProvider } : {}),

@@ -97,3 +97,69 @@ The smaller findings were fixed too:
 - Interfaces other threads can adopt: `classifyError`, `createBreaker`, `ToolResult.unknown`, `Tool.timeoutMs`,
   `taskEvidence`/`evidenceNote`, `OpenTask.inflight`. The universal-workspace thread adds `Tool.contained` to the
   same interface (ADR-0093); the two changes touch different lines.
+
+## Addendum 2026-12-03: citations are compared with fetched pages by address, not by spelling
+
+The check "the answer cites a URL without a successful source fetch" (`unsupportedCitations`, `src/brain/verifier.ts`)
+rejected answers whose page *was* fetched. Root causes, each reproduced first:
+
+- The source list held only the address a page finally *landed on*. `fetch_url` follows redirects (http to https,
+  `/notice` to `/notices/2026/`), so an answer citing the address the model asked for was called invented.
+  Now the asked-for address is a source too (`agent.ts`, where the step's `source` is recorded).
+- A task continued with "continue" started with an empty source list. Pages it read before are now taken from the
+  tool's own receipt line (`fetchedBefore`: the last `Source URL:` line of a successful `fetch_url` result).
+- The URL reader stopped at `)` and `]` and did not remove trailing `*`, `_`, `:`, `'` or `…`, so bold or
+  parenthesised addresses (`**https://…**`, Wikipedia `Function_(mathematics)`, `[https://a](https://a)`) were read
+  as different addresses. Each match is now tried in its plausible readings; a markdown link counts as two citations.
+- A trailing slash on a path made `/guide` and `/guide/` different. The comparison (`citationKey`) ignores the
+  fragment and a trailing path slash; scheme, host, port, path and query stay exact.
+
+Unchanged: an address that no fetch in the task retrieved is still refused (also inside markdown), and a search result
+alone is still not a source. Tests: `test/unit/verifier-citations.test.ts`, two cases in `test/unit/agent.test.ts`;
+`npm run eval:reliability` gains `a-redirected-page-can-be-cited-by-the-address-that-was-fetched` and
+`an-invented-citation-is-still-rejected` (33 scenarios). The egress proxy path was checked and is not a cause: it
+returns the same receipt, and `fetch_url` records its source after the proxy exactly as without one.
+
+## Addendum 2026-12-03: a 503 no longer frees an action to run again (E-25)
+
+**Decision reversed.** This ADR classed HTTP 503 and "service unavailable" as `transient` ("refused before the
+request was accepted"), and `certainlyNotDone(transient)` let a `noReplay` action be called again. Two tests pinned
+that on purpose. OpenCode's audit (PR #29, "P0-1", ISSUES E-25) showed what it costs: a `consequential`, `noReplay`
+`send_money` whose call met `HTTP 503 Service Unavailable` ran **twice** when the model repeated it, and the task was
+not reported as unknown. Reproduced on `main` 4f946f5 before the fix (`runs` 2, expected 1).
+
+Why the old reading was wrong: a 503 does not prove nothing was taken. Gateways answer 503 *after* forwarding
+(Envoy's "upstream connect error or disconnect/reset before headers", a load balancer whose target closed
+mid-request), and an origin can take the work and fail while answering. For a read that only costs a retry; for a
+payment it is a second payment. Only a refusal that provably came before the work frees a repeat: no connection
+was made (`ECONNREFUSED`, `ENOTFOUND`, `EAI_AGAIN`, `ENETUNREACH`, `EHOSTUNREACH`), or a rate limiter turned the
+caller away (429, "rate limit", "too many requests"), plus bad input and refused credentials as before.
+
+What changed (`src/tools/outcome.ts`, `src/connections/api.ts`):
+
+- 503, "service (temporarily) unavailable" and "upstream connect error" are `ambiguous`, like 500/502/504. For an
+  action (`risk` not `read_only`) the result is `unknown: true` with "Outcome unknown ... Do not send it again; check
+  whether it happened", the replay guard blocks the identical call for the rest of the task (and after a restart, via
+  `actionAttempted`), and the task cannot be `done`.
+- Read-only calls are unchanged in effect: `ambiguous` is `retryable`, a 503 still counts toward the circuit breaker,
+  and reads keep the "temporary failure" advice they had.
+- The API connection tools (`<name>__write`, `<name>__request`: Stripe, Square, Wise and the rest) said "could not be
+  reached" for every network failure, including a 30 s time limit or a reset *after* the body was sent, which read as
+  `permanent` (never sent). `noAnswer()` now names the cause: a connection that was never made says "could not be
+  reached (ECONNREFUSED)" (`transient`); anything else says "did not answer ... may have reached it" (`ambiguous`).
+  A 2xx write whose body broke off is reported as done (the status said it was accepted), not as a failure.
+
+Idempotency keys were considered and **not** added: the runtime never repeats an action itself (only reads are
+retried), and the in-task replay guard and the restart journal already stop the model or a resume from repeating
+one, so a key would protect no path that is open. Its real use would be letting a re-send double as the check after
+an unknown outcome; that needs per-provider support (Stripe `Idempotency-Key`, Square's body field, Wise's own
+header, 24 h windows) and is left for when a money API is used live.
+
+Not changed: whether IMPEX resolves an unknown outcome on its own (still the model's check, with the advice text),
+and the model router's own 503 handling (`src/models/errors.ts`), which retries model calls, not actions.
+
+Tests that fail without the change: `test/unit/payment-replay.test.ts` (OpenCode's P0-1 copied unchanged, plus the
+classification, registry and API-tool cases), and `npm run eval:reliability` scenario
+`payment-answered-503-is-not-sent-twice`. Changed with this reason: `agent.test.ts` "an action that failed in a way
+that may have acted..." (503 now 1 run; 429 and ECONNREFUSED added at 2) and three assertions in
+`execution-evidence.test.ts` (503 is `ambiguous`; the "refused before acting" example is now a 429).

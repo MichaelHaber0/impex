@@ -141,26 +141,38 @@ function timeoutFor(tool: Tool, input: unknown): number {
 
 class ToolTimeout extends Error {}
 
-/** Runs one call with its time limit. On timeout the call's signal is aborted, so a well-behaved tool stops too. */
+/**
+ * Runs one call with its time limit. On timeout the call's signal is aborted, so a well-behaved tool stops too. A call
+ * also ends when its task is stopped (Stop, a shutdown, a goal's watchdog), even if the tool ignores its signal: the
+ * task must not hang on it (ADR-0104). What the tool was doing may still finish; an action's outcome is then unknown.
+ */
 async function runWithin(tool: Tool, data: unknown, ctx: ToolContext): Promise<string | ToolOutput> {
   const ms = timeoutFor(tool, data);
-  if (!ms) return tool.run(data, ctx);
   const stop = new AbortController();
   let timer: NodeJS.Timeout | undefined;
-  const timedOut = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      // Settle as a timeout first: aborting makes a well-behaved tool reject at once with its own "aborted".
-      setImmediate(() => stop.abort());
-      reject(new ToolTimeout(`timed out after ${ms >= 60_000 ? `${Math.round(ms / 60_000)} min` : `${Math.round(ms / 1000)} s`} without an answer`));
-    }, ms);
-    timer.unref(); // a time limit alone never keeps the process alive
+  let onAbort: (() => void) | undefined;
+  const cutShort = new Promise<never>((_, reject) => {
+    if (ms) {
+      timer = setTimeout(() => {
+        // Settle as a timeout first: aborting makes a well-behaved tool reject at once with its own "aborted".
+        setImmediate(() => stop.abort());
+        reject(new ToolTimeout(`timed out after ${ms >= 60_000 ? `${Math.round(ms / 60_000)} min` : `${Math.round(ms / 1000)} s`} without an answer`));
+      }, ms);
+      timer.unref(); // a time limit alone never keeps the process alive
+    }
+    // A tool that honours its signal rejects first, with its own words; this only ends one that does not.
+    onAbort = () => setImmediate(() => reject(new Error("stopped: the task was stopped while this call was running")));
+    if (ctx.signal.aborted) onAbort();
+    else ctx.signal.addEventListener("abort", onAbort, { once: true });
   });
+  void cutShort.catch(() => {});
   try {
     const work = tool.run(data, { ...ctx, signal: AbortSignal.any([ctx.signal, stop.signal]) });
     void work.catch(() => {}); // a tool that rejects after its timeout is not an unhandled rejection
-    return await Promise.race([work, timedOut]);
+    return await Promise.race([work, cutShort]);
   } finally {
     clearTimeout(timer);
+    if (onAbort) ctx.signal.removeEventListener("abort", onAbort);
   }
 }
 

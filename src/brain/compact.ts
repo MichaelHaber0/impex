@@ -118,8 +118,11 @@ export async function compactHistory(
     opts.onDigest?.(reason);
     summary = digestTranscript(split.old);
   }
+  // The summary is IMPEX's own note, but what it condenses may include text a stranger wrote (a page, an email). It
+  // keeps that mark, so a task continued from it is still treated as having read untrusted text (audit E-31).
+  const fromUntrusted = split.old.some((m) => m.untrusted === true);
   return [
-    { role: "user", text: `${SUMMARY_TAG}\n${summary}`, internal: true },
+    { role: "user", text: `${SUMMARY_TAG}\n${summary}`, internal: true, ...(fromUntrusted ? { untrusted: true } : {}) },
     { role: "assistant", text: "Understood. I will continue from this summary.", internal: true },
     ...split.recent,
   ];

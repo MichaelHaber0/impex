@@ -5,6 +5,14 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { nodeVersionProblem } from "./node-version.ts";
+
+// Stop at once on a Node that is too old, before any test runs (see test/node-version.ts).
+const tooOld = nodeVersionProblem(process.versions.node);
+if (tooOld) {
+  console.error(tooOld);
+  process.exit(1);
+}
 
 const realTmp = os.tmpdir();
 const sandbox = fs.mkdtempSync(path.join(realTmp, "impex-test-run-"));

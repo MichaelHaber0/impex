@@ -1,0 +1,69 @@
+# Tasks
+
+One owner per row. Claim a task here (edit your row in your own branch's first commit, or ask in the PR) before you change
+files for it; do not start a task another agent holds. Status: `todo`, `doing`, `review` (PR open), `done` (merged, with the
+evidence in the Evidence column), `blocked` (name what for). A task is `done` only with evidence: a command and its result,
+or a merged PR. Keep rows short; the detail belongs in the PR, `HANDOFF.md` or `ISSUES.md`.
+Assignment is by `AGENTS.md` roles (owner's directive of 2026-12-03): Claude Code implements every application change; Codex reviews, audits and verifies fixes; OpenCode tests, stresses and benchmarks; the owner decides.
+
+## Doing and in review
+| Task | Owner | Status | Evidence / next |
+|-|-|-|-|
+| Fenced egress proxy and Chrome without keys (E-01, E-02) | Claude | done (code) | PR #20 merged; owner deploys the server units |
+| Standing go-aheads for business playbooks (ADR-0105) | Claude | done (code) | PR #21 merged, not deployed; Codex's six findings are ISSUES E-23, E-24, awaiting verification |
+| Lead engineer directive in the repo docs | Claude | review | branch `claude/project-thread-hd3dfq`: AGENTS.md, CLAUDE.md, ISSUES.md as the findings backlog |
+| Answer Codex's open findings (E-18 to E-24) | Claude | done (code), draft PR | E-18..E-21 fixed with tests; E-22..E-24 already fixed on main and re-verified; Codex re-verifies |
+| Fix E-25 (P0): a payment ran twice after HTTP 503 | Claude | done (code) | PR #36 merged on the owner's word 2026-12-03, not deployed; Codex and OpenCode re-verify |
+| Fix OpenCode's audit findings E-26 to E-34 (PR #29 repros) | Claude | done (code) | PR #37 merged, not deployed; details in `ISSUES.md` |
+| Goals durability, onboarding, security follow-ups | Claude (separate threads) | doing | no PR yet on 2026-12-03 |
+
+## OpenCode verification backlog (priority order, each from a checked weakness)
+Rules: work on `opencode-qa` or `opencode-qa/<topic>`, report with evidence, add tests, benchmarks and reports only (every
+finding goes to `ISSUES.md` as a row; Claude Code implements the fix). Prompts: `docs/agents/opencode.md`. Privacy rules there apply to every task.
+
+| # | Task | Why (evidence) | Done when |
+|-|-|-|-|
+| Q1 | **Windows baseline.** Run `npm run check` in a clean Windows clone; list every failure and skip; confirm the 6 Windows-only tests run and pass | E-06: nobody has run them since CI and Codex are Linux; the product's main platform is Windows | Report in `docs/audit/<date>-windows-baseline.md` with counts, each failure's file and error, re-runs; a HANDOFF entry |
+| Q2 | **Prove the safety invariants are guarded.** In a throwaway copy, break each rule of `AGENTS.md` "Code Review Rules" (autonomy default `ask`, a sending tool marked `read_only`, web text no longer tainting, a bypass of `governor.ts`, a tool done without evidence) and confirm a test or evaluation fails | The rules exist; whether tests actually pin them is unmeasured. A guard that does not fail when broken is a finding | Table rule -> test that failed (or "none"); a new test for each unguarded rule on a branch |
+| Q3 | **Token and latency budget of a model call.** Measure the serialized tool list and system prompt IMPEX sends for typical requests (chat, email, coding, files) with `FakeProvider`; time `npm test` per file and list the 20 slowest | E-07: only the system prompt length is guarded (`learning.test.ts:36`) while Groq's free tier allows about 8K tokens a minute; the suite takes about 90 s | Numbers per request type, the 20 slowest tests, a proposed budget test; no product change |
+| Q4 | **Flaky hunt on both platforms.** Run the unit tests 5 times on Windows (and WSL if present); list tests that fail sometimes | The Telegram test flaked before (F-6); several tests use ports, timers and temp folders | Each flake with root cause, fixed in test code only, proven by 20 clean runs of that file |
+| Q5 | **Untrusted-text taint edge cases (E-03).** Write failing tests showing which commands in `commandIsThirdParty` wrongly count as local (`npm install`, `npx`, `pip install`, `docker pull`, `node -e`, `python -c`, `git log` in a foreign clone) | `trust.ts:16` is a deny-list; Codex needs failing tests to fix it with proof | Tests that fail on `main` for the stated reason, in a draft PR that Claude Code merges together with its fix (never merged red, never skipped), listed in `ISSUES.md` |
+| Q6 | **Claim audit of `CLAUDE.md` "Status".** Pick the 10 most safety- or money-relevant claims (governor allow/ask, `$0` budget, excluded domains, no replay of sends, emergency stop, directives only from the owner's own message, model gate price 0), find the test for each, and mark proven, partly or unproven | The Status paragraph asserts a great deal; "Not live-verified" lists only some gaps | A table in `docs/audit/`, new tests for the unproven ones |
+| Q7 | **Stress and steering.** Using offline fakes: many concurrent sessions and `POST /v1/steer` messages, a long task cancelled mid-tool, background processes at their limits, 1000 queued scheduler jobs, `scripts/load-public.ts` on the public service (fair queue, per-account limits) | The execution engine (ADR-0095) and the multi-tenant `JobQueue` (ADR-0096) were tested one case at a time; limits under load are not recorded | Latency and failure numbers, any lost or duplicated work (a side-effect repeated is P1), in `docs/audit/` |
+| Q8 | **Real quota wording fixtures (E-05).** Collect each free provider's documented rate-limit and quota error bodies (Groq, Gemini, OpenRouter, Cerebras, Mistral, NVIDIA, OVH) and feed them to `parseRateMessage`; mark each fixture "documented" or "captured" | Parsing is tested on hand-written strings only | Fixtures and tests; the ones that parse wrongly listed; captures from real runs are the owner's job, say which are missing |
+| Q9 | **Docs match code.** Check `docs/` and `CLAUDE.md` numbers and commands against reality (test counts, `npm run` scripts, ADR numbers, file paths) | E-08: `ENGINEERING.md` says about 580 tests, the suite has 1544 | A list of stale statements with the true value; trivial fixes made |
+| Q10 | **Offline autonomy benchmark.** Extend `evals/` with scenarios that measure completion, wrong "done" claims and duplicate side effects across the five evaluations; record a baseline | The evaluations pass 31/31 and 8/8 today; a baseline plus harder cases shows regressions | New scenarios failing for a stated reason on `main` or passing as the baseline, documented in `docs/evals/` |
+
+Live benchmarks (real models, real accounts) are the owner's: OpenCode never needs a key for IMPEX.
+
+## Codex verification queue (Codex reviews, audits and verifies; it does not implement)
+| Task | Owner | Status | Notes |
+|-|-|-|-|
+| Verify the PR #21 go-ahead fixes (E-23, E-24) on main | Codex | todo | each finding's input must have a test that failed before |
+| Recovery checks: goals, scheduler, Telegram standby, vault sync after a kill mid-write | Codex | todo | writes failing scenarios and ISSUES rows; prompt "Error recovery" in `docs/agents/codex-prompts.md` |
+| Verify each merged fix of an ISSUES row (E-01, E-02 first) | Codex | todo | prompt "Verify a fix"; the row moves to `verified` only with its output |
+
+## Claude Code implementation queue (fixes for verified findings)
+| Task | Owner | Status | Notes |
+|-|-|-|-|
+| E-03 trust deny-list: fix once Q5's failing tests exist | Claude | blocked | on Q5 |
+| E-09 scrub personal identifiers from files | Claude | todo | files only; history is the owner's call |
+| E-04 pin `@playwright/mcp`, verify the Node tarball signature | Claude | todo | must keep `src/mcp/local-install.ts` working on the server |
+| E-11, E-12, E-13 audit leftovers | Claude | todo | small, each with a failing test first |
+
+## Owner decisions waiting
+Saunders go-live, template approval and consent; provider terms review for public AI (E-15); bigger Oracle server; merge and
+deploy words for PR #21 and the PR #20 server units; close PR #9 (E-16); rotate and purge the old password (E-10); the Codex environment
+(setup script `bash scripts/codex-setup.sh`, internet off).
+
+## Done (recent, from merged PRs)
+| Task | Evidence |
+|-|-|
+| Codex cloud setup, `npm run check`, shared AGENTS.md | PR #11 |
+| CI runs `npm run check` on every PR; server browser tool survives a config overwrite | PR #12 |
+| Free-model fallback and quota hardening (ADR-0102) | PR #13 |
+| Code Review Rules for Codex; Windows path to local Playwright | PR #14 |
+| Business playbooks (ADR-0101) | PR #16 |
+| Security audit of fence, broker, public sign-in (8 fixes) | PR #17, `docs/audit/2026-12-02-security-audit-new-surfaces.md` |
+| Codex's regression sweep and the 6 failures that only showed in its cloud | PR #19; `npm run check` 1522 tests, 0 fail |
+| Model broker, cloud goals, Telegram standby (ADR-0100) | PR #10 |

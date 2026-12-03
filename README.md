@@ -8,13 +8,18 @@ IMPEX is an autonomous AI agent: it takes an objective, plans the steps, carries
 
 ## Quick start
 
-Requires Node.js 24 or later.
+**Windows, no terminal knowledge needed:** double-click `start-impex.cmd`. It installs Node.js if it is missing, installs
+IMPEX's parts the first time, makes its own settings (a private sign-in code, no keys) and opens the window. IMPEX works
+straight away on open endpoints that need no sign-up; open **Settings → Setup status** (or `/status`) to see what works,
+what is only assumed, and to paste a free key (two minutes) when you want it reliable.
+
+**Anywhere with Node.js 24 or later:**
 
 ```
 npm install
-cp .env.example .env   # then fill in your own keys
-npm test
-npm start
+npm run setup     # makes .env with a private sign-in code and the recommended defaults; asks for no key
+npm run app       # the chat window (or: npm run agent for every channel, npm start for the terminal)
+npm run doctor    # checks the whole setup in plain words
 ```
 
 Keys, tokens and runtime data live in `.env` and `data/`, which are never committed.

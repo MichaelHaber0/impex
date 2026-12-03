@@ -8,6 +8,7 @@ import { connectMcp, createApp, type App } from "../app.ts";
 import { loadEnvFile } from "../config/env-file.ts";
 import { loadStoredKeys } from "../config/keys.ts";
 import { ConfigError, loadConfig } from "../config/index.ts";
+import { explainLines } from "../setup/friendly.ts";
 import { createEmailChannel, impexAddress } from "../email/channel.ts";
 import { desktopChannel } from "../notify/desktop.ts";
 import { createTelegramApi } from "../telegram/bot.ts";
@@ -426,7 +427,9 @@ export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (
     } catch { /* never in the way of starting */ }
     await done;
   } catch (e) {
-    console.error(e instanceof ConfigError ? e.message : `Fatal: ${e instanceof Error ? e.message : String(e)}`);
+    // Plain words first (ADR-0103); the technical line is for whoever helps, with any key in it blanked out.
+    console.error(explainLines(e));
+    if (!(e instanceof ConfigError)) console.error(`  (Technical detail: ${(app?.logger.redact(e instanceof Error ? e.message : String(e)) ?? (e instanceof Error ? e.message : String(e))).split("\n")[0]!.slice(0, 300)})`);
     process.exitCode = 1;
   } finally {
     ac.abort(); // stop anything that did start

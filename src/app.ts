@@ -72,6 +72,7 @@ import { officeTools } from "./tools/builtin/office.ts";
 import { DATA_DESCRIPTION, DATA_GROUP, dataTools } from "./tools/builtin/data.ts";
 import { playbookTools } from "./playbooks/tools.ts";
 import { withPlaybookHolds } from "./playbooks/gate.ts";
+import { applyGoAheadMessage, createGoAheadStore, goAheadNote } from "./playbooks/standing.ts";
 import { documentTools, transcribeTool } from "./tools/builtin/docs.ts";
 import { capabilitiesTool } from "./tools/builtin/capabilities.ts";
 import { selfStatusTool } from "./self/status.ts";
@@ -782,7 +783,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     [
       "create_artifact", "workspace_deliver",
       ...MEMORY_TOOL_NAMES, ...SCHEDULE_GRANTED, ...GOALS_GRANTED, ...CONNECTIONS_GRANTED, ...MODELS_GRANTED, NOTIFY_TOOL, "learn_lesson", "forget_lesson",
-      "generate_image", "spotify", "ask_chatgpt", "github_search", "github_read", "install_repo", "download_file", "ask_michael", "list_add", "list_done", "list_show", "list_clear", "pc_do", "server_shell", "google_calendar_delete", ...(pcOn ? PC_GRANTED : []), ...(hostOn ? CODE_GRANTED : []), ...(journal ? SELF_GRANTED : []), ...config.grants.add,
+      "generate_image", "spotify", "ask_chatgpt", "github_search", "github_read", "install_repo", "download_file", "ask_michael", "list_add", "list_done", "list_show", "list_clear", "pc_do", "server_shell", ...(pcOn ? PC_GRANTED : []), ...(hostOn ? CODE_GRANTED : []), ...(journal ? SELF_GRANTED : []), ...config.grants.add,
     ].filter((t) => !config.grants.remove.includes(t)),
   );
   function googleTools(client: GmailClient, access = { gmail: true, driveRead: true, driveFile: true, calendar: true }) {
@@ -833,8 +834,10 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const businessOs = createBusinessOs({ dataDir: config.dataDir, now });
   businessOs.serviceOn = () => process.env.IMPEX_BUSINESS_OS === "on";
   businessOs.unsafe = () => unsafeReason(hostOn, autonomy(), Boolean(fence));
-  // Business playbooks hold what they prepare (sends, posts, payments) until Michael's own words ask for it (ADR-0101).
-  const gate = withPlaybookHolds(businessOs.gate(directives, () => (currentTaskOrigin()?.unattended ? "agent" : "owner")), currentTaskOrigin);
+  // Business playbooks hold what they prepare (sends, posts, payments) until Michael's own words ask for it (ADR-0101),
+  // or a standing go-ahead he gave lets a playbook's routine sends run, a few a day (ADR-0105).
+  const goAheads = createGoAheadStore({ dataDir: config.dataDir, now });
+  const gate = withPlaybookHolds(businessOs.gate(directives, () => (currentTaskOrigin()?.unattended ? "agent" : "owner")), currentTaskOrigin, goAheads);
   // The businesses IMPEX runs work for; a rule naming one covers only that business.
   const businessIds = () => [...new Set(["saunders", ...businessOs.ids()])];
   // Project workspaces (ADR-0093): Michael's own tenant; files under data/workspaces (out of reach of the host code
@@ -1064,7 +1067,11 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
         }
         const change = applyOwnerMessage(directives, text, { businesses: businessIds(), now: now() });
         if (change) logger.info("directive_changed", { kind: change.kind, rules: change.kind === "set" ? [change.rule.n] : change.rules.map((d) => d.n) });
-        return change ? changeNote(change) : undefined;
+        // A message that set a rule is not also read as a go-ahead ("never send on your own" must not let anything go).
+        const go = change?.kind === "set" ? undefined : applyGoAheadMessage(goAheads, text, { now: now() });
+        if (go) logger.info("go_ahead_changed", { kind: go.kind, n: go.kind === "set" ? [go.goAhead.n] : go.goAheads.map((g) => g.n) });
+        const notes = [change ? changeNote(change) : "", go ? goAheadNote(go) : ""].filter(Boolean);
+        return notes.length ? notes.join("\n") : undefined;
       },
     },
     lessonsBlock: (objective) =>

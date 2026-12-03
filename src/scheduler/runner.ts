@@ -1,7 +1,9 @@
 // Runs due scheduled tasks through the normal engine (same governor, limits and budget).
 import type { App } from "../app.ts";
 import { formatError } from "../cli/commands.ts";
+import { isTemporaryFailure } from "../models/errors.ts";
 import type { ApprovalRequest } from "../orchestrator.ts";
+import { lastTaskStart } from "../brain/compact.ts";
 import { pause } from "../shared/sleep.ts";
 import type { Job, Schedule } from "./store.ts";
 import { checkTrigger, describeTrigger } from "./triggers.ts";
@@ -51,10 +53,22 @@ export function reminderText(job: Pick<Job, "message" | "objective" | "trigger">
   return job.message?.trim() || OLD_REMINDER.exec(job.objective.trim())?.[1]?.trim() || undefined;
 }
 
+/** A one-off job that needs a model run is tried again after a temporary failure: this many tries, spaced like this. */
+const MAX_TRIES = 5;
+const RETRY_AFTER_MIN = [2, 10, 30, 60, 120];
+
+/** The message that carries a retried one-off on; the conversation above it holds what the first try already did. */
+const CARRY_ON =
+  "[IMPEX note, not a message from Michael] This scheduled task was cut off by a temporary model failure and is being carried on. Everything above already happened; nothing was undone and none of it is to be repeated. " +
+  "An action marked \"Outcome unknown\" may or may not have happened: check the real state with a tool that only reads before doing it again. Finish the task now; your reply is delivered to Michael as the message, as before.";
+
 const claimed = new WeakMap<Schedule, Set<string>>();
 
 /**
- * Run every due job once; returns how many ran. A job is advanced (or removed) even if it fails. Two passes over the
+ * Run every due job once; returns how many ran. A repeating job is advanced even if it fails (the next run is its
+ * retry). A one-off job that needs a model stays, moved a few minutes on, until it has run or failed for good: a
+ * temporary model failure (every model busy or down) must not erase a reminder that will never come again (audit E-33).
+ * Two passes over the
  * same schedule at once (a second caller, a slow delivery) never run the same job twice: whichever reaches a job first
  * takes it (stage 4b, bug B-33).
  */
@@ -74,9 +88,19 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, claim: 
   for (const job of schedule.due()) {
     if (opts.signal.aborted) break;
     if (!claim(job.id)) continue;
-    schedule.complete(job.id); // advance first: a crash or failure never causes a tight retry loop
+    // Advance first: a crash or failure never causes a tight retry loop. A one-off model run is kept instead, a few
+    // minutes on, and removed once it has run or has failed for good (below).
+    const oneOffModelRun = job.repeat === "none" && !job.everyMs && !job.cron && !job.trigger && reminderText(job) === undefined;
+    // A retry carries on the first try's conversation, so the replay guard sees what that try already did (a send or
+    // a payment is never run a second time because the model failed after it, Codex review of PR #37). If nothing
+    // of the first try was saved, nothing ran and a fresh conversation is right.
+    const earlier = oneOffModelRun && job.attempts && job.sessionId ? app.sessions.load(job.sessionId) : undefined;
+    const carriedOn = earlier && lastTaskStart(earlier.messages) >= 0 && earlier.messages[lastTaskStart(earlier.messages)]!.text === jobPrompt(job);
+    const session = carriedOn ? earlier! : app.orchestrator.createSession();
+    let tries = 0;
+    if (oneOffModelRun) tries = schedule.defer(job.id, RETRY_AFTER_MIN[Math.min(job.attempts ?? 0, RETRY_AFTER_MIN.length - 1)]! * 60_000, session.id);
+    else schedule.complete(job.id);
     ran++;
-    const session = app.orchestrator.createSession();
     // Whatever the channel, the result is also kept in the desktop inbox for the chat window
     // (there the heading is the title, so the text goes in without it).
     const send = async (text: string, sessionId?: string, body = text, reminder?: true) => {
@@ -139,12 +163,14 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, claim: 
       prompt = triggerPrompt(job, fired.what ?? "");
     }
     try {
-      const reply = await app.orchestrator.handle(session, prompt, {
+      const reply = await app.orchestrator.handle(session, carriedOn ? CARRY_ON : prompt, {
         signal: opts.signal,
         unattended: "a scheduled task",
         request: job.objective,
+        ...(carriedOn ? { resume: true } : {}),
         ...(opts.approve ? { approve: (req: ApprovalRequest) => opts.approve!(job, req, session.id) } : {}),
       });
+      if (oneOffModelRun) schedule.complete(job.id); // it ran: the one-off is done
       if (job.quiet && NO_UPDATE.test(reply.text)) {
         app.logger.info("schedule_quiet", { job: job.id });
         continue;
@@ -160,6 +186,11 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, claim: 
       // A short heading only: the reply is the message itself, the task's full instructions are not repeated.
       await send(`Scheduled: ${short(job.objective)}\n\n${body}`, session.id, body);
     } catch (e) {
+      if (oneOffModelRun && isTemporaryFailure(e) && tries < MAX_TRIES && !opts.signal.aborted) {
+        app.logger.warn("schedule_retry_later", { job: job.id, tries, detail: app.logger.redact(formatError(e)).slice(0, 200) });
+        continue; // stays on the schedule, already moved to its next try
+      }
+      if (oneOffModelRun) schedule.complete(job.id);
       await send(`Scheduled task failed: ${job.objective}\n${app.logger.redact(formatError(e))}`);
     }
   }

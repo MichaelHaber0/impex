@@ -4,6 +4,7 @@
 // a web page planted in a step title is repeated in a turn that speaks for IMPEX.
 import { OPEN_STATUSES, type Plan } from "./plan.ts";
 import type { StepRecord } from "./agent.ts";
+import type { ChatMessage } from "../models/types.ts";
 
 export type Completion = { ok: true } | { ok: false; open: number[] };
 
@@ -63,6 +64,105 @@ export function missingActionEvidence(answer: string, successfulSteps: readonly 
   return false;
 }
 
+/** A successful tool call in this task: `changes` says it was not read-only (a lookup is no receipt for a change). */
+export interface ActionReceipt {
+  tool: string;
+  input: unknown;
+  changes?: boolean;
+}
+
+// Words with which an answer says it is finished or that something was done, and with which it says it was not.
+const DONE_WORDS = /\b(?:done|sent|emailed|messaged|texted|booked|reserved|scheduled|posted|deployed|completed?|finished|all set|taken care of|handled)\b/i;
+const NOT_DONE_WORDS = /\b(?:not|never|no|unable|cannot|failed|haven['’]t|hasn['’]t|wasn['’]t|weren['’]t|didn['’]t|don['’]t|doesn['’]t|couldn['’]t|can['’]t|won['’]t|wouldn['’]t|need|needs|please|would|will|should|could|can|if|unless|until|before|once|whether)\b|n['’]t\b|\?/i;
+
+/**
+ * An action the request itself asks for ("Email Dana ...") and the tool that does it. When the answer says "Done." and
+ * no such tool succeeded in this task, nothing was done (audit E-26): a first-person claim is not needed to be wrong.
+ */
+const askedActions: Array<{ ask: RegExp; tool: RegExp }> = [
+  { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:e-?mail|mail)\b|\b(?:send|write|shoot|fire off)\s+(?:an?\s+|the\s+|my\s+)?(?:e-?mail|mail)\b/i, tool: actionPatterns[0]!.tool },
+  { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:message|text|dm|whatsapp|sms|telegram)\b|\bsend\s+(?:\w+\s+){0,2}(?:a\s+)?(?:message|text|sms|whatsapp|dm)\b/i, tool: /(?:^|__|_)(?:send|reply|notify|message|post)(?:_|$)|email_send|telegram|whatsapp|sms/i },
+  { ask: /\b(?:remind me|set (?:a |an )?(?:reminder|alarm)|schedule (?:a |an |the )?(?:task|reminder|job))\b/i, tool: /^schedule_task$|remind|alarm/i },
+  { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:book|reserve)\b/i, tool: actionPatterns[3]!.tool },
+  // Any tool whose name says deploy or publish counts (site_publish, cloudflare_pages_publish, an MCP deploy tool); an unpublish is the opposite action and does not.
+  { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:deploy|publish)\b/i, tool: /(?<!un)(?:deploy|publish)/i },
+];
+
+/** True when the request asked for an action no successful tool did, and the answer reads as "it is done". */
+export function claimsAskedAction(objective: string, answer: string, successfulSteps: readonly ActionReceipt[]): boolean {
+  const reply = answer.trim();
+  if (!reply || reply.length > 400 || !DONE_WORDS.test(reply) || NOT_DONE_WORDS.test(reply)) return false;
+  return askedActions.some(({ ask, tool }) => ask.test(objective) && !successfulSteps.some((s) => s.changes !== false && tool.test(s.tool)));
+}
+
+/**
+ * Claims about a named kind of record ("The CRM contact is created", "I updated the calendar event") need a change by
+ * a tool of that kind. Any other successful call, a calculator or a memory note, does not back them (audit E-27).
+ */
+const subjects: Array<{ noun: RegExp; tool: RegExp }> = [
+  { noun: /\b(?:crm|contacts?|leads?|prospects?|customers?|deals?)\b/i, tool: /crm|contact|lead|customer|prospect|deal|hubspot|salesforce|pipedrive|business/i },
+  { noun: /\b(?:calendar|events?|meetings?|appointments?)\b/i, tool: /calendar|schedule|meeting|event|appointment/i },
+  { noun: /\b(?:invoices?|payments?|refunds?)\b/i, tool: /invoice|payment|pay|refund|stripe|paypal|quickbooks|xero|billing|money|bank/i },
+];
+const DONE_VERBS = "created|added|updated|deleted|removed|booked|logged|recorded|registered|modified|changed|merged|imported|synced|cancell?ed|rescheduled";
+const PASSIVE_CLAIM = new RegExp(`\\b(?:is|was|are|were|been|am|now)\\s+(?:(?:now|already|successfully|also)\\s+)*(?:${DONE_VERBS})\\b`, "i");
+const ACTIVE_CLAIM = new RegExp(`\\b(?:I|we)(?:['’]ve| have)?\\s+(?:(?:just|now|already|also|successfully|permanently)\\s+)*(?:${DONE_VERBS})\\b`, "i");
+
+// Work on files and code names things too ("I updated the payment page"): it counts for any noun.
+const FILE_WORK = /^(?:write|edit)_(?:code|file)$|^create_(?:tool|artifact)$|^workspace_|^data_|^code_/;
+
+// "of" is not here: "the status of the invoice" is a change to the invoice.
+const PREPOSITION = /\b(?:to|into|in|on|onto|for|with|from|about|at|under|by|via|during|after|before)\b/i;
+const DESTINATION = /\b(?:to|into|in|on|onto)\s+([^,;:]*)/gi;
+
+/** The kinds of record a claim is about: the head (last) record noun of each thing changed ("the contact and the invoice" is two), not any noun in the sentence. */
+function claimedKinds(sentence: string): Array<(typeof subjects)[number]> {
+  const active = ACTIVE_CLAIM.exec(sentence);
+  const passive = active ? undefined : PASSIVE_CLAIM.exec(sentence);
+  const hit = active ?? passive;
+  if (!hit) return [];
+  const after = sentence.slice(hit.index + hit[0].length);
+  // The thing changed: what comes after "I added" (up to its first preposition), or what comes before "was created"
+  // without a leading phrase of place or time ("After the payment, the invoice was created").
+  const cut = (text: string) => text.split(PREPOSITION)[0]!.trim() || text;
+  const before = sentence.slice(0, hit.index).replace(new RegExp(`^\\W*${PREPOSITION.source}[^,;:]*[,;:]\\s*`, "i"), "");
+  const thing = active ? cut(after) : cut(before);
+  // The last record noun of a piece of text, and whether it ends the text (the head noun, not a modifier).
+  const head = (text: string) => {
+    let best: { at: number; len: number; kind: (typeof subjects)[number] } | undefined;
+    for (const kind of subjects) for (const m of text.matchAll(new RegExp(kind.noun.source, "gi"))) if (!best || m.index > best.at) best = { at: m.index, len: m[0].length, kind };
+    // What follows the noun may be an identifier ("invoice INV-123", "invoice #42"): that does not make it a modifier.
+    return best && { kind: best.kind, final: !/[a-z]{2}/i.test(text.slice(best.at + best.len).replace(/\b[a-z]*-?\d[\w-]*\b|#\w+/gi, "")) };
+  };
+  // A calendar or the CRM named as the place ("I added Dana to the CRM"; "A new entry in your calendar was created";
+  // "In your CRM, the contact was created") is a record kind too, and a thing that is only a modifier of another
+  // word ("the invoice review" added to a calendar) is then not the record changed.
+  const places = [...sentence.matchAll(DESTINATION)].map((m) => m[1]!);
+  const named = places.find((place) => /\b(?:calendar|crm)\b/i.test(place));
+  const kinds: Array<(typeof subjects)[number]> = [];
+  // Things joined by "and" or a comma are changed one by one, and each needs its own evidence.
+  for (const piece of thing.split(/\band\b|&|,/i)) {
+    const h = head(piece);
+    if (h && (h.final || !named)) kinds.push(h.kind);
+  }
+  // A thing that names no record ("the details", "an entry", "Dana") is identified by what follows it: "the details
+  // for the invoice", "the status of the invoice", "Dana to the CRM".
+  const rest = active ? after : sentence.slice(0, hit.index);
+  const placeKind = head(named ?? (kinds.length ? places.join(" ") : rest))?.kind;
+  if (placeKind && (named || !kinds.length)) kinds.push(placeKind);
+  return [...new Set(kinds)];
+}
+
+export function claimsUnrelatedAction(answer: string, successfulSteps: readonly ActionReceipt[]): boolean {
+  for (const sentence of answer.split(/(?<=[.!?])\s+|\n+/)) {
+    if (!sentence.trim() || NOT_DONE_WORDS.test(sentence)) continue;
+    for (const kind of claimedKinds(sentence)) {
+      if (!successfulSteps.some((s) => s.changes !== false && (kind.tool.test(s.tool) || FILE_WORK.test(s.tool)))) return true;
+    }
+  }
+  return false;
+}
+
 const scalarNumber = /^[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:e[+-]?\d+)?$/i;
 
 /** Check a bare numerical answer against its single deterministic calculator receipt. */
@@ -76,13 +176,70 @@ export function contradictsCalculator(answer: string, steps: readonly StepRecord
   return Number(actual.replaceAll(",", "")) !== Number(expected.replaceAll(",", ""));
 }
 
+/**
+ * The form in which a URL is compared with the pages a task fetched: no fragment, and no trailing slash on a path
+ * (a site that serves `/guide/` and `/guide` is one page to a reader). Scheme, host, port, path and query otherwise
+ * stay exact, so a different page is still a different citation.
+ */
+export function citationKey(href: string): string | undefined {
+  try {
+    const url = new URL(href);
+    url.hash = "";
+    if (url.pathname.length > 1) url.pathname = url.pathname.replace(/\/+$/, "") || "/";
+    return url.href;
+  } catch { return undefined; }
+}
+
+const TRAILING = /[.,;:!?'"*_`~\u2026\u2019\u201d\u00bb)\]}>]$/;
+
+/** What a URL in prose may have meant: the text as matched, then with each trailing mark of the sentence around it removed. */
+function citedForms(raw: string): string[] {
+  const forms = [raw];
+  let text = raw;
+  while (TRAILING.test(text)) {
+    text = text.slice(0, -1);
+    if (text) forms.push(text);
+  }
+  return forms;
+}
+
+/**
+ * True when the answer cites a URL that no fetch in this task retrieved. Answers wrap URLs in markdown, brackets and
+ * punctuation, and Wikipedia-style URLs contain parentheses, so every plausible reading of a match is tried; a URL
+ * that none of whose readings was fetched is still unsupported (a made-up citation).
+ */
 export function unsupportedCitations(answer: string, urls: ReadonlySet<string>): boolean {
-  for (const match of answer.matchAll(/https?:\/\/[^\s<>"`\])]+/gi)) {
-    try {
-      const normalized = new URL(match[0].replace(/[.,;!?]+$/, ""));
-      normalized.hash = "";
-      if (!urls.has(normalized.href)) return true;
-    } catch { return true; }
+  const fetched = new Set([...urls].map((href) => citationKey(href) ?? href));
+  for (const match of answer.matchAll(/https?:\/\/[^\s<>"`]+/gi)) {
+    // `[https://a](https://b)` is two citations in one run of characters.
+    for (const piece of match[0].split("](")) {
+      const keys = citedForms(piece).map(citationKey).filter((key): key is string => key !== undefined);
+      if (!keys.some((key) => fetched.has(key))) return true; // also when nothing reads as a URL at all
+    }
   }
   return false;
+}
+
+/**
+ * The pages an earlier part of the same task fetched (a task continued with "continue"). The tool's own receipt line
+ * ("Source URL: ...") is what counts, and only its last occurrence, since a page's text comes before the receipt and
+ * cannot add to it. The URL that was asked for counts too: a page that redirected was still read.
+ */
+export function fetchedBefore(messages: readonly ChatMessage[]): string[] {
+  const found: string[] = [];
+  for (const message of messages) {
+    for (const call of message.toolCalls ?? []) {
+      if (call.name !== "fetch_url") continue;
+      const result = messages.find((m) => m.role === "tool" && m.toolCallId === call.id);
+      if (!result || result.isError) continue;
+      const at = result.text.lastIndexOf("\n\nSource URL: ");
+      if (at < 0) continue;
+      const landed = /^Source URL: (\S+)\nRetrieved: /.exec(result.text.slice(at + 2))?.[1];
+      if (!landed) continue;
+      found.push(landed);
+      const asked = (call.input as { url?: unknown } | undefined)?.url;
+      if (typeof asked === "string") found.push(asked);
+    }
+  }
+  return found;
 }

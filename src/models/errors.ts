@@ -133,6 +133,18 @@ export function classifyError(
   return new ModelError(kind, message, fields);
 }
 
+/**
+ * A failure that may pass: every model was busy, rate-limited, unreachable or out of credit right now. Work that
+ * failed this way is worth trying again later; a bad request, a spent budget or a cancel is not. The error's own kind
+ * or any of its attempts counts, because the last error in a chain can be a bare "no more models" (audit E-33).
+ */
+export function isTemporaryFailure(e: unknown): boolean {
+  if (!(e instanceof ModelError)) return false;
+  if (e.kind === "CANCELLED" || e.kind === "BUDGET") return false;
+  const temporary = new Set<ErrorKind>(["RATE_LIMIT", "OVERLOADED", "SERVER", "TIMEOUT", "NETWORK", "BILLING", "NO_PROVIDER", "ALL_PROVIDERS_FAILED"]);
+  return temporary.has(e.kind) || e.attempts.some((a) => a.errorKind !== undefined && temporary.has(a.errorKind));
+}
+
 export function routerAction(kind: ErrorKind): "cooldown" | "disable" | "next" | "stop" {
   switch (kind) {
     case "BAD_OUTPUT": // a slip of that model on this turn: nobody rests, another try or another model may get it right

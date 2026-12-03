@@ -12,7 +12,7 @@ import type { ChatMessage, ImagePart, ModelResponse, ProviderId, StopReason, Tok
 import type { Logger } from "../shared/logger.ts";
 import { isPlainObject, type Risk, type ToolGroup, type ToolRegistry, type ToolResult } from "../tools/registry.ts";
 import { OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, planFromObjective, type Plan } from "./plan.ts";
-import { checkCompletion, contradictsCalculator, describeOpen, isAck, missingActionEvidence, nudgeText, unsupportedCitations } from "./verifier.ts";
+import { type ActionReceipt, checkCompletion, contradictsCalculator, describeOpen, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nudgeText, unsupportedCitations } from "./verifier.ts";
 import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, deepCodeGate, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFIED, uiGate } from "./code-modes.ts";
 import { lastTaskStart } from "./compact.ts";
 import { createFailureMemory, HARD_LIMIT, REPEAT_LIMIT } from "./failures.ts";
@@ -136,6 +136,8 @@ export interface TaskOptions {
   initialPlan?: Plan;
   /** This task carries on the one at the end of the history: what that task changed counts as done here too. */
   continues?: boolean;
+  /** A continued task's own request (the first message of the task): the completion check reads it too, as "continue" or a carry-on note asks for nothing (Codex, PR 41). */
+  askedFor?: string;
   now?: () => number;
   fetch?: typeof globalThis.fetch;
 }
@@ -330,6 +332,17 @@ function cleanCall(raw: ToolCall): { call: ToolCall; error?: string } {
 }
 
 /** Since Michael's last own message, a tool that is not read-only ran without error. */
+/** Whether one call changes anything (is not read-only), by the tool's own risk for that input. */
+function callChanges(tools: ToolRegistry, name: string, input: unknown): boolean {
+  const tool = tools.get(name);
+  if (!tool) return false;
+  try {
+    return (tool.riskFor ? tool.riskFor(input as never) : tool.risk) !== "read_only";
+  } catch {
+    return tool.risk !== "read_only";
+  }
+}
+
 function changedInLastTurn(turn: ChatMessage[], tools: ToolRegistry): boolean {
   const ok = new Set(turn.filter((m) => m.role === "tool" && !m.isError).map((m) => m.toolCallId));
   return turn.some((m) => (m.toolCalls ?? []).some((c) => {
@@ -476,7 +489,10 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
     for (const s of p?.steps ?? []) if (OPEN_STATUSES.has(s.status) && !openedAt.has(s.title.toLowerCase())) openedAt.set(s.title.toLowerCase(), at);
   };
   noteOpened(plan, 0);
-  let tainted = continuedTask.some((m) => m.role === "tool" && m.untrusted === true);
+  // A task continued after compaction also carries the mark of its summary: what the summary condensed was read earlier
+  // in this conversation, and the summary is the only trace of it left (audit E-31).
+  let tainted = continuedTask.some((m) => m.role === "tool" && m.untrusted === true)
+    || (Boolean(opts.continues) && history.some((m) => m.role === "user" && m.internal === true && m.untrusted === true));
   if (tainted) record.tainted = true;
   const knownUrls = new Set(urlsIn(objective)); // safe to fetch even when tainted (and links Michael adds while it runs)
   // Michael's own words in this task: what a tainted call may carry without asking (ADR-0087).
@@ -495,14 +511,17 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
     opts.logger.info("task_steered", { taskId: record.id, messages: got.length });
     return true;
   };
-  const sources = new Set<string>();
+  const sources = new Set<string>(fetchedBefore(continuedTask)); // pages this task read before it was continued
   const sourceExcerpts = new Map<string, string>();
   const artifacts = new Map<string, string>();
   let researched = false;
   let ranSearch = false;
-  const actionReceipts = continuedTask.flatMap((message) =>
+  const actionReceipts: ActionReceipt[] = continuedTask.flatMap((message) =>
     (message.toolCalls ?? []).filter((call) => continuedTask.some((result) =>
-      result.role === "tool" && result.toolCallId === call.id && !result.isError)).map((call) => ({ tool: call.name, input: call.input })));
+      result.role === "tool" && result.toolCallId === call.id && !result.isError)).map((call) => {
+      const valid = opts.tools.validate(call);
+      return { tool: call.name, input: call.input, changes: callChanges(opts.tools, call.name, valid.ok ? valid.input : call.input) };
+    }));
   let autoContinues = 0; // step-budget extensions used; time and cost remain hard stops
   // A tool that is not read-only succeeded in this task, or in the task it continues (checked against claims in
   // the answer: "Do it now" after a continued task already sent the email would send it twice).
@@ -543,7 +562,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
   const explicitSourceReview = REVIEW_RESEARCH.test(objective);
   const needsCurrentSource = CURRENT_RELEASE.test(objective) && !LOCAL_VERSION.test(objective);
   const evidenceProblem = (text: string) => {
-    if ((!changed && CLAIMS_ACTION.test(text)) || missingActionEvidence(text, actionReceipts)) return ACTION_EVIDENCE;
+    if ((!changed && CLAIMS_ACTION.test(text)) || missingActionEvidence(text, actionReceipts) || claimsUnrelatedAction(text, actionReceipts) || [objective, ...(opts.askedFor && opts.askedFor !== objective ? [opts.askedFor] : [])].some((o) => claimsAskedAction(o, text, actionReceipts))) return ACTION_EVIDENCE;
     if (contradictsCalculator(text, record.steps)) return "The numerical answer disagrees with the calculator result.";
     if (clockWeekday) {
       const days = text.match(WEEKDAY)?.map((day) => day.toLowerCase()) ?? [];
@@ -1001,11 +1020,19 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
           const url = new URL(step.source.url);
           url.hash = "";
           sources.add(url.href);
+          // The page was read through whatever it redirected to; the address that was asked for is as much a source.
+          const asked = valid.ok && isPlainObject(valid.input) ? valid.input.url : undefined;
+          if (typeof asked === "string") sources.add(asked);
           sourceExcerpts.set(url.href, JSON.stringify({ ...step.source, excerpt: result.text.slice(0, 2400) }));
         }
         if (step.ok && !priorAttempt) okSteps += 1;
-        if (step.ok && !priorAttempt) actionReceipts.push({ tool: call.name, input: valid.ok ? valid.input : call.input });
+        if (step.ok && !priorAttempt) actionReceipts.push({ tool: call.name, input: valid.ok ? valid.input : call.input, changes: callChanges(opts.tools, call.name, valid.ok ? valid.input : call.input) });
         if (step.ok && result.artifact) artifacts.set(result.artifact.path, result.artifact.name);
+        // A control that counts what really ran (a playbook go-ahead's daily limit, ADR-0105) hears it here, after the
+        // governor and approval, never for a call that was held, refused or declined. An unknown outcome counts.
+        if (ran && !priorAttempt && valid.ok) {
+          try { opts.directives?.ran?.({ tool: call.name, input: valid.input, risk, earlier: record.steps }, step.ok || step.unknown === true); } catch { /* counting never fails a task */ }
+        }
         addStep(step);
         if (step.ok && call.name === "connect_service") for (const link of result.urls ?? []) connectionLinks.add(link);
         sincePlan += 1;

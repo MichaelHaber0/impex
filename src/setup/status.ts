@@ -1,0 +1,169 @@
+// What works, what is missing and how sure we are (ADR-0103). One report for the status page, the first-run banner
+// and `npm run doctor`: pure, built from what the app already knows plus the live checks of doctor.ts. It never holds
+// a key, a token or an address; only names, counts and the words a person needs.
+//
+// States say how we know, not just whether:
+//   verified  a real request succeeded (a model answered, or a live check passed just now)
+//   assumed   set up, but nothing has proven it works yet
+//   fact      a setting IMPEX enforces itself (autonomy, budget); nothing to prove
+//   off       not set up, and fine without it
+//   missing   not set up, and a real gap
+//   broken    set up, and failing
+import type { Config } from "../config/index.ts";
+import type { Finding } from "../cli/doctor.ts";
+
+export type State = "verified" | "assumed" | "fact" | "off" | "missing" | "broken";
+
+export interface Fix {
+  text: string;
+  /** Where to get it (a link the page shows). */
+  url?: string;
+  /** The provider whose key box the page should show. */
+  provider?: string;
+  /** A command to run in the IMPEX folder. */
+  command?: string;
+}
+
+export interface Item {
+  id: string;
+  group: "Thinking" | "The window" | "Reaching you" | "Voice" | "This computer" | "Safety" | "Storage";
+  title: string;
+  state: State;
+  detail: string;
+  /** Needs no action when it is missing. */
+  optional: boolean;
+  fix?: Fix;
+}
+
+export interface StatusReport {
+  /** IMPEX can answer a message right now. */
+  ready: boolean;
+  headline: string;
+  /** The single most useful next step, if any. */
+  next?: Fix & { why: string };
+  counts: Record<State, number>;
+  items: Item[];
+  /** When the live checks ran; absent when the report is only what is configured. */
+  checkedAt?: string;
+}
+
+export interface ProviderInfo { id: string; name: string; on: boolean; keyless: boolean; takesKey: boolean; keyUrl: string; free: string; models: string[] }
+export interface ModelInfo { provider: string; model: string; state: "ready" | "resting" | "off"; calls: number; reason?: string }
+
+export interface StatusInput {
+  config: Pick<Config, "secrets" | "dailyBudgetUsd" | "paidServices" | "apiPort" | "dataDir" | "telegramChats" | "sms" | "ntfyTopic" | "keyless" | "email">;
+  platform: NodeJS.Platform;
+  nodeVersion: string;
+  providers: ProviderInfo[];
+  models: ModelInfo[];
+  /** The effective level (the window's setting wins over .env). */
+  autonomy: "ask" | "auto" | "full";
+  pcControl: boolean;
+  gmail: boolean;
+  voice: { transcribe: boolean; speech: string | null; problem: string | null };
+  /** Names of the channels that can reach the owner's phone or desktop (notifier.channels()). */
+  channels: string[];
+  dataWritable: boolean;
+  /** Results of the live checks (doctor.ts checkServices), by id. */
+  probes?: Finding[];
+  checkedAt?: string;
+}
+
+/** The order in which a free key is suggested: the best free brain for IMPEX first. */
+export const KEY_ORDER = ["gemini", "groq", "cerebras", "mistral", "openrouter"];
+
+const href = (keyUrl: string): string => `https://${keyUrl.split(/\s/)[0]!.replace(/^https?:\/\//, "")}`;
+
+export function recommendedProvider(providers: ProviderInfo[]): ProviderInfo | undefined {
+  const open = providers.filter((p) => p.takesKey && !p.on);
+  return KEY_ORDER.map((id) => open.find((p) => p.id === id)).find(Boolean) ?? open[0];
+}
+
+function brain(i: StatusInput): Item {
+  const probes = new Map((i.probes ?? []).filter((f) => f.id).map((f) => [f.id!, f]));
+  const keyed = i.providers.filter((p) => p.on && !p.keyless);
+  const open = i.providers.filter((p) => p.on && p.keyless);
+  const rows = (ids: string[]) => i.models.filter((m) => ids.includes(m.provider) && m.state !== "off");
+  const proven = (ids: string[]) => ids.some((id) => probes.get(id)?.level === "ok") || rows(ids).some((m) => m.calls > 0);
+  const failed = keyed.map((p) => ({ id: p.id, finding: probes.get(p.id) })).filter((f) => f.finding?.level === "fail");
+  const suggest = recommendedProvider(i.providers);
+  const getKey: Fix | undefined = suggest ? { text: `Get a free ${suggest.name} key (about two minutes) and paste it here. ${suggest.free}.`, url: href(suggest.keyUrl), provider: suggest.id } : undefined;
+
+  if (keyed.length) {
+    const ids = keyed.map((p) => p.id);
+    const names = keyed.map((p) => p.name).join(", ");
+    const n = rows(ids).length;
+    if (failed.length === keyed.length) {
+      return { id: "brain", group: "Thinking", title: "Thinking: the key was refused or the service is down", state: "broken", optional: false,
+        detail: `${failed.map((f) => (f.finding!.title.includes(":") ? `${f.finding!.title}.` : `${f.finding!.title} did not answer.`)).join(" ")} IMPEX still has the open endpoints as a backup.`, fix: { text: "Make a new key at the service and paste it on the Models page; it replaces the old one.", provider: failed[0]!.id } };
+    }
+    if (proven(ids)) return { id: "brain", group: "Thinking", title: `Thinking: ${names}`, state: "verified", optional: false, detail: `${n} model${n === 1 ? "" : "s"} in rotation. A real request has succeeded.${open.length ? " The open endpoints are the backup." : ""}` };
+    return { id: "brain", group: "Thinking", title: `Thinking: ${names}`, state: "assumed", optional: false, detail: `${n} model${n === 1 ? "" : "s"} in rotation. A key is set, but nothing has been asked yet: press "Check now".` };
+  }
+  if (open.length) {
+    const ids = open.map((p) => p.id);
+    return { id: "brain", group: "Thinking", title: "Thinking: open endpoints only (no key yet)", state: proven(ids) ? "verified" : "assumed", optional: false,
+      detail: "These need no sign-up, but they are slower, can be busy or disappear, and your messages go to those services: do not put private things in until you have a key of your own.", ...(getKey ? { fix: getKey } : {}) };
+  }
+  return { id: "brain", group: "Thinking", title: "Thinking: nothing to think with", state: "missing", optional: false, detail: "No model is set up and the open endpoints are switched off.", ...(getKey ? { fix: getKey } : {}) };
+}
+
+export function buildStatus(i: StatusInput): StatusReport {
+  const probes = new Map((i.probes ?? []).filter((f) => f.id).map((f) => [f.id!, f]));
+  const items: Item[] = [brain(i)];
+
+  const nodeOk = Number(i.nodeVersion.split(".")[0]) >= 24;
+  items.push({ id: "window", group: "The window", title: "The chat window", state: i.config.secrets.apiToken ? "verified" : "broken", optional: false,
+    detail: i.config.secrets.apiToken ? `You are looking at it: it answers on this computer at port ${i.config.apiPort}. Node.js ${i.nodeVersion}${nodeOk ? "" : " is too old: IMPEX needs 24 or newer"}.` : "It has no sign-in code yet.",
+    ...(i.config.secrets.apiToken ? {} : { fix: { text: "Run once in the IMPEX folder.", command: "npm run setup" } }) });
+
+  const phone = i.channels.filter((c) => c !== "desktop" && c !== "inbox");
+  const telegramLocked = Boolean(i.config.secrets.telegramToken) && i.config.telegramChats.length === 0;
+  items.push(telegramLocked
+    ? { id: "reach", group: "Reaching you", title: "Telegram is connected, but nobody is allowed to talk to it yet", state: "missing", optional: false,
+      detail: "IMPEX no longer assumes whose phone it is. Until you say, the bot only tells each sender their own chat id and does nothing else.",
+      fix: { text: "Send your bot any message: it replies with your chat id. Then add the line IMPEX_TELEGRAM_CHAT_IDS=<that number> to the file called .env and restart IMPEX." } }
+    : phone.length
+    ? { id: "reach", group: "Reaching you", title: `IMPEX can message you on: ${phone.join(", ")}`, state: (probes.get("telegram")?.level === "ok" || probes.get("sms")?.level === "ok") ? "verified" : probes.get("telegram")?.level === "fail" ? "broken" : "assumed", optional: true, detail: probes.get("telegram")?.level === "fail" ? "Telegram refused the bot token: make a new one with @BotFather." : "When it finishes something while the window is closed, it tells you there." }
+    : { id: "reach", group: "Reaching you", title: "IMPEX cannot message your phone yet", state: "off", optional: true, detail: "Its own messages reach the chat window and, on Windows, a desktop notification. Fine to skip.", fix: { text: "Telegram is the quickest way to add the phone: make a bot with @BotFather (a minute), then tell IMPEX in the chat \"set up Telegram\".", url: "https://t.me/BotFather" } });
+  items.push(i.gmail
+    ? { id: "email", group: "Reaching you", title: "Gmail is connected", state: "assumed", optional: true, detail: "Checked when IMPEX starts; the first real mail it reads or drafts proves it." }
+    : { id: "email", group: "Reaching you", title: "Email is not connected", state: "off", optional: true, detail: "IMPEX works without it. Add it when you want it to read and draft your mail.", fix: { text: "Tell IMPEX in the chat: \"connect my Gmail\" and it walks you through it.", command: "npm run gmail:auth" } });
+
+  items.push(i.voice.transcribe || i.voice.speech
+    ? { id: "voice", group: "Voice", title: "Voice", state: i.voice.problem ? "broken" : i.voice.transcribe ? "assumed" : "fact", optional: true,
+      detail: `${i.voice.transcribe ? "Speech-to-text is on. " : "Speech-to-text needs a free Groq key. "}${i.voice.speech ? `It speaks with: ${i.voice.speech}.` : ""}${i.voice.problem ? ` Problem: ${i.voice.problem}` : ""}`.trim() }
+    : { id: "voice", group: "Voice", title: "Voice is off", state: "off", optional: true, detail: "Typing works everywhere. A free Groq key turns on speech-to-text." });
+
+  if (i.platform !== "win32") items.push({ id: "pc", group: "This computer", title: "Computer control is for Windows", state: "off", optional: true, detail: "IMPEX still reads files, runs commands and browses here; clicking and typing in other apps is Windows-only." });
+  else items.push(i.pcControl
+    ? { id: "pc", group: "This computer", title: "Computer control is on", state: "fact", optional: true, detail: "IMPEX can run commands, open apps, read and operate windows. It follows the autonomy level below." }
+    : { id: "pc", group: "This computer", title: "Computer control is off", state: "off", optional: true, detail: "Switch it on when you want IMPEX to work in your apps.", fix: { text: "Add the line IMPEX_PC_CONTROL=on to the file called .env, then restart IMPEX.", command: "npm run setup:desktop" } });
+
+  const levels = { ask: "asks before anything that sends, deletes, pays or changes something outside", auto: "acts without asking, and asks again once a task has read outside text (web, email) that could be trying to steer it", full: "does not ask; the few dangerous actions your own words did not ask for are still refused" } as const;
+  items.push({ id: "autonomy", group: "Safety", title: `Autonomy: ${i.autonomy}`, state: "fact", optional: true, detail: `IMPEX ${levels[i.autonomy]}. Change it in Settings.` });
+  const paid = i.config.dailyBudgetUsd > 0;
+  items.push({ id: "budget", group: "Safety", title: paid ? `Spending limit: $${i.config.dailyBudgetUsd} a day` : "Spending limit: $0", state: "fact", optional: true,
+    detail: paid ? "Paid models and services may be used up to that amount a day." : `No paid model or service is used. ${i.config.paidServices.length ? `Allowed by you, per use: ${i.config.paidServices.join(", ")}.` : "Services that bill per use stay off."}` });
+
+  items.push(i.dataWritable
+    ? { id: "data", group: "Storage", title: "Memory and settings are saved on this computer", state: "fact", optional: true, detail: "In the data folder next to IMPEX. Nothing is sent anywhere to keep it." }
+    : { id: "data", group: "Storage", title: "IMPEX cannot save anything", state: "broken", optional: false, detail: "The data folder cannot be written, so memory, keys and settings would be lost.", fix: { text: "Move the IMPEX folder somewhere you can write (for example your Documents folder), or fix its permissions." } });
+
+  const counts: Record<State, number> = { verified: 0, assumed: 0, fact: 0, off: 0, missing: 0, broken: 0 };
+  for (const it of items) counts[it.state] += 1;
+
+  const b = items[0]!;
+  const ready = (b.state === "verified" || b.state === "assumed") && i.dataWritable && Boolean(i.config.secrets.apiToken);
+  const blocker = items.find((it) => it.fix && !it.optional && it.state !== "verified" && it.state !== "assumed" && it.state !== "fact")
+    ?? (b.fix ? b : undefined);
+  const headline = !ready ? "IMPEX is not ready yet."
+    : b.fix ? "IMPEX works, on open endpoints. One free key makes it reliable."
+    : b.state === "assumed" ? "IMPEX is ready. Nothing has been asked yet, so press Check now to prove it."
+    : "IMPEX is ready.";
+  return {
+    ready, headline, counts, items,
+    ...(blocker?.fix ? { next: { ...blocker.fix, why: blocker.title } } : {}),
+    ...(i.checkedAt ? { checkedAt: i.checkedAt } : {}),
+  };
+}

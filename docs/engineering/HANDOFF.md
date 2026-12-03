@@ -1,0 +1,269 @@
+# Agent hand-off log
+
+Shared notes between the coding agents that work on IMPEX (Claude Code, Codex, OpenCode, IMPEX itself). Newest first.
+(Moved here from `docs/agents/HANDOFF.md` on 2026-12-03; older entries mention the old path.)
+Read the top entries before starting; add one entry when you finish a task. Keep each entry under 12 lines.
+Facts only: what changed, how it was checked, what is open. Never put keys, emails, customer data or server
+addresses here. Long-lived decisions go in an ADR (`docs/decisions/`), not here; what is open goes in `ISSUES.md` / `TASKS.md`.
+
+Format:
+
+```
+## YYYY-MM-DD: <task in a few words> (<Claude Code | Codex | OpenCode>, branch <name>, PR #<n or none>)
+- Changed: <files or areas>
+- Verified: <commands run and their result, e.g. npm run check: 1480 pass, 0 fail>
+- Not verified / assumed: <anything not checked>
+- Open: <what the next agent or the owner should do>
+```
+
+## 2026-12-03: npm works inside the fence (Claude Code, branch claude/project-thread-efrkbu, PR #27)
+- Found on the server: a plain `npm` in a fenced shell failed (~/.npm is shut). `src/shell/fence.py` now sets
+  `npm_config_cache=/tmp/impex-npm-cache-<uid>` (only if that folder is the user's own and not group/other-writable)
+  and `npm_config_update_notifier=false`. Kernel test runs real npm inside the fence: failed before, passes after;
+  a planted world-writable folder is not used.
+- Open: deploy with the next server deploy.
+
+## 2026-12-03: Codex review of PR 37: three fixes (Claude Code, branch claude/project-thread-eumy01, PR see below)
+- Codex found 3 real defects in the E-26..E-34 fixes; all reproduced by test before fixing. (1) P1: a retried one-off started a fresh conversation, so a non-email `noReplay` action (payment, post) could run twice; the retry now continues the first try's session (`Job.sessionId`, `resume: true`). My earlier claim that the sent ledger covered this was wrong (email only). (2) Publish/deploy requests were only backed by `site_publish`; any tool named `publish`/`deploy` now counts (Cloudflare Pages). (3) `claimsUnrelatedAction` keyed on any record noun in a sentence; it now judges the record the sentence says was changed.
+- Checked: `npm run check` green on Node 24 (new tests in `audit-e26-e34.test.ts`; the retry test fails without the runner change). E-34 on Windows still unverified (PC off).
+
+## 2026-12-03: Fixed the flaky sign-in limit test at its root (Claude Code, branch claude/project-thread-9smnjt, PR see ISSUES E-36)
+- Changed: `src/public/accounts.ts` (sliding buckets live one window longer; `charge` takes `sliding`), `src/public/platform-api.ts` (wrong-password counters
+  are sliding), `src/public/server.ts` (`now` option, one clock for clean-up and everything else), tests in `public-platform-api.test.ts` (2 new, daily-allowance test
+  frozen), `limits.test.ts` and `switching.test.ts` (no wall-clock bound: the general limit is above the hang).
+- Verified: both new tests fail without their fix (200 instead of 429); load alone never reproduced the flake (24 parallel runs of the test, 8 of the file, full suite).
+  Node 24.23 downloaded and checked against its SHA-256; `npm run check` results are in the PR text.
+- Not verified: that this was exactly the failure the E-26..E-34 thread saw (their output was not kept); the mechanism needs a run of over a minute, which a loaded machine can reach.
+- Open: only the public-*, model-broker, limits and switching tests were swept for real-clock use; the Telegram, goals and scheduler tests were not.
+
+## 2026-12-03: E-25, a payment no longer runs twice after HTTP 503 (Claude Code, branch claude/project-thread-k3bo5o, PR #36)
+- Changed: `src/tools/outcome.ts` (503 / "service unavailable" / "upstream connect error" are `ambiguous`; reads keep
+  the temporary-failure advice), `src/connections/api.ts` (`noAnswer`: a lost answer to an API write is "did not
+  answer", a connection never made names its code; a 2xx write with a broken body is done), ADR-0094 addendum
+  (decision reversed), `test/unit/payment-replay.test.ts`, eval scenario `payment-answered-503-is-not-sent-twice`,
+  503 expectations in `agent.test.ts` and `execution-evidence.test.ts` changed with the reason.
+- Verified: OpenCode's P0-1 fails on main (2 runs) and passes here; every new test and the eval scenario fail with
+  the old `outcome.ts`; `npm run check` on Node 24 (rebased on main 1feff80): 1636 tests, 0 fail, 7 skipped; reliability 37/37; all five evaluations pass.
+- Not verified: a real payment API (all mocked: stub `fetch`, `FakeProvider`); real gateway 503 bodies beyond Envoy's
+  documented text.
+- Open: Codex/OpenCode re-verify; PR #29's own P0-1 should pass once it is on top of this; owner's word to merge.
+
+## 2026-12-03: Verified Codex's findings E-18 to E-24; fixed the four OpenCode-reviewer ones (Claude Code, branch claude/project-thread-egtgpj)
+- Changed: `scripts/opencode-review/` (`workspaceProblem` refuses a workspace whose `.git/config` holds the job token; `attempt` scans
+  the fresh comment and checks the installed OpenCode version against the pin; `plan` subtracts the text the action adds from the
+  diff budget), `.github/workflows/opencode-review.yml` (step that moves `.git` out of the folder; each attempt step gets its own
+  provider's value for the scan), `docs/engineering/opencode-review.md`, `ISSUES.md` (E-18..E-24 evidence and status; E-25..E-34 are
+  OpenCode's PR #29 findings, renumbered because its E-18..E-27 collided), `test/unit/opencode-review.test.ts` (5 new tests).
+- Verified: read OpenCode 1.19.6 `grep.ts`, `glob.ts`, `read.ts`, `github.handler.ts` and the action's `action.yml`: grep/glob permission
+  is matched against the searched text, not a path; the checkout's token is the one left in `.git/config`; the action appends the whole
+  PR body, comments and reviews to the prompt; its cache key ignores `VERSION`. Local repro of the git-directory move (token found
+  before, none after, git still works). Each new test fails when its fix is removed (five mutations). E-22..E-24 re-checked on main
+  (already fixed; mutations of five go-ahead fixes each fail one test). OpenCode's ten expected-red tests were run: all ten still fail.
+- Not verified: a real GitHub run (needs a provider key); that the OpenCode action follows the `.git` pointer file for its own `git fetch`
+  (git does; checked locally with git only).
+- Also: E-35 (from PR #34): `Accounts.take/used` have a `sliding` mode, used by every rate limit in `src/public/` (daily quotas stay calendar). Reproduced (100 + 100 guesses across an hour edge all allowed), fixed, test fails with `sliding` ignored.
+- Open: E-25 (P0, a payment can run twice after HTTP 503) and E-26..E-33 need their own threads; the owner's word to merge.
+
+## 2026-12-03: Standing go-aheads for playbooks, ADR-0105 (renumbered from 0103, which the zero-config PR #22 took first) (Claude Code, branch claude/project-thread-vlyisk, PR #21)
+- Changed: `src/playbooks/standing.ts` (go-ahead reader from Michael's own message, store in
+  `data/playbook-go-aheads.json`, per-day counts by local day), `playbookHold`/`withPlaybookHolds` take the store,
+  `app.ts` reads go-aheads in `onOwnerMessage` after his rules (a message that sets a rule is never a go-ahead),
+  `evals/playbooks.ts` 9th scenario, `test/unit/playbook-go-aheads.test.ts`.
+- Verified: `npm run check` on Node 24 (with main merged, after both Codex review rounds): 1606 tests, 0 fail; `eval:playbooks` 9/9 (the new
+  scenario fails with the go-ahead unwired).
+- Not verified: a real mailbox send under a go-ahead; go-aheads are per computer (not synced).
+- Open: run tests on Node 24 (`/opt/node24/bin`): Node 22 cancels execution-evidence and notify tests.
+
+## 2026-12-03: Permanent lead engineer directive installed (Claude Code, branch claude/project-thread-hd3dfq)
+- Changed: docs only. `CLAUDE.md` "Permanent Lead Engineer Directive" (hierarchy, authority boundaries, the 10-step cycle,
+  standards, evidence rule); `AGENTS.md` rewritten for the same (5979 characters, under the 6000 cut; the Code Review Rules
+  keep their text and gain one P0/P1: a `codex/*` or `opencode-qa*` change to application code without the owner's recorded
+  exception); `docs/agents/codex-prompts.md` and `opencode.md` are verification-only (they no longer fix product code);
+  `docs/engineering/ISSUES.md` is the findings backlog (ID, severity, evidence, reporter, responsible, status, acceptance
+  criteria) with E-01..E-17 migrated and Codex's review findings on PRs #17, #21, #28 added (E-18..E-24; closed E-C1..E-C3);
+  `TASKS.md` moves the fixes Codex was to make to Claude's queue; `STATUS.md`, `DECISIONS.md`, `opencode-review.md` reconciled.
+- Verified: AGENTS.md length measured (5979); the OpenCode reviewer reads only the "Code Review Rules" section, whose heading is
+  unchanged. E-18 re-read on main 4f946f5 (`grep: "allow"` still at `scripts/opencode-review/lib.ts:227`). `test/unit/opencode-review.test.ts`
+  (reads AGENTS.md): 30 pass on Node 22 with `--experimental-strip-types`. Not run: full `npm run check` (docs only).
+- Not verified / assumed: E-19..E-22 are Codex's claims, not re-checked; E-23, E-24 fixes are taken from commit messages.
+- Open: Claude evaluates E-18..E-21 next. Older entries below still say Codex fixes bugs or is "tester": they are history.
+
+## 2026-12-03: Main test failures seen in one container (Claude Code, branch claude/project-thread-q9zqmz)
+- Changed: `test/node-version.ts` + `test/temp-sandbox.ts` (tests stop at once on Node below 24 with one clear message), `src/public/platform.ts` (`now` option), `test/unit/public-platform-api.test.ts` (three limit tests use a frozen clock), `ISSUES.md` T-01, T-02, E-18.
+- Cause: the report (14 failed, 32 cancelled) was Node 22.23.5, not a bug on main: 14 sandbox tests need Node 24's permission model, 32 wait on `unref()`'d timers that Node 22's runner does not keep alive. Reproduced with the same numbers. A separate real flake on Node 24: a 20 s sign-in test straddled an hour edge of a fixed rate-limit window (reproduced by shifting `Date.now`).
+- Verified: Node 22: guard prints the message and stops; Node 24.23.0: the edge-shifted run of `public-platform-api.test.ts` passes 18/18 (failed 200 !== 429 before the fix); `npm run check` on Node 24.23.0: 1616 tests, 1609 pass, 0 fail, 7 skipped; all five offline evaluations pass.
+- Open: the fixed-window limit gap it found is ISSUES E-35 (renumbered; fixed in the findings thread's PR).
+
+## 2026-12-03: Zero-config first run (Claude Code, branch claude/project-thread-q6p7pb)
+- Changed: `src/setup/` (first-run .env, status report, plain-language errors), `src/cli/setup.ts` (`npm run setup`),
+  `start-impex.cmd`, `GET/POST /v1/status` + `/status` page + Settings "Setup status", config starts with no key (open
+  endpoints) unless `IMPEX_KEYLESS=off`, doctor findings carry an `id`; ADR-0103, README, guide, `.env.example`.
+- Verified: `npm run check` 1559 tests, 1552 pass, 0 fail, 7 skipped; all five offline evaluations pass; new tests `first-run`, `friendly`, `status`; a real zero-key server
+  start on Linux answered `/health` and `/v1/status`.
+- Not verified / assumed: `start-impex.cmd` on Windows; the Electron window; pasting a real key on the status page; the
+  live checks against real services.
+- Also: `IMPEX_TELEGRAM_CHAT_IDS` now defaults to empty (was the owner's chat id); the status page flags a bot with nobody
+  allowed. Before deploy, the owner's PC and server `.env` must set it explicitly (this PR edits no `.env`).
+- Open: owner decides on merge and deploy.
+
+
+## 2026-12-03: Three-agent coordination docs (Claude Code, branch claude/project-thread-hhq8d5)
+- Changed: docs only. `AGENTS.md` rewritten to 5466 characters (under the 6000 cut): team table, coordination protocol, privacy
+  rule for free hosted models; Code Review Rules unchanged. New `docs/engineering/{STATUS,TASKS,ISSUES,DECISIONS}.md`; this log
+  moved from `docs/agents/HANDOFF.md` (git rename, no copy left); `docs/agents/codex-prompts.md` now the reliability role;
+  new `docs/agents/opencode.md` (privacy, unverified model table, first task Q1, other prompts); `CLAUDE.md` points here.
+- Verified: `npm run check` on Node 24, Linux as root, before and after the doc edits: 1544 tests, 1537 pass, 0 fail, 7 skipped;
+  reliability 31/31, playbooks 8/8. ISSUES rows E-01, E-03, E-04, E-06, E-07, E-08, E-09, E-13 were checked in the code.
+- Not verified / assumed: OpenCode's models (names from the owner; limits, terms and quality unchecked); that the `opencode-qa`
+  branch exists (not created here); deploy state in STATUS comes from project notes, not from the servers.
+- Open: PR #20 merged while this was open and its entry followed the rename after a conflict fix; PR #21 will do the same:
+  if it conflicts, put its entry at the top of the new file. OpenCode runs Q1 first. Owner: close PR #9, decide E-09.
+
+## 2026-12-03: Durable background goals, ADR-0104 (Claude Code, branch claude/project-thread-0d3git, PR pending)
+- Changed: `src/goals/store.ts` (`running`/`cutOff`/`interrupted`, `recoverRunning`, flushed save + `goals.json.bak`),
+  `src/goals/worker.ts` (carry-on as a continuation, crash-loop stop, 90-min watchdog, growing waits, passing vs lasting
+  faults, done needs evidence), `HandleOptions.resume` in `src/orchestrator.ts`, `runWithin` in `src/tools/registry.ts`
+  (a call ends when its task is stopped), `splitResumable` keeps goal sessions out of the restart report.
+- Verified: `npm run check` (Node 24, Linux): 1555 tests, 0 fail, 7 skipped; reliability 33/33. The three new
+  kill-and-resume scenarios (real child process killed inside a goal's tool) fail on `main`: 2 payments, a false
+  "done", 4 crashes in a loop. New unit tests: `test/unit/goals-durable.test.ts` (13).
+- Not verified: on the PC or the server (not deployed); a real out-of-memory kill (simulated with `process.exit`).
+- Open: deploy with the next combined deploy.
+## 2026-12-03: Security audit follow-up: fence egress, Chrome without keys (Claude Code, branch claude/project-thread-9flxk2)
+- Changed: `IMPEX_FENCE_PROXY` (fence.ts, fence.py): shells and scripts leave only through the fence's own proxy or
+  none; connectors and browsers keep IMPEX's (`egress: "service"`). Units `deploy/impex-egress-fence.*`,
+  `impex-egress-fence-relay.service`, drop-in `97-fence-egress.conf`; the relay takes its port and socket from env.
+  Chrome is started with `childEnv()` in all three places.
+- Verified: fence tests as an ordinary user with the kernel fence (proxy env set and removed, 3128 refused with "off");
+  `chrome-env.test.ts`; `egress-proxy.test.ts` (fence unit refuses ntfy.sh, Telegram, public web). Full check below.
+- Not verified: the units on the server (not installed; needs the owner's deploy).
+- Open: install the fence egress units on the server (steps in `docs/zero-cost-egress.md`).
+
+## 2026-12-02: Codex's sweep merged; its 6 cloud-only failures fixed (Claude Code, branch claude/project-thread-efrkbu)
+- Codex's evidence fix (PR #15) cherry-picked onto main unchanged. The 6 failures it reported were real:
+  `processes.test.ts` counted zombies as alive when PID 1 does not reap (reproduced with `unshare --pid --fork`:
+  4 fail before, 6 pass after); `ui-check.ts` started Chromium without `--no-sandbox` on Linux, so it died as root
+  (reproduced with /opt/pw-browsers/chromium: fail before, pass after); `fence.test.ts` crashed loading on a
+  read-only home: its fixture now falls back to the working folder (never a temp folder), so the kernel test still
+  runs (checked as an ordinary user with HOME read-only: 8 pass); Codex's review caught a first version that skipped.
+- Verified: `npm run check` on Node 24 as root: 1522 tests, 1515 pass, 0 fail, 7 skipped; reliability 31/31,
+  playbooks 8/8. Fence tests as an ordinary user: 7 pass, kernel test included. Node 22 cancels many tests: use 24.
+
+## 2026-12-02: Main regression sweep (Codex, branch codex/regression-sweep-2026-12-02)
+- Changed: completion evidence considers only later successes. At `src/brain/evidence.ts:60`, two identical
+  sample-add calls with outcomes success then failure used to report done. Expected incomplete and a failure note.
+  Added a unit test and a reliability scenario that both failed before the fix, plus MCP named-bin coverage.
+- Verified: `npm run check` at main `3823388`: 1486 pass, 6 fail, 6 skip. Branch: 1488 pass, same 6 fail, 6 skip.
+  Typecheck passed both. 55 focused tests and all four offline evaluations passed separately, reliability 31/31.
+- Not verified: live integrations and deployment. Reviewed recent broker, cloud goal, Telegram, MCP, egress,
+  and Linux test changes against their offline coverage.
+- Open: Codex Cloud has a read-only home for the fence fixture, Chromium startup fails in the owner UI check,
+  and four process cleanup tests time out because PID 1 leaves terminated children unreaped.
+
+## 2026-12-02: Security audit of the newest surfaces (Claude Code, branch claude/project-thread-9flxk2, PR #17)
+- Changed: fence handles listening ports and keeps 9333 for IMPEX's Chrome only; no links in shared temp folders;
+  `hiddenInput` fails closed; durable owner stop in the model broker; owner's provider file overrides the catalog;
+  public "private" sticks to the account and to background tasks; reset/sign-in limits that leaked or locked people out.
+  Report: `docs/audit/2026-12-02-security-audit-new-surfaces.md` (8 fixed, open items with reasons).
+- Verified: `npm run check`: 1506 tests, 1499 pass, 0 fail, 7 skipped; offline evaluations pass (reliability 30/30).
+  Fence tests as an ordinary user (kernel fence active): 8 pass, the new kernel attacks fail without the fix.
+- Not verified: on the live server (not deployed); Chrome under the new fence on the server (the server has no Chrome).
+- Open: egress allowlist for fenced children (deploy change), `baseEnv()` for Chrome, see the report's "Open".
+
+## 2026-12-02: Code Review Rules for Codex's automatic review; Windows browser path fix (Claude Code, branch claude/project-thread-efrkbu, PR #14)
+- Changed: `AGENTS.md` "Code Review Rules" (what Codex's automatic PR review flags as P0/P1; file stays under 6000
+  characters for IMPEX's project-instructions reader). `src/browser/internal.ts` `useInternalBrowser` recognises a
+  Windows (backslash) path to a local `@playwright/mcp` copy.
+- Verified: new assertion in `internal-browser.test.ts` failed without the fix, passes with it; GitHub check green.
+- Open: owner turns on Automatic review at chatgpt.com/settings/code-review. PR #12's server deploy goes out together
+  with PR #16 (one combined deploy).
+
+## 2026-12-02: Business playbooks, ADR-0101 (Claude Code, branch claude/project-thread-vlyisk, PR #16)
+- Changed: `src/playbooks/` (8 playbooks as built-in skills, calculators `receivables_aging`, `compare_periods`,
+  `plan_dates`, drafts-first hold composed into the app's gate), `data_table` `categorize` step, `data` intent words,
+  `HandleOptions.request` / `TaskOrigin.objective` for unattended runs, `evals/playbooks.ts` added to `npm run check`.
+- Verified: `npm run check` on Linux (Node 24): 1512 tests, 1505 pass, 0 fail, 7 skipped (Windows-only and root);
+  engineering, sales, business, reliability (30/30) and playbooks (8/8) evaluations pass. With the hold switched
+  off, 3 of the 8 playbook scenarios fail.
+- Not verified / assumed: real Gmail drafts, real accounting or bank exports, live lead research; the reply quality of
+  a free model following a playbook (only scripted models run offline).
+- Open: playbooks are seeded only with `IMPEX_SELF_IMPROVE=on`; if the server runs without it, the calculators and the
+  hold still work but the playbook steps are not offered there.
+
+## 2026-12-02: Server reads the public web; Codex's role is tester and QA (Claude Code, branch claude/project-thread-efrkbu)
+- Owner chose public web reads for the server (ADR-0083 amendment): egress proxy `IMPEX_EGRESS_PUBLIC=1` with paid
+  APIs refused by name; `fetch_url` and the workspace browser's proxy go through it. Tests: `egress-proxy.test.ts`.
+- The Playwright browser server cannot run inside `impex.service` (no AF_UNIX by design): removed from the server's
+  MCP list (backup in ~/impex-backups/pre-pr11-20261202T230433Z/), +53 MB free.
+- Owner set Codex's role: tester and QA (`AGENTS.md` "Roles", prompts in `docs/agents/codex-prompts.md`).
+- Open: deploy the proxy and unit change to the server (root), then check a real `web_search` and `fetch_url`
+  from inside the service with the PC off.
+
+## 2026-12-02: Server browser tool runs from ~/impex-tools again (Claude Code, branch claude/project-thread-efrkbu)
+- Cause: the ADR-0100 deploy copied the repo's impex.mcp.json over the server's own, so the browser server became
+  `npx -y @playwright/mcp@latest`, which the fence and egress allowlist block by design (npm refused, every boot).
+- Server fixed by hand 23:16Z (entry back to node + ~/impex-tools cli.js, `--browser chromium`; backup in
+  ~/impex-backups/pre-pr11-20261202T230433Z/): `mcp_connected browser tools 32`, fence on, website 200.
+- Code: `src/mcp/local-install.ts` runs any `npx <package>` MCP server from its copy in ~/impex-tools when one exists,
+  so a config overwrite can't break it again. Tests: `test/unit/mcp-local-install.test.ts`.
+- Not verified: a real page opened by the server's browser tool under the fence (Chromium starts on first use).
+- Rule: deploys to the server never copy impex.mcp.json or .env.
+
+## 2026-12-02: GitHub runs npm run check on every PR (Claude Code, branch claude/project-thread-efrkbu)
+- Changed: `.github/workflows/check.yml` (Node 24, `npm ci` without Electron, `npm run check`; read-only token,
+  no secrets); `AGENTS.md` mentions it.
+- Verified: `npm run check` as an ordinary (non-root) user on Linux, like GitHub's runner: 1497 tests, 1490 pass,
+  0 fail, 7 skipped (6 Windows-only, 1 root-only); the kernel fence test runs and passes there.
+- Not verified: the first real run on GitHub (shown on the PR). Private repository: it uses the account's included
+  Actions minutes (about 1.5 minutes a run); at the default $0 Actions budget it stops instead of billing.
+- Open: none.
+## 2026-12-02: Free-model fallback and quota hardening (Claude Code, branch claude/project-thread-49ghdc, PR #13)
+- Changed: `src/models/router.ts` (timed provider disable, new key lifts old refusal, shared-allowance rest, provider
+  breaker, decaying per-kind health, persisted benches), `limits.ts` (`sharedAllowance`), `tools.ts` (shows "failing
+  lately"), `src/app.ts` (a provider off for a refused key takes a new key), ADR-0102, `CLAUDE.md` status.
+- Verified: Node 24, `npm run check`: 1510 tests, 0 fail, 7 skipped; all four evaluations pass (reliability 30/30).
+  New: `test/unit/router-resilience.test.ts` (12), one app-level re-key test in `limits.test.ts`.
+- Not verified: against live providers (no keys in a cloud session); real shared-quota wording of OpenRouter/Gemini.
+- Open: owner decides on deploy. Under Node 22 the sandbox tests fail (need Node 24: `export PATH=$HOME/.local/node24/bin:$PATH`
+  after `bash scripts/codex-setup.sh`).
+
+## 2026-12-02: Codex cloud can work on the repository (Claude Code, branch claude/project-thread-efrkbu)
+- Changed: `AGENTS.md` (shared rules and commands), `scripts/codex-setup.sh` (Node 24 + `npm ci` in a Linux
+  container), `npm run check`, this log; `CLAUDE.md` and `README.md` point to them.
+- Linux fixes the clean run found: code tools refuse backslash paths into `data/` on Linux; the fence refuses to
+  start as root (root read the parent's environment through it); desktop tool tests name their platform; Claude
+  reports of one millisecond sort in order (was a flaky test).
+- Verified: fresh clone on Linux starting from Node 22, both setup paths (nvm, and the nodejs.org tarball with its
+  checksum): Node 24 installed and on PATH for a new shell. `npm run check` as root: 1497 tests, 1490 pass,
+  0 fail, 7 skipped (6 Windows-only, the kernel fence test as root); all four evaluations pass (reliability
+  30/30). Fence and security tests as an ordinary user: 18 pass, kernel fence test included.
+- Not verified: a real Codex cloud run (needs the owner's ChatGPT account and environment set-up); that the
+  server runs IMPEX as an ordinary user (the deploy files say so; if it ran as root the fence would now refuse
+  and the Business OS would stay off computer control, which is the safe side).
+- Open: owner creates the Codex environment for `michaelhaber0/impex` with setup script `bash scripts/codex-setup.sh`.
+- State before this: everything up to ADR-0100 merged to `main` (PR #10); Saunders Business OS stays in dry
+  run (nothing sent) until the owner says go live; public AI stays off until a provider's terms are reviewed.
+
+## 2026-12-03: Verifier no longer rejects fetched URLs (Claude Code, branch claude/project-thread-9n6aat)
+- Reported on the server: after `fetch_url` succeeded the answer was refused with "cites a URL without a successful
+  source fetch". Not the egress proxy. Four causes in `src/brain/verifier.ts` / `agent.ts` (see ADR-0094 addendum):
+  redirected pages were only known by their final address; continued tasks forgot earlier fetches; markdown and
+  punctuation around a URL (`**…**`, `_`, `:`, parentheses) changed the address read; a trailing slash differed.
+- Changed: `citationKey`, `fetchedBefore`, `unsupportedCitations` (verifier.ts); sources seeded and the asked-for
+  address added (agent.ts). Made-up citations are still refused (tests prove both directions).
+- Tests: `test/unit/verifier-citations.test.ts`, two in `agent.test.ts`; `eval:reliability` 33 of 33.
+- Not verified: against the live server (no deploy from this thread).
+
+## 2026-12-03: OpenCode audit findings E-26 to E-34 (Claude Code, branch claude/project-thread-eumy01)
+- Each finding was reproduced with OpenCode's own test (PR #29, all ten red on `main`), then fixed at the root; E-31 and E-32
+  turned out to be only partly as described (see their rows). E-25 (payment retry on 503) is another thread's.
+- Changed: `verifier.ts` (claim checks tied to the request and to the kind of record), `plan.ts` (one success backs one step),
+  `extras.ts`/`app.ts` (calendar delete is consequential), `automations/index.ts` (Business OS waits for a legacy engine),
+  `compact.ts`/`agent.ts` (a summary of untrusted text keeps the mark for a continued task), `sites.ts`/`intent.ts` (smaller
+  always-on tool list), `scheduler/{runner,store}.ts` and `models/errors.ts` (a one-off kept for a retry after a temporary
+  failure), `secrets/seal.ts` (45 s timeout, one retry).
+- Tests: `test/unit/audit-e26-e34.test.ts` (18 tests, both directions), two `eval:reliability` scenarios (now 38). With
+  OpenCode's `test/regressions` from PR #29 applied: 13 of 14 pass; the one red is `P0-1` (E-25).
+- Not verified: E-34 on Windows (the sealer was tested with an injected spawn only). Behaviour changes to know about: a
+  scheduled one-off can now run twice if the process dies mid-run (it is retried after its delay); a continued task after a
+  compaction that swallowed untrusted text starts tainted.

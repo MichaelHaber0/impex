@@ -13,13 +13,17 @@ import { publicServer } from "../../src/public/server.ts";
 const origin = "https://public.example";
 const ADMIN = "a".repeat(40);
 
-async function setup(t: TestContext, o: { userRequestsPerDay?: number; trainer?: boolean } = {}) {
+async function setup(t: TestContext, o: { userRequestsPerDay?: number; trainer?: boolean; frozenClock?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "impex-platform-"));
   const accounts = new Accounts(":memory:", randomBytes(32));
   const codes: { email: string; code: string }[] = [];
   const requests: AdapterRequest[] = [];
+  const clock = o.frozenClock ? (() => { const at = Date.now(); return () => at; })() : undefined;
   const platform = createPlatform({
     accounts, dataDir: dir, backupDir: join(dir, "bk"), adminToken: ADMIN, memoryLimit: 1e12,
+    // Rate limits count in fixed windows (10 min to a day) of the wall clock. A test that fires many requests must not
+    // straddle a window edge (a run across 01:00:00Z failed that way), so it asks for a clock that stands still.
+    ...(clock ? { now: clock } : {}),
     // trainer: a provider that may keep prompts, listed first so ordinary requests go to it.
     policies: [
       ...(o.trainer ? [{ provider: "trainer", endUsers: "allowed" as const, trainsOnPrompts: true, pool: { requestsPerDay: 1000, tokensPerDay: 10_000_000 } }] : []),
@@ -41,7 +45,7 @@ async function setup(t: TestContext, o: { userRequestsPerDay?: number; trainer?:
     }),
   });
   if (o.userRequestsPerDay !== undefined) platform.control.update("test", { userRequestsPerDay: o.userRequestsPerDay });
-  const { server } = publicServer({ accounts, assistant: new PublicAssistant(accounts), origin, platform: platform.api, trustProxy: true });
+  const { server } = publicServer({ accounts, assistant: new PublicAssistant(accounts), origin, platform: platform.api, trustProxy: true, ...(clock ? { now: clock } : {}) });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   t.after(() => new Promise<void>((r) => server.close(() => { accounts.close(); rmSync(dir, { recursive: true, force: true }); r(); })));
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
@@ -132,7 +136,8 @@ test("an existing email gets the same answer and no code; a used signup code doe
 });
 
 test("the daily AI allowance answers plainly and keeps the message", async (t) => {
-  const { post, register } = await setup(t, { userRequestsPerDay: 1 });
+  // A daily quota resets at 00:00 UTC: a frozen clock keeps a run across midnight from counting in two days.
+  const { post, register } = await setup(t, { userRequestsPerDay: 1, frozenClock: true });
   const u = await register("e@example.test");
   const [conv] = (await post("/api/conversations/list", {}, u)).body;
   assert.equal((await post("/api/say", { conversation: conv.id, text: "one" }, u)).body.reply, "echo: one");
@@ -200,7 +205,7 @@ test("someone else registering the same email cannot take over the signup", asyn
 });
 
 test("wrong passwords from one place do not lock the owner out elsewhere", async (t) => {
-  const { post, register } = await setup(t);
+  const { post, register } = await setup(t, { frozenClock: true });
   await register("w@example.test", "right password!");
   const elsewhere = { "x-impex-client-ip": "2001:db8:1:2:aaaa::1" };
   for (let i = 0; i < 10; i++) assert.equal((await post("/api/login", { email: "w@example.test", password: "wrong password" }, "", elsewhere)).status, 401);
@@ -208,6 +213,36 @@ test("wrong passwords from one place do not lock the owner out elsewhere", async
   // Another address in the same /64 counts as the same place.
   assert.equal((await post("/api/login", { email: "w@example.test", password: "right password!" }, "", { "x-impex-client-ip": "2001:db8:1:2:bbbb::7" })).status, 429);
   assert.equal((await post("/api/login", { email: "w@example.test", password: "right password!" }, "", { "x-impex-client-ip": "198.51.100.4" })).status, 200);
+});
+
+test("clean-up uses the server's own clock: a frozen test clock is not undone by the real one (flake: sign-in test run over a window edge)", async (t) => {
+  // The server prunes expired counters every minute. With a frozen test clock the pruning used the real one, so a run that
+  // outlasted the counters' expiry lost its ten counted failures and the 11th sign-in was let through.
+  const W = 900_000, at = 1_000_000 * W - 20_000; // 20 s before the start of a 15-minute window
+  t.mock.timers.enable({ apis: ["setInterval", "Date"], now: at });
+  const { post, register } = await setup(t, { frozenClock: true });
+  await register("x@example.test", "right password!");
+  const elsewhere = { "x-impex-client-ip": "203.0.113.77" };
+  for (let i = 0; i < 10; i++) assert.equal((await post("/api/login", { email: "x@example.test", password: "wrong password" }, "", elsewhere)).status, 401);
+  t.mock.timers.tick(W + 60_000); // the real clock is now past the counters' expiry; the clean-up timer fires every minute
+  assert.equal((await post("/api/login", { email: "x@example.test", password: "right password!" }, "", elsewhere)).status, 429);
+});
+
+test("a sliding counter is kept for the whole next window, so clean-up at the edge does not reset it (E-35 follow-up)", () => {
+  const accounts = new Accounts(":memory:", randomBytes(32));
+  const W = 900_000, edge = 1_000_000 * W;
+  accounts.charge(Array.from({ length: 9 }, () => ({ key: "k", window: W, units: 1, sliding: true })), edge - 5_000);
+  assert.equal(accounts.take([{ key: "t", max: 3, window: W, sliding: true }], edge - 5_000), true);
+  accounts.prune(edge + 1_000); // the clean-up tick just after the edge
+  assert.equal(accounts.used("k", W, edge + 1_000, true), 8, "9 counted before the edge, weighed by what is left of the last window");
+  assert.equal(accounts.used("t", W, edge + 1_000, true), 0, "one take, floor(1 * 0.99)");
+  assert.equal(accounts.used("k", W, edge + W - 1, true), 0, "gone only once a full window has passed");
+  accounts.prune(edge + 2 * W);
+  assert.equal(accounts.used("k", W, edge + 2 * W, true), 0);
+  // A calendar counter (daily quota) is still dropped at the end of its own window.
+  accounts.charge([{ key: "d", window: W, units: 4 }], edge - 5_000);
+  accounts.prune(edge + 1_000);
+  assert.equal(accounts.used("d", W, edge - 5_000), 0);
 });
 
 test("a platform account cannot use the legacy chat route", async (t) => {
@@ -273,7 +308,7 @@ test("password reset answers the same for an unknown email, and made-up codes ca
 });
 
 test("an email gets at most ten codes a day, so guessing across reissued codes stays bounded", async (t) => {
-  const { post, register, codes } = await setup(t);
+  const { post, register, codes } = await setup(t, { frozenClock: true });
   await register("s@example.test");
   const before = codes.length;
   let refused = 0;
@@ -291,7 +326,7 @@ test("an email gets at most ten codes a day, so guessing across reissued codes s
 });
 
 test("guessing from many places cannot lock the owner's own browser out of sign-in", async (t) => {
-  const { post, register } = await setup(t);
+  const { post, register } = await setup(t, { frozenClock: true });
   await register("u@example.test", "right password!");
   const home = { "x-impex-client-ip": "203.0.113.50" };
   const first = await post("/api/login", { email: "u@example.test", password: "right password!" }, "", home);
@@ -315,4 +350,23 @@ test("a remembered device stays trusted for its whole time, even when it signed 
   accounts.remember("logindevice:e:d", edge); // an older expiry never shortens it
   assert.equal(accounts.remembered("logindevice:e:d", edge + 1000), true);
   assert.equal(accounts.remembered("logindevice:e:other", edge), false);
+});
+
+test("a sliding limit counts the last window, so a burst split by a window edge is not allowed twice (E-35)", () => {
+  const accounts = new Accounts(":memory:", randomBytes(32));
+  const H = 3_600_000, edge = 400 * H; // a multiple of the window: where a calendar window rolls over
+  const guess = (n: number, at: number, sliding: boolean) => Array.from({ length: n }, () => accounts.take([{ key: `g:${sliding}`, max: 100, window: H, sliding }], at)).filter(Boolean).length;
+  // Before the fix every limit was a calendar window: 100 guesses just before the edge and 100 just after were both allowed.
+  assert.equal(guess(100, edge - 5000, false), 100);
+  assert.equal(guess(100, edge + 5000, false), 100, "a calendar window forgets at its edge (kept for daily quotas)");
+  assert.equal(guess(100, edge - 5000, true), 100);
+  const after = guess(100, edge + 5000, true);
+  assert.ok(after <= 1, `seconds after the edge only the part of the old window that has aged out is free, got ${after}`);
+  assert.ok(accounts.used("g:true", H, edge + 5000, true) >= 100, "the wrong-password counters read the same way");
+  // Half a window later about half is free again; a full window later all of it.
+  const half = guess(100, edge + H / 2, true);
+  assert.ok(half >= 48 && half <= 53, `about half after half a window, got ${half}`);
+  assert.equal(guess(100, edge + 2 * H + 1, true), 100, "a window later: free");
+  // Exactly the ceiling is still allowed; one more is not.
+  assert.equal(guess(101, edge + 10 * H, true), 100);
 });

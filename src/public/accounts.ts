@@ -21,6 +21,13 @@ export const SESSION_TTL = 7 * DAY;
 export const CHALLENGE_TTL = 600_000;
 export class AccountConflict extends Error {}
 
+/**
+ * When a counter bucket may be deleted. A calendar window is finished at its own end. A `sliding` limit still weighs the
+ * bucket during the whole next window (see `counted`), so it must live one window longer: clean-up that ran at the edge
+ * dropped it at once and the limit became a calendar window again.
+ */
+const bucketExpiry = (at: number, window: number, sliding?: boolean) => (Math.floor(at / window) + (sliding ? 2 : 1)) * window;
+
 export interface WhatsAppJob {
   id: string;
   sender: string;
@@ -101,12 +108,26 @@ export class Accounts {
     }
   }
 
-  /** Reserve every applicable quota, or reserve none. Buckets expire independently. */
-  take(limits: readonly { key: string; max: number; window: number; units?: number }[], now: number): boolean {
+  /** What a limit counts at `now`: this window, plus (for `sliding`) the part of the previous one still inside the last `window`. */
+  private counted(key: string, window: number, now: number, sliding: boolean | undefined): number {
+    const n = Math.floor(now / window);
+    const read = (i: number) => Number(this.db.prepare("SELECT count FROM limits WHERE bucket = ?").get(`${key}:${i}`)?.count ?? 0);
+    const cur = read(n);
+    if (!sliding) return cur;
+    // A fixed window forgets everything at its edge, so guesses made just before and just after it are counted in two
+    // buckets and an attacker gets about twice the ceiling in a few seconds. This weights the previous bucket by how much of
+    // it is still within one window of now (never more than the ceiling plus one).
+    return cur + Math.floor(read(n - 1) * (1 - (now - n * window) / window));
+  }
+
+  /**
+   * Reserve every applicable quota, or reserve none. Buckets expire independently. A `sliding` limit (rate limits against
+   * guessing and abuse) counts the last `window` ending now; the others are calendar windows (daily quotas that reset at 00:00 UTC).
+   */
+  take(limits: readonly { key: string; max: number; window: number; units?: number; sliding?: boolean }[], now: number): boolean {
     return this.transaction(() => {
-      const buckets = limits.map(({ key, max, window, units }) => ({ id: `${key}:${Math.floor(now / window)}`, max, units: Math.max(1, Math.ceil(units ?? 1)), expires: (Math.floor(now / window) + 1) * window }));
-      const read = this.db.prepare("SELECT count FROM limits WHERE bucket = ?");
-      if (buckets.some(({ id, max, units }) => Number(read.get(id)?.count ?? 0) + units > max)) return false;
+      const buckets = limits.map(({ key, max, window, units, sliding }) => ({ key, window, sliding, id: `${key}:${Math.floor(now / window)}`, max, units: Math.max(1, Math.ceil(units ?? 1)), expires: bucketExpiry(now, window, sliding) }));
+      if (buckets.some(({ key, window, sliding, max, units }) => this.counted(key, window, now, sliding) + units > max)) return false;
       const write = this.db.prepare("INSERT INTO limits VALUES (?, ?, ?) ON CONFLICT(bucket) DO UPDATE SET count = count + excluded.count");
       for (const { id, units, expires } of buckets) write.run(id, units, expires);
       return true;
@@ -119,9 +140,9 @@ export class Accounts {
     for (const { key, window, units } of limits) if (units > 0) write.run(Math.floor(units), `${key}:${Math.floor(at / window)}`);
   }
 
-  /** How much of a bucket is used in the current window. */
-  used(key: string, window: number, now: number): number {
-    return Number(this.db.prepare("SELECT count FROM limits WHERE bucket = ?").get(`${key}:${Math.floor(now / window)}`)?.count ?? 0);
+  /** How much of a limit is used now (this window, or with `sliding` the last `window`). */
+  used(key: string, window: number, now: number, sliding?: boolean): number {
+    return this.counted(key, window, now, sliding);
   }
 
   beginSignup(email: string, phone: string, now: number, existingSession?: string) {
@@ -269,9 +290,9 @@ export class Accounts {
   hasPassword(account: string): boolean { return Boolean(this.db.prepare("SELECT 1 FROM passwords WHERE account = ?").get(account)); }
 
   /** Adds units to buckets without a limit check: usage that went past what was reserved is still counted. */
-  charge(limits: readonly { key: string; window: number; units: number }[], at: number) {
+  charge(limits: readonly { key: string; window: number; units: number; sliding?: boolean }[], at: number) {
     const write = this.db.prepare("INSERT INTO limits VALUES (?, ?, ?) ON CONFLICT(bucket) DO UPDATE SET count = count + excluded.count");
-    for (const { key, window, units } of limits) if (units > 0) write.run(`${key}:${Math.floor(at / window)}`, Math.ceil(units), (Math.floor(at / window) + 1) * window);
+    for (const { key, window, units, sliding } of limits) if (units > 0) write.run(`${key}:${Math.floor(at / window)}`, Math.ceil(units), bucketExpiry(at, window, sliding));
   }
 
   /**

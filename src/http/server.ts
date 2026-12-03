@@ -13,6 +13,7 @@
 //   GET  /v1/sessions             GET /v1/sessions/<id>
 //   GET  /v1/overview             goals, schedules, memory, skills, lessons, connections, recent tasks
 //   POST /v1/manage {kind, action, ...}   Michael's own changes from the window (cancel, delete, connect...)
+//   GET  /v1/status               what works, what is missing, verified or assumed; POST also runs the live checks
 //   GET  /v1/models                the rotation and providers; POST /v1/models/key {provider, key}; POST /v1/models/refresh
 //   GET  /v1/machine (this machine's specs)   GET /v1/execution[?recheck=1] (both machines, advice, setting)
 //   GET  /v1/settings             POST /v1/settings {autonomy?, speakReplies?, ...}
@@ -33,6 +34,7 @@ import { refreshSales } from "../business/engine.ts";
 import type { App } from "../app.ts";
 import { statusReport } from "../cli/commands.ts";
 import { CATALOG } from "../connections/catalog.ts";
+import { runChecks, setupStatus } from "../setup/from-app.ts";
 import { GOOGLE_CALLBACK, GOOGLE_CONNECTOR, setupInput } from "../connections/setup.ts";
 import { isUnfinished } from "../memory/tasks.ts";
 import { ModelError, PROVIDER_NAMES, STEER_PREFIX, type Reply } from "../orchestrator.ts";
@@ -161,6 +163,8 @@ const STATIC: Record<string, { file: string; type: string }> = {
   "/manifest.webmanifest": { file: "manifest.webmanifest", type: "application/manifest+json" },
   "/sales": { file: "sales.html", type: "text/html; charset=utf-8" }, // Saunders outreach setup (ADR-0064)
   "/sales.js": { file: "sales.js", type: "text/javascript; charset=utf-8" },
+  "/status": { file: "status.html", type: "text/html; charset=utf-8" }, // what works and what is missing (ADR-0103); holds no key
+  "/status.js": { file: "status.js", type: "text/javascript; charset=utf-8" },
   "/business": { file: "business.html", type: "text/html; charset=utf-8" }, // the Business OS controls (ADR-0091)
   "/business.js": { file: "business.js", type: "text/javascript; charset=utf-8" },
   "/connect/setup": { file: "connect.html", type: "text/html; charset=utf-8" },
@@ -802,6 +806,11 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       // The models IMPEX thinks with (ADR-0028): the rotation with what was learned about each, and adding a free provider's key.
       if (route === "/v1/models" && get) {
         return send(res, 200, { models: app.models(), providers: app.modelProviders(), openModels: app.openModels(), maxWaitMin: Math.round(app.config.maxWaitMs / 60_000), switchAt: Math.round(app.config.switchAt * 100), keyless: app.config.keyless });
+      }
+      // What works, what is missing and how sure we are (ADR-0103). POST runs the live checks first (one small call per key).
+      if (route === "/v1/status" && (get || post)) {
+        if (post) await runChecks({ app });
+        return send(res, 200, setupStatus(app));
       }
       if (route === "/v1/models/refresh" && post) {
         await app.discoverModels();

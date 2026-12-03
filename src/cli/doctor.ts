@@ -11,6 +11,8 @@ import { ConfigError, loadConfig, type Config } from "../config/index.ts";
 import { FREE_PROVIDERS, freeProvider, listModels, pickModel, pickModels } from "../models/free-providers.ts";
 
 export interface Finding {
+  /** Which service this is about, for the status page (provider id, "telegram", "sms", ...). */
+  id?: string;
   level: "ok" | "warn" | "fail" | "info";
   title: string;
   detail?: string;
@@ -56,17 +58,17 @@ const said = (body: any): string => String(body?.error?.message ?? body?.descrip
 export async function checkServices(config: Config, fetchFn: Fetch = globalThis.fetch): Promise<Finding[]> {
   const out: Finding[] = [];
   const s = config.secrets;
-  const run = async (title: string, fn: () => Promise<Finding>) => {
+  const run = async (id: string, title: string, fn: () => Promise<Finding>) => {
     try {
-      out.push(await fn());
+      out.push({ ...(await fn()), id });
     } catch (e) {
-      out.push({ level: "fail", title, detail: `Could not reach the service: ${reason(e)}` });
+      out.push({ id, level: "fail", title, detail: `Could not reach the service: ${reason(e)}` });
     }
   };
 
 
   if (s.groqApiKey) {
-    await run("Groq", async () => {
+    await run("groq", "Groq", async () => {
       const r = await ask(fetchFn, "https://api.groq.com/openai/v1/models", { headers: { authorization: `Bearer ${s.groqApiKey}` } });
       if (r.status !== 200) return { level: "fail", title: `Groq: ${r.status === 401 ? "the key was rejected" : `HTTP ${r.status}`}`, detail: r.status === 401 ? "Create a new key at console.groq.com and put it in GROQ_API_KEY." : said(r.body) };
       const ids: string[] = (r.body?.data ?? []).map((m: { id: string }) => m.id);
@@ -76,7 +78,7 @@ export async function checkServices(config: Config, fetchFn: Fetch = globalThis.
         : { level: "ok", title: `Groq answers (free models, and speech-to-text with ${config.voice.sttModel})` };
     });
     if (config.voice.enabled && !(s.elevenLabsApiKey && config.voice.elevenLabsVoiceId)) {
-      await run("Groq voice", async () => {
+      await run("groq-voice", "Groq voice", async () => {
         const r = await ask(fetchFn, "https://api.groq.com/openai/v1/audio/speech", {
           method: "POST",
           headers: { authorization: `Bearer ${s.groqApiKey}`, "content-type": "application/json" },
@@ -92,7 +94,7 @@ export async function checkServices(config: Config, fetchFn: Fetch = globalThis.
   } else out.push({ level: "warn", title: "Groq is not set up (GROQ_API_KEY)", detail: "It is free (console.groq.com), provides chat and voice transcription." });
 
   if (config.custom) {
-    await run("Custom model", async () => {
+    await run("custom", "Custom model", async () => {
       const r = await ask(fetchFn, `${config.custom!.baseUrl.replace(/\/+$/, "")}/models`, { headers: s.customApiKey ? { authorization: `Bearer ${s.customApiKey}` } : {} });
       return r.status === 200
         ? { level: "ok", title: `${config.custom!.name} answers (${config.custom!.model})` }
@@ -103,7 +105,7 @@ export async function checkServices(config: Config, fetchFn: Fetch = globalThis.
   // The free and open-model providers (ADR-0027): each is asked for its model list.
   for (const p of config.freeProviders) {
     const info = freeProvider(p.id)!;
-    await run(info.name, async () => {
+    await run(p.id, info.name, async () => {
       const ids = await listModels(p.baseUrl, p.apiKey, fetchFn, info.usable);
       const models = p.model ? [p.model] : pickModels(info, ids);
       if (p.model && !ids.map((id) => id.replace(/^models\//, "")).includes(p.model)) return { level: "warn", title: `${info.name} answers, but it does not list the model set for it (${p.model})`, detail: `It offers: ${ids.slice(0, 10).join(", ")}` };
@@ -130,7 +132,7 @@ export async function checkServices(config: Config, fetchFn: Fetch = globalThis.
   }
 
   if (s.telegramToken) {
-    await run("Telegram", async () => {
+    await run("telegram", "Telegram", async () => {
       const r = await ask(fetchFn, `https://api.telegram.org/bot${s.telegramToken}/getMe`);
       if (r.status !== 200 || !r.body?.ok) return { level: "fail", title: "Telegram: the bot token was rejected", detail: "Get the token again from @BotFather and put it in TELEGRAM_BOT_TOKEN." };
       return config.telegramChats.length
@@ -139,7 +141,7 @@ export async function checkServices(config: Config, fetchFn: Fetch = globalThis.
     });
   }
   if (s.twilio && config.sms) {
-    await run("SMS", async () => {
+    await run("sms", "SMS", async () => {
       const r = await ask(fetchFn, `https://api.twilio.com/2010-04-01/Accounts/${s.twilio!.accountSid}.json`, {
         headers: { authorization: `Basic ${Buffer.from(`${s.twilio!.accountSid}:${s.twilio!.authToken}`).toString("base64")}` },
       });
@@ -147,7 +149,7 @@ export async function checkServices(config: Config, fetchFn: Fetch = globalThis.
     });
   }
   if (s.elevenLabsApiKey) {
-    await run("ElevenLabs", async () => {
+    await run("elevenlabs", "ElevenLabs", async () => {
       const r = await ask(fetchFn, "https://api.elevenlabs.io/v1/user", { headers: { "xi-api-key": s.elevenLabsApiKey! } });
       if (r.status !== 200) return { level: "fail", title: "ElevenLabs: the key was rejected" };
       return config.voice.elevenLabsVoiceId ? { level: "ok", title: "ElevenLabs voice is ready" } : { level: "warn", title: "ElevenLabs key works, but ELEVENLABS_VOICE_ID is not set", detail: "Copy a voice id from your ElevenLabs voice library into .env." };
@@ -165,10 +167,10 @@ export function checkSetup(config: Config, o: { envText?: string; nodeVersion?: 
   for (const name of commentedOut(o.envText ?? "")) {
     out.push({ level: "warn", title: `${name} has a value in .env, but its line starts with "#"`, detail: 'So IMPEX ignores it. Delete the "# " at the start of that line to switch it on.' });
   }
-  for (const w of config.warnings) if (!/GROQ_API_KEY not set/.test(w)) out.push({ level: "warn", title: w });
+  for (const w of config.warnings) out.push({ level: "warn", title: w });
   const exists = o.exists ?? fs.existsSync;
   const windows = (o.platform ?? process.platform) === "win32";
-  if (!config.secrets.apiToken) out.push({ level: "warn", title: "The chat window is not set up (IMPEX_API_TOKEN)", detail: "Run once: npm run setup:desktop" });
+  if (!config.secrets.apiToken) out.push({ level: "warn", title: "The chat window is not set up (IMPEX_API_TOKEN)", detail: "Run once: npm run setup" });
   else out.push({ level: "ok", title: `Chat window: npm run app (or the IMPEX icon) opens http://127.0.0.1:${config.apiPort}/` });
   if (!windows) out.push({ level: "info", title: "PC control, screen reading and desktop notifications are for Windows" });
   else if (!config.pcControl) out.push({ level: "info", title: "PC control is off (IMPEX_PC_CONTROL=on switches it on)" });

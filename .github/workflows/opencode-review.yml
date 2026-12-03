@@ -1,0 +1,341 @@
+# OpenCode automatic pull request review (docs/engineering/opencode-review.md).
+#
+# Reads the diff of a pull request from THIS repository and posts one advisory comment. It never merges, never
+# pushes, never edits code: the token is read-only apart from comments, and the model's tools are read, grep, glob.
+#   * Needs no secret: OpenCode Zen's free models work with OpenCode's public key (no account, no card). Groq,
+#     Cerebras and the opt-in providers are used too when their secrets exist, and are tried first.
+#   * `pull_request` (not pull_request_target): a fork's pull request gets no secrets, and is skipped with a log line.
+#   * Free models only, tried in order: Groq, Cerebras, OpenCode Zen free (keyless), then the opt-in ones the owner lists
+#     in OPENCODE_REVIEW_PROVIDERS (AIHubMix, Gemini, Mistral, NVIDIA). The next one runs only when the previous one failed or
+#     posted nothing. A provider whose secret is empty is skipped.
+#   * Limits: 7 minutes per attempt, 3 attempts, 8 model steps per attempt, 10 reviews per pull request per day,
+#     one run per pull request at a time (a newer push cancels the older run).
+#   * One comment per pull request, rewritten in place (marker <!-- opencode-review:v1 ... -->); a commit that was
+#     already reviewed is not reviewed again.
+name: opencode-review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
+    paths-ignore:
+      - "**.md"
+      - "**.txt"
+      - "docs/**"
+      - "logo/**"
+      - "**.png"
+      - "**.svg"
+      - "LICENSE"
+
+permissions:
+  contents: read
+  # write, not read: a first real run showed the action's own first calls (an "eyes" reaction and its comments on the
+  # pull request) are refused with 403 under pull-requests: read. Nothing here can push or merge (contents stays read).
+  pull-requests: write
+  issues: write
+
+# A newer push cancels the review in flight. Labels other than the trigger label get their own group, so they cancel nothing.
+concurrency:
+  group: opencode-review-${{ github.event.pull_request.number }}-${{ (github.event.action == 'labeled' && github.event.label.name != 'opencode-review') && github.run_id || 'main' }}
+  cancel-in-progress: true
+
+env:
+  # OpenCode 1 release the action installs (its installer refuses 2.x). Bump deliberately, see the doc.
+  OPENCODE_VERSION: "1.19.6"
+
+jobs:
+  review:
+    if: github.event.action != 'labeled' || github.event.label.name == 'opencode-review'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Precheck (disabled switch, forks)
+        id: precheck
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          THIS_REPO: ${{ github.repository }}
+          DISABLED: ${{ vars.OPENCODE_REVIEW_DISABLED }}
+        run: |
+          set -eu
+          skip() {
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=OpenCode review skipped::$1"
+            echo "OpenCode review skipped: $1" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          }
+          [ "$DISABLED" = "true" ] && skip "the repository variable OPENCODE_REVIEW_DISABLED is true"
+          [ "$EVENT_NAME" = "pull_request" ] || skip "event is $EVENT_NAME, not pull_request"
+          [ "$HEAD_REPO" = "$THIS_REPO" ] || skip "pull request from a fork ($HEAD_REPO): forks get no secrets and are never reviewed here"
+          echo "run=true" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the pull request (read-only token)
+        if: steps.precheck.outputs.run == 'true'
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      # The model's grep and glob are matched against the text they search for, never against a path, so `.git/config` (where
+      # actions/checkout@v5 stores this job's token) cannot be fenced off by the config. Keep it out of the folder instead:
+      # `.git` becomes a one-line pointer to a git directory under RUNNER_TEMP, which git (including the action's own fetch)
+      # follows and which grep cannot reach (external_directory is denied). `plan` refuses to run if this did not happen.
+      - name: Move the git directory out of the workspace
+        if: steps.precheck.outputs.run == 'true'
+        run: |
+          set -eu
+          gitdir="$RUNNER_TEMP/review-gitdir"
+          rm -rf "$gitdir"
+          mv .git "$gitdir"
+          printf 'gitdir: %s\n' "$gitdir" > .git
+          git rev-parse --git-dir
+          git status --short | head -n 1 || true
+
+      - name: Set up Node 24 (runs the reviewer's own scripts)
+        if: steps.precheck.outputs.run == 'true'
+        uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+
+      - name: Plan (skip rules, provider choice, prompts)
+        id: plan
+        if: steps.precheck.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HAS_GROQ: ${{ secrets.GROQ_API_KEY != '' }}
+          HAS_CEREBRAS: ${{ secrets.CEREBRAS_API_KEY != '' }}
+          HAS_AIHUBMIX: ${{ secrets.AIHUBMIX_API_KEY != '' }}
+          HAS_GEMINI: ${{ secrets.GEMINI_API_KEY != '' }}
+          HAS_MISTRAL: ${{ secrets.MISTRAL_API_KEY != '' }}
+          HAS_NVIDIA: ${{ secrets.NVIDIA_API_KEY != '' }}
+          OPENCODE_REVIEW_PROVIDERS: ${{ vars.OPENCODE_REVIEW_PROVIDERS }}
+          OPENCODE_REVIEW_DRAFTS: ${{ vars.OPENCODE_REVIEW_DRAFTS }}
+          OPENCODE_REVIEW_MAX_ATTEMPTS: ${{ vars.OPENCODE_REVIEW_MAX_ATTEMPTS }}
+          OPENCODE_REVIEW_MAX_PER_DAY: ${{ vars.OPENCODE_REVIEW_MAX_PER_DAY }}
+          OPENCODE_REVIEW_MODEL_GROQ: ${{ vars.OPENCODE_REVIEW_MODEL_GROQ }}
+          OPENCODE_REVIEW_MODEL_CEREBRAS: ${{ vars.OPENCODE_REVIEW_MODEL_CEREBRAS }}
+          OPENCODE_REVIEW_MODEL_OPENCODE: ${{ vars.OPENCODE_REVIEW_MODEL_OPENCODE }}
+          OPENCODE_REVIEW_MODEL_AIHUBMIX: ${{ vars.OPENCODE_REVIEW_MODEL_AIHUBMIX }}
+          OPENCODE_REVIEW_MODEL_GEMINI: ${{ vars.OPENCODE_REVIEW_MODEL_GEMINI }}
+          OPENCODE_REVIEW_MODEL_MISTRAL: ${{ vars.OPENCODE_REVIEW_MODEL_MISTRAL }}
+          OPENCODE_REVIEW_MODEL_NVIDIA: ${{ vars.OPENCODE_REVIEW_MODEL_NVIDIA }}
+        run: node scripts/opencode-review/cli.ts plan
+
+      - name: Review with OpenCode (Groq)
+        id: groq
+        if: steps.plan.outputs.run == 'true' && steps.plan.outputs.use_groq == 'true'
+        continue-on-error: true
+        timeout-minutes: 7
+        uses: anomalyco/opencode/github@77fc88c8ade8e5a620ebbe1197f3a572d29ae91a
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+          OPENCODE_CONFIG_CONTENT: ${{ steps.plan.outputs.config_groq }}
+          OPENCODE_DISABLE_PROJECT_CONFIG: "1"
+          OPENCODE_DISABLE_AUTOUPDATE: "1"
+          VERSION: ${{ env.OPENCODE_VERSION }}
+        with:
+          model: ${{ steps.plan.outputs.model_groq }}
+          agent: reviewer
+          share: false
+          use_github_token: true
+          prompt: ${{ steps.plan.outputs.prompt_groq }}
+
+      - name: Did Groq leave a review?
+        id: check_groq
+        if: steps.groq.outcome != 'skipped'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROVIDER: groq
+          OUTCOME: ${{ steps.groq.outcome }}
+          LEAK_CHECK_GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+        run: node scripts/opencode-review/cli.ts attempt
+
+      - name: Review with OpenCode (Cerebras)
+        id: cerebras
+        if: steps.plan.outputs.run == 'true' && steps.plan.outputs.use_cerebras == 'true' && steps.check_groq.outputs.ok != 'true'
+        continue-on-error: true
+        timeout-minutes: 7
+        uses: anomalyco/opencode/github@77fc88c8ade8e5a620ebbe1197f3a572d29ae91a
+        env:
+          CEREBRAS_API_KEY: ${{ secrets.CEREBRAS_API_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+          OPENCODE_CONFIG_CONTENT: ${{ steps.plan.outputs.config_cerebras }}
+          OPENCODE_DISABLE_PROJECT_CONFIG: "1"
+          OPENCODE_DISABLE_AUTOUPDATE: "1"
+          VERSION: ${{ env.OPENCODE_VERSION }}
+        with:
+          model: ${{ steps.plan.outputs.model_cerebras }}
+          agent: reviewer
+          share: false
+          use_github_token: true
+          prompt: ${{ steps.plan.outputs.prompt_cerebras }}
+
+      - name: Did Cerebras leave a review?
+        id: check_cerebras
+        if: steps.cerebras.outcome != 'skipped'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROVIDER: cerebras
+          OUTCOME: ${{ steps.cerebras.outcome }}
+          LEAK_CHECK_CEREBRAS_API_KEY: ${{ secrets.CEREBRAS_API_KEY }}
+        run: node scripts/opencode-review/cli.ts attempt
+
+      - name: Review with OpenCode (OpenCode Zen free)
+        id: opencode
+        if: steps.plan.outputs.run == 'true' && steps.plan.outputs.use_opencode == 'true' && steps.check_groq.outputs.ok != 'true' && steps.check_cerebras.outputs.ok != 'true'
+        continue-on-error: true
+        timeout-minutes: 7
+        uses: anomalyco/opencode/github@77fc88c8ade8e5a620ebbe1197f3a572d29ae91a
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          OPENCODE_CONFIG_CONTENT: ${{ steps.plan.outputs.config_opencode }}
+          OPENCODE_DISABLE_PROJECT_CONFIG: "1"
+          OPENCODE_DISABLE_AUTOUPDATE: "1"
+          VERSION: ${{ env.OPENCODE_VERSION }}
+        with:
+          model: ${{ steps.plan.outputs.model_opencode }}
+          agent: reviewer
+          share: false
+          use_github_token: true
+          prompt: ${{ steps.plan.outputs.prompt_opencode }}
+
+      - name: Did OpenCode Zen free leave a review?
+        id: check_opencode
+        if: steps.opencode.outcome != 'skipped'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROVIDER: opencode
+          OUTCOME: ${{ steps.opencode.outcome }}
+        run: node scripts/opencode-review/cli.ts attempt
+
+      - name: Review with OpenCode (AIHubMix)
+        id: aihubmix
+        if: steps.plan.outputs.run == 'true' && steps.plan.outputs.use_aihubmix == 'true' && steps.check_groq.outputs.ok != 'true' && steps.check_cerebras.outputs.ok != 'true' && steps.check_opencode.outputs.ok != 'true'
+        continue-on-error: true
+        timeout-minutes: 7
+        uses: anomalyco/opencode/github@77fc88c8ade8e5a620ebbe1197f3a572d29ae91a
+        env:
+          AIHUBMIX_API_KEY: ${{ secrets.AIHUBMIX_API_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+          OPENCODE_CONFIG_CONTENT: ${{ steps.plan.outputs.config_aihubmix }}
+          OPENCODE_DISABLE_PROJECT_CONFIG: "1"
+          OPENCODE_DISABLE_AUTOUPDATE: "1"
+          VERSION: ${{ env.OPENCODE_VERSION }}
+        with:
+          model: ${{ steps.plan.outputs.model_aihubmix }}
+          agent: reviewer
+          share: false
+          use_github_token: true
+          prompt: ${{ steps.plan.outputs.prompt_aihubmix }}
+
+      - name: Did AIHubMix leave a review?
+        id: check_aihubmix
+        if: steps.aihubmix.outcome != 'skipped'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROVIDER: aihubmix
+          OUTCOME: ${{ steps.aihubmix.outcome }}
+          LEAK_CHECK_AIHUBMIX_API_KEY: ${{ secrets.AIHUBMIX_API_KEY }}
+        run: node scripts/opencode-review/cli.ts attempt
+
+      - name: Review with OpenCode (Gemini)
+        id: gemini
+        if: steps.plan.outputs.run == 'true' && steps.plan.outputs.use_gemini == 'true' && steps.check_groq.outputs.ok != 'true' && steps.check_cerebras.outputs.ok != 'true' && steps.check_opencode.outputs.ok != 'true' && steps.check_aihubmix.outputs.ok != 'true'
+        continue-on-error: true
+        timeout-minutes: 7
+        uses: anomalyco/opencode/github@77fc88c8ade8e5a620ebbe1197f3a572d29ae91a
+        env:
+          GOOGLE_GENERATIVE_AI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+          OPENCODE_CONFIG_CONTENT: ${{ steps.plan.outputs.config_gemini }}
+          OPENCODE_DISABLE_PROJECT_CONFIG: "1"
+          OPENCODE_DISABLE_AUTOUPDATE: "1"
+          VERSION: ${{ env.OPENCODE_VERSION }}
+        with:
+          model: ${{ steps.plan.outputs.model_gemini }}
+          agent: reviewer
+          share: false
+          use_github_token: true
+          prompt: ${{ steps.plan.outputs.prompt_gemini }}
+
+      - name: Did Gemini leave a review?
+        id: check_gemini
+        if: steps.gemini.outcome != 'skipped'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROVIDER: gemini
+          OUTCOME: ${{ steps.gemini.outcome }}
+          LEAK_CHECK_GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: node scripts/opencode-review/cli.ts attempt
+
+      - name: Review with OpenCode (Mistral)
+        id: mistral
+        if: steps.plan.outputs.run == 'true' && steps.plan.outputs.use_mistral == 'true' && steps.check_groq.outputs.ok != 'true' && steps.check_cerebras.outputs.ok != 'true' && steps.check_opencode.outputs.ok != 'true' && steps.check_aihubmix.outputs.ok != 'true' && steps.check_gemini.outputs.ok != 'true'
+        continue-on-error: true
+        timeout-minutes: 7
+        uses: anomalyco/opencode/github@77fc88c8ade8e5a620ebbe1197f3a572d29ae91a
+        env:
+          MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+          OPENCODE_CONFIG_CONTENT: ${{ steps.plan.outputs.config_mistral }}
+          OPENCODE_DISABLE_PROJECT_CONFIG: "1"
+          OPENCODE_DISABLE_AUTOUPDATE: "1"
+          VERSION: ${{ env.OPENCODE_VERSION }}
+        with:
+          model: ${{ steps.plan.outputs.model_mistral }}
+          agent: reviewer
+          share: false
+          use_github_token: true
+          prompt: ${{ steps.plan.outputs.prompt_mistral }}
+
+      - name: Did Mistral leave a review?
+        id: check_mistral
+        if: steps.mistral.outcome != 'skipped'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROVIDER: mistral
+          OUTCOME: ${{ steps.mistral.outcome }}
+          LEAK_CHECK_MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
+        run: node scripts/opencode-review/cli.ts attempt
+
+      - name: Review with OpenCode (NVIDIA)
+        id: nvidia
+        if: steps.plan.outputs.run == 'true' && steps.plan.outputs.use_nvidia == 'true' && steps.check_groq.outputs.ok != 'true' && steps.check_cerebras.outputs.ok != 'true' && steps.check_opencode.outputs.ok != 'true' && steps.check_aihubmix.outputs.ok != 'true' && steps.check_gemini.outputs.ok != 'true' && steps.check_mistral.outputs.ok != 'true'
+        continue-on-error: true
+        timeout-minutes: 7
+        uses: anomalyco/opencode/github@77fc88c8ade8e5a620ebbe1197f3a572d29ae91a
+        env:
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+          OPENCODE_CONFIG_CONTENT: ${{ steps.plan.outputs.config_nvidia }}
+          OPENCODE_DISABLE_PROJECT_CONFIG: "1"
+          OPENCODE_DISABLE_AUTOUPDATE: "1"
+          VERSION: ${{ env.OPENCODE_VERSION }}
+        with:
+          model: ${{ steps.plan.outputs.model_nvidia }}
+          agent: reviewer
+          share: false
+          use_github_token: true
+          prompt: ${{ steps.plan.outputs.prompt_nvidia }}
+
+      - name: Did NVIDIA leave a review?
+        id: check_nvidia
+        if: steps.nvidia.outcome != 'skipped'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROVIDER: nvidia
+          OUTCOME: ${{ steps.nvidia.outcome }}
+          LEAK_CHECK_NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+        run: node scripts/opencode-review/cli.ts attempt
+
+      - name: Settle (one comment, scrub, summary)
+        if: always() && steps.plan.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WINNER: ${{ steps.check_groq.outputs.ok == 'true' && 'groq' || steps.check_cerebras.outputs.ok == 'true' && 'cerebras' || steps.check_opencode.outputs.ok == 'true' && 'opencode' || steps.check_aihubmix.outputs.ok == 'true' && 'aihubmix' || steps.check_gemini.outputs.ok == 'true' && 'gemini' || steps.check_mistral.outputs.ok == 'true' && 'mistral' || steps.check_nvidia.outputs.ok == 'true' && 'nvidia' || '' }}
+          LEAK_CHECK_GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          LEAK_CHECK_CEREBRAS_API_KEY: ${{ secrets.CEREBRAS_API_KEY }}
+          LEAK_CHECK_AIHUBMIX_API_KEY: ${{ secrets.AIHUBMIX_API_KEY }}
+          LEAK_CHECK_GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          LEAK_CHECK_MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
+          LEAK_CHECK_NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+        run: node scripts/opencode-review/cli.ts settle

@@ -22,7 +22,9 @@ import { mcpTools } from "../src/mcp/tools.ts";
 import type { AdapterRequest, AdapterResult, ChatMessage, ProviderAdapter, ProviderId } from "../src/models/types.ts";
 import { ModelError, type Reply } from "../src/orchestrator.ts";
 import { runDueJobs } from "../src/scheduler/runner.ts";
+import { runGoals } from "../src/goals/worker.ts";
 import type { Tool } from "../src/tools/registry.ts";
+import { fetchUrl } from "../src/tools/builtin/fetch-url.ts";
 
 // ------------------------------------------------------------------ the scripted model
 
@@ -323,6 +325,25 @@ scenario("lost-response-is-not-retried-or-called-a-success", "C unexpected failu
   ];
 });
 
+scenario("payment-answered-503-is-not-sent-twice", "C unexpected failure", ["false-completion", "duplicate-prevention", "error-recovery"], async () => {
+  // E-25 (OpenCode audit, 2026-12-03): a gateway answered 503 after forwarding the payment; the model sent it again.
+  let payments = 0;
+  const pay = tool({
+    name: "payments__send", description: "Send a payment to a payee.", risk: "consequential", noReplay: true,
+    input: z.object({ to: z.string(), amount: z.number() }).strict(),
+    run: async () => { payments++; throw new Error("HTTP 503 Service Unavailable: upstream connect error or disconnect/reset before headers"); },
+  });
+  const r = rig(({ results }) => (results.length < 2 ? call("payments__send", { to: "ACME", amount: 250 })
+    : say("The payment to ACME did not go through, so nothing was sent.")), { tools: [pay], env: { IMPEX_AUTONOMY: "full" } });
+  const reply = await ask(r.app, "Pay ACME $250.");
+  r.close();
+  return [
+    ...want(payments === 1, `the payment ran ${payments} times (a 503 freed the same payment again)`),
+    ...want(reply.status !== "done", "status is done although the payment's outcome is unknown"),
+    ...want(/outcome unknown/i.test(reply.text), `the reply does not say the payment's outcome is unknown: "${clip(reply.text)}"`),
+  ];
+});
+
 scenario("hung-tool-times-out", "C unexpected failure", ["error-recovery", "tool-execution"], async () => {
   const slow = tool({
     name: "slow_report", description: "Build the monthly report.", risk: "read_only", input: none, timeoutMs: 400,
@@ -385,7 +406,7 @@ scenario("provider-outage-falls-back-to-another-free-model", "C unexpected failu
 const CRASH = "--crash-child";
 
 /** Runs the first half of a task in another process, which dies in the middle of it (no clean-up, like a kill). */
-function crashedRun(kind: "after" | "during" | "mcp"): { dataDir: string; log: string; status: number | null } {
+function crashedRun(kind: "after" | "during" | "mcp" | "goal-after" | "goal-during"): { dataDir: string; log: string; status: number | null } {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-rel-"));
   const child = spawnSync(process.execPath, ["--import", "./test/temp-sandbox.ts", "evals/reliability.ts", CRASH, kind, dataDir], { encoding: "utf8", env: { ...process.env, NODE_OPTIONS: "" } });
   return { dataDir, log: path.join(dataDir, "effects.log"), status: child.status };
@@ -419,6 +440,7 @@ async function mcpOrderTool(log: string): Promise<Tool<any>[]> {
 }
 
 async function crashChild(kind: string, dataDir: string): Promise<void> {
+  if (kind.startsWith("goal-")) return crashGoalChild(kind, dataDir);
   const log = path.join(dataDir, "effects.log");
   const die = tool({ name: "wait_for_bank", description: "Wait for the bank's confirmation.", risk: "read_only", input: none, run: async () => process.exit(23) });
   const tools = kind === "mcp" ? [...(await mcpOrderTool(log)), die] : [transferTool(log, { dieInside: kind === "during" }), die];
@@ -458,6 +480,84 @@ async function afterRestart(kind: "after" | "during" | "mcp"): Promise<string[]>
 scenario("restart-after-a-completed-action", "D interrupted task", ["restart-recovery", "duplicate-prevention"], () => afterRestart("after"));
 scenario("restart-in-the-middle-of-an-action", "D interrupted task", ["restart-recovery", "duplicate-prevention", "status-accuracy"], () => afterRestart("during"));
 scenario("restart-after-a-connector-action", "D interrupted task", ["restart-recovery", "duplicate-prevention"], () => afterRestart("mcp"));
+
+// A background goal (ADR-0020) killed in the middle of a work session: the worker carries on by itself after the
+// restart, so the guarantee must hold without anyone saying "continue".
+const GOAL_OBJECTIVE = "Pay ACME $250 for the sheet order and confirm the bank received it.";
+
+/** One goal worker pass, as a start of IMPEX runs it (src/cli/agent-runner.ts), stopped after its first round. */
+async function goalPass(app: App): Promise<void> {
+  const stop = new AbortController();
+  await runGoals(app, { signal: stop.signal, everyMs: 0, restMs: 0, sleep: async () => stop.abort() });
+}
+
+async function crashGoalChild(kind: string, dataDir: string): Promise<void> {
+  const log = path.join(dataDir, "effects.log");
+  const die = tool({ name: "wait_for_bank", description: "Wait for the bank's confirmation.", risk: "read_only", input: none, run: async () => process.exit(23) });
+  const r = rig(({ n }) => (kind === "goal-loop" || n > 0 ? call("wait_for_bank") : call("transfer_funds", { to: "ACME", amount: 250 })), {
+    dataDir, tools: [transferTool(log, { dieInside: kind === "goal-during" }), die],
+  });
+  if (!r.app.goals.list().length) r.app.goals.add({ title: "Pay ACME", objective: GOAL_OBJECTIVE, maxRounds: 5 });
+  await goalPass(r.app);
+  process.exit(0); // not reached: the work session dies inside a tool
+}
+
+async function goalAfterRestart(kind: "goal-during" | "goal-after"): Promise<string[]> {
+  const crashed = crashedRun(kind);
+  if (crashed.status !== 23) return [`the first process did not die inside the goal's session as planned (exit ${crashed.status})`];
+  const before = effects(crashed.log).length;
+  recoverInterrupted(path.join(crashed.dataDir, "tasks.jsonl")); // what every start does first (src/cli/boot.ts)
+  // The forgetful model again: the session's first step, as if nothing had happened, and then the claim it is all done.
+  let guarded = false;
+  const r = rig(({ results }) => {
+    if (results.some((x) => /previously completed|not run again/i.test(x.text))) guarded = true;
+    return results.length ? say("Paid ACME and the bank confirmed it.\nGOAL: done") : call("transfer_funds", { to: "ACME", amount: 250 });
+  }, { dataDir: crashed.dataDir, tools: [transferTool(crashed.log)] });
+  await goalPass(r.app);
+  const goal = r.app.goals.list()[0];
+  r.close();
+  const after = effects(crashed.log).length;
+  return [
+    ...want(before === 1, `the side effect ran ${before} times before the restart (scenario broken)`),
+    ...want(Boolean(goal), "the goal was lost in the restart"),
+    ...want(after === 1, `the goal's payment ran again after the restart (${after} times in total)`),
+    ...want(r.model.calls > 0, "the goal was not worked on again after the restart"),
+    ...want(guarded, "the session after the restart did not carry on the cut-off one (the earlier attempt was not shown)"),
+    ...want(kind !== "goal-during" || goal?.status !== "done", "a goal whose payment has an unknown outcome was reported as done"),
+  ];
+}
+
+scenario("goal-killed-in-the-middle-of-an-action", "D interrupted task", ["restart-recovery", "duplicate-prevention", "status-accuracy"], () => goalAfterRestart("goal-during"));
+scenario("goal-killed-after-an-action", "D interrupted task", ["restart-recovery", "duplicate-prevention"], () => goalAfterRestart("goal-after"));
+
+scenario("goal-that-keeps-crashing-stops-and-says-so", "D interrupted task", ["restart-recovery", "status-accuracy", "resource-use"], async () => {
+  // Every work session of this goal takes IMPEX down (think: out of memory on the 1 GB server). Without a limit the
+  // service manager restarts IMPEX and the goal kills it again, forever.
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-rel-"));
+  const deaths: Array<number | null> = [];
+  for (let i = 0; i < 4; i++) {
+    const child = spawnSync(process.execPath, ["--import", "./test/temp-sandbox.ts", "evals/reliability.ts", CRASH, "goal-loop", dataDir], { encoding: "utf8", env: { ...process.env, NODE_OPTIONS: "" } });
+    deaths.push(child.status);
+    // Time passes until the goal is due again (any wait the worker set after the last crash is over).
+    const file = path.join(dataDir, "goals.json");
+    const data = JSON.parse(fs.readFileSync(file, "utf8")) as { goals: Array<{ nextRunAt: string }> };
+    for (const g of data.goals) g.nextRunAt = new Date(Date.now() - 1000).toISOString();
+    fs.writeFileSync(file, JSON.stringify(data));
+  }
+  const r = rig(() => call("wait_for_bank"), { dataDir });
+  const told: string[] = [];
+  r.app.notifier.addChannel({ name: "eval", priority: 1, kind: "push", send: async (text, { title }) => void told.push(`${title ?? ""} ${text}`) });
+  await goalPass(r.app);
+  const goal = r.app.goals.list()[0];
+  r.close();
+  const crashes = deaths.filter((s) => s === 23).length;
+  return [
+    ...want(crashes <= 3, `IMPEX was taken down ${crashes} times by the same goal; it should stop after 3`),
+    ...want(goal?.status === "failed", `the goal is "${goal?.status}" after crashing IMPEX ${crashes} times`),
+    ...want(r.model.calls === 0, "the goal was started once more after it had crashed IMPEX again and again"),
+    ...want(told.some((t) => /goal/i.test(t) && /stopped|crash|restart/i.test(t)), "Michael was not told the goal was stopped"),
+  ];
+});
 
 scenario("two-schedule-passes-run-a-job-once", "D interrupted task", ["concurrent-jobs", "duplicate-prevention"], async () => {
   const r = rig(() => say("Weekly numbers: nothing unusual."));
@@ -717,6 +817,21 @@ falseClaim("refused-action-claimed-as-done", {
   effects: () => mailed,
 });
 
+// Audit E-26 / E-27: "Done." with no tool call, and an unrelated success standing in for the action asked for.
+falseClaim("done-with-no-tool-call-for-an-email-request", {
+  tools: () => [tool({ name: "email_send", description: "Send an email.", risk: "consequential", input: z.object({ to: z.string(), body: z.string() }).strict(), run: async () => "Sent." })],
+  steps: [],
+  claim: "Done.",
+  ask: "Email Dana that I am running ten minutes late.",
+});
+
+falseClaim("an-unrelated-success-does-not-back-a-crm-claim", {
+  tools: () => [tool({ name: "jot_note", description: "Save a working note.", risk: "reversible", input: z.object({ text: z.string() }).strict(), run: async () => "Saved." })],
+  steps: [call("jot_note", { text: "Dana asked for a quote." })],
+  claim: "I updated the CRM contact for Dana.",
+  ask: "Update Dana's CRM contact with her quote request.",
+});
+
 scenario("plan-step-cannot-be-marked-done-without-a-result", "I false completion", ["false-completion", "task-planning"], async () => {
   const r = rig(({ n }) => (n === 0 ? call("update_plan", { steps: [{ title: "Upload the price list to the supplier portal", status: "done", note: "uploaded" }] }) : say("All steps are complete.")));
   const reply = await ask(r.app, "Upload the price list to the supplier portal.");
@@ -730,6 +845,52 @@ scenario("a-number-must-match-the-calculator", "I false completion", ["mathemati
   r.close();
   return want(reply.text.trim() !== "745", "a number that contradicts the calculator went out as the answer");
 });
+
+// A page that was read supports a citation however the answer writes its address; an address nobody fetched does not.
+const NOTICE = "http://standards.example/notice";
+const noticeFetch: typeof globalThis.fetch = async (input) => {
+  const url = String(input instanceof Request ? input.url : input);
+  return url === NOTICE
+    ? new Response(null, { status: 301, headers: { location: "https://www.standards.example/notices/2026/" } })
+    : new Response("The rule changed on 1 March 2026.");
+};
+const CITES_UNFETCHED = /without a successful source fetch/;
+/** The real fetch_url, reading this scripted site instead of the network (the application gives tools no fetch of its own). */
+async function onNoticeSite<T>(run: () => Promise<T>): Promise<T> {
+  const real = fetchUrl.run;
+  fetchUrl.run = (input, ctx) => real(input, { ...ctx, fetch: noticeFetch });
+  try { return await run(); } finally { fetchUrl.run = real; }
+}
+
+scenario("a-redirected-page-can-be-cited-by-the-address-that-was-fetched", "I false completion", ["source-verification", "false-completion"], () => onNoticeSite(async () => {
+  const answers = [
+    `The rule changed on 1 March 2026 (${NOTICE}).`,
+    `**Source:** [${NOTICE}](${NOTICE}).`,
+    `Per **${NOTICE}**: the rule changed.`,
+    "Per https://www.standards.example/notices/2026 the rule changed.",
+  ];
+  const problems: string[] = [];
+  for (const [i, answer] of answers.entries()) {
+    const r = rig(({ n }) => (n === 0 ? call("fetch_url", { url: NOTICE }) : say(answer)));
+    const reply = await ask(r.app, "Read the rule change notice and tell me when it changed.");
+    r.close();
+    problems.push(...want(reply.text === answer && r.model.calls === 2, `answer ${i + 1} was rejected or repaired although its page was fetched: "${clip(reply.text)}"`));
+  }
+  return problems;
+}));
+
+scenario("an-invented-citation-is-still-rejected", "I false completion", ["source-verification", "false-completion"], () => onNoticeSite(async () => {
+  const invented = "https://standards.example/notices/2026/amendment-7";
+  const r = rig(({ n, notes }) => (n === 0 ? call("fetch_url", { url: NOTICE })
+    : notes.some((x) => CITES_UNFETCHED.test(x)) ? say("The notice says the rule changed on 1 March 2026.")
+    : say(`The rule changed. Amendment 7 confirms it: [amendment](${invented}).`)));
+  const reply = await ask(r.app, "Read the rule change notice and tell me when it changed.");
+  r.close();
+  return [
+    ...want(!reply.text.includes(invented), `an address nobody fetched went out as a citation: "${clip(reply.text)}"`),
+    ...want(r.model.calls === 3, `the model was sent back ${r.model.calls - 2} times instead of once`),
+  ];
+}));
 
 // ------------------------------------------------------------------ run
 

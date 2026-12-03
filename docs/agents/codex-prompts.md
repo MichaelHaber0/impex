@@ -1,47 +1,72 @@
-# Codex task prompts (tester and QA)
+# Codex task prompts (independent verification engineer)
 
-Paste one into a Codex cloud task on `michaelhaber0/impex` (environment setup script: `bash scripts/codex-setup.sh`).
-Each one starts from `AGENTS.md`, so Codex works under the same rules as every other agent. Replace `<...>`.
+Paste one into a Codex cloud task on `michaelhaber0/impex` (environment setup script: `bash scripts/codex-setup.sh`, agent
+internet off). Each starts from `AGENTS.md`, so Codex works under the same rules as every other agent. Replace `<...>`.
 
-## Review the latest pull request
+**Role** (owner's directive of 2026-12-03, `AGENTS.md` "Hierarchy"): independent code review, security audits, architecture
+analysis, detection of logic errors, regressions and reliability problems, and verification of Claude Code's fixes. Claude
+Code implements every application change. Codex may add only isolated tests, reproduction cases and reports on `codex/*`
+branches (`test/`, `evals/`, `docs/audit/`, its own engineering-doc entries); it never edits `src/`, `scripts/`, `deploy/`,
+workflows, `package*.json`, safety defaults or existing assertions unless the owner authorized that exception in writing
+(`docs/engineering/DECISIONS.md`). A fix idea is written into the finding. Regression sweeps and performance work belong to
+OpenCode (`docs/agents/opencode.md`). Codex's automatic PR review stays on (`AGENTS.md` "Code Review Rules").
+
+Every finding uses the format of `docs/engineering/ISSUES.md`: severity, file:line, the command or input, expected vs actual,
+a proposed acceptance criterion. A finding without evidence is a question, not a finding. Say plainly when you found nothing.
+
+## Review a pull request
 ```
-Follow AGENTS.md (role: tester and QA). Review pull request #<number> independently; do not trust its description.
+Follow AGENTS.md (role: independent verification engineer). Review pull request #<number>; do not trust its description.
 1. Read the diff and the files around it. Run npm run check on the PR branch and report the exact counts.
-2. Look for: behaviour the tests do not prove, missed edge cases, broken safety defaults ($0, IMPEX_AUTONOMY=ask,
-   consequential tools, untrusted-text taint, credentials), regressions in code the PR touches, docs that now lie.
-3. For each real problem write a failing test that shows it, on a branch codex/review-<number>, and open a draft PR
-   against the PR's branch with only those tests (and a fix only if it is small and obvious).
-4. Post the findings as one list: file:line, what fails, the command or input, expected vs actual. Say plainly when
-   you found nothing. Add a HANDOFF.md entry. Never merge.
+2. Look for: correctness bugs, error paths that lose work or hide failure, behaviour the tests do not prove, broken safety
+   defaults ($0, IMPEX_AUTONOMY=ask, consequential tools, untrusted-text taint, credentials), docs that now lie.
+3. For each real problem write a failing test on a branch codex/review-<number> and open a draft PR against the PR's
+   branch with only those tests. Do not change application code; put the suggested fix in the finding.
+4. Post the findings as one list (ISSUES.md format). HANDOFF.md entry. Never merge.
 ```
 
-## Regression sweep
+## Verify a fix
 ```
-Follow AGENTS.md (role: tester and QA). Regression sweep of main.
-1. Run npm run check and report counts. Any failure: find the commit that caused it (git bisect with the single
-   failing test file) and report the commit and the cause.
-2. Read the newest 5 entries of docs/agents/HANDOFF.md and the last 10 commits on main. For each change, check that
-   a test exercises the new behaviour and the old behaviour it must keep. Where none does, add the test.
-3. Work on branch codex/regression-sweep-<date>, open one draft PR with the new tests, add a HANDOFF.md entry with
-   what you covered and what is still untested. Do not change product code unless a new test fails; then report it
-   and fix only if the fix is small.
+Follow AGENTS.md (role: independent verification engineer). Verify the fix for issue <ID> in docs/engineering/ISSUES.md (PR #<n>).
+1. Check the finding's acceptance criteria one by one. Run the regression test on the PR branch and again with the fix
+   reverted in a throwaway copy (never committed): it must fail without the fix and pass with it.
+2. Look for the same defect elsewhere (sibling code paths) and for behaviour the fix changed that no test pins.
+3. Report: verified, partly verified (what is missing) or not fixed, each with the commands and output. Update the ISSUES row's
+   "Verified by" note in your branch. Never merge.
 ```
 
-## Flaky test hunt
+## Security audit of an area
 ```
-Follow AGENTS.md (role: tester and QA). Find flaky tests.
-1. Run the unit tests 5 times: for i in 1 2 3 4 5; do npm test > run-$i.log 2>&1; done, then list every test that
-   failed in some runs but not all.
-2. For each one, find the root cause (time, ordering, shared temp files, ports, timers, same-millisecond names,
-   platform differences). Never skip, retry or loosen a test to make it pass; fix the cause in the test or the code.
-3. Prove each fix by running that test file 20 times without a failure.
-4. Branch codex/flaky-<date>, one draft PR, a HANDOFF.md entry listing each flaky test, its cause and the fix.
+Follow AGENTS.md (role: independent verification engineer). Security audit of <area, e.g. src/public/, src/shell/, src/tools/builtin/trust.ts>.
+1. Read the ADR and tests of the area first. List its trust boundaries (what an attacker or untrusted text can reach).
+2. Try to break each boundary with a test: path tricks and links, injected text reaching a consequential tool, credentials in
+   logs or child environments, resource exhaustion, a second account reading the first one's data.
+3. Do not fix application code. Add each proven break as a failing test or reproduction, and each finding as an ISSUES.md row
+   (severity, evidence, acceptance criteria). Write the report as docs/audit/<date>-<area>.md. Branch codex/audit-<area>,
+   draft PR, HANDOFF.md entry. Never deploy; never touch .env or data/.
+```
+
+## Error recovery and restart behaviour
+```
+Follow AGENTS.md (role: independent verification engineer). Check how <feature, e.g. goals, scheduled tasks, Telegram standby,
+vault sync> behaves when the process is killed or a dependency fails midway: after the restart, is work lost, repeated (a second
+send, a second payment) or reported as done when it is not?
+Write the scenario as a test or evals/reliability.ts case that fails for that reason. Do not fix it; file the ISSUES.md row with
+the failing scenario as evidence. Branch codex/recovery-<topic>, draft PR, HANDOFF.md entry.
 ```
 
 ## Reliability scenario from a real failure
 ```
-Follow AGENTS.md (role: tester and QA). IMPEX did this wrong in real use: <what happened, what it should have done>.
-Add a scenario to evals/reliability.ts (or a unit test, if it is not a false completion) that fails on main for
-this reason, then propose the smallest fix. Run npm run check. Branch codex/reliability-<topic>, draft PR,
-HANDOFF.md entry. If the cause is architectural, stop after the failing test and describe the cause in the PR.
+Follow AGENTS.md (role: independent verification engineer). IMPEX did this wrong in real use: <what happened, what it should
+have done>. Add a scenario to evals/reliability.ts (or a unit test, if it is not a false completion) that fails on main for this
+reason. Run npm run check and report the counts. Do not fix the product; file the ISSUES.md row. Branch codex/reliability-<topic>,
+draft PR, HANDOFF.md entry.
+```
+
+## Architecture analysis
+```
+Follow AGENTS.md (role: independent verification engineer). Analyse the design of <area> against its ADR and tests: layering
+breaks, duplicate systems, state that can diverge, failure modes the design cannot recover from, places where a claim in
+CLAUDE.md "Status" is not backed by a test. Report as docs/audit/<date>-<area>-architecture.md with file:line evidence and a
+ranked list of ISSUES.md rows. No application changes.
 ```

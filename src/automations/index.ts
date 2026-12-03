@@ -139,7 +139,14 @@ export function startAutomations(app: App): void {
     }
   } else if (primary && process.env.IMPEX_SALES === "on") app.onClose(startSales(app));
   // The Business OS (ADR-0091): off unless switched on for this machine. Switch it on on one machine only.
-  if (process.env.IMPEX_BUSINESS_OS === "on") app.onClose(startBusinessOs(app));
+  // It keeps its own CRM, queue and suppression list, separate from the legacy outreach ledger, so with a legacy
+  // engine switched on both could mail the same prospect. The owner's explicit legacy switch wins and the Business OS
+  // waits (audit E-30); switch the legacy engine off (docs/business-os.md step 6) to let the Business OS run.
+  const legacyOutreach = primary && (process.env.IMPEX_SALES_OPERATIONS === "on" || process.env.IMPEX_SALES === "on");
+  if (process.env.IMPEX_BUSINESS_OS === "on") {
+    if (legacyOutreach) app.logger.warn("business_os_held_by_legacy_outreach", { detail: "IMPEX_SALES or IMPEX_SALES_OPERATIONS is on, so the Business OS was not started: two outreach engines must not run at once." });
+    else app.onClose(startBusinessOs(app));
+  }
   for (const t of timers) t.unref();
   app.onClose(() => timers.forEach(clearInterval));
 }
