@@ -38,6 +38,17 @@ test("an npx server runs from its copy in ~/impex-tools: no registry download, t
   assert.equal(preferLocalInstall({ command: "npx.cmd", args: ["@playwright/mcp"] }, { home: h, node: "node" }).command, "node");
 });
 
+test("a scoped package with multiple bins uses its package-named entry point", () => {
+  const name = "@example/tool";
+  const h = home({ [name]: { bin: { helper: "helper.js", tool: "cli.js" } } });
+  const dir = path.join(h, "impex-tools", "node_modules", "@example", "tool");
+  fs.writeFileSync(path.join(dir, "helper.js"), "");
+  const cfg = { command: "npx", args: ["--yes", name, "--mode", "stdio"] };
+  const out = preferLocalInstall(cfg, { home: h, node: process.execPath });
+  assert.equal(out.command, process.execPath);
+  assert.deepEqual(out.args, [path.join(dir, "cli.js"), "--mode", "stdio"]);
+});
+
 test("without a usable local copy the configuration is used exactly as written", () => {
   const empty = home({});
   const cfg = { command: "npx", args: ["-y", "@playwright/mcp@latest"] };

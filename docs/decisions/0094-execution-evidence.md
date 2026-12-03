@@ -66,9 +66,9 @@ An independent review of the branch found five real defects. Each one now has a 
    - A tool that reaches many services names the one for each call with `Tool.serviceFor`. `fetch_url` uses the
      host, so one dead site never holds back the others.
    - After the pause, one trial call goes through and the rest wait. A stopped trial gives its slot back.
-3. **Settling.** A failure is settled only by the very same call, or by a later success of the same kind of
-   action on the same target (to, path, id, url and similar fields). A read never settles an action. An unknown
-   outcome is settled only by the identical call.
+3. **Settling.** A failure is settled only by a later success of the very same call, or by a later success of the
+   same kind of action on the same target (to, path, id, url and similar fields). A read never settles an action.
+   An unknown outcome is settled only by a later success of the identical call.
 4. **False "incomplete".**
    - Only changes to source files need a passing check. A README or an HTML page does not.
    - `write_code` and `edit_code` on the same path settle each other.
