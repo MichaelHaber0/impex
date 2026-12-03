@@ -113,8 +113,19 @@ export const AuditResultSchema = z.object({
 }).strict();
 export type AuditResult = z.infer<typeof AuditResultSchema>;
 
+// Keywords some structured-output implementations refuse in strict mode. The controller still enforces every one of
+// them locally with zod after the answer arrives, so dropping them from what the model sees loses nothing.
+const UNSUPPORTED = new Set(["$schema", "minLength", "maxLength", "minItems", "maxItems", "minimum", "maximum", "pattern", "format"]);
+
+function strip(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(strip);
+  if (!node || typeof node !== "object") return node;
+  return Object.fromEntries(Object.entries(node).filter(([k]) => !UNSUPPORTED.has(k)).map(([k, v]) => [k, k === "properties" ? Object.fromEntries(Object.entries(v as object).map(([pk, pv]) => [pk, strip(pv)])) : strip(v)]));
+}
+
+/** The JSON Schema sent with a model call (`codex exec --output-schema`, `claude --json-schema`). */
 export function jsonSchemaOf(schema: z.ZodType): Record<string, unknown> {
-  return z.toJSONSchema(schema, { target: "draft-7" }) as Record<string, unknown>;
+  return strip(z.toJSONSchema(schema, { target: "draft-7" })) as Record<string, unknown>;
 }
 
 /**
