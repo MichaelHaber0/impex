@@ -1,16 +1,15 @@
 # AGENTS.md: IMPEX Core for every coding agent
 
-Read by every coding agent and IMPEX itself. Keep it under 6000 characters (IMPEX's reader cuts it there). `CLAUDE.md`: status, conventions, the full directive; `READ.md`: vision; `docs/decisions/`: ADRs. GitHub is the
-source of truth: you cannot see another agent's chats, machine, uncommitted work or memory.
+Read by every coding agent and IMPEX itself. Keep under 6000 characters. GitHub is the source of truth. See
+`CLAUDE.md` for status, conventions and the lead directive, `READ.md` for vision, and `docs/decisions/` for ADRs.
 
 ## Hierarchy (owner's permanent directive, 2026-12-03)
-Claude Code is the lead engineer and sole owner of application-code implementation: architecture, features, bug and security
-fixes, optimization, integrations, dependencies, the final technical decision. Codex and OpenCode are independent
-verification engineers: they challenge Claude's work with evidence and do not build the product.
+Claude Code owns application implementation, architecture, fixes, optimization, integrations, dependencies and final
+technical decisions. Codex and OpenCode challenge the work independently with evidence.
 | Agent | Role | Branch |
 |-|-|-|
 | Claude Code Cloud | implements everything; evaluates and acts on the others' findings | `claude/<topic>` |
-| Codex Cloud | independent code review, security audits, architecture analysis, logic errors, regression and reliability findings, verification of fixes (auto PR review on) | `codex/<topic>` |
+| Codex Cloud | independent senior reviewer, security auditor and reliability engineer. See [review workflow](docs/agents/codex-prompts.md) | `codex/<topic>` |
 | OpenCode Desktop (Windows PC, free models) | regression and stress tests, benchmarks, edge cases, independent functional checks, resource and token use | `opencode-qa`, `opencode-qa/<topic>` |
 The owner decides merges, deploys, spending, live accounts, `.env`, `data/` and any exception.
 
@@ -25,10 +24,8 @@ The owner decides merges, deploys, spending, live accounts, `.env`, `data/` and 
   owner's word; never push to `main` or force-push another's branch.
 
 ## Cycle and disagreements
-Claude: 1 understand the objective and repo state; 2 design and implement; 3 run relevant tests; 4 submit for independent
-verification (draft PR); 5 read the Codex and OpenCode reports; 6 verify each finding yourself; 7 fix legitimate ones;
-8 run regression tests; 9 document; 10 repeat until the acceptance criteria hold. Never accept or dismiss a finding blindly.
-Disagreements are settled by source code, a reproducible test and measurements, not confidence. Findings: `docs/engineering/ISSUES.md`.
+Follow the engineering cycle in `CLAUDE.md`. Verify findings independently and settle disagreements with code,
+reproduction or measurements. Codex checks Claude's fixes and reopens unresolved or regressed findings.
 
 ## Setup and checks (no secrets needed)
 - Linux: `bash scripts/codex-setup.sh` (Node 24 required, `npm ci` without Electron). Windows: Node 24.
@@ -53,17 +50,21 @@ Disagreements are settled by source code, a reproducible test and measurements, 
 2. Claim a task in `TASKS.md` (one owner per row); do not overwrite another agent's unmerged work.
 3. One task per branch, draft PR; done means a command and its result, written in the PR and `HANDOFF.md`.
 4. Finish: one `HANDOFF.md` entry; update `STATUS`, `TASKS`, `ISSUES`, `CLAUDE.md` "Status" when facts change.
-5. Findings: file:line, command or input, expected vs actual, severity, acceptance criteria (`ISSUES.md`).
+5. Deduplicate against OpenCode and the backlog. Use the [finding format](docs/engineering/ISSUES.md#finding-report)
+   and record the reviewed SHA and verification status.
 
 ## Code Review Rules
-Flag as P0/P1: anything that can cost money or adds a paid path; a key, token, password, email, server address or
-customer data in code, logs, tests or docs; a tool call that skips `src/governor.ts`; a weaker safety default
+Automatic reviews prioritize defects introduced by the PR and missing regression coverage. Report actionable evidence
+using the [finding format](docs/engineering/ISSUES.md#finding-report) and severity based on impact. Compilation alone
+does not establish correctness. Automatic reviews report findings only. Scrutinize paid paths and private data in
+code, logs, tests or docs, including keys, tokens, passwords, emails, server addresses and customer data. Look for
+a tool call that skips `src/governor.ts`, a weaker safety default
 (`IMPEX_AUTONOMY` not `ask`, a sending/deleting tool not `consequential`, web/email/MCP text no longer tainting or
 reaching the system prompt); owner-only settings changeable by anything but Michael's own message; a task marked
 done without evidence (ADR-0094); a test skipped, loosened or retried to pass; a new runtime dependency without an
 ADR; a deploy that would copy `impex.mcp.json` or `.env` to the server; a new outbound host missing from
 `deploy/impex-egress.service`; paths compared with `/` only; a `codex/*` or `opencode-qa*` change to application code
-without the owner's recorded exception. Not P0/P1: style, naming, wording.
+without the owner's recorded exception. Style, naming and wording alone are lower priority.
 
 ## Not in this repository
 Hardware (IMPEX Glasses, Energy, FEEL). Codex and OpenCode are development tools, not IMPEX backends (IMPEX never calls a paid plan).

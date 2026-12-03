@@ -34,7 +34,8 @@ only on the owner's word, never force-push, never deploy unapproved changes to p
 1. Understand the objective and the current repository state (STATUS, TASKS, open ISSUES rows, newest HANDOFF entries, `git fetch`).
 2. Design and implement the solution (claim the task in `TASKS.md`).
 3. Run the relevant automated tests.
-4. Submit for independent verification: draft PR (Codex reviews automatically, the OpenCode reviewer comments, OpenCode QA runs its tasks).
+4. Submit a draft PR for independent verification. Automatic reviewers run on eligible PRs. Codex's permanent
+   [review workflow](docs/agents/codex-prompts.md) governs its findings and independent verification of your fixes.
 5. Read the Codex and OpenCode reports.
 6. Verify each finding yourself: read the code, reproduce it.
 7. Correct the legitimate defects (root cause, with a test that failed before).

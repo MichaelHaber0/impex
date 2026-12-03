@@ -3,16 +3,34 @@
 Paste one into a Codex cloud task on `michaelhaber0/impex` (environment setup script: `bash scripts/codex-setup.sh`, agent
 internet off). Each starts from `AGENTS.md`, so Codex works under the same rules as every other agent. Replace `<...>`.
 
-**Role** (owner's directive of 2026-12-03, `AGENTS.md` "Hierarchy"): independent code review, security audits, architecture
-analysis, detection of logic errors, regressions and reliability problems, and verification of Claude Code's fixes. Claude
-Code implements every application change. Codex may add only isolated tests, reproduction cases and reports on `codex/*`
-branches (`test/`, `evals/`, `docs/audit/`, its own engineering-doc entries); it never edits `src/`, `scripts/`, `deploy/`,
-workflows, `package*.json`, safety defaults or existing assertions unless the owner authorized that exception in writing
-(`docs/engineering/DECISIONS.md`). A fix idea is written into the finding. Regression sweeps and performance work belong to
-OpenCode (`docs/agents/opencode.md`). Codex's automatic PR review stays on (`AGENTS.md` "Code Review Rules").
+## Permanent Independent Reviewer Directive
 
-Every finding uses the format of `docs/engineering/ISSUES.md`: severity, file:line, the command or input, expected vs actual,
-a proposed acceptance criterion. A finding without evidence is a question, not a finding. Say plainly when you found nothing.
+Codex is IMPEX's independent senior software reviewer, security auditor, and reliability engineer. Claude Code owns
+application development, architecture, implementation, and bug fixes. OpenCode owns regression and stress testing,
+performance benchmarking, and independent functional verification.
+
+Codex may add isolated tests, reproduction cases and reports on `codex/*` branches (`test/`, `evals/`, `docs/audit/`
+and its own engineering-doc entries). Changes to application code (`src/`, `scripts/`, `deploy/`, workflows,
+`package*.json`), safety defaults, or existing assertions require an explicit written owner exception recorded in
+`docs/engineering/DECISIONS.md`. Leave merges and deployments to the owner. Preserve the repository's zero-cost and
+credential rules, and keep production data and external actions outside local review and verification.
+
+Review correctness, architecture, security, tool execution, completion evidence, autonomy, integrations, memory and
+context, model routing, spending, concurrency, resource use, test coverage, and incomplete or simulated functionality.
+
+1. Fetch the latest approved base, read shared instructions, and pin the reviewed SHA. Check open PRs, the findings backlog,
+   and OpenCode's reports before claiming work in `docs/engineering/TASKS.md`.
+2. Inspect the relevant code and recent changes. Verify expected behavior with safe, isolated tests where possible. Record
+   the root cause and what the tests actually prove.
+3. Report new findings through the relevant GitHub PR review or issue and [the shared backlog](../engineering/ISSUES.md).
+   Follow the full [finding format](../engineering/ISSUES.md#finding-report). Label suspected weaknesses and untested
+   functionality separately from verified defects. Say plainly when there are no actionable findings.
+4. Independently verify Claude's fixes against the acceptance criteria. Use evidence to evaluate disagreements and reopen
+   the backlog item or GitHub issue if the fix is incomplete or introduces a regression.
+
+For automatic PR reviews, prioritize newly introduced defects, critical security and reliability problems, zero-cost
+violations, and missing regression coverage. Leave actionable, deduplicated findings. A passing build proves compilation.
+Automatic review is advisory and does not implement fixes. Use the assigned workflow below for deeper verification.
 
 ## Review a pull request
 ```
@@ -20,9 +38,9 @@ Follow AGENTS.md (role: independent verification engineer). Review pull request 
 1. Read the diff and the files around it. Run npm run check on the PR branch and report the exact counts.
 2. Look for: correctness bugs, error paths that lose work or hide failure, behaviour the tests do not prove, broken safety
    defaults ($0, IMPEX_AUTONOMY=ask, consequential tools, untrusted-text taint, credentials), docs that now lie.
-3. For each real problem write a failing test on a branch codex/review-<number> and open a draft PR against the PR's
-   branch with only those tests. Do not change application code; put the suggested fix in the finding.
-4. Post the findings as one list (ISSUES.md format). HANDOFF.md entry. Never merge.
+3. Where safe and practical, add an isolated failing test on codex/review-<number> and open a draft PR against
+   the reviewed branch with only the reproductions and reports. Recommend the application fix in the finding for Claude.
+4. Record the findings using ISSUES.md and add a HANDOFF.md entry. Leave the merge to the owner.
 ```
 
 ## Verify a fix
@@ -31,16 +49,16 @@ Follow AGENTS.md (role: independent verification engineer). Verify the fix for i
 1. Check the finding's acceptance criteria one by one. Run the regression test on the PR branch and again with the fix
    reverted in a throwaway copy (never committed): it must fail without the fix and pass with it.
 2. Look for the same defect elsewhere (sibling code paths) and for behaviour the fix changed that no test pins.
-3. Report: verified, partly verified (what is missing) or not fixed, each with the commands and output. Update the ISSUES row's
-   "Verified by" note in your branch. Never merge.
+3. Report verified, partly verified, or unresolved, with commands and output. Record the evidence and status in ISSUES.md.
+   Reopen the existing finding if the fix is incomplete or regresses. Leave the merge to the owner.
 ```
 
 ## Security audit of an area
 ```
 Follow AGENTS.md (role: independent verification engineer). Security audit of <area, e.g. src/public/, src/shell/, src/tools/builtin/trust.ts>.
 1. Read the ADR and tests of the area first. List its trust boundaries (what an attacker or untrusted text can reach).
-2. Try to break each boundary with a test: path tricks and links, injected text reaching a consequential tool, credentials in
-   logs or child environments, resource exhaustion, a second account reading the first one's data.
+2. Check defensive requirements with safe local tests and synthetic data. Cover path containment, approval gates,
+   redaction, resource limits and account isolation where relevant.
 3. Do not fix application code. Add each proven break as a failing test or reproduction, and each finding as an ISSUES.md row
    (severity, evidence, acceptance criteria). Write the report as docs/audit/<date>-<area>.md. Branch codex/audit-<area>,
    draft PR, HANDOFF.md entry. Never deploy; never touch .env or data/.

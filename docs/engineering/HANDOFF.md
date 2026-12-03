@@ -16,6 +16,14 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-03: Permanent Independent Reviewer Directive (Codex, branch codex/independent-reviewer-directive)
+- Changed: `AGENTS.md` and the existing reviewer prompts, lead directive, and engineering backlog guidance.
+  Codex reports and verifies, Claude implements, and OpenCode handles independent QA.
+- Verified: `npm run check` on Node 24 in Codex Cloud (base `8c0ddf0`). 1648 passed, 0 failed, 8 skipped.
+  All five offline evaluations passed. Reliability 39/39 and playbooks 9/9. Reviewer links resolve.
+- Not verified: the live automatic reviewer applying the new instructions. The runner lacks the required Landlock support.
+- Open: owner review and merge of the documentation draft.
+
 ## 2026-12-03: Fixed the flaky sign-in limit test at its root (Claude Code, branch claude/project-thread-9smnjt, PR see ISSUES E-36)
 - Changed: `src/public/accounts.ts` (sliding buckets live one window longer; `charge` takes `sliding`), `src/public/platform-api.ts` (wrong-password counters
   are sliding), `src/public/server.ts` (`now` option, one clock for clean-up and everything else), tests in `public-platform-api.test.ts` (2 new, daily-allowance test

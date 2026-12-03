@@ -4,6 +4,27 @@ Every verified finding from Codex, OpenCode, a review, an audit or Claude Code's
 closed. Owner's directive (2026-12-03): Claude Code implements every fix; Codex and OpenCode find, reproduce and verify.
 Older bug lists: `docs/BUGS-2026-12-01.md`, `docs/FOLLOW-UPS-2026-12-02.md`, `docs/audit/`.
 
+## Finding report
+
+Use the same ID in GitHub and this backlog. Put the full report in the PR review, GitHub issue, or an existing audit
+report, and link it from the row. Make it reproducible from the repository and the report alone.
+
+- **ID and severity** — the next available `E-nn` and one severity from P0 through P3, based on demonstrated impact.
+- **Reviewed revision and location** — full commit SHA and exact repository path and line.
+- **Technical description and root cause** — what is wrong and why. Mark an unproven cause as a hypothesis.
+- **Evidence and reproduction** — setup, exact command or input, expected and actual results, and supporting output.
+  Use isolated fixtures where possible and name any mocks or environment limits.
+- **Impact** — who or what is affected and under which conditions.
+- **Recommended solution** — what Claude should change.
+- **Regression test requirements** — the case that should fail before the fix and pass after it.
+- **Acceptance criteria** — observable conditions that establish resolution.
+- **Verification status** — verified defect, suspected weakness, or untested functionality. For a fix, record the tested
+  revision, commands, results, and any remaining limits.
+
+Check existing issues, reviews, and OpenCode findings before creating an ID. Link or extend the existing report when
+it covers the same defect. Record suspected weaknesses and untested behavior as investigation tasks until there is
+evidence for a backlog finding. Reopen an incomplete fix or recurrence under the existing ID and record the new evidence.
+
 ## Row format (all columns required)
 | Column | Meaning |
 |-|-|

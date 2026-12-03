@@ -39,6 +39,7 @@ Live benchmarks (real models, real accounts) are the owner's: OpenCode never nee
 ## Codex verification queue (Codex reviews, audits and verifies; it does not implement)
 | Task | Owner | Status | Notes |
 |-|-|-|-|
+| Install the owner's Permanent Independent Reviewer Directive | Codex | review | `codex/independent-reviewer-directive`. Documentation only. `npm run check` passed in Codex Cloud |
 | Verify the PR #21 go-ahead fixes (E-23, E-24) on main | Codex | todo | each finding's input must have a test that failed before |
 | Recovery checks: goals, scheduler, Telegram standby, vault sync after a kill mid-write | Codex | todo | writes failing scenarios and ISSUES rows; prompt "Error recovery" in `docs/agents/codex-prompts.md` |
 | Verify each merged fix of an ISSUES row (E-01, E-02 first) | Codex | todo | prompt "Verify a fix"; the row moves to `verified` only with its output |
