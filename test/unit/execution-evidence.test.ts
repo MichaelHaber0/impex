@@ -120,6 +120,15 @@ test("unsettled actions: failed, refused and unknown, unless a later success set
   assert.equal(evidenceNote(taskEvidence([step({ tool: "send", ok: true })])), "");
 });
 
+test("an earlier identical success does not settle a later failed action", () => {
+  const successful = step({ tool: "add_sample", input: { name: "blue" } });
+  const failed = { ...successful, ok: false, output: "Tool add_sample failed: capacity exceeded" };
+  assert.deepEqual(unsettledActions([successful, failed]), [
+    { tool: "add_sample", state: "failed", detail: "capacity exceeded" },
+  ]);
+  assert.deepEqual(unsettledActions([failed, successful]), []);
+});
+
 test("code that changed is not done until a check passed after the last change", () => {
   const edit = step({ tool: "edit_code", risk: "reversible", input: { path: "src/a.ts" } });
   const passed = step({ tool: "run_checks", risk: "read_only", output: "PASSED: node --test" });
