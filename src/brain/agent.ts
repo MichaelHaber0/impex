@@ -12,7 +12,7 @@ import type { ChatMessage, ImagePart, ModelResponse, ProviderId, StopReason, Tok
 import type { Logger } from "../shared/logger.ts";
 import { isPlainObject, type Risk, type ToolGroup, type ToolRegistry, type ToolResult } from "../tools/registry.ts";
 import { OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, planFromObjective, type Plan } from "./plan.ts";
-import { checkCompletion, contradictsCalculator, describeOpen, isAck, missingActionEvidence, nudgeText, unsupportedCitations } from "./verifier.ts";
+import { checkCompletion, contradictsCalculator, describeOpen, isAck, fetchedBefore, missingActionEvidence, nudgeText, unsupportedCitations } from "./verifier.ts";
 import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, deepCodeGate, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFIED, uiGate } from "./code-modes.ts";
 import { lastTaskStart } from "./compact.ts";
 import { createFailureMemory, HARD_LIMIT, REPEAT_LIMIT } from "./failures.ts";
@@ -495,7 +495,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
     opts.logger.info("task_steered", { taskId: record.id, messages: got.length });
     return true;
   };
-  const sources = new Set<string>();
+  const sources = new Set<string>(fetchedBefore(continuedTask)); // pages this task read before it was continued
   const sourceExcerpts = new Map<string, string>();
   const artifacts = new Map<string, string>();
   let researched = false;
@@ -1001,6 +1001,9 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
           const url = new URL(step.source.url);
           url.hash = "";
           sources.add(url.href);
+          // The page was read through whatever it redirected to; the address that was asked for is as much a source.
+          const asked = valid.ok && isPlainObject(valid.input) ? valid.input.url : undefined;
+          if (typeof asked === "string") sources.add(asked);
           sourceExcerpts.set(url.href, JSON.stringify({ ...step.source, excerpt: result.text.slice(0, 2400) }));
         }
         if (step.ok && !priorAttempt) okSteps += 1;

@@ -4,6 +4,7 @@
 // a web page planted in a step title is repeated in a turn that speaks for IMPEX.
 import { OPEN_STATUSES, type Plan } from "./plan.ts";
 import type { StepRecord } from "./agent.ts";
+import type { ChatMessage } from "../models/types.ts";
 
 export type Completion = { ok: true } | { ok: false; open: number[] };
 
@@ -76,13 +77,70 @@ export function contradictsCalculator(answer: string, steps: readonly StepRecord
   return Number(actual.replaceAll(",", "")) !== Number(expected.replaceAll(",", ""));
 }
 
+/**
+ * The form in which a URL is compared with the pages a task fetched: no fragment, and no trailing slash on a path
+ * (a site that serves `/guide/` and `/guide` is one page to a reader). Scheme, host, port, path and query otherwise
+ * stay exact, so a different page is still a different citation.
+ */
+export function citationKey(href: string): string | undefined {
+  try {
+    const url = new URL(href);
+    url.hash = "";
+    if (url.pathname.length > 1) url.pathname = url.pathname.replace(/\/+$/, "") || "/";
+    return url.href;
+  } catch { return undefined; }
+}
+
+const TRAILING = /[.,;:!?'"*_`~\u2026\u2019\u201d\u00bb)\]}>]$/;
+
+/** What a URL in prose may have meant: the text as matched, then with each trailing mark of the sentence around it removed. */
+function citedForms(raw: string): string[] {
+  const forms = [raw];
+  let text = raw;
+  while (TRAILING.test(text)) {
+    text = text.slice(0, -1);
+    if (text) forms.push(text);
+  }
+  return forms;
+}
+
+/**
+ * True when the answer cites a URL that no fetch in this task retrieved. Answers wrap URLs in markdown, brackets and
+ * punctuation, and Wikipedia-style URLs contain parentheses, so every plausible reading of a match is tried; a URL
+ * that none of whose readings was fetched is still unsupported (a made-up citation).
+ */
 export function unsupportedCitations(answer: string, urls: ReadonlySet<string>): boolean {
-  for (const match of answer.matchAll(/https?:\/\/[^\s<>"`\])]+/gi)) {
-    try {
-      const normalized = new URL(match[0].replace(/[.,;!?]+$/, ""));
-      normalized.hash = "";
-      if (!urls.has(normalized.href)) return true;
-    } catch { return true; }
+  const fetched = new Set([...urls].map((href) => citationKey(href) ?? href));
+  for (const match of answer.matchAll(/https?:\/\/[^\s<>"`]+/gi)) {
+    // `[https://a](https://b)` is two citations in one run of characters.
+    for (const piece of match[0].split("](")) {
+      const keys = citedForms(piece).map(citationKey).filter((key): key is string => key !== undefined);
+      if (!keys.some((key) => fetched.has(key))) return true; // also when nothing reads as a URL at all
+    }
   }
   return false;
+}
+
+/**
+ * The pages an earlier part of the same task fetched (a task continued with "continue"). The tool's own receipt line
+ * ("Source URL: ...") is what counts, and only its last occurrence, since a page's text comes before the receipt and
+ * cannot add to it. The URL that was asked for counts too: a page that redirected was still read.
+ */
+export function fetchedBefore(messages: readonly ChatMessage[]): string[] {
+  const found: string[] = [];
+  for (const message of messages) {
+    for (const call of message.toolCalls ?? []) {
+      if (call.name !== "fetch_url") continue;
+      const result = messages.find((m) => m.role === "tool" && m.toolCallId === call.id);
+      if (!result || result.isError) continue;
+      const at = result.text.lastIndexOf("\n\nSource URL: ");
+      if (at < 0) continue;
+      const landed = /^Source URL: (\S+)\nRetrieved: /.exec(result.text.slice(at + 2))?.[1];
+      if (!landed) continue;
+      found.push(landed);
+      const asked = (call.input as { url?: unknown } | undefined)?.url;
+      if (typeof asked === "string") found.push(asked);
+    }
+  }
+  return found;
 }

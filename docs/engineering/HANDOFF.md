@@ -1,14 +1,15 @@
 # Agent hand-off log
 
-Shared notes between the coding agents that work on IMPEX (Codex, Claude Code, IMPEX itself). Newest first.
+Shared notes between the coding agents that work on IMPEX (Claude Code, Codex, OpenCode, IMPEX itself). Newest first.
+(Moved here from `docs/agents/HANDOFF.md` on 2026-12-03; older entries mention the old path.)
 Read the top entries before starting; add one entry when you finish a task. Keep each entry under 12 lines.
 Facts only: what changed, how it was checked, what is open. Never put keys, emails, customer data or server
-addresses here. Long-lived decisions go in an ADR (`docs/decisions/`), not here.
+addresses here. Long-lived decisions go in an ADR (`docs/decisions/`), not here; what is open goes in `ISSUES.md` / `TASKS.md`.
 
 Format:
 
 ```
-## YYYY-MM-DD: <task in a few words> (<agent>, branch <name>, PR #<n or none>)
+## YYYY-MM-DD: <task in a few words> (<Claude Code | Codex | OpenCode>, branch <name>, PR #<n or none>)
 - Changed: <files or areas>
 - Verified: <commands run and their result, e.g. npm run check: 1480 pass, 0 fail>
 - Not verified / assumed: <anything not checked>
@@ -27,6 +28,30 @@ Format:
   allowed. Before deploy, the owner's PC and server `.env` must set it explicitly (this PR edits no `.env`).
 - Open: owner decides on merge and deploy.
 
+
+## 2026-12-03: Three-agent coordination docs (Claude Code, branch claude/project-thread-hhq8d5)
+- Changed: docs only. `AGENTS.md` rewritten to 5466 characters (under the 6000 cut): team table, coordination protocol, privacy
+  rule for free hosted models; Code Review Rules unchanged. New `docs/engineering/{STATUS,TASKS,ISSUES,DECISIONS}.md`; this log
+  moved from `docs/agents/HANDOFF.md` (git rename, no copy left); `docs/agents/codex-prompts.md` now the reliability role;
+  new `docs/agents/opencode.md` (privacy, unverified model table, first task Q1, other prompts); `CLAUDE.md` points here.
+- Verified: `npm run check` on Node 24, Linux as root, before and after the doc edits: 1544 tests, 1537 pass, 0 fail, 7 skipped;
+  reliability 31/31, playbooks 8/8. ISSUES rows E-01, E-03, E-04, E-06, E-07, E-08, E-09, E-13 were checked in the code.
+- Not verified / assumed: OpenCode's models (names from the owner; limits, terms and quality unchecked); that the `opencode-qa`
+  branch exists (not created here); deploy state in STATUS comes from project notes, not from the servers.
+- Open: PR #20 merged while this was open and its entry followed the rename after a conflict fix; PR #21 will do the same:
+  if it conflicts, put its entry at the top of the new file. OpenCode runs Q1 first. Owner: close PR #9, decide E-09.
+
+
+## 2026-12-03: Durable background goals, ADR-0104 (Claude Code, branch claude/project-thread-0d3git, PR pending)
+- Changed: `src/goals/store.ts` (`running`/`cutOff`/`interrupted`, `recoverRunning`, flushed save + `goals.json.bak`),
+  `src/goals/worker.ts` (carry-on as a continuation, crash-loop stop, 90-min watchdog, growing waits, passing vs lasting
+  faults, done needs evidence), `HandleOptions.resume` in `src/orchestrator.ts`, `runWithin` in `src/tools/registry.ts`
+  (a call ends when its task is stopped), `splitResumable` keeps goal sessions out of the restart report.
+- Verified: `npm run check` (Node 24, Linux): 1555 tests, 0 fail, 7 skipped; reliability 33/33. The three new
+  kill-and-resume scenarios (real child process killed inside a goal's tool) fail on `main`: 2 payments, a false
+  "done", 4 crashes in a loop. New unit tests: `test/unit/goals-durable.test.ts` (13).
+- Not verified: on the PC or the server (not deployed); a real out-of-memory kill (simulated with `process.exit`).
+- Open: deploy with the next combined deploy.
 ## 2026-12-03: Security audit follow-up: fence egress, Chrome without keys (Claude Code, branch claude/project-thread-9flxk2)
 - Changed: `IMPEX_FENCE_PROXY` (fence.ts, fence.py): shells and scripts leave only through the fence's own proxy or
   none; connectors and browsers keep IMPEX's (`egress: "service"`). Units `deploy/impex-egress-fence.*`,
@@ -141,3 +166,13 @@ Format:
 - Open: owner creates the Codex environment for `michaelhaber0/impex` with setup script `bash scripts/codex-setup.sh`.
 - State before this: everything up to ADR-0100 merged to `main` (PR #10); Saunders Business OS stays in dry
   run (nothing sent) until the owner says go live; public AI stays off until a provider's terms are reviewed.
+
+## 2026-12-03: Verifier no longer rejects fetched URLs (Claude Code, branch claude/project-thread-9n6aat)
+- Reported on the server: after `fetch_url` succeeded the answer was refused with "cites a URL without a successful
+  source fetch". Not the egress proxy. Four causes in `src/brain/verifier.ts` / `agent.ts` (see ADR-0094 addendum):
+  redirected pages were only known by their final address; continued tasks forgot earlier fetches; markdown and
+  punctuation around a URL (`**…**`, `_`, `:`, parentheses) changed the address read; a trailing slash differed.
+- Changed: `citationKey`, `fetchedBefore`, `unsupportedCitations` (verifier.ts); sources seeded and the asked-for
+  address added (agent.ts). Made-up citations are still refused (tests prove both directions).
+- Tests: `test/unit/verifier-citations.test.ts`, two in `agent.test.ts`; `eval:reliability` 33 of 33.
+- Not verified: against the live server (no deploy from this thread).

@@ -568,6 +568,42 @@ test("an invented citation is blocked and a separate review sees only fetched ev
   assert.match(anthropic.calls[3]!.messages[0]!.text, /effective date will be announced/);
 });
 
+test("citing the URL that was fetched is supported when the page redirected elsewhere", async () => {
+  const asked = "http://standards.example/notice";
+  const landed = "https://www.standards.example/notices/2026/";
+  const { opts, anthropic } = setup({ anthropic: [
+    { reply: "", stopReason: "tool_use", toolCalls: [call("source", "fetch_url", { url: asked })] },
+    { reply: `The notice at ${asked} says the rule changed.` },
+  ] }, {
+    tools: createToolRegistry([fetchUrl]),
+    fetch: async (url) => String(url) === asked
+      ? new Response(null, { status: 301, headers: { location: landed } })
+      : new Response("The rule changed."),
+  });
+  const result = await runTask(opts, [], "Summarise the notice at " + asked);
+  assert.equal(result.record.steps[0]?.source?.url, landed);
+  assert.equal(result.text, `The notice at ${asked} says the rule changed.`);
+  assert.equal(anthropic.calls.length, 2, "no repair round was needed");
+});
+
+test("a URL fetched in the task being continued still supports a citation after a new search", async () => {
+  const fixture = "https://standards.example/notice";
+  const search: Tool<{ q: string }> = { ...lookup, name: "web_search", run: async ({ q }) => `leads for ${q}` };
+  const { opts, anthropic } = setup({ anthropic: [
+    { reply: "", stopReason: "tool_use", toolCalls: [call("source", "fetch_url", { url: fixture })] },
+    { reply: "The notice says the rule changed." },
+    { reply: "", stopReason: "tool_use", toolCalls: [call("again", "web_search", { q: "rule change" })] },
+    { reply: `As the notice (${fixture}) says, the rule changed.` },
+  ] }, {
+    tools: createToolRegistry([fetchUrl, search]),
+    fetch: async () => new Response("The rule changed."),
+  });
+  const first = await runTask(opts, [], "Read the rule change notice");
+  const second = await runTask({ ...opts, continues: true }, first.messages, "Continue, look for more and cite the notice");
+  assert.equal(second.text, `As the notice (${fixture}) says, the rule changed.`);
+  assert.equal(anthropic.calls.length, 4, "no repair round was needed");
+});
+
 test("a failed independent review withholds a contradicted answer", async () => {
   const { opts } = setup({ anthropic: [
     { reply: "", stopReason: "tool_use", toolCalls: [call("one", "fetch_url", { url: "https://board.example/notice" }), call("two", "fetch_url", { url: "https://registry.example/notice" })] },
