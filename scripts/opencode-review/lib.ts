@@ -217,6 +217,13 @@ export function reviewRulesFrom(agentsMd: string, max = 1800): string {
 
 // ---------------------------------------------------------------------------------------------- OpenCode config
 
+// What can and cannot be limited (checked against OpenCode 1.19.6, `tool/grep.ts`, `tool/glob.ts`, `tool/read.ts`, and
+// https://opencode.ai/docs/permissions/): `read` is matched against the file's path, but `grep` and `glob` are matched against
+// the *pattern the model searches for*, never the path (the docs: "grep: Requested regular expression, not the search path").
+// So `grep: allow` cannot be told to skip `.git/`, `.env` or `data/`, and `READ_DENY` does not bind it. The only boundary
+// grep does honour is `external_directory`. The reviewer is therefore kept safe by what is *in* the workspace
+// (`workspaceProblem` below, and the workflow step that moves the checkout's git directory and its token out of it), not by
+// a path rule that does not exist.
 const READ_DENY = [".git/*", "*/.git/*", ".env", ".env.*", "*/.env", "*/.env.*", "*.key", "*.pem", "*model-keys.json", "data/*", "*/data/*"];
 
 /** What the reviewing agent may do: read, search, list. Nothing else. Passed as OPENCODE_CONFIG_CONTENT (it outranks project config). */
@@ -259,6 +266,41 @@ export function buildConfig(provider: ReviewProvider, opts: { steps?: number; re
       [provider.opencodeId]: { options: { timeout: opts.requestTimeoutMs ?? 240_000, chunkTimeout: 60_000 } },
     },
   });
+}
+
+// ---------------------------------------------------------------------------------------------- the workspace the model searches
+
+/** What the checkout left at `.git` in the working folder (the model's `grep` and `glob` cannot be told to skip it). */
+export interface GitEntry { kind: "none" | "file" | "dir"; /** Content of `.git/config` when `.git` is a directory. */ config?: string }
+
+/**
+ * Why this workspace is not safe to hand to a model that can `grep`, or undefined when it is. `actions/checkout@v5` stores the
+ * job token in `.git/config` (`http.https://github.com/.extraheader`), and `grep` can print it; `read` denies `.git/*`, `grep`
+ * has no path rule. Safe: no `.git` at all, or `.git` as a one-line file that points to a git directory outside the folder
+ * (the workflow's "move the git directory" step), so the credential is not under the folder the tools search.
+ */
+export function workspaceProblem(git: GitEntry): string | undefined {
+  if (git.kind !== "dir") return undefined;
+  if (git.config === undefined || /extraheader|AUTHORIZATION\s*:/i.test(git.config)) {
+    return "the checkout's git directory, which holds the job token in .git/config, is inside the folder the model can search (grep cannot be limited by path). The workflow must move it out first (step 'Move the git directory out of the workspace').";
+  }
+  return undefined;
+}
+
+// ---------------------------------------------------------------------------------------------- the action's own context
+
+/**
+ * `opencode github run` (1.19.6, `github.handler.ts` `buildPromptDataForPR`) appends, to the prompt we send, the pull request's
+ * title, FULL description, every comment, every review and its inline comments, and one line per changed file. We cannot
+ * shorten that, so the diff is cut to leave room for it. Estimated by the characters of what it prints plus its fixed text.
+ */
+export const ACTION_CONTEXT_FIXED = 1100;
+/** Smallest diff worth sending: below this the review would cover almost nothing. */
+export const MIN_DIFF_ROOM = 3000;
+
+export function actionContextChars(i: { title: string; body?: string | null; comments: readonly string[]; reviews: readonly string[]; files: number }): number {
+  const sum = (xs: readonly string[], each: number) => xs.reduce((n, x) => n + x.length + each, 0);
+  return ACTION_CONTEXT_FIXED + i.title.length + (i.body?.length ?? 0) + sum(i.comments, 70) + sum(i.reviews, 90) + i.files * 90;
 }
 
 // ---------------------------------------------------------------------------------------------- leaks

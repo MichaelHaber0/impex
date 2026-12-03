@@ -46,6 +46,8 @@ interface Options {
 
 export function publicServer(o: Options) {
   const { accounts, assistant } = o;
+  // Every limit in this file guards against guessing or abuse: count the last window, not a calendar window.
+  const rate = (limits: readonly { key: string; max: number; window: number }[], now: number) => accounts.take(limits.map((l) => ({ ...l, sliding: true })), now);
   const log = o.log ?? (() => {});
   const origin = new URL(o.origin).origin;
   const installer = o.installer ? readFileSync(o.installer) : undefined;
@@ -154,7 +156,7 @@ export function publicServer(o: Options) {
         const payload = json(bytes);
         o.whatsapp.observeStatus?.(payload);
         for (const { id, sender, text, receivedAt } of o.whatsapp.messages(payload, now)) {
-          const allowed = accounts.take([
+          const allowed = rate([
             { key: `inbound:${accounts.blind(sender)}`, max: 30, window: 60_000 },
             { key: "inbound:global", max: 120, window: 60_000 },
           ], now);
@@ -174,7 +176,7 @@ export function publicServer(o: Options) {
         if (!signupReady) throw new HttpError(503, unavailable);
         const { email, phone } = await input(req, parsedSignup);
         const now = Date.now();
-        if (!accounts.take([
+        if (!rate([
           { key: `signup:source:${accounts.blind(source)}`, max: 20, window: 600_000 },
           { key: `signup:phone:${accounts.blind(phone)}`, max: 5, window: CHALLENGE_TTL },
           { key: `signup:email:${accounts.blind(email)}`, max: 5, window: CHALLENGE_TTL },
@@ -195,7 +197,7 @@ export function publicServer(o: Options) {
         if (!signupReady) throw new HttpError(503, unavailable);
         const { code } = await input(req, parsedCode);
         const now = Date.now();
-        if (!accounts.take([{ key: `verify:source:${accounts.blind(source)}`, max: 60, window: CHALLENGE_TTL }], now)) {
+        if (!rate([{ key: `verify:source:${accounts.blind(source)}`, max: 60, window: CHALLENGE_TTL }], now)) {
           throw new HttpError(429, "Too many verification attempts. Try again in 10 minutes.");
         }
         const browser = sessionToken(req, SIGNUP_COOKIE);
@@ -208,7 +210,7 @@ export function publicServer(o: Options) {
       if (path === "/api/activate") {
         await input(req, emptyInput);
         const now = Date.now();
-        if (!accounts.take([{ key: `activate:source:${accounts.blind(source)}`, max: 60, window: 60_000 }], now)) {
+        if (!rate([{ key: `activate:source:${accounts.blind(source)}`, max: 60, window: 60_000 }], now)) {
           throw new HttpError(429, "Too many activation checks. Try again in a minute.");
         }
         const browser = sessionToken(req, SIGNUP_COOKIE);
@@ -237,7 +239,7 @@ export function publicServer(o: Options) {
         return send(res, 200, { ok: true });
       }
       if (path === "/api/chat" || path === "/api/mode") {
-        if (!accounts.take([{ key: `request:${account.id}`, max: 40, window: 60_000 }], Date.now())) throw new HttpError(429, "Too many requests. Try again in a minute.");
+        if (!rate([{ key: `request:${account.id}`, max: 40, window: 60_000 }], Date.now())) throw new HttpError(429, "Too many requests. Try again in a minute.");
         const { text, requestId } = path === "/api/chat" ? await input(req, parsedChat) : { text: `/mode ${(await input(req, parsedMode)).mode}`, requestId: undefined };
         if (accounts.signedIn(token!, Date.now())?.id !== account.id) throw new HttpError(401, "Sign in to your IMPEX account.");
         const reply = await assistant.message(account.id, text, requestId);

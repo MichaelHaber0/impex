@@ -7,14 +7,15 @@ Last updated 2026-12-03 against `main` a836902 . Update it whenever one of these
 ## Team
 | Agent | Role | Where it runs | Branch |
 |-|-|-|-|
-| Claude Code Cloud | Lead engineer: architecture, features, integrations, ADRs, integrating the others' work | cloud | `claude/<topic>` |
-| Codex Cloud | Reliability engineer: debugging, bug fixes, security audits, error recovery, backend reliability; automatic PR review is on | cloud (Linux, no internet) | `codex/<topic>` |
-| OpenCode Desktop | QA and performance: audits, tests, stress, benchmarks, edge cases, verifying the others' claims | owner's Windows PC, free hosted models | `opencode-qa` (and `opencode-qa/<topic>`) |
+| Claude Code Cloud | Lead engineer, sole owner of application-code implementation: architecture, features, bug and security fixes, optimization, integrations, ADRs, final technical decisions; evaluates and acts on the others' findings | cloud | `claude/<topic>` |
+| Codex Cloud | Independent verification: code review, security audits, architecture analysis, logic errors, regression and reliability findings, verification of fixes; automatic PR review is on; tests, reproductions and reports only | cloud (Linux, no internet) | `codex/<topic>` |
+| OpenCode Desktop | Independent verification: regression, stress and performance tests, benchmarks, edge cases, functional checks, resource and token analysis; tests, reproductions, benchmarks and reports only | owner's Windows PC, free hosted models | `opencode-qa` (and `opencode-qa/<topic>`) |
 | Owner (Michael) | merges, deploys, spending, live accounts, `.env`, `data/` | | |
 
-Covered before this setup: architecture and features (Claude), regression sweeps and review (Codex, role "tester" until
-2026-12-03). New: OpenCode for QA and performance and for everything that needs Windows; Codex moves from tester to reliability
-(it keeps reviewing PRs). Not covered by anyone: live-provider checks and anything needing real keys or accounts (owner only).
+Structure since 2026-12-03 (owner's Permanent Lead Engineer Directive, `CLAUDE.md`, `AGENTS.md`): one implementation owner,
+two independent verifiers. It replaced the earlier split where Codex was tester and then reliability engineer who fixed bugs.
+Neither verifier changes application code without the owner's written exception (none granted so far; see `DECISIONS.md`).
+Not covered by anyone: live-provider checks and anything needing real keys or accounts (owner only).
 
 ## Build and checks (verified 2026-12-03, Node 24.23, Linux as root, `main` a836902 merged into this branch)
 - `npm run check`: 1548 tests, 1541 pass, 0 fail, 0 cancelled, 7 skipped (about 2 min); engineering, sales, business evaluations pass;
@@ -36,7 +37,6 @@ PR #20 (fence egress proxy, Chrome without keys: ISSUES E-01, E-02) merged 2026-
 ## Open pull requests (2026-12-03)
 | PR | What | State |
 |-|-|-|
-| #21 | Standing go-aheads for business playbooks (ADR-0103) | draft, needs merge word |
 | #9 | `codex/cloud-migration`: 12k-line archive from an early Codex run | **do not merge**; close when the owner agrees |
 
 Other threads in flight (no PR yet when this was written): goals durability, onboarding, security.

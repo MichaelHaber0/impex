@@ -125,8 +125,9 @@ export function platformApi(o: PlatformOptions) {
     accounts.remember(deviceKey(email, device), now() + DEVICE_TTL);
     return cookie(device, DEVICE_TTL / 1000, DEVICE_COOKIE);
   };
+  // Every limit here guards against guessing or abuse, so it counts the last window (sliding), not a calendar window.
   const limit = (limits: { key: string; max: number; window: number }[], message: string) => {
-    if (!accounts.take(limits, now())) throw new HttpError(429, message);
+    if (!accounts.take(limits.map((l) => ({ ...l, sliding: true })), now())) throw new HttpError(429, message);
   };
   const quota = <T>(work: () => T): T => {
     try { return work(); } catch (e) {
@@ -272,7 +273,7 @@ export function platformApi(o: PlatformOptions) {
       const mine = `loginfail:${accounts.blind(b.email)}:${accounts.blind(source)}`, all = `loginfail:${accounts.blind(b.email)}`;
       const device = sessionToken(req, DEVICE_COOKIE);
       const known = Boolean(device) && accounts.remembered(deviceKey(b.email, device!), now());
-      if (accounts.used(mine, 900_000, now()) >= 10 || (!known && accounts.used(all, 3_600_000, now()) >= 100)) throw new HttpError(429, "Too many wrong passwords. Wait 15 minutes and try again.");
+      if (accounts.used(mine, 900_000, now(), true) >= 10 || (!known && accounts.used(all, 3_600_000, now(), true) >= 100)) throw new HttpError(429, "Too many wrong passwords. Wait 15 minutes and try again.");
       limit([{ key: `login:source:${accounts.blind(source)}`, max: 30, window: 900_000 }], "Too many sign-in attempts. Wait 15 minutes and try again.");
       const found = accounts.passwordFor(b.email);
       const ok = await verifyPassword(b.password, found.hash); // same work when the email is unknown

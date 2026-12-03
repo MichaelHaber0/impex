@@ -8,11 +8,12 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { GitHub } from "./github.ts";
+import { execFileSync } from "node:child_process";
 import {
-  buildConfig, buildPrompt, coverageLine, finalBody, findLeaks, fitDiff, isNoFindings, isOwnComment,
-  modelText, priorMarker, reviewRulesFrom, settle as settlement, skipReason, summarizeOthers,
+  MIN_DIFF_ROOM, actionContextChars, buildConfig, buildPrompt, coverageLine, finalBody, findLeaks, fitDiff, isNoFindings, isOwnComment,
+  modelText, priorMarker, reviewRulesFrom, settle as settlement, skipReason, summarizeOthers, workspaceProblem,
 } from "./lib.ts";
-import type { ChangedFile, FittedDiff, Marker } from "./lib.ts";
+import type { ChangedFile, FittedDiff, GitEntry, Marker } from "./lib.ts";
 import { PROVIDERS, selectProviders } from "./providers.ts";
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -26,6 +27,10 @@ export interface Io {
   output: (name: string, value: string) => void;
   stateDir: string;
   agentsMd: () => string;
+  /** What `.git` is in the working folder (default: none, nothing to protect). */
+  git?: () => GitEntry;
+  /** Version the installed `opencode` binary reports, or undefined when it cannot be asked. */
+  opencodeVersion?: () => string | undefined;
 }
 
 interface State {
@@ -34,7 +39,7 @@ interface State {
   baseCommentId: number;
   marker: Marker;
   providers: Record<string, { model: string; coverage: string }>;
-  attempts: Array<{ provider: string; ok: boolean; why: string }>;
+  attempts: Array<{ provider: string; ok: boolean; why: string; leaked?: string[] }>;
 }
 
 const statePath = (io: Io) => path.join(io.stateDir, "state.json");
@@ -53,6 +58,7 @@ interface PullRequestEvent {
   pull_request: {
     number: number; title: string; draft?: boolean;
     labels?: Array<{ name: string }>;
+    body?: string | null;
     user?: { login: string; type?: string };
     head: { sha: string; ref: string };
     base: { ref: string };
@@ -65,6 +71,12 @@ export async function plan(io: Io): Promise<void> {
     io.output("reason", reason);
     io.say(`OpenCode review skipped: ${reason}`);
   };
+  // Before anything else: the model's grep and glob cannot be limited by path, so what is in the folder is the boundary.
+  const unsafe = workspaceProblem(io.git?.() ?? { kind: "none" });
+  if (unsafe) {
+    io.say(`::error title=OpenCode review not run::${unsafe}`);
+    return off(`workspace not safe for the model: ${unsafe}`);
+  }
   const event = JSON.parse(fs.readFileSync(io.env.GITHUB_EVENT_PATH ?? "", "utf8")) as PullRequestEvent;
   const pr = event.pull_request;
   const today = io.env.TODAY ?? new Date().toISOString().slice(0, 10);
@@ -90,6 +102,16 @@ export async function plan(io: Io): Promise<void> {
   });
   if (reason) return off(reason);
 
+  // The action adds the PR description, every comment and every review to our prompt (not capped by it): leave room for them.
+  const extra = actionContextChars({ title: pr.title, body: pr.body, comments: comments.map((c) => c.body), reviews: await io.github.reviewBodies(pr.number), files: files.length });
+  const fitting = selection.chosen.filter(({ provider }) => {
+    const room = provider.maxDiffChars - extra;
+    if (room >= MIN_DIFF_ROOM) return true;
+    io.say(`provider: ${provider.id} skipped: the pull request's description and comments alone (about ${extra} characters the action adds) leave under ${MIN_DIFF_ROOM} for the diff within its ${provider.maxDiffChars} limit`);
+    return false;
+  });
+  if (!fitting.length) return off(`the pull request's description, comments and reviews (about ${extra} characters) are too long for every free provider chosen; shorten them or review by label with a larger provider`);
+
   const others = summarizeOthers(await io.github.priorFindings(pr.number));
   const rules = reviewRulesFrom(io.agentsMd());
   const sameDay = prior?.marker?.day === today;
@@ -99,10 +121,10 @@ export async function plan(io: Io): Promise<void> {
   const state: State = { pr: pr.number, headSha: pr.head.sha, baseCommentId, marker, providers: {}, attempts: [] };
   io.output("run", "true");
   io.output("base_comment_id", String(baseCommentId));
-  const wide = new Set(selection.chosen.map((c) => c.provider.id));
+  const wide = new Set(fitting.map((c) => c.provider.id));
   for (const p of PROVIDERS) io.output(`use_${p.id}`, wide.has(p.id) ? "true" : "false");
-  for (const { provider, model } of selection.chosen) {
-    const fit: FittedDiff = fitDiff(files as ChangedFile[], provider.maxDiffChars);
+  for (const { provider, model } of fitting) {
+    const fit: FittedDiff = fitDiff(files as ChangedFile[], provider.maxDiffChars - extra);
     const prompt = buildPrompt({
       repo: io.github.repo, prNumber: pr.number, title: pr.title, base: pr.base.ref, head: pr.head.ref, headSha: pr.head.sha,
       author: pr.user?.login ?? "unknown", fit, totalFiles: files.length, others, rules,
@@ -111,24 +133,59 @@ export async function plan(io: Io): Promise<void> {
     io.output(`model_${provider.id}`, model);
     io.output(`config_${provider.id}`, buildConfig(provider));
     io.output(`prompt_${provider.id}`, prompt);
-    io.say(`plan: ${provider.id} -> ${model}; prompt ${prompt.length} chars; ${coverageLine(fit, files.length)}`);
+    io.say(`plan: ${provider.id} -> ${model}; prompt ${prompt.length} chars plus about ${extra} the action adds; ${coverageLine(fit, files.length)}`);
   }
   writeState(io, state);
-  io.say(`plan: reviewing ${pr.head.sha.slice(0, 7)} of #${pr.number} with ${selection.chosen.map((c) => c.provider.id).join(" then ")}; review ${marker.n} of the day`);
+  io.say(`plan: reviewing ${pr.head.sha.slice(0, 7)} of #${pr.number} with ${fitting.map((c) => c.provider.id).join(" then ")}; review ${marker.n} of the day`);
 }
 
 // ------------------------------------------------------------------------------------------------ attempt
+
+const leakSecrets = (io: Io): Record<string, string> => {
+  const secrets: Record<string, string> = {};
+  for (const [k, v] of Object.entries(io.env)) if (k.startsWith("LEAK_CHECK_") && v) secrets[k.slice("LEAK_CHECK_".length)] = v;
+  if (io.env.GH_TOKEN) secrets.GITHUB_TOKEN = io.env.GH_TOKEN;
+  return secrets;
+};
+
+/** "v1.19.6", "1.19.6" and "opencode 1.19.6" are the same version. */
+const versionOf = (s: string): string => /\d+\.\d+\.\d+[\w.-]*/.exec(s)?.[0] ?? s.trim();
 
 export async function attempt(io: Io): Promise<void> {
   const provider = io.env.PROVIDER ?? "";
   const outcome = io.env.OUTCOME ?? "";
   const state = readState(io);
   const fresh = (await io.github.comments(state.pr)).filter((c) => isOwnComment(c) && c.id > state.baseCommentId);
+  const apply = !dryRun(io);
   const usable = fresh.some((c) => modelText(c.body).length >= 3);
-  const ok = outcome === "success" && usable;
-  const why = ok ? "left a review comment" : outcome !== "success" ? `step ${outcome}` : "no usable comment was posted";
-  if (!ok && fresh.length && !dryRun(io)) for (const c of fresh) await io.github.deleteComment(c.id);
-  state.attempts.push({ provider, ok, why });
+  let ok = outcome === "success" && usable;
+  let why = ok ? "left a review comment" : outcome !== "success" ? `step ${outcome}` : "no usable comment was posted";
+
+  // The action posts the model's answer before any code of ours runs, so this is the earliest moment to look at it: a comment
+  // that holds a credential is deleted here, seconds after it appeared, not at the end of the run (ISSUES E-19).
+  const leaks = [...new Set(fresh.flatMap((c) => findLeaks(c.body, leakSecrets(io))))];
+  if (leaks.length) {
+    ok = false;
+    why = `the answer looked like it contained credentials (${leaks.join(", ")}); deleted`;
+    io.say(`::error title=OpenCode review withheld::${provider}'s answer looked like it contained credentials (${leaks.join(", ")}). It was deleted. Rotate the key named if it is real.`);
+  }
+
+  // The action's cache key does not include the pinned version, so a bumped OPENCODE_VERSION can keep running the old binary
+  // (ISSUES E-20): prove which one ran, and do not accept a review from the wrong one.
+  const want = (io.env.OPENCODE_VERSION ?? "").trim();
+  const have = want ? io.opencodeVersion?.() : undefined;
+  if (want && have !== undefined && versionOf(have) !== versionOf(want)) {
+    ok = false;
+    why = `OpenCode ${versionOf(have)} ran, not the pinned ${want}`;
+    io.say(`::error title=OpenCode version mismatch::The action ran OpenCode ${versionOf(have)} but the workflow pins ${want}: its cache holds an older binary (the cache key ignores VERSION). Delete the Actions caches named opencode-Linux-* (Actions > Caches) and re-run. This review was not accepted.`);
+  } else if (want && have === undefined) {
+    io.say(`::warning title=OpenCode version::could not read the installed OpenCode version to compare it with the pinned ${want}`);
+  } else if (want) {
+    io.say(`OpenCode version ${versionOf(have!)} matches the pin`);
+  }
+
+  if (!ok && fresh.length && apply) for (const c of fresh) await io.github.deleteComment(c.id);
+  state.attempts.push({ provider, ok, why, ...(leaks.length ? { leaked: leaks } : {}) });
   writeState(io, state);
   io.say(`attempt ${provider}: ${ok ? "ok" : "failed"} (${why})`);
   io.output("ok", ok ? "true" : "false");
@@ -143,9 +200,10 @@ export async function settleCmd(io: Io): Promise<number> {
   const comments = await io.github.comments(state.pr);
   const fresh = comments.filter((c) => isOwnComment(c) && c.id > state.baseCommentId).sort((a, b) => a.id - b.id);
   const apply = !dryRun(io);
-  const secrets: Record<string, string> = {};
-  for (const [k, v] of Object.entries(io.env)) if (k.startsWith("LEAK_CHECK_") && v) secrets[k.slice("LEAK_CHECK_".length)] = v;
-  if (io.env.GH_TOKEN) secrets.GITHUB_TOKEN = io.env.GH_TOKEN;
+  const secrets = leakSecrets(io);
+  // A provider whose answer held a credential was already deleted by `attempt`; the run still ends red so someone looks.
+  const leakedEarlier = state.attempts.filter((a) => a.leaked?.length);
+  const exit = leakedEarlier.length ? 1 : 0;
 
   const tried = state.attempts.map((a) => `${a.provider}: ${a.ok ? "ok" : `failed, ${a.why}`}`).join("; ") || "none";
   const raw = fresh.at(-1);
@@ -154,7 +212,7 @@ export async function settleCmd(io: Io): Promise<number> {
     if (apply) for (const id of s.deleteIds) await io.github.deleteComment(id);
     io.say(`::warning title=OpenCode review::No free provider produced a review (${tried}). Nothing was posted. Free quotas reset daily; add another provider key (docs/engineering/opencode-review.md).`);
     io.say(`OpenCode review: no review posted. Attempts: ${tried}.`);
-    return 0;
+    return exit;
   }
 
   const leaks = fresh.flatMap((c) => findLeaks(c.body, secrets));
@@ -176,7 +234,7 @@ export async function settleCmd(io: Io): Promise<number> {
   }
   const clean = isNoFindings(modelText(raw.body));
   io.say(`OpenCode review of ${state.headSha.slice(0, 7)}: ${clean ? "no new findings" : "findings posted"} (${winner}, ${info?.model ?? "?"}); updated comment ${s.patchId ?? "-"}, removed ${s.deleteIds.length}. Attempts: ${tried}.${apply ? "" : " (dry run: nothing written)"}`);
-  return 0;
+  return exit;
 }
 
 // ------------------------------------------------------------------------------------------------ entry
@@ -199,6 +257,20 @@ export function ioFromEnv(env: Env = process.env): Io {
     },
     stateDir: path.join(env.RUNNER_TEMP ?? os.tmpdir(), "opencode-review"),
     agentsMd: () => { try { return fs.readFileSync("AGENTS.md", "utf8"); } catch { return ""; } },
+    git: () => {
+      try {
+        const st = fs.statSync(".git");
+        if (st.isFile()) return { kind: "file" };
+        let config: string | undefined;
+        try { config = fs.readFileSync(path.join(".git", "config"), "utf8"); } catch { /* unreadable: treated as unsafe */ }
+        return config === undefined ? { kind: "dir" } : { kind: "dir", config };
+      } catch { return { kind: "none" }; }
+    },
+    opencodeVersion: () => {
+      try {
+        return execFileSync("opencode", ["--version"], { encoding: "utf8", timeout: 15_000, env: { PATH: env.PATH ?? "", HOME: env.HOME ?? "" } }).trim();
+      } catch { return undefined; }
+    },
   };
 }
 

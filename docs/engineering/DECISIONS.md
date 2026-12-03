@@ -5,7 +5,7 @@ about how the agents work together. Read the ADR of the area you touch before yo
 in `AGENTS.md` or a safety default needs an ADR and the owner's word; say in the PR when an earlier decision looks wrong.
 
 ## Adding a decision
-- Next free ADR number: **0104** (0103 is taken by the open PR #21; 0101 and 0102 once collided and were renumbered: check
+- Next free ADR number: **0106** (0103 to 0105 are taken; 0101 and 0102, then 0103, once collided and were renumbered: check
   open PRs for a number before you take it). File `docs/decisions/<number>-<topic>.md`, first line `# ADR-<number>: <title>`,
   then status and date, the problem with evidence, the decision, what was not done on purpose, how it was verified.
 - A new runtime dependency, a paid path, a weaker safety default or a new outbound host needs an ADR first.
@@ -14,7 +14,8 @@ in `AGENTS.md` or a safety default needs an ADR and the owner's word; say in the
 ## Decisions about how we work (not product ADRs)
 | Date | Decision | Why |
 |-|-|-|
-| 2026-12-03 | Three coding agents share GitHub as the source of truth: Claude Code leads, Codex is the reliability engineer, OpenCode is QA and performance on `opencode-qa` (`AGENTS.md`, `STATUS.md`) | Each agent has different strengths and none can see another's session; the repository is the only shared memory |
+| 2026-12-03 | **Permanent Lead Engineer Directive** (owner): Claude Code is the sole implementer of application code and makes the final technical decisions; Codex (review, security audit, architecture analysis, regression and reliability findings, verification of fixes) and OpenCode (regression, stress, performance, edge cases, token and resource analysis) are independent verifiers who add only tests, reproductions, benchmarks and reports on `codex/*` and `opencode-qa*` branches. Replaces the same day's split where Codex was the reliability engineer who fixed bugs. Findings live in `ISSUES.md`; disagreements are settled by code, reproducible tests and measurements (`CLAUDE.md`, `AGENTS.md`) | One accountable implementer plus independent challenge gives better quality than three agents changing the same code; the repository is the only shared memory |
+| 2026-12-03 | Exceptions to the directive (a verifier changing application code) need the owner's explicit written word and are listed here with scope and date. None granted. (Codex's earlier evidence fix, PR #19, predates the directive.) | The boundary must be auditable |
 | 2026-12-03 | The hand-off log moved from `docs/agents/HANDOFF.md` to `docs/engineering/HANDOFF.md`, next to STATUS, TASKS, ISSUES and DECISIONS | One folder for shared engineering state, no second copy |
 | 2026-12-03 | Agents run on free hosted models (OpenCode) get no secrets, `.env`, `data/` or customer data, work in a clean clone and use their own provider keys (`docs/agents/opencode.md`) | Free hosted models may log or train on prompts; shared keys would eat IMPEX's own free-tier allowance |
 | 2026-12-02 | Codex automatic PR review is on, using the "Code Review Rules" in `AGENTS.md`; the file stays under 6000 characters | PR #14; IMPEX's own instruction reader cuts files at 6000 characters |
@@ -78,3 +79,6 @@ in `AGENTS.md` or a safety default needs an ADR and the owner's word; say in the
 | [0100](../decisions/0100-model-broker-cloud-goals-telegram-standby.md) | Model broker for public AI, goals on the cloud server, a quiet Telegram standby |
 | [0101](../decisions/0101-business-playbooks.md) | Business playbooks, the recurring jobs of a small business on the existing engine |
 | [0102](../decisions/0102-free-model-resilience.md) | Free-model resilience: no provider is written off for good, shared allowances rest together, outages are no... |
+| [0103](../decisions/0103-zero-config-first-run.md) | Zero-config first run: start without a key, one-step setup, a status page that says what is proven |
+| [0104](../decisions/0104-durable-goals.md) | Durable background goals: a cut-off work session is carried on, never redone |
+| [0105](../decisions/0105-playbook-go-aheads.md) | Standing go-aheads: Michael's own message lets a playbook's routine sends run, a few a day, never payments |

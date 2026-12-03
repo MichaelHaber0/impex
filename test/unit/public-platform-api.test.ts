@@ -13,13 +13,16 @@ import { publicServer } from "../../src/public/server.ts";
 const origin = "https://public.example";
 const ADMIN = "a".repeat(40);
 
-async function setup(t: TestContext, o: { userRequestsPerDay?: number; trainer?: boolean } = {}) {
+async function setup(t: TestContext, o: { userRequestsPerDay?: number; trainer?: boolean; frozenClock?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "impex-platform-"));
   const accounts = new Accounts(":memory:", randomBytes(32));
   const codes: { email: string; code: string }[] = [];
   const requests: AdapterRequest[] = [];
   const platform = createPlatform({
     accounts, dataDir: dir, backupDir: join(dir, "bk"), adminToken: ADMIN, memoryLimit: 1e12,
+    // Rate limits count in fixed windows (10 min to a day) of the wall clock. A test that fires many requests must not
+    // straddle a window edge (a run across 01:00:00Z failed that way), so it asks for a clock that stands still.
+    ...(o.frozenClock ? { now: (() => { const at = Date.now(); return () => at; })() } : {}),
     // trainer: a provider that may keep prompts, listed first so ordinary requests go to it.
     policies: [
       ...(o.trainer ? [{ provider: "trainer", endUsers: "allowed" as const, trainsOnPrompts: true, pool: { requestsPerDay: 1000, tokensPerDay: 10_000_000 } }] : []),
@@ -200,7 +203,7 @@ test("someone else registering the same email cannot take over the signup", asyn
 });
 
 test("wrong passwords from one place do not lock the owner out elsewhere", async (t) => {
-  const { post, register } = await setup(t);
+  const { post, register } = await setup(t, { frozenClock: true });
   await register("w@example.test", "right password!");
   const elsewhere = { "x-impex-client-ip": "2001:db8:1:2:aaaa::1" };
   for (let i = 0; i < 10; i++) assert.equal((await post("/api/login", { email: "w@example.test", password: "wrong password" }, "", elsewhere)).status, 401);
@@ -273,7 +276,7 @@ test("password reset answers the same for an unknown email, and made-up codes ca
 });
 
 test("an email gets at most ten codes a day, so guessing across reissued codes stays bounded", async (t) => {
-  const { post, register, codes } = await setup(t);
+  const { post, register, codes } = await setup(t, { frozenClock: true });
   await register("s@example.test");
   const before = codes.length;
   let refused = 0;
@@ -291,7 +294,7 @@ test("an email gets at most ten codes a day, so guessing across reissued codes s
 });
 
 test("guessing from many places cannot lock the owner's own browser out of sign-in", async (t) => {
-  const { post, register } = await setup(t);
+  const { post, register } = await setup(t, { frozenClock: true });
   await register("u@example.test", "right password!");
   const home = { "x-impex-client-ip": "203.0.113.50" };
   const first = await post("/api/login", { email: "u@example.test", password: "right password!" }, "", home);
@@ -315,4 +318,23 @@ test("a remembered device stays trusted for its whole time, even when it signed 
   accounts.remember("logindevice:e:d", edge); // an older expiry never shortens it
   assert.equal(accounts.remembered("logindevice:e:d", edge + 1000), true);
   assert.equal(accounts.remembered("logindevice:e:other", edge), false);
+});
+
+test("a sliding limit counts the last window, so a burst split by a window edge is not allowed twice (E-35)", () => {
+  const accounts = new Accounts(":memory:", randomBytes(32));
+  const H = 3_600_000, edge = 400 * H; // a multiple of the window: where a calendar window rolls over
+  const guess = (n: number, at: number, sliding: boolean) => Array.from({ length: n }, () => accounts.take([{ key: `g:${sliding}`, max: 100, window: H, sliding }], at)).filter(Boolean).length;
+  // Before the fix every limit was a calendar window: 100 guesses just before the edge and 100 just after were both allowed.
+  assert.equal(guess(100, edge - 5000, false), 100);
+  assert.equal(guess(100, edge + 5000, false), 100, "a calendar window forgets at its edge (kept for daily quotas)");
+  assert.equal(guess(100, edge - 5000, true), 100);
+  const after = guess(100, edge + 5000, true);
+  assert.ok(after <= 1, `seconds after the edge only the part of the old window that has aged out is free, got ${after}`);
+  assert.ok(accounts.used("g:true", H, edge + 5000, true) >= 100, "the wrong-password counters read the same way");
+  // Half a window later about half is free again; a full window later all of it.
+  const half = guess(100, edge + H / 2, true);
+  assert.ok(half >= 48 && half <= 53, `about half after half a window, got ${half}`);
+  assert.equal(guess(100, edge + 2 * H + 1, true), 100, "a window later: free");
+  // Exactly the ceiling is still allowed; one more is not.
+  assert.equal(guess(101, edge + 10 * H, true), 100);
 });

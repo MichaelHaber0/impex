@@ -16,6 +16,52 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-03: Verified Codex's findings E-18 to E-24; fixed the four OpenCode-reviewer ones (Claude Code, branch claude/project-thread-egtgpj)
+- Changed: `scripts/opencode-review/` (`workspaceProblem` refuses a workspace whose `.git/config` holds the job token; `attempt` scans
+  the fresh comment and checks the installed OpenCode version against the pin; `plan` subtracts the text the action adds from the
+  diff budget), `.github/workflows/opencode-review.yml` (step that moves `.git` out of the folder; each attempt step gets its own
+  provider's value for the scan), `docs/engineering/opencode-review.md`, `ISSUES.md` (E-18..E-24 evidence and status; E-25..E-34 are
+  OpenCode's PR #29 findings, renumbered because its E-18..E-27 collided), `test/unit/opencode-review.test.ts` (5 new tests).
+- Verified: read OpenCode 1.19.6 `grep.ts`, `glob.ts`, `read.ts`, `github.handler.ts` and the action's `action.yml`: grep/glob permission
+  is matched against the searched text, not a path; the checkout's token is the one left in `.git/config`; the action appends the whole
+  PR body, comments and reviews to the prompt; its cache key ignores `VERSION`. Local repro of the git-directory move (token found
+  before, none after, git still works). Each new test fails when its fix is removed (five mutations). E-22..E-24 re-checked on main
+  (already fixed; mutations of five go-ahead fixes each fail one test). OpenCode's ten expected-red tests were run: all ten still fail.
+- Not verified: a real GitHub run (needs a provider key); that the OpenCode action follows the `.git` pointer file for its own `git fetch`
+  (git does; checked locally with git only).
+- Also: E-35 (from PR #34): `Accounts.take/used` have a `sliding` mode, used by every rate limit in `src/public/` (daily quotas stay calendar). Reproduced (100 + 100 guesses across an hour edge all allowed), fixed, test fails with `sliding` ignored.
+- Open: E-25 (P0, a payment can run twice after HTTP 503) and E-26..E-33 need their own threads; the owner's word to merge.
+
+## 2026-12-03: Standing go-aheads for playbooks, ADR-0105 (renumbered from 0103, which the zero-config PR #22 took first) (Claude Code, branch claude/project-thread-vlyisk, PR #21)
+- Changed: `src/playbooks/standing.ts` (go-ahead reader from Michael's own message, store in
+  `data/playbook-go-aheads.json`, per-day counts by local day), `playbookHold`/`withPlaybookHolds` take the store,
+  `app.ts` reads go-aheads in `onOwnerMessage` after his rules (a message that sets a rule is never a go-ahead),
+  `evals/playbooks.ts` 9th scenario, `test/unit/playbook-go-aheads.test.ts`.
+- Verified: `npm run check` on Node 24 (with main merged, after both Codex review rounds): 1606 tests, 0 fail; `eval:playbooks` 9/9 (the new
+  scenario fails with the go-ahead unwired).
+- Not verified: a real mailbox send under a go-ahead; go-aheads are per computer (not synced).
+- Open: run tests on Node 24 (`/opt/node24/bin`): Node 22 cancels execution-evidence and notify tests.
+
+## 2026-12-03: Permanent lead engineer directive installed (Claude Code, branch claude/project-thread-hd3dfq)
+- Changed: docs only. `CLAUDE.md` "Permanent Lead Engineer Directive" (hierarchy, authority boundaries, the 10-step cycle,
+  standards, evidence rule); `AGENTS.md` rewritten for the same (5979 characters, under the 6000 cut; the Code Review Rules
+  keep their text and gain one P0/P1: a `codex/*` or `opencode-qa*` change to application code without the owner's recorded
+  exception); `docs/agents/codex-prompts.md` and `opencode.md` are verification-only (they no longer fix product code);
+  `docs/engineering/ISSUES.md` is the findings backlog (ID, severity, evidence, reporter, responsible, status, acceptance
+  criteria) with E-01..E-17 migrated and Codex's review findings on PRs #17, #21, #28 added (E-18..E-24; closed E-C1..E-C3);
+  `TASKS.md` moves the fixes Codex was to make to Claude's queue; `STATUS.md`, `DECISIONS.md`, `opencode-review.md` reconciled.
+- Verified: AGENTS.md length measured (5979); the OpenCode reviewer reads only the "Code Review Rules" section, whose heading is
+  unchanged. E-18 re-read on main 4f946f5 (`grep: "allow"` still at `scripts/opencode-review/lib.ts:227`). `test/unit/opencode-review.test.ts`
+  (reads AGENTS.md): 30 pass on Node 22 with `--experimental-strip-types`. Not run: full `npm run check` (docs only).
+- Not verified / assumed: E-19..E-22 are Codex's claims, not re-checked; E-23, E-24 fixes are taken from commit messages.
+- Open: Claude evaluates E-18..E-21 next. Older entries below still say Codex fixes bugs or is "tester": they are history.
+
+## 2026-12-03: Main test failures seen in one container (Claude Code, branch claude/project-thread-q9zqmz)
+- Changed: `test/node-version.ts` + `test/temp-sandbox.ts` (tests stop at once on Node below 24 with one clear message), `src/public/platform.ts` (`now` option), `test/unit/public-platform-api.test.ts` (three limit tests use a frozen clock), `ISSUES.md` T-01, T-02, E-18.
+- Cause: the report (14 failed, 32 cancelled) was Node 22.23.5, not a bug on main: 14 sandbox tests need Node 24's permission model, 32 wait on `unref()`'d timers that Node 22's runner does not keep alive. Reproduced with the same numbers. A separate real flake on Node 24: a 20 s sign-in test straddled an hour edge of a fixed rate-limit window (reproduced by shifting `Date.now`).
+- Verified: Node 22: guard prints the message and stops; Node 24.23.0: the edge-shifted run of `public-platform-api.test.ts` passes 18/18 (failed 200 !== 429 before the fix); `npm run check` on Node 24.23.0: 1616 tests, 1609 pass, 0 fail, 7 skipped; all five offline evaluations pass.
+- Open: the fixed-window limit gap it found is ISSUES E-35 (renumbered; fixed in the findings thread's PR).
+
 ## 2026-12-03: Zero-config first run (Claude Code, branch claude/project-thread-q6p7pb)
 - Changed: `src/setup/` (first-run .env, status report, plain-language errors), `src/cli/setup.ts` (`npm run setup`),
   `start-impex.cmd`, `GET/POST /v1/status` + `/status` page + Settings "Setup status", config starts with no key (open
@@ -40,7 +86,6 @@ Format:
   branch exists (not created here); deploy state in STATUS comes from project notes, not from the servers.
 - Open: PR #20 merged while this was open and its entry followed the rename after a conflict fix; PR #21 will do the same:
   if it conflicts, put its entry at the top of the new file. OpenCode runs Q1 first. Owner: close PR #9, decide E-09.
-
 
 ## 2026-12-03: Durable background goals, ADR-0104 (Claude Code, branch claude/project-thread-0d3git, PR pending)
 - Changed: `src/goals/store.ts` (`running`/`cutOff`/`interrupted`, `recoverRunning`, flushed save + `goals.json.bak`),
