@@ -45,6 +45,7 @@ Other threads in flight (no PR yet when this was written): goals durability, onb
 
 ## Verified capabilities vs not
 Verified by offline tests and evaluations only (no real accounts): everything in `CLAUDE.md` "Status".
+Live-verified 2026-12-03 on keyless free models (no key, mock mailbox): the eight business playbooks, 7/8 with PR #46 (`npm run eval:playbooks:live`, `docs/evals/playbooks-live-2026-12-03.md`).
 Not live-verified (owner access needed): Business OS with real Brevo/Gmail/web research, Claude and vision (the account has no
 credit), studio voice, Twilio, ElevenLabs, a completed OAuth sign-in, a real sign-up, rollback after a failed self-restart,
 real-provider quota wording (ISSUES E-06). Public AI for other people is **off** by design (ADR-0100): it waits for the owner's
