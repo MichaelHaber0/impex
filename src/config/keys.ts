@@ -18,9 +18,10 @@ function read(dataDir: string): Record<string, string> {
   }
 }
 
-/** Put the stored keys into `env` (call right after the .env file is loaded). Returns the names that were added. */
-export function loadStoredKeys(env: Record<string, string | undefined> = process.env): string[] {
-  const dataDir = path.resolve(env.IMPEX_DATA_DIR?.trim() || "data");
+/** Put the stored keys into `env` (call right after the .env file is loaded). Returns the names that were added.
+ *  `root` is the IMPEX folder the data folder is relative to (default: the working folder). */
+export function loadStoredKeys(env: Record<string, string | undefined> = process.env, root = process.cwd()): string[] {
+  const dataDir = path.resolve(root, env.IMPEX_DATA_DIR?.trim() || "data");
   const added: string[] = [];
   for (const [name, value] of Object.entries(read(dataDir))) {
     if (!env[name]?.trim()) {
