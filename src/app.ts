@@ -783,7 +783,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     [
       "create_artifact", "workspace_deliver",
       ...MEMORY_TOOL_NAMES, ...SCHEDULE_GRANTED, ...GOALS_GRANTED, ...CONNECTIONS_GRANTED, ...MODELS_GRANTED, NOTIFY_TOOL, "learn_lesson", "forget_lesson",
-      "generate_image", "spotify", "ask_chatgpt", "github_search", "github_read", "install_repo", "download_file", "ask_michael", "list_add", "list_done", "list_show", "list_clear", "pc_do", "server_shell", "google_calendar_delete", ...(pcOn ? PC_GRANTED : []), ...(hostOn ? CODE_GRANTED : []), ...(journal ? SELF_GRANTED : []), ...config.grants.add,
+      "generate_image", "spotify", "ask_chatgpt", "github_search", "github_read", "install_repo", "download_file", "ask_michael", "list_add", "list_done", "list_show", "list_clear", "pc_do", "server_shell", ...(pcOn ? PC_GRANTED : []), ...(hostOn ? CODE_GRANTED : []), ...(journal ? SELF_GRANTED : []), ...config.grants.add,
     ].filter((t) => !config.grants.remove.includes(t)),
   );
   function googleTools(client: GmailClient, access = { gmail: true, driveRead: true, driveFile: true, calendar: true }) {

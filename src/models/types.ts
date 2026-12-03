@@ -41,7 +41,7 @@ export interface ChatMessage {
   toolCallId?: string; // tool: which call this result answers
   isError?: boolean; // tool: the call failed
   actionAttempted?: boolean; // tool: a non-replayable action was sent to its executor
-  untrusted?: boolean; // tool: external output that affected this task's approval rules
+  untrusted?: boolean; // tool: external output that affected this task's approval rules; a compaction summary: it condensed such output (audit E-31)
   continuation?: boolean; // user: this turn carries on the preceding task
   internal?: boolean; // user: written by IMPEX itself (e.g. the verifier), not by Michael
   /** When it was said (ISO), for the times shown in the chat. Older messages have none. */

@@ -233,3 +233,17 @@ Format:
   address added (agent.ts). Made-up citations are still refused (tests prove both directions).
 - Tests: `test/unit/verifier-citations.test.ts`, two in `agent.test.ts`; `eval:reliability` 33 of 33.
 - Not verified: against the live server (no deploy from this thread).
+
+## 2026-12-03: OpenCode audit findings E-26 to E-34 (Claude Code, branch claude/project-thread-eumy01)
+- Each finding was reproduced with OpenCode's own test (PR #29, all ten red on `main`), then fixed at the root; E-31 and E-32
+  turned out to be only partly as described (see their rows). E-25 (payment retry on 503) is another thread's.
+- Changed: `verifier.ts` (claim checks tied to the request and to the kind of record), `plan.ts` (one success backs one step),
+  `extras.ts`/`app.ts` (calendar delete is consequential), `automations/index.ts` (Business OS waits for a legacy engine),
+  `compact.ts`/`agent.ts` (a summary of untrusted text keeps the mark for a continued task), `sites.ts`/`intent.ts` (smaller
+  always-on tool list), `scheduler/{runner,store}.ts` and `models/errors.ts` (a one-off kept for a retry after a temporary
+  failure), `secrets/seal.ts` (45 s timeout, one retry).
+- Tests: `test/unit/audit-e26-e34.test.ts` (18 tests, both directions), two `eval:reliability` scenarios (now 38). With
+  OpenCode's `test/regressions` from PR #29 applied: 13 of 14 pass; the one red is `P0-1` (E-25).
+- Not verified: E-34 on Windows (the sealer was tested with an injected spawn only). Behaviour changes to know about: a
+  scheduled one-off can now run twice if the process dies mid-run (it is retried after its delay); a continued task after a
+  compaction that swallowed untrusted text starts tainted.

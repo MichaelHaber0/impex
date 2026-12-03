@@ -33,6 +33,7 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
 
 ## Merged, not deployed
 PR #20 (fence egress proxy, Chrome without keys: ISSUES E-01, E-02) merged 2026-12-03; the server units are not installed (steps in `docs/zero-cost-egress.md`), owner's deploy.
+PR #36 (E-25: a payment is never sent twice after HTTP 503; 503 is an unknown outcome for actions, ADR-0094 addendum) merged 2026-12-03, not deployed.
 
 ## Open pull requests (2026-12-03)
 | PR | What | State |

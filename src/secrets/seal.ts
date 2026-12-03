@@ -18,20 +18,32 @@ const SCRIPT = (op: "Protect" | "Unprotect") =>
   `$out=[System.Security.Cryptography.ProtectedData]::${op}($in,$null,[System.Security.Cryptography.DataProtectionScope]::CurrentUser);` +
   "[Console]::Out.Write([Convert]::ToBase64String($out))";
 
-function run(op: "Protect" | "Unprotect", input: Buffer): Buffer {
+/** What `spawnSync` returns that this file uses; tests pass a stand-in. */
+export type SealSpawn = (command: string, args: string[], options: { env: NodeJS.ProcessEnv; encoding: "utf8"; windowsHide: boolean; timeout: number }) => { status: number | null; stdout: string | null; error?: Error | undefined };
+
+// PowerShell starts slowly on a busy PC (antivirus scanning, a full test run): 20 s was not always enough
+// (audit E-34). A start that timed out did nothing yet, so it is tried once more before giving up.
+export const SEAL_TIMEOUT_MS = 45_000;
+const SEAL_TRIES = 2;
+
+export function runSealer(op: "Protect" | "Unprotect", input: Buffer, spawn: SealSpawn = spawnSync as unknown as SealSpawn, timeoutMs = SEAL_TIMEOUT_MS): Buffer {
   const encoded = Buffer.from(SCRIPT(op), "utf16le").toString("base64");
-  const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded], {
-    env: { SystemRoot: process.env.SystemRoot ?? "C:\\Windows", PATH: process.env.PATH ?? "", IMPEX_SEAL_IN: input.toString("base64") },
-    encoding: "utf8", windowsHide: true, timeout: 20_000,
-  });
-  if (r.status !== 0 || !r.stdout) throw new Error(`Windows could not ${op === "Protect" ? "seal" : "open"} the vault key for this account.`);
+  let r: ReturnType<SealSpawn> | undefined;
+  for (let attempt = 1; attempt <= SEAL_TRIES; attempt++) {
+    r = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded], {
+      env: { SystemRoot: process.env.SystemRoot ?? "C:\\Windows", PATH: process.env.PATH ?? "", IMPEX_SEAL_IN: input.toString("base64") },
+      encoding: "utf8", windowsHide: true, timeout: timeoutMs,
+    });
+    if ((r.error as NodeJS.ErrnoException | undefined)?.code !== "ETIMEDOUT") break;
+  }
+  if (!r || r.status !== 0 || !r.stdout) throw new Error(`Windows could not ${op === "Protect" ? "seal" : "open"} the vault key for this account.`);
   return Buffer.from(r.stdout.trim(), "base64");
 }
 
 /** The Windows account-bound sealer, or undefined on any other system. */
 export function windowsSealer(platform: NodeJS.Platform = process.platform): Sealer | undefined {
   if (platform !== "win32") return undefined;
-  return { protect: (plain) => run("Protect", plain), unprotect: (sealed) => run("Unprotect", sealed) };
+  return { protect: (plain) => runSealer("Protect", plain), unprotect: (sealed) => runSealer("Unprotect", sealed) };
 }
 
 // ---------- the always-on server: a key file only the service account can read ----------
