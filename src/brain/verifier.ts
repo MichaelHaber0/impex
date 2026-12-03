@@ -111,7 +111,8 @@ const ACTIVE_CLAIM = new RegExp(`\\b(?:I|we)(?:['’]ve| have)?\\s+(?:(?:just|no
 // Work on files and code names things too ("I updated the payment page"): it counts for any noun.
 const FILE_WORK = /^(?:write|edit)_(?:code|file)$|^create_(?:tool|artifact)$|^workspace_|^data_|^code_/;
 
-const PREPOSITION = /\b(?:to|into|in|on|onto|for|with|from|about|at|under|by|of|via|during|after|before)\b/i;
+// "of" is not here: "the status of the invoice" is a change to the invoice.
+const PREPOSITION = /\b(?:to|into|in|on|onto|for|with|from|about|at|under|by|via|during|after|before)\b/i;
 const DESTINATION = /\b(?:to|into|in|on|onto)\s+([^,;:]*)/gi;
 
 /** The kinds of record a claim is about: the head (last) record noun of each thing changed ("the contact and the invoice" is two), not any noun in the sentence. */
