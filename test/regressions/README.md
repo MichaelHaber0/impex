@@ -36,9 +36,9 @@ in the PR.
 
 Counts on 2026-12-03: 14 tests, 4 pass, 10 fail. The ten failures are the findings above.
 
-Note: `npm run check` is already red on Windows for an unrelated reason — the pre-existing
-`test/unit/vault-sync.test.ts:239` sealer test (P2-1). That is not caused by this suite, which `check` does not
-run.
+Note: `npm run check` is already red on Windows for unrelated reasons — the pre-existing
+`test/unit/vault-sync.test.ts:239` sealer test (P2-1), and `test/unit/first-run.test.ts:73` when a provider key is
+exported in the shell (E-28). Neither is caused by this suite, which `check` does not run.
 
 ## Why each test is shaped this way
 

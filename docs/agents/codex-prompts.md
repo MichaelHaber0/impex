@@ -83,4 +83,5 @@ opencode-qa, PR #29), one test per issue E-18..E-27 in docs/engineering/ISSUES.m
 4. Run npm run check and report exact counts. The Windows sealer failure (E-27) cannot appear on Ubuntu, so a green
    run there does not close it. Branch codex/<topic>, draft PR, HANDOFF.md entry, update ISSUES.md and TASKS.md.
    P1-5, P2-2 and P2-3 are design changes: stop after the failing test and describe the cause for Claude Code.
+   E-28 is test-only: `first-run.test.ts` must not inherit the caller's provider keys.
 ```

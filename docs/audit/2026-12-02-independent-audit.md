@@ -1,14 +1,15 @@
 # Independent engineering audit: reliability, safety, cost and performance
 
-Date: 2026-12-02 (re-verified against `main` 630dde8 on 2026-12-03; first pass on 24ea682).
+Date: 2026-12-02 (re-verified against `main` 2928736 on 2026-12-03; first pass on 24ea682).
 Auditor: OpenCode, branch `opencode-qa`. No application code was changed.
 Regression suite: `test/regressions/` (`npm run test:regressions`). Measurements: `bench/benchmarks.ts` (`npm run bench`).
 
 This report supersedes the draft findings that circulated before the `main` merge. Every item below was re-run
 against the current tree. Where a first reading was wrong, the correction is stated in the item rather than hidden.
-Each **reproduced** finding is tracked as **E-18..E-27** in `docs/engineering/ISSUES.md`; its expected-red test is in
-`test/regressions/`. P2-5 and the P3 items were read in the code or deploy files but have no offline repro, so they
-stay in this report until someone makes one.
+Each **reproduced product** finding is tracked as **E-18..E-27** in `docs/engineering/ISSUES.md`; its expected-red
+test is in `test/regressions/`. P2-5 and the P3 items were read in the code or deploy files but have no offline repro,
+so they stay in this report until someone makes one; E-28 is the test-isolation failure found while re-running the gate
+(P3-4).
 
 ## How this was verified
 
@@ -29,10 +30,12 @@ Baseline results on 2026-12-02, commit `43aa5c7`:
 - `npm test`: 1,544 tests, 1,539 pass, 1 fail, 4 skipped. The failure was
   `test/unit/vault-sync.test.ts:239` (`Windows: the real account sealer round-trips a key and hides it`), at ~27 s
   under full-suite load; alone it passed but took 49.7 s. `src/secrets/seal.ts:25` allows the sealer 20 s.
-- The same test failed in all three later full-suite runs: `24ea682` (1,549 tests, 1,543 pass, 1 fail, the sealer at
-  22.5 s, 5 skipped) and `630dde8` (1,598 tests, 1,592 pass, 1 fail, the sealer, 5 skipped). So `npm run check` is
-  **red on Windows in normal use**, and it stops before the evaluations; they were run separately.
-- `npm run eval:reliability`: 36/36 on `630dde8`. `eval:engineering` 5/5. `eval:sales` pass (7 simulated days,
+- The same sealer test failed in every later full-suite run: `24ea682` (1,549 tests, 1,543 pass, 1 fail at 22.5 s),
+  `630dde8` (1,598 tests, 1,592 pass, 1 fail), and `2928736` (1,615 tests, **1,609 pass, 1 fail**, 5 skipped with the
+  shell's provider keys removed). With the owner's `GROQ_API_KEY` present in the shell, `2928736` has **two**
+  failures: the sealer and `test/unit/first-run.test.ts:73` (E-28, a test that reads ambient keys). So `npm run
+  check` is **red on Windows in normal use**, and it stops before the evaluations; they were run separately.
+- `npm run eval:reliability`: 36/36 on `2928736`. `eval:engineering` 5/5. `eval:sales` pass (7 simulated days,
   0 real networks, 0 duplicate side effects). `eval:business` 16/16 invariants over 14 simulated days.
   `eval:playbooks` 8/8.
 - CI is `.github/workflows/check.yml`, `ubuntu-latest`, 15-minute timeout. The Windows-only sealer test cannot
@@ -128,9 +131,10 @@ with a workaround; P3 is hygiene.
 #### P2-1 · The Windows vault sealer times out under load, and CI does not run Windows
 
 - Evidence: `src/secrets/seal.ts:25` (20 s child-process timeout), `test/unit/vault-sync.test.ts:239`,
-  `.github/workflows/check.yml` (Ubuntu only). Three full-suite runs failed it (27 s on `43aa5c7`, 22.5 s on
-  `24ea682`, again on `630dde8`); the test passed alone in 49.7 s, because the test makes several sealed calls and
-  only one call has to exceed 20 s.
+  `.github/workflows/check.yml` (Ubuntu only). Four full-suite runs failed it (27 s on `43aa5c7`, 22.5 s on
+  `24ea682`, and again on `630dde8` and `2928736`); the test passed alone in 49.7 s, because the test makes several
+  sealed calls and only one call has to exceed 20 s. On `2928736` the owner's shell also adds a second failure,
+  E-28, so the local gate has two problems even though CI has none.
 - Impact: the mandatory `npm run check` fails on the primary platform, while GitHub is green. Agents that trust CI
   and agents that run locally get opposite answers.
 - Fix: raise/size the timeout for real DPAPI work, allow one retry, and either add a Windows CI job or record the
@@ -205,6 +209,10 @@ Measured by `npm run bench` on this machine (Node 24.12, Windows 10, 8 CPUs):
   Delete it or gate it behind an explicit ADR.
 - **P3-3 · Windows-only surfaces have no CI coverage**: desktop automation, the PowerShell sealer and the PC bridge.
   At minimum add a Windows job for the sealer and record the rest.
+- **P3-4 · A unit test reads the caller's provider keys** (`test/unit/first-run.test.ts:73`, E-28): `runSetup` calls
+  `loadConfig(process.env)`, so a `GROQ_API_KEY` exported in the shell suppresses the "No free model key yet" warning
+  and the test fails. The file passes 6/6 with provider keys removed. Clear the provider variables or pass an
+  explicit env; test code, so Codex may fix it directly.
 
 ## What is solid (verified guards)
 
