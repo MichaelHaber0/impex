@@ -68,7 +68,7 @@ export function serverKeySealer(env: NodeJS.ProcessEnv = process.env, platform: 
     check(file) {
       try {
         const st = fs.statSync(file);
-        if (process.platform !== "win32" && st.mode & 0o077) return `${file} can be read by other accounts (mode ${(st.mode & 0o777).toString(8)}); it must be 600. Run /vault forget, then /vault remember again.`;
+        if (st.mode & 0o077) return `${file} can be read by other accounts (mode ${(st.mode & 0o777).toString(8)}); it must be 600. Run /vault forget, then /vault remember again.`;
         if (uid !== undefined && st.uid !== uid) return `${file} belongs to another account than the one IMPEX runs as.`;
         return undefined;
       } catch (e) {
