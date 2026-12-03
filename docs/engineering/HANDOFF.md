@@ -16,6 +16,12 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-03: OpenCode PR reviewer on free models, no secret needed (Claude Code, branch claude/project-thread-s6pn2g, PRs #28, #30, #31)
+- Changed: `.github/workflows/opencode-review.yml`, `scripts/opencode-review/`, `test/unit/opencode-review.test.ts`, `docs/engineering/opencode-review.md`. Seven free providers in fixed order; OpenCode Zen free is keyless (public key) and a default, the rest are opt-in via `OPENCODE_REVIEW_PROVIDERS`. Token: `contents: read`, `pull-requests: write`, `issues: write` (write was needed: the action's first reaction got 403 under read).
+- Verified: 35 unit tests, `npm run check` on Node 24; a real GitHub run with no secrets produced a review comment on PR #31 (the model first spent all steps on tool calls and posted nothing; the prompt now caps lookups at 3).
+- Not verified: other providers' free tiers (no keys here); free-tier rate limits on shared runner IPs; quality of free-model reviews over time.
+- Open: owner may add `GROQ_API_KEY`/`CEREBRAS_API_KEY` (optional, tried first) and drop `opencode` from `OPENCODE_REVIEW_PROVIDERS` if sending the private diff to OpenCode's host is not wanted.
+
 ## 2026-12-03: E-25, a payment no longer runs twice after HTTP 503 (Claude Code, branch claude/project-thread-k3bo5o, PR #36)
 - Changed: `src/tools/outcome.ts` (503 / "service unavailable" / "upstream connect error" are `ambiguous`; reads keep
   the temporary-failure advice), `src/connections/api.ts` (`noAnswer`: a lost answer to an API write is "did not
