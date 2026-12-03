@@ -205,7 +205,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PROVIDER: opencode
           OUTCOME: ${{ steps.opencode.outcome }}
-          LEAK_CHECK_OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         run: node scripts/opencode-review/cli.ts attempt
 
       - name: Review with OpenCode (AIHubMix)

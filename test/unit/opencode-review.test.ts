@@ -230,6 +230,7 @@ test("workflow: every action is GitHub's own at a major tag, or OpenCode's pinne
 });
 
 test("workflow: each secret reaches only its own provider step, the settle scrub, and a presence test", () => {
+  for (const p of PROVIDERS.filter((x) => x.keyless)) assert.ok(!workflow.includes(`secrets.${p.secret}`) && !workflow.includes(`LEAK_CHECK_${p.secret}`), `a keyless provider (${p.id}) must not reference ${p.secret} in any step`);
   const allowed = new Set(PROVIDERS.map((p) => p.secret));
   for (const m of workflow.matchAll(/secrets\.([A-Z_]+)/g)) assert.ok(allowed.has(m[1]!), `unexpected secret ${m[1]}`);
   for (const m of workflow.matchAll(/^\s*([A-Za-z_]+):\s*\$\{\{\s*secrets\.([A-Z_]+)\s*([^}]*)\}\}/gm)) {

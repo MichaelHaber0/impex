@@ -108,6 +108,8 @@ pull request.** Paste it only into GitHub's secret box.
 | `mistral` | `MISTRAL_API_KEY` | `mistral/mistral-small-latest` | opt-in | Free Experiment plan; prompts may train unless switched off in the Mistral console. |
 | `nvidia` | `NVIDIA_API_KEY` | `nvidia/moonshotai/kimi-k3.1-pro` | opt-in, last | NVIDIA API **trial**: terms allow internal testing and evaluation only, and prompts are logged. IMPEX itself excludes it for that reason. Use only if you accept those terms. |
 
+Owner decision (Mr Haber, 2026-12-03): the keyless OpenCode free model is a default provider, not opt-in, because he wants the reviewer to work with no keys. It sends the trimmed private diff to OpenCode's host; the default model's documented terms are zero retention and no training, but those are the host's statements, not something checked here. To switch it off, set `OPENCODE_REVIEW_PROVIDERS` to a list without `opencode` (for example `groq,cerebras`), or `OPENCODE_REVIEW_DISABLED=true`.
+
 All of these ids exist in the models.dev catalogue OpenCode reads with price 0 (2026-12-03). Whether each account's free
 tier serves them is only known on a real run.
 
