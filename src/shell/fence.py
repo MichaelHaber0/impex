@@ -124,6 +124,8 @@ def npm_cache():
         try:
             st = os.lstat(candidate)
             if stat.S_ISDIR(st.st_mode) and st.st_uid == uid and not st.st_mode & 0o077:
+                if st.st_mode & 0o700 != 0o700:  # its own folder, but npm could not write in it
+                    os.chmod(candidate, 0o700)
                 return candidate
         except OSError:
             pass

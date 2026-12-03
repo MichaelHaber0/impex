@@ -244,7 +244,8 @@ test("kernel: a disguised command cannot read keys, change rules, follow a link 
     assert.match(fine.stdout, /export const a[\s\S]*made[\s\S]*listening[\s\S]*hi/);
     // npm keeps its cache and logs where the fence lets it write (its default, ~/.npm, is shut), so a plain npm
     // command works with no extra flags. Offline here: it must fail on the network, never on its own folders.
-    const npm = await sh("npm config get cache && npm view zod version --offline --fetch-retries=0");
+    const ownCache = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "npm-")), "impex-npm-cache");
+    const npm = await runProcess("bash", ["-c", "npm config get cache && npm view zod version --offline --fetch-retries=0"], { signal: new AbortController().signal, timeoutMs: 20_000, cwd: s.root, env: { ...childEnv(), IMPEX_NPM_CACHE: ownCache } });
     assert.doesNotMatch(npm.stderr, /EACCES|EROFS|EPERM|root-owned|not written/, npm.stderr);
     assert.match(npm.stdout, /^\/tmp\//, "npm's cache is in a folder the fence lets it write");
   } finally {
@@ -278,6 +279,11 @@ test("kernel: npm's cache is a private folder of this user's own, never a plante
   try {
     reset();
     assert.equal(await chosen(), canonical, "made fresh and used");
+    // Its own folder with the owner's rights taken away is repaired, not left unwritable.
+    reset();
+    fs.mkdirSync(canonical);
+    fs.chmodSync(canonical, 0o500);
+    assert.equal(await chosen(), canonical);
     for (const plant of [() => { fs.mkdirSync(canonical); fs.chmodSync(canonical, 0o777); }, () => { fs.mkdirSync(canonical); fs.chmodSync(canonical, 0o755); }, () => fs.symlinkSync(target, canonical)]) {
       reset();
       plant();
