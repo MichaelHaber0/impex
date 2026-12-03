@@ -94,6 +94,10 @@ export class TenantStore {
     this.indexKey = subkey(key, "tenant-index");
     this.limits = { ...DEFAULT_LIMITS, ...limits };
     db.exec(SCHEMA);
+    // Added after launch: an account that ever asked for privacy (Tenant.markPrivate).
+    if (!(db.prepare("PRAGMA table_info(storage)").all() as { name: string }[]).some((c) => c.name === "private")) {
+      db.exec("ALTER TABLE storage ADD COLUMN private INTEGER NOT NULL DEFAULT 0");
+    }
   }
 
   /** Everything a new account needs, made once: storage accounting and a first conversation. */
@@ -154,6 +158,14 @@ export class Tenant {
     const id = Number(this.db.prepare("INSERT INTO term_refs (account, ref) VALUES (?, ?) RETURNING id").get(this.account, ref)!.id);
     this.db.prepare("INSERT INTO memory_terms (rowid, terms) VALUES (?, ?)").run(id, t.join(" "));
   }
+
+  /**
+   * Privacy is kept for the whole account once asked for: a private message is later sent again as history, as
+   * recalled earlier text and through memory, so every later model call of the account goes only to providers that do
+   * not keep or train on prompts.
+   */
+  markPrivate() { this.db.prepare("UPDATE storage SET private = 1 WHERE account = ?").run(this.account); }
+  isPrivate(): boolean { return Number(this.db.prepare("SELECT private FROM storage WHERE account = ?").get(this.account)?.private ?? 0) === 1; }
 
   usage(): { bytes: number; limit: number; warn: boolean } {
     const bytes = Number(this.db.prepare("SELECT bytes FROM storage WHERE account = ?").get(this.account)?.bytes ?? 0);

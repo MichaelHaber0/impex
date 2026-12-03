@@ -85,7 +85,7 @@ $("say-form").addEventListener("submit", async (e) => {
   const text = $("text").value.trim(); if (!text) return;
   $("text").value = ""; say("IMPEX is thinking…");
   try {
-    if ($("background").checked) { await api("/api/tasks/start", { conversation: current, text }); say("Started in the background. The answer will appear in this conversation."); await loadTasks(); return; }
+    if ($("background").checked) { await api("/api/tasks/start", { conversation: current, text, private: $("private").checked }); say("Started in the background. The answer will appear in this conversation."); await loadTasks(); return; }
     const r = await api("/api/say", { conversation: current, text, private: $("private").checked });
     say(r.usage?.warn ? "Your storage is almost full. Delete old conversations or memories to make room." : "");
     await loadMessages();

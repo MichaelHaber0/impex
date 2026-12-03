@@ -35,7 +35,7 @@ export function renderModels(rows: ModelRow[], providers: ProviderRow[]): string
     const limits = (["tpm", "rpm", "tpd", "rpd"] as const).flatMap((k) => (m.limits[k] ? [`${n(m.limits[k]!)} ${k === "tpm" ? "tokens/min" : k === "rpm" ? "requests/min" : k === "tpd" ? "tokens/day" : "requests/day"}`] : []));
     const pct = (x: number | undefined, of: string) => (x === undefined ? [] : [`${Math.round(x * 100)}% of its ${of}`]);
     const share = [...pct(m.usage?.minute, "minute"), ...pct(m.usage?.day, "day")];
-    const used = (m.day.requests ? `; today ${m.day.requests} requests, ${n(m.day.tokens)} tokens` : "") + (share.length ? `; used ${share.join(", ")}` : "") + (m.next ? "; answers next" : m.saving && m.state === "ready" ? "; being saved (others have more room)" : "");
+    const used = (m.day.requests ? `; today ${m.day.requests} requests, ${n(m.day.tokens)} tokens` : "") + (share.length ? `; used ${share.join(", ")}` : "") + (m.next ? "; answers next" : m.saving && m.state === "ready" ? "; being saved (others have more room)" : "") + (m.health ? "; failing lately, tried after the others" : "");
     return `${i + 1}. ${m.providerName} ${m.model}${m.free ? "" : " (paid)"}: ${state}${limits.length ? `; allows ${limits.join(", ")}` : ""}${used}`;
   });
   const off = providers.filter((p) => !p.on && p.takesKey);

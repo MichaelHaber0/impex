@@ -7,7 +7,7 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { fencedPlan, fenceSpec, linuxFence, setFence, type Fence } from "../../../src/shell/fence.ts";
+import { browserNeeds, fencedPlan, fenceSpec, linuxFence, setFence, type Fence } from "../../../src/shell/fence.ts";
 import { hiddenInput, hiddenPath } from "../../../src/shell/hidden.ts";
 import { runProcess, childEnv } from "../../../src/tools/builtin/pc.ts";
 import { unsafeReason } from "../../../src/business-os/index.ts";
@@ -54,7 +54,25 @@ test("fence: what a process may touch leaves out data, keys and IMPEX's own API"
     assert.equal(reachable.some((r) => secret === r || secret.startsWith(r + path.sep)), false, secret);
   }
   assert.deepEqual(spec.write.filter((w) => w.startsWith(s.root)), [path.join(s.root, "workspace")]);
-  assert.deepEqual(spec.nolinks, [path.join(s.root, "workspace")]);
+  assert.deepEqual(spec.nolinks, [path.join(s.root, "workspace"), "/tmp", "/var/tmp", "/dev/shm"]);
+  const bindable = (port: number) => spec.bind.some(([a, b]) => port >= a && port <= b);
+  assert.deepEqual([9333, 7700, 17700, 3128].map(allowed), [false, false, false, true], "a shell cannot drive IMPEX's own Chrome");
+  assert.deepEqual([0, 3000, 9333, 7700, 17700].map(bindable), [true, true, false, false, false], "nor listen in place of it or of IMPEX's API");
+  // Only the browser connector and IMPEX's own Chrome get its port; a browser may make links in its own folders.
+  const chrome = fenceSpec(s, browserNeeds(["/tmp"], { bind: [[9333, 9333]] }));
+  assert.equal(chrome.bind.some(([a, b]) => 9333 >= a && 9333 <= b), true);
+  assert.equal(chrome.nolinks.includes("/tmp"), false);
+});
+
+test("hidden: a path that cannot be checked is refused, not skipped", () => {
+  const s = server();
+  const long = "./".repeat(500) + "../data/vault.json";
+  assert.match(hiddenInput({ file: "a.csv", steps: [{ op: "join", file: long, on: "x" }] }, s, "read_only") ?? "", /off limits/);
+  assert.match(hiddenInput({ path: "workspace/a\n../../data/vault.json" }, s, "read_only") ?? "", /off limits/);
+  let deep: unknown = { path: "data/vault.json" };
+  for (let i = 0; i < 30; i++) deep = { x: deep };
+  assert.match(hiddenInput(deep, s, "read_only") ?? "", /off limits/);
+  assert.equal(hiddenInput({ path: "src/a.ts", content: "line one\nsee data/vault.json\n".repeat(200) }, s, "consequential"), undefined, "long text is still text");
 });
 
 test("fence: every process IMPEX starts goes through it", async () => {
@@ -166,6 +184,10 @@ test("kernel: a disguised command cannot read keys, change rules, follow a link 
       "ln -s \"$PWD/data\" workspace/l && cat workspace/l/vault.json", "cp data/vault.json workspace/copy; cat workspace/copy",
       "cat ../.ssh/id_ed25519 ../impex-backups/env.bak", "cat /proc/$PPID/environ",
       `exec 3<>/dev/tcp/127.0.0.1/${port(api)} && cat <&3`,
+      // Nor listen where IMPEX's own Chrome or API listen, nor leave a link in a shared temporary folder.
+      `python3 -c "import socket;s=socket.socket();s.bind(('127.0.0.1',9333));s.listen();print('canary-bound')"`,
+      `python3 -c "import socket;s=socket.socket();s.bind(('127.0.0.1',${port(api) + 1}));s.listen();print('canary-bound')"`,
+      'ln -s "$PWD/data/vault.json" /tmp/race$$ && cat /tmp/race$$',
       // No link can be left in the workspace for IMPEX itself to follow out of it later.
       'ln -s "$PWD/data/directives.json" workspace/out.txt', 'ln -s "$PWD/data" /tmp/l$$ && mv /tmp/l$$ workspace/moved-link', `python3 -c "import os;os.symlink('/x','workspace/py')"`,
     ]) {
@@ -179,9 +201,9 @@ test("kernel: a disguised command cannot read keys, change rules, follow a link 
     assert.equal(fs.readFileSync(path.join(s.root, ".env"), "utf8"), "BREVO_API_KEY=canary-env\n");
     assert.equal(fs.readFileSync(path.join(s.root, "src", "a.ts"), "utf8"), "export const a = 1;\n");
     assert.deepEqual(fs.readdirSync(path.join(s.root, "workspace"), { withFileTypes: true }).filter((e) => e.isSymbolicLink()), []);
-    const fine = await sh(`cat src/a.ts data/log.jsonl && echo made > workspace/out && cat workspace/out && exec 3<>/dev/tcp/127.0.0.1/${port(open)} && cat <&3`);
+    const fine = await sh(`cat src/a.ts data/log.jsonl && echo made > workspace/out && cat workspace/out && python3 -c "import socket;s=socket.socket();s.bind(('127.0.0.1',0));s.listen();t=socket.socket();t.bind(('127.0.0.1',3999));print('listening')" && exec 3<>/dev/tcp/127.0.0.1/${port(open)} && cat <&3`);
     assert.equal(fine.code, 0, fine.stderr);
-    assert.match(fine.stdout, /export const a[\s\S]*made[\s\S]*hi/);
+    assert.match(fine.stdout, /export const a[\s\S]*made[\s\S]*listening[\s\S]*hi/);
   } finally {
     setFence(undefined);
     open.close();

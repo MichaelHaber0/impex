@@ -79,7 +79,7 @@ export async function checkUi(base: string, token: string, o: { chrome?: string;
   const plan = fencedPlan(exe, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check",
     "--disable-extensions", "--disable-gpu", `--window-size=${o.width ?? 1280},${o.height ?? 860}`,
     // Linux containers and servers often lack Chrome's sandbox helper (and root never has it): the fence confines it.
-    ...(process.platform === "linux" ? ["--no-sandbox", "--disable-dev-shm-usage"] : []), "about:blank"]);
+    ...(process.platform === "linux" ? ["--no-sandbox", "--disable-dev-shm-usage"] : []), "about:blank"], { write: [profile] }); // Chrome's profile lock is a link
   const child = spawn(plan.file, plan.args, { stdio: "ignore", windowsHide: true });
   const problems: string[] = [];
   const checked: string[] = [];

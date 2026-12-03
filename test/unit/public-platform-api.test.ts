@@ -13,15 +13,22 @@ import { publicServer } from "../../src/public/server.ts";
 const origin = "https://public.example";
 const ADMIN = "a".repeat(40);
 
-async function setup(t: TestContext, o: { userRequestsPerDay?: number } = {}) {
+async function setup(t: TestContext, o: { userRequestsPerDay?: number; trainer?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "impex-platform-"));
   const accounts = new Accounts(":memory:", randomBytes(32));
   const codes: { email: string; code: string }[] = [];
   const requests: AdapterRequest[] = [];
   const platform = createPlatform({
     accounts, dataDir: dir, backupDir: join(dir, "bk"), adminToken: ADMIN, memoryLimit: 1e12,
-    policies: [{ provider: "fake", endUsers: "allowed", trainsOnPrompts: false, pool: { requestsPerDay: 1000, tokensPerDay: 10_000_000 } }],
-    candidates: [{ provider: "fake", model: "m", price: { input: 0, output: 0 }, tier: "efficient", context: 64_000, tools: true }],
+    // trainer: a provider that may keep prompts, listed first so ordinary requests go to it.
+    policies: [
+      ...(o.trainer ? [{ provider: "trainer", endUsers: "allowed" as const, trainsOnPrompts: true, pool: { requestsPerDay: 1000, tokensPerDay: 10_000_000 } }] : []),
+      { provider: "fake", endUsers: "allowed", trainsOnPrompts: false, pool: { requestsPerDay: 1000, tokensPerDay: 10_000_000 } },
+    ],
+    candidates: [
+      ...(o.trainer ? [{ provider: "trainer", model: "t", price: { input: 0, output: 0 }, tier: "efficient" as const, context: 64_000, tools: true }] : []),
+      { provider: "fake", model: "m", price: { input: 0, output: 0 }, tier: "efficient", context: 64_000, tools: true },
+    ],
     sendCode: async (email, code) => { codes.push({ email, code }); return true; },
     providers: () => ({
       async complete(req) {
@@ -41,7 +48,7 @@ async function setup(t: TestContext, o: { userRequestsPerDay?: number } = {}) {
   const post = async (path: string, body: unknown = {}, cookie = "", headers: Record<string, string> = {}) => {
     const res = await fetch(`${base}${path}`, { method: "POST", headers: { origin, cookie, "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
     const cookies = res.headers.getSetCookie().map((c) => c.split(";")[0]!);
-    return { status: res.status, body: await res.json() as any, cookie: cookies.find((c) => c.startsWith("__Host-impex=")) ?? "", code: cookies.find((c) => c.startsWith("__Host-impex-code=")) ?? "" };
+    return { status: res.status, body: await res.json() as any, cookie: cookies.find((c) => c.startsWith("__Host-impex=")) ?? "", code: cookies.find((c) => c.startsWith("__Host-impex-code=")) ?? "", device: cookies.find((c) => c.startsWith("__Host-impex-device=")) ?? "" };
   };
   const register = async (email: string, password = "a strong password") => {
     const r0 = await post("/api/register", { email, password, consent: true });
@@ -215,4 +222,85 @@ test("sourceKey groups IPv6 by /64 and keeps IPv4", async () => {
   assert.equal(sourceKey("2001:db8:1:2:aaaa::1"), sourceKey("2001:0db8:0001:0002:ffff:1:2:3"));
   assert.notEqual(sourceKey("2001:db8:1:2::1"), sourceKey("2001:db8:1:3::1"));
   assert.equal(sourceKey("::ffff:198.51.100.4"), "198.51.100.4");
+});
+
+test("after a private message, nothing of the account goes to a provider that may keep prompts", async (t) => {
+  const { post, register, requests, platform } = await setup(t, { trainer: true });
+  const other = await register("o@example.test");
+  const [oc] = (await post("/api/conversations/list", {}, other)).body;
+  await post("/api/say", { conversation: oc.id, text: "hello" }, other);
+  assert.equal(requests.at(-1)!.model.provider, "trainer", "an ordinary account may use it");
+
+  const p = await register("p@example.test");
+  const [conv] = (await post("/api/conversations/list", {}, p)).body;
+  await post("/api/say", { conversation: conv.id, text: "my diagnosis is zebrafever", private: true }, p);
+  assert.equal(requests.at(-1)!.model.provider, "fake");
+  // The private text is history now, and recalled in other conversations: neither may reach the trainer.
+  await post("/api/say", { conversation: conv.id, text: "tell me about zebrafever" }, p);
+  assert.equal(requests.at(-1)!.model.provider, "fake");
+  const c2 = (await post("/api/conversations/create", { title: "Other" }, p)).body;
+  await post("/api/say", { conversation: c2.id, text: "zebrafever again" }, p);
+  assert.equal(requests.at(-1)!.model.provider, "fake");
+  await post("/api/tasks/start", { conversation: c2.id, text: "zebrafever in the background" }, p);
+  for (let i = 0; i < 50 && (await post("/api/tasks/list", {}, p)).body[0].status !== "done"; i++) { await platform.api.work(); await new Promise((r) => setTimeout(r, 20)); }
+  assert.equal(requests.at(-1)!.model.provider, "fake");
+  for (const r of requests.filter((q) => String(q.model.provider) === "trainer")) assert.doesNotMatch(JSON.stringify(r.messages), /zebrafever/);
+});
+
+test("a background task marked private is private", async (t) => {
+  const { post, register, requests, platform } = await setup(t, { trainer: true });
+  const q = await register("q@example.test");
+  const [conv] = (await post("/api/conversations/list", {}, q)).body;
+  assert.equal((await post("/api/tasks/start", { conversation: conv.id, text: "secret plan", private: true }, q)).status, 200);
+  for (let i = 0; i < 50 && (await post("/api/tasks/list", {}, q)).body[0].status !== "done"; i++) { await platform.api.work(); await new Promise((r) => setTimeout(r, 20)); }
+  assert.equal(requests.at(-1)!.model.provider, "fake");
+});
+
+test("password reset answers the same for an unknown email, and made-up codes cannot lock the owner out", async (t) => {
+  const { post, register, codes } = await setup(t);
+  await register("r@example.test", "first password!");
+  const fake = `__Host-impex-code=${"x".repeat(43)}`;
+  const attack = (email: string, i: number) => post("/api/password/reset", { email, code: "000000", password: "attacker pass!" }, fake, { "x-impex-client-ip": `198.51.100.${10 + Math.floor(i / 10)}` });
+  for (let i = 0; i < 40; i++) {
+    const known = await attack("r@example.test", i), unknown = await attack("nobody@example.test", i);
+    assert.equal(known.status, unknown.status, `try ${i}`);
+    assert.equal(known.status, 400);
+  }
+  // The owner can still reset.
+  const browser = (await post("/api/password/forgot", { email: "r@example.test" }, "", { "x-impex-client-ip": "203.0.113.9" })).code;
+  const code = codes.filter((c) => c.email === "r@example.test").at(-1)!.code;
+  assert.equal((await post("/api/password/reset", { email: "r@example.test", code, password: "second password!" }, browser, { "x-impex-client-ip": "203.0.113.9" })).status, 200);
+});
+
+test("an email gets at most ten codes a day, so guessing across reissued codes stays bounded", async (t) => {
+  const { post, register, codes } = await setup(t);
+  await register("s@example.test");
+  const before = codes.length;
+  let refused = 0;
+  for (let i = 0; i < 14; i++) {
+    const r = await post("/api/password/forgot", { email: "s@example.test" }, "", { "x-impex-client-ip": `198.51.100.${i}` });
+    if (r.status === 429) refused++;
+    // A new browser each time: the email's earlier code (held by another browser) must lapse first; the limit counts requests.
+  }
+  assert.ok(codes.length - before <= 10);
+  assert.ok(refused >= 4, `refused ${refused}`);
+  // Same for an email without an account: the answer does not tell who is registered.
+  let refusedUnknown = 0;
+  for (let i = 0; i < 14; i++) if ((await post("/api/password/forgot", { email: "ghost@example.test" }, "", { "x-impex-client-ip": `198.51.100.${i}` })).status === 429) refusedUnknown++;
+  assert.equal(refusedUnknown, refused);
+});
+
+test("guessing from many places cannot lock the owner's own browser out of sign-in", async (t) => {
+  const { post, register } = await setup(t);
+  await register("u@example.test", "right password!");
+  const home = { "x-impex-client-ip": "203.0.113.50" };
+  const first = await post("/api/login", { email: "u@example.test", password: "right password!" }, "", home);
+  assert.equal(first.status, 200);
+  assert.ok(first.device, "the browser is remembered for this email");
+  for (let i = 0; i < 110; i++) await post("/api/login", { email: "u@example.test", password: "wrong password" }, "", { "x-impex-client-ip": `198.51.${100 + Math.floor(i / 10)}.${i % 10}` });
+  // A new place without the device cookie is held by the per-email ceiling; the owner's browser is not.
+  assert.equal((await post("/api/login", { email: "u@example.test", password: "right password!" }, "", { "x-impex-client-ip": "192.0.2.77" })).status, 429);
+  assert.equal((await post("/api/login", { email: "u@example.test", password: "right password!" }, first.device, { "x-impex-client-ip": "192.0.2.78" })).status, 200);
+  // A made-up device cookie earns nothing.
+  assert.equal((await post("/api/login", { email: "u@example.test", password: "right password!" }, `__Host-impex-device=${"y".repeat(43)}`, { "x-impex-client-ip": "192.0.2.79" })).status, 429);
 });

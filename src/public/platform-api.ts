@@ -36,7 +36,7 @@ const S = {
   memAdd: z.object({ layer, text: z.string().trim().min(1).max(2000), scope: z.string().max(80).optional() }).strict(),
   memEdit: z.object({ id, text: z.string().trim().min(1).max(2000) }).strict(),
   memFlag: z.object({ id, disabled: z.boolean() }).strict(),
-  task: z.object({ conversation: id, text: z.string().trim().min(1).max(8000) }).strict(),
+  task: z.object({ conversation: id, text: z.string().trim().min(1).max(8000), private: z.boolean().optional() }).strict(),
   deleteAccount: z.object({ password }).strict(),
 };
 const A = {
@@ -114,8 +114,16 @@ export function platformApi(o: PlatformOptions) {
   const latency: number[] = [];
   let requests = 0, errors = 0;
 
-  const signIn = (res: ServerResponse, account: string) => {
-    res.setHeader("set-cookie", cookie(accounts.startSession(account, now()), SESSION_TTL / 1000));
+  const signIn = (res: ServerResponse, account: string, ...more: string[]) => {
+    res.setHeader("set-cookie", [cookie(accounts.startSession(account, now()), SESSION_TTL / 1000), ...more]);
+  };
+  /** A browser that signed in to an email with its password (see /api/login): remembered per email, never the account. */
+  const DEVICE_COOKIE = "__Host-impex-device", DEVICE_TTL = 90 * 86_400_000;
+  const deviceKey = (email: string, device: string) => `logindevice:${accounts.blind(email)}:${accounts.blind(device)}`;
+  const trustDevice = (req: IncomingMessage, email: string) => {
+    const device = sessionToken(req, DEVICE_COOKIE) ?? opaque();
+    accounts.charge([{ key: deviceKey(email, device), window: DEVICE_TTL, units: 1 }], now());
+    return cookie(device, DEVICE_TTL / 1000, DEVICE_COOKIE);
   };
   const limit = (limits: { key: string; max: number; window: number }[], message: string) => {
     if (!accounts.take(limits, now())) throw new HttpError(429, message);
@@ -134,14 +142,14 @@ export function platformApi(o: PlatformOptions) {
     if (working || control.settings().backgroundOff || control.settings().maintenance) return;
     const lvl = resources().level;
     if (lvl === "restrict" || lvl === "reject") return;
-    const job = jobs.claim<{ conversation: string; text: string }>();
+    const job = jobs.claim<{ conversation: string; text: string; private?: boolean }>();
     if (!job) return;
     working = true;
     const beat = setInterval(() => { if (!jobs.heartbeat(job) || jobs.isCancelled(job)) abort.abort(); }, Math.max(1000, jobs.limits.leaseMs / 3));
     const abort = new AbortController();
     try {
       if (jobs.isCancelled(job)) return;
-      const r = await o.chat.turn(job.account, job.payload.conversation, job.payload.text, { signal: abort.signal });
+      const r = await o.chat.turn(job.account, job.payload.conversation, job.payload.text, { signal: abort.signal, private: job.payload.private === true });
       if (r.limited === "cancelled") return;
       if (r.limited === "pool-limit" || r.limited === "user-limit" || r.limited === "no-free-model" || r.limited === "busy") jobs.fail(job, r.limited, 10 * 60_000);
       else jobs.complete(job, { reply: r.reply.slice(0, 2000) });
@@ -226,21 +234,18 @@ export function platformApi(o: PlatformOptions) {
       if (!code || !o.sendCode) return;
       void o.sendCode(address, code).then((ok) => { if (!ok) o.log("A verification email could not be sent."); }, () => o.log("A verification email could not be sent."));
     };
-    /** Wrong codes per email per day, across reissued codes: guessing gets nowhere. */
-    const codeTry = <T>(address: string, use: () => T | undefined): T | undefined => {
-      const key = `codefail:${accounts.blind(address)}`;
-      if (accounts.used(key, 86_400_000, now()) >= 20) throw new HttpError(429, "Too many wrong codes today for this email. Try again tomorrow.");
-      const r = use();
-      if (r === undefined) accounts.charge([{ key, window: 86_400_000, units: 1 }], now());
-      return r;
-    };
+    // Guessing is bounded by codes, not by counting wrong answers per email: each code takes five tries (useCode), and an
+    // email gets at most CODES_PER_DAY codes. A per-email count of wrong answers let anyone lock a stranger out of reset
+    // with 20 requests and a made-up cookie, and answered 429 only for registered emails (who is registered).
+    // Every limit below is taken before the account is looked up, so it answers the same for any email.
+    const CODES_PER_DAY = 10;
     if (path === "/api/register") {
       if (s.signupsPaused || s.maintenance) throw new HttpError(503, "New accounts are paused right now. Try again later.");
       if (!o.sendCode) throw new HttpError(503, "Signup is waiting for verified email delivery.");
       const b = await input(req, S.register);
       const problem = passwordProblem(b.password);
       if (problem) throw new HttpError(400, problem);
-      limit([{ key: `register:source:${accounts.blind(source)}`, max: 10, window: 600_000 }, { key: `register:email:${accounts.blind(b.email)}`, max: 3, window: CHALLENGE_TTL }, { key: "register:global", max: 300, window: 3_600_000 }],
+      limit([{ key: `register:source:${accounts.blind(source)}`, max: 10, window: 600_000 }, { key: `register:email:${accounts.blind(b.email)}`, max: 3, window: CHALLENGE_TTL }, { key: `register:email-day:${accounts.blind(b.email)}`, max: CODES_PER_DAY, window: 86_400_000 }, { key: "register:global", max: 300, window: 3_600_000 }],
         "Too many signup attempts. Try again in 10 minutes.");
       const hash = await hashPassword(b.password);
       const browser = codeBrowser(res);
@@ -251,7 +256,7 @@ export function platformApi(o: PlatformOptions) {
       const b = await input(req, S.verify);
       limit([{ key: `verify:source:${accounts.blind(source)}`, max: 30, window: CHALLENGE_TTL }], "Too many attempts. Try again in 10 minutes.");
       const browser = sessionToken(req, CODE_COOKIE);
-      const p = browser && codeTry(b.email, () => accounts.useCode<{ hash: string }>("signup", b.email, b.code, now(), browser));
+      const p = browser && accounts.useCode<{ hash: string }>("signup", b.email, b.code, now(), browser);
       if (!p) throw new HttpError(400, "That code is wrong, expired or already used.");
       const account = accounts.createPasswordAccount(b.email, p.hash, now());
       if (!account) throw new HttpError(409, "This email already has an account. Sign in instead.");
@@ -262,9 +267,12 @@ export function platformApi(o: PlatformOptions) {
     if (path === "/api/login") {
       const b = await input(req, S.login);
       // Only failures count, per email and source: a stranger cannot lock someone out from elsewhere. The per-email
-      // ceiling across all sources bounds guessing from many addresses.
+      // ceiling across all sources bounds guessing from many addresses; a browser that already signed in to this email
+      // (a device cookie, OWASP's "device cookies") is not held by it, so that ceiling cannot lock the owner out.
       const mine = `loginfail:${accounts.blind(b.email)}:${accounts.blind(source)}`, all = `loginfail:${accounts.blind(b.email)}`;
-      if (accounts.used(mine, 900_000, now()) >= 10 || accounts.used(all, 3_600_000, now()) >= 100) throw new HttpError(429, "Too many wrong passwords. Wait 15 minutes and try again.");
+      const device = sessionToken(req, DEVICE_COOKIE);
+      const known = Boolean(device) && accounts.used(deviceKey(b.email, device!), DEVICE_TTL, now()) > 0;
+      if (accounts.used(mine, 900_000, now()) >= 10 || (!known && accounts.used(all, 3_600_000, now()) >= 100)) throw new HttpError(429, "Too many wrong passwords. Wait 15 minutes and try again.");
       limit([{ key: `login:source:${accounts.blind(source)}`, max: 30, window: 900_000 }], "Too many sign-in attempts. Wait 15 minutes and try again.");
       const found = accounts.passwordFor(b.email);
       const ok = await verifyPassword(b.password, found.hash); // same work when the email is unknown
@@ -274,12 +282,12 @@ export function platformApi(o: PlatformOptions) {
       }
       if (control.isSuspended(found.account)) throw new HttpError(403, "This account is suspended.");
       store.provision(found.account, now()); // older accounts made before the platform get their space now
-      signIn(res, found.account);
+      signIn(res, found.account, trustDevice(req, b.email));
       send(res, 200, { ok: true }); return true;
     }
     if (path === "/api/password/forgot") {
       const b = await input(req, S.forgot);
-      limit([{ key: `forgot:source:${accounts.blind(source)}`, max: 10, window: 600_000 }, { key: `forgot:email:${accounts.blind(b.email)}`, max: 3, window: CHALLENGE_TTL }], "Too many requests. Try again in 10 minutes.");
+      limit([{ key: `forgot:source:${accounts.blind(source)}`, max: 10, window: 600_000 }, { key: `forgot:email:${accounts.blind(b.email)}`, max: 3, window: CHALLENGE_TTL }, { key: `forgot:email-day:${accounts.blind(b.email)}`, max: CODES_PER_DAY, window: 86_400_000 }], "Too many requests. Try again in 10 minutes.");
       const browser = codeBrowser(res);
       if (accounts.accountForEmail(b.email)) deliver(b.email, accounts.issueCode("reset", b.email, {}, now(), browser));
       send(res, 200, { ok: true, next: "If that email has an account, a code is on its way." }); return true;
@@ -291,7 +299,8 @@ export function platformApi(o: PlatformOptions) {
       limit([{ key: `reset:source:${accounts.blind(source)}`, max: 30, window: CHALLENGE_TTL }], "Too many attempts. Try again in 10 minutes.");
       const account = accounts.accountForEmail(b.email);
       const browser = sessionToken(req, CODE_COOKIE);
-      if (!account || !browser || !codeTry(b.email, () => accounts.useCode("reset", b.email, b.code, now(), browser))) throw new HttpError(400, "That code is wrong, expired or already used.");
+      const used = browser && accounts.useCode("reset", b.email, b.code, now(), browser);
+      if (!used || !account) throw new HttpError(400, "That code is wrong, expired or already used.");
       accounts.setPassword(account, await hashPassword(b.password), now()); // ends every other session
       if (control.isSuspended(account)) { res.setHeader("set-cookie", cookie("", 0, CODE_COOKIE)); throw new HttpError(403, "This account is suspended."); }
       res.setHeader("set-cookie", [cookie(accounts.startSession(account, now()), SESSION_TTL / 1000), cookie("", 0, CODE_COOKIE)]);
@@ -342,7 +351,7 @@ export function platformApi(o: PlatformOptions) {
       if (s.backgroundOff) throw new HttpError(503, "Background tasks are paused right now.");
       if (!t.conversation(b.conversation)) throw new HttpError(404, "Conversation not found.");
       let jobId: string;
-      try { jobId = jobs.enqueue(account, "turn", { conversation: b.conversation, text: b.text }); } catch (e) { throw new HttpError(429, e instanceof Error ? e.message : "Queue full."); }
+      try { jobId = jobs.enqueue(account, "turn", { conversation: b.conversation, text: b.text, ...(b.private ? { private: true } : {}) }); } catch (e) { throw new HttpError(429, e instanceof Error ? e.message : "Queue full."); }
       setImmediate(() => { void work().catch(() => {}); });
       send(res, 200, { id: jobId }); return true;
     }

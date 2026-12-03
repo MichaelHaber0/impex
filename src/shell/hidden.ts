@@ -37,20 +37,26 @@ export function hiddenPath(p: string, o: Folders, write: boolean): boolean {
 }
 
 const PATH_KEY = /(?:^|_)(?:path|paths|file|files|filename|dir|directory|folder|cwd|src|source|dest|destination|output|out|save_as|attachments?)$/i;
+const MAX_DEPTH = 24;
 const PATH_SHAPE = /^(?:\/|~[\\/]|\.{1,2}[\\/]|file:|[A-Za-z]:[\\/])/;
 
 /** Why this call may not run: it names a path that is off limits. */
 export function hiddenInput(input: unknown, o: Folders, risk: Risk): string | undefined {
   const write = risk !== "read_only";
   let found: string | undefined;
+  // Fails closed: what cannot be checked (a path value too long or with line breaks, an input nested too deep to walk)
+  // is refused. Skipping it let "./" x 500 + "../data/model-keys.json" through as a table's join file.
   const walk = (v: unknown, key: string, depth: number): void => {
-    if (found || depth > 5) return;
+    if (found) return;
+    if (depth > MAX_DEPTH) { found = `an input nested more than ${MAX_DEPTH} levels deep`; return; }
     if (v && typeof v === "object") {
       for (const [k, x] of Object.entries(v as Record<string, unknown>)) walk(x, Array.isArray(v) ? key : k, depth + 1);
       return;
     }
-    if (typeof v !== "string" || !v || v.length > 1000 || /[\n\r\0]/.test(v)) return;
-    if (!PATH_KEY.test(key) && !(PATH_SHAPE.test(v) && !/\s/.test(v))) return;
+    if (typeof v !== "string" || !v) return;
+    const pathKey = PATH_KEY.test(key);
+    if (pathKey && (v.length > 4096 || /[\n\r\0]/.test(v))) { found = v; return; }
+    if (!pathKey && (v.length > 1000 || /[\n\r\0]/.test(v) || !PATH_SHAPE.test(v) || /\s/.test(v))) return; // text, not a path
     let p = v.replace(/^file:(?:\/\/)?/i, "");
     if (/^~(?=$|[\\/])/.test(p)) p = o.home + p.slice(1);
     const tries = path.isAbsolute(p) || p.startsWith("/") ? [p] : [path.join(o.root, p), path.join(o.root, "workspace", p)];
