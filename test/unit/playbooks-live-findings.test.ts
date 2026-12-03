@@ -145,7 +145,8 @@ test("E-47: '/workspace/...' in a data or document tool means IMPEX's workspace,
   assert.equal(inWorkspace(ws, "workspace/report.docx"), path.join(ws, "report.docx"));
   assert.equal(inWorkspace(ws, "./workspace"), ws);
   assert.equal(inWorkspace(ws, "report.docx"), path.join(ws, "report.docx"));
-  assert.equal(inWorkspace(ws, "/tmp/elsewhere.docx"), path.resolve("/tmp/elsewhere.docx"), "any other absolute path is kept");
+  const elsewhere = path.join(os.tmpdir(), "elsewhere.docx"); // absolute on every platform (Windows CI: a drive letter)
+  assert.equal(inWorkspace(ws, elsewhere), elsewhere, "any other absolute path is kept");
   assert.equal(inWorkspace(ws, "workspaces/x.csv"), path.join(ws, "workspaces", "x.csv"));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-ws-doc-"));
   const [tool] = documentTools({ workspace: dir });
