@@ -21,7 +21,7 @@ Files: `.github/workflows/opencode-review.yml`, `scripts/opencode-review/` (`pro
    prompt. The prompt includes the findings **other reviewers (Codex, people) already posted** with an order not to
    repeat them, and the "Code Review Rules" section of `AGENTS.md`.
 3. **Attempts**, one official `anomalyco/opencode/github` step per provider, in this order: Groq, Cerebras, then the
-   opt-in ones (Gemini, Mistral). A step runs only if the earlier ones failed or posted nothing. After each attempt
+   opt-in ones you list (OpenCode Zen free, AIHubMix, Gemini, Mistral, NVIDIA). A step runs only if the earlier ones failed or posted nothing. After each attempt
    `cli.ts attempt` checks that a usable comment really appeared; a failed attempt's comment is deleted at once.
 4. **Settle** (`cli.ts settle`, always runs): scrubs for credentials, keeps **one** comment (rewrites the earlier review
    comment in place, deletes the action's duplicate), and writes the job summary. If every provider failed it posts
@@ -47,10 +47,10 @@ which becomes the one-line comment "no new findings" (that line is also how a co
 ## $0
 
 - Only free tiers that work with a key and **no card**. A key you did not add is a provider that does not run.
-- Data privacy matters because the repository is private: Groq and Cerebras are the default. **Gemini (unpaid quota)
-  and Mistral (Experiment plan) may use prompts to train**, so they run only if you list them in
-  `OPENCODE_REVIEW_PROVIDERS`. OpenRouter and NVIDIA are not wired (free hosts that log prompts; evaluation-only trial).
-- OpenCode's own hosted free models ("Zen") are not used (`enabled_providers` limits each run to one provider).
+- Data privacy matters because the repository is private: Groq and Cerebras are the default. Every other provider is
+  **opt-in**: a secret alone does nothing, you must also list the provider in `OPENCODE_REVIEW_PROVIDERS`
+  (see the table). OpenRouter is not wired (its free hosts log prompts).
+- Each run is limited to one provider (`enabled_providers`), so a run can never wander onto another host.
 - Limits per pull request run: 7 minutes per attempt, 3 attempts, 8 model steps per attempt, 30 minutes for the job,
   10 reviews a day per pull request, one run at a time per pull request (a newer push cancels the older run).
 - GitHub Actions minutes: a run takes about 2 to 8 minutes. A private repository on the free plan has 2,000 minutes
@@ -86,14 +86,50 @@ You need one free key. **Never paste a key into a chat, an issue or a pull reque
 | --- | --- |
 | `OPENCODE_REVIEW_DISABLED` = `true` | Kill switch. Every run skips with a log line. (Deleting the secrets does the same.) |
 | `OPENCODE_REVIEW_DRAFTS` = `true` | Also review draft pull requests (default: only ready ones, like Codex). The label forces a review of any pull request that changes more than docs (docs-only changes never start the workflow). |
-| `OPENCODE_REVIEW_PROVIDERS` | Comma list, e.g. `groq,cerebras,gemini`. Turns opt-in providers on (they may train on your private code) and may narrow the defaults. Order is fixed: groq, cerebras, gemini, mistral. |
-| `OPENCODE_REVIEW_MAX_ATTEMPTS` | 1 to 4, default 3. |
+| `OPENCODE_REVIEW_PROVIDERS` | Comma list of provider ids from the table, e.g. `groq,cerebras,opencode,nvidia`. Turns opt-in providers on and may narrow the defaults. The order of attempts is fixed (table order), not the order you write. |
+| `OPENCODE_REVIEW_MAX_ATTEMPTS` | 1 to 7, default 3. |
 | `OPENCODE_REVIEW_MAX_PER_DAY` | Reviews per pull request per UTC day, default 10. |
-| `OPENCODE_REVIEW_MODEL_GROQ`, `..._CEREBRAS`, `..._GEMINI`, `..._MISTRAL` | Replace a model, as `provider/model` (`groq/...`, `cerebras/...`, `google/...`, `mistral/...`). A value for another provider is ignored. |
+| `OPENCODE_REVIEW_MODEL_<ID>` (`GROQ`, `CEREBRAS`, `OPENCODE`, `AIHUBMIX`, `GEMINI`, `MISTRAL`, `NVIDIA`) | Replace a model, as `provider/model` (`groq/...`, `cerebras/...`, `opencode/...`, `aihubmix/...`, `google/...`, `mistral/...`, `nvidia/...`). A value for another provider is ignored. |
 
-Opt-in keys: Gemini <https://aistudio.google.com/apikey> as secret `GEMINI_API_KEY`; Mistral
-<https://console.mistral.ai/api-keys> as secret `MISTRAL_API_KEY` (free Experiment plan; switch off training in the
-Mistral console). Then set `OPENCODE_REVIEW_PROVIDERS`.
+## Providers
+
+| Id (use in `OPENCODE_REVIEW_PROVIDERS`) | GitHub secret | Default model | Default? | What to know |
+| --- | --- | --- | --- | --- |
+| `groq` | `GROQ_API_KEY` | `groq/openai/gpt-oss-120b` | yes | Free, no card, small token allowance: large diffs are cut. Does not train on API data. |
+| `cerebras` | `CEREBRAS_API_KEY` | `cerebras/gpt-oss-120b` | yes | Free, no card, about 1M tokens a day. |
+| `opencode` | `OPENCODE_API_KEY` | `opencode/deepseek-v4.1-flash-free` | opt-in | OpenCode Zen free models. Free "for a limited time", the list changes. This default's host states zero retention and no training; some other free Zen models collect prompts as feedback, so check before overriding the model. |
+| `aihubmix` | `AIHUBMIX_API_KEY` | `aihubmix/coding-glm-5.3-free` | opt-in | Gateway with a free GLM tier. Its free-tier data terms are unreviewed. |
+| `gemini` | `GEMINI_API_KEY` | `google/gemini-2.5-flash` | opt-in | Free quota; Google may use prompts to improve its products. Your private code would be sent there. |
+| `mistral` | `MISTRAL_API_KEY` | `mistral/mistral-small-latest` | opt-in | Free Experiment plan; prompts may train unless switched off in the Mistral console. |
+| `nvidia` | `NVIDIA_API_KEY` | `nvidia/moonshotai/kimi-k3.1-pro` | opt-in, last | NVIDIA API **trial**: terms allow internal testing and evaluation only, and prompts are logged. IMPEX itself excludes it for that reason. Use only if you accept those terms. |
+
+All of these ids exist in the models.dev catalogue OpenCode reads with price 0 (2026-12-03). Whether each account's free
+tier serves them is only known on a real run.
+
+## Reusing the keys you already have in OpenCode
+
+GitHub Actions cannot read the keys stored in your OpenCode app: a key must be a GitHub **secret**. Two ways; the first is
+better because the key is revocable on its own:
+
+**A. Make a new key just for GitHub (recommended).** At each provider's key page create a key named
+`impex-github-review`, copy it, and paste it straight into the GitHub secret box (step 2 above, with the secret name from the
+table). NVIDIA: <https://build.nvidia.com> > your profile > **API Keys** > **Generate Key**. AIHubMix:
+<https://aihubmix.com> > **Dashboard** > **API Keys** > **Create**. Gemini: <https://aistudio.google.com/apikey> > **Create API key**.
+OpenCode Zen: <https://opencode.ai/auth> > **API Keys** > **Create**. If a key is ever shown in a log or a comment, delete it at the
+provider and make another.
+
+**B. Copy the existing key from your own PC, without printing it anywhere.**
+1. Open File Explorer and paste `%USERPROFILE%\.local\share\opencode` in the address bar. Open `auth.json` with Notepad.
+   (OpenCode stores keys added with `/connect` there. If the file is not there, your app version keeps them elsewhere: use way A.)
+2. Find the entry named after the provider (`nvidia`, `aihubmix`, `google`, `opencode`). The long string next to `"key"` is the key.
+3. Select just that string, copy it, open GitHub > repository **Settings** > **Secrets and variables** > **Actions** > **New repository secret**,
+   type the secret name from the table, paste, **Add secret**. Close Notepad without saving. Do not paste the key anywhere else, and do not
+   send the file to anyone (including this chat).
+
+Then turn the providers on: **Variables** tab > **New repository variable** > name `OPENCODE_REVIEW_PROVIDERS`, value for example
+`groq,cerebras,opencode,aihubmix` (add `gemini` or `nvidia` only if you accept the data terms in the table). A suggested set for you,
+since you have those keys: `groq,cerebras,opencode,aihubmix` first; keep `gemini` and `nvidia` for last, if at all.
+With only the keys you listed, the order of attempts is the table order, and the next provider runs only if the one before it failed.
 
 ## Working with Codex
 
@@ -137,6 +173,10 @@ Not verified (needs the first run on GitHub with a real key):
   docs and issues: it posts the model's reply as an issue comment, exits non-zero when the model call fails, does not push
   with a read-only token and a read-only agent, and passes the step's `VERSION` to its installer.
 - That the free tiers serve the default models for your account today, and the review quality of free models.
+- That the OpenCode 1.19.6 binary bundles the AIHubMix provider package (models.dev lists it, the v1 docs do not mention it). If
+  it does not, that attempt fails and the next provider runs.
+- That OpenCode Zen free models work with a key from a free account (a "free" model may still need a funded balance).
+- Where the OpenCode desktop app stores keys: `~/.local/share/opencode/auth.json` is what the v1 docs say.
 - `actionlint` was not run (this environment refused to download and run the binary). The YAML parses, expressions were
   checked by hand and by tests; CI or a local `actionlint .github/workflows/opencode-review.yml` is a cheap extra check.
 

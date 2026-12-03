@@ -57,8 +57,8 @@ test("skip rules: docs-only, drafts, bots, the same commit, the daily limit, lab
 test("providers: no key means none; the non-training ones are the default; opt-in ones need the owner's list", () => {
   const none = selectProviders({ hasKey: {} });
   assert.deepEqual(none.chosen, []);
-  const keys = { groq: true, cerebras: true, gemini: true, mistral: true };
-  assert.deepEqual(selectProviders({ hasKey: keys }).chosen.map((c) => c.provider.id), ["groq", "cerebras"], "gemini and mistral may train on private code: not unless listed");
+  const keys = Object.fromEntries(PROVIDERS.map((p) => [p.id, true]));
+  assert.deepEqual(selectProviders({ hasKey: keys }).chosen.map((c) => c.provider.id), ["groq", "cerebras"], "opt-in providers (they may train on or log private code) are not used unless listed");
   assert.ok(selectProviders({ hasKey: keys }).notes.some((n) => /gemini.*may train/.test(n)));
   assert.deepEqual(selectProviders({ hasKey: keys, enabled: "groq, gemini" }).chosen.map((c) => c.provider.id), ["groq", "gemini"]);
   assert.deepEqual(selectProviders({ hasKey: keys, enabled: "cerebras,groq,mistral,gemini", maxAttempts: 3 }).chosen.map((c) => c.provider.id), ["groq", "cerebras", "gemini"], "fixed priority order, capped at the attempt limit");
@@ -146,14 +146,17 @@ test("the OpenCode config leaves the model read, grep, glob and list, one provid
 });
 
 test("the models: only free-tier providers with an env var; no model id of a paid-only provider is a default", () => {
-  assert.deepEqual(PROVIDERS.map((p) => p.id), ["groq", "cerebras", "gemini", "mistral"]);
+  assert.deepEqual(PROVIDERS.map((p) => p.id), ["groq", "cerebras", "opencode", "aihubmix", "gemini", "mistral", "nvidia"]);
   for (const p of PROVIDERS) {
     assert.ok(p.model.startsWith(`${p.opencodeId}/`), p.id);
     assert.match(p.secret, /^[A-Z_]+_API_KEY$/);
     assert.ok(p.maxDiffChars > 5_000 && p.maxDiffChars <= 90_000);
   }
-  assert.deepEqual(PROVIDERS.filter((p) => p.optIn).map((p) => p.id), ["gemini", "mistral"], "the ones that may train on prompts are opt-in");
-  assert.ok(PROVIDERS.every((p) => !/^(anthropic|openai|opencode|nvidia)\//.test(p.model)), "no paid or trial-only provider by default");
+  assert.deepEqual(PROVIDERS.filter((p) => !p.optIn).map((p) => p.id), ["groq", "cerebras"], "only the two non-training free tiers run by default");
+  assert.ok(PROVIDERS.slice(0, 2).every((p) => !p.optIn) && PROVIDERS.slice(2).every((p) => p.optIn), "opt-in providers come after the default ones");
+  assert.ok(PROVIDERS.every((p) => !/^(anthropic|openai)\//.test(p.model)), "no paid-only provider");
+  assert.equal(PROVIDERS.at(-1)!.id, "nvidia", "the trial-terms provider is the last resort");
+  assert.ok(PROVIDERS.every((p) => /-free$|gpt-oss|gemini|mistral-small|kimi/.test(p.model)), "models are free-tier ones");
 });
 
 // ---------------------------------------------------------------------------------------------- leaks and the comment
@@ -234,7 +237,7 @@ test("workflow: each secret reaches only its own provider step, the settle scrub
     assert.ok(target!.startsWith("LEAK_CHECK_") || PROVIDERS.some((p) => p.secret === secret && p.env === target), `${secret} passed as ${target}`);
   }
   for (const p of PROVIDERS) {
-    const block = steps.find((s) => new RegExp(`^Review with OpenCode \\(${p.id === "gemini" ? "Gemini" : p.id[0]!.toUpperCase() + p.id.slice(1)}\\)`).test(s));
+    const block = steps.find((s) => s.startsWith(`Review with OpenCode (${p.name})`));
     assert.ok(block, `step for ${p.id}`);
     const others = PROVIDERS.filter((o) => o !== p && o.env !== p.env);
     for (const o of others) assert.ok(!block.includes(o.secret) && !block.includes(`${o.env}:`), `${p.id} step holds ${o.secret}`);
@@ -246,7 +249,7 @@ test("workflow: each secret reaches only its own provider step, the settle scrub
     assert.match(block, /timeout-minutes: [1-9]\n/);
     assert.match(block, new RegExp(`use_${p.id} == 'true'`));
   }
-  assert.ok(!/ANTHROPIC|OPENAI|OPENROUTER|NVIDIA/i.test(workflow.replace(/The OpenCode.*\n/g, "")), "no paid-provider key anywhere");
+  assert.ok(!/ANTHROPIC|OPENAI_|OPENROUTER/i.test(workflow.replace(/The OpenCode.*\n/g, "")), "no paid-provider key anywhere");
 });
 
 test("workflow: a later provider runs only after the earlier ones failed; settle always runs", () => {
