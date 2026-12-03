@@ -24,6 +24,10 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
   1 kernel-fence test that needs a non-root Linux user. None of the 6 Windows ones has run in CI or Codex (both Linux). Node 22 cancels
   many tests: use 24.
 - CI: `.github/workflows/check.yml` runs `npm run check` on every PR and push to `main` (ubuntu, Node 24). No Windows job.
+- Windows baseline (`main` eb103e4 on `opencode-qa`, 2026-12-03): 1,648 tests, **1,643 pass, 0 fail**, 5 skipped with
+  provider keys removed, so E-34's 45 s sealer timeout is verified on the primary platform; the five evaluations pass
+  separately. A provider key exported in the shell still adds `test/unit/first-run.test.ts:73` (E-36, test-only).
+  OpenCode's audit regressions: 14 tests, 13 pass, **1 fail** (P0-1 / E-25, still open).
 
 ## What runs where (per project notes of 2026-12-03; confirm before relying on it)
 - Server (Oracle, 1 GB RAM, fence on, egress allowlist plus public web): `main` as of 20ca8bc, deployed 2026-12-03 00:03Z.
