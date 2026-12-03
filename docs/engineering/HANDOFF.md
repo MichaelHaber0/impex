@@ -278,5 +278,6 @@ Format:
   Each new test was red before its fix. Changed existing assertions: the broker's "parallel requests" test (the second
   now waits, then finds the slot spent), "someone else registering" (the attacker gets their own code), the hand-written
   Gemini string in `limits.test.ts` (no retry for a per-day quota).
-- Not verified: live Brevo, live provider refusals (no keys here), the Windows run until the PR's run finishes.
+- Windows: the first run (PR #45) passed all 6 Windows-only tests; one new test had a too-tight ordering bound, fixed. Report `docs/audit/2026-12-03-windows-baseline.md`.
+- Not verified: live Brevo, live provider refusals (no keys here).
 - Behaviour to know: a stranger re-registering your email now sends you a second code (theirs, useless to them).

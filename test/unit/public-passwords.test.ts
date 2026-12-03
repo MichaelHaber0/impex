@@ -12,7 +12,10 @@ test("a full queue of strangers' hashes still takes a request that proved who it
   const order: string[] = [];
   strangers.forEach((p, i) => void p.then(() => order.push(`stranger ${i}`)));
   const stored = await hashPassword("owner password!", { reserved: true }).then((h) => { order.push("owner"); return h; });
-  assert.ok(order.indexOf("owner") <= 2, `the owner was served after ${order.indexOf("owner")} others`);
+  // It starts at the first freed slot, ahead of all 24 waiting strangers. At most 3 finish before it: the 2 that were
+  // running and the one that took the other freed slot and may finish first (seen on Windows). Without the reserved
+  // lane it was refused outright, and in one shared line it would come after all 24.
+  assert.ok(order.indexOf("owner") <= 3, `the owner was served after ${order.indexOf("owner")} others`);
   assert.equal(await verifyPassword("owner password!", stored, { reserved: true }), true);
   for (const r of await Promise.all(strangers)) assert.equal(typeof r, "string", "the strangers already waiting are still served");
 });
