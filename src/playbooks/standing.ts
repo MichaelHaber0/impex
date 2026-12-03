@@ -39,7 +39,34 @@ export interface GoAhead {
 /** He means it to last and to run without him. */
 const STANDING = /\b(from now on|going forward|automatically|auto-?send|without (asking|checking with) me|no need to ask|don'?t (need to )?ask( me)?( first)?|every time|always|on your own|by yourself)\b/i;
 /** ...and it is a send, reply or post he lets go. */
-const SENDS = /\b(send|sending|sent|reply|replying|respond|responding|answer|answering|post|posting|publish|publishing|e-?mail|e-?mailing|remind|reminders?|chase|chasing)\b/i;
+const SENDS = /\b(send|sending|sent out|go out|reply|replying|respond|responding|answer|answering|post|posting|publish|publishing)\b/i;
+/** Drafts only: a go-ahead to draft is not one to send. */
+const DRAFTS = /\bdrafts?\b|\bdraft(ing|ed)?\b/i;
+/** An end he named. "Until I say so" is no end; any other "until ..." must be read exactly or nothing is saved. */
+const OPEN_ENDED = /\buntil (i (say|tell you)( so| otherwise)?|further notice|i change my mind)\b/gi;
+const NAMES_END = /\b(until|till|til|through|thru|ending|expires?|expiring|for the next)\b/i;
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+/** "until December 4(, 2026)", "until 4 December", "until 2026-12-04": the end of that local day. */
+export function dateEndIn(text: string, now: number): string | undefined {
+  const t = text.toLowerCase();
+  // The end of that local day, or undefined for a date that does not exist ("February 30").
+  const at = (y: number, m: number, d: number) => {
+    const day = new Date(y, m, d);
+    return day.getMonth() === m && day.getDate() === d ? new Date(y, m, d + 1) : undefined;
+  };
+  let y: number | undefined, m: number | undefined, d: number | undefined;
+  const iso = /\b(?:until|till|til|through|thru)\s+(\d{4})-(\d{2})-(\d{2})\b/.exec(t);
+  const md = /\b(?:until|till|til|through|thru)\s+(?:the\s+)?([a-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?\b/.exec(t);
+  const dm = /\b(?:until|till|til|through|thru)\s+(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?([a-z]{3,9})\.?(?:,?\s+(\d{4}))?\b/.exec(t);
+  if (iso) { y = Number(iso[1]); m = Number(iso[2]) - 1; d = Number(iso[3]); }
+  else if (md && MONTHS.includes(md[1]!.slice(0, 3))) { m = MONTHS.indexOf(md[1]!.slice(0, 3)); d = Number(md[2]); y = md[3] ? Number(md[3]) : undefined; }
+  else if (dm && MONTHS.includes(dm[2]!.slice(0, 3))) { m = MONTHS.indexOf(dm[2]!.slice(0, 3)); d = Number(dm[1]); y = dm[3] ? Number(dm[3]) : undefined; }
+  if (m === undefined || d === undefined || d < 1 || d > 31) return undefined;
+  const year = y ?? new Date(now).getFullYear();
+  let end = at(year, m, d);
+  if (end && y === undefined && end.getTime() <= now) end = at(year + 1, m, d);
+  return end && end.getTime() > now ? end.toISOString() : undefined;
+}
 /** He takes it back. */
 const ENDS = /\b(stop|quit|pause|no longer|don'?t|do not|never|lift|cancel|remove|end|undo|ask me (again|first|before))\b/i;
 const NAMED = /\bgo-?aheads? (?:#|number |no\.? ?)?(\d+)\b/i;
@@ -62,6 +89,8 @@ const coverable = (p: Playbook): DirectiveAction[] => p.holds.filter((a) => GO_A
 export function goAheadIn(text: string, now: number): { playbook: Playbook; actions: DirectiveAction[]; perDay: number; until?: string } | undefined {
   const w = text.replace(/[’']/g, "'");
   if (!STANDING.test(w) || !SENDS.test(w)) return undefined;
+  // "Automatically draft the reminders" lets nothing go out.
+  if (DRAFTS.test(w) && !/\b(send|sending|sent out|go out|post|posting|publish|publishing)\b/i.test(w)) return undefined;
   // "Don't send them automatically" is the opposite; "don't ask me" is the go-ahead itself.
   const stripped = w.replace(/\bdon'?t (need to )?ask( me)?( first)?\b|\bno need to ask\b|\bwithout (asking|checking with) me\b/gi, "");
   if (FORBIDS.test(stripped) || ENDS.test(stripped)) return undefined;
@@ -71,7 +100,9 @@ export function goAheadIn(text: string, now: number): { playbook: Playbook; acti
   if (!actions.length) return undefined;
   const cap = /\b(?:up to|at most|max(?:imum)?(?: of)?|no more than)\s+(\d{1,3})\b(?:\s+\w+){0,3}?\s+(?:a|per|each)\s+day\b/i.exec(w);
   const perDay = cap ? Math.max(1, Math.min(MAX_PER_DAY, Number(cap[1]))) : DEFAULT_PER_DAY;
-  const until = untilIn(w, now);
+  // An end he named must be read, or nothing is saved: a deadline misread as "no deadline" would send for ever.
+  const until = untilIn(w, now) ?? dateEndIn(w, now);
+  if (!until && NAMES_END.test(w.replace(OPEN_ENDED, ""))) return undefined;
   return { playbook, actions, perDay, ...(until ? { until } : {}) };
 }
 

@@ -32,6 +32,12 @@ export function wordsAskFor(action: DirectiveAction, words: string): boolean {
   return GO[action].test(w);
 }
 
+/** These words keep this task's sends back: "drafts only", "don't send them yet". Not just silence about sending. */
+export function wordsHoldBack(words: string): boolean {
+  const w = words.toLowerCase().replace(/[’']/g, "'");
+  return NOT.test(w) || (DRAFT_ONLY.test(w) && !/\b(send|post|publish)\b/.test(w));
+}
+
 /** The playbook Michael's words name (first match), for a task that has not loaded one. */
 export function playbookFor(words: string): Playbook | undefined {
   return PLAYBOOKS.find((p) => p.when.test(words));
@@ -60,8 +66,9 @@ export function playbookHold(call: ActionCall, origin: TaskOrigin | undefined, g
   if (!p) return undefined;
   const held = p.holds.filter((a) => acts.has(a) && !wordsAskFor(a, words));
   if (!held.length) return undefined;
-  // His standing go-ahead for this playbook lets these run (ADR-0103), within its daily limit; never a payment.
-  if (goAheads?.use(p.name, held)) return undefined;
+  // His standing go-ahead for this playbook lets these run (ADR-0103), within its daily limit; never a payment. Words
+  // of this task that hold sends back ("drafts only", "don't send yet") win over it.
+  if (!wordsHoldBack(words) && goAheads?.use(p.name, held)) return undefined;
   const what = [...new Set(held.map((a) => VERB[a]))].join(" and ");
   const spent = goAheads?.spent(p.name, held);
   if (spent) {

@@ -99,3 +99,33 @@ test("a newer go-ahead for the same job replaces the old one; one with an end da
   now += 3 * 86_400_000;
   assert.equal(s2.active().length, 0);
 });
+
+test("review: drafting is not sending, and a draft-only wording holds back even under a go-ahead", () => {
+  assert.equal(goAheadIn("Automatically draft invoice reminders every week", NOW), undefined, "a go-ahead to draft lets nothing go out");
+  assert.equal(goAheadIn("from now on chase overdue invoices automatically", NOW), undefined, "no send word: nothing is let go");
+  assert.ok(goAheadIn("From now on draft the invoice reminders and send them automatically", NOW), "draft and send: a go-ahead");
+
+  const store = createGoAheadStore({ dataDir: dir(), now: () => NOW });
+  applyGoAheadMessage(store, "From now on send the invoice reminders automatically", { now: NOW });
+  assert.ok(playbookHold(send(), { said: ["Chase my overdue invoices, drafts only"] }, store), "drafts only wins over the go-ahead");
+  assert.ok(playbookHold(send(), { said: ["chase my overdue invoices but don't send anything yet"] }, store));
+  assert.equal(playbookHold(send(), { said: ["chase my overdue invoices"] }, store), undefined, "silence about sending: the go-ahead applies");
+});
+
+test("review: an end he named is read exactly, or nothing is saved", () => {
+  const dec4 = goAheadIn("Send invoice reminders automatically until December 4, 2026", NOW);
+  assert.equal(dec4?.until, new Date(2026, 11, 5).toISOString(), "to the end of December 4");
+  assert.equal(goAheadIn("send invoice reminders automatically until 4 December", NOW)?.until, new Date(2026, 11, 5).toISOString());
+  assert.equal(goAheadIn("send invoice reminders automatically until 2026-12-10", NOW)?.until, new Date(2026, 11, 11).toISOString());
+  assert.equal(goAheadIn("send invoice reminders automatically until the end of the quarter", NOW), undefined, "an end not read: not saved");
+  assert.equal(goAheadIn("send invoice reminders automatically until February 30", NOW), undefined, "no such day");
+  assert.equal(goAheadIn("send invoice reminders automatically until December 1, 2026", NOW), undefined, "already over");
+  assert.equal(goAheadIn("from now on send invoice reminders automatically until I say so", NOW)?.until, undefined, "until he says so: no end, saved");
+
+  let now = NOW;
+  const store = createGoAheadStore({ dataDir: dir(), now: () => now });
+  applyGoAheadMessage(store, "Send invoice reminders automatically until December 4, 2026", { now });
+  assert.equal(store.active().length, 1);
+  now = new Date(2026, 11, 10).getTime();
+  assert.equal(store.active().length, 0, "over by December 10");
+});
