@@ -34,7 +34,7 @@ export function runSetup(d: SetupDeps): number {
     }
   }
   loadEnvFile(envFile);
-  loadStoredKeys();
+  loadStoredKeys(process.env, d.root); // the keys of the folder being set up, not of wherever setup runs from
   try {
     const config = loadConfig(process.env);
     for (const w of config.warnings) out(`Note: ${w}`);

@@ -72,6 +72,15 @@ test("starting the window makes .env only on a copy that was never set up", () =
 
 test("npm run setup says what it did, never prints a key, and reports a bad setting in plain words", () => {
   const root = path.dirname(tmp());
+  // Run from another IMPEX folder that has a stored key (as on Michael's PC): setup must read the folder it sets up.
+  const elsewhere = path.dirname(tmp());
+  fs.mkdirSync(path.join(elsewhere, "data"), { recursive: true });
+  fs.writeFileSync(path.join(elsewhere, "data", "model-keys.json"), JSON.stringify({ GROQ_API_KEY: "gsk_fromanotherfolder" }));
+  const cwd = process.cwd();
+  const savedGroq = process.env.GROQ_API_KEY;
+  delete process.env.GROQ_API_KEY;
+  process.chdir(elsewhere);
+  try {
   const lines: string[] = [];
   let icons = 0;
   const code = runSetup({ root, platform: "win32", out: (l) => lines.push(l), shortcuts: () => { icons += 1; } });
@@ -94,4 +103,8 @@ test("npm run setup says what it did, never prints a key, and reports a bad sett
   }
   assert.match(lines.join("\n"), /IMPEX_API_PORT/);
   assert.match(lines.join("\n"), /What to do:/);
+  } finally {
+    process.chdir(cwd);
+    if (savedGroq === undefined) delete process.env.GROQ_API_KEY; else process.env.GROQ_API_KEY = savedGroq;
+  }
 });
