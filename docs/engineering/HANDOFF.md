@@ -26,6 +26,20 @@ Format:
 - Not verified: a real mailbox send under a go-ahead; go-aheads are per computer (not synced).
 - Open: run tests on Node 24 (`/opt/node24/bin`): Node 22 cancels execution-evidence and notify tests.
 
+## 2026-12-03: Permanent lead engineer directive installed (Claude Code, branch claude/project-thread-hd3dfq)
+- Changed: docs only. `CLAUDE.md` "Permanent Lead Engineer Directive" (hierarchy, authority boundaries, the 10-step cycle,
+  standards, evidence rule); `AGENTS.md` rewritten for the same (5979 characters, under the 6000 cut; the Code Review Rules
+  keep their text and gain one P0/P1: a `codex/*` or `opencode-qa*` change to application code without the owner's recorded
+  exception); `docs/agents/codex-prompts.md` and `opencode.md` are verification-only (they no longer fix product code);
+  `docs/engineering/ISSUES.md` is the findings backlog (ID, severity, evidence, reporter, responsible, status, acceptance
+  criteria) with E-01..E-17 migrated and Codex's review findings on PRs #17, #21, #28 added (E-18..E-24; closed E-C1..E-C3);
+  `TASKS.md` moves the fixes Codex was to make to Claude's queue; `STATUS.md`, `DECISIONS.md`, `opencode-review.md` reconciled.
+- Verified: AGENTS.md length measured (5979); the OpenCode reviewer reads only the "Code Review Rules" section, whose heading is
+  unchanged. E-18 re-read on main 4f946f5 (`grep: "allow"` still at `scripts/opencode-review/lib.ts:227`). `test/unit/opencode-review.test.ts`
+  (reads AGENTS.md): 30 pass on Node 22 with `--experimental-strip-types`. Not run: full `npm run check` (docs only).
+- Not verified / assumed: E-19..E-22 are Codex's claims, not re-checked; E-23, E-24 fixes are taken from commit messages.
+- Open: Claude evaluates E-18..E-21 next. Older entries below still say Codex fixes bugs or is "tester": they are history.
+
 ## 2026-12-03: Zero-config first run (Claude Code, branch claude/project-thread-q6p7pb)
 - Changed: `src/setup/` (first-run .env, status report, plain-language errors), `src/cli/setup.ts` (`npm run setup`),
   `start-impex.cmd`, `GET/POST /v1/status` + `/status` page + Settings "Setup status", config starts with no key (open

@@ -133,10 +133,9 @@ With only the keys you listed, the order of attempts is the table order, and the
 
 ## Working with Codex
 
-Codex stays the tester and QA reviewer (`AGENTS.md` "Roles"). OpenCode is told to add only what is new: regression
+Codex stays the independent reviewer and security auditor (`AGENTS.md` "Hierarchy"); both reviewers are advisory, only Claude Code changes application code. OpenCode is told to add only what is new: regression
 tests, performance, edge cases, incomplete implementations. It receives every inline comment, review body and plain
-comment other people and bots posted on the pull request (never its own) and must not repeat them. Claude answers
-both reviewers' findings on the pull request, as before. A skipped docs-only pull request costs neither reviewer anything.
+comment other people and bots posted on the pull request (never its own) and must not repeat them. Claude Code evaluates both reviewers' findings on the pull request, verifies each one (code, reproducible test, measurement), fixes the legitimate ones and records the rest in `ISSUES.md`. A skipped docs-only pull request costs neither reviewer anything.
 
 ## Limits you should know
 
