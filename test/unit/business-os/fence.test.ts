@@ -146,16 +146,24 @@ test("clicks, other computers and hidden recipient lists cannot reach an exclude
   assert.equal(free.os.policy.decide({ tool: "brevo__email_campaign_management_send_campaign_now", input: { campaignId: 4 }, risk: "consequential", origin: "owner" }).decision, "allow", "no rule, nothing held");
 });
 
-// Under the home folder: /tmp is writable inside the fence.
-const onLinux = () => server(fs.mkdtempSync(path.join(os.homedir(), ".fence-test-")));
-// Some containers mount the home folder read-only: then these tests cannot make their fixture and say so.
-const homeWritable = (() => { try { fs.rmSync(fs.mkdtempSync(path.join(os.homedir(), ".fence-probe-")), { recursive: true }); return true; } catch { return false; } })();
-const probed = process.platform === "linux" && homeWritable ? onLinux() : undefined;
+// Outside the temp folders (/tmp, /var/tmp and /dev/shm are writable inside the fence): the home folder, or, where a
+// container mounts it read-only, the folder the tests run from. Any other error making the fixture fails the run.
+const TEMPS = ["/tmp", "/var/tmp", "/dev/shm"];
+const fixtureBase = process.platform !== "linux" ? undefined : [os.homedir(), process.cwd()].find((d) => {
+  if (TEMPS.some((t) => path.resolve(d) === t || path.resolve(d).startsWith(`${t}/`))) return false;
+  try { fs.rmSync(fs.mkdtempSync(path.join(d, ".fence-probe-")), { recursive: true }); return true; } catch (e) {
+    if (["EROFS", "EACCES", "EPERM"].includes((e as NodeJS.ErrnoException).code ?? "")) return false;
+    throw e;
+  }
+});
+if (process.platform === "linux" && !fixtureBase) throw new Error("fence tests: no writable folder outside the temp folders for the fixture (home and working folder are read-only)");
+const onLinux = () => server(fs.mkdtempSync(path.join(fixtureBase!, ".fence-test-")));
+const probed = process.platform === "linux" ? onLinux() : undefined;
 const kernel = probed ? linuxFence(probed) : undefined;
 if (probed) fs.rmSync(probed.home, { recursive: true, force: true });
-const skip = process.platform === "linux" && !homeWritable ? "the home folder is read-only here" : !kernel ? "needs Linux with Landlock" : "error" in kernel ? kernel.error : false;
+const skip = !kernel ? "needs Linux with Landlock" : "error" in kernel ? kernel.error : false;
 
-test("as root there is no fence: root keeps capabilities that step around Landlock", { skip: process.platform !== "linux" || process.getuid?.() !== 0 ? "Linux as root only" : !homeWritable ? "the home folder is read-only here" : false }, () => {
+test("as root there is no fence: root keeps capabilities that step around Landlock", { skip: process.platform !== "linux" || process.getuid?.() !== 0 ? "Linux as root only" : false }, () => {
   const s = onLinux();
   try {
     const r = linuxFence(s);

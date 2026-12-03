@@ -20,7 +20,8 @@ Format:
   `processes.test.ts` counted zombies as alive when PID 1 does not reap (reproduced with `unshare --pid --fork`:
   4 fail before, 6 pass after); `ui-check.ts` started Chromium without `--no-sandbox` on Linux, so it died as root
   (reproduced with /opt/pw-browsers/chromium: fail before, pass after); `fence.test.ts` crashed loading on a
-  read-only home: it now skips with that reason (GitHub's runner still runs it).
+  read-only home: its fixture now falls back to the working folder (never a temp folder), so the kernel test still
+  runs (checked as an ordinary user with HOME read-only: 8 pass); Codex's review caught a first version that skipped.
 - Verified: `npm run check` on Node 24 as root: 1522 tests, 1515 pass, 0 fail, 7 skipped; reliability 31/31,
   playbooks 8/8. Fence tests as an ordinary user: 7 pass, kernel test included. Node 22 cancels many tests: use 24.
 
