@@ -16,6 +16,12 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-03: Main test failures seen in one container (Claude Code, branch claude/project-thread-q9zqmz)
+- Changed: `test/node-version.ts` + `test/temp-sandbox.ts` (tests stop at once on Node below 24 with one clear message), `src/public/platform.ts` (`now` option), `test/unit/public-platform-api.test.ts` (three limit tests use a frozen clock), `ISSUES.md` T-01, T-02, E-18.
+- Cause: the report (14 failed, 32 cancelled) was Node 22.23.5, not a bug on main: 14 sandbox tests need Node 24's permission model, 32 wait on `unref()`'d timers that Node 22's runner does not keep alive. Reproduced with the same numbers. A separate real flake on Node 24: a 20 s sign-in test straddled an hour edge of a fixed rate-limit window (reproduced by shifting `Date.now`).
+- Verified: Node 22: guard prints the message and stops; Node 24.23.0: the edge-shifted run of `public-platform-api.test.ts` passes 18/18 (failed 200 !== 429 before the fix); `npm run check` on Node 24.23.0: 1616 tests, 1609 pass, 0 fail, 7 skipped; all five offline evaluations pass.
+- Open: E-18, fixed-window limits count twice around a window edge (Codex).
+
 ## 2026-12-03: Zero-config first run (Claude Code, branch claude/project-thread-q6p7pb)
 - Changed: `src/setup/` (first-run .env, status report, plain-language errors), `src/cli/setup.ts` (`npm run setup`),
   `start-impex.cmd`, `GET/POST /v1/status` + `/status` page + Settings "Setup status", config starts with no key (open
