@@ -1009,6 +1009,11 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         if (step.ok && !priorAttempt) okSteps += 1;
         if (step.ok && !priorAttempt) actionReceipts.push({ tool: call.name, input: valid.ok ? valid.input : call.input });
         if (step.ok && result.artifact) artifacts.set(result.artifact.path, result.artifact.name);
+        // A control that counts what really ran (a playbook go-ahead's daily limit, ADR-0105) hears it here, after the
+        // governor and approval, never for a call that was held, refused or declined. An unknown outcome counts.
+        if (ran && !priorAttempt && valid.ok) {
+          try { opts.directives?.ran?.({ tool: call.name, input: valid.input, risk, earlier: record.steps }, step.ok || step.unknown === true); } catch { /* counting never fails a task */ }
+        }
         addStep(step);
         if (step.ok && call.name === "connect_service") for (const link of result.urls ?? []) connectionLinks.add(link);
         sincePlan += 1;

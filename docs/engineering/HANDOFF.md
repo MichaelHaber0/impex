@@ -16,6 +16,16 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-03: Standing go-aheads for playbooks, ADR-0105 (renumbered from 0103, which the zero-config PR #22 took first) (Claude Code, branch claude/project-thread-vlyisk, PR #21)
+- Changed: `src/playbooks/standing.ts` (go-ahead reader from Michael's own message, store in
+  `data/playbook-go-aheads.json`, per-day counts by local day), `playbookHold`/`withPlaybookHolds` take the store,
+  `app.ts` reads go-aheads in `onOwnerMessage` after his rules (a message that sets a rule is never a go-ahead),
+  `evals/playbooks.ts` 9th scenario, `test/unit/playbook-go-aheads.test.ts`.
+- Verified: `npm run check` on Node 24 (with main merged, after both Codex review rounds): 1606 tests, 0 fail; `eval:playbooks` 9/9 (the new
+  scenario fails with the go-ahead unwired).
+- Not verified: a real mailbox send under a go-ahead; go-aheads are per computer (not synced).
+- Open: run tests on Node 24 (`/opt/node24/bin`): Node 22 cancels execution-evidence and notify tests.
+
 ## 2026-12-03: Zero-config first run (Claude Code, branch claude/project-thread-q6p7pb)
 - Changed: `src/setup/` (first-run .env, status report, plain-language errors), `src/cli/setup.ts` (`npm run setup`),
   `start-impex.cmd`, `GET/POST /v1/status` + `/status` page + Settings "Setup status", config starts with no key (open
@@ -40,7 +50,6 @@ Format:
   branch exists (not created here); deploy state in STATUS comes from project notes, not from the servers.
 - Open: PR #20 merged while this was open and its entry followed the rename after a conflict fix; PR #21 will do the same:
   if it conflicts, put its entry at the top of the new file. OpenCode runs Q1 first. Owner: close PR #9, decide E-09.
-
 
 ## 2026-12-03: Durable background goals, ADR-0104 (Claude Code, branch claude/project-thread-0d3git, PR pending)
 - Changed: `src/goals/store.ts` (`running`/`cutOff`/`interrupted`, `recoverRunning`, flushed save + `goals.json.bak`),

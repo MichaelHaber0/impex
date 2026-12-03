@@ -6,6 +6,7 @@
 import type { TaskOrigin } from "../brain/initiative.ts";
 import { actionsOf, type ActionCall, type DirectiveAction, type DirectiveGate, type Hold } from "../directives/store.ts";
 import { PLAYBOOKS, type Playbook } from "./library.ts";
+import type { GoAheadStore } from "./standing.ts";
 
 /** His words that ask for each kind of action. "Draft" without "send" asks for drafts; "don't send" asks for nothing. */
 const GO: Record<DirectiveAction, RegExp> = {
@@ -31,6 +32,12 @@ export function wordsAskFor(action: DirectiveAction, words: string): boolean {
   return GO[action].test(w);
 }
 
+/** These words keep this task's sends back: "drafts only", "don't send them yet". Not just silence about sending. */
+export function wordsHoldBack(words: string): boolean {
+  const w = words.toLowerCase().replace(/[’']/g, "'");
+  return NOT.test(w) || (DRAFT_ONLY.test(w) && !/\b(send|post|publish)\b/.test(w));
+}
+
 /** The playbook Michael's words name (first match), for a task that has not loaded one. */
 export function playbookFor(words: string): Playbook | undefined {
   return PLAYBOOKS.find((p) => p.when.test(words));
@@ -50,7 +57,7 @@ export function playbookInForce(words: string, earlier: ActionCall["earlier"] = 
 /** Michael's words for this task: what he wrote, or the request of a scheduled task or goal (made from his words). */
 export const wordsOf = (origin: TaskOrigin): string => (origin.unattended ? origin.objective ?? "" : origin.said.join("\n"));
 
-export function playbookHold(call: ActionCall, origin: TaskOrigin | undefined): Hold | undefined {
+export function playbookHold(call: ActionCall, origin: TaskOrigin | undefined, goAheads?: GoAheadStore): Hold | undefined {
   if (!origin || call.risk === "read_only") return undefined;
   const acts = actionsOf(call);
   if (!acts.size) return undefined;
@@ -59,7 +66,19 @@ export function playbookHold(call: ActionCall, origin: TaskOrigin | undefined): 
   if (!p) return undefined;
   const held = p.holds.filter((a) => acts.has(a) && !wordsAskFor(a, words));
   if (!held.length) return undefined;
+  // His standing go-ahead for this playbook lets these run (ADR-0105), within its daily limit; never a payment. Words
+  // of this task that hold sends back ("drafts only", "don't send yet") win over it.
+  if (!wordsHoldBack(words) && goAheads?.room(p.name, held)) return undefined;
   const what = [...new Set(held.map((a) => VERB[a]))].join(" and ");
+  const spent = goAheads?.spent(p.name, held);
+  if (spent) {
+    return {
+      rule: `playbook ${p.name}`,
+      text: `Held, not run: Michael's go-ahead ${spent.n} lets the ${p.name} playbook ${what} up to ${spent.perDay} times a day, and today's ` +
+        "are used. This is the expected result, not an error to work around: keep the rest as drafts (email_draft for email), do not retry, " +
+        "finish the job, and end your reply with one line saying how many are waiting for tomorrow or for his 'send them'.",
+    };
+  }
   return {
     rule: `playbook ${p.name}`,
     text: `Held, not run: the ${p.name} playbook prepares this but does not ${what} unless Michael's own words ask for it, and they did not. ` +
@@ -69,9 +88,26 @@ export function playbookHold(call: ActionCall, origin: TaskOrigin | undefined): 
 }
 
 /** The gate with the playbooks' holds added after everything it already checks. */
-export function withPlaybookHolds(gate: DirectiveGate, origin: () => TaskOrigin | undefined): DirectiveGate {
+/** The go-ahead a call that ran used: the one that let it past the hold. Counted only once it has really run. */
+export function goAheadUsedBy(call: ActionCall, origin: TaskOrigin | undefined): { playbook: string; actions: DirectiveAction[] } | undefined {
+  if (!origin || call.risk === "read_only") return undefined;
+  const acts = actionsOf(call);
+  if (!acts.size) return undefined;
+  const words = wordsOf(origin);
+  const p = playbookInForce(words, call.earlier);
+  if (!p || wordsHoldBack(words)) return undefined;
+  const held = p.holds.filter((a) => acts.has(a) && !wordsAskFor(a, words));
+  return held.length ? { playbook: p.name, actions: held } : undefined;
+}
+
+export function withPlaybookHolds(gate: DirectiveGate, origin: () => TaskOrigin | undefined, goAheads?: GoAheadStore): DirectiveGate {
   return {
-    check: (call) => gate.check(call) ?? playbookHold(call, origin()),
+    check: (call) => gate.check(call) ?? playbookHold(call, origin(), goAheads),
     ...(gate.review ? { review: (call: ActionCall) => gate.review!(call) } : {}),
+    ran: (call, done) => {
+      gate.ran?.(call, done);
+      const used = goAheads && done ? goAheadUsedBy(call, origin()) : undefined;
+      if (used) goAheads!.use(used.playbook, used.actions);
+    },
   };
 }

@@ -65,6 +65,8 @@ export interface DirectiveGate {
   check(call: ActionCall): Hold | undefined;
   /** A reason this call needs Michael's yes whatever the autonomy level and grants (ADR-0091); undefined: the usual rules. */
   review?(call: ActionCall): string | undefined;
+  /** Told after a call this gate let through really ran (`done`: it succeeded or its outcome is unknown). */
+  ran?(call: ActionCall, done: boolean): void;
 }
 
 /** For work nobody is watching (an engine on a timer): a call that needs his yes is held, as there is nobody to ask. */
