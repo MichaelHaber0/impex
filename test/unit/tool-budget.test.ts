@@ -7,24 +7,28 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { testApp } from "./helpers.ts";
-import { PLAN_TOOL } from "../../src/brain/plan.ts";
 
 const ok = () => ({ stdout: "", stderr: "", code: 0 });
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "impex-budget-"));
 
-function alwaysSent(platform: NodeJS.Platform, env: Record<string, string>): number {
-  const { app } = testApp({}, env, { platform, pcExec: async () => ok(), selfRoot: tmp(), git: async () => ok(), selfRun: async () => ok(), selfBoot: async () => ({ ok: true, detail: "ok" }) });
-  // What the agent loop sends before any group is loaded (src/brain/agent.ts): the specs plus the plan tool.
-  return JSON.stringify([...app.tools.specsFor(new Set()), PLAN_TOOL]).length;
+async function alwaysSent(platform: NodeJS.Platform, env: Record<string, string>): Promise<number> {
+  const { app, gemini, groq } = testApp({ gemini: [{ reply: "Hi." }], groq: [{ reply: "Hi." }] }, env, { platform, pcExec: async () => ok(), selfRoot: tmp(), git: async () => ok(), selfRun: async () => ok(), selfBoot: async () => ({ ok: true, detail: "ok" }) });
+  // The first real request of a plain question that loads no group: exactly the tools the agent loop sends (the
+  // always-on specs, the plan tool and the group loader with every group's description). A bare greeting is
+  // answered without tools, so it would measure nothing.
+  await app.orchestrator.handle(app.orchestrator.createSession(), "What is 17 times 23?");
+  const first = [...gemini.calls, ...groq.calls][0];
+  assert.ok(first?.tools?.length, "a model call with tools was made");
+  return JSON.stringify(first.tools).length;
 }
 
-// Measured 2026-12-03 on main 8ee4a9b: 14,448 characters in both setups (about 3,600 tokens), plan tool included. The budget leaves
+// Measured 2026-12-03 on main 8ee4a9b: 17,163 characters (about 4,300 tokens) plain, 17,492 with PC control and self-improvement. The budget leaves
 // about 10% room.
-const BUDGET = 15_900;
+const BUDGET = 18_900;
 
-test("the always-sent tool specs stay inside their budget", () => {
-  const plain = alwaysSent("linux", {});
-  const full = Math.max(alwaysSent("win32", { IMPEX_PC_CONTROL: "on", IMPEX_SELF_IMPROVE: "on" }), alwaysSent("linux", { IMPEX_PC_CONTROL: "on", IMPEX_SELF_IMPROVE: "on" }));
+test("the always-sent tool specs stay inside their budget", async () => {
+  const plain = await alwaysSent("linux", {});
+  const full = Math.max(await alwaysSent("win32", { IMPEX_PC_CONTROL: "on", IMPEX_SELF_IMPROVE: "on" }), await alwaysSent("linux", { IMPEX_PC_CONTROL: "on", IMPEX_SELF_IMPROVE: "on" }));
   assert.ok(plain <= BUDGET, `plain setup sends ${plain} characters of tool specs (budget ${BUDGET}); put new tools in a group`);
   assert.ok(full <= BUDGET, `full setup sends ${full} characters of tool specs (budget ${BUDGET}); put new tools in a group`);
 });
