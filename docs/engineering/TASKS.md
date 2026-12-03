@@ -15,6 +15,7 @@ Assignment is by `AGENTS.md` roles (owner's directive of 2026-12-03): Claude Cod
 | Answer Codex's open findings (E-18 to E-24) | Claude | done (code), draft PR | E-18..E-21 fixed with tests; E-22..E-24 already fixed on main and re-verified; Codex re-verifies |
 | Fix OpenCode's audit findings E-25 to E-33 (PR #29 repros) | Claude (separate threads) | todo | E-25 is P0 (a payment can run twice after HTTP 503); each has an expected-red test on `opencode-qa` |
 | Goals durability, onboarding, security follow-ups | Claude (separate threads) | doing | no PR yet on 2026-12-03 |
+| Independent audit repros and benchmarks (E-18..E-27; Q1 partial, Q3) | OpenCode | review | PR #29: 10 expected-red repros + 4 guards, `bench/benchmarks.ts`; Windows baseline in the audit doc |
 
 ## OpenCode verification backlog (priority order, each from a checked weakness)
 Rules: work on `opencode-qa` or `opencode-qa/<topic>`, report with evidence, add tests, benchmarks and reports only (every

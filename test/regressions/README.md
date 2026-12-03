@@ -2,6 +2,7 @@
 
 These tests reproduce defects from `docs/audit/2026-12-02-independent-audit.md`. Each asserts the **correct**
 behaviour. While the defect is open the test **fails on purpose**; that failure is the repro, not a broken test.
+Each finding is also an issue (E-18..E-27) in `docs/engineering/ISSUES.md`.
 
 They live outside `test/unit` so they are not part of the shared `npm run check` gate, which every other agent's
 pull request depends on. Run them yourself with:
