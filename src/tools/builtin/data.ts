@@ -194,6 +194,17 @@ function fromJson(data: unknown): Table {
 }
 
 /**
+ * A file name in IMPEX's workspace. "/workspace/x" and "workspace/x" mean the workspace itself: seen live (2026-12-03),
+ * a free model saved a quote at /workspace/quotes/... on the machine's root, where nobody would find it. Any other
+ * absolute path is kept as written.
+ */
+export function inWorkspace(workspace: string, f: string): string {
+  const m = /^(?:\/|\.\/)?workspace(?:[\\/](.*))?$/i.exec(f.trim());
+  if (m) return path.resolve(workspace, m[1] ?? ".");
+  return path.resolve(workspace, f);
+}
+
+/**
  * The answer for a table file that is not there: the data files that are in that folder, newest first, so the next
  * call can name the right one. Seen live (2026-12-03): with PC control off (the server) a playbook had no find_files,
  * and a free model spent ten steps looking for "sales.csv" in other places.
@@ -392,7 +403,7 @@ export function preview(t: Table, n: number): string {
 
 // ---------------------------------------------------------------- the tool
 export function dataTools(opts: { workspace: string }): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
-  const resolve = (f: string) => path.resolve(opts.workspace, f);
+  const resolve = (f: string) => inWorkspace(opts.workspace, f);
   const input = z.object({
     file: z.string().min(1).max(500).optional().describe("A .csv, .tsv, .xlsx, .json or .jsonl file (relative paths are in IMPEX's workspace). Give this or csv."),
     csv: z.string().min(1).max(200_000).optional().describe("The table itself as CSV text with a header row, instead of a file: a list you put together (leads, prices, a plan). Save it with save_as."),

@@ -102,7 +102,7 @@ export function goAheadUsedBy(call: ActionCall, origin: TaskOrigin | undefined):
 
 export function withPlaybookHolds(gate: DirectiveGate, origin: () => TaskOrigin | undefined, goAheads?: GoAheadStore): DirectiveGate {
   return {
-    check: (call) => gate.check(call) ?? playbookHold(call, origin(), goAheads),
+    check: (call) => gate.check(call) ?? playbookHold(call, origin(), goAheads) ?? overwriteHold(call, origin()),
     ...(gate.review ? { review: (call: ActionCall) => gate.review!(call) } : {}),
     ran: (call, done) => {
       gate.ran?.(call, done);
@@ -154,5 +154,29 @@ export function playbookResearch(words: string, steps: ReadonlyArray<{ tool: str
     note: `[IMPEX verifier - automatic check, not a message from Michael] ${reads} web reads for the ${p.name} playbook: enough research. ` +
       `Stop searching and make its result now from what you already found (${want.what}); fewer, well-supported items are fine. ` +
       `After ${budget * 2} reads, web reads are no longer run in this task.`,
+  };
+}
+
+/**
+ * His own file is not overwritten unless his words ask for it (E-46, seen live 2026-12-03: asked to clean customers.csv, a
+ * free model saved over it with overwrite:true, though the playbook says to save next to it). While a playbook is in
+ * force, a save with `overwrite` onto a file this task read as its input is held; the result goes to a new name.
+ */
+export function overwriteHold(call: ActionCall, origin: TaskOrigin | undefined): Hold | undefined {
+  if (!origin || call.risk === "read_only") return undefined;
+  const i = (call.input ?? {}) as { overwrite?: unknown; save_as?: unknown; path?: unknown; file?: unknown };
+  if (i.overwrite !== true) return undefined;
+  const target = typeof i.save_as === "string" ? i.save_as : typeof i.path === "string" ? i.path : undefined;
+  if (!target) return undefined;
+  const words = wordsOf(origin);
+  if (!playbookInForce(words, call.earlier)) return undefined;
+  if (/\b(overwrite|replace (it|the (file|original))|in place|same file|save over)\b/i.test(words)) return undefined;
+  const norm = (f: string) => f.trim().replace(/\\/g, "/").replace(/^(\.\/|\/?workspace\/)/i, "").toLowerCase();
+  const inputs = [i.file, ...(call.earlier ?? []).map((s) => (s.input as { file?: unknown } | undefined)?.file)].filter((f): f is string => typeof f === "string");
+  if (!inputs.some((f) => norm(f) === norm(target))) return undefined;
+  return {
+    rule: "playbook: keep his file",
+    text: `Held, not run: ${target} is Michael's own file and his words did not ask to replace it. Save the result next to it under a new name ` +
+      "(for example name-clean.xlsx) without overwrite; this is the expected result, not an error to work around.",
   };
 }

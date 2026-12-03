@@ -123,3 +123,32 @@ test("E-45: a playbook's web research is bounded: told once at the budget, no mo
   assert.equal(r.messages.filter((m) => m.internal && /enough research/.test(m.text)).length, 1, "told once");
   assert.ok(r.record.steps.some((s) => s.tool === "web_search" && /research budget is used up/.test(s.output)));
 });
+
+test("E-46: while a playbook runs, saving over the file it read is held unless his words ask for it", async () => {
+  const { overwriteHold } = await import("../../src/playbooks/gate.ts");
+  const said = (s: string) => ({ said: [s] }) as never;
+  const ask = "clean up customers.csv: remove duplicate customers and sort it by name";
+  const read = [{ tool: "data_table", ok: true, input: { file: "customers.csv" } }];
+  const over = { tool: "data_table", risk: "reversible" as const, input: { file: "customers-clean.csv", save_as: "customers.csv", overwrite: true }, earlier: read };
+  assert.match(overwriteHold(over, said(ask))?.text ?? "", /customers\.csv is Michael's own file/);
+  assert.ok(overwriteHold({ ...over, input: { file: "customers.csv", save_as: "/workspace/customers.csv", overwrite: true }, earlier: [] }, said(ask)), "the same file under another spelling");
+  assert.equal(overwriteHold(over, said("clean up customers.csv in place")), undefined, "his words ask for it");
+  assert.equal(overwriteHold({ ...over, input: { file: "customers.csv", save_as: "customers-clean.xlsx", overwrite: true } }, said(ask)), undefined, "a new name");
+  assert.equal(overwriteHold({ ...over, input: { file: "customers.csv", save_as: "customers.csv" } }, said(ask)), undefined, "no overwrite: the tool itself refuses");
+  assert.equal(overwriteHold(over, said("what's the weather")), undefined, "no playbook in force");
+});
+
+test("E-47: '/workspace/...' in a data or document tool means IMPEX's workspace, not the machine's root", async () => {
+  const { inWorkspace } = await import("../../src/tools/builtin/data.ts");
+  const ws = path.resolve(os.tmpdir(), "impex-ws-test");
+  assert.equal(inWorkspace(ws, "/workspace/quotes/acme.docx"), path.join(ws, "quotes", "acme.docx"));
+  assert.equal(inWorkspace(ws, "workspace/report.docx"), path.join(ws, "report.docx"));
+  assert.equal(inWorkspace(ws, "./workspace"), ws);
+  assert.equal(inWorkspace(ws, "report.docx"), path.join(ws, "report.docx"));
+  assert.equal(inWorkspace(ws, "/tmp/elsewhere.docx"), path.resolve("/tmp/elsewhere.docx"), "any other absolute path is kept");
+  assert.equal(inWorkspace(ws, "workspaces/x.csv"), path.join(ws, "workspaces", "x.csv"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-ws-doc-"));
+  const [tool] = documentTools({ workspace: dir });
+  await tool!.run({ path: "/workspace/quotes/acme.docx", content: "# Quote" }, { signal: new AbortController().signal } as never);
+  assert.ok(fs.existsSync(path.join(dir, "quotes", "acme.docx")));
+});

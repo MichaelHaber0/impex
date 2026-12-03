@@ -8,7 +8,7 @@ import { z } from "zod";
 import type { Risk, Tool } from "../registry.ts";
 import { zip } from "./data.ts";
 import { isSensitivePath } from "./pc.ts";
-import { DATA_GROUP } from "./data.ts";
+import { DATA_GROUP, inWorkspace } from "./data.ts";
 
 export type Block =
   | { kind: "heading"; level: 1 | 2 | 3; text: string }
@@ -151,7 +151,7 @@ export function toDocx(blocks: Block[], title: string): Buffer {
 }
 
 export function documentTools(opts: { workspace: string; printPdf?: (html: string) => Promise<Buffer> }): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
-  const resolve = (f: string) => path.resolve(opts.workspace, f);
+  const resolve = (f: string) => inWorkspace(opts.workspace, f);
   const input = z.object({
     path: z.string().min(1).max(500).describe("Where to save it: .docx (Word, also opens in Google Docs), .pdf, or .html. Relative paths are in IMPEX's workspace."),
     content: z.string().min(1).max(200_000).describe("The document in simple Markdown: # Title, ## Section, paragraphs, - bullets, 1. steps, | table | rows |, **bold**, *italic*, [link](https://...), --- for a line."),

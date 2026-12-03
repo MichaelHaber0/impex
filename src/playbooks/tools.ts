@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import type { Risk, Tool } from "../tools/registry.ts";
-import { DATA_GROUP, loadTable, noTableFile, saveTable, type Table } from "../tools/builtin/data.ts";
+import { DATA_GROUP, inWorkspace, loadTable, noTableFile, saveTable, type Table } from "../tools/builtin/data.ts";
 import { isSensitivePath } from "../tools/builtin/pc.ts";
 import { comparePeriods, comparisonText, dateSlots, dayInput, receivables, receivablesTable, receivablesText, slotsTable, today, WEEKDAYS, type Day } from "./math.ts";
 
@@ -14,7 +14,7 @@ const saveArg = z.string().max(500).optional().describe("Also save the result as
 const dateArg = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "YYYY-MM-DD");
 
 export function playbookTools(opts: { workspace: string; timeZone?: () => string | undefined }): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
-  const resolve = (f: string) => path.resolve(opts.workspace, f);
+  const resolve = (f: string) => inWorkspace(opts.workspace, f);
   const asOf = (given: string | undefined, nowMs: number): Day => (given ? dayInput(given) : today(nowMs, opts.timeZone?.()));
   const riskOf = (files: Array<string | undefined>, writes: string | undefined): Risk =>
     files.some((f) => f !== undefined && isSensitivePath(resolve(f))) ? "consequential" : writes ? "reversible" : "read_only";
