@@ -16,6 +16,18 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-03: E-25, a payment no longer runs twice after HTTP 503 (Claude Code, branch claude/project-thread-k3bo5o, PR #36)
+- Changed: `src/tools/outcome.ts` (503 / "service unavailable" / "upstream connect error" are `ambiguous`; reads keep
+  the temporary-failure advice), `src/connections/api.ts` (`noAnswer`: a lost answer to an API write is "did not
+  answer", a connection never made names its code; a 2xx write with a broken body is done), ADR-0094 addendum
+  (decision reversed), `test/unit/payment-replay.test.ts`, eval scenario `payment-answered-503-is-not-sent-twice`,
+  503 expectations in `agent.test.ts` and `execution-evidence.test.ts` changed with the reason.
+- Verified: OpenCode's P0-1 fails on main (2 runs) and passes here; every new test and the eval scenario fail with
+  the old `outcome.ts`; `npm run check` on Node 24 (rebased on main 1feff80): 1636 tests, 0 fail, 7 skipped; reliability 37/37; all five evaluations pass.
+- Not verified: a real payment API (all mocked: stub `fetch`, `FakeProvider`); real gateway 503 bodies beyond Envoy's
+  documented text.
+- Open: Codex/OpenCode re-verify; PR #29's own P0-1 should pass once it is on top of this; owner's word to merge.
+
 ## 2026-12-03: Verified Codex's findings E-18 to E-24; fixed the four OpenCode-reviewer ones (Claude Code, branch claude/project-thread-egtgpj)
 - Changed: `scripts/opencode-review/` (`workspaceProblem` refuses a workspace whose `.git/config` holds the job token; `attempt` scans
   the fresh comment and checks the installed OpenCode version against the pin; `plan` subtracts the text the action adds from the
