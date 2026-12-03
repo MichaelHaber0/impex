@@ -54,16 +54,17 @@ test("skip rules: docs-only, drafts, bots, the same commit, the daily limit, lab
   assert.equal(isDocsOnly([]), false);
 });
 
-test("providers: no key means none; the non-training ones are the default; opt-in ones need the owner's list", () => {
+test("providers: with no secret only the keyless OpenCode free model runs; the non-training ones are the default; opt-in ones need the owner's list", () => {
   const none = selectProviders({ hasKey: {} });
-  assert.deepEqual(none.chosen, []);
+  assert.deepEqual(none.chosen.map((c) => c.provider.id), ["opencode"], "OpenCode Zen free needs no secret");
+  assert.deepEqual(selectProviders({ hasKey: {}, enabled: "groq" }).chosen, [], "the owner's list can leave it out");
   const keys = Object.fromEntries(PROVIDERS.map((p) => [p.id, true]));
-  assert.deepEqual(selectProviders({ hasKey: keys }).chosen.map((c) => c.provider.id), ["groq", "cerebras"], "opt-in providers (they may train on or log private code) are not used unless listed");
+  assert.deepEqual(selectProviders({ hasKey: keys }).chosen.map((c) => c.provider.id), ["groq", "cerebras", "opencode"], "opt-in providers (they may train on or log private code) are not used unless listed");
   assert.ok(selectProviders({ hasKey: keys }).notes.some((n) => /gemini.*may train/.test(n)));
   assert.deepEqual(selectProviders({ hasKey: keys, enabled: "groq, gemini" }).chosen.map((c) => c.provider.id), ["groq", "gemini"]);
   assert.deepEqual(selectProviders({ hasKey: keys, enabled: "cerebras,groq,mistral,gemini", maxAttempts: 3 }).chosen.map((c) => c.provider.id), ["groq", "cerebras", "gemini"], "fixed priority order, capped at the attempt limit");
-  assert.deepEqual(selectProviders({ hasKey: { gemini: true } }).chosen, [], "an opt-in key alone does nothing");
-  assert.deepEqual(selectProviders({ hasKey: { cerebras: true } }).chosen.map((c) => c.provider.id), ["cerebras"], "a missing key is skipped, the next provider is used");
+  assert.deepEqual(selectProviders({ hasKey: { gemini: true } }).chosen.map((c) => c.provider.id), ["opencode"], "an opt-in key alone does nothing");
+  assert.deepEqual(selectProviders({ hasKey: { cerebras: true } }).chosen.map((c) => c.provider.id), ["cerebras", "opencode"], "a missing key is skipped, the next provider is used");
   assert.match(selectProviders({ hasKey: keys, enabled: "groq,bogus" }).notes.join("\n"), /bogus: not a known provider/);
 });
 
@@ -152,8 +153,9 @@ test("the models: only free-tier providers with an env var; no model id of a pai
     assert.match(p.secret, /^[A-Z_]+_API_KEY$/);
     assert.ok(p.maxDiffChars > 5_000 && p.maxDiffChars <= 90_000);
   }
-  assert.deepEqual(PROVIDERS.filter((p) => !p.optIn).map((p) => p.id), ["groq", "cerebras"], "only the two non-training free tiers run by default");
-  assert.ok(PROVIDERS.slice(0, 2).every((p) => !p.optIn) && PROVIDERS.slice(2).every((p) => p.optIn), "opt-in providers come after the default ones");
+  assert.deepEqual(PROVIDERS.filter((p) => !p.optIn).map((p) => p.id), ["groq", "cerebras", "opencode"], "only the non-training free tiers run by default");
+  assert.deepEqual(PROVIDERS.filter((p) => p.keyless).map((p) => p.id), ["opencode"], "only OpenCode's public free tier needs no secret");
+  assert.ok(PROVIDERS.slice(0, 3).every((p) => !p.optIn) && PROVIDERS.slice(3).every((p) => p.optIn), "opt-in providers come after the default ones");
   assert.ok(PROVIDERS.every((p) => !/^(anthropic|openai)\//.test(p.model)), "no paid-only provider");
   assert.equal(PROVIDERS.at(-1)!.id, "nvidia", "the trial-terms provider is the last resort");
   assert.ok(PROVIDERS.every((p) => /-free$|gpt-oss|gemini|mistral-small|kimi/.test(p.model)), "models are free-tier ones");
@@ -241,7 +243,8 @@ test("workflow: each secret reaches only its own provider step, the settle scrub
     assert.ok(block, `step for ${p.id}`);
     const others = PROVIDERS.filter((o) => o !== p && o.env !== p.env);
     for (const o of others) assert.ok(!block.includes(o.secret) && !block.includes(`${o.env}:`), `${p.id} step holds ${o.secret}`);
-    assert.ok(block.includes(`secrets.${p.secret}`));
+    if (p.keyless) assert.ok(!block.includes("secrets."), `${p.id} must not receive any secret`);
+    else assert.ok(block.includes(`secrets.${p.secret}`));
     assert.match(block, /use_github_token: true/);
     assert.match(block, /share: false/);
     assert.match(block, /agent: reviewer/);
@@ -263,11 +266,13 @@ test("workflow: a later provider runs only after the earlier ones failed; settle
   for (const id of ids) assert.ok(last.includes(`steps.check_${id}.outputs.ok == 'true' && '${id}'`));
 });
 
-test("workflow: inert without a key, and nothing but the precheck runs before it", () => {
+test("workflow: nothing but the precheck (switch, forks) runs before it, and no secret is needed", () => {
   const pre = steps[0]!;
   assert.match(pre, /^Precheck/);
-  assert.match(pre, /no free-provider key is configured/);
+  assert.match(pre, /OPENCODE_REVIEW_DISABLED/);
+  assert.match(pre, /pull request from a fork/);
   assert.match(pre, /exit 0/);
+  assert.ok(!/secrets\./.test(pre), "the precheck does not depend on any secret");
   for (const s of steps.slice(1)) assert.match(s, /if: (steps\.precheck\.outputs\.run == 'true'|steps\.plan\.outputs\.run == 'true'|always\(\) && steps\.plan|steps\.\w+\.outcome != 'skipped')/);
 });
 
@@ -317,11 +322,16 @@ function harness(env: Record<string, string>, over: Partial<Fake> = {}, event: R
   return { io, fake, out, said, dir };
 }
 
-test("plan: with no key it ends with a clear reason and touches nothing on GitHub", async () => {
-  const h = harness({});
+test("plan: with no secret it uses the keyless OpenCode free model; if the owner's list leaves it out, it ends with a clear reason and touches nothing on GitHub", async () => {
+  const keyless = harness({});
+  await plan(keyless.io);
+  assert.equal(keyless.out.run, "true");
+  assert.equal(keyless.out.use_opencode, "true");
+  assert.equal(keyless.out.use_groq, "false");
+  const h = harness({ OPENCODE_REVIEW_PROVIDERS: "groq" });
   await plan(h.io);
   assert.equal(h.out.run, "false");
-  assert.match(h.out.reason!, /no usable free-provider key/);
+  assert.match(h.out.reason!, /no usable free provider/);
   assert.deepEqual(h.fake.log.filter((l) => !l.startsWith("GET")), []);
   assert.ok(h.said.some((l) => /skipped/.test(l)));
 });

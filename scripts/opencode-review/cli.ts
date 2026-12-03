@@ -77,7 +77,7 @@ export async function plan(io: Io): Promise<void> {
     maxAttempts: num(io.env.OPENCODE_REVIEW_MAX_ATTEMPTS, 3),
   });
   for (const n of selection.notes) io.say(`provider: ${n}`);
-  if (!selection.chosen.length) return off("no usable free-provider key (add GROQ_API_KEY or CEREBRAS_API_KEY as a repository secret; see docs/engineering/opencode-review.md)");
+  if (!selection.chosen.length) return off("no usable free provider (OPENCODE_REVIEW_PROVIDERS leaves out every provider that has a key or needs none; see docs/engineering/opencode-review.md)");
 
   const files = await io.github.files(pr.number);
   const comments = await io.github.comments(pr.number);
