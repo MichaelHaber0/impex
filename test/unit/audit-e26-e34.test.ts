@@ -310,6 +310,32 @@ test("a retried one-off carries on its first try's conversation: an action that 
   assert.equal(delivered.length, 1);
 });
 
+test("a retried one-off is still checked against its own request: a bare 'Done.' to an email request is not accepted", async () => {
+  let clock = T0;
+  const look: Tool<{ q: string }> = {
+    name: "look_up", description: "Look something up.", risk: "read_only",
+    input: z.object({ q: z.string() }),
+    run: async () => "Dana's address is on file.",
+  };
+  const s = createSchedule(file(), () => clock);
+  s.add({ objective: "Send an email to Dana with the report", at: T0 - 1000, repeat: "none" });
+  const delivered: string[] = [];
+  const opts = { deliver: async (_j: unknown, text: string) => { delivered.push(text); }, signal: new AbortController().signal } as never;
+  const shared = fs.mkdtempSync(path.join(os.tmpdir(), "impex-retry3-"));
+  const env = { IMPEX_AUTONOMY: "full", IMPEX_DATA_DIR: shared };
+  const first = testApp({ gemini: [{ reply: "", stopReason: "tool_use", toolCalls: [{ id: "l1", name: "look_up", input: { q: "Dana" } }] }, { fail: { status: 503 } }], groq: [{ fail: { status: 503 } }] }, env, { extraTools: [look] });
+  await runDueJobs(first.app, s, opts);
+  first.app.close();
+  assert.equal(s.list().length, 1);
+
+  clock += 3 * 60_000;
+  const second = testApp({ gemini: [{ reply: "Done." }, { reply: "I could not send the email: nothing was sent." }] }, env, { extraTools: [look] });
+  await runDueJobs(second.app, s, opts);
+  second.app.close();
+  assert.ok(delivered.length >= 1);
+  assert.match(delivered[0]!, /could not send/, "an unbacked 'Done.' is not delivered on the retry");
+});
+
 test("a one-off that fails temporarily twice still carries on the first try's conversation on the third try", async () => {
   let clock = T0;
   let sent = 0;
@@ -380,6 +406,10 @@ test("a record noun elsewhere in the sentence does not demand that record's tool
   assert.equal(claimsUnrelatedAction("After the payment, the invoice was created.", [ok("invoice_draft")]), false);
   assert.equal(claimsUnrelatedAction("I updated the status of the invoice.", [ok("remember")]), true);
   assert.equal(claimsUnrelatedAction("I updated the status of the invoice.", [ok("invoice_update")]), false);
+  // An identifier after the noun is not a modifier (Codex, PR 41, third pass).
+  assert.equal(claimsUnrelatedAction("I created the invoice INV-123 in the CRM.", [ok("contact_save")]), true);
+  assert.equal(claimsUnrelatedAction("I created the invoice #42 in the CRM.", [ok("contact_save"), ok("invoice_draft")]), false);
+  assert.equal(claimsUnrelatedAction("I added the invoice review to your calendar.", [ok("google_calendar_add")]), false);
   // A place named before a passive verb still counts (Codex, PR 41, second pass).
   assert.equal(claimsUnrelatedAction("A new entry in your calendar was created.", [ok("remember")]), true);
   assert.equal(claimsUnrelatedAction("A new entry in your calendar was created.", [ok("google_calendar_add")]), false);

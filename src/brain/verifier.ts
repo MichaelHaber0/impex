@@ -131,7 +131,8 @@ function claimedKinds(sentence: string): Array<(typeof subjects)[number]> {
   const head = (text: string) => {
     let best: { at: number; len: number; kind: (typeof subjects)[number] } | undefined;
     for (const kind of subjects) for (const m of text.matchAll(new RegExp(kind.noun.source, "gi"))) if (!best || m.index > best.at) best = { at: m.index, len: m[0].length, kind };
-    return best && { kind: best.kind, final: best.at + best.len >= text.trimEnd().replace(/\W+$/, "").length };
+    // What follows the noun may be an identifier ("invoice INV-123", "invoice #42"): that does not make it a modifier.
+    return best && { kind: best.kind, final: !/[a-z]{2}/i.test(text.slice(best.at + best.len).replace(/\b[a-z]*-?\d[\w-]*\b|#\w+/gi, "")) };
   };
   // A calendar or the CRM named as the place ("I added Dana to the CRM"; "A new entry in your calendar was created";
   // "In your CRM, the contact was created") is a record kind too, and a thing that is only a modifier of another
