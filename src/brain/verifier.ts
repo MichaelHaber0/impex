@@ -145,7 +145,10 @@ function claimedKinds(sentence: string): Array<(typeof subjects)[number]> {
     const h = head(piece);
     if (h && (h.final || !named)) kinds.push(h.kind);
   }
-  const placeKind = head(named ?? places.join(" "))?.kind;
+  // A thing that names no record ("the details", "an entry", "Dana") is identified by what follows it: "the details
+  // for the invoice", "the status of the invoice", "Dana to the CRM".
+  const rest = active ? after : sentence.slice(0, hit.index);
+  const placeKind = head(named ?? (kinds.length ? places.join(" ") : rest))?.kind;
   if (placeKind && (named || !kinds.length)) kinds.push(placeKind);
   return [...new Set(kinds)];
 }

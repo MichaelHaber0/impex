@@ -406,6 +406,9 @@ test("a record noun elsewhere in the sentence does not demand that record's tool
   assert.equal(claimsUnrelatedAction("After the payment, the invoice was created.", [ok("invoice_draft")]), false);
   assert.equal(claimsUnrelatedAction("I updated the status of the invoice.", [ok("remember")]), true);
   assert.equal(claimsUnrelatedAction("I updated the status of the invoice.", [ok("invoice_update")]), false);
+  assert.equal(claimsUnrelatedAction("I updated the details for the invoice.", [ok("remember")]), true);
+  assert.equal(claimsUnrelatedAction("I updated the details for the invoice.", [ok("invoice_update")]), false);
+  assert.equal(claimsUnrelatedAction("The details for the invoice were updated.", [ok("remember")]), true);
   // An identifier after the noun is not a modifier (Codex, PR 41, third pass).
   assert.equal(claimsUnrelatedAction("I created the invoice INV-123 in the CRM.", [ok("contact_save")]), true);
   assert.equal(claimsUnrelatedAction("I created the invoice #42 in the CRM.", [ok("contact_save"), ok("invoice_draft")]), false);
