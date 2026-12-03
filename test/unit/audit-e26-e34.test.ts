@@ -315,6 +315,8 @@ test("a Cloudflare or other publish tool backs 'Done.' to a request to publish a
   assert.equal(claimsAskedAction("Publish my site", "Done.", [ok("site_publish")]), false);
   assert.equal(claimsAskedAction("Publish my site", "Done.", [ok("web_search", {}, false)]), true);
   assert.equal(claimsAskedAction("Deploy it", "Deployed.", []), true);
+  // An unpublish is the opposite action (Codex, PR 41).
+  assert.equal(claimsAskedAction("Publish my site", "Done.", [ok("site_unpublish", { name: "x" })]), true);
 });
 
 test("a record noun elsewhere in the sentence does not demand that record's tool", () => {
@@ -328,4 +330,8 @@ test("a record noun elsewhere in the sentence does not demand that record's tool
   assert.equal(claimsUnrelatedAction("I added a meeting with the customer to your calendar.", [ok("contact_save")]), true);
   assert.equal(claimsUnrelatedAction("The invoice was created for the customer.", [ok("contact_save")]), true);
   assert.equal(claimsUnrelatedAction("The invoice was created for the customer.", [ok("invoice_draft")]), false);
+  // Two things changed in one sentence need evidence for each (Codex, PR 41).
+  assert.equal(claimsUnrelatedAction("I created the contact and the invoice.", [ok("invoice_draft")]), true);
+  assert.equal(claimsUnrelatedAction("I created the contact and the invoice.", [ok("contact_save"), ok("invoice_draft")]), false);
+  assert.equal(claimsUnrelatedAction("The contact and the invoice were created.", [ok("invoice_draft")]), true);
 });

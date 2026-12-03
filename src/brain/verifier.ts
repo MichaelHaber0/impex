@@ -84,8 +84,8 @@ const askedActions: Array<{ ask: RegExp; tool: RegExp }> = [
   { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:message|text|dm|whatsapp|sms|telegram)\b|\bsend\s+(?:\w+\s+){0,2}(?:a\s+)?(?:message|text|sms|whatsapp|dm)\b/i, tool: /(?:^|__|_)(?:send|reply|notify|message|post)(?:_|$)|email_send|telegram|whatsapp|sms/i },
   { ask: /\b(?:remind me|set (?:a |an )?(?:reminder|alarm)|schedule (?:a |an |the )?(?:task|reminder|job))\b/i, tool: /^schedule_task$|remind|alarm/i },
   { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:book|reserve)\b/i, tool: actionPatterns[3]!.tool },
-  // Any tool whose name says deploy or publish counts (site_publish, cloudflare_pages_publish, an MCP deploy tool).
-  { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:deploy|publish)\b/i, tool: /deploy|publish/i },
+  // Any tool whose name says deploy or publish counts (site_publish, cloudflare_pages_publish, an MCP deploy tool); an unpublish is the opposite action and does not.
+  { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:deploy|publish)\b/i, tool: /(?<!un)(?:deploy|publish)/i },
 ];
 
 /** True when the request asked for an action no successful tool did, and the answer reads as "it is done". */
@@ -114,12 +114,12 @@ const FILE_WORK = /^(?:write|edit)_(?:code|file)$|^create_(?:tool|artifact)$|^wo
 const PREPOSITION = /\b(?:to|into|in|on|onto|for|with|from|about|at|under|by|of|via|during|after|before)\b/i;
 const DESTINATION = /\b(?:to|into|in|on|onto)\s+([^,;:]*)/i;
 
-/** The kind of record a claim is about: the head (last) record noun of the thing changed, not any noun in the sentence. */
-function claimedKind(sentence: string): (typeof subjects)[number] | undefined {
+/** The kinds of record a claim is about: the head (last) record noun of each thing changed ("the contact and the invoice" is two), not any noun in the sentence. */
+function claimedKinds(sentence: string): Array<(typeof subjects)[number]> {
   const active = ACTIVE_CLAIM.exec(sentence);
   const passive = active ? undefined : PASSIVE_CLAIM.exec(sentence);
   const hit = active ?? passive;
-  if (!hit) return undefined;
+  if (!hit) return [];
   const after = sentence.slice(hit.index + hit[0].length);
   // The thing changed: what comes after "I added" (up to its first preposition), or what comes before "was created".
   const thing = active ? after.split(PREPOSITION)[0]! : sentence.slice(0, hit.index).split(PREPOSITION)[0]!;
@@ -131,14 +131,20 @@ function claimedKind(sentence: string): (typeof subjects)[number] | undefined {
   // "I added Dana to the CRM": the thing is a name, the record kind is where it went. A calendar or the CRM named as
   // the place decides ("the invoice review" added to a calendar is a calendar entry); other nouns after "to" do not.
   const place = DESTINATION.exec(after)?.[1] ?? "";
-  return /\b(?:calendar|crm)\b/i.test(place) ? head(place) : head(thing) ?? head(place);
+  if (/\b(?:calendar|crm)\b/i.test(place)) { const k = head(place); return k ? [k] : []; }
+  // Things joined by "and" or a comma are changed one by one, and each needs its own evidence.
+  const kinds = thing.split(/\band\b|&|,/i).map(head).filter((k): k is (typeof subjects)[number] => k !== undefined);
+  if (kinds.length) return [...new Set(kinds)];
+  const k = head(place);
+  return k ? [k] : [];
 }
 
 export function claimsUnrelatedAction(answer: string, successfulSteps: readonly ActionReceipt[]): boolean {
   for (const sentence of answer.split(/(?<=[.!?])\s+|\n+/)) {
     if (!sentence.trim() || NOT_DONE_WORDS.test(sentence)) continue;
-    const kind = claimedKind(sentence);
-    if (kind && !successfulSteps.some((s) => s.changes !== false && (kind.tool.test(s.tool) || FILE_WORK.test(s.tool)))) return true;
+    for (const kind of claimedKinds(sentence)) {
+      if (!successfulSteps.some((s) => s.changes !== false && (kind.tool.test(s.tool) || FILE_WORK.test(s.tool)))) return true;
+    }
   }
   return false;
 }
