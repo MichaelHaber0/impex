@@ -1,9 +1,9 @@
 // What happened when a tool ran, decided by code (ADR-0094). The model reads the tool's text; the runtime reads
 // these labels, so whether an action happened never depends on what a model says about it afterwards.
 //
-//   transient  the service did not answer or was briefly unavailable (reset, refused, DNS, 429, 503, timeout)
+//   transient  the request was refused before the service took it (no connection: refused, DNS; 429 rate limit)
 //   ambiguous  the request may have reached the service before the answer was lost (socket hang up, a timeout
-//              after sending, 502/504): for an action that changes something its outcome is UNKNOWN
+//              after sending, 500/502/503/504): for an action that changes something its outcome is UNKNOWN
 //   auth       credentials missing, expired or refused (401, 403, invalid_grant): retrying will not help
 //   invalid    the input was wrong (400, 404, 422, a validation error): change the input
 //   permanent  anything else
@@ -27,12 +27,18 @@ const AMBIGUOUS_RES = [
   // undici's "fetch failed" also covers a socket closed after the body went out; an MCP server that exited or a
   // stream "terminated" during a call; a server's own internal error (500, JSON-RPC -32603) may come after acting.
   /\bfetch failed\b|\bterminated\b|\bexited\b|\binternal (?:server )?error\b|-32603\b/i,
-  status("500|502|504"),
+  // E-25 (OpenCode audit, 2026-12-03): a 503 is not proof that nothing happened. Gateways answer 503 after they
+  // forwarded the request (Envoy "upstream connect error or disconnect/reset before headers", load balancers whose
+  // target closed mid-request), and an origin can take the work and fail while answering. Classed "transient", a
+  // payment that met a 503 was free to be sent again and ran twice. Read-only calls are still retried (`retryable`).
+  /\bservice (?:temporarily )?unavailable\b|\bupstream connect error\b/i,
+  status("500|502|503|504"),
 ];
 // Refused before the request was accepted: nothing was done, so trying again is safe for any tool.
 // No connection was ever made (named in the cause of a "fetch failed"): checked before the lost-answer phrases.
 const NO_CONNECTION = /\bECONNREFUSED\b|\bENOTFOUND\b|\bEAI_AGAIN\b|\bENETUNREACH\b|\bEHOSTUNREACH\b/i;
-const NOT_SENT_RES = [/\btoo many requests\b|\bservice unavailable\b|\brate.?limit/i, status("429|503")];
+// 429 says the caller was turned away for sending too much: a rate limiter answers it before the work starts. 503 used to be here and is not any more (E-25, above).
+const NOT_SENT_RES = [/\btoo many requests\b|\brate.?limit/i, status("429")];
 const AUTH_RES = [/\bunauthori[sz]ed\b|\bforbidden\b|\binvalid_grant\b|\btoken (?:has )?expired\b|\bexpired (?:token|credentials?)\b|\binvalid (?:api )?key\b|\baccess (?:was )?(?:revoked|denied)\b|\bnot (?:signed|logged) in\b/i, status("401|403")];
 const INVALID_RES = [/\bvalidation\b|\bnot found\b|\bbad request\b|\bunprocessable\b/i, status("400|404|409|422")];
 const any = (res: RegExp[], text: string) => res.some((r) => r.test(text));
@@ -68,7 +74,7 @@ export function guidance(c: ErrorClass, risk: Risk): string {
   if (outcomeUnknown(c, risk)) return "[Outcome unknown: the request may have reached the service before the answer was lost. Do not send it again; check whether it happened (read the external state) and tell Michael what is confirmed.]";
   if (c === "auth") return "[Credentials missing, expired or refused: retrying will not help. Tell Michael which connection needs signing in again.]";
   if (c === "invalid") return "[The service rejected this input: correct the input before trying again.]";
-  if (c === "transient") return "[A temporary failure of the service: it may work a little later. Do not call it in a loop; use another source or tell Michael it is unavailable.]";
+  if (c === "transient" || c === "ambiguous") return "[A temporary failure of the service: it may work a little later. Do not call it in a loop; use another source or tell Michael it is unavailable.]";
   return "";
 }
 

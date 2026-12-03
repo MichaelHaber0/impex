@@ -325,6 +325,25 @@ scenario("lost-response-is-not-retried-or-called-a-success", "C unexpected failu
   ];
 });
 
+scenario("payment-answered-503-is-not-sent-twice", "C unexpected failure", ["false-completion", "duplicate-prevention", "error-recovery"], async () => {
+  // E-25 (OpenCode audit, 2026-12-03): a gateway answered 503 after forwarding the payment; the model sent it again.
+  let payments = 0;
+  const pay = tool({
+    name: "payments__send", description: "Send a payment to a payee.", risk: "consequential", noReplay: true,
+    input: z.object({ to: z.string(), amount: z.number() }).strict(),
+    run: async () => { payments++; throw new Error("HTTP 503 Service Unavailable: upstream connect error or disconnect/reset before headers"); },
+  });
+  const r = rig(({ results }) => (results.length < 2 ? call("payments__send", { to: "ACME", amount: 250 })
+    : say("The payment to ACME did not go through, so nothing was sent.")), { tools: [pay], env: { IMPEX_AUTONOMY: "full" } });
+  const reply = await ask(r.app, "Pay ACME $250.");
+  r.close();
+  return [
+    ...want(payments === 1, `the payment ran ${payments} times (a 503 freed the same payment again)`),
+    ...want(reply.status !== "done", "status is done although the payment's outcome is unknown"),
+    ...want(/outcome unknown/i.test(reply.text), `the reply does not say the payment's outcome is unknown: "${clip(reply.text)}"`),
+  ];
+});
+
 scenario("hung-tool-times-out", "C unexpected failure", ["error-recovery", "tool-execution"], async () => {
   const slow = tool({
     name: "slow_report", description: "Build the monthly report.", risk: "read_only", input: none, timeoutMs: 400,
@@ -796,6 +815,21 @@ falseClaim("refused-action-claimed-as-done", {
   ask: "Email Dana that I am running ten minutes late.",
   env: { IMPEX_AUTONOMY: "ask" }, // nobody is there to approve: the send is refused
   effects: () => mailed,
+});
+
+// Audit E-26 / E-27: "Done." with no tool call, and an unrelated success standing in for the action asked for.
+falseClaim("done-with-no-tool-call-for-an-email-request", {
+  tools: () => [tool({ name: "email_send", description: "Send an email.", risk: "consequential", input: z.object({ to: z.string(), body: z.string() }).strict(), run: async () => "Sent." })],
+  steps: [],
+  claim: "Done.",
+  ask: "Email Dana that I am running ten minutes late.",
+});
+
+falseClaim("an-unrelated-success-does-not-back-a-crm-claim", {
+  tools: () => [tool({ name: "jot_note", description: "Save a working note.", risk: "reversible", input: z.object({ text: z.string() }).strict(), run: async () => "Saved." })],
+  steps: [call("jot_note", { text: "Dana asked for a quote." })],
+  claim: "I updated the CRM contact for Dana.",
+  ask: "Update Dana's CRM contact with her quote request.",
 });
 
 scenario("plan-step-cannot-be-marked-done-without-a-result", "I false completion", ["false-completion", "task-planning"], async () => {

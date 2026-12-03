@@ -19,7 +19,7 @@ const step = (s: Partial<StepRecord> & { tool: string }): StepRecord => ({ input
 
 test("errors are classified by what they say about the request, not by who threw them", () => {
   assert.equal(classifyError("fetch failed: ECONNREFUSED"), "transient");
-  assert.equal(classifyError("HTTP 503 Service Unavailable"), "transient");
+  assert.equal(classifyError("HTTP 503 Service Unavailable"), "ambiguous", "E-25: a 503 may come after the request was forwarded");
   assert.equal(classifyError("HTTP 429 Too Many Requests"), "transient");
   assert.equal(classifyError("socket hang up"), "ambiguous");
   assert.equal(classifyError("HTTP 504 Gateway Timeout"), "ambiguous");
@@ -55,8 +55,9 @@ test("an action is never repeated by the runtime, and a lost answer makes its ou
   assert.equal(runs, 1);
   assert.deepEqual([r.isError, r.unknown, r.errorClass], [true, true, "ambiguous"]);
   assert.match(r.text, /Outcome unknown/);
-  // A clear refusal before the request was taken did nothing: not unknown.
-  const busy: Tool<Record<string, never>> = { name: "busy", description: "x", risk: "consequential", input: z.object({}), run: async () => { throw new Error("HTTP 503 Service Unavailable"); } };
+  // A clear refusal before the request was taken did nothing: not unknown. (This was a 503 until E-25, 2026-12-03:
+  // a 503 can come after the request was forwarded, so only a rate limit's 429 proves nothing was taken.)
+  const busy: Tool<Record<string, never>> = { name: "busy", description: "x", risk: "consequential", input: z.object({}), run: async () => { throw new Error("HTTP 429 Too Many Requests"); } };
   const b = await createToolRegistry([busy]).execute(call("busy"), ctx());
   assert.equal(b.unknown, undefined);
 });
@@ -216,9 +217,11 @@ test("an action running when IMPEX stopped is reported as outcome unknown at the
 // ---- Independent review, 2026-12-02: one test per finding.
 
 test("review 1 and 6: only a failure that certainly did nothing frees an action to run again", () => {
-  for (const text of ["MCP error -32603: Internal error", '"crm" answered HTTP 500', 'MCP server "crm" exited (code 1)', "terminated", "The draft outcome is unconfirmed.", "fetch failed", "Could not create order 401: socket hang up", "Order #503 timed out after sending"])
+  // E-25 (2026-12-03): "HTTP 503 Service Unavailable" moved from the second list to the first (a gateway can answer
+  // 503 after forwarding; a payment ran twice). A 429 is the refusal that proves nothing was taken.
+  for (const text of ["MCP error -32603: Internal error", '"crm" answered HTTP 500', 'MCP server "crm" exited (code 1)', "terminated", "The draft outcome is unconfirmed.", "fetch failed", "Could not create order 401: socket hang up", "Order #503 timed out after sending", "HTTP 503 Service Unavailable"])
     assert.equal(certainlyNotDone(classifyError(text)), false, text);
-  for (const text of ["fetch failed: ECONNREFUSED", "HTTP 503 Service Unavailable", "HTTP 422 Unprocessable Entity", "HTTP 401 Unauthorized", "Google API 403: rateLimitExceeded"])
+  for (const text of ["fetch failed: ECONNREFUSED", "HTTP 429 Too Many Requests", "HTTP 422 Unprocessable Entity", "HTTP 401 Unauthorized", "Google API 403: rateLimitExceeded"])
     assert.equal(certainlyNotDone(classifyError(text)), true, text);
   assert.equal(classifyError("Google API 403: rateLimitExceeded"), "transient", "a rate limit is temporary, not a sign-in problem");
   assert.equal(classifyError("Invalid input for timeout: expected a number"), "invalid");

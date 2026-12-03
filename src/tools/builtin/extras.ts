@@ -231,7 +231,9 @@ export function googleCalendarTools(token: (signal?: AbortSignal) => Promise<str
   const del: Tool<z.infer<typeof delInput>> = {
     name: "google_calendar_delete",
     description: "Delete an event from Michael's Google Calendar by id (from google_calendar_events). Use it to fix a mistake or when he cancels something.",
-    risk: "reversible",
+    // A delete changes external state (and for a repeating event removes every occurrence), so it is consequential
+    // like every other delete: it asks on "ask" autonomy and is never covered by a grant (audit E-29).
+    risk: "consequential",
     group: "schedule",
     input: delInput,
     async run(i, ctx) {

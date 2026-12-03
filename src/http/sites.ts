@@ -147,6 +147,8 @@ export function cloudflarePagesTool(o: { workspace: string; run?: WranglerRunner
     name: "cloudflare_pages_publish",
     description: "Publish a static website from workspace to Cloudflare Pages' free static hosting. First use needs a free Cloudflare account and `npx wrangler login`. Only files from the chosen folder are uploaded; keys, .env files, node_modules and symlinks are refused. Public deployment always requires approval.",
     risk: "consequential",
+    // On demand with the workspace tools (a site is built there): ungrouped, it was sent with every plain question (audit E-32).
+    group: "workspace",
     input,
     async run(i, ctx) {
       const root = fs.realpathSync(o.workspace);

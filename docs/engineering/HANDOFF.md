@@ -25,6 +25,18 @@ Format:
 - Not verified: that this was exactly the failure the E-26..E-34 thread saw (their output was not kept); the mechanism needs a run of over a minute, which a loaded machine can reach.
 - Open: only the public-*, model-broker, limits and switching tests were swept for real-clock use; the Telegram, goals and scheduler tests were not.
 
+## 2026-12-03: E-25, a payment no longer runs twice after HTTP 503 (Claude Code, branch claude/project-thread-k3bo5o, PR #36)
+- Changed: `src/tools/outcome.ts` (503 / "service unavailable" / "upstream connect error" are `ambiguous`; reads keep
+  the temporary-failure advice), `src/connections/api.ts` (`noAnswer`: a lost answer to an API write is "did not
+  answer", a connection never made names its code; a 2xx write with a broken body is done), ADR-0094 addendum
+  (decision reversed), `test/unit/payment-replay.test.ts`, eval scenario `payment-answered-503-is-not-sent-twice`,
+  503 expectations in `agent.test.ts` and `execution-evidence.test.ts` changed with the reason.
+- Verified: OpenCode's P0-1 fails on main (2 runs) and passes here; every new test and the eval scenario fail with
+  the old `outcome.ts`; `npm run check` on Node 24 (rebased on main 1feff80): 1636 tests, 0 fail, 7 skipped; reliability 37/37; all five evaluations pass.
+- Not verified: a real payment API (all mocked: stub `fetch`, `FakeProvider`); real gateway 503 bodies beyond Envoy's
+  documented text.
+- Open: Codex/OpenCode re-verify; PR #29's own P0-1 should pass once it is on top of this; owner's word to merge.
+
 ## 2026-12-03: Verified Codex's findings E-18 to E-24; fixed the four OpenCode-reviewer ones (Claude Code, branch claude/project-thread-egtgpj)
 - Changed: `scripts/opencode-review/` (`workspaceProblem` refuses a workspace whose `.git/config` holds the job token; `attempt` scans
   the fresh comment and checks the installed OpenCode version against the pin; `plan` subtracts the text the action adds from the
@@ -230,3 +242,17 @@ Format:
   address added (agent.ts). Made-up citations are still refused (tests prove both directions).
 - Tests: `test/unit/verifier-citations.test.ts`, two in `agent.test.ts`; `eval:reliability` 33 of 33.
 - Not verified: against the live server (no deploy from this thread).
+
+## 2026-12-03: OpenCode audit findings E-26 to E-34 (Claude Code, branch claude/project-thread-eumy01)
+- Each finding was reproduced with OpenCode's own test (PR #29, all ten red on `main`), then fixed at the root; E-31 and E-32
+  turned out to be only partly as described (see their rows). E-25 (payment retry on 503) is another thread's.
+- Changed: `verifier.ts` (claim checks tied to the request and to the kind of record), `plan.ts` (one success backs one step),
+  `extras.ts`/`app.ts` (calendar delete is consequential), `automations/index.ts` (Business OS waits for a legacy engine),
+  `compact.ts`/`agent.ts` (a summary of untrusted text keeps the mark for a continued task), `sites.ts`/`intent.ts` (smaller
+  always-on tool list), `scheduler/{runner,store}.ts` and `models/errors.ts` (a one-off kept for a retry after a temporary
+  failure), `secrets/seal.ts` (45 s timeout, one retry).
+- Tests: `test/unit/audit-e26-e34.test.ts` (18 tests, both directions), two `eval:reliability` scenarios (now 38). With
+  OpenCode's `test/regressions` from PR #29 applied: 13 of 14 pass; the one red is `P0-1` (E-25).
+- Not verified: E-34 on Windows (the sealer was tested with an injected spawn only). Behaviour changes to know about: a
+  scheduled one-off can now run twice if the process dies mid-run (it is retried after its delay); a continued task after a
+  compaction that swallowed untrusted text starts tainted.
