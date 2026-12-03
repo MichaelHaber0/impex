@@ -146,17 +146,16 @@ test("a model that hangs or is overloaded is passed over quickly instead of thin
   const dir = tmp();
   const logger = createLogger({ file: path.join(dir, "log.jsonl"), level: "debug", secrets: [] });
   const usage = createUsageTracker({ file: path.join(dir, "usage.jsonl"), logger });
-  const make = (steps: FakeStep[], candidates: CatalogEntry[]) => {
+  const make = (steps: FakeStep[], candidates: CatalogEntry[], timeoutMs = 400) => {
     const fake = new FakeProvider("gemini", steps);
-    return { fake, router: createRouter({ candidates, usage, logger, timeoutMs: 400, quickTimeoutMs: 40, dailyBudgetUsd: 5, registry: createRegistry([fake]), retry: { attempts: 1, delayMs: 1 } }) };
+    return { fake, router: createRouter({ candidates, usage, logger, timeoutMs, quickTimeoutMs: 40, dailyBudgetUsd: 5, registry: createRegistry([fake]), retry: { attempts: 1, delayMs: 1 } }) };
   };
   const a = entryOf("gemini", "new-flash");
   const b = entryOf("gemini", "old-flash");
   // The first model hangs: cut at the short limit, the second answers, and the first rests.
-  const hung = make([{ delayMs: 5_000, then: { reply: "late" } }, { reply: "quick answer" }], [a, b]);
-  const t0 = Date.now();
+  // The general limit (20 s) is above the hang (5 s), so only the short limit can cut it: no wall-clock bound is needed.
+  const hung = make([{ delayMs: 5_000, then: { reply: "late" } }, { reply: "quick answer" }], [a, b], 20_000);
   assert.equal((await hung.router.complete(req())).text, "quick answer");
-  assert.ok(Date.now() - t0 < 350);
   assert.equal(hung.router.models()[0]!.state, "resting");
   // Overloaded (503): no second try on it while another model can answer, and only that model rests.
   const busy = make([{ fail: { status: 503, message: "This model is currently experiencing high demand." } }, { reply: "from the other" }], [a, b]);

@@ -278,7 +278,7 @@ export function platformApi(o: PlatformOptions) {
       const found = accounts.passwordFor(b.email);
       const ok = await verifyPassword(b.password, found.hash); // same work when the email is unknown
       if (!ok || !found.account) {
-        accounts.charge([{ key: mine, window: 900_000, units: 1 }, { key: all, window: 3_600_000, units: 1 }], now());
+        accounts.charge([{ key: mine, window: 900_000, units: 1, sliding: true }, { key: all, window: 3_600_000, units: 1, sliding: true }], now());
         throw new HttpError(401, "Wrong email or password.");
       }
       if (control.isSuspended(found.account)) throw new HttpError(403, "This account is suspended.");
