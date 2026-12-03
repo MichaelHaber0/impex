@@ -31,6 +31,12 @@ ordinary user (Landlock active), then a regression test for every fix.
   anyone can publish, and loopback development ports (the workspace browser's local proxy listens on one).
 - **Chrome children got IMPEX's whole environment (low): fixed in the follow-up.** `browser/internal.ts`,
   `workspace/browser.ts` and `http/ui-check.ts` now start Chrome with `childEnv()` (no keys, tokens or `.env` values).
+- **Task records kept credentials written into commands (medium): fixed in the follow-up.** `data/tasks.jsonl`
+  stored step inputs as given; on the server a `server_shell` step kept an access key and secret written inline.
+  Everything written to disk (`redactRecord`: task records, the open-task journal, logs) now also removes a value
+  assigned to a name ending in key, secret, token, password or credential (`X_SECRET=...`, `"apiKey":"..."`,
+  `?api_key=...`), the same as a command-line flag, AWS key ids, `user:password@` in URLs and a generated-looking
+  token named in words. Records written before the fix still hold what they held: the owner can delete the old line.
 - **In-process tools follow links after the check (low after fix 2).** Fix 2 removes the fenced way to plant a link
   in shared folders; checking the opened file (`/proc/self/fd`) would close the class for good.
 - **Email allowance and hash queue can be exhausted (low, no spend).** `/api/register` with fresh emails uses the
