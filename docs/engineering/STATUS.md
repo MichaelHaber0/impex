@@ -1,0 +1,52 @@
+# Engineering status
+
+Where IMPEX stands for the three coding agents. Facts only; "verified" means a command someone ran, quoted with its result.
+Keep it to one screen: history goes to `HANDOFF.md`, bugs to `ISSUES.md`, work to `TASKS.md`, decisions to `DECISIONS.md`.
+Last updated 2026-12-03 against `main` 43aa5c7. Update it whenever one of these facts changes.
+
+## Team
+| Agent | Role | Where it runs | Branch |
+|-|-|-|-|
+| Claude Code Cloud | Lead engineer: architecture, features, integrations, ADRs, integrating the others' work | cloud | `claude/<topic>` |
+| Codex Cloud | Reliability engineer: debugging, bug fixes, security audits, error recovery, backend reliability; automatic PR review is on | cloud (Linux, no internet) | `codex/<topic>` |
+| OpenCode Desktop | QA and performance: audits, tests, stress, benchmarks, edge cases, verifying the others' claims | owner's Windows PC, free hosted models | `opencode-qa` (and `opencode-qa/<topic>`) |
+| Owner (Michael) | merges, deploys, spending, live accounts, `.env`, `data/` | | |
+
+Covered before this setup: architecture and features (Claude), regression sweeps and review (Codex, role "tester" until
+2026-12-03). New: OpenCode for QA and performance and for everything that needs Windows; Codex moves from tester to reliability
+(it keeps reviewing PRs). Not covered by anyone: live-provider checks and anything needing real keys or accounts (owner only).
+
+## Build and checks (verified 2026-12-03, Node 24.23, Linux as root, `main` 43aa5c7)
+- `npm run check`: 1544 tests, 1537 pass, 0 fail, 0 cancelled, 7 skipped (1m46s); engineering, sales, business evaluations pass;
+  reliability 31/31; playbooks 8/8.
+- The 7 skips: 5 Windows-only (`handy`, `coding` x2, `pc`, `vault-sync` sealer), 1 Windows-only `.cmd` shim in `mcp.test.ts`,
+  1 kernel-fence test that needs a non-root Linux user. None of the 6 Windows ones has run in CI or Codex (both Linux). Node 22 cancels
+  many tests: use 24.
+- CI: `.github/workflows/check.yml` runs `npm run check` on every PR and push to `main` (ubuntu, Node 24). No Windows job.
+
+## What runs where (per project notes of 2026-12-03; confirm before relying on it)
+- Server (Oracle, 1 GB RAM, fence on, egress allowlist plus public web): `main` as of 20ca8bc, deployed 2026-12-03 00:03Z.
+  No browser tool (no Chrome). Business OS in dry run: nothing sent, not live.
+- PC: deployed with PR #16; whether #17 is on the PC is not recorded. PR #19 (tests and evidence fix) merged 00:10Z after the server deploy.
+- Deploys are the owner's call and are done with a backup and rollback script; never copy `.env` or `impex.mcp.json` to the server.
+
+## Open pull requests (2026-12-03)
+| PR | What | State |
+|-|-|-|
+| #20 | Fenced processes get their own egress proxy; Chrome starts without IMPEX's keys (ISSUES E-01, E-02) | draft, check green, server units not installed |
+| #21 | Standing go-aheads for business playbooks (ADR-0103) | draft, needs merge word |
+| #9 | `codex/cloud-migration`: 12k-line archive from an early Codex run | **do not merge**; close when the owner agrees |
+
+Other threads in flight (no PR yet when this was written): goals durability, onboarding, security.
+
+## Verified capabilities vs not
+Verified by offline tests and evaluations only (no real accounts): everything in `CLAUDE.md` "Status".
+Not live-verified (owner access needed): Business OS with real Brevo/Gmail/web research, Claude and vision (the account has no
+credit), studio voice, Twilio, ElevenLabs, a completed OAuth sign-in, a real sign-up, rollback after a failed self-restart,
+real-provider quota wording (ISSUES E-06). Public AI for other people is **off** by design (ADR-0100): it waits for the owner's
+review of one provider's free terms and for the model broker to be switched on.
+
+## Agents (what we know about each; fill in with evidence)
+- OpenCode models and their limits, privacy terms and quality: **unverified** (list in `docs/agents/opencode.md`). Record what you
+  check here, with the date and the source.
+- Codex: environment setup `bash scripts/codex-setup.sh`, internet off; reviews every ready PR with the rules in `AGENTS.md`.
