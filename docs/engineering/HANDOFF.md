@@ -18,7 +18,7 @@ Format:
 
 ## 2026-12-03: Small findings E-04, E-07, E-08 (E-13 rejected); PR 41 and 27 merged (Claude Code, branch claude/project-thread-uw6uhj)
 - Changed: `impex.mcp.json` / `impex.mcp.example.json` pin npx MCP packages (E-04); new `test/unit/tool-budget.test.ts`
-  (always-sent tool specs <= 14,200 characters, measured 12,922; pinned npx versions); `docs/ENGINEERING.md` test
+  (always-sent tool specs with the plan tool <= 15,900 characters, measured 14,448; pinned npx versions); `docs/ENGINEERING.md` test
   count (E-08). E-13 rejected after Codex's review: the host platform read in `seal.ts` is intended (comment added).
 - Verified: the pin test fails on the old configs; `npm run check` on Node 24 (result in the PR).
 - Open: server and PC deploy of main waits for the PC (the server is only reachable over SSH from it). Before the

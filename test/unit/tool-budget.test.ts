@@ -7,18 +7,20 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { testApp } from "./helpers.ts";
+import { PLAN_TOOL } from "../../src/brain/plan.ts";
 
 const ok = () => ({ stdout: "", stderr: "", code: 0 });
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "impex-budget-"));
 
 function alwaysSent(platform: NodeJS.Platform, env: Record<string, string>): number {
   const { app } = testApp({}, env, { platform, pcExec: async () => ok(), selfRoot: tmp(), git: async () => ok(), selfRun: async () => ok(), selfBoot: async () => ({ ok: true, detail: "ok" }) });
-  return JSON.stringify(app.tools.specsFor(new Set())).length;
+  // What the agent loop sends before any group is loaded (src/brain/agent.ts): the specs plus the plan tool.
+  return JSON.stringify([...app.tools.specsFor(new Set()), PLAN_TOOL]).length;
 }
 
-// Measured 2026-12-03 on main 8ee4a9b: 12,922 characters in both setups (about 3,200 tokens). The budget leaves
+// Measured 2026-12-03 on main 8ee4a9b: 14,448 characters in both setups (about 3,600 tokens), plan tool included. The budget leaves
 // about 10% room.
-const BUDGET = 14_200;
+const BUDGET = 15_900;
 
 test("the always-sent tool specs stay inside their budget", () => {
   const plain = alwaysSent("linux", {});
