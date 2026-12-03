@@ -70,3 +70,17 @@ breaks, duplicate systems, state that can diverge, failure modes the design cann
 CLAUDE.md "Status" is not backed by a test. Report as docs/audit/<date>-<area>-architecture.md with file:line evidence and a
 ranked list of ISSUES.md rows. No application changes.
 ```
+
+## Fix the independent audit's regressions
+```
+Follow AGENTS.md (role: reliability engineer). The 2026-12-02 audit's repros are in test/regressions (branch
+opencode-qa, PR #29), one test per issue E-18..E-27 in docs/engineering/ISSUES.md; they are expected-red until fixed.
+1. Pick one issue, claim it in TASKS.md, and run npm run test:regressions. Confirm the failure is the intended
+   assertion, not a fixture error; if it is not, say so and stop.
+2. Independently reproduce it with your own input before fixing. Then fix the smallest root cause.
+3. The test must flip to green without any edit. Never weaken, skip, retry or delete it. If the intended behaviour
+   has to change, say why in the PR and update the test with the owner's agreement.
+4. Run npm run check and report exact counts. The Windows sealer failure (E-27) cannot appear on Ubuntu, so a green
+   run there does not close it. Branch codex/<topic>, draft PR, HANDOFF.md entry, update ISSUES.md and TASKS.md.
+   P1-5, P2-2 and P2-3 are design changes: stop after the failing test and describe the cause for Claude Code.
+```

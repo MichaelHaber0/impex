@@ -74,6 +74,11 @@ Format:
   allowed. Before deploy, the owner's PC and server `.env` must set it explicitly (this PR edits no `.env`).
 - Open: owner decides on merge and deploy.
 
+## 2026-12-03: Independent audit: expected-red regressions and benchmarks (OpenCode, branch opencode-qa, PR #29)
+- Changed: `docs/audit/2026-12-02-independent-audit.md`; `test/regressions/` (14 tests: 10 red repros, 4 guards; README maps owners); `bench/benchmarks.ts`; scripts `test:regressions` and `bench`. No product code.
+- Verified: typecheck pass; test:regressions 14 tests, 4 pass, 10 fail, each failure the intended assertion; bench ran. Unit suite 1,549 tests, 1,543 pass, 1 fail (pre-existing Windows sealer, P2-1), 5 skipped; all five evals pass separately.
+- Not verified: live providers, Gmail/Brevo, browser, Windows sealer (not re-run), deployment; P2-1 needs Windows CI.
+- Open: fixes for P0-1, P1-1..P1-5, P2-2..P2-4 (ISSUES E-18..E-27). Do not weaken, skip or retry the tests; either P1-5 resolution is fine if exactly one outreach engine runs. Add the repros to `evals/reliability.ts` when fixed.
 
 ## 2026-12-03: Three-agent coordination docs (Claude Code, branch claude/project-thread-hhq8d5)
 - Changed: docs only. `AGENTS.md` rewritten to 5466 characters (under the 6000 cut): team table, coordination protocol, privacy
@@ -97,6 +102,7 @@ Format:
   "done", 4 crashes in a loop. New unit tests: `test/unit/goals-durable.test.ts` (13).
 - Not verified: on the PC or the server (not deployed); a real out-of-memory kill (simulated with `process.exit`).
 - Open: deploy with the next combined deploy.
+
 ## 2026-12-03: Security audit follow-up: fence egress, Chrome without keys (Claude Code, branch claude/project-thread-9flxk2)
 - Changed: `IMPEX_FENCE_PROXY` (fence.ts, fence.py): shells and scripts leave only through the fence's own proxy or
   none; connectors and browsers keep IMPEX's (`egress: "service"`). Units `deploy/impex-egress-fence.*`,
