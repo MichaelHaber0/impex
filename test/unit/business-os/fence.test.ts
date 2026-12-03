@@ -242,10 +242,69 @@ test("kernel: a disguised command cannot read keys, change rules, follow a link 
     const fine = await sh(`cat src/a.ts data/log.jsonl && echo made > workspace/out && cat workspace/out && python3 -c "import socket;s=socket.socket();s.bind(('127.0.0.1',0));s.listen();t=socket.socket();t.bind(('127.0.0.1',3999));print('listening')" && exec 3<>/dev/tcp/127.0.0.1/${port(open)} && cat <&3`);
     assert.equal(fine.code, 0, fine.stderr);
     assert.match(fine.stdout, /export const a[\s\S]*made[\s\S]*listening[\s\S]*hi/);
+    // npm keeps its cache and logs where the fence lets it write (its default, ~/.npm, is shut), so a plain npm
+    // command works with no extra flags. Offline here: it must fail on the network, never on its own folders.
+    const ownCache = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "npm-")), "impex-npm-cache");
+    const npm = await runProcess("bash", ["-c", "npm config get cache && npm view zod version --offline --fetch-retries=0"], { signal: new AbortController().signal, timeoutMs: 20_000, cwd: s.root, env: { ...childEnv(), IMPEX_NPM_CACHE: ownCache } });
+    assert.doesNotMatch(npm.stderr, /EACCES|EROFS|EPERM|root-owned|not written/, npm.stderr);
+    assert.match(npm.stdout, /^\/tmp\//, "npm's cache is in a folder the fence lets it write");
   } finally {
     setFence(undefined);
     open.close();
     api.close();
+    fs.rmSync(s.home, { recursive: true, force: true });
+  }
+});
+
+// OpenCode review of PR 27: the npm cache folder has a predictable name in the shared /tmp. A planted or loose folder
+// (or a link) under that name is never used; a fresh private folder is, so npm still works and stays private.
+test("kernel: npm's cache is a private folder of this user's own, never a planted or loose one", { skip }, async () => {
+  const s = onLinux();
+  const fence = linuxFence({ ...s, env: {} });
+  assert.ok(!("error" in fence));
+  setFence(fence as Fence);
+  // A folder of the test's own (os.tmpdir() is this run's sandbox under /tmp), never the account's real npm cache.
+  const canonical = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "npm-")), "impex-npm-cache");
+  const sh = async (script: string) => runProcess("bash", ["-c", script], { signal: new AbortController().signal, timeoutMs: 20_000, cwd: s.root, env: { ...childEnv(), IMPEX_NPM_CACHE: canonical } });
+  const target = fs.mkdtempSync(path.join(os.tmpdir(), "npm-elsewhere-"));
+  const reset = () => fs.rmSync(canonical, { recursive: true, force: true });
+  const chosen = async () => {
+    const r = await sh('c="$npm_config_cache" && echo probe > "$c/probe" && cat "$c/probe" && stat -c "%a %u" "$c" && echo "$c"');
+    assert.equal(r.code, 0, r.stderr);
+    const [probe, mode, dir] = r.stdout.trim().split("\n");
+    assert.equal(probe, "probe", "npm can write in its cache folder");
+    assert.equal(mode, `700 ${process.getuid!()}`, `${dir} is private to this user`);
+    return dir!;
+  };
+  try {
+    reset();
+    assert.equal(await chosen(), canonical, "made fresh and used");
+    // Its own folder with the owner's rights taken away is repaired, not left unwritable.
+    reset();
+    fs.mkdirSync(canonical);
+    fs.chmodSync(canonical, 0o500);
+    assert.equal(await chosen(), canonical);
+    for (const plant of [() => { fs.mkdirSync(canonical); fs.chmodSync(canonical, 0o777); }, () => { fs.mkdirSync(canonical); fs.chmodSync(canonical, 0o755); }, () => fs.symlinkSync(target, canonical)]) {
+      reset();
+      plant();
+      const dir = await chosen();
+      assert.equal(dir, `${canonical}-2`, "the first fixed alternate");
+      assert.notEqual(fs.realpathSync(dir), fs.realpathSync(target));
+      assert.equal(await chosen(), dir, "the same folder next time: no new folder per command, the cache is kept");
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+    // Every fixed name planted: a fresh private folder rather than npm's shut default.
+    for (const name of [canonical, ...[2, 3, 4, 5].map((i) => `${canonical}-${i}`)]) { fs.rmSync(name, { recursive: true, force: true }); fs.symlinkSync(target, name); }
+    const fresh = await chosen();
+    assert.ok(fresh.startsWith(`${canonical}-`) && !/-\d$/.test(fresh), fresh);
+    for (const name of [2, 3, 4, 5].map((i) => `${canonical}-${i}`)) fs.rmSync(name, { force: true });
+    fs.rmSync(fresh, { recursive: true, force: true });
+    const npm = await sh("npm config get cache");
+    assert.equal(npm.code, 0, npm.stderr);
+  } finally {
+    setFence(undefined);
+    fs.rmSync(path.dirname(canonical), { recursive: true, force: true });
+    fs.rmSync(target, { recursive: true, force: true });
     fs.rmSync(s.home, { recursive: true, force: true });
   }
 });

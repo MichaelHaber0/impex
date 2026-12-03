@@ -23,6 +23,12 @@ Format:
 - Verified: the pin test fails on the old configs; `npm run check` on Node 24 (result in the PR).
 - Open: server and PC deploy of main waits for the PC (the server is only reachable over SSH from it). Before the
   deploy, each `.env` gets `IMPEX_TELEGRAM_CHAT_IDS` if it lacks one (the old code default), or Telegram goes quiet.
+## 2026-12-03: npm works inside the fence (Claude Code, branch claude/project-thread-efrkbu, PR #27)
+- Found on the server: a plain `npm` in a fenced shell failed (~/.npm is shut). `src/shell/fence.py` now sets
+  `npm_config_cache=/tmp/impex-npm-cache-<uid>` (only if that folder is the user's own and not group/other-writable)
+  and `npm_config_update_notifier=false`. Kernel test runs real npm inside the fence: failed before, passes after;
+  a planted world-writable folder is not used.
+- Open: deploy with the next server deploy.
 
 ## 2026-12-03: Codex review of PR 37: three fixes (Claude Code, branch claude/project-thread-eumy01, PR see below)
 - Codex found 3 real defects in the E-26..E-34 fixes; all reproduced by test before fixing. (1) P1: a retried one-off started a fresh conversation, so a non-email `noReplay` action (payment, post) could run twice; the retry now continues the first try's session (`Job.sessionId`, `resume: true`). My earlier claim that the sent ledger covered this was wrong (email only). (2) Publish/deploy requests were only backed by `site_publish`; any tool named `publish`/`deploy` now counts (Cloudflare Pages). (3) `claimsUnrelatedAction` keyed on any record noun in a sentence; it now judges the record the sentence says was changed.
