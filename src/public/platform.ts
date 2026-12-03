@@ -32,6 +32,8 @@ export interface PlatformConfig {
   backupDir?: string;
   memoryLimit?: number;
   log?: (m: string) => void;
+  /** The clock of the sign-in limits and sessions; tests freeze it so a rate-limit window edge cannot fall inside a run. */
+  now?: () => number;
 }
 
 export function createPlatform(c: PlatformConfig) {
@@ -48,6 +50,7 @@ export function createPlatform(c: PlatformConfig) {
   const api = platformApi({
     accounts: c.accounts, store, chat, jobs, control, gate, dataDir: c.dataDir, memoryLimit: c.memoryLimit ?? 180 * 1024 * 1024, log: c.log ?? (() => {}),
     ...(c.sendCode ? { sendCode: c.sendCode } : {}), ...(c.adminToken ? { adminToken: c.adminToken } : {}), ...(c.backupDir ? { backupDir: c.backupDir } : {}),
+    ...(c.now ? { now: c.now } : {}),
   });
   return { store, jobs, control, gate, chat, api };
 }
