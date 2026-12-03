@@ -28,7 +28,9 @@ on:
 
 permissions:
   contents: read
-  pull-requests: read
+  # write, not read: a first real run showed the action's own first calls (an "eyes" reaction and its comments on the
+  # pull request) are refused with 403 under pull-requests: read. Nothing here can push or merge (contents stays read).
+  pull-requests: write
   issues: write
 
 # A newer push cancels the review in flight. Labels other than the trigger label get their own group, so they cancel nothing.

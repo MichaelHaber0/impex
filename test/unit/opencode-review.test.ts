@@ -215,8 +215,8 @@ const workflow = workflowFile.split("\n").filter((l) => !/^\s*#/.test(l)).join("
 const steps = workflow.split(/\n      - name: /).slice(1);
 
 test("workflow: pull_request only, read-only token, no pull_request_target, nothing that can merge or push", () => {
-  assert.ok(!/pull_request_target|workflow_run|issue_comment|id-token|contents:\s*write|pull-requests:\s*write|write-all|actions:\s*write/.test(workflow));
-  assert.match(workflow, /\npermissions:\n  contents: read\n  pull-requests: read\n  issues: write\n/);
+  assert.ok(!/pull_request_target|workflow_run|issue_comment|id-token|contents:\s*write|write-all|actions:\s*write/.test(workflow));
+  assert.match(workflow, /\npermissions:\n  contents: read\n(?:  #[^\n]*\n)*  pull-requests: write\n  issues: write\n/);
   assert.match(workflow, /cancel-in-progress: true/);
   assert.match(workflow, /timeout-minutes: 30/);
   for (const bad of ["gh pr merge", "git push", "gh api -X PUT", "--admin", "auto_merge"]) assert.ok(!workflow.includes(bad), bad);

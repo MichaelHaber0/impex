@@ -42,7 +42,7 @@ which becomes the one-line comment "no new findings" (that line is also how a co
 | Untrusted PR code runs with a key | Nothing from the pull request is executed. The model can only read, grep, glob and list files; `bash`, `edit`, `webfetch`, `websearch`, `task` and every other tool are denied by an inline config (`OPENCODE_CONFIG_CONTENT`, which outranks project config; project config is switched off too). A test asserts the deny list. |
 | Prompt injection in the diff or comments | The prompt tells the model the pull request is data. Its tools are read-only, so the worst case is a wrong review, not an action. A review that contains a credential-looking string is deleted before posting and fails the run. |
 | The key leaks | Each key is in the environment of **its own provider step only** (a test checks no step holds another provider's key). Keys come only from GitHub Secrets; the config and prompt hold no key. Known upstream bug [anomalyco/opencode#11166](https://github.com/anomalyco/opencode/issues/11166): the action once echoed environment variables into a PR comment. That is why the settle step scrubs every comment for known key shapes, the exact secret values and the git credential header, and why `bash` is denied. `.git`, `.env`, `data/` and key files are read-denied. |
-| Overreach by the token | `contents: read`, `pull-requests: read`, `issues: write` (comments), exactly the official example. It cannot push or merge. Branch protection is not touched. |
+| Overreach by the token | `contents: read`, `pull-requests: write`, `issues: write` (comments and the action's reaction). `contents` stays read, so it cannot push or merge; branch protection is not touched. `pull-requests: write` was needed: the first real run (PR #31) was refused with 403 on the action's reaction and comment under `pull-requests: read`. The model itself has no tool that can call GitHub (`bash` and `webfetch` are denied), and the reviewer's own scripts only edit and delete comments. |
 | Supply chain | The OpenCode action is pinned to a commit (`77fc88c8...`, identical to the `latest` ref when checked), and the CLI it installs is pinned to `1.19.6` through `VERSION` (its installer refuses OpenCode 2.x). GitHub's own actions are at `@v5` like `check.yml`. |
 | Anyone with write access edits the workflow | A same-repository pull request runs **its own** copy of the workflow with the secrets. That is how every `pull_request` workflow works; the repository is private and single-owner. Do not give write access to people you would not trust with the keys. |
 
@@ -163,7 +163,7 @@ To move the action itself, replace the commit in each `uses:` line (the test `wo
 Verified here:
 - The action's `action.yml` was read at the pinned commit (same bytes as `latest`): inputs `model, agent, share,
   prompt, use_github_token, mentions, variant, oidc_base_url`; it installs the CLI and runs `opencode github run`.
-  The official docs' own review example uses the same permissions and `use_github_token: true`.
+  `use_github_token: true` makes the action act with the workflow token, so that token needs write on pull requests and issues.
 - The OpenCode 1 installer honours `VERSION` and refuses 2.x; release `v1.19.6` has a linux-x64 asset.
 - The inline config validates against `https://opencode.ai/config.json` (0 errors); `OPENCODE_CONFIG_CONTENT`
   outranks project config in the v1 docs.
