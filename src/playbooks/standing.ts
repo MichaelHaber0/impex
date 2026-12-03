@@ -40,6 +40,13 @@ export interface GoAhead {
 const STANDING = /\b(from now on|going forward|automatically|auto-?send|without (asking|checking with) me|no need to ask|don'?t (need to )?ask( me)?( first)?|every time|always|on your own|by yourself)\b/i;
 /** ...and it is a send, reply or post he lets go. */
 const SENDS = /\b(send|sending|sent out|go out|reply|replying|respond|responding|answer|answering|post|posting|publish|publishing)\b/i;
+/** It starts as a question. */
+const QUESTION = /^\s*(why|what|how|when|where|who|which|are|is|was|were|do|does|did|have|has|had|should|would|could|will|shall|can (i|we)|may i|am i|isn'?t|aren'?t|don'?t you|didn'?t)\b/i;
+/** The send verb as an instruction: at the start of a clause, or after words that give permission. */
+const INSTRUCTS = /(?:^|[.,;:!]\s*|\b(?:you can|you may|please|just|always|and|then|go ahead and|feel free to|ok(?:ay)? to|allowed to|from now on,?|going forward,?|automatically)\s+)(?:send|reply|respond|answer|post|publish)\b/i;
+/** A limit he gave that is not "N a day": not read, so nothing is saved rather than a bigger limit. */
+const LIMITISH = /\b(up to|at most|max(?:imum)?|no more than|not more than|limit(?:ed)? to|cap(?:ped)? at|per (?:week|month|hour|minute)|an? (?:week|month|hour)|each (?:week|month|hour)|(?:once|twice) (?:a|per|each))\b/i;
+const NUMBER_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"];
 /** Drafts only: a go-ahead to draft is not one to send. */
 const DRAFTS = /\bdrafts?\b|\bdraft(ing|ed)?\b/i;
 /** An end he named. "Until I say so" is no end; any other "until ..." must be read exactly or nothing is saved. */
@@ -89,6 +96,9 @@ const coverable = (p: Playbook): DirectiveAction[] => p.holds.filter((a) => GO_A
 export function goAheadIn(text: string, now: number): { playbook: Playbook; actions: DirectiveAction[]; perDay: number; until?: string } | undefined {
   const w = text.replace(/[’']/g, "'");
   if (!STANDING.test(w) || !SENDS.test(w)) return undefined;
+  // A question or a description ("why are you sending them automatically?", "you're sending them on your own") is not
+  // permission: the send verb must be an instruction ("send ...", "you can reply ...", "always post ...").
+  if (/\?/.test(w) || QUESTION.test(w) || !INSTRUCTS.test(w)) return undefined;
   // "Automatically draft the reminders" lets nothing go out.
   if (DRAFTS.test(w) && !/\b(send|sending|sent out|go out|post|posting|publish|publishing)\b/i.test(w)) return undefined;
   // "Don't send them automatically" is the opposite; "don't ask me" is the go-ahead itself.
@@ -98,8 +108,11 @@ export function goAheadIn(text: string, now: number): { playbook: Playbook; acti
   if (!playbook) return undefined;
   const actions = coverable(playbook);
   if (!actions.length) return undefined;
-  const cap = /\b(?:up to|at most|max(?:imum)?(?: of)?|no more than)\s+(\d{1,3})\b(?:\s+\w+){0,3}?\s+(?:a|per|each)\s+day\b/i.exec(w);
-  const perDay = cap ? Math.max(1, Math.min(MAX_PER_DAY, Number(cap[1]))) : DEFAULT_PER_DAY;
+  const cap = /\b(?:up to|at most|max(?:imum)?(?: of)?|no more than|not more than|limit(?:ed)? to|cap(?:ped)? at)\s+(\d{1,3}|[a-z]+)\b(?:\s+\w+){0,3}?\s+(?:a|per|each)\s+day\b/i.exec(w);
+  const n = cap ? (/^\d+$/.test(cap[1]!) ? Number(cap[1]) : NUMBER_WORDS.indexOf(cap[1]!.toLowerCase())) : -1;
+  // A limit he named must be read exactly: "up to 2 per week" or a word we do not know saves nothing.
+  if (n < 1 && LIMITISH.test(w)) return undefined;
+  const perDay = n >= 1 ? Math.min(MAX_PER_DAY, n) : DEFAULT_PER_DAY;
   // An end he named must be read, or nothing is saved: a deadline misread as "no deadline" would send for ever.
   const until = untilIn(w, now) ?? dateEndIn(w, now);
   if (!until && NAMES_END.test(w.replace(OPEN_ENDED, ""))) return undefined;
@@ -111,7 +124,9 @@ export interface GoAheadStore {
   active(): GoAhead[];
   add(g: Omit<GoAhead, "id" | "n" | "status" | "createdAt">): GoAhead;
   lift(id: string, said: string): GoAhead | undefined;
-  /** Covered and room left today: counts it and returns the go-ahead; otherwise undefined (nothing counted). */
+  /** Covered with room left today (nothing counted): the go-ahead, or undefined. */
+  room(playbook: string, actions: readonly DirectiveAction[]): GoAhead | undefined;
+  /** A covered call really ran: counts it against today's limit. Returns the go-ahead counted, if any. */
   use(playbook: string, actions: readonly DirectiveAction[]): GoAhead | undefined;
   /** Whether a go-ahead covers these actions but today's limit is spent. */
   spent(playbook: string, actions: readonly DirectiveAction[]): GoAhead | undefined;
@@ -168,12 +183,17 @@ export function createGoAheadStore(o: { dataDir: string; now?: () => number }): 
       save(all);
       return g;
     },
+    room(playbook, actions) {
+      const g = covering(playbook, actions);
+      if (!g) return undefined;
+      const c = counts();
+      return c.day === day() && (c.used?.[g.id] ?? 0) >= g.perDay ? undefined : g;
+    },
     use(playbook, actions) {
       const g = covering(playbook, actions);
       if (!g) return undefined;
       const c = counts();
       const used = c.day === day() ? { ...(c.used ?? {}) } : {};
-      if ((used[g.id] ?? 0) >= g.perDay) return undefined;
       used[g.id] = (used[g.id] ?? 0) + 1;
       write(countFile, { day: day(), used });
       return g;

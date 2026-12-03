@@ -68,7 +68,7 @@ export function playbookHold(call: ActionCall, origin: TaskOrigin | undefined, g
   if (!held.length) return undefined;
   // His standing go-ahead for this playbook lets these run (ADR-0103), within its daily limit; never a payment. Words
   // of this task that hold sends back ("drafts only", "don't send yet") win over it.
-  if (!wordsHoldBack(words) && goAheads?.use(p.name, held)) return undefined;
+  if (!wordsHoldBack(words) && goAheads?.room(p.name, held)) return undefined;
   const what = [...new Set(held.map((a) => VERB[a]))].join(" and ");
   const spent = goAheads?.spent(p.name, held);
   if (spent) {
@@ -88,9 +88,26 @@ export function playbookHold(call: ActionCall, origin: TaskOrigin | undefined, g
 }
 
 /** The gate with the playbooks' holds added after everything it already checks. */
+/** The go-ahead a call that ran used: the one that let it past the hold. Counted only once it has really run. */
+export function goAheadUsedBy(call: ActionCall, origin: TaskOrigin | undefined): { playbook: string; actions: DirectiveAction[] } | undefined {
+  if (!origin || call.risk === "read_only") return undefined;
+  const acts = actionsOf(call);
+  if (!acts.size) return undefined;
+  const words = wordsOf(origin);
+  const p = playbookInForce(words, call.earlier);
+  if (!p || wordsHoldBack(words)) return undefined;
+  const held = p.holds.filter((a) => acts.has(a) && !wordsAskFor(a, words));
+  return held.length ? { playbook: p.name, actions: held } : undefined;
+}
+
 export function withPlaybookHolds(gate: DirectiveGate, origin: () => TaskOrigin | undefined, goAheads?: GoAheadStore): DirectiveGate {
   return {
     check: (call) => gate.check(call) ?? playbookHold(call, origin(), goAheads),
     ...(gate.review ? { review: (call: ActionCall) => gate.review!(call) } : {}),
+    ran: (call, done) => {
+      gate.ran?.(call, done);
+      const used = goAheads && done ? goAheadUsedBy(call, origin()) : undefined;
+      if (used) goAheads!.use(used.playbook, used.actions);
+    },
   };
 }

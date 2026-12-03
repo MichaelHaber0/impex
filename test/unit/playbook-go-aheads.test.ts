@@ -33,27 +33,46 @@ test("his words that give a standing go-ahead, and words that do not", () => {
   assert.equal(goAheadIn("from now on pay supplier invoices automatically", NOW)?.actions.includes("spending") ?? false, false);
 });
 
-test("the hold gives way to a go-ahead, counts a day's sends, and holds again once they are used", () => {
+test("the hold gives way to a go-ahead, counts a day's sends once they ran, and holds again once they are used", () => {
   let now = NOW;
   const store = createGoAheadStore({ dataDir: dir(), now: () => now });
+  const gate = withPlaybookHolds({ check: () => undefined }, () => chaseRun, store);
+  // The agent loop checks a call, runs it, then reports it with ran(); only a real run counts.
+  const attempt = (call: ActionCall, outcome: "ran" | "failed" | "not run" = "ran") => {
+    const held = gate.check(call);
+    if (!held && outcome !== "not run") gate.ran!(call, outcome === "ran");
+    return held;
+  };
   assert.ok(playbookHold(send(), chaseRun, store), "no go-ahead yet: held");
   const change = applyGoAheadMessage(store, "From now on send the invoice reminders automatically, at most 2 a day", { now });
   assert.equal(change?.kind, "set");
   assert.match(goAheadNote(change!), /go-ahead 1: the chase-invoices playbook .* up to 2 a day/);
 
-  assert.equal(playbookHold(send("a@x.test"), chaseRun, store), undefined, "1st: runs");
-  assert.equal(playbookHold(send("b@x.test", [{ tool: "email_send", ok: true, input: { to: "a@x.test" } }]), chaseRun, store), undefined, "2nd (a bulk send): runs");
-  const third = playbookHold(send("c@x.test"), chaseRun, store);
+  assert.equal(attempt(send("a@x.test")), undefined, "1st: runs");
+  assert.equal(attempt(send("z@x.test"), "not run"), undefined, "allowed but never run (refused later, stopped): not counted");
+  assert.equal(attempt(send("y@x.test"), "failed"), undefined, "a send that failed: not counted");
+  assert.equal(attempt(send("b@x.test", [{ tool: "email_send", ok: true, input: { to: "a@x.test" } }])), undefined, "2nd (a bulk send): runs");
+  const third = attempt(send("c@x.test"));
   assert.ok(third, "3rd: today's are used");
   assert.match(third!.text, /go-ahead 1 .* up to 2 times a day/);
 
   now += 86_400_000;
-  assert.equal(playbookHold(send("c@x.test"), chaseRun, store), undefined, "a new day: room again");
+  assert.equal(attempt(send("c@x.test")), undefined, "a new day: room again");
 
   // Another playbook is not covered, and a payment never is.
   assert.ok(playbookHold(send(), { said: ["go through the customer inbox"] }, store));
   const pay: ActionCall = { tool: "pay_invoice", input: { amount: 10 }, risk: "consequential", kind: "spending" };
   assert.ok(playbookHold(pay, { said: ["review my expenses"] }, store), "spending stays held");
+});
+
+test("review: a question or a description is not a go-ahead, and a limit he named is read or nothing is saved", () => {
+  assert.equal(goAheadIn("Why are you sending invoice reminders automatically?", NOW), undefined, "a question");
+  assert.equal(goAheadIn("Are you replying to customer emails on your own", NOW), undefined, "a question without its mark");
+  assert.equal(goAheadIn("IMPEX automatically sends invoice reminders every week", NOW), undefined, "a description, not an instruction");
+  assert.equal(goAheadIn("Send invoice reminders automatically, up to two a day", NOW)?.perDay, 2, "a limit in words");
+  assert.equal(goAheadIn("Send invoice reminders automatically, up to 2 per week", NOW), undefined, "a weekly limit is not read as a daily one");
+  assert.equal(goAheadIn("Send invoice reminders automatically, at most a few a day", NOW), undefined, "a limit not read: nothing saved");
+  assert.equal(goAheadIn("Send invoice reminders automatically", NOW)?.perDay, DEFAULT_PER_DAY, "no limit named: the default");
 });
 
 test("his standing rules still come first: a go-ahead never runs what a rule holds", () => {

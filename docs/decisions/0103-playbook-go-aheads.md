@@ -19,8 +19,11 @@ Michael can give a playbook a standing go-ahead in his own words, once:
 
 `src/playbooks/standing.ts` reads it with plain code from his own message only (the same `onOwnerMessage` path as his
 standing rules, ADR-0090: never a scheduled run, a model's text, an email or a web page). It needs a lasting word
-("from now on", "automatically", "without asking", "always", ...), a send/reply/post verb (a go-ahead to *draft* lets
-nothing go out), and a playbook named by its words; a message that also forbids something is not a go-ahead. An end he
+("from now on", "automatically", "without asking", "always", ...), a send/reply/post verb given as an instruction (a
+question such as "why are you sending ... automatically?" or a description such as "IMPEX automatically sends ..." is not
+one; a go-ahead to *draft* lets nothing go out), and a playbook named by its words; a message that also forbids something
+is not a go-ahead. A daily limit he names must be read ("up to 5 a day", "two a day"); a limit not read ("2 per week", "a
+few a day") saves nothing rather than falling back to the default. An end he
 names must be read exactly ("for 2 days", "until Friday", "until December 4", "until 2026-12-04"); any other "until ..."
 (except "until I say so") saves nothing, so a misread deadline never becomes no deadline. It is saved in `data/playbook-go-aheads.json`, and the
 task gets a note so the reply confirms it in one line with its number.
@@ -32,7 +35,9 @@ runs. Hard limits no go-ahead loosens:
 - Words of the task itself that hold sends back ("drafts only", "don't send them yet") win over the go-ahead.
 - Spending and deleting are never covered: a payment still needs his words in that task.
 - At most `perDay` covered sends a day per go-ahead (10 unless he names a number, never more than 50), counted per
-  computer in `data/playbook-go-ahead-counts.json` by local day. Once used, further sends are held with a reply that
+  computer in `data/playbook-go-ahead-counts.json` by local day. A send is counted only after it really ran (or its
+  outcome is unknown), through the gate's `ran` hook in the agent loop: a call that is allowed by the hold but refused
+  later, stopped or failed uses none of the day's allowance. Once used, further sends are held with a reply that
   says how many wait.
 - The governor still applies (taint rules, refusals at `full`, the excluded domains of a business profile).
 - It ends when he says so ("stop sending the invoice reminders automatically", "lift go-ahead 2", "stop sending things
