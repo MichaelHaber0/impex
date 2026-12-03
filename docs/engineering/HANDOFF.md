@@ -16,6 +16,21 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-03: Verified Codex's findings E-18 to E-24; fixed the four OpenCode-reviewer ones (Claude Code, branch claude/project-thread-egtgpj)
+- Changed: `scripts/opencode-review/` (`workspaceProblem` refuses a workspace whose `.git/config` holds the job token; `attempt` scans
+  the fresh comment and checks the installed OpenCode version against the pin; `plan` subtracts the text the action adds from the
+  diff budget), `.github/workflows/opencode-review.yml` (step that moves `.git` out of the folder; each attempt step gets its own
+  provider's value for the scan), `docs/engineering/opencode-review.md`, `ISSUES.md` (E-18..E-24 evidence and status; E-25..E-34 are
+  OpenCode's PR #29 findings, renumbered because its E-18..E-27 collided), `test/unit/opencode-review.test.ts` (5 new tests).
+- Verified: read OpenCode 1.19.6 `grep.ts`, `glob.ts`, `read.ts`, `github.handler.ts` and the action's `action.yml`: grep/glob permission
+  is matched against the searched text, not a path; the checkout's token is the one left in `.git/config`; the action appends the whole
+  PR body, comments and reviews to the prompt; its cache key ignores `VERSION`. Local repro of the git-directory move (token found
+  before, none after, git still works). Each new test fails when its fix is removed (five mutations). E-22..E-24 re-checked on main
+  (already fixed; mutations of five go-ahead fixes each fail one test). OpenCode's ten expected-red tests were run: all ten still fail.
+- Not verified: a real GitHub run (needs a provider key); that the OpenCode action follows the `.git` pointer file for its own `git fetch`
+  (git does; checked locally with git only).
+- Open: E-25 (P0, a payment can run twice after HTTP 503) and E-26..E-33 need their own threads; the owner's word to merge.
+
 ## 2026-12-03: Standing go-aheads for playbooks, ADR-0105 (renumbered from 0103, which the zero-config PR #22 took first) (Claude Code, branch claude/project-thread-vlyisk, PR #21)
 - Changed: `src/playbooks/standing.ts` (go-ahead reader from Michael's own message, store in
   `data/playbook-go-aheads.json`, per-day counts by local day), `playbookHold`/`withPlaybookHolds` take the store,

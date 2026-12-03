@@ -10,8 +10,8 @@ import type { Io } from "../../scripts/opencode-review/cli.ts";
 import { GitHub } from "../../scripts/opencode-review/github.ts";
 import type { FetchLike } from "../../scripts/opencode-review/github.ts";
 import {
-  buildConfig, buildMarker, buildPrompt, fitDiff, findLeaks, finalBody, isDocsOnly, isNoFindings, modelText,
-  parseMarker, priorMarker, reviewRulesFrom, settle, skipReason, summarizeOthers,
+  MIN_DIFF_ROOM, actionContextChars, buildConfig, buildMarker, buildPrompt, fitDiff, findLeaks, finalBody, isDocsOnly, isNoFindings, modelText,
+  parseMarker, priorMarker, reviewRulesFrom, settle, skipReason, summarizeOthers, workspaceProblem,
 } from "../../scripts/opencode-review/lib.ts";
 import type { ChangedFile, IssueComment, SkipInput } from "../../scripts/opencode-review/lib.ts";
 import { PROVIDERS, selectProviders, validModelFor } from "../../scripts/opencode-review/providers.ts";
@@ -468,4 +468,119 @@ test("settle after a skipped run has nothing to do", async () => {
   const h = harness({});
   assert.equal(await settleCmd({ ...h.io, env: { ...h.io.env, WINNER: "" } }), 0);
   assert.deepEqual(h.fake.log, []);
+});
+
+// ---------------------------------------------------------------------------------------------- review findings E-18 to E-21 (docs/engineering/ISSUES.md)
+
+test("E-18: grep cannot be limited by path, so the workspace is what keeps secrets out of its reach", async () => {
+  // The OpenCode permission for grep and glob is matched against the searched pattern, not a path (docs/permissions: "grep:
+  // Requested regular expression, not the search path"; tool/grep.ts `patterns: [params.pattern]`). Pin what we rely on instead.
+  for (const p of PROVIDERS) {
+    const cfg = JSON.parse(buildConfig(p)) as { permission: Record<string, unknown> };
+    assert.equal(cfg.permission.external_directory, "deny", "grep, glob and read honour only this boundary");
+    assert.equal(typeof cfg.permission.grep, "string", "a path rule for grep does not exist; a pattern object would only look like one");
+  }
+  // The checkout's token lives in .git/config; the folder must not contain it when the model runs.
+  assert.equal(workspaceProblem({ kind: "none" }), undefined);
+  assert.equal(workspaceProblem({ kind: "file" }), undefined, ".git as a pointer file: the git directory is outside the folder");
+  assert.match(workspaceProblem({ kind: "dir", config: '[remote "origin"]\n\textraheader = AUTHORIZATION: basic eC1hY2Nlc3M6eHh4' })!, /job token/);
+  assert.match(workspaceProblem({ kind: "dir", config: "[http \"https://github.com/\"]\n\textraheader = AUTHORIZATION: basic abc" })!, /grep cannot be limited by path/);
+  assert.match(workspaceProblem({ kind: "dir" })!, /inside the folder/, "an unreadable .git/config is refused, not trusted");
+  assert.equal(workspaceProblem({ kind: "dir", config: "[core]\n\trepositoryformatversion = 0\n" }), undefined, "a clean local clone is fine");
+
+  const h = harness({ HAS_GROQ: "true" });
+  await plan({ ...h.io, git: () => ({ kind: "dir", config: "extraheader = AUTHORIZATION: basic eC1hY2Nlc3M6eHh4" }) });
+  assert.equal(h.out.run, "false");
+  assert.match(h.out.reason!, /workspace not safe/);
+  assert.deepEqual(h.fake.log, [], "the model is never prepared, GitHub is not even asked");
+  const ok = harness({ HAS_GROQ: "true" });
+  await plan({ ...ok.io, git: () => ({ kind: "file" }) });
+  assert.equal(ok.out.run, "true");
+});
+
+test("E-18: the workflow moves the git directory out of the folder before the plan and every model step", () => {
+  const move = steps.findIndex((s) => s.startsWith("Move the git directory out of the workspace"));
+  assert.ok(move > 0, "the step exists");
+  assert.ok(move > steps.findIndex((s) => s.startsWith("Check out")), "after the checkout");
+  assert.ok(move < steps.findIndex((s) => s.startsWith("Plan")), "before the plan");
+  assert.ok(move < steps.findIndex((s) => s.startsWith("Review with OpenCode (Groq)")), "before any model runs");
+  const block = steps[move]!;
+  assert.match(block, /mv \.git "\$gitdir"/);
+  assert.match(block, /RUNNER_TEMP/, "the git directory goes outside the checkout");
+  assert.match(block, /printf 'gitdir: %s\\n' "\$gitdir" > \.git/);
+});
+
+test("E-19: a comment with a credential is deleted by the attempt step at once, and the run still ends red", async () => {
+  const h = harness({ HAS_GROQ: "true", HAS_CEREBRAS: "true", LEAK_CHECK_GROQ_API_KEY: "super-secret-groq-value-123" });
+  await plan(h.io);
+  h.fake.comments.push(bot(h.fake.nextId++, "Found it: the key is super-secret-groq-value-123"));
+  await attempt({ ...h.io, env: { ...h.io.env, PROVIDER: "groq", OUTCOME: "success" } });
+  assert.equal(h.out.ok, "false", "not accepted");
+  assert.deepEqual(h.fake.comments.filter((c) => c.user.login === "github-actions[bot]"), [], "gone before the next provider even starts");
+  assert.ok(h.said.some((l) => /::error title=OpenCode review withheld/.test(l)));
+  assert.ok(!h.said.join("\n").includes("super-secret-groq-value-123"), "the log names the kind, never the value");
+  // The fallback provider can still produce a clean review, but the run does not end green.
+  h.fake.comments.push(bot(h.fake.nextId++, "- `P2` src/a.ts:2 real review"));
+  await attempt({ ...h.io, env: { ...h.io.env, PROVIDER: "cerebras", OUTCOME: "success" } });
+  assert.equal(h.out.ok, "true");
+  assert.equal(await settleCmd({ ...h.io, env: { ...h.io.env, WINNER: "cerebras" } }), 1, "a leak happened in this run: red");
+  assert.equal(h.fake.comments.filter((c) => c.user.login === "github-actions[bot]").length, 1);
+  // A pattern-shaped token is caught without knowing its value; the attempt step has the token of its own provider.
+  assert.match(workflow, /LEAK_CHECK_GROQ_API_KEY: \$\{\{ secrets\.GROQ_API_KEY \}\}\n        run: node scripts\/opencode-review\/cli\.ts attempt/);
+});
+
+test("E-20: a review from an OpenCode other than the pinned one is not accepted", async () => {
+  const h = harness({ HAS_GROQ: "true", OPENCODE_VERSION: "1.19.6" });
+  await plan(h.io);
+  const say = (version: string | undefined) => ({ ...h.io, env: { ...h.io.env, PROVIDER: "groq", OUTCOME: "success" }, opencodeVersion: () => version });
+  h.fake.comments.push(bot(h.fake.nextId++, "- `P2` src/a.ts:2 review"));
+  await attempt(say("1.18.0"));
+  assert.equal(h.out.ok, "false");
+  assert.deepEqual(h.fake.comments.filter((c) => c.user.login === "github-actions[bot]"), []);
+  assert.ok(h.said.some((l) => /::error title=OpenCode version mismatch::.*1\.18\.0.*1\.19\.6.*cache/.test(l)));
+  for (const same of ["1.19.6", "v1.19.6", "opencode 1.19.6"]) {
+    h.fake.comments.push(bot(h.fake.nextId++, "- `P2` src/a.ts:2 review"));
+    await attempt(say(same));
+    assert.equal(h.out.ok, "true", same);
+  }
+  h.fake.comments.push(bot(h.fake.nextId++, "- `P2` src/a.ts:2 review"));
+  await attempt(say(undefined));
+  assert.equal(h.out.ok, "true", "a version that cannot be read is a warning, not a failure");
+  assert.ok(h.said.some((l) => /::warning title=OpenCode version::/.test(l)));
+  assert.match(workflow, /OPENCODE_VERSION: "1\.19\.6"/, "the same variable the attempt step compares with");
+});
+
+test("E-21: the diff leaves room for what the OpenCode action adds (PR description, comments, reviews)", async () => {
+  const big = "x".repeat(2000);
+  const small = actionContextChars({ title: "t", body: "short", comments: ["hi"], reviews: [], files: 2 });
+  const long = actionContextChars({ title: "t", body: "b".repeat(5000), comments: Array(10).fill(big), reviews: Array(5).fill(big), files: 2 });
+  assert.ok(long > small + 5000 + 10 * 2000 + 5 * 2000 - 1, "every body is counted");
+
+  const files = [file("src/a.ts", "@@ -1 +1 @@\n-" + "a".repeat(9000) + "\n+b")];
+  const light = harness({ HAS_GROQ: "true" }, { files });
+  await plan(light.io);
+  const lightPrompt = light.out.prompt_groq!;
+  assert.ok(lightPrompt.length > 9000, "a short PR keeps most of the diff");
+
+  // Long PR: description 3000, three 1500-character comments from tools: the diff is cut so prompt + action context fits Groq's 14,000.
+  const busy = harness({ HAS_GROQ: "true" }, { files, comments: [human(100, "c".repeat(1500)), human(101, "c".repeat(1500)), human(102, "c".repeat(1500))] }, {
+    pull_request: { number: 7, title: "Fix retries", body: "d".repeat(3000), draft: false, labels: [], user: { login: "michael", type: "User" }, head: { sha: SHA, ref: "claude/x" }, base: { ref: "main" } },
+  });
+  await plan(busy.io);
+  assert.equal(busy.out.run, "true");
+  const extra = actionContextChars({ title: "Fix retries", body: "d".repeat(3000), comments: ["c".repeat(1500), "c".repeat(1500), "c".repeat(1500)], reviews: [], files: 1 });
+  assert.ok(busy.out.prompt_groq!.length + extra - 2500 /* our own fixed text is inside the cap too */ <= group("groq").maxDiffChars + 4000, "diff shrank with the context");
+  assert.ok(busy.out.prompt_groq!.length < lightPrompt.length - 3000, "the long description and comments cost diff");
+
+  // Too long for the provider at all: Groq is dropped; with nothing else chosen the run is skipped with a reason, not sent.
+  const huge = harness({ HAS_GROQ: "true" }, { files, comments: [human(100, "c".repeat(12_000))] });
+  await plan(huge.io);
+  assert.equal(huge.out.run, "false");
+  assert.match(huge.out.reason!, /too long for every free provider/);
+  assert.ok(huge.said.some((l) => new RegExp(`leave under ${MIN_DIFF_ROOM} for the diff`).test(l)));
+  // With a larger provider also chosen, the large one carries the review.
+  const both = harness({ HAS_GROQ: "true", HAS_CEREBRAS: "true" }, { files, comments: [human(100, "c".repeat(12_000))] });
+  await plan(both.io);
+  assert.equal(both.out.use_groq, "false");
+  assert.equal(both.out.use_cerebras, "true");
 });

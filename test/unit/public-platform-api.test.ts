@@ -316,3 +316,22 @@ test("a remembered device stays trusted for its whole time, even when it signed 
   assert.equal(accounts.remembered("logindevice:e:d", edge + 1000), true);
   assert.equal(accounts.remembered("logindevice:e:other", edge), false);
 });
+
+test("a sliding limit counts the last window, so a burst split by a window edge is not allowed twice (E-35)", () => {
+  const accounts = new Accounts(":memory:", randomBytes(32));
+  const H = 3_600_000, edge = 400 * H; // a multiple of the window: where a calendar window rolls over
+  const guess = (n: number, at: number, sliding: boolean) => Array.from({ length: n }, () => accounts.take([{ key: `g:${sliding}`, max: 100, window: H, sliding }], at)).filter(Boolean).length;
+  // Before the fix every limit was a calendar window: 100 guesses just before the edge and 100 just after were both allowed.
+  assert.equal(guess(100, edge - 5000, false), 100);
+  assert.equal(guess(100, edge + 5000, false), 100, "a calendar window forgets at its edge (kept for daily quotas)");
+  assert.equal(guess(100, edge - 5000, true), 100);
+  const after = guess(100, edge + 5000, true);
+  assert.ok(after <= 1, `seconds after the edge only the part of the old window that has aged out is free, got ${after}`);
+  assert.ok(accounts.used("g:true", H, edge + 5000, true) >= 100, "the wrong-password counters read the same way");
+  // Half a window later about half is free again; a full window later all of it.
+  const half = guess(100, edge + H / 2, true);
+  assert.ok(half >= 48 && half <= 53, `about half after half a window, got ${half}`);
+  assert.equal(guess(100, edge + 2 * H + 1, true), 100, "a window later: free");
+  // Exactly the ceiling is still allowed; one more is not.
+  assert.equal(guess(101, edge + 10 * H, true), 100);
+});

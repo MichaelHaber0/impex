@@ -39,7 +39,8 @@ which becomes the one-line comment "no new findings" (that line is also how a co
 | A fork's pull request runs with secrets | Trigger is `pull_request`, never `pull_request_target`: GitHub gives forks no secrets. The precheck also skips forks and says so. Dependabot runs get no repository secrets either, so they skip as "no key". |
 | Untrusted PR code runs with a key | Nothing from the pull request is executed. The model can only read, grep, glob and list files; `bash`, `edit`, `webfetch`, `websearch`, `task` and every other tool are denied by an inline config (`OPENCODE_CONFIG_CONTENT`, which outranks project config; project config is switched off too). A test asserts the deny list. |
 | Prompt injection in the diff or comments | The prompt tells the model the pull request is data. Its tools are read-only, so the worst case is a wrong review, not an action. A review that contains a credential-looking string is deleted before posting and fails the run. |
-| The key leaks | Each key is in the environment of **its own provider step only** (a test checks no step holds another provider's key). Keys come only from GitHub Secrets; the config and prompt hold no key. Known upstream bug [anomalyco/opencode#11166](https://github.com/anomalyco/opencode/issues/11166): the action once echoed environment variables into a PR comment. That is why the settle step scrubs every comment for known key shapes, the exact secret values and the git credential header, and why `bash` is denied. `.git`, `.env`, `data/` and key files are read-denied. |
+| The key leaks | Each key is in the environment of **its own provider step only** (a test checks no step holds another provider's key). Keys come only from GitHub Secrets; the config and prompt hold no key. Known upstream bug [anomalyco/opencode#11166](https://github.com/anomalyco/opencode/issues/11166): the action once echoed environment variables into a PR comment. That is why every attempt (right after the provider's step, `cli.ts attempt`) and the settle step scrub the answer for known key shapes, the provider's exact secret value and the git credential header, and why `bash` is denied. The upstream action posts the model's answer before any code of ours runs, so the comment is visible for the seconds between that post and the attempt step; the attempt step deletes a leaking one, and the run ends red (ISSUES E-19). The window cannot be zero without replacing the action. |
+| The model reads a secret from the checkout | OpenCode 1.19.6 matches a `grep` or `glob` permission against the *pattern searched for*, never a path (its docs: "grep: Requested regular expression, not the search path"), so `read`'s deny list (`.git/*`, `.env`, `data/*`, key files) does not bind `grep`. What grep can reach is therefore decided by what is in the folder: `actions/checkout@v5` stores this job's token in `.git/config`, so the workflow moves the git directory to `$RUNNER_TEMP` and leaves `.git` as a one-line pointer (step "Move the git directory out of the workspace"; git and the action's own fetch follow the pointer). `plan` refuses to run, with an error annotation, if `.git` is still a directory holding that header. `.env` and `data/` are not tracked, so a checkout has none. `external_directory` is denied, which `grep`, `glob` and `read` honour (checked in the 1.19.6 source). Test: `E-18` in `test/unit/opencode-review.test.ts`. |
 | Overreach by the token | `contents: read`, `pull-requests: read`, `issues: write` (comments), exactly the official example. It cannot push or merge. Branch protection is not touched. |
 | Supply chain | The OpenCode action is pinned to a commit (`77fc88c8...`, identical to the `latest` ref when checked), and the CLI it installs is pinned to `1.19.6` through `VERSION` (its installer refuses OpenCode 2.x). GitHub's own actions are at `@v5` like `check.yml`. |
 | Anyone with write access edits the workflow | A same-repository pull request runs **its own** copy of the workflow with the secrets. That is how every `pull_request` workflow works; the repository is private and single-owner. Do not give write access to people you would not trust with the keys. |
@@ -143,12 +144,19 @@ comment other people and bots posted on the pull request (never its own) and mus
 - The model cannot run tests or the code; it reads the diff in the prompt and may read files. It can be wrong or miss
   things. Treat it as a cheap extra pair of eyes, never as a gate (the workflow is not a required check).
 - Groq's free token allowance is small: large pull requests are cut to the most important files, and the comment says
-  how many files were covered. Cerebras takes more.
+  how many files were covered. Cerebras takes more. The action adds the pull request's whole description, every comment and
+  every review to our prompt (`buildPromptDataForPR` in 1.19.6; it cannot be shortened), so `plan` subtracts an estimate of
+  that from the diff budget, drops a provider whose budget it would eat (under 3,000 characters left), and skips the review
+  with a reason when none is left (ISSUES E-21). Keep descriptions and bot comments short.
 - Free model availability changes. If every provider fails, nothing is posted and the run ends with a warning.
 
 ## Changing the OpenCode version
 
-`OPENCODE_VERSION` at the top of the workflow pins the CLI. To bump it: pick a `1.x` release from
+`OPENCODE_VERSION` at the top of the workflow pins the CLI. The action's own cache key is the *latest release tag*, not the
+pin (action.yml at the pinned commit), so a cached older binary can survive a bump. Every attempt therefore runs
+`opencode --version` and rejects the review (red annotation "OpenCode version mismatch", comment deleted) when it differs from
+the pin; the fix is to delete the Actions caches named `opencode-Linux-*` (repository **Actions > Caches**) and re-run (ISSUES E-20).
+To bump it: pick a `1.x` release from
 <https://github.com/anomalyco/opencode/releases>, change the value, open a pull request, check the first run, merge.
 To move the action itself, replace the commit in each `uses:` line (the test `workflow: every action is ...` enforces a
 40-character commit for it).
@@ -168,9 +176,11 @@ Verified here:
   `npm run check` passes.
 
 Not verified (needs the first run on GitHub with a real key):
-- The action's handler source at that version could not be read (only `action.yml`), so these are assumptions from the
-  docs and issues: it posts the model's reply as an issue comment, exits non-zero when the model call fails, does not push
-  with a read-only token and a read-only agent, and passes the step's `VERSION` to its installer.
+- The action's handler (`packages/opencode/src/cli/cmd/github.handler.ts` at `v1.19.6`) was read on 2026-12-03 by the
+  findings thread: with `use_github_token: true` it does not rewrite git credentials, so the checkout's own token in
+  `.git/config` is the one in the folder; it posts the model's reply as a new issue comment after the model finishes; it
+  appends the PR description, comments and reviews to the prompt. Still assumed: it exits non-zero when the model call fails,
+  and passes the step's `VERSION` to its installer.
 - That the free tiers serve the default models for your account today, and the review quality of free models.
 - That the OpenCode 1.19.6 binary bundles the AIHubMix provider package (models.dev lists it, the v1 docs do not mention it). If
   it does not, that attempt fails and the next provider runs.

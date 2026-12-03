@@ -82,6 +82,21 @@ jobs:
         with:
           fetch-depth: 1
 
+      # The model's grep and glob are matched against the text they search for, never against a path, so `.git/config` (where
+      # actions/checkout@v5 stores this job's token) cannot be fenced off by the config. Keep it out of the folder instead:
+      # `.git` becomes a one-line pointer to a git directory under RUNNER_TEMP, which git (including the action's own fetch)
+      # follows and which grep cannot reach (external_directory is denied). `plan` refuses to run if this did not happen.
+      - name: Move the git directory out of the workspace
+        if: steps.precheck.outputs.run == 'true'
+        run: |
+          set -eu
+          gitdir="$RUNNER_TEMP/review-gitdir"
+          rm -rf "$gitdir"
+          mv .git "$gitdir"
+          printf 'gitdir: %s\n' "$gitdir" > .git
+          git rev-parse --git-dir
+          git status --short | head -n 1 || true
+
       - name: Set up Node 24 (runs the reviewer's own scripts)
         if: steps.precheck.outputs.run == 'true'
         uses: actions/setup-node@v5
@@ -140,6 +155,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PROVIDER: groq
           OUTCOME: ${{ steps.groq.outcome }}
+          LEAK_CHECK_GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
         run: node scripts/opencode-review/cli.ts attempt
 
       - name: Review with OpenCode (Cerebras)
@@ -169,6 +185,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PROVIDER: cerebras
           OUTCOME: ${{ steps.cerebras.outcome }}
+          LEAK_CHECK_CEREBRAS_API_KEY: ${{ secrets.CEREBRAS_API_KEY }}
         run: node scripts/opencode-review/cli.ts attempt
 
       - name: Review with OpenCode (OpenCode Zen free)
@@ -198,6 +215,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PROVIDER: opencode
           OUTCOME: ${{ steps.opencode.outcome }}
+          LEAK_CHECK_OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         run: node scripts/opencode-review/cli.ts attempt
 
       - name: Review with OpenCode (AIHubMix)
@@ -227,6 +245,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PROVIDER: aihubmix
           OUTCOME: ${{ steps.aihubmix.outcome }}
+          LEAK_CHECK_AIHUBMIX_API_KEY: ${{ secrets.AIHUBMIX_API_KEY }}
         run: node scripts/opencode-review/cli.ts attempt
 
       - name: Review with OpenCode (Gemini)
@@ -256,6 +275,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PROVIDER: gemini
           OUTCOME: ${{ steps.gemini.outcome }}
+          LEAK_CHECK_GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: node scripts/opencode-review/cli.ts attempt
 
       - name: Review with OpenCode (Mistral)
@@ -285,6 +305,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PROVIDER: mistral
           OUTCOME: ${{ steps.mistral.outcome }}
+          LEAK_CHECK_MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
         run: node scripts/opencode-review/cli.ts attempt
 
       - name: Review with OpenCode (NVIDIA)
@@ -314,6 +335,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PROVIDER: nvidia
           OUTCOME: ${{ steps.nvidia.outcome }}
+          LEAK_CHECK_NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
         run: node scripts/opencode-review/cli.ts attempt
 
       - name: Settle (one comment, scrub, summary)

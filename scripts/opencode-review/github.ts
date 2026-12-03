@@ -58,6 +58,13 @@ export class GitHub {
     return this.list<IssueComment>(`/issues/${pr}/comments`, 20);
   }
 
+  /** Text of every review and inline review comment (what the OpenCode action puts in its prompt), whoever wrote it. */
+  async reviewBodies(pr: number): Promise<string[]> {
+    type Rev = { body?: string | null };
+    const [inline, reviews] = await Promise.all([this.list<Rev>(`/pulls/${pr}/comments`, 5), this.list<Rev>(`/pulls/${pr}/reviews`, 5)]);
+    return [...inline, ...reviews].map((r) => r.body ?? "").filter(Boolean);
+  }
+
   /** Findings other people and tools already posted: inline review comments, review bodies, and plain comments. */
   async priorFindings(pr: number): Promise<PriorFinding[]> {
     type Rev = { user?: { login: string }; path?: string; line?: number | null; original_line?: number | null; body?: string };

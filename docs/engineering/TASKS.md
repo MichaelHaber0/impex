@@ -12,7 +12,8 @@ Assignment is by `AGENTS.md` roles (owner's directive of 2026-12-03): Claude Cod
 | Fenced egress proxy and Chrome without keys (E-01, E-02) | Claude | done (code) | PR #20 merged; owner deploys the server units |
 | Standing go-aheads for business playbooks (ADR-0105) | Claude | done (code) | PR #21 merged, not deployed; Codex's six findings are ISSUES E-23, E-24, awaiting verification |
 | Lead engineer directive in the repo docs | Claude | review | branch `claude/project-thread-hd3dfq`: AGENTS.md, CLAUDE.md, ISSUES.md as the findings backlog |
-| Answer Codex's open findings on the OpenCode reviewer (E-18 to E-21) | Claude | todo | read, reproduce, fix or reject with evidence |
+| Answer Codex's open findings (E-18 to E-24) | Claude | done (code), draft PR | E-18..E-21 fixed with tests; E-22..E-24 already fixed on main and re-verified; Codex re-verifies |
+| Fix OpenCode's audit findings E-25 to E-33 (PR #29 repros) | Claude (separate threads) | todo | E-25 is P0 (a payment can run twice after HTTP 503); each has an expected-red test on `opencode-qa` |
 | Goals durability, onboarding, security follow-ups | Claude (separate threads) | doing | no PR yet on 2026-12-03 |
 
 ## OpenCode verification backlog (priority order, each from a checked weakness)
