@@ -6,13 +6,18 @@
 import type { App } from "../app.ts";
 import type { TaskRecord } from "../brain/agent.ts";
 import type { ToolRegistry } from "../tools/registry.ts";
+import { GOAL_RUN } from "../goals/store.ts";
 
 const SAFE_STEPS = new Set(["update_plan", "load_tools"]);
 const MAX_AGE_MS = 6 * 3_600_000;
 const MAX_RESUMED = 3;
 
-/** Which interrupted tasks may run again by themselves, and which are only reported. */
-export function splitResumable(records: TaskRecord[], tools: ToolRegistry, now = Date.now()): { resume: TaskRecord[]; report: TaskRecord[] } {
+/**
+ * Which interrupted tasks may run again by themselves, and which are only reported. A background goal's work session
+ * is neither: the goal worker carries it on by itself, as a continuation with the replay guard (ADR-0104), so telling
+ * Michael "it was not run again" would be untrue.
+ */
+export function splitResumable(records: TaskRecord[], tools: ToolRegistry, now = Date.now()): { resume: TaskRecord[]; report: TaskRecord[]; goals: TaskRecord[] } {
   const safe = (tool: string) => {
     if (SAFE_STEPS.has(tool)) return true;
     const t = tools.get(tool);
@@ -20,13 +25,18 @@ export function splitResumable(records: TaskRecord[], tools: ToolRegistry, now =
   };
   const resume: TaskRecord[] = [];
   const report: TaskRecord[] = [];
+  const goals: TaskRecord[] = [];
   for (const r of records) {
+    if (r.unattended === GOAL_RUN) {
+      goals.push(r);
+      continue;
+    }
     const fresh = now - Date.parse(r.startedAt) < MAX_AGE_MS;
     // A schedule, watch or goal is never re-run from its saved request: that text is not Michael's (review finding 1).
     const ok = fresh && !r.unattended && r.objective.trim() && !r.steps.some((s) => s.unknown) && r.steps.every((s) => safe(s.tool));
     (ok && resume.length < MAX_RESUMED ? resume : report).push(r);
   }
-  return { resume, report };
+  return { resume, report, goals };
 }
 
 export interface ResumeResult { id: string; status: string }

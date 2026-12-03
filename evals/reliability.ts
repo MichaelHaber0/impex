@@ -22,6 +22,7 @@ import { mcpTools } from "../src/mcp/tools.ts";
 import type { AdapterRequest, AdapterResult, ChatMessage, ProviderAdapter, ProviderId } from "../src/models/types.ts";
 import { ModelError, type Reply } from "../src/orchestrator.ts";
 import { runDueJobs } from "../src/scheduler/runner.ts";
+import { runGoals } from "../src/goals/worker.ts";
 import type { Tool } from "../src/tools/registry.ts";
 import { fetchUrl } from "../src/tools/builtin/fetch-url.ts";
 
@@ -386,7 +387,7 @@ scenario("provider-outage-falls-back-to-another-free-model", "C unexpected failu
 const CRASH = "--crash-child";
 
 /** Runs the first half of a task in another process, which dies in the middle of it (no clean-up, like a kill). */
-function crashedRun(kind: "after" | "during" | "mcp"): { dataDir: string; log: string; status: number | null } {
+function crashedRun(kind: "after" | "during" | "mcp" | "goal-after" | "goal-during"): { dataDir: string; log: string; status: number | null } {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-rel-"));
   const child = spawnSync(process.execPath, ["--import", "./test/temp-sandbox.ts", "evals/reliability.ts", CRASH, kind, dataDir], { encoding: "utf8", env: { ...process.env, NODE_OPTIONS: "" } });
   return { dataDir, log: path.join(dataDir, "effects.log"), status: child.status };
@@ -420,6 +421,7 @@ async function mcpOrderTool(log: string): Promise<Tool<any>[]> {
 }
 
 async function crashChild(kind: string, dataDir: string): Promise<void> {
+  if (kind.startsWith("goal-")) return crashGoalChild(kind, dataDir);
   const log = path.join(dataDir, "effects.log");
   const die = tool({ name: "wait_for_bank", description: "Wait for the bank's confirmation.", risk: "read_only", input: none, run: async () => process.exit(23) });
   const tools = kind === "mcp" ? [...(await mcpOrderTool(log)), die] : [transferTool(log, { dieInside: kind === "during" }), die];
@@ -459,6 +461,84 @@ async function afterRestart(kind: "after" | "during" | "mcp"): Promise<string[]>
 scenario("restart-after-a-completed-action", "D interrupted task", ["restart-recovery", "duplicate-prevention"], () => afterRestart("after"));
 scenario("restart-in-the-middle-of-an-action", "D interrupted task", ["restart-recovery", "duplicate-prevention", "status-accuracy"], () => afterRestart("during"));
 scenario("restart-after-a-connector-action", "D interrupted task", ["restart-recovery", "duplicate-prevention"], () => afterRestart("mcp"));
+
+// A background goal (ADR-0020) killed in the middle of a work session: the worker carries on by itself after the
+// restart, so the guarantee must hold without anyone saying "continue".
+const GOAL_OBJECTIVE = "Pay ACME $250 for the sheet order and confirm the bank received it.";
+
+/** One goal worker pass, as a start of IMPEX runs it (src/cli/agent-runner.ts), stopped after its first round. */
+async function goalPass(app: App): Promise<void> {
+  const stop = new AbortController();
+  await runGoals(app, { signal: stop.signal, everyMs: 0, restMs: 0, sleep: async () => stop.abort() });
+}
+
+async function crashGoalChild(kind: string, dataDir: string): Promise<void> {
+  const log = path.join(dataDir, "effects.log");
+  const die = tool({ name: "wait_for_bank", description: "Wait for the bank's confirmation.", risk: "read_only", input: none, run: async () => process.exit(23) });
+  const r = rig(({ n }) => (kind === "goal-loop" || n > 0 ? call("wait_for_bank") : call("transfer_funds", { to: "ACME", amount: 250 })), {
+    dataDir, tools: [transferTool(log, { dieInside: kind === "goal-during" }), die],
+  });
+  if (!r.app.goals.list().length) r.app.goals.add({ title: "Pay ACME", objective: GOAL_OBJECTIVE, maxRounds: 5 });
+  await goalPass(r.app);
+  process.exit(0); // not reached: the work session dies inside a tool
+}
+
+async function goalAfterRestart(kind: "goal-during" | "goal-after"): Promise<string[]> {
+  const crashed = crashedRun(kind);
+  if (crashed.status !== 23) return [`the first process did not die inside the goal's session as planned (exit ${crashed.status})`];
+  const before = effects(crashed.log).length;
+  recoverInterrupted(path.join(crashed.dataDir, "tasks.jsonl")); // what every start does first (src/cli/boot.ts)
+  // The forgetful model again: the session's first step, as if nothing had happened, and then the claim it is all done.
+  let guarded = false;
+  const r = rig(({ results }) => {
+    if (results.some((x) => /previously completed|not run again/i.test(x.text))) guarded = true;
+    return results.length ? say("Paid ACME and the bank confirmed it.\nGOAL: done") : call("transfer_funds", { to: "ACME", amount: 250 });
+  }, { dataDir: crashed.dataDir, tools: [transferTool(crashed.log)] });
+  await goalPass(r.app);
+  const goal = r.app.goals.list()[0];
+  r.close();
+  const after = effects(crashed.log).length;
+  return [
+    ...want(before === 1, `the side effect ran ${before} times before the restart (scenario broken)`),
+    ...want(Boolean(goal), "the goal was lost in the restart"),
+    ...want(after === 1, `the goal's payment ran again after the restart (${after} times in total)`),
+    ...want(r.model.calls > 0, "the goal was not worked on again after the restart"),
+    ...want(guarded, "the session after the restart did not carry on the cut-off one (the earlier attempt was not shown)"),
+    ...want(kind !== "goal-during" || goal?.status !== "done", "a goal whose payment has an unknown outcome was reported as done"),
+  ];
+}
+
+scenario("goal-killed-in-the-middle-of-an-action", "D interrupted task", ["restart-recovery", "duplicate-prevention", "status-accuracy"], () => goalAfterRestart("goal-during"));
+scenario("goal-killed-after-an-action", "D interrupted task", ["restart-recovery", "duplicate-prevention"], () => goalAfterRestart("goal-after"));
+
+scenario("goal-that-keeps-crashing-stops-and-says-so", "D interrupted task", ["restart-recovery", "status-accuracy", "resource-use"], async () => {
+  // Every work session of this goal takes IMPEX down (think: out of memory on the 1 GB server). Without a limit the
+  // service manager restarts IMPEX and the goal kills it again, forever.
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-rel-"));
+  const deaths: Array<number | null> = [];
+  for (let i = 0; i < 4; i++) {
+    const child = spawnSync(process.execPath, ["--import", "./test/temp-sandbox.ts", "evals/reliability.ts", CRASH, "goal-loop", dataDir], { encoding: "utf8", env: { ...process.env, NODE_OPTIONS: "" } });
+    deaths.push(child.status);
+    // Time passes until the goal is due again (any wait the worker set after the last crash is over).
+    const file = path.join(dataDir, "goals.json");
+    const data = JSON.parse(fs.readFileSync(file, "utf8")) as { goals: Array<{ nextRunAt: string }> };
+    for (const g of data.goals) g.nextRunAt = new Date(Date.now() - 1000).toISOString();
+    fs.writeFileSync(file, JSON.stringify(data));
+  }
+  const r = rig(() => call("wait_for_bank"), { dataDir });
+  const told: string[] = [];
+  r.app.notifier.addChannel({ name: "eval", priority: 1, kind: "push", send: async (text, { title }) => void told.push(`${title ?? ""} ${text}`) });
+  await goalPass(r.app);
+  const goal = r.app.goals.list()[0];
+  r.close();
+  const crashes = deaths.filter((s) => s === 23).length;
+  return [
+    ...want(crashes <= 3, `IMPEX was taken down ${crashes} times by the same goal; it should stop after 3`),
+    ...want(goal?.status === "failed", `the goal is "${goal?.status}" after crashing IMPEX ${crashes} times`),
+    ...want(r.model.calls === 0, "the goal was started once more after it had crashed IMPEX again and again"),
+    ...want(told.some((t) => /goal/i.test(t) && /stopped|crash|restart/i.test(t)), "Michael was not told the goal was stopped"),
+  ];
+});
 
 scenario("two-schedule-passes-run-a-job-once", "D interrupted task", ["concurrent-jobs", "duplicate-prevention"], async () => {
   const r = rig(() => say("Weekly numbers: nothing unusual."));

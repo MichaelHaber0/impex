@@ -31,7 +31,28 @@ export interface Goal {
   nextRunAt: string;
   /** Sessions in a row that could not run at all (no model available). */
   errors: number;
+  /**
+   * A work session is running now: written before it starts and removed when it ends, whatever the end. One still
+   * here when IMPEX starts belonged to a process that died in the middle of it (a crash, a kill, a power cut).
+   */
+  running?: { round: number; startedAt: string; pid: number };
+  /** The last work session did not finish (IMPEX stopped, or it ran too long): the next one carries it on. */
+  cutOff?: { round: number; at: string; reason: CutReason };
+  /** Work sessions in a row that died with IMPEX. Three and the goal stops: it may be what takes IMPEX down. */
+  interrupted?: number;
 }
+
+/** restart: IMPEX died in the session; stopped: shut down cleanly; timeout: ran too long; failed: a model or service fault. */
+export type CutReason = "restart" | "stopped" | "timeout" | "failed";
+
+/** What a goal's work session tells the engine about itself (HandleOptions.unattended, TaskRecord.unattended). */
+export const GOAL_RUN = "a background goal";
+
+/** Work sessions in a row that may die with IMPEX before the goal stops. */
+export const MAX_INTERRUPTED = 3;
+
+/** How long a goal waits after its n-th session in a row died with IMPEX: at once after one, longer after more. */
+export const interruptedWait = (n: number): number => (n <= 1 ? 0 : Math.min(60, 5 * 2 ** (n - 2)) * 60_000);
 
 export interface GoalStore {
   add(g: { title: string; objective: string; maxRounds: number; parentSession?: string }): Goal;
@@ -43,6 +64,12 @@ export interface GoalStore {
   /** Make a blocked, failed or cancelled goal active again with a fresh allowance of sessions. */
   resume(id: string, notes?: string): Goal | undefined;
   remove(id: string): boolean;
+  /**
+   * Once, when the goal worker starts and before any session runs: every goal still marked as running was cut off
+   * by the death of the last process. Each is set to carry that session on (after a wait that grows when it keeps
+   * happening), or stopped after MAX_INTERRUPTED in a row. Returns the goals it changed.
+   */
+  recoverRunning(): Goal[];
 }
 
 const KEEP_FINISHED = 30;
@@ -50,15 +77,22 @@ const KEEP_FINISHED = 30;
 export function createGoalStore(file: string, now: () => number = Date.now, warn?: (detail: string) => void): GoalStore {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   let goals: Goal[] = [];
+  const backup = `${file}.bak`;
+  const read = (f: string): Goal[] => {
+    const data = JSON.parse(fs.readFileSync(f, "utf8")) as { goals?: Goal[] };
+    return Array.isArray(data.goals) ? data.goals.filter((g) => g && typeof g.id === "string" && typeof g.objective === "string") : [];
+  };
   try {
-    const data = JSON.parse(fs.readFileSync(file, "utf8")) as { goals?: Goal[] };
-    if (Array.isArray(data.goals)) goals = data.goals.filter((g) => g && typeof g.id === "string" && typeof g.objective === "string");
+    goals = read(file);
   } catch (e) {
-    // Missing: start empty. Damaged: keep it aside, so the next save does not erase it (audit B-24).
+    // Missing: start empty. Damaged: keep it aside, so the next save does not erase it (audit B-24), and carry on
+    // from the copy the save before the last one left, so a damaged file does not silently drop every goal.
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") {
       const aside = `${file}.corrupt-${now()}`;
       try { if (e instanceof SyntaxError) renameRetry(file, aside); } catch { /* left where it is */ }
-      warn?.(`goals.json could not be read (${e instanceof Error ? e.message : String(e)})${e instanceof SyntaxError ? `; it was moved to ${aside}` : ""}.`);
+      let restored = false;
+      try { goals = read(backup); restored = true; } catch { /* no good copy either */ }
+      warn?.(`goals.json could not be read (${e instanceof Error ? e.message : String(e)})${e instanceof SyntaxError ? `; it was moved to ${aside}` : ""}${restored ? `; ${goals.length} goal(s) were restored from the last good copy` : ""}.`);
     }
   }
   const stamp = () => new Date(now()).toISOString();
@@ -67,8 +101,17 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
     const open = goals.filter((g) => g.status === "active" || g.status === "blocked");
     const closed = goals.filter((g) => g.status !== "active" && g.status !== "blocked").sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, KEEP_FINISHED);
     goals = [...open, ...closed];
+    // Written whole to a temporary file, flushed to the disk, then renamed over the real one: a crash or a power
+    // cut leaves the old file or the new one, never half of one. The file it replaces stays as the last good copy.
     const tmp = `${file}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ version: 1, goals }, null, 2), "utf8");
+    const fd = fs.openSync(tmp, "w");
+    try {
+      fs.writeFileSync(fd, JSON.stringify({ version: 1, goals }, null, 2), "utf8");
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
+    try { fs.copyFileSync(file, backup); } catch { /* the first save has nothing to keep */ }
     renameRetry(tmp, file);
   };
   return {
@@ -89,6 +132,8 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
       const goal = goals.find((g) => g.id === id);
       if (!goal) return undefined;
       Object.assign(goal, patch, { updatedAt: stamp() });
+      // A field given as undefined is cleared (e.g. running when a session ends).
+      for (const [k, v] of Object.entries(patch)) if (v === undefined) delete (goal as unknown as Record<string, unknown>)[k];
       persist();
       return goal;
     },
@@ -96,7 +141,8 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
       const goal = goals.find((g) => g.id === id);
       if (!goal) return undefined;
       delete goal.needs;
-      Object.assign(goal, { status: "active", rounds: 0, errors: 0, nextRunAt: stamp(), updatedAt: stamp(), ...(notes !== undefined ? { notes } : {}) });
+      delete goal.running;
+      Object.assign(goal, { status: "active", rounds: 0, errors: 0, interrupted: 0, nextRunAt: stamp(), updatedAt: stamp(), ...(notes !== undefined ? { notes } : {}) });
       persist();
       return goal;
     },
@@ -106,6 +152,26 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
       if (goals.length === before) return false;
       persist();
       return true;
+    },
+    recoverRunning() {
+      const changed: Goal[] = [];
+      for (const goal of goals) {
+        if (!goal.running) continue;
+        const { round } = goal.running;
+        delete goal.running;
+        changed.push(goal);
+        goal.updatedAt = stamp();
+        if (goal.status !== "active") continue; // cancelled or finished while it ran: nothing to carry on
+        const n = (goal.interrupted ?? 0) + 1;
+        goal.interrupted = n;
+        goal.cutOff = { round, at: stamp(), reason: "restart" };
+        if (n >= MAX_INTERRUPTED) {
+          goal.status = "failed";
+          goal.needs = `IMPEX stopped (a crash or a restart) in ${n} work sessions of this goal in a row, so it was not started again: it may be what takes IMPEX down.`;
+        } else goal.nextRunAt = new Date(now() + interruptedWait(n)).toISOString();
+      }
+      if (changed.length) persist();
+      return changed;
     },
   };
 }
