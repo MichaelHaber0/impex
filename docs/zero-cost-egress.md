@@ -27,6 +27,12 @@ After starting the services and ingress sockets, check both loopback health rout
 
 This deployment boundary applies to the two Linux services. Desktop, stand-alone CLI invocations, direct host scripts, the reverse proxy and provider accounts require their own enforcement. Keep external provider calls disabled for unsandboxed entry points until an equivalent boundary and a trusted, operation-specific broker are available.
 
+## Egress for fenced processes
+
+IMPEX's own requests leave through `impex-egress` (port 3128 in its namespace: model providers, Telegram, Gmail, ntfy and, by the owner's choice, the public web). Shells, scripts and background processes the agent can steer run inside the fence (ADR-0091) and must not share that way out: anything they can read could be posted to `ntfy.sh` or a stranger's Telegram bot. With `IMPEX_FENCE_PROXY` set, the fence gives those processes only that proxy's port (3128 is taken out of the development ranges) and points their `HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY` at it; `off` leaves them no way out at all. Connector servers and browsers IMPEX configures keep 3128 (`egress: "service"`).
+
+Install together, then restart `impex`: `impex-egress-fence.socket` and `impex-egress-fence.service` (the same proxy script, package registries only: `registry.npmjs.org`, `pypi.org`, `files.pythonhosted.org`), `impex-egress-fence-relay.service` (the relay on 3129 inside IMPEX's namespace; `impex-egress-relay.js` takes `IMPEX_RELAY_PORT`/`IMPEX_RELAY_SOCKET`), and the drop-in `impex.service.d/97-fence-egress.conf`. Check: `journalctl -u impex-egress-fence` shows "egress proxy ready 3 hosts", and a fenced `curl https://ntfy.sh` is refused while `npm view zod version` works. Residual: a registry where anyone can publish is still a way out for someone with an account there, and loopback development ports stay reachable.
+
 ## Free provider broker
 
 The public app can use a fixed loopback relay on port 7711 inside its network namespace. The relay's own identity has access to a single Unix socket via the system group `impex-broker-ipc`. The app still has no Unix-socket access. Install `impex-free-broker.socket`, `impex-free-broker.service` and `impex-public-broker-relay.service` together. Keep the broker code and configuration root-owned, and keep port 7711 out of Caddy and all host listeners.

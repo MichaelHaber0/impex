@@ -25,8 +25,18 @@ Format:
   reliability 31/31, playbooks 8/8. ISSUES rows E-01, E-03, E-04, E-06, E-07, E-08, E-09, E-13 were checked in the code.
 - Not verified / assumed: OpenCode's models (names from the owner; limits, terms and quality unchecked); that the `opencode-qa`
   branch exists (not created here); deploy state in STATUS comes from project notes, not from the servers.
-- Open: PRs #20 and #21 keep adding entries to the old path: their merge should follow the rename (git detects it); if it
-  conflicts, put the entry at the top of the new file. OpenCode runs Q1 first. Owner: close PR #9, decide E-09.
+- Open: PR #20 merged while this was open and its entry followed the rename after a conflict fix; PR #21 will do the same:
+  if it conflicts, put its entry at the top of the new file. OpenCode runs Q1 first. Owner: close PR #9, decide E-09.
+
+## 2026-12-03: Security audit follow-up: fence egress, Chrome without keys (Claude Code, branch claude/project-thread-9flxk2)
+- Changed: `IMPEX_FENCE_PROXY` (fence.ts, fence.py): shells and scripts leave only through the fence's own proxy or
+  none; connectors and browsers keep IMPEX's (`egress: "service"`). Units `deploy/impex-egress-fence.*`,
+  `impex-egress-fence-relay.service`, drop-in `97-fence-egress.conf`; the relay takes its port and socket from env.
+  Chrome is started with `childEnv()` in all three places.
+- Verified: fence tests as an ordinary user with the kernel fence (proxy env set and removed, 3128 refused with "off");
+  `chrome-env.test.ts`; `egress-proxy.test.ts` (fence unit refuses ntfy.sh, Telegram, public web). Full check below.
+- Not verified: the units on the server (not installed; needs the owner's deploy).
+- Open: install the fence egress units on the server (steps in `docs/zero-cost-egress.md`).
 
 ## 2026-12-02: Codex's sweep merged; its 6 cloud-only failures fixed (Claude Code, branch claude/project-thread-efrkbu)
 - Codex's evidence fix (PR #15) cherry-picked onto main unchanged. The 6 failures it reported were real:

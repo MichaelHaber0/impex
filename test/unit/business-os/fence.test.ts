@@ -3,6 +3,7 @@
 // here asks the owner anything. The kernel tests run on Linux only; the rest runs everywhere. No network.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
@@ -62,6 +63,21 @@ test("fence: what a process may touch leaves out data, keys and IMPEX's own API"
   const chrome = fenceSpec(s, browserNeeds(["/tmp"], { bind: [[9333, 9333]] }));
   assert.equal(chrome.bind.some(([a, b]) => 9333 >= a && 9333 <= b), true);
   assert.equal(chrome.nolinks.includes("/tmp"), false);
+});
+
+test("fence: with a fence proxy, what the agent can steer leaves only through it; connectors keep IMPEX's own", () => {
+  const s = server();
+  const has = (spec: ReturnType<typeof fenceSpec>, port: number) => spec.ports.some(([a, b]) => port >= a && port <= b);
+  const env = { HTTPS_PROXY: "http://127.0.0.1:3128", IMPEX_FENCE_PROXY: "http://127.0.0.1:3129" };
+  const shell = fenceSpec({ ...s, env });
+  assert.deepEqual([has(shell, 3128), has(shell, 3129), shell.proxy], [false, true, "http://127.0.0.1:3129"]);
+  const connector = fenceSpec({ ...s, env }, { egress: "service" });
+  assert.deepEqual([has(connector, 3128), connector.proxy], [true, undefined]);
+  assert.equal(fenceSpec({ ...s, env }, browserNeeds([])).proxy, undefined, "browsers keep IMPEX's proxy");
+  const off = fenceSpec({ ...s, env: { ...env, IMPEX_FENCE_PROXY: "off" } });
+  assert.deepEqual([has(off, 3128), has(off, 443), has(off, 80), off.proxy], [false, false, false, null]);
+  const unset = fenceSpec({ ...s, env: { HTTPS_PROXY: "http://127.0.0.1:3128" } });
+  assert.deepEqual([has(unset, 3128), "proxy" in unset], [true, false], "unchanged without the setting");
 });
 
 test("hidden: a path that cannot be checked is refused, not skipped", () => {
@@ -209,6 +225,20 @@ test("kernel: a disguised command cannot read keys, change rules, follow a link 
     assert.equal(fs.readFileSync(path.join(s.root, ".env"), "utf8"), "BREVO_API_KEY=canary-env\n");
     assert.equal(fs.readFileSync(path.join(s.root, "src", "a.ts"), "utf8"), "export const a = 1;\n");
     assert.deepEqual(fs.readdirSync(path.join(s.root, "workspace"), { withFileTypes: true }).filter((e) => e.isSymbolicLink()), []);
+    // With a fence proxy the process is pointed at it, whatever proxy it inherited; "off" leaves none.
+    for (const [setting, want] of [[`http://127.0.0.1:${port(open)}`, `http://127.0.0.1:${port(open)}`], ["off", "none"]] as const) {
+      const f = linuxFence({ ...s, env: { HTTPS_PROXY: "http://127.0.0.1:3128", IMPEX_FENCE_PROXY: setting } });
+      assert.ok(!("error" in f));
+      const plan = (f as Fence).wrap("/bin/sh", ["-c", 'echo "${HTTPS_PROXY:-none} ${http_proxy:-none}"']);
+      const r = spawnSync(plan.file, plan.args, { encoding: "utf8", timeout: 20_000, cwd: s.root, env: { ...childEnv(), HTTPS_PROXY: "http://127.0.0.1:3128", http_proxy: "http://127.0.0.1:3128" } });
+      assert.equal(r.stdout.trim(), `${want} ${want}`, `${setting}: ${r.stderr}`);
+    }
+    // "off": IMPEX's own proxy cannot be reached either, though its port lies in a development range.
+    const shut = linuxFence({ ...s, env: { HTTPS_PROXY: `http://127.0.0.1:${port(open)}`, IMPEX_FENCE_PROXY: "off" } }) as Fence;
+    const blocked = shut.wrap("bash", ["-c", `exec 3<>/dev/tcp/127.0.0.1/${port(open)} && cat <&3`]);
+    const b = spawnSync(blocked.file, blocked.args, { encoding: "utf8", timeout: 20_000, cwd: s.root, env: childEnv() });
+    assert.notEqual(b.status, 0);
+    assert.doesNotMatch(b.stdout, /hi/);
     const fine = await sh(`cat src/a.ts data/log.jsonl && echo made > workspace/out && cat workspace/out && python3 -c "import socket;s=socket.socket();s.bind(('127.0.0.1',0));s.listen();t=socket.socket();t.bind(('127.0.0.1',3999));print('listening')" && exec 3<>/dev/tcp/127.0.0.1/${port(open)} && cat <&3`);
     assert.equal(fine.code, 0, fine.stderr);
     assert.match(fine.stdout, /export const a[\s\S]*made[\s\S]*listening[\s\S]*hi/);

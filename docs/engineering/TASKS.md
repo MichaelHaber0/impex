@@ -9,7 +9,7 @@ Assignment is by `AGENTS.md` roles: Claude builds, Codex fixes and secures, Open
 ## Doing and in review
 | Task | Owner | Status | Evidence / next |
 |-|-|-|-|
-| Fenced egress proxy and Chrome without keys (E-01, E-02) | Claude | review | PR #20 draft; owner deploys the server units |
+| Fenced egress proxy and Chrome without keys (E-01, E-02) | Claude | done (code) | PR #20 merged; owner deploys the server units |
 | Standing go-aheads for business playbooks (ADR-0103) | Claude | review | PR #21 draft; needs merge word |
 | Multi-agent coordination docs (this setup) | Claude | review | branch `claude/project-thread-hhq8d5` |
 | Goals durability, onboarding, security follow-ups | Claude (separate threads) | doing | no PR yet on 2026-12-03 |
@@ -36,7 +36,7 @@ Live benchmarks (real models, real accounts) are the owner's: OpenCode never nee
 ## Codex reliability queue (proposed 2026-12-03; Codex or the owner confirms)
 | Task | Owner | Status | Notes |
 |-|-|-|-|
-| Review PR #20 and PR #21 with the Code Review Rules | Codex | todo | automatic review is on; add a manual pass on the fence and the hold logic |
+| Review PR #21 with the Code Review Rules | Codex | todo | automatic review is on; add a manual pass on the fence and the hold logic |
 | Fix E-03 once Q5's tests exist | Codex | blocked | on Q5 |
 | Scrub personal identifiers from files (E-09) | Codex | todo | files only; history is the owner's call |
 | Pin `@playwright/mcp` and verify the Node tarball signature (E-04) | Codex | todo | must keep `src/mcp/local-install.ts` working on the server |
@@ -45,7 +45,7 @@ Live benchmarks (real models, real accounts) are the owner's: OpenCode never nee
 
 ## Owner decisions waiting
 Saunders go-live, template approval and consent; provider terms review for public AI (E-15); bigger Oracle server; merge and
-deploy words for PR #20 and #21; close PR #9 (E-16); rotate and purge the old password (E-10); the Codex environment
+deploy words for PR #21 and the PR #20 server units; close PR #9 (E-16); rotate and purge the old password (E-10); the Codex environment
 (setup script `bash scripts/codex-setup.sh`, internet off).
 
 ## Done (recent, from merged PRs)

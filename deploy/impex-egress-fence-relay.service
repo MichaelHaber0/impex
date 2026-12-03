@@ -1,0 +1,26 @@
+[Unit]
+Description=Loopback relay to the fence's egress proxy inside the IMPEX namespace (security audit 2026-12-02)
+Requires=impex.service impex-egress-fence.socket
+After=impex.service impex-egress-fence.socket
+PartOf=impex.service
+JoinsNamespaceOf=impex.service
+[Service]
+DynamicUser=yes
+SupplementaryGroups=impex-egress
+PrivateNetwork=yes
+Environment=IMPEX_RELAY_PORT=3129 IMPEX_RELAY_SOCKET=/run/impex-egress-fence.sock
+ExecStartPre=/bin/sh /usr/local/libexec/impex-network-check
+ExecStart=/usr/bin/node /usr/local/libexec/impex-egress-relay.js
+Restart=on-failure
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+RestrictNamespaces=yes
+TasksMax=40
+MemoryMax=60M
+[Install]
+WantedBy=impex.service

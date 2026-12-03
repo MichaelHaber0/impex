@@ -2,7 +2,7 @@
 
 Where IMPEX stands for the three coding agents. Facts only; "verified" means a command someone ran, quoted with its result.
 Keep it to one screen: history goes to `HANDOFF.md`, bugs to `ISSUES.md`, work to `TASKS.md`, decisions to `DECISIONS.md`.
-Last updated 2026-12-03 against `main` 43aa5c7. Update it whenever one of these facts changes.
+Last updated 2026-12-03 against `main` a836902 . Update it whenever one of these facts changes.
 
 ## Team
 | Agent | Role | Where it runs | Branch |
@@ -16,8 +16,8 @@ Covered before this setup: architecture and features (Claude), regression sweeps
 2026-12-03). New: OpenCode for QA and performance and for everything that needs Windows; Codex moves from tester to reliability
 (it keeps reviewing PRs). Not covered by anyone: live-provider checks and anything needing real keys or accounts (owner only).
 
-## Build and checks (verified 2026-12-03, Node 24.23, Linux as root, `main` 43aa5c7)
-- `npm run check`: 1544 tests, 1537 pass, 0 fail, 0 cancelled, 7 skipped (1m46s); engineering, sales, business evaluations pass;
+## Build and checks (verified 2026-12-03, Node 24.23, Linux as root, `main` a836902 merged into this branch)
+- `npm run check`: 1548 tests, 1541 pass, 0 fail, 0 cancelled, 7 skipped (about 2 min); engineering, sales, business evaluations pass;
   reliability 31/31; playbooks 8/8.
 - The 7 skips: 5 Windows-only (`handy`, `coding` x2, `pc`, `vault-sync` sealer), 1 Windows-only `.cmd` shim in `mcp.test.ts`,
   1 kernel-fence test that needs a non-root Linux user. None of the 6 Windows ones has run in CI or Codex (both Linux). Node 22 cancels
@@ -30,10 +30,12 @@ Covered before this setup: architecture and features (Claude), regression sweeps
 - PC: deployed with PR #16; whether #17 is on the PC is not recorded. PR #19 (tests and evidence fix) merged 00:10Z after the server deploy.
 - Deploys are the owner's call and are done with a backup and rollback script; never copy `.env` or `impex.mcp.json` to the server.
 
+## Merged, not deployed
+PR #20 (fence egress proxy, Chrome without keys: ISSUES E-01, E-02) merged 2026-12-03; the server units are not installed (steps in `docs/zero-cost-egress.md`), owner's deploy.
+
 ## Open pull requests (2026-12-03)
 | PR | What | State |
 |-|-|-|
-| #20 | Fenced processes get their own egress proxy; Chrome starts without IMPEX's keys (ISSUES E-01, E-02) | draft, check green, server units not installed |
 | #21 | Standing go-aheads for business playbooks (ADR-0103) | draft, needs merge word |
 | #9 | `codex/cloud-migration`: 12k-line archive from an early Codex run | **do not merge**; close when the owner agrees |
 
