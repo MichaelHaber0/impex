@@ -13,10 +13,10 @@ import { publicServer } from "../../src/public/server.ts";
 const origin = "https://public.example";
 const ADMIN = "a".repeat(40);
 
-async function setup(t: TestContext, o: { userRequestsPerDay?: number; trainer?: boolean; frozenClock?: boolean } = {}) {
+async function setup(t: TestContext, o: { userRequestsPerDay?: number; trainer?: boolean; frozenClock?: boolean; signupOpen?: () => Promise<boolean> } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "impex-platform-"));
   const accounts = new Accounts(":memory:", randomBytes(32));
-  const codes: { email: string; code: string }[] = [];
+  const codes: { email: string; code: string; purpose: string }[] = [];
   const requests: AdapterRequest[] = [];
   const clock = o.frozenClock ? (() => { const at = Date.now(); return () => at; })() : undefined;
   const platform = createPlatform({
@@ -33,7 +33,8 @@ async function setup(t: TestContext, o: { userRequestsPerDay?: number; trainer?:
       ...(o.trainer ? [{ provider: "trainer", model: "t", price: { input: 0, output: 0 }, tier: "efficient" as const, context: 64_000, tools: true }] : []),
       { provider: "fake", model: "m", price: { input: 0, output: 0 }, tier: "efficient", context: 64_000, tools: true },
     ],
-    sendCode: async (email, code) => { codes.push({ email, code }); return true; },
+    sendCode: async (email, code, purpose) => { codes.push({ email, code, purpose }); return true; },
+    ...(o.signupOpen ? { signupOpen: o.signupOpen } : {}),
     providers: () => ({
       async complete(req) {
         requests.push(req);
@@ -196,7 +197,9 @@ test("someone else registering the same email cannot take over the signup", asyn
   const victimCode = codes.at(-1)!.code;
   const attacker = await post("/api/register", { email: "v@example.test", password: "attacker password", consent: true }, "", { "x-impex-client-ip": "203.0.113.9" });
   assert.equal(attacker.status, 200); // same answer
-  assert.equal(codes.length, 1); // but no new code replaced the victim's
+  // The attacker's browser gets its own code (sent to the victim's mailbox, so useless to them); the victim's still
+  // works. Before E-12 there was one slot per email, and the attacker's code held it instead (see the E-12 tests).
+  assert.equal(codes.length, 2);
   assert.equal((await post("/api/register/verify", { email: "v@example.test", code: victimCode }, attacker.code)).status, 400);
   const ok = await post("/api/register/verify", { email: "v@example.test", code: victimCode }, victim.code);
   assert.equal(ok.status, 200);
@@ -369,4 +372,72 @@ test("a sliding limit counts the last window, so a burst split by a window edge 
   assert.equal(guess(100, edge + 2 * H + 1, true), 100, "a window later: free");
   // Exactly the ceiling is still allowed; one more is not.
   assert.equal(guess(101, edge + 10 * H, true), 100);
+});
+
+// ---- E-12 (security audit 2026-12-02, "Open" 4 and 5) ----
+
+test("when the day's sign-up emails are used up, sign-up says so instead of promising a code, and resets still go (E-12)", async (t) => {
+  let open = true;
+  const { post, register, codes } = await setup(t, { signupOpen: async () => open });
+  await register("v@example.test");
+  assert.equal(codes.at(-1)!.purpose, "signup");
+  open = false;
+  const before = codes.length;
+  const r = await post("/api/register", { email: "w@example.test", password: "a strong password", consent: true }, "", { "x-impex-client-ip": "203.0.113.60" });
+  assert.equal(r.status, 503);
+  assert.match(r.body.error, /new accounts/i);
+  await new Promise((done) => setTimeout(done, 20));
+  assert.equal(codes.length, before, "no code is made or sent");
+  // The same answer for an email that already has an account: it does not tell who is registered.
+  assert.equal((await post("/api/register", { email: "v@example.test", password: "a strong password", consent: true }, "", { "x-impex-client-ip": "203.0.113.61" })).status, 503);
+  // Password resets use the share kept for them.
+  assert.equal((await post("/api/password/forgot", { email: "v@example.test" }, "", { "x-impex-client-ip": "203.0.113.62" })).status, 200);
+  await new Promise((done) => setTimeout(done, 20));
+  assert.deepEqual(codes.slice(before).map((c) => c.purpose), ["reset"]);
+});
+
+test("a code held by another browser does not stop the owner's browser from getting its own (E-12)", async (t) => {
+  const { post, codes } = await setup(t);
+  // Someone else asks first (and never finishes): before the fix their unexpired code held the email's only slot.
+  const other = await post("/api/register", { email: "x@example.test", password: "attacker password", consent: true }, "", { "x-impex-client-ip": "198.51.100.70" });
+  assert.equal(other.status, 200);
+  const mine = await post("/api/register", { email: "x@example.test", password: "owner password!", consent: true }, "", { "x-impex-client-ip": "203.0.113.70" });
+  assert.equal(mine.status, 200);
+  await new Promise((done) => setTimeout(done, 20));
+  const sent = codes.filter((c) => c.email === "x@example.test");
+  assert.equal(sent.length, 2, "each browser gets its own code");
+  // Each code works only with its own browser.
+  assert.equal((await post("/api/register/verify", { email: "x@example.test", code: sent[1]!.code }, other.code, { "x-impex-client-ip": "198.51.100.70" })).status, 400);
+  const done = await post("/api/register/verify", { email: "x@example.test", code: sent[1]!.code }, mine.code, { "x-impex-client-ip": "203.0.113.70" });
+  assert.equal(done.status, 200);
+  assert.equal((await post("/api/login", { email: "x@example.test", password: "owner password!" }, "", { "x-impex-client-ip": "203.0.113.70" })).status, 200);
+  // The other browser's code is void once the account exists.
+  assert.equal((await post("/api/register/verify", { email: "x@example.test", code: sent[0]!.code }, other.code, { "x-impex-client-ip": "198.51.100.70" })).status, 400);
+});
+
+test("many /64s of one IPv6 /48 share one sign-up and sign-in allowance, so they cannot keep the password-hash queue full (E-12)", async (t) => {
+  const { post } = await setup(t, { frozenClock: true });
+  const from = (i: number) => ({ "x-impex-client-ip": `2001:db8:5:${i.toString(16)}::1` });
+  let refused = 0;
+  for (let i = 0; i < 40; i++) if ((await post("/api/register", { email: `n${i}@example.test`, password: "a strong password", consent: true }, "", from(i))).status === 429) refused++;
+  assert.equal(refused, 10, "30 sign-ups per /48 in 10 minutes");
+  // Another /48 is not affected.
+  assert.equal((await post("/api/register", { email: "elsewhere@example.test", password: "a strong password", consent: true }, "", { "x-impex-client-ip": "2001:db8:6::1" })).status, 200);
+});
+
+test("a database made before E-12 (one code slot per email) gets the per-browser code table when opened", () => {
+  const dir = mkdtempSync(join(tmpdir(), "impex-codes-"));
+  try {
+    const file = join(dir, "accounts.sqlite"), key = randomBytes(32);
+    const old = new Accounts(file, key);
+    old.attach((db) => db.exec(`DROP TABLE email_codes; CREATE TABLE email_codes (purpose TEXT NOT NULL, email TEXT NOT NULL, code TEXT NOT NULL, expires INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, payload TEXT, browser TEXT NOT NULL, PRIMARY KEY (purpose, email));`));
+    old.close();
+    const accounts = new Accounts(file, key);
+    const at = Date.now();
+    const a = accounts.issueCode("reset", "y@example.test", {}, at, "browser-a"), b = accounts.issueCode("reset", "y@example.test", {}, at, "browser-b");
+    assert.ok(a && b);
+    assert.equal(accounts.useCode("reset", "y@example.test", a, at, "browser-b"), undefined, "a code works only in its own browser");
+    assert.deepEqual(accounts.useCode("reset", "y@example.test", b, at, "browser-b"), {});
+    accounts.close();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

@@ -81,12 +81,12 @@ test("broker exposes only a single fixed Brevo mail operation and validates cred
     return new Response(null, { status: 201 });
   }, [brevoPolicy]);
   assert.equal((await fetch(base + "/v1/smtp/email", { method: "POST" })).status, 404);
-  assert.deepEqual(await (await fetch(base + "/v1/readiness")).json(), { enrollment: true });
+  assert.deepEqual(await (await fetch(base + "/v1/readiness")).json(), { enrollment: true, signup: true });
   assert.equal((await email({ email: "person@example.test", code: "123456", to: "another@example.test" })).status, 400);
   assert.equal((await email({ email: "Person@example.test", code: "123456" })).status, 200);
   assert.equal((await email({ email: "second@example.test", code: "123456" })).status, 503);
   assert.deepEqual(calls, ["GET https://api.brevo.com/v3/account", "POST https://api.brevo.com/v3/smtp/email"]);
-  assert.deepEqual(await (await fetch(base + "/v1/readiness")).json(), { enrollment: false });
+  assert.deepEqual(await (await fetch(base + "/v1/readiness")).json(), { enrollment: false, signup: false });
   assert.equal(billing.snapshot().reservedRequests, 1);
 });
 
@@ -128,10 +128,12 @@ test("parallel email requests cannot spend the same last verified free slot", as
   }, [brevoPolicy]);
   const first = email({ email: "person@example.test", code: "123456" });
   await preflightStarted;
-  try {
-    assert.equal((await email({ email: "second@example.test", code: "123456" })).status, 503);
-  } finally { releaseLookup(); }
+  // The second waits its turn (E-12) and then finds the last slot spent: no second lookup, no second send.
+  const second = email({ email: "second@example.test", code: "123456" });
+  await new Promise((r) => setTimeout(r, 30));
+  releaseLookup();
   assert.equal((await first).status, 200);
+  assert.equal((await second).status, 503);
   assert.equal(calls.length, 2);
   assert.equal(billing.snapshot().reservedRequests, 1);
 });
@@ -189,4 +191,47 @@ test("signed billable status and authorized emergency controls stop broker dispa
   assert.equal((await fetch(base + "/v1/stop/all", { method: "POST", headers })).status, 200);
   assert.equal((await email({ email: "person@example.test", code: "123456" })).status, 503);
   assert.equal((await fetch(base + "/v1/usage", { headers })).status, 200);
+});
+
+// E-12 (security audit 2026-12-02, "Open" 4): a code asked for while another email was being sent was dropped, and
+// sign-ups could use the whole day's allowance, so nobody could reset a password until the next day.
+const roomy = { ...brevoPolicy, allowance: 8, perUserLimit: 1 }; // 6 usable after the safety buffer of 2
+
+test("an email asked for while another is being sent waits its turn instead of being dropped (E-12)", async (t) => {
+  let startLookup!: () => void;
+  let releaseLookup!: () => void;
+  const preflightStarted = new Promise<void>((resolve) => { startLookup = resolve; });
+  const preflightRelease = new Promise<void>((resolve) => { releaseLookup = resolve; });
+  const sent: string[] = [];
+  let lookups = 0;
+  const { email } = await setup(t, async (url, init) => {
+    if (init?.method === "GET") {
+      if (++lookups === 1) { startLookup(); await preflightRelease; }
+      return Response.json(account);
+    }
+    sent.push(JSON.parse(String(init?.body)).to[0].email);
+    return new Response(null, { status: 201 });
+  }, [roomy]);
+  const first = email({ email: "first@example.test", code: "123456" });
+  await preflightStarted;
+  const second = email({ email: "second@example.test", code: "654321" });
+  await new Promise((r) => setTimeout(r, 30));
+  releaseLookup();
+  assert.equal((await first).status, 200);
+  assert.equal((await second).status, 200, "the second code is sent after the first, not dropped");
+  assert.deepEqual(sent, ["first@example.test", "second@example.test"]);
+});
+
+test("sign-up codes leave a third of the day's emails for password resets, and readiness says when sign-up is full (E-12)", async (t) => {
+  const { email, base } = await setup(t, async (url) => String(url).endsWith("/account") ? Response.json(account) : new Response(null, { status: 201 }), [roomy]);
+  assert.deepEqual(await (await fetch(base + "/v1/readiness")).json(), { enrollment: true, signup: true });
+  const statuses: number[] = [];
+  for (let i = 0; i < 6; i++) statuses.push((await email({ email: `new${i}@example.test`, code: "123456", purpose: "signup" })).status);
+  assert.deepEqual(statuses, [200, 200, 200, 200, 503, 503], "4 of the 6 usable emails may go to sign-ups");
+  assert.deepEqual(await (await fetch(base + "/v1/readiness")).json(), { enrollment: true, signup: false });
+  assert.equal((await email({ email: "owner@example.test", code: "123456", purpose: "reset" })).status, 200);
+  assert.equal((await email({ email: "other@example.test", code: "123456", purpose: "reset" })).status, 200);
+  assert.deepEqual(await (await fetch(base + "/v1/readiness")).json(), { enrollment: false, signup: false });
+  // A request that does not say what it is for counts as a sign-up (the safe side).
+  assert.equal((await email({ email: "third@example.test", code: "123456" })).status, 503);
 });

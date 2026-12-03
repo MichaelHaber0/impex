@@ -63,7 +63,9 @@ test("rate messages: which allowance ran out, how big it is, when to come back",
   );
   assert.deepEqual(parseRateMessage("Rate limit reached ... on requests per day (RPD): Limit 1000, Used 1000, Requested 1. Please try again in 1m26.4s."), { meter: "rpd", limit: 1000, retryAfterMs: 86_400 });
   const gemini = parseRateMessage('Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 50. Please retry in 34.5s. {"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier", "retryDelay": "34s"}');
-  assert.deepEqual(gemini, { meter: "rpd", limit: 50, retryAfterMs: 34_500 });
+  // A per-day quota id: Google's short retry hint does not apply to it (E-05, see rate-limit-fixtures.test.ts).
+  assert.deepEqual(gemini, { meter: "rpd", limit: 50 });
+  assert.equal(parseRateMessage('Please retry in 34.5s. {"quotaId": "GenerateRequestsPerMinutePerProjectPerModel-FreeTier"}').retryAfterMs, 34_500);
   assert.equal(parseRateMessage("quotaId: GenerateContentInputTokensPerModelPerMinute-FreeTier").meter, "tpm");
   assert.equal(parseRateMessage("Rate limit exceeded: free-models-per-day. Add 10 credits to unlock 1000 free model requests per day").meter, "rpd");
   assert.equal(parseRateMessage("Free limit reached: 1 reply every 45 seconds per IP. Retry after 44s, or get unlimited replies").retryAfterMs, 44_000);
