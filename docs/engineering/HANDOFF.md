@@ -309,3 +309,6 @@ Format:
 - Not verified: Groq, Gemini, Cerebras or other keyed providers (no keys in the cloud), a real mailbox, the server or PC.
 - Open: E-44 (`IMPEX_MAX_WAIT_MIN` defaults to 0, ADR-0028 says 15). Model quality on Kilo's free models varies run to run:
   expect a different failure on a given day; rerun the live eval after deploys.
+- Follow-up the same day (commits 039862b, b4f4092): E-44 (`IMPEX_MAX_WAIT_MIN` default 3), E-45 (playbook research budget: note at
+  12 web reads, no more reads at 24), E-46 (overwrite of the file a playbook read is held unless his words ask), E-47 (`/workspace/...`
+  means IMPEX's workspace). `npm run check` 1685 tests, 0 fail; live run 5: 7/8, find-leads now saves its list.
