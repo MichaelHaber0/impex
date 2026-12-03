@@ -8,7 +8,8 @@ export const GOALS_DESCRIPTION = "long work you keep doing in the background acr
 export const GOALS_GRANTED = ["cancel_goal", "resume_goal"] as const; // safe without asking
 
 export function describeGoal(g: Goal): string {
-  const state = g.status === "blocked" && g.needs ? `blocked: ${g.needs}` : g.status;
+  const state = (g.status === "blocked" || g.status === "failed") && g.needs ? `${g.status}: ${g.needs}`
+    : g.status === "active" && g.cutOff ? "active, carrying on a session that was cut off" : g.status;
   return `[${g.id}] ${g.title} (${state}, session ${g.rounds}/${g.maxRounds}, $${g.costUsd.toFixed(2)})`;
 }
 
