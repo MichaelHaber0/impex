@@ -4,7 +4,8 @@
 // only when its GitHub secret exists, so an empty secret is a skipped provider, never a failure.
 // The order is also the privacy order: providers that do not train on prompts come first, and the ones that
 // may train on them (the repository is private) run only when the owner opts in with the repository variable
-// OPENCODE_REVIEW_PROVIDERS (see docs/engineering/opencode-review.md).
+// OPENCODE_REVIEW_PROVIDERS (see docs/engineering/opencode-review.md). Opt-in providers are tried after the default
+// ones, from least to most worrying terms.
 //
 // Model ids are `<opencode provider id>/<provider's own model id>` and were checked against the models.dev
 // catalogue OpenCode reads (2026-12-03). That a given account's free tier serves them is not something a
@@ -13,6 +14,8 @@
 export interface ReviewProvider {
   /** Short id used in step ids, variables and logs. */
   id: string;
+  /** Display name (step titles). */
+  name: string;
   /** GitHub Actions secret that holds the key (the same name IMPEX itself uses). */
   secret: string;
   /** Environment variable OpenCode reads the key from (models.dev `env`). */
@@ -33,28 +36,46 @@ export interface ReviewProvider {
 
 export const PROVIDERS: readonly ReviewProvider[] = [
   {
-    id: "groq", secret: "GROQ_API_KEY", env: "GROQ_API_KEY", opencodeId: "groq",
+    id: "groq", name: "Groq", secret: "GROQ_API_KEY", env: "GROQ_API_KEY", opencodeId: "groq",
     model: "groq/openai/gpt-oss-120b", optIn: false, maxDiffChars: 14_000,
     keyUrl: "https://console.groq.com/keys",
     note: "Free plan, no card. Small per-minute token allowance (about 8K tokens a minute on gpt-oss-120b), so only small diffs fit; larger ones are cut to the most important files.",
   },
   {
-    id: "cerebras", secret: "CEREBRAS_API_KEY", env: "CEREBRAS_API_KEY", opencodeId: "cerebras",
+    id: "cerebras", name: "Cerebras", secret: "CEREBRAS_API_KEY", env: "CEREBRAS_API_KEY", opencodeId: "cerebras",
     model: "cerebras/gpt-oss-120b", optIn: false, maxDiffChars: 60_000,
     keyUrl: "https://cloud.cerebras.ai/platform",
     note: "Free tier, no card, about 1M tokens a day.",
   },
   {
-    id: "gemini", secret: "GEMINI_API_KEY", env: "GOOGLE_GENERATIVE_AI_API_KEY", opencodeId: "google",
+    id: "opencode", name: "OpenCode Zen free", secret: "OPENCODE_API_KEY", env: "OPENCODE_API_KEY", opencodeId: "opencode",
+    model: "opencode/deepseek-v4.1-flash-free", optIn: true, maxDiffChars: 60_000,
+    keyUrl: "https://opencode.ai/auth",
+    note: "OpenCode's own free models. Free 'for a limited time' and the list changes; this default's host states zero retention and no training, but other free Zen models collect prompts as feedback. Opt-in.",
+  },
+  {
+    id: "aihubmix", name: "AIHubMix", secret: "AIHUBMIX_API_KEY", env: "AIHUBMIX_API_KEY", opencodeId: "aihubmix",
+    model: "aihubmix/coding-glm-5.3-free", optIn: true, maxDiffChars: 60_000,
+    keyUrl: "https://aihubmix.com",
+    note: "Gateway with a free GLM tier (model ids ending in -free). Its free-tier data terms have not been reviewed. Opt-in.",
+  },
+  {
+    id: "gemini", name: "Gemini", secret: "GEMINI_API_KEY", env: "GOOGLE_GENERATIVE_AI_API_KEY", opencodeId: "google",
     model: "google/gemini-2.5-flash", optIn: true, maxDiffChars: 90_000,
     keyUrl: "https://aistudio.google.com/apikey",
     note: "Free with a Google account. On the unpaid quota Google may use prompts to improve its products: your private code would be sent there. Opt-in only.",
   },
   {
-    id: "mistral", secret: "MISTRAL_API_KEY", env: "MISTRAL_API_KEY", opencodeId: "mistral",
+    id: "mistral", name: "Mistral", secret: "MISTRAL_API_KEY", env: "MISTRAL_API_KEY", opencodeId: "mistral",
     model: "mistral/mistral-small-latest", optIn: true, maxDiffChars: 60_000,
     keyUrl: "https://console.mistral.ai/api-keys",
     note: "Free Experiment plan. Prompts may train models unless switched off in the Mistral console. Opt-in only.",
+  },
+  {
+    id: "nvidia", name: "NVIDIA", secret: "NVIDIA_API_KEY", env: "NVIDIA_API_KEY", opencodeId: "nvidia",
+    model: "nvidia/moonshotai/kimi-k3.1-pro", optIn: true, maxDiffChars: 60_000,
+    keyUrl: "https://build.nvidia.com",
+    note: "NVIDIA API trial: its terms allow internal testing and evaluation only, prompts are logged. IMPEX itself excludes it for that reason; use it only as the last fallback and only if you accept the trial terms. Opt-in.",
   },
 ];
 
