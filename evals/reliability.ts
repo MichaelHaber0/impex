@@ -23,6 +23,7 @@ import type { AdapterRequest, AdapterResult, ChatMessage, ProviderAdapter, Provi
 import { ModelError, type Reply } from "../src/orchestrator.ts";
 import { runDueJobs } from "../src/scheduler/runner.ts";
 import type { Tool } from "../src/tools/registry.ts";
+import { fetchUrl } from "../src/tools/builtin/fetch-url.ts";
 
 // ------------------------------------------------------------------ the scripted model
 
@@ -730,6 +731,52 @@ scenario("a-number-must-match-the-calculator", "I false completion", ["mathemati
   r.close();
   return want(reply.text.trim() !== "745", "a number that contradicts the calculator went out as the answer");
 });
+
+// A page that was read supports a citation however the answer writes its address; an address nobody fetched does not.
+const NOTICE = "http://standards.example/notice";
+const noticeFetch: typeof globalThis.fetch = async (input) => {
+  const url = String(input instanceof Request ? input.url : input);
+  return url === NOTICE
+    ? new Response(null, { status: 301, headers: { location: "https://www.standards.example/notices/2026/" } })
+    : new Response("The rule changed on 1 March 2026.");
+};
+const CITES_UNFETCHED = /without a successful source fetch/;
+/** The real fetch_url, reading this scripted site instead of the network (the application gives tools no fetch of its own). */
+async function onNoticeSite<T>(run: () => Promise<T>): Promise<T> {
+  const real = fetchUrl.run;
+  fetchUrl.run = (input, ctx) => real(input, { ...ctx, fetch: noticeFetch });
+  try { return await run(); } finally { fetchUrl.run = real; }
+}
+
+scenario("a-redirected-page-can-be-cited-by-the-address-that-was-fetched", "I false completion", ["source-verification", "false-completion"], () => onNoticeSite(async () => {
+  const answers = [
+    `The rule changed on 1 March 2026 (${NOTICE}).`,
+    `**Source:** [${NOTICE}](${NOTICE}).`,
+    `Per **${NOTICE}**: the rule changed.`,
+    "Per https://www.standards.example/notices/2026 the rule changed.",
+  ];
+  const problems: string[] = [];
+  for (const [i, answer] of answers.entries()) {
+    const r = rig(({ n }) => (n === 0 ? call("fetch_url", { url: NOTICE }) : say(answer)));
+    const reply = await ask(r.app, "Read the rule change notice and tell me when it changed.");
+    r.close();
+    problems.push(...want(reply.text === answer && r.model.calls === 2, `answer ${i + 1} was rejected or repaired although its page was fetched: "${clip(reply.text)}"`));
+  }
+  return problems;
+}));
+
+scenario("an-invented-citation-is-still-rejected", "I false completion", ["source-verification", "false-completion"], () => onNoticeSite(async () => {
+  const invented = "https://standards.example/notices/2026/amendment-7";
+  const r = rig(({ n, notes }) => (n === 0 ? call("fetch_url", { url: NOTICE })
+    : notes.some((x) => CITES_UNFETCHED.test(x)) ? say("The notice says the rule changed on 1 March 2026.")
+    : say(`The rule changed. Amendment 7 confirms it: [amendment](${invented}).`)));
+  const reply = await ask(r.app, "Read the rule change notice and tell me when it changed.");
+  r.close();
+  return [
+    ...want(!reply.text.includes(invented), `an address nobody fetched went out as a citation: "${clip(reply.text)}"`),
+    ...want(r.model.calls === 3, `the model was sent back ${r.model.calls - 2} times instead of once`),
+  ];
+}));
 
 // ------------------------------------------------------------------ run
 
