@@ -86,7 +86,21 @@ def main():
         fail("restrict refused (errno %d)" % ctypes.get_errno())
     os.close(ruleset)
     # npm and git work in the workspace without making links.
-    os.environ.update(npm_config_bin_links="false", GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.symlinks", GIT_CONFIG_VALUE_0="false")
+    os.environ.update(npm_config_bin_links="false", GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.symlinks", GIT_CONFIG_VALUE_0="false",
+                      npm_config_update_notifier="false")
+    # npm's own folder (~/.npm) is shut, so its cache and logs go to a temporary folder of this user's own: used only
+    # when it is a real folder that this user owns and nobody else can write, so another account cannot plant packages.
+    cache = "/tmp/impex-npm-cache-%d" % os.getuid()
+    try:
+        os.mkdir(cache, 0o700)
+    except FileExistsError:
+        pass
+    except OSError:
+        cache = None
+    if cache:
+        st = os.lstat(cache)
+        if stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o022:
+            os.environ["npm_config_cache"] = cache
     # The fence proxy (IMPEX_FENCE_PROXY): the only way out the ports above leave, so the process is pointed at it;
     # null means no way out, and no proxy setting is left to try.
     if "proxy" in spec:

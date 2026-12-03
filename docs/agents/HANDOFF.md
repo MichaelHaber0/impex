@@ -15,6 +15,16 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-03: PR #20 deployed to PC and server; npm works inside the fence (Claude Code, branch claude/project-thread-efrkbu)
+- Deployed main a836902 (owner's "Deploy now"): fence egress units installed on the server, backup
+  ~/impex-backups/pre-pr20-20261203T002607Z/. Checked: fence proxy "ready 3 hosts", fenced curl ntfy.sh refused,
+  npm view through the fence works, IMPEX web_search/fetch_url ok, fence_on, Telegram, Saunders dry run, health 200.
+- Found on the server: a plain `npm` in a fenced shell failed (~/.npm is shut). `src/shell/fence.py` now sets
+  `npm_config_cache=/tmp/impex-npm-cache-<uid>` (only if that folder is the user's own and not group/other-writable)
+  and `npm_config_update_notifier=false`. Kernel test runs real npm inside the fence: failed before, passes after;
+  a planted world-writable folder is not used. `npm run check` as root: 1549 tests, 1542 pass, 0 fail, 7 skipped.
+- Open: deploy this with main 24ea682 (PR 24) next time.
+
 ## 2026-12-03: Security audit follow-up: fence egress, Chrome without keys (Claude Code, branch claude/project-thread-9flxk2)
 - Changed: `IMPEX_FENCE_PROXY` (fence.ts, fence.py): shells and scripts leave only through the fence's own proxy or
   none; connectors and browsers keep IMPEX's (`egress: "service"`). Units `deploy/impex-egress-fence.*`,

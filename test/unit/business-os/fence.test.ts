@@ -242,6 +242,11 @@ test("kernel: a disguised command cannot read keys, change rules, follow a link 
     const fine = await sh(`cat src/a.ts data/log.jsonl && echo made > workspace/out && cat workspace/out && python3 -c "import socket;s=socket.socket();s.bind(('127.0.0.1',0));s.listen();t=socket.socket();t.bind(('127.0.0.1',3999));print('listening')" && exec 3<>/dev/tcp/127.0.0.1/${port(open)} && cat <&3`);
     assert.equal(fine.code, 0, fine.stderr);
     assert.match(fine.stdout, /export const a[\s\S]*made[\s\S]*listening[\s\S]*hi/);
+    // npm keeps its cache and logs where the fence lets it write (its default, ~/.npm, is shut), so a plain npm
+    // command works with no extra flags. Offline here: it must fail on the network, never on its own folders.
+    const npm = await sh("npm config get cache && npm view zod version --offline --fetch-retries=0");
+    assert.doesNotMatch(npm.stderr, /EACCES|EROFS|EPERM|root-owned|not written/, npm.stderr);
+    assert.match(npm.stdout, /^\/tmp\//, "npm's cache is in a folder the fence lets it write");
   } finally {
     setFence(undefined);
     open.close();
