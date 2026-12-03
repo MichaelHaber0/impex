@@ -16,9 +16,18 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
-## 2026-12-03: E-34 verified on Windows; one machine-dependent test fixed (Claude Code, branch claude/project-thread-eumy01, PR see ISSUES E-49)
+## 2026-12-03: E-34 verified on Windows (Claude Code, branch claude/project-thread-eumy01)
 - E-34 ran on a real Windows PC (origin/main with PR #37 and #41 in): the DPAPI sealer test ran un-skipped and passed (14.7 s in the full suite). All five offline evals passed.
-- The same run found `first-run.test.ts` failing on that PC because `GROQ_API_KEY`/`OPENAI_API_KEY` are set in its environment (E-49). The test now clears provider keys for its own run; reproduced and fixed on Linux. No application change.
+- The same run found `first-run.test.ts` red on that PC. My guess (the machine's provider keys) was only part of it: the root cause is `npm run setup` reading the working folder's stored keys, fixed on main by the deploy thread (`loadStoredKeys` takes a root). My test change was dropped in favour of that fix.
+
+## 2026-12-03: Deployed main 02480d1 to PC and server; setup reads its own folder's keys (Claude Code, branch claude/project-thread-uw6uhj)
+- Deployed main 02480d1 (PRs through #46) on the owner's word: server from a836902 (backup ~/impex-backups/pre-main02480d1-20261203T221107Z/
+  with rollback.sh), PC from a836902. IMPEX_TELEGRAM_CHAT_IDS was already set in both .env files. Checked on the server: services active,
+  health 200, fence on (fenced `cat .env` refused), web_search + fetch_url via /v1/ask, Telegram polling, npm in the fence, Saunders dry run
+  with nothing sent. PC: page and health 200, doctor ok.
+- Fixed: `npm run setup` loaded stored model keys from the working folder's data/, not the folder being set up (`loadStoredKeys` takes a root);
+  first-run.test.ts failed on the PC only. The test now runs setup from a folder with a stored key: failed before, passes after.
+- Open: the PC .env has two IMPEX_API_TOKEN lines (the first is stale); owner removes it.
 
 ## 2026-12-03: Small findings E-04, E-07, E-08 (E-13 rejected); PR 41 and 27 merged (Claude Code, branch claude/project-thread-uw6uhj)
 - Changed: `impex.mcp.json` / `impex.mcp.example.json` pin npx MCP packages (E-04); new `test/unit/tool-budget.test.ts`
