@@ -264,7 +264,8 @@ test("keyless endpoints are on by default, tried last, and one switch turns them
   assert.equal(c.keyless, true);
   assert.deepEqual(c.freeProviders.map((p) => p.id), ["ovh", "llm7", "pollinations", "kilo"]);
   assert.deepEqual(c.modelOrder.slice(-3), ["ovh", "llm7", "pollinations"]);
-  assert.equal(c.maxWaitMs, 0);
+  assert.equal(c.maxWaitMs, 180_000, "E-44: when every model rests, a call waits up to 3 minutes by default instead of failing the task");
+  assert.equal(loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_MAX_WAIT_MIN: "0" }).maxWaitMs, 0, "0 still means never wait");
   const off = loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_KEYLESS: "off", IMPEX_MAX_WAIT_MIN: "2" });
   assert.deepEqual(off.freeProviders, []);
   assert.equal(off.maxWaitMs, 120_000);

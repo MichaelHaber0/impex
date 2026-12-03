@@ -19,7 +19,8 @@ export interface Playbook extends SeedSkill {
    * for this result (a "report"), so a quick question is not made to write a file. Seen live on free models
    * (2026-12-03): they skipped the calculator or the save step and answered from their own text instead.
    */
-  result?: { tools: readonly string[]; saved?: boolean; asked?: RegExp; what: string };
+  /** `research`: web reads before the result must be made (default DEFAULT_RESEARCH_BUDGET in gate.ts; E-45). */
+  result?: { tools: readonly string[]; saved?: boolean; asked?: RegExp; what: string; research?: number };
 }
 
 const steps = (...lines: string[]) => lines.map((l, i) => `${i + 1}. ${l}`).join("\n");

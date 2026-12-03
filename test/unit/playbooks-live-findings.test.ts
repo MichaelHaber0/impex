@@ -90,3 +90,36 @@ test("E-43: start-up discovery never picks NVIDIA's trial-only endpoints or an a
   assert.deepEqual(pickModels(openrouter, ["nvidia/nemotron-3-ultra-550b-a55b:free", "openai/gpt-oss-120b:free"], 5).filter((id) => id.startsWith("nvidia/")), []);
   assert.ok(FREE_PROVIDERS.every((p) => !p.avoid.test(p.fallbackModel)));
 });
+
+test("E-45: a playbook's web research is bounded: told once at the budget, no more reads at twice it, and the result still gets made", async () => {
+  const { z } = await import("zod");
+  const { runTask } = await import("../../src/brain/agent.ts");
+  const { createToolRegistry } = await import("../../src/tools/registry.ts");
+  const { createRouter } = await import("../../src/models/router.ts");
+  const { createRegistry } = await import("../../src/models/registry.ts");
+  const { createUsageTracker } = await import("../../src/models/usage.ts");
+  const { createLogger } = await import("../../src/shared/logger.ts");
+  const { findModel } = await import("../../src/models/catalog.ts");
+  const { FakeProvider } = await import("../../src/models/providers/fake.ts");
+  const { DEFAULT_RESEARCH_BUDGET } = await import("../../src/playbooks/gate.ts");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-research-"));
+  const logger = createLogger({ file: path.join(dir, "log.jsonl"), level: "debug", secrets: [] });
+  const usage = createUsageTracker({ file: path.join(dir, "usage.jsonl"), logger });
+  let searched = 0;
+  let saved = 0;
+  const search = { name: "web_search", description: "Search the web.", risk: "read_only" as const, input: z.object({ query: z.string() }).strict(), run: async ({ query }: { query: string }) => { searched++; return `results for ${query}: shop ${searched}`; } };
+  const table = { name: "data_table", description: "Save a table.", risk: "read_only" as const, input: z.object({ csv: z.string(), save_as: z.string() }).strict(), run: async () => { saved++; return "Saved 3 rows to leads.xlsx."; } };
+  // A model that searches forever (seen live: 35 searches in 15 minutes) and saves only when nothing else is left.
+  const turns = [
+    ...Array.from({ length: 40 }, (_, i) => ({ reply: "", stopReason: "tool_use" as const, toolCalls: [{ id: `s${i}`, name: "web_search", input: { query: `gift shops portland ${i}` } }] })),
+    { reply: "", stopReason: "tool_use" as const, toolCalls: [{ id: "save", name: "data_table", input: { csv: "Name\nA\nB\nC", save_as: "leads.xlsx" } }] },
+    { reply: "3 leads saved in leads.xlsx." },
+  ];
+  const groq = new FakeProvider("groq", turns);
+  const router = createRouter({ candidates: [findModel("groq", "openai/gpt-oss-120b")!], registry: createRegistry([groq]), usage, logger, timeoutMs: 1000, dailyBudgetUsd: 0 });
+  const r = await runTask({ router, tools: createToolRegistry([search, table] as never), logger, system: "sys", maxTokens: 1000, sessionId: "s", tasksFile: path.join(dir, "tasks.jsonl"), limits: { maxSteps: 100, maxTimeMs: 60_000, maxCostUsd: 1 } }, [], "find 5 leads: gift shops in Portland that could stock towels");
+  assert.equal(searched, DEFAULT_RESEARCH_BUDGET * 2, "reads past twice the budget are not run");
+  assert.equal(saved, 1);
+  assert.equal(r.messages.filter((m) => m.internal && /enough research/.test(m.text)).length, 1, "told once");
+  assert.ok(r.record.steps.some((s) => s.tool === "web_search" && /research budget is used up/.test(s.output)));
+});

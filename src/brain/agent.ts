@@ -20,7 +20,7 @@ import { codeGate as sourceCodeGate, evidenceNote, taskEvidence } from "./eviden
 import { certainlyNotDone, type ErrorClass } from "../tools/outcome.ts";
 import type { DirectiveGate } from "../directives/store.ts";
 import { PLAYBOOKS } from "../playbooks/library.ts";
-import { playbookResultMissing } from "../playbooks/gate.ts";
+import { playbookResearch, playbookResultMissing, RESEARCH_TOOLS } from "../playbooks/gate.ts";
 
 /** `custom` is renamed at start-up to whatever IMPEX_CUSTOM_NAME says (app.ts). */
 export const PROVIDER_NAMES: Record<ProviderId, string> = {
@@ -468,6 +468,8 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
   let deepNudges = 0; // deep code's finish gate sent the model back this many times
   let uiNudges = 0; // the app check (uiGate) sent the model back this many times
   let playbookNudged = false; // the playbook result check sent the model back (once per task)
+  let researchNoted = false; // the playbook research budget was announced (E-45)
+  let researchClosed = false; // past twice the budget: web reads are not run
   let codeNudges = 0; // the code check (any task that changed code) sent the model back this many times
   let draft: string | undefined; // the answer given before the verifier's nudge
   let checking = "my plan"; // what the last nudge was about, for the note if the task stops before it is settled (audit B-15)
@@ -876,7 +878,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
       // all against the task's state at the start of the turn is sound. Results are still recorded in order.
       const lane = new Map<string, ReturnType<ToolRegistry["execute"]>>();
       const readOnly = (call: ToolCall): boolean => {
-        if (call.name === PLAN_TOOL.name || call.name === LOAD_TOOLS || badInput.has(call.id)) return false;
+        if (call.name === PLAN_TOOL.name || call.name === LOAD_TOOLS || badInput.has(call.id) || (researchClosed && RESEARCH_TOOLS.has(call.name))) return false;
         const tool = opts.tools.get(call.name);
         const valid = opts.tools.validate(call);
         if (!tool || !valid.ok || tool.noReplay || failedCalls.blocked(actionSignature(call.name, valid.input))) return false;
@@ -906,6 +908,17 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
           sincePlan += 1;
           window += 1;
           opts.logger.info("tool_call", { tool: call.name, ok: false, latencyMs: 0, error: opts.logger.redact(text.slice(0, 200)) });
+          opts.onStep?.(step);
+          newMessages.push({ role: "tool", text, toolCallId: call.id, isError: true });
+          continue;
+        }
+        if (researchClosed && RESEARCH_TOOLS.has(call.name)) {
+          // The playbook's research budget is used twice over (E-45): the read is not run; the result is made from what was found.
+          const text = "Not run: this playbook's research budget is used up. Make its result now from what you already found.";
+          const step: StepRecord = { tool: call.name, input: call.input, ok: false, output: text, latencyMs: 0, risk: "read_only" };
+          addStep(step);
+          sincePlan += 1;
+          opts.logger.info("tool_call", { tool: call.name, ok: false, latencyMs: 0, error: "research budget" });
           opts.onStep?.(step);
           newMessages.push({ role: "tool", text, toolCallId: call.id, isError: true });
           continue;
@@ -1089,6 +1102,14 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         newMessages.push({ role: "tool", text: result.text, toolCallId: call.id, untrusted: Boolean(untrusted), ...(result.isError ? { isError: true } : {}), ...(ran && tool?.noReplay && settledAttempt ? { actionAttempted: true } : {}), ...(result.images?.length ? { images: result.images } : {}) });
       }
       checkpoint();
+      // A playbook's research budget (E-45): at the budget the model is told once to make the result; at twice it, no more reads.
+      const research = playbookResearch(objective, record.steps);
+      if (research?.over && !researchNoted) {
+        researchNoted = true;
+        newMessages.push({ role: "user", text: research.note, internal: true });
+        opts.logger.info("playbook_research_budget", { taskId: record.id, playbook: research.playbook, reads: research.reads });
+      }
+      if (research?.closed) researchClosed = true;
       // Progress guard: a run of calls that changes nothing, learns little and never updates the plan is going in
       // circles. At least half the window bringing new information counts as progress (B-09).
       if (window >= CHECK_EVERY) {

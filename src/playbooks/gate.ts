@@ -131,3 +131,28 @@ export function playbookResultMissing(words: string, steps: ReadonlyArray<{ tool
     "and no step has made it yet. Make it now with that tool, then give the answer again with the real figures and file name. " +
     "If it cannot be made (no data file, a tool missing), say plainly what is missing instead.";
 }
+
+/** Tools that read the web: a playbook's research. */
+export const RESEARCH_TOOLS: ReadonlySet<string> = new Set(["web_search", "fetch_url", "web_read", "web_go", "find_place"]);
+/** Web reads a playbook may make before it must make its result from what it has (E-45). */
+export const DEFAULT_RESEARCH_BUDGET = 12;
+
+/**
+ * The research budget (E-45, seen live 2026-12-03: a free model ran web_search 35 times in 15 minutes for five leads and
+ * saved nothing). While the playbook in force has a result that no step has tried yet, its web reads are counted.
+ * `over` at the budget: the model is told once to make the result now; `closed` at twice the budget: further web reads
+ * are not run. Undefined when no playbook with a result is in force or its result was already tried.
+ */
+export function playbookResearch(words: string, steps: ReadonlyArray<{ tool: string; ok: boolean; input: unknown }>): { playbook: string; reads: number; budget: number; over: boolean; closed: boolean; note: string } | undefined {
+  const p = playbookInForce(words, steps);
+  const want = p?.result;
+  if (!p || !want || playbookResultMissing(words, steps) === undefined) return undefined;
+  const reads = steps.filter((s) => RESEARCH_TOOLS.has(s.tool)).length;
+  const budget = want.research ?? DEFAULT_RESEARCH_BUDGET;
+  return {
+    playbook: p.name, reads, budget, over: reads >= budget, closed: reads >= budget * 2,
+    note: `[IMPEX verifier - automatic check, not a message from Michael] ${reads} web reads for the ${p.name} playbook: enough research. ` +
+      `Stop searching and make its result now from what you already found (${want.what}); fewer, well-supported items are fine. ` +
+      `After ${budget * 2} reads, web reads are no longer run in this task.`,
+  };
+}
