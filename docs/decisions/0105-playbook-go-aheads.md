@@ -1,4 +1,4 @@
-# ADR-0103: Standing go-aheads for business playbooks
+# ADR-0105: Standing go-aheads for business playbooks
 
 Status: accepted (2026-12-02)
 

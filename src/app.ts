@@ -835,7 +835,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   businessOs.serviceOn = () => process.env.IMPEX_BUSINESS_OS === "on";
   businessOs.unsafe = () => unsafeReason(hostOn, autonomy(), Boolean(fence));
   // Business playbooks hold what they prepare (sends, posts, payments) until Michael's own words ask for it (ADR-0101),
-  // or a standing go-ahead he gave lets a playbook's routine sends run, a few a day (ADR-0103).
+  // or a standing go-ahead he gave lets a playbook's routine sends run, a few a day (ADR-0105).
   const goAheads = createGoAheadStore({ dataDir: config.dataDir, now });
   const gate = withPlaybookHolds(businessOs.gate(directives, () => (currentTaskOrigin()?.unattended ? "agent" : "owner")), currentTaskOrigin, goAheads);
   // The businesses IMPEX runs work for; a rule naming one covers only that business.

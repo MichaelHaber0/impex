@@ -161,11 +161,12 @@ test("main one-shot returns 1 when every provider fails", async () => {
   assert.equal(await main(["hi"], deps), 1);
 });
 
-test("main with no keys returns 1 and names Groq", async () => {
+test("main with no keys and the open endpoints off returns 1, names Groq and says what to do", async () => {
   const o = io();
-  const code = await main(["hi"], { env: {}, out: o.io.out, err: o.io.err });
+  const code = await main(["hi"], { env: { IMPEX_KEYLESS: "off" }, out: o.io.out, err: o.io.err });
   assert.equal(code, 1);
   assert.match(o.text(), /GROQ_API_KEY/);
+  assert.match(o.text(), /What to do:/);
 });
 
 test("repl processes every piped line even when input ends during a reply", async () => {

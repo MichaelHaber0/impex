@@ -10,7 +10,7 @@ Assignment is by `AGENTS.md` roles: Claude builds, Codex fixes and secures, Open
 | Task | Owner | Status | Evidence / next |
 |-|-|-|-|
 | Fenced egress proxy and Chrome without keys (E-01, E-02) | Claude | done (code) | PR #20 merged; owner deploys the server units |
-| Standing go-aheads for business playbooks (ADR-0103) | Claude | review | PR #21; owner said merge; not deployed |
+| Standing go-aheads for business playbooks (ADR-0105) | Claude | review | PR #21; owner said merge; not deployed |
 | Multi-agent coordination docs (this setup) | Claude | review | branch `claude/project-thread-hhq8d5` |
 | Goals durability, onboarding, security follow-ups | Claude (separate threads) | doing | no PR yet on 2026-12-03 |
 

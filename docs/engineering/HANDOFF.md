@@ -16,15 +16,28 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
-## 2026-12-03: Standing go-aheads for playbooks, ADR-0103 (Claude Code, branch claude/project-thread-vlyisk, PR #21)
+## 2026-12-03: Standing go-aheads for playbooks, ADR-0105 (renumbered from 0103, which the zero-config PR #22 took first) (Claude Code, branch claude/project-thread-vlyisk, PR #21)
 - Changed: `src/playbooks/standing.ts` (go-ahead reader from Michael's own message, store in
   `data/playbook-go-aheads.json`, per-day counts by local day), `playbookHold`/`withPlaybookHolds` take the store,
   `app.ts` reads go-aheads in `onOwnerMessage` after his rules (a message that sets a rule is never a go-ahead),
   `evals/playbooks.ts` 9th scenario, `test/unit/playbook-go-aheads.test.ts`.
-- Verified: `npm run check` on Node 24 (with main merged, after the Codex review fixes): 1575 tests, 1568 pass, 0 fail, 7 skipped; `eval:playbooks` 9/9 (the new
+- Verified: `npm run check` on Node 24 (with main merged, after both Codex review rounds): 1606 tests, 0 fail; `eval:playbooks` 9/9 (the new
   scenario fails with the go-ahead unwired).
 - Not verified: a real mailbox send under a go-ahead; go-aheads are per computer (not synced).
 - Open: run tests on Node 24 (`/opt/node24/bin`): Node 22 cancels execution-evidence and notify tests.
+
+## 2026-12-03: Zero-config first run (Claude Code, branch claude/project-thread-q6p7pb)
+- Changed: `src/setup/` (first-run .env, status report, plain-language errors), `src/cli/setup.ts` (`npm run setup`),
+  `start-impex.cmd`, `GET/POST /v1/status` + `/status` page + Settings "Setup status", config starts with no key (open
+  endpoints) unless `IMPEX_KEYLESS=off`, doctor findings carry an `id`; ADR-0103, README, guide, `.env.example`.
+- Verified: `npm run check` 1559 tests, 1552 pass, 0 fail, 7 skipped; all five offline evaluations pass; new tests `first-run`, `friendly`, `status`; a real zero-key server
+  start on Linux answered `/health` and `/v1/status`.
+- Not verified / assumed: `start-impex.cmd` on Windows; the Electron window; pasting a real key on the status page; the
+  live checks against real services.
+- Also: `IMPEX_TELEGRAM_CHAT_IDS` now defaults to empty (was the owner's chat id); the status page flags a bot with nobody
+  allowed. Before deploy, the owner's PC and server `.env` must set it explicitly (this PR edits no `.env`).
+- Open: owner decides on merge and deploy.
+
 
 ## 2026-12-03: Three-agent coordination docs (Claude Code, branch claude/project-thread-hhq8d5)
 - Changed: docs only. `AGENTS.md` rewritten to 5466 characters (under the 6000 cut): team table, coordination protocol, privacy

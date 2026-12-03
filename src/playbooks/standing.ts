@@ -1,4 +1,4 @@
-// Standing go-aheads for playbooks (ADR-0103). The drafts-first hold (gate.ts) keeps a playbook's sends and posts until
+// Standing go-aheads for playbooks (ADR-0105). The drafts-first hold (gate.ts) keeps a playbook's sends and posts until
 // Michael's words ask for them. For routine jobs he can say so once: "from now on send the invoice reminders
 // automatically". Plain code reads that from his own message (never from a model, an email or a web page), saves it in
 // data/playbook-go-aheads.json, and from then on that playbook's sends run without the hold, in scheduled and

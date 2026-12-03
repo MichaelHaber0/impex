@@ -1,4 +1,4 @@
-// Standing go-aheads for playbooks (ADR-0103): Michael lets a playbook's routine sends run without his word each time,
+// Standing go-aheads for playbooks (ADR-0105): Michael lets a playbook's routine sends run without his word each time,
 // read by plain code from his own message, a few a day, never payments, ended by his words.
 import { test } from "node:test";
 import assert from "node:assert/strict";

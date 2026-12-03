@@ -36,7 +36,7 @@ PR #20 (fence egress proxy, Chrome without keys: ISSUES E-01, E-02) merged 2026-
 ## Open pull requests (2026-12-03)
 | PR | What | State |
 |-|-|-|
-| #21 | Standing go-aheads for business playbooks (ADR-0103) | owner said merge; merging when CI is green (no deploy) |
+| #21 | Standing go-aheads for business playbooks (ADR-0105) | owner said merge; merging when CI is green (no deploy) |
 | #9 | `codex/cloud-migration`: 12k-line archive from an early Codex run | **do not merge**; close when the owner agrees |
 
 Other threads in flight (no PR yet when this was written): goals durability, onboarding, security.

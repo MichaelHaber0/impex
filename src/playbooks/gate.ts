@@ -66,7 +66,7 @@ export function playbookHold(call: ActionCall, origin: TaskOrigin | undefined, g
   if (!p) return undefined;
   const held = p.holds.filter((a) => acts.has(a) && !wordsAskFor(a, words));
   if (!held.length) return undefined;
-  // His standing go-ahead for this playbook lets these run (ADR-0103), within its daily limit; never a payment. Words
+  // His standing go-ahead for this playbook lets these run (ADR-0105), within its daily limit; never a payment. Words
   // of this task that hold sends back ("drafts only", "don't send yet") win over it.
   if (!wordsHoldBack(words) && goAheads?.room(p.name, held)) return undefined;
   const what = [...new Set(held.map((a) => VERB[a]))].join(" and ");

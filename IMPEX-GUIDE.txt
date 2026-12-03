@@ -51,7 +51,8 @@ Wherever this guide says IMPEX "asks first", that applies only to ask mode.
 
 Do step 1 first. Steps 2-6 are independent: do only the ones you want.
 
-[ ] 1. ADD YOUR KEYS TO .env  (2 minutes)
+[ ] 1. ADD A FREE KEY  (2 minutes; optional since 2026-12-03: IMPEX starts without one)
+       Easiest: open the window, Settings > Setup status, follow "Next step" and paste the key.
        .env already exists (do not copy .env.example over it).
        Open .env and set GROQ_API_KEY from console.groq.com (free), or configure
        another supported provider. IMPEX_MODEL_ORDER sets the provider order.
@@ -271,7 +272,10 @@ LIMITS TO KNOW
 5. IF SOMETHING GOES WRONG
 ==============================================================================
 
-  "No model provider key set"            put a key in .env (step 1)
+  "No model provider key set"            only with IMPEX_KEYLESS=off: put a key in .env (step 1) or
+                                         delete the IMPEX_KEYLESS line (IMPEX then starts with no key)
+  Not sure what works?                   open Settings > Setup status in the window (or /status): each
+                                         service is "verified" (a real request worked) or "assumed"
   "Nothing to run"                       npm run agent needs at least one of
                                          Telegram, Gmail or IMPEX_API_TOKEN
   "Gmail sign-in failed: invalid_grant"  run npm run gmail:auth again and replace

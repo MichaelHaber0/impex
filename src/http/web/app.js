@@ -1204,6 +1204,20 @@ const AUTONOMY = {
   full: ["Acts on your instructions", "IMPEX asks before making changes or taking sensitive actions after reading third-party content."],
 };
 
+// First run (ADR-0103): once per browser, say plainly when IMPEX is running without a key of its own and where to fix it.
+let hintAsked = false;
+async function firstRunHint() {
+  if (hintAsked || store.get("impex.statusHint")) return;
+  hintAsked = true;
+  try {
+    const r = await api("/v1/status");
+    if (r.next && r.next.provider) {
+      store.set("impex.statusHint", "1");
+      toast("IMPEX is working on open endpoints without a key. For a reliable free brain, open Settings, Setup status: it takes two minutes.", 14000);
+    }
+  } catch { /* the hint is never in the way */ }
+}
+
 async function refreshState() {
   if (!token) return;
   try {
@@ -1215,6 +1229,7 @@ async function refreshState() {
     return;
   }
   const i = S.info;
+  firstRunHint();
   const up = i.providers.filter((p) => p.health === "ok");
   $("status-dot").className = "dot " + (up.length ? "ok" : "bad");
   const names = (up.length ? up : i.providers).map((p) => p.name).join(", ");
@@ -1959,6 +1974,10 @@ async function renderView(view) {
       if (!confirm("Restart IMPEX now? Work in progress is interrupted for a few seconds; this window reconnects by itself.")) return;
       try { const r = await api("/v1/restart", {}); toast(r.message, 8000); } catch (e) { toast(e.message, 6000); }
     };
+    const statusBtn = el("button", "btn sm", "Open");
+    statusBtn.type = "button";
+    statusBtn.onclick = () => window.open("/status", desktopShell ? "_self" : "_blank");
+    page.appendChild(setting("Setup status", "What works, what is missing and how sure IMPEX is: every service marked verified (a real request worked) or assumed (set up, not yet proven), with the next step.", statusBtn));
     page.appendChild(setting("Restart", "Start IMPEX again, for example after changing .env. It is also how IMPEX starts running a change it made to its own code.", restart));
     const pushBtn = el("button", "btn sm", typeof Notification !== "undefined" && Notification.permission === "granted" ? "Send a test" : "Turn on");
     pushBtn.type = "button";

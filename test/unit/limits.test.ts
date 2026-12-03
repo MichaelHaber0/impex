@@ -265,8 +265,11 @@ test("keyless endpoints are on by default, tried last, and one switch turns them
   const off = loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_KEYLESS: "off", IMPEX_MAX_WAIT_MIN: "2" });
   assert.deepEqual(off.freeProviders, []);
   assert.equal(off.maxWaitMs, 120_000);
-  // They are a fallback, not a setup: IMPEX still asks for one real key.
-  assert.throws(() => loadConfig({}), /No model provider key set/);
+  // First run (ADR-0103): they are enough to start with; only with them off is a key truly required.
+  const bare = loadConfig({});
+  assert.deepEqual(bare.freeProviders.map((p) => p.id), ["ovh", "llm7", "pollinations", "kilo"]);
+  assert.match(bare.warnings.join("\n"), /No free model key yet/);
+  assert.throws(() => loadConfig({ IMPEX_KEYLESS: "off" }), /No model provider key set/);
   assert.ok(FREE_PROVIDERS.filter((p) => p.keyless).every((p) => p.baseUrl.startsWith("https://")));
 });
 

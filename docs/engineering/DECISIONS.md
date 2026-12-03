@@ -5,7 +5,7 @@ about how the agents work together. Read the ADR of the area you touch before yo
 in `AGENTS.md` or a safety default needs an ADR and the owner's word; say in the PR when an earlier decision looks wrong.
 
 ## Adding a decision
-- Next free ADR number: **0105** (0103 and 0104 are taken; 0101 and 0102 once collided and were renumbered: check
+- Next free ADR number: **0106** (0103 to 0105 are taken; 0101 and 0102, then 0103, once collided and were renumbered: check
   open PRs for a number before you take it). File `docs/decisions/<number>-<topic>.md`, first line `# ADR-<number>: <title>`,
   then status and date, the problem with evidence, the decision, what was not done on purpose, how it was verified.
 - A new runtime dependency, a paid path, a weaker safety default or a new outbound host needs an ADR first.
@@ -78,5 +78,6 @@ in `AGENTS.md` or a safety default needs an ADR and the owner's word; say in the
 | [0100](../decisions/0100-model-broker-cloud-goals-telegram-standby.md) | Model broker for public AI, goals on the cloud server, a quiet Telegram standby |
 | [0101](../decisions/0101-business-playbooks.md) | Business playbooks, the recurring jobs of a small business on the existing engine |
 | [0102](../decisions/0102-free-model-resilience.md) | Free-model resilience: no provider is written off for good, shared allowances rest together, outages are no... |
-| [0103](../decisions/0103-playbook-go-aheads.md) | Standing go-aheads: Michael's own message lets a playbook's routine sends run, a few a day, never payments |
+| [0103](../decisions/0103-zero-config-first-run.md) | Zero-config first run: start without a key, one-step setup, a status page that says what is proven |
 | [0104](../decisions/0104-durable-goals.md) | Durable background goals: a cut-off work session is carried on, never redone |
+| [0105](../decisions/0105-playbook-go-aheads.md) | Standing go-aheads: Michael's own message lets a playbook's routine sends run, a few a day, never payments |
