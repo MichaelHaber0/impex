@@ -260,3 +260,17 @@ Format:
 - Not verified: E-34 on Windows (the sealer was tested with an injected spawn only). Behaviour changes to know about: a
   scheduled one-off can now run twice if the process dies mid-run (it is retried after its delay); a continued task after a
   compaction that swallowed untrusted text starts tainted.
+
+## 2026-12-03: trust.ts allow-list (E-03) and checked opens (E-11) (Claude Code, branch claude/project-thread-6853ig)
+- E-03: `commandIsThirdParty` now taints anything it does not know. Local: a list of programs (files, text, build/test/lint,
+  PowerShell cmdlets), package managers only for run/test/build-type subcommands (their package.json scripts are followed),
+  `npx` only for a tool in the list, `node`/`python` scripts and `-e`/`-c` code judged by whether they use the network,
+  shell scripts judged line by line, `python -m` for listed modules. A repository whose remote belongs to another account
+  (`inForeignRepo`; own accounts = IMPEX's own origin plus `IMPEX_OWN_GIT_OWNERS`) is third-party for shell, git, code and file tools.
+- E-11: `src/shell/opened.ts` checks the file actually opened (`/proc/self/fd`) when a fence is on; pc, code, data, docs,
+  office and library file tools read and write through it. Writes create inside a checked folder with `O_NOFOLLOW` and
+  truncate only after the check, so a write through a symlinked final name now fails on the fenced server.
+- Verified: both reproduced on `main` first (9 of 10 sampled commands wrongly local; a swapped link let `read_file` return a
+  key file). Node 24 `npm run check`: 1673 tests, 0 fail, 7 skipped; all five evaluations pass.
+- Behaviour change: at `auto`, commands with unknown programs (ffmpeg, docker, rsync, …) now taint the task, so later risky
+  steps ask; at `full` nothing more asks (ADR-0099). Not verified on Windows; `mkdir -p` and hard links are not covered.

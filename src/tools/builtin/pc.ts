@@ -2,7 +2,8 @@
 // Off unless IMPEX_PC_CONTROL=on. Everything that changes the computer asks first (governor); the shell
 // (PowerShell on Windows, bash on the Linux server) is the one way out of the process, injected as `exec` so
 // unit tests never start it. On Linux only the headless part exists: commands, files, system info.
-import { commandIsThirdParty, thirdPartyPath } from "./trust.ts";
+import { commandIsThirdParty, thirdPartyPlace } from "./trust.ts";
+import { openForRead, readdirChecked, writeChecked } from "../../shell/opened.ts";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -224,14 +225,14 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
     risk: "read_only",
     riskFor: (i): Risk => (isSensitivePath(i.path) ? "consequential" : "read_only"),
     untrustedOutput: true,
-    untrustedFor: (i) => thirdPartyPath(path.resolve(i.path)),
+    untrustedFor: (i) => thirdPartyPlace(path.resolve(i.path)),
     input: readInput,
     async run({ path: p, max_chars }) {
       const file = path.resolve(p);
-      const size = fs.statSync(file).size;
       const limit = max_chars ?? 20_000;
-      const fd = fs.openSync(file, "r");
+      const fd = openForRead(file); // the file that was opened is checked, not only its path (E-11)
       try {
+        const size = fs.fstatSync(fd).size;
         const buf = Buffer.alloc(Math.min(size, limit * 4));
         fs.readSync(fd, buf, 0, buf.length, 0);
         if (buf.includes(0)) return `${file} is a binary file (${size} bytes).`;
@@ -253,8 +254,7 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
     async run({ path: p, content, append }) {
       const file = path.resolve(p);
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      if (append) fs.appendFileSync(file, content, "utf8");
-      else fs.writeFileSync(file, content, "utf8");
+      writeChecked(file, content, { append: Boolean(append) });
       return `${append ? "Appended" : "Wrote"} ${content.length} characters to ${file}.`;
     },
   };
@@ -267,7 +267,7 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
     input: dirInput,
     async run({ path: p }) {
       const dir = path.resolve(p);
-      const entries = fs.readdirSync(dir, { withFileTypes: true });
+      const entries = readdirChecked(dir);
       const lines = entries.slice(0, 500).map((e) => {
         if (e.isDirectory()) return `${e.name}/`;
         let size = "";
@@ -504,7 +504,7 @@ export function pcTools(opts: PcOptions): Tool<any>[] {
     description: `Find files on ${where} by name and, optionally, by words inside them. Returns paths with size and date, newest first.`,
     risk: "read_only",
     untrustedOutput: true, // in the places where others' text lands; Michael's own folders are his
-    untrustedFor: (i) => thirdPartyPath(path.resolve(i.folder)),
+    untrustedFor: (i) => thirdPartyPlace(path.resolve(i.folder)),
     input: findInput,
     async run({ folder, name, contains, max_results }, ctx) {
       return findFilesIn(path.resolve(folder), { ...(name ? { name } : {}), ...(contains ? { contains } : {}), max: max_results ?? 40, signal: ctx.signal, now });

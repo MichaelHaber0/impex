@@ -46,10 +46,11 @@ Live benchmarks (real models, real accounts) are the owner's: OpenCode never nee
 ## Claude Code implementation queue (fixes for verified findings)
 | Task | Owner | Status | Notes |
 |-|-|-|-|
-| E-03 trust deny-list: fix once Q5's failing tests exist | Claude | blocked | on Q5 |
+| E-03 trust deny-list to allow-list | Claude | review | branch `claude/project-thread-6853ig`; Claude wrote the per-class tests itself (Q5 had none yet) |
 | E-09 scrub personal identifiers from files | Claude | todo | files only; history is the owner's call |
 | E-04 pin `@playwright/mcp`, verify the Node tarball signature | Claude | todo | must keep `src/mcp/local-install.ts` working on the server |
-| E-11, E-12, E-13 audit leftovers | Claude | todo | small, each with a failing test first |
+| E-11 check the opened file, not the path | Claude | review | branch `claude/project-thread-6853ig` |
+| E-12, E-13 audit leftovers | Claude | todo | small, each with a failing test first |
 
 ## Owner decisions waiting
 Saunders go-live, template approval and consent; provider terms review for public AI (E-15); bigger Oracle server; merge and
