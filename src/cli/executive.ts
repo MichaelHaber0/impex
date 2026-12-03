@@ -59,7 +59,7 @@ function detect(): Config {
     workdir: `${repoRoot}-executive-work`,
     codex: fs.existsSync(codexJs) ? [process.execPath, codexJs] : [],
     claude: fs.existsSync(claude) ? [claude] : [],
-    ...(opencode && fs.existsSync(opencode) ? { opencode: { command: [opencode], model: "opencode/big-pickle" } } : {}),
+    ...(opencode && fs.existsSync(opencode) ? { opencode: { command: [opencode], model: "opencode/deepseek-v4.1-flash-free" } } : {}),
     port: 7721,
     intervalMin: 15,
   };
@@ -68,7 +68,8 @@ function detect(): Config {
 function loadConfig(store: Store): Config {
   const file = path.join(store.dir, "config.json");
   if (!fs.existsSync(file)) throw new Error(`No ${file}. Run: npm run executive -- init`);
-  return Config.parse(JSON.parse(fs.readFileSync(file, "utf8")));
+  // Windows PowerShell 5.1 writes a byte-order mark when it saves UTF-8; accept a file edited that way.
+  return Config.parse(JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "")));
 }
 
 function build(store: Store, config: Config, signal?: AbortSignal) {
