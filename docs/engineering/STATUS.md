@@ -31,12 +31,12 @@ Covered before this setup: architecture and features (Claude), regression sweeps
 - Deploys are the owner's call and are done with a backup and rollback script; never copy `.env` or `impex.mcp.json` to the server.
 
 ## Merged, not deployed
+PR #21 (standing go-aheads for business playbooks, ADR-0105) merged 2026-12-03 as 4f946f5 (CI green, `npm run check` 1623 tests 0 fail); not deployed to the PC or the server, owner's call.
 PR #20 (fence egress proxy, Chrome without keys: ISSUES E-01, E-02) merged 2026-12-03; the server units are not installed (steps in `docs/zero-cost-egress.md`), owner's deploy.
 
 ## Open pull requests (2026-12-03)
 | PR | What | State |
 |-|-|-|
-| #21 | Standing go-aheads for business playbooks (ADR-0105) | owner said merge; merging when CI is green (no deploy) |
 | #9 | `codex/cloud-migration`: 12k-line archive from an early Codex run | **do not merge**; close when the owner agrees |
 
 Other threads in flight (no PR yet when this was written): goals durability, onboarding, security.
