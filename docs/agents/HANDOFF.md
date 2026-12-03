@@ -129,3 +129,13 @@ Format:
 - Open: owner creates the Codex environment for `michaelhaber0/impex` with setup script `bash scripts/codex-setup.sh`.
 - State before this: everything up to ADR-0100 merged to `main` (PR #10); Saunders Business OS stays in dry
   run (nothing sent) until the owner says go live; public AI stays off until a provider's terms are reviewed.
+
+## 2026-12-03: Verifier no longer rejects fetched URLs (Claude Code, branch claude/project-thread-9n6aat)
+- Reported on the server: after `fetch_url` succeeded the answer was refused with "cites a URL without a successful
+  source fetch". Not the egress proxy. Four causes in `src/brain/verifier.ts` / `agent.ts` (see ADR-0094 addendum):
+  redirected pages were only known by their final address; continued tasks forgot earlier fetches; markdown and
+  punctuation around a URL (`**…**`, `_`, `:`, parentheses) changed the address read; a trailing slash differed.
+- Changed: `citationKey`, `fetchedBefore`, `unsupportedCitations` (verifier.ts); sources seeded and the asked-for
+  address added (agent.ts). Made-up citations are still refused (tests prove both directions).
+- Tests: `test/unit/verifier-citations.test.ts`, two in `agent.test.ts`; `eval:reliability` 33 of 33.
+- Not verified: against the live server (no deploy from this thread).
