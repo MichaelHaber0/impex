@@ -68,6 +68,8 @@ export function serverKeySealer(env: NodeJS.ProcessEnv = process.env, platform: 
     check(file) {
       try {
         const st = fs.statSync(file);
+        // The host, not the platform argument: mode bits mean something only on a POSIX file system (Windows reports
+        // 0o666 even after chmod 600), and the tests build a Linux sealer on Windows too. (ISSUES E-13, rejected.)
         if (process.platform !== "win32" && st.mode & 0o077) return `${file} can be read by other accounts (mode ${(st.mode & 0o777).toString(8)}); it must be 600. Run /vault forget, then /vault remember again.`;
         if (uid !== undefined && st.uid !== uid) return `${file} belongs to another account than the one IMPEX runs as.`;
         return undefined;

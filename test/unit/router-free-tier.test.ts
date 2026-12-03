@@ -81,3 +81,18 @@ test("B-18: when no other provider answers, the deferred siblings still get thei
   assert.equal((await router.complete(req())).text, "the sibling");
   assert.deepEqual(cerebras.calls.map((c) => c.model.id), ["cere-big", "cere-small"]);
 });
+
+test("E-42: a free model that ends a tool turn with an empty reply is a slip: the next model answers", async () => {
+  const tools = [{ name: "calculate", description: "Add.", inputSchema: { type: "object", properties: {} } }];
+  const a = setup({ cerebras: [{ reply: "", stopReason: "end" }, { reply: "", stopReason: "end" }], groq: [{ reply: "The total is 3,694.47." }] });
+  const r = await a.router.complete({ ...req(), tools });
+  assert.equal(r.text, "The total is 3,694.47.");
+  assert.equal(r.provider, "groq");
+  assert.ok(r.attempts.some((x) => x.outcome === "failed" && x.detail === "ended with an empty reply"));
+  // Nobody does better: the empty reply is still given back (the agent reports it), not an error.
+  const b = setup({ cerebras: [{ reply: "", stopReason: "end" }, { reply: "", stopReason: "end" }], groq: [{ reply: "", stopReason: "end" }, { reply: "", stopReason: "end" }] });
+  assert.equal((await b.router.complete({ ...req(), tools })).text, "");
+  // Without tools (a plain completion) an empty answer is left as it was.
+  const c = setup({ cerebras: [{ reply: "", stopReason: "end" }], groq: [{ reply: "never asked" }] });
+  assert.equal((await c.router.complete(req())).provider, "cerebras");
+});

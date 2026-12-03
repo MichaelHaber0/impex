@@ -1,18 +1,23 @@
 const broker = "http://127.0.0.1:7711";
 
+/** What a verification email is for: starting an account, or resetting a password. */
+export type EmailPurpose = "signup" | "reset";
+
 export function brokerVerificationEmail() {
   return {
-    async available(): Promise<boolean> {
+    /** Whether a code for `purpose` can be sent now; sign-ups close when only the share kept for resets is left (E-12). */
+    async available(purpose: EmailPurpose = "signup"): Promise<boolean> {
       try {
         const response = await fetch(`${broker}/v1/readiness`, { redirect: "error", signal: AbortSignal.timeout(1500) });
-        return response.ok && ((await response.json()) as { enrollment?: unknown }).enrollment === true;
+        const ready = response.ok ? (await response.json()) as { enrollment?: unknown; signup?: unknown } : {};
+        return (purpose === "signup" ? ready.signup : ready.enrollment) === true;
       } catch { return false; }
     },
-    async send(email: string, code: string): Promise<boolean> {
+    async send(email: string, code: string, purpose: EmailPurpose = "signup"): Promise<boolean> {
       try {
         const response = await fetch(`${broker}/v1/registration/email`, {
           method: "POST", headers: { "content-type": "application/json" },
-          body: JSON.stringify({ email, code }), redirect: "error", signal: AbortSignal.timeout(15_000),
+          body: JSON.stringify({ email, code, purpose }), redirect: "error", signal: AbortSignal.timeout(15_000),
         });
         return response.ok;
       } catch { return false; }

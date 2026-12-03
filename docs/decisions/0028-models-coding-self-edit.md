@@ -22,7 +22,7 @@ autonomy is still `ask`.
 - **Requests sized to the model.** One request takes at most 70% of a model's tokens per minute (so the next
   step need not wait a whole minute), as measured for that model. A 413 makes its next requests smaller.
 - **Waiting instead of failing.** With every model resting, a call waits for the first to free up, up to
-  `IMPEX_MAX_WAIT_MIN` (15). That time is not counted against the task. A background goal that still finds
+  `IMPEX_MAX_WAIT_MIN` (15; the code had 0 until 2026-12-03, now 3: ISSUES E-44). That time is not counted against the task. A background goal that still finds
   nothing is not failed: it goes on when a model is back. The error says when that is.
 - **More models.** Every provider contributes several models, each with its own allowance, chosen from the
   provider's own list at start-up and every six hours. An unknown model is ranked from its name (size in

@@ -6,7 +6,9 @@ import { brevoVerificationEmail } from "../public/verification-email.ts";
 import type { BillingFirewall } from "./firewall.ts";
 import { MAX_BODY, type ModelBroker } from "./model-broker.ts";
 
-const emailRequest = z.object({ email: z.email().max(254), code: z.string().regex(/^\d{6}$/) }).strict();
+// `purpose` says whether the code starts an account or resets a password; a request that does not say counts as a
+// sign-up, so an older caller can never spend the share kept for resets.
+const emailRequest = z.object({ email: z.email().max(254), code: z.string().regex(/^\d{6}$/), purpose: z.enum(["signup", "reset"]).default("signup") }).strict();
 const brevoAccount = z.object({
   user_id: z.number().int().positive(),
   enterprise: z.literal(false),
@@ -17,6 +19,15 @@ const metaPayments = z.object({ data: z.array(z.never()).length(0), paging: z.ob
 const webhookEnvelope = z.object({ entry: z.array(z.object({ id: z.string() })) });
 const WA_HELP = "To link an IMPEX account, verify your email on https://public.theimpex.duckdns.org and send the activation message shown there.";
 const BREVO_BUFFER = 2;
+/** Emails that may wait behind the one being sent (each takes a preflight and a send, a few hundred ms normally). */
+const MAX_QUEUED = 10;
+/**
+ * Sign-ups may use the day's emails only while more than this many are left, so fresh addresses (anyone can make
+ * them) cannot use up what password resets need: a third of what is usable after the safety buffer (E-12).
+ */
+export function resetReserve(allowance: { allowance: number; safetyBuffer: number }) {
+  return Math.floor(Math.max(0, allowance.allowance - allowance.safetyBuffer) / 3);
+}
 
 export interface BrokerOptions {
   billing: BillingFirewall;
@@ -64,13 +75,18 @@ export function billingBroker(o: BrokerOptions) {
     onBillable: () => billing.halt("whatsapp", "provider-reported-billable"),
   });
 
-  // Hold at most one provider preflight followed by a send in each broker. All
-  // sends also reserve in SQLite, which enforces limits across connections.
-  const inFlight = new Set<string>();
+  // At most one provider preflight followed by a send at a time in each broker; the next ones wait their turn in
+  // order (a bounded queue: dropping a code asked for during another send lost it, E-12). All sends also reserve in
+  // SQLite, which enforces limits across connections.
+  const queues = new Map<string, { tail: Promise<unknown>; size: number }>();
   async function exclusive(service: string, work: () => Promise<boolean>) {
-    if (inFlight.has(service)) return false;
-    inFlight.add(service);
-    try { return await work(); } finally { inFlight.delete(service); }
+    const queue = queues.get(service) ?? { tail: Promise.resolve(), size: 0 };
+    if (queue.size > MAX_QUEUED) return false;
+    queue.size++;
+    queues.set(service, queue);
+    const turn = queue.tail.then(work);
+    queue.tail = turn.catch(() => false);
+    try { return await turn; } finally { if (--queue.size === 0) queues.delete(service); }
   }
 
   function emailAllowance() {
@@ -81,14 +97,22 @@ export function billingBroker(o: BrokerOptions) {
       !entry.stopped && entry.remaining > 0 && entry.safetyBuffer >= BREVO_BUFFER);
   }
 
+  /** Whether a sign-up code may be sent now: the allowance holds more than the share kept for resets. */
+  function signupOpen(allowance = emailAllowance()) {
+    return Boolean(allowance && allowance.remaining > resetReserve(allowance));
+  }
+
   async function deliverEmail(body: z.infer<typeof emailRequest>) {
     const config = o.brevo;
     if (!config || !email) return false;
     const address = body.email.toLowerCase();
     const request = { service: "brevo", operation: "verify-email", account: config.account, user: subject("email", address) };
-    const allowance = emailAllowance();
-    if (!allowance) return billing.block(request, "unverified-email-allowance").allowed;
+    if (!emailAllowance()) return billing.block(request, "unverified-email-allowance").allowed;
     return exclusive("brevo", async () => {
+      // Checked again in turn: what was left when the request came in may have gone to the ones ahead of it.
+      const allowance = emailAllowance();
+      if (!allowance) return billing.block(request, "unverified-email-allowance").allowed;
+      if (body.purpose === "signup" && !signupOpen(allowance)) return billing.block(request, "signup-share-used").allowed;
       const response = await fetcher("https://api.brevo.com/v3/account", {
         method: "GET", headers: { "api-key": config.key }, redirect: "error", signal: AbortSignal.timeout(5_000),
       });
@@ -137,7 +161,10 @@ export function billingBroker(o: BrokerOptions) {
     try {
       const authorization = Buffer.from(req.headers.authorization ?? "");
       const authorized = expected && expected.length === authorization.length && timingSafeEqual(expected, authorization);
-      if (req.method === "GET" && req.url === "/v1/readiness") return json(res, 200, { enrollment: Boolean(emailAllowance()) });
+      if (req.method === "GET" && req.url === "/v1/readiness") {
+        const allowance = emailAllowance();
+        return json(res, 200, { enrollment: Boolean(allowance), signup: signupOpen(allowance) });
+      }
       if (req.method === "GET" && req.url === "/v1/usage" && authorized) return json(res, 200, { ...billing.snapshot(), ...(o.models ? { models: o.models.usage() } : {}) });
       if (req.method === "POST" && authorized && ["/v1/stop/whatsapp", "/v1/stop/all"].includes(req.url ?? "")) {
         billing.halt(req.url === "/v1/stop/whatsapp" ? "whatsapp" : "*", "owner-emergency-stop");

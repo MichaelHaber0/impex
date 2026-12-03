@@ -47,7 +47,7 @@ export interface Config {
   calendarIcs?: string;
   /** A private ntfy topic: free push notifications to Michael's phone (IMPEX_NTFY_TOPIC). */
   ntfyTopic?: string;
-  /** When every model is at its limit, how long one model call may wait for the first to free up (IMPEX_MAX_WAIT_MIN, default 0). */
+  /** When every model is at its limit, how long one model call may wait for the first to free up (IMPEX_MAX_WAIT_MIN, default 3). */
   maxWaitMs: number;
   /** The order in which configured providers are tried (IMPEX_MODEL_ORDER). */
   modelOrder: string[];
@@ -255,7 +255,8 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const discover = read("IMPEX_DISCOVER", "on") === "on";
   const modelScout = read("IMPEX_MODEL_SCOUT", "off") === "on";
   const scoutTrial = read("IMPEX_SCOUT_TRIAL", "skip");
-  const maxWaitMs = read("IMPEX_MAX_WAIT_MIN", 0) * 60_000;
+  // E-44: a short wait when every model rests (often under a minute on the free tiers) beats failing a task halfway.
+  const maxWaitMs = read("IMPEX_MAX_WAIT_MIN", 3) * 60_000;
   const switchAt = read("IMPEX_SWITCH_AT", 90) / 100;
   const calendarIcs = read("IMPEX_CALENDAR_ICS", "");
   const ntfyTopic = read("IMPEX_NTFY_TOPIC", "");

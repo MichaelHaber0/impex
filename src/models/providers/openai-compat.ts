@@ -33,6 +33,21 @@ const BAD_TOOL_CALL = /tool_use_failed|failed to (parse|call) (a )?(tool|functio
 const FREE_LIMIT = /free[_ ]limit|retry after \d/i;
 const OUT_OF_CREDIT = /insufficient[_ ]quota|credit balance|billing|payment required/i;
 
+/** The quota facts inside an error's details (Google: quotaId, quotaValue, retryDelay), as `"name": "value"` text. */
+function quotaDetails(err: unknown): string {
+  if (typeof err !== "object" || err === null) return "";
+  const facts: string[] = [];
+  const walk = (v: unknown, depth: number) => {
+    if (depth > 6 || facts.length >= 6 || typeof v !== "object" || v === null) return;
+    for (const [k, x] of Object.entries(v)) {
+      if (["quotaId", "quotaValue", "retryDelay"].includes(k) && (typeof x === "string" || typeof x === "number")) facts.push(`"${k}": "${String(x).slice(0, 120)}"`);
+      else walk(x, depth + 1);
+    }
+  };
+  walk((err as { details?: unknown }).details, 0);
+  return facts.length ? ` (${facts.join(", ")})` : "";
+}
+
 const imageParts = (m: ChatMessage): Part[] => (m.images ?? []).map((i) => ({ type: "image_url", image_url: { url: `data:${i.mediaType};base64,${i.data}` } }));
 
 /** Neutral history as OpenAI chat messages. A tool result cannot carry a picture there, so its pictures follow in a user turn. */
@@ -122,9 +137,14 @@ export class OpenAiCompatProvider implements ProviderAdapter {
     } catch {
       data = {};
     }
+    // Google's OpenAI-compatible endpoint answers an error as a one-element list.
+    if (Array.isArray(data)) data = (data[0] ?? {}) as WireResponse;
     if (!res.ok || data.error) {
       const err = data.error;
-      const message = (typeof err === "string" ? err : typeof err?.message === "string" ? err.message : "") || raw.slice(0, 300) || `HTTP ${res.status}`;
+      let message = (typeof err === "string" ? err : typeof err?.message === "string" ? err.message : "") || raw.slice(0, 300) || `HTTP ${res.status}`;
+      // A refusal's words often say only "quota exceeded"; which allowance and how big it is are in the details
+      // (Gemini's QuotaFailure and RetryInfo). They go along so the ledger can read them (E-05).
+      if (res.status === 429) message += quotaDetails(err);
       const code = typeof err === "object" && err ? `${String(err.code ?? "")} ${String(err.type ?? "")}` : "";
       // A free tier that is used up for now is a rate limit, whatever status it comes with (Pollinations answers 402 FREE_LIMIT).
       const freeLimit = res.status === 402 && FREE_LIMIT.test(`${code} ${message}`);

@@ -26,7 +26,9 @@ export interface PlatformConfig {
   candidates?: Candidate[];
   limits?: Partial<TenantLimits>;
   jobs?: { global?: number; perAccount?: number; leaseMs?: number };
-  sendCode?: (email: string, code: string) => Promise<boolean>;
+  sendCode?: (email: string, code: string, purpose: "signup" | "reset") => Promise<boolean>;
+  /** Whether a sign-up code can be sent now (the broker's share for sign-ups is not used up); absent: always. */
+  signupOpen?: () => Promise<boolean>;
   adminToken?: string;
   dataDir: string;
   backupDir?: string;
@@ -49,7 +51,7 @@ export function createPlatform(c: PlatformConfig) {
   const chat = new PlatformChat({ store, gate, control, providers: c.providers ?? (() => undefined) });
   const api = platformApi({
     accounts: c.accounts, store, chat, jobs, control, gate, dataDir: c.dataDir, memoryLimit: c.memoryLimit ?? 180 * 1024 * 1024, log: c.log ?? (() => {}),
-    ...(c.sendCode ? { sendCode: c.sendCode } : {}), ...(c.adminToken ? { adminToken: c.adminToken } : {}), ...(c.backupDir ? { backupDir: c.backupDir } : {}),
+    ...(c.sendCode ? { sendCode: c.sendCode } : {}), ...(c.signupOpen ? { signupOpen: c.signupOpen } : {}), ...(c.adminToken ? { adminToken: c.adminToken } : {}), ...(c.backupDir ? { backupDir: c.backupDir } : {}),
     ...(c.now ? { now: c.now } : {}),
   });
   return { store, jobs, control, gate, chat, api };
