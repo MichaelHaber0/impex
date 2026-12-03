@@ -112,7 +112,9 @@ def main():
 def npm_cache():
     """A private folder for npm's cache and logs: /tmp/impex-npm-cache-<uid>, or a fresh private one when that is unsafe."""
     uid = os.getuid()
-    cache = "/tmp/impex-npm-cache-%d" % uid
+    # IMPEX_NPM_CACHE moves it (tests use their own folder, so they never touch the account's real cache); the same
+    # checks apply wherever it points.
+    cache = os.environ.get("IMPEX_NPM_CACHE") or "/tmp/impex-npm-cache-%d" % uid
     try:
         os.mkdir(cache, 0o700)
     except OSError:
@@ -124,7 +126,7 @@ def npm_cache():
     except OSError:
         pass
     try:
-        return tempfile.mkdtemp(prefix="impex-npm-cache-%d-" % uid, dir="/tmp")
+        return tempfile.mkdtemp(prefix=os.path.basename(cache) + "-", dir=os.path.dirname(cache) or "/tmp")
     except OSError:
         return None
 

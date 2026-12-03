@@ -262,9 +262,10 @@ test("kernel: npm's cache is a private folder of this user's own, never a plante
   const fence = linuxFence({ ...s, env: {} });
   assert.ok(!("error" in fence));
   setFence(fence as Fence);
-  const sh = async (script: string) => runProcess("bash", ["-c", script], { signal: new AbortController().signal, timeoutMs: 20_000, cwd: s.root, env: childEnv() });
-  const canonical = `/tmp/impex-npm-cache-${process.getuid!()}`;
-  const target = fs.mkdtempSync("/tmp/impex-npm-elsewhere-");
+  // A folder of the test's own (os.tmpdir() is this run's sandbox under /tmp), never the account's real npm cache.
+  const canonical = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "npm-")), "impex-npm-cache");
+  const sh = async (script: string) => runProcess("bash", ["-c", script], { signal: new AbortController().signal, timeoutMs: 20_000, cwd: s.root, env: { ...childEnv(), IMPEX_NPM_CACHE: canonical } });
+  const target = fs.mkdtempSync(path.join(os.tmpdir(), "npm-elsewhere-"));
   const reset = () => fs.rmSync(canonical, { recursive: true, force: true });
   const chosen = async () => {
     const r = await sh('c="$npm_config_cache" && echo probe > "$c/probe" && cat "$c/probe" && stat -c "%a %u" "$c" && echo "$c"');
@@ -290,7 +291,7 @@ test("kernel: npm's cache is a private folder of this user's own, never a plante
     assert.equal(npm.code, 0, npm.stderr);
   } finally {
     setFence(undefined);
-    reset();
+    fs.rmSync(path.dirname(canonical), { recursive: true, force: true });
     fs.rmSync(target, { recursive: true, force: true });
     fs.rmSync(s.home, { recursive: true, force: true });
   }
