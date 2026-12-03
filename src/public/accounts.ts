@@ -274,6 +274,18 @@ export class Accounts {
     for (const { key, window, units } of limits) if (units > 0) write.run(`${key}:${Math.floor(at / window)}`, Math.ceil(units), (Math.floor(at / window) + 1) * window);
   }
 
+  /**
+   * Remembers `key` until `until` (a rolling expiry from the moment it was earned, not a rate-limit window: a fixed
+   * window would forget a device seconds after it signed in near the window's edge). Never shortens an earlier one.
+   */
+  remember(key: string, until: number) {
+    this.db.prepare("INSERT INTO limits VALUES (?, 1, ?) ON CONFLICT(bucket) DO UPDATE SET expires = MAX(expires, excluded.expires)").run(`${key}:until`, until);
+  }
+
+  remembered(key: string, now: number): boolean {
+    return Boolean(this.db.prepare("SELECT 1 FROM limits WHERE bucket = ? AND expires > ?").get(`${key}:until`, now));
+  }
+
   /** Signed-in account id for a session token (no decryption of the account). */
   sessionAccount(token: string, now: number): string | undefined {
     const row = this.db.prepare("SELECT account FROM sessions WHERE token = ? AND expires > ?").get(digest(token), now);

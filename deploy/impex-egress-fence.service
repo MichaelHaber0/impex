@@ -1,0 +1,24 @@
+[Unit]
+Description=Egress proxy for fenced processes IMPEX starts: package registries only (security audit 2026-12-02)
+Requires=impex-egress-fence.socket
+After=impex-egress-fence.socket network-online.target
+[Service]
+User=impex-egress-proxy
+# Shells, scripts and background processes the agent can steer get only package registries, never the public web or
+# hosts where anyone can publish (ntfy.sh, api.telegram.org): what they can read cannot leave through them.
+Environment=IMPEX_EGRESS_ALLOW=registry.npmjs.org,pypi.org,files.pythonhosted.org
+Environment=IMPEX_EGRESS_DENY=api.anthropic.com,api.openai.com,api.twilio.com,api.elevenlabs.io,api.stripe.com,api.paypal.com,api-m.paypal.com,api.x.ai,api.deepseek.com,api.together.xyz,api.fireworks.ai
+ExecStart=/usr/bin/node /usr/local/libexec/impex-egress-proxy.js
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+TasksMax=64
+MemoryMax=100M

@@ -27,6 +27,37 @@ Format:
   allowed. Before deploy, the owner's PC and server `.env` must set it explicitly (this PR edits no `.env`).
 - Open: owner decides on merge and deploy.
 
+## 2026-12-03: Security audit follow-up: fence egress, Chrome without keys (Claude Code, branch claude/project-thread-9flxk2)
+- Changed: `IMPEX_FENCE_PROXY` (fence.ts, fence.py): shells and scripts leave only through the fence's own proxy or
+  none; connectors and browsers keep IMPEX's (`egress: "service"`). Units `deploy/impex-egress-fence.*`,
+  `impex-egress-fence-relay.service`, drop-in `97-fence-egress.conf`; the relay takes its port and socket from env.
+  Chrome is started with `childEnv()` in all three places.
+- Verified: fence tests as an ordinary user with the kernel fence (proxy env set and removed, 3128 refused with "off");
+  `chrome-env.test.ts`; `egress-proxy.test.ts` (fence unit refuses ntfy.sh, Telegram, public web). Full check below.
+- Not verified: the units on the server (not installed; needs the owner's deploy).
+- Open: install the fence egress units on the server (steps in `docs/zero-cost-egress.md`).
+
+## 2026-12-02: Codex's sweep merged; its 6 cloud-only failures fixed (Claude Code, branch claude/project-thread-efrkbu)
+- Codex's evidence fix (PR #15) cherry-picked onto main unchanged. The 6 failures it reported were real:
+  `processes.test.ts` counted zombies as alive when PID 1 does not reap (reproduced with `unshare --pid --fork`:
+  4 fail before, 6 pass after); `ui-check.ts` started Chromium without `--no-sandbox` on Linux, so it died as root
+  (reproduced with /opt/pw-browsers/chromium: fail before, pass after); `fence.test.ts` crashed loading on a
+  read-only home: its fixture now falls back to the working folder (never a temp folder), so the kernel test still
+  runs (checked as an ordinary user with HOME read-only: 8 pass); Codex's review caught a first version that skipped.
+- Verified: `npm run check` on Node 24 as root: 1522 tests, 1515 pass, 0 fail, 7 skipped; reliability 31/31,
+  playbooks 8/8. Fence tests as an ordinary user: 7 pass, kernel test included. Node 22 cancels many tests: use 24.
+
+## 2026-12-02: Main regression sweep (Codex, branch codex/regression-sweep-2026-12-02)
+- Changed: completion evidence considers only later successes. At `src/brain/evidence.ts:60`, two identical
+  sample-add calls with outcomes success then failure used to report done. Expected incomplete and a failure note.
+  Added a unit test and a reliability scenario that both failed before the fix, plus MCP named-bin coverage.
+- Verified: `npm run check` at main `3823388`: 1486 pass, 6 fail, 6 skip. Branch: 1488 pass, same 6 fail, 6 skip.
+  Typecheck passed both. 55 focused tests and all four offline evaluations passed separately, reliability 31/31.
+- Not verified: live integrations and deployment. Reviewed recent broker, cloud goal, Telegram, MCP, egress,
+  and Linux test changes against their offline coverage.
+- Open: Codex Cloud has a read-only home for the fence fixture, Chromium startup fails in the owner UI check,
+  and four process cleanup tests time out because PID 1 leaves terminated children unreaped.
+
 ## 2026-12-02: Security audit of the newest surfaces (Claude Code, branch claude/project-thread-9flxk2, PR #17)
 - Changed: fence handles listening ports and keeps 9333 for IMPEX's Chrome only; no links in shared temp folders;
   `hiddenInput` fails closed; durable owner stop in the model broker; owner's provider file overrides the catalog;
