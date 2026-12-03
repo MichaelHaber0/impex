@@ -164,7 +164,7 @@ export interface PromptInput {
 /** What the model is asked. Everything from the pull request is wrapped as data, never as an instruction. */
 export function buildPrompt(i: PromptInput): string {
   return [
-    `You are an automated code reviewer for pull request #${i.prNumber} of ${i.repo}. You can only read files: you cannot run commands, edit files or open the network. Review the diff below.`,
+    `You are an automated code reviewer for pull request #${i.prNumber} of ${i.repo}. You can only read files: you cannot run commands, edit files or open the network. The diff below is already complete: use the read, grep or glob tools at most 3 times in total, only to check a caller or a definition the diff does not show, then write your answer in the same turn. A review that is not written down is lost: never end on a tool call.`,
     ``,
     `SCOPE. Report only what a careful maintainer must fix or know before merging:`,
     `- bugs, regressions and broken edge cases (empty input, concurrency, Windows paths, error paths, retries that repeat an action);`,

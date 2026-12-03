@@ -7,6 +7,8 @@
 // OPENCODE_REVIEW_PROVIDERS (see docs/engineering/opencode-review.md). Opt-in providers are tried after the default
 // ones, from least to most worrying terms.
 //
+// OpenCode Zen's free models are the one keyless provider: they need no secret, so the reviewer works with none.
+//
 // Model ids are `<opencode provider id>/<provider's own model id>` and were checked against the models.dev
 // catalogue OpenCode reads (2026-12-03). That a given account's free tier serves them is not something a
 // cloud session without keys can check: set a repository variable OPENCODE_REVIEW_MODEL_<ID> to change one.
@@ -26,6 +28,8 @@ export interface ReviewProvider {
   model: string;
   /** True: may train on prompts or log them, so only used when the owner lists it. */
   optIn: boolean;
+  /** True: works with no secret at all (OpenCode sends its public key and serves only zero-price models). */
+  keyless?: boolean;
   /** Largest diff text sent to this provider, in characters (free tiers cap tokens per minute). */
   maxDiffChars: number;
   /** Where to get a free key. */
@@ -49,9 +53,9 @@ export const PROVIDERS: readonly ReviewProvider[] = [
   },
   {
     id: "opencode", name: "OpenCode Zen free", secret: "OPENCODE_API_KEY", env: "OPENCODE_API_KEY", opencodeId: "opencode",
-    model: "opencode/deepseek-v4.1-flash-free", optIn: true, maxDiffChars: 60_000,
+    model: "opencode/deepseek-v4.1-flash-free", optIn: false, keyless: true, maxDiffChars: 60_000,
     keyUrl: "https://opencode.ai/auth",
-    note: "OpenCode's own free models. Free 'for a limited time' and the list changes; this default's host states zero retention and no training, but other free Zen models collect prompts as feedback. Opt-in.",
+    note: "OpenCode's own free models, no key or account needed: with no credential the CLI sends its public key and the server serves only zero-price models. Free 'for a limited time' and the list changes. This default's host states zero retention and no training; some other free Zen models keep prompts, so check before overriding the model.",
   },
   {
     id: "aihubmix", name: "AIHubMix", secret: "AIHUBMIX_API_KEY", env: "AIHUBMIX_API_KEY", opencodeId: "aihubmix",
@@ -110,7 +114,7 @@ export function selectProviders(input: SelectInput): Selection {
   const notes: string[] = [];
   for (const unknown of listed.filter((id) => !PROVIDER_IDS.includes(id))) notes.push(`${unknown}: not a known provider (known: ${PROVIDER_IDS.join(", ")})`);
   for (const provider of PROVIDERS) {
-    const has = Boolean(input.hasKey[provider.id]);
+    const has = Boolean(provider.keyless) || Boolean(input.hasKey[provider.id]);
     const wanted = listed.length ? listed.includes(provider.id) : !provider.optIn;
     if (!has) { notes.push(`${provider.id}: no ${provider.secret} secret`); continue; }
     if (!wanted) {

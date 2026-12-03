@@ -2,11 +2,11 @@
 #
 # Reads the diff of a pull request from THIS repository and posts one advisory comment. It never merges, never
 # pushes, never edits code: the token is read-only apart from comments, and the model's tools are read, grep, glob.
-#   * Inert until a free-provider key exists: with no GROQ_API_KEY / CEREBRAS_API_KEY secret the run ends in the
-#     first step with a log line. Merging this file cannot break anything.
+#   * Needs no secret: OpenCode Zen's free models work with OpenCode's public key (no account, no card). Groq,
+#     Cerebras and the opt-in providers are used too when their secrets exist, and are tried first.
 #   * `pull_request` (not pull_request_target): a fork's pull request gets no secrets, and is skipped with a log line.
-#   * Free models only, tried in order: Groq, Cerebras, then the opt-in ones the owner lists in OPENCODE_REVIEW_PROVIDERS
-#     (OpenCode Zen free, AIHubMix, Gemini, Mistral, NVIDIA). The next one runs only when the previous one failed or
+#   * Free models only, tried in order: Groq, Cerebras, OpenCode Zen free (keyless), then the opt-in ones the owner lists
+#     in OPENCODE_REVIEW_PROVIDERS (AIHubMix, Gemini, Mistral, NVIDIA). The next one runs only when the previous one failed or
 #     posted nothing. A provider whose secret is empty is skipped.
 #   * Limits: 7 minutes per attempt, 3 attempts, 8 model steps per attempt, 10 reviews per pull request per day,
 #     one run per pull request at a time (a newer push cancels the older run).
@@ -28,7 +28,9 @@ on:
 
 permissions:
   contents: read
-  pull-requests: read
+  # write, not read: a first real run showed the action's own first calls (an "eyes" reaction and its comments on the
+  # pull request) are refused with 403 under pull-requests: read. Nothing here can push or merge (contents stays read).
+  pull-requests: write
   issues: write
 
 # A newer push cancels the review in flight. Labels other than the trigger label get their own group, so they cancel nothing.
@@ -46,20 +48,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - name: Precheck (inert until a free-provider key exists)
+      - name: Precheck (disabled switch, forks)
         id: precheck
         env:
           EVENT_NAME: ${{ github.event_name }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           THIS_REPO: ${{ github.repository }}
           DISABLED: ${{ vars.OPENCODE_REVIEW_DISABLED }}
-          HAS_GROQ: ${{ secrets.GROQ_API_KEY != '' }}
-          HAS_CEREBRAS: ${{ secrets.CEREBRAS_API_KEY != '' }}
-          HAS_OPENCODE: ${{ secrets.OPENCODE_API_KEY != '' }}
-          HAS_AIHUBMIX: ${{ secrets.AIHUBMIX_API_KEY != '' }}
-          HAS_GEMINI: ${{ secrets.GEMINI_API_KEY != '' }}
-          HAS_MISTRAL: ${{ secrets.MISTRAL_API_KEY != '' }}
-          HAS_NVIDIA: ${{ secrets.NVIDIA_API_KEY != '' }}
         run: |
           set -eu
           skip() {
@@ -71,9 +66,6 @@ jobs:
           [ "$DISABLED" = "true" ] && skip "the repository variable OPENCODE_REVIEW_DISABLED is true"
           [ "$EVENT_NAME" = "pull_request" ] || skip "event is $EVENT_NAME, not pull_request"
           [ "$HEAD_REPO" = "$THIS_REPO" ] || skip "pull request from a fork ($HEAD_REPO): forks get no secrets and are never reviewed here"
-          if [ "$HAS_GROQ" != "true" ] && [ "$HAS_CEREBRAS" != "true" ] && [ "$HAS_OPENCODE" != "true" ] && [ "$HAS_AIHUBMIX" != "true" ] && [ "$HAS_GEMINI" != "true" ] && [ "$HAS_MISTRAL" != "true" ] && [ "$HAS_NVIDIA" != "true" ]; then
-            skip "no free-provider key is configured. Add the repository secret GROQ_API_KEY (free, no card) to switch it on: docs/engineering/opencode-review.md"
-          fi
           echo "run=true" >> "$GITHUB_OUTPUT"
 
       - name: Check out the pull request (read-only token)
@@ -110,7 +102,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HAS_GROQ: ${{ secrets.GROQ_API_KEY != '' }}
           HAS_CEREBRAS: ${{ secrets.CEREBRAS_API_KEY != '' }}
-          HAS_OPENCODE: ${{ secrets.OPENCODE_API_KEY != '' }}
           HAS_AIHUBMIX: ${{ secrets.AIHUBMIX_API_KEY != '' }}
           HAS_GEMINI: ${{ secrets.GEMINI_API_KEY != '' }}
           HAS_MISTRAL: ${{ secrets.MISTRAL_API_KEY != '' }}
@@ -195,7 +186,6 @@ jobs:
         timeout-minutes: 7
         uses: anomalyco/opencode/github@77fc88c8ade8e5a620ebbe1197f3a572d29ae91a
         env:
-          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           GITHUB_TOKEN: ${{ github.token }}
           OPENCODE_CONFIG_CONTENT: ${{ steps.plan.outputs.config_opencode }}
           OPENCODE_DISABLE_PROJECT_CONFIG: "1"
@@ -215,7 +205,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PROVIDER: opencode
           OUTCOME: ${{ steps.opencode.outcome }}
-          LEAK_CHECK_OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
         run: node scripts/opencode-review/cli.ts attempt
 
       - name: Review with OpenCode (AIHubMix)
@@ -345,7 +334,6 @@ jobs:
           WINNER: ${{ steps.check_groq.outputs.ok == 'true' && 'groq' || steps.check_cerebras.outputs.ok == 'true' && 'cerebras' || steps.check_opencode.outputs.ok == 'true' && 'opencode' || steps.check_aihubmix.outputs.ok == 'true' && 'aihubmix' || steps.check_gemini.outputs.ok == 'true' && 'gemini' || steps.check_mistral.outputs.ok == 'true' && 'mistral' || steps.check_nvidia.outputs.ok == 'true' && 'nvidia' || '' }}
           LEAK_CHECK_GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           LEAK_CHECK_CEREBRAS_API_KEY: ${{ secrets.CEREBRAS_API_KEY }}
-          LEAK_CHECK_OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
           LEAK_CHECK_AIHUBMIX_API_KEY: ${{ secrets.AIHUBMIX_API_KEY }}
           LEAK_CHECK_GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           LEAK_CHECK_MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}

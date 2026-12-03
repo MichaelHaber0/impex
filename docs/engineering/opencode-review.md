@@ -4,9 +4,10 @@ A second reviewer next to Codex. It reads the diff of a pull request, posts **on
 findings, and rewrites that comment when the pull request changes. It runs on GitHub Actions with the official
 OpenCode GitHub action and **free models only**. It never merges, never pushes, never edits code.
 
-Status: shipped **inert**. Until you add a free-provider key (below) every run ends in its first step with the log
-line `OpenCode review skipped: no free-provider key is configured`. Merging the pull request that adds it cannot
-break CI.
+Status: **needs no key or secret.** With nothing configured it uses OpenCode's own free models (OpenCode Zen free),
+which the OpenCode CLI serves with a public credential: no account, no card, no GitHub secret. Adding a Groq or Cerebras
+key (below) is optional and makes those run first. It is advisory only: a failed review is a warning, never a red
+check on your pull request.
 
 Files: `.github/workflows/opencode-review.yml`, `scripts/opencode-review/` (`providers.ts`, `lib.ts`, `github.ts`,
 `cli.ts`), `test/unit/opencode-review.test.ts`.
@@ -14,14 +15,15 @@ Files: `.github/workflows/opencode-review.yml`, `scripts/opencode-review/` (`pro
 ## How a run goes
 
 1. **Precheck** (shell, nothing checked out yet): stops with a clear log line when the repository variable
-   `OPENCODE_REVIEW_DISABLED` is `true`, when the pull request comes from a fork, or when no provider secret exists.
+   `OPENCODE_REVIEW_DISABLED` is `true`, or when the pull request comes from a fork.
 2. **Plan** (`cli.ts plan`): skips docs-only changes, bot-authored pull requests, drafts (unless allowed), a commit that
    was already reviewed, and a pull request already reviewed 10 times today. Otherwise it picks the providers, cuts
    the diff to what each provider's free tier can take (source first, tests next, lockfiles never) and builds the
    prompt. The prompt includes the findings **other reviewers (Codex, people) already posted** with an order not to
    repeat them, and the "Code Review Rules" section of `AGENTS.md`.
-3. **Attempts**, one official `anomalyco/opencode/github` step per provider, in this order: Groq, Cerebras, then the
-   opt-in ones you list (OpenCode Zen free, AIHubMix, Gemini, Mistral, NVIDIA). A step runs only if the earlier ones failed or posted nothing. After each attempt
+3. **Attempts**, one official `anomalyco/opencode/github` step per provider, in this order: Groq and Cerebras (only if
+   their secret exists), OpenCode Zen free (always, no secret), then the opt-in ones you list (AIHubMix, Gemini, Mistral,
+   NVIDIA). A step runs only if the earlier ones failed or posted nothing. After each attempt
    `cli.ts attempt` checks that a usable comment really appeared; a failed attempt's comment is deleted at once.
 4. **Settle** (`cli.ts settle`, always runs): scrubs for credentials, keeps **one** comment (rewrites the earlier review
    comment in place, deletes the action's duplicate), and writes the job summary. If every provider failed it posts
@@ -41,14 +43,14 @@ which becomes the one-line comment "no new findings" (that line is also how a co
 | Prompt injection in the diff or comments | The prompt tells the model the pull request is data. Its tools are read-only, so the worst case is a wrong review, not an action. A review that contains a credential-looking string is deleted before posting and fails the run. |
 | The key leaks | Each key is in the environment of **its own provider step only** (a test checks no step holds another provider's key). Keys come only from GitHub Secrets; the config and prompt hold no key. Known upstream bug [anomalyco/opencode#11166](https://github.com/anomalyco/opencode/issues/11166): the action once echoed environment variables into a PR comment. That is why every attempt (right after the provider's step, `cli.ts attempt`) and the settle step scrub the answer for known key shapes, the provider's exact secret value and the git credential header, and why `bash` is denied. The upstream action posts the model's answer before any code of ours runs, so the comment is visible for the seconds between that post and the attempt step; the attempt step deletes a leaking one, and the run ends red (ISSUES E-19). The window cannot be zero without replacing the action. |
 | The model reads a secret from the checkout | OpenCode 1.19.6 matches a `grep` or `glob` permission against the *pattern searched for*, never a path (its docs: "grep: Requested regular expression, not the search path"), so `read`'s deny list (`.git/*`, `.env`, `data/*`, key files) does not bind `grep`. What grep can reach is therefore decided by what is in the folder: `actions/checkout@v5` stores this job's token in `.git/config`, so the workflow moves the git directory to `$RUNNER_TEMP` and leaves `.git` as a one-line pointer (step "Move the git directory out of the workspace"; git and the action's own fetch follow the pointer). `plan` refuses to run, with an error annotation, if `.git` is still a directory holding that header. `.env` and `data/` are not tracked, so a checkout has none. `external_directory` is denied, which `grep`, `glob` and `read` honour (checked in the 1.19.6 source). Test: `E-18` in `test/unit/opencode-review.test.ts`. |
-| Overreach by the token | `contents: read`, `pull-requests: read`, `issues: write` (comments), exactly the official example. It cannot push or merge. Branch protection is not touched. |
+| Overreach by the token | `contents: read`, `pull-requests: write`, `issues: write` (comments and the action's reaction). `contents` stays read, so it cannot push or merge; branch protection is not touched. `pull-requests: write` was needed: the first real run (PR #31) was refused with 403 on the action's reaction and comment under `pull-requests: read`. The model itself has no tool that can call GitHub (`bash` and `webfetch` are denied), and the reviewer's own scripts only edit and delete comments. |
 | Supply chain | The OpenCode action is pinned to a commit (`77fc88c8...`, identical to the `latest` ref when checked), and the CLI it installs is pinned to `1.19.6` through `VERSION` (its installer refuses OpenCode 2.x). GitHub's own actions are at `@v5` like `check.yml`. |
 | Anyone with write access edits the workflow | A same-repository pull request runs **its own** copy of the workflow with the secrets. That is how every `pull_request` workflow works; the repository is private and single-owner. Do not give write access to people you would not trust with the keys. |
 
 ## $0
 
-- Only free tiers that work with a key and **no card**. A key you did not add is a provider that does not run.
-- Data privacy matters because the repository is private: Groq and Cerebras are the default. Every other provider is
+- Only free tiers that work with a key and **no card**, or with no key at all (OpenCode Zen free). A key you did not add is a provider that does not run.
+- Data privacy matters because the repository is private: Groq, Cerebras and OpenCode Zen's default free model (its host states zero retention and no training) are the default. Every other provider is
   **opt-in**: a secret alone does nothing, you must also list the provider in `OPENCODE_REVIEW_PROVIDERS`
   (see the table). OpenRouter is not wired (its free hosts log prompts).
 - Each run is limited to one provider (`enabled_providers`), so a run can never wander onto another host.
@@ -62,7 +64,9 @@ which becomes the one-line comment "no new findings" (that line is also how a co
 
 ## Turn it on (click by click)
 
-You need one free key. **Never paste a key into a chat, an issue or a pull request.** Paste it only into GitHub's secret box.
+**You do not need to do anything for it to work**: it runs with OpenCode's free models and no secret. Do the steps below
+only if you want a faster or larger-context first choice (Groq, Cerebras). **Never paste a key into a chat, an issue or a
+pull request.** Paste it only into GitHub's secret box.
 
 1. **Get a Groq key** (free, no card). Open <https://console.groq.com/keys>, sign in (Google, GitHub or email),
    click **Create API Key**, name it `impex-github-review`, click **Submit**, and copy the key now (it is shown once).
@@ -85,9 +89,9 @@ You need one free key. **Never paste a key into a chat, an issue or a pull reque
 
 | Variable | Meaning |
 | --- | --- |
-| `OPENCODE_REVIEW_DISABLED` = `true` | Kill switch. Every run skips with a log line. (Deleting the secrets does the same.) |
+| `OPENCODE_REVIEW_DISABLED` = `true` | Kill switch. Every run skips with a log line. |
 | `OPENCODE_REVIEW_DRAFTS` = `true` | Also review draft pull requests (default: only ready ones, like Codex). The label forces a review of any pull request that changes more than docs (docs-only changes never start the workflow). |
-| `OPENCODE_REVIEW_PROVIDERS` | Comma list of provider ids from the table, e.g. `groq,cerebras,opencode,nvidia`. Turns opt-in providers on and may narrow the defaults. The order of attempts is fixed (table order), not the order you write. |
+| `OPENCODE_REVIEW_PROVIDERS` | Comma list of provider ids from the table, e.g. `groq,cerebras,opencode,nvidia`. Turns opt-in providers on and may narrow the defaults (a list without `opencode` switches the keyless free model off). The order of attempts is fixed (table order), not the order you write. |
 | `OPENCODE_REVIEW_MAX_ATTEMPTS` | 1 to 7, default 3. |
 | `OPENCODE_REVIEW_MAX_PER_DAY` | Reviews per pull request per UTC day, default 10. |
 | `OPENCODE_REVIEW_MODEL_<ID>` (`GROQ`, `CEREBRAS`, `OPENCODE`, `AIHUBMIX`, `GEMINI`, `MISTRAL`, `NVIDIA`) | Replace a model, as `provider/model` (`groq/...`, `cerebras/...`, `opencode/...`, `aihubmix/...`, `google/...`, `mistral/...`, `nvidia/...`). A value for another provider is ignored. |
@@ -98,11 +102,13 @@ You need one free key. **Never paste a key into a chat, an issue or a pull reque
 | --- | --- | --- | --- | --- |
 | `groq` | `GROQ_API_KEY` | `groq/openai/gpt-oss-120b` | yes | Free, no card, small token allowance: large diffs are cut. Does not train on API data. |
 | `cerebras` | `CEREBRAS_API_KEY` | `cerebras/gpt-oss-120b` | yes | Free, no card, about 1M tokens a day. |
-| `opencode` | `OPENCODE_API_KEY` | `opencode/deepseek-v4.1-flash-free` | opt-in | OpenCode Zen free models. Free "for a limited time", the list changes. This default's host states zero retention and no training; some other free Zen models collect prompts as feedback, so check before overriding the model. |
+| `opencode` | none (keyless) | `opencode/deepseek-v4.1-flash-free` | yes | OpenCode Zen free models: with no credential the CLI sends its public key and the server serves only zero-price models, so no account or secret is needed (the workflow deliberately passes no key). Free "for a limited time", the list changes. This default's host states zero retention and no training; some other free Zen models collect prompts as feedback, so check before overriding the model. |
 | `aihubmix` | `AIHUBMIX_API_KEY` | `aihubmix/coding-glm-5.3-free` | opt-in | Gateway with a free GLM tier. Its free-tier data terms are unreviewed. |
 | `gemini` | `GEMINI_API_KEY` | `google/gemini-2.5-flash` | opt-in | Free quota; Google may use prompts to improve its products. Your private code would be sent there. |
 | `mistral` | `MISTRAL_API_KEY` | `mistral/mistral-small-latest` | opt-in | Free Experiment plan; prompts may train unless switched off in the Mistral console. |
 | `nvidia` | `NVIDIA_API_KEY` | `nvidia/moonshotai/kimi-k3.1-pro` | opt-in, last | NVIDIA API **trial**: terms allow internal testing and evaluation only, and prompts are logged. IMPEX itself excludes it for that reason. Use only if you accept those terms. |
+
+Owner decision (Mr Haber, 2026-12-03): the keyless OpenCode free model is a default provider, not opt-in, because he wants the reviewer to work with no keys. It sends the trimmed private diff to OpenCode's host; the default model's documented terms are zero retention and no training, but those are the host's statements, not something checked here. To switch it off, set `OPENCODE_REVIEW_PROVIDERS` to a list without `opencode` (for example `groq,cerebras`), or `OPENCODE_REVIEW_DISABLED=true`.
 
 All of these ids exist in the models.dev catalogue OpenCode reads with price 0 (2026-12-03). Whether each account's free
 tier serves them is only known on a real run.
@@ -116,7 +122,7 @@ better because the key is revocable on its own:
 `impex-github-review`, copy it, and paste it straight into the GitHub secret box (step 2 above, with the secret name from the
 table). NVIDIA: <https://build.nvidia.com> > your profile > **API Keys** > **Generate Key**. AIHubMix:
 <https://aihubmix.com> > **Dashboard** > **API Keys** > **Create**. Gemini: <https://aistudio.google.com/apikey> > **Create API key**.
-OpenCode Zen: <https://opencode.ai/auth> > **API Keys** > **Create**. If a key is ever shown in a log or a comment, delete it at the
+(OpenCode Zen free needs no key at all.) If a key is ever shown in a log or a comment, delete it at the
 provider and make another.
 
 **B. Copy the existing key from your own PC, without printing it anywhere.**
@@ -166,13 +172,13 @@ To move the action itself, replace the commit in each `uses:` line (the test `wo
 Verified here:
 - The action's `action.yml` was read at the pinned commit (same bytes as `latest`): inputs `model, agent, share,
   prompt, use_github_token, mentions, variant, oidc_base_url`; it installs the CLI and runs `opencode github run`.
-  The official docs' own review example uses the same permissions and `use_github_token: true`.
+  `use_github_token: true` makes the action act with the workflow token, so that token needs write on pull requests and issues.
 - The OpenCode 1 installer honours `VERSION` and refuses 2.x; release `v1.19.6` has a linux-x64 asset.
 - The inline config validates against `https://opencode.ai/config.json` (0 errors); `OPENCODE_CONFIG_CONTENT`
   outranks project config in the v1 docs.
 - 30 unit tests (`test/unit/opencode-review.test.ts`): skip rules, provider choice, diff cutting, prompt, deny list,
   leak scrubbing, one-comment settlement, fallback, the workflow's security shape. The three CLI steps also ran as real
-  processes against a local fake GitHub; the precheck's shell ran for six scenarios (no key, key, fork, disabled, ...).
+  processes against a local fake GitHub; the precheck's shell ran for its scenarios (fork, disabled, ...).
   `npm run check` passes.
 
 Not verified (needs the first run on GitHub with a real key):
@@ -184,7 +190,7 @@ Not verified (needs the first run on GitHub with a real key):
 - That the free tiers serve the default models for your account today, and the review quality of free models.
 - That the OpenCode 1.19.6 binary bundles the AIHubMix provider package (models.dev lists it, the v1 docs do not mention it). If
   it does not, that attempt fails and the next provider runs.
-- That OpenCode Zen free models work with a key from a free account (a "free" model may still need a funded balance).
+- That the keyless OpenCode Zen free path works from a GitHub runner. OpenCode's source (public key `public`, zero-price models only) and third-party runs confirm the mechanism, but free tiers can rate-limit shared IPs; if it fails, the next provider runs, and with none the review is skipped with a warning.
 - Where the OpenCode desktop app stores keys: `~/.local/share/opencode/auth.json` is what the v1 docs say.
 - `actionlint` was not run (this environment refused to download and run the binary). The YAML parses, expressions were
   checked by hand and by tests; CI or a local `actionlint .github/workflows/opencode-review.yml` is a cheap extra check.
@@ -193,7 +199,7 @@ Not verified (needs the first run on GitHub with a real key):
 
 > 2026-12-03: OpenCode automatic PR review (Claude Code, `claude/project-thread-s6pn2g`). New:
 > `.github/workflows/opencode-review.yml`, `scripts/opencode-review/`, `test/unit/opencode-review.test.ts`,
-> `docs/engineering/opencode-review.md`. Inert until the owner adds `GROQ_API_KEY` (and optionally `CEREBRAS_API_KEY`) as
-> repository secrets. Verified: 30 unit tests, `npm run check`, real-process runs against a fake GitHub. Not verified:
+> `docs/engineering/opencode-review.md`. Needs no secret (OpenCode Zen free is keyless); `GROQ_API_KEY` and
+> `CEREBRAS_API_KEY` are optional. Verified: 30 unit tests, `npm run check`, real-process runs against a fake GitHub. Not verified:
 > a real GitHub run, the action handler's own behaviour, actionlint. Open: owner adds the key and the `opencode-review`
 > label, then judges the first review.
