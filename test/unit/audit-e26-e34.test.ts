@@ -20,6 +20,8 @@ import { runSealer, type SealSpawn } from "../../src/secrets/seal.ts";
 import { isTemporaryFailure, ModelError } from "../../src/models/errors.ts";
 import type { ChatMessage } from "../../src/models/types.ts";
 import { testApp } from "./helpers.ts";
+import type { Tool } from "../../src/tools/registry.ts";
+import type { FakeStep } from "../../src/models/providers/fake.ts";
 
 const ok = (tool: string, input: unknown = {}, changes = true): ActionReceipt => ({ tool, input, changes });
 
@@ -272,4 +274,148 @@ test("E-34: two timeouts fail, and a refusal by Windows is never retried", () =>
   calls = 0;
   assert.throws(() => runSealer("Unprotect", Buffer.from("junk"), () => { calls++; return { status: 1, stdout: "" }; }), /could not open/);
   assert.equal(calls, 1);
+});
+
+// Codex review of PR #37 ------------------------------------------------------------------------------------------
+test("a retried one-off carries on its first try's conversation: an action that ran is not run again", async () => {
+  let clock = T0;
+  let sent = 0;
+  const pay: Tool<{ to: string; amount: number }> = {
+    name: "send_money", description: "Send money to a payee.", risk: "consequential", noReplay: true,
+    input: z.object({ to: z.string(), amount: z.number() }),
+    run: async () => { sent += 1; return "Sent."; },
+  };
+  const call = (id: string): FakeStep => ({ reply: "", stopReason: "tool_use", toolCalls: [{ id, name: "send_money", input: { to: "ACME", amount: 250 } }] });
+  const s = createSchedule(file(), () => clock);
+  s.add({ objective: "Pay ACME $250 and tell me when it is done", at: T0 - 1000, repeat: "none" });
+  const delivered: string[] = [];
+  const opts = { deliver: async (_j: unknown, text: string) => { delivered.push(text); }, signal: new AbortController().signal } as never;
+
+  // First try: the payment goes out, then every model fails temporarily.
+  const shared = fs.mkdtempSync(path.join(os.tmpdir(), "impex-retry-"));
+  const first = testApp({ gemini: [call("m1"), { fail: { status: 503 } }], groq: [{ fail: { status: 503 } }] }, { IMPEX_AUTONOMY: "full", IMPEX_DATA_DIR: shared }, { extraTools: [pay] });
+  await runDueJobs(first.app, s, opts);
+  first.app.close();
+  assert.equal(sent, 1);
+  assert.equal(s.list().length, 1, "kept for a retry");
+  assert.ok(s.list()[0]!.sessionId, "the first try's conversation is remembered");
+
+  // The retry: the model asks for the same payment again; the replay guard sees the first try and refuses it.
+  clock += 3 * 60_000;
+  const second = testApp({ gemini: [call("m2"), { reply: "The payment to ACME went out." }] }, { IMPEX_AUTONOMY: "full", IMPEX_DATA_DIR: shared }, { extraTools: [pay] });
+  await runDueJobs(second.app, s, opts);
+  second.app.close();
+  assert.equal(sent, 1, "the payment ran once, not twice");
+  assert.equal(s.list().length, 0);
+  assert.equal(delivered.length, 1);
+});
+
+test("a retried one-off is still checked against its own request: a bare 'Done.' to an email request is not accepted", async () => {
+  let clock = T0;
+  const look: Tool<{ q: string }> = {
+    name: "look_up", description: "Look something up.", risk: "read_only",
+    input: z.object({ q: z.string() }),
+    run: async () => "Dana's address is on file.",
+  };
+  const s = createSchedule(file(), () => clock);
+  s.add({ objective: "Send an email to Dana with the report", at: T0 - 1000, repeat: "none" });
+  const delivered: string[] = [];
+  const opts = { deliver: async (_j: unknown, text: string) => { delivered.push(text); }, signal: new AbortController().signal } as never;
+  const shared = fs.mkdtempSync(path.join(os.tmpdir(), "impex-retry3-"));
+  const env = { IMPEX_AUTONOMY: "full", IMPEX_DATA_DIR: shared };
+  const first = testApp({ gemini: [{ reply: "", stopReason: "tool_use", toolCalls: [{ id: "l1", name: "look_up", input: { q: "Dana" } }] }, { fail: { status: 503 } }], groq: [{ fail: { status: 503 } }] }, env, { extraTools: [look] });
+  await runDueJobs(first.app, s, opts);
+  first.app.close();
+  assert.equal(s.list().length, 1);
+
+  clock += 3 * 60_000;
+  const second = testApp({ gemini: [{ reply: "Done." }, { reply: "I could not send the email: nothing was sent." }] }, env, { extraTools: [look] });
+  await runDueJobs(second.app, s, opts);
+  second.app.close();
+  assert.ok(delivered.length >= 1);
+  assert.match(delivered[0]!, /could not send/, "an unbacked 'Done.' is not delivered on the retry");
+});
+
+test("a one-off that fails temporarily twice still carries on the first try's conversation on the third try", async () => {
+  let clock = T0;
+  let sent = 0;
+  const pay: Tool<{ to: string; amount: number }> = {
+    name: "send_money", description: "Send money to a payee.", risk: "consequential", noReplay: true,
+    input: z.object({ to: z.string(), amount: z.number() }),
+    run: async () => { sent += 1; return "Sent."; },
+  };
+  const call = (id: string): FakeStep => ({ reply: "", stopReason: "tool_use", toolCalls: [{ id, name: "send_money", input: { to: "ACME", amount: 250 } }] });
+  const s = createSchedule(file(), () => clock);
+  s.add({ objective: "Pay ACME $250 and tell me when it is done", at: T0 - 1000, repeat: "none" });
+  const delivered: string[] = [];
+  const opts = { deliver: async (_j: unknown, text: string) => { delivered.push(text); }, signal: new AbortController().signal } as never;
+  const shared = fs.mkdtempSync(path.join(os.tmpdir(), "impex-retry2-"));
+  const env = { IMPEX_AUTONOMY: "full", IMPEX_DATA_DIR: shared };
+
+  const first = testApp({ gemini: [call("m1"), { fail: { status: 503 } }], groq: [{ fail: { status: 503 } }] }, env, { extraTools: [pay] });
+  await runDueJobs(first.app, s, opts);
+  first.app.close();
+  const sessionId = s.list()[0]!.sessionId;
+  assert.ok(sessionId);
+
+  clock += 3 * 60_000;
+  const second = testApp({ gemini: [{ fail: { status: 503 } }], groq: [{ fail: { status: 503 } }] }, env, { extraTools: [pay] });
+  await runDueJobs(second.app, s, opts);
+  second.app.close();
+  assert.equal(s.list().length, 1, "still waiting for a third try");
+  assert.equal(s.list()[0]!.sessionId, sessionId, "the same conversation is carried on");
+
+  clock += 15 * 60_000;
+  const third = testApp({ gemini: [call("m3"), { reply: "The payment to ACME went out." }] }, env, { extraTools: [pay] });
+  await runDueJobs(third.app, s, opts);
+  third.app.close();
+  assert.equal(sent, 1, "the payment ran once across three tries");
+  assert.equal(s.list().length, 0);
+  assert.equal(delivered.length, 1);
+});
+
+test("a Cloudflare or other publish tool backs 'Done.' to a request to publish a site", () => {
+  assert.equal(claimsAskedAction("Publish the site to Cloudflare Pages", "Done.", [ok("cloudflare_pages_publish", { name: "x", folder: "site" })]), false);
+  assert.equal(claimsAskedAction("Publish my site", "Done.", [ok("site_publish")]), false);
+  assert.equal(claimsAskedAction("Publish my site", "Done.", [ok("web_search", {}, false)]), true);
+  assert.equal(claimsAskedAction("Deploy it", "Deployed.", []), true);
+  // An unpublish is the opposite action (Codex, PR 41).
+  assert.equal(claimsAskedAction("Publish my site", "Done.", [ok("site_unpublish", { name: "x" })]), true);
+});
+
+test("a record noun elsewhere in the sentence does not demand that record's tool", () => {
+  const cal = [ok("google_calendar_add")];
+  assert.equal(claimsUnrelatedAction("I added a meeting with the customer to your calendar.", cal), false);
+  assert.equal(claimsUnrelatedAction("I added the invoice review to your calendar.", cal), false);
+  assert.equal(claimsUnrelatedAction("The payment reminder event was created.", cal), false);
+  // It still checks the thing that was changed.
+  assert.equal(claimsUnrelatedAction("I added Dana to the CRM.", [ok("remember")]), true);
+  assert.equal(claimsUnrelatedAction("I added Dana to the CRM.", [ok("contact_save")]), false);
+  assert.equal(claimsUnrelatedAction("I added a meeting with the customer to your calendar.", [ok("contact_save")]), true);
+  assert.equal(claimsUnrelatedAction("The invoice was created for the customer.", [ok("contact_save")]), true);
+  assert.equal(claimsUnrelatedAction("The invoice was created for the customer.", [ok("invoice_draft")]), false);
+  // Two things changed in one sentence need evidence for each (Codex, PR 41).
+  assert.equal(claimsUnrelatedAction("I created the contact and the invoice.", [ok("invoice_draft")]), true);
+  assert.equal(claimsUnrelatedAction("I created the contact and the invoice.", [ok("contact_save"), ok("invoice_draft")]), false);
+  assert.equal(claimsUnrelatedAction("The contact and the invoice were created.", [ok("invoice_draft")]), true);
+  // The thing changed is checked as well as the place it went to; a leading phrase does not hide it (OpenCode review, PR 41).
+  assert.equal(claimsUnrelatedAction("I created the invoice in the CRM.", [ok("contact_save")]), true);
+  assert.equal(claimsUnrelatedAction("I created the invoice in the CRM.", [ok("contact_save"), ok("invoice_draft")]), false);
+  assert.equal(claimsUnrelatedAction("I added the contact and the invoice to the CRM.", [ok("contact_save")]), true);
+  assert.equal(claimsUnrelatedAction("After the payment, the invoice was created.", []), true);
+  assert.equal(claimsUnrelatedAction("After the payment, the invoice was created.", [ok("invoice_draft")]), false);
+  assert.equal(claimsUnrelatedAction("I updated the status of the invoice.", [ok("remember")]), true);
+  assert.equal(claimsUnrelatedAction("I updated the status of the invoice.", [ok("invoice_update")]), false);
+  assert.equal(claimsUnrelatedAction("I updated the details for the invoice.", [ok("remember")]), true);
+  assert.equal(claimsUnrelatedAction("I updated the details for the invoice.", [ok("invoice_update")]), false);
+  assert.equal(claimsUnrelatedAction("The details for the invoice were updated.", [ok("remember")]), true);
+  // An identifier after the noun is not a modifier (Codex, PR 41, third pass).
+  assert.equal(claimsUnrelatedAction("I created the invoice INV-123 in the CRM.", [ok("contact_save")]), true);
+  assert.equal(claimsUnrelatedAction("I created the invoice #42 in the CRM.", [ok("contact_save"), ok("invoice_draft")]), false);
+  assert.equal(claimsUnrelatedAction("I added the invoice review to your calendar.", [ok("google_calendar_add")]), false);
+  // A place named before a passive verb still counts (Codex, PR 41, second pass).
+  assert.equal(claimsUnrelatedAction("A new entry in your calendar was created.", [ok("remember")]), true);
+  assert.equal(claimsUnrelatedAction("A new entry in your calendar was created.", [ok("google_calendar_add")]), false);
+  assert.equal(claimsUnrelatedAction("In your CRM, the contact was created.", [ok("remember")]), true);
+  assert.equal(claimsUnrelatedAction("In your CRM, the contact was created.", [ok("contact_save")]), false);
 });

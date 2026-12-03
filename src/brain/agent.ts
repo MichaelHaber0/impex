@@ -136,6 +136,8 @@ export interface TaskOptions {
   initialPlan?: Plan;
   /** This task carries on the one at the end of the history: what that task changed counts as done here too. */
   continues?: boolean;
+  /** A continued task's own request (the first message of the task): the completion check reads it too, as "continue" or a carry-on note asks for nothing (Codex, PR 41). */
+  askedFor?: string;
   now?: () => number;
   fetch?: typeof globalThis.fetch;
 }
@@ -560,7 +562,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
   const explicitSourceReview = REVIEW_RESEARCH.test(objective);
   const needsCurrentSource = CURRENT_RELEASE.test(objective) && !LOCAL_VERSION.test(objective);
   const evidenceProblem = (text: string) => {
-    if ((!changed && CLAIMS_ACTION.test(text)) || missingActionEvidence(text, actionReceipts) || claimsUnrelatedAction(text, actionReceipts) || claimsAskedAction(objective, text, actionReceipts)) return ACTION_EVIDENCE;
+    if ((!changed && CLAIMS_ACTION.test(text)) || missingActionEvidence(text, actionReceipts) || claimsUnrelatedAction(text, actionReceipts) || [objective, ...(opts.askedFor && opts.askedFor !== objective ? [opts.askedFor] : [])].some((o) => claimsAskedAction(o, text, actionReceipts))) return ACTION_EVIDENCE;
     if (contradictsCalculator(text, record.steps)) return "The numerical answer disagrees with the calculator result.";
     if (clockWeekday) {
       const days = text.match(WEEKDAY)?.map((day) => day.toLowerCase()) ?? [];

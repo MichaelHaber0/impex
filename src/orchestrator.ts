@@ -395,7 +395,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(opts.preload || ultra || deep ? { preload: () => wanted } : {}),
           ...(h.images?.length ? { images: h.images } : {}),
           ...(carried ? { initialPlan: carried } : {}),
-          ...(continuing ? { continues: true } : {}),
+          ...(continuing ? { continues: true, askedFor: objective } : {}),
           ...(h.spoken || chit ? { fast: true } : {}),
           ...(h.signal ? { signal: h.signal } : {}),
           ...(h.onlyProvider ? { onlyProvider: h.onlyProvider } : {}),

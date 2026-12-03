@@ -84,7 +84,8 @@ const askedActions: Array<{ ask: RegExp; tool: RegExp }> = [
   { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:message|text|dm|whatsapp|sms|telegram)\b|\bsend\s+(?:\w+\s+){0,2}(?:a\s+)?(?:message|text|sms|whatsapp|dm)\b/i, tool: /(?:^|__|_)(?:send|reply|notify|message|post)(?:_|$)|email_send|telegram|whatsapp|sms/i },
   { ask: /\b(?:remind me|set (?:a |an )?(?:reminder|alarm)|schedule (?:a |an |the )?(?:task|reminder|job))\b/i, tool: /^schedule_task$|remind|alarm/i },
   { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:book|reserve)\b/i, tool: actionPatterns[3]!.tool },
-  { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:deploy|publish)\b/i, tool: actionPatterns[4]!.tool },
+  // Any tool whose name says deploy or publish counts (site_publish, cloudflare_pages_publish, an MCP deploy tool); an unpublish is the opposite action and does not.
+  { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:deploy|publish)\b/i, tool: /(?<!un)(?:deploy|publish)/i },
 ];
 
 /** True when the request asked for an action no successful tool did, and the answer reads as "it is done". */
@@ -110,12 +111,53 @@ const ACTIVE_CLAIM = new RegExp(`\\b(?:I|we)(?:['’]ve| have)?\\s+(?:(?:just|no
 // Work on files and code names things too ("I updated the payment page"): it counts for any noun.
 const FILE_WORK = /^(?:write|edit)_(?:code|file)$|^create_(?:tool|artifact)$|^workspace_|^data_|^code_/;
 
+// "of" is not here: "the status of the invoice" is a change to the invoice.
+const PREPOSITION = /\b(?:to|into|in|on|onto|for|with|from|about|at|under|by|via|during|after|before)\b/i;
+const DESTINATION = /\b(?:to|into|in|on|onto)\s+([^,;:]*)/gi;
+
+/** The kinds of record a claim is about: the head (last) record noun of each thing changed ("the contact and the invoice" is two), not any noun in the sentence. */
+function claimedKinds(sentence: string): Array<(typeof subjects)[number]> {
+  const active = ACTIVE_CLAIM.exec(sentence);
+  const passive = active ? undefined : PASSIVE_CLAIM.exec(sentence);
+  const hit = active ?? passive;
+  if (!hit) return [];
+  const after = sentence.slice(hit.index + hit[0].length);
+  // The thing changed: what comes after "I added" (up to its first preposition), or what comes before "was created"
+  // without a leading phrase of place or time ("After the payment, the invoice was created").
+  const cut = (text: string) => text.split(PREPOSITION)[0]!.trim() || text;
+  const before = sentence.slice(0, hit.index).replace(new RegExp(`^\\W*${PREPOSITION.source}[^,;:]*[,;:]\\s*`, "i"), "");
+  const thing = active ? cut(after) : cut(before);
+  // The last record noun of a piece of text, and whether it ends the text (the head noun, not a modifier).
+  const head = (text: string) => {
+    let best: { at: number; len: number; kind: (typeof subjects)[number] } | undefined;
+    for (const kind of subjects) for (const m of text.matchAll(new RegExp(kind.noun.source, "gi"))) if (!best || m.index > best.at) best = { at: m.index, len: m[0].length, kind };
+    // What follows the noun may be an identifier ("invoice INV-123", "invoice #42"): that does not make it a modifier.
+    return best && { kind: best.kind, final: !/[a-z]{2}/i.test(text.slice(best.at + best.len).replace(/\b[a-z]*-?\d[\w-]*\b|#\w+/gi, "")) };
+  };
+  // A calendar or the CRM named as the place ("I added Dana to the CRM"; "A new entry in your calendar was created";
+  // "In your CRM, the contact was created") is a record kind too, and a thing that is only a modifier of another
+  // word ("the invoice review" added to a calendar) is then not the record changed.
+  const places = [...sentence.matchAll(DESTINATION)].map((m) => m[1]!);
+  const named = places.find((place) => /\b(?:calendar|crm)\b/i.test(place));
+  const kinds: Array<(typeof subjects)[number]> = [];
+  // Things joined by "and" or a comma are changed one by one, and each needs its own evidence.
+  for (const piece of thing.split(/\band\b|&|,/i)) {
+    const h = head(piece);
+    if (h && (h.final || !named)) kinds.push(h.kind);
+  }
+  // A thing that names no record ("the details", "an entry", "Dana") is identified by what follows it: "the details
+  // for the invoice", "the status of the invoice", "Dana to the CRM".
+  const rest = active ? after : sentence.slice(0, hit.index);
+  const placeKind = head(named ?? (kinds.length ? places.join(" ") : rest))?.kind;
+  if (placeKind && (named || !kinds.length)) kinds.push(placeKind);
+  return [...new Set(kinds)];
+}
+
 export function claimsUnrelatedAction(answer: string, successfulSteps: readonly ActionReceipt[]): boolean {
   for (const sentence of answer.split(/(?<=[.!?])\s+|\n+/)) {
     if (!sentence.trim() || NOT_DONE_WORDS.test(sentence)) continue;
-    if (!ACTIVE_CLAIM.test(sentence) && !PASSIVE_CLAIM.test(sentence)) continue;
-    for (const { noun, tool } of subjects) {
-      if (noun.test(sentence) && !successfulSteps.some((s) => s.changes !== false && (tool.test(s.tool) || FILE_WORK.test(s.tool)))) return true;
+    for (const kind of claimedKinds(sentence)) {
+      if (!successfulSteps.some((s) => s.changes !== false && (kind.tool.test(s.tool) || FILE_WORK.test(s.tool)))) return true;
     }
   }
   return false;
