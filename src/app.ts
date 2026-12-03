@@ -117,7 +117,8 @@ import { createWebPush, type WebPush } from "./notify/webpush.ts";
 import { createPrompts, promptTool, type Prompts } from "./notify/prompts.ts";
 import { createLists, listTools, type ListStore } from "./memory/lists.ts";
 import { linuxFence, setFence, type Fence } from "./shell/fence.ts";
-import { hiddenInput } from "./shell/hidden.ts";
+import { hiddenInput, hiddenPath } from "./shell/hidden.ts";
+import { setOpenCheck } from "./shell/opened.ts";
 import { BRIDGE_PORT, OWN_CODE_REFUSAL, editsOwnCode, pcBridgeTool, serverShellTool } from "./bridge.ts";
 import { NOTIFY_TOOL, notifyTools } from "./notify/tools.ts";
 import { createVoice, type Voice } from "./voice/voice.ts";
@@ -683,6 +684,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     else { fence = tried; logger.info("fence_on", {}); }
   }
   setFence(fence);
+  // The in-process tools also check the file they actually opened, so a link swapped after the path check leads nowhere (E-11).
+  setOpenCheck(fence ? (real, write) => hiddenPath(real, folders, write) : undefined);
   const guard = fence ? (name: string, input: unknown, risk: Risk): string | undefined =>
     name === "pc_do" && currentTaskOrigin()?.unattended
       ? "Michael's PC is not fenced from his business rules, so only a task he started himself may be sent there."

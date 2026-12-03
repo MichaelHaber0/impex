@@ -2,7 +2,7 @@
 
 Open items from `docs/REVIEW-2026-12-02.md` that were deliberately not fixed in `release/2026-12-02`.
 
-## F-4 (Medium): trust.ts treats too many commands as local
+## F-4 (Medium): trust.ts treats too many commands as local — FIXED on branch claude/project-thread-6853ig (E-03, allow-list)
 `src/tools/builtin/trust.ts` decides what is third-party with a deny-list. Checked with `commandIsThirdParty`:
 `npm install`, `npx`, `pip install`, `docker pull`, `node -e "require('https').get(...)"`, `python fetch_news.py`, and
 `git log` or `cat README.md` in a repository cloned outside `workspace/repos` all count as local, so their output
