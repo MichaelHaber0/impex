@@ -1,6 +1,7 @@
 import readline from "node:readline";
 import { connectMcp, createApp, type App } from "../app.ts";
 import { ConfigError, loadConfig, type Config } from "../config/index.ts";
+import { explainLines } from "../setup/friendly.ts";
 import { ModelError, type ApprovalRequest } from "../orchestrator.ts";
 import { COMMANDS, USAGE, formatError, formatFooter, formatStep, formatWait, parseInput, planPrinter, processLine, runCommand, startupLine, type CliIO, type CliState } from "./commands.ts";
 
@@ -20,8 +21,7 @@ export async function main(argv: string[], deps: MainDeps): Promise<number> {
     config = loadConfig(deps.env);
   } catch (e) {
     if (!(e instanceof ConfigError)) throw e;
-    deps.err(e.message);
-    deps.err("Copy .env.example to .env and fill in at least one key.");
+    deps.err(explainLines(e));
     return 1;
   }
   const app = (deps.makeApp ?? ((c: Config) => createApp(c)))(config);

@@ -23,8 +23,9 @@ test("defaults applied", () => {
   assert.ok(c.groq.model.length > 0);
 });
 
-test("no keys -> ConfigError naming Groq", () => {
-  const e = errorOf(() => loadConfig({}));
+test("no keys: starts on the open endpoints; with those off -> ConfigError naming Groq", () => {
+  assert.equal(loadConfig({}).secrets.groqApiKey, undefined);
+  const e = errorOf(() => loadConfig({ IMPEX_KEYLESS: "off" }));
   assert.match(e.message, /GROQ_API_KEY/);
 });
 
@@ -76,7 +77,10 @@ test("config is frozen", () => {
 });
 
 test("a legacy Anthropic key no longer enables a provider", () => {
-  assert.throws(() => loadConfig({ ANTHROPIC_API_KEY: "sk-ant-legacy" }), /No model provider key set/);
+  assert.throws(() => loadConfig({ ANTHROPIC_API_KEY: "sk-ant-legacy", IMPEX_KEYLESS: "off" }), /No model provider key set/);
+  const c = loadConfig({ ANTHROPIC_API_KEY: "sk-ant-legacy" });
+  assert.equal(c.secrets.groqApiKey, undefined);
+  assert.deepEqual(c.freeProviders.map((p) => p.id), ["ovh", "llm7", "pollinations", "kilo"]); // only the open endpoints
 });
 
 test("task limits: defaults and validation", () => {
@@ -107,7 +111,8 @@ test("Telegram: token is a secret; chat ids parsed; bad ids rejected", () => {
   const c = loadConfig({ GROQ_API_KEY: "gsk_x", TELEGRAM_BOT_TOKEN: "123:abc", IMPEX_TELEGRAM_CHAT_IDS: "111, -100222" });
   assert.equal(c.secrets.telegramToken, "123:abc");
   assert.deepEqual(c.telegramChats, [111, -100222]);
-  assert.deepEqual(loadConfig({ GROQ_API_KEY: "gsk_x" }).telegramChats, [3473307461]);
+  assert.deepEqual(loadConfig({ GROQ_API_KEY: "gsk_x" }).telegramChats, []); // no one is allowed until the owner says who (ADR-0103)
+  assert.deepEqual(loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_TELEGRAM_CHAT_IDS: "111, 222" }).telegramChats, [111, 222]);
   assert.match(errorOf(() => loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_TELEGRAM_CHAT_IDS: "me" })).message, /IMPEX_TELEGRAM_CHAT_IDS/);
 });
 

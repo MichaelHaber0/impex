@@ -190,8 +190,12 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const DEFAULT_ORDER = ["gemini", "cerebras", "custom", "groq", "mistral", "openrouter", "nvidia", "ollama", "kilo", "ovh", "llm7", "pollinations"];
   const modelOrder = (clean(env.IMPEX_MODEL_ORDER) ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
   if (modelOrder.some((id) => !DEFAULT_ORDER.includes(id))) problems.push(`IMPEX_MODEL_ORDER: expected a comma-separated list of ${DEFAULT_ORDER.join(", ")}`);
-  if (!groqApiKey && (!clean(env.IMPEX_CUSTOM_BASE_URL) || isClaudeModel(clean(env.IMPEX_CUSTOM_MODEL) ?? "")) && freeProviders.every((p) => FREE_PROVIDERS.find((f) => f.id === p.id)?.keyless)) {
-    problems.push("No model provider key set: set GROQ_API_KEY or configure another model provider.");
+  const customConfigured = Boolean(clean(env.IMPEX_CUSTOM_BASE_URL)) && !isClaudeModel(clean(env.IMPEX_CUSTOM_MODEL) ?? "");
+  const keyedBrain = Boolean(groqApiKey) || customConfigured || freeProviders.some((p) => !FREE_PROVIDERS.find((f) => f.id === p.id)?.keyless);
+  // First run (ADR-0103): the open endpoints that need no key are enough to start with, so a new person gets a working
+  // window and is walked to a free key afterwards. Only with them switched off is a key truly required.
+  if (!keyedBrain && freeProviders.length === 0) {
+    problems.push("No model provider key set: IMPEX_KEYLESS is off, so set GROQ_API_KEY (free, console.groq.com) or another provider's key.");
   }
 
   function read<N extends FieldName>(name: N, fallback: z.infer<(typeof FIELDS)[N]["schema"]>) {
@@ -214,7 +218,8 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const mcpConfigFile = read("IMPEX_MCP_CONFIG", "./impex.mcp.json");
   const apiPort = read("IMPEX_API_PORT", 7700);
   const telegramToken = clean(env.TELEGRAM_BOT_TOKEN);
-  const chatIdsRaw = clean(env.IMPEX_TELEGRAM_CHAT_IDS) || "3473307461";
+  // Empty unless set (ADR-0103): a new install must not allow someone else's chat. Until set, the bot only tells each sender their own chat id.
+  const chatIdsRaw = clean(env.IMPEX_TELEGRAM_CHAT_IDS) ?? "";
   const telegramChats = chatIdsRaw ? chatIdsRaw.split(",").map((s) => s.trim()).filter(Boolean).map(Number) : [];
   if (telegramChats.some((n) => !Number.isSafeInteger(n))) problems.push("IMPEX_TELEGRAM_CHAT_IDS: expected comma-separated numeric chat ids");
   const apiToken = clean(env.IMPEX_API_TOKEN);
@@ -297,7 +302,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   }
 
   const warnings: string[] = [];
-  if (!groqApiKey) warnings.push("GROQ_API_KEY not set: Groq fallback is disabled.");
+  if (!keyedBrain) warnings.push("No free model key yet: IMPEX runs on open endpoints that need no sign-up. They are slower, can be busy, and your messages go to those services. A free key from Google (Gemini) takes two minutes: paste it on the Models page of the window.");
   if (Object.entries(env).some(([name, value]) => /^(?:IMPEX_)?WHATSAPP_/.test(name) && clean(value))) {
     warnings.push("The IMPEX WhatsApp integration has been retired. Its old settings are ignored.");
   }
