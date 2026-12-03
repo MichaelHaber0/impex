@@ -304,3 +304,15 @@ test("guessing from many places cannot lock the owner's own browser out of sign-
   // A made-up device cookie earns nothing.
   assert.equal((await post("/api/login", { email: "u@example.test", password: "right password!" }, `__Host-impex-device=${"y".repeat(43)}`, { "x-impex-client-ip": "192.0.2.79" })).status, 429);
 });
+
+test("a remembered device stays trusted for its whole time, even when it signed in just before a window's edge (review of #17)", () => {
+  const accounts = new Accounts(":memory:", randomBytes(32));
+  const ttl = 90 * 86_400_000, edge = 200 * ttl; // a multiple of the TTL: where a fixed window would roll over
+  accounts.remember("logindevice:e:d", edge - 1000 + ttl);
+  assert.equal(accounts.remembered("logindevice:e:d", edge + 1000), true, "seconds after the edge it is still known");
+  assert.equal(accounts.remembered("logindevice:e:d", edge - 1000 + ttl - 1), true);
+  assert.equal(accounts.remembered("logindevice:e:d", edge - 1000 + ttl), false, "and forgotten when its own time is up");
+  accounts.remember("logindevice:e:d", edge); // an older expiry never shortens it
+  assert.equal(accounts.remembered("logindevice:e:d", edge + 1000), true);
+  assert.equal(accounts.remembered("logindevice:e:other", edge), false);
+});

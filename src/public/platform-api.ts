@@ -122,7 +122,7 @@ export function platformApi(o: PlatformOptions) {
   const deviceKey = (email: string, device: string) => `logindevice:${accounts.blind(email)}:${accounts.blind(device)}`;
   const trustDevice = (req: IncomingMessage, email: string) => {
     const device = sessionToken(req, DEVICE_COOKIE) ?? opaque();
-    accounts.charge([{ key: deviceKey(email, device), window: DEVICE_TTL, units: 1 }], now());
+    accounts.remember(deviceKey(email, device), now() + DEVICE_TTL);
     return cookie(device, DEVICE_TTL / 1000, DEVICE_COOKIE);
   };
   const limit = (limits: { key: string; max: number; window: number }[], message: string) => {
@@ -271,7 +271,7 @@ export function platformApi(o: PlatformOptions) {
       // (a device cookie, OWASP's "device cookies") is not held by it, so that ceiling cannot lock the owner out.
       const mine = `loginfail:${accounts.blind(b.email)}:${accounts.blind(source)}`, all = `loginfail:${accounts.blind(b.email)}`;
       const device = sessionToken(req, DEVICE_COOKIE);
-      const known = Boolean(device) && accounts.used(deviceKey(b.email, device!), DEVICE_TTL, now()) > 0;
+      const known = Boolean(device) && accounts.remembered(deviceKey(b.email, device!), now());
       if (accounts.used(mine, 900_000, now()) >= 10 || (!known && accounts.used(all, 3_600_000, now()) >= 100)) throw new HttpError(429, "Too many wrong passwords. Wait 15 minutes and try again.");
       limit([{ key: `login:source:${accounts.blind(source)}`, max: 30, window: 900_000 }], "Too many sign-in attempts. Wait 15 minutes and try again.");
       const found = accounts.passwordFor(b.email);
