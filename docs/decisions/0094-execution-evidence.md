@@ -97,3 +97,25 @@ The smaller findings were fixed too:
 - Interfaces other threads can adopt: `classifyError`, `createBreaker`, `ToolResult.unknown`, `Tool.timeoutMs`,
   `taskEvidence`/`evidenceNote`, `OpenTask.inflight`. The universal-workspace thread adds `Tool.contained` to the
   same interface (ADR-0093); the two changes touch different lines.
+
+## Addendum 2026-12-03: citations are compared with fetched pages by address, not by spelling
+
+The check "the answer cites a URL without a successful source fetch" (`unsupportedCitations`, `src/brain/verifier.ts`)
+rejected answers whose page *was* fetched. Root causes, each reproduced first:
+
+- The source list held only the address a page finally *landed on*. `fetch_url` follows redirects (http to https,
+  `/notice` to `/notices/2026/`), so an answer citing the address the model asked for was called invented.
+  Now the asked-for address is a source too (`agent.ts`, where the step's `source` is recorded).
+- A task continued with "continue" started with an empty source list. Pages it read before are now taken from the
+  tool's own receipt line (`fetchedBefore`: the last `Source URL:` line of a successful `fetch_url` result).
+- The URL reader stopped at `)` and `]` and did not remove trailing `*`, `_`, `:`, `'` or `…`, so bold or
+  parenthesised addresses (`**https://…**`, Wikipedia `Function_(mathematics)`, `[https://a](https://a)`) were read
+  as different addresses. Each match is now tried in its plausible readings; a markdown link counts as two citations.
+- A trailing slash on a path made `/guide` and `/guide/` different. The comparison (`citationKey`) ignores the
+  fragment and a trailing path slash; scheme, host, port, path and query stay exact.
+
+Unchanged: an address that no fetch in the task retrieved is still refused (also inside markdown), and a search result
+alone is still not a source. Tests: `test/unit/verifier-citations.test.ts`, two cases in `test/unit/agent.test.ts`;
+`npm run eval:reliability` gains `a-redirected-page-can-be-cited-by-the-address-that-was-fetched` and
+`an-invented-citation-is-still-rejected` (33 scenarios). The egress proxy path was checked and is not a cause: it
+returns the same receipt, and `fetch_url` records its source after the proxy exactly as without one.

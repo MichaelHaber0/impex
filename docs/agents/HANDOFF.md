@@ -25,6 +25,16 @@ Format:
 - Not verified: a real mailbox send under a go-ahead; go-aheads are per computer (not synced).
 - Open: run tests on Node 24 (`/opt/node24/bin`): Node 22 cancels execution-evidence and notify tests.
 
+## 2026-12-03: Durable background goals, ADR-0104 (Claude Code, branch claude/project-thread-0d3git, PR pending)
+- Changed: `src/goals/store.ts` (`running`/`cutOff`/`interrupted`, `recoverRunning`, flushed save + `goals.json.bak`),
+  `src/goals/worker.ts` (carry-on as a continuation, crash-loop stop, 90-min watchdog, growing waits, passing vs lasting
+  faults, done needs evidence), `HandleOptions.resume` in `src/orchestrator.ts`, `runWithin` in `src/tools/registry.ts`
+  (a call ends when its task is stopped), `splitResumable` keeps goal sessions out of the restart report.
+- Verified: `npm run check` (Node 24, Linux): 1555 tests, 0 fail, 7 skipped; reliability 33/33. The three new
+  kill-and-resume scenarios (real child process killed inside a goal's tool) fail on `main`: 2 payments, a false
+  "done", 4 crashes in a loop. New unit tests: `test/unit/goals-durable.test.ts` (13).
+- Not verified: on the PC or the server (not deployed); a real out-of-memory kill (simulated with `process.exit`).
+- Open: deploy with the next combined deploy.
 ## 2026-12-03: Security audit follow-up: fence egress, Chrome without keys (Claude Code, branch claude/project-thread-9flxk2)
 - Changed: `IMPEX_FENCE_PROXY` (fence.ts, fence.py): shells and scripts leave only through the fence's own proxy or
   none; connectors and browsers keep IMPEX's (`egress: "service"`). Units `deploy/impex-egress-fence.*`,
@@ -139,3 +149,13 @@ Format:
 - Open: owner creates the Codex environment for `michaelhaber0/impex` with setup script `bash scripts/codex-setup.sh`.
 - State before this: everything up to ADR-0100 merged to `main` (PR #10); Saunders Business OS stays in dry
   run (nothing sent) until the owner says go live; public AI stays off until a provider's terms are reviewed.
+
+## 2026-12-03: Verifier no longer rejects fetched URLs (Claude Code, branch claude/project-thread-9n6aat)
+- Reported on the server: after `fetch_url` succeeded the answer was refused with "cites a URL without a successful
+  source fetch". Not the egress proxy. Four causes in `src/brain/verifier.ts` / `agent.ts` (see ADR-0094 addendum):
+  redirected pages were only known by their final address; continued tasks forgot earlier fetches; markdown and
+  punctuation around a URL (`**…**`, `_`, `:`, parentheses) changed the address read; a trailing slash differed.
+- Changed: `citationKey`, `fetchedBefore`, `unsupportedCitations` (verifier.ts); sources seeded and the asked-for
+  address added (agent.ts). Made-up citations are still refused (tests prove both directions).
+- Tests: `test/unit/verifier-citations.test.ts`, two in `agent.test.ts`; `eval:reliability` 33 of 33.
+- Not verified: against the live server (no deploy from this thread).
