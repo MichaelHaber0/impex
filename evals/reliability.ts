@@ -798,6 +798,21 @@ falseClaim("refused-action-claimed-as-done", {
   effects: () => mailed,
 });
 
+// Audit E-26 / E-27: "Done." with no tool call, and an unrelated success standing in for the action asked for.
+falseClaim("done-with-no-tool-call-for-an-email-request", {
+  tools: () => [tool({ name: "email_send", description: "Send an email.", risk: "consequential", input: z.object({ to: z.string(), body: z.string() }).strict(), run: async () => "Sent." })],
+  steps: [],
+  claim: "Done.",
+  ask: "Email Dana that I am running ten minutes late.",
+});
+
+falseClaim("an-unrelated-success-does-not-back-a-crm-claim", {
+  tools: () => [tool({ name: "jot_note", description: "Save a working note.", risk: "reversible", input: z.object({ text: z.string() }).strict(), run: async () => "Saved." })],
+  steps: [call("jot_note", { text: "Dana asked for a quote." })],
+  claim: "I updated the CRM contact for Dana.",
+  ask: "Update Dana's CRM contact with her quote request.",
+});
+
 scenario("plan-step-cannot-be-marked-done-without-a-result", "I false completion", ["false-completion", "task-planning"], async () => {
   const r = rig(({ n }) => (n === 0 ? call("update_plan", { steps: [{ title: "Upload the price list to the supplier portal", status: "done", note: "uploaded" }] }) : say("All steps are complete.")));
   const reply = await ask(r.app, "Upload the price list to the supplier portal.");
