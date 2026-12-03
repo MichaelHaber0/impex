@@ -76,7 +76,7 @@ Format:
 
 ## 2026-12-03: Independent audit: expected-red regressions and benchmarks (OpenCode, branch opencode-qa, PR #29)
 - Changed: `docs/audit/2026-12-02-independent-audit.md`; `test/regressions/` (14 tests: 10 red repros, 4 guards; README maps owners); `bench/benchmarks.ts`; scripts `test:regressions` and `bench`. No product code.
-- Verified: typecheck pass; test:regressions 14 tests, 4 pass, 10 fail, each failure the intended assertion; bench ran. Unit suite on 2928736: 1,615 tests, 1,609 pass, 1 fail (pre-existing Windows sealer, P2-1), 5 skipped with provider keys removed; with the shell's GROQ_API_KEY exported, 1,608 pass and 2 fail (E-28, test not isolated). All five evals pass separately (reliability 36/36, engineering 5/5, sales 0 networks, business 16 invariants over 14 days, playbooks 8/8).
+- Verified: typecheck pass; test:regressions 14 tests, 4 pass, 10 fail, each failure the intended assertion; bench ran. Unit suite on 4f946f5: 1,623 tests, 1,617 pass, 1 fail (pre-existing Windows sealer, P2-1), 5 skipped with provider keys removed; with the shell's GROQ_API_KEY exported on 2928736, 1,608/1,615 pass (E-28, test not isolated). All five evals pass separately (reliability 36/36, engineering 5/5, sales 0 networks, business 16 invariants over 14 days, playbooks 9/9).
 - Not verified: live providers, Gmail/Brevo, browser, Windows sealer (not re-run), deployment; P2-1 needs Windows CI.
 - Open: fixes for P0-1, P1-1..P1-5, P2-2..P2-4 (ISSUES E-18..E-27). Do not weaken, skip or retry the tests; either P1-5 resolution is fine if exactly one outreach engine runs. Add the repros to `evals/reliability.ts` when fixed. E-28 is test-only: clear provider keys in `first-run.test.ts`.
 
