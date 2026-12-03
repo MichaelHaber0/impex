@@ -334,4 +334,9 @@ test("a record noun elsewhere in the sentence does not demand that record's tool
   assert.equal(claimsUnrelatedAction("I created the contact and the invoice.", [ok("invoice_draft")]), true);
   assert.equal(claimsUnrelatedAction("I created the contact and the invoice.", [ok("contact_save"), ok("invoice_draft")]), false);
   assert.equal(claimsUnrelatedAction("The contact and the invoice were created.", [ok("invoice_draft")]), true);
+  // A place named before a passive verb still counts (Codex, PR 41, second pass).
+  assert.equal(claimsUnrelatedAction("A new entry in your calendar was created.", [ok("remember")]), true);
+  assert.equal(claimsUnrelatedAction("A new entry in your calendar was created.", [ok("google_calendar_add")]), false);
+  assert.equal(claimsUnrelatedAction("In your CRM, the contact was created.", [ok("remember")]), true);
+  assert.equal(claimsUnrelatedAction("In your CRM, the contact was created.", [ok("contact_save")]), false);
 });

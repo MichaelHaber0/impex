@@ -112,7 +112,7 @@ const ACTIVE_CLAIM = new RegExp(`\\b(?:I|we)(?:['’]ve| have)?\\s+(?:(?:just|no
 const FILE_WORK = /^(?:write|edit)_(?:code|file)$|^create_(?:tool|artifact)$|^workspace_|^data_|^code_/;
 
 const PREPOSITION = /\b(?:to|into|in|on|onto|for|with|from|about|at|under|by|of|via|during|after|before)\b/i;
-const DESTINATION = /\b(?:to|into|in|on|onto)\s+([^,;:]*)/i;
+const DESTINATION = /\b(?:to|into|in|on|onto)\s+([^,;:]*)/gi;
 
 /** The kinds of record a claim is about: the head (last) record noun of each thing changed ("the contact and the invoice" is two), not any noun in the sentence. */
 function claimedKinds(sentence: string): Array<(typeof subjects)[number]> {
@@ -130,8 +130,11 @@ function claimedKinds(sentence: string): Array<(typeof subjects)[number]> {
   };
   // "I added Dana to the CRM": the thing is a name, the record kind is where it went. A calendar or the CRM named as
   // the place decides ("the invoice review" added to a calendar is a calendar entry); other nouns after "to" do not.
-  const place = DESTINATION.exec(after)?.[1] ?? "";
-  if (/\b(?:calendar|crm)\b/i.test(place)) { const k = head(place); return k ? [k] : []; }
+  // The place may come before a passive verb too ("A new entry in your calendar was created", "In your CRM, the contact was created").
+  const places = [...sentence.matchAll(DESTINATION)].map((m) => m[1]!);
+  const named = places.find((place) => /\b(?:calendar|crm)\b/i.test(place));
+  if (named) { const k = head(named); return k ? [k] : []; }
+  const place = places.join(" ");
   // Things joined by "and" or a comma are changed one by one, and each needs its own evidence.
   const kinds = thing.split(/\band\b|&|,/i).map(head).filter((k): k is (typeof subjects)[number] => k !== undefined);
   if (kinds.length) return [...new Set(kinds)];
