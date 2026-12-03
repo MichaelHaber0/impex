@@ -5,7 +5,7 @@ Written 2026-11-16 in answer to `IMPEX_AUTONOMOUS_ENGINEERING_MISSION.md`. Short
 
 ## Architecture map
 - **Language and runtime:** TypeScript run directly by Node 24 (no build step), ESM, three runtime dependencies
-  (`@anthropic-ai/sdk`, `groq-sdk`, `zod`). Tests: `node:test` in `test/unit/` (about 580, offline).
+  (`@anthropic-ai/sdk`, `groq-sdk`, `zod`). Tests: `node:test` in `test/unit/` (offline; `npm run check` prints the current count).
 - **Entry points:** `src/cli/app.ts` (desktop window), `src/cli/agent.ts` (all interfaces; the Oracle service),
   `src/cli/serve.ts` (HTTP only), `src/cli/relaunch.ts` (the restart helper).
 - **Interfaces:** `src/http/` (local API and the chat website), `src/telegram/`, `src/whatsapp/`, `src/email/`, `src/cli/`.

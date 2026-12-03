@@ -16,6 +16,13 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-03: Small findings E-04, E-07, E-08 (E-13 rejected); PR 41 and 27 merged (Claude Code, branch claude/project-thread-uw6uhj)
+- Changed: `impex.mcp.json` / `impex.mcp.example.json` pin npx MCP packages (E-04); new `test/unit/tool-budget.test.ts`
+  (tools of the first real request <= 18,900 characters, measured 17,163 to 17,492; pinned npx versions); `docs/ENGINEERING.md` test
+  count (E-08). E-13 rejected after Codex's review: the host platform read in `seal.ts` is intended (comment added).
+- Verified: the pin test fails on the old configs; `npm run check` on Node 24 (result in the PR).
+- Open: server and PC deploy of main waits for the PC (the server is only reachable over SSH from it). Before the
+  deploy, each `.env` gets `IMPEX_TELEGRAM_CHAT_IDS` if it lacks one (the old code default), or Telegram goes quiet.
 ## 2026-12-03: npm works inside the fence (Claude Code, branch claude/project-thread-efrkbu, PR #27)
 - Found on the server: a plain `npm` in a fenced shell failed (~/.npm is shut). `src/shell/fence.py` now sets
   `npm_config_cache=/tmp/impex-npm-cache-<uid>` (only if that folder is the user's own and not group/other-writable)
