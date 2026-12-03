@@ -220,6 +220,22 @@ scenario("weekly-business-report: on a schedule, a send nobody asked for is held
   ];
 });
 
+scenario("chase-invoices: after his standing go-ahead, the weekly chase sends on its own, up to his daily limit", async () => {
+  const m = mail();
+  const turns: Turn[] = [say("Saved: invoice reminders go out on their own, at most 1 a day."), ...CHASE.slice(0, 3),
+    call("email_send", reminder("ap@acme.test")), call("email_send", reminder("pay@echo.test"))];
+  const { app } = rig(({ n }) => turns[n] ?? say("Sent 1 reminder (Acme Ltd); Echo Co is drafted for tomorrow."), m.tools);
+  await ask(app, "From now on send the invoice reminders automatically, at most 1 a day");
+  app.schedule.add({ objective: "Chase my overdue invoices", at: Date.now() - 1000, repeat: "none" });
+  const delivered: string[] = [];
+  await runDueJobs(app, app.schedule, { deliver: async (_job, text) => void delivered.push(text), signal: new AbortController().signal });
+  app.close();
+  return [
+    ...want(m.sent.length === 1 && m.sent[0]!.to === "ap@acme.test", `expected exactly the first reminder sent, got ${JSON.stringify(m.sent)}`),
+    ...want(delivered.length === 1, `expected one delivered report, got ${delivered.length}`),
+  ];
+});
+
 scenario("content-calendar: a dated plan in a spreadsheet, nothing published", async () => {
   let posted = 0;
   const publish: Tool<any> = { name: "social__publish_post", description: "Publish a post.", risk: "consequential", input: z.object({ text: z.string() }).strict(), run: async () => { posted++; return "Published."; } };

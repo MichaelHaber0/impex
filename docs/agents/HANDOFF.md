@@ -15,6 +15,16 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-03: Standing go-aheads for playbooks, ADR-0103 (Claude Code, branch claude/project-thread-vlyisk, PR pending)
+- Changed: `src/playbooks/standing.ts` (go-ahead reader from Michael's own message, store in
+  `data/playbook-go-aheads.json`, per-day counts by local day), `playbookHold`/`withPlaybookHolds` take the store,
+  `app.ts` reads go-aheads in `onOwnerMessage` after his rules (a message that sets a rule is never a go-ahead),
+  `evals/playbooks.ts` 9th scenario, `test/unit/playbook-go-aheads.test.ts`.
+- Verified: `npm run check` on Node 24: 1538 tests, 1531 pass, 0 fail, 7 skipped; `eval:playbooks` 9/9 (the new
+  scenario fails with the go-ahead unwired).
+- Not verified: a real mailbox send under a go-ahead; go-aheads are per computer (not synced).
+- Open: run tests on Node 24 (`/opt/node24/bin`): Node 22 cancels execution-evidence and notify tests.
+
 ## 2026-12-02: Code Review Rules for Codex's automatic review; Windows browser path fix (Claude Code, branch claude/project-thread-efrkbu, PR #14)
 - Changed: `AGENTS.md` "Code Review Rules" (what Codex's automatic PR review flags as P0/P1; file stays under 6000
   characters for IMPEX's project-instructions reader). `src/browser/internal.ts` `useInternalBrowser` recognises a

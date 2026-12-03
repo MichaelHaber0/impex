@@ -6,6 +6,7 @@
 import type { TaskOrigin } from "../brain/initiative.ts";
 import { actionsOf, type ActionCall, type DirectiveAction, type DirectiveGate, type Hold } from "../directives/store.ts";
 import { PLAYBOOKS, type Playbook } from "./library.ts";
+import type { GoAheadStore } from "./standing.ts";
 
 /** His words that ask for each kind of action. "Draft" without "send" asks for drafts; "don't send" asks for nothing. */
 const GO: Record<DirectiveAction, RegExp> = {
@@ -50,7 +51,7 @@ export function playbookInForce(words: string, earlier: ActionCall["earlier"] = 
 /** Michael's words for this task: what he wrote, or the request of a scheduled task or goal (made from his words). */
 export const wordsOf = (origin: TaskOrigin): string => (origin.unattended ? origin.objective ?? "" : origin.said.join("\n"));
 
-export function playbookHold(call: ActionCall, origin: TaskOrigin | undefined): Hold | undefined {
+export function playbookHold(call: ActionCall, origin: TaskOrigin | undefined, goAheads?: GoAheadStore): Hold | undefined {
   if (!origin || call.risk === "read_only") return undefined;
   const acts = actionsOf(call);
   if (!acts.size) return undefined;
@@ -59,7 +60,18 @@ export function playbookHold(call: ActionCall, origin: TaskOrigin | undefined): 
   if (!p) return undefined;
   const held = p.holds.filter((a) => acts.has(a) && !wordsAskFor(a, words));
   if (!held.length) return undefined;
+  // His standing go-ahead for this playbook lets these run (ADR-0103), within its daily limit; never a payment.
+  if (goAheads?.use(p.name, held)) return undefined;
   const what = [...new Set(held.map((a) => VERB[a]))].join(" and ");
+  const spent = goAheads?.spent(p.name, held);
+  if (spent) {
+    return {
+      rule: `playbook ${p.name}`,
+      text: `Held, not run: Michael's go-ahead ${spent.n} lets the ${p.name} playbook ${what} up to ${spent.perDay} times a day, and today's ` +
+        "are used. This is the expected result, not an error to work around: keep the rest as drafts (email_draft for email), do not retry, " +
+        "finish the job, and end your reply with one line saying how many are waiting for tomorrow or for his 'send them'.",
+    };
+  }
   return {
     rule: `playbook ${p.name}`,
     text: `Held, not run: the ${p.name} playbook prepares this but does not ${what} unless Michael's own words ask for it, and they did not. ` +
@@ -69,9 +81,9 @@ export function playbookHold(call: ActionCall, origin: TaskOrigin | undefined): 
 }
 
 /** The gate with the playbooks' holds added after everything it already checks. */
-export function withPlaybookHolds(gate: DirectiveGate, origin: () => TaskOrigin | undefined): DirectiveGate {
+export function withPlaybookHolds(gate: DirectiveGate, origin: () => TaskOrigin | undefined, goAheads?: GoAheadStore): DirectiveGate {
   return {
-    check: (call) => gate.check(call) ?? playbookHold(call, origin()),
+    check: (call) => gate.check(call) ?? playbookHold(call, origin(), goAheads),
     ...(gate.review ? { review: (call: ActionCall) => gate.review!(call) } : {}),
   };
 }
