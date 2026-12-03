@@ -71,17 +71,17 @@ CLAUDE.md "Status" is not backed by a test. Report as docs/audit/<date>-<area>-a
 ranked list of ISSUES.md rows. No application changes.
 ```
 
-## Fix the independent audit's regressions
+## Verify the independent audit's regressions
 ```
-Follow AGENTS.md (role: reliability engineer). The 2026-12-02 audit's repros are in test/regressions (branch
-opencode-qa, PR #29), one test per issue E-18..E-27 in docs/engineering/ISSUES.md; they are expected-red until fixed.
-1. Pick one issue, claim it in TASKS.md, and run npm run test:regressions. Confirm the failure is the intended
-   assertion, not a fixture error; if it is not, say so and stop.
-2. Independently reproduce it with your own input before fixing. Then fix the smallest root cause.
-3. The test must flip to green without any edit. Never weaken, skip, retry or delete it. If the intended behaviour
-   has to change, say why in the PR and update the test with the owner's agreement.
-4. Run npm run check and report exact counts. The Windows sealer failure (E-27) cannot appear on Ubuntu, so a green
-   run there does not close it. Branch codex/<topic>, draft PR, HANDOFF.md entry, update ISSUES.md and TASKS.md.
-   P1-5, P2-2 and P2-3 are design changes: stop after the failing test and describe the cause for Claude Code.
-   E-28 is test-only: `first-run.test.ts` must not inherit the caller's provider keys.
+Follow AGENTS.md (role: independent verifier). The 2026-12-02 audit's repros are in test/regressions (branch
+opencode-qa, PR #29), one test per issue E-25..E-34 in docs/engineering/ISSUES.md; they are expected-red until Claude fixes them.
+1. Run node --import ./test/temp-sandbox.ts --test "test/regressions/**/*.test.ts" and confirm each failure is the
+   intended assertion, not a fixture error. Report any test that fails for another reason, and any test that passes
+   while its issue is still open.
+2. Independently reproduce P0-1 (noReplay 503 runs twice), P1-1/P1-2 (false completion) and P2-2 (taint lost across
+   compaction) with your own inputs. Say plainly if you cannot.
+3. Do not fix product code, do not edit the tests, and never weaken, skip or retry one. Report findings with
+   file:line, input, expected vs actual; Claude implements the fix.
+4. Run npm run check and report exact counts. The Windows sealer failure (E-34) cannot appear on Ubuntu, so a green
+   run there does not close it. E-36 is test-only: `first-run.test.ts` must not inherit the caller's provider keys.
 ```

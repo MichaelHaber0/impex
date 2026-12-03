@@ -24,6 +24,10 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
   1 kernel-fence test that needs a non-root Linux user. None of the 6 Windows ones has run in CI or Codex (both Linux). Node 22 cancels
   many tests: use 24.
 - CI: `.github/workflows/check.yml` runs `npm run check` on every PR and push to `main` (ubuntu, Node 24). No Windows job.
+- Windows baseline (`main` 1feff80 on `opencode-qa`, 2026-12-03): 1,630 tests, **1,624 pass, 1 fail**, 5 skipped with
+  provider keys removed; the failure is the DPAPI sealer (`test/unit/vault-sync.test.ts:239`, E-34). A provider key
+  exported in the shell adds `test/unit/first-run.test.ts:73` (E-36). It has failed six full-suite runs and passed
+  alone; the five evaluations pass separately. `check` stops at the unit suite, so the local gate is red.
 
 ## What runs where (per project notes of 2026-12-03; confirm before relying on it)
 - Server (Oracle, 1 GB RAM, fence on, egress allowlist plus public web): `main` as of 20ca8bc, deployed 2026-12-03 00:03Z.

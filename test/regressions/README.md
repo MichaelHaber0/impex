@@ -2,14 +2,15 @@
 
 These tests reproduce defects from `docs/audit/2026-12-02-independent-audit.md`. Each asserts the **correct**
 behaviour. While the defect is open the test **fails on purpose**; that failure is the repro, not a broken test.
-Each finding is also an issue (E-18..E-27) in `docs/engineering/ISSUES.md`.
+Each finding is also an issue (E-25..E-34, plus E-36 for the test-isolation defect) in
+`docs/engineering/ISSUES.md`.
 
 They live outside `test/unit` so they are not part of the shared `npm run check` gate, which every other agent's
 pull request depends on. Run them yourself with:
 
 ```
-npm run test:regressions
-npm run bench            # performance report; --json for machine-readable output
+node --import ./test/temp-sandbox.ts --test "test/regressions/**/*.test.ts"
+node --import ./test/temp-sandbox.ts test/benchmarks/benchmarks.ts   # --json for machine-readable output
 ```
 
 Never make a red test green by loosening an assertion, skipping it, or moving it back. A test goes green only when
@@ -28,7 +29,7 @@ in the PR.
 | P1-5 two outreach engines run together | `business.test.ts` | **red** | Claude Code (composition) |
 | P2-2 taint lost when a continued task is compacted | `security.test.ts` "P2-2" | **red** | Claude Code (agent/compaction) |
 | P2-3 fixed payload over the smallest free ceiling | `performance.test.ts` "P2-3" | **red** | Claude Code (tool groups/schema) |
-| P2-4 temporary schedule failure loses the occurrence | `scheduler.test.ts` | **red** | Codex (small fix after this test) |
+| P2-4 temporary schedule failure loses the occurrence | `scheduler.test.ts` | **red** | Claude Code (scheduler) |
 | Guard: compaction keeps untrusted flags | `security.test.ts` guard | green | — |
 | Guard: one due job runs once in one process | `scheduler.test.ts` guard | green | — |
 | Guard: a step with no success since it opened is rejected | `plan-evidence.test.ts` second test | green | — |
@@ -37,8 +38,8 @@ in the PR.
 Counts on 2026-12-03: 14 tests, 4 pass, 10 fail. The ten failures are the findings above.
 
 Note: `npm run check` is already red on Windows for unrelated reasons — the pre-existing
-`test/unit/vault-sync.test.ts:239` sealer test (P2-1), and `test/unit/first-run.test.ts:73` when a provider key is
-exported in the shell (E-28). Neither is caused by this suite, which `check` does not run.
+`test/unit/vault-sync.test.ts:239` sealer test (E-34), and `test/unit/first-run.test.ts:73` when a provider key is
+exported in the shell (E-36). Neither is caused by this suite, which `check` does not run.
 
 ## Why each test is shaped this way
 
@@ -63,7 +64,7 @@ exported in the shell (E-28). Neither is caused by this suite, which `check` doe
 
 ## Benchmarks
 
-`npm run bench` measures, offline:
+`node --import ./test/temp-sandbox.ts test/benchmarks/benchmarks.ts` measures, offline:
 
 - fixed payload (system + tool schemas) for chit-chat, question, file read and schedule turns;
 - total tool-schema consumption and the ten largest schemas;
@@ -75,8 +76,9 @@ Numbers are machine-dependent; compare runs on the same machine. Record the befo
 
 ## When the fixes land
 
-1. Run `npm run test:regressions`; each fixed finding flips to green with no test edit.
+1. Run the command above; each fixed finding flips to green with no test edit.
 2. Add the reproduced cases to `evals/reliability.ts` (they are absent today), so `npm run check` covers them.
 3. Only when this suite is fully green should `test/regressions/**` be added to `npm test` (or a separate CI job),
    otherwise the shared gate goes red for everyone.
-4. A Windows job is still needed for P2-1 (`test/unit/vault-sync.test.ts`); it cannot fail on Ubuntu.
+4. A Windows job is still needed for E-34 (`test/unit/vault-sync.test.ts`); it cannot fail on Ubuntu. E-36 needs a
+   test-only fix (clear provider keys) by Claude Code.

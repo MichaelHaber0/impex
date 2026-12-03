@@ -1,7 +1,7 @@
 // Offline performance benchmarks for IMPEX. No network, no keys, no cost.
 //
-//   npm run bench            human-readable report
-//   npm run bench -- --json  machine-readable JSON on stdout (nothing else)
+//   node --import ./test/temp-sandbox.ts test/benchmarks/benchmarks.ts
+//   ... -- --json  machine-readable JSON on stdout (nothing else)
 //
 // What is measured, and why:
 // - Fixed payload: the system prompt plus the tool schemas sent with the FIRST request of a turn. That is what
@@ -16,9 +16,9 @@
 // The numbers are environment-dependent; compare runs on the same machine, not across machines.
 import { performance } from "node:perf_hooks";
 import os from "node:os";
-import { testApp } from "../test/unit/helpers.ts";
-import { FREE_PROVIDERS } from "../src/models/free-providers.ts";
-import type { FakeStep } from "../src/models/providers/fake.ts";
+import { testApp } from "../unit/helpers.ts";
+import { FREE_PROVIDERS } from "../../src/models/free-providers.ts";
+import type { FakeStep } from "../../src/models/providers/fake.ts";
 
 const json = process.argv.includes("--json");
 const CHARS_PER_TOKEN = 3.5; // the router's own default until it learns the provider's real ratio (src/models/limits.ts:258)
