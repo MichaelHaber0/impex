@@ -55,7 +55,7 @@ const policyFile = z.object({
 /**
  * The owner's reviewed provider file, parsed (the same format for the public service and the model broker). Without a
  * file every provider is "unreviewed" and nothing is eligible. Candidates are the catalog's free models plus any the
- * file lists; a listed model without a price is refused by the gate.
+ * file lists; a model the file lists replaces the catalog's entry, and one without a price is refused by the gate.
  */
 export function providerPolicies(raw?: unknown): { policies: ProviderPolicy[]; candidates: Candidate[] } {
   const builtIn: Candidate[] = CATALOG.filter(isFree).map((m) => ({
@@ -63,7 +63,10 @@ export function providerPolicies(raw?: unknown): { policies: ProviderPolicy[]; c
   }));
   if (raw === undefined) return { policies: [], candidates: builtIn };
   const parsed = policyFile.parse(raw);
-  return { policies: parsed.providers as ProviderPolicy[], candidates: [...builtIn, ...parsed.models as Candidate[]] };
+  // The owner's file wins over the catalog: a model it lists with a price (or none) is never also offered as the
+  // catalog's free entry, which callers would otherwise find first.
+  const listed = new Set(parsed.models.map((m) => `${m.provider}\u0000${m.model}`));
+  return { policies: parsed.providers as ProviderPolicy[], candidates: [...builtIn.filter((c) => !listed.has(`${c.provider}\u0000${c.model}`)), ...parsed.models as Candidate[]] };
 }
 
 /** How hard a request looks, from the text alone (no model call). */

@@ -12,7 +12,7 @@ import { modelBroker, ModelPool, modelTransports } from "../../src/billing/model
 import { ProviderFailure } from "../../src/models/errors.ts";
 import type { AdapterRequest, AdapterResult } from "../../src/models/types.ts";
 import { Accounts } from "../../src/public/accounts.ts";
-import type { Candidate, ProviderPolicy } from "../../src/public/model-gate.ts";
+import { ModelGate, providerPolicies, type Candidate, type ProviderPolicy } from "../../src/public/model-gate.ts";
 import { hashPasswordSync } from "../../src/public/passwords.ts";
 import { createPlatform } from "../../src/public/platform.ts";
 
@@ -178,4 +178,48 @@ test("when the broker's own file has not reviewed the provider, nothing reaches 
   const r = await turn("hello");
   assert.equal(seen.length, 0);
   assert.match(r.reply, /couldn't produce an answer/i);
+});
+
+test("the owner's emergency stop holds past midnight UTC and covers providers keyed later", async () => {
+  const { broker, pool, calls, tick } = setup();
+  assert.equal((await broker.complete(ask())).status, 200);
+  broker.stopAll();
+  for (const wait of [0, DAY, 7 * DAY]) {
+    tick(wait);
+    const r = await broker.complete(ask());
+    assert.equal(r.status, 503, `after ${wait} ms`);
+    assert.equal("error" in r.body && r.body.error, "stopped");
+  }
+  assert.equal(calls.length, 1, "nothing reached a provider after the stop");
+  // A provider whose key is added after the stop is stopped too ("*").
+  assert.equal(pool.take("p9", 1, { requestsPerDay: 100, tokensPerDay: 1000 }, T0 + 9 * DAY), "stopped");
+});
+
+test("a model the owner's provider file prices is never also offered as the catalog's free entry", () => {
+  const raw = {
+    providers: [{ provider: "groq", endUsers: "allowed", trainsOnPrompts: false, pool: { requestsPerDay: 10, tokensPerDay: 1000 } }],
+    models: [{ provider: "groq", model: "openai/gpt-oss-120b", price: { input: 0.15, output: 0.6 }, tier: "strong", context: 128_000, tools: true }],
+  };
+  const { candidates, policies } = providerPolicies(raw);
+  const matches = candidates.filter((c) => c.provider === "groq" && c.model === "openai/gpt-oss-120b");
+  assert.equal(matches.length, 1);
+  assert.equal(ModelGate.refusal(matches[0]!, policies[0], false), "not free");
+  assert.ok(candidates.some((c) => c.provider === "groq" && c.model !== "openai/gpt-oss-120b"), "other catalog models stay");
+});
+
+test("the broker refuses a catalog-free model the owner's file marks as paid", async () => {
+  const raw = {
+    providers: [{ provider: "groq", endUsers: "allowed", trainsOnPrompts: false, pool: { requestsPerDay: 10, tokensPerDay: 100_000 } }],
+    models: [{ provider: "groq", model: "openai/gpt-oss-120b", price: { input: 0.15, output: 0.6 }, tier: "strong", context: 128_000, tools: true }],
+  };
+  const calls: AdapterRequest[] = [];
+  const broker = modelBroker({
+    policies: () => providerPolicies(raw),
+    transports: new Map([["groq", { complete: async (req: AdapterRequest) => { calls.push(req); return ok(); } }]]),
+    pool: new ModelPool(new DatabaseSync(":memory:")), now: () => T0,
+  });
+  const r = await broker.complete(ask({ provider: "groq", model: "openai/gpt-oss-120b" }));
+  assert.equal(r.status, 403);
+  assert.equal("reason" in r.body && r.body.reason, "not free");
+  assert.equal(calls.length, 0);
 });

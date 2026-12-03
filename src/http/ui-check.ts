@@ -77,7 +77,7 @@ export async function checkUi(base: string, token: string, o: { chrome?: string;
   if (!exe) return { ok: false, problems: [], checked: [], skipped: "No Chrome or Edge on this computer to check the app with." };
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "impex-ui-check-"));
   const plan = fencedPlan(exe, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check",
-    "--disable-extensions", "--disable-gpu", `--window-size=${o.width ?? 1280},${o.height ?? 860}`, "about:blank"]);
+    "--disable-extensions", "--disable-gpu", `--window-size=${o.width ?? 1280},${o.height ?? 860}`, "about:blank"], { write: [profile] }); // Chrome's profile lock is a link
   const child = spawn(plan.file, plan.args, { stdio: "ignore", windowsHide: true });
   const problems: string[] = [];
   const checked: string[] = [];

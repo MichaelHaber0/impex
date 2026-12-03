@@ -67,6 +67,8 @@ export class PlatformChat {
       const t = this.store.tenant(account);
       const history = t.messages(conversation, { limit: 12 }); // throws nothing for a foreign id: it is simply empty
       if (!t.conversation(conversation)) return { reply: "Conversation not found.", limited: "not-found" };
+      if (o.private) t.markPrivate(); // before the message is stored: it must never reach a provider that keeps prompts
+      const privateRequest = Boolean(o.private) || t.isPrivate();
       t.addMessage(conversation, "user", text);
       const r = t.recall(text);
       const context = [
@@ -88,7 +90,7 @@ export class PlatformChat {
         if (cancelled()) return { reply: "Cancelled.", limited: "cancelled" };
         // Re-estimated every round (tool results grow the request) and the reply's maximum is reserved too.
         const estTokens = Math.ceil((SYSTEM.length + messages.reduce((n, m) => n + m.text.length, 0)) / 3.5) + 300 + MAX_OUT;
-        const choice = this.gate.choose({ account, text, estTokens, needsTools: true, private: Boolean(o.private) });
+        const choice = this.gate.choose({ account, text, estTokens, needsTools: true, private: privateRequest });
         if (!choice.ok) {
           t.addMessage(conversation, "assistant", choice.message);
           return { reply: choice.message, limited: choice.reason };

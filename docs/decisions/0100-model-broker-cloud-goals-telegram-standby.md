@@ -23,7 +23,7 @@ call again on its own:
   have room for the request's reserved tokens; the reservation is corrected to what the provider reported, and a failed
   call keeps it;
 - a provider that answers with a billing complaint (402, out of credit) is stopped until the next UTC day; the owner's
-  `/v1/stop/all` stops every model provider too;
+  `/v1/stop/all` stops every model provider too, until the owner lifts it (a durable stop since the 2026-12-02 security audit, `docs/audit/2026-12-02-security-audit-new-surfaces.md`);
 - at most 4 calls in flight per provider; output at most 2,048 tokens; the request shape is strict (no images, no
   provider-native content, no URL, key or price from the caller).
 
