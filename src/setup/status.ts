@@ -118,7 +118,12 @@ export function buildStatus(i: StatusInput): StatusReport {
     ...(i.config.secrets.apiToken ? {} : { fix: { text: "Run once in the IMPEX folder.", command: "npm run setup" } }) });
 
   const phone = i.channels.filter((c) => c !== "desktop" && c !== "inbox");
-  items.push(phone.length
+  const telegramLocked = Boolean(i.config.secrets.telegramToken) && i.config.telegramChats.length === 0;
+  items.push(telegramLocked
+    ? { id: "reach", group: "Reaching you", title: "Telegram is connected, but nobody is allowed to talk to it yet", state: "missing", optional: false,
+      detail: "IMPEX no longer assumes whose phone it is. Until you say, the bot only tells each sender their own chat id and does nothing else.",
+      fix: { text: "Send your bot any message: it replies with your chat id. Then add the line IMPEX_TELEGRAM_CHAT_IDS=<that number> to the file called .env and restart IMPEX." } }
+    : phone.length
     ? { id: "reach", group: "Reaching you", title: `IMPEX can message you on: ${phone.join(", ")}`, state: (probes.get("telegram")?.level === "ok" || probes.get("sms")?.level === "ok") ? "verified" : probes.get("telegram")?.level === "fail" ? "broken" : "assumed", optional: true, detail: probes.get("telegram")?.level === "fail" ? "Telegram refused the bot token: make a new one with @BotFather." : "When it finishes something while the window is closed, it tells you there." }
     : { id: "reach", group: "Reaching you", title: "IMPEX cannot message your phone yet", state: "off", optional: true, detail: "Its own messages reach the chat window and, on Windows, a desktop notification. Fine to skip.", fix: { text: "Telegram is the quickest way to add the phone: make a bot with @BotFather (a minute), then tell IMPEX in the chat \"set up Telegram\".", url: "https://t.me/BotFather" } });
   items.push(i.gmail

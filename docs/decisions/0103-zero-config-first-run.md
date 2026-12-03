@@ -48,11 +48,17 @@ must be told only what they need, when they need it.
 6. **One step on Windows:** `start-impex.cmd` (CRLF via `.gitattributes`) checks Node 24+, offers to install it with
    winget, runs `npm install` the first time, `npm run setup`, then `npm run app`. It asks nothing.
 
+## Telegram allow-list (migration, owner action before deploy)
+
+`IMPEX_TELEGRAM_CHAT_IDS` used to default, in code, to the owner's own chat id: a stranger's id on every other user's
+allow-list. It now defaults to empty. With a bot token and no ids the bot already answers each sender only with their
+chat id (`boot.ts`), and the status page shows "Telegram is connected, but nobody is allowed to talk to it yet" with the
+two steps. **Before deploying to the owner's PC or server, check that their `.env` sets `IMPEX_TELEGRAM_CHAT_IDS`
+explicitly; if it relied on the old default, add the line first (needs the owner's approval; this PR does not edit any
+`.env`).** If forgotten, Telegram goes quiet and the owner can recover by messaging the bot: it replies with the id.
+
 ## Not decided here / left alone
 
-- `IMPEX_TELEGRAM_CHAT_IDS` still defaults to the owner's chat id in `src/config/index.ts`. For anyone else that is a
-  stranger's id on their allow-list; it should default to empty, but the owner's own `.env` may rely on it, so it is
-  flagged in the PR, not changed.
 - Model routing, playbooks, the fence and goal persistence are other threads'.
 
 ## Verified / not verified

@@ -89,6 +89,16 @@ test("the report holds names and words only: no key, token or address", () => {
   for (const s of ["gsk_SECRET", "TOKEN_", "BOTSECRET", "ntfy-topic-secret", "99"]) assert.equal(text.includes(s), false, s);
 });
 
+test("a Telegram bot with nobody allowed is a gap with a plain next step, and names no chat id", () => {
+  const r = buildStatus(base({ config: loadConfig({ IMPEX_API_TOKEN: "t".repeat(32), GROQ_API_KEY: "gsk_x", TELEGRAM_BOT_TOKEN: "123:BOTSECRET", IMPEX_DATA_DIR: "/tmp/x" }), models: [{ provider: "groq", model: "m1", state: "ready", calls: 1 }] }));
+  assert.equal(item(r, "reach").state, "missing");
+  assert.match(item(r, "reach").title, /nobody is allowed/);
+  assert.match(r.next?.text ?? "", /IMPEX_TELEGRAM_CHAT_IDS/);
+  assert.equal(JSON.stringify(r).includes("BOTSECRET"), false);
+  const ok = buildStatus(base({ config: loadConfig({ IMPEX_API_TOKEN: "t".repeat(32), GROQ_API_KEY: "gsk_x", TELEGRAM_BOT_TOKEN: "123:B", IMPEX_TELEGRAM_CHAT_IDS: "5", IMPEX_DATA_DIR: "/tmp/x" }), channels: ["telegram"] }));
+  assert.notEqual(item(ok, "reach").state, "missing");
+});
+
 test("the live app: GET is free, POST runs the checks once, and the page needs the token", async (t) => {
   resetStatusCache();
   const { app } = testApp({});

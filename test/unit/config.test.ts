@@ -111,7 +111,8 @@ test("Telegram: token is a secret; chat ids parsed; bad ids rejected", () => {
   const c = loadConfig({ GROQ_API_KEY: "gsk_x", TELEGRAM_BOT_TOKEN: "123:abc", IMPEX_TELEGRAM_CHAT_IDS: "111, -100222" });
   assert.equal(c.secrets.telegramToken, "123:abc");
   assert.deepEqual(c.telegramChats, [111, -100222]);
-  assert.deepEqual(loadConfig({ GROQ_API_KEY: "gsk_x" }).telegramChats, [3473307461]);
+  assert.deepEqual(loadConfig({ GROQ_API_KEY: "gsk_x" }).telegramChats, []); // no one is allowed until the owner says who (ADR-0103)
+  assert.deepEqual(loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_TELEGRAM_CHAT_IDS: "111, 222" }).telegramChats, [111, 222]);
   assert.match(errorOf(() => loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_TELEGRAM_CHAT_IDS: "me" })).message, /IMPEX_TELEGRAM_CHAT_IDS/);
 });
 

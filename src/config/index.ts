@@ -218,7 +218,8 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const mcpConfigFile = read("IMPEX_MCP_CONFIG", "./impex.mcp.json");
   const apiPort = read("IMPEX_API_PORT", 7700);
   const telegramToken = clean(env.TELEGRAM_BOT_TOKEN);
-  const chatIdsRaw = clean(env.IMPEX_TELEGRAM_CHAT_IDS) || "3473307461";
+  // Empty unless set (ADR-0103): a new install must not allow someone else's chat. Until set, the bot only tells each sender their own chat id.
+  const chatIdsRaw = clean(env.IMPEX_TELEGRAM_CHAT_IDS) ?? "";
   const telegramChats = chatIdsRaw ? chatIdsRaw.split(",").map((s) => s.trim()).filter(Boolean).map(Number) : [];
   if (telegramChats.some((n) => !Number.isSafeInteger(n))) problems.push("IMPEX_TELEGRAM_CHAT_IDS: expected comma-separated numeric chat ids");
   const apiToken = clean(env.IMPEX_API_TOKEN);
