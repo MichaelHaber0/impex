@@ -16,6 +16,10 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-03: Codex review of PR 37: three fixes (Claude Code, branch claude/project-thread-eumy01, PR see below)
+- Codex found 3 real defects in the E-26..E-34 fixes; all reproduced by test before fixing. (1) P1: a retried one-off started a fresh conversation, so a non-email `noReplay` action (payment, post) could run twice; the retry now continues the first try's session (`Job.sessionId`, `resume: true`). My earlier claim that the sent ledger covered this was wrong (email only). (2) Publish/deploy requests were only backed by `site_publish`; any tool named `publish`/`deploy` now counts (Cloudflare Pages). (3) `claimsUnrelatedAction` keyed on any record noun in a sentence; it now judges the record the sentence says was changed.
+- Checked: `npm run check` green on Node 24 (new tests in `audit-e26-e34.test.ts`; the retry test fails without the runner change). E-34 on Windows still unverified (PC off).
+
 ## 2026-12-03: Fixed the flaky sign-in limit test at its root (Claude Code, branch claude/project-thread-9smnjt, PR see ISSUES E-36)
 - Changed: `src/public/accounts.ts` (sliding buckets live one window longer; `charge` takes `sliding`), `src/public/platform-api.ts` (wrong-password counters
   are sliding), `src/public/server.ts` (`now` option, one clock for clean-up and everything else), tests in `public-platform-api.test.ts` (2 new, daily-allowance test

@@ -84,7 +84,8 @@ const askedActions: Array<{ ask: RegExp; tool: RegExp }> = [
   { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:message|text|dm|whatsapp|sms|telegram)\b|\bsend\s+(?:\w+\s+){0,2}(?:a\s+)?(?:message|text|sms|whatsapp|dm)\b/i, tool: /(?:^|__|_)(?:send|reply|notify|message|post)(?:_|$)|email_send|telegram|whatsapp|sms/i },
   { ask: /\b(?:remind me|set (?:a |an )?(?:reminder|alarm)|schedule (?:a |an |the )?(?:task|reminder|job))\b/i, tool: /^schedule_task$|remind|alarm/i },
   { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:book|reserve)\b/i, tool: actionPatterns[3]!.tool },
-  { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:deploy|publish)\b/i, tool: actionPatterns[4]!.tool },
+  // Any tool whose name says deploy or publish counts (site_publish, cloudflare_pages_publish, an MCP deploy tool).
+  { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:deploy|publish)\b/i, tool: /deploy|publish/i },
 ];
 
 /** True when the request asked for an action no successful tool did, and the answer reads as "it is done". */
@@ -110,13 +111,34 @@ const ACTIVE_CLAIM = new RegExp(`\\b(?:I|we)(?:['’]ve| have)?\\s+(?:(?:just|no
 // Work on files and code names things too ("I updated the payment page"): it counts for any noun.
 const FILE_WORK = /^(?:write|edit)_(?:code|file)$|^create_(?:tool|artifact)$|^workspace_|^data_|^code_/;
 
+const PREPOSITION = /\b(?:to|into|in|on|onto|for|with|from|about|at|under|by|of|via|during|after|before)\b/i;
+const DESTINATION = /\b(?:to|into|in|on|onto)\s+([^,;:]*)/i;
+
+/** The kind of record a claim is about: the head (last) record noun of the thing changed, not any noun in the sentence. */
+function claimedKind(sentence: string): (typeof subjects)[number] | undefined {
+  const active = ACTIVE_CLAIM.exec(sentence);
+  const passive = active ? undefined : PASSIVE_CLAIM.exec(sentence);
+  const hit = active ?? passive;
+  if (!hit) return undefined;
+  const after = sentence.slice(hit.index + hit[0].length);
+  // The thing changed: what comes after "I added" (up to its first preposition), or what comes before "was created".
+  const thing = active ? after.split(PREPOSITION)[0]! : sentence.slice(0, hit.index).split(PREPOSITION)[0]!;
+  const head = (text: string) => {
+    let best: { at: number; kind: (typeof subjects)[number] } | undefined;
+    for (const kind of subjects) for (const m of text.matchAll(new RegExp(kind.noun.source, "gi"))) if (!best || m.index > best.at) best = { at: m.index, kind };
+    return best?.kind;
+  };
+  // "I added Dana to the CRM": the thing is a name, the record kind is where it went. A calendar or the CRM named as
+  // the place decides ("the invoice review" added to a calendar is a calendar entry); other nouns after "to" do not.
+  const place = DESTINATION.exec(after)?.[1] ?? "";
+  return /\b(?:calendar|crm)\b/i.test(place) ? head(place) : head(thing) ?? head(place);
+}
+
 export function claimsUnrelatedAction(answer: string, successfulSteps: readonly ActionReceipt[]): boolean {
   for (const sentence of answer.split(/(?<=[.!?])\s+|\n+/)) {
     if (!sentence.trim() || NOT_DONE_WORDS.test(sentence)) continue;
-    if (!ACTIVE_CLAIM.test(sentence) && !PASSIVE_CLAIM.test(sentence)) continue;
-    for (const { noun, tool } of subjects) {
-      if (noun.test(sentence) && !successfulSteps.some((s) => s.changes !== false && (tool.test(s.tool) || FILE_WORK.test(s.tool)))) return true;
-    }
+    const kind = claimedKind(sentence);
+    if (kind && !successfulSteps.some((s) => s.changes !== false && (kind.tool.test(s.tool) || FILE_WORK.test(s.tool)))) return true;
   }
   return false;
 }

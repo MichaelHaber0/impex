@@ -33,6 +33,8 @@ export interface Job {
   triggerState?: TriggerState;
   /** How many times a one-off job has been started (E-33): a temporary failure keeps it for a later try. */
   attempts?: number;
+  /** The conversation of a one-off's first try: a retry carries it on, so what it did is not done twice. */
+  sessionId?: string;
 }
 
 /**
@@ -65,7 +67,7 @@ export interface Schedule {
   complete(id: string): void;
   /** A one-off job about to run: count the try and move it `delayMs` on, so it is still here if the run fails or is cut
    * off, and `complete` (success or a final failure) removes it. Returns the number of tries so far. */
-  defer(id: string, delayMs: number): number;
+  defer(id: string, delayMs: number, sessionId?: string): number;
   cancel(id: string): boolean;
   /** Keep what a run reported, for the job's next run. A job that no longer exists is ignored. */
   setResult(id: string, text: string): void;
@@ -160,11 +162,12 @@ export function createSchedule(file: string, now: () => number = Date.now, warn?
       else job.nextRunAt = new Date(next).toISOString();
       save();
     },
-    defer(id, delayMs) {
+    defer(id, delayMs, sessionId) {
       load();
       const job = jobs.find((j) => j.id === id);
       if (!job) return 0;
       job.attempts = (job.attempts ?? 0) + 1;
+      if (sessionId) job.sessionId = sessionId;
       job.nextRunAt = new Date(now() + delayMs).toISOString();
       save();
       return job.attempts;

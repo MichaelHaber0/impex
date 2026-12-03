@@ -20,6 +20,8 @@ import { runSealer, type SealSpawn } from "../../src/secrets/seal.ts";
 import { isTemporaryFailure, ModelError } from "../../src/models/errors.ts";
 import type { ChatMessage } from "../../src/models/types.ts";
 import { testApp } from "./helpers.ts";
+import type { Tool } from "../../src/tools/registry.ts";
+import type { FakeStep } from "../../src/models/providers/fake.ts";
 
 const ok = (tool: string, input: unknown = {}, changes = true): ActionReceipt => ({ tool, input, changes });
 
@@ -272,4 +274,58 @@ test("E-34: two timeouts fail, and a refusal by Windows is never retried", () =>
   calls = 0;
   assert.throws(() => runSealer("Unprotect", Buffer.from("junk"), () => { calls++; return { status: 1, stdout: "" }; }), /could not open/);
   assert.equal(calls, 1);
+});
+
+// Codex review of PR #37 ------------------------------------------------------------------------------------------
+test("a retried one-off carries on its first try's conversation: an action that ran is not run again", async () => {
+  let clock = T0;
+  let sent = 0;
+  const pay: Tool<{ to: string; amount: number }> = {
+    name: "send_money", description: "Send money to a payee.", risk: "consequential", noReplay: true,
+    input: z.object({ to: z.string(), amount: z.number() }),
+    run: async () => { sent += 1; return "Sent."; },
+  };
+  const call = (id: string): FakeStep => ({ reply: "", stopReason: "tool_use", toolCalls: [{ id, name: "send_money", input: { to: "ACME", amount: 250 } }] });
+  const s = createSchedule(file(), () => clock);
+  s.add({ objective: "Pay ACME $250 and tell me when it is done", at: T0 - 1000, repeat: "none" });
+  const delivered: string[] = [];
+  const opts = { deliver: async (_j: unknown, text: string) => { delivered.push(text); }, signal: new AbortController().signal } as never;
+
+  // First try: the payment goes out, then every model fails temporarily.
+  const shared = fs.mkdtempSync(path.join(os.tmpdir(), "impex-retry-"));
+  const first = testApp({ gemini: [call("m1"), { fail: { status: 503 } }], groq: [{ fail: { status: 503 } }] }, { IMPEX_AUTONOMY: "full", IMPEX_DATA_DIR: shared }, { extraTools: [pay] });
+  await runDueJobs(first.app, s, opts);
+  first.app.close();
+  assert.equal(sent, 1);
+  assert.equal(s.list().length, 1, "kept for a retry");
+  assert.ok(s.list()[0]!.sessionId, "the first try's conversation is remembered");
+
+  // The retry: the model asks for the same payment again; the replay guard sees the first try and refuses it.
+  clock += 3 * 60_000;
+  const second = testApp({ gemini: [call("m2"), { reply: "The payment to ACME went out." }] }, { IMPEX_AUTONOMY: "full", IMPEX_DATA_DIR: shared }, { extraTools: [pay] });
+  await runDueJobs(second.app, s, opts);
+  second.app.close();
+  assert.equal(sent, 1, "the payment ran once, not twice");
+  assert.equal(s.list().length, 0);
+  assert.equal(delivered.length, 1);
+});
+
+test("a Cloudflare or other publish tool backs 'Done.' to a request to publish a site", () => {
+  assert.equal(claimsAskedAction("Publish the site to Cloudflare Pages", "Done.", [ok("cloudflare_pages_publish", { name: "x", folder: "site" })]), false);
+  assert.equal(claimsAskedAction("Publish my site", "Done.", [ok("site_publish")]), false);
+  assert.equal(claimsAskedAction("Publish my site", "Done.", [ok("web_search", {}, false)]), true);
+  assert.equal(claimsAskedAction("Deploy it", "Deployed.", []), true);
+});
+
+test("a record noun elsewhere in the sentence does not demand that record's tool", () => {
+  const cal = [ok("google_calendar_add")];
+  assert.equal(claimsUnrelatedAction("I added a meeting with the customer to your calendar.", cal), false);
+  assert.equal(claimsUnrelatedAction("I added the invoice review to your calendar.", cal), false);
+  assert.equal(claimsUnrelatedAction("The payment reminder event was created.", cal), false);
+  // It still checks the thing that was changed.
+  assert.equal(claimsUnrelatedAction("I added Dana to the CRM.", [ok("remember")]), true);
+  assert.equal(claimsUnrelatedAction("I added Dana to the CRM.", [ok("contact_save")]), false);
+  assert.equal(claimsUnrelatedAction("I added a meeting with the customer to your calendar.", [ok("contact_save")]), true);
+  assert.equal(claimsUnrelatedAction("The invoice was created for the customer.", [ok("contact_save")]), true);
+  assert.equal(claimsUnrelatedAction("The invoice was created for the customer.", [ok("invoice_draft")]), false);
 });
