@@ -151,6 +151,18 @@ test("a duplicate of finished work is refused instead of being done twice", asyn
   assert.equal(s.claude.calls.length, 1);
 });
 
+test("a directive whose title names a queue item continues that item instead of queueing a second copy (found live)", async () => {
+  const s = setup({ gpt: [decision({ title: "T-001 · E-43 · Close the remaining trial-model routing paths" })], claude: [result], codex: [audit] });
+  const q = s.store.loadQueue();
+  s.store.saveQueue(addItem(q, { title: "E-43: keep trial models out of production routing", owner: "claude", source: "owner", impact: 4, urgency: 4, value: 4, effort: 2, needsOwner: false, dependsOn: [], acceptance: "tests pass" }, "owner", "2026-12-04T00:00:00Z").queue);
+  await s.controller.run(1);
+  const items = s.store.loadQueue().items;
+  assert.equal(items.length, 1, "no second copy");
+  assert.equal(items[0]!.id, "T-001");
+  assert.equal(items[0]!.status, "review");
+  assert.match(items[0]!.history.map((h) => h.note).join(" | "), /re-directed by M-/);
+});
+
 test("a usage limit rests the provider: no repeat calls, Claude carries on with already authorized work", async () => {
   const s = setup({
     gpt: [decision(), { ok: false, kind: "usage_limit", error: "You've hit your usage limit. Try again in 2 hours.", restUntil: new Date(T0 + 2 * 3_600_000), durationMs: 1 }],
