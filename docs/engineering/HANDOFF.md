@@ -260,3 +260,23 @@ Format:
 - Not verified: E-34 on Windows (the sealer was tested with an injected spawn only). Behaviour changes to know about: a
   scheduled one-off can now run twice if the process dies mid-run (it is retried after its delay); a continued task after a
   compaction that swallowed untrusted text starts tainted.
+
+## 2026-12-03: E-12, E-05, E-06 (Claude Code, branch claude/project-thread-shpb45)
+- E-12 (public sign-up, not live): `src/billing/broker.ts` keeps a third of the usable daily Brevo emails for password
+  resets (`resetReserve`, requests carry `purpose`, missing = sign-up), readiness reports `signup`, and the queue
+  replaces the drop in `exclusive()` (10 waiting, in order, allowance re-checked in turn); `/api/register` answers 503
+  "New accounts are full for today" before any code when the broker says sign-up is full (`signupOpen`); codes are per
+  (email, browser) (`email_codes` table replaced on open when it has the old key); `src/public/passwords.ts` has 8
+  reserved waiting places for proven requests, served first; sign-up and sign-in also count per IPv6 /48 (`networkKey`).
+- E-05: `test/unit/rate-limit-fixtures.test.ts` feeds documented (OpenRouter, Mistral) and reported (Gemini) 429 bodies
+  through `OpenAiCompatProvider` and the ledger. Found a real defect: Gemini's daily quota was read as a per-minute
+  limit (details dropped, list-shaped errors lost). Fixed in `openai-compat.ts` (`quotaDetails`, list unwrap) and
+  `parseRateMessage` (a per-day quota id ignores Google's 1-second retry hint).
+- E-06: `.github/workflows/windows.yml` runs `npm run check` on windows-latest (main, by hand, PRs touching
+  Windows-sensitive paths).
+- Verified: Node 24, `npm run check` as root on Linux: 1672 tests, 1665 pass, 0 fail, 7 skipped; all evaluations pass.
+  Each new test was red before its fix. Changed existing assertions: the broker's "parallel requests" test (the second
+  now waits, then finds the slot spent), "someone else registering" (the attacker gets their own code), the hand-written
+  Gemini string in `limits.test.ts` (no retry for a per-day quota).
+- Not verified: live Brevo, live provider refusals (no keys here), the Windows run until the PR's run finishes.
+- Behaviour to know: a stranger re-registering your email now sends you a second code (theirs, useless to them).

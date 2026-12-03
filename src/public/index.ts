@@ -57,7 +57,7 @@ const platform = createPlatform({
   ...(env.IMPEX_PUBLIC_MODEL_BROKER === "1" ? { providers: brokerModels() } : {}),
   dataDir: resolve(accountPath, ".."), log: console.error,
   memoryLimit: integer("IMPEX_PUBLIC_MEMORY_MAX_MB", 180, 65_536) * 1024 * 1024,
-  ...(verification ? { sendCode: (email: string, code: string) => verification.send(email, code) } : {}),
+  ...(verification ? { sendCode: (email: string, code: string, purpose: "signup" | "reset") => verification.send(email, code, purpose), signupOpen: () => verification.available("signup") } : {}),
   ...(env.IMPEX_PUBLIC_ADMIN_TOKEN && env.IMPEX_PUBLIC_ADMIN_TOKEN.length >= 32 ? { adminToken: env.IMPEX_PUBLIC_ADMIN_TOKEN } : {}),
   ...(backupDir ? { backupDir } : {}),
 });

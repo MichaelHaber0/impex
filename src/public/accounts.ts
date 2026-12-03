@@ -73,10 +73,17 @@ export class Accounts {
       );
       CREATE TABLE IF NOT EXISTS limits (bucket TEXT PRIMARY KEY, count INTEGER NOT NULL, expires INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS passwords (account TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE, hash TEXT NOT NULL, changed INTEGER NOT NULL);
-      CREATE TABLE IF NOT EXISTS email_codes (purpose TEXT NOT NULL, email TEXT NOT NULL, code TEXT NOT NULL, expires INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, payload TEXT, browser TEXT NOT NULL, PRIMARY KEY (purpose, email));
+      CREATE TABLE IF NOT EXISTS email_codes (purpose TEXT NOT NULL, email TEXT NOT NULL, code TEXT NOT NULL, expires INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, payload TEXT, browser TEXT NOT NULL, PRIMARY KEY (purpose, email, browser));
       CREATE INDEX IF NOT EXISTS sessions_account ON sessions(account);
       CREATE TABLE IF NOT EXISTS whatsapp_jobs (id TEXT PRIMARY KEY, payload TEXT, reply TEXT, created INTEGER NOT NULL, ready INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0);
     `);
+    // Before E-12 an email had one code slot (PRIMARY KEY purpose, email), so a stranger's unexpired code blocked the
+    // owner's. Codes live ten minutes: an old table is replaced, not migrated (anyone mid-signup asks again).
+    const keyColumns = this.db.prepare("SELECT name FROM pragma_table_info('email_codes') WHERE pk > 0").all().map((r) => String(r.name));
+    if (!keyColumns.includes("browser")) {
+      this.db.exec(`DROP TABLE email_codes;
+        CREATE TABLE email_codes (purpose TEXT NOT NULL, email TEXT NOT NULL, code TEXT NOT NULL, expires INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, payload TEXT, browser TEXT NOT NULL, PRIMARY KEY (purpose, email, browser));`);
+    }
   }
 
   close() { this.db.close(); }
@@ -258,14 +265,13 @@ export class Accounts {
   /**
    * A one-time six-digit code for an email (signup or password reset), bound to the browser that asked for it: the code
    * works only together with that browser's secret, so a code requested by someone else cannot finish this browser's
-   * signup. An unexpired code of another browser is never replaced (undefined: no email is sent).
+   * signup. Each browser has its own code (E-12: one slot per email let a stranger's code hold it); how many codes an
+   * email gets, and so how many guesses, is bounded by the per-email limits of the callers.
    */
   issueCode(purpose: "signup" | "reset", email: string, payload: unknown, now: number, browser: string): string | undefined {
     return this.transaction(() => {
       const who = this.blind(`email:${email.trim().toLowerCase()}`);
       const mine = digest(browser);
-      const prior = this.db.prepare("SELECT browser FROM email_codes WHERE purpose = ? AND email = ? AND expires > ?").get(purpose, who, now);
-      if (prior && prior.browser !== mine) return undefined;
       const code = String(randomInt(1_000_000)).padStart(6, "0");
       this.db.prepare("INSERT OR REPLACE INTO email_codes VALUES (?, ?, ?, ?, 0, ?, ?)")
         .run(purpose, who, this.blind(`code:${purpose}:${who}:${mine}:${code}`), now + CHALLENGE_TTL, this.seal(payload, `code:${purpose}:${who}:${mine}`), mine);
@@ -278,10 +284,11 @@ export class Accounts {
     return this.transaction(() => {
       const who = this.blind(`email:${email.trim().toLowerCase()}`);
       const mine = digest(browser);
-      const row = this.db.prepare("UPDATE email_codes SET attempts = attempts + 1 WHERE purpose = ? AND email = ? AND expires > ? AND attempts < 5 RETURNING code, payload, browser")
-        .get(purpose, who, now);
+      const row = this.db.prepare("UPDATE email_codes SET attempts = attempts + 1 WHERE purpose = ? AND email = ? AND browser = ? AND expires > ? AND attempts < 5 RETURNING code, payload")
+        .get(purpose, who, mine, now);
       const candidate = this.blind(`code:${purpose}:${who}:${mine}:${code}`);
-      if (!row || row.browser !== mine || !timingSafeEqual(Buffer.from(String(row.code)), Buffer.from(candidate))) return undefined;
+      if (!row || !timingSafeEqual(Buffer.from(String(row.code)), Buffer.from(candidate))) return undefined;
+      // Used: every code of this email for this purpose ends (other browsers' too).
       this.db.prepare("DELETE FROM email_codes WHERE purpose = ? AND email = ?").run(purpose, who);
       return this.open<T>(String(row.payload), `code:${purpose}:${who}:${mine}`);
     });

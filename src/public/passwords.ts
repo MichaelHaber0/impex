@@ -1,7 +1,9 @@
 // Password hashing for public accounts (ADR-0096). scrypt with N=2^14, r=8, p=5: one of OWASP's equivalent scrypt
 // settings (Password Storage Cheat Sheet), chosen over N=2^17 because it needs 16 MB per hash instead of 128 MB on a
 // 1 GB server; the cost is in CPU (p=5) instead. At most two hashes run at once, so a burst of sign-ins cannot exhaust
-// memory. The parameters are stored with each hash, so they can be raised later and old hashes still check.
+// memory. Waiting hashes queue in two lanes: anyone's (sign-up, sign-in from a new browser) and a few reserved slots for
+// requests that already proved who they are (a remembered browser, a right reset code, a signed-in session), served
+// first, so a flood of strangers cannot keep the owner out (E-12). The parameters are stored with each hash, so they can be raised later and old hashes still check.
 import { randomBytes, scrypt, scryptSync, timingSafeEqual, type ScryptOptions } from "node:crypto";
 
 const PARAMS = { N: 2 ** 14, r: 8, p: 5, maxmem: 64 * 1024 * 1024 } as const;
@@ -16,16 +18,21 @@ function derive(password: string, salt: Buffer, o: ScryptOptions): Promise<Buffe
 /** Too many hashes are waiting: the caller answers "busy" instead of queueing without end. */
 export class HashBusy extends Error {}
 
+/** `reserved`: the request already proved who it is (see above); it waits in the lane strangers cannot fill. */
+export interface HashLane { reserved?: boolean }
+
 let running = 0;
-const waiting: (() => void)[] = [];
-const MAX_WAITING = 32;
-async function limited<T>(work: () => Promise<T>): Promise<T> {
+const waiting = { open: [] as (() => void)[], reserved: [] as (() => void)[] };
+/** Waiting places: 24 for anyone, 8 more only for proven requests (32 in all, as before the lanes). */
+export const HASH_WAITING = { open: 24, reserved: 8 } as const;
+async function limited<T>(work: () => Promise<T>, lane: HashLane = {}): Promise<T> {
   if (running >= 2) {
-    if (waiting.length >= MAX_WAITING) throw new HashBusy("Sign-in is busy. Try again in a moment.");
-    await new Promise<void>((r) => waiting.push(r));
+    const line = lane.reserved ? waiting.reserved : waiting.open;
+    if (line.length >= HASH_WAITING[lane.reserved ? "reserved" : "open"]) throw new HashBusy("Sign-in is busy. Try again in a moment.");
+    await new Promise<void>((r) => line.push(r));
   }
   running++;
-  try { return await work(); } finally { running--; waiting.shift()?.(); }
+  try { return await work(); } finally { running--; (waiting.reserved.shift() ?? waiting.open.shift())?.(); }
 }
 
 const encode = (salt: Buffer, key: Buffer, o: { N: number; r: number; p: number }) => `scrypt$${o.N}$${o.r}$${o.p}$${salt.toString("base64url")}$${key.toString("base64url")}`;
@@ -36,9 +43,9 @@ export function passwordProblem(password: string): string | undefined {
   return undefined;
 }
 
-export async function hashPassword(password: string): Promise<string> {
+export async function hashPassword(password: string, lane: HashLane = {}): Promise<string> {
   const salt = randomBytes(16);
-  return encode(salt, await limited(() => derive(password, salt, PARAMS)), PARAMS);
+  return encode(salt, await limited(() => derive(password, salt, PARAMS), lane), PARAMS);
 }
 
 /** For tests and scripts only; the server always uses the asynchronous, limited form. */
@@ -50,13 +57,13 @@ export function hashPasswordSync(password: string): string {
 const DUMMY = hashPasswordSync(randomBytes(16).toString("hex"));
 
 /** Checks a password; with no stored hash it still does the same work, so the reply time does not tell whether an email exists. */
-export async function verifyPassword(password: string, stored: string | undefined): Promise<boolean> {
+export async function verifyPassword(password: string, stored: string | undefined, lane: HashLane = {}): Promise<boolean> {
   const parts = (stored ?? DUMMY).split("$");
   const [kind, n, r, p, salt, hash] = parts;
   if (kind !== "scrypt" || parts.length !== 6) return false;
   const o = { N: Number(n), r: Number(r), p: Number(p), maxmem: PARAMS.maxmem };
   if (!(o.N <= 2 ** 17 && o.r <= 16 && o.p <= 16)) return false;
   const want = Buffer.from(hash!, "base64url");
-  const got = await limited(() => derive(password, Buffer.from(salt!, "base64url"), o));
+  const got = await limited(() => derive(password, Buffer.from(salt!, "base64url"), o), lane);
   return stored !== undefined && want.length === got.length && timingSafeEqual(want, got);
 }

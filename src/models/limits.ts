@@ -135,7 +135,10 @@ export function parseRateMessage(text: string): { meter?: Meter; limit?: number;
     /retry after\s+((?:\d+(?:\.\d+)?\s*(?:ms|h|m|s)\b)+)/i.exec(text) ??
     /retry after\s+(\d+(?:\.\d+)?)\s*seconds?/i.exec(text);
   const ms = again ? parseDuration(again[1]!) : undefined;
-  if (ms !== undefined) out.retryAfterMs = ms;
+  // Google attaches a RetryInfo of a second or so even to a spent daily quota (its staff confirmed it does not apply:
+  // discuss.ai.google.dev/t/96899), so for a per-day quota id the wait is not believed and the ledger's own day rule
+  // decides (E-05: the reported body made IMPEX ask again every second for the rest of the day).
+  if (ms !== undefined && !(quotaId && quotaId[2] === "Day")) out.retryAfterMs = ms;
   return out;
 }
 
