@@ -254,3 +254,44 @@ test("kernel: a disguised command cannot read keys, change rules, follow a link 
     fs.rmSync(s.home, { recursive: true, force: true });
   }
 });
+
+// OpenCode review of PR 27: the npm cache folder has a predictable name in the shared /tmp. A planted or loose folder
+// (or a link) under that name is never used; a fresh private folder is, so npm still works and stays private.
+test("kernel: npm's cache is a private folder of this user's own, never a planted or loose one", { skip }, async () => {
+  const s = onLinux();
+  const fence = linuxFence({ ...s, env: {} });
+  assert.ok(!("error" in fence));
+  setFence(fence as Fence);
+  const sh = async (script: string) => runProcess("bash", ["-c", script], { signal: new AbortController().signal, timeoutMs: 20_000, cwd: s.root, env: childEnv() });
+  const canonical = `/tmp/impex-npm-cache-${process.getuid!()}`;
+  const target = fs.mkdtempSync("/tmp/impex-npm-elsewhere-");
+  const reset = () => fs.rmSync(canonical, { recursive: true, force: true });
+  const chosen = async () => {
+    const r = await sh('c="$npm_config_cache" && echo probe > "$c/probe" && cat "$c/probe" && stat -c "%a %u" "$c" && echo "$c"');
+    assert.equal(r.code, 0, r.stderr);
+    const [probe, mode, dir] = r.stdout.trim().split("\n");
+    assert.equal(probe, "probe", "npm can write in its cache folder");
+    assert.equal(mode, `700 ${process.getuid!()}`, `${dir} is private to this user`);
+    return dir!;
+  };
+  try {
+    reset();
+    assert.equal(await chosen(), canonical, "made fresh and used");
+    for (const plant of [() => { fs.mkdirSync(canonical); fs.chmodSync(canonical, 0o777); }, () => { fs.mkdirSync(canonical); fs.chmodSync(canonical, 0o755); }, () => fs.symlinkSync(target, canonical)]) {
+      reset();
+      plant();
+      const dir = await chosen();
+      assert.notEqual(dir, canonical);
+      assert.ok(dir.startsWith(`${canonical}-`), dir);
+      assert.notEqual(fs.realpathSync(dir), fs.realpathSync(target));
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+    const npm = await sh("npm config get cache");
+    assert.equal(npm.code, 0, npm.stderr);
+  } finally {
+    setFence(undefined);
+    reset();
+    fs.rmSync(target, { recursive: true, force: true });
+    fs.rmSync(s.home, { recursive: true, force: true });
+  }
+});
