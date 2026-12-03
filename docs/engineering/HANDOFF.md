@@ -16,6 +16,10 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-03: E-34 verified on Windows; one machine-dependent test fixed (Claude Code, branch claude/project-thread-eumy01, PR see ISSUES E-49)
+- E-34 ran on a real Windows PC (origin/main with PR #37 and #41 in): the DPAPI sealer test ran un-skipped and passed (14.7 s in the full suite). All five offline evals passed.
+- The same run found `first-run.test.ts` failing on that PC because `GROQ_API_KEY`/`OPENAI_API_KEY` are set in its environment (E-49). The test now clears provider keys for its own run; reproduced and fixed on Linux. No application change.
+
 ## 2026-12-03: Small findings E-04, E-07, E-08 (E-13 rejected); PR 41 and 27 merged (Claude Code, branch claude/project-thread-uw6uhj)
 - Changed: `impex.mcp.json` / `impex.mcp.example.json` pin npx MCP packages (E-04); new `test/unit/tool-budget.test.ts`
   (tools of the first real request <= 18,900 characters, measured 17,163 to 17,492; pinned npx versions); `docs/ENGINEERING.md` test

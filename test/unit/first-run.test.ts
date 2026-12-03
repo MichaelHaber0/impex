@@ -70,7 +70,14 @@ test("starting the window makes .env only on a copy that was never set up", () =
   assert.equal(fs.existsSync(viaShell), false); // the token came from the shell: nothing to make
 });
 
-test("npm run setup says what it did, never prints a key, and reports a bad setting in plain words", () => {
+/** Run with no provider key in the environment: the machine's own keys must not change what setup says (found on a Windows PC that has some). */
+function withoutProviderKeys(run: () => void): void {
+  const saved: Array<[string, string]> = [];
+  for (const [k, v] of Object.entries(process.env)) if (v !== undefined && (/API_KEY$|_TOKEN$/.test(k) && !k.startsWith("IMPEX_API_TOKEN") || k.startsWith("IMPEX_CUSTOM_"))) { saved.push([k, v]); delete process.env[k]; }
+  try { run(); } finally { for (const [k, v] of saved) process.env[k] = v; }
+}
+
+test("npm run setup says what it did, never prints a key, and reports a bad setting in plain words", () => withoutProviderKeys(() => {
   const root = path.dirname(tmp());
   const lines: string[] = [];
   let icons = 0;
@@ -94,4 +101,4 @@ test("npm run setup says what it did, never prints a key, and reports a bad sett
   }
   assert.match(lines.join("\n"), /IMPEX_API_PORT/);
   assert.match(lines.join("\n"), /What to do:/);
-});
+}));
