@@ -1,47 +1,56 @@
-# Codex task prompts (tester and QA)
+# Codex task prompts (reliability engineer)
 
-Paste one into a Codex cloud task on `michaelhaber0/impex` (environment setup script: `bash scripts/codex-setup.sh`).
-Each one starts from `AGENTS.md`, so Codex works under the same rules as every other agent. Replace `<...>`.
+Paste one into a Codex cloud task on `michaelhaber0/impex` (environment setup script: `bash scripts/codex-setup.sh`, agent
+internet off). Each starts from `AGENTS.md`, so Codex works under the same rules as every other agent. Replace `<...>`.
+Role: debugging and bug fixes, security audits, error recovery, backend reliability, production stability. Regression
+sweeps, flaky-test hunts, stress and performance work moved to OpenCode (`docs/agents/opencode.md`); Codex fixes what
+OpenCode reports. Codex's automatic PR review stays on (`AGENTS.md` "Code Review Rules").
 
-## Review the latest pull request
+## Fix a verified issue
 ```
-Follow AGENTS.md (role: tester and QA). Review pull request #<number> independently; do not trust its description.
+Follow AGENTS.md (role: reliability engineer). Fix issue <ID> from docs/engineering/ISSUES.md.
+1. Claim it in docs/engineering/TASKS.md. Reproduce it first: write the failing test (or evals/reliability.ts scenario,
+   for a false completion) and show it fails on main for the reason the issue gives. If you cannot reproduce it, say so
+   and stop; do not guess a fix.
+2. Fix the root cause with the smallest change. Do not change safety defaults, add dependencies or touch other areas.
+3. npm run check; report exact counts. Branch codex/<topic>, draft PR, HANDOFF.md entry, update ISSUES.md and TASKS.md.
+   If the cause is architectural, stop after the failing test and describe the cause in the PR for Claude Code.
+```
+
+## Review a pull request
+```
+Follow AGENTS.md (role: reliability engineer). Review pull request #<number> independently; do not trust its description.
 1. Read the diff and the files around it. Run npm run check on the PR branch and report the exact counts.
-2. Look for: behaviour the tests do not prove, missed edge cases, broken safety defaults ($0, IMPEX_AUTONOMY=ask,
-   consequential tools, untrusted-text taint, credentials), regressions in code the PR touches, docs that now lie.
-3. For each real problem write a failing test that shows it, on a branch codex/review-<number>, and open a draft PR
-   against the PR's branch with only those tests (and a fix only if it is small and obvious).
-4. Post the findings as one list: file:line, what fails, the command or input, expected vs actual. Say plainly when
-   you found nothing. Add a HANDOFF.md entry. Never merge.
+2. Look for: correctness bugs, error paths that lose work or hide failure, behaviour the tests do not prove, broken safety
+   defaults ($0, IMPEX_AUTONOMY=ask, consequential tools, untrusted-text taint, credentials), docs that now lie.
+3. For each real problem write a failing test on a branch codex/review-<number> and open a draft PR against the PR's
+   branch with only those tests (and a fix only if it is small and obvious).
+4. Post the findings as one list: file:line, what fails, the command or input, expected vs actual. Say plainly when you
+   found nothing. HANDOFF.md entry. Never merge.
 ```
 
-## Regression sweep
+## Security audit of an area
 ```
-Follow AGENTS.md (role: tester and QA). Regression sweep of main.
-1. Run npm run check and report counts. Any failure: find the commit that caused it (git bisect with the single
-   failing test file) and report the commit and the cause.
-2. Read the newest 5 entries of docs/agents/HANDOFF.md and the last 10 commits on main. For each change, check that
-   a test exercises the new behaviour and the old behaviour it must keep. Where none does, add the test.
-3. Work on branch codex/regression-sweep-<date>, open one draft PR with the new tests, add a HANDOFF.md entry with
-   what you covered and what is still untested. Do not change product code unless a new test fails; then report it
-   and fix only if the fix is small.
+Follow AGENTS.md (role: reliability engineer). Security audit of <area, e.g. src/public/, src/shell/, src/tools/builtin/trust.ts>.
+1. Read the ADR and tests of the area first. List its trust boundaries (what an attacker or untrusted text can reach).
+2. Try to break each boundary with a test: path tricks and links, injected text reaching a consequential tool, credentials in
+   logs or child environments, resource exhaustion, a second account reading the first one's data.
+3. Fix what is small and proven; list the rest with severity in docs/engineering/ISSUES.md. Write the report as
+   docs/audit/<date>-<area>.md. Branch codex/audit-<area>, draft PR, HANDOFF.md entry. Never deploy; never touch .env or data/.
 ```
 
-## Flaky test hunt
+## Error recovery and restart behaviour
 ```
-Follow AGENTS.md (role: tester and QA). Find flaky tests.
-1. Run the unit tests 5 times: for i in 1 2 3 4 5; do npm test > run-$i.log 2>&1; done, then list every test that
-   failed in some runs but not all.
-2. For each one, find the root cause (time, ordering, shared temp files, ports, timers, same-millisecond names,
-   platform differences). Never skip, retry or loosen a test to make it pass; fix the cause in the test or the code.
-3. Prove each fix by running that test file 20 times without a failure.
-4. Branch codex/flaky-<date>, one draft PR, a HANDOFF.md entry listing each flaky test, its cause and the fix.
+Follow AGENTS.md (role: reliability engineer). Check how <feature, e.g. goals, scheduled tasks, Telegram standby, vault sync>
+behaves when the process is killed or a dependency fails midway: after the restart, is work lost, repeated (a second send,
+a second payment) or reported as done when it is not?
+Write the scenario as a test or evals/reliability.ts case that fails for that reason, then propose the smallest fix.
+Branch codex/recovery-<topic>, draft PR, HANDOFF.md entry.
 ```
 
 ## Reliability scenario from a real failure
 ```
-Follow AGENTS.md (role: tester and QA). IMPEX did this wrong in real use: <what happened, what it should have done>.
-Add a scenario to evals/reliability.ts (or a unit test, if it is not a false completion) that fails on main for
-this reason, then propose the smallest fix. Run npm run check. Branch codex/reliability-<topic>, draft PR,
-HANDOFF.md entry. If the cause is architectural, stop after the failing test and describe the cause in the PR.
+Follow AGENTS.md (role: reliability engineer). IMPEX did this wrong in real use: <what happened, what it should have done>.
+Add a scenario to evals/reliability.ts (or a unit test, if it is not a false completion) that fails on main for this
+reason, then propose the smallest fix. Run npm run check. Branch codex/reliability-<topic>, draft PR, HANDOFF.md entry.
 ```

@@ -5,8 +5,16 @@ chatbot — it understands an objective, plans steps, executes them,
 verifies results, and learns from experience. Motto: "You dream. IMPEX builds."
 
 Full vision and roadmap: `READ.md`. Decisions: `docs/decisions/`. Phase specs and plans: `docs/superpowers/`.
-Shared rules for every coding agent (Codex too), setup and `npm run check`: `AGENTS.md`. Read the newest entries
-of `docs/agents/HANDOFF.md` before starting and add one when you finish.
+Shared rules for every coding agent (Codex and OpenCode too), roles, the coordination protocol, setup and `npm run check`:
+`AGENTS.md`. Shared engineering state: `docs/engineering/` (`STATUS`, `TASKS`, `HANDOFF`, `ISSUES`, `DECISIONS`): read
+STATUS, TASKS and the newest HANDOFF entries before starting and add a HANDOFF entry when you finish.
+
+## Claude Code's role (lead engineer)
+Architecture, features, agent and integration work, ADRs, and integrating what Codex (reliability: debugging, security,
+error recovery) and OpenCode (QA and performance, branch `opencode-qa`, Windows PC, free hosted models) deliver. Answer
+their findings on the PR or in `ISSUES.md`: fix them or say why not. Claim work in `TASKS.md`, use `claude/<topic>`
+branches and draft PRs, merge and deploy only on the owner's word. Never give OpenCode secrets, `.env`, `data/` or
+customer data (`docs/agents/opencode.md`). Update `docs/engineering/STATUS.md` when what is deployed or open changes.
 
 ## Architecture
 - Primary model: Claude API

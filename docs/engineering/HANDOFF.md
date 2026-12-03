@@ -1,19 +1,33 @@
 # Agent hand-off log
 
-Shared notes between the coding agents that work on IMPEX (Codex, Claude Code, IMPEX itself). Newest first.
+Shared notes between the coding agents that work on IMPEX (Claude Code, Codex, OpenCode, IMPEX itself). Newest first.
+(Moved here from `docs/agents/HANDOFF.md` on 2026-12-03; older entries mention the old path.)
 Read the top entries before starting; add one entry when you finish a task. Keep each entry under 12 lines.
 Facts only: what changed, how it was checked, what is open. Never put keys, emails, customer data or server
-addresses here. Long-lived decisions go in an ADR (`docs/decisions/`), not here.
+addresses here. Long-lived decisions go in an ADR (`docs/decisions/`), not here; what is open goes in `ISSUES.md` / `TASKS.md`.
 
 Format:
 
 ```
-## YYYY-MM-DD: <task in a few words> (<agent>, branch <name>, PR #<n or none>)
+## YYYY-MM-DD: <task in a few words> (<Claude Code | Codex | OpenCode>, branch <name>, PR #<n or none>)
 - Changed: <files or areas>
 - Verified: <commands run and their result, e.g. npm run check: 1480 pass, 0 fail>
 - Not verified / assumed: <anything not checked>
 - Open: <what the next agent or the owner should do>
 ```
+
+## 2026-12-03: Three-agent coordination docs (Claude Code, branch claude/project-thread-hhq8d5)
+- Changed: docs only. `AGENTS.md` rewritten to 5466 characters (under the 6000 cut): team table, coordination protocol, privacy
+  rule for free hosted models; Code Review Rules unchanged. New `docs/engineering/{STATUS,TASKS,ISSUES,DECISIONS}.md`; this log
+  moved from `docs/agents/HANDOFF.md` (git rename, no copy left); `docs/agents/codex-prompts.md` now the reliability role;
+  new `docs/agents/opencode.md` (privacy, unverified model table, first task Q1, other prompts); `CLAUDE.md` points here.
+- Verified: `npm run check` on Node 24, Linux as root, before and after the doc edits: 1544 tests, 1537 pass, 0 fail, 7 skipped;
+  reliability 31/31, playbooks 8/8. ISSUES rows E-01, E-03, E-04, E-06, E-07, E-08, E-09, E-13 were checked in the code.
+- Not verified / assumed: OpenCode's models (names from the owner; limits, terms and quality unchecked); that the `opencode-qa`
+  branch exists (not created here); deploy state in STATUS comes from project notes, not from the servers.
+- Open: PR #20 merged while this was open and its entry followed the rename after a conflict fix; PR #21 will do the same:
+  if it conflicts, put its entry at the top of the new file. OpenCode runs Q1 first. Owner: close PR #9, decide E-09.
+
 
 ## 2026-12-03: Durable background goals, ADR-0104 (Claude Code, branch claude/project-thread-0d3git, PR pending)
 - Changed: `src/goals/store.ts` (`running`/`cutOff`/`interrupted`, `recoverRunning`, flushed save + `goals.json.bak`),
