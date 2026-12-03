@@ -15,6 +15,17 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-03: Zero-config first run (Claude Code, branch claude/project-thread-q6p7pb)
+- Changed: `src/setup/` (first-run .env, status report, plain-language errors), `src/cli/setup.ts` (`npm run setup`),
+  `start-impex.cmd`, `GET/POST /v1/status` + `/status` page + Settings "Setup status", config starts with no key (open
+  endpoints) unless `IMPEX_KEYLESS=off`, doctor findings carry an `id`; ADR-0103, README, guide, `.env.example`.
+- Verified: `npm run check` 1558 tests, 1551 pass, 0 fail, 7 skipped; all five offline evaluations pass; new tests `first-run`, `friendly`, `status`; a real zero-key server
+  start on Linux answered `/health` and `/v1/status`.
+- Not verified / assumed: `start-impex.cmd` on Windows; the Electron window; pasting a real key on the status page; the
+  live checks against real services.
+- Open: `IMPEX_TELEGRAM_CHAT_IDS` defaults to the owner's chat id in `src/config/index.ts` (wrong for any other user;
+  left alone because the owner's `.env` may rely on it). Owner decides on push, merge and deploy.
+
 ## 2026-12-02: Security audit of the newest surfaces (Claude Code, branch claude/project-thread-9flxk2, PR #17)
 - Changed: fence handles listening ports and keeps 9333 for IMPEX's Chrome only; no links in shared temp folders;
   `hiddenInput` fails closed; durable owner stop in the model broker; owner's provider file overrides the catalog;

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IMPEX status</title>
+<link rel="icon" href="/icon-512.png?v=mascot-fit" type="image/png">
+<style>
+  :root { --bg: #f6f1ea; --card: #fffdf9; --ink: #2b2420; --muted: #7a6d63; --line: #e4d9cc; --clay: #b5653d; --ok: #2f7d4f; --warn: #9a6a00; --bad: #b3261e; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #1b1714; --card: #24201c; --ink: #f1e9df; --muted: #a8998b; --line: #3a322b; --clay: #d9845a; --ok: #6cc08b; --warn: #e0b34a; --bad: #f28b82; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 680px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 13px; margin: 22px 0 6px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+  .headline { font-size: 17px; margin: 4px 0 12px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; margin: 0 0 10px; }
+  .row { display: flex; gap: 10px; align-items: flex-start; }
+  .dot { flex: none; min-width: 74px; text-align: center; font-size: 12px; font-weight: 700; border-radius: 999px; padding: 2px 8px; margin-top: 2px; border: 1px solid currentColor; }
+  .verified { color: var(--ok); } .assumed, .off { color: var(--muted); } .fact { color: var(--clay); } .missing { color: var(--warn); } .broken { color: var(--bad); }
+  .title { font-weight: 600; margin: 0; overflow-wrap: anywhere; }
+  p { margin: 2px 0; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
+  input[type=password], input[type=text] { width: 100%; padding: 9px 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--ink); font: inherit; margin: 6px 0; }
+  button { background: var(--clay); color: #fff; border: 0; border-radius: 10px; padding: 9px 14px; font: inherit; font-weight: 600; cursor: pointer; margin: 4px 6px 4px 0; }
+  button.ghost { background: transparent; color: var(--clay); border: 1px solid var(--clay); }
+  button[disabled] { opacity: .6; cursor: wait; }
+  code { font: 13px ui-monospace, Consolas, monospace; background: var(--bg); padding: 1px 5px; border-radius: 6px; }
+  a { color: var(--clay); }
+  .msg { font-size: 14px; min-height: 1.4em; } .msg.ok { color: var(--ok); } .msg.bad { color: var(--bad); }
+  .legend { font-size: 13px; color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <p><a href="/">&larr; IMPEX</a></p>
+  <h1>What works</h1>
+  <p class="headline" id="headline">Loading…</p>
+  <div><button id="check" type="button">Check now</button><span class="legend" id="checked"></span></div>
+  <p class="msg" id="msg" role="status"></p>
+  <div id="next"></div>
+  <div id="items"></div>
+  <p class="legend"><b>Verified</b>: a real request just worked. <b>Assumed</b>: set up, but nothing has proven it yet. <b>Setting</b>: a rule IMPEX enforces itself. <b>Off</b>: not set up, and fine without it. <b>Missing</b> or <b>Broken</b>: needs you.</p>
+</main>
+<script src="/status.js"></script>
+</body>
+</html>

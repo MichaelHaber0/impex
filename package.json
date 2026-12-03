@@ -18,6 +18,7 @@
     "email": "node src/cli/email.ts",
     "mcp": "node src/cli/mcp.ts",
     "app": "node src/cli/app.ts",
+    "setup": "node src/cli/setup.ts",
     "setup:desktop": "node src/cli/desktop-setup.ts",
     "doctor": "node src/cli/doctor.ts",
     "models:scout": "node src/cli/model-scout.ts",
