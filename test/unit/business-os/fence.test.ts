@@ -282,11 +282,17 @@ test("kernel: npm's cache is a private folder of this user's own, never a plante
       reset();
       plant();
       const dir = await chosen();
-      assert.notEqual(dir, canonical);
-      assert.ok(dir.startsWith(`${canonical}-`), dir);
+      assert.equal(dir, `${canonical}-2`, "the first fixed alternate");
       assert.notEqual(fs.realpathSync(dir), fs.realpathSync(target));
+      assert.equal(await chosen(), dir, "the same folder next time: no new folder per command, the cache is kept");
       fs.rmSync(dir, { recursive: true, force: true });
     }
+    // Every fixed name planted: a fresh private folder rather than npm's shut default.
+    for (const name of [canonical, ...[2, 3, 4, 5].map((i) => `${canonical}-${i}`)]) { fs.rmSync(name, { recursive: true, force: true }); fs.symlinkSync(target, name); }
+    const fresh = await chosen();
+    assert.ok(fresh.startsWith(`${canonical}-`) && !/-\d$/.test(fresh), fresh);
+    for (const name of [2, 3, 4, 5].map((i) => `${canonical}-${i}`)) fs.rmSync(name, { force: true });
+    fs.rmSync(fresh, { recursive: true, force: true });
     const npm = await sh("npm config get cache");
     assert.equal(npm.code, 0, npm.stderr);
   } finally {
