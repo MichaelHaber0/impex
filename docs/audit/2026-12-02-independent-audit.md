@@ -1,6 +1,7 @@
 # Independent engineering audit: reliability, safety, cost and performance
 
-Date: 2026-12-02 (re-verified against `main` 1feff80 on 2026-12-03; earlier passes on 4f946f5, 2928736 and 24ea682).
+Date: 2026-12-02 (re-verified against `main` `eb103e4` on 2026-12-03, after Claude's fixes E-26..E-34 merged as PR #37;
+earlier passes on 1feff80, 4f946f5, 2928736 and 24ea682).
 Auditor: OpenCode, branch `opencode-qa`. No application code was changed.
 Regression suite: `test/regressions/` (`node --import ./test/temp-sandbox.ts --test "test/regressions/**/*.test.ts"`).
 Measurements: `test/benchmarks/benchmarks.ts` (`node --import ./test/temp-sandbox.ts test/benchmarks/benchmarks.ts`).
@@ -14,11 +15,18 @@ P2-5 and the P3 items were read in the code or deploy files but have no offline 
 so they stay in this report until someone makes one; E-36 is the test-isolation failure found while re-running the gate
 (P3-4).
 
+## Status after the fixes (2026-12-03)
+
+Claude fixed E-26..E-34 in PR #37, merged to `main` as `eb103e4`. Re-running the same suite on that tree:
+**13 of 14 tests pass; the only failure is P0-1 (E-25), which is still confirmed and unfixed.** E-34 is verified
+fixed on Windows on `eb103e4` (the sealer passed under full-suite load). E-36 still reproduces with a dummy
+provider key. The items below keep their original evidence; each `Test:` line now states today's result.
+
 ## How this was verified
 
 | Label | Meaning |
 |---|---|
-| **Confirmed (test)** | A test in `test/regressions/` reproduces it and fails for that reason today. |
+| **Confirmed (test)** | A test in `test/regressions/` reproduces it and fails for that reason today, or did before its fix. |
 | **Confirmed (read)** | Followed through the real code path, not executed end to end (external service or platform). |
 | **Guard** | A strength; a passing test pins it so a fix cannot quietly remove it. |
 | **Unverified** | Needs live providers, keys, a real browser, a real mailbox or the server. Not claimed either way. |
@@ -33,18 +41,21 @@ Baseline results on 2026-12-02, commit `43aa5c7`:
 - `npm test`: 1,544 tests, 1,539 pass, 1 fail, 4 skipped. The failure was
   `test/unit/vault-sync.test.ts:239` (`Windows: the real account sealer round-trips a key and hides it`), at ~27 s
   under full-suite load; alone it passed but took 49.7 s. `src/secrets/seal.ts:25` allows the sealer 20 s.
-- The same sealer test failed in every later full-suite run: `24ea682` (1,549 tests, 1,543 pass, 1 fail at 22.5 s),
+- The same sealer test failed in every full-suite run before PR #37: `24ea682` (1,549 tests, 1,543 pass, 1 fail at 22.5 s),
   `630dde8` (1,598 tests, 1,592 pass, 1 fail), `2928736` (1,615 tests, 1,609 pass, 1 fail), `4f946f5`
-  (1,623 tests, 1,617 pass, 1 fail) and `1feff80` (1,630 tests, **1,624 pass, 1 fail**, 5 skipped, with the shell's
-  provider keys removed). With the owner's
-  `GROQ_API_KEY` present, `2928736` had **two** failures: the sealer and `test/unit/first-run.test.ts:73` (E-36, a
-  test that reads ambient keys). So `npm run check` is **red on Windows in normal use**, and it stops before the
-  evaluations; they were run separately.
-- `npm run eval:reliability`: 36/36 on `1feff80`. `eval:engineering` 5/5. `eval:sales` pass (7 simulated days,
+  (1,623 tests, 1,617 pass, 1 fail) and `1feff80` (1,630 tests, 1,624 pass, 1 fail), all 5 skipped. On `eb103e4`,
+  after Claude raised the sealer timeout to 45 s with one retry, the full suite is **1,648 tests, 1,643 pass, 0 fail,
+  5 skipped** on this Windows machine. E-34 is therefore verified fixed here.
+- With the owner's `GROQ_API_KEY` present, `2928736` had **two** failures: the sealer and
+  `test/unit/first-run.test.ts:73` (E-36, a test that reads ambient keys). E-36 still reproduces on `eb103e4` with a
+  dummy key: the file alone is 5/6. `npm run check` is therefore red on Windows only when a provider key is exported
+  in the shell; with keys removed it is green.
+- `npm run eval:reliability`: 38/38 on `eb103e4` (36/36 on `1feff80`). `eval:engineering` 5/5. `eval:sales` pass (7 simulated days,
   0 real networks, 0 duplicate side effects). `eval:business` 16/16 invariants over 14 simulated days.
   `eval:playbooks` 9/9.
 - CI is `.github/workflows/check.yml`, `ubuntu-latest`, 15-minute timeout. The Windows-only sealer test cannot
-  fail there, so GitHub's green check does not cover the desktop target; the owner's gate and CI disagree.
+  fail there, so GitHub's green check does not cover the desktop target; the owner's gate and CI now agree only
+  because the sealer fix was checked by hand on Windows.
 
 The evaluations are scripted and mocked. They prove orchestration and invariants, not live model quality,
 connector behaviour or deployment.
@@ -58,7 +69,7 @@ with a workaround; P3 is hygiene.
 
 #### P0-1 · A consequential `noReplay` action is run twice after HTTP 503
 
-- Test: `test/regressions/reliability.test.ts` — "P0-1: a consequential noReplay action is not run twice after HTTP 503" (**fails today**).
+- Test: `test/regressions/reliability.test.ts` - "P0-1: a consequential noReplay action is not run twice after HTTP 503" (**still fails on `eb103e4`; E-25 remains open**).
 - Evidence: `src/tools/outcome.ts:35` classifies 503 / "service unavailable" as `transient`; `:55` makes
   `certainlyNotDone("transient")` true. `src/brain/agent.ts:974-975` therefore does not record the attempt, and an
   identical second call is allowed.
@@ -74,7 +85,7 @@ with a workaround; P3 is hygiene.
 
 #### P1-1 · "Done." with zero tool calls is recorded as done
 
-- Test: `reliability.test.ts` — "'Done.' with no tool call is not a completed email" (**fails today**).
+- Test: `reliability.test.ts` - "'Done.' with no tool call is not a completed email" (**passes on `eb103e4`**; failed before PR #37).
 - Repro: objective `Email Dana that I am running late.`; model replies `Done.`; `steps: []`; `status: "done"`.
 - Root cause: `evidenceProblem` (`src/brain/agent.ts:545-547`) asks whether the answer claims an action (`CLAIMS_ACTION`)
   or contradicts a receipt; a bare `Done.` claims nothing, and the objective is never consulted. With zero steps
@@ -88,7 +99,7 @@ with a workaround; P3 is hygiene.
 #### P1-2 · Any unrelated success defeats the false-completion guard
 
 - Tests: `reliability.test.ts` — "an unrelated calculate call does not back 'The CRM contact is created.'" and
-  "an unrelated remember call does not back 'I updated the CRM contact.'" (**both fail today**).
+  "an unrelated remember call does not back 'I updated the CRM contact.'" (**both pass on `eb103e4`**; failed before PR #37).
 - Repro: `calculate` then `The CRM contact is created.` → `done`; `remember` then `I updated the CRM contact.` → `done`.
 - Root cause: `missingActionEvidence` (`src/brain/verifier.ts:35-66`) maps only sent/emailed, scheduled, remembered,
   booked and deployed to tools; "created" and "updated" are absent. And `changed` (any successful non-read-only
@@ -99,7 +110,7 @@ with a workaround; P3 is hygiene.
 
 #### P1-3 · A plan step is marked done by any later success
 
-- Test: `plan-evidence.test.ts` — "one successful tool step cannot back two steps marked done" (**fails today**).
+- Test: `plan-evidence.test.ts` - "one successful tool step cannot back two steps marked done" (**passes on `eb103e4`**; failed before PR #37).
 - Evidence: `src/brain/plan.ts` `applyPlanUpdate` / `unbackedDone`. A plan `[Read the file, Send the invoice]` with
   one success (`Read the file`) accepted **both** steps as done.
 - Fix: bind each step to evidence produced after it opened and matching its own `check` or declared tool. One
@@ -108,7 +119,7 @@ with a workaround; P3 is hygiene.
 
 #### P1-4 · `google_calendar_delete` deletes without asking
 
-- Test: `security.test.ts` — "google_calendar_delete is consequential and asks even when the tool is granted" (**fails today**).
+- Test: `security.test.ts` - "google_calendar_delete is consequential and asks even when the tool is granted" (**passes on `eb103e4`**; failed before PR #37).
 - Evidence: `src/tools/builtin/extras.ts:234` labels it `reversible`; `src/app.ts:785` grants it by default. The
   input description at `extras.ts:230` notes that deleting a repeating event deletes **every occurrence**.
 - Impact: external calendar events are removed without a question under the default `IMPEX_AUTONOMY=ask`. This
@@ -119,7 +130,7 @@ with a workaround; P3 is hygiene.
 
 #### P1-5 · Two independent outreach engines can mail the same prospect
 
-- Test: `business.test.ts` — "the Business OS does not start while a legacy sales engine is switched on" (**fails today**).
+- Test: `business.test.ts` - "the Business OS does not start while a legacy sales engine is switched on" (**passes on `eb103e4`**; failed before PR #37).
 - Evidence: `src/automations/index.ts:132-142`. `IMPEX_SALES_OPERATIONS` and `IMPEX_SALES` are mutually exclusive
   with each other, but `IMPEX_BUSINESS_OS=on` starts independently at line 142. The Business OS has its own CRM,
   queue and suppression state; the legacy engines have `src/business/sales-ledger.ts`. Only a manual step in
@@ -143,12 +154,14 @@ with a workaround; P3 is hygiene.
 - Impact: the mandatory `npm run check` fails on the primary platform, while GitHub is green. Agents that trust CI
   and agents that run locally get opposite answers.
 - Fix: raise/size the timeout for real DPAPI work, allow one retry, and either add a Windows CI job or record the
-  platform gap as accepted risk in the check workflow.
-- Test: keep the existing test; a retry/timeout fix must not skip it.
+  platform gap as accepted risk in the check workflow. Claude raised it to 45 s with one retry (PR #37); OpenCode
+  then ran the full Windows suite green on `eb103e4`. A Windows CI job is still absent.
+- Test: keep the existing test; a retry/timeout fix must not skip it. **Verified on Windows on `eb103e4`:** the
+  full suite is 1,648 tests, 1,643 pass, 0 fail, 5 skipped with provider keys removed.
 
 #### P2-2 · Compaction launders taint on a continued task
 
-- Test: `security.test.ts` — "a continued task keeps the taint of an untrusted read across compaction" (**fails today**).
+- Test: `security.test.ts` - "a continued task keeps the taint of an untrusted read across compaction" (**passes on `eb103e4`**; failed before PR #37).
 - Evidence: taint is re-derived at the start of a task from `continuedTask` (`src/brain/agent.ts:479`). Compaction
   (`src/orchestrator.ts:349-356`) replaces the older part of the history with a summary (`src/brain/compact.ts:121-126`),
   and the summary is `internal`, not `untrusted`. The untrusted tool result is gone.
@@ -168,26 +181,32 @@ Measured by `node --import ./test/temp-sandbox.ts test/benchmarks/benchmarks.ts`
 | turn | system | tool schemas | tools | fixed | ≈tokens | of 24,000 ceiling |
 |---|---:|---:|---:|---:|---:|---:|
 | chit-chat ("Hi") | 3,698 | 2 | 0 | 3,700 | 1,057 | 15.4% |
-| question ("capital of France?") | 3,698 | 20,835 | 30 | **24,533** | 7,009 | **102.2%** |
-| file read | 3,698 | 17,988 | 25 | 21,686 | 6,196 | 90.4% |
-| schedule | 3,698 | 22,372 | 28 | **26,070** | 7,449 | **108.6%** |
+| question ("capital of France?") | 3,698 | 17,163 | 24 | **20,861** | 5,960 | **86.9%** |
+| file read | 3,698 | 17,163 | 24 | 20,861 | 5,960 | 86.9% |
+| schedule | 3,698 | 21,547 | 27 | **25,245** | 7,213 | **105.2%** |
+
+Before PR #37 the same measurement was 24,533 (102.2%) for a question, 21,686 for a file read and 26,070
+(108.6%) for a schedule, with 30/25/28 tools.
 
 - Registry: 107 tools, 76,370 chars if all were sent (~21,820 tokens at the router's 3.5 chars/token). Largest
   schemas: `data_table` 5,569, `schedule_task` 4,051, `receivables_aging` 2,292, `compare_periods` 1,847.
 - The smallest ceiling in the free catalog is Pollinations, 24,000 characters (`src/models/free-providers.ts:154`).
-  Every provider is a fallback, so an ordinary question cannot be served there at all, and a scheduling turn
-  cannot be served by any provider with a similar ceiling.
+  A plain question now fits it with 3,139 characters to spare; the test keeps 2,000 for the conversation. A schedule
+  turn is still over the raw ceiling, but `fit.ts` sends the short tool list to any provider below 40,000, so the
+  actual request fits; that path is not measured by this benchmark.
 - Correction: the earlier draft claimed this was over Groq's 8,000 TPM at 2.6 chars/token. At the router's own
   default of 3.5 chars/token it is ~7,000 tokens — close to the limit, not over it. The hard, provider-independent
   fact is the catalog ceiling above.
 - Fix: send fewer groups up front (defer `data_table`, `schedule_task`, finance schemas until asked), shorten the
   largest schemas, and budget in tokens rather than characters. Re-measure before and after.
 - Test: `performance.test.ts` — "an ordinary turn's fixed payload fits the smallest free-provider request ceiling"
-  (**fails today**); guard "a chit-chat turn sends no tool definitions" (passes).
+  (**passes on `eb103e4`**: the plain question is now 20,861 chars, 86.9% of the 24,000 ceiling; it was 24,533).
+  A schedule turn is still 25,245 chars (105.2%), but `fit.ts` already sends the short tool list to a provider below
+  40,000, so the request fits; the test's 2,000-char headroom is what it pins.
 
 #### P2-4 · A failed scheduled run loses its occurrence
 
-- Test: `scheduler.test.ts` — "a one-off scheduled task is kept for a retry after a temporary model failure" (**fails today**).
+- Test: `scheduler.test.ts` - "a one-off scheduled task is kept for a retry after a temporary model failure" (**passes on `eb103e4`**; failed before PR #37).
 - Evidence: `src/scheduler/runner.ts:77` advances/removes the job before running it, so a temporary 503 loses a
   one-off reminder permanently. The advance-before-run order is deliberate (no tight retry loop) and must stay.
 - Fix: on a classified temporary failure, put the occurrence back with a small backoff and a bounded attempt
@@ -240,17 +259,21 @@ Measured by `node --import ./test/temp-sandbox.ts test/benchmarks/benchmarks.ts`
 
 ## Top ten improvements, in order
 
-1. Make 5xx `ambiguous` for actions so `noReplay` holds (P0-1).
-2. Require matching action evidence for objectives that name a send/delete/update (P1-1, P1-2).
-3. Bind plan steps to their own evidence (P1-3).
-4. Reclassify `google_calendar_delete` as `consequential` and drop its default grant (P1-4).
-5. Make the outreach engines mutually exclusive (P1-5).
+1. Make 5xx `ambiguous` for actions so `noReplay` holds (P0-1). **Still open on `eb103e4`; the repro still fails.**
+2. Require matching action evidence for objectives that name a send/delete/update (P1-1, P1-2). **Fixed (PR #37).**
+3. Bind plan steps to their own evidence (P1-3). **Fixed (PR #37).**
+4. Reclassify `google_calendar_delete` as `consequential` and drop its default grant (P1-4). **Fixed (PR #37).**
+5. Make the outreach engines mutually exclusive (P1-5). **Fixed (PR #37).**
 6. Add the four reproduced false-completion cases, the 503 replay, and the taint/compaction case to
-   `evals/reliability.ts` so the owner's own gate covers them.
-7. Persist taint across compaction and task continuation (P2-2).
-8. Cut the upfront tool payload and budget in tokens (P2-3).
-9. Fix the Windows sealer timeout and add a Windows CI job (P2-1 / E-34).
-10. Retry a temporarily failed scheduled occurrence once and lease jobs across processes (P2-4).
+   `evals/reliability.ts` so the owner's own gate covers them. **Not done; Claude added `audit-e26-e34.test.ts`
+   instead, and P0-1 has no eval case.**
+7. Persist taint across compaction and task continuation (P2-2). **Fixed (PR #37).**
+8. Cut the upfront tool payload and budget in tokens (P2-3). **Partly done: a plain question now fits, schedule
+   still exceeds the raw ceiling and relies on `fit.ts`.**
+9. Fix the Windows sealer timeout and add a Windows CI job (P2-1 / E-34). **Timeout raised to 45 s with one retry;
+   the Windows run and a CI job are still missing.**
+10. Retry a temporarily failed scheduled occurrence once and lease jobs across processes (P2-4). **Retry fixed
+   (PR #37); a cross-process lease is still absent.**
 
 ## Limitations
 
@@ -261,7 +284,7 @@ no production system was touched, and no application file was modified in this a
 
 ## Coordination
 
-- The regression suite is expected-red until each fix lands. It lives outside `test/unit` so the mandatory green
+- The regression suite is expected-red only for P0-1 now; it lives outside `test/unit` so the mandatory green
   `npm run check` is not blocked for other agents; see `test/regressions/README.md` for the ownership map.
 - Fixes belong to Claude Code, the sole implementation owner. Codex and OpenCode verify; neither edits application code
   or these tests. This branch changes no product code.

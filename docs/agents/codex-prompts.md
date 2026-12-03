@@ -74,14 +74,13 @@ ranked list of ISSUES.md rows. No application changes.
 ## Verify the independent audit's regressions
 ```
 Follow AGENTS.md (role: independent verifier). The 2026-12-02 audit's repros are in test/regressions (branch
-opencode-qa, PR #29), one test per issue E-25..E-34 in docs/engineering/ISSUES.md; they are expected-red until Claude fixes them.
-1. Run node --import ./test/temp-sandbox.ts --test "test/regressions/**/*.test.ts" and confirm each failure is the
-   intended assertion, not a fixture error. Report any test that fails for another reason, and any test that passes
-   while its issue is still open.
-2. Independently reproduce P0-1 (noReplay 503 runs twice), P1-1/P1-2 (false completion) and P2-2 (taint lost across
-   compaction) with your own inputs. Say plainly if you cannot.
+opencode-qa, PR #29), one test per issue E-25..E-34 in docs/engineering/ISSUES.md. On main eb103e4, E-26..E-34 pass; only P0-1 (E-25) is expected-red and still open.
+1. Run node --import ./test/temp-sandbox.ts --test "test/regressions/**/*.test.ts" and confirm the P0-1 failure is the
+   intended assertion, not a fixture error. Report any other failure, and any test that passes while its issue is still open.
+2. Independently reproduce P0-1 (noReplay 503 runs twice) with your own input. Re-check that the E-26..E-34 fixes hold
+   for a different input than the test uses. Say plainly if you cannot.
 3. Do not fix product code, do not edit the tests, and never weaken, skip or retry one. Report findings with
    file:line, input, expected vs actual; Claude implements the fix.
 4. Run npm run check and report exact counts. The Windows sealer failure (E-34) cannot appear on Ubuntu, so a green
-   run there does not close it. E-36 is test-only: `first-run.test.ts` must not inherit the caller's provider keys.
+   run there does not close it; OpenCode verified the 45 s fix on Windows on eb103e4. E-36 is test-only: `first-run.test.ts` must not inherit the caller's provider keys.
 ```

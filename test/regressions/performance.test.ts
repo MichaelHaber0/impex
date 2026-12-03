@@ -1,5 +1,5 @@
-// Performance regressions from the 2026-12-02 independent audit. Run with `npm run test:regressions`.
-// The numbers are measured here, not copied from a document; `npm run bench` prints the same measurements in full.
+// Performance regressions from the 2026-12-02 independent audit. Run with the node command in the README.
+// The numbers are measured here, not copied from a document; test/benchmarks/benchmarks.ts prints them in full.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { FREE_PROVIDERS } from "../../src/models/free-providers.ts";

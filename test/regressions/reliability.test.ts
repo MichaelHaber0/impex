@@ -2,7 +2,7 @@
 //
 // These tests assert the CORRECT behaviour. While a defect is open they FAIL on purpose: that is the repro.
 // They live outside test/unit so `npm run check` (which every agent must keep green) is not blocked while the
-// owner's fixes land. Run them with `npm run test:regressions`.
+// owner's fixes land. Run them with the node command in the README.
 //
 // Owners: see test/regressions/README.md for the finding -> owner map.
 import { test } from "node:test";
