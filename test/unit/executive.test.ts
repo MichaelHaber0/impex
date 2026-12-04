@@ -286,7 +286,7 @@ test("Claude Code runs in print mode with a schema, a fixed tool list without pu
   const r = await agent.ask({ cwd: "/w", prompt: "do it", schema: { type: "object" }, timeoutMs: 1000, scratch: (n) => n, now: () => new Date() });
   assert.deepEqual(r.ok && JSON.parse(r.text), result);
   const a = specs[0]!.args;
-  for (const flag of ["-p", "--output-format", "--json-schema", "--permission-mode", "--allowedTools", "--session-id"]) assert.ok(a.includes(flag), flag);
+  for (const flag of ["-p", "--output-format", "--json-schema", "--strict-mcp-config", "--permission-mode", "--allowedTools", "--session-id"]) assert.ok(a.includes(flag), flag);
   assert.ok(!a.some((x) => /push|install|dangerously|bypass/i.test(x)));
   await agent.ask({ cwd: "/w", prompt: "go on", schema: {}, sessionId: "c-1", timeoutMs: 1000, scratch: (n) => n, now: () => new Date() });
   assert.deepEqual(specs[1]!.args.slice(specs[1]!.args.indexOf("--resume"), specs[1]!.args.indexOf("--resume") + 2), ["--resume", "c-1"]);

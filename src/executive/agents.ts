@@ -269,7 +269,8 @@ export class ClaudeAgent implements AgentPort {
     if (!cmd) return { ok: false, kind: "unavailable", error: "Claude Code not configured", durationMs: 0 };
     const session = o.sessionId ? ["--resume", o.sessionId] : ["--session-id", crypto.randomUUID()];
     const args = [...pre, "-p", "--output-format", "json", "--json-schema", JSON.stringify(o.schema),
-      "--permission-mode", "acceptEdits", "--allowedTools", ...this.config.allowedTools, ...session,
+      // No MCP servers: the owner's own (desktop control, browsers) were started for every task, found live.
+      "--strict-mcp-config", "--permission-mode", "acceptEdits", "--allowedTools", ...this.config.allowedTools, ...session,
       ...(this.config.model ? ["--model", this.config.model] : []), ...(this.config.effort ? ["--effort", this.config.effort] : [])];
     const r = await this.run({ cmd, args, cwd: o.cwd, env: this.env, stdin: o.prompt, timeoutMs: o.timeoutMs }, o.signal);
     const answer = claudeAnswer(r.stdout);

@@ -28,7 +28,7 @@ EventLogger = `store.ts`; ProcessSupervisor = `spawnRunner`; OwnerDashboard = `d
 
 Rules built in: models answer JSON against a schema and are validated; no model text is ever run (fixed argv,
 `shell: false`, checks by id); children get an allow-listed environment (no API keys, tokens or IMPEX settings); GPT and
-the auditor run read-only; Claude works in a separate checkout on `claude/exec-*` with a fixed tool list (no push,
+the auditor run read-only; Claude works in a separate checkout on `claude/exec-*` with a fixed tool list and no MCP servers (no push,
 install or deploy); owner-only work is parked, duplicates refused, failures bounded and paused, usage limits rested;
 GPT can accept only work whose controller-run check passed.
 
