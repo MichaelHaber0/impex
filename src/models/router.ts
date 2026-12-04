@@ -120,6 +120,11 @@ export const STRONGEST_CODERS = /claude|gpt-5|gpt-oss-120b|qwen3-coder|deepseek-
 export const CODE_FAMILIES = /coder|codestral|devstral|deepseek|gpt-oss-120b|kimi|glm-|qwen3\.\d+[-:](\d{3}|[3-9]\d)b|claude/i;
 const CODING_FALLBACKS = /gpt-oss|qwen3\.[5-9](?:[-:]\d|[-:]flash)|gemma-?4/i;
 const HUNG_REST_MS = 180_000;
+/** The longest a busy server's own Retry-After is believed. */
+const SAID_REST_MAX_MS = 15 * 60_000;
+/** Timeouts on this many providers with no answer from anyone in between: the connection is stalled, not the models. */
+const STALL_PROVIDERS = 3;
+const STALL_WINDOW_MS = 10 * 60_000;
 const DAY_MS = 86_400_000;
 /** A model its provider answered 404 for stays out this long, across restarts and rediscoveries. */
 const NOT_SERVED_MS = 7 * DAY_MS;
@@ -216,6 +221,7 @@ export function createRouter(opts: RouterOptions): Router {
   const recent = new Map<string, Array<{ ok: boolean; at: number; cls: string }>>(); // the last outcomes per model, with the kind of work and when
   const speed = new Map<string, number>(); // how long each model takes to answer, smoothed over its answers (ms)
   const timeouts = new Map<string, boolean[]>(); // the last 5 tries per model (true = timed out)
+  const stalled = new Map<ProviderId, number>(); // providers that timed out since anyone last answered, and when
   if (opts.speedFile) {
     try { for (const [k, v] of Object.entries(JSON.parse(fs.readFileSync(opts.speedFile, "utf8")) as Record<string, number>)) speed.set(k, v); } catch { /* first run */ }
   }
@@ -250,9 +256,19 @@ export function createRouter(opts: RouterOptions): Router {
     }
     if (ok || !kind) {
       streaks.delete(k);
+      stalled.clear(); // somebody answered: the connection works
       return;
     }
     const st = streaks.get(k);
+    // Models of several providers timing out with no answer from anyone in between is a stalled connection (a dead
+    // Wi-Fi, a VPN gone, a machine out of memory), not hung models: nobody goes on the bench for it, or two requests
+    // during a short stall would keep every model out for 20 minutes, and the next two for hours (E-65).
+    if (kind === "TIMEOUT") stalled.set(e.provider, now());
+    const stall = kind === "TIMEOUT" && [...stalled.values()].filter((at) => now() - at < STALL_WINDOW_MS).length >= STALL_PROVIDERS;
+    if (stall) {
+      safely("log", () => logger.warn("connection_stalled", { provider: e.provider, model: e.id, providers: stalled.size }));
+      return;
+    }
     const again = kind === "BAD_REQUEST" && st?.kind === kind && reqId !== undefined && st.reqId === reqId;
     const n = st && st.kind === kind ? (again ? st.n : st.n + 1) : 1;
     streaks.set(k, { kind, n, ...(reqId !== undefined ? { reqId } : {}) });
@@ -491,7 +507,11 @@ export function createRouter(opts: RouterOptions): Router {
           const n = (strikes.get(k) ?? 0) + 1;
           strikes.set(k, n);
           ms = Math.min(ms * 2 ** (n - 1), 300_000);
-          modelCooldowns.set(k, { until: now() + ms, hard: false });
+          // "503, Retry-After: 600" is the provider's own word: it is kept (at most SAID_REST_MAX_MS), not asked again
+          // every few seconds on a guess (E-63).
+          const said = err.retryAfterMs !== undefined && err.retryAfterMs > 0 ? Math.min(err.retryAfterMs, SAID_REST_MAX_MS) : 0;
+          if (said > ms) ms = said;
+          modelCooldowns.set(k, { until: now() + ms, hard: said >= ms });
           safely("health", () => providerFault(entry));
         } else if (err.kind === "BILLING" && isFree(entry)) {
           // A free model refused for billing (402): the account wants something (a card, a paid plan, a new month),
@@ -507,6 +527,8 @@ export function createRouter(opts: RouterOptions): Router {
           if (err.kind === "BILLING" && !isFree(entry)) safely("ledger", () => void ledger.hold(entry.provider, OUT_OF_CREDIT, creditRestMs));
           // The connection itself failed: the provider rests as a whole, longer each time in a row.
           if (err.kind === "NETWORK") {
+            // The request never reached the provider: it used none of the model's allowance (E-64).
+            safely("ledger", () => ledger.unsent(k));
             ms = Math.min(300_000, ms * 2 ** s.netStrikes);
             s.netStrikes += 1;
           }
@@ -517,7 +539,14 @@ export function createRouter(opts: RouterOptions): Router {
         safely("log", () => logger.warn("provider_cooldown", { provider: entry.provider, model: entry.id, ms }));
         return null;
       }
-      if (action === "next") return null;
+      if (action === "next") {
+        // Not understood: this model sits out a minute, so the next requests do not each pay for the same failure.
+        if (err.kind === "UNKNOWN") {
+          const cur = modelCooldowns.get(k);
+          if (!cur || cur.until < now() + 60_000) modelCooldowns.set(k, { until: now() + 60_000, hard: false });
+        }
+        return null;
+      }
       if (err.kind === "BAD_REQUEST" && isFree(entry)) {
         const mine = forRequest(req);
         const why = sameRefusal(err.message, entry.id);
@@ -543,7 +572,7 @@ export function createRouter(opts: RouterOptions): Router {
       }
       if (action === "disable") {
         // A wrong key ends the provider; a model it does not serve (any more) ends that model only, for a week.
-        if (err.kind === "CONFIG" && err.status === 404) {
+        if (err.kind === "CONFIG" && (err.status === 404 || err.status === 410)) {
           modelOff.set(k, err.kind);
           safely("ledger", () => void ledger.hold(k, NOT_SERVED, NOT_SERVED_MS));
         } else {
@@ -779,7 +808,7 @@ export function createRouter(opts: RouterOptions): Router {
       if (!r && (failed() === "TIMEOUT" || failed() === "TOO_LARGE" || failed() === "SERVER" || failed() === "OVERLOADED" || failed() === "NETWORK")) troubled.add(entry.provider);
       if (!r && failed() === "TIMEOUT" && (quick || entry.timeoutMs)) slow.push(entry);
       // A reply cut off before any text goes to the next model, not to the same one again.
-      for (let n = 0; !r && n < retry.attempts && RETRYABLE.has(failed()) && (!skipCooldowns || (failed() !== "OVERLOADED" && failed() !== "SERVER")) && !slipped(attempts.at(-1)?.detail) && (!others || !isFree(entry) || failed() === "BAD_OUTPUT" || failed() === "NETWORK") && !providerDown(entry.provider); n++) {
+      for (let n = 0; !r && n < retry.attempts && RETRYABLE.has(failed()) && (!skipCooldowns || (failed() !== "OVERLOADED" && failed() !== "SERVER")) && !slipped(attempts.at(-1)?.detail) && (!others || !isFree(entry) || failed() === "BAD_OUTPUT" || failed() === "NETWORK") && !providerDown(entry.provider) && !(cool(entry).hard && cool(entry).until > now()); n++) {
         await sleep(retry.delayMs * (n + 1), req.signal);
         r = await attempt(entry, req, attempts, quick);
       }

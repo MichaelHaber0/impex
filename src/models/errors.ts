@@ -97,7 +97,8 @@ function kindForStatus(status: number): ErrorKind {
   if (status === 408) return "TIMEOUT";
   if (status === 401) return "AUTH";
   if (status === 402) return "BILLING";
-  if (status === 403 || status === 404) return "CONFIG";
+  // 410 Gone: the model was retired, which is a 404 said more exactly.
+  if (status === 403 || status === 404 || status === 410) return "CONFIG";
   if (status === 413) return "TOO_LARGE";
   if (status === 400 || status === 422) return "BAD_REQUEST";
   if (status === 409 || (status >= 500 && status <= 599)) return "SERVER";
@@ -149,6 +150,9 @@ export function routerAction(kind: ErrorKind): "cooldown" | "disable" | "next" |
   switch (kind) {
     case "BAD_OUTPUT": // a slip of that model on this turn: nobody rests, another try or another model may get it right
     case "TOO_LARGE": // too big for this model only (the free ones differ in what they take)
+    // An answer nobody foresaw (HTTP 451 or 405 from one gateway, a reply this adapter could not read) says something
+    // about that one endpoint, not about the request: the other models are still asked (E-60).
+    case "UNKNOWN":
       return "next";
     case "RATE_LIMIT":
     case "OVERLOADED":
