@@ -9,7 +9,8 @@ Assignment is by `AGENTS.md` roles (owner's directive of 2026-12-03): Claude Cod
 ## Doing and in review
 | Task | Owner | Status | Evidence / next |
 |-|-|-|-|
-| Executive controller: GPT directs, Claude builds, Codex audits (ADR-0106) | Claude | review | branch `claude/project-thread-nbzv47`; the executive's own backlog is `docs/exec/queue.json` (seed) and `data/executive/queue.json` (live) |
+| Executive controller: GPT directs, Claude builds, Codex audits (ADR-0106) | Claude | done (code), deployed | PRs #49 and #51 merged and deployed 2026-12-04 (main 3721275); backlog `docs/exec/queue.json` (seed) and `data/executive/queue.json` (live) |
+| Executive: use the whole ChatGPT window, plan with Fable 5.2 | Claude | done (merged, not deployed) | PR #52 |
 | Fenced egress proxy and Chrome without keys (E-01, E-02) | Claude | done (code) | PR #20 merged; owner deploys the server units |
 | Standing go-aheads for business playbooks (ADR-0105) | Claude | done (code) | PR #21 merged, not deployed; Codex's six findings are ISSUES E-23, E-24, awaiting verification |
 | Lead engineer directive in the repo docs | Claude | review | branch `claude/project-thread-hd3dfq`: AGENTS.md, CLAUDE.md, ISSUES.md as the findings backlog |
@@ -18,9 +19,11 @@ Assignment is by `AGENTS.md` roles (owner's directive of 2026-12-03): Claude Cod
 | Fix OpenCode's audit findings E-26 to E-34 (PR #29 repros) | Claude | done (code) | PR #37 merged, not deployed; details in `ISSUES.md` |
 | Goals durability, onboarding, security follow-ups | Claude (separate threads) | doing | no PR yet on 2026-12-03 |
 | Live-test the business playbooks on real free models; fix E-37 to E-43 | Claude | review | branch `claude/project-thread-797vgo`; `npm run eval:playbooks:live`; E-44 (wait default) open |
+| Stress-test free-model fallback, quota and retry handling; fix E-60 to E-65 | Claude | review | branch `claude/project-thread-pspxyd`; `test/unit/router-stress.test.ts` |
+| E-43: close the remaining trial-model routing paths on Kilo and OpenRouter (executive task T-013) | Claude | done (PR #50 merged 2026-12-04, not deployed) | branch `claude/exec-t-013`; `test/unit/trial-routing.test.ts` 0 of 8 before, 8 of 8 after; next: the owner's word to push, draft PR, Codex audit |
 | E-43: close the remaining trial-model routing paths on Kilo and OpenRouter (executive task T-013) | Claude | review (draft PR #50; audit findings fixed 2026-12-04, main merged in) | branch `claude/exec-t-013`; `test/unit/trial-routing.test.ts` 0 of 8 before, 8 of 8 after; next: the owner's word to push, draft PR, Codex audit |
+| Token audit: what a task sends to the model (E-74 to E-77) | Claude | review | branch `claude/project-thread-p61qx1`; `test/unit/context-budget.test.ts`; `npm run check` 1747 tests, 0 fail; next: `sent` figures from a deployed week (E-77) |
 | Fix E-12 (sign-up email allowance, code queue and slot, hash queue), E-05 (real refusal fixtures), E-06 (Windows CI) | Claude | review | branch `claude/project-thread-shpb45`; Q1 and Q8 stay open for OpenCode's own Windows run and captured bodies |
-| S-04 Retire the two old outreach engines (`src/business/`), keep the Business OS (plan PR #61, ADR-0108) | Claude | review (draft PR #64) | branch `claude/project-thread-n5xq2v`; `npm run check` 1726 tests, 0 fail, four evals pass; next: owner confirms no `IMPEX_SALES*` is on on the server, Codex review, owner merges; E-79 (old opt-outs) before Saunders goes live |
 
 ## OpenCode verification backlog (priority order, each from a checked weakness)
 Rules: work on `opencode-qa` or `opencode-qa/<topic>`, report with evidence, add tests, benchmarks and reports only (every
@@ -52,9 +55,28 @@ Live benchmarks (real models, real accounts) are the owner's: OpenCode never nee
 | Task | Owner | Status | Notes |
 |-|-|-|-|
 | E-03 trust deny-list: fix once Q5's failing tests exist | Claude | blocked | on Q5 |
-| E-09 scrub personal identifiers from files | Claude | todo | files only; history is the owner's call |
+| E-09 scrub personal identifiers from files | Claude | review | draft PR #53 with a guard test; history scrub is the owner's call |
 | E-04 pin `@playwright/mcp`, verify the Node tarball signature | Claude | todo | must keep `src/mcp/local-install.ts` working on the server |
 | E-11, E-12, E-13 audit leftovers | Claude | todo | small, each with a failing test first |
+
+## Simplification plan queue (2026-12-04, `docs/superpowers/plans/2026-12-04-simplify-impex.md`)
+One row per work item; claim it (Owner, Status) in your branch's first commit. Wave 1 items own disjoint files and run in
+parallel once the open PRs have landed; wave 2 waits for wave 1; S-12 runs alone. Scope, files, risk and tests are in the plan.
+
+| Item | Wave | Owner | Status | Notes |
+|-|-|-|-|-|
+| S-01 Live proof pack: 20 everyday jobs and the 8 playbooks on real free models, Saunders dry-run readout | 1 | Claude | todo | `evals/everyday-live.ts`, `docs/evals/`; feature freeze until it has run |
+| S-02 Private data never goes to a provider that may train on it (`dataUse`, `privateOutput`, `privateRouting`) | 1 | Claude | todo | after PR #56 and #60 |
+| S-03 Count the questions: `npm run eval:questions`, zero for work in the owner's own words | 1 | Claude | todo | no `src/` change |
+| S-04 Retire the two old outreach engines (`src/business/`), keep the Business OS | 1 | Claude | review (draft PR #64) | ADR-0108; branch `claude/project-thread-n5xq2v`; `npm run check` green; closes E-72, supersedes E-30, opens E-79 (old opt-outs, before Saunders goes live); owner confirms no `IMPEX_SALES*` is on on the server |
+| S-05 One table of settings (`src/config/registry.ts`), generated `.env.example` and `docs/settings.md`, drift test | 1 | Claude | todo | |
+| S-06 Doctor and Setup status fix duplicate `.env` lines, a synced `data/` folder, old saved credentials (E-10) | 1 | Claude | todo | |
+| S-07 Docs and repository diet: short `CLAUDE.md` Status, archive dated reports, delete dead files and Hermes | 1 | Claude | todo | |
+| S-08 Smaller always-sent tool list from real usage counts (17,163 to 13,000 characters) | 1 | Claude | todo | after PR #60 and #44 |
+| S-09 One JSON state store with backup and recovery (`src/shared/json-store.ts`), first batch of stores | 1 | Claude | todo | S-09b (the rest) in wave 2 |
+| S-10 One function decides every tool call (`src/brain/decide.ts`), layer and reason in the step record | 2 | Claude | todo | characterisation table first; Codex audit |
+| S-11 Workflows fold into the scheduler | 2 | Claude | todo | |
+| S-12 Split `createApp` and the HTTP server into builders and a route table | 3 | Claude | todo | alone, when no other code PR is open |
 
 ## Owner decisions waiting
 Saunders go-live, template approval and consent; provider terms review for public AI (E-15); bigger Oracle server; merge and

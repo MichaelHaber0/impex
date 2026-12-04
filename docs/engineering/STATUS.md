@@ -2,7 +2,7 @@
 
 Where IMPEX stands for the three coding agents. Facts only; "verified" means a command someone ran, quoted with its result.
 Keep it to one screen: history goes to `HANDOFF.md`, bugs to `ISSUES.md`, work to `TASKS.md`, decisions to `DECISIONS.md`.
-Last updated 2026-12-03 against `main` 3a06b53 (team and deploy facts); check numbers below are from a836902. Update it whenever one of these facts changes.
+Last updated 2026-12-04 against `main` f741137 (docs-only refresh; check numbers below are from a836902 and not re-run here). Update it whenever one of these facts changes.
 
 ## Team
 | Agent | Role | Where it runs | Branch |
@@ -26,25 +26,27 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
   many tests: use 24.
 - CI: `.github/workflows/check.yml` runs `npm run check` on every PR and push to `main` (ubuntu, Node 24). No Windows job.
 
-## What runs where (per project notes of 2026-12-03; confirm before relying on it)
-- Server (Oracle, 1 GB RAM, fence on, egress allowlist plus public web) and PC: `main` 02480d1 (PRs through #46) deployed
-  2026-12-03 about 22:25Z on the owner's word (HANDOFF entry of that day). No browser tool on the server (no Chrome). Business OS
-  in dry run: nothing sent, not live. `main` is now 3a06b53 (#48 setup keys, #47 E-34 record): not deployed.
-- Executive controller: a separate checkout on the PC (`impex-executive`, Claude's work in `impex-executive-work`), not part
-  of the deployed app; live cycles are recorded in `docs/exec/reports/`.
+## What runs where (per project notes of 2026-12-04; confirm before relying on it)
+- Server (Oracle, 1 GB RAM, fence on, egress allowlist plus public web) and PC: `main` 3721275 (PRs through #49, including #51)
+  deployed 2026-12-04 about 04:56Z on the owner's word, with a server backup and all checks passing (HANDOFF). No browser tool on the
+  server (no Chrome). Business OS in dry run: nothing sent, not live. Public AI is off.
+- Merged after that deploy, not deployed: PR #50 (E-43, Kilo and OpenRouter concrete free models only), PR #52 (executive uses the whole ChatGPT window; every task planned with Fable 5.2, fallback to Opus 5.5 only if refused or out of quota, recorded), PR #55 (E-53 vault sealer), PR #56 (free-model fallback stress fixes E-60 to E-65), PR #58 (offline end-to-end tests) and PR #57 (muted alerts, ADR-0107, E-57/E-73). The mute needs to exist on the server after deploy (see the HANDOFF entry).
+- Executive controller (ADR-0106, PR #49 plus #51, merged): a separate checkout on the PC (`impex-executive`, Claude's work in
+  `impex-executive-work`), run by the scheduled task "IMPEX Executive" and watched by "IMPEX Executive Watchdog" (every 10 minutes;
+  restarts a dead, hung or silent daemon, never overrides the owner's stop or pause). Never idle: when GPT cannot direct, Claude takes
+  authorized work itself (`src/executive/selfdirect.ts`). Not part of the deployed app; live cycles are in `docs/exec/reports/`.
+  Whether the watchdog task is registered on the PC is a PC-side fact this repo cannot show: check `scripts/executive-task.ps1` was run.
+- Unconfirmed: whether the PR #20 egress units are installed on the server (steps in `docs/zero-cost-egress.md`) and whether E-34 passes on Windows; neither is recorded as checked.
 - Deploys are the owner's call and are done with a backup and rollback script; never copy `.env` or `impex.mcp.json` to the server.
 
-## Merged, not deployed
-PR #37 (OpenCode audit fixes E-26 to E-34) merged 2026-12-03; not deployed. E-34 needs a Windows `npm run check` to confirm.
-PR #20 (fence egress proxy, Chrome without keys: ISSUES E-01, E-02) merged 2026-12-03; the server units are not installed (steps in `docs/zero-cost-egress.md`), owner's deploy.
-PR #36 (E-25: a payment is never sent twice after HTTP 503; 503 is an unknown outcome for actions, ADR-0094 addendum) merged 2026-12-03, not deployed.
-
-## Open pull requests (2026-12-03)
+## Open pull requests (2026-12-04, all drafts)
 | PR | What | State |
 |-|-|-|
+| #53 | E-09: personal contact details removed from tracked files, with a guard test | the git-history scrub (force-push) is the owner's decision |
+| #59 | Security audit: dashboard crash and unscrubbed controller records (E-70, E-71) | open |
+| #60 | Token audit: send less with every model call (E-74 to E-77) | open |
+| #64 | S-04: the two old Saunders outreach engines retired, the Business OS is the one business system (ADR-0108); `npm run check` runs four evaluations | draft; the owner confirms no `IMPEX_SALES*` is on on the server |
 | #9 | `codex/cloud-migration`: 12k-line archive from an early Codex run | **do not merge**; close when the owner agrees |
-
-Other threads in flight (no PR yet when this was written): goals durability, onboarding, security.
 
 ## Verified capabilities vs not
 Verified by offline tests and evaluations only (no real accounts): everything in `CLAUDE.md` "Status".

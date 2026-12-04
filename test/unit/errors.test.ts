@@ -7,7 +7,7 @@ const idle = () => ({ timeout: new AbortController().signal });
 test("HTTP status classification table", () => {
   const table: Array<[number, string]> = [
     [429, "RATE_LIMIT"], [529, "OVERLOADED"], [500, "SERVER"], [503, "SERVER"], [409, "SERVER"],
-    [408, "TIMEOUT"], [401, "AUTH"], [402, "BILLING"], [403, "CONFIG"], [404, "CONFIG"],
+    [408, "TIMEOUT"], [401, "AUTH"], [402, "BILLING"], [403, "CONFIG"], [404, "CONFIG"], [410, "CONFIG"],
     [400, "BAD_REQUEST"], [413, "TOO_LARGE"], [422, "BAD_REQUEST"], [418, "UNKNOWN"],
   ];
   for (const [status, kind] of table) {
@@ -56,7 +56,8 @@ test("retryAfter and requestId carried over", () => {
 test("routerAction per kind", () => {
   for (const k of ["RATE_LIMIT", "OVERLOADED", "SERVER", "TIMEOUT", "NETWORK"] as const) assert.equal(routerAction(k), "cooldown");
   for (const k of ["AUTH", "CONFIG"] as const) assert.equal(routerAction(k), "disable");
-  for (const k of ["BAD_REQUEST", "CANCELLED", "UNKNOWN"] as const) assert.equal(routerAction(k), "stop");
+  for (const k of ["BAD_REQUEST", "CANCELLED"] as const) assert.equal(routerAction(k), "stop");
+  assert.equal(routerAction("UNKNOWN"), "next"); // E-60: an answer nobody foresaw is that endpoint's, not the request's
 });
 
 test("cooldownMs honors retryAfter for RATE_LIMIT and caps at 300000", () => {
