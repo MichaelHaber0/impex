@@ -23,7 +23,7 @@ Format:
   old HANDOFF entries to `docs/archive/`; closed ISSUES rows to `ISSUES-closed.md`; root guides to `docs/`. Deleted:
   `clean-glass.css`, Hermes (`npm run hermes`), `demo_website/`, `brevo_home.png`, `update_icon_svg.js`, three logo copies.
 - Kept on purpose: `docs/impex-status.md`, `capability-plan.md`, `changelog.md`, `engineering-notes.md` (code reads them).
-- Verified: `npm run check` exit 0, 1760 tests, 1752 pass, 0 fail, 8 skipped; five evaluations pass. New
+- Verified (after merging main e780799): `npm run check` exit 0, 1799 tests, 1791 pass, 0 fail, 8 skipped; five evaluations pass. New
   `test/unit/docs-budget.test.ts` (sizes, links, ISSUES columns) fails on main 1d74228 (3 of 5), passes here. Found E-78.
 - Open: open PRs that edit the `CLAUDE.md` Status line now put that sentence in `docs/capabilities.md` when they rebase.
 
