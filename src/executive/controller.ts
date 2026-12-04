@@ -265,7 +265,7 @@ export class ExecutiveController {
     await this.prepareBranch(item);
     const prompt = this.engineerPrompt(item, directive, challenges);
     const session = state.sessions.engineer[item.id];
-    const asked = await this.askValid(state, "claude", this.d.engineer, prompt, EngineeringResultSchema, this.d.workdir, state.attempt > 0 ? session : undefined);
+    const asked = await this.askValid(state, "claude", this.d.engineer, prompt, EngineeringResultSchema, this.d.workdir, session);
     if (!asked.ok) {
       state.attempt++;
       if (state.attempt >= this.d.limits.maxAttemptsPerTask && asked.outcome.kind === "failed") {

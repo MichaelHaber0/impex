@@ -194,6 +194,16 @@ test("each decision starts from fresh main; a verified task's own branch is push
   }
 });
 
+test("a revision goes back to Claude's own session for that task, so its context is kept", async () => {
+  const s = setup({ gpt: [decision(), decision({ title: "T-001 · Fix flaky scheduler test" }, { verdict: "revise", verdict_reason: "audit found a P1" })], claude: [result, result], codex: [audit, audit] });
+  await s.controller.run(1);
+  await s.controller.run(1);
+  assert.equal(s.claude.calls.length, 2);
+  assert.equal(s.claude.calls[0]!.sessionId, undefined);
+  assert.equal(s.claude.calls[1]!.sessionId, "claude-session");
+  assert.equal(s.store.loadQueue().items.length, 1);
+});
+
 test("a usage limit rests the provider: no repeat calls, Claude carries on with already authorized work", async () => {
   const s = setup({
     gpt: [decision(), { ok: false, kind: "usage_limit", error: "You've hit your usage limit. Try again in 2 hours.", restUntil: new Date(T0 + 2 * 3_600_000), durationMs: 1 }],
