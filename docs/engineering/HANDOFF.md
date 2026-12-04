@@ -344,3 +344,16 @@ Format:
   `stalled` after 2 minutes (thresholds lowered in that test config) and replaced by a new process, old pid gone.
 - Not verified: on the PC (Windows task registration not run: needs the owner's go-ahead for PC scheduler changes); with live GPT/Claude.
 - Changed behaviour: a GPT usage limit used to leave Claude waiting; now Claude carries on with self-directed work. One older test updated.
+
+## 2026-12-04: Muted alerts, the Venmo banners (Claude Code, branch claude/project-thread-atngvv, PR pending)
+- Owner report: IMPEX keeps telling him when he gets a Venmo. Cause (read in code, not seen on his machines: the PC was offline): the
+  important-email watch (`src/automations/email-watch.ts`) judges every Venmo mail (sender not on the robot list, the prompt says money
+  matters). No way to mute one subject existed. ISSUES E-57, ADR-0107.
+- New: `src/notify/mutes.ts` (`data/alert-mutes.json`, synced; set and lifted by his own message through `onOwnerMessage`, tools
+  `alert_mutes`/`alert_mute`/`alert_unmute` in group `rules`, `IMPEX_ALERT_MUTE`). Applied in the email watch (before the model) and in
+  email triggers (`TriggerDeps.muted`). A message the mute reader took is no longer read as a standing rule against spending.
+- Verified: `test/unit/alert-mutes.test.ts` 8 pass; with the two hooks reverted, 2 fail. `npm run check`: see the PR.
+- Not verified: live Gmail, the PC or the server. After deploy the mute must exist on the server: one message from Michael
+  ("stop reminding me about venmo") in the window, or `IMPEX_ALERT_MUTE=venmo` in the server `.env` (owner's go-ahead).
+- If the banners continue after that, the cause is a scheduled task in live `data/schedule.json` (not readable from here): `schedule_list`.
+

@@ -142,6 +142,7 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, claim: 
       try {
         fired = await checkTrigger(job.trigger, job.triggerState ?? {}, {
           signal: opts.signal,
+          muted: (text: string) => Boolean(app.mutes?.muted(text)),
           ...(app.mailAccounts?.list().length ? {
             searchMail: async (q: string, max: number, signal?: AbortSignal, account?: string) => {
               const { account: a } = await app.mailAccounts.resolve({ ...(account ? { account } : {}), purpose: "read" }, signal);

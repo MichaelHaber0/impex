@@ -99,6 +99,7 @@ import { createMailAccounts, startAccountSignIn, type MailAccounts } from "./ema
 import { createSentLedger } from "./email/sent-ledger.ts";
 import { createDirectiveStore, type DirectiveStore } from "./directives/store.ts";
 import { applyOwnerMessage, changeNote } from "./directives/owner.ts";
+import { applyMuteMessage, createMuteStore, muteNote, muteTools, termMatches, type MuteStore } from "./notify/mutes.ts";
 import { ruleTools, RULES_DESCRIPTION, RULES_GROUP } from "./directives/tools.ts";
 import { unreadClauses } from "./business-os/constitution.ts";
 import { createBusinessOs, unsafeReason, type BusinessContext, type BusinessOs } from "./business-os/index.ts";
@@ -202,6 +203,8 @@ export interface App {
   notifier: Notifier;
   /** Michael's standing rules (ADR-0090). */
   directives: DirectiveStore;
+  /** Subjects Michael does not want to be told about (ADR-0107, data/alert-mutes.json). */
+  mutes: MuteStore;
   /** The businesses IMPEX operates: registry, constitution, emergency stop, policy engine (ADR-0091). */
   businessOs: BusinessOs;
   /** The real services connected for one business (ADR-0091). */
@@ -829,6 +832,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   };
   // Michael's standing rules (ADR-0090): kept in data/, enforced in the agent loop and the sales engine.
   const directives = createDirectiveStore({ dataDir: config.dataDir, now });
+  const mutes = createMuteStore({ dataDir: config.dataDir, now, env: process.env.IMPEX_ALERT_MUTE });
   // The Business OS (ADR-0091). Its policy engine is part of the check before every tool call; it does nothing by
   // itself until the owner registers and activates a business.
   const businessOs = createBusinessOs({ dataDir: config.dataDir, now });
@@ -862,6 +866,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const hooks = createHooks({ file: path.join(config.dataDir, "hooks.json"), redact: (t) => logger.redact(t), warn: (e, d) => logger.warn(e, d), platform });
   const tools = createToolRegistry([
     ...ruleTools(directives, { now }),
+    ...muteTools(mutes, RULES_GROUP),
     ...businessTools(businessOs, { origin: () => (currentTaskOrigin()?.unattended ? "agent" : "owner") }),
     getDatetime, dateMath, calculate, createArtifactTool(config.dataDir), getWeather, webSearch, fetchUrl,
     ...memoryTools(memory), ...contactTools(contacts), ...skillTools(skills), ...notifyTools(notifier),
@@ -1065,6 +1070,14 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
           const also = rest ? applyOwnerMessage(directives, rest, { businesses: businessIds(), now: now() }) : undefined;
           return also ? `${business}\n${changeNote(also)}` : business;
         }
+        // "Stop reminding me about venmo payments anymore" is about what IMPEX tells him, not a rule against paying:
+        // the mute reader takes it first, and a message it took is not also read as a standing rule.
+        const mute = applyMuteMessage(mutes, text);
+        if (mute) {
+          logger.info("alert_mute_changed", { kind: mute.kind });
+          const about = mute.kind === "set" ? schedule.list().filter((j) => termMatches(mute.mute.term, `${j.objective} ${j.message ?? ""} ${j.trigger?.kind === "email" ? j.trigger.query : ""}`)).slice(0, 5).map((j) => `[${j.id}] ${j.objective.slice(0, 80)}`) : [];
+          return muteNote(mute, about);
+        }
         const change = applyOwnerMessage(directives, text, { businesses: businessIds(), now: now() });
         if (change) logger.info("directive_changed", { kind: change.kind, rules: change.kind === "set" ? [change.rule.n] : change.rules.map((d) => d.n) });
         // A message that set a rule is not also read as a go-ahead ("never send on your own" must not let anything go).
@@ -1219,7 +1232,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
 
   const app: App = {
     config, machines, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, workflows, vault, tools, modelPlan, grants,
-    get providers() { return registry.ids(); }, inbox, notifier, directives, businessOs, businessProviders, gate, prompts, lists, webPush, approvals, askMichael, settings, autonomy, voice, browser, connections, connectionSetup,
+    get providers() { return registry.ids(); }, inbox, notifier, directives, mutes, businessOs, businessProviders, gate, prompts, lists, webPush, approvals, askMichael, settings, autonomy, voice, browser, connections, connectionSetup,
     mailAccounts, processes,
     get gmail() {
       const account = connectionSetup.account();
