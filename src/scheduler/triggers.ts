@@ -34,6 +34,8 @@ export interface TriggerDeps {
   /** `account`: which Gmail account (ADR-0085); `ref` is the id as the email tools take it (with its account). */
   searchMail?: (query: string, max: number, signal?: AbortSignal, account?: string) => Promise<Array<{ id: string; ref?: string; from: string; subject: string; date: string; snippet: string }>>;
   signal?: AbortSignal;
+  /** Is this mail from a sender Michael muted (ADR-0107)? Given the From header. Such mail is taken as seen and never fires an email watch. */
+  muted?: (from: string) => boolean;
 }
 
 const SEEN_MAX = 300;
@@ -112,7 +114,7 @@ export async function checkTrigger(t: Trigger, prev: TriggerState, deps: Trigger
       if (!deps.searchMail) throw new Error("Gmail is not connected, so emails cannot be watched.");
       const mails = await deps.searchMail(t.query, 20, deps.signal, t.account);
       const seen = new Set(prev.seen ?? []);
-      const fresh = mails.filter((m) => !seen.has(m.id));
+      const fresh = mails.filter((m) => !seen.has(m.id) && !deps.muted?.(m.from));
       const state: TriggerState = { seen: [...new Set([...mails.map((m) => m.id), ...(prev.seen ?? [])])].slice(0, SEEN_MAX), ready: true };
       if (!prev.ready || !fresh.length) return { fired: false, state };
       return { fired: true, what: `${fresh.length} new email${fresh.length === 1 ? "" : "s"} matching "${t.query}"${t.account ? ` in the ${t.account} account` : ""}:\n${fresh.slice(0, 10).map((m) => `- From ${clip(m.from, 80)}: "${clip(m.subject, 120)}" (${m.date}, id ${m.ref ?? m.id}). ${clip(m.snippet, 160)}`).join("\n")}`, state };
