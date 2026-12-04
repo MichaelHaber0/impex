@@ -117,6 +117,28 @@ test("GPT cannot accept work whose checks failed", async () => {
   assert.ok(s.store.messages().some((m) => m.type === "REGRESSION_DETECTED"));
 });
 
+test("a failing check is run once more: a pass the second time counts, and GPT is told the first run failed (found live)", async () => {
+  const s = setup({ gpt: [decision(), decision({ title: "Next" }, { verdict: "accept", verdict_reason: "ok" })], claude: [result], codex: [audit] });
+  const runs: RunSpec[] = [];
+  const inner = fakeRun(runs);
+  let checks = 0;
+  const run: Runner = async (spec, signal) => {
+    if (spec.cmd === "node") { checks++; if (checks === 1) return { code: 1, stdout: "# pass 11\n# fail 1\n# skipped 0\n✖ sealer test", stderr: "", timedOut: false, durationMs: 1 }; }
+    return inner(spec, signal);
+  };
+  const c = new ExecutiveController({
+    store: s.store, executive: s.gpt, engineer: s.claude, auditor: s.codex, run,
+    checks: { test: { id: "test", cmd: "node", args: ["--test"], timeoutMs: 1000 } },
+    repo: s.dir, workdir: s.dir, mandate: "m", limits: DEFAULT_LIMITS, now: () => new Date(T0),
+  });
+  await c.run(1);
+  assert.equal(checks, 2);
+  assert.equal(s.store.loadQueue().items[0]!.status, "review");
+  await c.run(1);
+  assert.match(s.gpt.calls[1]!.prompt, /Possibly flaky, the first run failed \(exit 1\)/);
+  assert.equal(s.store.loadQueue().items[0]!.status, "done", "a passing re-run backs the acceptance");
+});
+
 test("a malformed directive is refused, GPT is asked again with the reason, and only a valid one is acted on", async () => {
   const s = setup({ gpt: ["Sure! I think Claude should fix things.", decision()], claude: [result], codex: [audit] });
   await s.controller.run(1);

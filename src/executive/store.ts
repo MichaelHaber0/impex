@@ -19,6 +19,8 @@ const VerificationSchema = z.object({
   durationMs: z.number(),
   counts: z.object({ pass: z.number(), fail: z.number(), skipped: z.number(), cancelled: z.number() }).nullable(),
   tail: z.string().max(4000),
+  /** A first run that failed and a second that passed: shown to GPT as possibly flaky, never hidden. */
+  firstRun: z.string().max(4000).optional(),
 }).strict();
 export type Verification = z.infer<typeof VerificationSchema>;
 

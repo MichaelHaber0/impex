@@ -350,16 +350,25 @@ export class ExecutiveController {
       if (store.control().mode !== "run") return { kind: "paused", reason: "stopped before a check" };
       const check = this.d.checks[id];
       if (!check) continue;
-      const r = await this.d.run({ cmd: check.cmd, args: check.args, cwd: this.d.workdir, env: childEnv(), timeoutMs: check.timeoutMs }, this.live);
+      let r = await this.d.run({ cmd: check.cmd, args: check.args, cwd: this.d.workdir, env: childEnv(), timeoutMs: check.timeoutMs }, this.live);
       if (this.live?.aborted) return { kind: "paused", reason: "shutting down; the checks run again on the next start" };
-      const out = `${r.stdout}\n${r.stderr}`;
-      results.push({ check: id, exitCode: r.code, ok: r.code === 0 && !r.timedOut, durationMs: r.durationMs, counts: testCounts(out), tail: out.slice(-1500) });
+      let out = `${r.stdout}\n${r.stderr}`;
+      let firstRun: string | undefined;
+      if (r.code !== 0 && !r.timedOut) {
+        // Found live: a Windows-only test that seals with DPAPI failed once in a full run and passed in every other one.
+        // One re-run tells a flaky failure from a real one; both results are reported.
+        firstRun = `first run failed (exit ${r.code}) ${JSON.stringify(testCounts(out))}:\n${out.slice(-1200)}`;
+        r = await this.d.run({ cmd: check.cmd, args: check.args, cwd: this.d.workdir, env: childEnv(), timeoutMs: check.timeoutMs }, this.live);
+        if (this.live?.aborted) return { kind: "paused", reason: "shutting down; the checks run again on the next start" };
+        out = `${r.stdout}\n${r.stderr}`;
+      }
+      results.push({ check: id, exitCode: r.code, ok: r.code === 0 && !r.timedOut, durationMs: r.durationMs, counts: testCounts(out), tail: out.slice(-1500), ...(firstRun ? { firstRun } : {}) });
     }
     state.pending.verification = results;
     const failed = results.filter((v) => !v.ok);
     store.log(makeMessage({
       from: "controller", to: "gpt", type: failed.length ? "REGRESSION_DETECTED" : "ENGINEERING_RESULT", taskId: item.id, priority: failed.length ? "P1" : "P3",
-      objective: `Checks for ${item.id}`, context: results.map((v) => `${v.check}: ${v.ok ? "pass" : `FAIL (exit ${v.exitCode})`}${v.counts ? ` ${JSON.stringify(v.counts)}` : ""}`).join("\n") || "no checks ran",
+      objective: `Checks for ${item.id}`, context: results.map((v) => `${v.check}: ${v.ok ? "pass" : `FAIL (exit ${v.exitCode})`}${v.counts ? ` ${JSON.stringify(v.counts)}` : ""}${v.firstRun ? ` (possibly flaky: ${v.firstRun.split("\n")[0]})` : ""}`).join("\n") || "no checks ran",
       evidence: results.map((v) => `${v.check} exit ${v.exitCode} in ${Math.round(v.durationMs / 1000)}s`), status: failed.length ? "failed" : "done",
     }, now()));
     state.step = "audit";
@@ -578,7 +587,7 @@ export class ExecutiveController {
       ["Current objective", lastItem ? `${lastItem.id} ${lastItem.title} (${lastItem.status})` : "none in progress"],
       ["Current system condition", `repository at ${head}; ${dirty} uncommitted files; ${issues.open} open findings in ISSUES.md ${JSON.stringify(issues.bySeverity)}`],
       ["Work completed", lastItem ? JSON.stringify(last.result ?? {}).slice(0, 6000) : "none since the last report"],
-      ["Verified test results", (last.verification ?? []).map((v) => `${v.check}: ${v.ok ? "pass" : "FAIL"} exit ${v.exitCode}${v.counts ? ` ${JSON.stringify(v.counts)}` : ""}`).join("\n") || "none run"],
+      ["Verified test results", (last.verification ?? []).map((v) => `${v.check}: ${v.ok ? "pass" : "FAIL"} exit ${v.exitCode}${v.counts ? ` ${JSON.stringify(v.counts)}` : ""}${v.firstRun ? `\nPossibly flaky, the ${v.firstRun}` : ""}`).join("\n") || "none run"],
       ["Failed tests", (last.verification ?? []).filter((v) => !v.ok).map((v) => `${v.check}:\n${v.tail.slice(-1200)}`).join("\n") || "none"],
       ["Independent audit", last.audit ? JSON.stringify(last.audit).slice(0, 6000) : "none"],
       ["Task queue", `${JSON.stringify(bench)}\n${open.map((i) => `${i.id} [${i.status}] ${i.owner}: ${i.title}${i.blockedOn ? ` (blocked: ${i.blockedOn})` : ""}`).join("\n")}`],
