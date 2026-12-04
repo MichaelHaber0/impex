@@ -26,8 +26,9 @@ const SCRIPT = (op: "Protect" | "Unprotect") =>
 /** What `spawnSync` returns that this file uses; tests pass a stand-in. */
 export type SealSpawn = (command: string, args: string[], options: { env: NodeJS.ProcessEnv; encoding: "utf8"; windowsHide: boolean; timeout: number }) => { status: number | null; stdout: string | null; error?: Error | undefined };
 
-// PowerShell starts slowly on a busy PC (antivirus scanning, a full test run): 20 s was not always enough
-// (audit E-34). A start that timed out did nothing yet, so it is tried once more before giving up.
+// PowerShell can still start slowly on a busy PC (antivirus scanning, a full test run). The 20 s that were not enough
+// in audit E-34 came from the cmdlet removed above (E-53); the limit and the second try stay as a margin. A start
+// that timed out did nothing yet, so it is tried once more before giving up.
 export const SEAL_TIMEOUT_MS = 45_000;
 const SEAL_TRIES = 2;
 
