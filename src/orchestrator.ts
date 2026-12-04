@@ -6,7 +6,7 @@ import type { ChatMessage, ImagePart, ProviderId, StopReason, TokenCounts } from
 import type { Logger } from "./shared/logger.ts";
 import type { ToolRegistry } from "./tools/registry.ts";
 import type { Autonomy } from "./governor.ts";
-import { clearOldResults, compactHistory, GO_ON, historyChars, lastTaskStart } from "./brain/compact.ts";
+import { clearOldResults, compactHistory, GO_ON, historyChars, lastTaskStart, recentFrom } from "./brain/compact.ts";
 
 // The orchestrator is the public surface for interfaces (CLI, later WhatsApp/email):
 // they import model-layer types from here, never from models/ directly.
@@ -319,7 +319,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       // Without an intent matcher nothing says the message is only chat.
       // The tool groups this task starts with: what Michael's words ask for, and what this conversation already used.
       const groups = new Set(wanted);
-      for (const m of session.messages.slice(-40)) for (const c of m.toolCalls ?? []) {
+      for (const m of session.messages.slice(recentFrom(session.messages))) for (const c of m.toolCalls ?? []) {
         const g = opts.tools.groupOf(c.name);
         if (g) groups.add(g);
       }
