@@ -3,6 +3,55 @@
 Entries moved out of `docs/engineering/HANDOFF.md`, which keeps the newest 15. Newest first; history, not current state
 (some name files at the paths they had then).
 
+## 2026-12-03: E-12, E-05, E-06 (Claude Code, branch claude/project-thread-shpb45)
+- E-12 (public sign-up, not live): `src/billing/broker.ts` keeps a third of the usable daily Brevo emails for password
+  resets (`resetReserve`, requests carry `purpose`, missing = sign-up), readiness reports `signup`, and the queue
+  replaces the drop in `exclusive()` (10 waiting, in order, allowance re-checked in turn); `/api/register` answers 503
+  "New accounts are full for today" before any code when the broker says sign-up is full (`signupOpen`); codes are per
+  (email, browser) (`email_codes` table replaced on open when it has the old key); `src/public/passwords.ts` has 8
+  reserved waiting places for proven requests, served first; sign-up and sign-in also count per IPv6 /48 (`networkKey`).
+- E-05: `test/unit/rate-limit-fixtures.test.ts` feeds documented (OpenRouter, Mistral) and reported (Gemini) 429 bodies
+  through `OpenAiCompatProvider` and the ledger. Found a real defect: Gemini's daily quota was read as a per-minute
+  limit (details dropped, list-shaped errors lost). Fixed in `openai-compat.ts` (`quotaDetails`, list unwrap) and
+  `parseRateMessage` (a per-day quota id ignores Google's 1-second retry hint).
+- E-06: `.github/workflows/windows.yml` runs `npm run check` on windows-latest (main, by hand, PRs touching
+  Windows-sensitive paths).
+- Verified: Node 24, `npm run check` as root on Linux: 1672 tests, 1665 pass, 0 fail, 7 skipped; all evaluations pass.
+  Each new test was red before its fix. Changed existing assertions: the broker's "parallel requests" test (the second
+  now waits, then finds the slot spent), "someone else registering" (the attacker gets their own code), the hand-written
+  Gemini string in `limits.test.ts` (no retry for a per-day quota).
+- Windows: the first run (PR #45) passed all 6 Windows-only tests; one new test had a too-tight ordering bound, fixed. Report `docs/audit/2026-12-03-windows-baseline.md`.
+- Not verified: live Brevo, live provider refusals (no keys here).
+- Behaviour to know: a stranger re-registering your email now sends you a second code (theirs, useless to them).
+
+## 2026-12-03: npm works inside the fence (Claude Code, branch claude/project-thread-efrkbu, PR #27)
+- Found on the server: a plain `npm` in a fenced shell failed (~/.npm is shut). `src/shell/fence.py` now sets
+  `npm_config_cache=/tmp/impex-npm-cache-<uid>` (only if that folder is the user's own and not group/other-writable)
+  and `npm_config_update_notifier=false`. Kernel test runs real npm inside the fence: failed before, passes after;
+  a planted world-writable folder is not used.
+- Open: deploy with the next server deploy.
+
+## 2026-12-03: Small findings E-04, E-07, E-08 (E-13 rejected); PR 41 and 27 merged (Claude Code, branch claude/project-thread-uw6uhj)
+- Changed: `impex.mcp.json` / `impex.mcp.example.json` pin npx MCP packages (E-04); new `test/unit/tool-budget.test.ts`
+  (tools of the first real request <= 18,900 characters, measured 17,163 to 17,492; pinned npx versions); `docs/ENGINEERING.md` test
+  count (E-08). E-13 rejected after Codex's review: the host platform read in `seal.ts` is intended (comment added).
+- Verified: the pin test fails on the old configs; `npm run check` on Node 24 (result in the PR).
+- Open: server and PC deploy of main waits for the PC (the server is only reachable over SSH from it). Before the
+  deploy, each `.env` gets `IMPEX_TELEGRAM_CHAT_IDS` if it lacks one (the old code default), or Telegram goes quiet.
+
+## 2026-12-03: Codex review of PR 37: three fixes (Claude Code, branch claude/project-thread-eumy01, PR see below)
+- Codex found 3 real defects in the E-26..E-34 fixes; all reproduced by test before fixing. (1) P1: a retried one-off started a fresh conversation, so a non-email `noReplay` action (payment, post) could run twice; the retry now continues the first try's session (`Job.sessionId`, `resume: true`). My earlier claim that the sent ledger covered this was wrong (email only). (2) Publish/deploy requests were only backed by `site_publish`; any tool named `publish`/`deploy` now counts (Cloudflare Pages). (3) `claimsUnrelatedAction` keyed on any record noun in a sentence; it now judges the record the sentence says was changed.
+- Checked: `npm run check` green on Node 24 (new tests in `audit-e26-e34.test.ts`; the retry test fails without the runner change). E-34 on Windows still unverified (PC off).
+
+## 2026-12-03: Fixed the flaky sign-in limit test at its root (Claude Code, branch claude/project-thread-9smnjt, PR see ISSUES E-36)
+- Changed: `src/public/accounts.ts` (sliding buckets live one window longer; `charge` takes `sliding`), `src/public/platform-api.ts` (wrong-password counters
+  are sliding), `src/public/server.ts` (`now` option, one clock for clean-up and everything else), tests in `public-platform-api.test.ts` (2 new, daily-allowance test
+  frozen), `limits.test.ts` and `switching.test.ts` (no wall-clock bound: the general limit is above the hang).
+- Verified: both new tests fail without their fix (200 instead of 429); load alone never reproduced the flake (24 parallel runs of the test, 8 of the file, full suite).
+  Node 24.23 downloaded and checked against its SHA-256; `npm run check` results are in the PR text.
+- Not verified: that this was exactly the failure the E-26..E-34 thread saw (their output was not kept); the mechanism needs a run of over a minute, which a loaded machine can reach.
+- Open: only the public-*, model-broker, limits and switching tests were swept for real-clock use; the Telegram, goals and scheduler tests were not.
+
 ## 2026-12-03: OpenCode audit findings E-26 to E-34 (Claude Code, branch claude/project-thread-eumy01)
 - Each finding was reproduced with OpenCode's own test (PR #29, all ten red on `main`), then fixed at the root; E-31 and E-32
   turned out to be only partly as described (see their rows). E-25 (payment retry on 503) is another thread's.

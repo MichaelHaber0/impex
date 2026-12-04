@@ -36,7 +36,10 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   refused key or request rests it, then it is asked again), a new key lifts the old refusal, a 429 on an allowance shared by a
   provider's free models rests them all (`sharedAllowance`), a provider whose models fail together rests as a whole, a model's
   health fades after 30 minutes and is kept per kind of work, and model benches survive a restart;
-  `test/unit/router-resilience.test.ts`.
+  `test/unit/router-resilience.test.ts`. Its 2026-12-04 addendum (E-60 to E-65, `test/unit/router-stress.test.ts`): an
+  unforeseen answer (`UNKNOWN`) goes to the next model, errors said with HTTP 200 keep their body's code, `Retry-After: 0` is
+  no word, a busy server's Retry-After is kept (15 min at most), failed connections are not counted (`ledger.unsent`), and
+  timeouts on three providers at once bench nobody.
 - Paid models held back at $0 are named (ADR-0094); SMS and ElevenLabs need `IMPEX_PAID_SERVICES` at a $0 budget.
 
 ## Agent loop, planning and evidence
@@ -44,7 +47,9 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   sub-agent and live evals (ADR-0017).
 - Loop guard and intent-based group loading in the agent loop; a computational-thinking system prompt (ADR-0020 to 0026).
 - ADR-0027: old tool results are cleared from the model's view, read-only tool calls of one turn run in parallel, memory is
-  sent by relevance.
+  sent by relevance. Token audit (E-74 to E-76): older results of the running task are kept by count and size and an older
+  call's long arguments are cut (`keepRecentResults`; the saved conversation is never changed), tool groups stay loaded only
+  for the recent part of a conversation (`recentFrom`), and task records say what was sent by part (`sent`).
 - Execution evidence (ADR-0094, `docs/decisions/0094-execution-evidence.md`, progress
   `docs/archive/PROGRESS-reliability-overhaul.md`): tool errors classified (transient, ambiguous, auth, invalid), read-only
   retries, per-call time limits and a per-service circuit breaker in the registry; an action that failed, was refused or has
@@ -209,6 +214,11 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   sign-in directs, Claude Code implements on `claude/exec-*` in its own checkout, the controller runs the checks itself and a
   fresh read-only Codex session audits; validated JSON messages, a durable queue, checkpoints,
   stop/pause/redirect/reject/restore, a token-protected 127.0.0.1 dashboard, usage caps and rests, $0 child environment.
+- Never idle (owner rule 2026-12-04): a watchdog (`watchdog`, scheduled task "IMPEX Executive Watchdog" every 10 min)
+  replaces a dead, hung or silent daemon, and `src/executive/selfdirect.ts` lets Claude take authorized work itself when GPT
+  cannot direct (PR #49/#51, deployed; the PC task registration is unverified from the repo).
+- Owner rule 2026-12-04: plan every task with Fable 5.2 (`claude-fable-5-2`, fall back to Opus 5.5 only if refused or out of
+  quota, and record it) and use the whole ChatGPT 5-hour window (PR #52, merged, not deployed).
 
 ## Verified live, or not
 - Not live-verified: the Business OS against real Brevo/Gmail/web research, Claude and vision (the account has no credit),

@@ -27,6 +27,53 @@ Format:
   `test/unit/docs-budget.test.ts` (sizes, links, ISSUES columns) fails on main 1d74228 (3 of 5), passes here. Found E-78.
 - Open: open PRs that edit the `CLAUDE.md` Status line now put that sentence in `docs/capabilities.md` when they rebase.
 
+## 2026-12-04: Docs brought in line with main f741137 (Claude Code, branch claude/project-thread-la3i62, docs only)
+- `STATUS.md`, `TASKS.md` and the `CLAUDE.md` Status paragraph now say: executive controller (PRs #49, #51) merged and deployed 2026-12-04;
+  merged since, not deployed: #50 (E-43), #52 (whole ChatGPT window, Fable 5.2 planning rule), #55, #56, #57, #58. Open drafts: #53, #59, #60;
+  #9 stays do-not-merge. The watchdog and never-idle rule are in `docs/exec/README.md`.
+- Verified: facts from origin/main and the PRs' GitHub state at the time. No code touched, no checks re-run.
+- Assumptions, not verified from the repo: PC watchdog task registered, server egress units installed, E-34 on Windows.
+
+## 2026-12-04: Simplification plan, docs only (Claude Code, branch claude/project-thread-6qgmfl, PR #61)
+- Changed: `docs/superpowers/plans/2026-12-04-simplify-impex.md` (new), a queue of 12 work items in `TASKS.md`. No code.
+- Found (counted on main f8bef96): 161 `IMPEX_*` settings, 108 read outside `src/config/`, 66 documented nowhere; three outreach
+  engines, two switched off (3,176 lines); `createApp` is 1,063 lines; 54 files parse state JSON by hand and only goals keep a
+  backup; `CLAUDE.md` Status is 17 KB; `clean-glass.css` and Hermes are dead; the router does not know what data a request carries
+  while Gemini's unpaid terms allow training and human review.
+- Verified: the counts above by grep and `wc` in this session; the Gemini terms from secondary sources quoting the terms of
+  2026-03-23, not re-read on Google's page. Nothing was run; no test changed.
+- Open: land the open PRs first, then start wave 1 (S-01 to S-09) in parallel; recommended feature freeze until S-01 has run.
+
+## 2026-12-04: Token audit: what a task sends to the model (Claude Code, branch claude/project-thread-p61qx1, PR #60)
+- Measured with scripted models (`test/unit/context-budget.test.ts`), then fixed three causes (ISSUES E-74 to E-76):
+  a tool group stayed loaded for the whole conversation (45,008 -> 20,845 characters of prompt and tool list per call for a
+  plain question later on); the newest four results stayed whole whatever their size (reading 12 large pages: 883,899 ->
+  522,354 characters); a call's long arguments were re-sent for ever (writing 10 files: 423,243 -> 266,569).
+- Changed: `src/brain/agent.ts` (`keepRecentResults` by size as well as count, old call arguments cut, applied to the history
+  too; `TaskRecord.sent`), `src/brain/compact.ts` (`recentFrom`), `src/orchestrator.ts` (same window for the group prompt).
+- Only the model's view changes: saved conversations, step records, the replay guard and the evidence checks read the full text.
+- Verified: `npm run check` on Linux, Node 24.23: 1747 tests, 1739 pass, 0 fail, 8 skipped; all five evaluations pass
+  (reliability 39/39, playbooks 10/10). Mocked only (FakeProvider); no live model was called.
+- Not verified: answer quality on real free models with the shorter view (run `npm run eval:playbooks:live` after a deploy).
+- Looked at and left: the executive controller (one bounded prompt per role per cycle, runs on subscription CLIs, PRs 52/59
+  in flight there), reflection and post-mortems (already gated), the always-sent tool list (E-07, another branch). E-77: decide
+  the compaction threshold and preloading from the new `sent` figures.
+
+## 2026-12-04: End-to-end tests for the core flows (Claude Code, branch claude/project-thread-5dguwh)
+- New `test/unit/e2e-core-flows.test.ts` (13 tests, offline, about 1 s): a real app (router, governor, registry, directive gate, playbook
+  hold, goal worker) driven through `orchestrator.handle` / `runGoalRound` with scripted `FakeProvider` replies and stub tools; plus the
+  model broker through its real client (`brokerModels`) with a stub `fetch`. Covers: read-only retry; no replay of a payment after an
+  unknown outcome (HTTP 503); ask-mode denial and approval; injection guard on `auto` after a page was read; fall-through on a 429;
+  playbook hold in a chat and in an unattended goal; goal rounds in one conversation, "done" not believed without a tool result,
+  out-of-sessions pause, blocked goal, all-models-resting wait without a failure; broker round trip (text, tool calls, no `native`),
+  403 for a non-free model, 429 with a wait from the daily pool.
+- Verified: new file 3 runs in a row green; removing the playbook hold in `src/app.ts` makes the two playbook tests fail (mutation check,
+  reverted); `npm run check` typecheck, 1743 pass, 0 fail, 8 skipped (Linux, Node 24); all five evaluations pass.
+- Findings: no product bug found by these flows, so no ISSUES row for a defect. Test-writing notes (not bugs): which free model the router
+  tries first depends on the request (script both providers in goal tests); the broker pool uses 90% of `requestsPerDay` (BROKER_SAFETY),
+  so a pool of 1 request a day admits none.
+- Not covered: live providers, Windows, real HTTP relay between the public service and the broker.
+
 ## 2026-12-04: Muted alerts, the Venmo banners (Claude Code, branch claude/project-thread-atngvv, PR #57)
 - Owner report: IMPEX keeps telling him when he gets a Venmo. Cause (read in code, not seen on his machines: the PC was offline): the
   important-email watch (`src/automations/email-watch.ts`) judges every Venmo mail (sender not on the robot list, the prompt says money
@@ -40,6 +87,19 @@ Format:
 - If the banners continue after that, the cause is a scheduled task in live `data/schedule.json` (not readable from here): `schedule_list`.
 - Follow-up (E-73, security audit in PR #59): a mute now reads only the registered domain of the From address (`senderMatches`), never the
   subject, snippet or display name. Spoof cases added to `alert-mutes.test.ts` (9 tests).
+
+## 2026-12-04: Stress test of the free-model fallback, E-60 to E-65 (Claude Code, branch claude/project-thread-pspxyd, PR see ISSUES)
+- Done: a seeded offline stress test of the router (every kind of failure at once, one healthy model last) and six fixes,
+  each with a test that failed on main: unforeseen answers go to the next model (E-60), `Retry-After: 0` (E-61), failures
+  said with HTTP 200 (E-62), a busy server's Retry-After (E-63), failed connections not counted against the allowance
+  (E-64), a stalled connection benches nobody (E-65). ADR-0102 has an addendum.
+- Verified: `npm run check` (result in the PR). All mocked (`FakeProvider`, stub `fetch`); nothing was run against a live
+  provider. The 200-with-error shape is from OpenRouter's documentation, not from a captured body.
+- Changed on purpose: `router.test.ts` "code bug in adapter (UNKNOWN) stops without fallback" now expects the next model
+  to answer; `scheduler.test.ts` "a failing job ..." uses a failure that is for good (two providers refuse alike).
+- Left alone, by design: a plain completion's empty answer (no tools) is still handed on (E-42's own test says so).
+- For Codex / OpenCode: verify E-60 to E-65 (revert `src/models/` in a copy; `router-stress.test.ts` must fail 14 of 17).
+  A live capture of a 200-with-error body from OpenRouter or Kilo would turn E-62 from "per the docs" into "seen".
 
 ## 2026-12-04: E-53 flaky Windows sealer test, root cause (Claude Code, branch claude/project-thread-h4fyem)
 - Changed: `src/secrets/seal.ts` (the PowerShell script calls .NET only, no `Add-Type`; the error says why), `test/unit/vault-sync.test.ts`, ISSUES E-53.
@@ -128,52 +188,3 @@ Format:
 - Follow-up the same day (commits 039862b, b4f4092): E-44 (`IMPEX_MAX_WAIT_MIN` default 3), E-45 (playbook research budget: note at
   12 web reads, no more reads at 24), E-46 (overwrite of the file a playbook read is held unless his words ask), E-47 (`/workspace/...`
   means IMPEX's workspace). `npm run check` 1685 tests, 0 fail; live run 5: 7/8, find-leads now saves its list.
-
-## 2026-12-03: E-12, E-05, E-06 (Claude Code, branch claude/project-thread-shpb45)
-- E-12 (public sign-up, not live): `src/billing/broker.ts` keeps a third of the usable daily Brevo emails for password
-  resets (`resetReserve`, requests carry `purpose`, missing = sign-up), readiness reports `signup`, and the queue
-  replaces the drop in `exclusive()` (10 waiting, in order, allowance re-checked in turn); `/api/register` answers 503
-  "New accounts are full for today" before any code when the broker says sign-up is full (`signupOpen`); codes are per
-  (email, browser) (`email_codes` table replaced on open when it has the old key); `src/public/passwords.ts` has 8
-  reserved waiting places for proven requests, served first; sign-up and sign-in also count per IPv6 /48 (`networkKey`).
-- E-05: `test/unit/rate-limit-fixtures.test.ts` feeds documented (OpenRouter, Mistral) and reported (Gemini) 429 bodies
-  through `OpenAiCompatProvider` and the ledger. Found a real defect: Gemini's daily quota was read as a per-minute
-  limit (details dropped, list-shaped errors lost). Fixed in `openai-compat.ts` (`quotaDetails`, list unwrap) and
-  `parseRateMessage` (a per-day quota id ignores Google's 1-second retry hint).
-- E-06: `.github/workflows/windows.yml` runs `npm run check` on windows-latest (main, by hand, PRs touching
-  Windows-sensitive paths).
-- Verified: Node 24, `npm run check` as root on Linux: 1672 tests, 1665 pass, 0 fail, 7 skipped; all evaluations pass.
-  Each new test was red before its fix. Changed existing assertions: the broker's "parallel requests" test (the second
-  now waits, then finds the slot spent), "someone else registering" (the attacker gets their own code), the hand-written
-  Gemini string in `limits.test.ts` (no retry for a per-day quota).
-- Windows: the first run (PR #45) passed all 6 Windows-only tests; one new test had a too-tight ordering bound, fixed. Report `docs/audit/2026-12-03-windows-baseline.md`.
-- Not verified: live Brevo, live provider refusals (no keys here).
-- Behaviour to know: a stranger re-registering your email now sends you a second code (theirs, useless to them).
-
-## 2026-12-03: npm works inside the fence (Claude Code, branch claude/project-thread-efrkbu, PR #27)
-- Found on the server: a plain `npm` in a fenced shell failed (~/.npm is shut). `src/shell/fence.py` now sets
-  `npm_config_cache=/tmp/impex-npm-cache-<uid>` (only if that folder is the user's own and not group/other-writable)
-  and `npm_config_update_notifier=false`. Kernel test runs real npm inside the fence: failed before, passes after;
-  a planted world-writable folder is not used.
-- Open: deploy with the next server deploy.
-
-## 2026-12-03: Small findings E-04, E-07, E-08 (E-13 rejected); PR 41 and 27 merged (Claude Code, branch claude/project-thread-uw6uhj)
-- Changed: `impex.mcp.json` / `impex.mcp.example.json` pin npx MCP packages (E-04); new `test/unit/tool-budget.test.ts`
-  (tools of the first real request <= 18,900 characters, measured 17,163 to 17,492; pinned npx versions); `docs/ENGINEERING.md` test
-  count (E-08). E-13 rejected after Codex's review: the host platform read in `seal.ts` is intended (comment added).
-- Verified: the pin test fails on the old configs; `npm run check` on Node 24 (result in the PR).
-- Open: server and PC deploy of main waits for the PC (the server is only reachable over SSH from it). Before the
-  deploy, each `.env` gets `IMPEX_TELEGRAM_CHAT_IDS` if it lacks one (the old code default), or Telegram goes quiet.
-
-## 2026-12-03: Codex review of PR 37: three fixes (Claude Code, branch claude/project-thread-eumy01, PR see below)
-- Codex found 3 real defects in the E-26..E-34 fixes; all reproduced by test before fixing. (1) P1: a retried one-off started a fresh conversation, so a non-email `noReplay` action (payment, post) could run twice; the retry now continues the first try's session (`Job.sessionId`, `resume: true`). My earlier claim that the sent ledger covered this was wrong (email only). (2) Publish/deploy requests were only backed by `site_publish`; any tool named `publish`/`deploy` now counts (Cloudflare Pages). (3) `claimsUnrelatedAction` keyed on any record noun in a sentence; it now judges the record the sentence says was changed.
-- Checked: `npm run check` green on Node 24 (new tests in `audit-e26-e34.test.ts`; the retry test fails without the runner change). E-34 on Windows still unverified (PC off).
-
-## 2026-12-03: Fixed the flaky sign-in limit test at its root (Claude Code, branch claude/project-thread-9smnjt, PR see ISSUES E-36)
-- Changed: `src/public/accounts.ts` (sliding buckets live one window longer; `charge` takes `sliding`), `src/public/platform-api.ts` (wrong-password counters
-  are sliding), `src/public/server.ts` (`now` option, one clock for clean-up and everything else), tests in `public-platform-api.test.ts` (2 new, daily-allowance test
-  frozen), `limits.test.ts` and `switching.test.ts` (no wall-clock bound: the general limit is above the hang).
-- Verified: both new tests fail without their fix (200 instead of 429); load alone never reproduced the flake (24 parallel runs of the test, 8 of the file, full suite).
-  Node 24.23 downloaded and checked against its SHA-256; `npm run check` results are in the PR text.
-- Not verified: that this was exactly the failure the E-26..E-34 thread saw (their output was not kept); the mechanism needs a run of over a minute, which a loaded machine can reach.
-- Open: only the public-*, model-broker, limits and switching tests were swept for real-clock use; the Telegram, goals and scheduler tests were not.

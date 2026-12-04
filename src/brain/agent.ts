@@ -14,7 +14,7 @@ import { isPlainObject, type Risk, type ToolGroup, type ToolRegistry, type ToolR
 import { OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, planFromObjective, type Plan } from "./plan.ts";
 import { type ActionReceipt, checkCompletion, contradictsCalculator, describeOpen, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nudgeText, unsupportedCitations } from "./verifier.ts";
 import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, deepCodeGate, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFIED, uiGate } from "./code-modes.ts";
-import { lastTaskStart } from "./compact.ts";
+import { lastTaskStart, recentFrom } from "./compact.ts";
 import { createFailureMemory, HARD_LIMIT, REPEAT_LIMIT } from "./failures.ts";
 import { codeGate as sourceCodeGate, evidenceNote, taskEvidence } from "./evidence.ts";
 import { certainlyNotDone, type ErrorClass } from "../tools/outcome.ts";
@@ -77,6 +77,11 @@ export interface TaskRecord {
   endedAt: string;
   modelCalls: number;
   tokens: { input: number; output: number };
+  /**
+   * Characters this task sent to the models over all its calls, by part (counts only): the prompt, the tool list, the
+   * conversation before this request, and the task's own turns. Says where a task's tokens went (E-74 to E-76).
+   */
+  sent?: { system: number; tools: number; history: number; task: number };
   costUsd: number;
   steps: StepRecord[];
   /** The models that answered, provider/model, in order (ADR-0036). */
@@ -224,15 +229,69 @@ function newestPictures(messages: ChatMessage[]): ChatMessage[] {
  * Every model call re-sends the whole task so far. In a coding task that is file after file of tool output, and
  * on the free tiers it used up each model's daily allowance in a few tasks (one task sent 518,000 tokens).
  * Only the newest results go in full; older ones keep their first lines, and the model can call the tool again.
+ * "Newest" is a number of results and a number of characters (E-75): four pages of 18,000 characters each were
+ * 72,000 characters in every call. The results of the latest turn are always whole: the model has not read them yet.
+ * A call the model made a while ago keeps only the start of its long arguments (E-76): a file it wrote was sent
+ * back in full with every later call, for the rest of the conversation.
  */
 const KEEP_FULL = 4;
+const KEEP_FULL_CHARS = 24_000; // of results the model has already read once
 const KEEP_HEAD = 700;
+const KEEP_INPUT = 1_000; // a longer text argument of an older call is cut
+const INPUT_HEAD = 300;
 export const SHORTENED = "[Shortened to save tokens: this is an older result. Call the tool again if you need the rest.]";
+export const INPUT_SHORTENED = (more: number) => `[IMPEX: ${more} more characters were sent here. The tool received all of it; it is not repeated to save tokens.]`;
+
+function shortInput(value: unknown): unknown {
+  if (typeof value === "string") return value.length > KEEP_INPUT + 120 ? `${value.slice(0, INPUT_HEAD)}\n${INPUT_SHORTENED(value.length - INPUT_HEAD)}` : value;
+  if (Array.isArray(value)) return value.map(shortInput);
+  if (isPlainObject(value)) return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, shortInput(v)]));
+  return value;
+}
+
+/** An older call turn with its long arguments cut, in the history and in the provider's own copy of the turn. */
+function shortCalls(m: ChatMessage): ChatMessage {
+  if (!m.toolCalls?.some((c) => JSON.stringify(c.input ?? {}).length > KEEP_INPUT + 120)) return m;
+  const content = m.native?.content;
+  const native = m.native && Array.isArray(content)
+    ? { ...m.native, content: (content as unknown[]).map((b) => (isPlainObject(b) && b.type === "tool_use" && isPlainObject(b.input) ? { ...b, input: shortInput(b.input) } : b)) }
+    : m.native;
+  return { ...m, toolCalls: m.toolCalls.map((c) => ({ ...c, input: shortInput(c.input) })), ...(native ? { native } : {}) };
+}
+
 export function keepRecentResults(messages: ChatMessage[]): ChatMessage[] {
   const results = messages.flatMap((m, i) => (m.role === "tool" ? [i] : []));
-  const old = new Set(results.slice(0, -KEEP_FULL));
+  if (results.length === 0) return messages;
+  const latestTurn = messages.findLastIndex((m) => m.role === "assistant" && Boolean(m.toolCalls?.length));
+  const old = new Set<number>();
+  let kept = 0;
+  let chars = 0;
+  for (let k = results.length - 1; k >= 0; k--) {
+    const i = results[k]!;
+    const size = messages[i]!.text.length;
+    if (i > latestTurn || (old.size === 0 && kept < KEEP_FULL && chars + size <= KEEP_FULL_CHARS)) {
+      kept += 1;
+      if (i < latestTurn) chars += size;
+    } else old.add(i); // and every result before it: what stays whole is always the newest
+  }
   if (old.size === 0) return messages;
-  return messages.map((m, i) => (old.has(i) && m.text.length > KEEP_HEAD + SHORTENED.length ? { ...m, text: `${m.text.slice(0, KEEP_HEAD)}\n${SHORTENED}` } : m));
+  let changed = false;
+  const out = messages.map((m, i) => {
+    if (old.has(i)) {
+      if (m.text.length <= KEEP_HEAD + SHORTENED.length) return m;
+      changed = true;
+      return { ...m, text: `${m.text.slice(0, KEEP_HEAD)}\n${SHORTENED}` };
+    }
+    if (m.role !== "assistant" || !m.toolCalls?.length) return m;
+    // A call turn is old when every result it got is: its arguments were acted on long ago.
+    let to = i + 1;
+    while (to < messages.length && messages[to]!.role === "tool") to++;
+    if (to === i + 1 || !messages.slice(i + 1, to).every((_, k) => old.has(i + 1 + k))) return m;
+    const short = shortCalls(m);
+    if (short !== m) changed = true;
+    return short;
+  });
+  return changed ? out : messages;
 }
 
 /** How hard to think (ADR-0061): quick for chat and anything spoken, deep for plans, code, research and anything long. */
@@ -397,7 +456,9 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
     active.add(g);
     return true;
   };
-  for (const m of history) for (const c of m.toolCalls ?? []) activate(c);
+  // Only the recent part of the conversation counts (E-74): a group used once stayed in every later request of a
+  // long conversation, which more than doubled the tool list of a plain question weeks afterwards.
+  for (const m of history.slice(recentFrom(history))) for (const c of m.toolCalls ?? []) activate(c);
   for (const g of opts.preload?.(objective) ?? []) if (opts.tools.groups().some((x) => x.name === g)) active.add(g);
   const buildSpecs = () => {
     const groups = opts.tools.groups();
@@ -426,6 +487,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
     record.status = status;
     record.endedAt = new Date(now()).toISOString();
     record.tokens = { input: tokens.input, output: tokens.output };
+    if (record.modelCalls > 0) record.sent = { ...sentChars };
     if (error) record.error = error;
     try {
       fs.mkdirSync(path.dirname(opts.tasksFile), { recursive: true });
@@ -596,7 +658,17 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
     return missing.length ? [text, ...missing].filter(Boolean).join("\n\n") : text;
   };
 
-  const ask = (messages: ChatMessage[], withTools: boolean) => opts.router.complete({
+  const sentChars = { system: 0, tools: 0, history: 0, task: 0 };
+  const chars = (list: ChatMessage[]) => list.reduce((n, m) => n + m.text.length + (m.toolCalls ? JSON.stringify(m.toolCalls).length : 0), 0);
+  let specsChars: { of: ToolSpec[]; n: number } | undefined;
+  const ask = (messages: ChatMessage[], withTools: boolean) => {
+    sentChars.system += opts.system.length;
+    if (withTools) sentChars.tools += (specsChars?.of === specs ? specsChars : (specsChars = { of: specs, n: JSON.stringify(specs).length })).n;
+    sentChars.history += chars(messages.slice(0, history.length));
+    sentChars.task += chars(messages.slice(history.length));
+    return complete(messages, withTools);
+  };
+  const complete = (messages: ChatMessage[], withTools: boolean) => opts.router.complete({
     ...(opts.fast ? { fast: true } : {}),
     effort: opts.deep ? "high" : effortFor(objective, { ...(opts.fast ? { fast: true } : {}), code: active.has("code") || active.has("self") }),
     system: opts.system,
@@ -658,7 +730,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
   const finalReport = async (): Promise<string | undefined> => {
     const note: ChatMessage = { role: "user", text: FINAL_REPORT, internal: true };
     try {
-      const r = await ask([...history, ...keepRecentResults(pairUp(newMessages)), note], false);
+      const r = await ask([...keepRecentResults([...history, ...pairUp(newMessages)]), note], false);
       account(r);
       if (isEmpty(r) || r.stopReason === "refusal") return undefined;
       const text = checked(r.text);
@@ -725,7 +797,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
       // A greeting or a thanks needs no tools: answering it without the tool list costs a fraction (ADR-0036).
       // Not when IMPEX just asked or offered something: then the reply is an answer and may need a tool.
       const chat = !steered && record.modelCalls === 0 && SMALL_TALK.test(objective.trim()) && !endsWithOffer(history);
-      const r = await ask([...history, ...keepRecentResults(newMessages)], !chat);
+      const r = await ask(keepRecentResults([...history, ...newMessages]), !chat);
       account(r);
 
       const wantsTools = r.stopReason === "tool_use" && Boolean(r.toolCalls?.length);
