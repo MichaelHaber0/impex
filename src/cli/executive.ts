@@ -12,7 +12,7 @@ import type { Limits } from "../executive/controller.ts";
 import { dashboardToken, ownerAction, startDashboard, statusOf } from "../executive/dashboard.ts";
 import { readDirectives, reportProblems } from "../executive/documents.ts";
 import { loadQueue, nextFor, queueBench, queueProblems } from "../executive/queue.ts";
-import { Store } from "../executive/store.ts";
+import { Store, pidAlive } from "../executive/store.ts";
 
 const HELP = `IMPEX Executive Controller
   init                 Write data/executive/config.json from what is installed on this computer
@@ -89,13 +89,20 @@ function build(store: Store, config: Config, signal?: AbortSignal) {
   return { controller, agents: [executive, engineer, auditor, ...(support ? [support] : [])] };
 }
 
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
+const alive = pidAlive;
+
+/**
+ * Takes the one-controller lock and beats every minute while this process lives, so a cycle that runs for an hour
+ * (Claude's work, a full check) never looks stale and a second copy started by the scheduler cannot take over.
+ */
+function holdLock(store: Store, now: Date): () => void {
+  store.acquireLock(process.pid, now, alive);
+  const beat = setInterval(() => store.heartbeat(process.pid, new Date()), 60_000);
+  beat.unref();
+  return () => {
+    clearInterval(beat);
+    store.releaseLock(process.pid);
+  };
 }
 
 async function sleepUntil(ms: number, store: Store, signal: AbortSignal): Promise<void> {
@@ -137,18 +144,18 @@ async function main(): Promise<number> {
     }
     case "run": {
       const config = loadConfig(store);
-      store.acquireLock(process.pid, now, alive);
+      const release = holdLock(store, now);
       try {
         const { controller } = build(store, config);
         out(await controller.run(args.values.cycles ? Number(args.values.cycles) : undefined));
       } finally {
-        store.releaseLock(process.pid);
+        release();
       }
       return 0;
     }
     case "daemon": {
       const config = loadConfig(store);
-      store.acquireLock(process.pid, now, alive);
+      const release = holdLock(store, now);
       const abort = new AbortController();
       const shutdown = () => abort.abort();
       process.on("SIGINT", shutdown);
@@ -170,7 +177,7 @@ async function main(): Promise<number> {
         }
       } finally {
         server?.close();
-        store.releaseLock(process.pid);
+        release();
       }
       return 0;
     }
