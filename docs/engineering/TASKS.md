@@ -59,6 +59,25 @@ Live benchmarks (real models, real accounts) are the owner's: OpenCode never nee
 | E-04 pin `@playwright/mcp`, verify the Node tarball signature | Claude | todo | must keep `src/mcp/local-install.ts` working on the server |
 | E-11, E-12, E-13 audit leftovers | Claude | todo | small, each with a failing test first |
 
+## Simplification plan queue (2026-12-04, `docs/superpowers/plans/2026-12-04-simplify-impex.md`)
+One row per work item; claim it (Owner, Status) in your branch's first commit. Wave 1 items own disjoint files and run in
+parallel once the open PRs have landed; wave 2 waits for wave 1; S-12 runs alone. Scope, files, risk and tests are in the plan.
+
+| Item | Wave | Owner | Status | Notes |
+|-|-|-|-|-|
+| S-01 Live proof pack: 20 everyday jobs and the 8 playbooks on real free models, Saunders dry-run readout | 1 | Claude | todo | `evals/everyday-live.ts`, `docs/evals/`; feature freeze until it has run |
+| S-02 Private data never goes to a provider that may train on it (`dataUse`, `privateOutput`, `privateRouting`) | 1 | Claude | todo | after PR #56 and #60 |
+| S-03 Count the questions: `npm run eval:questions`, zero for work in the owner's own words | 1 | Claude | todo | no `src/` change |
+| S-04 Retire the two old outreach engines (`src/business/`), keep the Business OS | 1 | Claude | todo | confirm the server switches are off first; closes E-72 |
+| S-05 One table of settings (`src/config/registry.ts`), generated `.env.example` and `docs/settings.md`, drift test | 1 | Claude | todo | |
+| S-06 Doctor and Setup status fix duplicate `.env` lines, a synced `data/` folder, old saved credentials (E-10) | 1 | Claude | todo | |
+| S-07 Docs and repository diet: short `CLAUDE.md` Status, archive dated reports, delete dead files and Hermes | 1 | Claude | todo | |
+| S-08 Smaller always-sent tool list from real usage counts (17,163 to 13,000 characters) | 1 | Claude | todo | after PR #60 and #44 |
+| S-09 One JSON state store with backup and recovery (`src/shared/json-store.ts`), first batch of stores | 1 | Claude | todo | S-09b (the rest) in wave 2 |
+| S-10 One function decides every tool call (`src/brain/decide.ts`), layer and reason in the step record | 2 | Claude | todo | characterisation table first; Codex audit |
+| S-11 Workflows fold into the scheduler | 2 | Claude | todo | |
+| S-12 Split `createApp` and the HTTP server into builders and a route table | 3 | Claude | todo | alone, when no other code PR is open |
+
 ## Owner decisions waiting
 Saunders go-live, template approval and consent; provider terms review for public AI (E-15); bigger Oracle server; merge and
 deploy words for PR #21 and the PR #20 server units; close PR #9 (E-16); rotate and purge the old password (E-10); the Codex environment
