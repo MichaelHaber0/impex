@@ -214,6 +214,36 @@ test("a revision goes back to Claude's own session for that task, so its context
   assert.match(s.claude.calls[1]!.prompt, /Title: T-001 · Fix flaky scheduler test/);
 });
 
+test("GPT's acceptance is recorded as a tag on the exact audited commit; a rejection is not", async () => {
+  for (const verdict of ["accept", "reject"] as const) {
+    const s = setup({ gpt: [decision(), decision({ title: "Next task" }, { verdict, verdict_reason: "judged" })], claude: [result, result], codex: [audit] });
+    const runs: RunSpec[] = [];
+    const inner = fakeRun(runs);
+    const sha = "a".repeat(40);
+    const run: Runner = async (spec, signal) => {
+      const a = spec.args.join(" ");
+      if (spec.cmd === "git" && a === "rev-parse --abbrev-ref HEAD") { runs.push(spec); return { code: 0, stdout: "claude/exec-t-001\n", stderr: "", timedOut: false, durationMs: 1 }; }
+      if (spec.cmd === "git" && a === "rev-parse --verify claude/exec-t-001^{commit}") { runs.push(spec); return { code: 0, stdout: `${sha}\n`, stderr: "", timedOut: false, durationMs: 1 }; }
+      return inner(spec, signal);
+    };
+    const c = new ExecutiveController({
+      store: s.store, executive: s.gpt, engineer: s.claude, auditor: s.codex, run, pushBranches: true,
+      checks: { test: { id: "test", cmd: "node", args: ["--test"], timeoutMs: 1000 } },
+      repo: s.dir, workdir: s.dir, mandate: "m", limits: DEFAULT_LIMITS, now: () => new Date(T0),
+    });
+    await c.run(1);
+    await c.step(); // idle -> decide
+    await c.step(); // decide: the verdict on T-001
+    const tags = runs.filter((r) => r.cmd === "git" && r.args[0] === "push" && r.args.some((x) => x.includes("refs/tags/")));
+    if (verdict === "accept") {
+      assert.deepEqual(tags.map((r) => r.args), [["push", "--quiet", "origin", `${sha}:refs/tags/exec-accepted/t-001`]]);
+      assert.ok(s.store.messages().some((m) => m.type === "TASK_COMPLETED" && /tagged exec-accepted\/t-001/.test(m.context)));
+    } else {
+      assert.equal(tags.length, 0);
+    }
+  }
+});
+
 test("a usage limit rests the provider: no repeat calls, Claude carries on with already authorized work", async () => {
   const s = setup({
     gpt: [decision(), { ok: false, kind: "usage_limit", error: "You've hit your usage limit. Try again in 2 hours.", restUntil: new Date(T0 + 2 * 3_600_000), durationMs: 1 }],

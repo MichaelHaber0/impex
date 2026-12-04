@@ -202,7 +202,14 @@ export class ExecutiveController {
     store.log(directive);
     state.decisions = [...state.decisions, { at: iso(now()), text: `${decision.verdict !== "none" ? `[${decision.verdict}] ` : ""}${decision.decision}`.slice(0, 600) }].slice(-30);
 
+    const judged = state.pending.taskId;
     let queue = this.applyVerdict(store.loadQueue(), state, decision);
+    const accepted = judged ? queue.items.find((i) => i.id === judged && i.status === "done") : undefined;
+    if (accepted && this.d.pushBranches) {
+      // GPT's acceptance, recorded where a merger can check it: a tag on the exact commit that was checked and audited.
+      const marked = await this.markAccepted(accepted);
+      store.log(makeMessage({ from: "controller", to: "owner", type: "TASK_COMPLETED", taskId: accepted.id, priority: "P3", objective: `Acceptance of ${accepted.id} recorded`, context: marked, status: marked.startsWith("tagged") ? "done" : "failed" }, now()));
+    }
     state.pending = {};
     for (const request of decision.owner_requests) {
       store.log(makeMessage({ from: "gpt", to: "owner", type: "OWNER_ACTION_REQUIRED", priority: "P2", objective: request, context: "Batched owner request from the executive", status: "new" }, now()));
@@ -533,6 +540,16 @@ export class ExecutiveController {
     if (r.code !== 0) return `push failed: ${r.stderr.trim().split("\n").pop() ?? `exit ${r.code}`}`.slice(0, 300);
     const sha = await this.git(["rev-parse", "--short", "HEAD"]).catch(() => "?");
     return `pushed ${branch} at ${sha}`;
+  }
+
+  /** Pushes tag exec-accepted/t-nnn on the head of the task's branch (never moved, never forced). */
+  private async markAccepted(item: Item): Promise<string> {
+    const branch = `claude/exec-${item.id.toLowerCase()}`;
+    const tag = `exec-accepted/${item.id.toLowerCase()}`;
+    const sha = await this.git(["rev-parse", "--verify", `${branch}^{commit}`]).catch(() => "");
+    if (!/^[0-9a-f]{40}$/.test(sha)) return `not tagged: no branch ${branch}`;
+    const r = await this.d.run({ cmd: GIT, args: ["push", "--quiet", "origin", `${sha}:refs/tags/${tag}`], cwd: this.d.workdir, env: childEnv(process.env, GIT_QUIET), timeoutMs: 180_000 });
+    return r.code === 0 ? `tagged ${tag} at ${sha.slice(0, 7)}` : `tag push failed: ${r.stderr.trim().split("\n").pop() ?? `exit ${r.code}`}`.slice(0, 300);
   }
 
   private async diff(): Promise<string> {
