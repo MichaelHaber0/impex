@@ -8,7 +8,7 @@ import { createSettings, type SettingsStore } from "./config/settings.ts";
 import { findModel, freeModels } from "./models/catalog.ts";
 import { GROQ_EFFORT, GroqProvider } from "./models/providers/groq.ts";
 import { OpenAiCompatProvider } from "./models/providers/openai-compat.ts";
-import { FREE_PROVIDERS, GROQ_BASE_URL, KEY_NAMES, freeProvider, groqChatModels, isClaudeModel, listModelRecords, modelVision, pickModels, strength, type FreeProviderId } from "./models/free-providers.ts";
+import { AGGREGATORS, FREE_PROVIDERS, GROQ_BASE_URL, KEY_NAMES, eligibleModel, freeProvider, groqChatModels, isClaudeModel, listModelRecords, modelVision, pickModels, strength, type FreeProviderId } from "./models/free-providers.ts";
 import { createLedger, type Ledger, type Limits } from "./models/limits.ts";
 import { classifyError } from "./models/errors.ts";
 import { BUDGETS, emptyState, runScout, scoutChoice, summarize, type ProbeCall, type ScoutReport, type ScoutSource, type ScoutState } from "./models/scout.ts";
@@ -462,7 +462,13 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   let groqKeyAdded: string | undefined;
   const custom = config.custom ? [customEntry(config.custom)] : [];
   // The free providers that are on. Michael can add one while IMPEX runs (a key pasted on the Models page).
-  const freeOn: Array<{ id: FreeProviderId; baseUrl: string; apiKey?: string; model?: string }> = [...config.freeProviders];
+  // A fixed model Kilo or OpenRouter may not serve production from (a router, an nvidia/ endpoint: `eligibleModel`,
+  // E-43) is not kept, whoever made the configuration: the provider's models are then chosen as if none was set.
+  const freeOn: Array<{ id: FreeProviderId; baseUrl: string; apiKey?: string; model?: string }> = config.freeProviders.map((p) => {
+    if (!p.model || eligibleModel(p.id, p.model)) return p;
+    logger.warn("model_override_ignored", { provider: p.id });
+    return { id: p.id, baseUrl: p.baseUrl, ...(p.apiKey ? { apiKey: p.apiKey } : {}) };
+  });
   // What the model scout found (ADR-0089). Used only while IMPEX_MODEL_SCOUT is on; otherwise the choice by name stands.
   const scoutFile = path.join(config.dataDir, "model-scout.json");
   const readScout = (): ScoutState | undefined => {
@@ -476,7 +482,11 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   let scoutState = config.modelScout ? readScout() : undefined;
   const scoutSays = (id: string): string[] | undefined => (config.modelScout ? scoutChoice(scoutState, id, config.scoutTrial)?.slice(0, MAX_SCOUTED) : undefined);
   // Each one's models: the one Michael fixed, else what the scout verified, else the provider's best few as found in its own list.
-  const freeChosen = new Map<string, string[]>(freeOn.map((p) => [p.id, p.model && p.id !== "openrouter" ? [p.model] : scoutSays(p.id) ?? (p.id === "openrouter" || p.id === "ollama" ? [] : [freeProvider(p.id)!.fallbackModel])]));
+  // OpenRouter has none before its list is read: only the list shows that a model's price is zero.
+  const freeChosen = new Map<string, string[]>();
+  /** The only way a provider's models are set: nothing Kilo or OpenRouter may not serve production from gets in (E-43). */
+  const choose = (id: string, models: string[]): void => void freeChosen.set(id, models.filter((model) => eligibleModel(id, model)));
+  for (const p of freeOn) choose(p.id, p.model && p.id !== "openrouter" ? [p.model] : scoutSays(p.id) ?? (p.id === "openrouter" || p.id === "ollama" ? [] : [freeProvider(p.id)!.fallbackModel]));
   let openRouterVision = new Map<string, boolean>();
   let installedOllama = new Set<string>();
   const freeEntry = (id: string): CatalogEntry[] => {
@@ -519,18 +529,23 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       const ids = [...listed.keys()];
       // The scout's verdict covers every model it saw, including those the provider's `usable` leaves out of `listed`.
       const onList = new Set(records.flatMap((m) => (typeof m.id === "string" ? [m.id] : typeof m.name === "string" ? [m.name] : [])).map((id) => id.replace(/^models\//, "")));
-      const scouted = p.model ? undefined : scoutSays(p.id)?.filter((model) => onList.has(model));
+      // Not so for Kilo and OpenRouter: there only what today's list itself shows as free, concrete and not a trial
+      // endpoint counts, so a model the scout verified on an earlier day leaves when its price or terms change (E-43).
+      const offered = AGGREGATORS.has(p.id) ? listed : onList;
+      const scouted = p.model ? undefined : scoutSays(p.id)?.filter((model) => offered.has(model));
       const best = p.model ? (listed.has(p.model) ? [p.model] : []) : scouted ?? pickModels(meta, ids.filter((model) => !isClaudeModel(model)));
       if (p.id === "ollama") installedOllama = new Set(ids);
       if (p.id === "openrouter") openRouterVision = new Map(best.map((model) => [model, modelVision(model, listed.get(model) ?? records.find((m) => m.id === model))]));
-      if (best.length || p.id === "ollama" || p.id === "openrouter" || scouted) freeChosen.set(p.id, best);
+      // A gateway whose list was read and offers nothing eligible is left with no model: its fallback is not on that
+      // list, so nothing says it is free and concrete there (E-43).
+      if (best.length || p.id === "ollama" || AGGREGATORS.has(p.id) || scouted) choose(p.id, best);
       logger.info("models_chosen", { provider: p.id, models: freeChosen.get(p.id) });
       return freeChosen.get(p.id);
     } catch (e) {
       // Local availability ends when the server disconnects.
       if (p.id === "ollama") installedOllama.clear();
       if (p.id === "openrouter") openRouterVision.clear();
-      if (p.id === "ollama" || p.id === "openrouter") freeChosen.set(p.id, []);
+      if (p.id === "ollama" || p.id === "openrouter") choose(p.id, []);
       logger.warn("model_list_failed", { provider: p.id, detail: logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) });
       return undefined;
     }
@@ -1199,7 +1214,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     const at = freeOn.findIndex((p) => p.id === mine.id);
     if (at >= 0) freeOn[at] = mine;
     else freeOn.push(mine);
-    if (!freeChosen.has(mine.id)) freeChosen.set(mine.id, mine.id === "openrouter" ? [] : [meta!.fallbackModel]);
+    if (!freeChosen.has(mine.id)) choose(mine.id, mine.id === "openrouter" ? [] : [meta!.fallbackModel]);
     registry.add(freeAdapter(mine, overrides.fetch));
     if (config.discover) await discoverFree(mine);
     logger.info("provider_added", { provider: mine.id });
@@ -1259,9 +1274,10 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       // One call to exactly this model, outside the router (no fallback), counted in the ledger like any other.
       const call: ProbeCall = async (provider, model, req) => {
         const key = `${provider}/${model}`;
-        // A second lock on the door: OpenRouter bills its other models to the account (Kilo is used without one).
-        if (provider === "openrouter" && !(model.endsWith(":free") || model === "openrouter/free")) {
-          return { ok: false, kind: "CONFIG", message: "not a free model", ms: 0 };
+        // A second lock on the door: OpenRouter bills its other models to the account (Kilo is used without one), and
+        // neither gateway's routers or nvidia/ endpoints are ever called (E-43).
+        if (!eligibleModel(provider, model)) {
+          return { ok: false, kind: "CONFIG", message: provider === "openrouter" && !model.endsWith(":free") ? "not a free model" : "not a model IMPEX may use there", ms: 0 };
         }
         const timeout = AbortSignal.timeout(60_000);
         const started = now();

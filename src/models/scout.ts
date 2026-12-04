@@ -3,7 +3,7 @@
 // test: one tool call and one answer. Models that pass join the rotation; models that disappear or keep failing
 // leave it. The test is budgeted per provider, because some free allowances are per account (OpenRouter: 50
 // requests a day for all its free models together) and every probe spends from them.
-import { NOT_CHAT, freePricing as allZero, isClaudeModel, modelVision, strength } from "./free-providers.ts";
+import { AGGREGATORS, NOT_CHAT, eligibleModel, freePricing as allZero, gatewayRefusal, isClaudeModel, modelVision, saysTrialOnly, strength } from "./free-providers.ts";
 import type { Limits, RateInfo } from "./limits.ts";
 import type { ErrorKind } from "./errors.ts";
 import type { ChatMessage, ToolCall, ToolSpec } from "./types.ts";
@@ -81,9 +81,6 @@ export const TERMS: Readonly<Record<string, Terms>> = {
 };
 const UNKNOWN_TERMS: Terms = { verdict: "no", note: "terms not reviewed", url: "", checked: "" };
 
-/** Gateways that resell other hosts' free endpoints: the model's own host decides its terms. */
-const AGGREGATORS = new Set(["openrouter", "kilo"]);
-
 const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : typeof v === "string" && /^\d+$/.test(v) ? Number(v) : undefined);
 
 export function modelId(record: Record<string, unknown>): string | undefined {
@@ -111,14 +108,19 @@ export function judge(provider: string, r: Record<string, unknown>, trial: "skip
   if (context !== undefined && context < 32_000) return no("unsuitable", `context ${context} tokens`);
   if (Array.isArray(r.supported_parameters) && !r.supported_parameters.includes("tools")) return no("unsuitable", "no tool calls");
   if (r.tools_calling === false) return no("unsuitable", "no tool calls");
-  if (provider === "openrouter" && !(model === "openrouter/free" || model.endsWith(":free"))) return no("not-free", "not a free model");
+  // A gateway's router is not a model: it picks one per request and can answer from a trial-only endpoint (E-43).
+  const refusal = gatewayRefusal(provider, model);
+  if (refusal === "router") return no("unsuitable", "a router that picks the model per request");
+  if (provider === "openrouter" && !model.endsWith(":free")) return no("not-free", "not a free model");
   if (provider === "openrouter" && !allZero(r.pricing)) return no("not-free", "its listed price is not zero");
   if (provider === "kilo" && !(r.isFree === true && allZero(r.pricing))) return no("not-free", "not a free model");
   if (provider === "llm7" && r.usage_based_only === true) return no("not-free", "usage-based only");
-  const description = typeof r.description === "string" ? r.description : "";
-  const trialOnly = (TERMS[provider] ?? UNKNOWN_TERMS).verdict === "trial" || (AGGREGATORS.has(provider) && /^nvidia\//i.test(model)) || /trial use only/i.test(description);
+  const trialOnly = (TERMS[provider] ?? UNKNOWN_TERMS).verdict === "trial" || saysTrialOnly(r);
   if ((TERMS[provider] ?? UNKNOWN_TERMS).verdict === "no") return no("terms", "terms not reviewed");
-  if (trialOnly && trial === "skip") return no("terms", "trial / evaluation use only");
+  // A trial endpoint resold by a gateway (an nvidia/ id, or an entry marked "Trial use only") never serves production
+  // there, so it is not tested either, whatever IMPEX_SCOUT_TRIAL says: that setting speaks for NVIDIA's own provider.
+  const gatewayTrial = refusal === "trial" || (AGGREGATORS.has(provider) && saysTrialOnly(r));
+  if (gatewayTrial || (trialOnly && trial === "skip")) return no("terms", "trial / evaluation use only");
   return out;
 }
 
@@ -257,7 +259,7 @@ export async function runScout(opts: ScoutOptions): Promise<{ state: ScoutState;
     } catch (e) {
       // A list that cannot be read changes nothing: its models stay as they were.
       scan.listError = (e instanceof Error ? e.message : String(e)).slice(0, 120);
-      scan.verified = Object.values(state.models).filter((m) => m.provider === source.id && m.status === "verified" && m.misses === 0).length;
+      scan.verified = verifiedModels(state, source.id).length;
       return;
     }
     const seen = new Set<string>();
@@ -361,7 +363,8 @@ export async function runScout(opts: ScoutOptions): Promise<{ state: ScoutState;
 export function verifiedModels(state: ScoutState | undefined, provider: string): string[] {
   if (!state) return [];
   return Object.values(state.models)
-    .filter((m) => m.provider === provider && m.status === "verified" && m.misses === 0)
+    // A file from before E-43 can call a gateway's router or an nvidia/ endpoint verified: those never count.
+    .filter((m) => m.provider === provider && m.status === "verified" && m.misses === 0 && eligibleModel(provider, m.model))
     .sort((a, b) => (a.latencyMs ?? Infinity) - (b.latencyMs ?? Infinity))
     .map((m) => m.model);
 }
