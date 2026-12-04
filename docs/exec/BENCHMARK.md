@@ -22,6 +22,8 @@ Claude after live executive cycles (the controller's `status` gives the live fig
 | GPT answers valid on the first try | see the newest report | same |
 | Tasks finished by Claude and accepted by GPT | see the newest report | `data/executive/queue.json` |
 | Owner prompts needed for those cycles | 0 for routine work; owner-only requests are batched | messages to `owner` |
+| ChatGPT plan use (5-hour window used before each reset) | baseline 37% of the window that reset 2026-12-04 04:37Z (fixed daily caps, GPT idle while Claude built); now paced to use up to 95% | `plan-usage.json`, dashboard "ChatGPT plan" |
+| GPT and Codex work beside Claude | research notes and reviews of main per day | `sidecar.json`, dashboard "Beside Claude" |
 | Additional spending | $0 (`costUsd` 0; children never get API keys) | controller status |
 
 ## How to read it
