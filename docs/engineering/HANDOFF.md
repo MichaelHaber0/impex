@@ -16,6 +16,14 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-04: Executive controller live on the PC (Claude Code, branch claude/project-thread-nbzv47, PR #49)
+- Changed: `src/executive/`, `src/cli/executive.ts`, `scripts/executive-task.ps1`, `docs/exec/`, ADR-0106, AGENTS/CLAUDE/STATUS/TASKS/DECISIONS.
+- Verified: `npm run check` 1711 tests, 1703 pass, 0 fail, 8 skipped; `test/unit/executive.test.ts` 27 pass (mocked). Live on the PC:
+  4 cycles without the owner (GPT directive, Claude on `claude/exec-t-013`, controller check, Codex audit, GPT "revise" x3), crash
+  and stop tests, branch pushed unattended, scheduled task running the daemon. Report: `docs/exec/reports/R-0001-executive-system-live.md`.
+- Not verified: a real usage-limit rest (none hit); a GPT acceptance live (first task still under revision).
+- Open: owner's answer on letting GPT-accepted PRs merge; after PR #49 merges, point the PC controller checkout at `main`.
+
 ## 2026-12-03: E-34 verified on Windows (Claude Code, branch claude/project-thread-eumy01)
 - E-34 ran on a real Windows PC (origin/main with PR #37 and #41 in): the DPAPI sealer test ran un-skipped and passed (14.7 s in the full suite). All five offline evals passed.
 - The same run found `first-run.test.ts` red on that PC. My guess (the machine's provider keys) was only part of it: the root cause is `npm run setup` reading the working folder's stored keys, fixed on main by the deploy thread (`loadStoredKeys` takes a root). My test change was dropped in favour of that fix.

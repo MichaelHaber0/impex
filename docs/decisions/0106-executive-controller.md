@@ -35,7 +35,8 @@ GPT can accept only work whose controller-run check passed.
 ## Not done on purpose
 - No OpenAI API, no purchased credits, no browser automation of chatgpt.com, no token or cookie reuse.
 - No public endpoint (a ChatGPT MCP connector would need one).
-- The controller does not push or open PRs; Claude's branches stay on the PC until a later directive and Michael's word.
+- The controller never merges, deploys or force-pushes. It pushes only a verified task's own `claude/exec-t-nnn` branch and an
+  `exec-accepted/t-nnn` tag; a scheduled cloud task opens draft PRs. Merging waits for Michael (asked once, 2026-12-04).
 - OpenCode is wired as an adapter but not yet a step in the cycle.
 
 ## Verification

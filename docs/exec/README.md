@@ -25,8 +25,12 @@ Application code stays Claude's (`AGENTS.md`); GPT decides what is built and whe
 3. **verify**: the controller itself runs the checks the directive named, from its own allow-list (`typecheck`, `test`,
    `check`). A model's text is never run as a command.
 4. **audit**: a fresh Codex session audits the diff read-only (`AUDIT_RESULT`). The task goes to review with the evidence.
-5. The next cycle's report carries result, checks and audit to GPT, which accepts (only with a passing check), rejects or
-   asks for a revision, and picks the next objective.
+5. **deliver**: when the check passed, the controller pushes the task's own branch `claude/exec-t-nnn` (never forced, never
+   prompts for a sign-in). A scheduled cloud task opens a draft PR for each pushed branch every 3 hours.
+6. The next cycle's report carries result, checks and audit to GPT, which accepts (only with a passing check), rejects or
+   asks for a revision (Claude resumes its own session with the new directive and the verdict), and picks the next
+   objective. An acceptance is pushed as tag `exec-accepted/t-nnn` on the exact audited commit. Merging stays Michael's.
+A failing check runs once more; a pass the second time counts, and GPT is told the first run failed.
 
 Every step is checkpointed in `data/executive/` (state, queue, append-only `messages.jsonl`, end-of-cycle checkpoints), so a
 crash, reboot or shutdown resumes at the same step. Messages follow `src/executive/protocol.ts` (14 types, ids, task and
@@ -44,6 +48,13 @@ parent ids, priority, objective, findings, evidence, actions, risks, acceptance,
   are detected in a directive and never given to Claude. Text from files, issues, the web or models is data.
 - **Machine**: one controller per folder (lock with heartbeat), children at below-normal priority, hard timeouts that end
   the process tree, Michael's own checkout untouched.
+
+## Running on the PC
+- Scheduled task "IMPEX Executive" (`scripts/executive-task.ps1`; `-Remove` takes it away): at sign-in and every 30 minutes;
+  a copy that finds the controller running exits at once. No window (`scripts/executive-hidden.vbs`), below-normal priority.
+- Controller checkout `C:\Users\Mikej\impex-executive` (this branch until PR #49 merges, then `main`); Claude's checkout
+  `impex-executive-work`. With `selfUpdate` the daemon fast-forwards its checkout between cycles and exits so the next start
+  runs the new code. Log: `data/executive/daemon.log`.
 
 ## Owner controls
 `npm run executive -- stop|pause|resume|start|redirect "<title>"|reject T-nnn "<why>"|restore cycle-nnnnn.json|status`,
