@@ -9,7 +9,8 @@ Assignment is by `AGENTS.md` roles (owner's directive of 2026-12-03): Claude Cod
 ## Doing and in review
 | Task | Owner | Status | Evidence / next |
 |-|-|-|-|
-| Executive controller: GPT directs, Claude builds, Codex audits (ADR-0106) | Claude | review | branch `claude/project-thread-nbzv47`; the executive's own backlog is `docs/exec/queue.json` (seed) and `data/executive/queue.json` (live) |
+| Executive controller: GPT directs, Claude builds, Codex audits (ADR-0106) | Claude | done (code), deployed | PRs #49 and #51 merged and deployed 2026-12-04 (main 3721275); backlog `docs/exec/queue.json` (seed) and `data/executive/queue.json` (live) |
+| Executive: use the whole ChatGPT window, plan with Fable 5.2 | Claude | done (merged, not deployed) | PR #52 |
 | Fenced egress proxy and Chrome without keys (E-01, E-02) | Claude | done (code) | PR #20 merged; owner deploys the server units |
 | Standing go-aheads for business playbooks (ADR-0105) | Claude | done (code) | PR #21 merged, not deployed; Codex's six findings are ISSUES E-23, E-24, awaiting verification |
 | Lead engineer directive in the repo docs | Claude | review | branch `claude/project-thread-hd3dfq`: AGENTS.md, CLAUDE.md, ISSUES.md as the findings backlog |
@@ -19,6 +20,7 @@ Assignment is by `AGENTS.md` roles (owner's directive of 2026-12-03): Claude Cod
 | Goals durability, onboarding, security follow-ups | Claude (separate threads) | doing | no PR yet on 2026-12-03 |
 | Live-test the business playbooks on real free models; fix E-37 to E-43 | Claude | review | branch `claude/project-thread-797vgo`; `npm run eval:playbooks:live`; E-44 (wait default) open |
 | Stress-test free-model fallback, quota and retry handling; fix E-60 to E-65 | Claude | review | branch `claude/project-thread-pspxyd`; `test/unit/router-stress.test.ts` |
+| E-43: close the remaining trial-model routing paths on Kilo and OpenRouter (executive task T-013) | Claude | done (PR #50 merged 2026-12-04, not deployed) | branch `claude/exec-t-013`; `test/unit/trial-routing.test.ts` 0 of 8 before, 8 of 8 after; next: the owner's word to push, draft PR, Codex audit |
 | E-43: close the remaining trial-model routing paths on Kilo and OpenRouter (executive task T-013) | Claude | review (draft PR #50; audit findings fixed 2026-12-04, main merged in) | branch `claude/exec-t-013`; `test/unit/trial-routing.test.ts` 0 of 8 before, 8 of 8 after; next: the owner's word to push, draft PR, Codex audit |
 | Token audit: what a task sends to the model (E-74 to E-77) | Claude | review | branch `claude/project-thread-p61qx1`; `test/unit/context-budget.test.ts`; `npm run check` 1747 tests, 0 fail; next: `sent` figures from a deployed week (E-77) |
 | Fix E-12 (sign-up email allowance, code queue and slot, hash queue), E-05 (real refusal fixtures), E-06 (Windows CI) | Claude | review | branch `claude/project-thread-shpb45`; Q1 and Q8 stay open for OpenCode's own Windows run and captured bodies |
@@ -53,7 +55,7 @@ Live benchmarks (real models, real accounts) are the owner's: OpenCode never nee
 | Task | Owner | Status | Notes |
 |-|-|-|-|
 | E-03 trust deny-list: fix once Q5's failing tests exist | Claude | blocked | on Q5 |
-| E-09 scrub personal identifiers from files | Claude | todo | files only; history is the owner's call |
+| E-09 scrub personal identifiers from files | Claude | review | draft PR #53 with a guard test; history scrub is the owner's call |
 | E-04 pin `@playwright/mcp`, verify the Node tarball signature | Claude | todo | must keep `src/mcp/local-install.ts` working on the server |
 | E-11, E-12, E-13 audit leftovers | Claude | todo | small, each with a failing test first |
 
