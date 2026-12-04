@@ -23,7 +23,7 @@ Format:
   end to end on a temp copy of the repo (found and fixed an ordering bug: credentials are now cleaned before a move); status page button in headless Chromium.
 - Not verified: a real restart with a pending move through the relaunch helper; Windows (the workflow runs on the PR); the owner's real files (untouched).
 - Open: owner presses the buttons on the PC (or `npm run doctor -- --fix --apply` with IMPEX closed), runs `--fix=old-credentials --apply` on the
-  server, rotates the password (E-10). New findings E-81 (logger can write invalid JSON lines), E-82 (`npm run agent` guard ignores `.env` data dir).
+  server, rotates the password (E-10). New findings E-87 (logger can write invalid JSON lines), E-88 (`npm run agent` guard ignores `.env` data dir).
 
 ## 2026-12-04: E-53 flaky Windows sealer test, root cause (Claude Code, branch claude/project-thread-h4fyem)
 - Changed: `src/secrets/seal.ts` (the PowerShell script calls .NET only, no `Add-Type`; the error says why), `test/unit/vault-sync.test.ts`, ISSUES E-53.
