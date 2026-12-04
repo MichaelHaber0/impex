@@ -22,6 +22,7 @@
     "setup": "node src/cli/setup.ts",
     "setup:desktop": "node src/cli/desktop-setup.ts",
     "doctor": "node src/cli/doctor.ts",
+    "settings:docs": "node src/config/registry.ts",
     "models:scout": "node src/cli/model-scout.ts",
     "business": "node --env-file-if-exists=.env src/cli/business.ts",
     "eval:business": "node --import ./test/temp-sandbox.ts evals/business-os.ts",

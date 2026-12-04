@@ -105,6 +105,7 @@ Built: model router (Claude → Groq, retries, rate-limit waits, budgets), agent
 - A scheduled message reaches the phone through the notifier, not one hard-coded channel; a host the server must reach goes into `deploy/impex-egress.service` (ADR-0098).
 - Model calls go through the router only. SDK clients use `maxRetries: 0`; the router decides retries and fallback.
 - Never log prompt/reply content or key values. Logs: `data/log.jsonl`; usage: `data/usage.jsonl`.
+- Settings (S-05): every environment name IMPEX reads has one row in `src/config/registry.ts` (default, values, secret, where, one sentence); a new one is read through `loadConfig`, never `process.env`; `npm run settings:docs` writes `.env.example` and `docs/settings.md`, and `settings-registry.test.ts` fails on any drift.
 - Runtime deps: `@anthropic-ai/sdk`, `groq-sdk`, `zod` only. Add one only with an ADR.
 - Security model (READ.md §7): anything reading third-party text (web, MCP) sets `untrustedOutput` → taints the task (grants suspended; risky inputs ask). Never put raw tool output or model-written text into the system prompt. MCP children get a minimal env.
 - Every tool spec is sent with every model call: the free Groq tier allows about 8K tokens a minute, so keep the always-sent tool list small: put new capability tools in a `group` (loaded with `load_tools`; MCP servers via `deferred` in `impex.mcp.json`) and trim MCP servers with `allowedTools`.
