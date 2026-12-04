@@ -16,6 +16,8 @@ const FILES = [
   { name: "contacts.json", list: "contacts", key: "id" }, // ADR-0069
   // Michael's standing rules (ADR-0090): a rule set on one computer holds on the other; a lift is newer, so it wins.
   { name: "directives.json", list: "directives", key: "id" },
+  // Muted alerts (ADR-0107): a mute set in the window on the PC holds for the email watch on the server; a lift is newer, so it wins.
+  { name: "alert-mutes.json", list: "mutes", key: "id" },
   // The list of connections (ADR-0092): settings only, removals as tombstones. Keys travel in the vault; sign-ins
   // never travel (per computer). A copy written by older code still holds sign-ins (`auth`): then it is not synced.
   { name: "connections.json", list: "connections", key: "name", skipWhenItemHas: "auth" },
