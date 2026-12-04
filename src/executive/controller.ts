@@ -515,6 +515,7 @@ export class ExecutiveController {
       "You may read the repository in this folder to decide (read-only). Then answer with ONE JSON object matching the output schema:",
       "- verdict: accept, reject or revise the previous task's result (none if the report has none). Accept only work whose checks passed and whose audit raises nothing material.",
       "- task: the single highest-value next task for Claude, with measurable acceptance criteria and the checks to run (typecheck, test, check). To continue an item already in the queue, start the title with its id (T-nnn).",
+      "- The cycle itself runs the checks and an independent Codex audit of Claude's commit; Claude cannot push or open a PR (that happens outside the cycle). Do not make a PR a condition Claude must meet.",
       "- Anything only Michael can do goes in owner_requests (batched) or a task with owner_only true; never ask Claude for it.",
       "",
       report.context,
@@ -526,6 +527,7 @@ export class ExecutiveController {
     return [
       `You are Claude, Chief Engineer of IMPEX, working task ${item.id} directed by the GPT executive. Follow CLAUDE.md and AGENTS.md in this repository.`,
       "Work only in this folder, on the current branch. Commit your change with a clear message. Do not push, merge, deploy, install packages, edit .env or data/, or contact anyone.",
+      "After you answer, the controller runs the named checks itself and a separate Codex session audits your commit; the branch reaches GitHub as a draft PR outside this cycle. So a missing PR or audit is not yours to report as unfinished: answer \"done\" when your part is complete.",
       "If the directive is technically wrong, do not implement it: answer status \"challenged\" with the evidence and the better approach.",
       challenges ? `This task has been challenged ${challenges} time(s) already: take a materially different approach or explain why none exists.` : "",
       "",
