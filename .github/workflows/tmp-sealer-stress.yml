@@ -1,0 +1,19 @@
+# TEMPORARY (E-53 investigation); removed before the pull request.
+name: tmp-sealer-stress
+on:
+  push:
+    branches: [claude/project-thread-h4fyem]
+    paths: ["tmp-stress/**", ".github/workflows/tmp-sealer-stress.yml"]
+permissions:
+  contents: read
+jobs:
+  stress:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+      - run: node tmp-stress/run.ts
