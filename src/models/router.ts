@@ -48,6 +48,12 @@ export interface RouterOptions {
   speedFile?: string;
   /** Fallback order. A function is asked before every call (credit-aware choice, ADR-0015). */
   candidates: CatalogEntry[] | (() => CatalogEntry[]);
+  /**
+   * Asked immediately before every call. False: the model is not called and the next one is tried. A request holds
+   * the candidates it started with, through retries and rate-limit waits that can last minutes; in that time a
+   * refresh can take a model out of the rotation (its price or terms changed), and it must not be called then.
+   */
+  mayCall?: (entry: CatalogEntry) => boolean;
   /** Reasoning effort for the next call; adapters use their own default when this returns nothing. */
   effort?: () => Effort | undefined;
   /** A reason to leave paid models alone although budget remains (ignored when no free model is enabled). */
@@ -413,6 +419,10 @@ export function createRouter(opts: RouterOptions): Router {
     const s = state(entry.provider);
     const k = key(entry);
     const base = { provider: entry.provider, model: entry.id } as const;
+    if (opts.mayCall && !opts.mayCall(entry)) {
+      attempts.push({ ...base, outcome: "skipped", detail: "no longer in the rotation", latencyMs: 0 });
+      return null;
+    }
     const timeout = AbortSignal.timeout(limitMs === "full" ? opts.timeoutMs : Math.min(opts.timeoutMs, entry.timeoutMs ?? Infinity, limitMs ?? Infinity));
     const signal = req.signal ? AbortSignal.any([req.signal, timeout]) : timeout;
     const start = now();
