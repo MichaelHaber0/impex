@@ -16,6 +16,22 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-04: E-43, main merged in and the audit's findings fixed (Claude Code cloud session, branch claude/exec-t-013, PR #50)
+- Changed: merged `main` (3721275, PR #49 and #51) into the branch; conflicts were `CLAUDE.md` and this file only. Fixed the six
+  findings of Codex's audits of 2b32d7e (`docs/exec/reports/R-0001`): `src/app.ts` (`beforeList`: no scout file or `.env` model on
+  a gateway before today's list; a fixed Kilo model is held by the list; every entry of an id must be usable; `discoverTurn`: the
+  refresh started last wins; one scout run at a time; `mayCall`), `src/models/router.ts` (`RouterOptions.mayCall`, asked before
+  every call), `src/models/scout.ts` (a model listed twice: the entry that rules it out decides). ADR-0089 "After the independent audit".
+- Behaviour that changed: with the scout on, OpenRouter has no model until its list is read (it had the scout's); `IMPEX_KILO_MODEL`
+  is used only once Kilo's list shows it free (it was used as set); a second `runModelScout` during a run returns that run.
+- Verified (Linux, Node 24.22, mocked lists and `FakeProvider` only, nothing live): `test/unit/trial-routing.test.ts` 14 of 14 pass;
+  on the unfixed source 8 of the 14 fail (the 6 new ones and 2 older ones whose expectations encoded the audited behaviour);
+  `npm run check` exit 0: 1738 tests, 1730 pass, 0 fail, 8 skipped; the five evaluations pass (reliability 39/39, playbooks 10/10).
+- Not verified: the real Kilo and OpenRouter lists; Codex has not audited this version. The audit's own wording is in the
+  controller's log on the PC, which this session could not read: the fixes follow the summary in R-0001 and my own reading.
+- Open: the PC controller's own unpushed T-013 revisions (ff5a18a and later) cover the same findings and will conflict with this
+  push; it should fetch this branch and drop or merge its copies. Merge and deploy wait for the owner's word.
+
 ## 2026-12-04: Executive controller live on the PC (Claude Code, branch claude/project-thread-nbzv47, PR #49)
 - Changed: `src/executive/`, `src/cli/executive.ts`, `scripts/executive-task.ps1`, `docs/exec/`, ADR-0106, AGENTS/CLAUDE/STATUS/TASKS/DECISIONS.
 - Verified: `npm run check` 1711 tests, 1703 pass, 0 fail, 8 skipped; `test/unit/executive.test.ts` 27 pass (mocked). Live on the PC:
@@ -27,6 +43,20 @@ Format:
 ## 2026-12-03: E-34 verified on Windows (Claude Code, branch claude/project-thread-eumy01)
 - E-34 ran on a real Windows PC (origin/main with PR #37 and #41 in): the DPAPI sealer test ran un-skipped and passed (14.7 s in the full suite). All five offline evals passed.
 - The same run found `first-run.test.ts` red on that PC. My guess (the machine's provider keys) was only part of it: the root cause is `npm run setup` reading the working folder's stored keys, fixed on main by the deploy thread (`loadStoredKeys` takes a root). My test change was dropped in favour of that fix.
+
+## 2026-12-03: E-43, the remaining trial-model routing paths on Kilo and OpenRouter (Claude Code, branch claude/exec-t-013, PR none: not pushed)
+- Changed: one rule `eligibleModel` (`src/models/free-providers.ts`): on Kilo and OpenRouter never a router (`openrouter/free`,
+  `openrouter/auto`, `kilo-auto/...`, `kilo/auto`), never an `nvidia/` id, on OpenRouter only `:free`. Asked by the list choice
+  (`pickModels`, `usable`), the scout (`judge`, `verifiedModels`), `.env` overrides (`src/config/index.ts`: left out with a start-up
+  note, not an error) and `createApp` (`choose`, the probe). OpenRouter's zero-price check is unchanged. ADR-0089 addendum.
+- Behaviour that changed besides: a gateway list that was read and offers nothing eligible leaves Kilo with no model (it kept an
+  unlisted fallback); a scouted gateway model must be free on today's list; a "Trial use only" entry is not chosen by name;
+  through a gateway `IMPEX_SCOUT_TRIAL=keep` no longer admits trial endpoints (it still speaks for NVIDIA's own provider).
+- Verified (Windows, Node 24.12, mocked lists and `FakeProvider` only, nothing live): `node --import ./test/temp-sandbox.ts --test
+  test/unit/trial-routing.test.ts` on a6e2ac1 0 of 8 pass (the regression returned `openrouter/free` beside the concrete model),
+  after 8 of 8; `npm run check` exit 0: 1694 tests, 1687 pass, 0 fail, 7 skipped; the five evaluations pass (playbooks 10/10).
+- Not verified: no Codex or OpenCode review (nothing is pushed); the real Kilo and OpenRouter lists were not read.
+- Open: the owner's word to push and open the draft PR; Codex audits it; `api.kilo.ai` on the server allowlist is still the owner's.
 
 ## 2026-12-03: Deployed main 02480d1 to PC and server; setup reads its own folder's keys (Claude Code, branch claude/project-thread-uw6uhj)
 - Deployed main 02480d1 (PRs through #46) on the owner's word: server from a836902 (backup ~/impex-backups/pre-main02480d1-20261203T221107Z/

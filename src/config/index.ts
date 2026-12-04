@@ -1,7 +1,7 @@
 import path from "node:path";
 import { z } from "zod";
 import { DEFAULT_GROQ_MODEL, findModel, modelIds } from "../models/catalog.ts";
-import { FREE_PROVIDERS, isClaudeModel, isFreeOpenRouterModel, type FreeProviderId } from "../models/free-providers.ts";
+import { FREE_PROVIDERS, gatewayRefusal, isClaudeModel, isFreeOpenRouterModel, type FreeProviderId } from "../models/free-providers.ts";
 import { isEmailAddress } from "../shared/address.ts";
 import { AUTONOMY_LEVELS, type Autonomy } from "../governor.ts";
 
@@ -173,14 +173,22 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   // The keyless ones (open endpoints, ADR-0028) are on unless Michael switched them off.
   const keyless = (clean(env.IMPEX_KEYLESS) ?? "on").toLowerCase() !== "off";
   const freeProviders: Config["freeProviders"] = [];
+  const ignoredModels: string[] = [];
   for (const p of FREE_PROVIDERS) {
     const upper = p.id.toUpperCase();
     const apiKey = p.keyEnv ? cleanKey(env[p.keyEnv]) : undefined;
-    const requestedModel = clean(env[p.id === "ollama" ? "OLLAMA_MODEL" : `IMPEX_${upper}_MODEL`]);
-    if (p.id === "openrouter" && requestedModel && !isFreeOpenRouterModel(requestedModel)) {
-      problems.push("IMPEX_OPENROUTER_MODEL: choose a :free model or openrouter/free");
+    const modelEnv = p.id === "ollama" ? "OLLAMA_MODEL" : `IMPEX_${upper}_MODEL`;
+    const requestedModel = clean(env[modelEnv]);
+    // Kilo and OpenRouter never serve production from a router or an nvidia/ endpoint (E-43), also when one is set
+    // here. It is left out with a note instead of stopping the start: IMPEX's own message used to suggest
+    // openrouter/free, and the provider's models are then chosen from its list as if nothing was set.
+    const refusal = requestedModel ? gatewayRefusal(p.id, requestedModel) : undefined;
+    if (refusal) {
+      ignoredModels.push(`${modelEnv}=${requestedModel!.slice(0, 80)} is not used: ${refusal === "router" ? "it is a router that picks the model for each request and can answer from trial-only endpoints" : "NVIDIA's free endpoints are for trial use only"}. IMPEX chooses ${p.name}'s free models from its list itself; set a concrete model id to fix one.`);
+    } else if (p.id === "openrouter" && requestedModel && !isFreeOpenRouterModel(requestedModel)) {
+      problems.push("IMPEX_OPENROUTER_MODEL: choose a :free model (a concrete one, not the openrouter/free router)");
     }
-    const model = requestedModel && !isClaudeModel(requestedModel) ? requestedModel : undefined;
+    const model = requestedModel && !refusal && !isClaudeModel(requestedModel) ? requestedModel : undefined;
     const configuredUrl = clean(env[p.id === "ollama" ? "OLLAMA_BASE_URL" : `IMPEX_${upper}_BASE_URL`]);
     const baseUrl = configuredUrl ?? p.baseUrl;
     if (!/^https?:\/\/\S+$/.test(baseUrl)) problems.push(`${p.id === "ollama" ? "OLLAMA_BASE_URL" : `IMPEX_${upper}_BASE_URL`}: expected an http(s) URL`);
@@ -302,7 +310,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     throw new ConfigError(`Invalid configuration:\n  - ${problems.join("\n  - ")}`);
   }
 
-  const warnings: string[] = [];
+  const warnings: string[] = [...ignoredModels];
   if (!keyedBrain) warnings.push("No free model key yet: IMPEX runs on open endpoints that need no sign-up. They are slower, can be busy, and your messages go to those services. A free key from Google (Gemini) takes two minutes: paste it on the Models page of the window.");
   if (Object.entries(env).some(([name, value]) => /^(?:IMPEX_)?WHATSAPP_/.test(name) && clean(value))) {
     warnings.push("The IMPEX WhatsApp integration has been retired. Its old settings are ignored.");
