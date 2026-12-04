@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createSecretVault } from "../../src/secrets/vault.ts";
-import { serverKeySealer, windowsSealer, type Sealer } from "../../src/secrets/seal.ts";
+import { runSealer, serverKeySealer, windowsSealer, type Sealer, type SealSpawn } from "../../src/secrets/seal.ts";
 import { mergeVaultConflicts, syncVault, type VaultTransport } from "../../src/cli/sync.ts";
 
 const PASS = "correct horse battery staple";
@@ -245,6 +245,35 @@ test("Windows: the real account sealer round-trips a key and hides it", { skip: 
   assert.deepEqual(sealer.unprotect(sealed), key);
   assert.throws(() => sealer.unprotect(Buffer.from("not a sealed blob")), /could not/);
   assert.equal(windowsSealer("linux"), undefined);
+});
+
+// E-53: the real sealer test above failed once in a full run on the PC. Reproduced on a Windows runner: the child has
+// no PSModulePath, and there one cmdlet (`Add-Type`) cost 12.5 s idle and over 45 s with four sealers at once; the
+// same work through .NET alone takes 0.2 s. So the script must never name a PowerShell command.
+test("E-53: the sealer script calls .NET only, no PowerShell command, and its child gets the minimal environment", () => {
+  for (const op of ["Protect", "Unprotect"] as const) {
+    let script = "";
+    let envNames: string[] = [];
+    const spawn: SealSpawn = (command, args, o) => {
+      assert.equal(command, "powershell.exe");
+      script = Buffer.from(args[args.indexOf("-EncodedCommand") + 1]!, "base64").toString("utf16le");
+      envNames = Object.keys(o.env).sort();
+      return { status: 0, stdout: Buffer.from("out").toString("base64") };
+    };
+    assert.equal(runSealer(op, Buffer.from("in"), spawn).toString(), "out");
+    assert.match(script, new RegExp(`ProtectedData\\]::${op}\\(`));
+    // A PowerShell command is Verb-Noun (Add-Type, Write-Output, ...); .NET type and member names have no hyphen.
+    assert.deepEqual(script.match(/[A-Za-z]+-[A-Za-z]+/g), null, "a cmdlet makes PowerShell look for its module, which takes seconds without PSModulePath");
+    assert.deepEqual(envNames, ["IMPEX_SEAL_IN", "PATH", "SystemRoot"]);
+  }
+});
+
+test("E-53: a failed seal says why (timeout, exit code) and never repeats what PowerShell wrote", () => {
+  const timeout: SealSpawn = () => ({ status: null, stdout: null, error: Object.assign(new Error("spawnSync powershell.exe ETIMEDOUT"), { code: "ETIMEDOUT" }) });
+  assert.throws(() => runSealer("Protect", Buffer.from("key"), timeout, 45_000), /could not seal .*did not answer within 45 s, 2 times/);
+  assert.throws(() => runSealer("Unprotect", Buffer.from("x"), () => ({ status: 1, stdout: "S0VZLUJZVEVT" })), (e: Error) => /could not open .*ended with code 1/.test(e.message) && !e.message.includes("S0VZ"));
+  assert.throws(() => runSealer("Protect", Buffer.from("key"), () => ({ status: null, stdout: null, error: Object.assign(new Error("spawnSync powershell.exe ENOENT"), { code: "ENOENT" }) })), /did not start: ENOENT/);
+  assert.throws(() => runSealer("Protect", Buffer.from("key"), () => ({ status: 0, stdout: "" })), /returned nothing/);
 });
 
 test("server key file: off unless the server's own .env asks for it, never on Windows", () => {

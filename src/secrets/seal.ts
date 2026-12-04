@@ -12,8 +12,13 @@ export interface Sealer {
   check?(sealedFile: string): string | undefined;
 }
 
+// .NET calls only, no PowerShell command (cmdlet) anywhere in this script (ISSUES E-53). The child gets a minimal
+// environment with no PSModulePath, and there the first cmdlet makes PowerShell search for its module: measured on a
+// Windows runner, `Add-Type -AssemblyName System.Security` took 12.5 s on an idle machine and passed the 45 s limit
+// with four sealers running at once, while loading the assembly through .NET takes 0.2 s in the same environment.
 const SCRIPT = (op: "Protect" | "Unprotect") =>
-  "$ErrorActionPreference='Stop';Add-Type -AssemblyName System.Security;" +
+  "$ErrorActionPreference='Stop';" +
+  "[void][System.Reflection.Assembly]::Load('System.Security, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a');" +
   "$in=[Convert]::FromBase64String($env:IMPEX_SEAL_IN);" +
   `$out=[System.Security.Cryptography.ProtectedData]::${op}($in,$null,[System.Security.Cryptography.DataProtectionScope]::CurrentUser);` +
   "[Console]::Out.Write([Convert]::ToBase64String($out))";
@@ -21,8 +26,9 @@ const SCRIPT = (op: "Protect" | "Unprotect") =>
 /** What `spawnSync` returns that this file uses; tests pass a stand-in. */
 export type SealSpawn = (command: string, args: string[], options: { env: NodeJS.ProcessEnv; encoding: "utf8"; windowsHide: boolean; timeout: number }) => { status: number | null; stdout: string | null; error?: Error | undefined };
 
-// PowerShell starts slowly on a busy PC (antivirus scanning, a full test run): 20 s was not always enough
-// (audit E-34). A start that timed out did nothing yet, so it is tried once more before giving up.
+// PowerShell can still start slowly on a busy PC (antivirus scanning, a full test run). The 20 s that were not enough
+// in audit E-34 came from the cmdlet removed above (E-53); the limit and the second try stay as a margin. A start
+// that timed out did nothing yet, so it is tried once more before giving up.
 export const SEAL_TIMEOUT_MS = 45_000;
 const SEAL_TRIES = 2;
 
@@ -36,7 +42,12 @@ export function runSealer(op: "Protect" | "Unprotect", input: Buffer, spawn: Sea
     });
     if ((r.error as NodeJS.ErrnoException | undefined)?.code !== "ETIMEDOUT") break;
   }
-  if (!r || r.status !== 0 || !r.stdout) throw new Error(`Windows could not ${op === "Protect" ? "seal" : "open"} the vault key for this account.`);
+  if (!r || r.status !== 0 || !r.stdout) {
+    // Why, without a byte of what PowerShell wrote (on "open" its output is the key itself).
+    const code = (r?.error as NodeJS.ErrnoException | undefined)?.code;
+    const why = code === "ETIMEDOUT" ? `PowerShell did not answer within ${Math.round(timeoutMs / 1000)} s, ${SEAL_TRIES} times` : code ? `PowerShell did not start: ${code}` : r && r.status !== 0 ? `PowerShell ended with code ${r.status}` : "PowerShell returned nothing";
+    throw new Error(`Windows could not ${op === "Protect" ? "seal" : "open"} the vault key for this account (${why}).`);
+  }
   return Buffer.from(r.stdout.trim(), "base64");
 }
 
