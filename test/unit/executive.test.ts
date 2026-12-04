@@ -139,6 +139,13 @@ test("owner-only work (deploy, money, credentials, live sends) is parked for Mic
     assert.notDeepEqual(ownerOnlyKinds(decision({ required_actions: [words] })), [], words);
   }
   assert.deepEqual(ownerOnlyKinds(decision()), []);
+  for (const words of ["merge PR 49 into main", "push the fix to main", "rotate the OAuth token", "read ~/.codex/auth.json"]) {
+    assert.notDeepEqual(ownerOnlyKinds(decision({ required_actions: [words] })), [], words);
+  }
+  // Ordinary engineering words must not park work for an owner who is not watching.
+  for (const words of ["merge the two retry helpers into one", "cut the token budget of tool specs", "update deploy/impex-egress.service comments"]) {
+    assert.deepEqual(ownerOnlyKinds(decision({ required_actions: [words] })), [], words);
+  }
 });
 
 test("a duplicate of finished work is refused instead of being done twice", async () => {

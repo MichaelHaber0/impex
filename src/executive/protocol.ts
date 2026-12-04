@@ -152,10 +152,12 @@ export function parseModelJson<T>(raw: string, schema: z.ZodType<T>): { ok: true
 
 // Kinds of action only Michael can authorize (docs/exec/OWNER_RULES.md). A directive that asks for one is not run:
 // that task waits for the owner while other work goes on.
-const OWNER_ONLY: readonly [string, RegExp][] = [
-  ["merge or deploy", /\b(merge|deploy|release to production|production deploy|push to main)\b/i],
+/** Kinds of action only Michael may take. One list, used for GPT's directives and hand-carried ones alike. */
+export const OWNER_ONLY: readonly [string, RegExp][] = [
+  // Engineering words ("merge the two helpers", "the deploy/ unit file") are not owner actions; merging a PR or branch is.
+  ["merge or deploy", /\b(merge|merging)\b.{0,40}\b(pr|pull request|branch|into main|to main|main branch)\b|\bdeploy(ment|ing|ed|s)?\b(?!\/)|release to production|\b(push|force.?push)\b.{0,20}\b(main|master)\b/i],
   ["spending money", /\b(buy|purchase|pay for|paid plan|upgrade the|billing|subscribe|credit card|auto.?recharge|top.?up|buy credits)\b/i],
-  ["credentials or .env", /(\.env\b|\bpassword|\bapi.?key|\bsecret\b|\baccess token|\bcredential|auth\.json|\.credentials)/i],
+  ["credentials or .env", /(\.env\b|\bpassword|\bapi.?key|\bsecret\b|\b(access|auth|session|oauth|bearer|refresh) tokens?\b|\bcredential|auth\.json|\.credentials)/i],
   ["messages to real people", /\b(send|email|sms|whatsapp|outreach|campaign|post)\b.{0,40}\b(customers?|leads?|clients?|contacts?|people|recipients?|live|public)\b/i],
   ["deleting data or accounts", /\b(delete|purge|drop|wipe|close|remove)\b.{0,30}\b(data|accounts?|repo|repository|database|backups?|history|branch(es)?)\b/i],
   ["going live with Saunders", /\bsaunders\b.{0,60}\b(live|send|launch|go)\b/i],

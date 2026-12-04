@@ -2,7 +2,7 @@
 // GPT channel is available, plus counts of open ISSUES.md rows for reports. Structure checks only; no network.
 import fs from "node:fs";
 import path from "node:path";
-
+import { OWNER_ONLY } from "./protocol.ts";
 
 export const REPORT_SECTIONS = [
   "Current objective", "Current system condition", "Work completed", "Files modified", "Technical findings",
@@ -63,15 +63,6 @@ export function reportProblems(markdown: string): string[] {
 
 // Kinds of action only Michael can authorize (OWNER_RULES.md). A directive asking for one is not refused here;
 // it is flagged so the step waits for the owner's own word while the rest of the directive goes ahead.
-const OWNER_ONLY: readonly [string, RegExp][] = [
-  ["merge or deploy", /\b(merge|deploy|release to production|production deploy)/i],
-  ["spending money", /\b(buy|purchase|pay|paid plan|upgrade the|billing|subscribe|credit card|auto.?recharge)/i],
-  ["credentials or .env", /(\.env\b|password|api key|secret|token|credential)/i],
-  ["messages to real people", /\b(send|email|sms|whatsapp|outreach|campaign).{0,40}\b(customer|lead|client|contact|people|recipient|live)/i],
-  ["deleting data or accounts", /\b(delete|purge|drop|wipe|close) .{0,30}\b(data|account|repo|repository|database|backup|history)/i],
-  ["going live with Saunders", /\bsaunders\b.{0,60}\b(live|send|launch|go)\b/i],
-  ["changing safety defaults", /\b(IMPEX_AUTONOMY|disable|turn off|bypass|weaken).{0,40}\b(safety|governor|fence|taint|approval|ask)/i],
-];
 
 export interface DirectiveCheck {
   problems: string[];
