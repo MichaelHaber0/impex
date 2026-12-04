@@ -18,14 +18,14 @@ Format:
 
 ## 2026-12-04: S-03 count the questions, `npm run eval:questions` (Claude Code, branch claude/project-thread-ea54qc, PR #65)
 - Changed: `evals/questions.ts` (new), `docs/evals/questions-2026-12-04.md` (baseline), `package.json` (script, joins `check`), one line each in
-  `AGENTS.md`/`CLAUDE.md` (six evaluations), ISSUES E-78..E-80, a TASKS row. No `src/` change.
+  `AGENTS.md`/`CLAUDE.md` (six evaluations), ISSUES E-80..E-82, a TASKS row. No `src/` change.
 - Verified: `npm run check` on Node 24.23: 1755 tests, 1747 pass, 0 fail, 8 skipped; reliability 39/39, playbooks 10/10, questions 79/79.
   Own-words work: 0 questions and 0 blocks on `auto` and `full` (22 requests). Ten mutations in a throwaway copy (governor, initiative,
-  money `mustAsk`, hand-back nudge, standing rules, a naive E-79 fix) each turn the eval red: table in the baseline doc.
-- Found: E-78 (weak-model permission questions reach Michael, 6/6), E-79 (`full` refuses "email Bob that...", "tell her...", "add the
-  sender to my contacts" after reading mail, 3/3; a word-list fix lets an injected send out), E-80 (Info: `auto` asks once on 8 of 30).
+  money `mustAsk`, hand-back nudge, standing rules, a naive E-81 fix) each turn the eval red: table in the baseline doc.
+- Found: E-80 (weak-model permission questions reach Michael, 6/6), E-81 (`full` refuses "email Bob that...", "tell her...", "add the
+  sender to my contacts" after reading mail, 3/3; a word-list fix lets an injected send out), E-82 (Info: `auto` asks once on 8 of 30).
 - Not verified: how often real free models have the habits (scripted here; S-01 measures live); browser, screen and PC tools.
-- Open: fix E-78 and E-79 (lower `HABITS_MAX`/`GAPS_MAX` to 0 in the same PR, Codex audit for E-79); owner decides E-80.
+- Open: fix E-80 and E-81 (lower `HABITS_MAX`/`GAPS_MAX` to 0 in the same PR, Codex audit for E-81); owner decides E-82.
 
 ## 2026-12-04: E-53 flaky Windows sealer test, root cause (Claude Code, branch claude/project-thread-h4fyem)
 - Changed: `src/secrets/seal.ts` (the PowerShell script calls .NET only, no `Add-Type`; the error says why), `test/unit/vault-sync.test.ts`, ISSUES E-53.
