@@ -77,7 +77,7 @@ async function rig(tools: Tool<any>[]): Promise<App> {
   fs.writeFileSync(path.join(dataDir, "none.json"), JSON.stringify({ servers: {} }));
   // Only model keys pass through (none are needed); no mail, Telegram or business credentials ever reach this app.
   const keys = Object.fromEntries(Object.entries(process.env).filter(([k, v]) => v && /^(GROQ|GEMINI|CEREBRAS|MISTRAL|OPENROUTER|LLM7)_API_KEY$/.test(k))) as Record<string, string>;
-  const config = loadConfig({ ...keys, IMPEX_DATA_DIR: dataDir, IMPEX_MCP_CONFIG: path.join(dataDir, "none.json"), IMPEX_AUTONOMY: "full", IMPEX_SELF_IMPROVE: "on", IMPEX_BUSINESS_OS: "off", IMPEX_SALES: "off", IMPEX_MODEL_SCOUT: "off" });
+  const config = loadConfig({ ...keys, IMPEX_DATA_DIR: dataDir, IMPEX_MCP_CONFIG: path.join(dataDir, "none.json"), IMPEX_AUTONOMY: "full", IMPEX_SELF_IMPROVE: "on", IMPEX_BUSINESS_OS: "off", IMPEX_MODEL_SCOUT: "off" });
   const app = createApp(config, { extraTools: tools });
   await app.discoverModels(); // as every long-running start does (src/cli/boot.ts): each provider's own model list
   return app;

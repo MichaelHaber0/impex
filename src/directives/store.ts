@@ -69,14 +69,6 @@ export interface DirectiveGate {
   ran?(call: ActionCall, done: boolean): void;
 }
 
-/** For work nobody is watching (an engine on a timer): a call that needs his yes is held, as there is nobody to ask. */
-export function heldInBackground(gate: DirectiveGate | undefined, call: ActionCall): Hold | undefined {
-  const held = gate?.check(call);
-  if (held) return held;
-  const why = gate?.review?.(call);
-  return why ? { rule: "approval", text: `Not run: ${why}` } : undefined;
-}
-
 // What a tool does, read from its name. Michael's own channels (notify_michael, ask_michael) are never "messages".
 const OWNER = /(?:^|_)michael$|^notify_|^ask_michael$/;
 const EMAIL = /(?:^|__|_)(?:e?mail|gmail|smtp)_?(?:send|reply|forward)|send_?(?:e?mail|gmail|test_?email|test_?template)|email_?campaign|(?:^|_)outreach/;

@@ -315,6 +315,11 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   if (Object.entries(env).some(([name, value]) => /^(?:IMPEX_)?WHATSAPP_/.test(name) && clean(value))) {
     warnings.push("The IMPEX WhatsApp integration has been retired. Its old settings are ignored.");
   }
+  // The two older Saunders outreach engines were retired (ADR-0108): their settings start nothing. Names only, never values.
+  const retiredSales = Object.keys(env).filter((name) => /^IMPEX_SALES(?:_|$)/.test(name) && clean(env[name]) && clean(env[name])!.toLowerCase() !== "off").sort();
+  if (retiredSales.length) {
+    warnings.push(`The older Saunders outreach has been retired, so ${retiredSales.join(", ")} ${retiredSales.length > 1 ? "are" : "is"} ignored and can be deleted. Businesses run in the Business OS now (IMPEX_BUSINESS_OS, docs/business-os.md).`);
+  }
   const smsSet = [twilioSid, twilioToken, smsFrom, smsTo].filter(Boolean).length;
   if (smsSet === 4 && dailyBudgetUsd === 0 && !paidServices.includes("sms")) warnings.push("SMS is off: Twilio bills per message and the daily budget is $0. Set IMPEX_PAID_SERVICES=sms to allow it.");
   if (elevenLabsApiKey && dailyBudgetUsd === 0 && !paidServices.includes("elevenlabs")) warnings.push("The ElevenLabs voice is off: it can bill beyond its free allowance and the daily budget is $0. Set IMPEX_PAID_SERVICES=elevenlabs to allow it.");

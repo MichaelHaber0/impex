@@ -1,5 +1,8 @@
 # Saunders sales operations
 
+> **Retired (2026-12-04, ADR-0108).** The `IMPEX_SALES_OPERATIONS` worker, `npm run sales:ops` and the code this page
+> describes were removed; the Business OS runs businesses now (`docs/business-os.md`). Kept as a record of how it worked.
+
 ## Current status
 
 The `IMPEX_SALES_OPERATIONS` worker is integrated with IMPEX server startup. The checked-out code supports an isolated benchmark, shadow operation and explicit per-action activation. The production server still runs the legacy Saunders outreach configuration. A read-only production inventory found a Google OAuth client and a legacy Saunders mailbox token. It found no Brevo key, Brave key, consent or ordering token, or new worker configuration in the inspected locations.

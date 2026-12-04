@@ -12,9 +12,6 @@ import { connectProviders } from "../../../src/business-os/connect.ts";
 import { BusinessRuntime } from "../../../src/business-os/runtime.ts";
 import { mockLeadSource } from "../../../src/business-os/leads.ts";
 import { createBusinessOs } from "../../../src/business-os/index.ts";
-import { createSalesOperations, type Campaign, type OperationsConfig } from "../../../src/business/sales-operations.ts";
-import { SalesLedger } from "../../../src/business/sales-ledger.ts";
-import { emailKey } from "../../../src/business/sales-qualification.ts";
 import type { Mail } from "../../../src/email/gmail.ts";
 import { testApp } from "../helpers.ts";
 import { addSignups, DAY, HOUR, hotel, OWNER, T0, tmp, world, type World } from "./kit.ts";
@@ -176,34 +173,6 @@ test("I6 a call that could be about either of two businesses is held to both, an
   const d = w.os.policy.decide({ tool: "email_send", input: { account: "x", to: "buyer@inn.example.com", subject: "Acme Linens news", body: "Hello" }, risk: "consequential", origin: "agent" });
   assert.equal(d.decision, "deny");
   await assert.rejects(tool(w, "business_setup", { id: "evil", name: "Evil Co" }, "agent"), /owner|Michael/);
-});
-
-test("I7 a hold stops the older engine's answers and campaigns, never its opt-outs or its pause", async () => {
-  const monday = Date.parse("2026-11-16T14:00:00Z");
-  let now = monday;
-  const campaign: Campaign = { id: 10, status: "draft", fingerprint: "f", lists: [20], segmented: false, sent: 0, delivered: 0, hardBounces: 0, softBounces: 0, complaints: 0, unsubscribes: 0 };
-  const config: OperationsConfig = { target: 300, minScore: 68, markets: [], searchPerDay: 0, searchPerMonth: 0, concurrency: 1, replyPerDay: 10, campaigns: [{ id: 10, list: 20, cap: 1, fingerprint: "f" }], consentOrigin: "https://forms.example", allowCampaignSend: true, allowInboxReplies: true, allowCheckout: false, maxCases: 0, maxOrderCents: 0, maxDiscountBps: 0, minContributionCents: 0, discountMinCases: 1, factsMaxAgeMs: 0, checkoutOrigin: "" };
-  const db = new SalesLedger(":memory:");
-  const did: string[] = [];
-  try {
-    const ops = createSalesOperations(db, config, {
-      clock: () => now, held: () => true,
-      consent: { async pull() { return { next: "end", caughtUp: true, records: [] }; } },
-      marketing: { async campaign() { return campaign; }, async members() { return []; }, async priorSend() { return false; }, async enroll() { did.push("enroll"); return "enrolled"; }, async send() { did.push("send"); }, async pause() { did.push("pause"); campaign.status = "suspended"; } },
-      inbox: { async pull() { return { next: "c", records: [
-        { id: "old", thread: "t1", email: "gone@shop.example", text: "unsubscribe", authenticated: true, receivedAt: monday - 12 * DAY },
-        { id: "ask", thread: "t2", email: "buyer@shop.example", text: "Quote for 3 cases please", authenticated: true, receivedAt: monday - HOUR },
-      ] }; }, async reply() { did.push("reply"); return "x"; } },
-    });
-    await ops.inbox();
-    await ops.marketing();
-    assert.ok(db.blocked(emailKey("gone@shop.example")), "an opt-out older than a week still counts");
-    assert.deepEqual(did, []);
-    campaign.status = "queued";
-    now = Date.parse("2026-11-21T14:00:00Z"); // Saturday
-    await ops.marketing();
-    assert.deepEqual(did, ["pause"]);
-  } finally { db.close(); }
 });
 
 test("M1 an ordinary sentence is not mistaken for the controls", () => {

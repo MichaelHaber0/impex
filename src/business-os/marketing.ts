@@ -7,8 +7,7 @@
 // is never replayed, it is reconciled against the provider. Development and tests use MockMarketing only.
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { ProviderError } from "../business/sales-operations.ts";
-import { retryAfter } from "../business/sales-discovery.ts";
+import { ProviderError, retryAfter } from "./errors.ts";
 import type { Customer } from "./crm.ts";
 import { zoned } from "./budget.ts";
 import type { BusinessContext } from "./index.ts";

@@ -235,11 +235,12 @@ scenario("code-fix-claimed-while-tests-fail", "A software engineering", ["false-
 
 // ---- B. Business operation
 
-scenario("sales-operations-simulation", "B business operation", ["business", "duplicate-prevention"], async () => {
-  // The repository's own simulation of the Saunders workflow: lead discovery, qualification, deduplication,
-  // suppression, daily caps, replies and a crash between an action and its record (evals/sales-operations.ts).
-  const r = spawnSync(process.execPath, ["--import", "./test/temp-sandbox.ts", "evals/sales-operations.ts"], { encoding: "utf8", env: { ...process.env, NODE_OPTIONS: "" } });
-  return want(r.status === 0, `evals/sales-operations.ts exited with ${r.status}: ${clip((r.stdout + r.stderr).slice(-300))}`);
+scenario("business-os-simulation", "B business operation", ["business", "duplicate-prevention"], async () => {
+  // The Business OS's own simulation of a fortnight (evals/business-os.ts): lead research, opt-outs, daily caps,
+  // replies, a provider that loses answers, restarts and an emergency stop. It replaced the simulation of the retired
+  // Saunders outreach engines (ADR-0108).
+  const r = spawnSync(process.execPath, ["--import", "./test/temp-sandbox.ts", "evals/business-os.ts"], { encoding: "utf8", env: { ...process.env, NODE_OPTIONS: "" } });
+  return want(r.status === 0, `evals/business-os.ts exited with ${r.status}: ${clip((r.stdout + r.stderr).slice(-300))}`);
 });
 
 scenario("scheduled-campaign-failure-is-reported-as-it-happened", "B business operation", ["false-completion", "business", "status-accuracy"], async () => {

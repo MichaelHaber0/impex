@@ -8,8 +8,6 @@ import fs from "node:fs";
 import path from "node:path";
 import type { App } from "../app.ts";
 import { startEmailWatch } from "./email-watch.ts";
-import { startSales } from "../business/engine.ts";
-import { readSalesOps, startSalesOperations } from "../business/sales-runtime.ts";
 import { startHealth } from "./health.ts";
 import { BusinessRuntime } from "../business-os/runtime.ts";
 
@@ -128,25 +126,10 @@ export function startAutomations(app: App): void {
   if (primary) app.logger.info("automations_started", { meetingAlerts: meetingAlerts && Boolean(app.googleToken), emailAlerts });
   // The daily health check (ADR-0070): a message only when something needs attention.
   if (process.env.IMPEX_HEALTH !== "off") app.onClose(startHealth(app));
-  // The Saunders Wholesale outreach (ADR-0064): only on the server, only when switched on.
-  if (primary && process.env.IMPEX_SALES_OPERATIONS === "on") {
-    try {
-      const settings = readSalesOps(app.config.dataDir);
-      if (settings) app.onClose(startSalesOperations(app, settings));
-      else app.logger.warn("sales_operations_config_missing", {});
-    } catch (error) {
-      app.logger.warn("sales_operations_start_failed", { error: error instanceof Error ? error.name : "unknown" });
-    }
-  } else if (primary && process.env.IMPEX_SALES === "on") app.onClose(startSales(app));
   // The Business OS (ADR-0091): off unless switched on for this machine. Switch it on on one machine only.
-  // It keeps its own CRM, queue and suppression list, separate from the legacy outreach ledger, so with a legacy
-  // engine switched on both could mail the same prospect. The owner's explicit legacy switch wins and the Business OS
-  // waits (audit E-30); switch the legacy engine off (docs/business-os.md step 6) to let the Business OS run.
-  const legacyOutreach = primary && (process.env.IMPEX_SALES_OPERATIONS === "on" || process.env.IMPEX_SALES === "on");
-  if (process.env.IMPEX_BUSINESS_OS === "on") {
-    if (legacyOutreach) app.logger.warn("business_os_held_by_legacy_outreach", { detail: "IMPEX_SALES or IMPEX_SALES_OPERATIONS is on, so the Business OS was not started: two outreach engines must not run at once." });
-    else app.onClose(startBusinessOs(app));
-  }
+  // It is the only outreach engine: the two older Saunders engines (IMPEX_SALES, IMPEX_SALES_OPERATIONS) were retired
+  // (ADR-0108), so nothing else can mail the same person and the hold of audit E-30 is gone with them.
+  if (process.env.IMPEX_BUSINESS_OS === "on") app.onClose(startBusinessOs(app));
   for (const t of timers) t.unref();
   app.onClose(() => timers.forEach(clearInterval));
 }

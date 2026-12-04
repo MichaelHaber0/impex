@@ -1,6 +1,6 @@
 # ADR-0064: Saunders Wholesale outreach, run by IMPEX on the server
 
-Date: 2026-11-19. Status: accepted (Michael picked Option A of `docs/business-plan.md`).
+Date: 2026-11-19. Status: superseded by ADR-0108 (2026-12-04): the engine is retired and its code removed. Was accepted (Michael picked Option A of `docs/business-plan.md`).
 
 ## Decision
 IMPEX grows Saunders Wholesale (saunderswholesale.com) by finding new independent stores and emailing them, by itself, on the server (`IMPEX_SALES=on`).

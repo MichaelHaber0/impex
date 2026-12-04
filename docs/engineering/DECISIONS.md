@@ -48,7 +48,7 @@ in `AGENTS.md` or a safety default needs an ADR and the owner's word; say in the
 | [0020-0026](../decisions/0020-jarvis-release.md) | the 1.0 ("JARVIS") release |
 | [0028-0030](../decisions/0028-models-coding-self-edit.md) | never out of models, a software engineer, and changing itself |
 | [0062, 0063](../decisions/0062-barge-in-and-0063-internal-browser.md) | interrupting IMPEX, and IMPEX's own browser |
-| [0064](../decisions/0064-saunders-outreach.md) | Saunders Wholesale outreach, run by IMPEX on the server |
+| [0064](../decisions/0064-saunders-outreach.md) | Saunders Wholesale outreach, run by IMPEX on the server (superseded by 0108) |
 | [0065](../decisions/0065-hey-siri-and-dynamic-island.md) | "Hey Siri, IMPEX" and the Dynamic Island |
 | [0066](../decisions/0066-triggers.md) | triggers ("when X happens, do Y") |
 | [0067](../decisions/0067-data-tool.md) | the data tool |
@@ -84,3 +84,4 @@ in `AGENTS.md` or a safety default needs an ADR and the owner's word; say in the
 | [0104](../decisions/0104-durable-goals.md) | Durable background goals: a cut-off work session is carried on, never redone |
 | [0105](../decisions/0105-playbook-go-aheads.md) | Standing go-aheads: Michael's own message lets a playbook's routine sends run, a few a day, never payments |
 | [0106](../decisions/0106-executive-controller.md) | The executive controller: GPT directs, Claude builds, Codex audits |
+| [0108](../decisions/0108-retire-old-outreach-engines.md) | The two older Saunders outreach engines are retired; the Business OS is the one business system |

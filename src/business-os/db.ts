@@ -1,6 +1,6 @@
 // One SQLite database per business (ADR-0091): data/businesses/<id>/business.db. A business never opens another's file,
 // which is the base of the data isolation; credentials are namespaced the same way (registry.ts). The patterns are the
-// ones the Saunders sales ledger proved (src/business/sales-ledger.ts): BEGIN IMMEDIATE transactions, counters that
+// ones the retired Saunders sales ledger proved (ADR-0108): BEGIN IMMEDIATE transactions, counters that
 // reserve atomically across processes, once-only external actions, and an append-only audit.
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
