@@ -202,6 +202,9 @@ test("a revision goes back to Claude's own session for that task, so its context
   assert.equal(s.claude.calls[0]!.sessionId, undefined);
   assert.equal(s.claude.calls[1]!.sessionId, "claude-session");
   assert.equal(s.store.loadQueue().items.length, 1);
+  // Found live: the revision carried the first directive again, and Claude re-reported its old result in 49 seconds.
+  assert.match(s.claude.calls[1]!.prompt, /REVISE\. audit found a P1/);
+  assert.match(s.claude.calls[1]!.prompt, /Title: T-001 · Fix flaky scheduler test/);
 });
 
 test("a usage limit rests the provider: no repeat calls, Claude carries on with already authorized work", async () => {

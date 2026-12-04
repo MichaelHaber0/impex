@@ -454,8 +454,10 @@ export class ExecutiveController {
     return n ? Math.min(60, 2 ** n) * 60_000 : 0;
   }
 
+  /** The newest directive for the item: a re-directed (revised) task follows its latest directive, not its first. */
   private directiveFor(item: Item): ExecutiveDecision | undefined {
-    const id = item.source.startsWith("D:") ? item.source.slice(2) : undefined;
+    const redirected = [...item.history].reverse().map((h) => /re-directed by (M-\S+)/.exec(h.note)?.[1]).find(Boolean);
+    const id = redirected ?? (item.source.startsWith("D:") ? item.source.slice(2) : undefined);
     const msg = id ? this.d.store.messages(5000).find((m) => m.id === id) : undefined;
     const parsed = msg?.body ? ExecutiveDecisionSchema.safeParse(msg.body) : undefined;
     return parsed?.success ? parsed.data : undefined;
@@ -568,7 +570,8 @@ export class ExecutiveController {
       "If the directive is technically wrong, do not implement it: answer status \"challenged\" with the evidence and the better approach.",
       challenges ? `This task has been challenged ${challenges} time(s) already: take a materially different approach or explain why none exists.` : "",
       "",
-      `Title: ${item.title}`,
+      d && d.verdict !== "none" ? `The executive's verdict on your previous result: ${d.verdict.toUpperCase()}. ${d.verdict_reason}\nIts decision: ${d.decision}\nThis is new work: address it, do not re-report the earlier result.` : "",
+      `Title: ${t?.title ?? item.title}`,
       t ? `Objective: ${t.objective}\nRequired actions:\n- ${t.required_actions.join("\n- ")}\nConstraints:\n- ${t.constraints.join("\n- ")}\nAcceptance criteria:\n- ${t.acceptance.join("\n- ")}\nCompletion conditions:\n- ${t.completion.join("\n- ")}` : `Acceptance: ${item.acceptance}`,
       "",
       "When finished, answer with one JSON object matching the output schema. List the commands you ran and their results as evidence; never claim a test passed that you did not run.",
