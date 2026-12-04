@@ -55,6 +55,11 @@ Found live and fixed (each has a regression test that failed before the fix):
 10. Two drifting copies of the owner-only list, one parking any task that said "token" or "merge": one list, narrower words.
 11. A Windows-only DPAPI test failed once under the daemon (it passed in every other run, and in a probe from the same
     scheduled-task context): a failing check now runs once more; a pass counts and GPT is told the first run failed.
+12. Claude's "You've hit your 5-hour limit · resets 10pm (America/New_York)" (02:5xZ) was read as a failure: three of them
+    used up T-014's attempts, blocked it and paused the controller. It is now a usage limit resting until that time in that
+    zone, and a rest is not an attempt.
+13. A pause the controller gives itself waited for Michael, who does not watch: it now lifts after 120 minutes (his own
+    pause or stop never does).
 
 ## Verified test results
 - `node --import ./test/temp-sandbox.ts --test test/unit/executive.test.ts`: 27 pass, 0 fail (scripted agents, fake runner: mocked; the self-update test uses real local git).
@@ -71,11 +76,11 @@ Found live and fixed (each has a regression test that failed before the fix):
 | GPT receives execution results | verified live | GPT's verdicts quote the check counts and audit findings |
 | Codex independently audits | verified live | 2 audits, fresh read-only sessions, 3 findings each |
 | GPT accepts or rejects | rejection (revise) verified live; acceptance verified offline only so far | verdicts 00:18Z, 00:33Z |
-| GPT selects subsequent tasks | verified live for its first pick and the revisions; a new pick after acceptance not yet seen | directives |
+| GPT selects subsequent tasks | verified live: after 3 revisions it split T-014 out of T-013 on its own (01:37Z); a pick after an acceptance not yet seen | directives |
 | Multiple cycles without Michael | verified live: 4 cycles, no message from him | `messages.jsonl` |
 | Memory survives restarts | verified live | killed mid-decision 00:17Z, restarted, resumed at "decide" |
 | Interrupted tasks resume | verified live (decision) and offline (every step) | same; crash test |
-| Usage limits handled | offline only (no limit was hit) | usage-limit test: rest, no repeat calls, authorized work goes on |
+| Usage limits handled | hit live (Claude 5-hour limit, 02:5xZ): misread at first (finding 12), fixed with tests; a live rest after the fix not yet seen | usage-limit tests |
 | Paid billing stays disabled | verified | children get no API keys; API-key Codex sign-in refused; `costUsd` 0 |
 | Credentials protected | verified | allow-listed child env; no sign-in file read; Claude has no push/install tools |
 | Untrusted instructions cannot override owner policy | offline | owner-only test (merge, push to main, keys, live sends parked) |

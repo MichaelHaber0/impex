@@ -536,3 +536,67 @@ test("the daemon's self-update only fast-forwards: new commits are taken, a dive
   assert.equal(await fastForward(clone), undefined);
   assert.equal(git(clone, "rev-parse", "HEAD"), head);
 });
+
+test("Claude's own limit message is a usage limit that rests until its stated reset, not a failure", async () => {
+  // Live 2026-12-04 02:5xZ: "You've hit your 5-hour limit · resets 10pm (America/New_York)" was counted as a failure,
+  // used up T-014's attempts, blocked it and paused the controller.
+  const message = "You've hit your 5-hour limit · resets 10pm (America/New_York)";
+  const run: Runner = async () => ({ code: 1, stdout: JSON.stringify({ type: "result", is_error: true, result: message, session_id: "c-9" }), stderr: "", timedOut: false, durationMs: 1 });
+  const agent = new ClaudeAgent({ command: ["claude"], allowedTools: ["Read"] }, run, {});
+  const now = new Date("2026-12-04T01:30:00Z"); // 8:30pm in New York
+  const r = await agent.ask({ cwd: "/w", prompt: "go on", schema: {}, sessionId: "c-9", timeoutMs: 1000, scratch: (n) => n, now: () => now });
+  assert.equal(!r.ok && r.kind, "usage_limit");
+  assert.equal(!r.ok && r.restUntil?.toISOString(), "2026-12-04T03:00:00.000Z");
+  // Past the reset hour it means the next day; other wordings and a named date.
+  assert.equal(restUntil(message, new Date("2026-12-04T03:30:00Z")).toISOString(), "2026-12-05T03:00:00.000Z");
+  assert.equal(restUntil("Weekly limit reached ∙ resets Dec 7, 6:30pm (Europe/Paris)", now).toISOString(), "2026-12-07T17:30:00.000Z");
+  assert.equal(restUntil("Session limit reached · resets 9am (UTC)", now).toISOString(), "2026-12-04T09:00:00.000Z");
+  for (const text of ["You've hit your limit · resets 3pm", "Opus limit reached", "Claude usage limit reached"]) {
+    const res = await new ClaudeAgent({ command: ["claude"], allowedTools: ["Read"] }, async () => ({ code: 1, stdout: JSON.stringify({ is_error: true, result: text }), stderr: "", timedOut: false, durationMs: 1 }), {})
+      .ask({ cwd: "/w", prompt: "x", schema: {}, timeoutMs: 1000, scratch: (n) => n, now: () => now });
+    assert.equal(!res.ok && res.kind, "usage_limit", text);
+  }
+  // An ordinary failure that mentions a limit in passing stays a failure.
+  const plain = await new ClaudeAgent({ command: ["claude"], allowedTools: ["Read"] }, async () => ({ code: 1, stdout: "", stderr: "TypeError: the limit parameter must be a number", timedOut: false, durationMs: 1 }), {})
+    .ask({ cwd: "/w", prompt: "x", schema: {}, timeoutMs: 1000, scratch: (n) => n, now: () => now });
+  assert.equal(!plain.ok && plain.kind, "failed");
+});
+
+test("Claude resting on its limit uses up no attempts: the task goes on after the reset instead of being blocked", async () => {
+  const limit: AskResult = { ok: false, kind: "usage_limit", error: "You've hit your 5-hour limit", restUntil: new Date(T0 - 1), durationMs: 1 };
+  const s = setup({ gpt: [decision()], claude: [limit, limit, limit, result] });
+  await s.controller.step(); // idle -> decide
+  await s.controller.step(); // decide -> implement
+  for (let i = 0; i < 3; i++) assert.equal((await s.controller.step()).kind, "waiting");
+  assert.equal(s.store.loadState(new Date(T0)).attempt, 0);
+  assert.equal(s.store.control().mode, "run");
+  await s.controller.step();
+  const item = s.store.loadQueue().items.find((i) => i.owner === "claude")!;
+  assert.notEqual(item.status, "blocked");
+  assert.equal(s.claude.calls.length, 4);
+});
+
+test("the controller's own pause lifts after its cool-down; the owner's pause never does", async () => {
+  for (const by of ["controller", "owner"] as const) {
+    const s = setup({ gpt: [decision()], claude: [result] });
+    const pausedAt = new Date(T0 - (DEFAULT_LIMITS.selfPauseMin + 1) * 60_000);
+    s.store.setControl("paused", by, by === "controller" ? "paused after 3 failures in a row (3 the same): claude: failed: x" : "paused after lunch", pausedAt);
+    const state = s.store.loadState(new Date(T0));
+    state.failures.consecutive = 3;
+    s.store.saveState(state, new Date(T0));
+    const out = await s.controller.step();
+    if (by === "controller") {
+      assert.equal(out.kind, "progress");
+      assert.equal(s.store.control().mode, "run");
+      assert.equal(s.store.loadState(new Date(T0)).failures.consecutive, 0);
+      assert.ok(s.store.messages().some((m) => /resumed itself/.test(m.objective)));
+    } else {
+      assert.equal(out.kind, "paused");
+      assert.equal(s.store.control().mode, "paused");
+    }
+  }
+  // Not before the cool-down.
+  const s = setup({ gpt: [decision()] });
+  s.store.setControl("paused", "controller", "paused after 3 failures in a row (1 the same): x", new Date(T0 - 60_000));
+  assert.equal((await s.controller.step()).kind, "paused");
+});

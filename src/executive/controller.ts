@@ -32,6 +32,8 @@ export interface Limits {
   maxRepeatedErrors: number;
   maxAttemptsPerTask: number;
   maxChallengesPerTask: number;
+  /** The controller's own pause (after repeated failures) lifts itself after this many minutes; the owner's never does. */
+  selfPauseMin: number;
   timeoutMs: { gpt: number; claude: number; codex: number; opencode: number };
   /** How much of the diff the auditor is given (characters). */
   auditDiffChars: number;
@@ -45,6 +47,7 @@ export const DEFAULT_LIMITS: Limits = {
   maxRepeatedErrors: 3,
   maxAttemptsPerTask: 3,
   maxChallengesPerTask: 2,
+  selfPauseMin: 120,
   timeoutMs: { gpt: 15 * 60_000, claude: 90 * 60_000, codex: 20 * 60_000, opencode: 15 * 60_000 },
   auditDiffChars: 60_000,
 };
@@ -114,7 +117,17 @@ export class ExecutiveController {
   /** Does the next step of the current cycle and saves the checkpoint. Safe to call again after any crash. */
   async step(): Promise<CycleOutcome> {
     const { store, now } = this.d;
-    const control = store.control();
+    let control = store.control();
+    if (control.mode === "paused" && control.by === "controller" && control.reason.startsWith("paused after")
+      && now().getTime() - Date.parse(control.at) >= (this.d.limits.selfPauseMin ?? 120) * 60_000) {
+      // Nobody watches the PC (owner, 2026-12-04): a pause the controller gave itself is a cool-down, not a request.
+      const state = store.loadState(now());
+      state.failures.consecutive = 0;
+      state.failures.repeats = 0;
+      store.saveState(state, now());
+      control = store.setControl("run", "controller", `resumed after a ${this.d.limits.selfPauseMin ?? 120}-minute cool-down (${control.reason})`.slice(0, 500), now());
+      store.log(makeMessage({ from: "controller", to: "owner", type: "OWNER_ACTION_REQUIRED", priority: "P3", objective: "Controller resumed itself (the earlier pause needs nothing from the owner)", context: control.reason, status: "done" }, now()));
+    }
     if (control.mode === "stopped") return { kind: "stopped", reason: control.reason || "stopped by the owner" };
     if (control.mode === "paused") return { kind: "paused", reason: control.reason || "paused" };
     // The owner's stop ends a running model call or check within seconds (found live: a stop waited 3 minutes for a
@@ -303,7 +316,8 @@ export class ExecutiveController {
     const session = state.sessions.engineer[item.id];
     const asked = await this.askValid(state, "claude", this.d.engineer, prompt, EngineeringResultSchema, this.d.workdir, session);
     if (!asked.ok) {
-      state.attempt++;
+      // A rest (usage limit) or the owner's pause is not an attempt: only a real failure counts towards blocking the task.
+      if (asked.outcome.kind === "failed") state.attempt++;
       if (state.attempt >= this.d.limits.maxAttemptsPerTask && asked.outcome.kind === "failed") {
         store.saveQueue(moveItem(store.loadQueue(), item.id, { to: "blocked", by: "claude", note: "attempts used up", now: iso(now()), blockedOn: `executive review after ${state.attempt} failed attempts` }));
         store.log(makeMessage({ from: "claude", to: "gpt", type: "TASK_FAILED", taskId: item.id, priority: "P1", objective: item.title, context: asked.outcome.kind === "failed" ? asked.outcome.error : "", status: "failed" }, now()));

@@ -89,10 +89,55 @@ export type AskResult =
   | { ok: true; text: string; sessionId?: string; durationMs: number }
   | { ok: false; kind: "usage_limit" | "failed" | "timeout" | "unavailable" | "billing_refused"; error: string; restUntil?: Date; sessionId?: string; durationMs: number };
 
-const LIMIT = /(usage limit|rate limit|too many requests|\b429\b|quota|limit reached|limit exceeded|out of (credits|messages)|credit_balance_exhausted)/i;
+const LIMIT = /(usage limit|rate limit|too many requests|\b429\b|quota|limit reached|limit exceeded|out of (credits|messages)|credit_balance_exhausted|hit your [\w -]{0,24}limit|\b(\d+-hour|weekly|daily|session|opus|sonnet) limit\b|\blimit\b[^\n]{0,40}\bresets?\b)/i;
+
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+/** Minutes east of UTC that `zone` is at `at` (undefined for an unknown zone). */
+function zoneOffsetMin(zone: string, at: Date): number | undefined {
+  try {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" })
+      .formatToParts(at).map((p) => [p.type, p.value]));
+    const asUtc = Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day), Number(parts.hour) % 24, Number(parts.minute));
+    return Math.round((asUtc - Math.floor(at.getTime() / 60_000) * 60_000) / 60_000);
+  } catch {
+    return undefined;
+  }
+}
+
+/** "resets 10pm (America/New_York)", "resets Dec 7, 6:30pm (Europe/Paris)": the next such moment after `now`. */
+function resetsAt(text: string, now: Date): Date | undefined {
+  const m = /resets?\s+(?:at\s+|on\s+)?(?:([a-z]{3})[a-z]*\.?\s+(\d{1,2}),?\s+(?:at\s+)?)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b(?:\s*\(([A-Za-z_]+(?:\/[A-Za-z_+-]+)+|UTC)\))?/i.exec(text);
+  if (!m) return undefined;
+  const month = m[1] ? MONTHS.indexOf(m[1].toLowerCase()) : -1;
+  if (m[1] && month < 0) return undefined;
+  const hour = (Number(m[3]) % 12) + (m[5]!.toLowerCase() === "pm" ? 12 : 0);
+  const minute = Number(m[4] ?? 0);
+  const zone = m[6];
+  // Wall-clock fields of `now` in the zone (or in this machine's own zone when none is named).
+  const offsetNow = zone ? zoneOffsetMin(zone, now) : -now.getTimezoneOffset();
+  if (offsetNow === undefined) return undefined;
+  const wall = new Date(now.getTime() + offsetNow * 60_000);
+  const toUtc = (y: number, mo: number, d: number): Date => {
+    const guess = Date.UTC(y, mo, d, hour, minute);
+    const off = zone ? zoneOffsetMin(zone, new Date(guess - offsetNow * 60_000)) ?? offsetNow : -new Date(guess - offsetNow * 60_000).getTimezoneOffset();
+    return new Date(guess - off * 60_000);
+  };
+  const y = wall.getUTCFullYear();
+  if (month >= 0) {
+    let t = toUtc(y, month, Number(m[2]));
+    if (t.getTime() <= now.getTime()) t = toUtc(y + 1, month, Number(m[2]));
+    return t;
+  }
+  let t = toUtc(y, wall.getUTCMonth(), wall.getUTCDate());
+  if (t.getTime() <= now.getTime()) t = toUtc(y, wall.getUTCMonth(), wall.getUTCDate() + 1);
+  return t;
+}
 
 /** "try again at 3:15 PM", "in 2 hours", "in 45 minutes": when a resting provider may be asked again. */
 export function restUntil(text: string, now: Date, fallbackMin = 60): Date {
+  const resets = resetsAt(text, now);
+  if (resets) return resets;
   const rel = /in (\d+)\s*(second|minute|min|hour|hr|day)s?/i.exec(text);
   if (rel) {
     const n = Number(rel[1]);
