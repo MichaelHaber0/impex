@@ -9,6 +9,7 @@ Assignment is by `AGENTS.md` roles (owner's directive of 2026-12-03): Claude Cod
 ## Doing and in review
 | Task | Owner | Status | Evidence / next |
 |-|-|-|-|
+| S-03 Count the questions: `npm run eval:questions` (simplification plan, PR #61) | Claude | review (draft PR #PRNUM) | branch `claude/project-thread-ea54qc`; 79/79, own-words work 0 questions on `auto` and `full`; found E-78, E-79, E-80; next: fix E-78/E-79 and lower the ceilings |
 | Executive controller: GPT directs, Claude builds, Codex audits (ADR-0106) | Claude | review | branch `claude/project-thread-nbzv47`; the executive's own backlog is `docs/exec/queue.json` (seed) and `data/executive/queue.json` (live) |
 | Fenced egress proxy and Chrome without keys (E-01, E-02) | Claude | done (code) | PR #20 merged; owner deploys the server units |
 | Standing go-aheads for business playbooks (ADR-0105) | Claude | done (code) | PR #21 merged, not deployed; Codex's six findings are ISSUES E-23, E-24, awaiting verification |
