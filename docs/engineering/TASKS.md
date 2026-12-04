@@ -18,6 +18,7 @@ Assignment is by `AGENTS.md` roles (owner's directive of 2026-12-03): Claude Cod
 | Fix OpenCode's audit findings E-26 to E-34 (PR #29 repros) | Claude | done (code) | PR #37 merged, not deployed; details in `ISSUES.md` |
 | Goals durability, onboarding, security follow-ups | Claude (separate threads) | doing | no PR yet on 2026-12-03 |
 | Live-test the business playbooks on real free models; fix E-37 to E-43 | Claude | review | branch `claude/project-thread-797vgo`; `npm run eval:playbooks:live`; E-44 (wait default) open |
+| Stress-test free-model fallback, quota and retry handling; fix E-60 to E-65 | Claude | review | branch `claude/project-thread-pspxyd`; `test/unit/router-stress.test.ts` |
 | Fix E-12 (sign-up email allowance, code queue and slot, hash queue), E-05 (real refusal fixtures), E-06 (Windows CI) | Claude | review | branch `claude/project-thread-shpb45`; Q1 and Q8 stay open for OpenCode's own Windows run and captured bodies |
 
 ## OpenCode verification backlog (priority order, each from a checked weakness)

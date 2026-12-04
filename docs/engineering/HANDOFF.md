@@ -16,6 +16,19 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-04: Stress test of the free-model fallback, E-60 to E-65 (Claude Code, branch claude/project-thread-pspxyd, PR see ISSUES)
+- Done: a seeded offline stress test of the router (every kind of failure at once, one healthy model last) and six fixes,
+  each with a test that failed on main: unforeseen answers go to the next model (E-60), `Retry-After: 0` (E-61), failures
+  said with HTTP 200 (E-62), a busy server's Retry-After (E-63), failed connections not counted against the allowance
+  (E-64), a stalled connection benches nobody (E-65). ADR-0102 has an addendum.
+- Verified: `npm run check` (result in the PR). All mocked (`FakeProvider`, stub `fetch`); nothing was run against a live
+  provider. The 200-with-error shape is from OpenRouter's documentation, not from a captured body.
+- Changed on purpose: `router.test.ts` "code bug in adapter (UNKNOWN) stops without fallback" now expects the next model
+  to answer; `scheduler.test.ts` "a failing job ..." uses a failure that is for good (two providers refuse alike).
+- Left alone, by design: a plain completion's empty answer (no tools) is still handed on (E-42's own test says so).
+- For Codex / OpenCode: verify E-60 to E-65 (revert `src/models/` in a copy; `router-stress.test.ts` must fail 14 of 17).
+  A live capture of a 200-with-error body from OpenRouter or Kilo would turn E-62 from "per the docs" into "seen".
+
 ## 2026-12-04: Executive controller live on the PC (Claude Code, branch claude/project-thread-nbzv47, PR #49)
 - Changed: `src/executive/`, `src/cli/executive.ts`, `scripts/executive-task.ps1`, `docs/exec/`, ADR-0106, AGENTS/CLAUDE/STATUS/TASKS/DECISIONS.
 - Verified: `npm run check` 1711 tests, 1703 pass, 0 fail, 8 skipped; `test/unit/executive.test.ts` 27 pass (mocked). Live on the PC:

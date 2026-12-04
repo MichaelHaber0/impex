@@ -70,7 +70,9 @@ test("runDueJobs runs each due job as a task and delivers the reply", async () =
 });
 
 test("a failing job reports the error and still moves on (no tight retry loop)", async () => {
-  const { app } = testApp({ gemini: [{ fail: { status: 400 } }] });
+  // Two providers refuse the request in the same words: the request is at fault, which waiting will not fix. (One
+  // refusal with nobody else to ask is "all providers failed", a failure that may pass and is tried again: E-33, E-60.)
+  const { app } = testApp({ gemini: [{ fail: { status: 400 } }], groq: [{ fail: { status: 400 } }] });
   const s = createSchedule(file(), () => T0);
   s.add({ objective: "x", at: T0 - 1000, repeat: "none" });
   const delivered: string[] = [];
