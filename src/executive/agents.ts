@@ -182,6 +182,18 @@ export interface AskOptions {
   scratch: (name: string) => string;
   now: () => Date;
   signal?: AbortSignal;
+  /** Claude Code only: this call's model (else the configured one). */
+  model?: string;
+  /** Claude Code only: this call's tool list (else the configured one), e.g. read-only tools for planning. */
+  tools?: string[];
+}
+
+/** Read-only tools for a planning call: it reads the code and git history, it never edits or runs anything else. */
+export const PLAN_TOOLS = ["Read", "Grep", "Glob", "Bash(git log:*)", "Bash(git diff:*)", "Bash(git show:*)", "Bash(git status:*)"];
+
+/** A refusal of the model itself (unknown name, no access), as opposed to a usage limit or an ordinary failure. */
+export function modelRefused(error: string): boolean {
+  return /\bmodel\b[^\n]{0,80}\b(not found|not available|unavailable|unknown|invalid|not supported|does not exist|no access|not allowed|not permitted)\b|\b(invalid|unknown|unsupported) model\b|access to (this|the) model/i.test(error);
 }
 
 export interface AgentPort {
@@ -315,8 +327,8 @@ export class ClaudeAgent implements AgentPort {
     const session = o.sessionId ? ["--resume", o.sessionId] : ["--session-id", crypto.randomUUID()];
     const args = [...pre, "-p", "--output-format", "json", "--json-schema", JSON.stringify(o.schema),
       // No MCP servers: the owner's own (desktop control, browsers) were started for every task, found live.
-      "--strict-mcp-config", "--permission-mode", "acceptEdits", "--allowedTools", ...this.config.allowedTools, ...session,
-      ...(this.config.model ? ["--model", this.config.model] : []), ...(this.config.effort ? ["--effort", this.config.effort] : [])];
+      "--strict-mcp-config", "--permission-mode", "acceptEdits", "--allowedTools", ...(o.tools ?? this.config.allowedTools), ...session,
+      ...((o.model ?? this.config.model) ? ["--model", (o.model ?? this.config.model)!] : []), ...(this.config.effort ? ["--effort", this.config.effort] : [])];
     const r = await this.run({ cmd, args, cwd: o.cwd, env: this.env, stdin: o.prompt, timeoutMs: o.timeoutMs }, o.signal);
     const answer = claudeAnswer(r.stdout);
     const sessionId = answer.sessionId ?? (o.sessionId ?? args[args.indexOf("--session-id") + 1]);
