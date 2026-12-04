@@ -9,7 +9,7 @@ Assignment is by `AGENTS.md` roles (owner's directive of 2026-12-03): Claude Cod
 ## Doing and in review
 | Task | Owner | Status | Evidence / next |
 |-|-|-|-|
-| S-07 docs and repository diet (simplification plan, PR #61): `CLAUDE.md` 29.5 KB to 11.7 KB, `docs/capabilities.md`, `docs/archive/`, dead files and Hermes removed | Claude | review | branch `claude/project-thread-b09zws`; `test/unit/docs-budget.test.ts` keeps the sizes and links |
+| S-07 docs and repository diet (simplification plan, PR #61): `CLAUDE.md` 29.5 KB to 11.7 KB, `docs/capabilities.md`, `docs/archive/`, dead files and Hermes removed | Claude | review | draft PR #63; `test/unit/docs-budget.test.ts` keeps the sizes and links |
 | Executive controller: GPT directs, Claude builds, Codex audits (ADR-0106) | Claude | review | branch `claude/project-thread-nbzv47`; the executive's own backlog is `docs/exec/queue.json` (seed) and `data/executive/queue.json` (live) |
 | Fenced egress proxy and Chrome without keys (E-01, E-02) | Claude | done (code) | PR #20 merged; owner deploys the server units |
 | Standing go-aheads for business playbooks (ADR-0105) | Claude | done (code) | PR #21 merged, not deployed; Codex's six findings are ISSUES E-23, E-24, awaiting verification |

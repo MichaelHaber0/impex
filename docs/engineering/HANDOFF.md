@@ -17,7 +17,7 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
-## 2026-12-04: S-07 docs and repository diet (Claude Code, branch claude/project-thread-b09zws)
+## 2026-12-04: S-07 docs and repository diet (Claude Code, branch claude/project-thread-b09zws, PR #63)
 - Changed: `CLAUDE.md` Status paragraph (17 KB) moved to `docs/capabilities.md`, one section per area (edit that, not
   `CLAUDE.md`); `CLAUDE.md` 29,474 to under 12,000 bytes, the directive unchanged but step 9's pointer. Dated reports and
   old HANDOFF entries to `docs/archive/`; closed ISSUES rows to `ISSUES-closed.md`; root guides to `docs/`. Deleted:
