@@ -9,7 +9,10 @@ Assignment is by `AGENTS.md` roles (owner's directive of 2026-12-03): Claude Cod
 ## Doing and in review
 | Task | Owner | Status | Evidence / next |
 |-|-|-|-|
-| Executive controller: GPT directs, Claude builds, Codex audits (ADR-0106) | Claude | review | branch `claude/project-thread-nbzv47`; the executive's own backlog is `docs/exec/queue.json` (seed) and `data/executive/queue.json` (live) |
+| Executive controller: GPT directs, Claude builds, Codex audits (ADR-0106) | Claude | done (code), deployed | PRs #49 and #51 merged and deployed 2026-12-04 (main 3721275); the executive's own backlog is `docs/exec/queue.json` (seed) and `data/executive/queue.json` (live) |
+| Executive: use the whole ChatGPT window, plan with Fable 5.2 | Claude | review | draft PR #52 (`claude/project-thread-nbzv47`) |
+| E-43 Kilo and OpenRouter concrete free models only | Claude (via executive, `claude/exec-t-013`) | review | draft PR #50; not merged, needs the owner's word |
+| E-09 scrub personal contact details from files | Claude | review | draft PR #53 with a guard test; history scrub is the owner's call |
 | Fenced egress proxy and Chrome without keys (E-01, E-02) | Claude | done (code) | PR #20 merged; owner deploys the server units |
 | Standing go-aheads for business playbooks (ADR-0105) | Claude | done (code) | PR #21 merged, not deployed; Codex's six findings are ISSUES E-23, E-24, awaiting verification |
 | Lead engineer directive in the repo docs | Claude | review | branch `claude/project-thread-hd3dfq`: AGENTS.md, CLAUDE.md, ISSUES.md as the findings backlog |
@@ -50,7 +53,6 @@ Live benchmarks (real models, real accounts) are the owner's: OpenCode never nee
 | Task | Owner | Status | Notes |
 |-|-|-|-|
 | E-03 trust deny-list: fix once Q5's failing tests exist | Claude | blocked | on Q5 |
-| E-09 scrub personal identifiers from files | Claude | todo | files only; history is the owner's call |
 | E-04 pin `@playwright/mcp`, verify the Node tarball signature | Claude | todo | must keep `src/mcp/local-install.ts` working on the server |
 | E-11, E-12, E-13 audit leftovers | Claude | todo | small, each with a failing test first |
 

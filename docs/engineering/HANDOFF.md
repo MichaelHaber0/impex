@@ -344,3 +344,13 @@ Format:
   `stalled` after 2 minutes (thresholds lowered in that test config) and replaced by a new process, old pid gone.
 - Not verified: on the PC (Windows task registration not run: needs the owner's go-ahead for PC scheduler changes); with live GPT/Claude.
 - Changed behaviour: a GPT usage limit used to leave Claude waiting; now Claude carries on with self-directed work. One older test updated.
+
+## 2026-12-04: Docs brought in line with main 3721275 (Claude Code, branch claude/project-thread-la3i62, docs only)
+- `STATUS.md` and `TASKS.md` now say: executive controller (PRs #49, #51) merged and deployed to PC and server 2026-12-04; watchdog and
+  never-idle rule described in `docs/exec/README.md`; open draft PRs #50 (E-43), #52 (whole ChatGPT window, Fable 5.2 planning rule),
+  #53 (E-09 scrub), and #9 (do not merge). `CLAUDE.md` Status mentions the watchdog and the planning-model rule.
+- Verified: facts taken from `git log` of origin/main (3721275) and the GitHub state of the four PRs on this date. No code touched, no checks re-run.
+- Assumptions, not verified from the repo: that the PC watchdog task is registered (needs `scripts/executive-task.ps1` run on the PC), the server
+  egress units, E-34 on Windows. The Fable 5.2 rule lives in code only after #52 merges.
+- Open owner decisions are unchanged (Saunders go-live, public AI provider terms, bigger server, history scrub for E-09, merge words for #50, #52, #53).
+
