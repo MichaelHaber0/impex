@@ -80,7 +80,7 @@ test("the older Saunders outreach skips an excluded store and a banned name, and
   saveSales(file, st);
   const sent: string[] = [];
   const gmail = {
-    profile: async () => ({ emailAddress: "saunderswholesalesales@gmail.com" }), listIds: async () => [], search: async () => [],
+    profile: async () => ({ emailAddress: "sales@saunders.example" }), listIds: async () => [], search: async () => [],
     read: async (id: string) => ({ id, threadId: "t1", from: "", to: "", cc: "", subject: "", date: "", text: "", attachments: [], labels: [], messageId: "<m@x>" }),
     send: async (m: { to: string }) => (sent.push(m.to), { id: "s1", threadId: "t1" }),
   };
@@ -116,7 +116,7 @@ test("the older Saunders outreach skips a store on a domain the Saunders profile
   saveSales(file, st);
   const sent: string[] = [];
   const gmail = {
-    profile: async () => ({ emailAddress: "saunderswholesalesales@gmail.com" }), listIds: async () => [], search: async () => [],
+    profile: async () => ({ emailAddress: "sales@saunders.example" }), listIds: async () => [], search: async () => [],
     read: async (id: string) => ({ id, threadId: "t1", from: "", to: "", cc: "", subject: "", date: "", text: "", attachments: [], labels: [], messageId: "<m@x>" }),
     send: async (m: { to: string }) => (sent.push(m.to), { id: "s1", threadId: "t1" }),
   };

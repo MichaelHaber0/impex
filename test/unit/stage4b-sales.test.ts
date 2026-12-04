@@ -21,7 +21,7 @@ function world() {
   const w = {
     folder, inbox, loseNextSendTo: undefined as string | undefined, sends: 0,
     count: (to: string) => folder.filter((m) => m.to === to).length,
-    async profile() { return { emailAddress: "saunderswholesalesales@gmail.com" }; },
+    async profile() { return { emailAddress: "sales@saunders.example" }; },
     async listIds(q: string) {
       if (q.startsWith("in:sent")) { const to = /to:(\S+)/.exec(q)?.[1]; return folder.filter((m) => m.to === to).map((m) => m.id); }
       return [];

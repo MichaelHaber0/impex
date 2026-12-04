@@ -116,7 +116,7 @@ function fakeGmail(inbox: Array<{ id: string; threadId: string; from: string; su
   const sent: Array<Record<string, any>> = []; // eslint-disable-line @typescript-eslint/no-explicit-any
   return {
     sent,
-    async profile() { return { emailAddress: "saunderswholesalesales@gmail.com" }; },
+    async profile() { return { emailAddress: "sales@saunders.example" }; },
     async listIds(q: string) { return existing.some((e) => q.includes(e)) ? ["old"] : []; },
     async search() { return inbox.map((m) => ({ ...m, date: "", snippet: "", unread: true })); },
     async read(id: string) {
@@ -150,7 +150,7 @@ test("engine: sends one email in hours with the footer; skips existing Saunders 
   assert.equal(await e.sendNext(), "sent first");
   assert.equal(gmail.sent.length, 1);
   assert.equal(gmail.sent[0]!.to, "owner@corner-linens.com");
-  assert.match(gmail.sent[0]!.from, /^Saunders Wholesale <saunderswholesalesales@gmail.com>$/);
+  assert.match(gmail.sent[0]!.from, /^Saunders Wholesale <sales@saunders.example>$/);
   assert.match(gmail.sent[0]!.body, /\$180 a case of 12[\s\S]*123 Main St[\s\S]*no thanks/);
   assert.ok(isSuppressed(loadSales(file, THU_10AM), "anyone@oldcustomer.com"));
   const later = engine({ file, gmail, now: THU_10AM + 6 * DAY });
@@ -366,7 +366,7 @@ test("setup page API: Michael connects the Saunders Gmail by pasting the 127.0.0
       return Response.json({ count: 0 });
     }
     if (String(u).includes("oauth2.googleapis.com/token")) return Response.json(String(u) && { refresh_token: "r-1", access_token: "a-1", expires_in: 3600 });
-    if (String(u).includes("/profile")) return Response.json({ emailAddress: "saunderswholesalesales@gmail.com" });
+    if (String(u).includes("/profile")) return Response.json({ emailAddress: "sales@saunders.example" });
     return new Response("{}", { status: 404 });
   }) as typeof fetch;
   const api = createSalesApi({ dataDir: dir, client: { clientId: "id", clientSecret: "secret" }, on: true, onChange: () => void changes++, fetch: fetchStub });
@@ -381,7 +381,7 @@ test("setup page API: Michael connects the Saunders Gmail by pasting the 127.0.0
   assert.equal((await api("/v1/sales/google/finish", "POST", { pasted: "not a url" })).status, 400);
   const done = await api("/v1/sales/google/finish", "POST", { pasted: `http://127.0.0.1:53682/?state=${auth.searchParams.get("state")}&code=c&scope=x` });
   assert.equal(done.status, 200);
-  assert.equal((done.data as { gmail: string }).gmail, "saunderswholesalesales@gmail.com");
+  assert.equal((done.data as { gmail: string }).gmail, "sales@saunders.example");
   assert.equal(loadSalesSettings(dir, {}).gmailRefreshToken, "r-1");
   assert.equal((await api("/v1/sales/google/finish", "POST", { pasted: `http://127.0.0.1:53682/?state=${auth.searchParams.get("state")}&code=c` })).status, 400); // used once
   assert.equal((await api("/v1/sales/settings", "POST", { address: "Elizabeth" })).status, 400);

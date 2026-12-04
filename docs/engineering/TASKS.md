@@ -50,7 +50,7 @@ Live benchmarks (real models, real accounts) are the owner's: OpenCode never nee
 | Task | Owner | Status | Notes |
 |-|-|-|-|
 | E-03 trust deny-list: fix once Q5's failing tests exist | Claude | blocked | on Q5 |
-| E-09 scrub personal identifiers from files | Claude | todo | files only; history is the owner's call |
+| E-09 scrub personal identifiers from files | Claude | in review | files scrubbed and guarded by `test/unit/no-personal-contacts.test.ts`; history is the owner's call |
 | E-04 pin `@playwright/mcp`, verify the Node tarball signature | Claude | todo | must keep `src/mcp/local-install.ts` working on the server |
 | E-11, E-12, E-13 audit leftovers | Claude | todo | small, each with a failing test first |
 

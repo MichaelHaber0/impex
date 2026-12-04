@@ -16,6 +16,14 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-04: E-09 personal contact details out of the files (Claude Code, branch claude/project-thread-bsposn, PR pending)
+- Changed: `docs/engineering-notes.md`, `docs/impex-status.md`, `docs/business-plan.md`, eight test files (owner and business mailbox
+  addresses became `@example.test` / `@saunders.example`), new `test/unit/no-personal-contacts.test.ts`, ISSUES/TASKS.
+- Verified: the new test fails on the tree before the scrub and passes after; `npm run check` result is in the PR text.
+- Not verified / assumed: the published business line in `src/business/sales.ts` is treated as public business data and stays.
+- Open: git history still holds the old values (owner decides on a rewrite). New tests and docs must use reserved domains
+  and 555 numbers, or extend the allow-lists at the top of the test with a reason.
+
 ## 2026-12-04: Executive controller live on the PC (Claude Code, branch claude/project-thread-nbzv47, PR #49)
 - Changed: `src/executive/`, `src/cli/executive.ts`, `scripts/executive-task.ps1`, `docs/exec/`, ADR-0106, AGENTS/CLAUDE/STATUS/TASKS/DECISIONS.
 - Verified: `npm run check` 1711 tests, 1703 pass, 0 fail, 8 skipped; `test/unit/executive.test.ts` 27 pass (mocked). Live on the PC:
