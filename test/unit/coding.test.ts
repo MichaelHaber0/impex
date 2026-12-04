@@ -138,6 +138,20 @@ test("write_code creates files and will not silently replace one", async () => {
   assert.equal(fs.readFileSync(file, "utf8"), "print(2)\n");
 });
 
+test("a data folder moved outside IMPEX's folder (IMPEX_DATA_DIR, S-06) is still never written by the code tools", async () => {
+  const workspace = tmp("impex-ws-");
+  const self = tmp("impex-self-");
+  const dataDir = tmp("impex-local-data-");
+  write(dataDir, "directives.json", "[]");
+  const t = tools({ workspace, selfRoot: self, dataDir });
+  for (const rel of ["directives.json", "settings.json", path.join("sessions", "x.json")]) {
+    await assert.rejects(t.run("write_code", { path: path.join(dataDir, rel), content: "{}", overwrite: true }), /own state or secrets/, rel);
+  }
+  assert.equal(fs.readFileSync(path.join(dataDir, "directives.json"), "utf8"), "[]");
+  await t.run("write_code", { path: path.join(workspace, "ok.txt"), content: "fine" }); // elsewhere is unchanged
+  assert.equal(fs.readFileSync(path.join(workspace, "ok.txt"), "utf8"), "fine");
+});
+
 test("risk: writing is reversible only in the workspace; IMPEX's state and secrets are never written", async () => {
   const workspace = tmp("impex-ws-");
   const self = tmp("impex-self-");
