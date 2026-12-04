@@ -16,7 +16,7 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
-## 2026-12-04: S-03 count the questions, `npm run eval:questions` (Claude Code, branch claude/project-thread-ea54qc, PR #PRNUM)
+## 2026-12-04: S-03 count the questions, `npm run eval:questions` (Claude Code, branch claude/project-thread-ea54qc, PR #65)
 - Changed: `evals/questions.ts` (new), `docs/evals/questions-2026-12-04.md` (baseline), `package.json` (script, joins `check`), one line each in
   `AGENTS.md`/`CLAUDE.md` (six evaluations), ISSUES E-78..E-80, a TASKS row. No `src/` change.
 - Verified: `npm run check` on Node 24.23: 1755 tests, 1747 pass, 0 fail, 8 skipped; reliability 39/39, playbooks 10/10, questions 79/79.
