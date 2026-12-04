@@ -14,10 +14,10 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { AgentPort, AskResult, CheckCommand, Runner } from "./agents.ts";
-import { childEnv, testCounts } from "./agents.ts";
+import { PLAN_TOOLS, childEnv, modelRefused, testCounts } from "./agents.ts";
 import { openIssueRows, openIssues } from "./documents.ts";
 import {
-  AuditResultSchema, EngineeringResultSchema, ExecutiveDecisionSchema, jsonSchemaOf, makeMessage, ownerOnlyKinds, parseModelJson, taskKey,
+  AuditResultSchema, EngineeringResultSchema, ExecutiveDecisionSchema, PlanSchema, jsonSchemaOf, makeMessage, ownerOnlyKinds, parseModelJson, taskKey,
 } from "./protocol.ts";
 import type { AuditResult, EngineeringResult, ExecutiveDecision, Message, Party } from "./protocol.ts";
 import { addItem, moveItem, queueBench } from "./queue.ts";
@@ -93,7 +93,15 @@ export interface ControllerDeps {
   planUsage?: (now: Date) => PlanUsage | undefined;
   /** Percent of each plan window left for Michael's own use (default 5). */
   reservePercent?: number;
+  /**
+   * Plan each task before Claude builds it (owner, 2026-12-04: "Always plan with Fable 5.2"): a read-only Claude Code
+   * call with `primary`; `fallback` only when the primary model is refused or out of quota, and that is recorded.
+   */
+  planModels?: { primary: string; fallback?: string };
 }
+
+/** The owner's planning model (2026-12-04) and the next best when it is refused or out of quota. */
+export const PLAN_MODELS = { primary: "claude-fable-5-2", fallback: "claude-opus-5-5" } as const;
 
 export type CycleOutcome =
   | { kind: "progress"; step: State["step"]; taskId?: string }
@@ -343,6 +351,62 @@ export class ExecutiveController {
     return { kind: "progress", step: "implement", taskId: id };
   }
 
+  // ---------------------------------------------------------------- plan
+
+  /**
+   * The task's plan, made once per directive by the planning model in a fresh read-only Claude Code session and kept in
+   * `plans.json`. A model that is refused or out of quota rests until its reset and the fallback plans instead (logged);
+   * any other failure builds without a plan rather than stall the cycle.
+   */
+  private async planFor(state: State, item: Item, directive: ExecutiveDecision | undefined, challenges: number): Promise<string> {
+    const models = this.d.planModels;
+    if (!models) return "";
+    const { store, now } = this.d;
+    const key = crypto.createHash("sha256").update(JSON.stringify({ d: directive ?? item.title, challenges })).digest("hex").slice(0, 16);
+    type Saved = { key: string; at: string; model: string; text: string };
+    const plans = store.readJson<Record<string, Saved>>("plans.json", {});
+    if (plans[item.id]?.key === key) return plans[item.id]!.text;
+    const rests = store.readJson<Record<string, string>>("plan-rests.json", {});
+    const order = [models.primary, models.fallback].filter((m): m is string => Boolean(m) && !(rests[m!] && Date.parse(rests[m!]!) > now().getTime()));
+    const t = directive?.task;
+    const prompt = [
+      `You are Claude, Chief Engineer of IMPEX, planning task ${item.id} before it is built. Follow CLAUDE.md and AGENTS.md. Read the code (read-only: change nothing) and make a concrete plan.`,
+      `Title: ${t?.title ?? item.title}`,
+      t ? `Objective: ${t.objective}\nRequired actions:\n- ${t.required_actions.join("\n- ")}\nAcceptance criteria:\n- ${t.acceptance.join("\n- ")}` : `Acceptance: ${item.acceptance}`,
+      researchText(store, item),
+      "Answer with one JSON object matching the output schema.",
+    ].filter(Boolean).join("\n");
+    for (const model of order) {
+      if (this.live?.aborted || store.control().mode !== "run") return "";
+      bumpUsage(state, "claude", now());
+      store.saveState(state, now());
+      const res = await this.d.engineer.ask({
+        cwd: this.d.workdir, prompt, schema: jsonSchemaOf(PlanSchema), timeoutMs: Math.min(30 * 60_000, this.d.limits.timeoutMs.claude), scratch: (n) => store.scratch(`plan-${n}`),
+        now, model, tools: PLAN_TOOLS, ...(this.live ? { signal: this.live } : {}),
+      });
+      if (res.ok) {
+        const parsed = parseModelJson(res.text, PlanSchema);
+        if (!parsed.ok) break;
+        const p = parsed.value;
+        const text = [`Plan for ${item.id}, made read-only by ${model} before this step (follow it unless the code shows it is wrong; say so in findings):`, p.summary,
+          `Steps:\n- ${p.steps.join("\n- ")}`, p.tests.length ? `Tests first:\n- ${p.tests.join("\n- ")}` : "", p.risks.length ? `Risks: ${p.risks.join("; ")}` : ""].filter(Boolean).join("\n");
+        store.writeJson("plans.json", Object.fromEntries(Object.entries({ ...plans, [item.id]: { key, at: now().toISOString(), model, text } }).slice(-40)));
+        store.log(makeMessage({ from: "claude", to: "gpt", type: "ENGINEERING_RESULT", taskId: item.id, priority: "P3", objective: `Plan for ${item.id} (${model})`, context: p.summary, actions: p.steps.slice(0, 30), risks: p.risks, status: "info" }, now()));
+        return text;
+      }
+      if (res.kind === "usage_limit" || modelRefused(res.error)) {
+        const until = (res.restUntil ?? new Date(now().getTime() + 60 * 60_000)).toISOString();
+        store.writeJson("plan-rests.json", { ...rests, [model]: until });
+        const next = order[order.indexOf(model) + 1];
+        store.log(makeMessage({ from: "controller", to: "owner", type: "USAGE_LIMIT_REACHED", taskId: item.id, priority: "P3", objective: `Planning model ${model} ${res.kind === "usage_limit" ? "out of quota" : "refused"}; ${next ? `planning with ${next} instead` : "no fallback left"}`, context: `${res.error}; ${model} not asked again before ${until}`.slice(0, 2000), status: "info" }, now()));
+        continue;
+      }
+      break;
+    }
+    store.log(makeMessage({ from: "controller", to: "gpt", type: "TASK_FAILED", taskId: item.id, priority: "P3", objective: `No plan for ${item.id}; Claude builds without one`, context: `planning models tried: ${order.join(", ") || "none (all resting)"}`, status: "info" }, now()));
+    return "";
+  }
+
   // ---------------------------------------------------------------- implement
 
   private async implement(state: State): Promise<CycleOutcome> {
@@ -355,7 +419,9 @@ export class ExecutiveController {
     const directive = this.directiveFor(item);
     const challenges = item.history.filter((h) => h.note.startsWith("challenged")).length;
     const mergeNote = await this.prepareBranch(item);
-    const prompt = [this.engineerPrompt(item, directive, challenges), researchText(store, item), mergeNote].filter(Boolean).join("\n\n");
+    const plan = await this.planFor(state, item, directive, challenges);
+    if (this.live?.aborted) return { kind: "paused", reason: "shutting down; this step runs again on the next start" };
+    const prompt = [this.engineerPrompt(item, directive, challenges), researchText(store, item), plan, mergeNote].filter(Boolean).join("\n\n");
     const session = state.sessions.engineer[item.id];
     const asked = await this.askValid(state, "claude", this.d.engineer, prompt, EngineeringResultSchema, this.d.workdir, session);
     if (!asked.ok) {

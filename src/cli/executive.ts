@@ -8,7 +8,7 @@ import { parseArgs } from "node:util";
 import { z } from "zod";
 import { ClaudeAgent, CodexAgent, DEFAULT_CLAUDE_TOOLS, OpenCodeAgent, defaultChecks, fastForward, relaunchSpec, spawnRunner } from "../executive/agents.ts";
 import type { AgentPort } from "../executive/agents.ts";
-import { DEFAULT_LIMITS, ExecutiveController } from "../executive/controller.ts";
+import { DEFAULT_LIMITS, ExecutiveController, PLAN_MODELS } from "../executive/controller.ts";
 import type { Limits } from "../executive/controller.ts";
 import { dashboardToken, ownerAction, startDashboard, statusOf } from "../executive/dashboard.ts";
 import { readDirectives, reportProblems } from "../executive/documents.ts";
@@ -59,6 +59,11 @@ const Config = z.object({
   reservePercent: z.number().min(0).max(50).optional(),
   /** Read-only GPT research and Codex reviews while Claude builds (default on). */
   sidecar: z.boolean().optional(),
+  /** Plan each task before Claude builds it (default on): owner rule 2026-12-04, "Always plan with Fable 5.2". */
+  plan: z.boolean().optional(),
+  /** The planning model (default claude-fable-5-2) and the one used only when it is refused or out of quota. */
+  planModel: z.string().optional(),
+  planFallbackModel: z.string().optional(),
   /** Watchdog thresholds in minutes (defaults in src/executive/watchdog.ts). */
   watchdog: z.object({ marginMin: z.number().min(0), silentMin: z.number().min(1), heartbeatMin: z.number().min(1) }).partial().optional(),
 }).strict();
@@ -103,6 +108,7 @@ function build(store: Store, config: Config, signal?: AbortSignal, sideSignal: A
     pushBranches: config.pushBranches === true,
     ...(config.planPacing !== false ? { planUsage: (now: Date) => readPlanUsage(now) } : {}),
     ...(config.reservePercent !== undefined ? { reservePercent: config.reservePercent } : {}),
+    ...(config.plan !== false ? { planModels: { primary: config.planModel ?? PLAN_MODELS.primary, fallback: config.planFallbackModel ?? PLAN_MODELS.fallback } } : {}),
   });
   const sidecar = config.sidecar === false ? undefined : new Sidecar({
     store, executive, auditor, run: spawnRunner, repo: config.repo, now: () => new Date(), perDay: limits.sidecarPerDay,

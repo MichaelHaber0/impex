@@ -7,9 +7,9 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { ClaudeAgent, CodexAgent, childEnv, claudeAnswer, codexThreadId, fastForward, relaunchSpec, restUntil, spawnRunner, testCounts } from "../../src/executive/agents.ts";
+import { ClaudeAgent, CodexAgent, PLAN_TOOLS, childEnv, claudeAnswer, codexThreadId, fastForward, modelRefused, relaunchSpec, restUntil, spawnRunner, testCounts } from "../../src/executive/agents.ts";
 import type { AgentPort, AskOptions, AskResult, RunResult, RunSpec, Runner } from "../../src/executive/agents.ts";
-import { DEFAULT_LIMITS, ExecutiveController } from "../../src/executive/controller.ts";
+import { DEFAULT_LIMITS, ExecutiveController, PLAN_MODELS } from "../../src/executive/controller.ts";
 import { ownerAction, startDashboard, dashboardToken, statusOf } from "../../src/executive/dashboard.ts";
 import { checkDirective, readDirectives, reportProblems } from "../../src/executive/documents.ts";
 import { ExecutiveDecisionSchema, ownerOnlyKinds, parseModelJson } from "../../src/executive/protocol.ts";
@@ -934,4 +934,59 @@ test("the sidecar: while Claude builds, GPT researches the next task and Codex r
   const capped = new Sidecar({ store, executive: gpt, auditor: codex, run: spawnRunner, repo, now: () => new Date(T0), perDay: 3, timeoutMs: 1000, diffChars: 10_000, planUsage: () => undefined });
   assert.match((await capped.step()).kind === "idle" ? "idle" : "busy", /idle/);
   assert.equal(statusOf(store, new Date(T0)).sidecar.callsToday, 3);
+});
+
+test("every task is planned first with Fable 5.2, read-only; the fallback plans only when Fable is refused or out of quota, and that is recorded", async () => {
+  const plan = { summary: "Inject the clock into the runner", steps: ["add a now() parameter to runner.ts", "use it in the test"], tests: ["fails at 23:59:59"], risks: ["other callers"] };
+  for (const fableAnswer of ["ok", "quota", "refused"] as const) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "exec-planmodel-"));
+    const store = new Store(path.join(dir, "state"));
+    const fable: AskResult | object = fableAnswer === "ok" ? plan
+      : fableAnswer === "quota" ? { ok: false, kind: "usage_limit", error: "Fable limit reached · resets 3am (UTC)", restUntil: new Date("2026-12-04T03:00:00Z"), durationMs: 1 }
+      : { ok: false, kind: "failed", error: "API Error: model claude-fable-5-2 is not available for your account", durationMs: 1 };
+    const claude = new Scripted("claude", fableAnswer === "ok" ? [plan, result] : [fable, plan, result]);
+    const c = new ExecutiveController({
+      store, executive: new Scripted("gpt", [decision()]), engineer: claude, auditor: new Scripted("codex", []), run: fakeRun([]), checks: {}, repo: dir, workdir: dir,
+      mandate: "m", limits: DEFAULT_LIMITS, now: () => new Date(T0), planModels: PLAN_MODELS,
+    });
+    await c.step(); // idle -> decide
+    await c.step(); // decide
+    assert.equal((await c.step()).kind, "progress"); // plan, then implement
+    const calls = claude.calls;
+    assert.equal(calls[0]!.model, "claude-fable-5-2", "Fable is always asked first");
+    assert.deepEqual(calls[0]!.tools, PLAN_TOOLS);
+    assert.ok(!PLAN_TOOLS.some((x) => /Edit|Write|npm|push/.test(x)), "planning is read-only");
+    assert.equal(calls[0]!.sessionId, undefined, "a fresh session, not the build's");
+    const build = calls[calls.length - 1]!;
+    assert.equal(build.model, undefined, "the build keeps the configured model");
+    assert.match(build.prompt, /Plan for T-001, made read-only by claude-(fable-5-2|opus-5-5)[\s\S]*add a now\(\) parameter/);
+    if (fableAnswer === "ok") {
+      assert.equal(calls.length, 2);
+      assert.match(build.prompt, /made read-only by claude-fable-5-2/);
+    } else {
+      assert.equal(calls[1]!.model, "claude-opus-5-5");
+      assert.match(build.prompt, /made read-only by claude-opus-5-5/);
+      const note = store.messages().find((m) => m.type === "USAGE_LIMIT_REACHED" && /Planning model claude-fable-5-2/.test(m.objective))!;
+      assert.match(note.objective, fableAnswer === "quota" ? /out of quota; planning with claude-opus-5-5 instead/ : /refused; planning with claude-opus-5-5 instead/);
+    }
+  }
+  // A plan is made once per directive: a resumed step does not plan again.
+  assert.equal(modelRefused("model claude-fable-5-2 not found"), true);
+  assert.equal(modelRefused("TypeError: cannot read the model property"), false);
+});
+
+test("Claude Code gets the planning call's own model and read-only tools on its command line", async () => {
+  const specs: RunSpec[] = [];
+  const run: Runner = async (spec) => {
+    specs.push(spec);
+    return { code: 0, stdout: JSON.stringify({ type: "result", is_error: false, result: "", structured_output: { ok: true }, session_id: "p-1" }), stderr: "", timedOut: false, durationMs: 1 };
+  };
+  const agent = new ClaudeAgent({ command: ["claude"], allowedTools: ["Read", "Edit"], model: "claude-sonnet-5-5" }, run, {});
+  await agent.ask({ cwd: "/w", prompt: "plan", schema: {}, timeoutMs: 1000, scratch: (n) => n, now: () => new Date(), model: "claude-fable-5-2", tools: PLAN_TOOLS });
+  await agent.ask({ cwd: "/w", prompt: "build", schema: {}, timeoutMs: 1000, scratch: (n) => n, now: () => new Date() });
+  const [plan, build] = specs.map((s) => s.args);
+  assert.equal(plan![plan!.indexOf("--model") + 1], "claude-fable-5-2");
+  assert.ok(!plan!.includes("Edit") && plan!.includes("Grep"));
+  assert.equal(build![build!.indexOf("--model") + 1], "claude-sonnet-5-5");
+  assert.ok(build!.includes("Edit"));
 });

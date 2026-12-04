@@ -20,7 +20,11 @@ Application code stays Claude's (`AGENTS.md`); GPT decides what is built and whe
    `EXECUTIVE_REPORT` to GPT, resuming GPT's thread. GPT answers with an `EXECUTIVE_DIRECTIVE` as JSON. The controller
    validates it (zod), asks once more with the error if it is malformed, applies GPT's verdict on the last task, parks
    owner-only work (`OWNER_ACTION_REQUIRED`), refuses duplicates, and queues the task.
-2. **implement**: Claude Code works the task in `impex-executive-work` on branch `claude/exec-t-nnn` and answers with an
+2. **plan**: before building, Claude Code plans the task in a fresh read-only session with Fable 5.2 (owner, 2026-12-04:
+   "Always plan with Fable 5.2"; `planModel`, default `claude-fable-5-2`). Only if Fable is refused or out of quota does
+   the next best (`planFallbackModel`, default `claude-opus-5-5`) plan instead, recorded as `USAGE_LIMIT_REACHED`, and
+   Fable rests until its reset. One plan per directive (`plans.json`); it goes into Claude's build prompt.
+   **implement**: Claude Code works the task in `impex-executive-work` on branch `claude/exec-t-nnn` and answers with an
    `ENGINEERING_RESULT` (or `challenged` with evidence). A revision first gets the newest main merged into its branch so the
    PR stays mergeable; a conflict is Claude's to resolve in that step, and an unfinished merge is never verified or pushed.
 3. **verify**: the controller itself runs the checks the directive named, from its own allow-list (`typecheck`, `test`,
