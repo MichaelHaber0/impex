@@ -1,6 +1,6 @@
 // Persistent state of the IMPEX Executive Controller (MemoryStore, SessionManager, EventLogger, the owner's controls and
 // the single-instance lock). Everything lives in one folder (default `data/executive/`), written atomically so a crash
-// or shutdown leaves the last good copy. Never holds a credential: session ids and message bodies only.
+// or shutdown leaves the last good copy. Never holds a credential: session ids and message bodies only, and every text is scrubbed on its way in (`scrubbed`).
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
@@ -8,6 +8,23 @@ import { MessageSchema } from "./protocol.ts";
 import type { Message, Party } from "./protocol.ts";
 import { QueueSchema, loadQueue, saveQueue } from "./queue.ts";
 import type { Queue } from "./queue.ts";
+import { redactRecord } from "../shared/logger.ts";
+
+/**
+ * A record as it may be kept: every text in it with credentials removed (key shapes, a password in words, a named
+ * token, a password in a URL), the same rule as IMPEX's own log. What the models answer, what `git` prints and the
+ * tail of a check's output are written here, shown on the dashboard and carried into the next report to GPT, and
+ * none of it was scrubbed before (E-71). A text never grows, so a field stays inside its schema's limit.
+ */
+export function scrubbed<T>(value: T): T {
+  if (typeof value === "string") {
+    const clean = redactRecord(value, []);
+    return (clean.length > value.length ? clean.slice(0, value.length) : clean) as T;
+  }
+  if (Array.isArray(value)) return value.map((v) => scrubbed(v)) as T;
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, scrubbed(v)])) as T;
+  return value;
+}
 
 export const STEPS = ["idle", "decide", "implement", "verify", "audit"] as const;
 export type Step = (typeof STEPS)[number];
@@ -94,7 +111,7 @@ export class Store {
     return StateSchema.parse(JSON.parse(fs.readFileSync(f, "utf8")));
   }
   saveState(state: State, now: Date): void {
-    const next = StateSchema.parse({ ...state, updatedAt: now.toISOString() });
+    const next = StateSchema.parse(scrubbed({ ...state, updatedAt: now.toISOString() }));
     const text = `${JSON.stringify(next, null, 2)}\n`;
     writeAtomic(this.file("state.json"), text);
     // A recoverable checkpoint at the end of every cycle (the owner can restore one from the dashboard).
@@ -128,12 +145,12 @@ export class Store {
     return fs.existsSync(f) ? loadQueue(f) : QueueSchema.parse({ version: 1, items: [] });
   }
   saveQueue(queue: Queue): void {
-    saveQueue(this.file("queue.json"), queue);
+    saveQueue(this.file("queue.json"), scrubbed(queue));
   }
 
   /** Appends one validated message to the log; the log is the audit trail and is never rewritten. */
   log(message: Message): void {
-    const line = `${JSON.stringify(MessageSchema.parse(message))}\n`;
+    const line = `${JSON.stringify(MessageSchema.parse(scrubbed(message)))}\n`;
     const fd = fs.openSync(this.file("messages.jsonl"), "a");
     try {
       fs.writeSync(fd, line);
