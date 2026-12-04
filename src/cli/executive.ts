@@ -42,6 +42,8 @@ const Config = z.object({
   opencode: z.object({ command: z.array(z.string()), model: z.string() }).optional(),
   port: z.number().int().min(1024).max(65535),
   intervalMin: z.number().min(1).max(24 * 60),
+  /** Push a verified task's claude/exec-t-nnn branch to origin, so it can become a draft PR. */
+  pushBranches: z.boolean().optional(),
   limits: z.record(z.string(), z.unknown()).optional(),
 }).strict();
 type Config = z.infer<typeof Config>;
@@ -82,6 +84,7 @@ function build(store: Store, config: Config, signal?: AbortSignal) {
   const controller = new ExecutiveController({
     store, executive, engineer, auditor, ...(support ? { support } : {}), run: spawnRunner, checks: defaultChecks(), repo: config.repo,
     workdir: config.workdir, mandate: fs.readFileSync(mandateFile, "utf8"), limits, now: () => new Date(), ...(signal ? { signal } : {}),
+    pushBranches: config.pushBranches === true,
   });
   return { controller, agents: [executive, engineer, auditor, ...(support ? [support] : [])] };
 }

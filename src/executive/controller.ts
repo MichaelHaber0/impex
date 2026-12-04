@@ -69,6 +69,8 @@ export interface ControllerDeps {
   notify?: (message: Message) => void;
   /** Ends any running agent or check when the process is told to shut down; the step is redone on the next start. */
   signal?: AbortSignal;
+  /** Push a verified task's `claude/exec-t-nnn` branch to origin (never anything else, never forced). Off unless set. */
+  pushBranches?: boolean;
 }
 
 export type CycleOutcome =
@@ -81,6 +83,8 @@ export type CycleOutcome =
   | { kind: "failed"; step: State["step"]; error: string };
 
 const GIT = "git";
+/** Git never waits for a sign-in prompt in an unattended run. */
+const GIT_QUIET = { GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" };
 
 export class ExecutiveController {
   private readonly d: ControllerDeps;
@@ -138,6 +142,8 @@ export class ExecutiveController {
 
   private async decide(state: State): Promise<CycleOutcome> {
     const { store, now } = this.d;
+    // GPT reads, and Claude branches from, the repository as it is on GitHub now, not the checkout's old main.
+    await this.syncMain();
     const waiting = this.resting(state, "gpt");
     if (waiting) {
       // GPT is unavailable: carry on with work it already authorized; material decisions wait for it.
@@ -154,7 +160,7 @@ export class ExecutiveController {
     }
     const report = await this.report(state);
     store.log(report);
-    const asked = await this.askValid(state, "gpt", this.d.executive, this.executivePrompt(report), ExecutiveDecisionSchema, this.d.repo, state.sessions.executive);
+    const asked = await this.askValid(state, "gpt", this.d.executive, this.executivePrompt(report), ExecutiveDecisionSchema, this.d.workdir, state.sessions.executive);
     if (!asked.ok) return asked.outcome;
     const decision = asked.value;
     if (asked.sessionId) state.sessions.executive = asked.sessionId;
@@ -349,9 +355,12 @@ export class ExecutiveController {
       status: "verdict" in audit ? (audit.verdict === "pass" ? "done" : "failed") : "info", body: audit as unknown as Record<string, unknown>,
     }, now()));
     const verified = (state.pending.verification ?? []).length > 0 && (state.pending.verification ?? []).every((v) => v.ok);
+    const delivered = verified && this.d.pushBranches ? await this.deliver(item) : "";
+    if (delivered) store.log(makeMessage({ from: "controller", to: "gpt", type: "ENGINEERING_RESULT", taskId: item.id, priority: "P3", objective: `Delivery of ${item.id}`, context: delivered, status: delivered.startsWith("pushed") ? "done" : "failed" }, now()));
     const evidence = [
       ...(state.pending.verification ?? []).map((v) => `${v.check}: exit ${v.exitCode}${v.counts ? ` pass ${v.counts.pass} fail ${v.counts.fail} skipped ${v.counts.skipped}` : ""}`),
       "verdict" in audit ? `Codex audit: ${audit.verdict} (${audit.findings.length} findings)` : `Codex audit skipped: ${audit.skipped}`,
+      ...(delivered ? [delivered] : []),
     ].join("; ");
     const queue = store.loadQueue();
     const current = queue.items.find((i) => i.id === item.id);
@@ -465,11 +474,38 @@ export class ExecutiveController {
     if (current === branch) return;
     if (await this.git(["status", "--porcelain"])) await this.git(["stash", "push", "--include-untracked", "-m", `executive: left over before ${item.id}`]);
     const exists = (await this.d.run({ cmd: GIT, args: ["rev-parse", "--verify", "--quiet", branch], cwd: this.d.workdir, env: childEnv(), timeoutMs: 60_000 })).code === 0;
-    await this.git(exists ? ["checkout", branch] : ["checkout", "-b", branch, "main"]);
+    await this.git(exists ? ["checkout", branch] : ["checkout", "-b", branch, await this.base()]);
+  }
+
+  /** origin/main when the checkout has it, else its own main. */
+  private async base(): Promise<string> {
+    const r = await this.d.run({ cmd: GIT, args: ["rev-parse", "--verify", "--quiet", "origin/main"], cwd: this.d.workdir, env: childEnv(), timeoutMs: 60_000 });
+    return r.code === 0 ? "origin/main" : "main";
+  }
+
+  /** Fetches main and leaves the work checkout on it (detached); leftovers are stashed, branches are untouched. Offline is fine. */
+  private async syncMain(): Promise<void> {
+    await this.d.run({ cmd: GIT, args: ["fetch", "--quiet", "origin", "main"], cwd: this.d.workdir, env: childEnv(process.env, GIT_QUIET), timeoutMs: 180_000 }).catch(() => undefined);
+    try {
+      if (await this.git(["status", "--porcelain"])) await this.git(["stash", "push", "--include-untracked", "-m", "executive: left over before a decision"]);
+      await this.git(["checkout", "--detach", await this.base()]);
+    } catch (e) {
+      this.d.store.log(makeMessage({ from: "controller", to: "owner", type: "REGRESSION_DETECTED", priority: "P2", objective: "Could not refresh the work checkout", context: (e as Error).message, status: "info" }, this.d.now()));
+    }
+  }
+
+  /** Pushes the task's own branch so it can become a draft PR; failure is recorded, never fatal. */
+  private async deliver(item: Item): Promise<string> {
+    const branch = await this.git(["rev-parse", "--abbrev-ref", "HEAD"]).catch(() => "");
+    if (branch !== `claude/exec-${item.id.toLowerCase()}`) return `not pushed: on ${branch || "unknown"}, expected claude/exec-${item.id.toLowerCase()}`;
+    const r = await this.d.run({ cmd: GIT, args: ["push", "--quiet", "-u", "origin", branch], cwd: this.d.workdir, env: childEnv(process.env, GIT_QUIET), timeoutMs: 180_000 });
+    if (r.code !== 0) return `push failed: ${r.stderr.trim().split("\n").pop() ?? `exit ${r.code}`}`.slice(0, 300);
+    const sha = await this.git(["rev-parse", "--short", "HEAD"]).catch(() => "?");
+    return `pushed ${branch} at ${sha}`;
   }
 
   private async diff(): Promise<string> {
-    const committed = await this.git(["diff", "main...HEAD"]).catch(() => "");
+    const committed = await this.git(["diff", `${await this.base()}...HEAD`]).catch(() => "");
     const working = await this.git(["diff", "HEAD"]).catch(() => "");
     const all = `${committed}\n${working}`.trim();
     return all.length > this.d.limits.auditDiffChars ? `${all.slice(0, this.d.limits.auditDiffChars)}\n[diff cut at ${this.d.limits.auditDiffChars} characters]` : all;
@@ -479,7 +515,8 @@ export class ExecutiveController {
 
   /** Claude's EXECUTIVE_REPORT: measured facts only, gathered by the controller. */
   async report(state: State): Promise<Message> {
-    const { store, now, repo } = this.d;
+    const { store, now } = this.d;
+    const repo = this.d.workdir;
     const queue = store.loadQueue();
     const bench = queueBench(queue);
     const head = await this.git(["log", "-1", "--format=%h %s"], repo).catch((e: Error) => `unknown (${e.message})`);

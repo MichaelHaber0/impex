@@ -163,6 +163,37 @@ test("a directive whose title names a queue item continues that item instead of 
   assert.match(items[0]!.history.map((h) => h.note).join(" | "), /re-directed by M-/);
 });
 
+test("each decision starts from fresh main; a verified task's own branch is pushed, a failing one is not, never forced", async () => {
+  for (const checkCode of [0, 1]) {
+    const s = setup({ gpt: [decision()], claude: [result], codex: [audit] }, checkCode);
+    const runs: RunSpec[] = [];
+    const inner = fakeRun(runs, checkCode);
+    const run: Runner = async (spec, signal) => {
+      if (spec.cmd === "git" && spec.args.join(" ") === "rev-parse --abbrev-ref HEAD") { runs.push(spec); return { code: 0, stdout: "claude/exec-t-001\n", stderr: "", timedOut: false, durationMs: 1 }; }
+      return inner(spec, signal);
+    };
+    const c = new ExecutiveController({
+      store: s.store, executive: s.gpt, engineer: s.claude, auditor: s.codex, run, pushBranches: true,
+      checks: { test: { id: "test", cmd: "node", args: ["--test"], timeoutMs: 1000 } },
+      repo: s.dir, workdir: s.dir, mandate: "m", limits: DEFAULT_LIMITS, now: () => new Date(T0),
+    });
+    await c.run(1);
+    const git = runs.filter((r) => r.cmd === "git").map((r) => r.args.join(" "));
+    assert.ok(git.indexOf("fetch --quiet origin main") < git.indexOf("checkout --detach main"), "fetch, then fresh main");
+    assert.ok(git.indexOf("checkout --detach main") >= 0);
+    const pushes = runs.filter((r) => r.cmd === "git" && r.args[0] === "push");
+    assert.ok(pushes.every((r) => !r.args.some((a) => /force/.test(a))));
+    assert.ok(runs.filter((r) => r.cmd === "git" && ["push", "fetch"].includes(r.args[0]!)).every((r) => r.env.GIT_TERMINAL_PROMPT === "0"));
+    const item = s.store.loadQueue().items[0]!;
+    if (checkCode === 0) {
+      assert.deepEqual(pushes.map((r) => r.args), [["push", "--quiet", "-u", "origin", "claude/exec-t-001"]]);
+      assert.match(item.evidence ?? "", /pushed claude\/exec-t-001/);
+    } else {
+      assert.equal(pushes.length, 0, "a failing task is not pushed");
+    }
+  }
+});
+
 test("a usage limit rests the provider: no repeat calls, Claude carries on with already authorized work", async () => {
   const s = setup({
     gpt: [decision(), { ok: false, kind: "usage_limit", error: "You've hit your usage limit. Try again in 2 hours.", restUntil: new Date(T0 + 2 * 3_600_000), durationMs: 1 }],
