@@ -8,7 +8,7 @@ import path from "node:path";
 import { z } from "zod";
 import { makeMessage } from "./protocol.ts";
 import { addItem, moveItem, nextFor, queueBench, score } from "./queue.ts";
-import { usageToday } from "./store.ts";
+import { pidAlive, usageToday } from "./store.ts";
 import type { Store } from "./store.ts";
 
 export function dashboardToken(store: Store): string {
@@ -27,7 +27,8 @@ export function statusOf(store: Store, now: Date) {
   const directive = lastOf("EXECUTIVE_DIRECTIVE");
   const current = queue.items.find((i) => i.id === state.taskId);
   return {
-    running: Boolean(lock && now.getTime() - Date.parse(lock.heartbeat) < 15 * 60_000),
+    // A crashed controller leaves its lock behind: running only while that process is alive and beating.
+    running: Boolean(lock && now.getTime() - Date.parse(lock.heartbeat) < 15 * 60_000 && pidAlive(lock.pid)),
     control,
     cycle: state.cycle,
     step: state.step,

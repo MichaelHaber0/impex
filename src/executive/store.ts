@@ -227,3 +227,13 @@ export function bumpUsage(state: State, who: Party, now: Date): void {
 export function usageToday(state: State, who: Party, now: Date): number {
   return state.usage[who]?.[now.toISOString().slice(0, 10)] ?? 0;
 }
+
+/** Whether a process id is still running (EPERM means it runs as someone else). */
+export function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EPERM";
+  }
+}

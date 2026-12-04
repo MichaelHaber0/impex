@@ -9,7 +9,7 @@ import path from "node:path";
 import { ClaudeAgent, CodexAgent, childEnv, claudeAnswer, codexThreadId, restUntil, testCounts } from "../../src/executive/agents.ts";
 import type { AgentPort, AskOptions, AskResult, RunResult, RunSpec, Runner } from "../../src/executive/agents.ts";
 import { DEFAULT_LIMITS, ExecutiveController } from "../../src/executive/controller.ts";
-import { ownerAction, startDashboard, dashboardToken } from "../../src/executive/dashboard.ts";
+import { ownerAction, startDashboard, dashboardToken, statusOf } from "../../src/executive/dashboard.ts";
 import { checkDirective, readDirectives, reportProblems } from "../../src/executive/documents.ts";
 import { ExecutiveDecisionSchema, ownerOnlyKinds, parseModelJson } from "../../src/executive/protocol.ts";
 import type { ExecutiveDecision } from "../../src/executive/protocol.ts";
@@ -360,6 +360,16 @@ test("queue rules: evidence for done, owners move their own work, GPT judges rev
   assert.throws(() => store.acquireLock(222, new Date(T0 + 1000), () => true), /already running/);
   store.acquireLock(222, new Date(T0 + 1000), () => false); // the old process is gone: taken over
   assert.equal(store.lockInfo()!.pid, 222);
+});
+
+test("status after a crash: a lock left by a dead process does not read as running", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "exec-"));
+  const store = new Store(dir);
+  const now = new Date();
+  store.acquireLock(process.pid, now, () => true);
+  assert.equal(statusOf(store, now).running, true);
+  fs.writeFileSync(path.join(dir, "lock.json"), JSON.stringify({ pid: 2_147_000_000, heartbeat: now.toISOString() }));
+  assert.equal(statusOf(store, now).running, false);
 });
 
 test("the dashboard listens on 127.0.0.1 only, refuses requests without the token, and its stop works", async () => {
