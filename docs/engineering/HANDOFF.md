@@ -16,6 +16,16 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-04: Simplification plan, docs only (Claude Code, branch claude/project-thread-6qgmfl, PR #61)
+- Changed: `docs/superpowers/plans/2026-12-04-simplify-impex.md` (new), a queue of 12 work items in `TASKS.md`. No code.
+- Found (counted on main f8bef96): 161 `IMPEX_*` settings, 108 read outside `src/config/`, 66 documented nowhere; three outreach
+  engines, two switched off (3,176 lines); `createApp` is 1,063 lines; 54 files parse state JSON by hand and only goals keep a
+  backup; `CLAUDE.md` Status is 17 KB; `clean-glass.css` and Hermes are dead; the router does not know what data a request carries
+  while Gemini's unpaid terms allow training and human review.
+- Verified: the counts above by grep and `wc` in this session; the Gemini terms from secondary sources quoting the terms of
+  2026-03-23, not re-read on Google's page. Nothing was run; no test changed.
+- Open: land the open PRs first, then start wave 1 (S-01 to S-09) in parallel; recommended feature freeze until S-01 has run.
+
 ## 2026-12-04: Stress test of the free-model fallback, E-60 to E-65 (Claude Code, branch claude/project-thread-pspxyd, PR see ISSUES)
 - Done: a seeded offline stress test of the router (every kind of failure at once, one healthy model last) and six fixes,
   each with a test that failed on main: unforeseen answers go to the next model (E-60), `Retry-After: 0` (E-61), failures
