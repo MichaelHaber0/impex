@@ -10,7 +10,7 @@ Assignment is by `AGENTS.md` roles (owner's directive of 2026-12-03): Claude Cod
 | Task | Owner | Status | Evidence / next |
 |-|-|-|-|
 | Executive controller: GPT directs, Claude builds, Codex audits (ADR-0106) | Claude | done (code), deployed | PRs #49 and #51 merged and deployed 2026-12-04 (main 3721275); the executive's own backlog is `docs/exec/queue.json` (seed) and `data/executive/queue.json` (live) |
-| Executive: use the whole ChatGPT window, plan with Fable 5.2 | Claude | review | draft PR #52 (`claude/project-thread-nbzv47`) |
+| Executive: use the whole ChatGPT window, plan with Fable 5.2 | Claude | done (merged, not deployed) | PR #52 (`claude/project-thread-nbzv47`) |
 | E-43 Kilo and OpenRouter concrete free models only | Claude (via executive, `claude/exec-t-013`) | done (merged, not deployed) | PR #50 merged 2026-12-04 |
 | E-09 scrub personal contact details from files | Claude | review | draft PR #53 with a guard test; history scrub is the owner's call |
 | Fenced egress proxy and Chrome without keys (E-01, E-02) | Claude | done (code) | PR #20 merged; owner deploys the server units |

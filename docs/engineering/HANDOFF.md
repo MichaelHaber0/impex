@@ -409,3 +409,4 @@ Format:
   subject, snippet or display name. Spoof cases added to `alert-mutes.test.ts` (9 tests).
 - Refresh (same day, owner said merge): main moved to f8bef96 with PR #50 and PR #57 merged. STATUS and TASKS updated again; open drafts are now
   #52, #53, #55, #56, #58, #59, #60 (and #9, do not merge). Still docs only; nothing re-run.
+- Second refresh: PRs #52 and #55 merged too (main 1d74228); open drafts now #53, #56, #58, #59, #60 (and #9, do not merge).
