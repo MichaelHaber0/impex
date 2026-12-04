@@ -10,7 +10,8 @@ $ErrorActionPreference = 'Stop'
 $name = 'IMPEX Executive'
 if ($Remove) {
   Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue
-  Write-Output "removed: $name"
+  Unregister-ScheduledTask -TaskName "$name Watchdog" -Confirm:$false -ErrorAction SilentlyContinue
+  Write-Output "removed: $name and $name Watchdog"
   exit 0
 }
 $repo = Split-Path -Parent $PSScriptRoot
@@ -28,3 +29,14 @@ $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interac
 Register-ScheduledTask -TaskName $name -Action $action -Trigger @($atLogon, $every) -Settings $settings -Principal $principal `
   -Description 'IMPEX executive controller (GPT directs, Claude builds, Codex audits). docs/exec/README.md' -Force | Out-Null
 Write-Output "registered: $name (at sign-in and every 30 minutes; log $log)"
+
+# The watchdog: a separate short-lived check every 10 minutes. It restarts a controller that is dead, hung or silent
+# (bounded: at most 4 restarts in 6 hours, then it tells the owner once) and never touches one the owner stopped or paused.
+$wlog = Join-Path $repo 'data\executive\watchdog.log'
+$wlauncher = Join-Path $repo 'scripts\executive-watchdog-hidden.vbs'
+$wAction = New-ScheduledTaskAction -Execute 'wscript.exe' -WorkingDirectory $repo `
+  -Argument ('//B //Nologo "{0}" "{1}" "{2}" "{3}"' -f $wlauncher, $node, $repo, $wlog)
+$wEvery = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) -RepetitionInterval (New-TimeSpan -Minutes 10)
+Register-ScheduledTask -TaskName "$name Watchdog" -Action $wAction -Trigger @($wEvery) -Settings $settings -Principal $principal `
+  -Description 'Restarts the IMPEX executive controller when it is dead, hung or silent. docs/exec/README.md' -Force | Out-Null
+Write-Output "registered: $name Watchdog (every 10 minutes; log $wlog)"

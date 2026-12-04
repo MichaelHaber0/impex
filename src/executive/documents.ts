@@ -123,3 +123,18 @@ export function openIssues(markdown: string): IssueCounts {
   }
   return { open, bySeverity };
 }
+
+export interface IssueRow { id: string; severity: string; finding: string; responsible: string; status: string; acceptance: string }
+
+/** Open rows of ISSUES.md (same open/closed rule as `openIssues`), with the fields self-direction needs. */
+export function openIssueRows(markdown: string): IssueRow[] {
+  const rows: IssueRow[] = [];
+  for (const line of markdown.split(/\r?\n/)) {
+    const cells = line.split("|").map((c) => c.trim());
+    if (!/^E-[\w]+$/.test(cells[1] ?? "")) continue;
+    const status = cells[cells.length - 3] ?? "";
+    if (/^\**(verified|rejected|accepted|closed)\b/i.test(status)) continue;
+    rows.push({ id: cells[1]!, severity: cells[2] ?? "?", finding: cells[3] ?? "", responsible: cells[cells.length - 4] ?? "", status, acceptance: cells[cells.length - 2] ?? "" });
+  }
+  return rows;
+}

@@ -13,12 +13,15 @@ import { dashboardToken, ownerAction, startDashboard, statusOf } from "../execut
 import { readDirectives, reportProblems } from "../executive/documents.ts";
 import { loadQueue, nextFor, queueBench, queueProblems } from "../executive/queue.ts";
 import { Store, pidAlive } from "../executive/store.ts";
+import { DEFAULT_WATCHDOG, assess, recover, writeLoop } from "../executive/watchdog.ts";
+import { spawn } from "node:child_process";
 
 const HELP = `IMPEX Executive Controller
   init                 Write data/executive/config.json from what is installed on this computer
   probe                Check that GPT, Claude, the Codex auditor and OpenCode can be reached at $0
   run [--cycles N]     Run up to N management cycles now (default from the config), then exit
   daemon [--dashboard] Keep running: one cycle, then wait; survives restarts through its checkpoints
+  watchdog [--recover] Judge whether the controller is alive, hung or silent; with --recover, start or restart it (bounded)
   dashboard            Only the local owner dashboard (prints its address)
   status               What each agent is doing, as JSON
   start|pause|resume|stop [reason]
@@ -47,6 +50,8 @@ const Config = z.object({
   /** Between cycles, fast-forward the controller's own checkout; when it moved, exit so the scheduler starts the new code. */
   selfUpdate: z.boolean().optional(),
   limits: z.record(z.string(), z.unknown()).optional(),
+  /** Watchdog thresholds in minutes (defaults in src/executive/watchdog.ts). */
+  watchdog: z.object({ marginMin: z.number().min(0), silentMin: z.number().min(1), heartbeatMin: z.number().min(1) }).partial().optional(),
 }).strict();
 type Config = z.infer<typeof Config>;
 
@@ -118,7 +123,7 @@ async function sleepUntil(ms: number, store: Store, signal: AbortSignal): Promis
 }
 
 async function main(): Promise<number> {
-  const args = parseArgs({ args: process.argv.slice(2), options: { state: { type: "string" }, cycles: { type: "string" }, dashboard: { type: "boolean" }, help: { type: "boolean", short: "h" } }, allowPositionals: true });
+  const args = parseArgs({ args: process.argv.slice(2), options: { state: { type: "string" }, cycles: { type: "string" }, dashboard: { type: "boolean" }, recover: { type: "boolean" }, help: { type: "boolean", short: "h" } }, allowPositionals: true });
   const [command, ...rest] = args.positionals;
   if (args.values.help || !command) {
     process.stdout.write(HELP);
@@ -168,7 +173,15 @@ async function main(): Promise<number> {
       try {
         while (!abort.signal.aborted) {
           store.heartbeat(process.pid, new Date());
-          const outcomes = await controller.run(1);
+          writeLoop(store, { runningSince: new Date().toISOString() });
+          // A thrown error must not end the daemon (it would sit idle until the next scheduled start): log it, back off, go on.
+          let outcomes: Awaited<ReturnType<typeof controller.run>> = [];
+          try {
+            outcomes = await controller.run(1);
+          } catch (error) {
+            out({ at: new Date().toISOString(), crashed: error instanceof Error ? error.message : String(error) });
+            outcomes = [{ kind: "failed", step: "idle", error: error instanceof Error ? error.message : String(error) }];
+          }
           const last = outcomes[outcomes.length - 1];
           out({ at: new Date().toISOString(), outcomes });
           if (config.selfUpdate && store.loadState(new Date()).step === "idle") {
@@ -182,12 +195,37 @@ async function main(): Promise<number> {
           if (last?.kind === "waiting") wait = Math.min(Math.max(60_000, Date.parse(last.until) - Date.now()), 60 * 60_000);
           else if (last?.kind === "failed") wait = Math.max(60_000, controller.backoffMs());
           else if (last?.kind === "stopped" || last?.kind === "paused") wait = 60_000;
+          writeLoop(store, { finishedAt: new Date().toISOString(), ...(last ? { outcome: last.kind } : {}), wakeAt: new Date(Date.now() + wait).toISOString() });
           await sleepUntil(wait, store, abort.signal);
         }
       } finally {
         server?.close();
         release();
       }
+      return 0;
+    }
+    case "watchdog": {
+      const config = loadConfig(store);
+      const limits: Limits = { ...DEFAULT_LIMITS, ...(config.limits as Partial<Limits> | undefined) };
+      const a = assess(store, now, limits, { ...DEFAULT_WATCHDOG, ...config.watchdog });
+      if (!args.values.recover) {
+        out(a);
+        return a.verdict === "healthy" || a.verdict === "held" ? 0 : 1;
+      }
+      const result = await recover(store, a, {
+        now,
+        kill: async (pid) => {
+          try { process.kill(pid, "SIGTERM"); } catch { /* already gone */ }
+          for (let i = 0; i < 20 && pidAlive(pid); i++) await new Promise((r) => setTimeout(r, 500));
+          if (pidAlive(pid)) { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } }
+        },
+        start: async () => {
+          const log = fs.openSync(path.join(store.dir, "daemon.log"), "a");
+          const child = spawn(process.execPath, [path.join(repoRoot, "src", "cli", "executive.ts"), "daemon", "--dashboard", "--state", store.dir], { detached: true, stdio: ["ignore", log, log], windowsHide: true, cwd: repoRoot });
+          child.unref();
+        },
+      });
+      out({ assessment: a, recovery: result });
       return 0;
     }
     case "dashboard": {
