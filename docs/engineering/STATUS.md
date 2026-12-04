@@ -2,15 +2,16 @@
 
 Where IMPEX stands for the three coding agents. Facts only; "verified" means a command someone ran, quoted with its result.
 Keep it to one screen: history goes to `HANDOFF.md`, bugs to `ISSUES.md`, work to `TASKS.md`, decisions to `DECISIONS.md`.
-Last updated 2026-12-03 against `main` a836902 . Update it whenever one of these facts changes.
+Last updated 2026-12-03 against `main` 3a06b53 (team and deploy facts); check numbers below are from a836902. Update it whenever one of these facts changes.
 
 ## Team
 | Agent | Role | Where it runs | Branch |
 |-|-|-|-|
-| Claude Code Cloud | Lead engineer, sole owner of application-code implementation: architecture, features, bug and security fixes, optimization, integrations, ADRs, final technical decisions; evaluates and acts on the others' findings | cloud | `claude/<topic>` |
+| GPT (executive manager) | Sets priorities, issues one directive per cycle, accepts results only with a passing controller check and an independent audit; read-only (ADR-0106, `docs/exec/README.md`) | owner's PC, Codex CLI with the ChatGPT sign-in, `npm run executive` | none (reads only) |
+| Claude Code Cloud | Chief engineer and lead engineer, sole owner of application-code implementation: architecture, features, bug and security fixes, optimization, integrations, ADRs, final technical decisions; evaluates and acts on the others' findings | cloud | `claude/<topic>` |
 | Codex Cloud | Independent verification: code review, security audits, architecture analysis, logic errors, regression and reliability findings, verification of fixes; automatic PR review is on; tests, reproductions and reports only | cloud (Linux, no internet) | `codex/<topic>` |
 | OpenCode Desktop | Independent verification: regression, stress and performance tests, benchmarks, edge cases, functional checks, resource and token analysis; tests, reproductions, benchmarks and reports only | owner's Windows PC, free hosted models | `opencode-qa` (and `opencode-qa/<topic>`) |
-| Owner (Michael) | merges, deploys, spending, live accounts, `.env`, `data/` | | |
+| Owner (Michael) | owns IMPEX; merges, deploys, spending, live accounts, `.env`, `data/`; can stop or redirect everything (`docs/exec/OWNER_RULES.md`) | | |
 
 Structure since 2026-12-03 (owner's Permanent Lead Engineer Directive, `CLAUDE.md`, `AGENTS.md`): one implementation owner,
 two independent verifiers. It replaced the earlier split where Codex was tester and then reliability engineer who fixed bugs.
@@ -26,9 +27,11 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
 - CI: `.github/workflows/check.yml` runs `npm run check` on every PR and push to `main` (ubuntu, Node 24). No Windows job.
 
 ## What runs where (per project notes of 2026-12-03; confirm before relying on it)
-- Server (Oracle, 1 GB RAM, fence on, egress allowlist plus public web): `main` as of 20ca8bc, deployed 2026-12-03 00:03Z.
-  No browser tool (no Chrome). Business OS in dry run: nothing sent, not live.
-- PC: deployed with PR #16; whether #17 is on the PC is not recorded. PR #19 (tests and evidence fix) merged 00:10Z after the server deploy.
+- Server (Oracle, 1 GB RAM, fence on, egress allowlist plus public web) and PC: `main` 02480d1 (PRs through #46) deployed
+  2026-12-03 about 22:25Z on the owner's word (HANDOFF entry of that day). No browser tool on the server (no Chrome). Business OS
+  in dry run: nothing sent, not live. `main` is now 3a06b53 (#48 setup keys, #47 E-34 record): not deployed.
+- Executive controller: a separate checkout on the PC (`impex-executive`, Claude's work in `impex-executive-work`), not part
+  of the deployed app; live cycles are recorded in `docs/exec/reports/`.
 - Deploys are the owner's call and are done with a backup and rollback script; never copy `.env` or `impex.mcp.json` to the server.
 
 ## Merged, not deployed

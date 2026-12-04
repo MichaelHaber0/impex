@@ -11,6 +11,7 @@
     "start": "node src/cli/index.ts",
     "agent": "node src/cli/agent.ts",
     "engineering": "node src/cli/engineering.ts",
+    "executive": "node src/cli/executive.ts",
     "hermes": "node src/cli/hermes.ts",
     "serve": "node src/cli/serve.ts",
     "public": "node --env-file-if-exists=.env.public src/public/index.ts",

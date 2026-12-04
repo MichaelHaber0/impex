@@ -1,0 +1,156 @@
+{
+  "version": 1,
+  "items": [
+    {
+      "id": "T-001",
+      "title": "Executive protocol and controller (docs/exec, src/executive)",
+      "status": "doing",
+      "owner": "claude",
+      "source": "owner",
+      "impact": 5, "urgency": 5, "value": 5, "effort": 4,
+      "needsOwner": false,
+      "dependsOn": [],
+      "acceptance": "npm run check green on the PR; a live GPT -> Claude -> checks -> Codex audit -> GPT cycle recorded in docs/exec/reports",
+      "history": [
+        { "at": "2026-12-03T23:20:00Z", "by": "owner", "to": "todo", "note": "owner's executive protocol messages of 2026-12-03" },
+        { "at": "2026-12-03T23:21:00Z", "by": "claude", "to": "doing", "note": "branch claude/project-thread-nbzv47" }
+      ]
+    },
+    {
+      "id": "T-002",
+      "title": "E-43: model discovery never picks auto routers or nvidia/ trial models on Kilo and OpenRouter",
+      "status": "todo",
+      "owner": "claude",
+      "source": "E-43",
+      "impact": 4, "urgency": 3, "value": 3, "effort": 2,
+      "needsOwner": false,
+      "dependsOn": [],
+      "acceptance": "A pickModels test that fails on main and passes; ISSUES.md E-43 row updated",
+      "history": [{ "at": "2026-12-03T23:50:00Z", "by": "claude", "to": "todo", "note": "open P1 in ISSUES.md" }]
+    },
+    {
+      "id": "T-003",
+      "title": "Live proof pack: 20 everyday jobs on real free models, measured",
+      "status": "todo",
+      "owner": "claude",
+      "source": "claude-proactive",
+      "impact": 5, "urgency": 4, "value": 5, "effort": 4,
+      "needsOwner": false,
+      "dependsOn": [],
+      "acceptance": "An eval script runs 20 everyday jobs on keyless free models with a mock mailbox; pass rate, wrong-done claims and time per job recorded in docs/evals",
+      "history": [{ "at": "2026-12-03T23:50:00Z", "by": "claude", "to": "todo", "note": "vision report: every business capability is tests-only; live proof first" }]
+    },
+    {
+      "id": "T-004",
+      "title": "find-leads playbook finishes within the live harness limit on free models",
+      "status": "todo",
+      "owner": "claude",
+      "source": "docs/evals/playbooks-live-2026-12-03.md",
+      "impact": 3, "urgency": 3, "value": 4, "effort": 3,
+      "needsOwner": false,
+      "dependsOn": [],
+      "acceptance": "npm run eval:playbooks:live find-leads passes in under 6 minutes on two consecutive runs",
+      "history": [{ "at": "2026-12-03T23:50:00Z", "by": "claude", "to": "todo", "note": "live result 7/8, find-leads slow" }]
+    },
+    {
+      "id": "T-005",
+      "title": "E-09: scrub personal identifiers from tracked files",
+      "status": "todo",
+      "owner": "claude",
+      "source": "E-09",
+      "impact": 3, "urgency": 3, "value": 3, "effort": 2,
+      "needsOwner": false,
+      "dependsOn": [],
+      "acceptance": "A pattern search over tracked files finds no personal phone number or email; history rewrite stays the owner's decision",
+      "history": [{ "at": "2026-12-03T23:50:00Z", "by": "claude", "to": "todo", "note": "open P2" }]
+    },
+    {
+      "id": "T-006",
+      "title": "Measure owner involvement automatically (owner messages, decisions, interruptions per day)",
+      "status": "todo",
+      "owner": "claude",
+      "source": "owner",
+      "impact": 3, "urgency": 2, "value": 4, "effort": 2,
+      "needsOwner": false,
+      "dependsOn": ["T-001"],
+      "acceptance": "npm run executive -- bench prints owner messages, owner decisions and interruptions per day from recorded data, with sources",
+      "history": [{ "at": "2026-12-03T23:50:00Z", "by": "claude", "to": "todo", "note": "benchmark section 18; owner messages are not yet counted automatically" }]
+    },
+    {
+      "id": "T-007",
+      "title": "Deploy main a6e2ac1 (PR 48) to PC and server",
+      "status": "todo",
+      "owner": "owner",
+      "source": "STATUS",
+      "impact": 2, "urgency": 2, "value": 2, "effort": 1,
+      "needsOwner": true,
+      "dependsOn": [],
+      "acceptance": "Owner says deploy; PC and server report the commit; health 200",
+      "history": [{ "at": "2026-12-03T23:50:00Z", "by": "claude", "to": "todo", "note": "main moved past the 02480d1 deploy of 22:25Z" }]
+    },
+    {
+      "id": "T-008",
+      "title": "Decide whether customer data may go to Gemini's free tier (its terms allow human review and training)",
+      "status": "todo",
+      "owner": "owner",
+      "source": "vision report 2026-12-03",
+      "impact": 4, "urgency": 3, "value": 3, "effort": 1,
+      "needsOwner": true,
+      "dependsOn": [],
+      "acceptance": "Owner's decision recorded in DECISIONS.md and enforced in routing",
+      "history": [{ "at": "2026-12-03T23:50:00Z", "by": "claude", "to": "todo", "note": "Gemini carried 52% of calls 26 Nov to 2 Dec" }]
+    },
+    {
+      "id": "T-009",
+      "title": "Confirm no purchased Codex credits and no auto top-up on the ChatGPT account",
+      "status": "todo",
+      "owner": "owner",
+      "source": "executive controller",
+      "impact": 4, "urgency": 4, "value": 3, "effort": 1,
+      "needsOwner": true,
+      "dependsOn": [],
+      "acceptance": "Owner confirms on chatgpt.com/codex/settings/usage that the credit balance is 0 and nothing reloads automatically",
+      "history": [{ "at": "2026-12-03T23:50:00Z", "by": "claude", "to": "todo", "note": "Codex pricing: Plus/Pro may buy credits that are used after plan limits; the controller cannot see the balance" }]
+    },
+    {
+      "id": "T-010",
+      "title": "Saunders go-live, template approval and consent",
+      "status": "blocked",
+      "owner": "owner",
+      "source": "owner",
+      "impact": 4, "urgency": 2, "value": 5, "effort": 1,
+      "needsOwner": true,
+      "dependsOn": [],
+      "acceptance": "Owner approves templates and go-live in his own words; until then dry run only",
+      "blockedOn": "owner: stays a dry run until Michael says otherwise",
+      "history": [
+        { "at": "2026-12-03T23:50:00Z", "by": "claude", "to": "todo", "note": "dry run, nothing sent" },
+        { "at": "2026-12-03T23:50:00Z", "by": "owner", "to": "blocked", "note": "owner 2026-12-02 22:14Z: not live" }
+      ]
+    },
+    {
+      "id": "T-011",
+      "title": "OpenCode Q2: prove each safety invariant is guarded by a failing test when broken",
+      "status": "todo",
+      "owner": "opencode",
+      "source": "TASKS.md Q2",
+      "impact": 4, "urgency": 2, "value": 4, "effort": 3,
+      "needsOwner": false,
+      "dependsOn": [],
+      "acceptance": "Table rule -> test that failed when the rule was broken, in docs/audit; a new test for each unguarded rule",
+      "history": [{ "at": "2026-12-03T23:50:00Z", "by": "claude", "to": "todo", "note": "from the OpenCode verification backlog" }]
+    },
+    {
+      "id": "T-012",
+      "title": "Codex: verify the merged fixes E-23, E-24 and E-26 to E-33 on main",
+      "status": "todo",
+      "owner": "codex",
+      "source": "TASKS.md Codex queue",
+      "impact": 3, "urgency": 2, "value": 3, "effort": 2,
+      "needsOwner": false,
+      "dependsOn": [],
+      "acceptance": "Each row's acceptance command and output recorded; rows move to verified or reopen",
+      "history": [{ "at": "2026-12-03T23:50:00Z", "by": "claude", "to": "todo", "note": "fixed, not independently verified" }]
+    }
+  ]
+}
