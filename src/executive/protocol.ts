@@ -113,6 +113,18 @@ export const AuditResultSchema = z.object({
 }).strict();
 export type AuditResult = z.infer<typeof AuditResultSchema>;
 
+/** GPT's read-only research on an upcoming task, done while Claude builds something else (sidecar). */
+export const InvestigationResultSchema = z.object({
+  summary: text(2000).describe("What the task really involves in this codebase, in a few sentences"),
+  files: list(20, 300).describe("Files and functions that matter, with why"),
+  approach: text(3000).describe("The approach you recommend, step by step"),
+  risks: list(10, 600),
+  tests: list(10, 600).describe("Tests that should fail before the fix and pass after"),
+  effort: z.number().int().min(1).max(5),
+  owner_only: z.boolean().describe("true if any part needs Michael (merge, deploy, money, credentials, live sends)"),
+}).strict();
+export type InvestigationResult = z.infer<typeof InvestigationResultSchema>;
+
 // Keywords some structured-output implementations refuse in strict mode. The controller still enforces every one of
 // them locally with zod after the answer arrives, so dropping them from what the model sees loses nothing.
 const UNSUPPORTED = new Set(["$schema", "minLength", "maxLength", "minItems", "maxItems", "minimum", "maximum", "pattern", "format"]);

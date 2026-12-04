@@ -211,6 +211,18 @@ export class Store {
   }
 
   /** Scratch files for one model call (schema, last message); kept for the audit trail. */
+  /** A small JSON file of the store (sidecar notes, plan usage); `fallback` when missing or unreadable. */
+  readJson<T>(name: string, fallback: T): T {
+    try {
+      return JSON.parse(fs.readFileSync(this.file(name), "utf8")) as T;
+    } catch {
+      return fallback;
+    }
+  }
+  writeJson(name: string, value: unknown): void {
+    writeAtomic(this.file(name), `${JSON.stringify(value, null, 2)}\n`);
+  }
+
   scratch(name: string): string {
     const dir = this.file("calls");
     fs.mkdirSync(dir, { recursive: true });

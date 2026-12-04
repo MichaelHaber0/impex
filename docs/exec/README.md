@@ -33,6 +33,13 @@ Application code stays Claude's (`AGENTS.md`); GPT decides what is built and whe
    objective. An acceptance is pushed as tag `exec-accepted/t-nnn` on the exact audited commit. Merging stays Michael's.
 A failing check runs once more; a pass the second time counts, and GPT is told the first run failed.
 
+**Beside the cycle (`src/executive/sidecar.ts`)**: while Claude implements or the checks run, GPT and Codex would sit idle.
+The sidecar uses that time, read-only, in the controller's own checkout: GPT researches the next three queued tasks
+(`INVESTIGATION_RESULT`: files, approach, risks, tests; carried into Claude's prompt for that task and into GPT's next
+report) and a fresh Codex session reviews each new commit on main (`AUDIT_RESULT`; P0-P2 findings go to GPT in the next
+report to become tasks). It never edits, pushes or touches the cycle's state, never researches owner-only work, and stops
+with the controller.
+
 Every step is checkpointed in `data/executive/` (state, queue, append-only `messages.jsonl`, end-of-cycle checkpoints), so a
 crash, reboot or shutdown resumes at the same step. Messages follow `src/executive/protocol.ts` (14 types, ids, task and
 parent ids, priority, objective, findings, evidence, actions, risks, acceptance, status).
@@ -41,7 +48,12 @@ parent ids, priority, objective, findings, evidence, actions, risks, acceptance,
 - **Money**: children get an allow-listed environment (no `OPENAI_API_KEY`, `CODEX_API_KEY`, `ANTHROPIC_API_KEY`, tokens
   or IMPEX settings), so a subscription sign-in can never become API billing. `probe` refuses a Codex API-key sign-in.
   Purchased Codex credits are the one path the controller cannot see: Michael confirms there are none (queue `T-009`).
-- **Usage**: daily call caps per agent (GPT 24, Claude 12, Codex 12), a provider that reports a limit rests until its reset
+- **Usage**: GPT and Codex are paced by the ChatGPT plan's own windows (owner, 2026-12-04: use the 5-hour window every
+  time): `src/executive/usage.ts` reads only the `rate_limits` reading (5-hour and weekly percent, reset times) that the
+  Codex CLI writes into its session log after each turn; GPT, Codex and the sidecar work while the window has room and rest
+  exactly until it resets, leaving `reservePercent` (5) for Michael. Daily caps are runaway guards only (GPT 96, Claude 24,
+  Codex 96, sidecar 60). Turn pacing or the sidecar off with `planPacing: false` / `sidecar: false` in `config.json`.
+  A provider that reports a limit rests until its reset
   (`USAGE_LIMIT_REACHED`; Claude's "You've hit your 5-hour limit · resets 10pm (America/New_York)" is read with its time
   zone); a rest is not an attempt.
 - **Loops**: 2 tries for a malformed answer, 3 attempts per task, 3 failures in a row or 3 identical errors pause the

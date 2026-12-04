@@ -23,8 +23,10 @@ import type { AuditResult, EngineeringResult, ExecutiveDecision, Message, Party 
 import { addItem, moveItem, queueBench } from "./queue.ts";
 import type { Item, Queue } from "./queue.ts";
 import { SELF_NOTE, pickSelfDirected } from "./selfdirect.ts";
+import { planNote, planPace, researchText, sideReport } from "./sidecar.ts";
 import { bumpUsage, usageToday } from "./store.ts";
 import type { State, Store, Verification } from "./store.ts";
+import type { PlanUsage } from "./usage.ts";
 
 export interface Limits {
   maxCyclesPerRun: number;
@@ -37,6 +39,8 @@ export interface Limits {
   selfPauseMin: number;
   /** When GPT cannot direct, the controller picks Claude's next task itself, at most this many times a UTC day (0 = never). */
   selfDirectPerDay: number;
+  /** Read-only GPT research and Codex reviews while Claude builds, per UTC day at most (the plan window is the pace). */
+  sidecarPerDay: number;
   timeoutMs: { gpt: number; claude: number; codex: number; opencode: number };
   /** How much of the diff the auditor is given (characters). */
   auditDiffChars: number;
@@ -44,14 +48,16 @@ export interface Limits {
 
 export const DEFAULT_LIMITS: Limits = {
   maxCyclesPerRun: 3,
-  // Small on purpose: plan allowances are shared with Michael's own use of ChatGPT, Codex and Claude.
-  perDay: { gpt: 24, claude: 12, codex: 12, opencode: 12 },
+  // Runaway guards only (owner, 2026-12-04: use the plans fully). GPT and Codex are paced by the ChatGPT plan's real
+  // 5-hour and weekly windows when a reading exists (`planUsage`), with a reserve left for Michael; Claude by its own limit.
+  perDay: { gpt: 96, claude: 24, codex: 96, opencode: 12 },
   maxConsecutiveFailures: 3,
   maxRepeatedErrors: 3,
   maxAttemptsPerTask: 3,
   maxChallengesPerTask: 2,
   selfPauseMin: 120,
   selfDirectPerDay: 6,
+  sidecarPerDay: 60,
   timeoutMs: { gpt: 15 * 60_000, claude: 90 * 60_000, codex: 20 * 60_000, opencode: 15 * 60_000 },
   auditDiffChars: 60_000,
 };
@@ -80,6 +86,13 @@ export interface ControllerDeps {
   stopPollMs?: number;
   /** Push a verified task's `claude/exec-t-nnn` branch to origin (never anything else, never forced). Off unless set. */
   pushBranches?: boolean;
+  /**
+   * The ChatGPT plan's own usage reading (5-hour and weekly windows, `usage.ts`). When given, GPT and Codex are paced by
+   * it: asked while the window has room, rested exactly until its reset when it does not.
+   */
+  planUsage?: (now: Date) => PlanUsage | undefined;
+  /** Percent of each plan window left for Michael's own use (default 5). */
+  reservePercent?: number;
 }
 
 export type CycleOutcome =
@@ -342,7 +355,7 @@ export class ExecutiveController {
     const directive = this.directiveFor(item);
     const challenges = item.history.filter((h) => h.note.startsWith("challenged")).length;
     const mergeNote = await this.prepareBranch(item);
-    const prompt = [this.engineerPrompt(item, directive, challenges), mergeNote].filter(Boolean).join("\n\n");
+    const prompt = [this.engineerPrompt(item, directive, challenges), researchText(store, item), mergeNote].filter(Boolean).join("\n\n");
     const session = state.sessions.engineer[item.id];
     const asked = await this.askValid(state, "claude", this.d.engineer, prompt, EngineeringResultSchema, this.d.workdir, session);
     if (!asked.ok) {
@@ -510,6 +523,10 @@ export class ExecutiveController {
     const rest = state.rests[who];
     if (rest && Date.parse(rest.until) > now.getTime()) return { kind: "waiting", who, until: rest.until, reason: rest.reason };
     if (rest) delete state.rests[who];
+    if ((who === "gpt" || who === "codex") && this.d.planUsage) {
+      const p = planPace(this.d.store, now, this.d.planUsage, this.d.reservePercent);
+      if (!p.allow && p.until) return { kind: "waiting", who, until: p.until, reason: p.reason };
+    }
     const limit = this.d.limits.perDay[who as keyof Limits["perDay"]];
     if (limit !== undefined && usageToday(state, who, now) >= limit) {
       const tomorrow = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)).toISOString();
@@ -670,8 +687,9 @@ export class ExecutiveController {
       ["Failed tests", (last.verification ?? []).filter((v) => !v.ok).map((v) => `${v.check}:\n${v.tail.slice(-1200)}`).join("\n") || "none"],
       ["Independent audit", last.audit ? JSON.stringify(last.audit).slice(0, 6000) : "none"],
       ["Task queue", `${JSON.stringify(bench)}\n${open.map((i) => `${i.id} [${i.status}] ${i.owner}: ${i.title}${i.blockedOn ? ` (blocked: ${i.blockedOn})` : ""}`).join("\n")}`],
+      ["Research and independent reviews", sideReport(store, queue.items.filter((i) => i.status === "todo" && i.owner === "claude").map((i) => i.id))],
       ["Recent executive decisions", state.decisions.slice(-8).map((d) => `${d.at.slice(0, 16)} ${d.text}`).join("\n") || "none"],
-      ["Resource consumption", `calls today: ${(["gpt", "claude", "codex", "opencode"] as const).map((p) => `${p} ${usageToday(state, p, now())}/${this.d.limits.perDay[p]}`).join(", ")}; resting: ${Object.entries(state.rests).map(([k, v]) => `${k} until ${v.until}`).join(", ") || "none"}`],
+      ["Resource consumption", `calls today: ${(["gpt", "claude", "codex", "opencode"] as const).map((p) => `${p} ${usageToday(state, p, now())}/${this.d.limits.perDay[p]}`).join(", ")}; resting: ${Object.entries(state.rests).map(([k, v]) => `${k} until ${v.until}`).join(", ") || "none"}; ChatGPT plan: ${planNote(store).pace?.reason ?? "no reading"}`],
       ["Actual costs", "$0.00: every agent runs on a subscription sign-in or a free model; API keys are removed from every child process"],
     ];
     return makeMessage({

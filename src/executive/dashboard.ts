@@ -8,6 +8,7 @@ import path from "node:path";
 import { z } from "zod";
 import { makeMessage } from "./protocol.ts";
 import { addItem, moveItem, nextFor, queueBench, score } from "./queue.ts";
+import { planNote, sideNotes } from "./sidecar.ts";
 import { pidAlive, usageToday } from "./store.ts";
 import type { Store } from "./store.ts";
 
@@ -23,7 +24,7 @@ export function statusOf(store: Store, now: Date) {
   const control = store.control();
   const lock = store.lockInfo();
   const messages = store.messages(60);
-  const lastOf = (type: string) => [...messages].reverse().find((m) => m.type === type);
+  const lastOf = (type: string, task = false) => [...messages].reverse().find((m) => m.type === type && (!task || m.taskId));
   const directive = lastOf("EXECUTIVE_DIRECTIVE");
   const current = queue.items.find((i) => i.id === state.taskId);
   return {
@@ -34,7 +35,7 @@ export function statusOf(store: Store, now: Date) {
     step: state.step,
     gpt: directive ? { at: directive.at, decision: directive.context, objective: directive.objective } : null,
     claude: current ? { id: current.id, title: current.title, status: current.status } : null,
-    codex: lastOf("AUDIT_RESULT") ? { at: lastOf("AUDIT_RESULT")!.at, status: lastOf("AUDIT_RESULT")!.status, summary: lastOf("AUDIT_RESULT")!.context.slice(0, 400) } : null,
+    codex: lastOf("AUDIT_RESULT", true) ? { at: lastOf("AUDIT_RESULT", true)!.at, status: lastOf("AUDIT_RESULT", true)!.status, summary: lastOf("AUDIT_RESULT", true)!.context.slice(0, 400) } : null,
     queue: queueBench(queue),
     upcoming: queue.items.filter((i) => i.status === "todo").sort((a, b) => score(b) - score(a)).slice(0, 8).map((i) => ({ id: i.id, owner: i.owner, title: i.title })),
     next: nextFor(queue, "claude")?.id ?? null,
@@ -45,6 +46,16 @@ export function statusOf(store: Store, now: Date) {
     tests: state.pending.verification ?? [],
     usage: Object.fromEntries((["gpt", "claude", "codex", "opencode"] as const).map((p) => [p, usageToday(state, p, now)])),
     rests: state.rests,
+    // The ChatGPT plan's own windows as last read (GPT and Codex are paced by them) and what the sidecar did with them.
+    plan: planNote(store),
+    sidecar: (() => {
+      const f = sideNotes(store);
+      return {
+        callsToday: f.calls[now.toISOString().slice(0, 10)] ?? 0,
+        research: Object.entries(f.research).slice(-5).map(([id, r]) => ({ id, at: r.at, summary: r.result.summary.slice(0, 200) })),
+        reviews: f.reviews.slice(-5).map((r) => ({ at: r.at, sha: r.sha.slice(0, 7), subject: r.subject, verdict: r.result.verdict, findings: r.result.findings.length })),
+      };
+    })(),
     costUsd: 0,
     decisions: state.decisions.slice(-10),
     checkpoints: store.checkpoints().slice(-10),
@@ -123,6 +134,8 @@ card("Waiting for GPT's review",s.review.map(i=>i.id+" "+i.title+"\\n  "+i.evide
 card("Recently done",s.recentDone.map(i=>i.id+" "+i.title+"\\n  "+i.evidence).join("\\n")||"none")+card("Problems",s.problems.map(i=>i.id+" "+i.title+": "+i.blockedOn).join("\\n")||"none")+
 card("Tests (last task)",s.tests.map(v=>v.check+": "+(v.ok?"pass":"FAIL")+" exit "+v.exitCode+(v.counts?" "+JSON.stringify(v.counts):"")).join("\\n")||"none")+
 card("Providers",Object.entries(s.usage).map(([k,v])=>k+": "+v+" calls today"+(s.rests[k]?" · resting until "+s.rests[k].until:"")).join("\\n"))+
+card("ChatGPT plan (paces GPT and Codex)",s.plan&&s.plan.usage?["5-hour window: "+(s.plan.usage.primary?s.plan.usage.primary.usedPercent+"% used, resets "+s.plan.usage.primary.resetsAt:"no reading"),"weekly: "+(s.plan.usage.secondary?s.plan.usage.secondary.usedPercent+"% used, resets "+s.plan.usage.secondary.resetsAt:"no reading"),"read "+s.plan.usage.at+" ("+(s.plan.usage.plan||"plan ?")+")",(s.plan.pace&&s.plan.pace.allow?"working: ":"resting: ")+(s.plan.pace?s.plan.pace.reason:"")].join("\n"):"no reading yet")+
+card("Beside Claude (GPT research, Codex reviews of main)",s.sidecar.callsToday+" calls today\n"+s.sidecar.research.map(r=>r.at.slice(0,16)+" research "+r.id+": "+r.summary).join("\n")+"\n"+s.sidecar.reviews.map(r=>r.at.slice(0,16)+" review "+r.sha+" "+r.verdict+" ("+r.findings+" findings) "+r.subject).join("\n"))+
 card("Decisions",s.decisions.map(d=>d.at.slice(0,16)+" "+d.text).join("\\n")||"none")+card("Checkpoints",s.checkpoints.join("\\n")||"none")}
 load();setInterval(load,15000);</script></body></html>`;
 

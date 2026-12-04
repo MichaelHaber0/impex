@@ -17,6 +17,8 @@ import type { ExecutiveDecision } from "../../src/executive/protocol.ts";
 import type { Queue } from "../../src/executive/queue.ts";
 import { addItem, loadQueue, moveItem, nextFor, queueProblems } from "../../src/executive/queue.ts";
 import { Store } from "../../src/executive/store.ts";
+import { Sidecar, researchText, sideReport } from "../../src/executive/sidecar.ts";
+import { lastPlanUsage, pace, readPlanUsage } from "../../src/executive/usage.ts";
 import { SWEEPS, pickSelfDirected, selfDirectedToday } from "../../src/executive/selfdirect.ts";
 import { assess, readLoop, recover, writeLoop } from "../../src/executive/watchdog.ts";
 import { openIssueRows } from "../../src/executive/documents.ts";
@@ -809,4 +811,127 @@ test("watchdog recovery is bounded: after the restart limit it stops, tells the 
   assert.equal(starts, 2);
   assert.equal(w.store.messages().filter((m) => /stopped restarting/.test(m.objective)).length, 1);
   assert.equal(readLoop(w.store), undefined);
+});
+
+// ---------------------------------------------------------------- ChatGPT plan pacing and the sidecar (owner, 2026-12-04)
+
+function tokenCount(at: string, primary: number, secondary: number, resetsPrimary: number, resetsSecondary: number): string {
+  return JSON.stringify({ timestamp: at, type: "event_msg", payload: { type: "token_count", info: null, rate_limits: {
+    limit_id: "codex", primary: { used_percent: primary, window_minutes: 300, resets_at: resetsPrimary }, secondary: { used_percent: secondary, window_minutes: 10080, resets_at: resetsSecondary },
+    credits: { has_credits: false, unlimited: false, balance: "0" }, plan_type: "plus", rate_limit_reached_type: null } } });
+}
+
+test("the ChatGPT plan's 5-hour and weekly windows are read from the Codex CLI's own session log, nothing else", () => {
+  const t = (iso: string) => Date.parse(iso) / 1000;
+  const log = ['{"timestamp":"2026-12-04T03:00:00Z","type":"response_item","payload":{"type":"message","content":"secret prompt text"}}',
+    tokenCount("2026-12-04T03:10:00Z", 20, 5, t("2026-12-04T07:00:00Z"), t("2026-12-10T12:00:00Z")),
+    tokenCount("2026-12-04T03:20:00Z", 37, 10, t("2026-12-04T07:00:00Z"), t("2026-12-10T12:00:00Z")), '{"partial'].join("\n");
+  const u = lastPlanUsage(log)!;
+  assert.deepEqual(u, { at: "2026-12-04T03:20:00.000Z", plan: "plus", primary: { usedPercent: 37, windowMin: 300, resetsAt: "2026-12-04T07:00:00.000Z" }, secondary: { usedPercent: 10, windowMin: 10080, resetsAt: "2026-12-10T12:00:00.000Z" } });
+  assert.ok(!JSON.stringify(u).includes("secret"));
+  assert.equal(lastPlanUsage("no readings here"), undefined);
+  // In a CODEX_HOME tree: the newest reading of the newest logs wins.
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "codex-home-"));
+  const now = new Date();
+  const dir = path.join(home, "sessions", String(now.getFullYear()), String(now.getMonth() + 1).padStart(2, "0"), String(now.getDate()).padStart(2, "0"));
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "rollout-a.jsonl"), tokenCount("2026-12-04T03:00:00Z", 10, 1, t("2026-12-04T07:00:00Z"), t("2026-12-10T12:00:00Z")));
+  fs.writeFileSync(path.join(dir, "rollout-b.jsonl"), tokenCount("2026-12-04T03:30:00Z", 60, 12, t("2026-12-04T07:00:00Z"), t("2026-12-10T12:00:00Z")));
+  assert.equal(readPlanUsage(now, home)?.primary?.usedPercent, 60);
+  assert.equal(readPlanUsage(now, path.join(home, "missing")), undefined);
+});
+
+test("pace: work while the window has room, rest exactly until its reset, keep a reserve, and start over after a reset", () => {
+  const now = new Date("2026-12-04T04:00:00Z");
+  const usage = (p: number, w = 10) => ({ at: "2026-12-04T03:59:00Z", primary: { usedPercent: p, windowMin: 300, resetsAt: "2026-12-04T07:00:00.000Z" }, secondary: { usedPercent: w, windowMin: 10080, resetsAt: "2026-12-10T12:00:00.000Z" } });
+  assert.deepEqual(pace(usage(37), now).allow, true);
+  assert.equal(pace(usage(37), now).roomPercent, 58);
+  assert.deepEqual([pace(usage(96), now).allow, pace(usage(96), now).until], [false, "2026-12-04T07:00:00.000Z"]);
+  assert.equal(pace(usage(96), now, 0).allow, true, "no reserve: up to the limit");
+  assert.deepEqual([pace(usage(10, 99), now).allow, pace(usage(10, 99), now).until], [false, "2026-12-10T12:00:00.000Z"], "the weekly window rests too");
+  assert.equal(pace(usage(100), new Date("2026-12-04T07:01:00Z")).allow, true, "a passed reset starts the window over");
+  assert.equal(pace(undefined, now).allow, true);
+});
+
+test("the controller rests GPT and Codex on the plan's window: no call until the reset, then it goes on", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "exec-plan-"));
+  const store = new Store(path.join(dir, "state"));
+  const gpt = new Scripted("gpt", [decision()]);
+  let used = 97;
+  let clock = Date.parse("2026-12-04T04:00:00Z");
+  const c = new ExecutiveController({
+    store, executive: gpt, engineer: new Scripted("claude", []), auditor: new Scripted("codex", []), run: fakeRun([]), checks: {}, repo: dir, workdir: dir,
+    mandate: "m", limits: { ...DEFAULT_LIMITS, selfDirectPerDay: 0 }, now: () => new Date(clock), // self-direction tested elsewhere
+    planUsage: () => ({ at: "2026-12-04T03:59:00Z", primary: { usedPercent: used, windowMin: 300, resetsAt: "2026-12-04T07:00:00.000Z" } }),
+  });
+  await c.step(); // idle -> decide
+  const out = await c.step();
+  assert.deepEqual([out.kind, out.kind === "waiting" ? out.until : ""], ["waiting", "2026-12-04T07:00:00.000Z"]);
+  assert.equal(gpt.calls.length, 0);
+  assert.match(JSON.stringify(statusOf(store, new Date(clock)).plan), /"usedPercent":97/);
+  clock = Date.parse("2026-12-04T07:00:30Z");
+  used = 0;
+  assert.equal((await c.step()).kind, "progress");
+  assert.equal(gpt.calls.length, 1);
+});
+
+test("the sidecar: while Claude builds, GPT researches the next task and Codex reviews each new commit on main", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "exec-side-"));
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid" } }).trim();
+  const origin = path.join(dir, "origin.git");
+  const work = path.join(dir, "work");
+  git(dir, "init", "--quiet", "--bare", "-b", "main", origin);
+  git(dir, "clone", "--quiet", origin, work);
+  for (const n of ["one", "two"]) {
+    fs.writeFileSync(path.join(work, `${n}.txt`), n);
+    git(work, "add", ".");
+    git(work, "commit", "--quiet", "-m", n);
+  }
+  git(work, "push", "--quiet", "origin", "HEAD:main");
+  const repo = path.join(dir, "controller");
+  git(dir, "clone", "--quiet", origin, repo);
+  const store = new Store(path.join(dir, "state"));
+  // Main cycle: T-001 is being implemented; T-002 is next in the queue.
+  let q = addItem(store.loadQueue(), { title: "Current task", owner: "claude", source: "D:x", impact: 3, urgency: 3, value: 3, effort: 2, needsOwner: false, dependsOn: [], acceptance: "tests pass" }, "gpt", "2026-12-04T00:00:00Z").queue;
+  q = addItem(q, { title: "Next: retry the vault sealer", owner: "claude", source: "D:y", impact: 4, urgency: 3, value: 3, effort: 2, needsOwner: false, dependsOn: [], acceptance: "sealer test passes 20 runs" }, "gpt", "2026-12-04T00:00:00Z").queue;
+  q = addItem(q, { title: "Merge PR 50 to main", owner: "claude", source: "D:z", impact: 5, urgency: 5, value: 5, effort: 1, needsOwner: false, dependsOn: [], acceptance: "merged" }, "gpt", "2026-12-04T00:00:00Z").queue;
+  store.saveQueue(q);
+  const state = store.loadState(new Date(T0));
+  store.saveState({ ...state, step: "decide", taskId: "T-001" }, new Date(T0));
+  const research = { summary: "The sealer test races the vault lock", files: ["src/vault/seal.ts: seal()"], approach: "inject the lock", risks: ["Windows only"], tests: ["seal twice in parallel"], effort: 2, owner_only: false };
+  const review = { verdict: "fail", summary: "one real bug", findings: [{ severity: "P1", file: "one.txt", line: 1, problem: "wrong", evidence: "read it" }] };
+  const gpt = new Scripted("gpt", [research]);
+  const codex = new Scripted("codex", [review, audit]);
+  const side = new Sidecar({ store, executive: gpt, auditor: codex, run: spawnRunner, repo, now: () => new Date(T0), perDay: 10, timeoutMs: 1000, diffChars: 10_000, planUsage: () => undefined });
+  assert.equal((await side.step()).kind, "idle", "nothing beside GPT's own decision");
+  store.saveState({ ...store.loadState(new Date(T0)), step: "implement" }, new Date(T0));
+  const r1 = await side.step();
+  assert.deepEqual([r1.kind, r1.kind === "research" && r1.taskId, r1.kind === "research" && r1.ok], ["research", "T-002", true]);
+  assert.equal(gpt.calls[0]!.cwd, repo, "research reads the controller's own checkout");
+  assert.equal(gpt.calls[0]!.sessionId, undefined, "never the executive's decision thread");
+  assert.ok(store.messages().some((m) => m.type === "INVESTIGATION_RESULT" && m.taskId === "T-002"));
+  // The research reaches Claude's prompt for that task and GPT's next report.
+  assert.match(researchText(store, store.loadQueue().items.find((i) => i.id === "T-002")!), /races the vault lock[\s\S]*Approach: inject the lock/);
+  assert.match(sideReport(store, ["T-002"]), /T-002: The sealer test races/);
+  // Owner-only work is never researched; next come reviews of main, oldest new commit first.
+  const r2 = await side.step();
+  assert.deepEqual([r2.kind, r2.kind === "review" && r2.ok], ["review", true]);
+  assert.match(codex.calls[0]!.prompt, /Commit [0-9a-f]{7}: two/);
+  assert.match(sideReport(store, []), /P1 one\.txt:1 wrong/);
+  assert.equal((await side.step()).kind, "idle", "nothing new on main");
+  fs.writeFileSync(path.join(work, "three.txt"), "3");
+  git(work, "add", ".");
+  git(work, "commit", "--quiet", "-m", "three");
+  git(work, "push", "--quiet", "origin", "HEAD:main");
+  const r3 = await side.step();
+  assert.equal(r3.kind, "review");
+  assert.match(codex.calls[1]!.prompt, /Commit [0-9a-f]{7}: three/);
+  // The plan's window and the daily cap stop it.
+  const full = new Sidecar({ store, executive: gpt, auditor: codex, run: spawnRunner, repo, now: () => new Date(T0), perDay: 10, timeoutMs: 1000, diffChars: 10_000,
+    planUsage: () => ({ at: "2026-12-04T00:00:00Z", primary: { usedPercent: 99, windowMin: 300, resetsAt: "2026-12-04T03:00:00.000Z" } }) });
+  const rested = await full.step();
+  assert.deepEqual([rested.kind, rested.kind === "idle" && rested.until], ["idle", "2026-12-04T03:00:00.000Z"]);
+  const capped = new Sidecar({ store, executive: gpt, auditor: codex, run: spawnRunner, repo, now: () => new Date(T0), perDay: 3, timeoutMs: 1000, diffChars: 10_000, planUsage: () => undefined });
+  assert.match((await capped.step()).kind === "idle" ? "idle" : "busy", /idle/);
+  assert.equal(statusOf(store, new Date(T0)).sidecar.callsToday, 3);
 });
