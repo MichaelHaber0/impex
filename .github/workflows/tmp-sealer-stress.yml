@@ -3,8 +3,7 @@ name: tmp-sealer-stress
 on:
   push:
     branches: [claude/project-thread-h4fyem]
-    paths: ["tmp-stress/**", ".github/workflows/tmp-sealer-stress.yml"]
-permissions:
+    permissions:
   contents: read
 jobs:
   stress:
@@ -17,3 +16,4 @@ jobs:
         with:
           node-version: "24"
       - run: node tmp-stress/run.ts
+      - run: node --import ./test/temp-sandbox.ts --test test/unit/vault-sync.test.ts test/unit/vault-sync.test.ts
