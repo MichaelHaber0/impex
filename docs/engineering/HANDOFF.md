@@ -16,7 +16,7 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
-## 2026-12-04: E-09 personal contact details out of the files (Claude Code, branch claude/project-thread-bsposn, PR pending)
+## 2026-12-04: E-09 personal contact details out of the files (Claude Code, branch claude/project-thread-bsposn, PR #53)
 - Changed: `docs/engineering-notes.md`, `docs/impex-status.md`, `docs/business-plan.md`, eight test files (owner and business mailbox
   addresses became `@example.test` / `@saunders.example`), new `test/unit/no-personal-contacts.test.ts`, ISSUES/TASKS.
 - Verified: the new test fails on the tree before the scrub and passes after; `npm run check` result is in the PR text.
