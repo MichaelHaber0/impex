@@ -11,7 +11,7 @@ Assignment is by `AGENTS.md` roles (owner's directive of 2026-12-03): Claude Cod
 |-|-|-|-|
 | Executive controller: GPT directs, Claude builds, Codex audits (ADR-0106) | Claude | done (code), deployed | PRs #49 and #51 merged and deployed 2026-12-04 (main 3721275); the executive's own backlog is `docs/exec/queue.json` (seed) and `data/executive/queue.json` (live) |
 | Executive: use the whole ChatGPT window, plan with Fable 5.2 | Claude | review | draft PR #52 (`claude/project-thread-nbzv47`) |
-| E-43 Kilo and OpenRouter concrete free models only | Claude (via executive, `claude/exec-t-013`) | review | draft PR #50; not merged, needs the owner's word |
+| E-43 Kilo and OpenRouter concrete free models only | Claude (via executive, `claude/exec-t-013`) | done (merged, not deployed) | PR #50 merged 2026-12-04 |
 | E-09 scrub personal contact details from files | Claude | review | draft PR #53 with a guard test; history scrub is the owner's call |
 | Fenced egress proxy and Chrome without keys (E-01, E-02) | Claude | done (code) | PR #20 merged; owner deploys the server units |
 | Standing go-aheads for business playbooks (ADR-0105) | Claude | done (code) | PR #21 merged, not deployed; Codex's six findings are ISSUES E-23, E-24, awaiting verification |
@@ -21,6 +21,7 @@ Assignment is by `AGENTS.md` roles (owner's directive of 2026-12-03): Claude Cod
 | Fix OpenCode's audit findings E-26 to E-34 (PR #29 repros) | Claude | done (code) | PR #37 merged, not deployed; details in `ISSUES.md` |
 | Goals durability, onboarding, security follow-ups | Claude (separate threads) | doing | no PR yet on 2026-12-03 |
 | Live-test the business playbooks on real free models; fix E-37 to E-43 | Claude | review | branch `claude/project-thread-797vgo`; `npm run eval:playbooks:live`; E-44 (wait default) open |
+| E-43: close the remaining trial-model routing paths on Kilo and OpenRouter (executive task T-013) | Claude | done (PR #50 merged 2026-12-04, not deployed) | branch `claude/exec-t-013`; `test/unit/trial-routing.test.ts` 0 of 8 before, 8 of 8 after; next: the owner's word to push, draft PR, Codex audit |
 | Fix E-12 (sign-up email allowance, code queue and slot, hash queue), E-05 (real refusal fixtures), E-06 (Windows CI) | Claude | review | branch `claude/project-thread-shpb45`; Q1 and Q8 stay open for OpenCode's own Windows run and captured bodies |
 
 ## OpenCode verification backlog (priority order, each from a checked weakness)

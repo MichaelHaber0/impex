@@ -2,7 +2,7 @@
 
 Where IMPEX stands for the three coding agents. Facts only; "verified" means a command someone ran, quoted with its result.
 Keep it to one screen: history goes to `HANDOFF.md`, bugs to `ISSUES.md`, work to `TASKS.md`, decisions to `DECISIONS.md`.
-Last updated 2026-12-04 against `main` 3721275 (executive controller merged and deployed); check numbers below are from a836902 and not re-run for this docs-only update. Update it whenever one of these facts changes.
+Last updated 2026-12-04 against `main` f8bef96 (docs-only refresh; check numbers below are from a836902 and not re-run here). Update it whenever one of these facts changes.
 
 ## Team
 | Agent | Role | Where it runs | Branch |
@@ -30,6 +30,7 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
 - Server (Oracle, 1 GB RAM, fence on, egress allowlist plus public web) and PC: `main` 3721275 (PRs through #49, including #51)
   deployed 2026-12-04 about 04:56Z on the owner's word, with a server backup and all checks passing (HANDOFF). No browser tool on the
   server (no Chrome). Business OS in dry run: nothing sent, not live. Public AI is off.
+- Merged after that deploy, not deployed: PR #50 (E-43, Kilo and OpenRouter concrete free models only) and PR #57 (muted alerts, ADR-0107, E-57/E-73). The mute needs to exist on the server after deploy (see the HANDOFF entry).
 - Executive controller (ADR-0106, PR #49 plus #51, merged): a separate checkout on the PC (`impex-executive`, Claude's work in
   `impex-executive-work`), run by the scheduled task "IMPEX Executive" and watched by "IMPEX Executive Watchdog" (every 10 minutes;
   restarts a dead, hung or silent daemon, never overrides the owner's stop or pause). Never idle: when GPT cannot direct, Claude takes
@@ -38,12 +39,16 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
 - Unconfirmed: whether the PR #20 egress units are installed on the server (steps in `docs/zero-cost-egress.md`) and whether E-34 passes on Windows; neither is recorded as checked.
 - Deploys are the owner's call and are done with a backup and rollback script; never copy `.env` or `impex.mcp.json` to the server.
 
-## Open pull requests (2026-12-04, all drafts, none merged)
+## Open pull requests (2026-12-04, all drafts)
 | PR | What | State |
 |-|-|-|
-| #50 | E-43: Kilo and OpenRouter serve production from concrete free models only (`claude/exec-t-013`) | needs the owner's word; earlier conflict and Codex P1s were being revised, re-check before merging |
-| #52 | Executive uses the whole ChatGPT 5-hour window; every task is planned with Fable 5.2 (`claude-fable-5-2`), fallback to Opus 5.5 only if refused or out of quota, and recorded | draft; the Fable rule is the owner's of 2026-12-04, enforced in code only once #52 merges |
-| #53 | E-09: personal contact details removed from tracked files, with a test that keeps them out | draft; the git-history scrub (force-push) is the owner's decision |
+| #52 | Executive uses the whole ChatGPT 5-hour window; every task is planned with Fable 5.2 (`claude-fable-5-2`), fallback to Opus 5.5 only if refused or out of quota, and recorded | the Fable rule is the owner's of 2026-12-04; in code only once merged |
+| #53 | E-09: personal contact details removed from tracked files, with a guard test | the git-history scrub (force-push) is the owner's decision |
+| #55 | E-53: vault sealer without a PowerShell cmdlet (timed out under load) | open |
+| #56 | Free-model fallback stress test: six gaps fixed (E-60 to E-65) | open |
+| #58 | Offline end-to-end tests for core agent flows | open |
+| #59 | Security audit: dashboard crash and unscrubbed controller records (E-70, E-71) | open |
+| #60 | Token audit: send less with every model call (E-74 to E-77) | open |
 | #9 | `codex/cloud-migration`: 12k-line archive from an early Codex run | **do not merge**; close when the owner agrees |
 
 ## Verified capabilities vs not

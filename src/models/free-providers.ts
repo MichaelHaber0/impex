@@ -43,8 +43,44 @@ export interface FreeProvider {
 
 export const NOT_CHAT = /embed|bge-|whisper|tts|speech|audio|image|imagen|veo|video|guard|moderation|rerank|ocr|vision-preview|learnlm|aqa|live|native-audio|robotics|computer-use|lyria|music|nano-banana|genie|pii|gliner|safety|nvclip|clip\b|calibration|reward|starcoder|santacoder|translate|riva|cosmos|parse|summar|retriev|embedqa|-base$|fim\b/i;
 
+/** Gateways that resell other hosts' free endpoints (ADR-0089): the model's own host decides its terms. */
+export const AGGREGATORS: ReadonlySet<string> = new Set(["openrouter", "kilo"]);
+// A gateway's routers pick the model for each request and were seen live answering from NVIDIA's trial-only endpoints
+// (E-43, 2026-12-03): openrouter/free, openrouter/auto, kilo-auto/<tier>, kilo/auto.
+const GATEWAY_ROUTER = /^(?:openrouter\/(?:free|auto)(?:$|:)|kilo-auto\/|kilo\/auto(?:$|[-:/]))/i;
+// NVIDIA's free endpoints are for trial use only (NVIDIA's terms, ADR-0089), also when a gateway resells them, and
+// also behind another gateway's prefix (openrouter/nvidia/...).
+const GATEWAY_TRIAL = /(?:^|\/)nvidia\//i;
+const GATEWAY_BLOCKED = `${GATEWAY_ROUTER.source}|${GATEWAY_TRIAL.source}`;
+
+/** Why a gateway's model id may never serve production: it is a router, or a trial-only endpoint. */
+export function gatewayRefusal(provider: string, id: string): "router" | "trial" | undefined {
+  if (!AGGREGATORS.has(provider)) return undefined;
+  const model = id.trim();
+  return GATEWAY_ROUTER.test(model) ? "router" : GATEWAY_TRIAL.test(model) ? "trial" : undefined;
+}
+
+/**
+ * The one rule for which model ids Kilo and OpenRouter may serve IMPEX's work from (E-43): a concrete model, never
+ * a router or an nvidia/ endpoint, and on OpenRouter only a `:free` id (its other models bill the account). Every
+ * path that can put a model in their chain asks this: the choice from the list, the model used before the list is
+ * read, what the scout saved, and a model fixed in .env. Other providers are not judged here.
+ */
+export function eligibleModel(provider: string, id: string): boolean {
+  const model = id.trim();
+  if (!model) return false;
+  if (!AGGREGATORS.has(provider)) return true;
+  if (gatewayRefusal(provider, model)) return false;
+  return provider !== "openrouter" || model.endsWith(":free");
+}
+
 export function isFreeOpenRouterModel(id: string): boolean {
-  return id === "openrouter/free" || id.endsWith(":free");
+  return eligibleModel("openrouter", id);
+}
+
+/** A list entry whose own description says it is a trial endpoint ("Trial use only - do not submit personal data"). */
+export function saysTrialOnly(m: Record<string, unknown>): boolean {
+  return typeof m.description === "string" && /trial use only/i.test(m.description);
 }
 
 export function modelVision(model: string, record?: Record<string, unknown>): boolean {
@@ -86,15 +122,17 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
     id: "openrouter", name: "OpenRouter", keyEnv: "OPENROUTER_API_KEY",
     baseUrl: "https://openrouter.ai/api/v1",
     keyUrl: "openrouter.ai/keys", free: "many free models (ids end in :free): 20 requests a minute, 50 a day (1,000 a day after a one-time $10 top-up)",
-    fallbackModel: "openrouter/free",
+    // Never asked before its list was read: only the list shows that a model's price is zero (src/app.ts).
+    fallbackModel: "openai/gpt-oss-120b:free",
     prefer: [/(coder|codestral|devstral).*:free$/, /gpt-oss-120b:free$/, /deepseek.*:free$/, /qwen.*(coder|235b|max).*:free$/, /(?:-vl|vision|gemma-4).*:free$/, /(ultra|large).*:free$/],
-    // Only the free ones (and its own free router), ever; never NVIDIA's free endpoints, which are for trial use only
-    // (NVIDIA's terms, ADR-0089; E-43: start-up discovery chose them while only the scout knew the rule).
-    avoid: new RegExp(`${NOT_CHAT.source}|^(?!.*:free$)(?!openrouter/free$)|^nvidia\\/`, "i"),
+    // Only the free ones, ever; never its routers (openrouter/free, openrouter/auto) and never NVIDIA's free
+    // endpoints, which are for trial use only (NVIDIA's terms, ADR-0089; E-43: start-up discovery chose them while
+    // only the scout knew the rule, and the router can answer from them).
+    avoid: new RegExp(`${NOT_CHAT.source}|^(?!.*:free$)|${GATEWAY_BLOCKED}`, "i"),
     // A refused call still counts against the day there, so only models that take tools are listed.
     usable: (m) => {
       if (Array.isArray(m.supported_parameters) && !m.supported_parameters.includes("tools")) return false;
-      if (typeof m.id !== "string" || !isFreeOpenRouterModel(m.id)) return false;
+      if (typeof m.id !== "string" || !isFreeOpenRouterModel(m.id) || saysTrialOnly(m)) return false;
       const pricing = m.pricing as { prompt?: unknown; completion?: unknown } | null | undefined;
       const zero = (price: unknown) => price === 0 || (typeof price === "string" && /^0+(?:\.0+)?$/.test(price));
       return Boolean(pricing && zero(pricing.prompt) && zero(pricing.completion)
@@ -166,9 +204,10 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
     prefer: [/gemma-4-31b/i, /ernie/i, /gemma-4/i, /:free$/i],
     // NVIDIA's free endpoints there are for trial use only (NVIDIA's terms), so never chosen. Nor are its routers
     // (kilo-auto/free, openrouter/free): they pick the model per request, and were seen live answering from NVIDIA's
-    // trial endpoints (E-43, 2026-12-03).
-    avoid: new RegExp(`${NOT_CHAT.source}|^nvidia\\/|^kilo-auto\\/|^openrouter\\/(?:free|auto)$`, "i"),
-    usable: (m) => m.isFree === true && freePricing(m.pricing) && (!Array.isArray(m.supported_parameters) || m.supported_parameters.includes("tools")),
+    // trial endpoints (E-43, 2026-12-03). The same rule as OpenRouter's (`eligibleModel`).
+    avoid: new RegExp(`${NOT_CHAT.source}|${GATEWAY_BLOCKED}`, "i"),
+    usable: (m) => m.isFree === true && freePricing(m.pricing) && (!Array.isArray(m.supported_parameters) || m.supported_parameters.includes("tools"))
+      && typeof m.id === "string" && eligibleModel("kilo", m.id) && !saysTrialOnly(m),
     count: 8, vision: false, requestChars: 200_000, maxOutputTokens: 8_192, timeoutMs: 60_000,
     limits: { rpm: 3 },
   },
@@ -223,7 +262,7 @@ export function isWeakModel(id: string): boolean {
 
 /** The best `n` models of `ids` for this provider, best first: the preferred families, then the strongest of the rest. */
 export function pickModels(p: FreeProvider, ids: string[], n: number = p.count): string[] {
-  const usable = [...new Set(ids.map((id) => id.replace(/^models\//, "")).filter((id) => !p.avoid.test(id)))];
+  const usable = [...new Set(ids.map((id) => id.replace(/^models\//, "")).filter((id) => !p.avoid.test(id) && eligibleModel(p.id, id)))];
   const out: string[] = [];
   for (const pattern of p.prefer) {
     if (out.length >= n) break;
