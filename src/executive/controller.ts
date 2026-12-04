@@ -584,7 +584,7 @@ export class ExecutiveController {
     const last = state.pending;
     const lastItem = last.taskId ? queue.items.find((i) => i.id === last.taskId) : undefined;
     const sections: [string, string][] = [
-      ["Current objective", lastItem ? `${lastItem.id} ${lastItem.title} (${lastItem.status})` : "none in progress"],
+      ["Current objective", lastItem ? `${lastItem.id} ${lastItem.title} (${lastItem.status}; sent back ${lastItem.history.filter((h) => /^GPT (revise|reject)/.test(h.note)).length} times so far)` : "none in progress"],
       ["Current system condition", `repository at ${head}; ${dirty} uncommitted files; ${issues.open} open findings in ISSUES.md ${JSON.stringify(issues.bySeverity)}`],
       ["Work completed", lastItem ? JSON.stringify(last.result ?? {}).slice(0, 6000) : "none since the last report"],
       ["Verified test results", (last.verification ?? []).map((v) => `${v.check}: ${v.ok ? "pass" : "FAIL"} exit ${v.exitCode}${v.counts ? ` ${JSON.stringify(v.counts)}` : ""}${v.firstRun ? `\nPossibly flaky, the ${v.firstRun}` : ""}`).join("\n") || "none run"],
@@ -609,6 +609,7 @@ export class ExecutiveController {
       "You may read the repository in this folder to decide (read-only). Then answer with ONE JSON object matching the output schema:",
       "- verdict: accept, reject or revise the previous task's result (none if the report has none). Accept only work whose checks passed and whose audit raises nothing material.",
       "- task: the single highest-value next task for Claude, with measurable acceptance criteria and the checks to run (typecheck, test, check). To continue an item already in the queue, start the title with its id (T-nnn).",
+      "- A task sent back three or more times usually has grown: accept the verified part when its check passed and queue the remaining findings as their own tasks, or narrow it.",
       "- The cycle itself runs the checks and an independent Codex audit of Claude's commit; Claude cannot push or open a PR (that happens outside the cycle). Do not make a PR a condition Claude must meet.",
       "- Anything only Michael can do goes in owner_requests (batched) or a task with owner_only true; never ask Claude for it.",
       "",
