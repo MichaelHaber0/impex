@@ -2,11 +2,12 @@
 // GPT, Claude, Codex and git/npm. What these prove is the controller's own behaviour; the live run is recorded separately.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { ClaudeAgent, CodexAgent, childEnv, claudeAnswer, codexThreadId, restUntil, testCounts } from "../../src/executive/agents.ts";
+import { ClaudeAgent, CodexAgent, childEnv, claudeAnswer, codexThreadId, fastForward, restUntil, testCounts } from "../../src/executive/agents.ts";
 import type { AgentPort, AskOptions, AskResult, RunResult, RunSpec, Runner } from "../../src/executive/agents.ts";
 import { DEFAULT_LIMITS, ExecutiveController } from "../../src/executive/controller.ts";
 import { ownerAction, startDashboard, dashboardToken, statusOf } from "../../src/executive/dashboard.ts";
@@ -504,4 +505,34 @@ test("the repository's docs/exec files are valid (backlog, directives, reports)"
   for (const f of fs.readdirSync(path.join(dir, "reports")).filter((f) => f.endsWith(".md"))) {
     assert.deepEqual(reportProblems(fs.readFileSync(path.join(dir, "reports", f), "utf8")), [], f);
   }
+});
+
+test("the daemon's self-update only fast-forwards: new commits are taken, a diverged checkout is left alone", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "exec-ff-"));
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid" } }).trim();
+  const origin = path.join(dir, "origin.git");
+  const work = path.join(dir, "work");
+  const clone = path.join(dir, "clone");
+  git(dir, "init", "--quiet", "--bare", "-b", "main", origin);
+  git(dir, "clone", "--quiet", origin, work);
+  fs.writeFileSync(path.join(work, "a.txt"), "1");
+  git(work, "add", "a.txt");
+  git(work, "commit", "--quiet", "-m", "one");
+  git(work, "push", "--quiet", "origin", "HEAD:main");
+  git(dir, "clone", "--quiet", origin, clone);
+  assert.equal(await fastForward(clone), undefined, "nothing new");
+  fs.writeFileSync(path.join(work, "a.txt"), "2");
+  git(work, "commit", "--quiet", "-am", "two");
+  git(work, "push", "--quiet", "origin", "HEAD:main");
+  assert.equal(await fastForward(clone), git(work, "rev-parse", "--short=7", "HEAD"));
+  // A local commit plus a new remote one cannot fast-forward: left as it is.
+  fs.writeFileSync(path.join(clone, "b.txt"), "local");
+  git(clone, "add", "b.txt");
+  git(clone, "commit", "--quiet", "-m", "local");
+  fs.writeFileSync(path.join(work, "a.txt"), "3");
+  git(work, "commit", "--quiet", "-am", "three");
+  git(work, "push", "--quiet", "origin", "HEAD:main");
+  const head = git(clone, "rev-parse", "HEAD");
+  assert.equal(await fastForward(clone), undefined);
+  assert.equal(git(clone, "rev-parse", "HEAD"), head);
 });

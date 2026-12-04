@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
-import { ClaudeAgent, CodexAgent, DEFAULT_CLAUDE_TOOLS, OpenCodeAgent, defaultChecks, spawnRunner } from "../executive/agents.ts";
+import { ClaudeAgent, CodexAgent, DEFAULT_CLAUDE_TOOLS, OpenCodeAgent, defaultChecks, fastForward, spawnRunner } from "../executive/agents.ts";
 import type { AgentPort } from "../executive/agents.ts";
 import { DEFAULT_LIMITS, ExecutiveController } from "../executive/controller.ts";
 import type { Limits } from "../executive/controller.ts";
@@ -44,6 +44,8 @@ const Config = z.object({
   intervalMin: z.number().min(1).max(24 * 60),
   /** Push a verified task's claude/exec-t-nnn branch to origin, so it can become a draft PR. */
   pushBranches: z.boolean().optional(),
+  /** Between cycles, fast-forward the controller's own checkout; when it moved, exit so the scheduler starts the new code. */
+  selfUpdate: z.boolean().optional(),
   limits: z.record(z.string(), z.unknown()).optional(),
 }).strict();
 type Config = z.infer<typeof Config>;
@@ -169,6 +171,13 @@ async function main(): Promise<number> {
           const outcomes = await controller.run(1);
           const last = outcomes[outcomes.length - 1];
           out({ at: new Date().toISOString(), outcomes });
+          if (config.selfUpdate && store.loadState(new Date()).step === "idle") {
+            const moved = await fastForward(config.repo);
+            if (moved) {
+              out(`controller updated to ${moved}; exiting so the scheduled task starts the new code`);
+              break;
+            }
+          }
           let wait = config.intervalMin * 60_000;
           if (last?.kind === "waiting") wait = Math.min(Math.max(60_000, Date.parse(last.until) - Date.now()), 60 * 60_000);
           else if (last?.kind === "failed") wait = Math.max(60_000, controller.backoffMs());

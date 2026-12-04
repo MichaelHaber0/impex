@@ -367,3 +367,12 @@ export function testCounts(output: string): { pass: number; fail: number; skippe
   if (pass === undefined && fail === undefined) return null;
   return { pass: pass ?? 0, fail: fail ?? 0, skipped: grab("skipped") ?? 0, cancelled: grab("cancelled") ?? 0 };
 }
+
+/** Fast-forwards a checkout from its upstream (never merges, resets or prompts); returns the new short head when it moved. */
+export async function fastForward(repo: string, run: Runner = spawnRunner): Promise<string | undefined> {
+  const git = (args: string[]) => run({ cmd: "git", args, cwd: repo, env: childEnv(process.env, { GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" }), timeoutMs: 180_000 });
+  const before = (await git(["rev-parse", "HEAD"])).stdout.trim();
+  if ((await git(["pull", "--ff-only", "--quiet"])).code !== 0) return undefined;
+  const after = (await git(["rev-parse", "HEAD"])).stdout.trim();
+  return after && after !== before ? after.slice(0, 7) : undefined;
+}
