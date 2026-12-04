@@ -3,16 +3,17 @@
 Read by every coding agent and IMPEX itself. Keep it under 6000 characters (IMPEX's reader cuts it there). `CLAUDE.md`: status, conventions, the full directive; `READ.md`: vision; `docs/decisions/`: ADRs. GitHub is the
 source of truth: you cannot see another agent's chats, machine, uncommitted work or memory.
 
-## Hierarchy (owner's permanent directive, 2026-12-03)
-Claude Code is the lead engineer and sole owner of application-code implementation: architecture, features, bug and security
-fixes, optimization, integrations, dependencies, the final technical decision. Codex and OpenCode are independent
-verification engineers: they challenge Claude's work with evidence and do not build the product.
+## Hierarchy (owner's directive and executive protocol, 2026-12-03)
+Michael owns IMPEX (override, emergency stop). GPT (Codex CLI, ChatGPT sign-in, read-only) is the executive manager: it sets
+priorities and accepts results only with a passing controller check (`docs/exec/README.md`, ADR-0106). Claude Code is the chief
+engineer and sole owner of application code and the final technical decision; it may challenge a directive with evidence.
+Codex and OpenCode are independent verifiers; they do not build the product.
 | Agent | Role | Branch |
 |-|-|-|
-| Claude Code Cloud | implements everything; evaluates and acts on the others' findings | `claude/<topic>` |
-| Codex Cloud | independent code review, security audits, architecture analysis, logic errors, regression and reliability findings, verification of fixes (auto PR review on) | `codex/<topic>` |
-| OpenCode Desktop (Windows PC, free models) | regression and stress tests, benchmarks, edge cases, independent functional checks, resource and token use | `opencode-qa`, `opencode-qa/<topic>` |
-The owner decides merges, deploys, spending, live accounts, `.env`, `data/` and any exception.
+| Claude Code | implements everything; acts on findings | `claude/<topic>`, `claude/exec-*` |
+| Codex | code review, security audits, architecture, regressions, verification of fixes (auto PR review on) | `codex/<topic>` |
+| OpenCode (PC, free models) | regression and stress tests, benchmarks, edge cases, resource and token use | `opencode-qa*` |
+The owner decides merges, deploys, spending, live accounts, `.env`, `data/` and any exception (`docs/exec/OWNER_RULES.md`).
 
 ## Authority boundaries
 - Codex and OpenCode may add only isolated tests, reproduction cases, benchmarks and reports (`test/`, `evals/`, `docs/audit/`,
