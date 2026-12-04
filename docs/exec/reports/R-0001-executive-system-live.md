@@ -62,6 +62,8 @@ Found live and fixed (each has a regression test that failed before the fix):
     pause or stop never does).
 14. A revised branch never took in newer main, so PR 50 (`claude/exec-t-013`) conflicted with main: a revision now merges
     main first and leaves any conflict to Claude in that step; an unfinished merge fails the step (tested on a real repo).
+15. After a self-update the daemon exited and waited up to 30 minutes for the scheduler (04:10Z to 04:36Z): it now starts
+    the new code itself.
 
 ## Verified test results
 - `node --import ./test/temp-sandbox.ts --test test/unit/executive.test.ts`: 27 pass, 0 fail (scripted agents, fake runner: mocked; the self-update test uses real local git).

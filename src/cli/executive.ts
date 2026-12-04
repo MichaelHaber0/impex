@@ -1,11 +1,12 @@
 // `npm run executive -- <command>`: the IMPEX Executive Controller (docs/exec/README.md).
 // An internal development tool for Michael's own computer, not part of the IMPEX product or its public service.
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
-import { ClaudeAgent, CodexAgent, DEFAULT_CLAUDE_TOOLS, OpenCodeAgent, defaultChecks, fastForward, spawnRunner } from "../executive/agents.ts";
+import { ClaudeAgent, CodexAgent, DEFAULT_CLAUDE_TOOLS, OpenCodeAgent, defaultChecks, fastForward, relaunchSpec, spawnRunner } from "../executive/agents.ts";
 import type { AgentPort } from "../executive/agents.ts";
 import { DEFAULT_LIMITS, ExecutiveController } from "../executive/controller.ts";
 import type { Limits } from "../executive/controller.ts";
@@ -165,6 +166,7 @@ async function main(): Promise<number> {
       const server = args.values.dashboard ? startDashboard(store, config.port) : undefined;
       if (server) out(`dashboard: http://127.0.0.1:${config.port}/?t=${dashboardToken(store)}`);
       const { controller } = build(store, config, abort.signal);
+      let updated = false;
       try {
         while (!abort.signal.aborted) {
           store.heartbeat(process.pid, new Date());
@@ -174,7 +176,8 @@ async function main(): Promise<number> {
           if (config.selfUpdate && store.loadState(new Date()).step === "idle") {
             const moved = await fastForward(config.repo);
             if (moved) {
-              out(`controller updated to ${moved}; exiting so the scheduled task starts the new code`);
+              out(`controller updated to ${moved}; starting the new code`);
+              updated = true;
               break;
             }
           }
@@ -185,8 +188,15 @@ async function main(): Promise<number> {
           await sleepUntil(wait, store, abort.signal);
         }
       } finally {
-        server?.close();
+        server?.closeAllConnections();
+        await new Promise<void>((r) => (server ? server.close(() => r()) : r()));
         release();
+      }
+      if (updated) {
+        // The lock and the dashboard port are free: the new copy takes them (a scheduler copy that wins the race is fine too).
+        const { cmd, args: argv } = relaunchSpec(process.execPath, process.execArgv, process.argv);
+        const log = fs.openSync(path.join(store.dir, "daemon.log"), "a");
+        spawn(cmd, argv, { cwd: process.cwd(), detached: true, windowsHide: true, stdio: ["ignore", log, log] }).unref();
       }
       return 0;
     }

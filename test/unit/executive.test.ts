@@ -7,7 +7,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { ClaudeAgent, CodexAgent, childEnv, claudeAnswer, codexThreadId, fastForward, restUntil, spawnRunner, testCounts } from "../../src/executive/agents.ts";
+import { ClaudeAgent, CodexAgent, childEnv, claudeAnswer, codexThreadId, fastForward, relaunchSpec, restUntil, spawnRunner, testCounts } from "../../src/executive/agents.ts";
 import type { AgentPort, AskOptions, AskResult, RunResult, RunSpec, Runner } from "../../src/executive/agents.ts";
 import { DEFAULT_LIMITS, ExecutiveController } from "../../src/executive/controller.ts";
 import { ownerAction, startDashboard, dashboardToken, statusOf } from "../../src/executive/dashboard.ts";
@@ -423,6 +423,8 @@ test("parsing helpers: rest times, thread ids, Claude answers, node test counts,
   const now = new Date("2026-12-04T10:00:00Z");
   assert.equal(restUntil("Try again in 2 hours", now).toISOString(), "2026-12-04T12:00:00.000Z");
   assert.equal(restUntil("no hint", now).toISOString(), "2026-12-04T11:00:00.000Z");
+  assert.deepEqual(relaunchSpec("C:\\node.exe", ["--no-warnings"], ["C:\\node.exe", "C:\\r\\src\\cli\\executive.ts", "daemon", "--dashboard"]),
+    { cmd: "C:\\node.exe", args: ["--no-warnings", "C:\\r\\src\\cli\\executive.ts", "daemon", "--dashboard"] });
   assert.equal(codexThreadId('noise\n{"type":"thread.started","thread_id":"abc"}'), "abc");
   assert.deepEqual(claudeAnswer('{"result":"x","session_id":"s","is_error":false}'), { text: "x", sessionId: "s", isError: false });
   assert.deepEqual(testCounts("ℹ pass 10\nℹ fail 1\nℹ skipped 2\nℹ cancelled 0"), { pass: 10, fail: 1, skipped: 2, cancelled: 0 });

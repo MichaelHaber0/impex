@@ -413,6 +413,14 @@ export function testCounts(output: string): { pass: number; fail: number; skippe
   return { pass: pass ?? 0, fail: fail ?? 0, skipped: grab("skipped") ?? 0, cancelled: grab("cancelled") ?? 0 };
 }
 
+/**
+ * The command that starts this same daemon again (same node, flags, script and arguments) after a self-update, so the new
+ * code runs at once instead of at the scheduler's next 30-minute tick (found live: up to 30 idle minutes per update).
+ */
+export function relaunchSpec(execPath: string, execArgv: readonly string[], argv: readonly string[]): { cmd: string; args: string[] } {
+  return { cmd: execPath, args: [...execArgv, ...argv.slice(1)] };
+}
+
 /** Fast-forwards a checkout from its upstream (never merges, resets or prompts); returns the new short head when it moved. */
 export async function fastForward(repo: string, run: Runner = spawnRunner): Promise<string | undefined> {
   const git = (args: string[]) => run({ cmd: "git", args, cwd: repo, env: childEnv(process.env, { GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never" }), timeoutMs: 180_000 });

@@ -56,8 +56,8 @@ parent ids, priority, objective, findings, evidence, actions, risks, acceptance,
 - Scheduled task "IMPEX Executive" (`scripts/executive-task.ps1`; `-Remove` takes it away): at sign-in and every 30 minutes;
   a copy that finds the controller running exits at once. No window (`scripts/executive-hidden.vbs`), below-normal priority.
 - Controller checkout `C:\Users\Mikej\impex-executive` (this branch until PR #49 merges, then `main`); Claude's checkout
-  `impex-executive-work`. With `selfUpdate` the daemon fast-forwards its checkout between cycles and exits so the next start
-  runs the new code. Log: `data/executive/daemon.log`.
+  `impex-executive-work`. With `selfUpdate` the daemon fast-forwards its checkout between cycles, frees its lock and port,
+  and starts itself again on the new code (hidden, same priority); the scheduled task remains the fallback. Log: `data/executive/daemon.log`.
 
 ## Owner controls
 `npm run executive -- stop|pause|resume|start|redirect "<title>"|reject T-nnn "<why>"|restore cycle-nnnnn.json|status`,
