@@ -7,7 +7,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { ClaudeAgent, CodexAgent, childEnv, claudeAnswer, codexThreadId, fastForward, restUntil, testCounts } from "../../src/executive/agents.ts";
+import { ClaudeAgent, CodexAgent, childEnv, claudeAnswer, codexThreadId, fastForward, restUntil, spawnRunner, testCounts } from "../../src/executive/agents.ts";
 import type { AgentPort, AskOptions, AskResult, RunResult, RunSpec, Runner } from "../../src/executive/agents.ts";
 import { DEFAULT_LIMITS, ExecutiveController } from "../../src/executive/controller.ts";
 import { ownerAction, startDashboard, dashboardToken, statusOf } from "../../src/executive/dashboard.ts";
@@ -599,4 +599,57 @@ test("the controller's own pause lifts after its cool-down; the owner's pause ne
   const s = setup({ gpt: [decision()] });
   s.store.setControl("paused", "controller", "paused after 3 failures in a row (1 the same): x", new Date(T0 - 60_000));
   assert.equal((await s.controller.step()).kind, "paused");
+});
+
+test("a revision merges the newest main into the task branch; a conflict is Claude's to resolve before anything is delivered", async () => {
+  // Found live 2026-12-04: PR 50 (claude/exec-t-013) conflicted with main after three revisions.
+  for (const resolves of [true, false]) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "exec-merge-"));
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
+    git("init", "--quiet", "-b", "main");
+    git("config", "user.name", "t");
+    git("config", "user.email", "t@example.invalid");
+    fs.writeFileSync(path.join(dir, "router.ts"), "base\n");
+    git("add", "router.ts");
+    git("commit", "--quiet", "-m", "base");
+    git("checkout", "--quiet", "-b", "claude/exec-t-001");
+    fs.writeFileSync(path.join(dir, "router.ts"), "task change\n");
+    git("commit", "--quiet", "-am", "task");
+    git("checkout", "--quiet", "main");
+    fs.writeFileSync(path.join(dir, "router.ts"), "main change\n");
+    git("commit", "--quiet", "-am", "main moved on");
+    const store = new Store(path.join(os.tmpdir(), `exec-merge-state-${Date.now()}-${resolves}`));
+    const prompts: string[] = [];
+    const engineer: AgentPort = {
+      party: "claude", label: "claude in a real checkout", probe: async () => ({ ok: true, detail: "" }),
+      ask: async (o) => {
+        prompts.push(o.prompt);
+        if (resolves) {
+          fs.writeFileSync(path.join(dir, "router.ts"), "main change\ntask change\n");
+          git("add", "router.ts");
+          git("commit", "--quiet", "--no-edit");
+        }
+        return { ok: true, text: JSON.stringify(result), sessionId: "c-1", durationMs: 1 };
+      },
+    };
+    const realGit: Runner = (spec, signal) => spec.cmd === "git" ? spawnRunner(spec, signal) : Promise.resolve({ code: 0, stdout: "# pass 1\n# fail 0\n", stderr: "", timedOut: false, durationMs: 1 });
+    const c = new ExecutiveController({
+      store, executive: new Scripted("gpt", [decision()]), engineer, auditor: new Scripted("codex", [audit]), run: realGit,
+      checks: { test: { id: "test", cmd: "node", args: ["--test"], timeoutMs: 1000 } },
+      repo: dir, workdir: dir, mandate: "m", limits: DEFAULT_LIMITS, now: () => new Date(T0),
+    });
+    await c.step(); // idle -> decide
+    await c.step(); // decide: T-001
+    const out = await c.step(); // implement on the existing branch
+    assert.match(prompts[0]!, /merged the newest main into claude\/exec-t-001, and the merge stopped on conflicts in: router\.ts/);
+    if (resolves) {
+      assert.equal(out.kind, "progress");
+      execFileSync("git", ["merge-base", "--is-ancestor", "main", "claude/exec-t-001"], { cwd: dir });
+      assert.equal(fs.readFileSync(path.join(dir, "router.ts"), "utf8"), "main change\ntask change\n");
+    } else {
+      assert.equal(out.kind, "failed");
+      assert.match(out.kind === "failed" ? out.error : "", /merge of main .* left unfinished/);
+      assert.equal(store.loadState(new Date(T0)).step, "implement", "redone, never verified or pushed");
+    }
+  }
 });

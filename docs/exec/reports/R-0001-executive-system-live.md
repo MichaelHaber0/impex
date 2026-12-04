@@ -60,6 +60,8 @@ Found live and fixed (each has a regression test that failed before the fix):
     zone, and a rest is not an attempt.
 13. A pause the controller gives itself waited for Michael, who does not watch: it now lifts after 120 minutes (his own
     pause or stop never does).
+14. A revised branch never took in newer main, so PR 50 (`claude/exec-t-013`) conflicted with main: a revision now merges
+    main first and leaves any conflict to Claude in that step; an unfinished merge fails the step (tested on a real repo).
 
 ## Verified test results
 - `node --import ./test/temp-sandbox.ts --test test/unit/executive.test.ts`: 27 pass, 0 fail (scripted agents, fake runner: mocked; the self-update test uses real local git).

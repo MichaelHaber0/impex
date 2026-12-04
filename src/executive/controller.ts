@@ -311,8 +311,8 @@ export class ExecutiveController {
     if (!item) return this.fail(state, `implement: no task ${state.taskId}`);
     const directive = this.directiveFor(item);
     const challenges = item.history.filter((h) => h.note.startsWith("challenged")).length;
-    await this.prepareBranch(item);
-    const prompt = this.engineerPrompt(item, directive, challenges);
+    const mergeNote = await this.prepareBranch(item);
+    const prompt = [this.engineerPrompt(item, directive, challenges), mergeNote].filter(Boolean).join("\n\n");
     const session = state.sessions.engineer[item.id];
     const asked = await this.askValid(state, "claude", this.d.engineer, prompt, EngineeringResultSchema, this.d.workdir, session);
     if (!asked.ok) {
@@ -328,6 +328,10 @@ export class ExecutiveController {
       return asked.outcome;
     }
     if (asked.sessionId) state.sessions.engineer[item.id] = asked.sessionId;
+    if (await this.merging()) {
+      // The branch would reach GitHub with conflict markers or without main: the step is redone with the same session.
+      return this.fail(state, `implement: the merge of main into claude/exec-${item.id.toLowerCase()} was left unfinished`);
+    }
     const result = asked.value;
     store.log(makeMessage({
       from: "claude", to: "gpt", type: "ENGINEERING_RESULT", taskId: item.id, priority: "P2", objective: item.title, context: result.summary,
@@ -528,14 +532,41 @@ export class ExecutiveController {
     return r.stdout.trim();
   }
 
-  /** Each task on its own branch from the repository's main; earlier uncommitted work is stashed, never discarded. */
-  private async prepareBranch(item: Item): Promise<void> {
+  /**
+   * Each task on its own branch from the repository's main; earlier uncommitted work is stashed, never discarded. A branch
+   * that already exists (a revision) gets the newest main merged in, so its PR stays mergeable (found live: PR 50
+   * conflicted with main after three revisions). A conflict is left for Claude to resolve in this step; the returned
+   * note tells it which files.
+   */
+  private async prepareBranch(item: Item): Promise<string> {
     const branch = `claude/exec-${item.id.toLowerCase()}`;
     const current = await this.git(["rev-parse", "--abbrev-ref", "HEAD"]);
-    if (current === branch) return;
-    if (await this.git(["status", "--porcelain"])) await this.git(["stash", "push", "--include-untracked", "-m", `executive: left over before ${item.id}`]);
-    const exists = (await this.d.run({ cmd: GIT, args: ["rev-parse", "--verify", "--quiet", branch], cwd: this.d.workdir, env: childEnv(), timeoutMs: 60_000 })).code === 0;
-    await this.git(exists ? ["checkout", branch] : ["checkout", "-b", branch, await this.base()]);
+    if (current !== branch) {
+      if (await this.git(["status", "--porcelain"])) await this.git(["stash", "push", "--include-untracked", "-m", `executive: left over before ${item.id}`]);
+      const exists = (await this.d.run({ cmd: GIT, args: ["rev-parse", "--verify", "--quiet", branch], cwd: this.d.workdir, env: childEnv(), timeoutMs: 60_000 })).code === 0;
+      if (!exists) {
+        await this.git(["checkout", "-b", branch, await this.base()]);
+        return "";
+      }
+      await this.git(["checkout", branch]);
+      const base = await this.base();
+      const merged = await this.d.run({ cmd: GIT, args: ["merge", "--no-edit", "--quiet", base], cwd: this.d.workdir, env: childEnv(process.env, GIT_QUIET), timeoutMs: 180_000 });
+      if (merged.code !== 0 && !(await this.merging())) {
+        this.d.store.log(makeMessage({ from: "controller", to: "owner", type: "REGRESSION_DETECTED", taskId: item.id, priority: "P3", objective: `Could not merge ${base} into ${branch}`, context: `${merged.stderr}${merged.stdout}`.trim().slice(-1000), status: "info" }, this.d.now()));
+      }
+    }
+    if (!(await this.merging())) return "";
+    const files = (await this.git(["diff", "--name-only", "--diff-filter=U"]).catch(() => "")).split(/\r?\n/).filter(Boolean);
+    return [
+      `Before this step the controller merged the newest main into ${branch}, and the merge stopped on conflicts${files.length ? ` in: ${files.join(", ")}` : ""}.`,
+      "First resolve every conflict, keeping the intent of both sides (main's newer work and this task's change); leave no conflict markers. Run the relevant tests, then `git add` the files and `git commit --no-edit` to finish the merge, and only then go on with the task.",
+    ].join("\n");
+  }
+
+  /** Is a merge in progress in the work checkout (MERGE_HEAD present)? */
+  private async merging(): Promise<boolean> {
+    const r = await this.d.run({ cmd: GIT, args: ["rev-parse", "--verify", "--quiet", "MERGE_HEAD"], cwd: this.d.workdir, env: childEnv(), timeoutMs: 60_000 });
+    return r.code === 0;
   }
 
   /** origin/main when the checkout has it, else its own main. */
