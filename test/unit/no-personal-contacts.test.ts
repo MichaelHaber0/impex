@@ -82,7 +82,8 @@ export function findPersonalContacts(file: string, text: string): Finding[] {
 }
 
 const ROOT = path.resolve(import.meta.dirname, "..", "..");
-const SKIPPED_FILES = /^package-lock\.json$/;
+// This file is skipped because its own fixtures and allow-lists must spell out numbers the rules reject.
+const SKIPPED_FILES = /^(package-lock\.json|test\/unit\/no-personal-contacts\.test\.ts)$/;
 
 function trackedFiles(): string[] | undefined {
   try {
