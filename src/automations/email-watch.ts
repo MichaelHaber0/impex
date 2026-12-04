@@ -57,7 +57,8 @@ export function startEmailWatch(app: App, state: { seen: Record<string, string> 
       const now = Date.now();
       for (const [k, at] of Object.entries(state.seen)) if (now - Date.parse(at) > 4 * 86_400_000) delete state.seen[k];
       save();
-      const people = metas.filter((m) => fromAPerson(m, app.config.email.address));
+      // A sender Michael muted ("stop reminding me about venmo", ADR-0107) is dropped here, before any model is asked.
+      const people = metas.filter((m) => fromAPerson(m, app.config.email.address) && !app.mutes?.muted(m.from));
       if (learnOnly || !people.length) return;
       const r = await app.router.complete({
         system: JUDGE_PROMPT,
