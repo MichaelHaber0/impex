@@ -21,7 +21,7 @@ Format:
   replaced file kept as `.bak` only when whole; damaged file copied aside and the last good copy put back; a file it could not
   read is never moved, `JsonFileUnreadable`), `whileLocked` in `fs-retry.ts`. Moved: `src/memory/` (notes, contacts, lessons, lists,
   skills, proposals, `_threads.json`; conversation files get the flushed write without backup), schedule, inbox, mutes, rules (+ held
-  counts), go-aheads (+ daily counts). ISSUES E-79, E-80.
+  counts), go-aheads (+ daily counts). ISSUES E-83, E-84.
 - Verified: `npm run check` (numbers in the PR). `state-recovery.test.ts` 15 of 16 fail on main, 16 pass; `state-formats.test.ts`
   passes on main and here (files unchanged byte for byte); `json-store.test.ts` 12 pass, one kills a writing process. Offline only.
 - On purpose: a file that is there but cannot be read now throws at start-up (notes, contacts, lessons, lists, skills, proposals,
