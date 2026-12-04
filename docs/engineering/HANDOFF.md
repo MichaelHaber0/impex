@@ -38,6 +38,15 @@ Format:
 - Not verified: the owner's PC itself (the controller's next `npm run check` there runs the real test).
 - Rule for PowerShell children with a cut-down environment: no cmdlets, or pass `PSModulePath`.
 
+## 2026-12-04: E-09 personal contact details out of the files (Claude Code, branch claude/project-thread-bsposn, PR #53)
+- Changed: `docs/engineering-notes.md`, `docs/impex-status.md`, `docs/business-plan.md`, eight test files (owner and business mailbox
+  addresses became `@example.test` / `@saunders.example`), new `test/unit/no-personal-contacts.test.ts`, ISSUES/TASKS.
+- Verified: the new test fails on the tree before the scrub and passes after; `npm run check` result is in the PR text.
+- Not verified / assumed: nothing. The business line in `src/business/sales.ts` stays: it is printed on the business website (fetched 2026-12-04).
+- Open: git history still holds the old values (owner decides on a rewrite). New tests and docs must use reserved domains
+  and 555 numbers, or extend the allow-lists at the top of the test with a reason.
+
+
 ## 2026-12-04: E-43, main merged in and the audit's findings fixed (Claude Code cloud session, branch claude/exec-t-013, PR #50)
 - Changed: merged `main` (3721275, PR #49 and #51) into the branch; conflicts were `CLAUDE.md` and this file only. Fixed the six
   findings of Codex's audits of 2b32d7e (`docs/exec/reports/R-0001`): `src/app.ts` (`beforeList`: no scout file or `.env` model on

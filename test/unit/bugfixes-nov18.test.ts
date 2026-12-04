@@ -51,7 +51,7 @@ test("email watch: robots are skipped before the model; the model's JSON is read
 });
 test("email watch never reports IMPEX's own mail or social notifications", () => {
   const m = (from: string, subject = "") => ({ id: "1", from, subject, snippet: "", date: "" });
-  assert.equal(fromAPerson(m("IMPEX <mikejhaber@gmail.com>", "IMPEX has a message for you")), false);
-  assert.equal(fromAPerson(m("Michael <mikejhaber@gmail.com>", "note"), "mikejhaber@gmail.com"), false);
+  assert.equal(fromAPerson(m("IMPEX <owner.mail@example.test>", "IMPEX has a message for you")), false);
+  assert.equal(fromAPerson(m("Michael <owner.mail@example.test>", "note"), "owner.mail@example.test"), false);
   assert.equal(fromAPerson(m("Snapchat <no_reply@snapchat.com>")), false);
 });
