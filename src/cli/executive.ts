@@ -8,12 +8,15 @@ import { parseArgs } from "node:util";
 import { z } from "zod";
 import { ClaudeAgent, CodexAgent, DEFAULT_CLAUDE_TOOLS, OpenCodeAgent, defaultChecks, fastForward, relaunchSpec, spawnRunner } from "../executive/agents.ts";
 import type { AgentPort } from "../executive/agents.ts";
-import { DEFAULT_LIMITS, ExecutiveController } from "../executive/controller.ts";
+import { DEFAULT_LIMITS, ExecutiveController, PLAN_MODELS } from "../executive/controller.ts";
 import type { Limits } from "../executive/controller.ts";
 import { dashboardToken, ownerAction, startDashboard, statusOf } from "../executive/dashboard.ts";
 import { readDirectives, reportProblems } from "../executive/documents.ts";
 import { loadQueue, nextFor, queueBench, queueProblems } from "../executive/queue.ts";
 import { Store, pidAlive } from "../executive/store.ts";
+import { Sidecar } from "../executive/sidecar.ts";
+import type { SideOutcome } from "../executive/sidecar.ts";
+import { readPlanUsage } from "../executive/usage.ts";
 import { DEFAULT_WATCHDOG, assess, recover, writeLoop } from "../executive/watchdog.ts";
 
 const HELP = `IMPEX Executive Controller
@@ -50,6 +53,17 @@ const Config = z.object({
   /** Between cycles, fast-forward the controller's own checkout; when it moved, start again on the new code. */
   selfUpdate: z.boolean().optional(),
   limits: z.record(z.string(), z.unknown()).optional(),
+  /** Pace GPT and Codex by the ChatGPT plan's own 5-hour and weekly windows (default on). */
+  planPacing: z.boolean().optional(),
+  /** Percent of each plan window left unused for Michael's own work (default 5). */
+  reservePercent: z.number().min(0).max(50).optional(),
+  /** Read-only GPT research and Codex reviews while Claude builds (default on). */
+  sidecar: z.boolean().optional(),
+  /** Plan each task before Claude builds it (default on): owner rule 2026-12-04, "Always plan with Fable 5.2". */
+  plan: z.boolean().optional(),
+  /** The planning model (default claude-fable-5-2) and the one used only when it is refused or out of quota. */
+  planModel: z.string().optional(),
+  planFallbackModel: z.string().optional(),
   /** Watchdog thresholds in minutes (defaults in src/executive/watchdog.ts). */
   watchdog: z.object({ marginMin: z.number().min(0), silentMin: z.number().min(1), heartbeatMin: z.number().min(1) }).partial().optional(),
 }).strict();
@@ -81,7 +95,7 @@ function loadConfig(store: Store): Config {
   return Config.parse(JSON.parse(fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "")));
 }
 
-function build(store: Store, config: Config, signal?: AbortSignal) {
+function build(store: Store, config: Config, signal?: AbortSignal, sideSignal: AbortSignal | undefined = signal) {
   const limits: Limits = { ...DEFAULT_LIMITS, ...(config.limits as Partial<Limits> | undefined) };
   const executive = new CodexAgent("gpt", { command: config.codex, sandbox: "read-only", ...(config.codexModel ? { model: config.codexModel } : {}) });
   const auditor = new CodexAgent("codex", { command: config.codex, sandbox: "read-only", ...(config.codexModel ? { model: config.codexModel } : {}) });
@@ -92,8 +106,16 @@ function build(store: Store, config: Config, signal?: AbortSignal) {
     store, executive, engineer, auditor, ...(support ? { support } : {}), run: spawnRunner, checks: defaultChecks(), repo: config.repo,
     workdir: config.workdir, mandate: fs.readFileSync(mandateFile, "utf8"), limits, now: () => new Date(), ...(signal ? { signal } : {}),
     pushBranches: config.pushBranches === true,
+    ...(config.planPacing !== false ? { planUsage: (now: Date) => readPlanUsage(now) } : {}),
+    ...(config.reservePercent !== undefined ? { reservePercent: config.reservePercent } : {}),
+    ...(config.plan !== false ? { planModels: { primary: config.planModel ?? PLAN_MODELS.primary, fallback: config.planFallbackModel ?? PLAN_MODELS.fallback } } : {}),
   });
-  return { controller, agents: [executive, engineer, auditor, ...(support ? [support] : [])] };
+  const sidecar = config.sidecar === false ? undefined : new Sidecar({
+    store, executive, auditor, run: spawnRunner, repo: config.repo, now: () => new Date(), perDay: limits.sidecarPerDay,
+    timeoutMs: limits.timeoutMs.gpt, diffChars: limits.auditDiffChars, ...(config.planPacing !== false ? { planUsage: (now: Date) => readPlanUsage(now) } : {}),
+    ...(config.reservePercent !== undefined ? { reservePercent: config.reservePercent } : {}), ...(sideSignal ? { signal: sideSignal } : {}),
+  });
+  return { controller, sidecar, agents: [executive, engineer, auditor, ...(support ? [support] : [])] };
 }
 
 const alive = pidAlive;
@@ -169,8 +191,23 @@ async function main(): Promise<number> {
       process.on("SIGTERM", shutdown);
       const server = args.values.dashboard ? startDashboard(store, config.port) : undefined;
       if (server) out(`dashboard: http://127.0.0.1:${config.port}/?t=${dashboardToken(store)}`);
-      const { controller } = build(store, config, abort.signal);
+      const sideStop = new AbortController();
+      const { controller, sidecar } = build(store, config, abort.signal, AbortSignal.any([abort.signal, sideStop.signal]));
       let updated = false;
+      // GPT and Codex work read-only beside the cycle while Claude builds (research, reviews of main), paced by the plan.
+      const sideLoop = (async () => {
+        while (sidecar && !sideStop.signal.aborted) {
+          let r: SideOutcome;
+          try {
+            r = await sidecar.step();
+          } catch (error) {
+            r = { kind: "idle", reason: error instanceof Error ? error.message : String(error) };
+          }
+          if (r.kind !== "idle") out({ at: new Date().toISOString(), sidecar: r });
+          const wait = r.kind !== "idle" ? 5_000 : r.until ? Math.min(Math.max(60_000, Date.parse(r.until) - Date.now()), 15 * 60_000) : 60_000;
+          await sleepUntil(wait, store, sideStop.signal);
+        }
+      })();
       try {
         while (!abort.signal.aborted) {
           store.heartbeat(process.pid, new Date());
@@ -201,6 +238,8 @@ async function main(): Promise<number> {
           await sleepUntil(wait, store, abort.signal);
         }
       } finally {
+        sideStop.abort();
+        await sideLoop;
         server?.closeAllConnections();
         await new Promise<void>((r) => (server ? server.close(() => r()) : r()));
         release();
