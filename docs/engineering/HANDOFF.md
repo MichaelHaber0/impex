@@ -16,6 +16,21 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-04: Token audit: what a task sends to the model (Claude Code, branch claude/project-thread-p61qx1, PR #60)
+- Measured with scripted models (`test/unit/context-budget.test.ts`), then fixed three causes (ISSUES E-74 to E-76):
+  a tool group stayed loaded for the whole conversation (45,008 -> 20,845 characters of prompt and tool list per call for a
+  plain question later on); the newest four results stayed whole whatever their size (reading 12 large pages: 883,899 ->
+  522,354 characters); a call's long arguments were re-sent for ever (writing 10 files: 423,243 -> 266,569).
+- Changed: `src/brain/agent.ts` (`keepRecentResults` by size as well as count, old call arguments cut, applied to the history
+  too; `TaskRecord.sent`), `src/brain/compact.ts` (`recentFrom`), `src/orchestrator.ts` (same window for the group prompt).
+- Only the model's view changes: saved conversations, step records, the replay guard and the evidence checks read the full text.
+- Verified: `npm run check` on Linux, Node 24.23: 1747 tests, 1739 pass, 0 fail, 8 skipped; all five evaluations pass
+  (reliability 39/39, playbooks 10/10). Mocked only (FakeProvider); no live model was called.
+- Not verified: answer quality on real free models with the shorter view (run `npm run eval:playbooks:live` after a deploy).
+- Looked at and left: the executive controller (one bounded prompt per role per cycle, runs on subscription CLIs, PRs 52/59
+  in flight there), reflection and post-mortems (already gated), the always-sent tool list (E-07, another branch). E-77: decide
+  the compaction threshold and preloading from the new `sent` figures.
+
 ## 2026-12-04: E-43, main merged in and the audit's findings fixed (Claude Code cloud session, branch claude/exec-t-013, PR #50)
 - Changed: merged `main` (3721275, PR #49 and #51) into the branch; conflicts were `CLAUDE.md` and this file only. Fixed the six
   findings of Codex's audits of 2b32d7e (`docs/exec/reports/R-0001`): `src/app.ts` (`beforeList`: no scout file or `.env` model on
