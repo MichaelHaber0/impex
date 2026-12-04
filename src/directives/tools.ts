@@ -9,7 +9,7 @@ import { ACTIONS, describeRule, type DirectiveStore } from "./store.ts";
 import { liftsRule, setsRule } from "./owner.ts";
 
 export const RULES_GROUP = "rules";
-export const RULES_DESCRIPTION = "Michael's standing rules (\"don't ... until I say so\"): list them, record, change or lift one when he says so";
+export const RULES_DESCRIPTION = "Michael's standing rules (\"don't ... until I say so\"): list them, record, change or lift one when he says so; and the subjects he muted (\"stop reminding me about ...\")";
 
 /** Michael's own message in the running task, or why there is none. */
 function ownerWords(): { said: string } | { refused: string } {
