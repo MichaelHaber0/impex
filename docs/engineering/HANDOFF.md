@@ -16,6 +16,16 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-04: S-04, the two old Saunders outreach engines retired (Claude Code, branch claude/project-thread-n5xq2v, PR #64)
+- Changed: `src/business/` deleted; what the Business OS used moved to `src/business-os/{csv,errors,gmail-inbox,site-check}.ts`; `/sales` page and
+  routes, `sales` tools and intent words, `sales:ops`, `eval:sales`, `gmail:auth --sales`, the E-30 hold and `heldInBackground` removed; a set
+  `IMPEX_SALES*` (not `off`) is one config warning by name. ADR-0108; ISSUES E-30 superseded, E-79 new. Net -2,971 lines of `src/**/*.ts`.
+- Verified: `npm run check` (Node 24.23, Linux): 1726 tests, 1718 pass, 0 fail, 8 skipped; engineering, business, reliability 39/39 (business
+  scenario now runs `evals/business-os.ts`), playbooks 10/10. The two new E-30 tests fail on main 1d74228. Moved code kept its tests (`adapters.test.ts`).
+- Not verified: the server's `.env` (owner's approval needed); project notes say `IMPEX_SALES=off`. All tests mocked/stubbed.
+- Open: E-79 before Saunders goes live; E-72's row (PR #59) closes with this PR; `MailAccounts.byAddress` has no caller left; `STATUS.md` not
+  touched (PR #54 rewrites it); S-05's settings table should mark the `IMPEX_SALES*` names retired.
+
 ## 2026-12-04: E-53 flaky Windows sealer test, root cause (Claude Code, branch claude/project-thread-h4fyem)
 - Changed: `src/secrets/seal.ts` (the PowerShell script calls .NET only, no `Add-Type`; the error says why), `test/unit/vault-sync.test.ts`, ISSUES E-53.
 - Root cause: the child has no `PSModulePath`, so the first cmdlet cost 12.5 s idle and over 45 s with four sealers at once (measured on a

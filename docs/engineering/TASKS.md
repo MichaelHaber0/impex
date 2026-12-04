@@ -20,6 +20,7 @@ Assignment is by `AGENTS.md` roles (owner's directive of 2026-12-03): Claude Cod
 | Live-test the business playbooks on real free models; fix E-37 to E-43 | Claude | review | branch `claude/project-thread-797vgo`; `npm run eval:playbooks:live`; E-44 (wait default) open |
 | E-43: close the remaining trial-model routing paths on Kilo and OpenRouter (executive task T-013) | Claude | review (draft PR #50; audit findings fixed 2026-12-04, main merged in) | branch `claude/exec-t-013`; `test/unit/trial-routing.test.ts` 0 of 8 before, 8 of 8 after; next: the owner's word to push, draft PR, Codex audit |
 | Fix E-12 (sign-up email allowance, code queue and slot, hash queue), E-05 (real refusal fixtures), E-06 (Windows CI) | Claude | review | branch `claude/project-thread-shpb45`; Q1 and Q8 stay open for OpenCode's own Windows run and captured bodies |
+| S-04 Retire the two old outreach engines (`src/business/`), keep the Business OS (plan PR #61, ADR-0108) | Claude | review (draft PR #64) | branch `claude/project-thread-n5xq2v`; `npm run check` 1726 tests, 0 fail, four evals pass; next: owner confirms no `IMPEX_SALES*` is on on the server, Codex review, owner merges; E-79 (old opt-outs) before Saunders goes live |
 
 ## OpenCode verification backlog (priority order, each from a checked weakness)
 Rules: work on `opencode-qa` or `opencode-qa/<topic>`, report with evidence, add tests, benchmarks and reports only (every
