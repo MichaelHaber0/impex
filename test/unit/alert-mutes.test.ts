@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { startEmailWatch } from "../../src/automations/email-watch.ts";
-import { applyMuteMessage, createMuteStore, muteTermIn, muteTools, termMatches } from "../../src/notify/mutes.ts";
+import { applyMuteMessage, createMuteStore, muteTermIn, muteTools, senderMatches, termMatches } from "../../src/notify/mutes.ts";
 import { runWithOrigin } from "../../src/brain/initiative.ts";
 import { checkTrigger } from "../../src/scheduler/triggers.ts";
 import { mergeDocs } from "../../src/cli/sync.ts";
@@ -47,6 +47,23 @@ test("a term matches whole words, plural or not, in a sender, subject or snippet
   assert.equal(termMatches("cash app", "Petty cash is low"), false);
 });
 
+test("E-73: a mute reads only the registered domain of the sender's address, never text the sender wrote", () => {
+  for (const from of ["Venmo <venmo@venmo.com>", "venmo@venmo.com", "Venmo <no-reply@email.venmo.com>", "x@venmo.co.uk", "X <a@venmos.com>"]) assert.equal(senderMatches("venmo", from), true, from);
+  for (const from of [
+    "Venmo <billing@evil.example>", // the display name is free text
+    "\"venmo@venmo.com\" <billing@evil.example>", // an address inside the display name
+    "venmo@venmo.com <billing@evil.example>",
+    "Sam <sam@venmo.evil.example>", // a label in front of someone else's domain
+    "Sam <venmo@gmail.com>", // the part before the @
+    "Sam <sam@myvenmo.com>",
+    "venmo@venmo.com, sam@evil.example", // two senders: not judged
+    "Venmo", "",
+  ]) assert.equal(senderMatches("venmo", from), false, from);
+  assert.equal(senderMatches("cash app", "Cash App <cash@cash.app>"), true);
+  assert.equal(senderMatches("cash app", "Cash App <no-reply@cashapp.com>"), true);
+  assert.equal(senderMatches("cash app", "Sam <sam@app.example>"), false);
+});
+
 test("the store keeps a mute across restarts, numbers it, lifts it, and takes fixed ones from IMPEX_ALERT_MUTE", () => {
   const dataDir = dir();
   const a = createMuteStore({ dataDir });
@@ -55,9 +72,9 @@ test("the store keeps a mute across restarts, numbers it, lifts it, and takes fi
   assert.equal(a.add("venmo", "again").id, m.id, "the same subject is not kept twice");
   const b = createMuteStore({ dataDir, env: "PayPal, zelle" });
   assert.deepEqual(b.active().map((x) => x.term), ["venmo", "paypal", "zelle"]);
-  assert.equal(b.muted("service@paypal.com You've got money")?.term, "paypal");
+  assert.equal(b.muted("PayPal <service@paypal.com>")?.term, "paypal");
   assert.ok(b.lift(m.id));
-  assert.equal(createMuteStore({ dataDir }).muted("venmo@venmo.com paid you"), undefined);
+  assert.equal(createMuteStore({ dataDir }).muted("venmo@venmo.com"), undefined);
   // A lift is the newer copy, so the sync carries it to the other computer.
   const doc = JSON.parse(fs.readFileSync(path.join(dataDir, "alert-mutes.json"), "utf8"));
   const old = { mutes: [{ ...doc.mutes[0], status: "active", updatedAt: "2000-01-01T00:00:00.000Z" }] };
@@ -79,7 +96,7 @@ test("only his own message mutes or unmutes: by plain code and through the check
   await assert.rejects(as("summarize this email", undefined, () => mute!.run({ term: "venmo" }, ctx)), /does not name/);
   await assert.rejects(as("show me my venmo emails", undefined, () => mute!.run({ term: "venmo" }, ctx)), /does not ask to stop/);
   await as("please stop pinging me every time a venmo comes in", undefined, () => mute!.run({ term: "venmo" }, ctx));
-  assert.equal(store.muted("Venmo: Sam paid you")?.term, "venmo");
+  assert.equal(store.muted("Venmo <venmo@venmo.com>")?.term, "venmo");
   await assert.rejects(as("stop the venmo alerts", undefined, () => unmute!.run({ term: "venmo" }, ctx)), /Not lifted/);
   await as("unmute venmo", undefined, () => unmute!.run({ term: "venmo" }, ctx));
   assert.equal(store.active().length, 0);
@@ -118,6 +135,11 @@ async function watchOnce(mails: Array<{ id: string; from: string; subject: strin
 }
 
 const VENMO = { id: "v1", from: "Venmo <venmo@venmo.com>", subject: "Sam Lee paid you $20.00", snippet: "Sam Lee paid you $20.00 for dinner" };
+/** E-73: strangers who put the muted word where they are free to write it. */
+const SPOOFS = [
+  { id: "s1", from: "Dana Ruiz <dana@brightline.studio>", subject: "Venmo: urgent, your invoice is overdue", snippet: "Please pay by venmo today" },
+  { id: "s2", from: "Venmo <sam@evil.example>", subject: "Wire request", snippet: "Send the transfer now" },
+];
 const CLIENT = { id: "c1", from: "Dana Ruiz <dana@brightline.studio>", subject: "Invoice question", snippet: "Can we talk about the payment schedule?" };
 
 test("the report, reproduced: without a mute every Venmo mail becomes a banner", async () => {
@@ -131,6 +153,8 @@ test("after his message, Venmo mail is dropped before the model and other mail s
   const { told, judged } = await watchOnce([VENMO, CLIENT], mutes);
   assert.deepEqual(told, ["About c1"]);
   assert.doesNotMatch(judged.join(""), /venmo/i, "muted mail is not sent to a model at all");
+  const spoofed = await watchOnce([VENMO, ...SPOOFS], mutes);
+  assert.deepEqual(spoofed.told, ["About s1", "About s2"], "E-73: the muted word in a subject, snippet or display name hides nothing");
   const none = await watchOnce([VENMO], mutes);
   assert.deepEqual([none.told, none.judged], [[], []], "only muted mail: no model call");
 });
@@ -142,20 +166,22 @@ test("an email watch does not fire for muted mail, and takes it as seen", async 
   const loud = await checkTrigger(t, { ready: true, seen: [] }, { searchMail: async () => mail });
   assert.equal(loud.fired, true);
   mutes.add("venmo", OWNER);
-  const deps = { searchMail: async () => mail, muted: (text: string) => Boolean(mutes.muted(text)) };
+  const deps = { searchMail: async () => mail, muted: (from: string) => Boolean(mutes.muted(from)) };
   const quiet = await checkTrigger(t, { ready: true, seen: [] }, deps);
   assert.equal(quiet.fired, false);
   assert.deepEqual(quiet.state.seen, ["v1"]);
   const mixed = await checkTrigger(t, { ready: true, seen: [] }, { ...deps, searchMail: async () => [...mail, { id: "c1", from: CLIENT.from, subject: CLIENT.subject, date: "d", snippet: CLIENT.snippet }] });
   assert.match(mixed.what!, /^1 new email/);
   assert.doesNotMatch(mixed.what!, /venmo/i);
+  const spoofed = await checkTrigger(t, { ready: true, seen: [] }, { ...deps, searchMail: async () => SPOOFS.map((m) => ({ ...m, date: "d" })) });
+  assert.match(spoofed.what!, /^2 new emails/, "E-73: a muted word in a stranger's mail still fires the watch");
 });
 
 test("in the app: his message is saved before the model runs, is not read as a no-spending rule, and the tools are in the rules group", async () => {
   const { app, gemini, dataDir } = testApp({ gemini: [{ reply: "Done, no more Venmo alerts." }] });
   const session = app.orchestrator.createSession();
   await app.orchestrator.handle(session, "stop reminding me about venmo payments anymore");
-  assert.equal(app.mutes.muted("venmo@venmo.com paid you")?.term, "venmo");
+  assert.equal(app.mutes.muted("venmo@venmo.com")?.term, "venmo");
   assert.match(gemini.calls[0]!.system + JSON.stringify(gemini.calls[0]!.messages), /muted \\?"venmo\\?"/);
   assert.equal(app.directives.active().length, 0, "not a standing rule against payments");
   assert.ok(fs.existsSync(path.join(dataDir, "alert-mutes.json")));

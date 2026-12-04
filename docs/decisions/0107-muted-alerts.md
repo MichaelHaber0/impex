@@ -28,7 +28,9 @@ A mute list, set by Michael's own words (`src/notify/mutes.ts`, `data/alert-mute
   subject and asks for it.
 - A mute is applied by code where IMPEX speaks first about mail: the important-email watch drops muted mail before the
   model is asked (so a mute also saves the model call), and an email trigger (ADR-0066) takes muted mail as seen without
-  firing. A term matches whole words, plural or not, in the sender, subject and snippet.
+  firing. A mute reads only the registered domain of the mail's From address ("venmo": `x@venmo.com`,
+  `x@email.venmo.com`; never `venmo.evil.example`, the display name, the subject or the snippet): everything else in
+  a mail is written by whoever sends it, so a stranger could have hidden a mail by using the muted word (audit E-73).
 - When a mute is set, scheduled tasks that mention the subject are named to the model in the confirmation note, so a
   watch he once asked for can be cancelled in the same turn. Plain reminders are never cancelled by code.
 - The file is synced between the PC and the server like his rules (`src/cli/sync.ts`); a lift is the newer copy and
@@ -42,8 +44,9 @@ A mute list, set by Michael's own words (`src/notify/mutes.ts`, `data/alert-mute
 
 ## Consequences
 
-A mute is a substring-of-words filter, not understanding: muting "payment" hides every mail with that word, including
-one from a client. The confirmation names the stored term so he can see what was muted, and `unmute` undoes it.
+A mute names a sender, not a topic: "stop telling me about payments" stores "payment" and mutes nothing unless a
+sender's domain is called that. The confirmation says it mutes mail sent from that address, and `unmute` undoes it.
+A forged `venmo.com` sender is left to the mail provider (DMARC); IMPEX does not read authentication headers.
 
 Tests: `test/unit/alert-mutes.test.ts` (the report reproduced, the mute, the trigger, the tools, the app path). All
 offline (stub `fetch`, fake model). Not verified against his live mailbox.

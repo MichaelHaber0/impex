@@ -386,4 +386,5 @@ Format:
 - Not verified: live Gmail, the PC or the server. After deploy the mute must exist on the server: one message from Michael
   ("stop reminding me about venmo") in the window, or `IMPEX_ALERT_MUTE=venmo` in the server `.env` (owner's go-ahead).
 - If the banners continue after that, the cause is a scheduled task in live `data/schedule.json` (not readable from here): `schedule_list`.
-
+- Follow-up (E-73, security audit in PR #59): a mute now reads only the registered domain of the From address (`senderMatches`), never the
+  subject, snippet or display name. Spoof cases added to `alert-mutes.test.ts` (9 tests).
