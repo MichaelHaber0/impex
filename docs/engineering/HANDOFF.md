@@ -16,6 +16,19 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-04: Stress test of the free-model fallback, E-60 to E-65 (Claude Code, branch claude/project-thread-pspxyd, PR see ISSUES)
+- Done: a seeded offline stress test of the router (every kind of failure at once, one healthy model last) and six fixes,
+  each with a test that failed on main: unforeseen answers go to the next model (E-60), `Retry-After: 0` (E-61), failures
+  said with HTTP 200 (E-62), a busy server's Retry-After (E-63), failed connections not counted against the allowance
+  (E-64), a stalled connection benches nobody (E-65). ADR-0102 has an addendum.
+- Verified: `npm run check` (result in the PR). All mocked (`FakeProvider`, stub `fetch`); nothing was run against a live
+  provider. The 200-with-error shape is from OpenRouter's documentation, not from a captured body.
+- Changed on purpose: `router.test.ts` "code bug in adapter (UNKNOWN) stops without fallback" now expects the next model
+  to answer; `scheduler.test.ts` "a failing job ..." uses a failure that is for good (two providers refuse alike).
+- Left alone, by design: a plain completion's empty answer (no tools) is still handed on (E-42's own test says so).
+- For Codex / OpenCode: verify E-60 to E-65 (revert `src/models/` in a copy; `router-stress.test.ts` must fail 14 of 17).
+  A live capture of a 200-with-error body from OpenRouter or Kilo would turn E-62 from "per the docs" into "seen".
+
 ## 2026-12-04: E-53 flaky Windows sealer test, root cause (Claude Code, branch claude/project-thread-h4fyem)
 - Changed: `src/secrets/seal.ts` (the PowerShell script calls .NET only, no `Add-Type`; the error says why), `test/unit/vault-sync.test.ts`, ISSUES E-53.
 - Root cause: the child has no `PSModulePath`, so the first cmdlet cost 12.5 s idle and over 45 s with four sealers at once (measured on a
@@ -384,15 +397,20 @@ Format:
 - Not verified: on the PC (Windows task registration not run: needs the owner's go-ahead for PC scheduler changes); with live GPT/Claude.
 - Changed behaviour: a GPT usage limit used to leave Claude waiting; now Claude carries on with self-directed work. One older test updated.
 
-## 2026-12-04: Docs brought in line with main 3721275 (Claude Code, branch claude/project-thread-la3i62, docs only)
-- `STATUS.md` and `TASKS.md` now say: executive controller (PRs #49, #51) merged and deployed to PC and server 2026-12-04; watchdog and
-  never-idle rule described in `docs/exec/README.md`; open draft PRs #50 (E-43), #52 (whole ChatGPT window, Fable 5.2 planning rule),
-  #53 (E-09 scrub), and #9 (do not merge). `CLAUDE.md` Status mentions the watchdog and the planning-model rule.
-- Verified: facts taken from `git log` of origin/main (3721275) and the GitHub state of the four PRs on this date. No code touched, no checks re-run.
-- Assumptions, not verified from the repo: that the PC watchdog task is registered (needs `scripts/executive-task.ps1` run on the PC), the server
-  egress units, E-34 on Windows. The Fable 5.2 rule lives in code only after #52 merges.
-- Open owner decisions are unchanged (Saunders go-live, public AI provider terms, bigger server, history scrub for E-09, merge words for #50, #52, #53).
-
+## 2026-12-04: End-to-end tests for the core flows (Claude Code, branch claude/project-thread-5dguwh)
+- New `test/unit/e2e-core-flows.test.ts` (13 tests, offline, about 1 s): a real app (router, governor, registry, directive gate, playbook
+  hold, goal worker) driven through `orchestrator.handle` / `runGoalRound` with scripted `FakeProvider` replies and stub tools; plus the
+  model broker through its real client (`brokerModels`) with a stub `fetch`. Covers: read-only retry; no replay of a payment after an
+  unknown outcome (HTTP 503); ask-mode denial and approval; injection guard on `auto` after a page was read; fall-through on a 429;
+  playbook hold in a chat and in an unattended goal; goal rounds in one conversation, "done" not believed without a tool result,
+  out-of-sessions pause, blocked goal, all-models-resting wait without a failure; broker round trip (text, tool calls, no `native`),
+  403 for a non-free model, 429 with a wait from the daily pool.
+- Verified: new file 3 runs in a row green; removing the playbook hold in `src/app.ts` makes the two playbook tests fail (mutation check,
+  reverted); `npm run check` typecheck, 1743 pass, 0 fail, 8 skipped (Linux, Node 24); all five evaluations pass.
+- Findings: no product bug found by these flows, so no ISSUES row for a defect. Test-writing notes (not bugs): which free model the router
+  tries first depends on the request (script both providers in goal tests); the broker pool uses 90% of `requestsPerDay` (BROKER_SAFETY),
+  so a pool of 1 request a day admits none.
+- Not covered: live providers, Windows, real HTTP relay between the public service and the broker.
 
 ## 2026-12-04: Muted alerts, the Venmo banners (Claude Code, branch claude/project-thread-atngvv, PR #57)
 - Owner report: IMPEX keeps telling him when he gets a Venmo. Cause (read in code, not seen on his machines: the PC was offline): the
@@ -407,6 +425,11 @@ Format:
 - If the banners continue after that, the cause is a scheduled task in live `data/schedule.json` (not readable from here): `schedule_list`.
 - Follow-up (E-73, security audit in PR #59): a mute now reads only the registered domain of the From address (`senderMatches`), never the
   subject, snippet or display name. Spoof cases added to `alert-mutes.test.ts` (9 tests).
-- Refresh (same day, owner said merge): main moved to f8bef96 with PR #50 and PR #57 merged. STATUS and TASKS updated again; open drafts are now
-  #52, #53, #55, #56, #58, #59, #60 (and #9, do not merge). Still docs only; nothing re-run.
-- Second refresh: PRs #52 and #55 merged too (main 1d74228); open drafts now #53, #56, #58, #59, #60 (and #9, do not merge).
+
+## 2026-12-04: Docs brought in line with main f741137 (Claude Code, branch claude/project-thread-la3i62, docs only)
+- `STATUS.md`, `TASKS.md` and the `CLAUDE.md` Status paragraph now say: executive controller (PRs #49, #51) merged and deployed 2026-12-04;
+  merged since, not deployed: #50 (E-43), #52 (whole ChatGPT window, Fable 5.2 planning rule), #55, #56, #57, #58. Open drafts: #53, #59, #60;
+  #9 stays do-not-merge. The watchdog and never-idle rule are in `docs/exec/README.md`.
+- Verified: facts from origin/main and the PRs' GitHub state at the time. No code touched, no checks re-run.
+- Assumptions, not verified from the repo: PC watchdog task registered, server egress units installed, E-34 on Windows.
+
