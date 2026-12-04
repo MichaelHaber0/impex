@@ -265,9 +265,16 @@ export async function runScout(opts: ScoutOptions): Promise<{ state: ScoutState;
     const seen = new Set<string>();
     // Only what the list itself shows to be free, allowed and suitable is ever tested (never a model it prices).
     const testable = new Set<string>();
+    // A list can name one model twice with different prices or terms: the entry that rules it out decides, so a
+    // free entry beside a priced one never makes the model a candidate (E-43 audit, conflicting price records).
+    const judged = new Map<string, NonNullable<ReturnType<typeof judge>>>();
     for (const r of records) {
       const j = judge(source.id, r, trial);
-      if (!j || seen.has(j.model)) continue;
+      if (!j) continue;
+      const had = judged.get(j.model);
+      if (!had || (!had.status && j.status)) judged.set(j.model, j);
+    }
+    for (const j of judged.values()) {
       seen.add(j.model);
       scan.listed++;
       const key = `${source.id}/${j.model}`;

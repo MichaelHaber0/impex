@@ -13,7 +13,7 @@ import { createApp, type App } from "../../src/app.ts";
 import { loadConfig, type Config } from "../../src/config/index.ts";
 import * as freeProviders from "../../src/models/free-providers.ts";
 import { FakeProvider, type FakeStep } from "../../src/models/providers/fake.ts";
-import { TERMS, judge, scoutChoice, type ScoutState } from "../../src/models/scout.ts";
+import { TERMS, judge, runScout, scoutChoice, type ScoutState } from "../../src/models/scout.ts";
 
 // A namespace import, so that on a version without the rule each test fails by itself instead of the whole file.
 const { freeProvider, isFreeOpenRouterModel, pickModels } = freeProviders;
@@ -61,13 +61,13 @@ function listsFetch(lists: Lists): typeof globalThis.fetch {
 }
 
 interface Made { app: App; openrouter: FakeProvider; kilo: FakeProvider; dataDir: string; config: Config }
-function make(lists: Lists, env: Record<string, string> = {}, opts: { steps?: FakeStep[]; kiloSteps?: FakeStep[]; config?: (c: Config) => Config } = {}): Made {
+function make(lists: Lists, env: Record<string, string> = {}, opts: { steps?: FakeStep[]; kiloSteps?: FakeStep[]; config?: (c: Config) => Config; fetch?: typeof globalThis.fetch } = {}): Made {
   const dataDir = env.IMPEX_DATA_DIR ?? fs.mkdtempSync(path.join(os.tmpdir(), "impex-trial-"));
   const loaded = loadConfig({ OPENROUTER_API_KEY: "or-key-0000000000", IMPEX_MODEL_ORDER: "openrouter,kilo", IMPEX_DATA_DIR: dataDir, ...env });
   const config = opts.config ? opts.config(loaded) : loaded;
   const openrouter = new FakeProvider("openrouter", opts.steps ?? []);
   const kilo = new FakeProvider("kilo", opts.kiloSteps ?? []);
-  const app = createApp(config, { adapters: [openrouter, kilo], stderr: { write: () => {} }, sleep: async () => {}, fetch: listsFetch(lists) });
+  const app = createApp(config, { adapters: [openrouter, kilo], stderr: { write: () => {} }, sleep: async () => {}, fetch: opts.fetch ?? listsFetch(lists) });
   return { app, openrouter, kilo, dataDir, config };
 }
 /** The production chain: what the router may ask, and what the Models page shows. They must agree. */
@@ -216,9 +216,9 @@ test("E-43 configured overrides: a router or trial model set in .env is dropped 
   assert.deepEqual([chain(none.app, "openrouter"), chain(none.app, "kilo")], [[], []]);
   none.app.close();
 
-  // A concrete override: Kilo's is used as set; OpenRouter's only once its list shows it at a zero price.
+  // A concrete override on either gateway is used only once its list shows it free and not a trial endpoint.
   const fixed = make({ openrouter: OR_MIXED, kilo: KILO_MIXED }, { IMPEX_OPENROUTER_MODEL: GOOD, IMPEX_KILO_MODEL: "recursive/flint-v1.1:free" });
-  assert.deepEqual([chain(fixed.app, "openrouter"), chain(fixed.app, "kilo")], [[], ["recursive/flint-v1.1:free"]]);
+  assert.deepEqual([chain(fixed.app, "openrouter"), chain(fixed.app, "kilo")], [[], []]);
   await fixed.app.discoverModels();
   assert.deepEqual([chain(fixed.app, "openrouter"), chain(fixed.app, "kilo")], [[GOOD], ["recursive/flint-v1.1:free"]]);
   fixed.app.close();
@@ -261,7 +261,8 @@ test("E-43 cached scout choices: routers and trial models an older scout file ca
     };
     const lists: Lists = { openrouter: OR_MIXED, kilo: KILO_MIXED };
     const { app } = make(lists, seed());
-    assert.deepEqual([chain(app, "openrouter"), chain(app, "kilo")], [[GOOD], [KILO_GOOD]], `start-up, ${trial}`);
+    // Before today's list is read the file from an earlier day gives OpenRouter no model: only the list shows a zero price.
+    assert.deepEqual([chain(app, "openrouter"), chain(app, "kilo")], [[], [KILO_GOOD]], `start-up, ${trial}`);
     await app.discoverModels();
     assert.deepEqual([chain(app, "openrouter"), chain(app, "kilo")], [[GOOD], [KILO_GOOD]], `refresh, ${trial}`);
     lists.openrouter = "down";
@@ -328,5 +329,169 @@ test("E-43 the scout never tests a gateway's router or NVIDIA-hosted model, so n
   assert.equal(saved.models["openrouter/openrouter/free"]!.status, "unsuitable");
   assert.equal(saved.models["kilo/kilo-auto/free"]!.status, "unsuitable");
   assert.equal(saved.models["kilo/nvidia/nemotron-3.5-super-vl:free"]!.status, "terms");
+  app.close();
+});
+
+// --- The independent audit's findings on the first version (Codex, 2026-12-04) ------------------------------------
+
+const QWEN = "qwen/qwen3-coder:free";
+const PASS: FakeStep[] = [{ reply: "", toolCalls: [{ id: "c1", name: "add", input: { a: 17, b: 25 } }] }, { reply: "42" }];
+function seedScout(state: ScoutState): string {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-trial-scout-"));
+  fs.writeFileSync(path.join(dataDir, "model-scout.json"), JSON.stringify(state), "utf8");
+  return dataDir;
+}
+
+test("E-43 audit, cached models before the price check: a scout file never puts an OpenRouter model in the chain before today's list is read, and no call is made", async () => {
+  const env = { IMPEX_MODEL_SCOUT: "on", IMPEX_DATA_DIR: seedScout(staleScout()), IMPEX_MODEL_ORDER: "openrouter" };
+  // The model the file calls verified has a price today.
+  const priced = OR_MIXED.map((m) => (m.id === GOOD ? { ...m, pricing: { prompt: "0.000001", completion: "0.000002" } } : m));
+  const { app, openrouter } = make({ openrouter: priced, kilo: KILO_MIXED }, env, { steps: [{ reply: "billed" }] });
+  assert.deepEqual(chain(app, "openrouter"), [], "before the list is read");
+  await assert.rejects(app.router.complete({ system: "s", messages: [{ role: "user", text: "hi" }], maxTokens: 50, sessionId: "t" }));
+  assert.equal(openrouter.calls.length, 0, "no OpenRouter model is called on the word of an old file");
+  await app.discoverModels();
+  assert.deepEqual(chain(app, "openrouter"), [], "the list prices it: it stays out");
+  assert.equal(openrouter.calls.length, 0);
+  app.close();
+});
+
+test("E-43 audit, Kilo override: a model fixed in .env is held by the list like any other (trial-marked, priced, unlisted or unreadable: not used)", async () => {
+  for (const id of ["vendor/trial-hosted:free", "vendor/paid", "vendor/not-listed:free"]) {
+    const { app, kilo } = make({ openrouter: OR_MIXED, kilo: KILO_MIXED }, { IMPEX_KILO_MODEL: id, IMPEX_MODEL_ORDER: "kilo" }, { kiloSteps: [{ reply: "from a trial endpoint" }] });
+    assert.deepEqual(chain(app, "kilo"), [], `${id} before the list is read`);
+    await app.discoverModels();
+    assert.deepEqual(chain(app, "kilo"), [], `${id} after the list is read`);
+    await assert.rejects(app.router.complete({ system: "s", messages: [{ role: "user", text: "hi" }], maxTokens: 50, sessionId: "t" }));
+    assert.equal(kilo.calls.length, 0, id);
+    app.close();
+  }
+  // The list cannot be read: nothing shows the fixed model is free there, so it waits.
+  const down = make({ openrouter: "down", kilo: "down" }, { IMPEX_KILO_MODEL: "recursive/flint-v1.1:free" });
+  await down.app.discoverModels();
+  assert.deepEqual(chain(down.app, "kilo"), []);
+  down.app.close();
+  // The scout does not take a fixed Kilo model's place, and still checks the provider's list.
+  const fixed = make({ openrouter: OR_MIXED, kilo: KILO_MIXED }, { IMPEX_KILO_MODEL: "recursive/flint-v1.1:free", IMPEX_MODEL_SCOUT: "on", IMPEX_DATA_DIR: seedScout(staleScout()) });
+  assert.deepEqual(chain(fixed.app, "kilo"), []);
+  await fixed.app.discoverModels();
+  assert.deepEqual(chain(fixed.app, "kilo"), ["recursive/flint-v1.1:free"]);
+  fixed.app.close();
+});
+
+test("E-43 audit, conflicting price records: a model listed twice, free and priced (or free and trial), is not free in either order", async () => {
+  const orPaid = { id: GOOD, pricing: { prompt: "0.000001", completion: "0" }, supported_parameters: ["tools"] };
+  const orFree = { id: GOOD, pricing: FREE, supported_parameters: ["tools"] };
+  const other = { id: QWEN, pricing: FREE, supported_parameters: ["tools"] };
+  const kiloFree = { id: KILO_GOOD, isFree: true, pricing: FREE, supported_parameters: ["tools"] };
+  const kiloPaid = { id: KILO_GOOD, isFree: false, pricing: { prompt: "0.1", completion: "0.2" }, supported_parameters: ["tools"] };
+  const kiloTrial = { ...kiloFree, description: "Trial use only - do not submit personal data" };
+  const flint = { id: "recursive/flint-v1.1:free", isFree: true, pricing: FREE, supported_parameters: ["tools"] };
+  for (const [openrouter, kilo] of [
+    [[orFree, orPaid, other], [kiloFree, kiloPaid, flint]],
+    [[orPaid, orFree, other], [kiloPaid, kiloFree, flint]],
+    [[orFree, other, orPaid, orFree], [kiloFree, flint, kiloTrial, kiloFree]],
+  ]) {
+    const { app } = make({ openrouter: openrouter!, kilo: kilo! });
+    await app.discoverModels();
+    assert.deepEqual([chain(app, "openrouter"), chain(app, "kilo")], [[QWEN], ["recursive/flint-v1.1:free"]]);
+    app.close();
+    // The same list with a fixed model and with the scout's word for it.
+    const fixed = make({ openrouter: openrouter!, kilo: kilo! }, { IMPEX_OPENROUTER_MODEL: GOOD, IMPEX_KILO_MODEL: KILO_GOOD });
+    await fixed.app.discoverModels();
+    assert.deepEqual([chain(fixed.app, "openrouter"), chain(fixed.app, "kilo")], [[], []]);
+    fixed.app.close();
+    const scouted = make({ openrouter: openrouter!, kilo: kilo! }, { IMPEX_MODEL_SCOUT: "on", IMPEX_DATA_DIR: seedScout(staleScout()) });
+    await scouted.app.discoverModels();
+    assert.deepEqual([chain(scouted.app, "openrouter"), chain(scouted.app, "kilo")], [[], []]);
+    scouted.app.close();
+    // The scout itself never tests such a model, so it cannot become verified.
+    const asked: string[] = [];
+    const { state } = await runScout({
+      sources: [{ id: "openrouter", list: async () => openrouter!, budget: 10, gapMs: 0 }, { id: "kilo", list: async () => kilo!, budget: 10, gapMs: 0 }],
+      call: async (provider, model) => (asked.push(`${provider}/${model}`), { ok: false, kind: "SERVER", message: "down", ms: 1 }),
+      sleep: async () => {},
+    });
+    assert.deepEqual(asked.filter((k) => k.endsWith(GOOD) || k.endsWith(KILO_GOOD)), []);
+    assert.equal(state.models[`openrouter/${GOOD}`]!.status, "not-free");
+    assert.notEqual(state.models[`kilo/${KILO_GOOD}`]!.status, "unchecked");
+  }
+});
+
+test("E-43 audit, refresh races: an older list that arrives after a newer one does not put back what the newer list dropped", async () => {
+  // Each read of a list waits for its own release, so the test decides the order in which they arrive.
+  const waiting: Array<{ url: string; release: (data: unknown[] | "down") => void }> = [];
+  const gated = ((url: string) => new Promise<Response>((resolve) => waiting.push({ url: String(url), release: (data) => resolve(data === "down" ? json({ error: "unavailable" }, 503) : json({ data })) }))) as typeof globalThis.fetch;
+  const take = (host: string) => {
+    const at = waiting.findIndex((w) => w.url.includes(host));
+    assert.ok(at >= 0, `a read of ${host} is waiting`);
+    return waiting.splice(at, 1)[0]!.release;
+  };
+  const tick = () => new Promise((r) => setImmediate(r));
+  const { app } = make({}, {}, { fetch: gated });
+  const repriced = { id: QWEN, pricing: { prompt: "0.5", completion: "0.5" }, supported_parameters: ["tools"] };
+  const older = app.discoverModels();
+  await tick();
+  const [oldOr, oldKilo] = [take("openrouter.ai"), take("kilo.ai")];
+  const newer = app.discoverModels();
+  await tick();
+  // The newer read answers first: QWEN has a price now and Kilo's flint is gone. Then the older read arrives.
+  take("openrouter.ai")([...OR_MIXED, repriced]);
+  take("kilo.ai")(KILO_MIXED.filter((m) => m.id !== "recursive/flint-v1.1:free"));
+  await newer;
+  assert.deepEqual([chain(app, "openrouter"), chain(app, "kilo")], [[GOOD], [KILO_GOOD]]);
+  oldOr([...OR_MIXED, { ...repriced, pricing: FREE }]);
+  oldKilo(KILO_MIXED);
+  await older;
+  assert.deepEqual([chain(app, "openrouter"), chain(app, "kilo")], [[GOOD], [KILO_GOOD]], "the late, older lists changed nothing");
+  // An older read that fails late does not empty what the newer read chose either.
+  const failing = app.discoverModels();
+  await tick();
+  const [failOr, failKilo] = [take("openrouter.ai"), take("kilo.ai")];
+  const good = app.discoverModels();
+  await tick();
+  take("openrouter.ai")(OR_MIXED);
+  take("kilo.ai")(KILO_MIXED);
+  await good;
+  failOr("down");
+  failKilo("down");
+  await failing;
+  assert.deepEqual([chain(app, "openrouter"), chain(app, "kilo")], [[GOOD], [KILO_GOOD, "recursive/flint-v1.1:free"]]);
+  app.close();
+});
+
+test("E-43 audit, refresh races: two scout runs at once are one run (one set of test calls, one file written)", async () => {
+  const lists: Lists = { openrouter: OR_MIXED, kilo: [] };
+  const { app, openrouter } = make(lists, { IMPEX_MODEL_SCOUT: "on", IMPEX_MODEL_ORDER: "openrouter" }, { steps: [...PASS, ...PASS] });
+  await app.discoverModels();
+  const [a, b] = await Promise.all([app.runModelScout(), app.runModelScout()]);
+  assert.equal(a, b);
+  assert.equal(openrouter.calls.length, 2, "the one candidate was tested once");
+  // The next run is a new one.
+  assert.notEqual(await app.runModelScout(), a);
+  app.close();
+});
+
+test("E-43 audit, dispatch-time eligibility: a model a refresh removed while a request was under way is not called by that request", async () => {
+  const lists: Lists = { openrouter: [...OR_MIXED, { id: QWEN, pricing: FREE, supported_parameters: ["tools"] }], kilo: [] };
+  // The first model is slow and then fails; the others would answer.
+  const { app, openrouter } = make(lists, { IMPEX_MODEL_ORDER: "openrouter" }, { steps: [{ delayMs: 60, then: { fail: { status: 500 } } }, { reply: "from a model that was removed" }, { reply: "from a model that was removed" }] });
+  await app.discoverModels();
+  assert.equal(chain(app, "openrouter").length, 2);
+  const request = app.router.complete({ system: "s", messages: [{ role: "user", text: "hi" }], maxTokens: 50, sessionId: "t" });
+  request.catch(() => {});
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(openrouter.calls.length, 1, "the first call is under way");
+  // Meanwhile the list changes: every OpenRouter model now has a price or is a router.
+  lists.openrouter = OR_INELIGIBLE;
+  await app.discoverModels();
+  assert.deepEqual(chain(app, "openrouter"), []);
+  await assert.rejects(request, /All model providers failed/);
+  assert.equal(openrouter.calls.length, 1, "no model that left the rotation was called afterwards");
+  // A model that is back on the list is called again.
+  lists.openrouter = OR_MIXED;
+  await app.discoverModels();
+  const reply = await app.router.complete({ system: "s", messages: [{ role: "user", text: "hi" }], maxTokens: 50, sessionId: "t" });
+  assert.equal(reply.model, GOOD);
   app.close();
 });

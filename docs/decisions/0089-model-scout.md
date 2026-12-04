@@ -109,8 +109,28 @@ model ids can hold behind it. One rule now decides for both gateways, `eligibleM
 
 This replaces "or their free router" in point 2 and in the sweep note above. It narrows point 3: through a gateway a
 trial endpoint (an `nvidia/` id, or an entry marked "Trial use only") is never tested or used, also with
-`IMPEX_SCOUT_TRIAL=keep`; `keep` now speaks for NVIDIA's own provider only. Known limit: before the first list is read,
-a scout file is judged by model id alone, so an entry verified under `keep` that only its description marks as a trial
-endpoint stays until that first read; with `IMPEX_DISCOVER=off` it stays until the next scout run.
+`IMPEX_SCOUT_TRIAL=keep`; `keep` now speaks for NVIDIA's own provider only.
 Tests: `test/unit/trial-routing.test.ts` (mocked lists: mixed, ineligible-only, unreadable; start-up and refresh; scout
 file; `.env`).
+
+### After the independent audit (2026-12-04)
+
+The audit of the first version found paths the id rule alone does not hold. On a gateway only today's list shows that a
+model is free, concrete and not a trial endpoint, so the list is now the one authority there:
+
+- nothing remembered or configured is used before the list has been read in this process (`beforeList` in `src/app.ts`):
+  not the scout's file (it put a model that has a price today back in OpenRouter's chain at start-up), not a model fixed
+  in `.env`. OpenRouter then has no model; Kilo (used without an account) has its built-in concrete fallback, unless a
+  model was fixed, which waits for the list. This removes the "known limit" the first version named;
+- a model fixed with `IMPEX_KILO_MODEL` is held by the list like OpenRouter's: used only when its entry is free and not
+  marked "Trial use only" (before, it was used as set and the list was never read). An unreadable list leaves it out;
+- a list that names one model twice, free and priced (or free and trial), does not make it free: every entry of an id
+  must be usable (`discoverFree`), and in the scout the entry that rules a model out decides (`runScout`);
+- refreshes of one provider can overlap (timer, Models page, a new key, the end of a scout run): only the one started
+  last sets the choice (`discoverTurn`), so an older list arriving late cannot put back what the newer one dropped, and a
+  read made with a replaced key says nothing. Two scout runs at once are one run;
+- the rule is asked again at the moment of the call (`RouterOptions.mayCall`): a request holds the candidates it started
+  with through retries and waits, and a gateway model a refresh removed meanwhile is skipped, not called.
+
+Cost of this: with `IMPEX_DISCOVER=off`, or while a gateway's list cannot be read, OpenRouter serves nothing and Kilo only
+its fallback. That is the intended direction: no call on a remembered price.
