@@ -20,7 +20,7 @@ Format:
 - Changed: `docs/engineering-notes.md`, `docs/impex-status.md`, `docs/business-plan.md`, eight test files (owner and business mailbox
   addresses became `@example.test` / `@saunders.example`), new `test/unit/no-personal-contacts.test.ts`, ISSUES/TASKS.
 - Verified: the new test fails on the tree before the scrub and passes after; `npm run check` result is in the PR text.
-- Not verified / assumed: the published business line in `src/business/sales.ts` is treated as public business data and stays.
+- Not verified / assumed: nothing. The business line in `src/business/sales.ts` stays: it is printed on the business website (fetched 2026-12-04).
 - Open: git history still holds the old values (owner decides on a rewrite). New tests and docs must use reserved domains
   and 555 numbers, or extend the allow-lists at the top of the test with a reason.
 
