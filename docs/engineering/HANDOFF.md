@@ -26,7 +26,7 @@ Format:
   is used only once Kilo's list shows it free (it was used as set); a second `runModelScout` during a run returns that run.
 - Verified (Linux, Node 24.22, mocked lists and `FakeProvider` only, nothing live): `test/unit/trial-routing.test.ts` 14 of 14 pass;
   on the unfixed source 8 of the 14 fail (the 6 new ones and 2 older ones whose expectations encoded the audited behaviour);
-  `npm run check`: see the PR text for the numbers of the pushed commit.
+  `npm run check` exit 0: 1738 tests, 1730 pass, 0 fail, 8 skipped; the five evaluations pass (reliability 39/39, playbooks 10/10).
 - Not verified: the real Kilo and OpenRouter lists; Codex has not audited this version. The audit's own wording is in the
   controller's log on the PC, which this session could not read: the fixes follow the summary in R-0001 and my own reading.
 - Open: the PC controller's own unpushed T-013 revisions (ff5a18a and later) cover the same findings and will conflict with this
