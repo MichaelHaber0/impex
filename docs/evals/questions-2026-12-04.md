@@ -1,7 +1,8 @@
 # Questions baseline, 2026-12-04 (plan item S-03)
 
 `npm run eval:questions` (`evals/questions.ts`, part of `npm run check`) makes "IMPEX does not bug you" a number that a
-regression breaks. Measured on `main` 1d74228 with Node 24.23, Linux. 79 scenario runs, 79 pass, about 5 seconds.
+regression breaks. Measured on `main` 1d74228 with Node 24.23, Linux, and again, unchanged, with `main` e780799 (PRs #56 and #60) merged in. 79
+scenario runs, 79 pass, about 5 seconds.
 
 ## How it measures
 Thirty everyday requests run through the real application (`createApp`, orchestrator, agent loop, governor, initiative
@@ -62,7 +63,7 @@ Each mutation was made in a throwaway copy of the repository, never in this chec
 ## Findings
 - **E-80** (P2): a weak model's permission question for work he asked for reaches him: "Shall I send it?" in the answer,
   an `ask_michael` pop-up, a question about a fact his message gave. The runtime sends a hand-back to the model only when a
-  command tool exists and only for "run this" phrasing (`src/brain/agent.ts:266`, `:770`).
+  command tool exists and only for "run this" phrasing (`src/brain/agent.ts:325`, `:842`).
 - **E-81** (P2): on `full`, after mail or a page was read, the refusal guard knows a request to send only by a fixed word list
   (`src/governor-refusals.ts:9-13`), so "email Bob that ...", "tell her ..." and "add the sender to my contacts" are refused as
   unasked. A word-list fix is unsafe (last row above): the verb has to be read as addressed at someone.
