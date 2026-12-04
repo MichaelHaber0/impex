@@ -240,6 +240,29 @@ test("the owner's stop is checked before every step and nothing runs", async () 
   assert.equal((await s.controller.step()).kind, "progress");
 });
 
+test("the owner's stop ends a running model call within seconds and the step is redone after a start (found live)", async () => {
+  const s = setup({ gpt: [decision()] });
+  // Claude hangs until its call is aborted, as a real 90-minute task would.
+  const hanging: AgentPort = {
+    party: "claude", label: "hanging claude",
+    probe: async () => ({ ok: true, detail: "" }),
+    ask: (o) => new Promise<AskResult>((resolve) => o.signal?.addEventListener("abort", () => resolve({ ok: false, kind: "failed", error: "aborted", durationMs: 1 }))),
+  };
+  const c = new ExecutiveController({
+    store: s.store, executive: s.gpt, engineer: hanging, auditor: s.codex, run: fakeRun(s.runs), stopPollMs: 20,
+    checks: {}, repo: s.dir, workdir: s.dir, mandate: "m", limits: DEFAULT_LIMITS, now: () => new Date(T0),
+  });
+  await c.step(); // idle -> decide
+  await c.step(); // decide -> implement
+  setTimeout(() => s.store.setControl("stopped", "owner", "emergency stop", new Date(T0)), 50);
+  const started = Date.now();
+  const outcome = await c.step();
+  assert.equal(outcome.kind, "stopped");
+  assert.ok(Date.now() - started < 2_000, "stopped promptly");
+  assert.equal(s.store.loadState(new Date(T0)).step, "implement", "the step is redone after a start");
+  assert.equal(s.store.loadQueue().items[0]!.status, "doing");
+});
+
 test("a crash mid-cycle resumes at the saved step with a new process", async () => {
   const s = setup({ gpt: [decision()], claude: [result], codex: [audit] });
   await s.controller.step(); // idle -> decide

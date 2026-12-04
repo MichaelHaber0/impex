@@ -69,6 +69,8 @@ export interface ControllerDeps {
   notify?: (message: Message) => void;
   /** Ends any running agent or check when the process is told to shut down; the step is redone on the next start. */
   signal?: AbortSignal;
+  /** How often a running step looks for the owner's stop (default 2 s). */
+  stopPollMs?: number;
   /** Push a verified task's `claude/exec-t-nnn` branch to origin (never anything else, never forced). Off unless set. */
   pushBranches?: boolean;
 }
@@ -115,6 +117,33 @@ export class ExecutiveController {
     const control = store.control();
     if (control.mode === "stopped") return { kind: "stopped", reason: control.reason || "stopped by the owner" };
     if (control.mode === "paused") return { kind: "paused", reason: control.reason || "paused" };
+    // The owner's stop ends a running model call or check within seconds (found live: a stop waited 3 minutes for a
+    // check). The step is not advanced, so it is redone after a start.
+    const abort = new AbortController();
+    const shutdown = () => abort.abort();
+    this.d.signal?.addEventListener("abort", shutdown, { once: true });
+    if (this.d.signal?.aborted) abort.abort();
+    const watch = setInterval(() => {
+      if (store.control().mode === "stopped") abort.abort();
+    }, this.d.stopPollMs ?? 2_000);
+    watch.unref?.();
+    this.live = abort.signal;
+    try {
+      const outcome = await this.stepOnce();
+      const after = store.control();
+      if (after.mode === "stopped" && outcome.kind !== "cycle_done") return { kind: "stopped", reason: after.reason || "stopped by the owner" };
+      return outcome;
+    } finally {
+      clearInterval(watch);
+      this.d.signal?.removeEventListener("abort", shutdown);
+      this.live = undefined;
+    }
+  }
+
+  private live: AbortSignal | undefined;
+
+  private async stepOnce(): Promise<CycleOutcome> {
+    const { store, now } = this.d;
     const state = store.loadState(now());
     try {
       switch (state.step) {
@@ -314,8 +343,8 @@ export class ExecutiveController {
       if (store.control().mode !== "run") return { kind: "paused", reason: "stopped before a check" };
       const check = this.d.checks[id];
       if (!check) continue;
-      const r = await this.d.run({ cmd: check.cmd, args: check.args, cwd: this.d.workdir, env: childEnv(), timeoutMs: check.timeoutMs }, this.d.signal);
-      if (this.d.signal?.aborted) return { kind: "paused", reason: "shutting down; the checks run again on the next start" };
+      const r = await this.d.run({ cmd: check.cmd, args: check.args, cwd: this.d.workdir, env: childEnv(), timeoutMs: check.timeoutMs }, this.live);
+      if (this.live?.aborted) return { kind: "paused", reason: "shutting down; the checks run again on the next start" };
       const out = `${r.stdout}\n${r.stderr}`;
       results.push({ check: id, exitCode: r.code, ok: r.code === 0 && !r.timedOut, durationMs: r.durationMs, counts: testCounts(out), tail: out.slice(-1500) });
     }
@@ -384,8 +413,8 @@ export class ExecutiveController {
       if (store.control().mode !== "run") return { ok: false, outcome: { kind: "paused", reason: "stopped before a model call" } };
       bumpUsage(state, who, now());
       store.saveState(state, now());
-      const res: AskResult = await agent.ask({ cwd, prompt: text, schema: jsonSchemaOf(schema), timeoutMs: this.d.limits.timeoutMs[who as keyof Limits["timeoutMs"]] ?? 15 * 60_000, scratch: (n) => store.scratch(n), now, ...(session ? { sessionId: session } : {}), ...(this.d.signal ? { signal: this.d.signal } : {}) });
-      if (this.d.signal?.aborted) return { ok: false, outcome: { kind: "paused", reason: "shutting down; this step runs again on the next start" } };
+      const res: AskResult = await agent.ask({ cwd, prompt: text, schema: jsonSchemaOf(schema), timeoutMs: this.d.limits.timeoutMs[who as keyof Limits["timeoutMs"]] ?? 15 * 60_000, scratch: (n) => store.scratch(n), now, ...(session ? { sessionId: session } : {}), ...(this.live ? { signal: this.live } : {}) });
+      if (this.live?.aborted) return { ok: false, outcome: { kind: "paused", reason: "shutting down; this step runs again on the next start" } };
       if (!res.ok) {
         if (res.sessionId) session = res.sessionId;
         if (res.kind === "usage_limit") {
