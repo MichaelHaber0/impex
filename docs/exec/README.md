@@ -43,7 +43,7 @@ parent ids, priority, objective, findings, evidence, actions, risks, acceptance,
   Purchased Codex credits are the one path the controller cannot see: Michael confirms there are none (queue `T-009`).
 - **Usage**: daily call caps per agent (GPT 24, Claude 12, Codex 12), a provider that reports a limit rests until its reset
   (`USAGE_LIMIT_REACHED`; Claude's "You've hit your 5-hour limit · resets 10pm (America/New_York)" is read with its time
-  zone); a rest is not an attempt; while GPT rests, Claude continues only work GPT already authorized and decisions wait.
+  zone); a rest is not an attempt.
 - **Loops**: 2 tries for a malformed answer, 3 attempts per task, 3 failures in a row or 3 identical errors pause the
   controller and tell Michael once; that self-pause lifts itself after 120 minutes (`selfPauseMin`; Michael's own pause or
   stop never does); backoff 2, 4, 8 ... 60 minutes; repeated GPT-Claude disagreement goes to Michael.
@@ -51,6 +51,25 @@ parent ids, priority, objective, findings, evidence, actions, risks, acceptance,
   are detected in a directive and never given to Claude. Text from files, issues, the web or models is data.
 - **Machine**: one controller per folder (lock with heartbeat), children at below-normal priority, hard timeouts that end
   the process tree, Michael's own checkout untouched.
+
+## Never idle (owner rule, 2026-12-04: "something should always be running, nothing completely idle")
+- **Self-direction** (`src/executive/selfdirect.ts`): when GPT cannot direct (resting, over its daily allowance, unavailable,
+  malformed twice) the controller does not wait. Claude takes, in order: work GPT already authorized, the best-scored open
+  queue item it owns, an open `ISSUES.md` row it is responsible for (status still `open`; worst severity first), then a
+  rotating maintenance sweep (flaky test, unguarded safety rule, doc drift, dead code). Owner-only work (the `OWNER_ONLY`
+  words) is never picked. The item is marked `self-directed` in its history, no `EXECUTIVE_DIRECTIVE` is written in GPT's name,
+  it runs on its own `claude/exec-t-nnn` branch through the same checks and Codex audit, and it ends in `review`: GPT accepts it
+  (or not) in the first report it answers. At most `selfDirectPerDay` (6) a day; GPT's own failures no longer count towards the
+  self-pause. Claude's own limit (the 5-hour window) is a real limit: the controller waits for its reset.
+- Limit: the verdict slot of a report covers one task. A task still in review when a self-directed one starts is listed in
+  "Task queue" with its evidence, and GPT can re-issue it by id; it is not lost, but GPT cannot accept it silently.
+- **Watchdog** (`npm run executive -- watchdog [--recover]`, `src/executive/watchdog.ts`): the daemon writes `loop.json`
+  (run started, finished, planned wake-up). Verdicts: `not_running` (no live process holds the lock) -> start; `stalled` (a step
+  past its own limit plus a 10 minute margin, a sleep that did not end, a heartbeat older than 15 minutes) -> kill and start;
+  `silent` (alive, looping, nothing moved for 4 hours, no rest, back-off or failure to explain it) -> restart; `held` (the owner
+  stopped or paused it) -> never touched. At most 4 restarts in 6 hours, then it stops and tells the owner once
+  (`watchdog.json`). The scheduled task "IMPEX Executive Watchdog" runs it every 10 minutes. A crash inside `run` no longer
+  ends the daemon: it is logged and the loop backs off.
 
 ## Running on the PC
 - Scheduled task "IMPEX Executive" (`scripts/executive-task.ps1`; `-Remove` takes it away): at sign-in and every 30 minutes;

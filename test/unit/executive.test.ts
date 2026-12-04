@@ -14,8 +14,12 @@ import { ownerAction, startDashboard, dashboardToken, statusOf } from "../../src
 import { checkDirective, readDirectives, reportProblems } from "../../src/executive/documents.ts";
 import { ExecutiveDecisionSchema, ownerOnlyKinds, parseModelJson } from "../../src/executive/protocol.ts";
 import type { ExecutiveDecision } from "../../src/executive/protocol.ts";
+import type { Queue } from "../../src/executive/queue.ts";
 import { addItem, loadQueue, moveItem, nextFor, queueProblems } from "../../src/executive/queue.ts";
 import { Store } from "../../src/executive/store.ts";
+import { SWEEPS, pickSelfDirected, selfDirectedToday } from "../../src/executive/selfdirect.ts";
+import { assess, readLoop, recover, writeLoop } from "../../src/executive/watchdog.ts";
+import { openIssueRows } from "../../src/executive/documents.ts";
 
 const T0 = Date.parse("2026-12-04T00:00:00Z");
 
@@ -69,7 +73,7 @@ function fakeRun(log: RunSpec[], checkCode = 0): Runner {
   };
 }
 
-function setup(agents: { gpt: (AskResult | string | object)[]; claude?: (AskResult | string | object)[]; codex?: (AskResult | string | object)[] }, checkCode = 0) {
+function setup(agents: { gpt: (AskResult | string | object)[]; claude?: (AskResult | string | object)[]; codex?: (AskResult | string | object)[] }, checkCode = 0, limits: Partial<typeof DEFAULT_LIMITS> = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "exec-"));
   const store = new Store(path.join(dir, "state"));
   let clock = T0;
@@ -80,7 +84,7 @@ function setup(agents: { gpt: (AskResult | string | object)[]; claude?: (AskResu
   const make = () => new ExecutiveController({
     store, executive: gpt, engineer: claude, auditor: codex, run: fakeRun(runs, checkCode),
     checks: { test: { id: "test", cmd: "node", args: ["--test"], timeoutMs: 1000 }, check: { id: "check", cmd: "node", args: ["check"], timeoutMs: 1000 } },
-    repo: dir, workdir: dir, mandate: "You are the executive.", limits: DEFAULT_LIMITS, now: () => new Date((clock += 1000)),
+    repo: dir, workdir: dir, mandate: "You are the executive.", limits: { ...DEFAULT_LIMITS, ...limits }, now: () => new Date((clock += 1000)),
   });
   return { dir, store, gpt, claude, codex, runs, make, controller: make(), advance: (ms: number) => { clock += ms; } };
 }
@@ -279,11 +283,12 @@ test("a usage limit rests the provider: no repeat calls, Claude carries on with 
   const waiting = await s.controller.step(); // idle -> decide
   assert.equal(waiting.kind, "progress");
   const limited = await s.controller.step();
-  assert.equal(limited.kind, "waiting");
+  // The usage limit is recorded, and Claude does not wait for GPT: the authorized task starts in the same step.
+  assert.equal(limited.kind, "progress");
   assert.ok(s.store.messages().some((m) => m.type === "USAGE_LIMIT_REACHED"));
   const gptCalls = s.gpt.calls.length;
   const next = await s.controller.step();
-  assert.equal(next.kind, "progress", "the authorized task starts without GPT");
+  assert.equal(next.kind, "progress", "the authorized task carries on without GPT");
   assert.equal(s.gpt.calls.length, gptCalls, "GPT is not asked while resting");
   await s.controller.run(1);
   assert.equal(s.store.loadQueue().items.find((i) => i.title === "Second authorized task")!.status, "review");
@@ -337,7 +342,7 @@ test("a crash mid-cycle resumes at the saved step with a new process", async () 
 
 test("repeated failures pause the controller and tell the owner once, instead of looping", async () => {
   const fail = { ok: false as const, kind: "failed" as const, error: "codex crashed", durationMs: 1 };
-  const s = setup({ gpt: [fail, fail, fail] });
+  const s = setup({ gpt: [fail, fail, fail] }, 0, { selfDirectPerDay: 0 });
   for (let i = 0; i < 6; i++) await s.controller.step();
   assert.equal(s.store.control().mode, "paused");
   assert.equal(s.store.messages().filter((m) => m.type === "OWNER_ACTION_REQUIRED").length, 1);
@@ -359,7 +364,7 @@ test("Claude's challenge goes back to GPT; repeated disagreement goes to the own
 });
 
 test("daily call limits are enforced", async () => {
-  const s = setup({ gpt: [] });
+  const s = setup({ gpt: [] }, 0, { selfDirectPerDay: 0 });
   const state = s.store.loadState(new Date(T0));
   state.usage.gpt = { "2026-12-04": DEFAULT_LIMITS.perDay.gpt };
   state.step = "decide";
@@ -654,4 +659,154 @@ test("a revision merges the newest main into the task branch; a conflict is Clau
       assert.equal(store.loadState(new Date(T0)).step, "implement", "redone, never verified or pushed");
     }
   }
+});
+
+
+// ---------------------------------------------------------------- idle-proofing (owner rule 2026-12-04)
+
+const ISSUES = [
+  "| ID | Sev | Finding | Evidence | Reported by | Responsible | Status | Acceptance |",
+  "|-|-|-|-|-|-|-|-|",
+  "| E-60 | P2 | Slow scheduler test | ev | Claude | Claude | open | test under 2 s |",
+  "| E-61 | P1 | Router drops a retry | ev | Codex | Claude / Codex | open | retry test |",
+  "| E-62 | P0 | Rotate the live api key in .env | ev | Codex | Claude | open | owner rotates |",
+  "| E-63 | P1 | Already done | ev | Codex | Claude | verified | n/a |",
+  "| E-64 | P1 | Someone is on it | ev | Codex | Claude | fixing (this PR) | n/a |",
+  "| E-65 | P0 | Owner decision | ev | Codex | Michael | open | n/a |",
+].join("\n");
+
+test("self-direction: issues by severity, never owner-only, never in-flight, never closed, and capped per day", () => {
+  const rows = openIssueRows(ISSUES);
+  assert.deepEqual(rows.map((r) => r.id), ["E-60", "E-61", "E-62", "E-64", "E-65"]);
+  const empty: Queue = { version: 1, items: [] };
+  const now = new Date(T0);
+  const first = pickSelfDirected(empty, rows, { perDay: 6, now });
+  assert.equal(first?.kind, "issue");
+  assert.equal(first?.kind === "issue" && first.input.source, "E-61", "P1 before P2; the .env item, the fixing one and the owner's are skipped");
+  // Every issue is taken (or skipped) -> maintenance sweeps, rotating, one at a time.
+  let q = empty;
+  const seen: string[] = [];
+  for (let i = 0; i < SWEEPS.length; i++) {
+    const pick = pickSelfDirected(q, [], { perDay: 99, now });
+    assert.equal(pick?.kind, "sweep");
+    if (pick?.kind !== "sweep") return;
+    seen.push(pick.input.source);
+    const added = addItem(q, pick.input, "claude", "2026-12-04T00:00:00Z");
+    q = moveItem(added.queue, added.item.id, { to: "doing", by: "claude", note: "self-directed: test", now: "2026-12-04T00:01:00Z" });
+  }
+  assert.equal(new Set(seen).size, SWEEPS.length, "each sweep once while the earlier ones are open");
+  assert.equal(pickSelfDirected(q, [], { perDay: 99, now }), undefined, "all sweeps open: nothing more to invent");
+  // The daily cap counts self-directed starts from the queue's own history.
+  const started = q;
+  assert.equal(selfDirectedToday(started, now), SWEEPS.length);
+  assert.equal(pickSelfDirected(started, [], { perDay: SWEEPS.length, now }), undefined);
+});
+
+test("GPT failing or resting does not idle the controller: Claude takes the next finding, GPT is never faked, nothing is accepted", async () => {
+  const fail = { ok: false as const, kind: "failed" as const, error: "codex crashed", durationMs: 1 };
+  const s = setup({ gpt: [fail], claude: [result], codex: [audit] });
+  fs.mkdirSync(path.join(s.dir, "docs", "engineering"), { recursive: true });
+  fs.writeFileSync(path.join(s.dir, "docs", "engineering", "ISSUES.md"), ISSUES);
+  const out = await s.controller.run(1);
+  assert.deepEqual(out.map((o) => o.kind), ["progress", "progress", "progress", "progress", "cycle_done"]);
+  const item = s.store.loadQueue().items[0]!;
+  assert.equal(item.source, "E-61");
+  assert.equal(item.status, "review", "waits for GPT's verdict; no acceptance without it");
+  assert.ok(item.history.some((h) => h.note.startsWith("self-directed")));
+  const types = s.store.messages().map((m) => m.type);
+  assert.ok(!types.includes("EXECUTIVE_DIRECTIVE"), "no directive is written in GPT's name");
+  assert.equal(s.store.control().mode, "run", "GPT's absence is not a reason to pause");
+  assert.match(s.claude.calls[0]!.prompt, /E-61/);
+});
+
+test("self-direction stops at the daily cap and then waits like before", async () => {
+  const s = setup({ gpt: [] }, 0, { selfDirectPerDay: 0 });
+  const rest = s.store.loadState(new Date(T0));
+  rest.rests.gpt = { until: new Date(T0 + 3_600_000).toISOString(), reason: "limit" };
+  rest.step = "decide";
+  s.store.saveState(rest, new Date(T0));
+  assert.equal((await s.controller.step()).kind, "waiting");
+  assert.equal(s.store.loadQueue().items.length, 0);
+});
+
+// ---------------------------------------------------------------- watchdog
+
+function watchSetup() {
+  const s = setup({ gpt: [] });
+  const now = new Date(T0 + 10 * 3_600_000);
+  const lock = (pid: number, ago: number) => s.store.heartbeat(pid, new Date(now.getTime() - ago));
+  return { ...s, now, lock };
+}
+const ALIVE = () => true;
+
+test("watchdog: no live process -> start; a held (owner stop/pause) controller is never touched", () => {
+  const w = watchSetup();
+  assert.equal(assess(w.store, w.now, DEFAULT_LIMITS).action, "start");
+  w.lock(4242, 60_000);
+  assert.equal(assess(w.store, w.now, DEFAULT_LIMITS, undefined, () => false).verdict, "not_running");
+  ownerAction(w.store, { action: "stop", reason: "owner" }, w.now);
+  assert.deepEqual([assess(w.store, w.now, DEFAULT_LIMITS).verdict, assess(w.store, w.now, DEFAULT_LIMITS).action], ["held", "none"]);
+});
+
+test("watchdog: a frozen heartbeat, a run past its step limit and a sleep that never ended are stalled; legitimate waits are not", () => {
+  const w = watchSetup();
+  const ago = (ms: number) => new Date(w.now.getTime() - ms).toISOString();
+  w.lock(4242, 120_000);
+  // Healthy: a run started 5 minutes ago in the decide step.
+  const st = w.store.loadState(w.now);
+  st.step = "decide";
+  w.store.saveState(st, new Date(w.now.getTime() - 5 * 60_000));
+  writeLoop(w.store, { runningSince: ago(5 * 60_000) });
+  assert.equal(assess(w.store, w.now, DEFAULT_LIMITS, undefined, ALIVE).verdict, "healthy");
+  // Hung: still "decide" 40 minutes later (GPT's limit is 15 + 10 margin).
+  w.store.saveState(st, new Date(w.now.getTime() - 40 * 60_000));
+  writeLoop(w.store, { runningSince: ago(40 * 60_000) });
+  const hung = assess(w.store, w.now, DEFAULT_LIMITS, undefined, ALIVE);
+  assert.deepEqual([hung.verdict, hung.action, hung.pid], ["stalled", "restart", 4242]);
+  // The same 40 quiet minutes during Claude's implement step (limit 90) is fine.
+  st.step = "implement";
+  w.store.saveState(st, new Date(w.now.getTime() - 40 * 60_000));
+  assert.equal(assess(w.store, w.now, DEFAULT_LIMITS, undefined, ALIVE).verdict, "healthy");
+  // A sleep that should have ended an hour ago.
+  writeLoop(w.store, { finishedAt: ago(90 * 60_000), outcome: "cycle_done", wakeAt: ago(60 * 60_000) });
+  assert.equal(assess(w.store, w.now, DEFAULT_LIMITS, undefined, ALIVE).verdict, "stalled");
+  // A heartbeat that stopped (frozen process).
+  w.lock(4242, 30 * 60_000);
+  assert.match(assess(w.store, w.now, DEFAULT_LIMITS, undefined, ALIVE).reasons[0]!, /has not beaten for 30 min/);
+  // Waiting for a usage limit is healthy however long it lasts.
+  w.lock(4242, 1000);
+  writeLoop(w.store, { finishedAt: ago(1000), outcome: "waiting", wakeAt: new Date(w.now.getTime() + 3_600_000).toISOString() });
+  assert.equal(assess(w.store, w.now, DEFAULT_LIMITS, undefined, ALIVE).verdict, "healthy");
+});
+
+test("watchdog: alive and looping with no movement for hours and no reason is silent; a restart gives it a fresh chance", async () => {
+  const w = watchSetup();
+  w.lock(4242, 1000);
+  const q = addItem(w.store.loadQueue(), { title: "Old work", owner: "claude", source: "owner", impact: 3, urgency: 3, value: 3, effort: 2, needsOwner: false, dependsOn: [], acceptance: "tests pass" }, "claude", new Date(w.now.getTime() - 6 * 3_600_000).toISOString().replace(/\.\d+Z$/, "Z")).queue;
+  w.store.saveQueue(q);
+  writeLoop(w.store, { finishedAt: new Date(w.now.getTime() - 1000).toISOString(), outcome: "cycle_done", wakeAt: new Date(w.now.getTime() + 300_000).toISOString() });
+  const a = assess(w.store, w.now, DEFAULT_LIMITS, undefined, ALIVE);
+  assert.equal(a.verdict, "silent");
+  const calls: string[] = [];
+  const r = await recover(w.store, a, { now: w.now, kill: async (pid) => { calls.push(`kill ${pid}`); }, start: async () => { calls.push("start"); } });
+  assert.equal(r.done, true);
+  assert.deepEqual(calls, ["kill 4242", "start"]);
+  assert.equal(w.store.lockInfo(), undefined, "the dead lock is cleared");
+  w.lock(5151, 500);
+  assert.equal(assess(w.store, w.now, DEFAULT_LIMITS, undefined, ALIVE).verdict, "healthy", "just restarted: not flagged again at once");
+  assert.ok(w.store.messages().some((m) => m.type === "OWNER_ACTION_REQUIRED" && /Watchdog restarted/.test(m.objective)));
+});
+
+test("watchdog recovery is bounded: after the restart limit it stops, tells the owner once, and does nothing more", async () => {
+  const w = watchSetup();
+  const stalled = { verdict: "stalled" as const, action: "restart" as const, pid: 4242, reasons: ["test"] };
+  let starts = 0;
+  const deps = { now: w.now, kill: async () => {}, start: async () => { starts++; }, maxRestarts: 2 };
+  assert.equal((await recover(w.store, stalled, deps)).done, true);
+  assert.equal((await recover(w.store, stalled, deps)).done, true);
+  assert.equal((await recover(w.store, stalled, deps)).done, false);
+  assert.equal((await recover(w.store, stalled, deps)).done, false);
+  assert.equal(starts, 2);
+  assert.equal(w.store.messages().filter((m) => /stopped restarting/.test(m.objective)).length, 1);
+  assert.equal(readLoop(w.store), undefined);
 });

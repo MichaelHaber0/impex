@@ -15,13 +15,14 @@ import fs from "node:fs";
 import path from "node:path";
 import type { AgentPort, AskResult, CheckCommand, Runner } from "./agents.ts";
 import { childEnv, testCounts } from "./agents.ts";
-import { openIssues } from "./documents.ts";
+import { openIssueRows, openIssues } from "./documents.ts";
 import {
   AuditResultSchema, EngineeringResultSchema, ExecutiveDecisionSchema, jsonSchemaOf, makeMessage, ownerOnlyKinds, parseModelJson, taskKey,
 } from "./protocol.ts";
 import type { AuditResult, EngineeringResult, ExecutiveDecision, Message, Party } from "./protocol.ts";
 import { addItem, moveItem, queueBench } from "./queue.ts";
 import type { Item, Queue } from "./queue.ts";
+import { SELF_NOTE, pickSelfDirected } from "./selfdirect.ts";
 import { bumpUsage, usageToday } from "./store.ts";
 import type { State, Store, Verification } from "./store.ts";
 
@@ -34,6 +35,8 @@ export interface Limits {
   maxChallengesPerTask: number;
   /** The controller's own pause (after repeated failures) lifts itself after this many minutes; the owner's never does. */
   selfPauseMin: number;
+  /** When GPT cannot direct, the controller picks Claude's next task itself, at most this many times a UTC day (0 = never). */
+  selfDirectPerDay: number;
   timeoutMs: { gpt: number; claude: number; codex: number; opencode: number };
   /** How much of the diff the auditor is given (characters). */
   auditDiffChars: number;
@@ -48,6 +51,7 @@ export const DEFAULT_LIMITS: Limits = {
   maxAttemptsPerTask: 3,
   maxChallengesPerTask: 2,
   selfPauseMin: 120,
+  selfDirectPerDay: 6,
   timeoutMs: { gpt: 15 * 60_000, claude: 90 * 60_000, codex: 20 * 60_000, opencode: 15 * 60_000 },
   auditDiffChars: 60_000,
 };
@@ -187,23 +191,13 @@ export class ExecutiveController {
     // GPT reads, and Claude branches from, the repository as it is on GitHub now, not the checkout's old main.
     await this.syncMain();
     const waiting = this.resting(state, "gpt");
-    if (waiting) {
-      // GPT is unavailable: carry on with work it already authorized; material decisions wait for it.
-      const queue = store.loadQueue();
-      const authorized = queue.items.find((i) => i.owner === "claude" && i.status === "todo" && i.source.startsWith("D:"));
-      if (authorized) {
-        store.saveQueue(moveItem(queue, authorized.id, { to: "doing", by: "claude", note: "GPT resting; previously authorized task", now: iso(now()) }));
-        state.taskId = authorized.id;
-        state.step = "implement";
-        store.saveState(state, now());
-        return { kind: "progress", step: "implement", taskId: authorized.id };
-      }
-      return waiting;
-    }
+    // GPT is unavailable: do not sit idle (owner rule 2026-12-04). Work it authorized goes first, then the queue, the
+    // findings backlog and a maintenance sweep; all of it is marked self-directed and still needs GPT's acceptance.
+    if (waiting) return this.selfDirect(state, waiting);
     const report = await this.report(state);
     store.log(report);
     const asked = await this.askValid(state, "gpt", this.d.executive, this.executivePrompt(report), ExecutiveDecisionSchema, this.d.workdir, state.sessions.executive);
-    if (!asked.ok) return asked.outcome;
+    if (!asked.ok) return asked.outcome.kind === "failed" || asked.outcome.kind === "waiting" ? this.selfDirect(state, asked.outcome) : asked.outcome;
     const decision = asked.value;
     if (asked.sessionId) state.sessions.executive = asked.sessionId;
     const directive = makeMessage({
@@ -298,6 +292,42 @@ export class ExecutiveController {
       return moveItem(queue, id, { to: "done", by: "gpt", note, now: at, evidence: item.evidence ?? "verified by controller checks" });
     }
     return moveItem(queue, id, { to: "todo", by: "gpt", note, now: at });
+  }
+
+  /**
+   * GPT cannot direct this cycle (`cause` says why). Picks Claude's next task from the queue, the findings backlog or a
+   * maintenance sweep and starts it. Never writes an EXECUTIVE_DIRECTIVE (that is GPT's); the item is marked
+   * self-directed, ends in review and is judged by GPT in the first report it answers. Returns `cause` when the daily
+   * cap is reached or there is nothing eligible, so the daemon waits exactly as before.
+   */
+  private selfDirect(state: State, cause: CycleOutcome): CycleOutcome {
+    const { store, now } = this.d;
+    if (this.d.limits.selfDirectPerDay <= 0) return cause;
+    const waiting = this.resting(state, "claude");
+    if (waiting) return cause; // Claude itself is resting: a real limit, nothing to start
+    const issuesFile = path.join(this.d.workdir, "docs", "engineering", "ISSUES.md");
+    const issues = fs.existsSync(issuesFile) ? openIssueRows(fs.readFileSync(issuesFile, "utf8")) : [];
+    let queue = store.loadQueue();
+    const pick = pickSelfDirected(queue, issues, { perDay: this.d.limits.selfDirectPerDay, now: now() });
+    if (!pick) return cause;
+    const why = cause.kind === "waiting" ? `GPT resting until ${cause.until}` : cause.kind === "failed" ? `GPT failed: ${cause.error}` : "GPT unavailable";
+    const note = `${SELF_NOTE}: ${pick.why}; ${why}`.slice(0, 500);
+    let id: string;
+    if (pick.kind === "queue") id = pick.id;
+    else {
+      const added = addItem(queue, pick.input, "claude", iso(now()));
+      queue = added.queue;
+      id = added.item.id;
+    }
+    store.saveQueue(moveItem(queue, id, { to: "doing", by: "claude", note, now: iso(now()) }));
+    const unjudged = state.pending.taskId && state.pending.taskId !== id ? ` ${state.pending.taskId} still awaits GPT's verdict.` : "";
+    state.decisions = [...state.decisions, { at: iso(now()), taskId: id, text: `self-directed ${id} (${pick.why}) because ${why}.${unjudged}`.slice(0, 600) }].slice(-30);
+    store.log(makeMessage({ from: "controller", to: "claude", type: "DECISION_REQUIRED", taskId: id, priority: "P3", objective: `Self-directed task ${id} (no executive directive)`, context: `${note}${unjudged}`, status: "new" }, now()));
+    state.taskId = id;
+    state.attempt = 0;
+    state.step = "implement";
+    store.saveState(state, now());
+    return { kind: "progress", step: "implement", taskId: id };
   }
 
   // ---------------------------------------------------------------- implement
@@ -463,7 +493,7 @@ export class ExecutiveController {
           store.log(msg);
           this.d.notify?.(msg);
         }
-        return { ok: false, outcome: this.fail(state, `${who}: ${res.kind}: ${res.error}`) };
+        return { ok: false, outcome: this.fail(state, `${who}: ${res.kind}: ${res.error}`, who === "gpt" && this.d.limits.selfDirectPerDay > 0) };
       }
       if (res.sessionId) session = res.sessionId;
       const parsed = parseModelJson(res.text, schema);
@@ -472,7 +502,7 @@ export class ExecutiveController {
       text = `Your last answer was refused by the controller's validation: ${parsed.error}\nAnswer again with one JSON object that matches the schema exactly.`;
       if (!session) text = `${prompt}\n\n${text}`;
     }
-    return { ok: false, outcome: this.fail(state, `${who}: malformed answer twice`) };
+    return { ok: false, outcome: this.fail(state, `${who}: malformed answer twice`, who === "gpt" && this.d.limits.selfDirectPerDay > 0) };
   }
 
   private resting(state: State, who: Party): CycleOutcome | undefined {
@@ -495,11 +525,15 @@ export class ExecutiveController {
     state.failures.consecutive++;
   }
 
-  private fail(state: State, error: string): CycleOutcome {
+  /**
+   * `soft`: the failure is logged but does not count towards the self-pause. Used for GPT, whose absence is covered by
+   * self-direction; a loop is still bounded by GPT's daily call limit and the self-direction cap.
+   */
+  private fail(state: State, error: string, soft = false): CycleOutcome {
     const { store, now, limits } = this.d;
-    this.noteFailure(state, error);
+    if (!soft) this.noteFailure(state, error);
     store.log(makeMessage({ from: "controller", to: "gpt", type: "TASK_FAILED", ...(state.taskId ? { taskId: state.taskId } : {}), priority: "P2", objective: `Step ${state.step} failed`, context: error.slice(0, 2000), status: "failed" }, now()));
-    if (state.failures.consecutive >= limits.maxConsecutiveFailures || state.failures.repeats >= limits.maxRepeatedErrors) {
+    if (!soft && (state.failures.consecutive >= limits.maxConsecutiveFailures || state.failures.repeats >= limits.maxRepeatedErrors)) {
       // Stop burning allowance on a loop: pause and tell Michael once.
       const reason = `paused after ${state.failures.consecutive} failures in a row (${state.failures.repeats} the same): ${error}`.slice(0, 500);
       store.setControl("paused", "controller", reason, now());
