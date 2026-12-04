@@ -8,7 +8,7 @@ import { parseArgs } from "node:util";
 import { z } from "zod";
 import { ClaudeAgent, CodexAgent, DEFAULT_CLAUDE_TOOLS, OpenCodeAgent, defaultChecks, fastForward, relaunchSpec, spawnRunner } from "../executive/agents.ts";
 import type { AgentPort } from "../executive/agents.ts";
-import { DEFAULT_LIMITS, ExecutiveController, PLAN_MODELS } from "../executive/controller.ts";
+import { BUILD_MODEL, DEFAULT_LIMITS, ExecutiveController, PLAN_MODELS } from "../executive/controller.ts";
 import type { Limits } from "../executive/controller.ts";
 import { dashboardToken, ownerAction, startDashboard, statusOf } from "../executive/dashboard.ts";
 import { readDirectives, reportProblems } from "../executive/documents.ts";
@@ -64,6 +64,10 @@ const Config = z.object({
   /** The planning model (default claude-fable-5-2) and the one used only when it is refused or out of quota. */
   planModel: z.string().optional(),
   planFallbackModel: z.string().optional(),
+  /** How much planning may use (owner 2026-12-04 20:08Z: "use less usage for fable 5.2"); defaults in PLAN_DEFAULTS. */
+  planEffort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional(),
+  planPerDay: z.number().int().min(0).max(50).optional(),
+  planMinChars: z.number().int().min(0).optional(),
   /** Watchdog thresholds in minutes (defaults in src/executive/watchdog.ts). */
   watchdog: z.object({ marginMin: z.number().min(0), silentMin: z.number().min(1), heartbeatMin: z.number().min(1) }).partial().optional(),
 }).strict();
@@ -99,7 +103,7 @@ function build(store: Store, config: Config, signal?: AbortSignal, sideSignal: A
   const limits: Limits = { ...DEFAULT_LIMITS, ...(config.limits as Partial<Limits> | undefined) };
   const executive = new CodexAgent("gpt", { command: config.codex, sandbox: "read-only", ...(config.codexModel ? { model: config.codexModel } : {}) });
   const auditor = new CodexAgent("codex", { command: config.codex, sandbox: "read-only", ...(config.codexModel ? { model: config.codexModel } : {}) });
-  const engineer = new ClaudeAgent({ command: config.claude, allowedTools: config.claudeTools ?? DEFAULT_CLAUDE_TOOLS, ...(config.claudeModel ? { model: config.claudeModel } : {}), ...(config.claudeEffort ? { effort: config.claudeEffort } : {}) });
+  const engineer = new ClaudeAgent({ command: config.claude, allowedTools: config.claudeTools ?? DEFAULT_CLAUDE_TOOLS, model: config.claudeModel ?? BUILD_MODEL, ...(config.claudeEffort ? { effort: config.claudeEffort } : {}) });
   const support: AgentPort | undefined = config.opencode ? new OpenCodeAgent(config.opencode) : undefined;
   const mandateFile = path.join(config.repo, "docs", "exec", "EXECUTIVE.md");
   const controller = new ExecutiveController({
@@ -108,7 +112,11 @@ function build(store: Store, config: Config, signal?: AbortSignal, sideSignal: A
     pushBranches: config.pushBranches === true,
     ...(config.planPacing !== false ? { planUsage: (now: Date) => readPlanUsage(now) } : {}),
     ...(config.reservePercent !== undefined ? { reservePercent: config.reservePercent } : {}),
-    ...(config.plan !== false ? { planModels: { primary: config.planModel ?? PLAN_MODELS.primary, fallback: config.planFallbackModel ?? PLAN_MODELS.fallback } } : {}),
+    ...(config.plan !== false ? { planModels: {
+      primary: config.planModel ?? PLAN_MODELS.primary, fallback: config.planFallbackModel ?? PLAN_MODELS.fallback,
+      ...(config.planEffort ? { effort: config.planEffort } : {}), ...(config.planPerDay !== undefined ? { perDay: config.planPerDay } : {}),
+      ...(config.planMinChars !== undefined ? { minChars: config.planMinChars } : {}),
+    } } : {}),
   });
   const sidecar = config.sidecar === false ? undefined : new Sidecar({
     store, executive, auditor, run: spawnRunner, repo: config.repo, now: () => new Date(), perDay: limits.sidecarPerDay,

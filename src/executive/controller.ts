@@ -97,15 +97,36 @@ export interface ControllerDeps {
    * Plan each task before Claude builds it (owner, 2026-12-04: "Always plan with Fable 5.2"): a read-only Claude Code
    * call with `primary`; `fallback` only when the primary model is refused or out of quota, and that is recorded.
    */
-  planModels?: { primary: string; fallback?: string };
+  planModels?: PlanOptions;
 }
 
-/** The owner's planning model (2026-12-04) and the next best when it is refused or out of quota. */
+/**
+ * How much of the planning model is used (owner, 2026-12-04 20:08Z: "use less usage for fable 5.2"): one plan per task,
+ * never again for its revisions; none for a short, simple task; at most `perDay` planning calls a day; the lowest effort
+ * that works; a small answer. Building, fixes and revisions never use it (they run on the configured build model).
+ */
+export interface PlanOptions {
+  primary: string;
+  fallback?: string;
+  effort?: "low" | "medium" | "high" | "xhigh" | "max";
+  /** Planning calls a day, fallback included. */
+  perDay?: number;
+  /** A task whose title, objective, actions and acceptance together are shorter than this, or that GPT rated effort 1,
+   * is built without a plan. */
+  minChars?: number;
+  timeoutMs?: number;
+}
+
 /** A signed-out CLI is looked at again this often (only the owner can sign it in). */
 export const SIGNED_OUT_RETRY_MS = 30 * 60_000;
 const SIGNED_OUT_REASON = "signed out: ";
 
+/** The owner's planning model (2026-12-04) and the next best when it is refused or out of quota. */
 export const PLAN_MODELS = { primary: "claude-fable-5-2", fallback: "claude-opus-5-5" } as const;
+/** Building, fixes and revisions run on this model unless the config names another, so they never fall to whatever
+ * the PC's Claude Code default is (it may be the planning model). */
+export const BUILD_MODEL = "claude-opus-5-5";
+export const PLAN_DEFAULTS = { effort: "low", perDay: 4, minChars: 160, timeoutMs: 15 * 60_000 } as const;
 
 export type CycleOutcome =
   | { kind: "progress"; step: State["step"]; taskId?: string }
@@ -358,35 +379,47 @@ export class ExecutiveController {
   // ---------------------------------------------------------------- plan
 
   /**
-   * The task's plan, made once per directive by the planning model in a fresh read-only Claude Code session and kept in
-   * `plans.json`. A model that is refused or out of quota rests until its reset and the fallback plans instead (logged);
-   * any other failure builds without a plan rather than stall the cycle.
+   * The task's plan, made once per task by the planning model in a fresh read-only Claude Code session and kept in
+   * `plans.json`; revisions and new directives for the same task reuse it. A short, simple task gets none, and at most
+   * `perDay` planning calls are made a day. A model that is refused or out of quota rests until its reset and the
+   * fallback plans instead (logged); any other failure builds without a plan rather than stall the cycle.
    */
-  private async planFor(state: State, item: Item, directive: ExecutiveDecision | undefined, challenges: number): Promise<string> {
+  private async planFor(state: State, item: Item, directive: ExecutiveDecision | undefined): Promise<string> {
     const models = this.d.planModels;
     if (!models) return "";
     const { store, now } = this.d;
-    const key = crypto.createHash("sha256").update(JSON.stringify({ d: directive ?? item.title, challenges })).digest("hex").slice(0, 16);
-    type Saved = { key: string; at: string; model: string; text: string };
+    type Saved = { at: string; model: string; text: string };
     const plans = store.readJson<Record<string, Saved>>("plans.json", {});
-    if (plans[item.id]?.key === key) return plans[item.id]!.text;
-    const rests = store.readJson<Record<string, string>>("plan-rests.json", {});
-    const order = [models.primary, models.fallback].filter((m): m is string => Boolean(m) && !(rests[m!] && Date.parse(rests[m!]!) > now().getTime()));
+    if (plans[item.id]) return plans[item.id]!.text;
     const t = directive?.task;
-    const prompt = [
-      `You are Claude, Chief Engineer of IMPEX, planning task ${item.id} before it is built. Follow CLAUDE.md and AGENTS.md. Read the code (read-only: change nothing) and make a concrete plan.`,
+    const brief = [
       `Title: ${t?.title ?? item.title}`,
       t ? `Objective: ${t.objective}\nRequired actions:\n- ${t.required_actions.join("\n- ")}\nAcceptance criteria:\n- ${t.acceptance.join("\n- ")}` : `Acceptance: ${item.acceptance}`,
-      researchText(store, item),
+    ].join("\n");
+    // A trivial task (GPT rated its effort 1 of 5, or the brief is a line or two) is built without a plan.
+    if ((t && t.effort <= 1) || brief.length < (models.minChars ?? PLAN_DEFAULTS.minChars)) return "";
+    const day = now().toISOString().slice(0, 10);
+    const calls = store.readJson<Record<string, number>>("plan-calls.json", {});
+    const perDay = models.perDay ?? PLAN_DEFAULTS.perDay;
+    if ((calls[day] ?? 0) >= perDay) return "";
+    const rests = store.readJson<Record<string, string>>("plan-rests.json", {});
+    const order = [models.primary, models.fallback].filter((m): m is string => Boolean(m) && !(rests[m!] && Date.parse(rests[m!]!) > now().getTime()));
+    const prompt = [
+      `You are Claude, Chief Engineer of IMPEX, planning task ${item.id} before it is built. Follow CLAUDE.md and AGENTS.md. Read only the code you need (read-only: change nothing) and make a short, concrete plan: at most 10 one-line steps.`,
+      brief,
+      researchText(store, item).slice(0, 3000),
       "Answer with one JSON object matching the output schema.",
     ].filter(Boolean).join("\n");
     for (const model of order) {
       if (this.live?.aborted || store.control().mode !== "run") return "";
+      const used = store.readJson<Record<string, number>>("plan-calls.json", {});
+      if ((used[day] ?? 0) >= perDay) return "";
+      store.writeJson("plan-calls.json", { [day]: (used[day] ?? 0) + 1 });
       bumpUsage(state, "claude", now());
       store.saveState(state, now());
       const res = await this.d.engineer.ask({
-        cwd: this.d.workdir, prompt, schema: jsonSchemaOf(PlanSchema), timeoutMs: Math.min(30 * 60_000, this.d.limits.timeoutMs.claude), scratch: (n) => store.scratch(`plan-${n}`),
-        now, model, tools: PLAN_TOOLS, ...(this.live ? { signal: this.live } : {}),
+        cwd: this.d.workdir, prompt, schema: jsonSchemaOf(PlanSchema), timeoutMs: Math.min(models.timeoutMs ?? PLAN_DEFAULTS.timeoutMs, this.d.limits.timeoutMs.claude), scratch: (n) => store.scratch(`plan-${n}`),
+        now, model, tools: PLAN_TOOLS, effort: models.effort ?? PLAN_DEFAULTS.effort, ...(this.live ? { signal: this.live } : {}),
       });
       if (res.ok) {
         const parsed = parseModelJson(res.text, PlanSchema);
@@ -394,7 +427,7 @@ export class ExecutiveController {
         const p = parsed.value;
         const text = [`Plan for ${item.id}, made read-only by ${model} before this step (follow it unless the code shows it is wrong; say so in findings):`, p.summary,
           `Steps:\n- ${p.steps.join("\n- ")}`, p.tests.length ? `Tests first:\n- ${p.tests.join("\n- ")}` : "", p.risks.length ? `Risks: ${p.risks.join("; ")}` : ""].filter(Boolean).join("\n");
-        store.writeJson("plans.json", Object.fromEntries(Object.entries({ ...plans, [item.id]: { key, at: now().toISOString(), model, text } }).slice(-40)));
+        store.writeJson("plans.json", Object.fromEntries(Object.entries({ ...plans, [item.id]: { at: now().toISOString(), model, text } }).slice(-40)));
         store.log(makeMessage({ from: "claude", to: "gpt", type: "ENGINEERING_RESULT", taskId: item.id, priority: "P3", objective: `Plan for ${item.id} (${model})`, context: p.summary, actions: p.steps.slice(0, 30), risks: p.risks, status: "info" }, now()));
         return text;
       }
@@ -424,7 +457,7 @@ export class ExecutiveController {
     const directive = this.directiveFor(item);
     const challenges = item.history.filter((h) => h.note.startsWith("challenged")).length;
     const mergeNote = await this.prepareBranch(item);
-    const plan = await this.planFor(state, item, directive, challenges);
+    const plan = await this.planFor(state, item, directive);
     if (this.live?.aborted) return { kind: "paused", reason: "shutting down; this step runs again on the next start" };
     const prompt = [this.engineerPrompt(item, directive, challenges), researchText(store, item), plan, mergeNote].filter(Boolean).join("\n\n");
     const session = state.sessions.engineer[item.id];

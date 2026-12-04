@@ -12,7 +12,7 @@ import type { AgentPort, AskOptions, AskResult, RunResult, RunSpec, Runner } fro
 import { DEFAULT_LIMITS, ExecutiveController, PLAN_MODELS, SIGNED_OUT_RETRY_MS } from "../../src/executive/controller.ts";
 import { ownerAction, startDashboard, dashboardToken, statusOf } from "../../src/executive/dashboard.ts";
 import { checkDirective, readDirectives, reportProblems } from "../../src/executive/documents.ts";
-import { ExecutiveDecisionSchema, ownerOnlyKinds, parseModelJson } from "../../src/executive/protocol.ts";
+import { ExecutiveDecisionSchema, ownerOnlyKinds, parseModelJson, PlanSchema } from "../../src/executive/protocol.ts";
 import type { ExecutiveDecision } from "../../src/executive/protocol.ts";
 import type { Queue } from "../../src/executive/queue.ts";
 import { addItem, loadQueue, moveItem, nextFor, queueProblems } from "../../src/executive/queue.ts";
@@ -989,8 +989,10 @@ test("every task is planned first with Fable 5.2, read-only; the fallback plans 
     assert.deepEqual(calls[0]!.tools, PLAN_TOOLS);
     assert.ok(!PLAN_TOOLS.some((x) => /Edit|Write|npm|push/.test(x)), "planning is read-only");
     assert.equal(calls[0]!.sessionId, undefined, "a fresh session, not the build's");
+    assert.equal(calls[0]!.effort, "low", "planning runs at the lowest effort that works");
     const build = calls[calls.length - 1]!;
     assert.equal(build.model, undefined, "the build keeps the configured model");
+    assert.equal(build.effort, undefined, "the build keeps the configured effort");
     assert.match(build.prompt, /Plan for T-001, made read-only by claude-(fable-5-2|opus-5-5)[\s\S]*add a now\(\) parameter/);
     if (fableAnswer === "ok") {
       assert.equal(calls.length, 2);
@@ -1005,6 +1007,45 @@ test("every task is planned first with Fable 5.2, read-only; the fallback plans 
   // A plan is made once per directive: a resumed step does not plan again.
   assert.equal(modelRefused("model claude-fable-5-2 not found"), true);
   assert.equal(modelRefused("TypeError: cannot read the model property"), false);
+});
+
+test("Fable is used sparingly: one plan per task (revisions reuse it), none for a trivial task, a daily cap, a small answer", async () => {
+  // Owner 2026-12-04 20:08Z: "use less usage for fable 5.2".
+  const plan = { summary: "Inject the clock", steps: ["add now() to runner.ts"], tests: ["fails at 23:59:59"], risks: [] };
+  const make = (claudeAnswers: object[], gptAnswers: object[], options = {}) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "exec-planless-"));
+    const store = new Store(path.join(dir, "state"));
+    const claude = new Scripted("claude", claudeAnswers);
+    const c = new ExecutiveController({
+      store, executive: new Scripted("gpt", gptAnswers), engineer: claude, auditor: new Scripted("codex", [audit, audit]), run: fakeRun([]), checks: {}, repo: dir, workdir: dir,
+      mandate: "m", limits: DEFAULT_LIMITS, now: () => new Date(T0), planModels: { ...PLAN_MODELS, ...options },
+    });
+    return { c, claude, store };
+  };
+  const fable = (calls: AskOptions[]) => calls.filter((x) => x.model === PLAN_MODELS.primary).length;
+
+  // A revision GPT sends back for the same task is built again without a second plan.
+  const rev = make([plan, result, result], [decision(), decision({ title: "T-001 · Fix flaky scheduler test" }, { verdict: "revise", verdict_reason: "audit found a P1" })]);
+  for (let i = 0; i < 8 && rev.claude.calls.length < 3; i++) await rev.c.step();
+  assert.equal(rev.claude.calls.length, 3, "the task and its revision were built");
+  assert.match(rev.claude.calls[2]!.prompt, /T-001/);
+  assert.equal(fable(rev.claude.calls), 1, "one plan for the task, none for its revision");
+  assert.match(rev.claude.calls[2]!.prompt, /Plan for T-001, made read-only by claude-fable-5-2/, "the revision gets the same plan");
+
+  // A trivial task (GPT's effort 1) gets no plan at all.
+  const easy = make([result], [decision({ effort: 1 })]);
+  for (let i = 0; i < 3; i++) await easy.c.step();
+  assert.equal(fable(easy.claude.calls), 0);
+  assert.equal(easy.claude.calls.length, 1);
+
+  // The daily cap: with none left, the task is built without a plan.
+  const capped = make([result], [decision()], { perDay: 0 });
+  for (let i = 0; i < 3; i++) await capped.c.step();
+  assert.equal(fable(capped.claude.calls), 0);
+
+  // The plan's answer is small: at most 10 short steps.
+  assert.equal(PlanSchema.safeParse({ ...plan, steps: Array.from({ length: 11 }, () => "x") }).success, false);
+  assert.equal(PlanSchema.safeParse({ ...plan, steps: ["x".repeat(301)] }).success, false);
 });
 
 test("Claude Code gets the planning call's own model and read-only tools on its command line", async () => {

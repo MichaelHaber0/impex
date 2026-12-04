@@ -190,6 +190,8 @@ export interface AskOptions {
   model?: string;
   /** Claude Code only: this call's tool list (else the configured one), e.g. read-only tools for planning. */
   tools?: string[];
+  /** Claude Code only: this call's effort (else the configured one), e.g. the lowest that works for a plan. */
+  effort?: "low" | "medium" | "high" | "xhigh" | "max";
 }
 
 /** Read-only tools for a planning call: it reads the code and git history, it never edits or runs anything else. */
@@ -332,7 +334,7 @@ export class ClaudeAgent implements AgentPort {
     const args = [...pre, "-p", "--output-format", "json", "--json-schema", JSON.stringify(o.schema),
       // No MCP servers: the owner's own (desktop control, browsers) were started for every task, found live.
       "--strict-mcp-config", "--permission-mode", "acceptEdits", "--allowedTools", ...(o.tools ?? this.config.allowedTools), ...session,
-      ...((o.model ?? this.config.model) ? ["--model", (o.model ?? this.config.model)!] : []), ...(this.config.effort ? ["--effort", this.config.effort] : [])];
+      ...((o.model ?? this.config.model) ? ["--model", (o.model ?? this.config.model)!] : []), ...((o.effort ?? this.config.effort) ? ["--effort", (o.effort ?? this.config.effort)!] : [])];
     const r = await this.run({ cmd, args, cwd: o.cwd, env: this.env, stdin: o.prompt, timeoutMs: o.timeoutMs }, o.signal);
     const answer = claudeAnswer(r.stdout);
     const sessionId = answer.sessionId ?? (o.sessionId ?? args[args.indexOf("--session-id") + 1]);
