@@ -102,6 +102,7 @@ Built: model router (Claude → Groq, retries, rate-limit waits, budgets), agent
 - What taints a task is decided in `src/tools/builtin/trust.ts`: a new tool that reads local files or runs commands uses `thirdPartyPath` / `commandIsThirdParty` in its `untrustedFor`; anything that reads the web, email, a connector or the screen stays `untrustedOutput` without exception. A tool that creates future work for IMPEX (a reminder, a task, a goal) is wrapped with `restrained` in `src/app.ts`.
 - Rate limits are learned, not configured: do not hard-code a provider's limits; give `limits` in `free-providers.ts` only as a first guess. A tool that reads only IMPEX's own source may say so with `untrustedFor`; nothing else is trusted text.
 - The code tools never write `data/`, `.env`, `.git` or `node_modules`; keep it so. Test self-editing on a copy of the repository, never on this folder.
+- A store that keeps state in a JSON file uses `jsonFile` from `src/shared/json-store.ts` (flushed atomic write, one `.bak`, a damaged file restored from it, a file that cannot be read never moved; S-09), not its own `JSON.parse` and `.tmp` rename. Keep the file's format byte for byte when moving one.
 - A scheduled message reaches the phone through the notifier, not one hard-coded channel; a host the server must reach goes into `deploy/impex-egress.service` (ADR-0098).
 - Model calls go through the router only. SDK clients use `maxRetries: 0`; the router decides retries and fallback.
 - Never log prompt/reply content or key values. Logs: `data/log.jsonl`; usage: `data/usage.jsonl`.
