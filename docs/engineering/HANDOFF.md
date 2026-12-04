@@ -16,14 +16,14 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
-## 2026-12-04: S-05, one table of settings (Claude Code, branch claude/project-thread-kqvela, PR draft)
+## 2026-12-04: S-05, one table of settings (Claude Code, branch claude/project-thread-kqvela, PR #67)
 - Changed: `src/config/registry.ts` (new: 218 rows, every environment name IMPEX reads: default, values, secret, where, one
   sentence, retired), `src/config/index.ts` (checked settings take their default and "expected" text from the table;
   `loaderNames()`), generated `.env.example` and `docs/settings.md` (`npm run settings:docs`), `test/unit/settings-registry.test.ts`.
 - Rule for everyone: a new setting gets a row and is read through `loadConfig`; the 61 settings still read straight from
   `process.env` are a list in the test that may only shrink. S-06 can flag unknown `.env` names with `settingNamed()`.
 - Verified: `npm run check` 1768 tests, 1760 pass, 0 fail, 8 skipped, five evaluations pass (before merging main e780799;
-  re-run after, see PR). The new test failed, as it should, on: a new `process.env.IMPEX_*` read, a row nothing reads, a
+  after merging it: 1807 tests, 1799 pass, 0 fail). The new test failed, as it should, on: a new `process.env.IMPEX_*` read, a row nothing reads, a
   stale `.env.example`, `IMPEX_AUTONOMY` defaulting to `full`. Old and new loader defaults and error texts compared: identical.
 - Found: E-81 (`ask_chatgpt` bills OpenAI with no $0 hold), E-82 (the old `.env.example` was wrong in places; dead `whatsapp.ts`).
 - Open: E-81 fix (outside S-05's files); S-04 marks the `IMPEX_SALES*` rows retired and takes them off the test's list.
