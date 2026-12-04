@@ -60,6 +60,11 @@ parent ids, priority, objective, findings, evidence, actions, risks, acceptance,
   A provider that reports a limit rests until its reset
   (`USAGE_LIMIT_REACHED`; Claude's "You've hit your 5-hour limit · resets 10pm (America/New_York)" is read with its time
   zone); a rest is not an attempt.
+  A CLI whose own sign-in is gone ("Failed to authenticate ... Run `claude auth login`", "Not logged in", a `codex login`
+  request) is `signed_out`: Michael is asked once (`OWNER_ACTION_REQUIRED` "Sign ... in again"), the agent is looked at again
+  every 30 minutes (`SIGNED_OUT_RETRY_MS`), and nothing counts as an attempt, a failure or towards the self-pause; the first
+  answer that works clears it. (Live 2026-12-04 19:42Z: Claude Code's login expired overnight and four failed asks paused
+  the controller.)
 - **Loops**: 2 tries for a malformed answer, 3 attempts per task, 3 failures in a row or 3 identical errors pause the
   controller and tell Michael once; that self-pause lifts itself after 120 minutes (`selfPauseMin`; Michael's own pause or
   stop never does); backoff 2, 4, 8 ... 60 minutes; repeated GPT-Claude disagreement goes to Michael.

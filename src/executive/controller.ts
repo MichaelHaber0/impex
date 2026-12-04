@@ -101,6 +101,10 @@ export interface ControllerDeps {
 }
 
 /** The owner's planning model (2026-12-04) and the next best when it is refused or out of quota. */
+/** A signed-out CLI is looked at again this often (only the owner can sign it in). */
+export const SIGNED_OUT_RETRY_MS = 30 * 60_000;
+const SIGNED_OUT_REASON = "signed out: ";
+
 export const PLAN_MODELS = { primary: "claude-fable-5-2", fallback: "claude-opus-5-5" } as const;
 
 export type CycleOutcome =
@@ -394,6 +398,7 @@ export class ExecutiveController {
         store.log(makeMessage({ from: "claude", to: "gpt", type: "ENGINEERING_RESULT", taskId: item.id, priority: "P3", objective: `Plan for ${item.id} (${model})`, context: p.summary, actions: p.steps.slice(0, 30), risks: p.risks, status: "info" }, now()));
         return text;
       }
+      if (res.kind === "signed_out") return ""; // the build step that follows rests on it and asks the owner once
       if (res.kind === "usage_limit" || modelRefused(res.error)) {
         const until = (res.restUntil ?? new Date(now().getTime() + 60 * 60_000)).toISOString();
         store.writeJson("plan-rests.json", { ...rests, [model]: until });
@@ -567,6 +572,20 @@ export class ExecutiveController {
           store.saveState(state, now());
           return { ok: false, outcome: { kind: "waiting", who, until, reason: res.error } };
         }
+        if (res.kind === "signed_out") {
+          // Only Michael can sign the CLI in again. Ask him once, then look again every 30 minutes: no attempt, failure
+          // count or self-pause is spent on it, and the cycle carries on by itself once he has signed in.
+          const until = new Date(now().getTime() + SIGNED_OUT_RETRY_MS).toISOString();
+          const already = state.rests[who]?.reason.startsWith(SIGNED_OUT_REASON);
+          state.rests[who] = { until, reason: `${SIGNED_OUT_REASON}${res.error}`.slice(0, 500) };
+          store.saveState(state, now());
+          if (!already) {
+            const msg = makeMessage({ from: "controller", to: "owner", type: "OWNER_ACTION_REQUIRED", priority: "P1", objective: `Sign ${agent.label} in again`, context: `${res.error}. Sign in on this PC; the controller looks again every ${SIGNED_OUT_RETRY_MS / 60_000} minutes and carries on by itself.`.slice(0, 2000), status: "new" }, now());
+            store.log(msg);
+            this.d.notify?.(msg);
+          }
+          return { ok: false, outcome: { kind: "waiting", who, until, reason: `${agent.label} signed out` } };
+        }
         if (res.kind === "billing_refused" || res.kind === "unavailable") {
           const msg = makeMessage({ from: "controller", to: "owner", type: res.kind === "billing_refused" ? "SECURITY_ALERT" : "OWNER_ACTION_REQUIRED", priority: "P1", objective: `${agent.label} unavailable`, context: res.error, status: "new" }, now());
           store.log(msg);
@@ -575,6 +594,10 @@ export class ExecutiveController {
         return { ok: false, outcome: this.fail(state, `${who}: ${res.kind}: ${res.error}`, who === "gpt" && this.d.limits.selfDirectPerDay > 0) };
       }
       if (res.sessionId) session = res.sessionId;
+      if (state.rests[who]) {
+        delete state.rests[who];
+        store.saveState(state, now());
+      }
       const parsed = parseModelJson(res.text, schema);
       if (parsed.ok) return { ok: true, value: parsed.value, ...(session ? { sessionId: session } : {}) };
       store.log(makeMessage({ from: "controller", to: who, type: "TASK_FAILED", priority: "P3", objective: "Malformed answer refused", context: parsed.error, status: "rejected" }, now()));
@@ -588,7 +611,9 @@ export class ExecutiveController {
     const now = this.d.now();
     const rest = state.rests[who];
     if (rest && Date.parse(rest.until) > now.getTime()) return { kind: "waiting", who, until: rest.until, reason: rest.reason };
-    if (rest) delete state.rests[who];
+    // A signed-out rest stays on record after it runs out, so the owner is asked once, not every half hour; the next
+    // answer that works clears it.
+    if (rest && !rest.reason.startsWith(SIGNED_OUT_REASON)) delete state.rests[who];
     if ((who === "gpt" || who === "codex") && this.d.planUsage) {
       const p = planPace(this.d.store, now, this.d.planUsage, this.d.reservePercent);
       if (!p.allow && p.until) return { kind: "waiting", who, until: p.until, reason: p.reason };

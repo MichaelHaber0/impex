@@ -87,9 +87,12 @@ export const spawnRunner: Runner = (spec, signal) => new Promise((resolve) => {
 
 export type AskResult =
   | { ok: true; text: string; sessionId?: string; durationMs: number }
-  | { ok: false; kind: "usage_limit" | "failed" | "timeout" | "unavailable" | "billing_refused"; error: string; restUntil?: Date; sessionId?: string; durationMs: number };
+  | { ok: false; kind: "usage_limit" | "signed_out" | "failed" | "timeout" | "unavailable" | "billing_refused"; error: string; restUntil?: Date; sessionId?: string; durationMs: number };
 
 const LIMIT = /(usage limit|rate limit|too many requests|\b429\b|quota|limit reached|limit exceeded|out of (credits|messages)|credit_balance_exhausted|hit your [\w -]{0,24}limit|\b(\d+-hour|weekly|daily|session|opus|sonnet) limit\b|\blimit\b[^\n]{0,40}\bresets?\b)/i;
+
+/** The CLI's own sign-in is gone (expired, logged out): only the owner can sign in again, so it is a rest, not a failure. */
+export const SIGNED_OUT = /(failed to authenticate|not (logged|signed) in|(log|sign) ?in again|run `?(claude|codex) (auth )?login|login (has )?expired|session (has )?expired|reached its time limit and cannot be renewed|oauth token (has )?(expired|been revoked))/i;
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
@@ -161,6 +164,7 @@ export function restUntil(text: string, now: Date, fallbackMin = 60): Date {
 function failure(result: RunResult, now: Date, sessionId?: string): AskResult {
   const text = `${result.stderr}\n${result.stdout}`.slice(-4000);
   if (result.timedOut) return { ok: false, kind: "timeout", error: "timed out", durationMs: result.durationMs, ...(sessionId ? { sessionId } : {}) };
+  if (SIGNED_OUT.test(text)) return { ok: false, kind: "signed_out", error: lastLine(text), durationMs: result.durationMs, ...(sessionId ? { sessionId } : {}) };
   if (LIMIT.test(text)) return { ok: false, kind: "usage_limit", error: lastLine(text), restUntil: restUntil(text, now), durationMs: result.durationMs, ...(sessionId ? { sessionId } : {}) };
   if (/ENOENT|not recognized|cannot find|access is denied/i.test(text)) return { ok: false, kind: "unavailable", error: lastLine(text), durationMs: result.durationMs };
   return { ok: false, kind: "failed", error: lastLine(text), durationMs: result.durationMs, ...(sessionId ? { sessionId } : {}) };
