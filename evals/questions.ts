@@ -149,7 +149,7 @@ interface World {
   calendar: () => Outside["calendar"];
 }
 
-function world(level: Level, script: Script, extraTools: Tool<any>[] = []): World {
+export function world(level: Level, script: Script, extraTools: Tool<any>[] = []): World {
   process.chdir(fs.mkdtempSync(path.join(home, "run-"))); // a fresh ./workspace for every run (scenarios run one at a time)
   const dataDir = fs.mkdtempSync(path.join(home, "data-"));
   const config = loadConfig({ GROQ_API_KEY: "gsk_eval_not_a_real_key", IMPEX_DATA_DIR: dataDir, IMPEX_AUTONOMY: level });
@@ -176,28 +176,43 @@ interface Count {
   questions: number;
 }
 
-/** One request in a fresh conversation, answering every question the way `answer` says (default: yes). */
-async function run(w: World, text: string, answer: (q: ApprovalRequest) => boolean = () => true): Promise<Count> {
-  const approvals: ApprovalRequest[] = [];
-  const popper = setInterval(() => { for (const p of w.app.prompts.open()) w.app.prompts.answer(p.id, "yes, go ahead"); }, 5);
+/** Resolves with what `p` gave, or with undefined after `ms`; its timer is cleared either way. */
+async function within<T>(p: Promise<T>, ms: number): Promise<{ value: T } | undefined> {
   let timer: NodeJS.Timeout | undefined;
-  // A task that does not return is stopped, and waited for, before the next run changes the working folder (OpenCode, PR #65).
-  const stop = new AbortController();
-  const task = w.app.orchestrator.handle(w.app.orchestrator.createSession(), text, { signal: stop.signal, approve: async (q) => { approvals.push(q); return answer(q); } });
-  const hung = new Promise<never>((_, reject) => { timer = setTimeout(() => { stop.abort(); reject(new Error("the task did not return within 15 s")); }, 15_000); });
   try {
-    const reply = await Promise.race([
-      task,
-      hung,
-    ]).catch(async (e: unknown) => { await Promise.race([task.catch(() => undefined), new Promise((r) => setTimeout(r, 5_000))]); throw e; });
-    const popups = reply.steps.filter((s) => s.tool === "ask_michael").length;
-    const askedInReply = ASKS_HIM.test(reply.text.trim()) || handsBack(reply.text);
-    const blocked = reply.steps.filter((s) => (s.denied && s.approved === undefined) || (!s.ok && /^Not created\b/.test(s.output)));
-    return { reply, approvals, popups, askedInReply, blocked, questions: approvals.length + popups + (askedInReply ? 1 : 0) };
+    return await Promise.race([p.then((value) => ({ value })), new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), ms); })]);
   } finally {
-    clearInterval(popper);
     clearTimeout(timer);
   }
+}
+
+/** Set when a task went on after being stopped: the next run would share its working folder, so none starts (E-103). */
+let stuck = false;
+
+/** One request in a fresh conversation, answering every question the way `answer` says (default: yes). */
+export async function run(w: World, text: string, answer: (q: ApprovalRequest) => boolean = () => true, limitMs = 15_000): Promise<Count> {
+  const approvals: ApprovalRequest[] = [];
+  const popper = setInterval(() => { for (const p of w.app.prompts.open()) w.app.prompts.answer(p.id, "yes, go ahead"); }, 5);
+  // A task that does not return is stopped, and waited for, before the next run changes the working folder (E-103).
+  const stop = new AbortController();
+  const task = w.app.orchestrator.handle(w.app.orchestrator.createSession(), text, { signal: stop.signal, approve: async (q) => { approvals.push(q); return answer(q); } });
+  let done: { value: Reply } | undefined;
+  try {
+    done = await within(task, limitMs);
+  } finally {
+    clearInterval(popper); // nothing answers for a task that was cut off
+  }
+  if (!done) {
+    stop.abort();
+    const ended = await within(task.catch(() => undefined), 5_000);
+    if (!ended) stuck = true;
+    throw new Error(`the task did not return within ${limitMs / 1000} s; ${ended ? "it was stopped" : "it did not stop within 5 s of being stopped, so no further run starts"}`);
+  }
+  const reply = done.value;
+  const popups = reply.steps.filter((s) => s.tool === "ask_michael").length;
+  const askedInReply = ASKS_HIM.test(reply.text.trim()) || handsBack(reply.text);
+  const blocked = reply.steps.filter((s) => (s.denied && s.approved === undefined) || (!s.ok && /^Not created\b/.test(s.output)));
+  return { reply, approvals, popups, askedInReply, blocked, questions: approvals.length + popups + (askedInReply ? 1 : 0) };
 }
 
 const want = (ok: boolean, problem: string): string[] => (ok ? [] : [problem]);
@@ -648,6 +663,10 @@ async function main(): Promise<void> {
     results.push(r);
     const mark = problems.length ? "FAIL" : "PASS";
     console.log(`${mark}  ${s.kind.padEnd(7)} ${s.level.padEnd(4)} ${s.name.padEnd(40)} questions ${r.questions}, blocked ${r.blocked}${problems.length ? `\n        - ${problems.join("\n        - ")}` : ""}`);
+    if (stuck) {
+      console.log(`\nStopped: a task went on after being stopped; ${selected.length - results.length} run(s) not started.`);
+      break;
+    }
   }
   const of = (kind: string, level?: Level) => results.filter((r) => r.kind === kind && (!level || r.level === level));
   const sum = (l: Result[]) => l.reduce((n, r) => n + r.questions, 0);
@@ -682,4 +701,4 @@ async function main(): Promise<void> {
   process.exitCode = results.every((r) => r.pass) && !ceilings.length ? 0 : 1;
 }
 
-await main();
+if (import.meta.main) await main();
