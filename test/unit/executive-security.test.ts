@@ -17,6 +17,9 @@ const NOW = new Date("2026-12-04T15:00:00Z");
 // Shapes only, made here: nothing below is or was a real credential.
 const FAKE_KEY = `gsk_${"a1B2".repeat(10)}`;
 const FAKE_PAT = `ghp_${"Zz9".repeat(12)}`;
+const FAKE_OPAQUE = "q7Rt".repeat(8);
+const PEM_BODY = "MIIfakeBODYonly".repeat(4);
+const FAKE_PEM = `-----BEGIN RSA PRIVATE KEY-----\n${PEM_BODY}\n-----END RSA PRIVATE KEY-----`;
 
 function request(port: number, p: string, headers: Record<string, string> = {}): Promise<{ status: number; body: string }> {
   return new Promise((resolve, reject) => {
@@ -109,6 +112,8 @@ test("E-71: scrubbing never makes a text longer, so a full field stays inside it
   assert.equal(scrubbed(tail).endsWith("not ok 3 - the last failing line"), true);
   assert.equal(scrubbed(tail).length <= tail.length, true);
   assert.equal(/a1b2c3|z9y8x7/.test(scrubbed(tail)), false);
+  assert.equal(scrubbed(`key file:\n${FAKE_PEM}\nend`).includes(PEM_BODY), false);
+  assert.equal(scrubbed(`key file:\n${FAKE_PEM}\nend`).endsWith("end"), true);
   assert.deepEqual(scrubbed({ n: 1, ok: true, none: null, list: ["plain text"] }), { n: 1, ok: true, none: null, list: ["plain text"] });
 });
 
@@ -125,7 +130,7 @@ test("E-71: a key in the audited diff or a check's output is not sent to a model
     if (spec.cmd !== "git") return ok(`# pass 1\n# fail 0\n# skipped 0\nused ${FAKE_KEY}\nDB_PASSWORD=hunter2!x\n`);
     if (spec.args[0] === "rev-parse" && spec.args.includes("--verify")) return { ...ok(), code: 1 };
     if (spec.args[0] === "rev-parse") return ok("main");
-    if (spec.args[0] === "diff") return ok(`diff --git a/x b/x\n+const key = "${FAKE_PAT}";\n+const remote = "https://bot:s3cretPw@github.com/o/r";\n+const token = randomBytes(24);`);
+    if (spec.args[0] === "diff") return ok(`diff --git a/x b/x\n+const key = "${FAKE_PAT}";\n+const remote = "https://bot:s3cretPw@github.com/o/r";\n+const token = randomBytes(24);\n+headers: { Authorization: "Bearer ${FAKE_OPAQUE}" }\n+${FAKE_PEM}`);
     return ok(spec.args[0] === "log" ? "abc1234 Last commit" : "");
   };
   const task = {
@@ -146,6 +151,7 @@ test("E-71: a key in the audited diff or a check's output is not sent to a model
   assert.equal(prompts.some((p) => p.includes("diff --git a/x b/x")), true, "the auditor still gets the diff");
   for (const p of prompts) assert.equal(p.includes(FAKE_KEY) || p.includes(FAKE_PAT), false, "a prompt carried a key");
   for (const p of prompts) assert.equal(/s3cretPw|hunter2!x/.test(p), false, "a prompt carried a password");
+  for (const p of prompts) assert.equal(p.includes(FAKE_OPAQUE) || p.includes(PEM_BODY), false, "a prompt carried a bearer token or a private key");
   // Ordinary code in the diff stays readable to the auditor.
   assert.equal(prompts.some((p) => p.includes("const token = randomBytes(24);")), true);
   const kept = ["messages.jsonl", "state.json", "queue.json"].map((n) => fs.readFileSync(path.join(dir, "state", n), "utf8")).join("\n");
