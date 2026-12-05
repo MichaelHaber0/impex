@@ -1,14 +1,19 @@
-// npm run doctor [-- --offline]
+// npm run doctor [-- --offline] [--fix[=<id>,...] [--apply]]
 // Checks the whole setup and says, in plain words, what works, what does not and what to do about it:
 // the configuration, each service behind a key (asked with one small read-only call), the PC, and the data folder.
-// It never prints a key or a token, and it changes nothing.
+// It never prints a key or a token, and on its own it changes nothing. `--fix` says what the setup chores
+// (src/setup/chores.ts: a setting written twice in .env, the data folder in OneDrive, old saved credentials) would
+// change; only `--fix --apply` changes anything, with a backup where a backup cannot keep a secret.
 import fs from "node:fs";
 import path from "node:path";
 import { parseEnv } from "node:util";
-import { loadEnvFile } from "../config/env-file.ts";
+import { loadEnvFile, readEnvText } from "../config/env-file.ts";
 import { loadStoredKeys } from "../config/keys.ts";
 import { ConfigError, loadConfig, type Config } from "../config/index.ts";
 import { FREE_PROVIDERS, freeProvider, listModels, pickModel, pickModels } from "../models/free-providers.ts";
+import { CHORE_IDS, dataDirFromRealEnv, findChores, fixChore, type Chore, type ChoreId } from "../setup/chores.ts";
+import { scrubCredentials, secretValues } from "../setup/credentials.ts";
+import { redactRecord } from "../shared/logger.ts";
 
 export interface Finding {
   /** Which service this is about, for the status page (provider id, "telegram", "sms", ...). */
@@ -159,8 +164,23 @@ export async function checkServices(config: Config, fetchFn: Fetch = globalThis.
   return out;
 }
 
+/** A setup chore as a doctor line, with the command that does it. */
+export function choreFinding(c: Chore): Finding {
+  return { id: c.id, level: c.level, title: c.title, detail: c.action ? `${c.detail}\n      To do it: npm run doctor -- --fix=${c.id} --apply (or "${c.action}" on the window's status page).` : c.detail };
+}
+
+/** Which chores `--fix` names: all of them, or the ones after `--fix=`. Undefined without `--fix`. */
+export function fixesAsked(argv: readonly string[]): ChoreId[] | undefined {
+  const arg = argv.find((a) => a === "--fix" || a.startsWith("--fix="));
+  if (!arg) return undefined;
+  const named = arg.includes("=") ? arg.slice(arg.indexOf("=") + 1).split(",").map((s) => s.trim()).filter(Boolean) : [...CHORE_IDS];
+  const unknown = named.filter((n) => !(CHORE_IDS as readonly string[]).includes(n));
+  if (unknown.length) throw new Error(`Unknown fix: ${unknown.join(", ")}. Known: ${CHORE_IDS.join(", ")}.`);
+  return named as ChoreId[];
+}
+
 /** What can be told without the network. */
-export function checkSetup(config: Config, o: { envText?: string; nodeVersion?: string; platform?: NodeJS.Platform; exists?: (p: string) => boolean } = {}): Finding[] {
+export function checkSetup(config: Config, o: { envText?: string; nodeVersion?: string; platform?: NodeJS.Platform; exists?: (p: string) => boolean; chores?: Chore[] } = {}): Finding[] {
   const out: Finding[] = [];
   const node = Number((o.nodeVersion ?? process.versions.node).split(".")[0]);
   out.push(node >= 24 ? { level: "ok", title: `Node.js ${o.nodeVersion ?? process.versions.node}` } : { level: "fail", title: `Node.js ${o.nodeVersion ?? process.versions.node} is too old`, detail: "IMPEX needs Node.js 24 or newer (nodejs.org)." });
@@ -193,6 +213,7 @@ export function checkSetup(config: Config, o: { envText?: string; nodeVersion?: 
   } catch {
     out.push({ level: "fail", title: `The data folder cannot be written: ${config.dataDir}` });
   }
+  for (const c of o.chores ?? []) out.push(choreFinding(c));
   return out;
 }
 
@@ -202,8 +223,8 @@ export function render(findings: Finding[]): string {
 
 if (import.meta.main) {
   process.chdir(path.resolve(import.meta.dirname, "../.."));
-  const envFile = ".env";
-  const envText = fs.existsSync(envFile) ? fs.readFileSync(envFile).toString("utf8").replace(/\u0000/g, "") : "";
+  const envFile = path.resolve(".env");
+  const envText = readEnvText(envFile)?.text ?? "";
   loadEnvFile(envFile);
   loadStoredKeys();
   let config: Config | undefined;
@@ -214,10 +235,36 @@ if (import.meta.main) {
     for (const name of commentedOut(envText)) console.log(`${MARK.warn}${name} has a value in .env, but its line starts with "#": delete the "# " to switch it on.`);
     process.exitCode = 1;
   }
+  let fixes: ChoreId[] | undefined;
+  try {
+    fixes = fixesAsked(process.argv);
+  } catch (e) {
+    console.log(`${MARK.fail}${(e as Error).message}`);
+    process.exitCode = 1;
+    config = undefined;
+  }
   if (config) {
-    const findings = checkSetup(config, { envText });
+    const apply = Boolean(fixes) && process.argv.includes("--apply");
+    const secrets = secretValues(config);
+    const redact = (t: string) => redactRecord(t, secrets);
+    const ctx = { envFile, dataDir: config.dataDir, fromRealEnv: dataDirFromRealEnv() };
+    const chores = findChores({ ...ctx, credentials: await scrubCredentials(config.dataDir, redact) });
+    const findings = checkSetup(config, { envText, chores });
     console.log("IMPEX doctor\n\nSetup");
     console.log(render(findings));
+    if (!chores.some((c) => c.id === "old-credentials")) console.log(`${MARK.ok}No saved password or key was found in the task history, log, memory or saved conversations`);
+    let changed = false;
+    if (fixes) {
+      console.log(`\nFixes (${apply ? "applying" : "a dry run: add --apply to make these changes"})`);
+      const todo = CHORE_IDS.filter((id) => fixes.includes(id) && chores.some((c) => c.id === id && c.action)); // credentials before a move
+      if (!todo.length) console.log(`${MARK.ok}Nothing to fix.`);
+      for (const id of todo) {
+        const r = await fixChore(id, { ...ctx, apply, redact });
+        changed ||= r.changed;
+        console.log(`${r.ok ? (r.changed ? MARK.ok : MARK.info) : MARK.fail}${id}: ${r.message}`);
+        if (!r.ok) process.exitCode = 1;
+      }
+    }
     if (process.argv.includes("--offline")) console.log("\n(Services were not checked: --offline.)");
     else {
       console.log("\nServices (one small read-only call each)");
@@ -227,7 +274,7 @@ if (import.meta.main) {
     }
     const bad = findings.filter((f) => f.level === "fail").length;
     const warn = findings.filter((f) => f.level === "warn").length;
-    console.log(`\n${bad ? `${bad} thing${bad === 1 ? "" : "s"} broken, ` : ""}${warn} thing${warn === 1 ? "" : "s"} to look at. Nothing was changed.`);
+    console.log(`\n${bad ? `${bad} thing${bad === 1 ? "" : "s"} broken, ` : ""}${warn} thing${warn === 1 ? "" : "s"} to look at${changed ? " before the fixes: run npm run doctor again to see what is left." : ". Nothing was changed."}`);
     if (bad) process.exitCode = 1;
   }
 }
