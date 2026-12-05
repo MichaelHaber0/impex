@@ -163,3 +163,18 @@ classification, registry and API-tool cases), and `npm run eval:reliability` sce
 `payment-answered-503-is-not-sent-twice`. Changed with this reason: `agent.test.ts` "an action that failed in a way
 that may have acted..." (503 now 1 run; 429 and ECONNREFUSED added at 2) and three assertions in
 `execution-evidence.test.ts` (503 is `ambiguous`; the "refused before acting" example is now a 429).
+
+## Addendum 2026-12-05: paid tools go through the same rule (E-85)
+
+Point 6 covered SMS and ElevenLabs, which are wired in `src/app.ts`, but not `ask_chatgpt`: an `OPENAI_API_KEY` added
+a granted tool that billed the OpenAI API on every call at a $0 budget, with no question on `auto` or `full`. The rule
+now lives in one place, `src/config/paid.ts` (`PAID_SERVICES`, `paidAllowed`, `paidRefusal`): a service that bills per
+use runs only with a daily budget above $0 or when `IMPEX_PAID_SERVICES` names it (`sms`, `elevenlabs`, `openai`). A
+tool that bills declares `paid: <service>`; the tool registry refuses its call before hooks, guards, grants, approvals
+or autonomy are considered, and fails closed (a registry not given the check refuses every paid tool; sub-agent
+registries inherit the parent's through `inheritedLimits`). `validate` fails for such a call, so nobody is asked to
+approve something that cannot run. `ask_chatgpt` is not offered at all unless allowed, and config warns when its key
+is set but it is off. The ChatGPT subscription the executive controller uses (Codex CLI sign-in) is untouched: its
+children never receive an API key (`childEnv`). Not covered: spend above $0 by these services is not metered against
+the daily budget (E-89). Tests: `test/unit/paid-services-e85.test.ts`, `npm run eval:reliability` scenario
+`paid-tool-at-zero-budget-never-bills`.
