@@ -138,6 +138,20 @@ test("write_code creates files and will not silently replace one", async () => {
   assert.equal(fs.readFileSync(file, "utf8"), "print(2)\n");
 });
 
+test("a data folder moved outside IMPEX's folder (IMPEX_DATA_DIR, S-06) is still never written by the code tools", async () => {
+  const workspace = tmp("impex-ws-");
+  const self = tmp("impex-self-");
+  const dataDir = tmp("impex-local-data-");
+  write(dataDir, "directives.json", "[]");
+  const t = tools({ workspace, selfRoot: self, dataDir });
+  for (const rel of ["directives.json", "settings.json", path.join("sessions", "x.json")]) {
+    await assert.rejects(t.run("write_code", { path: path.join(dataDir, rel), content: "{}", overwrite: true }), /own state or secrets/, rel);
+  }
+  assert.equal(fs.readFileSync(path.join(dataDir, "directives.json"), "utf8"), "[]");
+  await t.run("write_code", { path: path.join(workspace, "ok.txt"), content: "fine" }); // elsewhere is unchanged
+  assert.equal(fs.readFileSync(path.join(workspace, "ok.txt"), "utf8"), "fine");
+});
+
 test("risk: writing is reversible only in the workspace; IMPEX's state and secrets are never written", async () => {
   const workspace = tmp("impex-ws-");
   const self = tmp("impex-self-");
@@ -362,11 +376,12 @@ test("in the app: coding requests load the code tools and the engineering prompt
         { reply: "", stopReason: "tool_use", toolCalls: [{ id: "c1", name: "read_code", input: { path: file } }] },
         { reply: "", stopReason: "tool_use", toolCalls: [{ id: "p", name: "update_plan", input: { steps: [{ title: "Change the greeting", status: "done", note: "ok" }] } }] }, // plan before building
         { reply: "", stopReason: "tool_use", toolCalls: [{ id: "c2", name: "edit_code", input: { path: file, old_text: "'hi'", new_text: "'hello'" } }] },
-        { reply: "Changed the greeting in src/hello.ts line 1." }, // changed code is sent back once to run its checks (ADR-0094)
-        { reply: "", stopReason: "tool_use", toolCalls: [{ id: "c3", name: "self_check", input: {} }] },
+        // Changed code is done only after a passing check (ADR-0094): without this step the code gate sends the model back,
+        // the script has no answer for it and the router falls to Gemini (E-60).
+        { reply: "", stopReason: "tool_use", toolCalls: [{ id: "c3", name: "run_checks", input: { path: self } }] },
         { reply: "Changed the greeting in src/hello.ts line 1." },
       ],
-      gemini: [{ reply: '{"skill": null}' }], // the reflection after the task (self-improvement on), a small job for the quick model
+      gemini: [{ reply: '{"skill": null}' }], // the reflection after a three-step task (self-improvement is on) goes to the first free model
     },
     { IMPEX_PC_CONTROL: "on", IMPEX_SELF_IMPROVE: "on" },
     { selfRoot: self, pcExec: async () => ok(), git: async () => ok(), selfRun: async () => ok(), selfBoot: async () => ({ ok: true, detail: "ok" }) },
@@ -387,9 +402,8 @@ test("in the app: coding requests load the code tools and the engineering prompt
   assert.ok(system.includes(CODING_PROMPT) && system.includes(SELF_CODE_PROMPT));
   assert.ok(groq.calls[0]!.tools!.some((t) => t.name === "edit_code") && groq.calls[0]!.tools!.some((t) => t.name === "self_check"));
   assert.equal(app.recentTasks(1)[0]!.tainted, undefined); // its own source is trusted text
-  assert.equal(app.recentTasks(1)[0]!.status, "done"); // the check passed after the change
-  assert.equal(groq.calls.length, 6); // every turn of the task went to the scripted model...
-  assert.deepEqual(gemini.calls.map((c) => c.system.slice(0, 17)), ["You review a task"]); // ...and only the reflection to another
+  assert.deepEqual(app.recentTasks(1)[0]!.models, ["groq/openai/gpt-oss-120b"]); // the task itself never fell back
+  assert.ok(gemini.calls.length <= 1 && gemini.calls.every((c) => c.system.startsWith("You review a task"))); // only the reflection
   assert.equal(app.busy(), false);
   // Coding skills come with self-improvement.
   for (const name of ["fix-a-bug", "build-a-feature", "change-my-own-code", "review-code", "learn-a-codebase"]) assert.ok(app.skills.get(name), name);

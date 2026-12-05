@@ -29,6 +29,8 @@ export interface CodeOptions {
   workspace: string;
   /** Where IMPEX's own source code is. Its src/, test/ and docs/ are trusted text and may be edited; its state may not. */
   selfRoot?: string;
+  /** IMPEX's data folder wherever it is (IMPEX_DATA_DIR may put it outside selfRoot, S-06): never written either. */
+  dataDir?: string;
   exec?: PcExec;
   /** Which computer this is (tests inject it): it picks the shell, PowerShell on Windows and bash elsewhere. */
   platform?: NodeJS.Platform;
@@ -333,7 +335,8 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
   const writeRisk = (p: string): Risk => (isInside(opts.workspace, p) && !isSensitivePath(p) ? "reversible" : "consequential");
   const ownFolder = (dir: string) => Boolean(opts.selfRoot) && (path.resolve(dir) === path.resolve(opts.selfRoot!) || own(path.join(dir, "x")));
   const guardWrite = (file: string) => {
-    if (isOwnState(opts.selfRoot, file)) throw new Error("That is IMPEX's own state or secrets (data/, .env, .git, node_modules, the lock file): the code tools never change it. Settings are Michael's to change in the window.");
+    const inData = opts.dataDir !== undefined && (path.resolve(file) === path.resolve(opts.dataDir) || isInside(opts.dataDir, file));
+    if (inData || isOwnState(opts.selfRoot, file)) throw new Error("That is IMPEX's own state or secrets (data/, .env, .git, node_modules, the lock file): the code tools never change it. Settings are Michael's to change in the window.");
     if (isProtectedControl(opts.selfRoot, file)) throw new Error("That file is one of the controls that hold IMPEX to Michael's rules (the governor, his standing rules, the business policy engine, constitution, budget, stop or registry). IMPEX does not change them itself: tell Michael what you would change and why.");
     if (own(file)) opts.onBeforeWrite?.(file);
   };
