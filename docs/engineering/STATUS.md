@@ -48,7 +48,7 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
 | #9 | `codex/cloud-migration`: 12k-line archive from an early Codex run | **do not merge**; close when the owner agrees |
 
 ## Verified capabilities vs not
-Verified by offline tests and evaluations only (no real accounts): everything in `CLAUDE.md` "Status".
+Verified by offline tests and evaluations only (no real accounts): everything in `docs/capabilities.md`.
 Live-verified 2026-12-03 on keyless free models (no key, mock mailbox): the eight business playbooks, 7/8 with PR #46 (`npm run eval:playbooks:live`, `docs/evals/playbooks-live-2026-12-03.md`).
 Not live-verified (owner access needed): Business OS with real Brevo/Gmail/web research, Claude and vision (the account has no
 credit), studio voice, Twilio, ElevenLabs, a completed OAuth sign-in, a real sign-up, rollback after a failed self-restart,

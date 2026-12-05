@@ -1,6 +1,6 @@
 # Multi-tenancy: audit, design and capability matrix
 
-Decision: [ADR-0096](decisions/0096-multi-tenant-platform.md). Progress: [implementation-progress.md](implementation-progress.md).
+Decision: [ADR-0096](decisions/0096-multi-tenant-platform.md). Progress: [implementation-progress.md](archive/implementation-progress.md).
 
 ## Two services, two trust models
 

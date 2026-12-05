@@ -1,6 +1,6 @@
 # AGENTS.md: IMPEX Core for every coding agent
 
-Read by every coding agent and IMPEX itself. Keep it under 6000 characters (IMPEX's reader cuts it there). `CLAUDE.md`: status, conventions, the full directive; `READ.md`: vision; `docs/decisions/`: ADRs. GitHub is the
+Read by every coding agent and IMPEX itself. Keep it under 6000 characters (IMPEX's reader cuts it there). `CLAUDE.md`: conventions, the full directive; `docs/capabilities.md`: what is built; `READ.md`: vision; `docs/decisions/`: ADRs. GitHub is the
 source of truth: you cannot see another agent's chats, machine, uncommitted work or memory.
 
 ## Hierarchy (owner's directive and executive protocol, 2026-12-03)
@@ -53,7 +53,7 @@ Disagreements are settled by source code, a reproducible test and measurements, 
 1. Start: read `docs/engineering/` `STATUS.md`, `TASKS.md`, open `ISSUES.md` rows and the newest `HANDOFF.md` entries; `git fetch`.
 2. Claim a task in `TASKS.md` (one owner per row); do not overwrite another agent's unmerged work.
 3. One task per branch, draft PR; done means a command and its result, written in the PR and `HANDOFF.md`.
-4. Finish: one `HANDOFF.md` entry; update `STATUS`, `TASKS`, `ISSUES`, `CLAUDE.md` "Status" when facts change.
+4. Finish: one `HANDOFF.md` entry; update `STATUS`, `TASKS`, `ISSUES`, `docs/capabilities.md` when facts change.
 5. Findings: file:line, command or input, expected vs actual, severity, acceptance criteria (`ISSUES.md`).
 
 ## Code Review Rules
@@ -67,4 +67,4 @@ ADR; a deploy that would copy `impex.mcp.json` or `.env` to the server; a new ou
 without the owner's recorded exception. Not P0/P1: style, naming, wording.
 
 ## Not in this repository
-Hardware (IMPEX Glasses, Energy, FEEL). Codex and OpenCode are development tools, not IMPEX backends (IMPEX never calls a paid plan).
+Hardware (IMPEX Glasses, Energy, FEEL). Codex and OpenCode are dev tools, not IMPEX backends.

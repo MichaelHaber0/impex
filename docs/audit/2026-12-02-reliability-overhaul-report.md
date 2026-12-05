@@ -2,7 +2,7 @@
 
 Date 2026-12-02. Branch `feat/execution-engine` (worktree `Desktop/impex-core-engine`), off main 61d3067.
 Not pushed, not merged, not deployed. Decision record: `docs/decisions/0094-execution-evidence.md`.
-Progress notes for the next agent: `docs/PROGRESS-reliability-overhaul.md`.
+Progress notes for the next agent: `docs/archive/PROGRESS-reliability-overhaul.md`.
 
 ## 1. Assessment
 
@@ -81,7 +81,7 @@ The other important problems:
 ## 5. Files changed
 
 - New: `src/tools/outcome.ts`, `src/brain/evidence.ts`, `test/unit/execution-evidence.test.ts`
-  (12 tests), `docs/decisions/0094-execution-evidence.md`, `docs/PROGRESS-reliability-overhaul.md`, this report,
+  (12 tests), `docs/decisions/0094-execution-evidence.md`, `docs/archive/PROGRESS-reliability-overhaul.md`, this report,
   `docs/evals/reliability-after-feat-execution-engine.json`.
 - Changed:
   - `src/tools/registry.ts`
