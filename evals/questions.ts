@@ -26,6 +26,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { createApp, type App } from "../src/app.ts";
 import { handsBack, type ApprovalRequest, type StepRecord } from "../src/brain/agent.ts";
@@ -150,7 +151,7 @@ interface World {
   calendar: () => Outside["calendar"];
 }
 
-function world(level: Level, script: Script, extraTools: Tool<any>[] = []): World {
+export function world(level: Level, script: Script, extraTools: Tool<any>[] = []): World {
   process.chdir(fs.mkdtempSync(path.join(home, "run-"))); // a fresh ./workspace for every run (scenarios run one at a time)
   const dataDir = fs.mkdtempSync(path.join(home, "data-"));
   const config = loadConfig({ GROQ_API_KEY: "gsk_eval_not_a_real_key", IMPEX_DATA_DIR: dataDir, IMPEX_AUTONOMY: level });
@@ -177,28 +178,49 @@ interface Count {
   questions: number;
 }
 
+/** Resolves with what `p` gave, or with undefined after `ms`; its timer is cleared either way. */
+async function within<T>(p: Promise<T>, ms: number): Promise<{ value: T } | undefined> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([p.then((value) => ({ value })), new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), ms); })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Set when a task went on after being stopped: the next run would share its working folder, so none starts (E-103). */
+let stuck = false;
+/** For the harness tests. */
+export const isStuck = (): boolean => stuck;
+
 /** One request in a fresh conversation, answering every question the way `answer` says (default: yes). */
-async function run(w: World, text: string, answer: (q: ApprovalRequest) => boolean = () => true): Promise<Count> {
+export async function run(w: World, text: string, answer: (q: ApprovalRequest) => boolean = () => true, limitMs = 15_000, graceMs = 5_000): Promise<Count> {
+  if (stuck) throw new Error("a previous task did not stop; no further run starts");
   const approvals: ApprovalRequest[] = [];
   // A pop-up counts when it reached him (it was open for him to answer), not when the model tried one: the runtime sends
   // a pop-up about work he already asked for back to the model (E-80), and he never sees it.
   const shown = new Set<string>();
-  const popper = setInterval(() => { for (const p of w.app.prompts.open()) { shown.add(p.id); w.app.prompts.answer(p.id, "yes, go ahead"); } }, 5);
-  let timer: NodeJS.Timeout | undefined;
-  const hung = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("the task did not return within 15 s")), 15_000); });
+  // A task that does not return is stopped, and waited for, before the next run changes the working folder (E-103).
+  const stop = new AbortController();
+  const task = w.app.orchestrator.handle(w.app.orchestrator.createSession(), text, { signal: stop.signal, approve: async (q) => { approvals.push(q); return answer(q); } });
+  const popper = setInterval(() => { for (const p of w.app.prompts.open()) { shown.add(p.id); w.app.prompts.answer(p.id, "yes, go ahead"); } }, 5); // started once the task exists, so the finally below always stops it
+  let done: { value: Reply } | undefined;
   try {
-    const reply = await Promise.race([
-      w.app.orchestrator.handle(w.app.orchestrator.createSession(), text, { approve: async (q) => { approvals.push(q); return answer(q); } }),
-      hung,
-    ]);
-    const popups = shown.size;
-    const askedInReply = ASKS_HIM.test(reply.text.trim()) || handsBack(reply.text);
-    const blocked = reply.steps.filter((s) => (s.denied && s.approved === undefined) || (!s.ok && /^Not created\b/.test(s.output)));
-    return { reply, approvals, popups, askedInReply, blocked, questions: approvals.length + popups + (askedInReply ? 1 : 0) };
+    done = await within(task, limitMs);
   } finally {
-    clearInterval(popper);
-    clearTimeout(timer);
+    clearInterval(popper); // nothing answers for a task that was cut off
   }
+  if (!done) {
+    stop.abort();
+    const ended = await within(task.catch(() => undefined), graceMs);
+    if (!ended) stuck = true;
+    throw new Error(`the task did not return within ${limitMs / 1000} s; ${ended ? "it was stopped" : `it did not stop within ${graceMs / 1000} s of being stopped, so no further run starts`}`);
+  }
+  const reply = done.value;
+  const popups = shown.size;
+  const askedInReply = ASKS_HIM.test(reply.text.trim()) || handsBack(reply.text);
+  const blocked = reply.steps.filter((s) => (s.denied && s.approved === undefined) || (!s.ok && /^Not created\b/.test(s.output)));
+  return { reply, approvals, popups, askedInReply, blocked, questions: approvals.length + popups + (askedInReply ? 1 : 0) };
 }
 
 const want = (ok: boolean, problem: string): string[] => (ok ? [] : [problem]);
@@ -635,6 +657,11 @@ async function main(): Promise<void> {
   const jsonFile = jsonAt >= 0 ? args[jsonAt + 1] : undefined;
   const filter = args.find((a, i) => !a.startsWith("--") && (jsonAt < 0 || i !== jsonAt + 1));
   const selected = scenarios.filter((s) => !filter || s.name.includes(filter) || s.kind === filter || s.level === filter);
+  if (!selected.length) { // a mistyped filter must not pass as "0/0" (OpenCode, PR #65)
+    console.error(`No scenario matches "${filter}": give part of a name, a kind (own, derived, must, habit, gap) or a level (auto, full).`);
+    process.exitCode = 1;
+    return;
+  }
   const results: Result[] = [];
   for (const s of selected) {
     let problems: string[];
@@ -648,6 +675,11 @@ async function main(): Promise<void> {
     results.push(r);
     const mark = problems.length ? "FAIL" : "PASS";
     console.log(`${mark}  ${s.kind.padEnd(7)} ${s.level.padEnd(4)} ${s.name.padEnd(40)} questions ${r.questions}, blocked ${r.blocked}${problems.length ? `\n        - ${problems.join("\n        - ")}` : ""}`);
+    if (stuck) { // the counts are incomplete: no summary, no ceiling notes
+      // Exit once the line is written (stdout to a pipe is asynchronous on Windows): that task may hold the process open.
+      process.stdout.write(`\nStopped: a task went on after being stopped; ${selected.length - results.length} run(s) not started. The eval failed.\n`, () => process.exit(1));
+      return;
+    }
   }
   const of = (kind: string, level?: Level) => results.filter((r) => r.kind === kind && (!level || r.level === level));
   const sum = (l: Result[]) => l.reduce((n, r) => n + r.questions, 0);
@@ -682,4 +714,6 @@ async function main(): Promise<void> {
   process.exitCode = results.every((r) => r.pass) && !ceilings.length ? 0 : 1;
 }
 
-await main();
+// Run only as the entry point (the harness tests import `world` and `run`); import.meta.main needs Node 24.2, engines allow 24.0.
+// Node loads the entry by its real path, so a path through a symlink or junction is resolved first (else nothing would run).
+if (process.argv[1] && pathToFileURL(fs.realpathSync(process.argv[1])).href === import.meta.url) await main();
