@@ -23,11 +23,23 @@ Format:
   NVIDIA, custom unknown (= may train). Not read: OVH's contract appendix, Pollinations (JavaScript page), Cerebras's ToS date.
 - Changed: `privateOutput` on mail, contact, calendar, Drive, Business OS tools; mark kept on messages, summaries and the task
   scope (`src/models/private-data.ts`); router keeps such requests on no-training providers; `privateRouting` on the Models page.
-- Verified after merging main 3ee7501: 1892 tests, 1884 pass, 0 fail, 8 skipped; all five evaluations pass (reliability 40/40).
+- Verified after merging main 3ee7501 (later main 024d850 changed docs only): 1892 tests, 1884 pass, 0 fail, 8 skipped; all five evaluations pass (reliability 40/40).
   `private-routing.test.ts` 17/17; its behaviour tests and the scenario fail on main. Mocked only. The scenario's public
   question is over 80 characters: a short chat goes to the fastest-measured model, which made the check depend on timing.
 - Open: E-93 (memory notes, MCP connectors, business files, owner-typed text not marked); mail tasks have fewer models: measure
   with S-01's live runs. Codex: verify E-92.
+
+## 2026-12-05: Deployed main e1852cc to PC and server; Saunders readout (Claude Code, branch claude/project-thread-a9biqo, PR #75)
+- Deployed main e1852cc (PRs through #74, with #57, #63, #67, #68) on the owner's "Deploy" and "Merge and deploy everything": PC from
+  b121fd6, server from 3721275 (code by `git archive`, no npm ci: lockfile unchanged; restarted impex and impex-egress-relay; backup
+  `~/impex-backups/pre-maine1852cc-20261205T224413Z/` with rollback.sh, not needed). IMPEX and Ollama were not running on the PC; started.
+- Verified: PC health and page 200, doctor ok (every model service answers). Server: services active, health 200, fenced `cat .env`
+  refused, web_search + fetch_url via /v1/ask, Telegram polling, Business OS in dry run with nothing sent.
+- Saunders readout on the server's data: `docs/evals/saunders-readout-2026-12-05.md` (would email nobody today; E-101 fixed).
+- Not verified: the Venmo mute (PR 57) is added by its own thread after this deploy. The PC's Claude Code auto mode blocks the server
+  copy step: the owner switches that window to an asking mode and allows it.
+- Open: a second single deploy after PRs 59, 64-66, 69-73 merge. `~/impex-backups/pre-mainf8bef96-20261204T200328Z` has no rollback.sh
+  (an abandoned attempt); doctor warnings on the PC (duplicate .env settings, old saved credentials, data in OneDrive) wait for the S-06 buttons.
 
 ## 2026-12-05: E-94, the answer's "Not verified" note after a failed model call (Claude Code, branch claude/project-thread-xyjsub, PR #70)
 - Main's Windows check is red since PR #56: the Windows-only test "in the app: coding requests..." (`test/unit/coding.test.ts`) expected no
@@ -178,19 +190,3 @@ Format:
   load, 0 failures (before: every call timed out under CPU load); real sealer test 1.1 s.
 - Not verified: the owner's PC itself (the controller's next `npm run check` there runs the real test).
 - Rule for PowerShell children with a cut-down environment: no cmdlets, or pass `PSModulePath`.
-
-## 2026-12-04: E-43, main merged in and the audit's findings fixed (Claude Code cloud session, branch claude/exec-t-013, PR #50)
-- Changed: merged `main` (3721275, PR #49 and #51) into the branch; conflicts were `CLAUDE.md` and this file only. Fixed the six
-  findings of Codex's audits of 2b32d7e (`docs/exec/reports/R-0001`): `src/app.ts` (`beforeList`: no scout file or `.env` model on
-  a gateway before today's list; a fixed Kilo model is held by the list; every entry of an id must be usable; `discoverTurn`: the
-  refresh started last wins; one scout run at a time; `mayCall`), `src/models/router.ts` (`RouterOptions.mayCall`, asked before
-  every call), `src/models/scout.ts` (a model listed twice: the entry that rules it out decides). ADR-0089 "After the independent audit".
-- Behaviour that changed: with the scout on, OpenRouter has no model until its list is read (it had the scout's); `IMPEX_KILO_MODEL`
-  is used only once Kilo's list shows it free (it was used as set); a second `runModelScout` during a run returns that run.
-- Verified (Linux, Node 24.22, mocked lists and `FakeProvider` only, nothing live): `test/unit/trial-routing.test.ts` 14 of 14 pass;
-  on the unfixed source 8 of the 14 fail (the 6 new ones and 2 older ones whose expectations encoded the audited behaviour);
-  `npm run check` exit 0: 1738 tests, 1730 pass, 0 fail, 8 skipped; the five evaluations pass (reliability 39/39, playbooks 10/10).
-- Not verified: the real Kilo and OpenRouter lists; Codex has not audited this version. The audit's own wording is in the
-  controller's log on the PC, which this session could not read: the fixes follow the summary in R-0001 and my own reading.
-- Open: the PC controller's own unpushed T-013 revisions (ff5a18a and later) cover the same findings and will conflict with this
-  push; it should fetch this branch and drop or merge its copies. Merge and deploy wait for the owner's word.

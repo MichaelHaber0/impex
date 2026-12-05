@@ -137,9 +137,10 @@ anyone (`src/business-os/marketing.ts:104`), so the dry run's own records never 
 
 Tested on synthetic data (`test/unit/business-readout.test.ts`: the live folder is unchanged, the gates hold,
 audience A reaches the two opt-in sign-ups, B none, no address in the text). Reading the real data on the server
-needs the owner's PC (the server is reachable only through it), and the PC was not reachable when this ran
-(2026-12-05). **Not done yet.** Once this branch is merged and deployed, it is one command on the server, read-only:
-`npm run eval:business:readout -- saunders`; its counts go into this folder as the last part of S-01 (E-101).
+needs the owner's PC (the server is reachable only through it). Done after the deploy of e1852cc, 2026-12-05:
+[saunders-readout-2026-12-05.md](saunders-readout-2026-12-05.md). Every gate holds; even with all of them opened today
+Saunders would email nobody (past customers wait for the owner's marketing-use confirmation, 267 sign-ups have no email
+address, template 4 is not approved).
 
 ## Rerun it
 
