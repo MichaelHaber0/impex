@@ -121,6 +121,9 @@ area's section there, not this file. Deployed and live-checked: `docs/engineerin
   `deploy/impex-egress.service` (ADR-0098).
 - Never log prompt/reply content or key values (`data/log.jsonl`, `data/usage.jsonl`). Runtime deps: `@anthropic-ai/sdk`,
   `groq-sdk`, `zod` only; another needs an ADR.
+- Settings (S-05): every environment name IMPEX reads has one row in `src/config/registry.ts`; a new one is read through
+  `loadConfig`, never `process.env`. `npm run settings:docs` writes `.env.example` and `docs/settings.md`;
+  `settings-registry.test.ts` fails on any drift.
 - Windows: patch files with the Edit tool, not a shell heredoc or `node -e` (Git Bash halves `\\`: broken regexes, `\n` turned
   into line breaks). Live-test anything that opens a window from PowerShell (in Git Bash `Start-Process notepad` finds Git's
   script). `npm run doctor` checks the whole setup (never prints a key).

@@ -70,7 +70,7 @@ parallel once the open PRs have landed; wave 2 waits for wave 1; S-12 runs alone
 | S-02 Private data never goes to a provider that may train on it (`dataUse`, `privateOutput`, `privateRouting`) | 1 | Claude | todo | after PR #56 and #60 |
 | S-03 Count the questions: `npm run eval:questions`, zero for work in the owner's own words | 1 | Claude | todo | no `src/` change |
 | S-04 Retire the two old outreach engines (`src/business/`), keep the Business OS | 1 | Claude | todo | confirm the server switches are off first; closes E-72 |
-| S-05 One table of settings (`src/config/registry.ts`), generated `.env.example` and `docs/settings.md`, drift test | 1 | Claude | todo | |
+| S-05 One table of settings (`src/config/registry.ts`), generated `.env.example` and `docs/settings.md`, drift test | 1 | Claude | done | PR #67 merged 2026-12-05; 218 rows; `npm run check` 1807 tests, 0 fail; found E-85, E-86 |
 | S-06 Doctor and Setup status fix duplicate `.env` lines, a synced `data/` folder, old saved credentials (E-10) | 1 | Claude | todo | |
 | S-07 Docs and repository diet: short `CLAUDE.md` Status, archive dated reports, delete dead files and Hermes | 1 | Claude | done (merged, PR #63) | `CLAUDE.md` 29.5 KB to 11.7 KB, `docs/capabilities.md`, `docs/archive/`, `test/unit/docs-budget.test.ts` |
 | S-08 Smaller always-sent tool list from real usage counts (17,163 to 13,000 characters) | 1 | Claude | todo | after PR #60 and #44 |
