@@ -3,7 +3,7 @@
 // test: one tool call and one answer. Models that pass join the rotation; models that disappear or keep failing
 // leave it. The test is budgeted per provider, because some free allowances are per account (OpenRouter: 50
 // requests a day for all its free models together) and every probe spends from them.
-import { AGGREGATORS, NOT_CHAT, eligibleModel, freePricing as allZero, gatewayRefusal, isClaudeModel, modelVision, saysTrialOnly, strength } from "./free-providers.ts";
+import { AGGREGATORS, NOT_CHAT, PROVIDER_TERMS, eligibleModel, freePricing as allZero, gatewayRefusal, isClaudeModel, modelVision, saysTrialOnly, strength, type ProviderTerms } from "./free-providers.ts";
 import type { Limits, RateInfo } from "./limits.ts";
 import type { ErrorKind } from "./errors.ts";
 import type { ChatMessage, ToolCall, ToolSpec } from "./types.ts";
@@ -38,12 +38,8 @@ export interface ScoutModel {
   fails: number;
 }
 
-export interface Terms {
-  verdict: "ok" | "trial" | "no";
-  note: string;
-  url: string;
-  checked: string;
-}
+/** A provider's terms (moved to free-providers.ts with S-02, which added what each may do with the data it is sent). */
+export type Terms = ProviderTerms;
 
 export interface ProviderScan {
   listed: number;
@@ -65,21 +61,10 @@ export interface ScoutState {
 /**
  * Each provider's terms for its free use, as read on the date given. "trial" means the provider allows free use
  * for testing and evaluation only, not for an assistant that does real work; those are left out unless the owner
- * keeps them (IMPEX_SCOUT_TRIAL=keep).
+ * keeps them (IMPEX_SCOUT_TRIAL=keep). The table lives in free-providers.ts (PROVIDER_TERMS).
  */
-export const TERMS: Readonly<Record<string, Terms>> = {
-  groq: { verdict: "ok", note: "free plan: limits per model (about 30 requests a minute, 1,000 a day)", url: "https://console.groq.com/docs/rate-limits", checked: "2026-12-02" },
-  gemini: { verdict: "ok", note: "unpaid quota: Google may use prompts to improve its products and asks that sensitive data is not sent; limits per model", url: "https://ai.google.dev/gemini-api/terms", checked: "2026-12-02" },
-  cerebras: { verdict: "ok", note: "free tier: about 1M tokens a day", url: "https://inference-docs.cerebras.ai/support/rate-limits", checked: "2026-12-02" },
-  mistral: { verdict: "ok", note: "Experiment plan: free, prompts may train models unless switched off in the console", url: "https://mistral.ai/terms", checked: "2026-12-02" },
-  openrouter: { verdict: "ok", note: "free models: 20 requests a minute and 50 a day for all free models together (1,000 a day after a one-time $10 purchase); free hosts may log prompts", url: "https://openrouter.ai/docs/api-reference/limits", checked: "2026-12-02" },
-  nvidia: { verdict: "trial", note: "API Trial Terms 1.4: internal testing and evaluation only, not production", url: "https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf", checked: "2026-12-02" },
-  ovh: { verdict: "ok", note: "anonymous free tier: 2 requests a minute per IP and model", url: "https://www.ovhcloud.com/en/public-cloud/ai-endpoints/", checked: "2026-12-02" },
-  llm7: { verdict: "ok", note: "keyless turbo models answer; the free tier is no longer documented and may end", url: "https://llm7.io", checked: "2026-12-02" },
-  pollinations: { verdict: "ok", note: "open anonymous tier: about one request every 45 seconds", url: "https://pollinations.ai", checked: "2026-12-02" },
-  kilo: { verdict: "ok", note: "free models without an account: 200 requests an hour per IP; free hosts may log prompts", url: "https://kilo.ai/docs/gateway/authentication", checked: "2026-12-02" },
-};
-const UNKNOWN_TERMS: Terms = { verdict: "no", note: "terms not reviewed", url: "", checked: "" };
+export const TERMS: Readonly<Record<string, Terms>> = PROVIDER_TERMS;
+const UNKNOWN_TERMS: Terms = { verdict: "no", dataUse: "unknown", note: "terms not reviewed", url: "", checked: "" };
 
 const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : typeof v === "string" && /^\d+$/.test(v) ? Number(v) : undefined);
 
