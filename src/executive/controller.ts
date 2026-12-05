@@ -23,8 +23,9 @@ import type { AuditResult, EngineeringResult, ExecutiveDecision, Message, Party 
 import { addItem, moveItem, queueBench } from "./queue.ts";
 import type { Item, Queue } from "./queue.ts";
 import { SELF_NOTE, pickSelfDirected } from "./selfdirect.ts";
+import { redactPrompt } from "../shared/logger.ts";
 import { planNote, planPace, researchText, sideReport } from "./sidecar.ts";
-import { bumpUsage, usageToday } from "./store.ts";
+import { bumpUsage, scrubbed, usageToday } from "./store.ts";
 import type { State, Store, Verification } from "./store.ts";
 import type { PlanUsage } from "./usage.ts";
 
@@ -381,7 +382,7 @@ export class ExecutiveController {
       bumpUsage(state, "claude", now());
       store.saveState(state, now());
       const res = await this.d.engineer.ask({
-        cwd: this.d.workdir, prompt, schema: jsonSchemaOf(PlanSchema), timeoutMs: Math.min(30 * 60_000, this.d.limits.timeoutMs.claude), scratch: (n) => store.scratch(`plan-${n}`),
+        cwd: this.d.workdir, prompt: redactPrompt(prompt), schema: jsonSchemaOf(PlanSchema), timeoutMs: Math.min(30 * 60_000, this.d.limits.timeoutMs.claude), scratch: (n) => store.scratch(`plan-${n}`),
         now, model, tools: PLAN_TOOLS, ...(this.live ? { signal: this.live } : {}),
       });
       if (res.ok) {
@@ -491,7 +492,7 @@ export class ExecutiveController {
       }
       results.push({ check: id, exitCode: r.code, ok: r.code === 0 && !r.timedOut, durationMs: r.durationMs, counts: testCounts(out), tail: out.slice(-1500), ...(firstRun ? { firstRun } : {}) });
     }
-    state.pending.verification = results;
+    state.pending.verification = scrubbed(results);
     const failed = results.filter((v) => !v.ok);
     store.log(makeMessage({
       from: "controller", to: "gpt", type: failed.length ? "REGRESSION_DETECTED" : "ENGINEERING_RESULT", taskId: item.id, priority: failed.length ? "P1" : "P3",
@@ -556,7 +557,9 @@ export class ExecutiveController {
       if (store.control().mode !== "run") return { ok: false, outcome: { kind: "paused", reason: "stopped before a model call" } };
       bumpUsage(state, who, now());
       store.saveState(state, now());
-      const res: AskResult = await agent.ask({ cwd, prompt: text, schema: jsonSchemaOf(schema), timeoutMs: this.d.limits.timeoutMs[who as keyof Limits["timeoutMs"]] ?? 15 * 60_000, scratch: (n) => store.scratch(n), now, ...(session ? { sessionId: session } : {}), ...(this.live ? { signal: this.live } : {}) });
+      // Key shapes never leave in a prompt (E-71): a diff, a check's output or a model's own words may carry one, and
+      // the reader is a hosted model (OpenCode's is a free one that may keep what it is sent).
+      const res: AskResult = await agent.ask({ cwd, prompt: redactPrompt(text), schema: jsonSchemaOf(schema), timeoutMs: this.d.limits.timeoutMs[who as keyof Limits["timeoutMs"]] ?? 15 * 60_000, scratch: (n) => store.scratch(n), now, ...(session ? { sessionId: session } : {}), ...(this.live ? { signal: this.live } : {}) });
       if (this.live?.aborted) return { ok: false, outcome: { kind: "paused", reason: "shutting down; this step runs again on the next start" } };
       if (!res.ok) {
         if (res.sessionId) session = res.sessionId;
