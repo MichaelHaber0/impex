@@ -54,9 +54,8 @@ export interface Config {
   /** The order in which configured providers are tried (IMPEX_MODEL_ORDER). */
   modelOrder: string[];
   /**
-   * Per-use paid services Michael allowed although the daily budget is $0 (IMPEX_PAID_SERVICES: "sms", "elevenlabs",
-   * "openai"). At a $0 budget the others stay off even when their keys are set (ADR-0094, E-85; `src/config/paid.ts`);
-   * with a budget above $0 they are on.
+   * Per-use paid services Michael allowed (IMPEX_PAID_SERVICES: "sms", "elevenlabs", "openai"). The others stay off even
+   * when their keys are set, whatever the daily budget (ADR-0094, E-85, E-89; `src/config/paid.ts`).
    */
   paidServices: PaidService[];
   /** Outbound SMS: IMPEX's Twilio number and Michael's number, both with country code. */
@@ -244,7 +243,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const maxTokens = read("IMPEX_MAX_TOKENS");
   const timeoutMs = read("IMPEX_TIMEOUT_MS");
   const dailyBudgetUsd = read("IMPEX_DAILY_BUDGET_USD");
-  // Services that bill per use outside the model budget (ADR-0094): off at a $0 budget unless named here.
+  // Services that bill per use outside the model budget (ADR-0094, E-89): off unless named here, whatever the budget.
   const paidServices = parsePaidServices(env.IMPEX_PAID_SERVICES);
   const dataDir = read("IMPEX_DATA_DIR");
   const mcpConfigFile = read("IMPEX_MCP_CONFIG");
@@ -340,10 +339,10 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     warnings.push("The IMPEX WhatsApp integration has been retired. Its old settings are ignored.");
   }
   const smsSet = [twilioSid, twilioToken, smsFrom, smsTo].filter(Boolean).length;
-  const spend = { dailyBudgetUsd, paidServices };
-  if (smsSet === 4 && !paidAllowed(spend, "sms")) warnings.push("SMS is off: Twilio bills per message and the daily budget is $0. Set IMPEX_PAID_SERVICES=sms to allow it.");
-  if (elevenLabsApiKey && !paidAllowed(spend, "elevenlabs")) warnings.push("The ElevenLabs voice is off: it can bill beyond its free allowance and the daily budget is $0. Set IMPEX_PAID_SERVICES=elevenlabs to allow it.");
-  if (openaiApiKey && !paidAllowed(spend, "openai")) warnings.push("ask_chatgpt is off: OpenAI bills every call and the daily budget is $0. Set IMPEX_PAID_SERVICES=openai to allow it.");
+  const spend = { paidServices };
+  if (smsSet === 4 && !paidAllowed(spend, "sms")) warnings.push("SMS is off: Twilio bills per message and IMPEX spends nothing. IMPEX_PAID_SERVICES=sms would allow it.");
+  if (elevenLabsApiKey && !paidAllowed(spend, "elevenlabs")) warnings.push("The ElevenLabs voice is off: it can bill beyond its free allowance and IMPEX spends nothing. IMPEX_PAID_SERVICES=elevenlabs would allow it.");
+  if (openaiApiKey && !paidAllowed(spend, "openai")) warnings.push("ask_chatgpt is off: OpenAI bills every call and IMPEX spends nothing. IMPEX_PAID_SERVICES=openai would allow it.");
   if (smsSet > 0 && smsSet < 4) warnings.push("SMS not connected: set TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM and IMPEX_SMS_TO.");
   if ((gmailClientId || gmailClientSecret || gmailRefreshToken) && !(gmailClientId && gmailClientSecret && gmailRefreshToken)) {
     warnings.push(gmailClientId && gmailClientSecret

@@ -26,8 +26,8 @@ export interface Tool<I = unknown> {
   timeoutMs?: number;
   /**
    * The service this tool bills per use (E-85). Such a call runs only when the registry's `paid` check allows the
-   * service (a budget above $0, or Michael named it in IMPEX_PAID_SERVICES); a registry without that check refuses
-   * it. Checked before hooks, guards, grants and autonomy, so none of them can open it.
+   * service (Michael named it in IMPEX_PAID_SERVICES; a budget does not); a registry without that check refuses it.
+   * Checked before guards, grants, approvals and autonomy, so none of them can open it.
    */
   paid?: PaidService;
   /**

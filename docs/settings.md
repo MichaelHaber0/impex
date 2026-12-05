@@ -47,7 +47,7 @@ IMPEX never shows, logs or sends.
 | `IMPEX_KILO_MODEL` |  | a model id | PC or server | yes | Fix one Kilo Gateway model instead of letting IMPEX choose from its list (a concrete free model, never a router). |
 | `IMPEX_KILO_BASE_URL` | `https://api.kilo.ai/api/gateway` | an http(s) URL | PC or server | yes | Address of Kilo Gateway's OpenAI-compatible API. |
 | `POLLINATIONS_API_KEY` (secret) |  | an API key | PC or server | no | Optional Pollinations key for generate_image (it can then use the Z-Image Turbo model); without it the open tier is used. |
-| `OPENAI_API_KEY` (secret) |  | an API key | PC or server | yes | OpenAI key for the ask_chatgpt tool: OpenAI bills every call and IMPEX_PAID_SERVICES does not hold it back yet, so leave it empty to stay at $0. |
+| `OPENAI_API_KEY` (secret) |  | an API key | PC or server | yes | OpenAI key for the ask_chatgpt tool, which OpenAI bills per call, so it stays off unless IMPEX_PAID_SERVICES names openai (E-85). |
 | `IMPEX_KEYLESS` | `on` | on \| off | PC or server | yes | The open endpoints that need no key (Kilo, OVHcloud, LLM7, Pollinations), tried last; off removes them. |
 | `IMPEX_DISCOVER` | `on` | on \| off | PC or server | yes | Ask each provider for its model list at start-up and every six hours. |
 | `IMPEX_MODEL_SCOUT` | `off` | on \| off | PC or server | yes | on: test every free model once a day and use only the ones that pass (meant for the server, ADR-0089). |
@@ -74,7 +74,7 @@ IMPEX never shows, logs or sends.
 | Setting | Default | Values | Where | Loader | What it does |
 |-|-|-|-|-|-|
 | `IMPEX_DAILY_BUDGET_USD` | `0` | a number greater than or equal to 0 | PC or server | yes | What IMPEX may spend on paid models in a day; 0 keeps it free. |
-| `IMPEX_PAID_SERVICES` |  | comma-separated: sms, elevenlabs | PC or server | yes | Services billed per use that may run although the budget is $0 (ADR-0094); none by default. |
+| `IMPEX_PAID_SERVICES` |  | comma-separated: sms, elevenlabs, openai | PC or server | yes | Services billed per use that may run (ADR-0094, E-85); none by default, and a daily budget above 0 does not switch them on. |
 | `IMPEX_TASK_BUDGET_USD` | `0.5` | a number greater than 0 | PC or server | yes | The most one task may spend on paid models. |
 | `IMPEX_TASK_TIMEOUT_MS` | `0` | 0 (no limit) or an integer from 5000 to 86400000 | PC or server | yes | How long one task may run, in milliseconds; 0 means no limit and Michael stops it himself. |
 | `IMPEX_MAX_STEPS` | `40` | an integer from 1 to 200 | PC or server | yes | Model calls in one round of a task, before it checks its limits and carries on. |
@@ -151,7 +151,7 @@ IMPEX never shows, logs or sends.
 | `IMPEX_TTS_VOICE` | `troy` | a voice name | PC or server | yes | The voice of Groq's speech model. |
 | `IMPEX_LOCAL_STT_URL` |  | a loopback http(s) URL | PC or server | yes | A local whisper.cpp-style transcription server on this machine, used before Groq. |
 | `IMPEX_LOCAL_STT_MODEL` | `whisper` | a model name | PC or server | yes | The model name that local server expects. |
-| `ELEVENLABS_API_KEY` (secret) |  | an API key | PC or server | yes | The ElevenLabs studio voice; it can bill beyond its free allowance, so at $0 it stays off unless IMPEX_PAID_SERVICES names elevenlabs. |
+| `ELEVENLABS_API_KEY` (secret) |  | an API key | PC or server | yes | The ElevenLabs studio voice; it can bill beyond its free allowance, so it stays off unless IMPEX_PAID_SERVICES names elevenlabs. |
 | `ELEVENLABS_VOICE_ID` |  | a voice id | PC or server | yes | Which ElevenLabs voice. |
 | `IMPEX_KOKORO_PORT` | `7790` | a port number | PC or server | no | Local port of the Kokoro voice server, used when data/kokoro is installed. |
 | `IMPEX_EDGE_VOICE` | `en-US-AvaMultilingualNeural` | an Edge voice name | PC or server | no | The Edge voice scripts/speak.py uses. |

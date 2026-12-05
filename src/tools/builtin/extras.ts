@@ -132,8 +132,8 @@ export function driveTools(token: (signal?: AbortSignal) => Promise<string>, o: 
 }
 
 // ---- Ask ChatGPT (OpenAI API key) for a second opinion. The API bills every call, so the tool declares it (`paid`) and
-// the registry refuses it at a $0 budget unless Michael named openai in IMPEX_PAID_SERVICES (E-85); app.ts does not
-// offer it then. A ChatGPT subscription is not this path (it has no API key).
+// the registry refuses it unless Michael named openai in IMPEX_PAID_SERVICES, whatever the budget (E-85, E-89); app.ts
+// does not offer it then. A ChatGPT subscription is not this path (it has no API key).
 export function assistantTools(o: { openaiApiKey?: string }): Tool<any>[] {
   const input = z.object({ question: z.string().min(2).max(8000).describe("The full question, with the context it needs.") }).strict();
   const tools: Tool<any>[] = [];

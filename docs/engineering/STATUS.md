@@ -45,7 +45,7 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
 | #53 | E-09: personal contact details removed from tracked files, with a guard test | the git-history scrub (force-push) is the owner's decision |
 | #59 | Security audit: dashboard crash and unscrubbed controller records (E-70, E-71) | open |
 | #60 | Token audit: send less with every model call (E-74 to E-77) | open |
-| #69 | E-85: paid tools (`ask_chatgpt`) refused at a $0 budget; one paid-service rule | open |
+| #69 | E-85/E-89: paid tools (`ask_chatgpt`) and per-use services run only when named, whatever the budget | open |
 | #9 | `codex/cloud-migration`: 12k-line archive from an early Codex run | **do not merge**; close when the owner agrees |
 
 ## Verified capabilities vs not

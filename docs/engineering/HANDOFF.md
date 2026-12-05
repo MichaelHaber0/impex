@@ -17,17 +17,16 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
-## 2026-12-05: E-85 paid tools refused at a $0 budget (Claude Code, branch claude/project-thread-e133je, PR #69)
+## 2026-12-05: E-85/E-89 paid tools never run unless named (Claude Code, branch claude/project-thread-e133je, PR #69)
 - Root cause: `ask_chatgpt` (OpenAI API key) was registered and granted whenever the key was set; the paid-service rule was a
   local helper in `app.ts` that only SMS and ElevenLabs called, and tools could not say that they bill.
-- Changed: `src/config/paid.ts` (one list and rule), `Tool.paid` refused by `src/tools/registry.ts` before hooks/guards/grants,
-  fail-closed, `validate` fails (no approval prompt), `inheritedLimits` for sub-agents; `ask_chatgpt` offered only when allowed,
-  uses `ctx.fetch`, key scrubbed from errors; config warning; ADR-0094 addendum; `.env.example`, `CLAUDE.md` Status.
-- Verified: `npm run check` on Linux, Node 24.22: 1802 tests, 1794 pass, 0 fail, 8 skipped; reliability 40/40 (new scenario
-  `paid-tool-at-zero-budget-never-bills`), playbooks 10/10. Mocked only (FakeProvider, stub fetch); no live OpenAI call.
-- Not changed: the executive's ChatGPT subscription path (Codex CLI sign-in; `childEnv` never passes an API key; test added).
-- Open: E-89, spend above $0 by SMS, ElevenLabs and `ask_chatgpt` is not metered. PR #67 (S-05) must list `openai` in its
-  `IMPEX_PAID_SERVICES` row and drop "not held back yet" from `OPENAI_API_KEY` when the two meet.
+- Changed: `src/config/paid.ts` (one list and rule: only `IMPEX_PAID_SERVICES` opens a service; owner 2026-12-05 "Nothing goes
+  above $0", so a budget above $0 no longer does, E-89), `Tool.paid` refused by `src/tools/registry.ts` fail-closed, `validate`
+  fails (no approval prompt), `inheritedLimits` for sub-agents; `ask_chatgpt` offered only when named; settings rows, status
+  page text, ADR-0094 addendum, `docs/capabilities.md`, DECISIONS row. Merged main (PR #67) into the branch.
+- Verified: `npm run check` after merging main: 1851 tests, 1843 pass, 0 fail, 8 skipped; reliability 40/40, playbooks 10/10. Mocked only.
+- Not changed: paid Claude models still follow `IMPEX_DAILY_BUDGET_USD` (metered by the router; 0 by default). The executive's
+  ChatGPT subscription path (`childEnv` never passes an API key; test added).
 
 ## 2026-12-05: S-01 live proof pack (Claude Code, branch claude/project-thread-a9biqo, PR #74)
 - Changed: evals only. `evals/everyday-live.ts` (20 everyday jobs), `evals/live-kit.ts` (shared harness: $0 check from the usage log, question count, in-memory Gmail client, `ask_michael` gets no answer as when Michael is away), `evals/playbooks-live.ts` on the kit, `evals/business-readout.ts` (Saunders dry-run readout, read-only), two unit tests, `docs/evals/`.

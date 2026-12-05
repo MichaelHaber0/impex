@@ -35,22 +35,21 @@ test("E-85 config: openai is a paid service Michael can name; at $0 an OpenAI ke
   const base = { GROQ_API_KEY: "gsk_x", OPENAI_API_KEY: KEY };
   const off = loadConfig(base);
   assert.deepEqual(off.paidServices, []);
-  assert.match(off.warnings.join(" "), /ask_chatgpt is off: OpenAI bills every call and the daily budget is \$0\. Set IMPEX_PAID_SERVICES=openai/);
+  assert.match(off.warnings.join(" "), /ask_chatgpt is off: OpenAI bills every call and IMPEX spends nothing\. IMPEX_PAID_SERVICES=openai would allow it/);
   assert.ok(!off.warnings.join(" ").includes(KEY), "a warning never carries the key");
   const named = loadConfig({ ...base, IMPEX_PAID_SERVICES: "openai" });
   assert.deepEqual(named.paidServices, ["openai"]);
   assert.doesNotMatch(named.warnings.join(" "), /ask_chatgpt is off/);
-  assert.doesNotMatch(loadConfig({ ...base, IMPEX_DAILY_BUDGET_USD: "1" }).warnings.join(" "), /ask_chatgpt is off/);
+  assert.match(loadConfig({ ...base, IMPEX_DAILY_BUDGET_USD: "1" }).warnings.join(" "), /ask_chatgpt is off/, "E-89: a budget does not switch it on");
   assert.doesNotMatch(loadConfig({ GROQ_API_KEY: "gsk_x" }).warnings.join(" "), /ask_chatgpt/, "no key, nothing to say");
 });
 
-test("E-85 rule: a paid service runs only above a $0 budget or when named", () => {
-  assert.equal(paidAllowed({ dailyBudgetUsd: 0, paidServices: [] }, "openai"), false);
-  assert.equal(paidAllowed({ dailyBudgetUsd: 0, paidServices: ["sms"] }, "openai"), false, "naming one service allows only that one");
-  assert.equal(paidAllowed({ dailyBudgetUsd: 0, paidServices: ["openai"] }, "openai"), true);
-  assert.equal(paidAllowed({ dailyBudgetUsd: 0.5, paidServices: [] }, "openai"), true);
-  assert.equal(paidAllowed({ dailyBudgetUsd: Number.NaN, paidServices: [] }, "openai"), false, "a broken budget is not a budget");
-  assert.equal(paidAllowed({ dailyBudgetUsd: -1, paidServices: [] }, "openai"), false);
+test("E-85, E-89 rule: a paid service runs only when Michael named it; a budget above $0 never opens one", () => {
+  assert.equal(paidAllowed({ paidServices: [] }, "openai"), false);
+  assert.equal(paidAllowed({ paidServices: ["sms"] }, "openai"), false, "naming one service allows only that one");
+  assert.equal(paidAllowed({ paidServices: ["openai"] }, "openai"), true);
+  // Owner, 2026-12-05: "Nothing goes above $0". The budget meters paid models; nothing meters these services.
+  for (const service of PAID_SERVICES) assert.equal(paidAllowed(loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_DAILY_BUDGET_USD: "25" }), service), false, service);
 });
 
 test("E-85 registry: a paid tool is refused unless the registry is told the service may bill, and it never runs", async () => {
@@ -62,7 +61,8 @@ test("E-85 registry: a paid tool is refused unless the registry is told the serv
   const bare = await createToolRegistry([paid]).execute(call, ctx());
   assert.equal(bare.isError, true);
   assert.equal(bare.errorClass, "invalid", "a refusal is not retried");
-  assert.match(bare.text, /paid_lookup bills openai per use.*budget is \$0.*IMPEX_PAID_SERVICES=openai/s);
+  assert.match(bare.text, /paid_lookup bills openai per use .*IMPEX spends nothing, so it did not run and nothing was charged/);
+  assert.doesNotMatch(bare.text, /IMPEX_PAID_SERVICES/, "the model is not told how to switch spending on, so it does not ask Michael to");
 
   // A call that cannot run fails validation, so nobody is asked to approve it.
   const checked = createToolRegistry([paid]).validate(call);
@@ -137,15 +137,27 @@ test("E-85 in the app: a paid tool that reached the registry by another path is 
   }
 });
 
-test("E-85 in the app: named in IMPEX_PAID_SERVICES (or a budget above $0), ask_chatgpt is offered and runs through the guard", () => {
-  for (const env of [{ IMPEX_PAID_SERVICES: "openai" }, { IMPEX_DAILY_BUDGET_USD: "2" }] as Array<Record<string, string>>) {
-    const { app } = testApp({}, { OPENAI_API_KEY: KEY, ...env });
-    const tool = app.tools.get("ask_chatgpt");
-    assert.ok(tool, `offered with ${Object.keys(env)[0]}`);
-    assert.equal(tool.paid, "openai", "declares the service it bills");
-  }
-  // Naming another service does not open this one.
-  assert.equal(testApp({}, { OPENAI_API_KEY: KEY, IMPEX_PAID_SERVICES: "sms" }).app.tools.get("ask_chatgpt"), undefined);
+test("E-85 in the app: only named in IMPEX_PAID_SERVICES is ask_chatgpt offered; a budget above $0 or another name does not offer it", () => {
+  const { app } = testApp({}, { OPENAI_API_KEY: KEY, IMPEX_PAID_SERVICES: "openai" });
+  const tool = app.tools.get("ask_chatgpt");
+  assert.ok(tool, "offered when named");
+  assert.equal(tool.paid, "openai", "declares the service it bills");
+  assert.equal(testApp({}, { OPENAI_API_KEY: KEY, IMPEX_PAID_SERVICES: "sms" }).app.tools.get("ask_chatgpt"), undefined, "naming another service");
+  assert.equal(testApp({}, { OPENAI_API_KEY: KEY, IMPEX_DAILY_BUDGET_USD: "2" }).app.tools.get("ask_chatgpt"), undefined, "E-89: a budget above $0");
+});
+
+test("E-89 in the app: a daily budget above $0 does not open a paid tool that is in the registry", async () => {
+  let ran = 0;
+  const lookup: Tool<{ q: string }> = { name: "paid_extra", description: "x", risk: "reversible", paid: "openai", input: z.object({ q: z.string() }).strict(), run: async () => ((ran += 1), "billed") };
+  const { app, gemini } = testApp({
+    gemini: [
+      { reply: "", stopReason: "tool_use", toolCalls: [{ id: "t1", name: "paid_extra", input: { q: "x" } }] },
+      { reply: "Held." },
+    ],
+  }, { IMPEX_DAILY_BUDGET_USD: "10", IMPEX_AUTONOMY: "full" }, { extraTools: [lookup] });
+  await app.orchestrator.handle(app.orchestrator.createSession(), "use paid_extra on x");
+  assert.equal(ran, 0);
+  assert.match(JSON.stringify(gemini.calls[1]?.messages.at(-1)), /bills openai per use/);
 });
 
 test("E-85 ask_chatgpt itself: goes through the call's fetch, keeps the key out of its answer, and says which model answered", async () => {
