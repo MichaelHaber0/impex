@@ -68,7 +68,7 @@ parallel once the open PRs have landed; wave 2 waits for wave 1; S-12 runs alone
 | S-01 Live proof pack: 20 everyday jobs and the 8 playbooks on real free models, Saunders dry-run readout | 1 | Claude | todo | `evals/everyday-live.ts`, `docs/evals/`; feature freeze until it has run |
 | S-02 Private data never goes to a provider that may train on it (`dataUse`, `privateOutput`, `privateRouting`) | 1 | Claude | todo | after PR #56 and #60 |
 | S-03 Count the questions: `npm run eval:questions`, zero for work in the owner's own words | 1 | Claude | review (draft PR #65) | no `src/` change; 79/79 in `check`, own-words work 0 questions on `auto` and `full`; found E-80, E-81, E-82 (baseline `docs/evals/questions-2026-12-04.md`); next: fix E-80/E-81 and lower the ceilings |
-| Fix E-80: a weak model's question about work he asked for goes back to the model (ADR-0110) | Claude | review (draft PR, branch `claude/project-thread-d8sy30`, built on #65) | `src/brain/hesitation.ts`; `eval:questions` habits 6 to 0 (`HABITS_MAX` 0); next: Codex audit, live rate from S-01 |
+| Fix E-80: a weak model's question about work he asked for goes back to the model (ADR-0110) | Claude | review (draft PR #71, stacked on #65) | `src/brain/hesitation.ts`; `eval:questions` habits 6 to 0 (`HABITS_MAX` 0); next: Codex audit, live rate from S-01 |
 | S-04 Retire the two old outreach engines (`src/business/`), keep the Business OS | 1 | Claude | todo | confirm the server switches are off first; closes E-72 |
 | S-05 One table of settings (`src/config/registry.ts`), generated `.env.example` and `docs/settings.md`, drift test | 1 | Claude | todo | |
 | S-06 Doctor and Setup status fix duplicate `.env` lines, a synced `data/` folder, old saved credentials (E-10) | 1 | Claude | todo | |
