@@ -2,7 +2,7 @@
 // Only names and one-line descriptions go into the prompt; the steps are loaded on demand with
 // use_skill, so many skills cost almost nothing until one is needed. Stored in data/skills.json.
 import fs from "node:fs";
-import { renameRetry } from "../shared/fs-retry.ts";
+import { jsonFile, objectOf } from "../shared/json-store.ts";
 import path from "node:path";
 import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
@@ -35,25 +35,21 @@ export interface SkillStore {
   relevantBlock(query: string, limit: number): string;
 }
 
-export function createSkillStore(file: string, now: () => number = Date.now): SkillStore {
+export function createSkillStore(file: string, now: () => number = Date.now, warn?: (detail: string) => void): SkillStore {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  let skills: Skill[] = load();
-
-  function load(): Skill[] {
-    if (!fs.existsSync(file)) return [];
-    try {
-      const data = JSON.parse(fs.readFileSync(file, "utf8")) as { skills?: Skill[] };
-      return Array.isArray(data.skills) ? data.skills : [];
-    } catch {
-      renameRetry(file, `${file}.corrupt-${now()}`); // keep the unreadable file for inspection
-      return [];
-    }
-  }
+  // A damaged file is kept aside for inspection and the last good copy restored (S-09, src/shared/json-store.ts).
+  const disk = jsonFile<{ version?: number; skills: Skill[] }>(file, {
+    holds: "skills", indent: 2, now, ...(warn ? { warn } : {}),
+    parse: (data) => {
+      const d = objectOf(data);
+      return { skills: Array.isArray(d.skills) ? (d.skills as Skill[]) : [] };
+    },
+    empty: () => ({ skills: [] }),
+  });
+  let skills: Skill[] = disk.read().skills;
 
   function persist(): void {
-    const tmp = `${file}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ version: 1, skills }, null, 2), "utf8");
-    renameRetry(tmp, file);
+    disk.write({ version: 1, skills });
   }
 
   const ranked = () => [...skills].sort((a, b) => b.uses - a.uses || b.updatedAt.localeCompare(a.updatedAt));

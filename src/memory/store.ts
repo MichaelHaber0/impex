@@ -1,10 +1,10 @@
 // Long-term memory: facts, preferences and standing instructions that persist across sessions.
 // READ.md §5. Stored as one JSON file; small enough for a personal agent, swappable later.
 import fs from "node:fs";
-import { renameRetry } from "../shared/fs-retry.ts";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { containsCredential } from "../shared/logger.ts";
+import { jsonFile, objectOf } from "../shared/json-store.ts";
 
 export const MEMORY_KINDS = ["fact", "preference", "instruction"] as const;
 export type MemoryKind = (typeof MEMORY_KINDS)[number];
@@ -84,28 +84,30 @@ export function memoryDeletionIds(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((id): id is string => typeof id === "string" && /^m_[a-f0-9]{8}$/.test(id)) : [];
 }
 
-export function createMemoryStore(file: string, now: () => number = Date.now): MemoryStore {
+interface MemoryDoc { version?: number; items: MemoryItem[]; deletedIds?: string[] }
+
+export function createMemoryStore(file: string, now: () => number = Date.now, warn?: (detail: string) => void): MemoryStore {
   fs.mkdirSync(path.dirname(file), { recursive: true });
+  // A damaged file is kept aside and the last good copy restored (S-09, src/shared/json-store.ts).
+  const disk = jsonFile<MemoryDoc>(file, {
+    holds: "notes", indent: 2, now, ...(warn ? { warn } : {}),
+    parse: (data) => {
+      const d = objectOf(data);
+      return { items: Array.isArray(d.items) ? (d.items as MemoryItem[]) : [], deletedIds: memoryDeletionIds(d.deletedIds) };
+    },
+    empty: () => ({ items: [] }),
+  });
   let deleted = new Set<string>();
   let items: MemoryItem[] = load();
 
   function load(): MemoryItem[] {
-    if (!fs.existsSync(file)) return [];
-    try {
-      const data = JSON.parse(fs.readFileSync(file, "utf8")) as { items?: MemoryItem[]; deletedIds?: unknown };
-      deleted = new Set(memoryDeletionIds(data.deletedIds));
-      return Array.isArray(data.items) ? data.items.filter((item) => !deleted.has(item.id)) : [];
-    } catch {
-      // Keep the unreadable file for inspection instead of overwriting it.
-      renameRetry(file, `${file}.corrupt-${now()}`);
-      return [];
-    }
+    const data = disk.read();
+    deleted = new Set(data.deletedIds ?? []);
+    return data.items.filter((item) => !deleted.has(item.id));
   }
 
   function save(next: MemoryItem[], nextDeleted = deleted): void {
-    const tmp = `${file}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ version: 1, items: next, ...(nextDeleted.size ? { deletedIds: [...nextDeleted] } : {}) }, null, 2), "utf8");
-    renameRetry(tmp, file);
+    disk.write({ version: 1, items: next, ...(nextDeleted.size ? { deletedIds: [...nextDeleted] } : {}) });
     items = next;
     deleted = nextDeleted;
   }
