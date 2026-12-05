@@ -36,3 +36,21 @@ test("a run that does not return is stopped through its signal and waited for", 
     process.chdir(start);
   }
 });
+
+test("a tool that ignores its signal still ends with its stopped task (ADR-0104), so the run is not left going", async () => {
+  const start = process.cwd();
+  const ignoresSignal: Tool<Record<string, never>> = {
+    name: "ignore_stop",
+    description: "Wait without listening.",
+    risk: "read_only",
+    input: z.object({}).strict(),
+    run: () => new Promise<string>(() => {}),
+  };
+  const w = world("full", ({ n }) => (n === 0 ? { call: [{ name: "ignore_stop", input: {} }] } : { say: "Done." }), [ignoresSignal]);
+  try {
+    await assert.rejects(run(w, "Wait for it.", undefined, 300), /did not return within 0\.3 s; it was stopped/);
+  } finally {
+    w.app.close();
+    process.chdir(start);
+  }
+});
