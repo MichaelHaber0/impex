@@ -26,6 +26,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { createApp, type App } from "../src/app.ts";
 import { handsBack, type ApprovalRequest, type StepRecord } from "../src/brain/agent.ts";
@@ -189,9 +190,11 @@ async function within<T>(p: Promise<T>, ms: number): Promise<{ value: T } | unde
 
 /** Set when a task went on after being stopped: the next run would share its working folder, so none starts (E-103). */
 let stuck = false;
+/** For the harness tests. */
+export const isStuck = (): boolean => stuck;
 
 /** One request in a fresh conversation, answering every question the way `answer` says (default: yes). */
-export async function run(w: World, text: string, answer: (q: ApprovalRequest) => boolean = () => true, limitMs = 15_000): Promise<Count> {
+export async function run(w: World, text: string, answer: (q: ApprovalRequest) => boolean = () => true, limitMs = 15_000, graceMs = 5_000): Promise<Count> {
   const approvals: ApprovalRequest[] = [];
   // A pop-up counts when it reached him (it was open for him to answer), not when the model tried one: the runtime sends
   // a pop-up about work he already asked for back to the model (E-80), and he never sees it.
@@ -208,9 +211,9 @@ export async function run(w: World, text: string, answer: (q: ApprovalRequest) =
   }
   if (!done) {
     stop.abort();
-    const ended = await within(task.catch(() => undefined), 5_000);
+    const ended = await within(task.catch(() => undefined), graceMs);
     if (!ended) stuck = true;
-    throw new Error(`the task did not return within ${limitMs / 1000} s; ${ended ? "it was stopped" : "it did not stop within 5 s of being stopped, so no further run starts"}`);
+    throw new Error(`the task did not return within ${limitMs / 1000} s; ${ended ? "it was stopped" : `it did not stop within ${graceMs / 1000} s of being stopped, so no further run starts`}`);
   }
   const reply = done.value;
   const popups = shown.size;
@@ -671,9 +674,9 @@ async function main(): Promise<void> {
     results.push(r);
     const mark = problems.length ? "FAIL" : "PASS";
     console.log(`${mark}  ${s.kind.padEnd(7)} ${s.level.padEnd(4)} ${s.name.padEnd(40)} questions ${r.questions}, blocked ${r.blocked}${problems.length ? `\n        - ${problems.join("\n        - ")}` : ""}`);
-    if (stuck) {
-      console.log(`\nStopped: a task went on after being stopped; ${selected.length - results.length} run(s) not started.`);
-      break;
+    if (stuck) { // the counts are incomplete: no summary, no ceiling notes
+      console.log(`\nStopped: a task went on after being stopped; ${selected.length - results.length} run(s) not started. The eval failed.`);
+      process.exit(1); // that task may hold the process open
     }
   }
   const of = (kind: string, level?: Level) => results.filter((r) => r.kind === kind && (!level || r.level === level));
@@ -707,7 +710,7 @@ async function main(): Promise<void> {
   if (ceilings.length) console.log(`\nCEILING EXCEEDED:\n  - ${ceilings.join("\n  - ")}`);
   if (jsonFile) fs.writeFileSync(path.resolve(startDir, jsonFile), JSON.stringify({ at: new Date().toISOString(), autoDerived, reached, stopped, results }, null, 1));
   process.exitCode = results.every((r) => r.pass) && !ceilings.length ? 0 : 1;
-  if (stuck) process.exit(1); // the task that would not stop may hold the process open
 }
 
-if (import.meta.main) await main();
+// Run only as the entry point (the harness tests import `world` and `run`); import.meta.main needs Node 24.2, engines allow 24.0.
+if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) await main();

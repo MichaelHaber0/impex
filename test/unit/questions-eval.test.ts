@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { z } from "zod";
 import type { Tool } from "../../src/tools/registry.ts";
-import { run, world } from "../../evals/questions.ts";
+import { isStuck, run, world } from "../../evals/questions.ts";
 
 const root = path.resolve(import.meta.dirname, "../..");
 
@@ -55,4 +55,18 @@ test("a tool that ignores its signal still ends with its stopped task (ADR-0104)
     w?.app.close();
     process.chdir(start);
   }
+});
+
+test("a task that does not end even when stopped stops the eval: no further run starts", async () => {
+  // A loop fault no tool can cause (the test above): handle() never settles. Kept last: it leaves the module stuck.
+  let aborted = false;
+  const app = {
+    prompts: { open: () => [], answer: () => undefined },
+    orchestrator: { createSession: () => "s", handle: (_s: string, _t: string, o: { signal: AbortSignal }) => { o.signal.addEventListener("abort", () => { aborted = true; }); return new Promise(() => {}); } },
+  };
+  const w = { app } as unknown as ReturnType<typeof world>;
+  assert.equal(isStuck(), false);
+  await assert.rejects(run(w, "Wait for it.", undefined, 50, 50), /did not stop within 0\.05 s of being stopped, so no further run starts/);
+  assert.equal(aborted, true);
+  assert.equal(isStuck(), true);
 });
