@@ -24,7 +24,7 @@ Format:
   above $0", so a budget above $0 no longer does, E-89), `Tool.paid` refused by `src/tools/registry.ts` fail-closed, `validate`
   fails (no approval prompt), `inheritedLimits` for sub-agents; `ask_chatgpt` offered only when named; settings rows, status
   page text, ADR-0094 addendum, `docs/capabilities.md`, DECISIONS row. Merged main (PR #67) into the branch.
-- Verified: `npm run check` after merging main 024d850: 1885 tests, 1877 pass, 0 fail, 8 skipped; reliability 40/40, playbooks 10/10. Mocked only.
+- Verified: `npm run check` after merging main 50c4706: 1914 tests, 1906 pass, 0 fail, 8 skipped; reliability 40/40, playbooks 10/10. Mocked only.
 - Not changed: paid Claude models still follow `IMPEX_DAILY_BUDGET_USD` (metered by the router; 0 by default). The executive's
   ChatGPT subscription path (`childEnv` never passes an API key; test added).
 
