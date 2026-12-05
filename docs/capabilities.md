@@ -90,6 +90,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - Restraint for work IMPEX would give itself (`src/brain/initiative.ts`, `IMPEX_INITIATIVE`, governor `mustAsk`, ADR-0086).
 - Local commands and Michael's own files are not third-party text (`src/tools/builtin/trust.ts`) and an answer that hands him a
   runnable step is sent back once (`handsBack`, ADR-0086).
+- A question about work his message already asks for (in the answer or an `ask_michael` pop-up) goes back to the model once;
+  secrets, spending, deleting and, after outside text, addresses he never gave stay his (ADR-0110, `src/brain/hesitation.ts`).
 - ADR-0087 (`docs/decisions/0087-user-directed-actions-are-not-asked-about.md`): on `auto`/`full` a call made after reading
   untrusted text still runs when everything it carries is in Michael's own words (UI clicks, key presses and navigation he
   asked for never prompt; page-written text, links, commands and sending/destroying controls he did not mention still ask;

@@ -88,11 +88,16 @@ const askedActions: Array<{ ask: RegExp; tool: RegExp }> = [
   { ask: /^\W*(?:(?:please|kindly|can you|could you|will you)\s+)*(?:deploy|publish)\b/i, tool: /(?<!un)(?:deploy|publish)/i },
 ];
 
+/** The request names an action (email, message, reminder, booking, deploy) that no successful tool did in this task. */
+export function askedActionUndone(objective: string, successfulSteps: readonly ActionReceipt[]): boolean {
+  return askedActions.some(({ ask, tool }) => ask.test(objective) && !successfulSteps.some((s) => s.changes !== false && tool.test(s.tool)));
+}
+
 /** True when the request asked for an action no successful tool did, and the answer reads as "it is done". */
 export function claimsAskedAction(objective: string, answer: string, successfulSteps: readonly ActionReceipt[]): boolean {
   const reply = answer.trim();
   if (!reply || reply.length > 400 || !DONE_WORDS.test(reply) || NOT_DONE_WORDS.test(reply)) return false;
-  return askedActions.some(({ ask, tool }) => ask.test(objective) && !successfulSteps.some((s) => s.changes !== false && tool.test(s.tool)));
+  return askedActionUndone(objective, successfulSteps);
 }
 
 /**

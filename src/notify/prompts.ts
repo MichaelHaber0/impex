@@ -52,6 +52,8 @@ export function promptTool(prompts: Prompts): Tool<any> {
       "Never ask for a password, card number or one-time code in the pop-up: he types those into the site himself.",
     risk: "read_only",
     input,
+    // A text question waits for his answer; "done" asks him to act himself (a sign-in), which only he can do.
+    asksMichael: (i: z.infer<typeof input>) => (i.kind === "text" ? i.question : undefined),
     async run(i, ctx) {
       if (i.kind === "text" && /password|passcode|pin\b|card number|cvv|one[- ]time code|2fa|verification code/i.test(i.question))
         throw new Error("Do not ask for secrets in a pop-up. Open the page in your browser and use kind 'done' so Michael types it into the site himself.");
