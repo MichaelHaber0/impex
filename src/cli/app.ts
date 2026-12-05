@@ -4,6 +4,7 @@ import { loadEnvFile } from "../config/env-file.ts";
 import { loadStoredKeys } from "../config/keys.ts";
 import { guarded } from "../self/guard.ts";
 import { ensureFirstRun } from "../setup/first-run.ts";
+import { finishPendingDataMove } from "../setup/data-folder.ts";
 import { explainLines } from "../setup/friendly.ts";
 import { openImpexWindow } from "../desktop/launch.ts";
 export { appBrowser } from "../desktop/launch.ts";
@@ -42,6 +43,9 @@ if (!token) {
 } else if (await alreadyRunning()) {
   openWindow();
 } else {
+  // A move of the data folder off OneDrive that Michael started in the window (S-06) finishes here, while nothing has
+  // the folder open yet; it points this process at the new folder.
+  await finishPendingDataMove();
   // Restarted by itself (ADR-0029): the window is already open and reconnects.
   // Under the self-heal guard (ADR-0065): a change to IMPEX's code that stops it from starting is rolled back.
   await guarded({
