@@ -151,7 +151,8 @@ export function buildStatus(i: StatusInput): StatusReport {
   items.push({ id: "autonomy", group: "Safety", title: `Autonomy: ${i.autonomy}`, state: "fact", optional: true, detail: `IMPEX ${levels[i.autonomy]}. Change it in Settings.` });
   const paid = i.config.dailyBudgetUsd > 0;
   items.push({ id: "budget", group: "Safety", title: paid ? `Spending limit: $${i.config.dailyBudgetUsd} a day` : "Spending limit: $0", state: "fact", optional: true,
-    detail: paid ? "Paid models and services may be used up to that amount a day." : `No paid model or service is used. ${i.config.paidServices.length ? `Allowed by you, per use: ${i.config.paidServices.join(", ")}.` : "Services that bill per use stay off."}` });
+    // Services billed per use run only when named, whatever the budget (E-89).
+    detail: `${paid ? "Paid models may be used up to that amount a day." : i.config.paidServices.length ? "No paid model is used." : "No paid model or service is used."} ${i.config.paidServices.length ? `Allowed by you, per use: ${i.config.paidServices.join(", ")}.` : "Services that bill per use stay off."}` });
 
   items.push(i.dataWritable
     ? { id: "data", group: "Storage", title: "Memory and settings are saved on this computer", state: "fact", optional: true, detail: i.dataSynced ? `In ${i.config.dataDir}, which ${i.dataSynced} also uploads to the cloud (see Housekeeping below).` : `In ${i.config.dataDir}. Nothing is sent anywhere to keep it.` }

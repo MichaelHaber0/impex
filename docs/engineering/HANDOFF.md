@@ -24,8 +24,19 @@ Format:
 - Second OpenCode review (b0cba39): the pop-up answerer and the grace timer stop before the wait, a task that does not stop within
   5 s ends the eval, and both fixes have tests (`test/unit/questions-eval.test.ts`, each fails with its fix taken out).
 - Verified: `evals/questions.ts no-such-scenario` exits 1; a probe model that never answers: 2 of 2 tasks aborted, eval exits 1;
-  `npm run check` with main 50c4706 (PR #71) merged in: 1906 tests, 0 fail, 8 skipped; reliability 39/39, playbooks 10/10, questions 81/81.
+  `npm run check` with main 8389f96 (PR #69) merged in: 1918 tests, 0 fail, 8 skipped; reliability 40/40, playbooks 10/10, questions 81/81.
 - Open: owner decides E-82. E-80 is fixed by PR #71.
+
+## 2026-12-05: E-85/E-89 paid tools never run unless named (Claude Code, branch claude/project-thread-e133je, PR #69)
+- Root cause: `ask_chatgpt` (OpenAI API key) was registered and granted whenever the key was set; the paid-service rule was a
+  local helper in `app.ts` that only SMS and ElevenLabs called, and tools could not say that they bill.
+- Changed: `src/config/paid.ts` (one list and rule: only `IMPEX_PAID_SERVICES` opens a service; owner 2026-12-05 "Nothing goes
+  above $0", so a budget above $0 no longer does, E-89), `Tool.paid` refused by `src/tools/registry.ts` fail-closed, `validate`
+  fails (no approval prompt), `inheritedLimits` for sub-agents; `ask_chatgpt` offered only when named; settings rows, status
+  page text, ADR-0094 addendum, `docs/capabilities.md`, DECISIONS row. Merged main (PR #67) into the branch.
+- Verified: `npm run check` after merging main 50c4706: 1914 tests, 1906 pass, 0 fail, 8 skipped; reliability 40/40, playbooks 10/10. Mocked only.
+- Not changed: paid Claude models still follow `IMPEX_DAILY_BUDGET_USD` (metered by the router; 0 by default). The executive's
+  ChatGPT subscription path (`childEnv` never passes an API key; test added).
 
 ## 2026-12-05: E-80 fixed, a model's question about asked work goes back to it (Claude Code, branch claude/project-thread-d8sy30, PR #71)
 - Changed: `src/brain/hesitation.ts` (new), `src/brain/agent.ts` (answer nudge `HESITATION_NUDGE`; pop-ups declared by `Tool.asksMichael`

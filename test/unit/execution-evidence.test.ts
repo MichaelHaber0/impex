@@ -183,7 +183,7 @@ test("a fact told again with a new value retires the old note; two different fac
   assert.deepEqual(store.add("Michael's assistant is in charge of travel", "instruction").replaced, []);
 });
 
-test("per-use paid services stay off at a $0 budget unless Michael names them", async () => {
+test("per-use paid services stay off unless Michael names them, whatever the budget", async () => {
   const { loadConfig } = await import("../../src/config/index.ts");
   const twilio = { GROQ_API_KEY: "gsk_x", TWILIO_ACCOUNT_SID: "AC" + "0".repeat(32), TWILIO_AUTH_TOKEN: "t", TWILIO_FROM: "+15550001111", IMPEX_SMS_TO: "+15550002222", ELEVENLABS_API_KEY: "el_unit_only" };
   const off = loadConfig(twilio);
@@ -193,7 +193,8 @@ test("per-use paid services stay off at a $0 budget unless Michael names them", 
   const on = loadConfig({ ...twilio, IMPEX_PAID_SERVICES: "sms, ElevenLabs, stripe" });
   assert.deepEqual(on.paidServices, ["sms", "elevenlabs"], "only known services; anything else is ignored");
   assert.doesNotMatch(on.warnings.join(" "), /is off/);
-  assert.doesNotMatch(loadConfig({ ...twilio, IMPEX_DAILY_BUDGET_USD: "1" }).warnings.join(" "), /is off/);
+  // E-89 (owner, 2026-12-05: "Nothing goes above $0"): a budget above $0 no longer switches them on; only naming does.
+  assert.match(loadConfig({ ...twilio, IMPEX_DAILY_BUDGET_USD: "1" }).warnings.join(" "), /SMS is off.*ElevenLabs voice is off/);
 });
 
 test("an action running when IMPEX stopped is reported as outcome unknown at the next start", () => {

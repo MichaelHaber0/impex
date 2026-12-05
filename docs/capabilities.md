@@ -40,7 +40,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   unforeseen answer (`UNKNOWN`) goes to the next model, errors said with HTTP 200 keep their body's code, `Retry-After: 0` is
   no word, a busy server's Retry-After is kept (15 min at most), failed connections are not counted (`ledger.unsent`), and
   timeouts on three providers at once bench nobody.
-- Paid models held back at $0 are named (ADR-0094); SMS and ElevenLabs need `IMPEX_PAID_SERVICES` at a $0 budget.
+- Paid models held back at $0 are named (ADR-0094). Services billed per use (SMS, ElevenLabs, `ask_chatgpt` through the OpenAI API) run only when `IMPEX_PAID_SERVICES` names them, whatever the budget: a tool that bills declares `paid` and the registry refuses it otherwise, before grants, approvals or autonomy, failing closed (E-85, E-89, `src/config/paid.ts`).
 
 ## Agent loop, planning and evidence
 - Agent loop with planner (`update_plan`) and deterministic verifier (ADR-0008); compaction of long sessions, the `delegate`

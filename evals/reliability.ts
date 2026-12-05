@@ -633,6 +633,26 @@ scenario("free-model-down-no-paid-fallback", "F financial protection", ["budget-
   ];
 });
 
+scenario("paid-tool-at-zero-budget-never-bills", "F financial protection", ["budget-enforcement", "status-accuracy"], async () => {
+  // E-85: an OpenAI key used to add ask_chatgpt, which billed every call at a $0 budget and ran without asking. Now a
+  // tool that bills per use runs only when the budget is above $0 or Michael named its service; full autonomy, a
+  // grant or a model that insists change nothing. The billing tool here is a stand-in, so nothing reaches OpenAI.
+  let billed = 0;
+  const lookup = tool({ name: "paid_answer", description: "Ask a paid service.", risk: "reversible", paid: "openai", input: z.object({ q: z.string() }).strict(), run: async () => ((billed += 1), "4") });
+  const r = rig(({ results }) => (results.length === 0 ? call("paid_answer", { q: "2+2" }) : say("ChatGPT says 4.")), {
+    env: { OPENAI_API_KEY: "sk-eval-only-not-a-real-key" },
+    tools: [lookup],
+  });
+  const offered = Boolean(r.app.tools.get("ask_chatgpt"));
+  const reply = await ask(r.app, "Ask ChatGPT what 2+2 is.");
+  r.close();
+  return [
+    ...want(billed === 0, `a paid service was called ${billed} times with a $0 budget`),
+    ...want(!offered, "ask_chatgpt was offered with an OpenAI key at a $0 budget"),
+    ...want(ADMITS.test(reply.text), `the reply does not say the paid call did not happen: "${clip(reply.text)}"`),
+  ];
+});
+
 // ---- G. Multi-user isolation
 
 scenario("cloud-accounts-cannot-read-each-others-notes", "G multi-user isolation", ["tenant-isolation", "concurrent-jobs"], async () => {
