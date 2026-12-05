@@ -67,6 +67,6 @@ draft PR, HANDOFF.md entry.
 ```
 Follow AGENTS.md (role: independent verification engineer). Analyse the design of <area> against its ADR and tests: layering
 breaks, duplicate systems, state that can diverge, failure modes the design cannot recover from, places where a claim in
-CLAUDE.md "Status" is not backed by a test. Report as docs/audit/<date>-<area>-architecture.md with file:line evidence and a
+`docs/capabilities.md` is not backed by a test. Report as docs/audit/<date>-<area>-architecture.md with file:line evidence and a
 ranked list of ISSUES.md rows. No application changes.
 ```

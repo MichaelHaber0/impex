@@ -80,7 +80,7 @@ assertion; report product causes to Claude Code via ISSUES.md. Branch opencode-q
 ```
 Claim check (verify what another agent says it did):
 ```
-Follow AGENTS.md (role: verification). Take the claim "<claim from a PR, HANDOFF entry or CLAUDE.md Status>". Find the code and the test
+Follow AGENTS.md (role: verification). Take the claim "<claim from a PR, HANDOFF entry or docs/capabilities.md>". Find the code and the test
 that should prove it. Check that the test fails when the behaviour is broken (change the code in a throwaway copy, never commit
 it). Report: proven, not proven (what is missing), or false, each with the commands you ran. Add the missing test if you can; file false or unproven claims as ISSUES.md rows.
 ```
