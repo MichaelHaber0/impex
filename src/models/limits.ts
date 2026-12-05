@@ -179,6 +179,8 @@ export interface Ledger {
   waitMs(key: string, tokens: number): number;
   /** An attempt is about to be sent. */
   begin(key: string, tokens: number): void;
+  /** The attempt never reached the provider (no connection): it used nothing of the allowance. */
+  unsent(key: string): void;
   /** The attempt was answered. */
   settled(key: string, r: { tokens: number; promptTokens?: number; chars?: number; rate?: RateInfo }): void;
   /** The attempt was refused for its rate limit: how long the model rests. */
@@ -394,6 +396,17 @@ export function createLedger(opts: LedgerOptions = {}): Ledger {
         if (g) g.remaining = Math.max(0, g.remaining - need(m, tokens));
       }
     },
+    unsent(key) {
+      const s = get(key);
+      const last = s.events.pop();
+      if (!last) return;
+      s.day.requests = Math.max(0, s.day.requests - 1);
+      s.day.tokens = Math.max(0, s.day.tokens - last.tokens);
+      for (const m of METERS) {
+        const g = s.gauges[m];
+        if (g) g.remaining += need(m, last.tokens);
+      }
+    },
     settled(key, r) {
       const s = get(key);
       const last = s.events.at(-1);
@@ -424,7 +437,10 @@ export function createLedger(opts: LedgerOptions = {}): Ledger {
       if (said.meter && said.limit) s.limits[said.meter] = said.limit;
       learn(s, r.rate);
       const empty = METERS.find((m) => r.rate?.left?.[m]?.remaining === 0);
-      const retry = r.retryAfterMs ?? said.retryAfterMs ?? (empty ? r.rate?.left?.[empty]?.resetMs : undefined);
+      // "Retry-After: 0" (or a date already past) says nothing about when: taken as no word at all, so the model
+      // backs off on IMPEX's own count instead of being asked, and refused, by every request (E-61).
+      const word = (ms: number | undefined) => (ms !== undefined && ms > 0 ? ms : undefined);
+      const retry = word(r.retryAfterMs) ?? word(said.retryAfterMs) ?? (empty ? word(r.rate?.left?.[empty]?.resetMs) : undefined);
       const meter = said.meter ?? empty;
       const window: "minute" | "day" = meter ? (meter.endsWith("d") ? "day" : "minute") : retry !== undefined && retry > 600_000 ? "day" : "minute";
       let ms: number;

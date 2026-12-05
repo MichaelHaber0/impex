@@ -1,6 +1,6 @@
 # IMPEX as its own engineer
 
-Written 2026-11-16 in answer to `IMPEX_AUTONOMOUS_ENGINEERING_MISSION.md`. Short on purpose: the detail is in
+Written 2026-11-16 in answer to `docs/archive/IMPEX_AUTONOMOUS_ENGINEERING_MISSION.md`. Short on purpose: the detail is in
 `docs/decisions/0028-models-coding-self-edit.md` (ADR-0028 to 0033) and in the code.
 
 ## Architecture map
