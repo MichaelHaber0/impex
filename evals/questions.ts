@@ -715,4 +715,5 @@ async function main(): Promise<void> {
 }
 
 // Run only as the entry point (the harness tests import `world` and `run`); import.meta.main needs Node 24.2, engines allow 24.0.
-if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) await main();
+// Node loads the entry by its real path, so a path through a symlink or junction is resolved first (else nothing would run).
+if (process.argv[1] && pathToFileURL(fs.realpathSync(process.argv[1])).href === import.meta.url) await main();

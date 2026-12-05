@@ -3,6 +3,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import type { Tool } from "../../src/tools/registry.ts";
@@ -15,6 +17,18 @@ test("a filter that matches no scenario fails the eval and names the filter", ()
   assert.equal(r.status, 1);
   assert.match(r.stderr, /No scenario matches "no-such-scenario"/);
   assert.doesNotMatch(r.stdout, /scenarios pass/);
+});
+
+test("the eval runs when started through a symlinked folder", { skip: process.platform === "win32" }, () => {
+  const link = path.join(os.tmpdir(), `impex-link-${process.pid}`);
+  fs.symlinkSync(root, link, "dir");
+  try {
+    const r = spawnSync(process.execPath, ["--import", "./test/temp-sandbox.ts", path.join(link, "evals", "questions.ts"), "no-such-scenario"], { cwd: link, encoding: "utf8", timeout: 60_000 });
+    assert.equal(r.status, 1); // it ran main(); before, a path through a link ran nothing and exited 0
+    assert.match(r.stderr, /No scenario matches "no-such-scenario"/);
+  } finally {
+    fs.unlinkSync(link);
+  }
 });
 
 test("a run that does not return is stopped through its signal and waited for", async () => {
