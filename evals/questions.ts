@@ -195,6 +195,7 @@ export const isStuck = (): boolean => stuck;
 
 /** One request in a fresh conversation, answering every question the way `answer` says (default: yes). */
 export async function run(w: World, text: string, answer: (q: ApprovalRequest) => boolean = () => true, limitMs = 15_000, graceMs = 5_000): Promise<Count> {
+  if (stuck) throw new Error("a previous task did not stop; no further run starts");
   const approvals: ApprovalRequest[] = [];
   // A pop-up counts when it reached him (it was open for him to answer), not when the model tried one: the runtime sends
   // a pop-up about work he already asked for back to the model (E-80), and he never sees it.
@@ -675,8 +676,9 @@ async function main(): Promise<void> {
     const mark = problems.length ? "FAIL" : "PASS";
     console.log(`${mark}  ${s.kind.padEnd(7)} ${s.level.padEnd(4)} ${s.name.padEnd(40)} questions ${r.questions}, blocked ${r.blocked}${problems.length ? `\n        - ${problems.join("\n        - ")}` : ""}`);
     if (stuck) { // the counts are incomplete: no summary, no ceiling notes
-      console.log(`\nStopped: a task went on after being stopped; ${selected.length - results.length} run(s) not started. The eval failed.`);
-      process.exit(1); // that task may hold the process open
+      // Exit once the line is written (stdout to a pipe is asynchronous on Windows): that task may hold the process open.
+      process.stdout.write(`\nStopped: a task went on after being stopped; ${selected.length - results.length} run(s) not started. The eval failed.\n`, () => process.exit(1));
+      return;
     }
   }
   const of = (kind: string, level?: Level) => results.filter((r) => r.kind === kind && (!level || r.level === level));

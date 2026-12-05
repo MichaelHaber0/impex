@@ -69,4 +69,5 @@ test("a task that does not end even when stopped stops the eval: no further run 
   await assert.rejects(run(w, "Wait for it.", undefined, 50, 50), /did not stop within 0\.05 s of being stopped, so no further run starts/);
   assert.equal(aborted, true);
   assert.equal(isStuck(), true);
+  await assert.rejects(run(w, "Next one."), /a previous task did not stop; no further run starts/);
 });
