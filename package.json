@@ -37,7 +37,9 @@
     "changelog": "node src/cli/changelog.ts",
     "eval:reliability": "node --import ./test/temp-sandbox.ts evals/reliability.ts",
     "eval:playbooks": "node --import ./test/temp-sandbox.ts evals/playbooks.ts",
-    "eval:playbooks:live": "node --import ./test/temp-sandbox.ts evals/playbooks-live.ts"
+    "eval:playbooks:live": "node --import ./test/temp-sandbox.ts evals/playbooks-live.ts",
+    "eval:everyday:live": "node --import ./test/temp-sandbox.ts evals/everyday-live.ts",
+    "eval:business:readout": "node evals/business-readout.ts"
   },
   "author": "Michael Haber",
   "license": "UNLICENSED",
