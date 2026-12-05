@@ -12,7 +12,6 @@
     "agent": "node src/cli/agent.ts",
     "engineering": "node src/cli/engineering.ts",
     "executive": "node src/cli/executive.ts",
-    "hermes": "node src/cli/hermes.ts",
     "serve": "node src/cli/serve.ts",
     "public": "node --env-file-if-exists=.env.public src/public/index.ts",
     "telegram": "node src/cli/telegram.ts",
@@ -22,6 +21,7 @@
     "setup": "node src/cli/setup.ts",
     "setup:desktop": "node src/cli/desktop-setup.ts",
     "doctor": "node src/cli/doctor.ts",
+    "settings:docs": "node src/config/registry.ts",
     "models:scout": "node src/cli/model-scout.ts",
     "business": "node --env-file-if-exists=.env src/cli/business.ts",
     "eval:business": "node --import ./test/temp-sandbox.ts evals/business-os.ts",
@@ -39,7 +39,9 @@
     "eval:reliability": "node --import ./test/temp-sandbox.ts evals/reliability.ts",
     "eval:playbooks": "node --import ./test/temp-sandbox.ts evals/playbooks.ts",
     "eval:questions": "node --import ./test/temp-sandbox.ts evals/questions.ts",
-    "eval:playbooks:live": "node --import ./test/temp-sandbox.ts evals/playbooks-live.ts"
+    "eval:playbooks:live": "node --import ./test/temp-sandbox.ts evals/playbooks-live.ts",
+    "eval:everyday:live": "node --import ./test/temp-sandbox.ts evals/everyday-live.ts",
+    "eval:business:readout": "node evals/business-readout.ts"
   },
   "author": "Michael Haber",
   "license": "UNLICENSED",

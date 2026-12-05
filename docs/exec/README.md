@@ -116,7 +116,7 @@ and every process.
 | IMPEX_MISSION | `READ.md` |
 | EXECUTIVE_DECISIONS | `docs/engineering/DECISIONS.md` (how we work) + controller log `data/executive/messages.jsonl` |
 | PROJECT_STATE | `docs/engineering/STATUS.md` |
-| DEVELOPMENT_ROADMAP | `docs/ROADMAP.md` |
+| DEVELOPMENT_ROADMAP | `READ.md` §10, the newest plan in `docs/superpowers/plans/` (the 2026-11-16 list is `docs/archive/ROADMAP.md`) |
 | ACTIVE_TASKS | `docs/exec/queue.json` (shared backlog) + `data/executive/queue.json` (live), `docs/engineering/TASKS.md` |
 | KNOWN_ISSUES | `docs/engineering/ISSUES.md` |
 | SECURITY_POLICY, FINANCIAL_POLICY, OWNER_RULES | `docs/exec/OWNER_RULES.md` (+ `READ.md` §7, `docs/zero-cost-policy.md`) |

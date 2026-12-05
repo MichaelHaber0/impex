@@ -17,7 +17,7 @@ Check `/health`, `/api/bootstrap` and `/privacy` on the public hostname. Run `np
 
 ## Platform accounts (ADR-0096)
 
-`/app` is the multi-user web app: email + password accounts (verified by an emailed code), conversations, layered memory the user can view, edit, turn off, export and delete, background tasks, and account deletion. It needs only verification email delivery; WhatsApp is not required. Design, isolation and the capability matrix: [multi-tenancy](multi-tenancy.md). The $0 rules for its AI: [zero-cost policy](zero-cost-policy.md). Measured capacity: [capacity report](capacity-report.md). Backups and recovery: [disaster recovery](disaster-recovery.md). Progress and next steps: [implementation progress](implementation-progress.md).
+`/app` is the multi-user web app: email + password accounts (verified by an emailed code), conversations, layered memory the user can view, edit, turn off, export and delete, background tasks, and account deletion. It needs only verification email delivery; WhatsApp is not required. Design, isolation and the capability matrix: [multi-tenancy](multi-tenancy.md). The $0 rules for its AI: [zero-cost policy](zero-cost-policy.md). Measured capacity: [capacity report](capacity-report.md). Backups and recovery: [disaster recovery](disaster-recovery.md). Progress and next steps: [implementation progress](archive/implementation-progress.md).
 
 ## Billing & Usage
 
