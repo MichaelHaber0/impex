@@ -75,7 +75,7 @@ parallel once the open PRs have landed; wave 2 waits for wave 1; S-12 runs alone
 | S-06 Doctor and Setup status fix duplicate `.env` lines, a synced `data/` folder, old saved credentials (E-10) | 1 | Claude | todo | |
 | S-07 Docs and repository diet: short `CLAUDE.md` Status, archive dated reports, delete dead files and Hermes | 1 | Claude | done (merged, PR #63) | `CLAUDE.md` 29.5 KB to 11.7 KB, `docs/capabilities.md`, `docs/archive/`, `test/unit/docs-budget.test.ts` |
 | S-08 Smaller always-sent tool list from real usage counts (17,163 to 13,000 characters) | 1 | Claude | todo | after PR #60 and #44 |
-| S-09 One JSON state store with backup and recovery (`src/shared/json-store.ts`), first batch of stores | 1 | Claude | todo | S-09b (the rest) in wave 2 |
+| S-09 One JSON state store with backup and recovery (`src/shared/json-store.ts`), first batch of stores | 1 | Claude | done | PR #66 merged on the owner's "Merge and deploy everything" (2026-12-05), not deployed: memory, contacts, lessons, lists, skills, proposals, conversation names, schedule, inbox, mutes, rules, go-aheads moved; `test/unit/state-recovery.test.ts` 15 of 16 fail on main, 16 pass; formats unchanged (`state-formats.test.ts` passes on both); E-83, E-84. S-09b (the rest) in wave 2 |
 | S-10 One function decides every tool call (`src/brain/decide.ts`), layer and reason in the step record | 2 | Claude | todo | characterisation table first; Codex audit |
 | S-11 Workflows fold into the scheduler | 2 | Claude | todo | |
 | S-12 Split `createApp` and the HTTP server into builders and a route table | 3 | Claude | todo | alone, when no other code PR is open |
