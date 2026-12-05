@@ -61,6 +61,11 @@ export interface Tool<I = unknown> {
   contained?: boolean;
   /** Output may contain text written by third parties (web pages, MCP servers): taints the task. */
   untrustedOutput?: boolean;
+  /**
+   * Output is Michael's private business data (mail, contacts, customer records, business figures): from then on the
+   * task's model requests go only to providers whose terms rule out training and human review (S-02).
+   */
+  privateOutput?: boolean;
   /** Narrows `untrustedOutput` by what came back: true when this result shows only trusted text (pages on sites Michael trusts, ADR-0030). */
   trustedResult?(text: string): boolean;
   /** Narrows `untrustedOutput` by input: false when this particular call reads only trusted text (IMPEX's own source, ADR-0029). */

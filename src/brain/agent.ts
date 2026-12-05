@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { beginOpenTask } from "./open-tasks.ts";
 import { checkTool, type Autonomy, type Verdict } from "../governor.ts";
 import { ModelError } from "../models/errors.ts";
+import { holdPrivate, inTaskScope, taskHoldsPrivate } from "../models/private-data.ts";
 import type { Router } from "../models/router.ts";
 import type { ChatMessage, ImagePart, ModelResponse, ProviderId, StopReason, TokenCounts, ToolCall, ToolSpec } from "../models/types.ts";
 import type { Logger } from "../shared/logger.ts";
@@ -92,6 +93,8 @@ export interface TaskRecord {
   autoContinues?: number; // times the step budget auto-extended so the task kept working (Michael prefers it to)
   /** The task read third-party text (web, MCP, the PC): what it learned is not saved without Michael (ADR-0021). */
   tainted?: boolean;
+  /** The task held Michael's private business data: its model calls went only to providers that keep it private (S-02). */
+  private?: boolean;
   /** Not started by Michael (a schedule, a watch, a goal): its request is not his words, and it is never re-run by itself (ADR-0095). */
   unattended?: string;
   error?: string;
@@ -459,7 +462,16 @@ function loadToolsSpec(groups: ToolGroup[]): ToolSpec {
   };
 }
 
-export async function runTask(opts: TaskOptions, history: ChatMessage[], objective: string): Promise<TaskResult> {
+/**
+ * One task. It runs in a scope that remembers whether it has read Michael's private business data (S-02): a
+ * conversation that already holds such data starts with it, and every model call of the task, its sub-agents and its
+ * checks included, then goes only to providers that keep it private.
+ */
+export function runTask(opts: TaskOptions, history: ChatMessage[], objective: string): Promise<TaskResult> {
+  return inTaskScope(history.some((m) => m.privateData === true), () => runTaskInScope(opts, history, objective));
+}
+
+async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objective: string): Promise<TaskResult> {
   const now = opts.now ?? Date.now;
   const started = now();
   const signal = opts.signal ?? NEVER;
@@ -501,6 +513,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
 
   const finish = (status: TaskStatus, error?: string) => {
     openTask.end();
+    if (taskHoldsPrivate()) record.private = true;
     record.status = status;
     record.endedAt = new Date(now()).toISOString();
     record.tokens = { input: tokens.input, output: tokens.output };
@@ -1213,10 +1226,15 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
           tainted = true;
           record.tainted = true;
         }
+        // Mail, contacts, customer records (S-02): this task's model calls from now on go only to providers that keep them private.
+        // A result made while the task holds them is private too: a sub-agent's report can carry mail it read itself, and only
+        // this message is saved in the conversation.
+        const privateResult = ran && (tool?.privateOutput === true || taskHoldsPrivate());
+        if (privateResult) holdPrivate();
         if (tool?.vouchesForUrls && !result.isError) for (const u of (result as { urls?: string[] }).urls ?? []) knownUrls.add(u);
         opts.logger.info("tool_call", { tool: call.name, ok: step.ok, denied: step.denied, latencyMs: step.latencyMs, ...(step.ok ? {} : { error: opts.logger.redact(result.text.slice(0, 200)) }) });
         opts.onStep?.(step);
-        newMessages.push({ role: "tool", text: result.text, toolCallId: call.id, untrusted: Boolean(untrusted), ...(result.isError ? { isError: true } : {}), ...(ran && tool?.noReplay && settledAttempt ? { actionAttempted: true } : {}), ...(result.images?.length ? { images: result.images } : {}) });
+        newMessages.push({ role: "tool", text: result.text, toolCallId: call.id, untrusted: Boolean(untrusted), ...(privateResult ? { privateData: true } : {}), ...(result.isError ? { isError: true } : {}), ...(ran && tool?.noReplay && settledAttempt ? { actionAttempted: true } : {}), ...(result.images?.length ? { images: result.images } : {}) });
       }
       checkpoint();
       // A playbook's research budget (E-45): at the budget the model is told once to make the result; at twice it, no more reads.

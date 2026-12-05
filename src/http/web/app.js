@@ -1746,7 +1746,7 @@ async function renderView(view) {
       const L = x.limits || {};
       const lim = [L.tpm && short(L.tpm) + " tokens a minute", L.rpm && short(L.rpm) + " requests a minute", L.tpd && short(L.tpd) + " tokens a day", L.rpd && short(L.rpd) + " requests a day"].filter(Boolean).join(" · ");
       const desc = x.state === "off" ? "Off: " + (x.reason || "disabled") + "." : (lim ? "Allows " + lim + "." : "Its limits are learned from its first replies.") + (x.why ? " Now: " + x.why + "." : "");
-      const used = (x.free ? "Free" : "Paid") + (x.vision ? " · sees pictures" : "") + (x.day.requests ? " · today " + x.day.requests + " requests, " + short(x.day.tokens) + " tokens" : " · not used today");
+      const used = (x.free ? "Free" : "Paid") + (x.vision ? " · sees pictures" : "") + (x.keepsPrivate ? " · keeps business data private" : "") + (x.day.requests ? " · today " + x.day.requests + " requests, " + short(x.day.tokens) + " tokens" : " · not used today");
       const row = item((n + 1) + ". " + x.providerName + " · " + x.model, desc, used, badge);
       // How much of its minute and its day is used: the bar turns amber past the switching point.
       const u = x.usage || {};
@@ -1762,6 +1762,20 @@ async function renderView(view) {
       list.appendChild(row);
     });
     page.appendChild(m.models.length ? list : el("div", "empty", "No model is switched on."));
+    // Michael's business data (S-02): only to providers whose terms rule out training and human review, unless he says otherwise.
+    const strict = m.privateRouting !== "off";
+    page.appendChild(el("h3", "", "Business data"));
+    page.appendChild(el("p", "lead", strict
+      ? "Kept private: a task that reads your mail, contacts, calendar or customer records uses only the models marked “keeps business data private”, whose providers do not train on what they are sent or have people read it."
+      : "Not kept private: every model may be sent your mail, contacts and customer records, including free providers that train on what they are sent or have people read it."));
+    const privacy = el("button", "btn sm", strict ? "Let every model have business data" : "Keep business data private");
+    privacy.type = "button";
+    privacy.onclick = async () => {
+      privacy.disabled = true;
+      try { await api("/v1/settings", { privateRouting: strict ? "off" : null }); toast(strict ? "Every model may now have business data" : "Business data is kept private"); } catch (e) { toast(e.message, 5000); }
+      renderView("models");
+    };
+    page.appendChild(privacy);
     const again = el("button", "btn sm", "Look for new models");
     again.type = "button";
     again.onclick = async () => {

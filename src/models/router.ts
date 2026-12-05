@@ -1,5 +1,6 @@
 import fs from "node:fs";
-import { freeProvider, isWeakModel } from "./free-providers.ts";
+import { FREE_PROVIDERS, freeProvider, isWeakModel, keepsDataPrivate } from "./free-providers.ts";
+import { carriesPrivate } from "./private-data.ts";
 import { classifyError, cooldownMs, ModelError, routerAction, type ErrorKind } from "./errors.ts";
 import { computeCost, type UsageTracker } from "./usage.ts";
 import type { Logger } from "../shared/logger.ts";
@@ -32,6 +33,8 @@ export interface ModelState {
   saving: boolean;
   /** The model that answers the next request as things stand. */
   next: boolean;
+  /** Its provider's terms rule out training and human review: Michael's private business data may go to it (S-02). */
+  keepsPrivate: boolean;
 }
 
 export interface Router {
@@ -58,6 +61,11 @@ export interface RouterOptions {
   effort?: () => Effort | undefined;
   /** A reason to leave paid models alone although budget remains (ignored when no free model is enabled). */
   holdPaid?: () => string | undefined;
+  /**
+   * Michael's setting for private business data (S-02): "strict" (the default) sends a request that carries it only to
+   * providers whose terms rule out training and human review; "off" lets it go to every model.
+   */
+  privateRouting?: () => "strict" | "off";
   registry: Registry;
   usage: UsageTracker;
   logger: Logger;
@@ -87,6 +95,12 @@ export interface RouterOptions {
 }
 
 const RETRYABLE: ReadonlySet<ErrorKind> = new Set(["OVERLOADED", "SERVER", "NETWORK", "BAD_OUTPUT"]);
+
+const providerName = (p: ProviderId): string => freeProvider(p)?.name ?? (p === "groq" ? "Groq" : p === "anthropic" ? "Claude" : "your custom endpoint");
+/** "A", "A and B", "A, B and C". */
+const listed = (names: string[]): string => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+/** The free providers that may be sent private business data (S-02), for the message that says why others were not asked. */
+const PRIVATE_SAFE = listed(["Groq", ...FREE_PROVIDERS.filter((p) => keepsDataPrivate(p.id)).map((p) => p.name)]);
 
 function defaultSleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -423,6 +437,11 @@ export function createRouter(opts: RouterOptions): Router {
       attempts.push({ ...base, outcome: "skipped", detail: "no longer in the rotation", latencyMs: 0 });
       return null;
     }
+    // The same rule as the candidate list (S-02), asked again at the call: no other path may hand private data to such a model.
+    if ((opts.privateRouting?.() ?? "strict") !== "off" && !keepsDataPrivate(entry.provider, entry.id) && carriesPrivate(req)) {
+      attempts.push({ ...base, outcome: "skipped", detail: "may train on business data", latencyMs: 0 });
+      return null;
+    }
     const timeout = AbortSignal.timeout(limitMs === "full" ? opts.timeoutMs : Math.min(opts.timeoutMs, entry.timeoutMs ?? Infinity, limitMs ?? Infinity));
     const signal = req.signal ? AbortSignal.any([req.signal, timeout]) : timeout;
     const start = now();
@@ -664,6 +683,16 @@ export function createRouter(opts: RouterOptions): Router {
     let candidates = listCandidates().filter((c) => opts.registry.has(c.provider));
     if (req.onlyProvider) candidates = candidates.filter((c) => c.provider === req.onlyProvider);
     if (req.privateWorkspace) candidates = candidates.filter((c) => !freeProvider(c.provider)?.keyless);
+    // Private business data (S-02): never to a provider whose free terms allow training or human review. The providers
+    // held back are named when nothing else can answer, as paid models held back at $0 are.
+    let privateHeld: string[] = [];
+    if ((opts.privateRouting?.() ?? "strict") !== "off" && carriesPrivate(req)) {
+      privateHeld = [...new Set(candidates.filter((c) => !keepsDataPrivate(c.provider, c.id)).map((c) => providerName(c.provider)))];
+      candidates = candidates.filter((c) => keepsDataPrivate(c.provider, c.id));
+    }
+    const privateNote = privateHeld.length
+      ? ` Your business data was kept off ${listed(privateHeld)}: their free terms allow training on what they are sent or human review, or do not rule it out. ${PRIVATE_SAFE} keep it private; the Models page can switch this off.`
+      : "";
     const priced = (c: CatalogEntry) => !isFree(c) || Boolean(c.longPrompt && Object.values(c.longPrompt.priceUsdPerMTok).some((price) => price > 0));
     // Paid models this request may not use, so a failure can say why they were not tried (ADR-0094: never a silent
     // paid fallback, and never a silent refusal of one either).
@@ -671,6 +700,10 @@ export function createRouter(opts: RouterOptions): Router {
     if (req.freeOnly) candidates = candidates.filter((c) => !priced(c));
     // A request with pictures goes to the models that can see first (the order is otherwise kept).
     if (req.messages.some((m) => m.images?.length)) candidates = [...candidates.filter((c) => c.vision), ...candidates.filter((c) => !c.vision)];
+
+    if (candidates.length === 0 && privateHeld.length) {
+      throw new ModelError("NO_PROVIDER", `${paidHeld ? `No free model that keeps business data private is switched on (${paidHeld === 1 ? "a paid one was" : `${paidHeld} paid ones were`} not used).` : "No model that keeps business data private is switched on."}${privateNote}`);
+    }
 
     // Out of budget: paid models rest and the free ones carry on (ADR-0015). With no free model, stop.
     const spent = usage.todaySpentUsd();
@@ -893,7 +926,7 @@ export function createRouter(opts: RouterOptions): Router {
     const budgetNote = paidHeld
       ? ` ${paidHeld === 1 ? "A paid model was" : `${paidHeld} paid models were`} not used: ${opts.dailyBudgetUsd === 0 ? "the budget is $0" : "this request is limited to free models"}, and IMPEX never falls back to a paid model without your permission.`
       : "";
-    throw new ModelError("ALL_PROVIDERS_FAILED", `All model providers failed.${back}${budgetNote}`, { attempts, ...(soonestMs !== undefined && Number.isFinite(soonestMs) ? { retryAfterMs: soonestMs } : {}) });
+    throw new ModelError("ALL_PROVIDERS_FAILED", `All model providers failed.${back}${budgetNote}${privateNote}`, { attempts, ...(soonestMs !== undefined && Number.isFinite(soonestMs) ? { retryAfterMs: soonestMs } : {}) });
   }
 
   function providerStatus() {
@@ -938,6 +971,7 @@ export function createRouter(opts: RouterOptions): Router {
         ...(unreliable(c) ? { health: "unreliable" as const } : {}),
         saving: switchAt < 1 && peak(ledger.usage(key(c))).at >= switchAt,
         next: false,
+        keepsPrivate: keepsDataPrivate(c.provider, c.id),
       });
     }
     return finish(out);

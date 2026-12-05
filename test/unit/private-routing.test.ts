@@ -1,0 +1,411 @@
+// S-02: Michael's private business data (mail, contacts, calendar, customer records) never goes to a model provider
+// whose free terms allow training on it or human review. Decided by code: tools mark their results, the mark is kept
+// in the conversation and its summaries, a task that read such data holds it for every call, and the router enforces it.
+// All mocked (FakeProvider); no live provider is called.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { z } from "zod";
+import { FREE_PROVIDERS, PROVIDER_TERMS, keepsDataPrivate } from "../../src/models/free-providers.ts";
+import { TERMS } from "../../src/models/scout.ts";
+import { findModel } from "../../src/models/catalog.ts";
+import { createLedger } from "../../src/models/limits.ts";
+import { FakeProvider, type FakeStep } from "../../src/models/providers/fake.ts";
+import { createRegistry } from "../../src/models/registry.ts";
+import { createRouter } from "../../src/models/router.ts";
+import { createUsageTracker } from "../../src/models/usage.ts";
+import { ModelError } from "../../src/models/errors.ts";
+import { holdPrivate, inTaskScope, taskHoldsPrivate } from "../../src/models/private-data.ts";
+import { createLogger } from "../../src/shared/logger.ts";
+import { compactHistory, SUMMARY_TAG } from "../../src/brain/compact.ts";
+import { businessComposer, recentElsewhere } from "../../src/app.ts";
+import { proposeSkill } from "../../src/brain/reflect.ts";
+import { proposeLesson } from "../../src/brain/postmortem.ts";
+import type { TaskRecord } from "../../src/brain/agent.ts";
+import { startEmailWatch } from "../../src/automations/email-watch.ts";
+import { createSettings } from "../../src/config/settings.ts";
+import { emailTools } from "../../src/email/tools.ts";
+import { contactTools, createContactStore } from "../../src/memory/contacts.ts";
+import { driveTools, googleCalendarTools } from "../../src/tools/builtin/extras.ts";
+import type { CatalogEntry, ChatMessage, ModelRequest, ProviderId } from "../../src/models/types.ts";
+import type { Tool } from "../../src/tools/registry.ts";
+import { testApp } from "./helpers.ts";
+
+// ---- the terms table ----------------------------------------------------------------------------------------------
+
+test("S-02: every provider has terms read from its own page; Gemini's unpaid tier may train, Groq's and Cerebras's may not", () => {
+  const ids: ProviderId[] = ["anthropic", "groq", "custom", ...FREE_PROVIDERS.map((p) => p.id)];
+  for (const id of ids) {
+    const t = PROVIDER_TERMS[id];
+    assert.ok(t, `${id} has no terms row`);
+    assert.match(t.dataUse, /^(no-training|may-train|unknown)$/);
+    if (id !== "custom") {
+      assert.match(t.url, /^https:\/\//, `${id}: the address of its own terms page`);
+      assert.match(t.checked, /^\d{4}-\d{2}-\d{2}$/, `${id}: the date it was read`);
+    }
+  }
+  assert.equal(PROVIDER_TERMS.gemini.dataUse, "may-train");
+  assert.match(PROVIDER_TERMS.gemini.url, /^https:\/\/ai\.google\.dev\/gemini-api\/terms$/);
+  for (const id of ["gemini", "mistral", "openrouter", "llm7"] as const) assert.equal(keepsDataPrivate(id), false, id);
+  for (const id of ["groq", "cerebras", "ovh", "ollama", "anthropic"] as const) assert.equal(keepsDataPrivate(id), true, id);
+  // Unknown counts as may-train.
+  for (const id of ["kilo", "pollinations", "custom", "nvidia", "not-a-provider"]) assert.equal(keepsDataPrivate(id), false, id);
+  // A local Ollama keeps it here; its -cloud models run on ollama.com.
+  assert.equal(keepsDataPrivate("ollama", "qwen3.5:4b"), true);
+  assert.equal(keepsDataPrivate("ollama", "gpt-oss:120b-cloud"), false);
+  assert.equal(keepsDataPrivate("ollama", "qwen3.5:4b-cloud"), false);
+  assert.equal(keepsDataPrivate("ollama", "kimi-k2:1t-cloud"), false);
+  // One table: the scout reads the same rows (its terms notes moved here).
+  assert.equal(TERMS.gemini, PROVIDER_TERMS.gemini);
+  assert.equal(TERMS.nvidia!.verdict, "trial");
+});
+
+// ---- the router ---------------------------------------------------------------------------------------------------
+
+const groqModel = findModel("groq", "openai/gpt-oss-120b")!;
+const geminiModel: CatalogEntry = { ...groqModel, provider: "gemini", id: "gemini-2.5-flash" };
+const mistralModel: CatalogEntry = { ...groqModel, provider: "mistral", id: "mistral-small-latest" };
+const MAIL = "From: dana@example.com | Invoice 4411 is overdue: $5,200";
+const plain = (): ModelRequest => ({ system: "s", messages: [{ role: "user", text: "What is the capital of France?" }], maxTokens: 100, sessionId: "s" });
+const withMail = (): ModelRequest => ({
+  system: "s", maxTokens: 100, sessionId: "s",
+  messages: [
+    { role: "user", text: "What does Dana want?" },
+    { role: "assistant", text: "", toolCalls: [{ id: "c1", name: "email_read", input: { id: "m1" } }] },
+    { role: "tool", toolCallId: "c1", text: MAIL, privateData: true },
+  ],
+});
+
+function setup(scripts: Partial<Record<ProviderId, FakeStep[]>>, o: { candidates?: CatalogEntry[]; privateRouting?: "strict" | "off" } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-private-"));
+  const logger = createLogger({ file: path.join(dir, "log.jsonl"), level: "debug", secrets: [] });
+  const usage = createUsageTracker({ file: path.join(dir, "usage.jsonl"), logger });
+  const fakes = Object.fromEntries((["gemini", "mistral", "groq"] as const).map((id) => [id, new FakeProvider(id, scripts[id] ?? [])])) as Record<"gemini" | "mistral" | "groq", FakeProvider>;
+  const router = createRouter({
+    candidates: o.candidates ?? [geminiModel, groqModel], usage, logger, timeoutMs: 1000, dailyBudgetUsd: 0, ledger: createLedger({}),
+    registry: createRegistry(Object.values(fakes)), maxRateLimitWaitMs: 0, retry: { attempts: 0, delayMs: 0 }, sleep: async () => {},
+    ...(o.privateRouting ? { privateRouting: () => o.privateRouting! } : {}),
+  });
+  return { router, ...fakes };
+}
+const sentText = (p: FakeProvider) => JSON.stringify(p.calls.map((c) => [c.system, c.messages]));
+
+test("S-02: a request that carries a private result never reaches a provider that may train on it; a plain one still does", async () => {
+  const { router, gemini, groq } = setup({ gemini: [{ reply: "Paris." }], groq: [{ reply: "Dana wants the invoice paid." }] });
+  assert.equal((await router.complete(withMail())).provider, "groq");
+  assert.equal(gemini.calls.length, 0);
+  assert.equal((await router.complete(plain())).provider, "gemini"); // Gemini is first in the order and still serves public work
+  assert.equal(sentText(gemini).includes("Invoice 4411"), false);
+  assert.equal(groq.calls.length, 1);
+});
+
+test("S-02: inside a task that has read private data, every model call is private, marked or not", async () => {
+  const { router, gemini } = setup({ groq: [{ reply: "checked" }] });
+  const r = await inTaskScope(false, async () => {
+    holdPrivate();
+    return router.complete(plain()); // e.g. the task's evidence review, which sends excerpts and no marked message
+  });
+  assert.equal(r.provider, "groq");
+  assert.equal(gemini.calls.length, 0);
+});
+
+test("S-02: with only providers that may train left, nothing is sent and the message names them", async () => {
+  const { router, gemini, mistral } = setup({}, { candidates: [geminiModel, mistralModel] });
+  await assert.rejects(router.complete(withMail()), (e: unknown) => {
+    assert.ok(e instanceof ModelError);
+    assert.equal(e.kind, "NO_PROVIDER");
+    assert.match(e.message, /No model that keeps business data private is switched on/);
+    assert.match(e.message, /kept off Gemini and Mistral/);
+    assert.match(e.message, /Groq, Cerebras, Ollama and OVHcloud AI Endpoints keep it private/);
+    assert.match(e.message, /Models page/);
+    return true;
+  });
+  assert.equal(gemini.calls.length + mistral.calls.length, 0);
+});
+
+test("S-02: when the private-safe models all fail, Gemini is still not asked and the failure says why", async () => {
+  const { router, gemini } = setup({ groq: [{ fail: { status: 503 } }] });
+  await assert.rejects(router.complete(withMail()), (e: unknown) => {
+    assert.ok(e instanceof ModelError);
+    assert.equal(e.kind, "ALL_PROVIDERS_FAILED");
+    assert.match(e.message, /kept off Gemini/);
+    return true;
+  });
+  assert.equal(gemini.calls.length, 0);
+});
+
+test("S-02: Michael's setting 'off' lets every model have it", async () => {
+  const { router, gemini } = setup({ gemini: [{ reply: "Dana wants the invoice paid." }] }, { privateRouting: "off" });
+  assert.equal((await router.complete(withMail())).provider, "gemini");
+  assert.equal(gemini.calls.length, 1);
+});
+
+test("S-02: switching the setting back to strict holds the next model of a call already under way", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-private-"));
+  const logger = createLogger({ file: path.join(dir, "log.jsonl"), level: "debug", secrets: [] });
+  let mode: "strict" | "off" = "off";
+  const gemini = new FakeProvider("gemini", [{ reply: "Dana wants the invoice paid." }]);
+  const groqFake = new FakeProvider("groq", [{ fail: { status: 500 } }]);
+  // Groq is tried first (the list was made while the setting was off); Michael switches it back while it runs.
+  const groq = { id: "groq" as const, complete: (req: Parameters<FakeProvider["complete"]>[0]) => { mode = "strict"; return groqFake.complete(req); } };
+  const router = createRouter({
+    candidates: [groqModel, geminiModel], usage: createUsageTracker({ file: path.join(dir, "usage.jsonl"), logger }), logger,
+    timeoutMs: 1000, dailyBudgetUsd: 0, ledger: createLedger({}), registry: createRegistry([gemini, groq]),
+    maxRateLimitWaitMs: 0, retry: { attempts: 0, delayMs: 0 }, sleep: async () => {}, privateRouting: () => mode,
+  });
+  await assert.rejects(router.complete(withMail()), (e: unknown) => e instanceof ModelError);
+  assert.equal(groqFake.calls.length, 1);
+  assert.equal(gemini.calls.length, 0, "the mail reached Gemini after the setting was strict again");
+});
+
+test("S-02: the rotation says which models may be sent business data", () => {
+  const { router } = setup({});
+  assert.deepEqual(router.models().map((m) => [m.provider, m.keepsPrivate]), [["gemini", false], ["groq", true]]);
+});
+
+test("S-02: a nested task (a sub-agent) shares its parent's scope; tasks one after another do not", async () => {
+  await inTaskScope(false, async () => {
+    await inTaskScope(false, async () => holdPrivate()); // the sub-agent read mail
+    assert.equal(taskHoldsPrivate(), true); // its parent sends what it was told on to a model next
+  });
+  await inTaskScope(false, async () => assert.equal(taskHoldsPrivate(), false)); // the next task starts clean
+  assert.equal(taskHoldsPrivate(), false); // outside any task
+});
+
+// ---- compaction, other conversations, settings ----------------------------------------------------------------------
+
+function recordingRouter() {
+  const seen: ModelRequest[] = [];
+  const router = {
+    complete: async (req: ModelRequest) => {
+      seen.push(req);
+      return { text: "A summary.", stopReason: "end" as const, model: "fake", provider: "groq", tokens: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 }, costUsd: 0, latencyMs: 0, attempts: [] };
+    },
+  };
+  return { router: router as never, seen };
+}
+const turns = (privateData: boolean): ChatMessage[] => [
+  { role: "user", text: "What does Dana want?" },
+  { role: "assistant", text: "", toolCalls: [{ id: "c1", name: "email_read", input: {} }] },
+  { role: "tool", toolCallId: "c1", text: MAIL, ...(privateData ? { privateData: true } : {}) },
+  { role: "assistant", text: "She wants invoice 4411 paid." },
+  { role: "user", text: "Second." }, { role: "assistant", text: "A." },
+  { role: "user", text: "Third." }, { role: "assistant", text: "B." },
+];
+
+test("S-02: compaction writes a private part's summary on a private model, and the summary keeps the mark", async () => {
+  const { router, seen } = recordingRouter();
+  const first = (await compactHistory({ router, sessionId: "s" }, turns(true)))!;
+  assert.equal(seen[0]!.privateData, true);
+  const summary = first.find((m) => m.text.startsWith(SUMMARY_TAG))!;
+  assert.equal(summary.privateData, true);
+  // Compacted again with nothing new that is private: the old summary still carries it on.
+  const later: ChatMessage[] = [...first, { role: "user", text: "Fourth." }, { role: "assistant", text: "C." }, { role: "user", text: "Fifth." }, { role: "assistant", text: "D." }];
+  const again = (await compactHistory({ router, sessionId: "s" }, later))!;
+  assert.equal(seen[1]!.privateData, true);
+  assert.equal(again.find((m) => m.text.startsWith(SUMMARY_TAG))!.privateData, true);
+});
+
+test("S-02: nothing private was read, nothing is marked", async () => {
+  const { router, seen } = recordingRouter();
+  const out = (await compactHistory({ router, sessionId: "s" }, turns(false)))!;
+  assert.equal(seen[0]!.privateData, undefined);
+  assert.equal(out.find((m) => m.text.startsWith(SUMMARY_TAG))!.privateData, undefined);
+});
+
+test("S-02: a conversation that holds private data is not quoted into another one", () => {
+  const now = Date.now();
+  const stamp = new Date(now - 60_000).toISOString();
+  const store = {
+    list: () => [{ id: "mail", updatedAt: stamp }, { id: "trip", updatedAt: stamp }],
+    load: (id: string) => ({ messages: id === "mail" ? turns(true).slice(0, 4) : [{ role: "user", text: "Plan a trip to Lisbon." }, { role: "assistant", text: "Lisbon in May is mild." }] }),
+  };
+  const block = recentElsewhere(store, "current", now);
+  assert.match(block, /Lisbon/);
+  assert.doesNotMatch(block, /4411|Dana/);
+});
+
+test("S-02: the setting takes strict or off, and nothing else", () => {
+  const settings = createSettings(path.join(fs.mkdtempSync(path.join(os.tmpdir(), "impex-settings-")), "settings.json"));
+  assert.equal(settings.get().privateRouting, undefined); // unset is strict
+  assert.equal(settings.set({ privateRouting: "off" }).privateRouting, "off");
+  assert.throws(() => settings.set({ privateRouting: "loose" }));
+  assert.equal(settings.set({ privateRouting: null }).privateRouting, undefined);
+});
+
+// ---- the tools that read private data -------------------------------------------------------------------------------
+
+test("S-02: mail, contacts, calendar, Drive and Business OS results are marked private; the web is not", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-private-tools-"));
+  const marked = (tools: Tool<any>[], names: string[]) => { // eslint-disable-line @typescript-eslint/no-explicit-any
+    for (const n of names) assert.equal(tools.find((t) => t.name === n)?.privateOutput, true, n);
+  };
+  marked(emailTools({} as never), ["email_search", "email_read", "email_draft", "email_send"]);
+  marked(contactTools(createContactStore(path.join(dir, "contacts.json"))), ["contact_find", "contact_save", "contact_note", "contact_link", "contact_forget"]);
+  marked(googleCalendarTools(async () => "t"), ["google_calendar_events"]);
+  marked(driveTools(async () => "t"), ["drive_search", "drive_read"]);
+  const { app } = testApp({});
+  try {
+    for (const n of ["business_overview", "business_report", "business_customers"]) assert.equal(app.tools.get(n)?.privateOutput, true, n);
+    for (const n of ["web_search", "fetch_url"]) assert.notEqual(app.tools.get(n)?.privateOutput, true, n);
+  } finally {
+    app.close();
+  }
+});
+
+// ---- the whole app: a task that reads a mailbox --------------------------------------------------------------------
+
+const mailbox: Tool<Record<string, never>> = {
+  name: "mailbox_read", description: "Read Michael's newest email.", risk: "read_only", untrustedOutput: true, privateOutput: true,
+  input: z.object({}).strict(), run: async () => MAIL,
+};
+const call = (id: string, name: string): FakeStep => ({ reply: "", stopReason: "tool_use", toolCalls: [{ id, name, input: {} }] });
+
+test("S-02: a task that read the mailbox never sends it to Gemini, the next request in that conversation neither, and after a restart neither", async () => {
+  const { app, gemini, groq, dataDir } = testApp(
+    { gemini: [call("g1", "mailbox_read")], groq: [{ reply: "Dana wants invoice 4411 paid." }, { reply: "You could offer her a payment plan." }] },
+    {}, { extraTools: [mailbox] },
+  );
+  const session = app.orchestrator.createSession();
+  try {
+    const first = await app.orchestrator.handle(session, "What does my newest email want?");
+    assert.match(first.text, /4411/);
+    // Gemini was asked first, before anything private was read; never after.
+    assert.equal(gemini.calls.length, 1);
+    assert.equal(sentText(gemini).includes("Invoice 4411"), false);
+    assert.equal(session.messages.find((m) => m.role === "tool")?.privateData, true);
+    const record = fs.readFileSync(path.join(dataDir, "tasks.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { private?: boolean }).at(-1)!;
+    assert.equal(record.private, true);
+    // A follow-up reads nothing new, but its request carries the conversation: still private.
+    await app.orchestrator.handle(session, "What should I tell her?");
+    assert.equal(gemini.calls.length, 1);
+    assert.equal(groq.calls.length, 2);
+  } finally {
+    app.close();
+  }
+  // A restart: the saved conversation keeps the mark.
+  const again = testApp({ gemini: [{ reply: "should not be asked" }], groq: [{ reply: "Send the reminder today." }] }, { IMPEX_DATA_DIR: dataDir });
+  try {
+    const saved = again.app.sessions.load(session.id)!;
+    assert.equal(saved.messages.some((m) => m.privateData === true), true);
+    await again.app.orchestrator.handle(saved, "And when?");
+    assert.equal(again.gemini.calls.length, 0);
+    assert.equal(again.groq.calls.length, 1);
+  } finally {
+    again.app.close();
+  }
+});
+
+test("S-02: a public task in a fresh conversation still goes to Gemini", async () => {
+  const { app, gemini, groq } = testApp({ gemini: [{ reply: "Paris." }] }, {}, { extraTools: [mailbox] });
+  try {
+    const r = await app.orchestrator.handle(app.orchestrator.createSession(), "What is the capital of France?");
+    assert.match(r.text, /Paris/);
+    assert.equal(gemini.calls.length, 1);
+    assert.equal(groq.calls.length, 0);
+  } finally {
+    app.close();
+  }
+});
+
+test("S-02: with the setting off, the mailbox task may use Gemini", async () => {
+  const { app, gemini } = testApp({ gemini: [call("g1", "mailbox_read"), { reply: "Dana wants invoice 4411 paid." }] }, {}, { extraTools: [mailbox] });
+  try {
+    app.settings.set({ privateRouting: "off" });
+    await app.orchestrator.handle(app.orchestrator.createSession(), "What does my newest email want?");
+    assert.equal(gemini.calls.length, 2);
+  } finally {
+    app.close();
+  }
+});
+
+test("S-02: a private tool's error is private too (it can name the person or invoice it did not find)", async () => {
+  const failing: Tool<Record<string, never>> = { ...mailbox, run: async () => { throw new Error("No contact named Dana Ruiz (invoice 4411)."); } };
+  const { app, gemini, groq } = testApp({ gemini: [call("g1", "mailbox_read")], groq: [{ reply: "I could not find Dana." }] }, {}, { extraTools: [failing] });
+  try {
+    const session = app.orchestrator.createSession();
+    await app.orchestrator.handle(session, "What does my newest email want?");
+    const result = session.messages.find((m) => m.role === "tool")!;
+    assert.equal(result.isError, true);
+    assert.equal(result.privateData, true);
+    assert.equal(sentText(gemini).includes("Dana Ruiz"), false);
+    assert.equal(groq.calls.length, 1);
+  } finally {
+    app.close();
+  }
+});
+
+test("S-02: the important-email watch judges his mail on a private model only", async () => {
+  const { router, gemini, groq } = setup({ groq: [{ reply: JSON.stringify({ items: [{ id: "m1", important: true, title: "Invoice", teaser: "Dana asks about 4411" }] }) }] });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: string | URL) => {
+    if (!/\/messages\/m1\?format/.test(String(url))) return Response.json({ messages: [{ id: "m1" }] });
+    return Response.json({ snippet: MAIL, payload: { headers: [{ name: "From", value: "Dana Ruiz <dana@example.com>" }, { name: "Subject", value: "Invoice 4411" }, { name: "Date", value: "d" }] } });
+  }) as typeof fetch;
+  const told: string[] = [];
+  const app = { gmail: { token: async () => "t" }, config: { email: {} }, logger: { warn: () => {}, info: () => {} }, router, notifier: { notify: async (t: string) => { told.push(t); } } };
+  try {
+    const stop = startEmailWatch(app as never, { seen: { old: new Date().toISOString() } }, () => {});
+    for (let i = 0; i < 50 && told.length === 0; i++) await new Promise((r) => setTimeout(r, 10));
+    stop();
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  assert.deepEqual(told, ["Dana asks about 4411"]);
+  assert.equal(gemini.calls.length, 0);
+  assert.equal(groq.calls.length, 1);
+});
+
+test("S-02: a Business OS support reply is written on a private model only", async () => {
+  const { router, gemini, groq } = setup({ groq: [{ reply: "Hi Dana, your order ships Monday." }] });
+  const reply = await businessComposer(router)({ system: "You answer for the shop.", user: "Customer Dana Ruiz (order 4411): when does it ship?" });
+  assert.match(reply, /ships Monday/);
+  assert.equal(gemini.calls.length, 0);
+  assert.equal(groq.calls.length, 1);
+});
+
+test("S-02: mail read only by a sub-agent marks the parent's result too, so the conversation stays private after a restart", async () => {
+  const delegate: FakeStep = { reply: "", stopReason: "tool_use", toolCalls: [{ id: "d1", name: "delegate", input: { task: "Read Michael's newest email and report what it asks for." } }] };
+  const { app, gemini, groq, dataDir } = testApp(
+    { gemini: [delegate, call("s1", "mailbox_read")], groq: [{ reply: "The email asks to pay invoice 4411." }, { reply: "Dana wants invoice 4411 paid." }] },
+    {}, { extraTools: [mailbox] },
+  );
+  const session = app.orchestrator.createSession();
+  try {
+    const r = await app.orchestrator.handle(session, "Have a sub-agent find out what my newest email wants.");
+    assert.match(r.text, /4411/);
+    assert.equal(gemini.calls.length, 2, "the parent's first turn and the sub-agent's first turn, both before any mail was read");
+    assert.equal(sentText(gemini).includes("4411"), false);
+    const report = session.messages.find((m) => m.role === "tool" && m.toolCallId === "d1");
+    assert.match(report?.text ?? "", /4411/);
+    assert.equal(report?.privateData, true, "the sub-agent's report carries the mail: it is private");
+  } finally {
+    app.close();
+  }
+  const again = testApp({ gemini: [{ reply: "should not be asked" }], groq: [{ reply: "Pay it this week." }] }, { IMPEX_DATA_DIR: dataDir });
+  try {
+    await again.app.orchestrator.handle(again.app.sessions.load(session.id)!, "When should I pay it?");
+    assert.equal(again.gemini.calls.length, 0);
+    assert.equal(again.groq.calls.length, 1);
+  } finally {
+    again.app.close();
+  }
+});
+
+test("S-02: the skill and lesson reviews of a task that held private data are written on a private model only", async () => {
+  const record = {
+    id: "t1", sessionId: "s", objective: "What does my newest email want? (Dana, invoice 4411)", status: "failed", private: true,
+    steps: [{ tool: "email_read", input: { id: "m1" }, ok: false, output: "Invoice 4411 from Dana Ruiz", latencyMs: 1 }],
+  } as unknown as TaskRecord;
+  const { router, gemini, groq } = setup({ groq: [{ reply: JSON.stringify({ skill: null }) }, { reply: JSON.stringify({ lesson: null }) }] });
+  await proposeSkill({ router }, record, []);
+  await proposeLesson({ router, trusted: () => true }, record, []);
+  assert.equal(gemini.calls.length, 0);
+  assert.equal(groq.calls.length, 2);
+  // The same reviews of a task that held nothing private keep the usual order (Gemini first).
+  const plainRun = setup({ gemini: [{ reply: JSON.stringify({ skill: null }) }] });
+  await proposeSkill({ router: plainRun.router }, { ...record, private: undefined } as TaskRecord, []);
+  assert.equal(plainRun.gemini.calls.length, 1);
+});

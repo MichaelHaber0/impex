@@ -758,6 +758,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         try {
           const settings = app.settings.set(patch);
           if ("autonomy" in patch) app.logger.warn("autonomy_changed", { level: app.autonomy() });
+          if ("privateRouting" in patch) app.logger.warn("private_routing_changed", { mode: settings.privateRouting ?? "strict" });
           return send(res, 200, { settings, autonomy: app.autonomy() });
         } catch (e) {
           return send(res, 400, { error: e instanceof Error ? e.message : String(e) });
@@ -785,7 +786,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       }
       // The models IMPEX thinks with (ADR-0028): the rotation with what was learned about each, and adding a free provider's key.
       if (route === "/v1/models" && get) {
-        return send(res, 200, { models: app.models(), providers: app.modelProviders(), openModels: app.openModels(), maxWaitMin: Math.round(app.config.maxWaitMs / 60_000), switchAt: Math.round(app.config.switchAt * 100), keyless: app.config.keyless });
+        return send(res, 200, { models: app.models(), providers: app.modelProviders(), openModels: app.openModels(), maxWaitMin: Math.round(app.config.maxWaitMs / 60_000), switchAt: Math.round(app.config.switchAt * 100), keyless: app.config.keyless, privateRouting: app.settings.get().privateRouting ?? "strict" });
       }
       // What works, what is missing and how sure we are (ADR-0103). POST runs the live checks first (one small call per key).
       if (route === "/v1/status" && (get || post)) {
