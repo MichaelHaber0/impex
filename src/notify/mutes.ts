@@ -4,11 +4,10 @@
 // before any model sees it, and by the checked tools below), synced between the PC and the server like his rules. A
 // muted mail is dropped before the model is asked about it, so a mute also costs nothing. Nothing is deleted or
 // changed in the mailbox, and a reminder he set himself is never muted.
-import fs from "node:fs";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
-import { renameRetry } from "../shared/fs-retry.ts";
+import { jsonFile, objectOf } from "../shared/json-store.ts";
 import { currentTaskOrigin } from "../brain/initiative.ts";
 import type { Tool } from "../tools/registry.ts";
 
@@ -74,27 +73,27 @@ export function senderMatches(term: string, from: string): boolean {
   return isName(words.join("")) || (words.some(isName) && words.every((w) => isName(w) || suffix.includes(w)));
 }
 
-export function createMuteStore(o: { dataDir: string; now?: () => number; env?: string }): MuteStore {
+export function createMuteStore(o: { dataDir: string; now?: () => number; env?: string; warn?: (detail: string) => void }): MuteStore {
   const file = path.join(o.dataDir, "alert-mutes.json");
   const now = () => new Date((o.now ?? Date.now)()).toISOString();
-  // Read each time: the memory sync writes this file under a running IMPEX, and it is a few lines.
-  const load = (): Mute[] => {
-    try {
-      const list = (JSON.parse(fs.readFileSync(file, "utf8")) as { mutes?: unknown }).mutes;
-      return Array.isArray(list) ? list.filter((m): m is Mute => Boolean(m) && typeof (m as Mute).id === "string" && typeof (m as Mute).term === "string") : [];
-    } catch {
-      return [];
-    }
-  };
-  const save = (mutes: Mute[]) => {
-    fs.mkdirSync(o.dataDir, { recursive: true });
-    const tmp = `${file}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ mutes }, null, 2), "utf8");
-    renameRetry(tmp, file);
-  };
+  // Read each time: the memory sync writes this file under a running IMPEX, and it is a few lines. A damaged file is
+  // kept aside and the last good copy restored (S-09, src/shared/json-store.ts).
+  const disk = jsonFile<{ mutes: Mute[] }>(file, {
+    holds: "mutes", indent: 2, ...(o.now ? { now: o.now } : {}), ...(o.warn ? { warn: o.warn } : {}),
+    parse: (data) => {
+      const list = objectOf(data).mutes;
+      return { mutes: Array.isArray(list) ? list.filter((m): m is Mute => Boolean(m) && typeof (m as Mute).id === "string" && typeof (m as Mute).term === "string") : [] };
+    },
+    empty: () => ({ mutes: [] }),
+  });
+  /** For a change: a file that cannot be read this time throws, so a save never erases the mutes it could not see. */
+  const load = (): Mute[] => disk.read().mutes;
+  const save = (mutes: Mute[]) => disk.write({ mutes });
   const fixed: Mute[] = (o.env ?? "").split(",").map(normalTerm).filter(Boolean)
     .map((term) => ({ id: `env:${term}`, n: 0, term, said: "IMPEX_ALERT_MUTE", status: "active", createdAt: "", updatedAt: "" }));
-  const active = () => [...load().filter((m) => m.status === "active"), ...fixed];
+  // For an alert: one that cannot be read this time mutes nothing, so Michael is told (as before).
+  const readable = (): Mute[] => { try { return load(); } catch { return []; } };
+  const active = () => [...readable().filter((m) => m.status === "active"), ...fixed];
   return {
     active,
     add(raw, said) {

@@ -2,7 +2,7 @@
 // notify_michael) is kept here, so the chat window can show it whether or not a phone channel is set up.
 // Stored in data/inbox.json; ids only ever grow, so a window asks for "everything after the last one I showed".
 import fs from "node:fs";
-import { renameRetry } from "../shared/fs-retry.ts";
+import { jsonFile, objectOf } from "../shared/json-store.ts";
 import path from "node:path";
 
 export type InboxKind = "message" | "result" | "alert";
@@ -31,22 +31,20 @@ export interface Inbox {
 const KEEP = 200;
 const MAX_TEXT = 20_000;
 
-export function createInbox(file: string, now: () => number = Date.now): Inbox {
+export function createInbox(file: string, now: () => number = Date.now, warn?: (detail: string) => void): Inbox {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  let items: InboxItem[] = [];
-  let last = 0;
-  try {
-    const data = JSON.parse(fs.readFileSync(file, "utf8")) as { last?: number; items?: InboxItem[] };
-    if (Array.isArray(data.items)) items = data.items.filter((i) => i && typeof i.id === "number" && typeof i.text === "string");
-    last = Math.max(Number(data.last) || 0, ...items.map((i) => i.id));
-  } catch {
-    // missing or unreadable: start empty
-  }
-  const persist = () => {
-    const tmp = `${file}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ last, items }), "utf8");
-    renameRetry(tmp, file);
-  };
+  // Missing: start empty. Damaged: kept aside and the last good copy restored (S-09, src/shared/json-store.ts).
+  const disk = jsonFile<{ last: number; items: InboxItem[] }>(file, {
+    holds: "messages", now, ...(warn ? { warn } : {}),
+    parse: (raw) => {
+      const data = objectOf(raw);
+      const items = Array.isArray(data.items) ? (data.items as InboxItem[]).filter((i) => i && typeof i.id === "number" && typeof i.text === "string") : [];
+      return { items, last: Math.max(Number(data.last) || 0, ...items.map((i) => i.id)) };
+    },
+    empty: () => ({ last: 0, items: [] }),
+  });
+  let { items, last } = disk.read();
+  const persist = () => disk.write({ last, items });
   return {
     add({ kind, text, title, session, reminder }) {
       const item: InboxItem = {

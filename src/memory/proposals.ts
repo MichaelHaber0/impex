@@ -2,6 +2,7 @@
 // Nothing here reaches the prompt. Stored in data/skill-proposals.json.
 import fs from "node:fs";
 import path from "node:path";
+import { jsonFile, objectOf } from "../shared/json-store.ts";
 import type { SkillDraft } from "../brain/reflect.ts";
 
 export interface Proposal extends SkillDraft {
@@ -22,16 +23,20 @@ export interface ProposalStore {
 
 const MAX = 20;
 
-export function createProposalStore(file: string, now: () => number = Date.now): ProposalStore {
+export function createProposalStore(file: string, now: () => number = Date.now, warn?: (detail: string) => void): ProposalStore {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  let items: Proposal[] = [];
-  try {
-    const data = JSON.parse(fs.readFileSync(file, "utf8")) as { proposals?: Proposal[] };
-    if (Array.isArray(data.proposals)) items = data.proposals;
-  } catch {
-    // missing or unreadable: proposals are disposable, start empty
-  }
-  const persist = () => fs.writeFileSync(file, JSON.stringify({ version: 1, proposals: items }, null, 2), "utf8");
+  // Written whole and renamed into place (it was written in place: a kill mid-write cut it in half); a damaged file is
+  // kept aside and the last good copy restored (S-09, src/shared/json-store.ts).
+  const disk = jsonFile<{ version?: number; proposals: Proposal[] }>(file, {
+    holds: "skill proposals", indent: 2, now, ...(warn ? { warn } : {}),
+    parse: (data) => {
+      const d = objectOf(data);
+      return { proposals: Array.isArray(d.proposals) ? (d.proposals as Proposal[]) : [] };
+    },
+    empty: () => ({ proposals: [] }),
+  });
+  let items: Proposal[] = disk.read().proposals;
+  const persist = () => disk.write({ version: 1, proposals: items });
   let n = 0;
   return {
     list: () => [...items],

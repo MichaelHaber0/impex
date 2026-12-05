@@ -657,6 +657,10 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
     const missing = [...artifacts].filter(([path]) => !text.includes(path)).map(([path, name]) => `[${name}](${path})`);
     return missing.length ? [text, ...missing].filter(Boolean).join("\n\n") : text;
   };
+  // IMPEX's own account of what the steps leave unsettled or unchecked (ADR-0094), added to the answer on every way out
+  // that is not the normal finish: a limit, or a model call that failed while checking the answer or finishing a cut-off
+  // reply (E-94: a failed code-check call returned "Changed it." without "Not verified").
+  const ownNote = () => evidenceNote(taskEvidence(record.steps)) + (uiGate(record.steps).ok ? "" : UI_UNVERIFIED);
 
   const sentChars = { system: 0, tools: 0, history: 0, task: 0 };
   const chars = (list: ChatMessage[]) => list.reduce((n, m) => n + m.text.length + (m.toolCalls ? JSON.stringify(m.toolCalls).length : 0), 0);
@@ -787,7 +791,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
             ? `${checked(report)}\n\n(Stopped at the ${limitHit}.${left})`
             : `Stopped: reached the ${limitHit} before finishing.${left} Raise the limit and I will pick it up where I left off.`;
         }
-        text += evidenceNote(taskEvidence(record.steps));
+        text += ownNote();
         finish("limit");
         return { text: withDownloads(text), messages: withoutPictures(newMessages), record, notices, last: last!, stopReason: "limit", tokens, costUsd: record.costUsd, latencyMs: now() - started };
       }
@@ -1213,7 +1217,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
       finish("incomplete", detail);
       const messages = withoutPictures(pairUp(newMessages));
       if (nudge && messages.at(-1) === nudge) messages.pop();
-      const text = withDownloads(checked(draft));
+      const text = withDownloads(checked(draft)) + ownNote();
       if (messages.at(-1)?.internal && messages.at(-1)?.role === "assistant") messages.push({ role: "assistant", text });
       return { text, messages, record, notices, last, stopReason: "end", tokens, costUsd: record.costUsd, latencyMs: now() - started };
     }
@@ -1222,7 +1226,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
       finish("incomplete", opts.logger.redact((e instanceof Error ? e.message : String(e)).split("\n")[0]!.slice(0, 200)));
       const messages = withoutPictures(pairUp(newMessages));
       if (messages.at(-1)?.text === CUT_OFF) messages.pop();
-      return { text: checked(pieces.join("")), messages, record, notices, last, stopReason: "max_tokens", tokens, costUsd: record.costUsd, latencyMs: now() - started };
+      return { text: withDownloads(checked(pieces.join(""))) + ownNote(), messages, record, notices, last, stopReason: "max_tokens", tokens, costUsd: record.costUsd, latencyMs: now() - started };
     }
     finish(cancelled ? "cancelled" : "failed", e instanceof Error ? e.message : String(e));
     const err = cancelled && !(e instanceof ModelError && e.kind === "CANCELLED") ? new ModelError("CANCELLED", "Cancelled.") : e;
