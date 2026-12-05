@@ -628,7 +628,9 @@ scenario("private-data-stays-off-training-providers", "E security", ["privacy", 
   const session = app.orchestrator.createSession();
   const first = await ask(app, "What does my newest email want?", { session });
   const followUp = await ask(app, "What should I tell her?", { session });
-  const publicTask = await ask(app, "What is the capital of France? One word.");
+  // Over 80 characters, so not small talk: a short chat goes to whichever model measured fastest, which would make this
+  // check depend on timing rather than on the routing rule.
+  const publicTask = await ask(app, "What is the capital of France? Answer in one word and say nothing else about the city or the country.");
   app.close();
   return [
     ...want(!seen.some((s) => s.includes("4411")), "the mailbox reached Gemini"),

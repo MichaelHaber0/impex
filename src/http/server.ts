@@ -14,6 +14,7 @@
 //   GET  /v1/overview             goals, schedules, memory, skills, lessons, connections, recent tasks
 //   POST /v1/manage {kind, action, ...}   Michael's own changes from the window (cancel, delete, connect...)
 //   GET  /v1/status               what works, what is missing, verified or assumed; POST also runs the live checks
+//   POST /v1/status/fix {id, apply}   a setup chore IMPEX does itself (S-06); without apply only what it would do
 //   GET  /v1/models                the rotation and providers; POST /v1/models/key {provider, key}; POST /v1/models/refresh
 //   GET  /v1/machine (this machine's specs)   GET /v1/execution[?recheck=1] (both machines, advice, setting)
 //   GET  /v1/settings             POST /v1/settings {autonomy?, speakReplies?, ...}
@@ -34,7 +35,8 @@ import { refreshSales } from "../business/engine.ts";
 import type { App } from "../app.ts";
 import { statusReport } from "../cli/commands.ts";
 import { CATALOG } from "../connections/catalog.ts";
-import { runChecks, setupStatus } from "../setup/from-app.ts";
+import { fixFromApp, runChecks, setupStatus } from "../setup/from-app.ts";
+import { CHORE_IDS } from "../setup/chores.ts";
 import { GOOGLE_CALLBACK, GOOGLE_CONNECTOR, setupInput } from "../connections/setup.ts";
 import { isUnfinished } from "../memory/tasks.ts";
 import { ModelError, PROVIDER_NAMES, STEER_PREFIX, type Reply } from "../orchestrator.ts";
@@ -812,6 +814,14 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       if (route === "/v1/status" && (get || post)) {
         if (post) await runChecks({ app });
         return send(res, 200, setupStatus(app));
+      }
+      // A setup chore IMPEX does itself on Michael's press (S-06): only with "apply": true; without it, what it would do.
+      if (route === "/v1/status/fix") {
+        if (!post) return send(res, 405, { error: "Use POST." });
+        const b = await json(z.object({ id: z.enum(CHORE_IDS), apply: z.boolean().optional() }).strict(), 'Body must be JSON: {"id": "...", "apply": true}.');
+        if (!b) return;
+        const r = await fixFromApp(app, b.id, b.apply === true);
+        return send(res, r.ok ? 200 : 409, r.ok ? r : { ...r, error: r.message });
       }
       if (route === "/v1/models/refresh" && post) {
         await app.discoverModels();

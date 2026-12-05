@@ -8,7 +8,7 @@ This record covers the Windows checkout at baseline `50e51a9` and its existing w
 - Baseline already included typed tools, deterministic calculator and clock checks, source receipts, plan status, authenticated artifact delivery, isolated public accounts, a durable engineering queue and a billing broker. These features appeared in the existing working tree. Their coverage below is limited to the behavior exercised.
 - Repaired and regression-tested unsupported source claims, memory deletion merge, tainted approval and learning behavior, and download MIME metadata.
 - Final suite passed 900 tests with two skips and zero failures. The browser route and page-button smoke test passed. The local Node and JavaScript checks passed.
-- Installed 114 upstream runtime packages, including Hermes Agent, in the ignored local workspace. The local smoke test returned `23` to a simple arithmetic prompt in 51.1 seconds with exit code 0. The [Hermes setup record](../hermes-agent.md) specifies the reviewed revision, its bounded local command and its execution scope.
+- Installed 114 upstream runtime packages, including Hermes Agent, in the ignored local workspace. The local smoke test returned `23` to a simple arithmetic prompt in 51.1 seconds with exit code 0. The Hermes setup record (`docs/hermes-agent.md`, removed with the `hermes` command on 2026-12-04) specifies the reviewed revision, its bounded local command and its execution scope.
 
 ## Changes and root causes
 
