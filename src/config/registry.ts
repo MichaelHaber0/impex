@@ -91,7 +91,8 @@ const brokerKeys: Setting[] = [{ keyEnv: "GROQ_API_KEY", name: "Groq" }, ...FREE
   }));
 
 const WHATSAPP_RETIRED = "The WhatsApp integration was retired; start-up says the old value is ignored and logs still hide it.";
-const SALES_RETIRING = "outreach engine; off, and due to be retired by S-04 (one business system, the Business OS)";
+const SALES_RETIRED = "Retired with the two older Saunders outreach engines (ADR-0108); a set IMPEX_SALES* line that is not off gives one start-up note naming it.";
+const SALES_KEY_RETIRED = "Read only by the two older Saunders outreach engines, retired by ADR-0108; the Business OS uses each business's own connected key.";
 
 export const SETTINGS: readonly Setting[] = Object.freeze([
   // ---- Models and keys
@@ -227,15 +228,15 @@ export const SETTINGS: readonly Setting[] = Object.freeze([
 
   // ---- Business
   { name: "IMPEX_BUSINESS_OS", section: "business", where: "any", type: "switch", values: ON_OFF, default: "off", about: "on: run the businesses activated on /business (ADR-0091); set it on one computer only." },
-  { name: "IMPEX_SALES", section: "business", where: "server", type: "switch", values: ON_OFF, default: "off", about: `The first ${SALES_RETIRING}.` },
-  { name: "IMPEX_SALES_OPERATIONS", section: "business", where: "server", type: "switch", values: ON_OFF, default: "off", about: `The second ${SALES_RETIRING}; while either is on, the Business OS waits.` },
-  { name: "IMPEX_SALES_DAILY_CAP", section: "business", where: "server", type: "number", values: "an integer up to 50", default: "25", about: "The most emails a day either old outreach engine sends." },
-  { name: "IMPEX_SALES_ADDRESS", section: "business", where: "server", type: "text", values: "an address", secret: true, about: "The old outreach engines' sender address, when it is not saved on their setup page." },
-  { name: "IMPEX_SALES_GMAIL_REFRESH_TOKEN", section: "business", where: "server", type: "text", values: "a refresh token", secret: true, about: "The old outreach engines' Gmail sign-in, when it is not in the vault." },
-  { name: "IMPEX_SALES_CONSENT_TOKEN", section: "business", where: "server", type: "text", values: "a token", secret: true, about: "The old outreach engines' consent service token, when it is not in the vault." },
-  { name: "IMPEX_SALES_ORDERING_TOKEN", section: "business", where: "server", type: "text", values: "a token", secret: true, about: "The old outreach engines' ordering service token, when it is not in the vault." },
-  { name: "BREVO_API_KEY", section: "business", where: "server", type: "text", values: "an API key", secret: true, about: "Brevo key for the old outreach engines, when it is not saved on their setup page." },
-  { name: "BRAVE_SEARCH_API_KEY", section: "business", where: "server", type: "text", values: "an API key", secret: true, about: "Brave Search key for the old outreach engines' lead discovery, when it is not in the vault." },
+  { name: "IMPEX_SALES", section: "business", where: "server", type: "switch", values: ON_OFF, default: "off", about: "The first old Saunders outreach engine.", retired: SALES_RETIRED },
+  { name: "IMPEX_SALES_OPERATIONS", section: "business", where: "server", type: "switch", values: ON_OFF, default: "off", about: "The second old Saunders outreach engine.", retired: SALES_RETIRED },
+  { name: "IMPEX_SALES_DAILY_CAP", section: "business", where: "server", type: "number", values: "an integer up to 50", default: "25", about: "The most emails a day either old outreach engine sends.", retired: SALES_RETIRED },
+  { name: "IMPEX_SALES_ADDRESS", section: "business", where: "server", type: "text", values: "an address", secret: true, about: "The old outreach engines' sender address, when it is not saved on their setup page.", retired: SALES_RETIRED },
+  { name: "IMPEX_SALES_GMAIL_REFRESH_TOKEN", section: "business", where: "server", type: "text", values: "a refresh token", secret: true, about: "The old outreach engines' Gmail sign-in, when it is not in the vault.", retired: SALES_RETIRED },
+  { name: "IMPEX_SALES_CONSENT_TOKEN", section: "business", where: "server", type: "text", values: "a token", secret: true, about: "The old outreach engines' consent service token, when it is not in the vault.", retired: SALES_RETIRED },
+  { name: "IMPEX_SALES_ORDERING_TOKEN", section: "business", where: "server", type: "text", values: "a token", secret: true, about: "The old outreach engines' ordering service token, when it is not in the vault.", retired: SALES_RETIRED },
+  { name: "BREVO_API_KEY", section: "business", where: "server", type: "text", values: "an API key", secret: true, about: "Brevo key for the old outreach engines, when it is not saved on their setup page.", retired: SALES_KEY_RETIRED },
+  { name: "BRAVE_SEARCH_API_KEY", section: "business", where: "server", type: "text", values: "an API key", secret: true, about: "Brave Search key for the old outreach engines' lead discovery, when it is not in the vault.", retired: SALES_KEY_RETIRED },
 
   // ---- Server network fence (set in deploy/*.service)
   { name: "IMPEX_EGRESS_ALLOW", section: "fence", where: "unit", type: "list", values: "comma-separated hosts", about: "Hosts the server's egress proxy always lets through (model providers, Telegram, Gmail)." },

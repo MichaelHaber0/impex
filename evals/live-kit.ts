@@ -159,7 +159,7 @@ export async function rig(o: RigOptions = {}): Promise<App> {
   const keys = o.adapters ? {} : Object.fromEntries(Object.entries(process.env).filter(([k, v]) => v && /^(GROQ|GEMINI|CEREBRAS|MISTRAL|OPENROUTER|LLM7)_API_KEY$/.test(k))) as Record<string, string>;
   const config = loadConfig({
     ...keys, IMPEX_DATA_DIR: dataDir, IMPEX_MCP_CONFIG: path.join(dataDir, "none.json"), IMPEX_AUTONOMY: o.autonomy ?? "full",
-    IMPEX_SELF_IMPROVE: o.selfImprove === false ? "off" : "on", IMPEX_BUSINESS_OS: "off", IMPEX_SALES: "off", IMPEX_MODEL_SCOUT: "off",
+    IMPEX_SELF_IMPROVE: o.selfImprove === false ? "off" : "on", IMPEX_BUSINESS_OS: "off", IMPEX_MODEL_SCOUT: "off",
     IMPEX_PC_CONTROL: o.host ? "on" : "off", ...o.env,
   });
   const app = createApp(config, { extraTools: o.tools ?? [], ...(o.adapters ? { adapters: o.adapters } : {}), ...(o.gmail ? { gmail: o.gmail } : {}) });

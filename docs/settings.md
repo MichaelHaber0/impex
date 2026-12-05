@@ -7,7 +7,7 @@ Generated from src/config/registry.ts by `npm run settings:docs`: change the tab
 Settings go in `.env` beside `package.json` on the PC or the server (a value already in the real environment wins); free
 provider keys can also be pasted on the Models page. Never commit a `.env`, and never paste a secret into a chat or a document.
 
-208 settings in use, 10 retired. 89 are read once at start by `src/config/` (Loader: yes):
+199 settings in use, 19 retired. 89 are read once at start by `src/config/` (Loader: yes):
 a wrong value there stops the start with a message that names the setting. The others are read where they are used, so a
 typo is not reported; new settings go through the loader (the test lets the others only shrink).
 
@@ -199,15 +199,6 @@ IMPEX never shows, logs or sends.
 | Setting | Default | Values | Where | Loader | What it does |
 |-|-|-|-|-|-|
 | `IMPEX_BUSINESS_OS` | `off` | on \| off | PC or server | no | on: run the businesses activated on /business (ADR-0091); set it on one computer only. |
-| `IMPEX_SALES` | `off` | on \| off | server | no | The first outreach engine; off, and due to be retired by S-04 (one business system, the Business OS). |
-| `IMPEX_SALES_OPERATIONS` | `off` | on \| off | server | no | The second outreach engine; off, and due to be retired by S-04 (one business system, the Business OS); while either is on, the Business OS waits. |
-| `IMPEX_SALES_DAILY_CAP` | `25` | an integer up to 50 | server | no | The most emails a day either old outreach engine sends. |
-| `IMPEX_SALES_ADDRESS` (secret) |  | an address | server | no | The old outreach engines' sender address, when it is not saved on their setup page. |
-| `IMPEX_SALES_GMAIL_REFRESH_TOKEN` (secret) |  | a refresh token | server | no | The old outreach engines' Gmail sign-in, when it is not in the vault. |
-| `IMPEX_SALES_CONSENT_TOKEN` (secret) |  | a token | server | no | The old outreach engines' consent service token, when it is not in the vault. |
-| `IMPEX_SALES_ORDERING_TOKEN` (secret) |  | a token | server | no | The old outreach engines' ordering service token, when it is not in the vault. |
-| `BREVO_API_KEY` (secret) |  | an API key | server | no | Brevo key for the old outreach engines, when it is not saved on their setup page. |
-| `BRAVE_SEARCH_API_KEY` (secret) |  | an API key | server | no | Brave Search key for the old outreach engines' lead discovery, when it is not in the vault. |
 
 ## Server network fence (deploy units)
 
@@ -298,6 +289,15 @@ Left in the table so an old `.env` line is explained. Nothing needs them; delete
 
 | Setting | Why |
 |-|-|
+| `IMPEX_SALES` | Retired with the two older Saunders outreach engines (ADR-0108); a set IMPEX_SALES* line that is not off gives one start-up note naming it. |
+| `IMPEX_SALES_OPERATIONS` | Retired with the two older Saunders outreach engines (ADR-0108); a set IMPEX_SALES* line that is not off gives one start-up note naming it. |
+| `IMPEX_SALES_DAILY_CAP` | Retired with the two older Saunders outreach engines (ADR-0108); a set IMPEX_SALES* line that is not off gives one start-up note naming it. |
+| `IMPEX_SALES_ADDRESS` | Retired with the two older Saunders outreach engines (ADR-0108); a set IMPEX_SALES* line that is not off gives one start-up note naming it. |
+| `IMPEX_SALES_GMAIL_REFRESH_TOKEN` | Retired with the two older Saunders outreach engines (ADR-0108); a set IMPEX_SALES* line that is not off gives one start-up note naming it. |
+| `IMPEX_SALES_CONSENT_TOKEN` | Retired with the two older Saunders outreach engines (ADR-0108); a set IMPEX_SALES* line that is not off gives one start-up note naming it. |
+| `IMPEX_SALES_ORDERING_TOKEN` | Retired with the two older Saunders outreach engines (ADR-0108); a set IMPEX_SALES* line that is not off gives one start-up note naming it. |
+| `BREVO_API_KEY` | Read only by the two older Saunders outreach engines, retired by ADR-0108; the Business OS uses each business's own connected key. |
+| `BRAVE_SEARCH_API_KEY` | Read only by the two older Saunders outreach engines, retired by ADR-0108; the Business OS uses each business's own connected key. |
 | `IMPEX_CLAUDE_MODEL` | The Claude API is no longer called (src/app.ts leaves the anthropic adapter out); only comments name it. |
 | `IMPEX_CLAUDE_EFFORT` | The Claude API is no longer called; only comments name it. |
 | `ANTHROPIC_API_KEY` | No model uses it; npm start reads it only to keep it out of a start-up error. |

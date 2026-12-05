@@ -17,6 +17,18 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-05: S-04, the two old Saunders outreach engines retired, merged (Claude Code, branch claude/project-thread-n5xq2v, PR #64)
+- Changed: `src/business/` deleted; what the Business OS used moved to `src/business-os/{csv,errors,gmail-inbox,site-check}.ts`; `/sales` page and
+  routes, `sales` tools and intent words, `sales:ops`, `eval:sales`, `gmail:auth --sales`, the E-30 hold and `heldInBackground` removed; a set
+  `IMPEX_SALES*` (not `off`) is one config warning by name. The nine old outreach settings (`IMPEX_SALES*`, `BREVO_API_KEY`, `BRAVE_SEARCH_API_KEY`)
+  are retired rows in `src/config/registry.ts`, out of `.env.example`. ADR-0108; ISSUES E-30 superseded, E-79 new. Net -2,971 lines of `src/**/*.ts`.
+- Review fixes (OpenCode on f09411a): E-104 a profile's time zone must be one the clock knows (`profileSchema`), E-105 a CSV line of only
+  spaces is a blank line; both tests failed before. `npm run check` (Node 24.23, Linux) with main 8389f96 merged in: 1887 tests, 1879
+  pass, 0 fail, 8 skipped; engineering, business, reliability 40/40, playbooks 10/10, questions 81/81. E-72 fixed by the removal. Merged on the owner's "Merge and deploy everything".
+- Not verified: the server's `.env` (owner's approval needed); project notes say `IMPEX_SALES=off`. All tests mocked/stubbed. Not deployed.
+- Open: before deploying, check no `IMPEX_SALES*` is on on the server; E-79 before Saunders goes live; `MailAccounts.byAddress` has no
+  caller left.
+
 ## 2026-12-05: E-85/E-89 paid tools never run unless named (Claude Code, branch claude/project-thread-e133je, PR #69)
 - Root cause: `ask_chatgpt` (OpenAI API key) was registered and granted whenever the key was set; the paid-service rule was a
   local helper in `app.ts` that only SMS and ElevenLabs called, and tools could not say that they bill.

@@ -14,6 +14,7 @@ import { compactHistory, SUMMARY_TAG } from "../../src/brain/compact.ts";
 import { groupsFor } from "../../src/brain/intent.ts";
 import { cloudflarePagesTool } from "../../src/http/sites.ts";
 import { startAutomations } from "../../src/automations/index.ts";
+import { loadConfig } from "../../src/config/index.ts";
 import { createSchedule } from "../../src/scheduler/store.ts";
 import { runDueJobs } from "../../src/scheduler/runner.ts";
 import { runSealer, type SealSpawn } from "../../src/secrets/seal.ts";
@@ -103,6 +104,9 @@ test("E-29: google_calendar_delete is consequential, so a grant does not let it 
 });
 
 // E-30 -----------------------------------------------------------------------------------------------------------
+// The hold this finding added (the Business OS waited while IMPEX_SALES or IMPEX_SALES_OPERATIONS was on) went with the
+// two engines it guarded: S-04 retired them (ADR-0108), so the Business OS is the only outreach engine. What must hold
+// now: a retired switch starts nothing, does not stop the Business OS, and gives one start-up note naming it.
 function withEnv(values: Record<string, string>, fn: () => void): void {
   const keys = ["IMPEX_PUBLIC_URL", "IMPEX_SALES", "IMPEX_SALES_OPERATIONS", "IMPEX_BUSINESS_OS", "IMPEX_HEALTH", "IMPEX_EMAIL_ALERTS"];
   const saved = new Map(keys.map((k) => [k, process.env[k]]));
@@ -113,32 +117,43 @@ function withEnv(values: Record<string, string>, fn: () => void): void {
   }
 }
 
-function businessOsStarts(env: Record<string, string>): { starts: number; warned: boolean } {
+function businessOsStarts(env: Record<string, string>): { starts: number; events: string[] } {
   const t = testApp({});
   let starts = 0;
   const realIds = t.app.businessOs.ids.bind(t.app.businessOs);
   t.app.businessOs.ids = () => { starts += 1; return realIds(); };
-  const warnings: string[] = [];
+  const events: string[] = [];
   const realWarn = t.app.logger.warn.bind(t.app.logger);
-  t.app.logger.warn = (event: string, fields?: Record<string, unknown>) => { warnings.push(event); return realWarn(event, fields as never); };
+  const realInfo = t.app.logger.info.bind(t.app.logger);
+  t.app.logger.warn = (event: string, fields?: Record<string, unknown>) => { events.push(event); return realWarn(event, fields as never); };
+  t.app.logger.info = (event: string, fields?: Record<string, unknown>) => { events.push(event); return realInfo(event, fields as never); };
   try {
     withEnv({ IMPEX_HEALTH: "off", IMPEX_EMAIL_ALERTS: "off", ...env }, () => startAutomations(t.app));
   } finally {
     t.app.close();
   }
-  return { starts, warned: warnings.includes("business_os_held_by_legacy_outreach") };
+  return { starts, events };
 }
 
-test("E-30: the Business OS waits for a legacy outreach engine and says so; alone it starts", () => {
-  const held = businessOsStarts({ IMPEX_PUBLIC_URL: "https://example.invalid", IMPEX_SALES_OPERATIONS: "on", IMPEX_BUSINESS_OS: "on" });
-  assert.equal(held.starts, 0);
-  assert.equal(held.warned, true);
-  const alone = businessOsStarts({ IMPEX_PUBLIC_URL: "https://example.invalid", IMPEX_BUSINESS_OS: "on" });
-  assert.equal(alone.starts > 0, true, "with no legacy engine on, the Business OS runs");
-  assert.equal(alone.warned, false);
-  // Without a public URL the legacy engines do not start on this machine, so the Business OS may.
-  const other = businessOsStarts({ IMPEX_SALES: "on", IMPEX_BUSINESS_OS: "on" });
-  assert.equal(other.starts > 0, true);
+test("E-30 (S-04, ADR-0108): a retired outreach switch starts nothing and no longer holds the Business OS", () => {
+  for (const legacy of [{ IMPEX_SALES_OPERATIONS: "on" }, { IMPEX_SALES: "on" }] as Array<Record<string, string>>) {
+    const run = businessOsStarts({ IMPEX_PUBLIC_URL: "https://example.invalid", ...legacy, IMPEX_BUSINESS_OS: "on" });
+    assert.equal(run.starts > 0, true, `the Business OS runs with ${Object.keys(legacy)[0]} still on`);
+    assert.deepEqual(run.events.filter((e) => /^sales_|legacy_outreach/.test(e)), [], "no old engine starts, nothing is held");
+  }
+  const off = businessOsStarts({ IMPEX_PUBLIC_URL: "https://example.invalid", IMPEX_SALES: "on" });
+  assert.equal(off.starts, 0, "the Business OS stays off unless it is switched on");
+});
+
+test("E-30 (S-04, ADR-0108): a retired IMPEX_SALES* setting gives one start-up note, by name only; an 'off' one is silent", () => {
+  const notes = (env: Record<string, string>) => loadConfig({ GROQ_API_KEY: "gsk_x", ...env }).warnings.filter((w) => /Saunders outreach has been retired/.test(w));
+  const on = notes({ IMPEX_SALES: "on", IMPEX_SALES_OPERATIONS: "on", IMPEX_SALES_GMAIL_REFRESH_TOKEN: "1//refresh-token-value" });
+  assert.equal(on.length, 1);
+  assert.match(on[0]!, /IMPEX_SALES, IMPEX_SALES_GMAIL_REFRESH_TOKEN, IMPEX_SALES_OPERATIONS are ignored/);
+  assert.doesNotMatch(on[0]!, /refresh-token-value/, "a value is never shown");
+  assert.deepEqual(notes({ IMPEX_SALES: "off" }), []);
+  assert.deepEqual(notes({}), []);
+  assert.doesNotThrow(() => loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_SALES: "on" }), "a retired setting is a note, not an error");
 });
 
 // E-31 -----------------------------------------------------------------------------------------------------------
