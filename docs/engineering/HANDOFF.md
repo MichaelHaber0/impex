@@ -24,7 +24,7 @@ Format:
 - Changed: `privateOutput` on mail, contact, calendar, Drive, Business OS tools; mark kept on messages, summaries and the task
   scope (`src/models/private-data.ts`); router keeps such requests on no-training providers; `privateRouting` on the Models page.
 - Verified after merging main 0395e08: 1911 tests, 1903 pass, 0 fail, 8 skipped; all six evaluations pass (reliability 40/40, questions 81/81).
-  `private-routing.test.ts` 17/17; its behaviour tests and the scenario fail on main. Mocked only. The scenario's public
+  `private-routing.test.ts` 20/20 (OpenCode review: email watch, support replies, a private tool's error); its behaviour tests and the scenario fail on main. Mocked only. The scenario's public
   question is over 80 characters: a short chat goes to the fastest-measured model, which made the check depend on timing.
 - Open: E-93 (memory notes, MCP connectors, business files, owner-typed text not marked); mail tasks have fewer models: measure
   with S-01's live runs. Codex: verify E-92.

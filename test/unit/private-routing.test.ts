@@ -20,7 +20,8 @@ import { ModelError } from "../../src/models/errors.ts";
 import { holdPrivate, inTaskScope, taskHoldsPrivate } from "../../src/models/private-data.ts";
 import { createLogger } from "../../src/shared/logger.ts";
 import { compactHistory, SUMMARY_TAG } from "../../src/brain/compact.ts";
-import { recentElsewhere } from "../../src/app.ts";
+import { businessComposer, recentElsewhere } from "../../src/app.ts";
+import { startEmailWatch } from "../../src/automations/email-watch.ts";
 import { createSettings } from "../../src/config/settings.ts";
 import { emailTools } from "../../src/email/tools.ts";
 import { contactTools, createContactStore } from "../../src/memory/contacts.ts";
@@ -313,4 +314,49 @@ test("S-02: with the setting off, the mailbox task may use Gemini", async () => 
   } finally {
     app.close();
   }
+});
+
+test("S-02: a private tool's error is private too (it can name the person or invoice it did not find)", async () => {
+  const failing: Tool<Record<string, never>> = { ...mailbox, run: async () => { throw new Error("No contact named Dana Ruiz (invoice 4411)."); } };
+  const { app, gemini, groq } = testApp({ gemini: [call("g1", "mailbox_read")], groq: [{ reply: "I could not find Dana." }] }, {}, { extraTools: [failing] });
+  try {
+    const session = app.orchestrator.createSession();
+    await app.orchestrator.handle(session, "What does my newest email want?");
+    const result = session.messages.find((m) => m.role === "tool")!;
+    assert.equal(result.isError, true);
+    assert.equal(result.privateData, true);
+    assert.equal(sentText(gemini).includes("Dana Ruiz"), false);
+    assert.equal(groq.calls.length, 1);
+  } finally {
+    app.close();
+  }
+});
+
+test("S-02: the important-email watch judges his mail on a private model only", async () => {
+  const { router, gemini, groq } = setup({ groq: [{ reply: JSON.stringify({ items: [{ id: "m1", important: true, title: "Invoice", teaser: "Dana asks about 4411" }] }) }] });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: string | URL) => {
+    if (!/\/messages\/m1\?format/.test(String(url))) return Response.json({ messages: [{ id: "m1" }] });
+    return Response.json({ snippet: MAIL, payload: { headers: [{ name: "From", value: "Dana Ruiz <dana@example.com>" }, { name: "Subject", value: "Invoice 4411" }, { name: "Date", value: "d" }] } });
+  }) as typeof fetch;
+  const told: string[] = [];
+  const app = { gmail: { token: async () => "t" }, config: { email: {} }, logger: { warn: () => {}, info: () => {} }, router, notifier: { notify: async (t: string) => { told.push(t); } } };
+  try {
+    const stop = startEmailWatch(app as never, { seen: { old: new Date().toISOString() } }, () => {});
+    for (let i = 0; i < 50 && told.length === 0; i++) await new Promise((r) => setTimeout(r, 10));
+    stop();
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  assert.deepEqual(told, ["Dana asks about 4411"]);
+  assert.equal(gemini.calls.length, 0);
+  assert.equal(groq.calls.length, 1);
+});
+
+test("S-02: a Business OS support reply is written on a private model only", async () => {
+  const { router, gemini, groq } = setup({ groq: [{ reply: "Hi Dana, your order ships Monday." }] });
+  const reply = await businessComposer(router)({ system: "You answer for the shop.", user: "Customer Dana Ruiz (order 4411): when does it ship?" });
+  assert.match(reply, /ships Monday/);
+  assert.equal(gemini.calls.length, 0);
+  assert.equal(groq.calls.length, 1);
 });

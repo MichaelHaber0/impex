@@ -395,6 +395,11 @@ export function clockLine(t: number): string {
   return `Right now it is ${when} (${zone}). Next days: ${week}. Use these for "today", "tomorrow", weekdays and any date; never guess or count a date.`;
 }
 
+/** Writes a Business OS support reply. A customer's message and the business's facts (S-02): only to providers that keep them private. */
+export function businessComposer(router: Pick<Router, "complete">): (p: { system: string; user: string }) => Promise<string> {
+  return async (p) => (await router.complete({ system: p.system, messages: [{ role: "user", text: p.user }], maxTokens: 700, sessionId: "business-support", privateData: true })).text;
+}
+
 /**
  * One Michael, many channels (ADR-0055): the last few things said in his other conversations of the past six hours
  * (the app, Telegram, a call), so "text me what we just talked about" works from anywhere.
@@ -1279,8 +1284,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const businessProviders = connectProviders({
     secret: (name) => (vault.state() === "unlocked" ? vault.get(name) : undefined),
     mail: mailAccounts,
-    // A customer's message and the business's facts (S-02): only to providers that keep them private.
-    compose: async (p) => (await router.complete({ system: p.system, messages: [{ role: "user", text: p.user }], maxTokens: 700, sessionId: "business-support", privateData: true })).text,
+    compose: businessComposer(router),
     search: async (query) => {
       const text = String(await webSearch.run({ query, maxResults: 8 }, { signal: AbortSignal.timeout(25_000), fetch: overrides.fetch ?? fetch } as never));
       return [...new Set(text.match(/https:\/\/[^\s)]+/g) ?? [])];
