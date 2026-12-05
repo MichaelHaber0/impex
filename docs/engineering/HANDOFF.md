@@ -25,6 +25,44 @@ Format:
 - Open: owner presses the buttons on the PC (or `npm run doctor -- --fix --apply` with IMPEX closed), runs `--fix=old-credentials --apply` on the
   server, rotates the password (E-10). New findings E-87 (logger can write invalid JSON lines), E-88 (`npm run agent` guard ignores `.env` data dir).
 
+## 2026-12-04: Token audit: what a task sends to the model (Claude Code, branch claude/project-thread-p61qx1, PR #60)
+- Measured with scripted models (`test/unit/context-budget.test.ts`), then fixed three causes (ISSUES E-74 to E-76):
+  a tool group stayed loaded for the whole conversation (45,008 -> 20,845 characters of prompt and tool list per call for a
+  plain question later on); the newest four results stayed whole whatever their size (reading 12 large pages: 883,899 ->
+  522,354 characters); a call's long arguments were re-sent for ever (writing 10 files: 423,243 -> 266,569).
+- Changed: `src/brain/agent.ts` (`keepRecentResults` by size as well as count, old call arguments cut, applied to the history
+  too; `TaskRecord.sent`), `src/brain/compact.ts` (`recentFrom`), `src/orchestrator.ts` (same window for the group prompt).
+- Only the model's view changes: saved conversations, step records, the replay guard and the evidence checks read the full text.
+- Verified: `npm run check` on Linux, Node 24.23: 1747 tests, 1739 pass, 0 fail, 8 skipped; all five evaluations pass
+  (reliability 39/39, playbooks 10/10). Mocked only (FakeProvider); no live model was called.
+- Not verified: answer quality on real free models with the shorter view (run `npm run eval:playbooks:live` after a deploy).
+- Looked at and left: the executive controller (one bounded prompt per role per cycle, runs on subscription CLIs, PRs 52/59
+  in flight there), reflection and post-mortems (already gated), the always-sent tool list (E-07, another branch). E-77: decide
+  the compaction threshold and preloading from the new `sent` figures.
+
+## 2026-12-04: Simplification plan, docs only (Claude Code, branch claude/project-thread-6qgmfl, PR #61)
+- Changed: `docs/superpowers/plans/2026-12-04-simplify-impex.md` (new), a queue of 12 work items in `TASKS.md`. No code.
+- Found (counted on main f8bef96): 161 `IMPEX_*` settings, 108 read outside `src/config/`, 66 documented nowhere; three outreach
+  engines, two switched off (3,176 lines); `createApp` is 1,063 lines; 54 files parse state JSON by hand and only goals keep a
+  backup; `CLAUDE.md` Status is 17 KB; `clean-glass.css` and Hermes are dead; the router does not know what data a request carries
+  while Gemini's unpaid terms allow training and human review.
+- Verified: the counts above by grep and `wc` in this session; the Gemini terms from secondary sources quoting the terms of
+  2026-03-23, not re-read on Google's page. Nothing was run; no test changed.
+- Open: land the open PRs first, then start wave 1 (S-01 to S-09) in parallel; recommended feature freeze until S-01 has run.
+
+## 2026-12-04: Stress test of the free-model fallback, E-60 to E-65 (Claude Code, branch claude/project-thread-pspxyd, PR see ISSUES)
+- Done: a seeded offline stress test of the router (every kind of failure at once, one healthy model last) and six fixes,
+  each with a test that failed on main: unforeseen answers go to the next model (E-60), `Retry-After: 0` (E-61), failures
+  said with HTTP 200 (E-62), a busy server's Retry-After (E-63), failed connections not counted against the allowance
+  (E-64), a stalled connection benches nobody (E-65). ADR-0102 has an addendum.
+- Verified: `npm run check` (result in the PR). All mocked (`FakeProvider`, stub `fetch`); nothing was run against a live
+  provider. The 200-with-error shape is from OpenRouter's documentation, not from a captured body.
+- Changed on purpose: `router.test.ts` "code bug in adapter (UNKNOWN) stops without fallback" now expects the next model
+  to answer; `scheduler.test.ts` "a failing job ..." uses a failure that is for good (two providers refuse alike).
+- Left alone, by design: a plain completion's empty answer (no tools) is still handed on (E-42's own test says so).
+- For Codex / OpenCode: verify E-60 to E-65 (revert `src/models/` in a copy; `router-stress.test.ts` must fail 14 of 17).
+  A live capture of a 200-with-error body from OpenRouter or Kilo would turn E-62 from "per the docs" into "seen".
+
 ## 2026-12-04: E-53 flaky Windows sealer test, root cause (Claude Code, branch claude/project-thread-h4fyem)
 - Changed: `src/secrets/seal.ts` (the PowerShell script calls .NET only, no `Add-Type`; the error says why), `test/unit/vault-sync.test.ts`, ISSUES E-53.
 - Root cause: the child has no `PSModulePath`, so the first cmdlet cost 12.5 s idle and over 45 s with four sealers at once (measured on a
@@ -393,6 +431,21 @@ Format:
 - Not verified: on the PC (Windows task registration not run: needs the owner's go-ahead for PC scheduler changes); with live GPT/Claude.
 - Changed behaviour: a GPT usage limit used to leave Claude waiting; now Claude carries on with self-directed work. One older test updated.
 
+## 2026-12-04: End-to-end tests for the core flows (Claude Code, branch claude/project-thread-5dguwh)
+- New `test/unit/e2e-core-flows.test.ts` (13 tests, offline, about 1 s): a real app (router, governor, registry, directive gate, playbook
+  hold, goal worker) driven through `orchestrator.handle` / `runGoalRound` with scripted `FakeProvider` replies and stub tools; plus the
+  model broker through its real client (`brokerModels`) with a stub `fetch`. Covers: read-only retry; no replay of a payment after an
+  unknown outcome (HTTP 503); ask-mode denial and approval; injection guard on `auto` after a page was read; fall-through on a 429;
+  playbook hold in a chat and in an unattended goal; goal rounds in one conversation, "done" not believed without a tool result,
+  out-of-sessions pause, blocked goal, all-models-resting wait without a failure; broker round trip (text, tool calls, no `native`),
+  403 for a non-free model, 429 with a wait from the daily pool.
+- Verified: new file 3 runs in a row green; removing the playbook hold in `src/app.ts` makes the two playbook tests fail (mutation check,
+  reverted); `npm run check` typecheck, 1743 pass, 0 fail, 8 skipped (Linux, Node 24); all five evaluations pass.
+- Findings: no product bug found by these flows, so no ISSUES row for a defect. Test-writing notes (not bugs): which free model the router
+  tries first depends on the request (script both providers in goal tests); the broker pool uses 90% of `requestsPerDay` (BROKER_SAFETY),
+  so a pool of 1 request a day admits none.
+- Not covered: live providers, Windows, real HTTP relay between the public service and the broker.
+
 ## 2026-12-04: Muted alerts, the Venmo banners (Claude Code, branch claude/project-thread-atngvv, PR #57)
 - Owner report: IMPEX keeps telling him when he gets a Venmo. Cause (read in code, not seen on his machines: the PC was offline): the
   important-email watch (`src/automations/email-watch.ts`) judges every Venmo mail (sender not on the robot list, the prompt says money
@@ -406,3 +459,11 @@ Format:
 - If the banners continue after that, the cause is a scheduled task in live `data/schedule.json` (not readable from here): `schedule_list`.
 - Follow-up (E-73, security audit in PR #59): a mute now reads only the registered domain of the From address (`senderMatches`), never the
   subject, snippet or display name. Spoof cases added to `alert-mutes.test.ts` (9 tests).
+
+## 2026-12-04: Docs brought in line with main f741137 (Claude Code, branch claude/project-thread-la3i62, docs only)
+- `STATUS.md`, `TASKS.md` and the `CLAUDE.md` Status paragraph now say: executive controller (PRs #49, #51) merged and deployed 2026-12-04;
+  merged since, not deployed: #50 (E-43), #52 (whole ChatGPT window, Fable 5.2 planning rule), #55, #56, #57, #58. Open drafts: #53, #59, #60;
+  #9 stays do-not-merge. The watchdog and never-idle rule are in `docs/exec/README.md`.
+- Verified: facts from origin/main and the PRs' GitHub state at the time. No code touched, no checks re-run.
+- Assumptions, not verified from the repo: PC watchdog task registered, server egress units installed, E-34 on Windows.
+

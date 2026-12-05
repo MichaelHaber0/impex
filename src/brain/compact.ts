@@ -26,6 +26,18 @@ export function lastTaskStart(messages: ChatMessage[]): number {
   return start >= 0 ? start : messages.findIndex((m) => m.role === "user" && !m.internal);
 }
 
+const RECENT_TASKS = 3;
+const RECENT_MESSAGES = 40;
+/**
+ * Where the recent part of a conversation starts: Michael's last three requests, or the last 40 messages when those
+ * reach further back. The tool groups a new request starts with are the ones used since then (E-74).
+ */
+export function recentFrom(messages: ChatMessage[]): number {
+  const starts = messages.flatMap((m, i) => (startsTask(m) ? [i] : []));
+  const byTask = starts[starts.length - RECENT_TASKS] ?? 0;
+  return Math.min(byTask, Math.max(0, messages.length - RECENT_MESSAGES));
+}
+
 /**
  * Tool result clearing (ADR-0027): once a request has been answered, the raw results of its tool calls are
  * rarely needed again, yet they are most of what a conversation weighs. For the model's view, results from
