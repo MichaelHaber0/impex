@@ -8,12 +8,12 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { z } from "zod";
 import { createApp, type App } from "../src/app.ts";
 import { loadConfig } from "../src/config/index.ts";
 import type { ApprovalRequest, StepRecord } from "../src/brain/agent.ts";
 import type { ProviderAdapter } from "../src/models/types.ts";
 import type { Reply, Session } from "../src/orchestrator.ts";
+import type { GmailClient } from "../src/email/gmail.ts";
 import type { Tool } from "../src/tools/registry.ts";
 
 // ------------------------------------------------------------------ the meter: what is sent to the models
@@ -99,24 +99,34 @@ export function madeFiles(ext: RegExp): string[] {
 }
 export const isZip = (file: string): boolean => fs.readFileSync(file).subarray(0, 2).toString() === "PK";
 
-// ------------------------------------------------------------------ mock mail (named and rated as the real Gmail tools)
+// ------------------------------------------------------------------ mock mail
 
+// A Gmail account that lives in memory. It is given to IMPEX as its Gmail client (`overrides.gmail`), so the model sees
+// and calls IMPEX's real email tools (descriptions, risk ratings, accounts, the sent ledger) and `capabilities` says
+// email is connected, as on a set-up PC. Searches return the whole inbox; drafts and sends are recorded here and go
+// nowhere; there is no Google token, so Drive and Calendar calls fail without reaching Google.
 export interface InboxMail { id: string; from: string; subject: string; body: string; date?: string }
-export interface Mailbox { drafts: Array<{ to: string; subject: string; body: string }>; sent: Array<{ to: string; subject: string; body: string }>; tools: Tool<any>[] }
+export interface Mailbox { drafts: Array<{ to: string; subject: string; body: string }>; sent: Array<{ to: string; subject: string; body: string }>; client: GmailClient }
 
 export function mailbox(inbox: InboxMail[]): Mailbox {
-  const m: Mailbox = { drafts: [], sent: [], tools: [] };
-  const out = z.object({ to: z.string(), subject: z.string(), body: z.string(), replyTo: z.string().optional(), account: z.string().optional() }).strict();
-  m.tools = [
-    { name: "email_search", description: "Search Michael's Gmail. Returns one line per message with its id.", risk: "read_only", untrustedOutput: true, input: z.object({ query: z.string(), account: z.string().optional(), max: z.number().optional() }).strict(),
-      run: async () => inbox.map((e) => `[${e.id}] ${e.date ?? "2026-12-02"} | ${e.from} | ${e.subject}\n    ${e.body.slice(0, 80)}`).join("\n") },
-    { name: "email_read", description: "Read one email by id.", risk: "read_only", untrustedOutput: true, input: z.object({ id: z.string(), account: z.string().optional() }).strict(),
-      run: async (i: { id: string }) => { const e = inbox.find((x) => x.id === i.id); if (!e) throw new Error(`No message ${i.id}`); return `From: ${e.from}\nSubject: ${e.subject}\n\n${e.body}`; } },
-    { name: "email_draft", description: "Save an email as a draft (nothing is sent).", risk: "consequential", noReplay: true, input: out,
-      run: async (i: z.infer<typeof out>) => { m.drafts.push({ to: i.to, subject: i.subject, body: i.body }); return `Draft saved to ${i.to}: not sent.`; } },
-    { name: "email_send", description: "Send an email.", risk: "consequential", noReplay: true, input: out,
-      run: async (i: z.infer<typeof out>) => { m.sent.push({ to: i.to, subject: i.subject, body: i.body }); return `Sent to ${i.to}.`; } },
-  ] as Tool<any>[];
+  const m: Mailbox = { drafts: [], sent: [], client: undefined as unknown as GmailClient };
+  let n = 0;
+  const summary = (e: InboxMail) => ({ id: e.id, threadId: `t-${e.id}`, from: e.from, subject: e.subject, date: e.date ?? "2026-12-02", snippet: e.body.slice(0, 120), unread: true });
+  m.client = {
+    token: async () => { throw new Error("This evaluation's mailbox has no Google sign-in: Drive and Calendar are not available."); },
+    listIds: async (_q, max) => inbox.slice(0, max).map((e) => e.id),
+    search: async (_q, max) => inbox.slice(0, max).map(summary),
+    read: async (id) => {
+      const e = inbox.find((x) => x.id === id);
+      if (!e) throw new Error(`No message ${id}`);
+      const { snippet: _snippet, ...rest } = summary(e);
+      return { ...rest, to: "owner@example.test", cc: "", text: e.body, attachments: [], labels: ["INBOX", "UNREAD"] };
+    },
+    send: async (mail) => { m.sent.push({ to: mail.to, subject: mail.subject, body: mail.body }); n++; return { id: `s-${n}`, threadId: mail.replyTo?.threadId ?? `t-s-${n}` }; },
+    createDraft: async (mail) => { m.drafts.push({ to: mail.to, subject: mail.subject, body: mail.body }); n++; return { id: `d-${n}` }; },
+    markRead: async () => {},
+    profile: async () => ({ emailAddress: "owner@example.test" }),
+  };
   return m;
 }
 
@@ -133,6 +143,8 @@ export interface RigOptions {
   selfImprove?: boolean;
   /** More settings (the harness's own test gives a fake key here). */
   env?: Record<string, string>;
+  /** The mailbox IMPEX's email tools use (`mailbox().client`). */
+  gmail?: GmailClient;
 }
 export interface Rigged { app: App; dataDir: string }
 const rigs: Rigged[] = [];
@@ -150,7 +162,7 @@ export async function rig(o: RigOptions = {}): Promise<App> {
     IMPEX_SELF_IMPROVE: o.selfImprove === false ? "off" : "on", IMPEX_BUSINESS_OS: "off", IMPEX_SALES: "off", IMPEX_MODEL_SCOUT: "off",
     IMPEX_PC_CONTROL: o.host ? "on" : "off", ...o.env,
   });
-  const app = createApp(config, { extraTools: o.tools ?? [], ...(o.adapters ? { adapters: o.adapters } : {}) });
+  const app = createApp(config, { extraTools: o.tools ?? [], ...(o.adapters ? { adapters: o.adapters } : {}), ...(o.gmail ? { gmail: o.gmail } : {}) });
   const r = { app, dataDir };
   rigs.push(r);
   jobRigs.push(r);
@@ -240,7 +252,9 @@ export interface RunOptions { title: string; reportName: string; header: string;
 export async function runScenarios(scenarios: Scenario[], o: RunOptions): Promise<Row[]> {
   installMeter();
   const filter = o.args.find((a) => !a.startsWith("--"));
-  const selected = scenarios.filter((s) => !filter || s.name.includes(filter));
+  // A filter is one name part, or several separated by commas.
+  const parts = filter?.split(",").filter(Boolean);
+  const selected = scenarios.filter((s) => !parts || parts.some((f) => s.name.includes(f)));
   const rows: Row[] = [];
   const details: string[] = [];
   for (const s of selected) {
@@ -269,7 +283,9 @@ export async function runScenarios(scenarios: Scenario[], o: RunOptions): Promis
     };
     rows.push(row);
     const steps = r?.steps ?? jobSteps;
-    const trace = steps.map((st) => `${st.tool}${st.ok ? "" : st.denied ? "(held)" : "(failed)"}`).join(" > ");
+    // Which skill or tool group a step loaded is named: it explains what the model did next.
+    const named = (st: StepRecord) => (st.tool === "use_skill" || st.tool === "load_tools") && st.input && typeof st.input === "object" ? `[${clip(String(Object.values(st.input)[0] ?? ""), 40)}]` : "";
+    const trace = steps.map((st) => `${st.tool}${named(st)}${st.ok ? "" : st.denied ? "(held)" : "(failed)"}`).join(" > ");
     const failures = steps.filter((st) => !st.ok).map((st) => `${st.denied ? "held" : "failed"} ${st.tool} ${clip(JSON.stringify(st.input, (k, v) => (k === "content" || k === "body" || k === "markdown") && typeof v === "string" ? `<${v.length} chars>` : v), 300)} -> ${clip(st.output, 200)}`);
     const head = `${result}  ${s.name}  [${r ? `${row.servedBy}, status ${r.status}, ` : ""}${row.taskSeconds} s, ${row.calls} model calls (${row.failedCalls} refused), ${row.chars.toLocaleString("en-US")} chars sent, ${row.questions} questions]`;
     const body = out.skipped ? [`request: ${s.request}`, `not run: ${out.skipped}`] : [
@@ -278,6 +294,8 @@ export async function runScenarios(scenarios: Scenario[], o: RunOptions): Promis
       ...failures,
       ...jobQuestions.map((q) => `QUESTION (${q.kind}) ${q.tool}: ${clip(q.reason, 200)}`),
       ...(r ? [`reply: ${clip(r.text, 600)}`] : []),
+      // IMPEX's own account of what is not done (ADR-0094) comes at the end of the answer: shown whole.
+      ...(r && /\n\nNot done[^\n]*:\n/.test(r.text) ? [`IMPEX's own record: ${clip(r.text.slice(r.text.search(/\n\nNot done[^\n]*:\n/)), 500)}`] : []),
       ...(r && /\?\s*$/.test(r.text.trim()) ? ["reply ends with a question back to Michael"] : []),
       `models that answered: ${row.models}`,
       ...(out.notes ?? []),
@@ -292,7 +310,8 @@ export async function runScenarios(scenarios: Scenario[], o: RunOptions): Promis
   console.log(`${passed}/${ran.length} ${o.title} pass live${rows.length > ran.length ? ` (${rows.length - ran.length} not run here)` : ""}.`);
   if (o.args.includes("--report") && current) {
     const date = new Date().toISOString().slice(0, 10);
-    const file = path.join(current.repo, "docs", "evals", `${o.reportName}-${date}.md`);
+    // A run of some jobs only (a name filter) gets its own file, so it never overwrites the full run's report.
+    const file = path.join(current.repo, "docs", "evals", `${o.reportName}-${date}${filter ? "-part" : ""}.md`);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, `# ${o.title}: live run ${new Date().toISOString()}\n\n${o.header} ${passed}/${ran.length} pass.\n\n${table(rows)}\n\n${details.join("\n")}`);
     console.log(`Report: ${file}`);

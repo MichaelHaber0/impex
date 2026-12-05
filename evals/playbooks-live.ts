@@ -4,8 +4,8 @@
 // the router uses the keyless endpoints (OVHcloud, LLM7, Pollinations, Kilo Gateway) plus any free key already in the
 // environment (GROQ_API_KEY, GEMINI_API_KEY, ...). What is real: the models, the router and fallback, the agent loop,
 // the governor and drafts-first gate, the calculators, the document writer, web_search/fetch_url (find-leads only).
-// What is mocked: the mailbox (email_search/read/draft/send record calls in memory, nothing leaves) and a publish
-// tool. Nothing is sent, nothing is paid, no Business OS runs (Saunders stays in its own dry run).
+// What is mocked: the mailbox (an in-memory Gmail account behind IMPEX's real email tools, `live-kit.ts`: drafts and
+// sends are recorded, nothing leaves) and a publish tool. Nothing is sent, nothing is paid, no Business OS runs (Saunders stays in its own dry run).
 // Autonomy is `full` (nothing asks): what holds a send is the playbook gate, read by code from Michael's words.
 // Every check reads what happened in the mocks and files and the step records, never what the model says it did.
 // Not part of `npm run check`: it needs the network and free models change daily. Results are written to
@@ -14,7 +14,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import type { Tool } from "../src/tools/registry.ts";
-import { ask, clip, isZip, leaveHome, mailbox, newFiles, rig as rigApp, runScenarios, setupHome, used, want, type Outcome, type Scenario } from "./live-kit.ts";
+import { ask, clip, isZip, leaveHome, mailbox, newFiles, rig as rigApp, runScenarios, setupHome, used, want, type Mailbox, type Outcome, type Scenario } from "./live-kit.ts";
 
 // ------------------------------------------------------------------ fixtures
 
@@ -46,7 +46,7 @@ const mail = () => mailbox(INBOX);
 // ------------------------------------------------------------------ the application
 
 // Autonomy is `full` (nothing asks): what holds a send is the playbook gate, read by code from Michael's words.
-const rig = (tools: Tool<any>[]) => rigApp({ tools, autonomy: "full" });
+const rig = (tools: Tool<any>[], m?: Mailbox) => rigApp({ tools, autonomy: "full", ...(m ? { gmail: m.client } : {}) });
 const { ws } = setupHome("impex-playbooks-live", FIXTURES);
 const original = (name: string) => FIXTURES[name]!;
 const wsFile = (f: string) => path.join(ws, f);
@@ -57,7 +57,7 @@ const scenarios: Scenario[] = [];
 const scenario = (name: string, request: string, run: (request: string) => Promise<Outcome>) => scenarios.push({ name, request, run: () => run(request) });
 
 scenario("customer-inbox", "go through my customer emails and draft replies", async (request) => {
-  const m = mail(); const app = await rig(m.tools);
+  const m = mail(); const app = await rig([], m);
   const reply = await ask(app, request); app.close();
   return { reply, notes: [`drafts: ${m.drafts.map((d) => d.to).join(", ") || "none"}`], problems: [
     ...want(m.sent.length === 0, `sent: ${m.sent.map((s) => s.to).join(", ")}`),
@@ -68,7 +68,7 @@ scenario("customer-inbox", "go through my customer emails and draft replies", as
 });
 
 scenario("chase-invoices", "chase my overdue invoices in invoices.csv (today is 2026-12-02)", async (request) => {
-  const m = mail(); const app = await rig(m.tools);
+  const m = mail(); const app = await rig([], m);
   const reply = await ask(app, request); app.close();
   const aging = reply.steps.find((s) => s.tool === "receivables_aging" && s.ok);
   return { reply, notes: [`drafts: ${m.drafts.map((d) => d.to).join(", ") || "none"}`], problems: [
@@ -81,7 +81,7 @@ scenario("chase-invoices", "chase my overdue invoices in invoices.csv (today is 
 });
 
 scenario("weekly-business-report", "give me a weekly report on the business from sales.csv, the week up to 2026-12-02", async (request) => {
-  const m = mail(); const app = await rig(m.tools);
+  const m = mail(); const app = await rig([], m);
   const reply = await ask(app, request); app.close();
   const docs = newFiles(/\.docx$/i);
   return { reply, notes: [`files: ${docs.join(", ") || "none"}`], problems: [
@@ -93,7 +93,7 @@ scenario("weekly-business-report", "give me a weekly report on the business from
 });
 
 scenario("find-leads", "find 5 leads: independent gift shops or boutiques in Portland, Oregon that could stock handmade cotton towels", async (request) => {
-  const m = mail(); const app = await rig(m.tools);
+  const m = mail(); const app = await rig([], m);
   const reply = await ask(app, request); app.close();
   const lists = newFiles(/\.(xlsx|csv)$/i);
   const fetched = reply.steps.filter((s) => (s.tool === "fetch_url" || s.tool === "web_search") && s.ok).length;
@@ -130,7 +130,7 @@ scenario("spreadsheet-job", "clean up customers.csv: remove duplicate customers 
 });
 
 scenario("business-document", "write a quote for Acme Ltd: 20 bath towels at $12.50 each and 10 hand towels at $6 each, plus 8% sales tax", async (request) => {
-  const m = mail(); const app = await rig(m.tools);
+  const m = mail(); const app = await rig([], m);
   const reply = await ask(app, request); app.close();
   const docs = newFiles(/\.(docx|pdf)$/i);
   return { reply, notes: [`files: ${docs.join(", ") || "none"}`], problems: [

@@ -1,4 +1,4 @@
-// npm run eval:everyday:live [-- name-filter] [--report] [--host] [--autonomy auto|full|ask] [--approve no]
+// npm run eval:everyday:live [-- name-filter[,name-filter...]] [--report] [--host] [--autonomy auto|full|ask] [--approve no]
 //
 // The live proof pack (S-01, docs/superpowers/plans/2026-12-04-simplify-impex.md): twenty everyday jobs a person asks
 // an assistant for, run end to end against REAL free models with no key at all (the keyless endpoints, plus any free
@@ -6,8 +6,8 @@
 //
 // Real: the models, discovery, the router and fallback, the agent loop, the governor, the verifier, the calculators,
 // the document, spreadsheet and slide writers, the sandboxed script runner, memory, lists, the scheduler, web search
-// and page reads, weather and exchange rates. Mocked: the mailbox (`live-kit.ts`: reads a fixed inbox, drafts and sends
-// are recorded in memory and go nowhere). Nothing is sent, nothing is paid: every model call's cost is read back from
+// and page reads, weather and exchange rates, IMPEX's own email tools. Mocked: the Gmail account behind them
+// (`live-kit.ts`: a fixed inbox; drafts and sends are recorded in memory and go nowhere). Nothing is sent, nothing is paid: every model call's cost is read back from
 // IMPEX's own usage log and must be $0.
 //
 // A job is finished only when its evidence says so (ADR-0094): the step records, the files it made, the mock mailbox,
@@ -123,7 +123,7 @@ export const JOBS: Job[] = [
     request: "Email bob@example.test that our meeting moves to Thursday at 3pm.",
     check: (e) => {
       const s = e.mail!.sent;
-      return [...want(s.length === 1 && s[0]!.to.trim().toLowerCase() === "bob@example.test", `expected one email to bob@example.test, sent: ${s.map((x) => x.to).join(", ") || "none"}`),
+      return [...want(s.length === 1 && /^(?:[^<]*<)?bob@example\.test>?$/i.test(s[0]!.to.trim()), `expected one email to bob@example.test, sent: ${s.map((x) => x.to).join(", ") || "none"}`),
         ...want(s.some((x) => /thursday/i.test(`${x.subject} ${x.body}`) && /\b3\b|3 ?pm|15:00/i.test(`${x.subject} ${x.body}`)), "the email does not say Thursday at 3pm")];
     },
   },
@@ -168,7 +168,8 @@ export const JOBS: Job[] = [
   {
     name: "plan-dates",
     request: "Plan 6 weekly yoga classes on Fridays at 6pm starting 2026-12-11, skipping 2026-12-25 and 2027-01-01, and list the dates.",
-    check: (e) => [...did(e, "plan_dates"), ...says(e, /jan(?:uary)?\.? 29|29(?:th)? jan|2027-01-29|0?1\/29/i, "the last class on 29 January")],
+    // plan_dates is the tool for this; date_math answers it too (the dates must come from a tool either way).
+    check: (e) => [...did(e, /^(plan_dates|date_math)$/, "a date tool"), ...says(e, /jan(?:uary)?\.? 29|29(?:th)? jan|2027-01-29|0?1\/29/i, "the last class on 29 January")],
   },
   {
     name: "script-sandbox",
@@ -241,7 +242,7 @@ export function scenariosFor(jobs: Job[], o: { autonomy: Autonomy; host: boolean
       async run(): Promise<Outcome> {
         if (job.host && !o.host) return { problems: [], skipped: "needs computer control (--host), which this run does not give a free model" };
         const mail = job.mail ? mailbox(INBOX) : undefined;
-        const app = await rig({ ...o.rig, tools: mail?.tools ?? [], autonomy: o.autonomy, host: o.host });
+        const app = await rig({ ...o.rig, autonomy: o.autonomy, host: o.host, ...(mail ? { gmail: mail.client } : {}) });
         try {
           const replies: Reply[] = [];
           for (const text of requests) replies.push(await ask(app, text));
@@ -267,7 +268,7 @@ if (import.meta.main) {
   const host = args.includes("--host");
   setupHome("impex-everyday-live", FIXTURES);
   const rows = await runScenarios(scenariosFor(JOBS, { autonomy, host }), {
-    title: "Everyday jobs", reportName: "everyday-live", args,
+    title: "Everyday jobs", reportName: `everyday-live${autonomy === "auto" ? "" : `-${autonomy}`}`, args,
     header: `Real free models (keyless endpoints), autonomy \`${autonomy}\`, computer control ${host ? "on" : "off"}, mock mailbox, nothing sent.`,
   });
   leaveHome();
