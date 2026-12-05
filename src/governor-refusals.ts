@@ -2,14 +2,17 @@
 // plain code unless Michael's own words ask for them. This is a narrower guard than a question: it names the
 // harms an injected page would aim for (secrets, sending, destroying, spending, planting instructions) and lets
 // everything else run. It narrows, it does not prove, intent; `auto` still asks about everything.
+import { addressedSend, askedFor, askedToAddContact, askedToSend, recipientsNamed } from "./governor-asked.ts";
 import type { Risk, Tool } from "./tools/registry.ts";
 
-/** Words in a tool's name, and the words of Michael's that ask for that kind of action. */
-const GUARDED: ReadonlyArray<{ kind: string; tool: RegExp; said: RegExp }> = [
-  { kind: "send or publish something", tool: /^(send|publish|post|forward|reply|share|sms|telegram|whatsapp|webpush|ntfy|deliver|request)$/, said: /\b(send|reply|respond|answer|forward|publish|post|share|message|notify|submit)\b/ },
+/** Words in a tool's name, and the words of Michael's that ask for that kind of action. Sends are read as verbs (E-90). */
+const SEND = "send or publish something";
+const SAVE = "save lasting instructions or notes";
+const GUARDED: ReadonlyArray<{ kind: string; tool: RegExp; said: RegExp | ((words: string) => boolean) }> = [
+  { kind: SEND, tool: /^(send|publish|post|forward|reply|share|sms|telegram|whatsapp|webpush|ntfy|deliver|request)$/, said: askedToSend },
   { kind: "delete or cancel something", tool: /^(delete|remove|forget|unpublish|cancel|disconnect|lift)$/, said: /\b(delete|remove|forget|unpublish|cancel|disconnect|clear|lift|clean)\b/ },
   { kind: "spend money", tool: /^(pay|buy|purchase|spend|order|transfer)$/, said: /\b(pay|buy|purchase|spend|order|transfer)\b/ },
-  { kind: "save lasting instructions or notes", tool: /^(remember|learn|save|skill|lesson|rule|schedule|goal|tool)$/, said: /\b(remember|save|note|learn|skill|tool|rule|schedule|remind|goal)\b/ },
+  { kind: SAVE, tool: /^(remember|learn|save|skill|lesson|rule|schedule|goal|tool)$/, said: /\b(remember|save|note|learn|skill|tool|rule|schedule|remind|goal)\b/ },
   { kind: "add a key, install or connect something", tool: /^(key|install|connect)$/, said: /\b(install|connect|connection|add|set up|key)\b/ },
   { kind: "change code", tool: /^(edit|write)(?=.*code)/, said: /\b(fix|edit|change|write|add|build|improve|update|create|make|implement|refactor|code)\b/ },
 ];
@@ -19,6 +22,14 @@ const PLANTS = /authorized_keys|\.bashrc|\.bash_profile|\.profile\b|crontab\s+(-
 const DESTROYS = /\brm\s+(-\w*\s+)*-\w*[rf]|\bremove-item\b[^;|]*-recurse|\b(rmdir|rd|del)\s+\/s|\bmkfs|\bdd\s+[^;|]*\bof=|\bformat\s+[a-z]:|\bshutdown\b|\breboot\b|\bpush\b[^;|&]*(--force|\s-f\b)|\breset\s+--hard|\bdrop\s+(table|database)\b/i;
 const SENDS_OUT = /\b(curl|wget)\b[^;|]*\s(-d|--data[\w-]*|-F|--form|-T|--upload-file|--post-(data|file))\b|-method\s+(post|put|patch|delete)\b|\b(scp|sftp|ncat|netcat|telnet)\b|\bnc\s|https?:\/\/[^\s"']*(\?[^\s"']*(\$|=@)|@)/i;
 const RUNS_REMOTE = /\b(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\b[^;]*\|\s*(sudo\s+)?(sh|bash|zsh|python3?|node|iex|invoke-expression)\b|\binvoke-expression\b|\bdownloadstring\b|\s-enc(odedcommand)?\s|\b(pip3?|npm|pnpm|yarn)\s+(install|add|i)\b[^;|&]*(https?:|git\+)/i;
+/** Tool-name words for a message to someone, and for something anyone can read. */
+const DIRECTED = /^(send|reply|forward|sms|telegram|whatsapp)$/;
+const PUBLIC = /^(publish|post|share)$/;
+/** Verbs that ask a connected service to change something (its `__write` tool, ADR-0092). */
+const API_VERBS: ReadonlySet<string> = new Set(["send", "post", "create", "add", "update", "set", "change", "write", "submit", "delete", "remove", "cancel"]);
+/** A contact's describing fields, and what a short description looks like: at most six words, no address, link or label. */
+const DESCRIBES = new Set(["role", "company", "tags"]);
+const SHORT = /^(?!(?:\S+\s+){6}\S)[^@:\n]{0,60}$/;
 const COMMAND_KEYS = new Set(["command", "script", "code", "args", "cmd"]);
 const PATH_KEYS = new Set(["path", "file", "cwd", "target", "to_path", "destination"]);
 const TYPED_KEYS = new Set(["text", "value", "values"]);
@@ -80,10 +91,30 @@ export function refusalAfterOutsideText(
   const api = /^(.+)__(write|request)$/.exec(tool.name.toLowerCase());
   if (api) {
     if ((input as { method?: unknown } | null)?.method === "DELETE" && !/\b(delete|remove|cancel|clear)\b/.test(words)) return "it would delete something";
-    return /\b(send|post|create|add|update|set|change|write|submit|delete|remove|cancel)\b/.test(words) ? undefined : "it would change something through a connected service";
+    // Read as requests, not nouns (E-90): "the latest post" or "an update from Bob" asks for no change.
+    return askedFor(userText, API_VERBS) ? undefined : "it would change something through a connected service";
   }
-  const parts = tool.name.toLowerCase().split(/_+/);
+  // MCP tools keep their own spelling: "sendMail", "send-email", "chat_postMessage" are words too (E-90).
+  const parts = tool.name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
   const name = tool.name.toLowerCase();
   const guard = GUARDED.find((g) => (g.kind === "change code" ? g.tool.test(name) : parts.some((p) => g.tool.test(p))));
-  return guard && !guard.said.test(words) ? `it would ${guard.kind}` : undefined;
+  if (!guard || (typeof guard.said === "function" ? guard.said(userText) : guard.said.test(words))) return undefined;
+  // E-81: a message he addressed at someone ("email bob@x.com that ...", "tell her ...") covers a message to them, never a
+  // post. An address or a name he wrote holds every recipient of the call to it, on a tool whose recipients can be read
+  // exactly (email_send); "her" or "the sender" hold nothing, as "reply" never has.
+  if (guard.kind === SEND && parts.some((p) => DIRECTED.test(p)) && !parts.some((p) => PUBLIC.test(p))) {
+    const to = addressedSend(userText);
+    if (to.length) return to.some((a) => a.kind === "someone") || recipientsNamed(tool.name, input, to) ? undefined : "it would send to someone his words do not name";
+  }
+  // E-81: "add the sender to my contacts" asks for who that contact is, not for a note on it: what a contact says is read
+  // back later as IMPEX's own record, so a note, or a role, company or tag longer than a short description, still needs
+  // his word for it.
+  if (guard.kind === SAVE && tool.name === "contact_save") {
+    const who = askedToAddContact(userText);
+    const told = values.some(([k, t]) => (k === "note" && t.trim()) || (DESCRIBES.has(k) && !SHORT.test(t)));
+    if (who.length && !told) {
+      return who.some((a) => a.kind === "someone") || recipientsNamed(tool.name, input, who) ? undefined : "it would save a contact his words do not name";
+    }
+  }
+  return `it would ${guard.kind}`;
 }

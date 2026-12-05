@@ -102,7 +102,9 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   outside UI tools a call must carry at least one of his words, matched as whole words).
 - ADR-0099 (`docs/decisions/0099-full-access-never-asks.md`): on `full` a task that has read third-party text is never asked
   about; `src/governor-refusals.ts` refuses the few dangerous actions his words did not ask for, typing page-written text
-  included (replaces the "still ask" part of ADR-0087 for `full`; `auto` unchanged); a business profile's excluded domains
+  included (replaces the "still ask" part of ADR-0087 for `full`; `auto` unchanged); his send words are read as
+  requests, not nouns, and "email bob@x.com that"/"tell her"/"add the sender to my contacts" count, an address or name he
+  wrote holding `email_send`'s recipients (`src/governor-asked.ts`, E-81, E-90); a business profile's excluded domains
   hold every outbound path.
 - Owner directives (ADR-0090, `docs/decisions/0090-owner-directives-and-durable-done.md`): Michael's standing rules
   (`src/directives/`, `data/directives.json`, synced): set or lifted only by his own message (plain-code reader before the
