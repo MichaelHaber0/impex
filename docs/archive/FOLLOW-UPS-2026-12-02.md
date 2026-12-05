@@ -1,6 +1,6 @@
 # Follow-ups after the 2026-12-02 review
 
-Open items from `docs/REVIEW-2026-12-02.md` that were deliberately not fixed in `release/2026-12-02`.
+Open items from `docs/archive/REVIEW-2026-12-02.md` that were deliberately not fixed in `release/2026-12-02`.
 
 ## F-4 (Medium): trust.ts treats too many commands as local
 `src/tools/builtin/trust.ts` decides what is third-party with a deny-list. Checked with `commandIsThirdParty`:

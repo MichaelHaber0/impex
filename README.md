@@ -2,9 +2,10 @@
 
 IMPEX is an autonomous AI agent: it takes an objective, plans the steps, carries them out, checks the results and learns from them.
 
-- Vision and roadmap: [READ.md](READ.md)
+- Vision and roadmap: [READ.md](READ.md); what is built, area by area: [docs/capabilities.md](docs/capabilities.md)
 - Working notes for contributors: [CLAUDE.md](CLAUDE.md); rules for every coding agent (Codex, Claude Code): [AGENTS.md](AGENTS.md)
-- Decisions: [docs/decisions/](docs/decisions/)
+- Decisions: [docs/decisions/](docs/decisions/); setup guides: [docs/IMPEX-GUIDE.txt](docs/IMPEX-GUIDE.txt) (PC),
+  [docs/ORACLE-CLOUD-SETUP.txt](docs/ORACLE-CLOUD-SETUP.txt) (server); old reports: [docs/archive/](docs/archive/)
 
 ## Quick start
 

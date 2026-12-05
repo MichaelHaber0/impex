@@ -25,7 +25,21 @@ const safeLink = (url, text) => (/^https:\/\/[\w.-]+(\/[\w./%-]*)?$/.test(url) ?
 
 function fixBox(fix, reload) {
   const box = el("div", {});
-  box.append(el("p", { textContent: fix.text }));
+  if (fix.text) box.append(el("p", { textContent: fix.text }));
+  if (fix.action) {
+    // A setup chore IMPEX does itself (S-06): the press is the go-ahead; the answer says what changed.
+    const go = el("button", { type: "button", textContent: fix.action.label });
+    go.onclick = async () => {
+      go.disabled = true;
+      say("Working on it…", true);
+      try {
+        const r = await api("/v1/status/fix", { id: fix.action.id, apply: true });
+        say(r.message, true);
+        await reload(false);
+      } catch (e) { say(e.message, false); } finally { go.disabled = false; }
+    };
+    box.append(go);
+  }
   if (fix.url) box.append(el("p", {}, "Open ", safeLink(fix.url, fix.url.replace("https://", "")), fix.provider ? ", sign in, create the key, and copy it." : "."));
   if (fix.command) box.append(el("p", {}, "Or, in the IMPEX folder: ", el("code", { textContent: fix.command })));
   if (fix.provider) {

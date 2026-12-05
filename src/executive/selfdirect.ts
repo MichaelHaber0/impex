@@ -22,7 +22,7 @@ export const SWEEPS: readonly Sweep[] = [
     acceptance: "Run the unit suite twice, name any test whose result or time differs, fix its cause with a test that failed before; `npm run check` passes" },
   { slug: "guard-gap", title: "Sweep: pin one unguarded safety rule of AGENTS.md Code Review Rules with a test", impact: 4, value: 3, effort: 2,
     acceptance: "Pick one rule, break it in a throwaway edit and confirm no test fails, then add the test that does; `npm run check` passes" },
-  { slug: "doc-drift", title: "Sweep: reconcile STATUS.md, TASKS.md and the CLAUDE.md Status paragraph with main", impact: 2, value: 3, effort: 1,
+  { slug: "doc-drift", title: "Sweep: reconcile STATUS.md, TASKS.md and docs/capabilities.md with main", impact: 2, value: 3, effort: 1,
     acceptance: "Every claim corrected is backed by a command or a file reference in the commit message; no code change" },
   { slug: "dead-code", title: "Sweep: remove one verified piece of dead code or an obsolete TODO in src/", impact: 2, value: 2, effort: 1,
     acceptance: "A grep proves no reference remains; `npm run check` passes; behaviour unchanged" },
