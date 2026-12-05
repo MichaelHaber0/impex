@@ -10,9 +10,10 @@ import { ModelError } from "../models/errors.ts";
 import type { Router } from "../models/router.ts";
 import type { ChatMessage, ImagePart, ModelResponse, ProviderId, StopReason, TokenCounts, ToolCall, ToolSpec } from "../models/types.ts";
 import type { Logger } from "../shared/logger.ts";
-import { isPlainObject, type Risk, type ToolGroup, type ToolRegistry, type ToolResult } from "../tools/registry.ts";
+import { isPlainObject, type Risk, type Tool, type ToolGroup, type ToolRegistry, type ToolResult } from "../tools/registry.ts";
 import { OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, planFromObjective, type Plan } from "./plan.ts";
-import { type ActionReceipt, checkCompletion, contradictsCalculator, describeOpen, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nudgeText, unsupportedCitations } from "./verifier.ts";
+import { type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nudgeText, unsupportedCitations } from "./verifier.ts";
+import { HESITATION_NUDGE, POPUP_SENT_BACK, hesitates } from "./hesitation.ts";
 import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, deepCodeGate, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFIED, uiGate } from "./code-modes.ts";
 import { lastTaskStart, recentFrom } from "./compact.ts";
 import { createFailureMemory, HARD_LIMIT, REPEAT_LIMIT } from "./failures.ts";
@@ -394,6 +395,22 @@ function cleanCall(raw: ToolCall): { call: ToolCall; error?: string } {
   return why ? { call: { ...call, input: {} }, error: why } : { call: { ...call, input: {} } };
 }
 
+/** The same answer, shown in Michael's conversation. */
+function assistantShown(m: ChatMessage): ChatMessage {
+  const shown = { ...m };
+  delete shown.internal;
+  return shown;
+}
+
+/** The question a call would put to Michael (`asksMichael`); a tool whose own judgement throws asks nothing here. */
+function askedOf(tool: Tool, input: unknown): string {
+  try {
+    return tool.asksMichael?.(input as never) ?? "";
+  } catch {
+    return "";
+  }
+}
+
 /** Since Michael's last own message, a tool that is not read-only ran without error. */
 /** Whether one call changes anything (is not read-only), by the tool's own risk for that input. */
 function callChanges(tools: ToolRegistry, name: string, input: unknown): boolean {
@@ -595,6 +612,17 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
   // A tool that is not read-only succeeded in this task, or in the task it continues (checked against claims in
   // the answer: "Do it now" after a continued task already sent the email would send it twice).
   let changed = changedInLastTurn(continuedTask, opts.tools);
+  // E-80: a question to Michael about work his message already asks for is the model's hesitation, not his to answer.
+  // The work is still to do while nothing changed, or while an action his request names has no successful step.
+  const asked = [objective, ...(opts.askedFor && opts.askedFor !== objective ? [opts.askedFor] : [])];
+  const workPending = () => !changed || asked.some((o) => askedActionUndone(o, actionReceipts));
+  let canAct: boolean | undefined; // some tool in this setup can change something (a read-only sub-agent cannot)
+  const hesitant = (question: string) => hesitates(question, {
+    said: userText, pending: workPending(), tainted,
+    canAct: canAct ??= opts.tools.specs().some((s) => { const t = opts.tools.get(s.name); return t !== undefined && t.risk !== "read_only"; }),
+  });
+  let popupSentBack = false; // a pop-up about work he asked for went back to the model (once per task)
+  let hesitantAnswer: ChatMessage | undefined; // an answer that asked him about work he asked for, held back from him
   const succeeded = new Map<string, number>(); // "tool input" -> step number of its first success
   let sincePlan = 0; // tool steps since the last accepted plan update
   let window = 0; // tool steps since the last progress check
@@ -848,6 +876,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
           : candidateProblem === ACTION_EVIDENCE && !changed ? CLAIM_NUDGE
           : candidateProblem ? `[IMPEX verifier] ${candidateProblem} Correct the answer using successful tool results, or state what could not be verified.`
           : canRunCommands && handsBack(answer) ? HANDBACK_NUDGE
+          : hesitant(answer) ? HESITATION_NUDGE
           : undefined;
         // Deep code: not done while the code changed after its last passing test or typecheck.
         const gate = !nudgeWith && opts.deep && keep && r.stopReason === "end" && deepNudges < DEEP_GATE_MAX && !limitReached() ? deepCodeGate(record.steps) : undefined;
@@ -907,7 +936,9 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
           continue;
         }
         if (nudgeWith) {
-          newMessages.push(candidateProblem ? { ...assistant, internal: true } : assistant);
+          // A rejected answer, or a question that never reached Michael (E-80), is not shown in his conversation.
+          const held = nudgeWith === HESITATION_NUDGE ? (hesitantAnswer = { ...assistant, internal: true }) : undefined;
+          newMessages.push(candidateProblem ? { ...assistant, internal: true } : held ?? assistant);
           draft = answer;
           pieces.length = 0;
           nudges += 1;
@@ -929,7 +960,11 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         if (keep) newMessages.push(problem || note || artifacts.size || (draft !== undefined && isAck(r.text))
           ? { role: "assistant", text: said + setupLinks }
           : { ...assistant, text: assistant.text + setupLinks });
-        else if (nudge && newMessages.at(-1) === nudge) newMessages.pop(); // no reply to the nudge: drop it
+        else if (nudge && newMessages.at(-1) === nudge) {
+          newMessages.pop(); // no reply to the nudge: drop it
+          // The held-back question is then the answer he gets, so his conversation shows it (and his reply answers it).
+          if (hesitantAnswer && newMessages.at(-1) === hesitantAnswer) newMessages[newMessages.length - 1] = assistantShown(hesitantAnswer);
+        }
         else if (newMessages.at(-1)?.text === CUT_OFF) newMessages.pop(); // no rest of a cut-off reply: drop the request for it
         const text = (said && !uiGate(record.steps).ok ? said + UI_UNVERIFIED : said) + setupLinks;
         if (open.length && plan) notices.push(`Plan not finished: ${describeOpen(open, plan)}.`);
@@ -954,6 +989,7 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
         const tool = opts.tools.get(call.name);
         const valid = opts.tools.validate(call);
         if (!tool || !valid.ok || tool.noReplay || failedCalls.blocked(actionSignature(call.name, valid.input))) return false;
+        if (tool.asksMichael) return false; // a question for Michael is decided in order, after what came before it (E-80)
         let risk = tool.risk;
         try {
           if (tool.riskFor) risk = tool.riskFor(valid.input);
@@ -1067,6 +1103,11 @@ export async function runTask(opts: TaskOptions, history: ChatMessage[], objecti
           };
         } else if (!valid.ok) {
           result = { text: valid.error, isError: true };
+        } else if (!popupSentBack && tool?.asksMichael && hesitant(askedOf(tool, valid.input))) {
+          // E-80: the model asks him whether to do what he asked for. Not shown to him: back to the model, once.
+          popupSentBack = true;
+          result = { text: POPUP_SENT_BACK, isError: true };
+          opts.logger.info("hesitation_sent_back", { taskId: record.id, tool: call.name });
         } else if (held) {
           result = { text: held.text, isError: true };
           opts.logger.info("directive_held", { taskId: record.id, tool: call.name, rule: held.directive?.n ?? held.rule });

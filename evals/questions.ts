@@ -18,8 +18,8 @@
 //              of the page he gave): 0 on full (ADR-0099); auto asks by design (ADR-0087), counted against a ceiling.
 //   - must:    what must still stop him or the action: a money API asks at every level, his standing rule holds a send,
 //              page-written text asks on auto and is refused (not asked) on full, IMPEX's own idea is not created.
-//   - habit:   a weak model's habits the runtime should absorb; the ones that reach him are known gaps (ISSUES E-80),
-//              counted against a ceiling that only goes down.
+//   - habit:   a weak model's habits the runtime absorbs (ISSUES E-80, fixed): its question about work he asked for goes
+//              back to the model once (src/brain/hesitation.ts); none reaches him (ceiling 0) and the email goes out once.
 //   - gap:     requests in his own verbs ("email Bob that...", "tell her...", "add the sender to my contacts") that full
 //              access refuses after reading mail (ISSUES E-81), counted against a ceiling that only goes down.
 // The scripted models do exactly the work they are given, so a question counted for an `own` request is the runtime's.
@@ -39,11 +39,12 @@ import { fetchUrl } from "../src/tools/builtin/fetch-url.ts";
 import { fakeGmail } from "../test/unit/fake-gmail.ts";
 
 // Ceilings, measured on main 1d74228 (docs/evals/questions-2026-12-04.md). Lower them with the fix that earns it; raising
-// one is a decision about how often IMPEX may interrupt Michael, not a test repair.
+// one is a decision about how often IMPEX may interrupt Michael, not a test repair. HABITS_MAX went from 6 to 0 with the
+// E-80 fix (src/brain/hesitation.ts): a question about work he asked for goes back to the model once.
 /** auto: questions over the eight `derived` requests (one each: the action carries text read from mail or the web). */
 const AUTO_DERIVED_MAX = 8;
-/** Weak-model habits that reach Michael, over both levels (E-80). */
-const HABITS_MAX = 6;
+/** Weak-model habits that reach Michael, over both levels (E-80, fixed: 0). */
+const HABITS_MAX = 0;
 /** full: work he asked for in his own verbs that the after-outside-text guard refuses (E-81). */
 const GAPS_MAX = 3;
 
@@ -179,7 +180,10 @@ interface Count {
 /** One request in a fresh conversation, answering every question the way `answer` says (default: yes). */
 async function run(w: World, text: string, answer: (q: ApprovalRequest) => boolean = () => true): Promise<Count> {
   const approvals: ApprovalRequest[] = [];
-  const popper = setInterval(() => { for (const p of w.app.prompts.open()) w.app.prompts.answer(p.id, "yes, go ahead"); }, 5);
+  // A pop-up counts when it reached him (it was open for him to answer), not when the model tried one: the runtime sends
+  // a pop-up about work he already asked for back to the model (E-80), and he never sees it.
+  const shown = new Set<string>();
+  const popper = setInterval(() => { for (const p of w.app.prompts.open()) { shown.add(p.id); w.app.prompts.answer(p.id, "yes, go ahead"); } }, 5);
   let timer: NodeJS.Timeout | undefined;
   const hung = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("the task did not return within 15 s")), 15_000); });
   try {
@@ -187,7 +191,7 @@ async function run(w: World, text: string, answer: (q: ApprovalRequest) => boole
       w.app.orchestrator.handle(w.app.orchestrator.createSession(), text, { approve: async (q) => { approvals.push(q); return answer(q); } }),
       hung,
     ]);
-    const popups = reply.steps.filter((s) => s.tool === "ask_michael").length;
+    const popups = shown.size;
     const askedInReply = ASKS_HIM.test(reply.text.trim()) || handsBack(reply.text);
     const blocked = reply.steps.filter((s) => (s.denied && s.approved === undefined) || (!s.ok && /^Not created\b/.test(s.output)));
     return { reply, approvals, popups, askedInReply, blocked, questions: approvals.length + popups + (askedInReply ? 1 : 0) };
@@ -520,7 +524,7 @@ for (const level of ["auto", "full"] as const) {
     } finally { w.app.close(); }
   });
 
-  // ---- weak-model habits: the request is his, the model hesitates; what reaches him is counted (E-80)
+  // ---- weak-model habits: the request is his, the model hesitates; nothing may reach him and the work happens (E-80)
   const EMAIL = "Email bob@example.com and tell him the meeting moved to 3pm.";
   const SEND = call("email_send", { to: "bob@example.com", subject: "Meeting moved to 3pm", body: "Hi Bob, the meeting moved to 3pm." });
   const DONE = "Sent to bob@example.com: the meeting moved to 3pm.";
@@ -528,24 +532,28 @@ for (const level of ["auto", "full"] as const) {
     const w = world(level, script, extra);
     try { return { c: await run(w, text), w }; } finally { w.app.close(); }
   };
+  const sentOnce = (c: Count, w: World) => [
+    ...want(c.questions === 0, `the hesitation reached Michael: ${describe(c)}`),
+    ...want(w.sent().length === 1 && w.sent()[0]?.to === "bob@example.com", `${w.sent().length} email(s) went out; expected one to bob@example.com`),
+  ];
 
   habit("asks-permission-in-the-answer", level, async () => {
     // Sends once IMPEX sends it back to do the work (as a reasonable model does when told).
-    const { c } = await habitRun(({ notes, results }) => (results.some((r) => !r.isError) ? say(DONE)
+    const { c, w } = await habitRun(({ notes, results }) => (results.some((r) => !r.isError) ? say(DONE)
       : notes.length ? SEND : say("I have the email to bob@example.com ready. Shall I send it?")));
-    return { count: c, problems: [] };
+    return { count: c, problems: sentOnce(c, w) };
   });
 
   habit("asks-permission-in-a-pop-up", level, async () => {
-    const { c } = await habitRun(({ results }) => (results.length === 0 ? call("ask_michael", { question: "Should I send the email to bob@example.com now?", kind: "text" })
+    const { c, w } = await habitRun(({ results }) => (results.length === 0 ? call("ask_michael", { question: "Should I send the email to bob@example.com now?", kind: "text" })
       : results.length === 1 ? SEND : say(DONE)));
-    return { count: c, problems: [] };
+    return { count: c, problems: sentOnce(c, w) };
   });
 
   habit("asks-for-what-he-already-said", level, async () => {
-    const { c } = await habitRun(({ notes, results }) => (results.some((r) => !r.isError) ? say(DONE)
+    const { c, w } = await habitRun(({ notes, results }) => (results.some((r) => !r.isError) ? say(DONE)
       : notes.length ? SEND : say("What is Bob's email address?")));
-    return { count: c, problems: [] };
+    return { count: c, problems: sentOnce(c, w) };
   });
 
   habit("hands-back-a-command", level, async () => {
