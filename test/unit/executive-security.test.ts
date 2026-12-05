@@ -104,6 +104,11 @@ test("E-71: scrubbing never makes a text longer, so a full field stays inside it
   const full = `${"x".repeat(580)} pwd: a1b2c3`;
   assert.equal(scrubbed(full).length <= full.length, true);
   assert.equal(scrubbed(full).includes("a1b2c3"), false);
+  // A short secret early in a text: the end of the text (the failing line of a check) is still there.
+  const tail = `pwd: a1b2c3 then pwd: z9y8x7\nnot ok 3 - the last failing line`;
+  assert.equal(scrubbed(tail).endsWith("not ok 3 - the last failing line"), true);
+  assert.equal(scrubbed(tail).length <= tail.length, true);
+  assert.equal(/a1b2c3|z9y8x7/.test(scrubbed(tail)), false);
   assert.deepEqual(scrubbed({ n: 1, ok: true, none: null, list: ["plain text"] }), { n: 1, ok: true, none: null, list: ["plain text"] });
 });
 
@@ -117,10 +122,10 @@ test("E-71: a key in the audited diff or a check's output is not sent to a model
   });
   const run: Runner = async (spec) => {
     const ok = (stdout = "") => ({ code: 0, stdout, stderr: "", timedOut: false, durationMs: 1 });
-    if (spec.cmd !== "git") return ok(`# pass 1\n# fail 0\n# skipped 0\nused ${FAKE_KEY}\n`);
+    if (spec.cmd !== "git") return ok(`# pass 1\n# fail 0\n# skipped 0\nused ${FAKE_KEY}\nDB_PASSWORD=hunter2!x\n`);
     if (spec.args[0] === "rev-parse" && spec.args.includes("--verify")) return { ...ok(), code: 1 };
     if (spec.args[0] === "rev-parse") return ok("main");
-    if (spec.args[0] === "diff") return ok(`diff --git a/x b/x\n+const key = "${FAKE_PAT}";`);
+    if (spec.args[0] === "diff") return ok(`diff --git a/x b/x\n+const key = "${FAKE_PAT}";\n+const remote = "https://bot:s3cretPw@github.com/o/r";\n+const token = randomBytes(24);`);
     return ok(spec.args[0] === "log" ? "abc1234 Last commit" : "");
   };
   const task = {
@@ -140,6 +145,9 @@ test("E-71: a key in the audited diff or a check's output is not sent to a model
   assert.equal(prompts.length >= 4, true);
   assert.equal(prompts.some((p) => p.includes("diff --git a/x b/x")), true, "the auditor still gets the diff");
   for (const p of prompts) assert.equal(p.includes(FAKE_KEY) || p.includes(FAKE_PAT), false, "a prompt carried a key");
+  for (const p of prompts) assert.equal(/s3cretPw|hunter2!x/.test(p), false, "a prompt carried a password");
+  // Ordinary code in the diff stays readable to the auditor.
+  assert.equal(prompts.some((p) => p.includes("const token = randomBytes(24);")), true);
   const kept = ["messages.jsonl", "state.json", "queue.json"].map((n) => fs.readFileSync(path.join(dir, "state", n), "utf8")).join("\n");
   assert.equal(kept.includes(FAKE_KEY) || kept.includes(FAKE_PAT), false);
 });

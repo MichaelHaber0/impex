@@ -60,6 +60,14 @@ export function redactRecord(text: string, secrets: readonly string[]): string {
   out = out.replace(NAMED_TOKEN, (m, value: string) => (looksRandom(value) ? m.replace(value, "[REDACTED]") : m));
   return out;
 }
+/**
+ * For a prompt that carries code (a diff, a check's output) to a hosted model: key shapes, AWS key ids, a password
+ * inside a URL and a password said in words. Not the named-assignment rules of `redactRecord`: those turn ordinary
+ * code such as `token = randomBytes(24)` into `[REDACTED]`, and the reader has to audit that code.
+ */
+export function redactPrompt(text: string): string {
+  return redact(text, []).replace(ACCESS_KEY_ID, "[REDACTED]").replace(URL_USERINFO, "$1[REDACTED]@").replace(PASSWORD_WORDS, "$1$2$3[REDACTED]$3");
+}
 const RANK: Record<LogLevel, number> = { debug: 10, info: 20, warn: 30, error: 40 };
 
 export function redact(text: string, secrets: readonly string[]): string {

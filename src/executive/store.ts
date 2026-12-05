@@ -19,7 +19,11 @@ import { redactRecord } from "../shared/logger.ts";
 export function scrubbed<T>(value: T): T {
   if (typeof value === "string") {
     const clean = redactRecord(value, []);
-    return (clean.length > value.length ? clean.slice(0, value.length) : clean) as T;
+    if (clean.length <= value.length) return clean as T;
+    // The mark is longer than a short secret ("pwd: a1b2c3"): a shorter mark keeps the end of the text, which a cut
+    // at the old length would lose (OpenCode review of PR 59). The cut stays only as the last resort.
+    const short = clean.replaceAll("[REDACTED]", "[*]");
+    return (short.length > value.length ? short.slice(0, value.length) : short) as T;
   }
   if (Array.isArray(value)) return value.map((v) => scrubbed(v)) as T;
   if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, scrubbed(v)])) as T;
