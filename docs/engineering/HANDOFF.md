@@ -17,6 +17,15 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-05: E-108 follow-up, the json-store kill test cannot hang on an early writer exit (Claude Code, branch claude/project-thread-sgrgnr, PR pending)
+- Changed: `test/unit/json-store.test.ts` (test only): `startWriter` makes one exit promise at spawn, races it with "ready" and awaits
+  the same one after the kill; two new cases (a writer that cannot import fails fast with its stderr; one that exits after "ready" but
+  before the kill still ends the wait). ISSUES E-81, E-90 (PR #73) and E-108 (PR #76) moved to `ISSUES-closed.md` as verified.
+- Verified: the old pattern with a writer that exits after "ready" never settles (Node: "unsettled top-level await"); new cases pass in
+  0.06 s and 0.35 s. `npm run check` on Linux: 1889 tests, 1881 pass, 0 fail, 8 skipped; eval:questions 81/81, gaps 0.
+- Not verified: the Windows runner (the PR's own Windows check runs it).
+- Open: none.
+
 ## 2026-12-05: S-04, the two old Saunders outreach engines retired, merged (Claude Code, branch claude/project-thread-n5xq2v, PR #64)
 - Changed: `src/business/` deleted; what the Business OS used moved to `src/business-os/{csv,errors,gmail-inbox,site-check}.ts`; `/sales` page and
   routes, `sales` tools and intent words, `sales:ops`, `eval:sales`, `gmail:auth --sales`, the E-30 hold and `heldInBackground` removed; a set
@@ -235,16 +244,3 @@ Format:
 - If the banners continue after that, the cause is a scheduled task in live `data/schedule.json` (not readable from here): `schedule_list`.
 - Follow-up (E-73, security audit in PR #59): a mute now reads only the registered domain of the From address (`senderMatches`), never the
   subject, snippet or display name. Spoof cases added to `alert-mutes.test.ts` (9 tests).
-
-## 2026-12-04: Stress test of the free-model fallback, E-60 to E-65 (Claude Code, branch claude/project-thread-pspxyd, PR see ISSUES)
-- Done: a seeded offline stress test of the router (every kind of failure at once, one healthy model last) and six fixes,
-  each with a test that failed on main: unforeseen answers go to the next model (E-60), `Retry-After: 0` (E-61), failures
-  said with HTTP 200 (E-62), a busy server's Retry-After (E-63), failed connections not counted against the allowance
-  (E-64), a stalled connection benches nobody (E-65). ADR-0102 has an addendum.
-- Verified: `npm run check` (result in the PR). All mocked (`FakeProvider`, stub `fetch`); nothing was run against a live
-  provider. The 200-with-error shape is from OpenRouter's documentation, not from a captured body.
-- Changed on purpose: `router.test.ts` "code bug in adapter (UNKNOWN) stops without fallback" now expects the next model
-  to answer; `scheduler.test.ts` "a failing job ..." uses a failure that is for good (two providers refuse alike).
-- Left alone, by design: a plain completion's empty answer (no tools) is still handed on (E-42's own test says so).
-- For Codex / OpenCode: verify E-60 to E-65 (revert `src/models/` in a copy; `router-stress.test.ts` must fail 14 of 17).
-  A live capture of a 200-with-error body from OpenRouter or Kilo would turn E-62 from "per the docs" into "seen".
