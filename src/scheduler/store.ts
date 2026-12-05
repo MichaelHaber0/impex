@@ -1,6 +1,6 @@
 // Scheduled tasks: objectives IMPEX runs on its own at a given time (data/schedule.json).
 import fs from "node:fs";
-import { renameRetry } from "../shared/fs-retry.ts";
+import { JsonFileUnreadable, jsonFile, objectOf } from "../shared/json-store.ts";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { describeCron, nextCron } from "./cron.ts";
@@ -92,22 +92,28 @@ export function createSchedule(file: string, now: () => number = Date.now, warn?
       return "";
     }
   };
+  // Written whole and flushed, the replaced file kept as .bak. Only a file that is really damaged is set aside (audit
+  // B-25), and the last good copy is put back in its place (S-09, src/shared/json-store.ts).
+  const disk = jsonFile<{ jobs: Job[] }>(file, {
+    holds: "reminders", indent: 2, now, ...(warn ? { warn } : {}),
+    parse: (data) => {
+      const list = objectOf(data).jobs;
+      return { jobs: Array.isArray(list) ? (list as Job[]).filter((j) => j && typeof j.objective === "string" && !Number.isNaN(Date.parse(j.nextRunAt))) : [] };
+    },
+    // A damaged file with no good copy left keeps the jobs in memory (as before), which the next save writes back.
+    empty: () => ({ jobs }),
+  });
   // Another IMPEX process may have written the file since (2026-11-25: two copies ran and one wiped the
   // other's reminders), so every change starts from what is on disk, and reads pick up a changed file.
   const load = () => {
     try {
-      if (fs.existsSync(file)) {
-        const data = JSON.parse(fs.readFileSync(file, "utf8")) as { jobs?: Job[] };
-        jobs = Array.isArray(data.jobs) ? data.jobs.filter((j) => j && typeof j.objective === "string" && !Number.isNaN(Date.parse(j.nextRunAt))) : [];
-      }
+      // A missing file leaves the jobs in memory as they are (as before): only a save makes the file.
+      if (fs.existsSync(file)) jobs = disk.read().jobs;
     } catch (e) {
-      // Only a file that is really damaged is set aside (audit B-25). A read that failed for another reason (the file
-      // locked by a sync client for a moment) must not move a good file away: the jobs in memory stay as they are.
-      if (e instanceof SyntaxError) {
-        const aside = `${file}.corrupt-${now()}`;
-        try { renameRetry(file, aside); } catch { /* left where it is */ }
-        warn?.(`schedule.json was unreadable and was moved to ${aside}; reminders in it are not running until they are put back.`);
-      } else warn?.(`schedule.json could not be read this time (${e instanceof Error ? e.message : String(e)}); using what is in memory.`);
+      // A read that failed for another reason (the file locked by a sync client for a moment) must not move a good
+      // file away: the jobs in memory stay as they are.
+      const why = e instanceof JsonFileUnreadable && e.cause instanceof Error ? e.cause.message : e instanceof Error ? e.message : String(e);
+      warn?.(`schedule.json could not be read this time (${why}); using what is in memory.`);
     }
     seen = stamp();
   };
@@ -116,9 +122,7 @@ export function createSchedule(file: string, now: () => number = Date.now, warn?
   };
   load();
   const save = () => {
-    const tmp = `${file}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ jobs }, null, 2));
-    renameRetry(tmp, file);
+    disk.write({ jobs });
     seen = stamp();
   };
 
