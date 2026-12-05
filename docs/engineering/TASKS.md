@@ -66,7 +66,7 @@ parallel once the open PRs have landed; wave 2 waits for wave 1; S-12 runs alone
 | Item | Wave | Owner | Status | Notes |
 |-|-|-|-|-|
 | S-01 Live proof pack: 20 everyday jobs and the 8 playbooks on real free models, Saunders dry-run readout | 1 | Claude | todo | `evals/everyday-live.ts`, `docs/evals/`; feature freeze until it has run |
-| S-02 Private data never goes to a provider that may train on it (`dataUse`, `privateOutput`, `privateRouting`) | 1 | Claude | in review (branch `claude/project-thread-39qbgv`, draft PR) | ADR-0109, E-92 fixing, E-93 open (paths not yet marked) |
+| S-02 Private data never goes to a provider that may train on it (`dataUse`, `privateOutput`, `privateRouting`) | 1 | Claude | in review (branch `claude/project-thread-39qbgv`, draft PR #72) | ADR-0109, E-92 fixing, E-93 open (paths not yet marked) |
 | S-03 Count the questions: `npm run eval:questions`, zero for work in the owner's own words | 1 | Claude | todo | no `src/` change |
 | S-04 Retire the two old outreach engines (`src/business/`), keep the Business OS | 1 | Claude | todo | confirm the server switches are off first; closes E-72 |
 | S-05 One table of settings (`src/config/registry.ts`), generated `.env.example` and `docs/settings.md`, drift test | 1 | Claude | todo | |

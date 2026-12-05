@@ -45,7 +45,7 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
 | #53 | E-09: personal contact details removed from tracked files, with a guard test | the git-history scrub (force-push) is the owner's decision |
 | #59 | Security audit: dashboard crash and unscrubbed controller records (E-70, E-71) | open |
 | #60 | Token audit: send less with every model call (E-74 to E-77) | open |
-| S-02 | Private business data stays off providers that may train on it (ADR-0109, E-92) | draft, branch `claude/project-thread-39qbgv` |
+| #72 (S-02) | Private business data stays off providers that may train on it (ADR-0109, E-92) | draft, branch `claude/project-thread-39qbgv` |
 | #9 | `codex/cloud-migration`: 12k-line archive from an early Codex run | **do not merge**; close when the owner agrees |
 
 ## Verified capabilities vs not

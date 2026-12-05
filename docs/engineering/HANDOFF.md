@@ -16,7 +16,7 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
-## 2026-12-05: S-02 private business data stays off providers that may train on it (Claude Code, branch claude/project-thread-39qbgv, PR see TASKS)
+## 2026-12-05: S-02 private business data stays off providers that may train on it (Claude Code, branch claude/project-thread-39qbgv, draft PR #72)
 - Terms read on each provider's own page on 2026-12-04 (`PROVIDER_TERMS` in `src/models/free-providers.ts`, ADR-0109): Gemini's
   unpaid tier trains and is human-reviewed (Additional Terms effective 23 Mar 2026); Mistral, OpenRouter, LLM7 may train; Groq,
   Cerebras, OVHcloud, local Ollama do not; Kilo, Pollinations, NVIDIA, custom unknown (= may train). Not read: OVH's contract
@@ -25,8 +25,9 @@ Format:
   the task's scope (`src/models/private-data.ts`); router keeps only no-training providers and names the rest when it fails;
   `privateRouting` setting (Models page); email watch, support replies, reflection and post-mortems flag their requests; a private
   conversation is not quoted into another (`recentElsewhere`).
-- Verified: `npm run check` on Linux, Node 24.23: 1810 tests, 1802 pass, 0 fail, 8 skipped; reliability 40/40, playbooks 10/10,
-  other evaluations pass. `private-routing.test.ts` 16/16; its 6 behaviour tests and the new reliability scenario fail on main.
+- Verified: `npm run check` on Linux, Node 24.23: 1811 tests, 1803 pass, 0 fail, 8 skipped; reliability 40/40, playbooks 10/10,
+  other evaluations pass. `private-routing.test.ts` 17/17; its 6 behaviour tests and the new reliability scenario fail on main,
+  and the call-time test (setting switched back to strict during a call) fails without the check in the router's `attempt`.
   Mocked only (FakeProvider, scripted adapters); no live provider was called.
 - Changed on purpose: `stage4b-security`, `email-channel` and Business OS acceptance test 14 script the model turns after a mail
   or business result on Groq instead of Gemini (that is the new routing); their assertions are unchanged.
