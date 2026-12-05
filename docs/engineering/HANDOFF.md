@@ -23,11 +23,21 @@ Format:
   NVIDIA, custom unknown (= may train). Not read: OVH's contract appendix, Pollinations (JavaScript page), Cerebras's ToS date.
 - Changed: `privateOutput` on mail, contact, calendar, Drive, Business OS tools; mark kept on messages, summaries and the task
   scope (`src/models/private-data.ts`); router keeps such requests on no-training providers; `privateRouting` on the Models page.
-- Verified after merging main 0395e08: 1911 tests, 1903 pass, 0 fail, 8 skipped; all six evaluations pass (reliability 40/40, questions 81/81).
-  `private-routing.test.ts` 20/20 (OpenCode review: email watch, support replies, a private tool's error); its behaviour tests and the scenario fail on main. Mocked only. The scenario's public
-  question is over 80 characters: a short chat goes to the fastest-measured model, which made the check depend on timing.
-- Open: E-93 (memory notes, MCP connectors, business files, owner-typed text not marked); mail tasks have fewer models: measure
-  with S-01's live runs. Codex: verify E-92.
+- Verified after merging main 50c4706: 1924 tests, 1916 pass, 0 fail, 8 skipped; all six evaluations pass. Mocked only.
+  `private-routing.test.ts` 20/20; its behaviour tests and the reliability scenario fail on main. Tests that script turns after
+  a mail result now script them on Groq (stage4b, email-channel, Business OS 14, `hesitation.test.ts`), same assertions.
+- Open: E-93 (memory notes, MCP connectors, business files, owner-typed text, a local custom endpoint); mail tasks have fewer
+  models: measure with S-01's live runs. Codex could not review (usage limit): verify E-92.
+
+## 2026-12-05: E-80 fixed, a model's question about asked work goes back to it (Claude Code, branch claude/project-thread-d8sy30, PR #71)
+- Changed: `src/brain/hesitation.ts` (new), `src/brain/agent.ts` (answer nudge `HESITATION_NUDGE`; pop-ups declared by `Tool.asksMichael`
+  are sent back once, never run in the parallel lane), `verifier.ts` (`askedActionUndone`), `notify/prompts.ts`, ADR-0110,
+  `evals/questions.ts` (`HABITS_MAX` 6 to 0, pop-ups counted when shown, habits must send once), `test/unit/hesitation.test.ts`.
+- Verified: `npm run check` (Node 24.23, with main 0395e08 in): 1904 tests, 0 fail, 8 skipped; questions 81/81, habits 0 of 6. 5 of
+  the new tests fail without the `src/` change; removing the answer nudge or the pop-up send-back turns `eval:questions` red (throwaway copy).
+- Kept with him: secrets/sign-ins, spending, deleting, `done` pop-ups, offers when he asked for no change, and after outside text a
+  question naming an address or link he never gave. The governor still decides the call the model then makes.
+- Not verified: live free-model rate of the habit (S-01). Open: Codex audit.
 
 ## 2026-12-05: Deployed main e1852cc to PC and server; Saunders readout (Claude Code, branch claude/project-thread-a9biqo, PR #75)
 - Deployed main e1852cc (PRs through #74, with #57, #63, #67, #68) on the owner's "Deploy" and "Merge and deploy everything": PC from
@@ -57,6 +67,7 @@ Format:
 - Verified: live on e780799, keyless free models, cloud container: everyday 15/20 on `auto` (16 after one eval check fix), reruns on `auto` and `full`; playbooks 5/8 on `full`; every run $0.00. Summary `docs/evals/live-proof-2026-12-05.md`. `npm run check` green.
 - Not verified: the PDF job (needs computer control), the Saunders readout on the server's real data, anything on the PC or server network (web search there may behave differently).
 - Open: ISSUES E-95 to E-102 (web search from datacenter IPs, false "not done" after a corrected call, `auto` questions, email-triage drafting unasked, the 1.7B model, two playbooks, the readout run on the server, customer-inbox guessing a fact it lacks). E-81 reproduced live. The PR 60 request to rerun `eval:playbooks:live` after its change: this run is it (5/8, causes in the summary).
+
 ## 2026-12-04: Security audit of main 9789906: executive dashboard crash, unscrubbed controller records (Claude Code cloud session, branch claude/project-thread-idvbt2, PR #59)
 - Scope read: credential exposure in logs and errors, tool execution, SSRF and egress, auth on the HTTP API and the executive
   dashboard, the executive controller, the mute list of draft PR #57. Findings E-70 to E-73 in `ISSUES.md`.
@@ -71,6 +82,7 @@ Format:
 - Not verified: the running controller on the PC (old code until merged; its `data/executive/` was not read). Not fixed here: E-72
   (legacy sales engine, off) and E-73 (belongs to PR #57).
 - Open: Codex audit of this PR; the owner's word to merge. The PC controller then updates itself; no server change.
+
 ## 2026-12-04: E-53 flaky Windows sealer test, root cause (Claude Code, branch claude/project-thread-h4fyem)
 - Changed: `src/secrets/seal.ts` (the PowerShell script calls .NET only, no `Add-Type`; the error says why), `test/unit/vault-sync.test.ts`, ISSUES E-53.
 - Root cause: the child has no `PSModulePath`, so the first cmdlet cost 12.5 s idle and over 45 s with four sealers at once (measured on a
@@ -170,69 +182,3 @@ Format:
 - Verified: the counts above by grep and `wc` in this session; the Gemini terms from secondary sources quoting the terms of
   2026-03-23, not re-read on Google's page. Nothing was run; no test changed.
 - Open: land the open PRs first, then start wave 1 (S-01 to S-09) in parallel; recommended feature freeze until S-01 has run.
-
-## 2026-12-04: Token audit: what a task sends to the model (Claude Code, branch claude/project-thread-p61qx1, PR #60)
-- Measured with scripted models (`test/unit/context-budget.test.ts`), then fixed three causes (ISSUES E-74 to E-76):
-  a tool group stayed loaded for the whole conversation (45,008 -> 20,845 characters of prompt and tool list per call for a
-  plain question later on); the newest four results stayed whole whatever their size (reading 12 large pages: 883,899 ->
-  522,354 characters); a call's long arguments were re-sent for ever (writing 10 files: 423,243 -> 266,569).
-- Changed: `src/brain/agent.ts` (`keepRecentResults` by size as well as count, old call arguments cut, applied to the history
-  too; `TaskRecord.sent`), `src/brain/compact.ts` (`recentFrom`), `src/orchestrator.ts` (same window for the group prompt).
-- Only the model's view changes: saved conversations, step records, the replay guard and the evidence checks read the full text.
-- Verified: `npm run check` on Linux, Node 24.23: 1747 tests, 1739 pass, 0 fail, 8 skipped; all five evaluations pass
-  (reliability 39/39, playbooks 10/10). Mocked only (FakeProvider); no live model was called.
-- Not verified: answer quality on real free models with the shorter view (run `npm run eval:playbooks:live` after a deploy).
-- Looked at and left: the executive controller (one bounded prompt per role per cycle, runs on subscription CLIs, PRs 52/59
-  in flight there), reflection and post-mortems (already gated), the always-sent tool list (E-07, another branch). E-77: decide
-  the compaction threshold and preloading from the new `sent` figures.
-
-## 2026-12-04: End-to-end tests for the core flows (Claude Code, branch claude/project-thread-5dguwh)
-- New `test/unit/e2e-core-flows.test.ts` (13 tests, offline, about 1 s): a real app (router, governor, registry, directive gate, playbook
-  hold, goal worker) driven through `orchestrator.handle` / `runGoalRound` with scripted `FakeProvider` replies and stub tools; plus the
-  model broker through its real client (`brokerModels`) with a stub `fetch`. Covers: read-only retry; no replay of a payment after an
-  unknown outcome (HTTP 503); ask-mode denial and approval; injection guard on `auto` after a page was read; fall-through on a 429;
-  playbook hold in a chat and in an unattended goal; goal rounds in one conversation, "done" not believed without a tool result,
-  out-of-sessions pause, blocked goal, all-models-resting wait without a failure; broker round trip (text, tool calls, no `native`),
-  403 for a non-free model, 429 with a wait from the daily pool.
-- Verified: new file 3 runs in a row green; removing the playbook hold in `src/app.ts` makes the two playbook tests fail (mutation check,
-  reverted); `npm run check` typecheck, 1743 pass, 0 fail, 8 skipped (Linux, Node 24); all five evaluations pass.
-- Findings: no product bug found by these flows, so no ISSUES row for a defect. Test-writing notes (not bugs): which free model the router
-  tries first depends on the request (script both providers in goal tests); the broker pool uses 90% of `requestsPerDay` (BROKER_SAFETY),
-  so a pool of 1 request a day admits none.
-- Not covered: live providers, Windows, real HTTP relay between the public service and the broker.
-
-## 2026-12-04: Muted alerts, the Venmo banners (Claude Code, branch claude/project-thread-atngvv, PR #57)
-- Owner report: IMPEX keeps telling him when he gets a Venmo. Cause (read in code, not seen on his machines: the PC was offline): the
-  important-email watch (`src/automations/email-watch.ts`) judges every Venmo mail (sender not on the robot list, the prompt says money
-  matters). No way to mute one subject existed. ISSUES E-57, ADR-0107.
-- New: `src/notify/mutes.ts` (`data/alert-mutes.json`, synced; set and lifted by his own message through `onOwnerMessage`, tools
-  `alert_mutes`/`alert_mute`/`alert_unmute` in group `rules`, `IMPEX_ALERT_MUTE`). Applied in the email watch (before the model) and in
-  email triggers (`TriggerDeps.muted`). A message the mute reader took is no longer read as a standing rule against spending.
-- Verified: `test/unit/alert-mutes.test.ts` 8 pass; with the two hooks reverted, 2 fail. `npm run check` on Node 24: 1732 tests, 1724 pass, 0 fail, 8 skipped; all five evaluations pass.
-- Not verified: live Gmail, the PC or the server. After deploy the mute must exist on the server: one message from Michael
-  ("stop reminding me about venmo") in the window, or `IMPEX_ALERT_MUTE=venmo` in the server `.env` (owner's go-ahead).
-- If the banners continue after that, the cause is a scheduled task in live `data/schedule.json` (not readable from here): `schedule_list`.
-- Follow-up (E-73, security audit in PR #59): a mute now reads only the registered domain of the From address (`senderMatches`), never the
-  subject, snippet or display name. Spoof cases added to `alert-mutes.test.ts` (9 tests).
-
-## 2026-12-04: Stress test of the free-model fallback, E-60 to E-65 (Claude Code, branch claude/project-thread-pspxyd, PR see ISSUES)
-- Done: a seeded offline stress test of the router (every kind of failure at once, one healthy model last) and six fixes,
-  each with a test that failed on main: unforeseen answers go to the next model (E-60), `Retry-After: 0` (E-61), failures
-  said with HTTP 200 (E-62), a busy server's Retry-After (E-63), failed connections not counted against the allowance
-  (E-64), a stalled connection benches nobody (E-65). ADR-0102 has an addendum.
-- Verified: `npm run check` (result in the PR). All mocked (`FakeProvider`, stub `fetch`); nothing was run against a live
-  provider. The 200-with-error shape is from OpenRouter's documentation, not from a captured body.
-- Changed on purpose: `router.test.ts` "code bug in adapter (UNKNOWN) stops without fallback" now expects the next model
-  to answer; `scheduler.test.ts` "a failing job ..." uses a failure that is for good (two providers refuse alike).
-- Left alone, by design: a plain completion's empty answer (no tools) is still handed on (E-42's own test says so).
-- For Codex / OpenCode: verify E-60 to E-65 (revert `src/models/` in a copy; `router-stress.test.ts` must fail 14 of 17).
-  A live capture of a 200-with-error body from OpenRouter or Kilo would turn E-62 from "per the docs" into "seen".
-
-## 2026-12-04: E-53 flaky Windows sealer test, root cause (Claude Code, branch claude/project-thread-h4fyem)
-- Changed: `src/secrets/seal.ts` (the PowerShell script calls .NET only, no `Add-Type`; the error says why), `test/unit/vault-sync.test.ts`, ISSUES E-53.
-- Root cause: the child has no `PSModulePath`, so the first cmdlet cost 12.5 s idle and over 45 s with four sealers at once (measured on a
-  GitHub Windows runner; a temporary stress workflow, removed again, is in this branch's history).
-- Verified: `npm run check` on Linux, 1726 tests, 1718 pass, 0 fail, 8 skipped, five evals pass. Windows runner: 198 real DPAPI calls under
-  load, 0 failures (before: every call timed out under CPU load); real sealer test 1.1 s.
-- Not verified: the owner's PC itself (the controller's next `npm run check` there runs the real test).
-- Rule for PowerShell children with a cut-down environment: no cmdlets, or pass `PSModulePath`.
