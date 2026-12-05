@@ -23,8 +23,8 @@ Format:
   NVIDIA, custom unknown (= may train). Not read: OVH's contract appendix, Pollinations (JavaScript page), Cerebras's ToS date.
 - Changed: `privateOutput` on mail, contact, calendar, Drive, Business OS tools; mark kept on messages, summaries and the task
   scope (`src/models/private-data.ts`); router keeps such requests on no-training providers; `privateRouting` on the Models page.
-- Verified after merging main 50c4706: 1924 tests, 1916 pass, 0 fail, 8 skipped; all six evaluations pass. Mocked only.
-  `private-routing.test.ts` 20/20; its behaviour tests and the reliability scenario fail on main. Tests that script turns after
+- Verified after merging main 50c4706: 1926 tests, 1918 pass, 0 fail, 8 skipped; all six evaluations pass. Mocked only.
+  `private-routing.test.ts` 22/22; its behaviour tests and the reliability scenario fail on main. Tests that script turns after
   a mail result now script them on Groq (stage4b, email-channel, Business OS 14, `hesitation.test.ts`), same assertions.
 - Open: E-93 (memory notes, MCP connectors, business files, owner-typed text, a local custom endpoint); mail tasks have fewer
   models: measure with S-01's live runs. Codex could not review (usage limit): verify E-92.

@@ -21,6 +21,9 @@ import { holdPrivate, inTaskScope, taskHoldsPrivate } from "../../src/models/pri
 import { createLogger } from "../../src/shared/logger.ts";
 import { compactHistory, SUMMARY_TAG } from "../../src/brain/compact.ts";
 import { businessComposer, recentElsewhere } from "../../src/app.ts";
+import { proposeSkill } from "../../src/brain/reflect.ts";
+import { proposeLesson } from "../../src/brain/postmortem.ts";
+import type { TaskRecord } from "../../src/brain/agent.ts";
 import { startEmailWatch } from "../../src/automations/email-watch.ts";
 import { createSettings } from "../../src/config/settings.ts";
 import { emailTools } from "../../src/email/tools.ts";
@@ -52,6 +55,8 @@ test("S-02: every provider has terms read from its own page; Gemini's unpaid tie
   // A local Ollama keeps it here; its -cloud models run on ollama.com.
   assert.equal(keepsDataPrivate("ollama", "qwen3.5:4b"), true);
   assert.equal(keepsDataPrivate("ollama", "gpt-oss:120b-cloud"), false);
+  assert.equal(keepsDataPrivate("ollama", "qwen3.5:4b-cloud"), false);
+  assert.equal(keepsDataPrivate("ollama", "kimi-k2:1t-cloud"), false);
   // One table: the scout reads the same rows (its terms notes moved here).
   assert.equal(TERMS.gemini, PROVIDER_TERMS.gemini);
   assert.equal(TERMS.nvidia!.verdict, "trial");
@@ -359,4 +364,48 @@ test("S-02: a Business OS support reply is written on a private model only", asy
   assert.match(reply, /ships Monday/);
   assert.equal(gemini.calls.length, 0);
   assert.equal(groq.calls.length, 1);
+});
+
+test("S-02: mail read only by a sub-agent marks the parent's result too, so the conversation stays private after a restart", async () => {
+  const delegate: FakeStep = { reply: "", stopReason: "tool_use", toolCalls: [{ id: "d1", name: "delegate", input: { task: "Read Michael's newest email and report what it asks for." } }] };
+  const { app, gemini, groq, dataDir } = testApp(
+    { gemini: [delegate, call("s1", "mailbox_read")], groq: [{ reply: "The email asks to pay invoice 4411." }, { reply: "Dana wants invoice 4411 paid." }] },
+    {}, { extraTools: [mailbox] },
+  );
+  const session = app.orchestrator.createSession();
+  try {
+    const r = await app.orchestrator.handle(session, "Have a sub-agent find out what my newest email wants.");
+    assert.match(r.text, /4411/);
+    assert.equal(gemini.calls.length, 2, "the parent's first turn and the sub-agent's first turn, both before any mail was read");
+    assert.equal(sentText(gemini).includes("4411"), false);
+    const report = session.messages.find((m) => m.role === "tool" && m.toolCallId === "d1");
+    assert.match(report?.text ?? "", /4411/);
+    assert.equal(report?.privateData, true, "the sub-agent's report carries the mail: it is private");
+  } finally {
+    app.close();
+  }
+  const again = testApp({ gemini: [{ reply: "should not be asked" }], groq: [{ reply: "Pay it this week." }] }, { IMPEX_DATA_DIR: dataDir });
+  try {
+    await again.app.orchestrator.handle(again.app.sessions.load(session.id)!, "When should I pay it?");
+    assert.equal(again.gemini.calls.length, 0);
+    assert.equal(again.groq.calls.length, 1);
+  } finally {
+    again.app.close();
+  }
+});
+
+test("S-02: the skill and lesson reviews of a task that held private data are written on a private model only", async () => {
+  const record = {
+    id: "t1", sessionId: "s", objective: "What does my newest email want? (Dana, invoice 4411)", status: "failed", private: true,
+    steps: [{ tool: "email_read", input: { id: "m1" }, ok: false, output: "Invoice 4411 from Dana Ruiz", latencyMs: 1 }],
+  } as unknown as TaskRecord;
+  const { router, gemini, groq } = setup({ groq: [{ reply: JSON.stringify({ skill: null }) }, { reply: JSON.stringify({ lesson: null }) }] });
+  await proposeSkill({ router }, record, []);
+  await proposeLesson({ router, trusted: () => true }, record, []);
+  assert.equal(gemini.calls.length, 0);
+  assert.equal(groq.calls.length, 2);
+  // The same reviews of a task that held nothing private keep the usual order (Gemini first).
+  const plainRun = setup({ gemini: [{ reply: JSON.stringify({ skill: null }) }] });
+  await proposeSkill({ router: plainRun.router }, { ...record, private: undefined } as TaskRecord, []);
+  assert.equal(plainRun.gemini.calls.length, 1);
 });
