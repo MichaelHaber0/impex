@@ -17,12 +17,60 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
-## 2026-12-05: S-03 count the questions, `npm run eval:questions` (Claude Code, branch claude/project-thread-ea54qc, PR #65)
+## 2026-12-05: S-03 follow-up, the rest of PR #65 (Claude Code, branch claude/project-thread-ea54qc, PR #65)
+- PR #73 carried PR #65 to main up to 5ad4007. What PR #65 adds since: main merged in, and E-103 from the OpenCode review of 8f318d1
+  (`evals/questions.ts`: a filter that matches no scenario exits 1; a run the 15 s guard cuts off is aborted through its `signal` and
+  waited for; the temp-folder point rejected, `test/temp-sandbox.ts` deletes the folder on exit).
+- Verified: `evals/questions.ts no-such-scenario` exits 1; a probe model that never answers: 2 of 2 tasks aborted, eval exits 1;
+  `npm run check` with main 5fb080b merged in: 1889 tests, 0 fail, 8 skipped; reliability 39/39, playbooks 10/10, questions 81/81.
+- Open: E-80 (PR #71). Owner decides E-82.
+
+## 2026-12-05: Deployed main e1852cc to PC and server; Saunders readout (Claude Code, branch claude/project-thread-a9biqo, PR #75)
+- Deployed main e1852cc (PRs through #74, with #57, #63, #67, #68) on the owner's "Deploy" and "Merge and deploy everything": PC from
+  b121fd6, server from 3721275 (code by `git archive`, no npm ci: lockfile unchanged; restarted impex and impex-egress-relay; backup
+  `~/impex-backups/pre-maine1852cc-20261205T224413Z/` with rollback.sh, not needed). IMPEX and Ollama were not running on the PC; started.
+- Verified: PC health and page 200, doctor ok (every model service answers). Server: services active, health 200, fenced `cat .env`
+  refused, web_search + fetch_url via /v1/ask, Telegram polling, Business OS in dry run with nothing sent.
+- Saunders readout on the server's data: `docs/evals/saunders-readout-2026-12-05.md` (would email nobody today; E-101 fixed).
+- Not verified: the Venmo mute (PR 57) is added by its own thread after this deploy. The PC's Claude Code auto mode blocks the server
+  copy step: the owner switches that window to an asking mode and allows it.
+- Open: a second single deploy after PRs 59, 64-66, 69-73 merge. `~/impex-backups/pre-mainf8bef96-20261204T200328Z` has no rollback.sh
+  (an abandoned attempt); doctor warnings on the PC (duplicate .env settings, old saved credentials, data in OneDrive) wait for the S-06 buttons.
+
+## 2026-12-05: E-94, the answer's "Not verified" note after a failed model call (Claude Code, branch claude/project-thread-xyjsub, PR #70)
+- Main's Windows check is red since PR #56: the Windows-only test "in the app: coding requests..." (`test/unit/coding.test.ts`) expected no
+  Gemini call. Reproduced on Linux by removing its skip. The test's script ran out at the code check (ADR-0094); before E-60 that failure ended the
+  task through the catch exit, which returned the bare draft; since E-60 the exhausted fake goes on to Gemini. The test fix is PR #67 (#68 has an equivalent).
+- The real defect (E-94): `runTask`'s two error exits returned the earlier answer without IMPEX's own note (unverified code, failed or
+  unknown-outcome actions, unchecked app change). Now one `ownNote()` is added on the limit exit and both error exits.
+- Verified: new test in `test/unit/agent.test.ts` fails on main (bare answer), passes with the fix. `npm run check` (Linux, Node 24): typecheck,
+  all unit tests 0 fail, all five evaluations pass. The coding app test of PR #67 and of PR #68, each with this change, passes on Linux with its skip removed.
+- Windows: a hand-started run on the PR before #67 merged failed only that stale test (now with the note); the new test passed there.
+  Merged on the owner's "Merge and deploy everything" after main (with #67) was merged in and checked again. Not deployed by this thread.
+
+## 2026-12-05: S-01 live proof pack (Claude Code, branch claude/project-thread-a9biqo, PR #74)
+- Changed: evals only. `evals/everyday-live.ts` (20 everyday jobs), `evals/live-kit.ts` (shared harness: $0 check from the usage log, question count, in-memory Gmail client, `ask_michael` gets no answer as when Michael is away), `evals/playbooks-live.ts` on the kit, `evals/business-readout.ts` (Saunders dry-run readout, read-only), two unit tests, `docs/evals/`.
+- Verified: live on e780799, keyless free models, cloud container: everyday 15/20 on `auto` (16 after one eval check fix), reruns on `auto` and `full`; playbooks 5/8 on `full`; every run $0.00. Summary `docs/evals/live-proof-2026-12-05.md`. `npm run check` green.
+- Not verified: the PDF job (needs computer control), the Saunders readout on the server's real data, anything on the PC or server network (web search there may behave differently).
+- Open: ISSUES E-95 to E-102 (web search from datacenter IPs, false "not done" after a corrected call, `auto` questions, email-triage drafting unasked, the 1.7B model, two playbooks, the readout run on the server, customer-inbox guessing a fact it lacks). E-81 reproduced live. The PR 60 request to rerun `eval:playbooks:live` after its change: this run is it (5/8, causes in the summary).
+
+## 2026-12-05: E-81 and E-90, send words read as requests on `full` (Claude Code, branch claude/project-thread-oiabhd, PR #73)
+- Changed: `src/governor-asked.ts` (new), `src/governor-refusals.ts`, `src/shared/address.ts` (the mail address-list parser moved
+  here from `gmail.ts`, unchanged), `evals/questions.ts` (`GAPS_MAX` 0, gaps must run, two E-90 phrasings, a new must scenario),
+  `test/unit/addressed-sends.test.ts`, ADR-0099 addendum, ISSUES E-81 (fixing), E-90 (new, fixing), E-91 (new, open). Contains PR #65.
+- Verified: `npm run check` on Node 24.22: 1808 tests, 1800 pass, 0 fail, 8 skipped; reliability 39/39, playbooks 10/10,
+  questions 81/81 (gaps 0 of 3). On the old guard 6 of 8 first tests and 2 must scenarios fail (the injected mail went out).
+- Independent audit (fresh agent, adversarial, 2026-12-05): 4 bypasses in the first version (a person word in the object, quoted
+  text, address forms the regex skipped, a far "don't") and 9 regressions, plus a 139 s parse of a 580 KB message: all fixed,
+  each with a test. What it found that stays open is E-91.
+- Not verified: live models; only `email_send` recipients are bound (other sending tools are refused for an addressed request).
+- Open: Codex review on the PR; merge after #65; E-91.
+
+## 2026-12-04: S-03 count the questions, `npm run eval:questions` (Claude Code, branch claude/project-thread-ea54qc, PR #65)
 - Changed: `evals/questions.ts` (new), `docs/evals/questions-2026-12-04.md` (baseline), `package.json` (script, joins `check`), one line each in
   `AGENTS.md`/`CLAUDE.md` (six evaluations), ISSUES E-80..E-82, a TASKS row. No `src/` change.
-- Verified: `npm run check` on Node 24.23 with main e1852cc merged in: 1841 tests, 0 fail, 8 skipped (the CLAUDE.md size test
-  failed once at 12,094 bytes; the line was trimmed and that file re-run); engineering 5/5, sales and business pass,
-  reliability 39/39, playbooks 10/10, questions 79/79.
+- Verified: `npm run check` on Node 24.23 with main e780799 merged in: 1794 tests, 1786 pass, 0 fail, 8 skipped; reliability 39/39,
+  playbooks 10/10, questions 79/79.
   Own-words work: 0 questions and 0 blocks on `auto` and `full` (22 requests). Ten mutations in a throwaway copy (governor, initiative,
   money `mustAsk`, hand-back nudge, standing rules, a naive E-81 fix) each turn the eval red: table in the baseline doc.
 - Found: E-80 (weak-model permission questions reach Michael, 6/6), E-81 (`full` refuses "email Bob that...", "tell her...", "add the
@@ -30,11 +78,18 @@ Format:
 - Not verified: how often real free models have the habits (scripted here; S-01 measures live); browser, screen and PC tools.
 - Open: fix E-80 and E-81 (lower `HABITS_MAX`/`GAPS_MAX` to 0 in the same PR, Codex audit for E-81); owner decides E-82.
 
-## 2026-12-05: S-01 live proof pack (Claude Code, branch claude/project-thread-a9biqo, PR #74)
-- Changed: evals only. `evals/everyday-live.ts` (20 everyday jobs), `evals/live-kit.ts` (shared harness: $0 check from the usage log, question count, in-memory Gmail client, `ask_michael` gets no answer as when Michael is away), `evals/playbooks-live.ts` on the kit, `evals/business-readout.ts` (Saunders dry-run readout, read-only), two unit tests, `docs/evals/`.
-- Verified: live on e780799, keyless free models, cloud container: everyday 15/20 on `auto` (16 after one eval check fix), reruns on `auto` and `full`; playbooks 5/8 on `full`; every run $0.00. Summary `docs/evals/live-proof-2026-12-05.md`. `npm run check` green.
-- Not verified: the PDF job (needs computer control), the Saunders readout on the server's real data, anything on the PC or server network (web search there may behave differently).
-- Open: ISSUES E-95 to E-102 (web search from datacenter IPs, false "not done" after a corrected call, `auto` questions, email-triage drafting unasked, the 1.7B model, two playbooks, the readout run on the server, customer-inbox guessing a fact it lacks). E-81 reproduced live. The PR 60 request to rerun `eval:playbooks:live` after its change: this run is it (5/8, causes in the summary).
+## 2026-12-04: S-09 one way to keep state on disk, first batch (Claude Code, branch claude/project-thread-hbl48u, PR #66)
+- Changed: `src/shared/json-store.ts` (new `jsonFile`: shape-checked read; flushed temp file of this process renamed into place;
+  replaced file kept as `.bak` only when whole; damaged file copied aside and the last good copy put back; a file it could not
+  read is never moved, `JsonFileUnreadable`), `whileLocked` in `fs-retry.ts`. Moved: `src/memory/` (notes, contacts, lessons, lists,
+  skills, proposals, `_threads.json`; conversation files get the flushed write without backup), schedule, inbox, mutes, rules (+ held
+  counts), go-aheads (+ daily counts). ISSUES E-83, E-84.
+- Verified: `npm run check` (numbers in the PR). `state-recovery.test.ts` 15 of 16 fail on main, 16 pass; `state-formats.test.ts`
+  passes on main and here (files unchanged byte for byte); `json-store.test.ts` 12 pass, one kills a writing process. Offline only.
+- On purpose: a file that is there but cannot be read now throws at start-up (notes, contacts, lessons, lists, skills, proposals,
+  inbox) instead of starting empty and being erased by the next save.
+- Open: S-09b (goals, connections, settings, model ledgers, business state); wire `warn` to the logger in `app.ts` (restores are told
+  on stderr until then); a Windows run of `json-store.test.ts` (OpenCode Q1).
 
 ## 2026-12-04: S-05, one table of settings (Claude Code, branch claude/project-thread-kqvela, PR #67)
 - Changed: `src/config/registry.ts` (new: 218 rows, every environment name IMPEX reads: default, values, secret, where, one
@@ -155,65 +210,3 @@ Format:
   load, 0 failures (before: every call timed out under CPU load); real sealer test 1.1 s.
 - Not verified: the owner's PC itself (the controller's next `npm run check` there runs the real test).
 - Rule for PowerShell children with a cut-down environment: no cmdlets, or pass `PSModulePath`.
-
-## 2026-12-04: E-43, main merged in and the audit's findings fixed (Claude Code cloud session, branch claude/exec-t-013, PR #50)
-- Changed: merged `main` (3721275, PR #49 and #51) into the branch; conflicts were `CLAUDE.md` and this file only. Fixed the six
-  findings of Codex's audits of 2b32d7e (`docs/exec/reports/R-0001`): `src/app.ts` (`beforeList`: no scout file or `.env` model on
-  a gateway before today's list; a fixed Kilo model is held by the list; every entry of an id must be usable; `discoverTurn`: the
-  refresh started last wins; one scout run at a time; `mayCall`), `src/models/router.ts` (`RouterOptions.mayCall`, asked before
-  every call), `src/models/scout.ts` (a model listed twice: the entry that rules it out decides). ADR-0089 "After the independent audit".
-- Behaviour that changed: with the scout on, OpenRouter has no model until its list is read (it had the scout's); `IMPEX_KILO_MODEL`
-  is used only once Kilo's list shows it free (it was used as set); a second `runModelScout` during a run returns that run.
-- Verified (Linux, Node 24.22, mocked lists and `FakeProvider` only, nothing live): `test/unit/trial-routing.test.ts` 14 of 14 pass;
-  on the unfixed source 8 of the 14 fail (the 6 new ones and 2 older ones whose expectations encoded the audited behaviour);
-  `npm run check` exit 0: 1738 tests, 1730 pass, 0 fail, 8 skipped; the five evaluations pass (reliability 39/39, playbooks 10/10).
-- Not verified: the real Kilo and OpenRouter lists; Codex has not audited this version. The audit's own wording is in the
-  controller's log on the PC, which this session could not read: the fixes follow the summary in R-0001 and my own reading.
-- Open: the PC controller's own unpushed T-013 revisions (ff5a18a and later) cover the same findings and will conflict with this
-  push; it should fetch this branch and drop or merge its copies. Merge and deploy wait for the owner's word.
-
-## 2026-12-04: Executive controller never idle + watchdog (Claude Code, branch claude/project-thread-w5erg3, on top of PR #49)
-- Owner rule: something should always be running. New: `src/executive/selfdirect.ts` (GPT cannot direct -> Claude takes authorized work,
-  then queue, then open ISSUES rows, then a maintenance sweep; marked self-directed, capped 6/day, owner-only words never picked, no
-  directive written in GPT's name, always ends in review) and `src/executive/watchdog.ts` (`watchdog [--recover]`, `loop.json`,
-  bounded restarts, owner stop/pause never overridden). `docs/exec/README.md` "Never idle". Scheduled task script registers the watchdog.
-- Verified: `executive.test.ts` 38 pass (7 new); typecheck clean; real runs on this Linux box (not the PC): GPT/Claude commands missing ->
-  the controller started the open finding itself and failed only at Claude with a backoff; a real daemon frozen with SIGSTOP was found
-  `stalled` after 2 minutes (thresholds lowered in that test config) and replaced by a new process, old pid gone.
-- Not verified: on the PC (Windows task registration not run: needs the owner's go-ahead for PC scheduler changes); with live GPT/Claude.
-- Changed behaviour: a GPT usage limit used to leave Claude waiting; now Claude carries on with self-directed work. One older test updated.
-
-## 2026-12-04: Executive controller live on the PC (Claude Code, branch claude/project-thread-nbzv47, PR #49)
-- Changed: `src/executive/`, `src/cli/executive.ts`, `scripts/executive-task.ps1`, `docs/exec/`, ADR-0106, AGENTS/CLAUDE/STATUS/TASKS/DECISIONS.
-- Verified: `npm run check` 1711 tests, 1703 pass, 0 fail, 8 skipped; `test/unit/executive.test.ts` 27 pass (mocked). Live on the PC:
-  4 cycles without the owner (GPT directive, Claude on `claude/exec-t-013`, controller check, Codex audit, GPT "revise" x3), crash
-  and stop tests, branch pushed unattended, scheduled task running the daemon. Report: `docs/exec/reports/R-0001-executive-system-live.md`.
-- Not verified: a real usage-limit rest (none hit); a GPT acceptance live (first task still under revision).
-- Open: owner's answer on letting GPT-accepted PRs merge; after PR #49 merges, point the PC controller checkout at `main`.
-
-## 2026-12-03: E-43, the remaining trial-model routing paths on Kilo and OpenRouter (Claude Code, branch claude/exec-t-013, PR none: not pushed)
-- Changed: one rule `eligibleModel` (`src/models/free-providers.ts`): on Kilo and OpenRouter never a router (`openrouter/free`,
-  `openrouter/auto`, `kilo-auto/...`, `kilo/auto`), never an `nvidia/` id, on OpenRouter only `:free`. Asked by the list choice
-  (`pickModels`, `usable`), the scout (`judge`, `verifiedModels`), `.env` overrides (`src/config/index.ts`: left out with a start-up
-  note, not an error) and `createApp` (`choose`, the probe). OpenRouter's zero-price check is unchanged. ADR-0089 addendum.
-- Behaviour that changed besides: a gateway list that was read and offers nothing eligible leaves Kilo with no model (it kept an
-  unlisted fallback); a scouted gateway model must be free on today's list; a "Trial use only" entry is not chosen by name;
-  through a gateway `IMPEX_SCOUT_TRIAL=keep` no longer admits trial endpoints (it still speaks for NVIDIA's own provider).
-- Verified (Windows, Node 24.12, mocked lists and `FakeProvider` only, nothing live): `node --import ./test/temp-sandbox.ts --test
-  test/unit/trial-routing.test.ts` on a6e2ac1 0 of 8 pass (the regression returned `openrouter/free` beside the concrete model),
-  after 8 of 8; `npm run check` exit 0: 1694 tests, 1687 pass, 0 fail, 7 skipped; the five evaluations pass (playbooks 10/10).
-- Not verified: no Codex or OpenCode review (nothing is pushed); the real Kilo and OpenRouter lists were not read.
-- Open: the owner's word to push and open the draft PR; Codex audits it; `api.kilo.ai` on the server allowlist is still the owner's.
-
-## 2026-12-03: E-34 verified on Windows (Claude Code, branch claude/project-thread-eumy01)
-- E-34 ran on a real Windows PC (origin/main with PR #37 and #41 in): the DPAPI sealer test ran un-skipped and passed (14.7 s in the full suite). All five offline evals passed.
-- The same run found `first-run.test.ts` red on that PC. My guess (the machine's provider keys) was only part of it: the root cause is `npm run setup` reading the working folder's stored keys, fixed on main by the deploy thread (`loadStoredKeys` takes a root). My test change was dropped in favour of that fix.
-
-## 2026-12-03: Deployed main 02480d1 to PC and server; setup reads its own folder's keys (Claude Code, branch claude/project-thread-uw6uhj)
-- Deployed main 02480d1 (PRs through #46) on the owner's word: server from a836902 (backup ~/impex-backups/pre-main02480d1-20261203T221107Z/
-  with rollback.sh), PC from a836902. IMPEX_TELEGRAM_CHAT_IDS was already set in both .env files. Checked on the server: services active,
-  health 200, fence on (fenced `cat .env` refused), web_search + fetch_url via /v1/ask, Telegram polling, npm in the fence, Saunders dry run
-  with nothing sent. PC: page and health 200, doctor ok.
-- Fixed: `npm run setup` loaded stored model keys from the working folder's data/, not the folder being set up (`loadStoredKeys` takes a root);
-  first-run.test.ts failed on the PC only. The test now runs setup from a folder with a stored key: failed before, passes after.
-- Open: the PC .env has two IMPEX_API_TOKEN lines (the first is stale); owner removes it.

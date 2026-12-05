@@ -1,7 +1,7 @@
 // Gmail over its REST API with plain fetch: no dependency (ADR-0009).
 // OAuth 2: a long-lived refresh token (from `npm run gmail:auth`) buys short-lived access tokens.
 // Secrets (client secret, refresh token, access tokens) never appear in errors.
-import { isEmailAddress } from "../shared/address.ts";
+import { isEmailAddress, NAMED_MAILBOX, splitAddresses } from "../shared/address.ts";
 import { htmlToText } from "../shared/html.ts";
 
 export interface GmailCredentials {
@@ -142,26 +142,6 @@ function encodeWords(text: string): string {
 }
 
 /** Split an address list on commas that are not inside a quoted display name ("Doe, John" <j@x.com>). */
-function splitAddresses(value: string): string[] {
-  const parts: string[] = [];
-  let cur = "";
-  let quoted = false;
-  for (let i = 0; i < value.length; i++) {
-    const ch = value[i]!;
-    if (ch === "\\" && quoted && i + 1 < value.length) {
-      cur += ch + value[++i]!;
-      continue;
-    }
-    if (ch === '"') quoted = !quoted;
-    if (ch === "," && !quoted) {
-      parts.push(cur);
-      cur = "";
-    } else cur += ch;
-  }
-  parts.push(cur);
-  return parts.map((p) => p.trim()).filter(Boolean);
-}
-
 /** A display name as it may appear in a header: plain, quoted (ASCII specials) or encoded (non-ASCII). */
 function displayName(text: string): string {
   if (!/^[\x20-\x7e]*$/.test(text)) return encodeWords(text);
@@ -173,7 +153,7 @@ function addressList(name: string, value: string): string {
   const list = splitAddresses(value);
   if (!list.length) throw new Error(`${name}: no email address given.`);
   return list.map((a) => {
-    const named = a.match(/^(.*?)\s*<([^<>]+)>$/);
+    const named = a.match(NAMED_MAILBOX);
     const addr = named ? named[2]!.trim() : a;
     if (!isEmailAddress(addr)) throw new Error(`${name}: "${a}" is not an email address.`);
     if (!named) return addr;
