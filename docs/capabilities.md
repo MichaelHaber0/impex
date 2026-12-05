@@ -90,6 +90,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - Restraint for work IMPEX would give itself (`src/brain/initiative.ts`, `IMPEX_INITIATIVE`, governor `mustAsk`, ADR-0086).
 - Local commands and Michael's own files are not third-party text (`src/tools/builtin/trust.ts`) and an answer that hands him a
   runnable step is sent back once (`handsBack`, ADR-0086).
+- A question about work his message already asks for (in the answer or an `ask_michael` pop-up) goes back to the model once;
+  secrets, spending, deleting and, after outside text, addresses he never gave stay his (ADR-0110, `src/brain/hesitation.ts`).
 - ADR-0087 (`docs/decisions/0087-user-directed-actions-are-not-asked-about.md`): on `auto`/`full` a call made after reading
   untrusted text still runs when everything it carries is in Michael's own words (UI clicks, key presses and navigation he
   asked for never prompt; page-written text, links, commands and sending/destroying controls he did not mention still ask;
@@ -223,7 +225,9 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - Executive controller (ADR-0106, `src/executive/`, `npm run executive`, `docs/exec/`): GPT through the Codex CLI's ChatGPT
   sign-in directs, Claude Code implements on `claude/exec-*` in its own checkout, the controller runs the checks itself and a
   fresh read-only Codex session audits; validated JSON messages, a durable queue, checkpoints,
-  stop/pause/redirect/reject/restore, a token-protected 127.0.0.1 dashboard, usage caps and rests, $0 child environment.
+  stop/pause/redirect/reject/restore, a token-protected 127.0.0.1 dashboard (a bad request
+  cannot end the daemon, E-70), usage caps and rests, $0 child environment, records and prompts scrubbed of credentials
+  (`scrubbed`, E-71).
 - Never idle (owner rule 2026-12-04): a watchdog (`watchdog`, scheduled task "IMPEX Executive Watchdog" every 10 min)
   replaces a dead, hung or silent daemon, and `src/executive/selfdirect.ts` lets Claude take authorized work itself when GPT
   cannot direct (PR #49/#51, deployed; the PC task registration is unverified from the repo).

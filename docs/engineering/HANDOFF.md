@@ -24,8 +24,18 @@ Format:
 - Second OpenCode review (b0cba39): the pop-up answerer and the grace timer stop before the wait, a task that does not stop within
   5 s ends the eval, and both fixes have tests (`test/unit/questions-eval.test.ts`, each fails with its fix taken out).
 - Verified: `evals/questions.ts no-such-scenario` exits 1; a probe model that never answers: 2 of 2 tasks aborted, eval exits 1;
-  `npm run check` with main 5fb080b merged in: 1889 tests, 0 fail, 8 skipped; reliability 39/39, playbooks 10/10, questions 81/81.
-- Open: E-80 (PR #71). Owner decides E-82.
+  `npm run check` with main 50c4706 (PR #71) merged in: 1906 tests, 0 fail, 8 skipped; reliability 39/39, playbooks 10/10, questions 81/81.
+- Open: owner decides E-82. E-80 is fixed by PR #71.
+
+## 2026-12-05: E-80 fixed, a model's question about asked work goes back to it (Claude Code, branch claude/project-thread-d8sy30, PR #71)
+- Changed: `src/brain/hesitation.ts` (new), `src/brain/agent.ts` (answer nudge `HESITATION_NUDGE`; pop-ups declared by `Tool.asksMichael`
+  are sent back once, never run in the parallel lane), `verifier.ts` (`askedActionUndone`), `notify/prompts.ts`, ADR-0110,
+  `evals/questions.ts` (`HABITS_MAX` 6 to 0, pop-ups counted when shown, habits must send once), `test/unit/hesitation.test.ts`.
+- Verified: `npm run check` (Node 24.23, with main 0395e08 in): 1904 tests, 0 fail, 8 skipped; questions 81/81, habits 0 of 6. 5 of
+  the new tests fail without the `src/` change; removing the answer nudge or the pop-up send-back turns `eval:questions` red (throwaway copy).
+- Kept with him: secrets/sign-ins, spending, deleting, `done` pop-ups, offers when he asked for no change, and after outside text a
+  question naming an address or link he never gave. The governor still decides the call the model then makes.
+- Not verified: live free-model rate of the habit (S-01). Open: Codex audit.
 
 ## 2026-12-05: Deployed main e1852cc to PC and server; Saunders readout (Claude Code, branch claude/project-thread-a9biqo, PR #75)
 - Deployed main e1852cc (PRs through #74, with #57, #63, #67, #68) on the owner's "Deploy" and "Merge and deploy everything": PC from
@@ -55,6 +65,28 @@ Format:
 - Verified: live on e780799, keyless free models, cloud container: everyday 15/20 on `auto` (16 after one eval check fix), reruns on `auto` and `full`; playbooks 5/8 on `full`; every run $0.00. Summary `docs/evals/live-proof-2026-12-05.md`. `npm run check` green.
 - Not verified: the PDF job (needs computer control), the Saunders readout on the server's real data, anything on the PC or server network (web search there may behave differently).
 - Open: ISSUES E-95 to E-102 (web search from datacenter IPs, false "not done" after a corrected call, `auto` questions, email-triage drafting unasked, the 1.7B model, two playbooks, the readout run on the server, customer-inbox guessing a fact it lacks). E-81 reproduced live. The PR 60 request to rerun `eval:playbooks:live` after its change: this run is it (5/8, causes in the summary).
+## 2026-12-04: Security audit of main 9789906: executive dashboard crash, unscrubbed controller records (Claude Code cloud session, branch claude/project-thread-idvbt2, PR #59)
+- Scope read: credential exposure in logs and errors, tool execution, SSRF and egress, auth on the HTTP API and the executive
+  dashboard, the executive controller, the mute list of draft PR #57. Findings E-70 to E-73 in `ISSUES.md`.
+- Changed: `src/executive/dashboard.ts` (E-70: `tokenMatches` on digests, the listener cannot throw, `Host` check, live port for the
+  Origin check, `referrer-policy`), `src/executive/store.ts` (E-71: `scrubbed` in `log`, `saveState`, `saveQueue`),
+  `src/executive/controller.ts` (E-71: key shapes removed from every prompt, check results scrubbed), `test/unit/executive-security.test.ts`.
+- Verified (Linux, Node 24.23, loopback server and scripted agents only, nothing live): the 5 new tests pass; with the fixes turned
+  off 4 of the 5 fail (the dashboard one with `ERR_CRYPTO_TIMING_SAFE_EQUAL_LENGTH`); `npm run check` exit 0: 1743 tests, 1735 pass,
+  0 fail, 8 skipped; the five evaluations pass.
+- Held up on reading (no defect found): bearer checks in `http/server.ts` and the public service, `fetch_url`'s address rules and
+  per-hop redirect checks, `childEnv` for the controller's children, the router's redacted error details.
+- Not verified: the running controller on the PC (old code until merged; its `data/executive/` was not read). Not fixed here: E-72
+  (legacy sales engine, off) and E-73 (belongs to PR #57).
+- Open: Codex audit of this PR; the owner's word to merge. The PC controller then updates itself; no server change.
+## 2026-12-04: E-53 flaky Windows sealer test, root cause (Claude Code, branch claude/project-thread-h4fyem)
+- Changed: `src/secrets/seal.ts` (the PowerShell script calls .NET only, no `Add-Type`; the error says why), `test/unit/vault-sync.test.ts`, ISSUES E-53.
+- Root cause: the child has no `PSModulePath`, so the first cmdlet cost 12.5 s idle and over 45 s with four sealers at once (measured on a
+  GitHub Windows runner; a temporary stress workflow, removed again, is in this branch's history).
+- Verified: `npm run check` on Linux, 1726 tests, 1718 pass, 0 fail, 8 skipped, five evals pass. Windows runner: 198 real DPAPI calls under
+  load, 0 failures (before: every call timed out under CPU load); real sealer test 1.1 s.
+- Not verified: the owner's PC itself (the controller's next `npm run check` there runs the real test).
+- Rule for PowerShell children with a cut-down environment: no cmdlets, or pass `PSModulePath`.
 
 ## 2026-12-05: E-81 and E-90, send words read as requests on `full` (Claude Code, branch claude/project-thread-oiabhd, PR #73)
 - Changed: `src/governor-asked.ts` (new), `src/governor-refusals.ts`, `src/shared/address.ts` (the mail address-list parser moved
@@ -203,12 +235,3 @@ Format:
 - Left alone, by design: a plain completion's empty answer (no tools) is still handed on (E-42's own test says so).
 - For Codex / OpenCode: verify E-60 to E-65 (revert `src/models/` in a copy; `router-stress.test.ts` must fail 14 of 17).
   A live capture of a 200-with-error body from OpenRouter or Kilo would turn E-62 from "per the docs" into "seen".
-
-## 2026-12-04: E-53 flaky Windows sealer test, root cause (Claude Code, branch claude/project-thread-h4fyem)
-- Changed: `src/secrets/seal.ts` (the PowerShell script calls .NET only, no `Add-Type`; the error says why), `test/unit/vault-sync.test.ts`, ISSUES E-53.
-- Root cause: the child has no `PSModulePath`, so the first cmdlet cost 12.5 s idle and over 45 s with four sealers at once (measured on a
-  GitHub Windows runner; a temporary stress workflow, removed again, is in this branch's history).
-- Verified: `npm run check` on Linux, 1726 tests, 1718 pass, 0 fail, 8 skipped, five evals pass. Windows runner: 198 real DPAPI calls under
-  load, 0 failures (before: every call timed out under CPU load); real sealer test 1.1 s.
-- Not verified: the owner's PC itself (the controller's next `npm run check` there runs the real test).
-- Rule for PowerShell children with a cut-down environment: no cmdlets, or pass `PSModulePath`.
