@@ -206,6 +206,10 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   fresh install only, never assumed in code), `start-impex.cmd` is the one-step Windows start, `GET/POST /v1/status` +
   `/status` page + Settings "Setup status" say what is `verified` (a real request worked) or `assumed` and offer the best free
   key with a paste box, and `src/setup/friendly.ts` gives plain-language startup errors.
+- Setup chores (S-06, `src/setup/chores.ts`): `npm run doctor -- --fix [--apply]` and the status page's Housekeeping buttons
+  remove repeated `.env` lines (backup, same parsed settings), move `data/` off OneDrive/Dropbox/iCloud to the local app-data
+  folder (copy, switch on the next start, old folder kept) and remove old saved credentials from records (no copy); dry run
+  unless applied.
 - Setup guides: `docs/IMPEX-GUIDE.txt` (the PC), `docs/ORACLE-CLOUD-SETUP.txt` (the server), `docs/zero-cost-egress.md`,
   `docs/disaster-recovery.md`.
 

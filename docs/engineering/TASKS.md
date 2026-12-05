@@ -23,6 +23,7 @@ Assignment is by `AGENTS.md` roles (owner's directive of 2026-12-03): Claude Cod
 | E-43: close the remaining trial-model routing paths on Kilo and OpenRouter (executive task T-013) | Claude | done (PR #50 merged 2026-12-04, not deployed) | branch `claude/exec-t-013`; `test/unit/trial-routing.test.ts` 0 of 8 before, 8 of 8 after; next: the owner's word to push, draft PR, Codex audit |
 | E-43: close the remaining trial-model routing paths on Kilo and OpenRouter (executive task T-013) | Claude | review (draft PR #50; audit findings fixed 2026-12-04, main merged in) | branch `claude/exec-t-013`; `test/unit/trial-routing.test.ts` 0 of 8 before, 8 of 8 after; next: the owner's word to push, draft PR, Codex audit |
 | Token audit: what a task sends to the model (E-74 to E-77) | Claude | review | branch `claude/project-thread-p61qx1`; `test/unit/context-budget.test.ts`; `npm run check` 1747 tests, 0 fail; next: `sent` figures from a deployed week (E-77) |
+| S-06: IMPEX fixes its own setup chores (.env written twice, data/ in OneDrive, old saved credentials E-10) | Claude | review (draft PR #68) | branch `claude/project-thread-f97uqu`; `npm run doctor -- --fix [--apply]` and the status page's Housekeeping buttons; next: Windows run, Codex review, then the owner presses the buttons on the PC and rotates the password |
 | Fix E-12 (sign-up email allowance, code queue and slot, hash queue), E-05 (real refusal fixtures), E-06 (Windows CI) | Claude | review | branch `claude/project-thread-shpb45`; Q1 and Q8 stay open for OpenCode's own Windows run and captured bodies |
 
 ## OpenCode verification backlog (priority order, each from a checked weakness)
@@ -71,7 +72,7 @@ parallel once the open PRs have landed; wave 2 waits for wave 1; S-12 runs alone
 | S-04 Retire the two old outreach engines (`src/business/`), keep the Business OS | 1 | Claude | todo | confirm the server switches are off first; closes E-72 |
 | S-05 One table of settings (`src/config/registry.ts`), generated `.env.example` and `docs/settings.md`, drift test | 1 | Claude | todo | |
 | S-06 Doctor and Setup status fix duplicate `.env` lines, a synced `data/` folder, old saved credentials (E-10) | 1 | Claude | todo | |
-| S-07 Docs and repository diet: short `CLAUDE.md` Status, archive dated reports, delete dead files and Hermes | 1 | Claude | review | draft PR #63: `CLAUDE.md` 29.5 KB to 11.7 KB, `docs/capabilities.md`, `docs/archive/`, `test/unit/docs-budget.test.ts` |
+| S-07 Docs and repository diet: short `CLAUDE.md` Status, archive dated reports, delete dead files and Hermes | 1 | Claude | done (merged, PR #63) | `CLAUDE.md` 29.5 KB to 11.7 KB, `docs/capabilities.md`, `docs/archive/`, `test/unit/docs-budget.test.ts` |
 | S-08 Smaller always-sent tool list from real usage counts (17,163 to 13,000 characters) | 1 | Claude | todo | after PR #60 and #44 |
 | S-09 One JSON state store with backup and recovery (`src/shared/json-store.ts`), first batch of stores | 1 | Claude | todo | S-09b (the rest) in wave 2 |
 | S-10 One function decides every tool call (`src/brain/decide.ts`), layer and reason in the step record | 2 | Claude | todo | characterisation table first; Codex audit |

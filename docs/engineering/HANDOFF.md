@@ -17,6 +17,19 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-04: S-06, IMPEX fixes its own setup chores (Claude Code, branch claude/project-thread-f97uqu, PR #68)
+- Changed: `src/setup/chores.ts`, `data-folder.ts`, `credentials.ts` (new), `src/config/env-file.ts` (checked .env rewrites), `src/cli/doctor.ts`
+  (`--fix[=id] [--apply]`), status page Housekeeping + `POST /v1/status/fix`, start-up hook in `src/cli/app.ts`, code tools refuse a moved data folder.
+- Verified: `npm run check` 1776 tests, 1768 pass, 0 fail, 8 skipped, five evaluations pass; new tests on temp folders only; doctor `--fix --apply`
+  end to end on a temp copy of the repo (found and fixed an ordering bug: credentials are now cleaned before a move); status page button in headless Chromium.
+- Not verified: a real restart with a pending move through the relaunch helper; the owner's real files (untouched).
+- Windows workflow: red on main too (one test, `coding.test.ts` "self-edit loads both groups", Windows-only). The test's scripted model
+  never ran the checks, so the code gate (ADR-0094) sent it back, and since E-60 the exhausted script falls to Gemini. Fixed in the
+  test: it runs `run_checks` before answering, Gemini answers the reflection, and it asserts the task itself stayed on Groq
+  (reproduced and verified on Linux with the skip lifted, 3 runs).
+- Open: owner presses the buttons on the PC (or `npm run doctor -- --fix --apply` with IMPEX closed), runs `--fix=old-credentials --apply` on the
+  server, rotates the password (E-10). New findings E-87 (logger can write invalid JSON lines), E-88 (`npm run agent` guard ignores `.env` data dir).
+
 ## 2026-12-04: S-07 docs and repository diet (Claude Code, branch claude/project-thread-b09zws, PR #63)
 - Changed: `CLAUDE.md` Status paragraph (17 KB) moved to `docs/capabilities.md`, one section per area (edit that, not
   `CLAUDE.md`); `CLAUDE.md` 29,474 to under 12,000 bytes, the directive unchanged but step 9's pointer. Dated reports and
@@ -171,20 +184,3 @@ Format:
 - Fixed: `npm run setup` loaded stored model keys from the working folder's data/, not the folder being set up (`loadStoredKeys` takes a root);
   first-run.test.ts failed on the PC only. The test now runs setup from a folder with a stored key: failed before, passes after.
 - Open: the PC .env has two IMPEX_API_TOKEN lines (the first is stale); owner removes it.
-
-## 2026-12-03: Business playbooks on real free models (Claude Code, branch claude/project-thread-797vgo, PR #46)
-- New: `evals/playbooks-live.ts` (`npm run eval:playbooks:live [-- filter] [--report]`): the eight playbooks end to end on the
-  keyless free models (no key), mock mailbox, nothing sent or paid, autonomy `full`. Not in `npm run check` (network).
-- Live result: 4/8 on main, 7/8 with the fixes (`docs/evals/playbooks-live-2026-12-03.md`). find-leads is slow on free models
-  (30+ web reads) and ran past the harness's 6-minute limit.
-- Fixed (ISSUES E-37 to E-43, each with a test that failed on main): playbook work at effort high; a playbook's result is checked
-  before the task ends (`Playbook.result`, `playbookResultMissing`); `write_document` saves `.md`/`.txt` as `.docx`; a missing
-  table file's error lists the files there; `data_table` takes `csv` text; an empty free-model turn goes to the next model;
-  discovery never picks NVIDIA trial endpoints or Kilo's routers (`kilo-auto/free`).
-- Verified: `npm run check` 1682 tests, 1674 pass, 0 fail, 8 skipped; all six evaluations pass (reliability 39/39, playbooks 10/10).
-- Not verified: Groq, Gemini, Cerebras or other keyed providers (no keys in the cloud), a real mailbox, the server or PC.
-- Open: E-44 (`IMPEX_MAX_WAIT_MIN` defaults to 0, ADR-0028 says 15). Model quality on Kilo's free models varies run to run:
-  expect a different failure on a given day; rerun the live eval after deploys.
-- Follow-up the same day (commits 039862b, b4f4092): E-44 (`IMPEX_MAX_WAIT_MIN` default 3), E-45 (playbook research budget: note at
-  12 web reads, no more reads at 24), E-46 (overwrite of the file a playbook read is held unless his words ask), E-47 (`/workspace/...`
-  means IMPEX's workspace). `npm run check` 1685 tests, 0 fail; live run 5: 7/8, find-leads now saves its list.
