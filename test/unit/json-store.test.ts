@@ -7,6 +7,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { JsonFileUnreadable, jsonFile, objectOf, writeFileAtomic } from "../../src/shared/json-store.ts";
 
 const dir = () => fs.mkdtempSync(path.join(os.tmpdir(), "impex-json-store-"));
@@ -174,7 +175,9 @@ test("json-store: a process killed while it saves over and over leaves a whole f
   const store = jsonFile(f, opts());
   store.write({ items: ["start"] });
   const writer = path.join(d, "writer.ts");
-  const lib = path.resolve("src/shared/json-store.ts");
+  // A file URL, not a path: on Windows an absolute path ("D:\...") is not a valid import specifier, the writer died at once
+  // and the test waited for its "ready" until the Windows job was cancelled 30 minutes later (2026-12-05).
+  const lib = pathToFileURL(path.resolve("src/shared/json-store.ts")).href;
   fs.writeFileSync(writer, [
     `import { jsonFile } from ${JSON.stringify(lib)};`,
     `const store = jsonFile(${JSON.stringify(f)}, { indent: 2, parse: (d) => d, empty: () => ({ items: [] }) });`,
@@ -183,7 +186,10 @@ test("json-store: a process killed while it saves over and over leaves a whole f
     `for (let n = 0; ; n++) store.write({ items: [String(n), ...big] });`,
   ].join("\n"));
   const child = spawn(process.execPath, [writer], { stdio: ["ignore", "pipe", "inherit"] });
-  await new Promise<void>((resolve) => child.stdout.once("data", () => resolve()));
+  await new Promise<void>((resolve, reject) => {
+    child.stdout.once("data", () => resolve());
+    child.once("exit", (code) => reject(new Error(`the writer stopped (exit ${code}) before it began saving`)));
+  });
   await new Promise((r) => setTimeout(r, 300));
   child.kill("SIGKILL");
   await new Promise((r) => child.once("exit", r));
