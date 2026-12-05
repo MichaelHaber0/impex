@@ -27,6 +27,11 @@ Format:
   stale `.env.example`, `IMPEX_AUTONOMY` defaulting to `full`. Old and new loader defaults and error texts compared: identical.
 - Found: E-85 (`ask_chatgpt` bills OpenAI with no $0 hold), E-86 (the old `.env.example` was wrong in places; dead `whatsapp.ts`).
 - Open: E-85 fix (outside S-05's files); S-04 marks the `IMPEX_SALES*` rows retired and takes them off the test's list.
+- Also fixed (CI): the Windows `check` job has been red on `main` since PR #56 (E-60 sends an `UNKNOWN` failure to the next
+  model). The Windows-only test "in the app: coding requests load the code tools..." (`test/unit/coding.test.ts`) relied on its
+  scripted model running out at the code-check turn; the exhausted fake now went on to Gemini. The test now scripts the real
+  turns (answer, code check, `self_check`, answer, reflection) and asserts the task ended `done` on the scripted model. Run on
+  Linux with the skip removed: fails on `main` e780799 as it was, passes after, before and after PR #56.
 
 ## 2026-12-04: Token audit: what a task sends to the model (Claude Code, branch claude/project-thread-p61qx1, PR #60)
 - Measured with scripted models (`test/unit/context-budget.test.ts`), then fixed three causes (ISSUES E-74 to E-76):
