@@ -23,6 +23,8 @@ on:
       - "src/cli/relaunch.ts"
       - "src/setup/**"
       - "src/config/env-file.ts"
+      - "src/shared/json-store.ts"
+      - "test/unit/json-store.test.ts"
       - "test/unit/handy.test.ts"
       - "test/unit/coding.test.ts"
       - "test/unit/mcp.test.ts"
