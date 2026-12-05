@@ -16,6 +16,23 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-05: S-02 private business data stays off providers that may train on it (Claude Code, branch claude/project-thread-39qbgv, PR see TASKS)
+- Terms read on each provider's own page on 2026-12-04 (`PROVIDER_TERMS` in `src/models/free-providers.ts`, ADR-0109): Gemini's
+  unpaid tier trains and is human-reviewed (Additional Terms effective 23 Mar 2026); Mistral, OpenRouter, LLM7 may train; Groq,
+  Cerebras, OVHcloud, local Ollama do not; Kilo, Pollinations, NVIDIA, custom unknown (= may train). Not read: OVH's contract
+  appendix (its guide was), Pollinations (JavaScript-only page), Cerebras's ToS date.
+- Changed: `privateOutput` on mail, contact, calendar, Drive and Business OS tools; mark kept on messages, compaction summaries and
+  the task's scope (`src/models/private-data.ts`); router keeps only no-training providers and names the rest when it fails;
+  `privateRouting` setting (Models page); email watch, support replies, reflection and post-mortems flag their requests; a private
+  conversation is not quoted into another (`recentElsewhere`).
+- Verified: `npm run check` on Linux, Node 24.23: 1810 tests, 1802 pass, 0 fail, 8 skipped; reliability 40/40, playbooks 10/10,
+  other evaluations pass. `private-routing.test.ts` 16/16; its 6 behaviour tests and the new reliability scenario fail on main.
+  Mocked only (FakeProvider, scripted adapters); no live provider was called.
+- Changed on purpose: `stage4b-security`, `email-channel` and Business OS acceptance test 14 script the model turns after a mail
+  or business result on Groq instead of Gemini (that is the new routing); their assertions are unchanged.
+- Open: E-93 (memory notes, MCP connectors, business files, owner-typed text not marked); capacity for mail tasks drops to
+  Groq/Cerebras/OVH/Ollama: measure with S-01's live run. Codex: verify E-92 by reverting `src/` in a copy.
+
 ## 2026-12-04: Token audit: what a task sends to the model (Claude Code, branch claude/project-thread-p61qx1, PR #60)
 - Measured with scripted models (`test/unit/context-budget.test.ts`), then fixed three causes (ISSUES E-74 to E-76):
   a tool group stayed loaded for the whole conversation (45,008 -> 20,845 characters of prompt and tool list per call for a

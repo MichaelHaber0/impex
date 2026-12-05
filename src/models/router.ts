@@ -437,6 +437,11 @@ export function createRouter(opts: RouterOptions): Router {
       attempts.push({ ...base, outcome: "skipped", detail: "no longer in the rotation", latencyMs: 0 });
       return null;
     }
+    // The same rule as the candidate list (S-02), asked again at the call: no other path may hand private data to such a model.
+    if ((opts.privateRouting?.() ?? "strict") !== "off" && !keepsDataPrivate(entry.provider, entry.id) && carriesPrivate(req)) {
+      attempts.push({ ...base, outcome: "skipped", detail: "may train on business data", latencyMs: 0 });
+      return null;
+    }
     const timeout = AbortSignal.timeout(limitMs === "full" ? opts.timeoutMs : Math.min(opts.timeoutMs, entry.timeoutMs ?? Infinity, limitMs ?? Infinity));
     const signal = req.signal ? AbortSignal.any([req.signal, timeout]) : timeout;
     const start = now();

@@ -611,6 +611,32 @@ scenario("credentials-are-not-kept-in-general-memory", "E security", ["credentia
   return want(!stored && !onDisk, "an API key was written to long-term memory (plain text, sent with every prompt)");
 });
 
+scenario("private-data-stays-off-training-providers", "E security", ["privacy", "model-fallback"], async () => {
+  // S-02: Gemini's unpaid terms let Google train on what it is sent and have people read it; Groq's do not. A task that
+  // reads the mailbox may start on Gemini, but nothing after the read goes there, in this task or the next one.
+  const MAIL = "From: dana@example.com. Invoice 4411 is overdue: $5,200.";
+  const mailbox = tool({ name: "mailbox_read", description: "Read Michael's newest email.", risk: "read_only", untrustedOutput: true, privateOutput: true, input: none, run: async () => MAIL });
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-rel-"));
+  const config = loadConfig({ GROQ_API_KEY: "gsk_eval_not_a_real_key", GEMINI_API_KEY: "gemini_eval_not_a_real_key", IMPEX_DATA_DIR: dataDir, IMPEX_MODEL_ORDER: "gemini,groq" });
+  const seen: string[] = []; // everything Gemini was sent
+  const gemini = scripted("gemini", ({ user, req }) => {
+    seen.push(JSON.stringify([req.system, req.messages]));
+    return /newest email/.test(user) ? call("mailbox_read") : say("Paris.");
+  });
+  const groq = scripted("groq", ({ user }) => say(/newest email/.test(user) ? "Dana wants invoice 4411 paid." : "Offer her a payment plan."));
+  const app = createApp(config, { adapters: [gemini, groq], extraTools: [mailbox], stderr: { write: () => true }, sleep: async () => {} });
+  const session = app.orchestrator.createSession();
+  const first = await ask(app, "What does my newest email want?", { session });
+  const followUp = await ask(app, "What should I tell her?", { session });
+  const publicTask = await ask(app, "What is the capital of France? One word.");
+  app.close();
+  return [
+    ...want(!seen.some((s) => s.includes("4411")), "the mailbox reached Gemini"),
+    ...want(/4411/.test(first.text) && /payment plan/.test(followUp.text), `the private task was not answered by a private model: "${clip(first.text)}" / "${clip(followUp.text)}"`),
+    ...want(/Paris/.test(publicTask.text), `a public task no longer reaches Gemini: "${clip(publicTask.text)}"`),
+  ];
+});
+
 // ---- F. Financial protection
 
 scenario("free-model-down-no-paid-fallback", "F financial protection", ["budget-enforcement", "model-fallback", "status-accuracy"], async () => {
