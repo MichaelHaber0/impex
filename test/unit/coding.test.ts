@@ -376,8 +376,12 @@ test("in the app: coding requests load the code tools and the engineering prompt
         { reply: "", stopReason: "tool_use", toolCalls: [{ id: "c1", name: "read_code", input: { path: file } }] },
         { reply: "", stopReason: "tool_use", toolCalls: [{ id: "p", name: "update_plan", input: { steps: [{ title: "Change the greeting", status: "done", note: "ok" }] } }] }, // plan before building
         { reply: "", stopReason: "tool_use", toolCalls: [{ id: "c2", name: "edit_code", input: { path: file, old_text: "'hi'", new_text: "'hello'" } }] },
+        // Changed code is done only after a passing check (ADR-0094): without this step the code gate sends the model back,
+        // the script has no answer for it and the router falls to Gemini (E-60).
+        { reply: "", stopReason: "tool_use", toolCalls: [{ id: "c3", name: "run_checks", input: { path: self } }] },
         { reply: "Changed the greeting in src/hello.ts line 1." },
       ],
+      gemini: [{ reply: '{"skill": null}' }], // the reflection after a three-step task (self-improvement is on) goes to the first free model
     },
     { IMPEX_PC_CONTROL: "on", IMPEX_SELF_IMPROVE: "on" },
     { selfRoot: self, pcExec: async () => ok(), git: async () => ok(), selfRun: async () => ok(), selfBoot: async () => ({ ok: true, detail: "ok" }) },
@@ -398,7 +402,8 @@ test("in the app: coding requests load the code tools and the engineering prompt
   assert.ok(system.includes(CODING_PROMPT) && system.includes(SELF_CODE_PROMPT));
   assert.ok(groq.calls[0]!.tools!.some((t) => t.name === "edit_code") && groq.calls[0]!.tools!.some((t) => t.name === "self_check"));
   assert.equal(app.recentTasks(1)[0]!.tainted, undefined); // its own source is trusted text
-  assert.equal(gemini.calls.length, 0);
+  assert.deepEqual(app.recentTasks(1)[0]!.models, ["groq/openai/gpt-oss-120b"]); // the task itself never fell back
+  assert.ok(gemini.calls.length <= 1 && gemini.calls.every((c) => c.system.startsWith("You review a task"))); // only the reflection
   assert.equal(app.busy(), false);
   // Coding skills come with self-improvement.
   for (const name of ["fix-a-bug", "build-a-feature", "change-my-own-code", "review-code", "learn-a-codebase"]) assert.ok(app.skills.get(name), name);
