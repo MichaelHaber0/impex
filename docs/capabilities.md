@@ -104,7 +104,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   hold every outbound path.
 - Owner directives (ADR-0090, `docs/decisions/0090-owner-directives-and-durable-done.md`): Michael's standing rules
   (`src/directives/`, `data/directives.json`, synced): set or lifted only by his own message (plain-code reader before the
-  model, checked `rules` tools), enforced in the agent loop and the Saunders engine before any grant or autonomy, followed up
+  model, checked `rules` tools), enforced in the agent loop and the Business OS before any grant or autonomy, followed up
   only while they hold something.
 - The server fence (ADR-0091): beside computer control at `auto`/`full` the Business OS runs only on a fenced Linux server
   (`src/shell/fence.py`, Landlock: every process IMPEX starts; a new spawn of anything the agent can influence must go through
@@ -171,7 +171,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   businesses inside owner-only settings (per-business SQLite, constitution rules from his own messages, one policy engine
   behind the directives gate, $0 budget ledger, emergency stop, CRM, leads, approved-template campaigns, checked support
   replies, daily report, `/business`, `npm run business`, `npm run eval:business`); off unless `IMPEX_BUSINESS_OS=on`,
-  tested on mocks only; it waits while a legacy sales engine is on (E-26 to E-34).
+  tested on mocks only; it is the only business system since the two older Saunders outreach engines were retired
+  (ADR-0108, S-04).
 - Business playbooks (ADR-0101, `docs/decisions/0101-business-playbooks.md`, `src/playbooks/`): 8 built-in skills for the
   recurring jobs of a small business (customer inbox, chasing invoices, weekly report, leads, content calendar, spreadsheets,
   business documents, expenses) and a drafts-first hold: while a playbook is in force its sends, posts and payments are held
