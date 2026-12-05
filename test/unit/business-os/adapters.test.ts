@@ -21,6 +21,12 @@ test("CSV: quoted fields, escaped quotes, a BOM and line breaks inside quotes re
   assert.throws(() => readCsv("Email,Name\na@b.example", ["Email"]), /column count at data row 1/);
 });
 
+test("CSV: a line of only spaces or tabs is a blank line, not a one-cell row that fails the import (OpenCode review of PR #64)", () => {
+  const rows = readCsv("Email,Name\r\na@shop.example,Ann\r\n  \t \r\nb@shop.example,Bo\n   ", ["Email"]);
+  assert.deepEqual(rows, [{ Email: "a@shop.example", Name: "Ann" }, { Email: "b@shop.example", Name: "Bo" }]);
+  assert.throws(() => readCsv("Email,Name\r\na@shop.example\r\n", ["Email"]), /column count at data row 1/, "a short row with text still fails");
+});
+
 test("a provider's Retry-After is read in seconds or as a date, and a refusal carries it", () => {
   assert.equal(retryAfter(new Response("", { status: 429, headers: { "retry-after": "7" } })), 7000);
   assert.equal(retryAfter(new Response("", { status: 429 })), 0);

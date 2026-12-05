@@ -12,7 +12,7 @@ export function readCsv(input: string, required: string[]): Row[] {
   const source = input.replace(/^﻿/, "");
   const finish = () => {
     row.push(field);
-    if (row.some(Boolean)) records.push(row);
+    if (row.some((cell) => cell.trim())) records.push(row); // a line of only spaces or tabs is a blank line
     row = [];
     field = "";
   };
