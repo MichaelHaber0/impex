@@ -17,7 +17,8 @@ Then open **Businesses** in the IMPEX sidebar (`/business`).
 3. Connect the Saunders Gmail as an extra account labelled `saunders` (ADR-0085), for replies.
 4. Look at the Brevo template campaign (the id defaults to 4, unconfirmed) and approve exactly what you see.
 5. Tick the confirmation that past customers and signups may receive Saunders marketing, only if that is true.
-6. Switch off the older engines (`IMPEX_SALES`, `IMPEX_SALES_OPERATIONS`) so nobody is mailed twice.
+6. The older Saunders engines are retired (ADR-0108): delete any `IMPEX_SALES*` lines from `.env` (IMPEX names them in a
+   note at start). Before the first live send, carry their opt-outs and bounces over to Saunders (`ISSUES.md` E-79).
 7. Set `IMPEX_BUSINESS_OS=on` on **one** computer (the server) and restart it. On the server, computer control may
    stay on at `auto` or `full`: commands run inside a kernel fence that keeps them from IMPEX's rules, keys and state
    (so `server_shell` no longer reads `data/`, except logs). On a computer that cannot be fenced (the Windows PC),

@@ -65,6 +65,17 @@ test("profiles are read back from disk by a new registry, and a broken value nev
   assert.deepEqual(restarted.list(), []);
 });
 
+test("a business's time zone must be one the clock knows: a typo is refused when written, never a RangeError at the first reply (OpenCode review of PR #64)", () => {
+  const reg = new BusinessRegistry(tmp(), () => T0);
+  for (const timezone of ["", "Eastern", "America/New_Yrok"]) {
+    assert.throws(() => reg.create({ id: "bad", name: "Acme Linens", timezone }), /time zone/, JSON.stringify(timezone));
+  }
+  assert.equal(reg.create({ id: "acme", name: "Acme Linens" }).timezone, "America/New_York");
+  assert.equal(reg.update("acme", { timezone: "Europe/London" }, OWNER).timezone, "Europe/London");
+  assert.throws(() => reg.update("acme", { timezone: "Eastern" }, OWNER), /time zone/);
+  assert.equal(reg.get("acme")?.timezone, "Europe/London");
+});
+
 test("two businesses keep separate folders, and an id that could leave the folder is refused", () => {
   const dataDir = tmp();
   const reg = new BusinessRegistry(dataDir, () => T0);

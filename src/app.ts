@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { Config, Effort } from "./config/index.ts";
+import { paidAllowed as allowPaid, type PaidService } from "./config/paid.ts";
 import { createSettings, type SettingsStore } from "./config/settings.ts";
 import { findModel, freeModels } from "./models/catalog.ts";
 import { GROQ_EFFORT, GroqProvider } from "./models/providers/groq.ts";
@@ -36,7 +37,6 @@ import { createSecretVault, type SecretVault } from "./secrets/vault.ts";
 import { serverKeySealer, windowsSealer, type Sealer } from "./secrets/seal.ts";
 import { createGoalStore, type GoalStore } from "./goals/store.ts";
 import { goalTools, GOALS_DESCRIPTION, GOALS_GRANTED, GOALS_GROUP } from "./goals/tools.ts";
-import { salesTools, SALES_DESCRIPTION, SALES_GROUP } from "./business/tools.ts";
 import { memoryTools, MEMORY_TOOL_NAMES } from "./memory/tools.ts";
 import { createSkillStore, seedSkills, skillTools, type SkillStore } from "./memory/skills.ts";
 import { createProposalStore, type ProposalStore } from "./memory/proposals.ts";
@@ -644,8 +644,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const notifier = createNotifier({ inbox, logger });
   // A task waiting on Michael also reaches his phone, so he knows to open IMPEX.
   const prompts = createPrompts((p) => void notifier.deliver(`${p.question}\n\nReply in Telegram with /answer ${p.id} <your answer>, or use the pop-up in the IMPEX window.`, { title: "IMPEX needs you" }).catch(() => {}));
-  // Per-use paid services stay off at a $0 budget unless Michael named them (ADR-0094); config warns about it.
-  const paidAllowed = (service: string) => config.dailyBudgetUsd > 0 || config.paidServices.includes(service);
+  // Per-use paid services stay off unless Michael named them, whatever the budget (ADR-0094, E-85, E-89; src/config/paid.ts):
+  // channels are wired only when allowed, and the tool registry refuses any paid tool call the same rule holds back.
+  const paidAllowed = (service: PaidService) => allowPaid(config, service);
   if (config.sms && config.secrets.twilio && paidAllowed("sms")) {
     notifier.addChannel(createSmsChannel({ ...config.secrets.twilio, ...config.sms, ...(overrides.fetch ? { fetch: overrides.fetch } : {}) }));
   }
@@ -879,7 +880,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       },
     }) : t;
   };
-  // Michael's standing rules (ADR-0090): kept in data/, enforced in the agent loop and the sales engine.
+  // Michael's standing rules (ADR-0090): kept in data/, enforced in the agent loop and the Business OS.
   const directives = createDirectiveStore({ dataDir: config.dataDir, now });
   const mutes = createMuteStore({ dataDir: config.dataDir, now, env: process.env.IMPEX_ALERT_MUTE });
   // The Business OS (ADR-0091). Its policy engine is part of the check before every tool call; it does nothing by
@@ -933,18 +934,17 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     cloudflarePagesTool({ workspace: path.resolve("workspace") }),
     promptTool(prompts),
     ...listTools(lists).map(restrain),
-    // The Saunders Wholesale outreach the server runs by itself (ADR-0064).
-    ...(process.env.IMPEX_SALES === "on" ? salesTools({ dataDir: config.dataDir, hasGmailClient: Boolean(config.secrets.gmailClient), maxPerDay: Math.min(50, Number(process.env.IMPEX_SALES_DAILY_CAP) || 25) }) : []),
     // The server reaches Michael's PC through the bridge, and may run commands on itself (ADR-0057).
     ...(process.env.IMPEX_PC_TOKEN?.trim() ? [pcBridgeTool({ token: process.env.IMPEX_PC_TOKEN.trim(), ...(overrides.fetch ? { fetch: overrides.fetch } : {}) })] : []),
     ...(platform === "linux" && process.env.IMPEX_SERVER_CONTROL === "on" ? [serverShellTool()] : []),
+    // ask_chatgpt bills the OpenAI API per call: offered only when the paid rule allows it (E-85).
     ...assistantTools({
-      ...(config.secrets.openaiApiKey ? { openaiApiKey: config.secrets.openaiApiKey } : {}),
+      ...(config.secrets.openaiApiKey && paidAllowed("openai") ? { openaiApiKey: config.secrets.openaiApiKey } : {}),
     }),
     ...pc, ...code, ...selfEdit, ...(customTools?.tools ?? []), ...(overrides.extraTools ?? []),
     ...workspace, ...webTools,
     ...executionTools({ machines, mode: executionMode, ...(cloudRunner ? { cloud: cloudRunner } : {}) }),
-  ], { guard: placed, hooks });
+  ], { guard: placed, hooks, paid: paidAllowed });
   tools.describeGroup(EXECUTION_GROUP, EXECUTION_DESCRIPTION);
   tools.describeGroup(WORKSPACE_GROUP, WORKSPACE_DESCRIPTION);
   tools.describeGroup(SANDBOX_BROWSER_GROUP, SANDBOX_BROWSER_DESCRIPTION);
@@ -960,7 +960,6 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   tools.describeGroup(LOOKUP_GROUP, LOOKUP_DESCRIPTION);
   tools.describeGroup(LIBRARY_GROUP, LIBRARY_DESCRIPTION);
   tools.describeGroup(LEARNING_GROUP, LEARNING_DESCRIPTION);
-  tools.describeGroup(SALES_GROUP, SALES_DESCRIPTION);
   tools.describeGroup(RULES_GROUP, RULES_DESCRIPTION);
   tools.describeGroup(CONNECTIONS_GROUP, CONNECTIONS_DESCRIPTION);
   tools.describeGroup(MODELS_GROUP, MODELS_DESCRIPTION);

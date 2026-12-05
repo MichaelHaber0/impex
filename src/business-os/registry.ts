@@ -26,6 +26,16 @@ const cents = z.number().int().min(0).max(100_000_000);
 const segment = z.object({ name: z.string().min(1).max(40), keywords: z.array(z.string().min(2).max(60)).max(30), points: z.number().int().min(0).max(40) });
 const product = z.object({ sku: z.string().min(1).max(80), name: z.string().min(1).max(160), priceCents: cents.optional(), unit: z.string().max(80).optional(), sizes: z.array(z.string().max(30)).max(12).default([]) });
 
+/** A time zone name the clock accepts (Intl throws a RangeError on any other, including ""). */
+function knownTimeZone(name: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: name });
+    return name.length > 0;
+  } catch {
+    return false;
+  }
+}
+
 export const profileSchema = z.object({
   id: slug,
   name: z.string().min(2).max(120),
@@ -36,7 +46,8 @@ export const profileSchema = z.object({
   mode: z.enum(MODES).default("advisory"),
   /** Mock providers only: the default, and what development and tests use. Turning it off is the owner's activation. */
   dryRun: z.boolean().default(true),
-  timezone: z.string().default("America/New_York"),
+  /** Checked when written: every day count, quiet hour and the Saturday reply hold read the clock in it. */
+  timezone: z.string().refine(knownTimeZone, "an IANA time zone, such as America/New_York").default("America/New_York"),
   permissions: z.partialRecord(z.enum(ACTION_KINDS), z.boolean()).default({}),
   budget: z.object({
     monthlyCents: cents.default(0), dailyCents: cents.default(0), perTransactionCents: cents.default(0),

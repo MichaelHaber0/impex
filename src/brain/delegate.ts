@@ -6,7 +6,7 @@ import { z } from "zod";
 import { runTask, type TaskLimits } from "./agent.ts";
 import type { Router } from "../models/router.ts";
 import type { Logger } from "../shared/logger.ts";
-import { createToolRegistry, type Tool, type ToolRegistry } from "../tools/registry.ts";
+import { createToolRegistry, inheritedLimits, type Tool, type ToolRegistry } from "../tools/registry.ts";
 
 const SUB_PROMPT = `You are a research sub-agent working for IMPEX, Michael Haber's personal AI agent. You see only this one task, not the conversation it came from.
 Do the task with your tools, then reply with a concise, self-contained report: the findings first, then the source URLs you used, then anything you could not find out. At most 400 words.
@@ -45,7 +45,7 @@ export function delegateTool(deps: DelegateDeps): Tool<z.infer<typeof input>> {
         .filter((t): t is Tool => t !== undefined && t.risk === "read_only" && !t.riskFor && t.name !== DELEGATE_TOOL_NAME);
       const r = await runTask(
         {
-          router: deps.router, tools: createToolRegistry(readOnly, deps.tools.guard ? { guard: deps.tools.guard } : {}), logger: deps.logger, system: SUB_PROMPT,
+          router: deps.router, tools: createToolRegistry(readOnly, inheritedLimits(deps.tools)), logger: deps.logger, system: SUB_PROMPT,
           maxTokens: deps.maxTokens, sessionId: `sub-${randomUUID()}`, tasksFile: deps.tasksFile,
           // A fraction of the parent's allowance: a delegated task must stay small.
           limits: { maxSteps: Math.min(6, deps.limits.maxSteps), maxTimeMs: deps.limits.maxTimeMs > 0 ? Math.min(120_000, deps.limits.maxTimeMs) : 120_000, maxCostUsd: deps.limits.maxCostUsd / 4, autoContinueMax: 0 },
@@ -94,7 +94,7 @@ export function teamTool(deps: DelegateDeps): Tool<z.infer<typeof teamInput>> {
       .filter((t): t is Tool => t !== undefined && t.risk === "read_only" && !t.riskFor && t.name !== DELEGATE_TOOL_NAME && t.name !== TEAM_TOOL_NAME);
     return runTask(
       {
-        router: deps.router, tools: createToolRegistry(readOnly, deps.tools.guard ? { guard: deps.tools.guard } : {}), logger: deps.logger, system,
+        router: deps.router, tools: createToolRegistry(readOnly, inheritedLimits(deps.tools)), logger: deps.logger, system,
         maxTokens: deps.maxTokens, sessionId: `team-${randomUUID()}`, tasksFile: deps.tasksFile,
         limits: { maxSteps: Math.min(steps, deps.limits.maxSteps), maxTimeMs: deps.limits.maxTimeMs > 0 ? Math.min(180_000, deps.limits.maxTimeMs) : 180_000, maxCostUsd: deps.limits.maxCostUsd / 4, autoContinueMax: 0 },
         signal: ctx.signal, now: ctx.now, ...(ctx.fetch ? { fetch: ctx.fetch } : {}),

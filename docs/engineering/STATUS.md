@@ -32,6 +32,9 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
   checks passing (HANDOFF). No browser tool on the server (no Chrome). Business OS in dry run: nothing sent, not live. Public AI is off.
 - Saunders dry-run readout on the server's data, 2026-12-05 (`docs/evals/saunders-readout-2026-12-05.md`): if activated today it would email
   nobody; past customers wait for the owner's marketing-use confirmation, most sign-ups have no email address, template 4 is not approved.
+- Merged after that deploy, not deployed: PR #64 (S-04, ADR-0108: the two old Saunders outreach engines retired; E-104 time zone check,
+  E-105 blank CSV lines). Before deploying it, check that no `IMPEX_SALES*` line is on in the server's `.env`: a retired switch no
+  longer holds the Business OS back.
 - Executive controller (ADR-0106, PR #49 plus #51, merged): a separate checkout on the PC (`impex-executive`, Claude's work in
   `impex-executive-work`), run by the scheduled task "IMPEX Executive" and watched by "IMPEX Executive Watchdog" (every 10 minutes;
   restarts a dead, hung or silent daemon, never overrides the owner's stop or pause). Never idle: when GPT cannot direct, Claude takes
@@ -46,6 +49,7 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
 | #53 | E-09: personal contact details removed from tracked files, with a guard test | the git-history scrub (force-push) is the owner's decision |
 | #59 | Security audit: dashboard crash and unscrubbed controller records (E-70, E-71) | open |
 | #60 | Token audit: send less with every model call (E-74 to E-77) | open |
+| #69 | E-85/E-89: paid tools (`ask_chatgpt`) and per-use services run only when named, whatever the budget | open |
 | #9 | `codex/cloud-migration`: 12k-line archive from an early Codex run | **do not merge**; close when the owner agrees |
 
 ## Verified capabilities vs not

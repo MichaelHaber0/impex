@@ -80,7 +80,7 @@ const CASES: Case[] = [
 ];
 
 if (process.argv[2] !== "--live-groq") {
-  console.log("Live evaluation is opt-in: npm run eval -- --live-groq [name filter]. Offline checks: npm test, npm run eval:engineering, npm run eval:sales.");
+  console.log("Live evaluation is opt-in: npm run eval -- --live-groq [name filter]. Offline checks: npm test, npm run eval:engineering, npm run eval:business.");
   process.exit(0);
 }
 const modelEnv: NodeJS.ProcessEnv = { GROQ_API_KEY: process.env.GROQ_API_KEY };

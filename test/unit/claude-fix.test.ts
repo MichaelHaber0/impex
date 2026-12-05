@@ -6,7 +6,8 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { claudeArgs, claudeEnv, claudeFixTool, runClaude, saveClaudeReport } from "../../src/self/claude.ts";
+import { claudeArgs, claudeEnv, claudeFixTool, runClaude, saveClaudeReport, tellClaudeTool } from "../../src/self/claude.ts";
+import { groupsFor } from "../../src/brain/intent.ts";
 
 function repo(): string {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "impex-claude-"));
@@ -101,4 +102,17 @@ test("two reports saved in the same millisecond are both kept", () => {
   assert.match(fs.readFileSync(b, "utf8"), /second/);
   // Sorted by name, they come in the order they were written (readers take the newest last).
   assert.deepEqual(fs.readdirSync(path.join(dir, "claude-reports")).sort(), [path.basename(a), path.basename(b)]);
+});
+
+// Moved here from the tests of the retired Saunders outreach (ADR-0108), which carried it.
+test("tell Claude: every message is saved for Claude; a fix runs only where Claude Code may run", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-tell-"));
+  const tool = tellClaudeTool({ root: dir, dataDir: dir, restart: () => {}, canRun: () => false });
+  const ctx = { signal: new AbortController().signal } as any; // eslint-disable-line @typescript-eslint/no-explicit-any
+  assert.match(String(await tool.run({ message: "The weekly report looks great", fix: false }, ctx)), /Saved for Claude/);
+  assert.match(String(await tool.run({ message: "The report shows 0 sent but 3 went out", fix: true }, ctx)), /can't run here right now/);
+  const reports = fs.readdirSync(path.join(dir, "claude-reports"));
+  assert.equal(reports.length, 2);
+  assert.match(fs.readFileSync(path.join(dir, "claude-reports", reports.sort()[1]!), "utf8"), /# Fix request from Michael[\s\S]*0 sent but 3 went out/);
+  assert.ok(groupsFor("tell claude the weekly report is wrong", [{ name: "self", description: "", tools: [] }]).includes("self"));
 });
