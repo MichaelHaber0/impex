@@ -707,6 +707,7 @@ async function main(): Promise<void> {
   if (ceilings.length) console.log(`\nCEILING EXCEEDED:\n  - ${ceilings.join("\n  - ")}`);
   if (jsonFile) fs.writeFileSync(path.resolve(startDir, jsonFile), JSON.stringify({ at: new Date().toISOString(), autoDerived, reached, stopped, results }, null, 1));
   process.exitCode = results.every((r) => r.pass) && !ceilings.length ? 0 : 1;
+  if (stuck) process.exit(1); // the task that would not stop may hold the process open
 }
 
 if (import.meta.main) await main();

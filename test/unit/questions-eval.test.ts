@@ -27,12 +27,13 @@ test("a run that does not return is stopped through its signal and waited for", 
     input: z.object({}).strict(),
     run: (_i, ctx) => new Promise<string>((_, reject) => ctx.signal.addEventListener("abort", () => { stopped = true; reject(new Error("stopped")); }, { once: true })),
   };
-  const w = world("full", ({ n }) => (n === 0 ? { call: [{ name: "wait_forever", input: {} }] } : { say: "Done." }), [waitForever]);
+  let w: ReturnType<typeof world> | undefined;
   try {
+    w = world("full", ({ n }) => (n === 0 ? { call: [{ name: "wait_forever", input: {} }] } : { say: "Done." }), [waitForever]);
     await assert.rejects(run(w, "Wait for it.", undefined, 300), /did not return within 0\.3 s; it was stopped/);
     assert.equal(stopped, true);
   } finally {
-    w.app.close();
+    w?.app.close();
     process.chdir(start);
   }
 });
@@ -46,11 +47,12 @@ test("a tool that ignores its signal still ends with its stopped task (ADR-0104)
     input: z.object({}).strict(),
     run: () => new Promise<string>(() => {}),
   };
-  const w = world("full", ({ n }) => (n === 0 ? { call: [{ name: "ignore_stop", input: {} }] } : { say: "Done." }), [ignoresSignal]);
+  let w: ReturnType<typeof world> | undefined;
   try {
+    w = world("full", ({ n }) => (n === 0 ? { call: [{ name: "ignore_stop", input: {} }] } : { say: "Done." }), [ignoresSignal]);
     await assert.rejects(run(w, "Wait for it.", undefined, 300), /did not return within 0\.3 s; it was stopped/);
   } finally {
-    w.app.close();
+    w?.app.close();
     process.chdir(start);
   }
 });
