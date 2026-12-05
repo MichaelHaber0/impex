@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { ClaudeAgent, CodexAgent, PLAN_TOOLS, childEnv, claudeAnswer, codexThreadId, fastForward, modelRefused, relaunchSpec, restUntil, spawnRunner, testCounts } from "../../src/executive/agents.ts";
 import type { AgentPort, AskOptions, AskResult, RunResult, RunSpec, Runner } from "../../src/executive/agents.ts";
-import { DEFAULT_LIMITS, ExecutiveController, PLAN_MODELS, SIGNED_OUT_RETRY_MS } from "../../src/executive/controller.ts";
+import { DEFAULT_LIMITS, ExecutiveController, PLAN_MODELS, SIGNED_OUT_RETRY_MS, clipPlan } from "../../src/executive/controller.ts";
 import { ownerAction, startDashboard, dashboardToken, statusOf } from "../../src/executive/dashboard.ts";
 import { checkDirective, readDirectives, reportProblems } from "../../src/executive/documents.ts";
 import { ExecutiveDecisionSchema, ownerOnlyKinds, parseModelJson, PlanSchema } from "../../src/executive/protocol.ts";
@@ -1046,6 +1046,32 @@ test("Fable is used sparingly: one plan per task (revisions reuse it), none for 
   // The plan's answer is small: at most 10 short steps.
   assert.equal(PlanSchema.safeParse({ ...plan, steps: Array.from({ length: 11 }, () => "x") }).success, false);
   assert.equal(PlanSchema.safeParse({ ...plan, steps: ["x".repeat(301)] }).success, false);
+});
+
+test("an over-long plan is clipped and used, not thrown away; a plan that fails says why", async () => {
+  // Live 2026-12-05: Fable planned T-013 but every plan came back "No plan for T-013" with no reason given.
+  const long = { summary: "s".repeat(1500), steps: Array.from({ length: 14 }, (_, i) => `step ${i} ${"x".repeat(500)}`), tests: ["t".repeat(400)], risks: [] };
+  for (const answer of [long, { ok: false, kind: "failed", error: "Error: something broke", durationMs: 1 }] as const) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "exec-planclip-"));
+    const store = new Store(path.join(dir, "state"));
+    const claude = new Scripted("claude", [answer, result]);
+    const c = new ExecutiveController({
+      store, executive: new Scripted("gpt", [decision()]), engineer: claude, auditor: new Scripted("codex", []), run: fakeRun([]), checks: {}, repo: dir, workdir: dir,
+      mandate: "m", limits: DEFAULT_LIMITS, now: () => new Date(T0), planModels: PLAN_MODELS,
+    });
+    for (let i = 0; i < 3; i++) await c.step();
+    const build = claude.calls[1]!;
+    if ("summary" in answer) {
+      assert.match(build.prompt, /Plan for T-001, made read-only by claude-fable-5-2/);
+      assert.match(build.prompt, /step 9 x+…/);
+      assert.doesNotMatch(build.prompt, /step 10 /);
+    } else {
+      assert.doesNotMatch(build.prompt, /Plan for T-001/);
+      const note = store.messages().find((m) => /No plan for T-001/.test(m.objective))!;
+      assert.match(note.context ?? "", /claude-fable-5-2: failed: Error: something broke/);
+    }
+  }
+  assert.equal(clipPlan("not json"), "not json");
 });
 
 test("Claude Code gets the planning call's own model and read-only tools on its command line", async () => {

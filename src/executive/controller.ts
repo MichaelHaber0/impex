@@ -126,6 +126,19 @@ export const PLAN_MODELS = { primary: "claude-fable-5-2", fallback: "claude-opus
 /** Building, fixes and revisions run on this model unless the config names another, so they never fall to whatever
  * the PC's Claude Code default is (it may be the planning model). */
 export const BUILD_MODEL = "claude-opus-5-5";
+/** Clips a plan answer to PlanSchema's caps (10 steps of 300 characters, ...) instead of refusing it. */
+export function clipPlan(raw: string): string {
+  try {
+    const fenced = /^```(?:json)?\s*\n([\s\S]*?)\n```$/.exec(raw.trim());
+    const v = JSON.parse(fenced ? fenced[1]! : raw) as Record<string, unknown>;
+    const str = (x: unknown, n: number) => (typeof x === "string" && x.length > n ? `${x.slice(0, n - 1)}…` : x);
+    const arr = (x: unknown, items: number, n: number) => (Array.isArray(x) ? x.slice(0, items).map((y) => str(y, n)) : x);
+    return JSON.stringify({ ...v, summary: str(v.summary, 800), steps: arr(v.steps, 10, 300), tests: arr(v.tests, 6, 300), risks: arr(v.risks, 5, 300) });
+  } catch {
+    return raw;
+  }
+}
+
 export const PLAN_DEFAULTS = { effort: "low", perDay: 4, minChars: 160, timeoutMs: 15 * 60_000 } as const;
 
 export type CycleOutcome =
@@ -410,6 +423,7 @@ export class ExecutiveController {
       researchText(store, item).slice(0, 3000),
       "Answer with one JSON object matching the output schema.",
     ].filter(Boolean).join("\n");
+    let why = "";
     for (const model of order) {
       if (this.live?.aborted || store.control().mode !== "run") return "";
       const used = store.readJson<Record<string, number>>("plan-calls.json", {});
@@ -422,8 +436,12 @@ export class ExecutiveController {
         now, model, tools: PLAN_TOOLS, effort: models.effort ?? PLAN_DEFAULTS.effort, ...(this.live ? { signal: this.live } : {}),
       });
       if (res.ok) {
-        const parsed = parseModelJson(res.text, PlanSchema);
-        if (!parsed.ok) break;
+        // A plan that runs over the size caps is clipped, not thrown away: the call is already spent.
+        const parsed = parseModelJson(clipPlan(res.text), PlanSchema);
+        if (!parsed.ok) {
+          why = `${model}: answer refused: ${parsed.error}`;
+          break;
+        }
         const p = parsed.value;
         const text = [`Plan for ${item.id}, made read-only by ${model} before this step (follow it unless the code shows it is wrong; say so in findings):`, p.summary,
           `Steps:\n- ${p.steps.join("\n- ")}`, p.tests.length ? `Tests first:\n- ${p.tests.join("\n- ")}` : "", p.risks.length ? `Risks: ${p.risks.join("; ")}` : ""].filter(Boolean).join("\n");
@@ -439,9 +457,10 @@ export class ExecutiveController {
         store.log(makeMessage({ from: "controller", to: "owner", type: "USAGE_LIMIT_REACHED", taskId: item.id, priority: "P3", objective: `Planning model ${model} ${res.kind === "usage_limit" ? "out of quota" : "refused"}; ${next ? `planning with ${next} instead` : "no fallback left"}`, context: `${res.error}; ${model} not asked again before ${until}`.slice(0, 2000), status: "info" }, now()));
         continue;
       }
+      why = `${model}: ${res.kind}: ${res.error}`;
       break;
     }
-    store.log(makeMessage({ from: "controller", to: "gpt", type: "TASK_FAILED", taskId: item.id, priority: "P3", objective: `No plan for ${item.id}; Claude builds without one`, context: `planning models tried: ${order.join(", ") || "none (all resting)"}`, status: "info" }, now()));
+    store.log(makeMessage({ from: "controller", to: "gpt", type: "TASK_FAILED", taskId: item.id, priority: "P3", objective: `No plan for ${item.id}; Claude builds without one`, context: `${why || "no planning model available"}; tried: ${order.join(", ") || "none (all resting)"}`.slice(0, 2000), status: "info" }, now()));
     return "";
   }
 
