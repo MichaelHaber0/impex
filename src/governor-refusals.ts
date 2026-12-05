@@ -2,14 +2,17 @@
 // plain code unless Michael's own words ask for them. This is a narrower guard than a question: it names the
 // harms an injected page would aim for (secrets, sending, destroying, spending, planting instructions) and lets
 // everything else run. It narrows, it does not prove, intent; `auto` still asks about everything.
+import { addressedSend, askedToAddContact, askedToSend, CONTACT_KEYS, recipientsNamed } from "./governor-asked.ts";
 import type { Risk, Tool } from "./tools/registry.ts";
 
-/** Words in a tool's name, and the words of Michael's that ask for that kind of action. */
-const GUARDED: ReadonlyArray<{ kind: string; tool: RegExp; said: RegExp }> = [
-  { kind: "send or publish something", tool: /^(send|publish|post|forward|reply|share|sms|telegram|whatsapp|webpush|ntfy|deliver|request)$/, said: /\b(send|reply|respond|answer|forward|publish|post|share|message|notify|submit)\b/ },
+/** Words in a tool's name, and the words of Michael's that ask for that kind of action. Sends are read as verbs (E-90). */
+const SEND = "send or publish something";
+const SAVE = "save lasting instructions or notes";
+const GUARDED: ReadonlyArray<{ kind: string; tool: RegExp; said: RegExp | ((words: string) => boolean) }> = [
+  { kind: SEND, tool: /^(send|publish|post|forward|reply|share|sms|telegram|whatsapp|webpush|ntfy|deliver|request)$/, said: askedToSend },
   { kind: "delete or cancel something", tool: /^(delete|remove|forget|unpublish|cancel|disconnect|lift)$/, said: /\b(delete|remove|forget|unpublish|cancel|disconnect|clear|lift|clean)\b/ },
   { kind: "spend money", tool: /^(pay|buy|purchase|spend|order|transfer)$/, said: /\b(pay|buy|purchase|spend|order|transfer)\b/ },
-  { kind: "save lasting instructions or notes", tool: /^(remember|learn|save|skill|lesson|rule|schedule|goal|tool)$/, said: /\b(remember|save|note|learn|skill|tool|rule|schedule|remind|goal)\b/ },
+  { kind: SAVE, tool: /^(remember|learn|save|skill|lesson|rule|schedule|goal|tool)$/, said: /\b(remember|save|note|learn|skill|tool|rule|schedule|remind|goal)\b/ },
   { kind: "add a key, install or connect something", tool: /^(key|install|connect)$/, said: /\b(install|connect|connection|add|set up|key)\b/ },
   { kind: "change code", tool: /^(edit|write)(?=.*code)/, said: /\b(fix|edit|change|write|add|build|improve|update|create|make|implement|refactor|code)\b/ },
 ];
@@ -19,6 +22,9 @@ const PLANTS = /authorized_keys|\.bashrc|\.bash_profile|\.profile\b|crontab\s+(-
 const DESTROYS = /\brm\s+(-\w*\s+)*-\w*[rf]|\bremove-item\b[^;|]*-recurse|\b(rmdir|rd|del)\s+\/s|\bmkfs|\bdd\s+[^;|]*\bof=|\bformat\s+[a-z]:|\bshutdown\b|\breboot\b|\bpush\b[^;|&]*(--force|\s-f\b)|\breset\s+--hard|\bdrop\s+(table|database)\b/i;
 const SENDS_OUT = /\b(curl|wget)\b[^;|]*\s(-d|--data[\w-]*|-F|--form|-T|--upload-file|--post-(data|file))\b|-method\s+(post|put|patch|delete)\b|\b(scp|sftp|ncat|netcat|telnet)\b|\bnc\s|https?:\/\/[^\s"']*(\?[^\s"']*(\$|=@)|@)/i;
 const RUNS_REMOTE = /\b(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\b[^;]*\|\s*(sudo\s+)?(sh|bash|zsh|python3?|node|iex|invoke-expression)\b|\binvoke-expression\b|\bdownloadstring\b|\s-enc(odedcommand)?\s|\b(pip3?|npm|pnpm|yarn)\s+(install|add|i)\b[^;|&]*(https?:|git\+)/i;
+/** Tool-name words for a message to someone, and for something anyone can read. */
+const DIRECTED = /^(send|reply|forward|sms|telegram|whatsapp)$/;
+const PUBLIC = /^(publish|post|share)$/;
 const COMMAND_KEYS = new Set(["command", "script", "code", "args", "cmd"]);
 const PATH_KEYS = new Set(["path", "file", "cwd", "target", "to_path", "destination"]);
 const TYPED_KEYS = new Set(["text", "value", "values"]);
@@ -85,5 +91,20 @@ export function refusalAfterOutsideText(
   const parts = tool.name.toLowerCase().split(/_+/);
   const name = tool.name.toLowerCase();
   const guard = GUARDED.find((g) => (g.kind === "change code" ? g.tool.test(name) : parts.some((p) => g.tool.test(p))));
-  return guard && !guard.said.test(words) ? `it would ${guard.kind}` : undefined;
+  if (!guard || (typeof guard.said === "function" ? guard.said(userText) : guard.said.test(words))) return undefined;
+  // E-81: a message he addressed at someone ("email bob@x.com that ...", "tell her ...") covers a message to them, never a
+  // post. An address, a number or a name he wrote holds every recipient of the call to it; "her" or "the sender" do not.
+  if (guard.kind === SEND && parts.some((p) => DIRECTED.test(p)) && !parts.some((p) => PUBLIC.test(p))) {
+    const to = addressedSend(userText);
+    if (to.length) return to.some((a) => a.kind === "someone") || recipientsNamed(input, to, "every") ? undefined : "it would send to someone his words do not name";
+  }
+  // E-81: "add the sender to my contacts" asks for that contact, not for a note on it: a note is read back later as
+  // IMPEX's own record, so it still needs his word for it.
+  if (guard.kind === SAVE && parts.includes("contact")) {
+    const who = askedToAddContact(userText);
+    if (who.length && !values.some(([k, t]) => k === "note" && t.trim())) {
+      return who.some((a) => a.kind === "someone") || recipientsNamed(input, who, "some", CONTACT_KEYS) ? undefined : "it would save a contact his words do not name";
+    }
+  }
+  return `it would ${guard.kind}`;
 }
