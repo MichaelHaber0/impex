@@ -2,7 +2,7 @@
 // what was said and when. One file (data/contacts.json), synced with the server like notes and skills, so IMPEX
 // knows who someone is wherever Michael talks to it. Before writing to anyone IMPEX looks them up; after, it notes it.
 import fs from "node:fs";
-import { renameRetry } from "../shared/fs-retry.ts";
+import { jsonFile, objectOf } from "../shared/json-store.ts";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
@@ -54,18 +54,19 @@ const low = (s: string) => s.trim().toLowerCase();
 /** Each value once (case and spaces ignored), in the form first seen. */
 const uniq = (xs: string[]) => { const m = new Map<string, string>(); for (const x of xs.map((v) => v.trim()).filter(Boolean)) if (!m.has(low(x))) m.set(low(x), x); return [...m.values()]; };
 
-export function createContactStore(file: string, now: () => number = Date.now): ContactStore {
+export function createContactStore(file: string, now: () => number = Date.now, warn?: (detail: string) => void): ContactStore {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  let contacts: Contact[] = [];
-  try {
-    if (fs.existsSync(file)) {
-      const d = JSON.parse(fs.readFileSync(file, "utf8")) as { contacts?: Contact[] };
-      if (Array.isArray(d.contacts)) contacts = d.contacts.filter((c) => c && typeof c.name === "string" && typeof c.id === "string");
-    }
-  } catch {
-    renameRetry(file, `${file}.corrupt-${now()}`);
-  }
-  const save = () => { fs.writeFileSync(`${file}.tmp`, JSON.stringify({ contacts }, null, 1)); renameRetry(`${file}.tmp`, file); };
+  // A damaged file is kept aside and the last good copy restored (S-09, src/shared/json-store.ts).
+  const disk = jsonFile<{ contacts: Contact[] }>(file, {
+    holds: "contacts", indent: 1, now, ...(warn ? { warn } : {}),
+    parse: (data) => {
+      const d = objectOf(data);
+      return { contacts: Array.isArray(d.contacts) ? (d.contacts as Contact[]).filter((c) => c && typeof c.name === "string" && typeof c.id === "string") : [] };
+    },
+    empty: () => ({ contacts: [] }),
+  });
+  let contacts: Contact[] = disk.read().contacts;
+  const save = () => disk.write({ contacts });
   const stamp = () => new Date(now()).toISOString();
   const touch = (c: Contact) => { c.updatedAt = stamp(); };
 
