@@ -24,6 +24,7 @@ Assignment is by `AGENTS.md` roles (owner's directive of 2026-12-03): Claude Cod
 | E-43: close the remaining trial-model routing paths on Kilo and OpenRouter (executive task T-013) | Claude | review (draft PR #50; audit findings fixed 2026-12-04, main merged in) | branch `claude/exec-t-013`; `test/unit/trial-routing.test.ts` 0 of 8 before, 8 of 8 after; next: the owner's word to push, draft PR, Codex audit |
 | Token audit: what a task sends to the model (E-74 to E-77) | Claude | review | branch `claude/project-thread-p61qx1`; `test/unit/context-budget.test.ts`; `npm run check` 1747 tests, 0 fail; next: `sent` figures from a deployed week (E-77) |
 | Fix E-12 (sign-up email allowance, code queue and slot, hash queue), E-05 (real refusal fixtures), E-06 (Windows CI) | Claude | review | branch `claude/project-thread-shpb45`; Q1 and Q8 stay open for OpenCode's own Windows run and captured bodies |
+| E-85: paid tools (ask_chatgpt) refused at a $0 budget; one paid-service rule for tools and channels | Claude | review | PR #69, branch `claude/project-thread-e133je`; `test/unit/paid-services-e85.test.ts`; `npm run check` 1802 tests, 0 fail; next: Codex review, owner merge; E-89 (metering above $0) open |
 
 ## OpenCode verification backlog (priority order, each from a checked weakness)
 Rules: work on `opencode-qa` or `opencode-qa/<topic>`, report with evidence, add tests, benchmarks and reports only (every

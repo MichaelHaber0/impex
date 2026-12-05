@@ -16,6 +16,18 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-05: E-85 paid tools refused at a $0 budget (Claude Code, branch claude/project-thread-e133je, PR #69)
+- Root cause: `ask_chatgpt` (OpenAI API key) was registered and granted whenever the key was set; the paid-service rule was a
+  local helper in `app.ts` that only SMS and ElevenLabs called, and tools could not say that they bill.
+- Changed: `src/config/paid.ts` (one list and rule), `Tool.paid` refused by `src/tools/registry.ts` before hooks/guards/grants,
+  fail-closed, `validate` fails (no approval prompt), `inheritedLimits` for sub-agents; `ask_chatgpt` offered only when allowed,
+  uses `ctx.fetch`, key scrubbed from errors; config warning; ADR-0094 addendum; `.env.example`, `CLAUDE.md` Status.
+- Verified: `npm run check` on Linux, Node 24.22: 1802 tests, 1794 pass, 0 fail, 8 skipped; reliability 40/40 (new scenario
+  `paid-tool-at-zero-budget-never-bills`), playbooks 10/10. Mocked only (FakeProvider, stub fetch); no live OpenAI call.
+- Not changed: the executive's ChatGPT subscription path (Codex CLI sign-in; `childEnv` never passes an API key; test added).
+- Open: E-89, spend above $0 by SMS, ElevenLabs and `ask_chatgpt` is not metered. PR #67 (S-05) must list `openai` in its
+  `IMPEX_PAID_SERVICES` row and drop "not held back yet" from `OPENAI_API_KEY` when the two meet.
+
 ## 2026-12-04: Token audit: what a task sends to the model (Claude Code, branch claude/project-thread-p61qx1, PR #60)
 - Measured with scripted models (`test/unit/context-budget.test.ts`), then fixed three causes (ISSUES E-74 to E-76):
   a tool group stayed loaded for the whole conversation (45,008 -> 20,845 characters of prompt and tool list per call for a
