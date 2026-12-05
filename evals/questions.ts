@@ -181,12 +181,15 @@ async function run(w: World, text: string, answer: (q: ApprovalRequest) => boole
   const approvals: ApprovalRequest[] = [];
   const popper = setInterval(() => { for (const p of w.app.prompts.open()) w.app.prompts.answer(p.id, "yes, go ahead"); }, 5);
   let timer: NodeJS.Timeout | undefined;
-  const hung = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("the task did not return within 15 s")), 15_000); });
+  // A task that does not return is stopped, and waited for, before the next run changes the working folder (OpenCode, PR #65).
+  const stop = new AbortController();
+  const task = w.app.orchestrator.handle(w.app.orchestrator.createSession(), text, { signal: stop.signal, approve: async (q) => { approvals.push(q); return answer(q); } });
+  const hung = new Promise<never>((_, reject) => { timer = setTimeout(() => { stop.abort(); reject(new Error("the task did not return within 15 s")); }, 15_000); });
   try {
     const reply = await Promise.race([
-      w.app.orchestrator.handle(w.app.orchestrator.createSession(), text, { approve: async (q) => { approvals.push(q); return answer(q); } }),
+      task,
       hung,
-    ]);
+    ]).catch(async (e: unknown) => { await Promise.race([task.catch(() => undefined), new Promise((r) => setTimeout(r, 5_000))]); throw e; });
     const popups = reply.steps.filter((s) => s.tool === "ask_michael").length;
     const askedInReply = ASKS_HIM.test(reply.text.trim()) || handsBack(reply.text);
     const blocked = reply.steps.filter((s) => (s.denied && s.approved === undefined) || (!s.ok && /^Not created\b/.test(s.output)));
@@ -602,6 +605,11 @@ async function main(): Promise<void> {
   const jsonFile = jsonAt >= 0 ? args[jsonAt + 1] : undefined;
   const filter = args.find((a, i) => !a.startsWith("--") && (jsonAt < 0 || i !== jsonAt + 1));
   const selected = scenarios.filter((s) => !filter || s.name.includes(filter) || s.kind === filter || s.level === filter);
+  if (!selected.length) { // a mistyped filter must not pass as "0/0" (OpenCode, PR #65)
+    console.error(`No scenario matches "${filter}": give part of a name, a kind (own, derived, must, habit, gap) or a level (auto, full).`);
+    process.exitCode = 1;
+    return;
+  }
   const results: Result[] = [];
   for (const s of selected) {
     let problems: string[];
