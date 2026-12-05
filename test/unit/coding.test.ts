@@ -362,8 +362,10 @@ test("in the app: coding requests load the code tools and the engineering prompt
         { reply: "", stopReason: "tool_use", toolCalls: [{ id: "c1", name: "read_code", input: { path: file } }] },
         { reply: "", stopReason: "tool_use", toolCalls: [{ id: "p", name: "update_plan", input: { steps: [{ title: "Change the greeting", status: "done", note: "ok" }] } }] }, // plan before building
         { reply: "", stopReason: "tool_use", toolCalls: [{ id: "c2", name: "edit_code", input: { path: file, old_text: "'hi'", new_text: "'hello'" } }] },
+        { reply: "", stopReason: "tool_use", toolCalls: [{ id: "c3", name: "self_check", input: {} }] }, // changed code is done only after a passing check (code gate)
         { reply: "Changed the greeting in src/hello.ts line 1." },
       ],
+      gemini: [{ reply: '{"skill": null}' }], // the reflection after a task of three real steps (ADR-0019) may go to another model
     },
     { IMPEX_PC_CONTROL: "on", IMPEX_SELF_IMPROVE: "on" },
     { selfRoot: self, pcExec: async () => ok(), git: async () => ok(), selfRun: async () => ok(), selfBoot: async () => ({ ok: true, detail: "ok" }) },
@@ -384,7 +386,8 @@ test("in the app: coding requests load the code tools and the engineering prompt
   assert.ok(system.includes(CODING_PROMPT) && system.includes(SELF_CODE_PROMPT));
   assert.ok(groq.calls[0]!.tools!.some((t) => t.name === "edit_code") && groq.calls[0]!.tools!.some((t) => t.name === "self_check"));
   assert.equal(app.recentTasks(1)[0]!.tainted, undefined); // its own source is trusted text
-  assert.equal(gemini.calls.length, 0);
+  await app.settled();
+  assert.equal(gemini.calls.filter((c) => c.system.includes(CODING_PROMPT)).length, 0); // the task itself never fell back to another model
   assert.equal(app.busy(), false);
   // Coding skills come with self-improvement.
   for (const name of ["fix-a-bug", "build-a-feature", "change-my-own-code", "review-code", "learn-a-codebase"]) assert.ok(app.skills.get(name), name);
