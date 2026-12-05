@@ -7,10 +7,9 @@
 // - spending and deleting are never covered: a payment always needs his words in that task;
 // - at most `perDay` covered sends a day per go-ahead (10 unless he named a number), counted on this computer;
 // - it ends when he says so ("stop sending invoice reminders automatically", "lift go-ahead 1") or on the date he gave.
-import fs from "node:fs";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
-import { renameRetry } from "../shared/fs-retry.ts";
+import { jsonFile, objectOf } from "../shared/json-store.ts";
 import type { DirectiveAction } from "../directives/store.ts";
 import { FORBIDS, untilIn } from "../directives/owner.ts";
 import { PLAYBOOKS, type Playbook } from "./library.ts";
@@ -132,23 +131,28 @@ export interface GoAheadStore {
   spent(playbook: string, actions: readonly DirectiveAction[]): GoAhead | undefined;
 }
 
-export function createGoAheadStore(o: { dataDir: string; now?: () => number }): GoAheadStore {
+export function createGoAheadStore(o: { dataDir: string; now?: () => number; warn?: (detail: string) => void }): GoAheadStore {
   const now = o.now ?? Date.now;
   const file = path.join(o.dataDir, "playbook-go-aheads.json");
   const countFile = path.join(o.dataDir, "playbook-go-ahead-counts.json");
-  const read = <T>(f: string, fallback: T): T => {
-    try { return JSON.parse(fs.readFileSync(f, "utf8")) as T; } catch { return fallback; }
-  };
-  const write = (f: string, v: unknown) => {
-    fs.mkdirSync(path.dirname(f), { recursive: true });
-    fs.writeFileSync(`${f}.tmp`, JSON.stringify(v, null, 2), { encoding: "utf8", mode: 0o600 });
-    renameRetry(`${f}.tmp`, f);
-  };
-  const load = (): GoAhead[] => {
-    const doc = read<{ goAheads?: GoAhead[] }>(file, {});
-    return Array.isArray(doc.goAheads) ? doc.goAheads.filter((g) => g && typeof g.id === "string" && Array.isArray(g.actions)) : [];
-  };
-  const save = (list: GoAhead[]) => write(file, { goAheads: list });
+  // Both files: written whole and flushed, the replaced file kept as .bak, a damaged one kept aside and the last good
+  // copy restored (S-09, src/shared/json-store.ts). Owner-only permissions, as before.
+  const shared = { indent: 2, mode: 0o600, now, ...(o.warn ? { warn: o.warn } : {}) };
+  const goAheadDisk = jsonFile<{ goAheads: GoAhead[] }>(file, {
+    ...shared, holds: "standing go-aheads",
+    parse: (data) => {
+      const list = objectOf(data).goAheads;
+      return { goAheads: Array.isArray(list) ? (list as GoAhead[]).filter((g) => g && typeof g.id === "string" && Array.isArray(g.actions)) : [] };
+    },
+    empty: () => ({ goAheads: [] }),
+  });
+  type Counts = { day?: string; used?: Record<string, number> };
+  const countDisk = jsonFile<Counts>(countFile, { ...shared, holds: "counts of today's sends", parse: (data) => objectOf(data) as Counts, empty: () => ({}) });
+  /** For a change: a file that cannot be read this time throws, so a save never erases what it could not see. */
+  const loadForChange = (): GoAhead[] => goAheadDisk.read().goAheads;
+  // For a send: one that cannot be read this time lets nothing past the hold (as before: no go-ahead was seen).
+  const load = (): GoAhead[] => { try { return loadForChange(); } catch { return []; } };
+  const save = (list: GoAhead[]) => goAheadDisk.write({ goAheads: list });
   const live = (g: GoAhead) => g.status === "active" && (!g.until || Date.parse(g.until) > now());
   // Local day: "10 a day" is his day, not UTC's.
   const day = () => {
@@ -157,13 +161,14 @@ export function createGoAheadStore(o: { dataDir: string; now?: () => number }): 
   };
   const covering = (playbook: string, actions: readonly DirectiveAction[]) =>
     load().filter(live).find((g) => g.playbook === playbook && actions.every((a) => g.actions.includes(a)));
-  const counts = () => read<{ day?: string; used?: Record<string, number> }>(countFile, {});
+  /** Today's counts; undefined when they could not be read this time (then nothing more is sent, and nothing reset). */
+  const counts = (): Counts | undefined => { try { return countDisk.read(); } catch { return undefined; } };
 
   return {
     list: () => load().sort((a, b) => a.n - b.n),
     active: () => load().filter(live).sort((a, b) => a.n - b.n),
     add(g) {
-      const all = load();
+      const all = loadForChange();
       const same = all.find((x) => live(x) && x.playbook === g.playbook);
       const stamp = new Date(now()).toISOString();
       if (same) Object.assign(same, { status: "lifted", endedAt: stamp, liftedSaid: "replaced by a newer go-ahead" });
@@ -176,7 +181,7 @@ export function createGoAheadStore(o: { dataDir: string; now?: () => number }): 
       return made;
     },
     lift(id, said) {
-      const all = load();
+      const all = loadForChange();
       const g = all.find((x) => x.id === id);
       if (!g || g.status !== "active") return undefined;
       Object.assign(g, { status: "lifted", endedAt: new Date(now()).toISOString(), liftedSaid: said.replace(/\s+/g, " ").trim().slice(0, 300) });
@@ -187,22 +192,24 @@ export function createGoAheadStore(o: { dataDir: string; now?: () => number }): 
       const g = covering(playbook, actions);
       if (!g) return undefined;
       const c = counts();
+      if (!c) return undefined;
       return c.day === day() && (c.used?.[g.id] ?? 0) >= g.perDay ? undefined : g;
     },
     use(playbook, actions) {
       const g = covering(playbook, actions);
       if (!g) return undefined;
       const c = counts();
+      if (!c) return g; // the send ran; its count is not saved over counts that could not be read
       const used = c.day === day() ? { ...(c.used ?? {}) } : {};
       used[g.id] = (used[g.id] ?? 0) + 1;
-      write(countFile, { day: day(), used });
+      countDisk.write({ day: day(), used });
       return g;
     },
     spent(playbook, actions) {
       const g = covering(playbook, actions);
       if (!g) return undefined;
       const c = counts();
-      return c.day === day() && (c.used?.[g.id] ?? 0) >= g.perDay ? g : undefined;
+      return c && c.day === day() && (c.used?.[g.id] ?? 0) >= g.perDay ? g : undefined;
     },
   };
 }

@@ -98,7 +98,9 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   outside UI tools a call must carry at least one of his words, matched as whole words).
 - ADR-0099 (`docs/decisions/0099-full-access-never-asks.md`): on `full` a task that has read third-party text is never asked
   about; `src/governor-refusals.ts` refuses the few dangerous actions his words did not ask for, typing page-written text
-  included (replaces the "still ask" part of ADR-0087 for `full`; `auto` unchanged); a business profile's excluded domains
+  included (replaces the "still ask" part of ADR-0087 for `full`; `auto` unchanged); his send words are read as
+  requests, not nouns, and "email bob@x.com that"/"tell her"/"add the sender to my contacts" count, an address or name he
+  wrote holding `email_send`'s recipients (`src/governor-asked.ts`, E-81, E-90); a business profile's excluded domains
   hold every outbound path.
 - Owner directives (ADR-0090, `docs/decisions/0090-owner-directives-and-durable-done.md`): Michael's standing rules
   (`src/directives/`, `data/directives.json`, synced): set or lifted only by his own message (plain-code reader before the
@@ -112,6 +114,10 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 ## Memory and learning
 - Long-term memory, saved sessions and deterministic lessons; skills (`save_skill`/`use_skill`, ADR-0017); 15 built-in skills.
 - Lessons learned and post-mortems (`src/memory/insights.ts`, `src/brain/postmortem.ts`, ADR-0020 to 0026).
+- State files (S-09, `src/shared/json-store.ts`): notes, contacts, lessons, lists, skills, proposals, conversation names, the
+  schedule, the inbox, mutes, standing rules and go-aheads are written whole and flushed, keep the replaced file as `.bak`, and
+  a damaged file is set aside and restored from it; a file that cannot be read this time is never moved or saved over.
+  A new store uses `jsonFile` too (no hand-made `JSON.parse` and `.tmp` rename); moving one keeps its format byte for byte.
 - Self-improvement (`IMPEX_SELF_IMPROVE=on`, ADR-0019): reflection after tasks proposes skills Michael accepts in the chat
   window, skills track outcomes, `create_tool`/`run_tool` self-written script tools, the seeded `improve-yourself` skill.
 
@@ -219,7 +225,9 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - Executive controller (ADR-0106, `src/executive/`, `npm run executive`, `docs/exec/`): GPT through the Codex CLI's ChatGPT
   sign-in directs, Claude Code implements on `claude/exec-*` in its own checkout, the controller runs the checks itself and a
   fresh read-only Codex session audits; validated JSON messages, a durable queue, checkpoints,
-  stop/pause/redirect/reject/restore, a token-protected 127.0.0.1 dashboard, usage caps and rests, $0 child environment.
+  stop/pause/redirect/reject/restore, a token-protected 127.0.0.1 dashboard (a bad request
+  cannot end the daemon, E-70), usage caps and rests, $0 child environment, records and prompts scrubbed of credentials
+  (`scrubbed`, E-71).
 - Never idle (owner rule 2026-12-04): a watchdog (`watchdog`, scheduled task "IMPEX Executive Watchdog" every 10 min)
   replaces a dead, hung or silent daemon, and `src/executive/selfdirect.ts` lets Claude take authorized work itself when GPT
   cannot direct (PR #49/#51, deployed; the PC task registration is unverified from the repo).

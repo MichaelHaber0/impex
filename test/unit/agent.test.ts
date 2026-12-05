@@ -457,6 +457,33 @@ test("a model failure while verifying returns the earlier answer; history keeps 
   assert.deepEqual(r.messages.map((m) => m.role), ["user", "assistant", "tool", "assistant"]);
 });
 
+test("a model failure after a code change still says the change is not verified (E-94, Windows CI on main e780799)", async () => {
+  // The code check sends the model back to run the tests; when that call fails on every model, the earlier answer goes
+  // out with IMPEX's own note, as it does at a limit and at a normal finish. The same when finishing a cut-off reply fails,
+  // and an app change nothing opened since says so too.
+  const editCode: Tool<{ path: string }> = {
+    name: "edit_code", description: "Edit a file", risk: "reversible",
+    input: z.object({ path: z.string() }).strict(),
+    run: async ({ path: p }) => `Changed ${p}`,
+  };
+  const note = "\n\nNot done, from IMPEX's own record of this task:\n- Not verified: no test or typecheck ran after the last code change.";
+  const app = "\n\n(Not verified in the app: ui_check has not passed since the last change, so this may not work yet.)";
+  for (const [file, answer, expected, asked] of [
+    ["src/a.ts", { reply: "Changed src/a.ts." }, "Changed src/a.ts." + note, /^\[IMPEX code check/],
+    ["src/a.ts", { reply: "Changed src/a", stopReason: "max_tokens" as const }, "Changed src/a" + note, /cut off at the length limit/],
+    ["src/http/web/app.js", { reply: "Changed the page." }, "Changed the page." + note + app, /^\[IMPEX code check/],
+  ] as const) {
+    const edit = planTurn("p1", [planStep("Change it", "in_progress")], [call("e1", "edit_code", { path: file })]);
+    const done = planTurn("p2", [planStep("Change it", "done", "edited")]);
+    const { opts, anthropic } = setup({ anthropic: [edit, done, answer, { fail: { status: 400 } }] }, { tools: createToolRegistry([editCode]), approve: async () => true });
+    const r = await runTask(opts, history, "change " + file);
+    assert.equal(anthropic.calls.length, 4, "the code check or the rest of the reply was asked for, and that call failed");
+    assert.match(anthropic.calls[3]!.messages.at(-1)!.text, asked);
+    assert.equal(r.text, expected);
+    assert.equal(r.record.status, "incomplete");
+  }
+});
+
 test("cancelling while verifying still cancels", async () => {
   const ac = new AbortController();
   const { opts } = setup({
