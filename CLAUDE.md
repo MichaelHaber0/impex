@@ -117,8 +117,6 @@ area's section there, not this file. Deployed and live-checked: `docs/engineerin
 - Model calls go through the router only; SDK clients use `maxRetries: 0`. Rate limits are learned: `limits` in
   `free-providers.ts` is only a first guess.
 - The code tools never write `data/`, `.env`, `.git` or `node_modules`. Test self-editing on a copy of the repository.
-- State kept in a JSON file goes through `jsonFile` (`src/shared/json-store.ts`, S-09): flushed atomic write, one `.bak`,
-  a damaged file restored from it, a file that cannot be read never moved. Moving a store keeps its format byte for byte.
 - A scheduled message reaches the phone through the notifier, not one channel; a host the server must reach goes into
   `deploy/impex-egress.service` (ADR-0098).
 - Never log prompt/reply content or key values (`data/log.jsonl`, `data/usage.jsonl`). Runtime deps: `@anthropic-ai/sdk`,
