@@ -2,7 +2,7 @@
 // plain code unless Michael's own words ask for them. This is a narrower guard than a question: it names the
 // harms an injected page would aim for (secrets, sending, destroying, spending, planting instructions) and lets
 // everything else run. It narrows, it does not prove, intent; `auto` still asks about everything.
-import { addressedSend, askedToAddContact, askedToSend, CONTACT_KEYS, recipientsNamed } from "./governor-asked.ts";
+import { addressedSend, askedFor, askedToAddContact, askedToSend, recipientsNamed } from "./governor-asked.ts";
 import type { Risk, Tool } from "./tools/registry.ts";
 
 /** Words in a tool's name, and the words of Michael's that ask for that kind of action. Sends are read as verbs (E-90). */
@@ -25,6 +25,11 @@ const RUNS_REMOTE = /\b(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\b
 /** Tool-name words for a message to someone, and for something anyone can read. */
 const DIRECTED = /^(send|reply|forward|sms|telegram|whatsapp)$/;
 const PUBLIC = /^(publish|post|share)$/;
+/** Verbs that ask a connected service to change something (its `__write` tool, ADR-0092). */
+const API_VERBS: ReadonlySet<string> = new Set(["send", "post", "create", "add", "update", "set", "change", "write", "submit", "delete", "remove", "cancel"]);
+/** A contact's describing fields, and what a short description looks like: at most six words, no address, link or label. */
+const DESCRIBES = new Set(["role", "company", "tags"]);
+const SHORT = /^(?!(?:\S+\s+){6}\S)[^@:\n]{0,60}$/;
 const COMMAND_KEYS = new Set(["command", "script", "code", "args", "cmd"]);
 const PATH_KEYS = new Set(["path", "file", "cwd", "target", "to_path", "destination"]);
 const TYPED_KEYS = new Set(["text", "value", "values"]);
@@ -86,24 +91,29 @@ export function refusalAfterOutsideText(
   const api = /^(.+)__(write|request)$/.exec(tool.name.toLowerCase());
   if (api) {
     if ((input as { method?: unknown } | null)?.method === "DELETE" && !/\b(delete|remove|cancel|clear)\b/.test(words)) return "it would delete something";
-    return /\b(send|post|create|add|update|set|change|write|submit|delete|remove|cancel)\b/.test(words) ? undefined : "it would change something through a connected service";
+    // Read as requests, not nouns (E-90): "the latest post" or "an update from Bob" asks for no change.
+    return askedFor(userText, API_VERBS) ? undefined : "it would change something through a connected service";
   }
-  const parts = tool.name.toLowerCase().split(/_+/);
+  // MCP tools keep their own spelling: "sendMail", "send-email", "chat_postMessage" are words too (E-90).
+  const parts = tool.name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
   const name = tool.name.toLowerCase();
   const guard = GUARDED.find((g) => (g.kind === "change code" ? g.tool.test(name) : parts.some((p) => g.tool.test(p))));
   if (!guard || (typeof guard.said === "function" ? guard.said(userText) : guard.said.test(words))) return undefined;
   // E-81: a message he addressed at someone ("email bob@x.com that ...", "tell her ...") covers a message to them, never a
-  // post. An address, a number or a name he wrote holds every recipient of the call to it; "her" or "the sender" do not.
+  // post. An address or a name he wrote holds every recipient of the call to it, on a tool whose recipients can be read
+  // exactly (email_send); "her" or "the sender" hold nothing, as "reply" never has.
   if (guard.kind === SEND && parts.some((p) => DIRECTED.test(p)) && !parts.some((p) => PUBLIC.test(p))) {
     const to = addressedSend(userText);
-    if (to.length) return to.some((a) => a.kind === "someone") || recipientsNamed(input, to, "every") ? undefined : "it would send to someone his words do not name";
+    if (to.length) return to.some((a) => a.kind === "someone") || recipientsNamed(tool.name, input, to) ? undefined : "it would send to someone his words do not name";
   }
-  // E-81: "add the sender to my contacts" asks for that contact, not for a note on it: a note is read back later as
-  // IMPEX's own record, so it still needs his word for it.
-  if (guard.kind === SAVE && parts.includes("contact")) {
+  // E-81: "add the sender to my contacts" asks for who that contact is, not for a note on it: what a contact says is read
+  // back later as IMPEX's own record, so a note, or a role, company or tag longer than a short description, still needs
+  // his word for it.
+  if (guard.kind === SAVE && tool.name === "contact_save") {
     const who = askedToAddContact(userText);
-    if (who.length && !values.some(([k, t]) => k === "note" && t.trim())) {
-      return who.some((a) => a.kind === "someone") || recipientsNamed(input, who, "some", CONTACT_KEYS) ? undefined : "it would save a contact his words do not name";
+    const told = values.some(([k, t]) => (k === "note" && t.trim()) || (DESCRIBES.has(k) && !SHORT.test(t)));
+    if (who.length && !told) {
+      return who.some((a) => a.kind === "someone") || recipientsNamed(tool.name, input, who) ? undefined : "it would save a contact his words do not name";
     }
   }
   return `it would ${guard.kind}`;
