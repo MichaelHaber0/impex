@@ -1,6 +1,6 @@
 # Implementation progress: multi-tenant platform
 
-Spec: project chat message "IMPEX — Production-Grade Multi-Tenant Cloud Architecture" (2026-12-02). Decision: [ADR-0096](decisions/0096-multi-tenant-platform.md). Branch `claude/project-thread-uiwotd`, worktree `../impex-core-multitenant`.
+Spec: project chat message "IMPEX — Production-Grade Multi-Tenant Cloud Architecture" (2026-12-02). Decision: [ADR-0096](../decisions/0096-multi-tenant-platform.md). Branch `claude/project-thread-uiwotd`, worktree `../impex-core-multitenant`.
 
 A new session starts here: read this file, then `docs/multi-tenancy.md` (audit + capability matrix). Do not repeat the audit.
 

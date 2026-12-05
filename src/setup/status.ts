@@ -11,6 +11,7 @@
 //   broken    set up, and failing
 import type { Config } from "../config/index.ts";
 import type { Finding } from "../cli/doctor.ts";
+import type { Chore } from "./chores.ts";
 
 export type State = "verified" | "assumed" | "fact" | "off" | "missing" | "broken";
 
@@ -22,11 +23,13 @@ export interface Fix {
   provider?: string;
   /** A command to run in the IMPEX folder. */
   command?: string;
+  /** A setup chore IMPEX does itself on one press (POST /v1/status/fix): its id and what the button says. */
+  action?: { id: string; label: string };
 }
 
 export interface Item {
   id: string;
-  group: "Thinking" | "The window" | "Reaching you" | "Voice" | "This computer" | "Safety" | "Storage";
+  group: "Thinking" | "The window" | "Reaching you" | "Voice" | "This computer" | "Safety" | "Storage" | "Housekeeping";
   title: string;
   state: State;
   detail: string;
@@ -64,6 +67,10 @@ export interface StatusInput {
   /** Names of the channels that can reach the owner's phone or desktop (notifier.channels()). */
   channels: string[];
   dataWritable: boolean;
+  /** The sync service whose folder holds the data folder (OneDrive, ...), if any: then something is sent somewhere. */
+  dataSynced?: string;
+  /** Setup chores (src/setup/chores.ts): what IMPEX can tidy itself, and what needs a person. */
+  chores?: Chore[];
   /** Results of the live checks (doctor.ts checkServices), by id. */
   probes?: Finding[];
   checkedAt?: string;
@@ -147,8 +154,14 @@ export function buildStatus(i: StatusInput): StatusReport {
     detail: paid ? "Paid models and services may be used up to that amount a day." : `No paid model or service is used. ${i.config.paidServices.length ? `Allowed by you, per use: ${i.config.paidServices.join(", ")}.` : "Services that bill per use stay off."}` });
 
   items.push(i.dataWritable
-    ? { id: "data", group: "Storage", title: "Memory and settings are saved on this computer", state: "fact", optional: true, detail: "In the data folder next to IMPEX. Nothing is sent anywhere to keep it." }
+    ? { id: "data", group: "Storage", title: "Memory and settings are saved on this computer", state: "fact", optional: true, detail: i.dataSynced ? `In ${i.config.dataDir}, which ${i.dataSynced} also uploads to the cloud (see Housekeeping below).` : `In ${i.config.dataDir}. Nothing is sent anywhere to keep it.` }
     : { id: "data", group: "Storage", title: "IMPEX cannot save anything", state: "broken", optional: false, detail: "The data folder cannot be written, so memory, keys and settings would be lost.", fix: { text: "Move the IMPEX folder somewhere you can write (for example your Documents folder), or fix its permissions." } });
+
+  const CHORE_STATE = { warn: "missing", fail: "broken", info: "assumed" } as const;
+  (i.chores ?? []).forEach((c, n) => items.push({
+    id: `chore-${c.id}-${n}`, group: "Housekeeping", title: c.title, state: CHORE_STATE[c.level], optional: true, detail: c.detail,
+    ...(c.action ? { fix: { text: "", action: { id: c.id, label: c.action } } } : {}),
+  }));
 
   const counts: Record<State, number> = { verified: 0, assumed: 0, fact: 0, off: 0, missing: 0, broken: 0 };
   for (const it of items) counts[it.state] += 1;
