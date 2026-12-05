@@ -16,7 +16,7 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
-## 2026-12-05: E-81 and E-90, send words read as requests on `full` (Claude Code, branch claude/project-thread-oiabhd, PR #PRNUM)
+## 2026-12-05: E-81 and E-90, send words read as requests on `full` (Claude Code, branch claude/project-thread-oiabhd, PR #73)
 - Changed: `src/governor-asked.ts` (new), `src/governor-refusals.ts`, `src/shared/address.ts` (the mail address-list parser moved
   here from `gmail.ts`, unchanged), `evals/questions.ts` (`GAPS_MAX` 0, gaps must run, two E-90 phrasings, a new must scenario),
   `test/unit/addressed-sends.test.ts`, ADR-0099 addendum, ISSUES E-81 (fixing), E-90 (new, fixing), E-91 (new, open). Contains PR #65.

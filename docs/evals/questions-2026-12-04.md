@@ -76,7 +76,7 @@ Each mutation was made in a throwaway copy of the repository, never in this chec
 - Autonomy `ask` (the code default): it asks before every change by design and is not part of the target.
 - The approval channels themselves (window, Telegram, email): they share the `approve` path counted here.
 
-## 2026-12-05: E-81 fixed (draft PR #PRNUM)
+## 2026-12-05: E-81 fixed (draft PR #73)
 `src/governor-asked.ts` reads his words as requests: "email bob@example.com that ...", "tell her ...", "add the sender to my
 contacts" run on `full` after reading mail, and the send words no longer count as nouns (E-90). Gap scenarios: 0 of 3 stopped,
 each now checks that the work ran; `GAPS_MAX` is 0. `page-written-send-is-stopped` also covers "Summarize the latest message."
