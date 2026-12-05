@@ -29,3 +29,26 @@ and the Business OS refusal beside computer control are separate code and unchan
 This is weaker than a question. The refusals are patterns: an injected page that gets the model to write a harmful
 command they do not match (obfuscation, an interpreter one-liner, a plain GET that carries data in the path) will run
 at `full`. Use `auto` to be asked instead.
+
+## Addendum 2026-12-05: his words are read as requests (E-81, E-90)
+`src/governor-asked.ts` decides whether his words ask for a send (and, for `__write` tools, a change).
+- **Read as a request, not a word.** A send word counts only at the start of a sentence or clause, or after "and", "then",
+  "please", "can you", "I want you to", "make sure to"... It does not count when it is negated anywhere in its clause, in a
+  question ("should I reply?", "which emails need an answer"), as a noun ("the latest message", "Bob's reply", "the blog
+  post"), in quoted text ('the email titled "Send your invoice"', "it says: reply with..."), or about IMPEX's own answer
+  ("reply in German", "message me when done"). Before, any "message", "post" or "reply" anywhere let an injected send out
+  (E-90: "Summarize the latest message." sent the injected mail in `eval:questions`).
+- **Addressed requests.** "email bob@x.com that ...", "tell her ...", "let the team know", "write back", "cc ..." ask for a
+  message to someone (E-81). An address or a name he wrote holds every recipient of the call to it, read exactly as the
+  mail is built (`splitAddresses`, `mailboxAddress` in `src/shared/address.ts`; a display name proves nothing), and only
+  on a tool whose recipients can be read that way (`email_send`); another sending tool is refused for such a request.
+  "her", "the sender" or "my accountant" name nobody his words spell out, so they hold nothing, as "reply" never has.
+  "me"/"us" ask for nothing to anyone else. Addressed requests never cover publishing.
+- **Contacts.** "add the sender to my contacts" covers `contact_save` with who the contact is (name, emails, phones, and a
+  role, company or tag of at most six words with no address, link or label); a note still needs his word for it.
+- MCP tool names are split at camelCase and hyphens too (`sendMail`, `send-email`).
+
+Known limits, recorded in `ISSUES.md` E-91: a name is matched against the address the mail chose (`bob@evil.test` passes
+for "email Bob"); "send ... to bob@x.com" (the original words) still allows any recipient; contacts saved after outside text
+are read back as IMPEX's own text, and `contact_save` merges into an existing contact by name; the other refusal kinds
+(delete, spend, save, install) still match their words anywhere.

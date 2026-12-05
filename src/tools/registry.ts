@@ -48,6 +48,12 @@ export interface Tool<I = unknown> {
    */
   mustAsk?(input: I): string | undefined;
   /**
+   * The question this call puts to Michael and waits for (a pop-up), or undefined when it does not ask him to answer or
+   * decide (he must act himself, e.g. sign in). A question about work his message already asks for is the model's
+   * hesitation: the agent loop sends it back to the model once instead of asking him (E-80, `src/brain/hesitation.ts`).
+   */
+  asksMichael?(input: I): string | undefined;
+  /**
    * Every effect of this tool stays inside a sandboxed workspace (ADR-0093): files in one tenant's workspace and runs
    * without network or host access. A contained reversible call is allowed at every autonomy level, tainted or not,
    * because nothing outside the workspace changes; consequential inputs (riskFor) still ask.
