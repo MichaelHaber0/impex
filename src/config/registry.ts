@@ -91,7 +91,8 @@ const brokerKeys: Setting[] = [{ keyEnv: "GROQ_API_KEY", name: "Groq" }, ...FREE
   }));
 
 const WHATSAPP_RETIRED = "The WhatsApp integration was retired; start-up says the old value is ignored and logs still hide it.";
-const SALES_RETIRING = "outreach engine; off, and due to be retired by S-04 (one business system, the Business OS)";
+const SALES_RETIRED = "Retired with the two older Saunders outreach engines (ADR-0108); a set IMPEX_SALES* line that is not off gives one start-up note naming it.";
+const SALES_KEY_RETIRED = "Read only by the two older Saunders outreach engines, retired by ADR-0108; the Business OS uses each business's own connected key.";
 
 export const SETTINGS: readonly Setting[] = Object.freeze([
   // ---- Models and keys
@@ -99,7 +100,7 @@ export const SETTINGS: readonly Setting[] = Object.freeze([
   { name: "IMPEX_GROQ_MODEL", section: "models", where: "any", type: "text", values: "a model id", default: DEFAULT_GROQ_MODEL, about: "The Groq model tried first; the other free Groq models follow." },
   ...providerSettings,
   { name: "POLLINATIONS_API_KEY", section: "models", where: "any", type: "text", values: "an API key", secret: true, about: "Optional Pollinations key for generate_image (it can then use the Z-Image Turbo model); without it the open tier is used." },
-  { name: "OPENAI_API_KEY", section: "models", where: "any", type: "text", values: "an API key", secret: true, about: "OpenAI key for the ask_chatgpt tool: OpenAI bills every call and IMPEX_PAID_SERVICES does not hold it back yet, so leave it empty to stay at $0." },
+  { name: "OPENAI_API_KEY", section: "models", where: "any", type: "text", values: "an API key", secret: true, about: "OpenAI key for the ask_chatgpt tool, which OpenAI bills per call, so it stays off unless IMPEX_PAID_SERVICES names openai (E-85)." },
   { name: "IMPEX_KEYLESS", section: "models", where: "any", type: "switch", values: ON_OFF, default: "on", about: "The open endpoints that need no key (Kilo, OVHcloud, LLM7, Pollinations), tried last; off removes them." },
   { name: "IMPEX_DISCOVER", section: "models", where: "any", type: "switch", values: ON_OFF, default: "on", about: "Ask each provider for its model list at start-up and every six hours." },
   { name: "IMPEX_MODEL_SCOUT", section: "models", where: "any", type: "switch", values: ON_OFF, default: "off", about: "on: test every free model once a day and use only the ones that pass (meant for the server, ADR-0089)." },
@@ -123,7 +124,7 @@ export const SETTINGS: readonly Setting[] = Object.freeze([
 
   // ---- Money, time and size limits
   { name: "IMPEX_DAILY_BUDGET_USD", section: "limits", where: "any", type: "number", values: "a number greater than or equal to 0", default: "0", about: "What IMPEX may spend on paid models in a day; 0 keeps it free." },
-  { name: "IMPEX_PAID_SERVICES", section: "limits", where: "any", type: "list", values: "comma-separated: sms, elevenlabs", about: "Services billed per use that may run although the budget is $0 (ADR-0094); none by default." },
+  { name: "IMPEX_PAID_SERVICES", section: "limits", where: "any", type: "list", values: "comma-separated: sms, elevenlabs, openai", about: "Services billed per use that may run (ADR-0094, E-85); none by default, and a daily budget above 0 does not switch them on." },
   { name: "IMPEX_TASK_BUDGET_USD", section: "limits", where: "any", type: "number", values: "a number greater than 0", default: "0.5", about: "The most one task may spend on paid models." },
   { name: "IMPEX_TASK_TIMEOUT_MS", section: "limits", where: "any", type: "number", values: "0 (no limit) or an integer from 5000 to 86400000", default: "0", about: "How long one task may run, in milliseconds; 0 means no limit and Michael stops it himself." },
   { name: "IMPEX_MAX_STEPS", section: "limits", where: "any", type: "number", values: "an integer from 1 to 200", default: "40", about: "Model calls in one round of a task, before it checks its limits and carries on." },
@@ -188,7 +189,7 @@ export const SETTINGS: readonly Setting[] = Object.freeze([
   { name: "IMPEX_TTS_VOICE", section: "voice", where: "any", type: "text", values: "a voice name", default: "troy", about: "The voice of Groq's speech model." },
   { name: "IMPEX_LOCAL_STT_URL", section: "voice", where: "any", type: "url", values: "a loopback http(s) URL", about: "A local whisper.cpp-style transcription server on this machine, used before Groq." },
   { name: "IMPEX_LOCAL_STT_MODEL", section: "voice", where: "any", type: "text", values: "a model name", default: "whisper", about: "The model name that local server expects." },
-  { name: "ELEVENLABS_API_KEY", section: "voice", where: "any", type: "text", values: "an API key", secret: true, about: "The ElevenLabs studio voice; it can bill beyond its free allowance, so at $0 it stays off unless IMPEX_PAID_SERVICES names elevenlabs." },
+  { name: "ELEVENLABS_API_KEY", section: "voice", where: "any", type: "text", values: "an API key", secret: true, about: "The ElevenLabs studio voice; it can bill beyond its free allowance, so it stays off unless IMPEX_PAID_SERVICES names elevenlabs." },
   { name: "ELEVENLABS_VOICE_ID", section: "voice", where: "any", type: "text", values: "a voice id", about: "Which ElevenLabs voice." },
   { name: "IMPEX_KOKORO_PORT", section: "voice", where: "any", type: "number", values: "a port number", default: "7790", about: "Local port of the Kokoro voice server, used when data/kokoro is installed." },
   { name: "IMPEX_EDGE_VOICE", section: "voice", where: "any", type: "text", values: "an Edge voice name", default: "en-US-AvaMultilingualNeural", about: "The Edge voice scripts/speak.py uses." },
@@ -227,15 +228,15 @@ export const SETTINGS: readonly Setting[] = Object.freeze([
 
   // ---- Business
   { name: "IMPEX_BUSINESS_OS", section: "business", where: "any", type: "switch", values: ON_OFF, default: "off", about: "on: run the businesses activated on /business (ADR-0091); set it on one computer only." },
-  { name: "IMPEX_SALES", section: "business", where: "server", type: "switch", values: ON_OFF, default: "off", about: `The first ${SALES_RETIRING}.` },
-  { name: "IMPEX_SALES_OPERATIONS", section: "business", where: "server", type: "switch", values: ON_OFF, default: "off", about: `The second ${SALES_RETIRING}; while either is on, the Business OS waits.` },
-  { name: "IMPEX_SALES_DAILY_CAP", section: "business", where: "server", type: "number", values: "an integer up to 50", default: "25", about: "The most emails a day either old outreach engine sends." },
-  { name: "IMPEX_SALES_ADDRESS", section: "business", where: "server", type: "text", values: "an address", secret: true, about: "The old outreach engines' sender address, when it is not saved on their setup page." },
-  { name: "IMPEX_SALES_GMAIL_REFRESH_TOKEN", section: "business", where: "server", type: "text", values: "a refresh token", secret: true, about: "The old outreach engines' Gmail sign-in, when it is not in the vault." },
-  { name: "IMPEX_SALES_CONSENT_TOKEN", section: "business", where: "server", type: "text", values: "a token", secret: true, about: "The old outreach engines' consent service token, when it is not in the vault." },
-  { name: "IMPEX_SALES_ORDERING_TOKEN", section: "business", where: "server", type: "text", values: "a token", secret: true, about: "The old outreach engines' ordering service token, when it is not in the vault." },
-  { name: "BREVO_API_KEY", section: "business", where: "server", type: "text", values: "an API key", secret: true, about: "Brevo key for the old outreach engines, when it is not saved on their setup page." },
-  { name: "BRAVE_SEARCH_API_KEY", section: "business", where: "server", type: "text", values: "an API key", secret: true, about: "Brave Search key for the old outreach engines' lead discovery, when it is not in the vault." },
+  { name: "IMPEX_SALES", section: "business", where: "server", type: "switch", values: ON_OFF, default: "off", about: "The first old Saunders outreach engine.", retired: SALES_RETIRED },
+  { name: "IMPEX_SALES_OPERATIONS", section: "business", where: "server", type: "switch", values: ON_OFF, default: "off", about: "The second old Saunders outreach engine.", retired: SALES_RETIRED },
+  { name: "IMPEX_SALES_DAILY_CAP", section: "business", where: "server", type: "number", values: "an integer up to 50", default: "25", about: "The most emails a day either old outreach engine sends.", retired: SALES_RETIRED },
+  { name: "IMPEX_SALES_ADDRESS", section: "business", where: "server", type: "text", values: "an address", secret: true, about: "The old outreach engines' sender address, when it is not saved on their setup page.", retired: SALES_RETIRED },
+  { name: "IMPEX_SALES_GMAIL_REFRESH_TOKEN", section: "business", where: "server", type: "text", values: "a refresh token", secret: true, about: "The old outreach engines' Gmail sign-in, when it is not in the vault.", retired: SALES_RETIRED },
+  { name: "IMPEX_SALES_CONSENT_TOKEN", section: "business", where: "server", type: "text", values: "a token", secret: true, about: "The old outreach engines' consent service token, when it is not in the vault.", retired: SALES_RETIRED },
+  { name: "IMPEX_SALES_ORDERING_TOKEN", section: "business", where: "server", type: "text", values: "a token", secret: true, about: "The old outreach engines' ordering service token, when it is not in the vault.", retired: SALES_RETIRED },
+  { name: "BREVO_API_KEY", section: "business", where: "server", type: "text", values: "an API key", secret: true, about: "Brevo key for the old outreach engines, when it is not saved on their setup page.", retired: SALES_KEY_RETIRED },
+  { name: "BRAVE_SEARCH_API_KEY", section: "business", where: "server", type: "text", values: "an API key", secret: true, about: "Brave Search key for the old outreach engines' lead discovery, when it is not in the vault.", retired: SALES_KEY_RETIRED },
 
   // ---- Server network fence (set in deploy/*.service)
   { name: "IMPEX_EGRESS_ALLOW", section: "fence", where: "unit", type: "list", values: "comma-separated hosts", about: "Hosts the server's egress proxy always lets through (model providers, Telegram, Gmail)." },

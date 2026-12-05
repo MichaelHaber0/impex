@@ -1,13 +1,11 @@
 // The real services behind a business (ADR-0091), each only when the owner connected it: Brevo with the business's
 // own key, its own Gmail account, a model for wording answers, and web research. Anything missing is simply absent:
 // the runtime reports it and the rest keeps working.
-import { braveDiscovery } from "../business/sales-discovery.ts";
-import { gmailSalesInbox } from "../business/sales-adapters.ts";
-import { SalesScheduleHold, SalesUnidentified, type Query } from "../business/sales-operations.ts";
-import type { Segment } from "../business/sales-qualification.ts";
 import type { MailAccounts } from "../email/accounts.ts";
+import { gmailThreadInbox } from "./gmail-inbox.ts";
 import { brevoProvider, MockMarketing, type MarketingProvider } from "./marketing.ts";
-import { NotSent, Unsendable, type Composer, type Inbound, type InboxProvider } from "./support.ts";
+import { siteChecker, type SiteQuery } from "./site-check.ts";
+import type { Composer, Inbound, InboxProvider } from "./support.ts";
 import { ownsSecret } from "./registry.ts";
 import type { LeadCandidate, LeadSource } from "./leads.ts";
 import type { Providers } from "./runtime.ts";
@@ -26,11 +24,11 @@ export interface ConnectDeps {
 interface Verified { name: string; website: string; source: string; contactSource: string; locationSource: string; city: string; state: string; category: string; email?: string; phone?: string; productEvidence?: string; bulkEvidence?: string; independenceEvidence?: string }
 
 /** Retailers found by search and then checked on their own website (the checks the Saunders outreach proved). */
-export function webLeadSource(o: { search: (query: string) => Promise<string[]>; verify: (url: string, query: Query) => Promise<unknown> }): LeadSource {
+export function webLeadSource(o: { search: (query: string) => Promise<string[]>; verify: (url: string, query: SiteQuery) => Promise<unknown> }): LeadSource {
   return {
     name: "web research",
     async find(q, signal) {
-      const query: Query = { category: "bedding" as Segment, market: q.market, term: `${q.segment} ${q.market} contact` };
+      const query: SiteQuery = { category: "bedding", market: q.market, term: `${q.segment} ${q.market} contact` };
       const out: LeadCandidate[] = [];
       for (const url of (await o.search(query.term)).slice(0, Math.min(q.limit, 8))) {
         if (signal?.aborted) break;
@@ -51,10 +49,10 @@ export function webLeadSource(o: { search: (query: string) => Promise<string[]>;
 /** More pages than this in one window is not read in part: the read fails and says so. */
 const MAX_PAGES = 200;
 
-function gmailInbox(mail: MailAccounts, label: string, fetcher: typeof fetch): InboxProvider | undefined {
+function gmailInbox(mail: MailAccounts, label: string, fetcher: typeof fetch, timeZone: string): InboxProvider | undefined {
   const account = mail.list().find((a) => a.label === label && a.address);
   if (!account) return undefined;
-  const make = (startAt: number) => gmailSalesInbox(account.client, { label: "INBOX", address: account.address!.toLowerCase(), startAt }, fetcher);
+  const make = (startAt: number) => gmailThreadInbox(account.client, { label: "INBOX", address: account.address!.toLowerCase(), startAt, timeZone }, fetcher);
   return {
     name: "gmail", live: true,
     async list(since) {
@@ -74,14 +72,9 @@ function gmailInbox(mail: MailAccounts, label: string, fetcher: typeof fetch): I
       }
       return out;
     },
+    // NotSent (Saturday hold) and Unsendable (the thread cannot be identified) come from the mailbox itself.
     async reply(to, text) {
-      try {
-        return { id: await make(to.receivedAt).reply({ id: to.id, thread: to.thread ?? "", email: to.from, text: to.text, authenticated: to.authenticated, receivedAt: to.receivedAt }, text) };
-      } catch (e) {
-        if (e instanceof SalesScheduleHold) throw new NotSent(e.message);
-        if (e instanceof SalesUnidentified) throw new Unsendable(e.message);
-        throw e;
-      }
+      return { id: await make(to.receivedAt).reply({ id: to.id, thread: to.thread ?? "", email: to.from, text: to.text, authenticated: to.authenticated, receivedAt: to.receivedAt }, text) };
     },
   };
 }
@@ -104,10 +97,9 @@ export function connectProviders(d: ConnectDeps): (ctx: BusinessContext) => Prov
     }
     const sources: LeadSource[] = [];
     if (p.integrations.leads?.kind === "bedding-retail-web" && d.search) {
-      const checker = braveDiscovery(() => "");
-      sources.push(webLeadSource({ search: d.search, verify: (url, q) => checker.verify(url, q) }));
+      sources.push(webLeadSource({ search: d.search, verify: siteChecker() }));
     }
-    const inbox = p.support.mailAccount && d.mail ? gmailInbox(d.mail, p.support.mailAccount, d.fetch ?? fetch) : undefined;
+    const inbox = p.support.mailAccount && d.mail ? gmailInbox(d.mail, p.support.mailAccount, d.fetch ?? fetch, p.timezone) : undefined;
     return { ...(marketing ? { marketing } : {}), ...(inbox ? { inbox } : {}), ...(d.compose ? { compose: d.compose } : {}), sources };
   };
 }

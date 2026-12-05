@@ -7,7 +7,7 @@ Generated from src/config/registry.ts by `npm run settings:docs`: change the tab
 Settings go in `.env` beside `package.json` on the PC or the server (a value already in the real environment wins); free
 provider keys can also be pasted on the Models page. Never commit a `.env`, and never paste a secret into a chat or a document.
 
-208 settings in use, 10 retired. 89 are read once at start by `src/config/` (Loader: yes):
+199 settings in use, 19 retired. 89 are read once at start by `src/config/` (Loader: yes):
 a wrong value there stops the start with a message that names the setting. The others are read where they are used, so a
 typo is not reported; new settings go through the loader (the test lets the others only shrink).
 
@@ -47,7 +47,7 @@ IMPEX never shows, logs or sends.
 | `IMPEX_KILO_MODEL` |  | a model id | PC or server | yes | Fix one Kilo Gateway model instead of letting IMPEX choose from its list (a concrete free model, never a router). |
 | `IMPEX_KILO_BASE_URL` | `https://api.kilo.ai/api/gateway` | an http(s) URL | PC or server | yes | Address of Kilo Gateway's OpenAI-compatible API. |
 | `POLLINATIONS_API_KEY` (secret) |  | an API key | PC or server | no | Optional Pollinations key for generate_image (it can then use the Z-Image Turbo model); without it the open tier is used. |
-| `OPENAI_API_KEY` (secret) |  | an API key | PC or server | yes | OpenAI key for the ask_chatgpt tool: OpenAI bills every call and IMPEX_PAID_SERVICES does not hold it back yet, so leave it empty to stay at $0. |
+| `OPENAI_API_KEY` (secret) |  | an API key | PC or server | yes | OpenAI key for the ask_chatgpt tool, which OpenAI bills per call, so it stays off unless IMPEX_PAID_SERVICES names openai (E-85). |
 | `IMPEX_KEYLESS` | `on` | on \| off | PC or server | yes | The open endpoints that need no key (Kilo, OVHcloud, LLM7, Pollinations), tried last; off removes them. |
 | `IMPEX_DISCOVER` | `on` | on \| off | PC or server | yes | Ask each provider for its model list at start-up and every six hours. |
 | `IMPEX_MODEL_SCOUT` | `off` | on \| off | PC or server | yes | on: test every free model once a day and use only the ones that pass (meant for the server, ADR-0089). |
@@ -74,7 +74,7 @@ IMPEX never shows, logs or sends.
 | Setting | Default | Values | Where | Loader | What it does |
 |-|-|-|-|-|-|
 | `IMPEX_DAILY_BUDGET_USD` | `0` | a number greater than or equal to 0 | PC or server | yes | What IMPEX may spend on paid models in a day; 0 keeps it free. |
-| `IMPEX_PAID_SERVICES` |  | comma-separated: sms, elevenlabs | PC or server | yes | Services billed per use that may run although the budget is $0 (ADR-0094); none by default. |
+| `IMPEX_PAID_SERVICES` |  | comma-separated: sms, elevenlabs, openai | PC or server | yes | Services billed per use that may run (ADR-0094, E-85); none by default, and a daily budget above 0 does not switch them on. |
 | `IMPEX_TASK_BUDGET_USD` | `0.5` | a number greater than 0 | PC or server | yes | The most one task may spend on paid models. |
 | `IMPEX_TASK_TIMEOUT_MS` | `0` | 0 (no limit) or an integer from 5000 to 86400000 | PC or server | yes | How long one task may run, in milliseconds; 0 means no limit and Michael stops it himself. |
 | `IMPEX_MAX_STEPS` | `40` | an integer from 1 to 200 | PC or server | yes | Model calls in one round of a task, before it checks its limits and carries on. |
@@ -151,7 +151,7 @@ IMPEX never shows, logs or sends.
 | `IMPEX_TTS_VOICE` | `troy` | a voice name | PC or server | yes | The voice of Groq's speech model. |
 | `IMPEX_LOCAL_STT_URL` |  | a loopback http(s) URL | PC or server | yes | A local whisper.cpp-style transcription server on this machine, used before Groq. |
 | `IMPEX_LOCAL_STT_MODEL` | `whisper` | a model name | PC or server | yes | The model name that local server expects. |
-| `ELEVENLABS_API_KEY` (secret) |  | an API key | PC or server | yes | The ElevenLabs studio voice; it can bill beyond its free allowance, so at $0 it stays off unless IMPEX_PAID_SERVICES names elevenlabs. |
+| `ELEVENLABS_API_KEY` (secret) |  | an API key | PC or server | yes | The ElevenLabs studio voice; it can bill beyond its free allowance, so it stays off unless IMPEX_PAID_SERVICES names elevenlabs. |
 | `ELEVENLABS_VOICE_ID` |  | a voice id | PC or server | yes | Which ElevenLabs voice. |
 | `IMPEX_KOKORO_PORT` | `7790` | a port number | PC or server | no | Local port of the Kokoro voice server, used when data/kokoro is installed. |
 | `IMPEX_EDGE_VOICE` | `en-US-AvaMultilingualNeural` | an Edge voice name | PC or server | no | The Edge voice scripts/speak.py uses. |
@@ -199,15 +199,6 @@ IMPEX never shows, logs or sends.
 | Setting | Default | Values | Where | Loader | What it does |
 |-|-|-|-|-|-|
 | `IMPEX_BUSINESS_OS` | `off` | on \| off | PC or server | no | on: run the businesses activated on /business (ADR-0091); set it on one computer only. |
-| `IMPEX_SALES` | `off` | on \| off | server | no | The first outreach engine; off, and due to be retired by S-04 (one business system, the Business OS). |
-| `IMPEX_SALES_OPERATIONS` | `off` | on \| off | server | no | The second outreach engine; off, and due to be retired by S-04 (one business system, the Business OS); while either is on, the Business OS waits. |
-| `IMPEX_SALES_DAILY_CAP` | `25` | an integer up to 50 | server | no | The most emails a day either old outreach engine sends. |
-| `IMPEX_SALES_ADDRESS` (secret) |  | an address | server | no | The old outreach engines' sender address, when it is not saved on their setup page. |
-| `IMPEX_SALES_GMAIL_REFRESH_TOKEN` (secret) |  | a refresh token | server | no | The old outreach engines' Gmail sign-in, when it is not in the vault. |
-| `IMPEX_SALES_CONSENT_TOKEN` (secret) |  | a token | server | no | The old outreach engines' consent service token, when it is not in the vault. |
-| `IMPEX_SALES_ORDERING_TOKEN` (secret) |  | a token | server | no | The old outreach engines' ordering service token, when it is not in the vault. |
-| `BREVO_API_KEY` (secret) |  | an API key | server | no | Brevo key for the old outreach engines, when it is not saved on their setup page. |
-| `BRAVE_SEARCH_API_KEY` (secret) |  | an API key | server | no | Brave Search key for the old outreach engines' lead discovery, when it is not in the vault. |
 
 ## Server network fence (deploy units)
 
@@ -298,6 +289,15 @@ Left in the table so an old `.env` line is explained. Nothing needs them; delete
 
 | Setting | Why |
 |-|-|
+| `IMPEX_SALES` | Retired with the two older Saunders outreach engines (ADR-0108); a set IMPEX_SALES* line that is not off gives one start-up note naming it. |
+| `IMPEX_SALES_OPERATIONS` | Retired with the two older Saunders outreach engines (ADR-0108); a set IMPEX_SALES* line that is not off gives one start-up note naming it. |
+| `IMPEX_SALES_DAILY_CAP` | Retired with the two older Saunders outreach engines (ADR-0108); a set IMPEX_SALES* line that is not off gives one start-up note naming it. |
+| `IMPEX_SALES_ADDRESS` | Retired with the two older Saunders outreach engines (ADR-0108); a set IMPEX_SALES* line that is not off gives one start-up note naming it. |
+| `IMPEX_SALES_GMAIL_REFRESH_TOKEN` | Retired with the two older Saunders outreach engines (ADR-0108); a set IMPEX_SALES* line that is not off gives one start-up note naming it. |
+| `IMPEX_SALES_CONSENT_TOKEN` | Retired with the two older Saunders outreach engines (ADR-0108); a set IMPEX_SALES* line that is not off gives one start-up note naming it. |
+| `IMPEX_SALES_ORDERING_TOKEN` | Retired with the two older Saunders outreach engines (ADR-0108); a set IMPEX_SALES* line that is not off gives one start-up note naming it. |
+| `BREVO_API_KEY` | Read only by the two older Saunders outreach engines, retired by ADR-0108; the Business OS uses each business's own connected key. |
+| `BRAVE_SEARCH_API_KEY` | Read only by the two older Saunders outreach engines, retired by ADR-0108; the Business OS uses each business's own connected key. |
 | `IMPEX_CLAUDE_MODEL` | The Claude API is no longer called (src/app.ts leaves the anthropic adapter out); only comments name it. |
 | `IMPEX_CLAUDE_EFFORT` | The Claude API is no longer called; only comments name it. |
 | `ANTHROPIC_API_KEY` | No model uses it; npm start reads it only to keep it out of a start-up error. |

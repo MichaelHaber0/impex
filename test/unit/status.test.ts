@@ -83,6 +83,14 @@ test("optional things that are off never become the next step; safety facts are 
   assert.equal(sum, r.items.length);
 });
 
+test("E-89: with a budget above $0 the page says paid models may run, and per-use services still only when named", () => {
+  const env = { IMPEX_API_TOKEN: "t".repeat(32), GROQ_API_KEY: "gsk_SECRET_KEY_VALUE", IMPEX_DATA_DIR: "/tmp/x", IMPEX_DAILY_BUDGET_USD: "5" };
+  const budget = item(buildStatus(base({ config: loadConfig(env) })), "budget").detail;
+  assert.match(budget, /^Paid models may be used up to that amount a day\. Services that bill per use stay off\.$/);
+  const named = item(buildStatus(base({ config: loadConfig({ ...env, IMPEX_DAILY_BUDGET_USD: "0", IMPEX_PAID_SERVICES: "openai" }) })), "budget").detail;
+  assert.equal(named, "No paid model is used. Allowed by you, per use: openai.");
+});
+
 test("the report holds names and words only: no key, token or address", () => {
   const r = buildStatus(base({ config: loadConfig({ IMPEX_API_TOKEN: "TOKEN_" + "t".repeat(30), GROQ_API_KEY: "gsk_SECRET_KEY_VALUE", TELEGRAM_BOT_TOKEN: "123:BOTSECRET", IMPEX_TELEGRAM_CHAT_IDS: "99", IMPEX_NTFY_TOPIC: "ntfy-topic-secret-1234", IMPEX_DATA_DIR: "/tmp/x" }), channels: ["telegram", "ntfy"], gmail: true }));
   const text = JSON.stringify(r);

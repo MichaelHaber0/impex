@@ -40,7 +40,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   unforeseen answer (`UNKNOWN`) goes to the next model, errors said with HTTP 200 keep their body's code, `Retry-After: 0` is
   no word, a busy server's Retry-After is kept (15 min at most), failed connections are not counted (`ledger.unsent`), and
   timeouts on three providers at once bench nobody.
-- Paid models held back at $0 are named (ADR-0094); SMS and ElevenLabs need `IMPEX_PAID_SERVICES` at a $0 budget.
+- Paid models held back at $0 are named (ADR-0094). Services billed per use (SMS, ElevenLabs, `ask_chatgpt` through the OpenAI API) run only when `IMPEX_PAID_SERVICES` names them, whatever the budget: a tool that bills declares `paid` and the registry refuses it otherwise, before grants, approvals or autonomy, failing closed (E-85, E-89, `src/config/paid.ts`).
 - Private business data (ADR-0109, S-02, `docs/decisions/0109-private-data-stays-off-training-providers.md`): each provider
   has a `dataUse` read from its own terms (`PROVIDER_TERMS` in `src/models/free-providers.ts`; Gemini, Mistral, OpenRouter
   and LLM7 may train, Kilo and Pollinations unknown); mail, contact, calendar, Drive and Business OS results are
@@ -110,7 +110,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   hold every outbound path.
 - Owner directives (ADR-0090, `docs/decisions/0090-owner-directives-and-durable-done.md`): Michael's standing rules
   (`src/directives/`, `data/directives.json`, synced): set or lifted only by his own message (plain-code reader before the
-  model, checked `rules` tools), enforced in the agent loop and the Saunders engine before any grant or autonomy, followed up
+  model, checked `rules` tools), enforced in the agent loop and the Business OS before any grant or autonomy, followed up
   only while they hold something.
 - The server fence (ADR-0091): beside computer control at `auto`/`full` the Business OS runs only on a fenced Linux server
   (`src/shell/fence.py`, Landlock: every process IMPEX starts; a new spawn of anything the agent can influence must go through
@@ -177,7 +177,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   businesses inside owner-only settings (per-business SQLite, constitution rules from his own messages, one policy engine
   behind the directives gate, $0 budget ledger, emergency stop, CRM, leads, approved-template campaigns, checked support
   replies, daily report, `/business`, `npm run business`, `npm run eval:business`); off unless `IMPEX_BUSINESS_OS=on`,
-  tested on mocks only; it waits while a legacy sales engine is on (E-26 to E-34).
+  tested on mocks only; it is the only business system since the two older Saunders outreach engines were retired
+  (ADR-0108, S-04).
 - Business playbooks (ADR-0101, `docs/decisions/0101-business-playbooks.md`, `src/playbooks/`): 8 built-in skills for the
   recurring jobs of a small business (customer inbox, chasing invoices, weekly report, leads, content calendar, spreadsheets,
   business documents, expenses) and a drafts-first hold: while a playbook is in force its sends, posts and payments are held

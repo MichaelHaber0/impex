@@ -3,6 +3,23 @@
 Entries moved out of `docs/engineering/HANDOFF.md`, which keeps the newest 15. Newest first; history, not current state
 (some name files at the paths they had then).
 
+## 2026-12-04: Docs brought in line with main f741137 (Claude Code, branch claude/project-thread-la3i62, docs only)
+- `STATUS.md`, `TASKS.md` and the `CLAUDE.md` Status paragraph now say: executive controller (PRs #49, #51) merged and deployed 2026-12-04;
+  merged since, not deployed: #50 (E-43), #52 (whole ChatGPT window, Fable 5.2 planning rule), #55, #56, #57, #58. Open drafts: #53, #59, #60;
+  #9 stays do-not-merge. The watchdog and never-idle rule are in `docs/exec/README.md`.
+- Verified: facts from origin/main and the PRs' GitHub state at the time. No code touched, no checks re-run.
+- Assumptions, not verified from the repo: PC watchdog task registered, server egress units installed, E-34 on Windows.
+
+## 2026-12-04: Simplification plan, docs only (Claude Code, branch claude/project-thread-6qgmfl, PR #61)
+- Changed: `docs/superpowers/plans/2026-12-04-simplify-impex.md` (new), a queue of 12 work items in `TASKS.md`. No code.
+- Found (counted on main f8bef96): 161 `IMPEX_*` settings, 108 read outside `src/config/`, 66 documented nowhere; three outreach
+  engines, two switched off (3,176 lines); `createApp` is 1,063 lines; 54 files parse state JSON by hand and only goals keep a
+  backup; `CLAUDE.md` Status is 17 KB; `clean-glass.css` and Hermes are dead; the router does not know what data a request carries
+  while Gemini's unpaid terms allow training and human review.
+- Verified: the counts above by grep and `wc` in this session; the Gemini terms from secondary sources quoting the terms of
+  2026-03-23, not re-read on Google's page. Nothing was run; no test changed.
+- Open: land the open PRs first, then start wave 1 (S-01 to S-09) in parallel; recommended feature freeze until S-01 has run.
+
 ## 2026-12-04: Token audit: what a task sends to the model (Claude Code, branch claude/project-thread-p61qx1, PR #60)
 - Measured with scripted models (`test/unit/context-budget.test.ts`), then fixed three causes (ISSUES E-74 to E-76):
   a tool group stayed loaded for the whole conversation (45,008 -> 20,845 characters of prompt and tool list per call for a
