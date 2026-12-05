@@ -163,6 +163,9 @@ export async function rig(o: RigOptions = {}): Promise<App> {
     IMPEX_PC_CONTROL: o.host ? "on" : "off", ...o.env,
   });
   const app = createApp(config, { extraTools: o.tools ?? [], ...(o.adapters ? { adapters: o.adapters } : {}), ...(o.gmail ? { gmail: o.gmail } : {}) });
+  // Nobody watches an evaluation, so an ask_michael pop-up gets what it gets when Michael is away: no answer. Without
+  // this it waits its full 15 minutes and the job runs out of time; it is still counted as a question (onStep).
+  app.prompts.ask = async () => undefined;
   const r = { app, dataDir };
   rigs.push(r);
   jobRigs.push(r);
