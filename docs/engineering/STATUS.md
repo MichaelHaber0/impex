@@ -26,11 +26,12 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
   many tests: use 24.
 - CI: `.github/workflows/check.yml` runs `npm run check` on every PR and push to `main` (ubuntu, Node 24). No Windows job.
 
-## What runs where (per project notes of 2026-12-04; confirm before relying on it)
-- Server (Oracle, 1 GB RAM, fence on, egress allowlist plus public web) and PC: `main` 3721275 (PRs through #49, including #51)
-  deployed 2026-12-04 about 04:56Z on the owner's word, with a server backup and all checks passing (HANDOFF). No browser tool on the
-  server (no Chrome). Business OS in dry run: nothing sent, not live. Public AI is off.
-- Merged after that deploy, not deployed: PR #50 (E-43, Kilo and OpenRouter concrete free models only), PR #52 (executive uses the whole ChatGPT window; every task planned with Fable 5.2, fallback to Opus 5.5 only if refused or out of quota, recorded), PR #55 (E-53 vault sealer), PR #56 (free-model fallback stress fixes E-60 to E-65), PR #58 (offline end-to-end tests) and PR #57 (muted alerts, ADR-0107, E-57/E-73). The mute needs to exist on the server after deploy (see the HANDOFF entry).
+## What runs where (per project notes of 2026-12-05; confirm before relying on it)
+- Server (Oracle, 1 GB RAM, fence on, egress allowlist plus public web) and PC: `main` e1852cc (PRs through #74, with #57, #63, #67,
+  #68) deployed 2026-12-05 about 22:50Z on the owner's word, with a server backup (`~/impex-backups/pre-maine1852cc-20261205T224413Z/`) and all
+  checks passing (HANDOFF). No browser tool on the server (no Chrome). Business OS in dry run: nothing sent, not live. Public AI is off.
+- Saunders dry-run readout on the server's data, 2026-12-05 (`docs/evals/saunders-readout-2026-12-05.md`): if activated today it would email
+  nobody; past customers wait for the owner's marketing-use confirmation, most sign-ups have no email address, template 4 is not approved.
 - Executive controller (ADR-0106, PR #49 plus #51, merged): a separate checkout on the PC (`impex-executive`, Claude's work in
   `impex-executive-work`), run by the scheduled task "IMPEX Executive" and watched by "IMPEX Executive Watchdog" (every 10 minutes;
   restarts a dead, hung or silent daemon, never overrides the owner's stop or pause). Never idle: when GPT cannot direct, Claude takes

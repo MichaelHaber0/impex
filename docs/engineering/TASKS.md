@@ -66,7 +66,7 @@ parallel once the open PRs have landed; wave 2 waits for wave 1; S-12 runs alone
 
 | Item | Wave | Owner | Status | Notes |
 |-|-|-|-|-|
-| S-01 Live proof pack: 20 everyday jobs and the 8 playbooks on real free models, Saunders dry-run readout | 1 | Claude | review (branch claude/project-thread-a9biqo, PR #74) | Ran 2026-12-04/05: everyday 15/20 (16 after one eval check fix; 15 live-verified), playbooks 5/8; `docs/evals/live-proof-2026-12-05.md`, ISSUES E-95 to E-102. Open: the Saunders readout on the server's data (needs the PC) |
+| S-01 Live proof pack: 20 everyday jobs and the 8 playbooks on real free models, Saunders dry-run readout | 1 | Claude | done (PR #74 merged and deployed e1852cc; readout PR #75) | Ran 2026-12-04/05: everyday 15/20 (16 after one eval check fix; 15 live-verified), playbooks 5/8; `docs/evals/live-proof-2026-12-05.md`, ISSUES E-95 to E-102. Saunders readout on the server: `docs/evals/saunders-readout-2026-12-05.md` (would email nobody today) |
 | S-02 Private data never goes to a provider that may train on it (`dataUse`, `privateOutput`, `privateRouting`) | 1 | Claude | todo | after PR #56 and #60 |
 | S-03 Count the questions: `npm run eval:questions`, zero for work in the owner's own words | 1 | Claude | todo | no `src/` change |
 | S-04 Retire the two old outreach engines (`src/business/`), keep the Business OS | 1 | Claude | todo | confirm the server switches are off first; closes E-72 |
