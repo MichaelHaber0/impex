@@ -33,6 +33,7 @@ async function refresh() {
     el('send-code').disabled = !result.signup;
     el('auth-status').textContent = result.signup ? '' : 'Signup is waiting for verified email delivery and a configured WhatsApp sender.';
     el('account').hidden = !result.account;
+    el('marketing').hidden = Boolean(result.account);
     el('signin').hidden = Boolean(result.account);
     el('enroll').hidden = !result.needsEnrollment || !result.signup;
     el('cancel-enrollment').hidden = !result.account;
