@@ -20,10 +20,12 @@ Format:
 ## 2026-12-06: E-109, private mail gets an answer from its private-safe model or a plain reason (Claude Code, branch claude/project-thread-39qbgv, PR #79)
 - Changed: `src/models/router.ts`: a request held to the private-safe models (S-02) also waits out a guessed (soft) rest of
   its own models within `IMPEX_MAX_WAIT_MIN`; a model that refused it as too long is sent it again at once, fitted smaller
-  (up to 4 tries), and one that cannot take it at any size is not waited for; the failure names that model and the way out.
+  (up to 4 tries; the same size sent twice ends it), one that cannot take it is not waited for, nor is a refused (bad)
+  request; the failure names that model and the way out.
 - Why: server (OVH keyless 429 + `lfm2:350m` timeout) and PC (Ollama `qwen3.5:4b` too long) failed every mail task at once
   after `email_search` (reported by the S-01 deploy thread). OpenCode: gate on "private", not on "a provider was held back".
-- Verified: `private-routing.test.ts` 30/30, 6 of the 8 new cases fail on 7bd11ab; `npm run check` result in PR #79. Mocked only.
+  A fresh Claude review (Codex at its limit, OpenCode failed on the second push): 2 P2s fixed, with tests.
+- Verified: `npm run check` 1917 pass, 0 fail, 8 skipped, five evaluations pass; `private-routing.test.ts` 33/33. Mocked only.
 - Open: not deployed. A 4B local model probably cannot take IMPEX's prompt at any size; a free Groq key is the lasting fix (owner).
 
 ## 2026-12-05: S-02 private business data stays off providers that may train on it (Claude Code, branch claude/project-thread-39qbgv, PR #72)

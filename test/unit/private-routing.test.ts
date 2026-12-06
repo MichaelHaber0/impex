@@ -551,10 +551,38 @@ test("S-02: when the local model cannot take the request at any size, the task f
   assert.deepEqual(long.slept, []);
 });
 
-test("S-02: a public request refused for size moves on to the next model; it is not sent again and again", async () => {
+test("S-02: a public request refused for size moves on to the next model", async () => {
   const { router, ollama, gemini } = localSetup([{ reply: "from the local model" }], [tooLong, tooLong, tooLong]);
   const r = await router.complete({ ...plain(), messages: [{ role: "user", text: LONG_MAIL }] });
   assert.equal(r.provider, "ollama");
   assert.equal(gemini.calls.length, 1);
   assert.equal(ollama.calls.length, 1);
+});
+
+test("S-02: a public request refused for size by every model is sent to each at most once more, smaller", async () => {
+  const many = Array.from({ length: 6 }, () => tooLong);
+  const { router, ollama, gemini, slept } = localSetup([...many], [...many]);
+  await assert.rejects(router.complete({ ...plain(), messages: [{ role: "user", text: LONG_MAIL }] }));
+  assert.ok(gemini.calls.length <= 2 && ollama.calls.length <= 2, `gemini ${gemini.calls.length}, ollama ${ollama.calls.length}`);
+  assert.deepEqual(slept, []);
+});
+
+test("S-02: a model sent the same size twice (the provider cannot cut it shorter) is not asked again in that request", async () => {
+  // Independent review of PR #79: the provider keeps the newest steps whole, so what it sends can stay above the router's
+  // guess of the smallest fit; the same size refused twice ends it, with the plain reason.
+  const same = { fail: { status: 413, message: "the input length exceeds the context length", sentChars: 8_510 } } as const;
+  const { router, ollama, slept } = localSetup(Array.from({ length: 6 }, () => same));
+  await assert.rejects(router.complete(withLongMail()), /Ollama \(qwen3\.5:4b\) cannot take a request this long/);
+  assert.equal(ollama.calls.length, 2);
+  assert.deepEqual(slept, []);
+});
+
+test("S-02: a private request refused as a bad request is not waited for and sent again", async () => {
+  // Independent review of PR #79: waiting does not fix a refused request, so its guessed pause is not waited out.
+  const bad = { fail: { status: 400, message: "tool_call_id c1 is not valid" } } as const;
+  const gone = { fail: { status: 404, message: "model not found" } } as const;
+  const { router, ovh, slept } = restingSetup({ ovh: Array.from({ length: 12 }, () => bad), ollama: [gone, gone] }, 600_000, false);
+  await assert.rejects(router.complete(withMail()));
+  assert.deepEqual(slept, []);
+  assert.equal(ovh.calls.length, 1);
 });

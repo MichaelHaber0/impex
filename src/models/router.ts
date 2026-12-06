@@ -95,6 +95,8 @@ export interface RouterOptions {
 }
 
 const RETRYABLE: ReadonlySet<ErrorKind> = new Set(["OVERLOADED", "SERVER", "NETWORK", "BAD_OUTPUT"]);
+/** Failures a wait can end (a limit, a hung or busy model, the connection): a private request waits out their guessed rests (E-109). */
+const WAIT_FIXES: ReadonlySet<ErrorKind> = new Set(["RATE_LIMIT", "TIMEOUT", "SERVER", "OVERLOADED", "NETWORK"]);
 
 const providerName = (p: ProviderId): string => freeProvider(p)?.name ?? (p === "groq" ? "Groq" : p === "anthropic" ? "Claude" : "your custom endpoint");
 /** "A", "A and B", "A, B and C". */
@@ -365,12 +367,14 @@ export function createRouter(opts: RouterOptions): Router {
     cutOff?: ModelResponse;
     /** Models that refused this request for its size and cannot be sent it any smaller: not waited for, not asked again. */
     tooBig: Set<string>;
+    /** What each model was last sent of this request when it refused it for size, in characters. */
+    refusedSize: Map<string, number>;
   }
   let requestIds = 0;
   const perRequest = new WeakMap<object, PerRequest>();
   const forRequest = (req: ModelRequest): PerRequest => {
     let p = perRequest.get(req);
-    if (!p) perRequest.set(req, (p = { id: ++requestIds, refused: [], tooBig: new Set() }));
+    if (!p) perRequest.set(req, (p = { id: ++requestIds, refused: [], tooBig: new Set(), refusedSize: new Map() }));
     return p;
   };
   /**
@@ -497,9 +501,14 @@ export function createRouter(opts: RouterOptions): Router {
         }));
         // Fitted to what was just learned, the request may now be smaller: then it can be sent again at once. If it
         // cannot shrink any further, this model cannot take it at all (E-109), and with nothing learned it pauses, so
-        // the same model is not sent the same request again at once.
-        const smaller = weight(entry, req).chars < (err.sentChars ?? w.chars);
-        if (!smaller) forRequest(req).tooBig.add(k);
+        // the same model is not sent the same request again at once. The router's guess of the next size can be below
+        // what the provider can really cut it to (it keeps the newest steps whole), so a size sent twice ends it too.
+        const mine = forRequest(req);
+        const sent = err.sentChars ?? w.chars;
+        const before = mine.refusedSize.get(k);
+        mine.refusedSize.set(k, sent);
+        const smaller = weight(entry, req).chars < sent && (before === undefined || sent < before);
+        if (!smaller) mine.tooBig.add(k);
         if (!said && !smaller) modelCooldowns.set(k, { until: now() + 60_000, hard: false });
         return null;
       }
@@ -865,9 +874,9 @@ export function createRouter(opts: RouterOptions): Router {
     }
 
     const tooBig = forRequest(req).tooBig;
-    const waiting = (hard: boolean) =>
+    const waiting = (hard: boolean, may: (c: CatalogEntry) => boolean = () => true) =>
       usable
-        .filter((c) => !offWhy(c) && !broke(c, req) && !tooBig.has(key(c)))
+        .filter((c) => !offWhy(c) && !broke(c, req) && !tooBig.has(key(c)) && may(c))
         .map((c) => ({ c, cool: coolFor(c) }))
         .filter((x) => x.cool.hard === hard && x.cool.until > now() && Number.isFinite(x.cool.until))
         .sort((a, b) => a.cool.until - b.cool.until)[0];
@@ -920,8 +929,11 @@ export function createRouter(opts: RouterOptions): Router {
       // keyless endpoint at a few requests a minute and a small local model. When all of them rest, a guessed rest
       // (a 429 without Retry-After, a hung model's pause) is waited out too: no other model can take the request, so
       // failing at once would only fail the task (E-109).
+      // Only a rest that waiting can end: not a refused request (a bad or unknown one), whose pause is only a guess too.
+      const lastKind = new Map(attempts.filter((a) => a.outcome === "failed").map((a) => [`${a.provider}/${a.model}`, a.errorKind]));
+      const waitFixes = (c: CatalogEntry) => { const kind = lastKind.get(key(c)); return kind === undefined || WAIT_FIXES.has(kind); };
       const hard = waiting(true);
-      const soft = privateOnly ? waiting(false) : undefined;
+      const soft = privateOnly ? waiting(false, waitFixes) : undefined;
       const next = hard && soft ? (soft.cool.until < hard.cool.until ? soft : hard) : hard ?? soft;
       const waitMs = next ? Math.max(0, next.cool.until - now()) : Infinity;
       if (next) soonestMs = waitMs;
