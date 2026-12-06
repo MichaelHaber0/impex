@@ -3,6 +3,20 @@
 Entries moved out of `docs/engineering/HANDOFF.md`, which keeps the newest 15. Newest first; history, not current state
 (some name files at the paths they had then).
 
+## 2026-12-04: S-05, one table of settings (Claude Code, branch claude/project-thread-kqvela, PR #67)
+- Changed: `src/config/registry.ts` (new: 218 rows, every environment name IMPEX reads: default, values, secret, where, one
+  sentence, retired), `src/config/index.ts` (checked settings take their default and "expected" text from the table;
+  `loaderNames()`), generated `.env.example` and `docs/settings.md` (`npm run settings:docs`), `test/unit/settings-registry.test.ts`.
+- Rule for everyone: a new setting gets a row and is read through `loadConfig`; the 61 settings still read straight from
+  `process.env` are a list in the test that may only shrink. S-06 can flag unknown `.env` names with `settingNamed()`.
+- Verified: `npm run check` 1768 tests, 1760 pass, 0 fail, 8 skipped, five evaluations pass (before merging main e780799;
+  after merging it: 1807 tests, 1799 pass, 0 fail). The new test failed, as it should, on: a new `process.env.IMPEX_*` read, a row nothing reads, a
+  stale `.env.example`, `IMPEX_AUTONOMY` defaulting to `full`. Old and new loader defaults and error texts compared: identical.
+- Found: E-85 (`ask_chatgpt` bills OpenAI with no $0 hold), E-86 (the old `.env.example` was wrong in places; dead `whatsapp.ts`).
+- Open: E-85 fix (outside S-05's files); S-04 marks the `IMPEX_SALES*` rows retired and takes them off the test's list.
+- Windows CI: this branch carried its own fix for the stale Windows-only `coding.test.ts` test; PR #68 fixed the same test on
+  `main` first, so the merge keeps `main`'s version.
+
 ## 2026-12-04: S-06, IMPEX fixes its own setup chores (Claude Code, branch claude/project-thread-f97uqu, PR #68)
 - Changed: `src/setup/chores.ts`, `data-folder.ts`, `credentials.ts` (new), `src/config/env-file.ts` (checked .env rewrites), `src/cli/doctor.ts`
   (`--fix[=id] [--apply]`), status page Housekeeping + `POST /v1/status/fix`, start-up hook in `src/cli/app.ts`, code tools refuse a moved data folder.

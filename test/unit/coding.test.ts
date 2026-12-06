@@ -352,6 +352,33 @@ test("self tools: a change must pass typecheck, tests and a start-up before IMPE
   assert.equal(testSummary("ℹ tests 12\nℹ pass 12\nℹ fail 0"), "12 tests, 12 passed");
 });
 
+test("E-111: self_check and ui_check run the typecheck and tests without IMPEX's own settings and keys", async () => {
+  const root = tmp("impex-self-");
+  const journal = createJournal(root, path.join(tmp("impex-data-"), "self-backups"));
+  const seen: Array<Record<string, string>> = [];
+  const list = selfTools({
+    root, journal,
+    run: async (_file, args, o) => (seen.push(o.env), args.includes("--noEmit") ? ok() : ok("ℹ tests 3\nℹ pass 3\nℹ fail 0\n")),
+    boot: async () => ({ ok: true, detail: "it started" }),
+  });
+  const saved = { setting: process.env.IMPEX_SELFCHECK_PROBE, key: process.env.SELFCHECK_PROBE_API_KEY };
+  process.env.IMPEX_SELFCHECK_PROBE = "full";
+  process.env.SELFCHECK_PROBE_API_KEY = "not-a-real-key";
+  try {
+    for (const name of ["self_check", "ui_check"]) await (list.find((t) => t.name === name) as Tool<any>).run({}, ctx()); // eslint-disable-line @typescript-eslint/no-explicit-any
+  } finally {
+    if (saved.setting === undefined) delete process.env.IMPEX_SELFCHECK_PROBE; else process.env.IMPEX_SELFCHECK_PROBE = saved.setting;
+    if (saved.key === undefined) delete process.env.SELFCHECK_PROBE_API_KEY; else process.env.SELFCHECK_PROBE_API_KEY = saved.key;
+  }
+  assert.equal(seen.length, 3); // typecheck, tests, the app's page test
+  for (const env of seen) {
+    assert.ok(env && typeof env === "object", "every run gets its own environment");
+    assert.equal(env.IMPEX_SELFCHECK_PROBE, undefined, "IMPEX's settings stay out (the tests that start the app read them)");
+    assert.equal(env.SELFCHECK_PROBE_API_KEY, undefined, "keys stay out");
+    if (process.env.PATH !== undefined) assert.ok(Object.keys(env).some((k) => k.toUpperCase() === "PATH"), "the PATH stays (Path on Windows)");
+  }
+});
+
 test("restart: the marker, the clean environment, and a kept copy of the restart helper", () => {
   const data = tmp("impex-data-");
   assert.equal(takeMarker(data), undefined);
