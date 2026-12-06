@@ -203,6 +203,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   `web_read`, `web_act`).
 
 ## Public service for other people (off)
+- The public welcome page (`src/public/web/`) shows interactive sample workflows and links to the existing signup
+  form. The preview uses local sample data.
 - Multi-tenant platform (ADR-0096, `docs/multi-tenancy.md`, progress `docs/archive/implementation-progress.md`): built on
   the separate public service `src/public/` (never the owner agent): email + password accounts, `TenantStore` (every query
   bound to the session's account, AES-GCM sealed rows bound to account and row, per-account HMAC search terms, cascading

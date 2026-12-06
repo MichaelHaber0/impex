@@ -3,8 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#151515">
-  <title>IMPEX</title>
+  <meta name="theme-color" content="#111110">
+  <meta name="description" content="IMPEX is an AI workspace for planning tasks, organizing work, and deciding what gets approved next.">
+  <title>IMPEX — Put your work in motion</title>
   <link rel="icon" href="/favicon.ico?v=mascot-fit" type="image/vnd.microsoft.icon">
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=phone-mascot-2">
   <link rel="manifest" href="/manifest.webmanifest?v=mascot-fit">
@@ -12,11 +13,64 @@
   <script type="module" src="/app.js"></script>
 </head>
 <body>
-  <header><a class="brand" href="/"><img src="/icon.png?v=mascot-fit" alt="" width="52" height="52">IMPEX</a><a id="download" href="/download/windows" hidden>Download for Windows</a></header>
+  <header class="site-header">
+    <div class="site-width header-inner">
+      <a class="brand" href="/" aria-label="IMPEX home"><img src="/icon.png?v=mascot-fit" alt="" width="36" height="36">IMPEX</a>
+      <nav aria-label="Site navigation">
+        <a id="workflow-link" class="nav-workflow" href="#workflow">How it works</a>
+        <a id="download" href="/download/windows" hidden>Windows download</a>
+        <a class="nav-signin" href="/app">Sign in <span class="link-arrow" aria-hidden="true"></span></a>
+      </nav>
+    </div>
+  </header>
   <main>
+    <div id="marketing">
+      <section class="site-width hero" aria-labelledby="hero-title">
+        <div class="hero-copy">
+          <p class="eyebrow"><span aria-hidden="true"></span> Your AI workspace</p>
+          <h1 id="hero-title">Put your work<br>in <em>motion.</em></h1>
+          <p class="lede">Give IMPEX an objective. See the plan, follow what gets done, and keep the final say on actions that need approval.</p>
+          <a class="primary" href="#signin">Start the engine <span class="link-arrow" aria-hidden="true"></span></a>
+        </div>
+
+        <section id="workflow" class="workflow" aria-labelledby="workflow-title">
+          <div class="console-top">
+            <h2 id="workflow-title">Mission preview</h2>
+            <span class="sample"><span aria-hidden="true"></span> Sample data</span>
+          </div>
+          <div class="scenario-picker" role="group" aria-label="Preview a workflow">
+            <button type="button" data-scenario="inbox" aria-pressed="true">Inbox</button>
+            <button type="button" data-scenario="planning" aria-pressed="false">Planning</button>
+            <button type="button" data-scenario="followup" aria-pressed="false">Follow-up</button>
+          </div>
+          <div class="console-body" aria-live="polite">
+            <div class="orbit" aria-hidden="true">
+              <span class="orbit-ring orbit-ring-outer"></span>
+              <span class="orbit-ring orbit-ring-inner"></span>
+              <span class="orbit-point"></span>
+              <img src="/icon.png?v=mascot-fit" alt="" width="52" height="52">
+            </div>
+            <p class="console-label">Objective</p>
+            <p class="objective" id="scenario-objective">Find the customer messages that need a reply.</p>
+            <ol class="timeline" id="scenario-steps">
+              <li><span class="step-marker complete" aria-hidden="true"></span><div>Review incoming messages<small>Read</small></div></li>
+              <li><span class="step-marker complete" aria-hidden="true"></span><div>Group issues by priority<small>Organized</small></div></li>
+              <li><span class="step-marker waiting" aria-hidden="true"></span><div>Suggest replies for review<small>Awaiting review</small></div></li>
+            </ol>
+          </div>
+          <p class="console-note">Illustrative only. No accounts are connected.</p>
+        </section>
+      </section>
+
+      <section class="site-width principles" aria-label="How IMPEX works">
+        <article><span class="principle-symbol objective-symbol" aria-hidden="true"></span><div><h2>Set the objective</h2><p>Start with the result you want.</p></div></article>
+        <article><span class="principle-symbol" aria-hidden="true">≋</span><div><h2>See the steps</h2><p>Follow progress as the task unfolds.</p></div></article>
+        <article><span class="principle-symbol" aria-hidden="true">◎</span><div><h2>Stay in control</h2><p>Use Ask First to review sensitive actions.</p></div></article>
+      </section>
+    </div>
     <section id="signin" aria-labelledby="signin-title">
-      <h1 id="signin-title">Your own IMPEX.</h1>
-      <p>Sign up or sign in with your email and WhatsApp number.</p>
+      <h2 id="signin-title">Make it yours.</h2>
+      <p>Create an account or sign in using your email and WhatsApp number.</p>
       <form id="phone-form">
         <label for="email">Email address</label>
         <input id="email" type="email" autocomplete="email" maxlength="254" required>

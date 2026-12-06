@@ -33,6 +33,8 @@ async function refresh() {
     el('send-code').disabled = !result.signup;
     el('auth-status').textContent = result.signup ? '' : 'Signup is waiting for verified email delivery and a configured WhatsApp sender.';
     el('account').hidden = !result.account;
+    el('marketing').hidden = Boolean(result.account);
+    el('workflow-link').hidden = Boolean(result.account);
     el('signin').hidden = Boolean(result.account);
     el('enroll').hidden = !result.needsEnrollment || !result.signup;
     el('cancel-enrollment').hidden = !result.account;
@@ -156,5 +158,41 @@ el('logout').addEventListener('click', async () => {
   try { await api('/api/logout', {}); el('message').value = ''; await refresh(); }
   catch (error) { el('chat-status').textContent = error.message; }
 });
+
+const scenarios = {
+  inbox: {
+    objective: 'Find the customer messages that need a reply.',
+    steps: [['Review incoming messages', 'Read'], ['Group issues by priority', 'Organized'], ['Suggest replies for review', 'Awaiting review']],
+  },
+  planning: {
+    objective: 'Turn next week’s priorities into a work plan.',
+    steps: [['Collect the priorities', 'Read'], ['Order the work by dependency', 'Organized'], ['Review the proposed plan', 'Awaiting review']],
+  },
+  followup: {
+    objective: 'Prepare a follow-up for a pending quote.',
+    steps: [['Review the quote and conversation', 'Read'], ['Draft a follow-up', 'Drafted'], ['Wait for approval before sending', 'Awaiting review']],
+  },
+};
+
+for (const button of document.querySelectorAll('[data-scenario]')) {
+  button.addEventListener('click', () => {
+    const scenario = scenarios[button.dataset.scenario];
+    if (!scenario) return;
+    for (const option of document.querySelectorAll('[data-scenario]')) option.setAttribute('aria-pressed', String(option === button));
+    el('scenario-objective').textContent = scenario.objective;
+    el('scenario-steps').replaceChildren(...scenario.steps.map(([label, status], index) => {
+      const item = document.createElement('li');
+      const marker = document.createElement('span');
+      marker.className = `step-marker ${index < 2 ? 'complete' : 'waiting'}`;
+      marker.setAttribute('aria-hidden', 'true');
+      const content = document.createElement('div');
+      const state = document.createElement('small');
+      state.textContent = status;
+      content.append(document.createTextNode(label), state);
+      item.append(marker, content);
+      return item;
+    }));
+  });
+}
 
 await refresh();
