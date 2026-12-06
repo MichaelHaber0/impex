@@ -225,7 +225,7 @@ export const SEED_SKILLS: readonly SeedSkill[] = [
       "For a larger change read CLAUDE.md with read_code first, and write the plan with update_plan.",
       "Change it in small edit_code steps. A new tool needs a zod schema, an honest risk, a group, and words in src/brain/intent.ts. Add or update a test in test/unit/.",
       "self_check. If it fails, read the first error, fix the cause, and run it again. If you cannot make it pass, self_undo and tell Michael what blocked you.",
-      "When it says PASSED: self_restart with a one-line note. If the new code does not start, the old code comes back by itself.",
+      "When it says PASSED, report that the change is ready and leave the restart to the operator.",
       "Tell Michael what changed, in which files, and that 'undo your last change' reverses it. Never change .env, data/, approval rules or the default autonomy.",
     ),
   },

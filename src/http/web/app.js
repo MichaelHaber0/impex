@@ -3241,29 +3241,3 @@ new MutationObserver(() => {
   // The count beside "Scheduled" in the sidebar.
   setTimeout(() => api("/v1/schedules").then((r) => count(r.jobs.length)).catch(() => {}), 1500);
 })();
-
-// ---------------------------------------------------------------- updates arrive by themselves (2026-11-27)
-// The server reports a fingerprint of the app's files on /health. When it changes (an edit, a deploy), this window
-// reloads itself, in the PC app, a browser or on the phone, but not while Michael is typing or IMPEX is answering.
-(() => {
-  let loaded = null;
-  let lastKey = 0;
-  addEventListener("keydown", () => { lastKey = Date.now(); }, true);
-  const check = async () => {
-    try {
-      const r = await fetch("/health", { cache: "no-store" });
-      const v = (await r.json()).web;
-      if (!v) return;
-      if (loaded === null) { loaded = v; return; }
-      if (v === loaded) return;
-      const box = document.querySelector("#form textarea, #form input[type=text]");
-      const typing = (box && box.value.trim()) || Date.now() - lastKey < 20000;
-      if (!typing && !S.busy && !V.listening && !V.speaking) location.reload();
-    } catch { /* IMPEX is restarting: try again next time */ }
-  };
-  check();
-  setInterval(check, 15000);
-  addEventListener("focus", check);
-  addEventListener("pageshow", (event) => { if (event.persisted) check(); });
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) check(); });
-})();

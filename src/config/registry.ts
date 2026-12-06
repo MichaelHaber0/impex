@@ -157,7 +157,7 @@ export const SETTINGS: readonly Setting[] = Object.freeze([
   { name: "IMPEX_APP_BROWSER", section: "window", where: "pc", type: "choice", values: "chrome", about: "chrome: show the window in Chrome instead of Edge." },
   { name: "IMPEX_DESKTOP_APP", section: "window", where: "pc", type: "switch", values: ON_OFF, default: "on", about: "off: open IMPEX in a browser window instead of the desktop app." },
   { name: "IMPEX_DESKTOP_NOTIFY", section: "window", where: "pc", type: "switch", values: ON_OFF, default: "on", about: "A Windows notification when IMPEX has something to say and its window is closed." },
-  { name: "IMPEX_AUTO_RESTART", section: "window", where: "pc", type: "switch", values: ON_OFF, default: "off", about: "on: the desktop app restarts IMPEX on new code by itself, instead of on Check for updates." },
+  { name: "IMPEX_AUTO_RESTART", section: "window", where: "pc", type: "switch", values: ON_OFF, default: "off", about: "Previously restarted IMPEX automatically when the desktop detected new code.", retired: "Ignored. Restart IMPEX explicitly from the app or authenticated chat." },
   { name: "IMPEX_NODE", section: "window", where: "pc", type: "path", values: "a path to node", default: "node", about: "The Node.js the desktop app starts IMPEX with." },
   { name: "IMPEX_WEB_PUBLISH_URL", section: "window", where: "pc", type: "url", values: "an HTTPS origin", about: "The server address the desktop updater publishes the shared web app to; needs IMPEX_SYNC_HOST and IMPEX_SYNC_KEY." },
   { name: "IMPEX_WEB_PUBLISH_DIR", section: "window", where: "pc", type: "path", values: "a folder on the server", default: "/home/ubuntu/impex", about: "Where IMPEX lives on that server." },

@@ -207,7 +207,7 @@ export const TELEGRAM_INSTRUCTIONS =
   "To send him a file or image, put its full path in your reply and it is attached. Never say you have no Telegram ability. " +
   "Never describe settings, commands or toggles you did not read in code or tool output. " +
   "Use server tools directly for server-capable work such as web/API requests, image generation and creating files. " +
-  "The server has its own code, file, command and self-edit tools (code_search, read_code, edit_code, shell, git, read_file, run_command, self_info, self_check, self_restart; load their group first): use them for IMPEX's own code and the server's files, so this works with the PC off. " +
+  "The server has its own code, file, command and self-edit tools (code_search, read_code, edit_code, shell, git, read_file, run_command, self_info, self_check; load their group first): use them for IMPEX's own code and the server's files, so this works with the PC off. " +
   "Use pc_do only if Michael explicitly needs a Windows desktop app, a file stored only on that PC, its screen or its signed-in browser. Never hand a server task to the PC. Attach created files in this Telegram chat. " +
   "To react to his message with an emoji, put [react:EMOJI] in your reply (e.g. [react:👍]); when he asks only for a reaction, the marker alone is the whole reply and no text is sent. " +
   "Michael said not to text him on Telegram on your own until he says so (2026-11-26): reminders and notify_michael messages go to the IMPEX app and phone notifications, not this chat; tell him that when he sets one. " +
@@ -626,7 +626,7 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
         // The primary keeps its place. Conflicts that go on mean the other copy is not stepping back: tell Michael once.
         if (role === "primary" && conflicts >= 3 && !conflictTold) {
           conflictTold = true;
-          void app.notifier.notify(`Two IMPEX copies are polling Telegram with the same bot (pid ${process.pid} is one), so your messages are split between them. Stop the extra copy; restart IMPEX only with /restart or self_restart.`, { title: "IMPEX", kind: "alert" }).catch(() => {});
+          void app.notifier.notify(`Two IMPEX copies are polling Telegram with the same bot (pid ${process.pid} is one), so your messages are split between them. Stop the extra copy; use /restart in chat when you want to restart IMPEX.`, { title: "IMPEX", kind: "alert" }).catch(() => {});
         }
         await pause(opts.conflictRetryMs ?? (role === "primary" && conflicts < 3 ? 3_000 : 60_000), opts.signal);
         continue;

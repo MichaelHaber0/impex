@@ -92,7 +92,8 @@ import { WORKSPACE_DESCRIPTION, WORKSPACE_GROUP, workspaceTools } from "./worksp
 import { createJournal, type Journal } from "./self/journal.ts";
 import { reloading } from "./memory/reload.ts";
 import { checkpoint } from "./self/checkpoint.ts";
-import { SELF_DESCRIPTION, SELF_GRANTED, SELF_GROUP, selfTools, type Restarter, type Runner } from "./self/tools.ts";
+import type { Restarter } from "./self/restart.ts";
+import { SELF_DESCRIPTION, SELF_GRANTED, SELF_GROUP, selfTools, type Runner } from "./self/tools.ts";
 import { createGmailClient, type GmailClient } from "./email/gmail.ts";
 import { emailTools } from "./email/tools.ts";
 import { createMailAccounts, startAccountSignIn, type MailAccounts } from "./email/accounts.ts";
@@ -241,9 +242,9 @@ export interface App {
   windowOpen(): boolean;
   /** IMPEX's own source code and the undo journal of its changes to it, when self-editing is on (ADR-0029). */
   self?: { root: string; journal: Journal };
-  /** How IMPEX restarts itself, set by the interface that can do it (the local web server). */
+  /** How an explicit operator restart is performed, set by the running interface. */
   setRestarter(fn: Restarter | undefined): void;
-  /** Restart IMPEX (Michael's own button in the window). Undefined where it cannot restart itself. */
+  /** Request an operator restart from a trusted interface. Undefined where restart is unavailable. */
   restart(note: string): Promise<string> | undefined;
   /** A task is running right now. */
   busy(): boolean;
@@ -840,7 +841,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const processes = createProcessManager({ platform, maxLifetimeMs: Math.max(1, Number(process.env.IMPEX_PROCESS_MAX_MIN) || 120) * 60_000 });
   if (hostOn) code.push(...processTools(processes));
   const selfEdit = journal
-    ? selfTools({ root: selfRoot, journal, platform, restarter: () => restarter, ...(overrides.selfRun ? { run: overrides.selfRun } : {}), ...(overrides.selfBoot ? { boot: overrides.selfBoot } : {}) })
+    ? selfTools({ root: selfRoot, journal, platform, ...(overrides.selfRun ? { run: overrides.selfRun } : {}), ...(overrides.selfBoot ? { boot: overrides.selfBoot } : {}) })
     : [];
   // Reversible tools that run without asking (until the task reads untrusted text). Consequential tools
   // always ask, whatever is listed here (governor).

@@ -98,7 +98,7 @@ const server = http.createServer((req, res) => { res.end("{\\"ok\\":true}"); }).
 setTimeout(() => { server.close(); process.exit(0); }, 15000);
 `);
   const old = spawnSync(process.execPath, ["-e", "0"]); // a pid that has already ended
-  const job = { pid: old.pid!, port, entry: program, args: [], root: dir, dataDir, currentSet: path.join(dataDir, "no-set"), env: { PATH: process.env.PATH ?? "" } };
+  const job = { pid: old.pid!, port, entry: program, args: [], root: dir, dataDir, env: { PATH: process.env.PATH ?? "" } };
   const helper = spawn(process.execPath, [path.resolve("src/cli/relaunch.ts")], { env: { ...process.env, IMPEX_RELAUNCH: JSON.stringify(job) }, stdio: "ignore" });
   const code = await new Promise<number | null>((r) => helper.on("exit", r));
   assert.equal(code, 0);

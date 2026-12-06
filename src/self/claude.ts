@@ -172,18 +172,23 @@ function treesDiffer(a: string, b: string): boolean {
   return la.some((f) => !fs.readFileSync(path.join(a, f)).equals(fs.readFileSync(path.join(b, f))));
 }
 
-export function claudeFixTool(o: { root: string; dataDir: string; restart: (note: string) => unknown; run?: Partial<ClaudeRunOptions> }): Tool<any> {
+function claudeChangeMessage(result: ClaudeRun): string {
+  if (!result.changed) return `${result.summary}\n\nNo files were changed.`;
+  if (!result.restart) return `${result.summary}\n\nIMPEX does not restart on it.`;
+  return `${result.summary}\n\nThe running process is unchanged. An operator can restart IMPEX to load the verified change.`;
+}
+
+export function claudeFixTool(o: { root: string; dataDir: string; run?: Partial<ClaudeRunOptions> }): Tool<any> {
   const input = z.object({ task: z.string().min(5).max(4000).describe("What is broken or what to change in IMPEX, with the error text if there is one.") }).strict();
   return {
     name: "claude_fix",
-    description: "Have Claude (Claude Code, Michael's Claude account) fix or change IMPEX's own code on this computer: it edits, runs the tests until they pass, then IMPEX restarts on the new code. Use for bugs you cannot fix yourself or when Michael asks Claude to fix something. Takes minutes.",
+    description: "Have Claude (Claude Code, Michael's Claude account) fix or change IMPEX's own code on this computer: it edits, verifies, and reports whether the change is ready for an operator restart. Use for bugs you cannot fix yourself or when Michael asks Claude to fix something. Takes minutes.",
     risk: "consequential",
     group: "self",
     input,
     async run(i, ctx) {
       const r = await runClaude(o.root, i.task, { ...o.run, signal: ctx.signal, dataDir: o.dataDir });
-      if (r.restart) setTimeout(() => o.restart("Restarted on Claude's fix."), 3000).unref();
-      return `${r.summary}${!r.changed ? "\n\nNo files were changed." : r.restart ? `\n\nThe change${r.patch ? ` is saved at ${r.patch}; IMPEX` : " is in place; IMPEX"} restarts on it in a moment.` : "\n\nIMPEX does not restart on it."}`;
+      return claudeChangeMessage(r);
     },
   };
 }
@@ -208,16 +213,16 @@ export function saveClaudeReport(dataDir: string, title: string, text: string, n
 
 /**
  * "Tell Claude ..." (2026-11-19): every message is saved for Claude; a bug or a change Michael wants is also handed
- * to Claude Code on this computer right away, which fixes it, tests it, and IMPEX restarts on the fix.
+ * to Claude Code on this computer right away, which fixes it, tests it and reports the result.
  */
-export function tellClaudeTool(o: { root: string; dataDir: string; restart: (note: string) => unknown; canRun: () => boolean; run?: Partial<ClaudeRunOptions> }): Tool<any> {
+export function tellClaudeTool(o: { root: string; dataDir: string; canRun: () => boolean; run?: Partial<ClaudeRunOptions> }): Tool<any> {
   const input = z.object({
     message: z.string().min(3).max(4000).describe("What Michael wants Claude to know or do, in his words, plus any error text or details you have."),
     fix: z.boolean().describe("true for a bug to fix or a change to make in IMPEX now; false for a note or feedback Claude should read."),
   }).strict();
   return {
     name: "tell_claude",
-    description: "Pass something on to Claude, the AI that builds IMPEX: use it whenever Michael says 'tell Claude ...', 'report this to Claude', or there is a bug in IMPEX you cannot fix yourself. The report is saved for Claude; with fix=true Claude Code starts on it now (takes minutes) and IMPEX restarts on the fix.",
+    description: "Pass something on to Claude, the AI that builds IMPEX: use it whenever Michael says 'tell Claude ...', 'report this to Claude', or there is a bug in IMPEX you cannot fix yourself. The report is saved for Claude; with fix=true Claude Code starts on it now (takes minutes) and reports the result.",
     risk: "consequential",
     group: "self",
     input,
@@ -227,8 +232,7 @@ export function tellClaudeTool(o: { root: string; dataDir: string; restart: (not
       if (!o.canRun()) return `Saved for Claude (${path.basename(file)}). Claude Code can't run here right now, so Claude picks it up in its next session.`;
       const r = await runClaude(o.root, i.message, { ...o.run, signal: ctx.signal, dataDir: o.dataDir });
       fs.appendFileSync(file, `\n## Claude Code's answer\n\n${r.summary}\n`);
-      if (r.restart) setTimeout(() => o.restart("Restarted on Claude's fix."), 3000).unref();
-      return `${r.summary}${!r.changed ? "\n\nNo files were changed." : r.restart ? "\n\nIMPEX restarts on the fix in a moment." : "\n\nIMPEX does not restart on it."}`;
+      return claudeChangeMessage(r);
     },
   };
 }

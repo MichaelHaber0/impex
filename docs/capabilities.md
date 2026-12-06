@@ -164,8 +164,9 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   guard, and `cloud_do` hands a whole job from the PC to the server.
 
 ## Self-editing
-- Self-editing (`src/self/`, ADR-0028 to 0030): undo journal, `self_check`, `self_restart` with rollback through
-  `src/cli/relaunch.ts`, `self_undo`; the restart helper retries, logs to `data/relaunch-last.log` and reports (ADR-0090).
+- Self-editing (`src/self/`, ADR-0028 to 0030): undo journal, `self_check`, and `self_undo`. The owner can
+  restart IMPEX from Settings or with an explicit restart message in authenticated chat. Only an operator restart
+  loads changes. The restart helper checks startup, supports rollback, and logs to `data/relaunch-last.log` (ADR-0090).
 
 ## Connections and MCP
 - Full MCP client with pre-configured servers; hosted MCP connections with OAuth (`src/mcp/http.ts`, `src/mcp/oauth.ts`,

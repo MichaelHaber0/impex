@@ -68,8 +68,8 @@ function envChores(file: string): Chore[] {
 function dataChores(c: ChoreContext): Chore[] {
   const request = readMoveRequest(c.dataDir);
   if (request) {
-    if (request.state === "copying" && moving) return [{ id: "data-folder", level: "info", title: `Copying the data folder off ${request.service}`, detail: `To ${request.to}. IMPEX keeps working meanwhile, then restarts once to switch over.` }];
-    if (request.state === "copied") return [{ id: "data-folder", level: "info", title: `The data folder is copied off ${request.service}; IMPEX switches when it next starts`, detail: `New place: ${request.to}. On the next start IMPEX copies what changed since, checks both folders match, and only then uses the new one.`, action: "Restart and switch now" }];
+    if (request.state === "copying" && moving) return [{ id: "data-folder", level: "info", title: `Copying the data folder off ${request.service}`, detail: `To ${request.to}. IMPEX keeps working and switches folders the next time an operator restarts it.` }];
+    if (request.state === "copied") return [{ id: "data-folder", level: "info", title: `The data folder is copied off ${request.service}; IMPEX switches when it next starts`, detail: `New place: ${request.to}. On the next start IMPEX copies what changed since, checks both folders match, and only then uses the new one.` }];
     const why = request.state === "failed" ? request.failed ?? "unknown reason" : "The copy was cut off before it finished.";
     return [{ id: "data-folder", level: "fail", title: `Moving the data folder off ${request.service} did not finish`, detail: `${why} Nothing was switched: IMPEX still uses ${c.dataDir}.`, action: "Try again" }];
   }
@@ -83,7 +83,7 @@ function dataChores(c: ChoreContext): Chore[] {
   const why = `${service} can hold IMPEX's files while it saves them (saves were lost that way), turn them into online-only copies, and uploads your memory, keys and task history to the cloud.`;
   if ("refused" in plan) return [{ id: "data-folder", level: "warn", title: `IMPEX's data folder is inside ${service}`, detail: `${why} ${plan.refused}` }];
   const first = c.credentials?.changed ? " Remove the saved passwords above first, so the copy left behind is clean too." : "";
-  return [{ id: "data-folder", level: "warn", title: `IMPEX's data folder is inside ${service}`, detail: `${why} Moving copies it to ${plan.to}, restarts IMPEX once to switch over, and keeps the old folder as a backup.${first}`, action: `Move it off ${service}` }];
+  return [{ id: "data-folder", level: "warn", title: `IMPEX's data folder is inside ${service}`, detail: `${why} Moving copies it to ${plan.to}, switches over at the next restart, and keeps the old folder as a backup.${first}`, action: `Move it off ${service}` }];
 }
 
 function credentialChores(r: ScrubReport | undefined): Chore[] {
@@ -109,8 +109,8 @@ export interface FixContext extends ChoreContext {
   /** Change things. Without it the answer only says what would happen. */
   apply: boolean;
   redact: Redact;
-  /** The running window: restart IMPEX so it switches to the new data folder (undefined where it cannot). */
-  restart?: () => Promise<string> | undefined;
+  /** The status page prepares the move while IMPEX runs. The next operator restart finishes it. */
+  running?: boolean;
   now?: () => Date;
 }
 
@@ -134,30 +134,25 @@ async function fixEnv(c: FixContext): Promise<FixResult> {
 async function fixData(c: FixContext): Promise<FixResult> {
   if (moving) return { ok: false, changed: false, message: "The data folder is being copied already." };
   const request = readMoveRequest(c.dataDir);
-  if (request?.state === "copied" && c.apply && c.restart) {
-    const restarting = c.restart();
-    return restarting ? { ok: true, changed: true, message: `Restarting to switch to ${request.to}. ${await restarting}` } : { ok: true, changed: false, message: `IMPEX switches to ${request.to} the next time it starts.` };
+  if (request?.state === "copied" && c.apply && c.running) {
+    return { ok: true, changed: false, message: `IMPEX switches to ${request.to} the next time an operator restarts it.` };
   }
   const plan = planDataMove(c.dataDir, c);
   if ("refused" in plan) return { ok: false, changed: false, message: plan.refused };
-  if (!c.apply) return { ok: true, changed: false, message: `Would copy the data folder to ${plan.to}, ${c.restart ? "restart IMPEX once to switch over" : "then set IMPEX_DATA_DIR in .env to it (IMPEX must be closed)"}, and keep the old folder as a backup.` };
-  if (!c.restart && heldByRunningImpex(c.dataDir)) return { ok: false, changed: false, message: "IMPEX is running from this folder. Use the button on its status page, or close IMPEX and run this again." };
+  if (!c.apply) return { ok: true, changed: false, message: `Would copy the data folder to ${plan.to}, ${c.running ? "switch over on the next operator restart" : "then set IMPEX_DATA_DIR in .env to it (IMPEX must be closed)"}, and keep the old folder as a backup.` };
+  if (!c.running && heldByRunningImpex(c.dataDir)) return { ok: false, changed: false, message: "IMPEX is running from this folder. Use the button on its status page, or close IMPEX and run this again." };
   const job = prepareDataMove(plan, c.now);
   moving = job;
   let copied;
   try { copied = await job; } finally { moving = undefined; }
   if (copied.state !== "copied") return { ok: false, changed: false, message: `Nothing was moved: ${copied.failed}` };
-  if (!c.restart) {
+  if (!c.running) {
     // `npm run doctor` with IMPEX closed: nothing else writes the folder, so switch at once.
     const done = await finishDataMove({ dataDir: c.dataDir, envFile: c.envFile ?? ".env", ...(c.now ? { now: c.now } : {}) });
     if (!done || !("moved" in done)) return { ok: false, changed: false, message: `Copied, but not switched: ${done && "failed" in done ? done.failed : done && "waiting" in done ? done.waiting : "no copy was waiting."}` };
     return { ok: true, changed: true, message: `Moved ${done.moved.files} files (${mb(done.moved.bytes)}) to ${done.moved.to} and set IMPEX_DATA_DIR in .env${done.envBackup ? ` (old .env kept as ${path.basename(done.envBackup)})` : ""}. The old folder is still there as a backup.` };
   }
-  const restarting = c.restart();
-  const head = `Copied ${copied.files} files (${mb(copied.bytes)}) to ${plan.to}.`;
-  return restarting
-    ? { ok: true, changed: true, message: `${head} IMPEX restarts now, copies what changed meanwhile and switches over. ${await restarting}` }
-    : { ok: true, changed: true, message: `${head} IMPEX switches over the next time it starts.` };
+  return { ok: true, changed: true, message: `Copied ${copied.files} files (${mb(copied.bytes)}) to ${plan.to}. IMPEX switches over the next time an operator restarts it.` };
 }
 
 async function fixCredentials(c: FixContext): Promise<FixResult> {

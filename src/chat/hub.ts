@@ -9,6 +9,7 @@ import type { App } from "../app.ts";
 import { formatError } from "../cli/commands.ts";
 import type { ApprovalRequest } from "../orchestrator.ts";
 import { approvalQuestion, isYes } from "../shared/approval.ts";
+import { isRestartRequest } from "../self/restart.ts";
 import { runFromChat } from "../scheduler/origin.ts";
 
 export interface ChatHubOptions<K extends string | number> {
@@ -342,10 +343,6 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       saveMap();
       return send(chat, `Continuing "${s.title || "(untitled)"}".`);
     }
-    if (cmd === "/restart") {
-      const started = app.restart("Restarted from chat.");
-      return send(chat, started ? "Restarting IMPEX. I'll be back in about 20 seconds." : "IMPEX cannot restart itself in this mode.");
-    }
     const id = item.side ? undefined : sessionOf[key];
     const existing = id ? app.sessions.load(id) : undefined;
     const session = existing ?? app.orchestrator.createSession(); // a side task gets a conversation of its own
@@ -445,6 +442,14 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       state.reactions = [...state.reactions, line].slice(-5);
     },
     onMessage(chat, text, attachments, messageId) {
+      if (!attachments && !opts.signal.aborted && isRestartRequest(text)) {
+        const started = app.restart("Restarted from chat.");
+        void Promise.resolve(started).then(
+          (message) => send(chat, message ?? "Restart is unavailable in this mode. Close IMPEX and start it again."),
+          (e) => logErr("restart_failed", e),
+        );
+        return;
+      }
       const state = stateOf(chat);
       if (text.trim().toLowerCase() === "/stop") {
         forget(state.inbox.map((i) => i.entry));

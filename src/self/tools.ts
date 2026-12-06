@@ -1,9 +1,5 @@
-// IMPEX changing its own code (ADR-0029). The coding tools do the reading and editing; these four add what
-// makes it safe to point them at the running program: the rules of the code base (self_info), a gate every
-// change must pass (self_check: typecheck, the unit tests, and a start-up of the changed program on a spare
-// port), a restart that puts the old code back by itself when the new code does not start (self_restart),
-// and undo (self_undo). Nothing here lets a model change a setting, a key or the safety model's switches:
-// those are not code, and the code tools refuse to write IMPEX's state.
+// These self-edit tools explain the code base, verify changes and undo them (ADR-0029).
+// Starting the updated process requires an explicit operator restart.
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
@@ -18,11 +14,10 @@ import { listCheckpoints, restoreCheckpoint } from "./checkpoint.ts";
 import { cleanEnv } from "./restart.ts";
 
 export const SELF_GROUP = "self";
-export const SELF_DESCRIPTION = "your own source code: its layout and rules, checking a change (typecheck, tests, start-up), restarting into it, undoing it";
+export const SELF_DESCRIPTION = "your own source code: its layout and rules, checking a change (typecheck, tests, start-up) and undoing it";
 export const SELF_GRANTED = ["self_check", "self_undo", "ui_check"];
 
 export type Runner = (file: string, args: string[], opts: { cwd: string; signal: AbortSignal; timeoutMs: number }) => Promise<PcExecResult>;
-export type Restarter = (note: string) => Promise<string>;
 
 export interface SelfOptions {
   /** Where IMPEX's source code is. */
@@ -32,8 +27,6 @@ export interface SelfOptions {
   run?: Runner;
   /** Starts the changed program on a spare port and sees that it answers; unit tests pass a fake. */
   boot?: (signal: AbortSignal) => Promise<{ ok: boolean; detail: string }>;
-  /** How to restart, once the interface that can do it is running. */
-  restarter?: () => Restarter | undefined;
   /** Which computer this is (tests inject it). Off Windows (the small server) the tests run one file at a time. */
   platform?: NodeJS.Platform;
 }
@@ -110,18 +103,6 @@ export function testSummary(output: string): string {
 export function selfTools(opts: SelfOptions): Tool<any>[] {
   const run: Runner = opts.run ?? ((file, args, o) => runProcess(file, args, o));
   const boot = opts.boot ?? ((signal: AbortSignal) => bootCheck(opts.root, signal));
-  // What was on disk when the last check passed: restart is only allowed on exactly that.
-  let passed: string | undefined;
-  const fingerprint = (): string =>
-    opts.journal.pending().sort().map((f) => {
-      try {
-        const s = fs.statSync(path.join(opts.root, f));
-        return `${f}:${s.size}:${s.mtimeMs}`;
-      } catch {
-        return `${f}:gone`;
-      }
-    }).join("|");
-
   const none = z.object({}).strict();
   const info: Tool<z.infer<typeof none>> = {
     name: "self_info",
@@ -132,7 +113,7 @@ export function selfTools(opts: SelfOptions): Tool<any>[] {
     async run() {
       const pending = opts.journal.pending();
       return [
-        `Your source code is at ${opts.root}. It is TypeScript that Node 24 runs directly: there is no build step, and a change takes effect when you restart.`,
+        `Your source code is at ${opts.root}. It is TypeScript that Node 24 runs directly: there is no build step, and a change takes effect after an operator restarts IMPEX.`,
         "Layout:",
         "- src/app.ts wires everything together. src/orchestrator.ts holds your system prompt. src/brain/ is the agent loop (agent.ts), the plan, and the words that load a tool group (intent.ts).",
         "- src/models/ is the providers, the router and the usage ledger. src/tools/builtin/ is your tools (pc.ts, code.ts, world.ts ...). src/memory/ is notes, skills and lessons.",
@@ -145,7 +126,7 @@ export function selfTools(opts: SelfOptions): Tool<any>[] {
         "- Never weaken the safety model: the default autonomy stays \"ask\", consequential tools ask, third-party text taints a task. Never log or print a key.",
         "- .env and data/ are Michael's settings and your state, not code: the code tools refuse to write them.",
         "- When behaviour changes, add or update a test in test/unit/. Unit tests never use the network.",
-        "Steps: 1) code_search, code_outline and read_code to find and read the code. 2) edit_code in small exact edits. 3) self_check until it passes; after a change to the app (src/http/web), also ui_check until it passes, since the tests never open the page, and read all of app.js for later code that overrides what you changed. 4) self_restart with a one-line note. If the new code does not start, the old code is put back by itself. 5) Tell Michael what changed and that self_undo reverses it.",
+        "Steps: 1) code_search, code_outline and read_code to find and read the code. 2) edit_code in small exact edits. 3) self_check until it passes; after a change to the app (src/http/web), also ui_check until it passes, since the tests never open the page, and read all of app.js for later code that overrides what you changed. 4) Tell Michael what changed and that self_undo reverses it. Leave the running application alone until an operator restarts it.",
         pending.length ? `Changed and not yet restarted into: ${pending.join(", ")}.` : "Nothing is changed and waiting for a restart.",
       ].join("\n");
     },
@@ -154,13 +135,11 @@ export function selfTools(opts: SelfOptions): Tool<any>[] {
   const checkInput = z.object({ tests: z.string().max(60).regex(/^[\w-]*$/).optional().describe('Run only the test files whose name contains this, e.g. "router". Leave out before a restart: the whole suite must pass.') }).strict();
   const check: Tool<z.infer<typeof checkInput>> = {
     name: "self_check",
-    description: "Check your changed source code: typecheck, the unit tests, then a start-up of the changed program on a spare port. Returns PASSED or the failure to fix. Must pass in full before self_restart.",
+    description: "Check your changed source code: typecheck, the unit tests, then a start-up of the changed program on a spare port. Returns PASSED or the failure to fix. Run the full check before reporting a change ready for an operator restart.",
     risk: "reversible",
     group: SELF_GROUP,
     input: checkInput,
     async run(i, ctx) {
-      passed = undefined;
-      const before = fingerprint();
       const cwd = opts.root;
       const narrowed = typecheckNarrowed(opts.root);
       if (narrowed) return { text: `FAILED: ${narrowed}`, failed: true };
@@ -176,11 +155,10 @@ export function selfTools(opts: SelfOptions): Tool<any>[] {
         const failures = `${tests.stdout}\n${tests.stderr}`.split("\n").filter((l) => /^\s*(✖|not ok\b)/.test(l)).slice(0, 12).join("\n");
         return { text: `FAILED at the tests (${summary}):\n${failures}\n${tail(tests, 2_500)}\nFix the cause (the code, or a test that describes the old behaviour) and run self_check again, or self_undo.`, failed: true };
       }
-      if (i.tests) return `PASSED so far: typecheck and ${summary} (only the files matching "${i.tests}"). Run self_check without a filter before self_restart.`;
+      if (i.tests) return `PASSED so far: typecheck and ${summary} (only the files matching "${i.tests}"). Run self_check without a filter before reporting the change ready.`;
       const started = await boot(ctx.signal);
       if (!started.ok) return { text: `FAILED at start-up: ${started.detail}\nThe tests pass but the changed program does not start. Fix it and run self_check again, or self_undo.`, failed: true };
-      if (fingerprint() === before) passed = before;
-      return `PASSED: typecheck, ${summary}, and ${started.detail}. ${opts.journal.pending().length ? "You may now self_restart." : "Nothing is waiting for a restart."}`;
+      return `PASSED: typecheck, ${summary}, and ${started.detail}. ${opts.journal.pending().length ? "An operator can now restart IMPEX to load the change." : "Nothing is waiting for a restart."}`;
     },
   };
 
@@ -201,35 +179,17 @@ export function selfTools(opts: SelfOptions): Tool<any>[] {
     },
   };
 
-  const restartInput = z.object({ note: z.string().min(3).max(300).describe("One line for Michael: what changed.") }).strict();
-  const restart: Tool<z.infer<typeof restartInput>> = {
-    name: "self_restart",
-    description: "Restart IMPEX so your changed code takes effect. Allowed only after self_check passed on exactly this code. If the new code does not start, the old code is put back and started instead. Interrupts background work for a few seconds, so it asks Michael.",
-    risk: "consequential",
-    group: SELF_GROUP,
-    input: restartInput,
-    async run(i) {
-      const go = opts.restarter?.();
-      if (!go) throw new Error("IMPEX cannot restart itself in this mode (it needs the local web server: start it with the desktop icon or npm run agent). Tell Michael to restart it.");
-      if (opts.journal.pending().length > 0 && (passed === undefined || passed !== fingerprint())) {
-        throw new Error("The code changed since the last passing self_check (or none has run). Run self_check, and restart only when it says PASSED.");
-      }
-      return go(i.note);
-    },
-  };
-
   const undo: Tool<z.infer<typeof none>> = {
     name: "self_undo",
-    description: "Put your source files back as they were before your last change to your own code (the changes not yet restarted into, otherwise the most recent change you restarted into). Then self_check and self_restart to run the restored code.",
+    description: "Put your source files back as they were before your last change to your own code (the changes not yet restarted into, otherwise the most recent change you restarted into). Then run self_check and report that the restored code takes effect after an operator restart.",
     risk: "reversible",
     group: SELF_GROUP,
     input: none,
     async run() {
       const open = opts.journal.pending().length > 0;
       const restored = opts.journal.undo();
-      passed = undefined;
       if (restored.length === 0) return "Nothing to undo: no change to your own code is on record.";
-      return `Restored ${restored.length} file${restored.length === 1 ? "" : "s"}: ${restored.join(", ")}.${open ? " They had not been restarted into, so the running program is unchanged." : " The running program still has the change: run self_check, then self_restart."}`;
+      return `Restored ${restored.length} file${restored.length === 1 ? "" : "s"}: ${restored.join(", ")}.${open ? " They had not been restarted into, so the running program is unchanged." : " The running program still has the change: run self_check. An operator can then restart IMPEX."}`;
     },
   };
 
@@ -247,17 +207,16 @@ export function selfTools(opts: SelfOptions): Tool<any>[] {
   const restoreInput = z.object({ name: z.string().min(6).max(40).describe("A checkpoint name from self_checkpoints.") }).strict();
   const cpRestore: Tool<z.infer<typeof restoreInput>> = {
     name: "self_restore",
-    description: "Put your source code (src, test, docs) back as it was at a checkpoint. The current state is checkpointed first, so this can be reversed. Then self_check and self_restart.",
+    description: "Put your source code (src, test, docs) back as it was at a checkpoint. The current state is checkpointed first, so this can be reversed. Then run self_check. The restored code takes effect after an operator restart.",
     risk: "consequential",
     group: SELF_GROUP,
     input: restoreInput,
     async run(i) {
       const r = restoreCheckpoint(opts.root, i.name);
-      passed = undefined;
-      return `Restored the source from checkpoint ${i.name}.${r.saved ? ` What was there before is checkpoint ${r.saved}.` : ""} Run self_check, then self_restart.`;
+      return `Restored the source from checkpoint ${i.name}.${r.saved ? ` What was there before is checkpoint ${r.saved}.` : ""} Run self_check. An operator can then restart IMPEX.`;
     },
   };
-  return [info, check, ui, restart, undo, cpList, cpRestore];
+  return [info, check, ui, undo, cpList, cpRestore];
 }
 
 /**

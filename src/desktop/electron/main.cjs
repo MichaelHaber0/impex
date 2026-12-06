@@ -1,15 +1,8 @@
-// IMPEX for PC (2026-11-26): the desktop app. One native window with IMPEX's app in it, an icon in the taskbar
-// tray, and updates that arrive by themselves. It replaces the Edge "--app" window.
-//   - It starts IMPEX (node src/cli/app.ts, no window of its own) when IMPEX is not running, then shows the app.
-//   - Closing the window hides it to the tray: IMPEX keeps working and messaging. "Quit" in the tray ends the app.
-//   - Updates: IMPEX's code lives in this checkout, and IMPEX, Claude or Michael change it. The app watches it:
-//       a change to the app's pages (src/http/web)      -> the window reloads (when Michael is not typing in it)
-//       a change to this desktop app (src/desktop)      -> the desktop app restarts itself
-//       new code for IMPEX itself (a new commit in src) -> only when asked ("Check for updates"), or with IMPEX_AUTO_RESTART=on,
-//                                                           when it restarts into it once the PC has been idle a while
-//     "Check for updates" in the tray does all three now.
+// IMPEX for PC: a native window and tray icon for the running application.
+// Opening the app starts IMPEX if needed. Closing the window hides it to the tray.
+// File changes can publish the phone's web app, but only the operator restarts IMPEX.
 "use strict";
-const { app, BrowserWindow, Menu, Tray, nativeTheme, shell, session, powerMonitor, Notification, nativeImage } = require("electron");
+const { app, BrowserWindow, Menu, Tray, nativeTheme, shell, session, Notification, nativeImage } = require("electron");
 const { spawn, execFile, execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -59,7 +52,6 @@ let startupWake = false;
 app.on("second-instance", (_e, argv) => {
   const wake = argv.includes("--wake");
   showWindow(wake);
-  if (!wake && win && !win.isDestroyed() && win.webContents.getURL().startsWith(BASE)) win.webContents.reloadIgnoringCache();
 });
 
 async function healthy() {
@@ -158,7 +150,6 @@ function createWindow(wake) {
   win.webContents.on("will-navigate", (e, url) => { if (!url.startsWith(BASE) && !url.startsWith("data:")) { e.preventDefault(); if (/^https?:\/\//i.test(url)) shell.openExternal(url); } });
   // A page that failed to load (IMPEX restarting): try again shortly.
   win.webContents.on("did-fail-load", (_e, code, _d, url) => { if (code !== -3 && url.startsWith(BASE)) setTimeout(() => load(false), 2000); });
-  win.webContents.on("before-input-event", () => { lastKey = Date.now(); });
   void openWhenReady(wake);
 }
 
@@ -174,24 +165,8 @@ function showWindow(wake) {
 }
 
 // ---------- updates ----------
-let lastKey = 0;
-let reloadWaiting = false;
-let relaunchWaiting = false;
 let publishedWeb;
 let phoneUpdate;
-const quiet = () => !win || win.isDestroyed() || !win.isVisible() || !win.isFocused() || Date.now() - lastKey > 45_000;
-
-function applyWaiting() {
-  if (quitting) return;
-  if (relaunchWaiting && quiet()) {
-    const visible = win && !win.isDestroyed() && win.isVisible();
-    quitting = true;
-    app.relaunch({ args: process.argv.slice(1).filter((a) => a !== "--hidden").concat(visible ? [] : ["--hidden"]) });
-    app.exit(0);
-    return;
-  }
-  if (reloadWaiting && quiet() && win && !win.isDestroyed()) { reloadWaiting = false; win.webContents.reloadIgnoringCache(); }
-}
 
 function watch(dir, onChange) {
   let t = null;
@@ -201,25 +176,32 @@ function watch(dir, onChange) {
       clearTimeout(t);
       t = setTimeout(onChange, 1500); // a save is often several writes
     });
-  } catch { /* no watching: "Check for updates" still works */ }
+  } catch { /* the periodic check can still publish phone updates */ }
 }
 
-function autoRestartOn() { return /^(on|1|true|yes)$/i.test(String(process.env.IMPEX_AUTO_RESTART || env().IMPEX_AUTO_RESTART || "").trim()); }
-
 function head() { try { return execFileSync("git", ["rev-parse", "HEAD"], { cwd: ROOT, windowsHide: true }).toString().trim(); } catch { return ""; } }
-let runningHead = head(); // the code IMPEX was started on (or last restarted into)
+let runningHead = head();
 
-async function restartImpexIfNew(force) {
+function backendUpdateAvailable() {
   const now = head();
   if (!now || now === runningHead) return false;
-  const srcChanged = (() => { try { return execFileSync("git", ["diff", "--name-only", runningHead, now, "--", "src"], { cwd: ROOT, windowsHide: true }).toString().split("\n").some((f) => f && !f.startsWith("src/http/web/") && !f.startsWith("src/desktop/")); } catch { return true; } })();
-  if (!srcChanged) { runningHead = now; return false; }
-  if (!force && powerMonitor.getSystemIdleTime() < 600) return false; // only while Michael is away from the PC
   try {
-    await fetch(`${BASE}/v1/restart`, { method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" }, body: "{}", signal: AbortSignal.timeout(5000) });
-    runningHead = now;
+    const files = execFileSync("git", ["diff", "--name-only", runningHead, now, "--", "src"], { cwd: ROOT, windowsHide: true }).toString().split("\n");
+    return files.some((file) => file && !file.startsWith("src/http/web/") && !file.startsWith("src/desktop/"));
+  } catch {
     return true;
-  } catch { return false; }
+  }
+}
+
+async function requestImpexRestart() {
+  const revision = head();
+  const res = await fetch(`${BASE}/v1/restart`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+    body: "{}",
+    signal: AbortSignal.timeout(5000),
+  });
+  if (res.ok) runningHead = revision;
 }
 
 function publishPhoneUpdate(force = false) {
@@ -249,20 +231,16 @@ function publishPhoneInBackground() {
   publishPhoneUpdate()?.catch((error) => console.warn(`IMPEX phone update: ${error.message}`));
 }
 
-async function checkForUpdates(byHand) {
-  reloadWaiting = true;
-  const restarted = await restartImpexIfNew(byHand);
-  if (byHand) {
-    lastKey = 0;
-    applyWaiting();
-    let body = restarted ? "Updated: IMPEX restarted into its newest code." : "IMPEX is up to date.";
-    const update = publishPhoneUpdate(true);
-    if (update) {
-      try { await update; body += " The iPhone web app is up to date."; }
-      catch { body += " The iPhone update will retry automatically."; }
-    }
-    if (Notification.isSupported()) new Notification({ title: "IMPEX", body, icon: ICON }).show();
+async function checkForUpdates() {
+  const pending = backendUpdateAvailable();
+  if (win && !win.isDestroyed() && win.webContents.getURL().startsWith(BASE)) win.webContents.reloadIgnoringCache();
+  let body = pending ? 'New IMPEX code is available. Choose "Restart IMPEX" when ready.' : "No new IMPEX backend code.";
+  const update = publishPhoneUpdate(true);
+  if (update) {
+    try { await update; body += " The iPhone web app is up to date."; }
+    catch { body += " The iPhone update will retry automatically."; }
   }
+  if (Notification.isSupported()) new Notification({ title: "IMPEX", body, icon: ICON }).show();
 }
 
 // ---------- tray ----------
@@ -271,8 +249,8 @@ function makeTray() {
   tray.setToolTip("IMPEX");
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: "Open IMPEX", click: () => showWindow(false) },
-    { label: "Check for updates", click: () => checkForUpdates(true) },
-    { label: "Restart IMPEX", click: () => fetch(`${BASE}/v1/restart`, { method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" }, body: "{}" }).catch(() => {}) },
+    { label: "Check for updates", click: () => checkForUpdates() },
+    { label: "Restart IMPEX", click: () => requestImpexRestart().catch(() => {}) },
     { type: "separator" },
     { label: "Start with Windows", type: "checkbox", checked: app.getLoginItemSettings({ args: loginArgs() }).openAtLogin, click: (i) => app.setLoginItemSettings({ openAtLogin: i.checked, path: process.execPath, args: loginArgs() }) },
     { type: "separator" },
@@ -288,13 +266,8 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionCheckHandler((_wc, perm, origin) => String(origin || "").startsWith(BASE) && ["media", "notifications", "clipboard-sanitized-write", "clipboard-read"].includes(perm));
   makeTray();
   createWindow(process.argv.includes("--wake"));
-  watch(WEB, () => { reloadWaiting = true; applyWaiting(); publishPhoneInBackground(); });
-  watch(SELF, () => { relaunchWaiting = true; applyWaiting(); });
-  // IMPEX no longer restarts itself on every new commit: with several people and sessions committing in this checkout it
-  // restarted again and again, in the middle of work. "Check for updates" in the tray still restarts it on demand;
-  // IMPEX_AUTO_RESTART=on in .env brings the old behaviour back.
-  setInterval(() => { applyWaiting(); if (autoRestartOn()) restartImpexIfNew(false); publishPhoneInBackground(); }, 30_000);
-  if (win) { win.on("blur", applyWaiting); win.on("hide", applyWaiting); }
+  watch(WEB, publishPhoneInBackground);
+  setInterval(publishPhoneInBackground, 30_000);
 });
 app.on("window-all-closed", (e) => e.preventDefault()); // the tray keeps the app
 app.on("before-quit", () => { quitting = true; });

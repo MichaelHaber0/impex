@@ -31,3 +31,9 @@ test("every sidebar entry opens a view that exists", () => {
   const views = [...html.matchAll(/data-view="([\w-]+)"/g)].map((m) => m[1]!);
   for (const v of views) assert.ok(html.includes(`id="view-${v}"`) || v === "chat", `the sidebar entry "${v}" has no view-${v}`);
 });
+
+test("the web app reloads after explicit sign-in and keeps the page in place during background checks", () => {
+  const reloads = js.match(/\blocation\.reload\(/g);
+  assert.equal(reloads?.length, 1);
+  assert.match(js, /store\.set\("impex\.token", data\.token\);\s*location\.reload\(\);/);
+});

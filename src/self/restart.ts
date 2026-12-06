@@ -1,4 +1,4 @@
-// IMPEX restarting itself (ADR-0029). The running process cannot start its successor on the same port, so
+// Operator-requested restart (ADR-0029). The running process cannot start its successor on the same port, so
 // it hands over to a small helper (src/cli/relaunch.ts): the helper waits for this process to end, starts
 // the program again, and checks that it answers. When it does not, the helper puts the previous source
 // files back from the undo journal and starts that instead. A marker file tells the new process what to
@@ -7,6 +7,13 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { LOADED_FROM_FILES } from "../config/env-file.ts";
+
+export type Restarter = (note: string) => Promise<string>;
+
+/** Match an explicit instruction in the current, authenticated owner's message. */
+export function isRestartRequest(text: string): boolean {
+  return /^(?:\/restart|(?:please\s+)?restart\s+(?:impex|yourself)(?:\s+now)?[.!]?)$/i.test(text.trim());
+}
 
 export interface RestartJob {
   pid: number;
@@ -17,7 +24,7 @@ export interface RestartJob {
   root: string;
   dataDir: string;
   /** The open change set of the undo journal. */
-  currentSet: string;
+  currentSet?: string;
   env: Record<string, string>;
 }
 

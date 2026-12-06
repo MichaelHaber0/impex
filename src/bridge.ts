@@ -43,7 +43,7 @@ export function pcBridgeTool(o: { token: string; fetch?: typeof globalThis.fetch
     description:
       "Use only when Michael's request needs a resource that exists specifically on his Windows PC: its desktop apps or screen, a file stored only there, or its signed-in browser session. " +
       "Do not use this as a general task runner or for work the always-on IMPEX server can do, including web/API requests, image or media generation, and creating files. Run those directly with the server's tools and send results back in the requesting chat. " +
-      "The server has its own code, file, command and self-edit tools (read_code, code_search, edit_code, shell, git, read_file, run_command, self_check, self_restart): use those for IMPEX's own code and the server's files, never pc_do. " +
+      "The server has its own code, file, command and self-edit tools (read_code, code_search, edit_code, shell, git, read_file, run_command, self_check): use those for IMPEX's own code and the server's files, never pc_do. " +
       "The PC's IMPEX carries out PC-only work and reports back. It works only while the PC is on; if it is off or asleep you are told so.",
     risk: "consequential",
     input,
@@ -79,7 +79,7 @@ export function pcBridgeTool(o: { token: string; fetch?: typeof globalThis.fetch
 
 /** On the server: run a shell command on the server itself (ADR-0057). */
 /**
- * IMPEX's own code is changed only through the self-edit tools (edit_code, self_check, self_restart, self_undo),
+ * IMPEX's own code is changed only through the self-edit tools (edit_code, self_check, self_undo),
  * which test it, check that it starts and can undo it. Twice (2026-11-20 and 2026-11-21) an edit made with sed
  * through server_shell broke the phone app. So a shell command that writes into ~/impex/src or ~/impex/test is
  * refused, with the way to do it instead; reading them (cat, grep, sed -n, node --check) is fine.
@@ -103,7 +103,7 @@ export function editsOwnCode(command: string): boolean {
 
 /** Why a shell command that edits IMPEX's own code is refused on the server, and the way to do it instead. */
 export const OWN_CODE_REFUSAL =
-  "Shell commands do not change IMPEX's own code (src/, test/): unchecked edits broke the app twice. Use edit_code (or write_code), then self_check and self_restart: " +
+  "Shell commands do not change IMPEX's own code (src/, test/): unchecked edits broke the app twice. Use edit_code (or write_code), then self_check and report the result: " +
   "they work here on the server too, test the change and can undo it. Reading the files with the shell is fine.";
 
 export function serverShellTool(): Tool<any> {
@@ -125,7 +125,7 @@ export function serverShellTool(): Tool<any> {
   }).strict());
   return {
     name: "server_shell",
-    description: "Run a command on IMPEX's own cloud server (Ubuntu, always on): check its health, logs, disk, services, install tools. IMPEX lives in ~/impex. Never print or send secrets from .env. It does not edit IMPEX's own code (src/, test/): for that use edit_code, then self_check and self_restart (they work here too).",
+    description: "Run a command on IMPEX's own cloud server (Ubuntu, always on): check its health, logs, disk, services, install tools. IMPEX lives in ~/impex. Never print or send secrets from .env. It does not edit IMPEX's own code (src/, test/): for that use edit_code, then self_check and report the result. An operator can restart IMPEX when ready.",
     risk: "consequential",
     input,
     async run(i, ctx) {
