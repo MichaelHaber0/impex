@@ -52,7 +52,8 @@ Live benchmarks (real models, real accounts) are the owner's: OpenCode never nee
 | Task | Owner | Status | Notes |
 |-|-|-|-|
 | Verify the PR #21 go-ahead fixes (E-23, E-24) on main | Codex | todo | each finding's input must have a test that failed before |
-| Recovery checks: goals, scheduler, Telegram standby, vault sync after a kill mid-write | Codex | todo | writes failing scenarios and ISSUES rows; prompt "Error recovery" in `docs/agents/codex-prompts.md` |
+| Recovery checks: goals and scheduler | Codex | review | E-112 through E-114 reproduced on `ae3f853`. Draft report and tests on `codex/deep-reliability-review` |
+| Recovery checks: Telegram standby and vault sync after a kill mid-write | Codex | todo | Use the error recovery prompt in `docs/agents/codex-prompts.md` |
 | Verify each merged fix of an ISSUES row (E-01, E-02 first) | Codex | todo | prompt "Verify a fix"; the row moves to `verified` only with its output |
 
 ## Claude Code implementation queue (fixes for verified findings)
