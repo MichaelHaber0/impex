@@ -363,12 +363,14 @@ export function createRouter(opts: RouterOptions): Router {
     refused: Array<{ key: string; why: string; streak: { kind: ErrorKind; n: number; reqId?: number } | undefined; cooldown: { until: number; hard: boolean } | undefined }>;
     /** A reply that was cut off before any text: given back only when no model does better. */
     cutOff?: ModelResponse;
+    /** Models that refused this request for its size and cannot be sent it any smaller: not waited for, not asked again. */
+    tooBig: Set<string>;
   }
   let requestIds = 0;
   const perRequest = new WeakMap<object, PerRequest>();
   const forRequest = (req: ModelRequest): PerRequest => {
     let p = perRequest.get(req);
-    if (!p) perRequest.set(req, (p = { id: ++requestIds, refused: [] }));
+    if (!p) perRequest.set(req, (p = { id: ++requestIds, refused: [], tooBig: new Set() }));
     return p;
   };
   /**
@@ -493,8 +495,12 @@ export function createRouter(opts: RouterOptions): Router {
           floor: w.floor,
           ...(said ? { limit: Number(said[1]!.replace(/,/g, "")), requested: Number(said[2]!.replace(/,/g, "")), meter: meter === "tpd" ? "tpd" : "tpm" } : {}),
         }));
-        // Nothing learned: a short pause, so the same model is not sent the same request again at once.
-        if (!said) modelCooldowns.set(k, { until: now() + 60_000, hard: false });
+        // Fitted to what was just learned, the request may now be smaller: then it can be sent again at once. If it
+        // cannot shrink any further, this model cannot take it at all (E-109), and with nothing learned it pauses, so
+        // the same model is not sent the same request again at once.
+        const smaller = weight(entry, req).chars < (err.sentChars ?? w.chars);
+        if (!smaller) forRequest(req).tooBig.add(k);
+        if (!said && !smaller) modelCooldowns.set(k, { until: now() + 60_000, hard: false });
         return null;
       }
       if (action === "cooldown") {
@@ -686,14 +692,16 @@ export function createRouter(opts: RouterOptions): Router {
     // Private business data (S-02): never to a provider whose free terms allow training or human review. The providers
     // held back are named when nothing else can answer, as paid models held back at $0 are.
     let privateHeld: string[] = [];
-    if ((opts.privateRouting?.() ?? "strict") !== "off" && carriesPrivate(req)) {
+    // Held to the private-safe models, whether or not one that may train was configured to hold back (E-109).
+    const privateOnly = (opts.privateRouting?.() ?? "strict") !== "off" && carriesPrivate(req);
+    if (privateOnly) {
       privateHeld = [...new Set(candidates.filter((c) => !keepsDataPrivate(c.provider, c.id)).map((c) => providerName(c.provider)))];
       candidates = candidates.filter((c) => keepsDataPrivate(c.provider, c.id));
     }
     // The way out, in plain words: a free key that keeps the data private and is not added yet, or else only waiting.
     const keyless = (["groq", "cerebras"] as const).filter((p) => !opts.registry.has(p)).map(providerName);
-    const privateNote = privateHeld.length
-      ? ` Your business data was kept off ${listed(privateHeld)}: their free terms allow training on what they are sent or human review, or do not rule it out. ${PRIVATE_SAFE} keep it private. ${keyless.length ? `To keep it private and still get answers, add a free ${keyless.join(" or ")} key on the Models page, or switch private routing off there.` : "Try again in a few minutes, or switch private routing off on the Models page."}`
+    const privateNote = privateOnly
+      ? `${privateHeld.length ? ` Your business data was kept off ${listed(privateHeld)}: their free terms allow training on what they are sent or human review, or do not rule it out.` : " This request holds your business data, so only a model that keeps it private may take it."} ${PRIVATE_SAFE} keep it private. ${keyless.length ? `To keep it private and still get answers, add a free ${keyless.join(" or ")} key on the Models page, or switch private routing off there.` : "Try again in a few minutes, or switch private routing off on the Models page."}`
       : "";
     const priced = (c: CatalogEntry) => !isFree(c) || Boolean(c.longPrompt && Object.values(c.longPrompt.priceUsdPerMTok).some((price) => price > 0));
     // Paid models this request may not use, so a failure can say why they were not tried (ADR-0094: never a silent
@@ -856,9 +864,10 @@ export function createRouter(opts: RouterOptions): Router {
       if (r) return r;
     }
 
+    const tooBig = forRequest(req).tooBig;
     const waiting = (hard: boolean) =>
       usable
-        .filter((c) => !offWhy(c) && !broke(c, req))
+        .filter((c) => !offWhy(c) && !broke(c, req) && !tooBig.has(key(c)))
         .map((c) => ({ c, cool: coolFor(c) }))
         .filter((x) => x.cool.hard === hard && x.cool.until > now() && Number.isFinite(x.cool.until))
         .sort((a, b) => a.cool.until - b.cool.until)[0];
@@ -880,18 +889,24 @@ export function createRouter(opts: RouterOptions): Router {
       const failedHere = attempts.filter((a) => a.outcome === "failed");
       const asked = new Set(failedHere.map((a) => `${a.provider}/${a.model}`));
       // A model refused only for size, that has learned its allowance and can take this request fitted smaller now,
-      // gets that smaller request once (it has no cooldown that the wait below would turn to).
+      // gets that smaller request (it has no cooldown that the wait below would turn to): once, or a few times for a
+      // private request below.
       const refit = (c: CatalogEntry) =>
-        failedHere.filter((a) => `${a.provider}/${a.model}` === key(c)).every((a) => a.errorKind === "TOO_LARGE") && coolFor(c).until <= now();
+        !tooBig.has(key(c)) && failedHere.filter((a) => `${a.provider}/${a.model}` === key(c)).every((a) => a.errorKind === "TOO_LARGE") && coolFor(c).until <= now();
       const resting = usable
         // A provider's own "come back at" (Retry-After, a used-up allowance) and an empty account are facts, not guesses.
         .filter((c) => !offWhy(c) && !broke(c, req) && !(hold && !isFree(c)) && (!asked.has(key(c)) || refit(c)) && !coolFor(c).hard && state(c.provider).cooldownUntil <= now() && (!skipCooldowns || coolFor(c).until <= now()))
         .sort((a, b) => coolFor(a).until - coolFor(b).until)
         .slice(0, 20);
       for (const c of resting) {
-        if (req.signal?.aborted) break;
-        const r = await attempt(c, req, attempts, quickFor(c));
-        if (r) return noteSwitch(r, c);
+        // A private request (S-02) has only a few models: one that refused it for size is sent it again, smaller each
+        // time, while it still shrinks (a small local model, E-109). Any other request has more models to turn to.
+        for (let tries = privateOnly ? 4 : 1; tries > 0 && !req.signal?.aborted; tries--) {
+          const before = attempts.length;
+          const r = await attempt(c, req, attempts, quickFor(c));
+          if (r) return noteSwitch(r, c);
+          if (attempts[before]?.errorKind !== "TOO_LARGE" || tooBig.has(key(c))) break;
+        }
       }
     }
 
@@ -906,7 +921,7 @@ export function createRouter(opts: RouterOptions): Router {
       // (a 429 without Retry-After, a hung model's pause) is waited out too: no other model can take the request, so
       // failing at once would only fail the task (E-109).
       const hard = waiting(true);
-      const soft = privateHeld.length ? waiting(false) : undefined;
+      const soft = privateOnly ? waiting(false) : undefined;
       const next = hard && soft ? (soft.cool.until < hard.cool.until ? soft : hard) : hard ?? soft;
       const waitMs = next ? Math.max(0, next.cool.until - now()) : Infinity;
       if (next) soonestMs = waitMs;
@@ -934,7 +949,11 @@ export function createRouter(opts: RouterOptions): Router {
     const budgetNote = paidHeld
       ? ` ${paidHeld === 1 ? "A paid model was" : `${paidHeld} paid models were`} not used: ${opts.dailyBudgetUsd === 0 ? "the budget is $0" : "this request is limited to free models"}, and IMPEX never falls back to a paid model without your permission.`
       : "";
-    throw new ModelError("ALL_PROVIDERS_FAILED", `All model providers failed.${back}${budgetNote}${privateNote}`, { attempts, ...(soonestMs !== undefined && Number.isFinite(soonestMs) ? { retryAfterMs: soonestMs } : {}) });
+    // The few models a private request may use can be small local ones: say plainly when length was the reason (E-109).
+    const lastFailure = new Map(attempts.filter((a) => a.outcome === "failed").map((a) => [`${a.provider}/${a.model}`, a.errorKind]));
+    const tooLong = privateOnly ? candidates.filter((c) => lastFailure.get(key(c)) === "TOO_LARGE") : [];
+    const sizeNote = tooLong.length ? ` ${listed(tooLong.map((c) => `${providerName(c.provider)} (${c.id})`))} cannot take a request this long.` : "";
+    throw new ModelError("ALL_PROVIDERS_FAILED", `All model providers failed.${back}${sizeNote}${budgetNote}${privateNote}`, { attempts, ...(soonestMs !== undefined && Number.isFinite(soonestMs) ? { retryAfterMs: soonestMs } : {}) });
   }
 
   function providerStatus() {

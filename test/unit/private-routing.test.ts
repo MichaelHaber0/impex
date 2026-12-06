@@ -416,7 +416,7 @@ const ovhModel: CatalogEntry = { ...groqModel, provider: "ovh", id: "Meta-Llama-
 const tinyLocal: CatalogEntry = { ...groqModel, provider: "ollama", id: "lfm2:350m" };
 
 /** The server's setup: Gemini (may train), OVH keyless and a tiny local model; `groq` adds a Groq key. */
-function restingSetup(scripts: Partial<Record<"gemini" | "ovh" | "ollama" | "groq", FakeStep[]>>, maxWaitMs = 180_000) {
+function restingSetup(scripts: Partial<Record<"gemini" | "ovh" | "ollama" | "groq", FakeStep[]>>, maxWaitMs = 180_000, withGemini = true) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-private-wait-"));
   const logger = createLogger({ file: path.join(dir, "log.jsonl"), level: "debug", secrets: [] });
   const ids = scripts.groq ? (["gemini", "ovh", "ollama", "groq"] as const) : (["gemini", "ovh", "ollama"] as const);
@@ -424,7 +424,7 @@ function restingSetup(scripts: Partial<Record<"gemini" | "ovh" | "ollama" | "gro
   const clock = { t: 1_000_000 };
   const slept: number[] = [];
   const router = createRouter({
-    candidates: [geminiModel, ovhModel, tinyLocal, ...(scripts.groq ? [groqModel] : [])], usage: createUsageTracker({ file: path.join(dir, "usage.jsonl"), logger }), logger,
+    candidates: [...(withGemini ? [geminiModel] : []), ovhModel, tinyLocal, ...(scripts.groq ? [groqModel] : [])], usage: createUsageTracker({ file: path.join(dir, "usage.jsonl"), logger }), logger,
     timeoutMs: 1000, dailyBudgetUsd: 0, ledger: createLedger({}), registry: createRegistry(Object.values(fakes)),
     maxRateLimitWaitMs: maxWaitMs, retry: { attempts: 0, delayMs: 0 }, now: () => clock.t,
     sleep: async (ms) => { slept.push(ms); clock.t += ms; },
@@ -446,6 +446,18 @@ test("S-02: when every private-safe model is resting, a private request waits fo
   assert.equal(ollama.calls.length, 1);
   assert.equal(slept.length, 1, "one wait, for the model that frees up first");
   assert.ok(slept[0]! > 0 && slept[0]! <= 180_000, `waited ${slept[0]} ms`);
+});
+
+test("S-02: with only private-safe models configured (no Gemini key), a private request waits for them too", async () => {
+  // Nothing was held back, so the request's own models are all it has; OpenCode review of PR #79.
+  const { router, slept, ovh } = restingSetup({
+    ovh: [{ fail: { status: 429, message: "Too Many Requests" } }, { reply: "Dana wants invoice 4411 paid." }],
+    ollama: [{ fail: { transport: "timeout" } }],
+  }, 180_000, false);
+  const r = await router.complete(withMail());
+  assert.equal(r.provider, "ovh");
+  assert.equal(ovh.calls.length, 2);
+  assert.equal(slept.length, 1);
 });
 
 test("S-02: a public request on the same setup still goes to Gemini at once; no wait", async () => {
@@ -484,4 +496,65 @@ test("S-02: with a Groq key already added, the failure does not ask for it again
     assert.doesNotMatch(e.message, /Groq or Cerebras key/);
     return true;
   });
+});
+
+// The PC (seen 2026-12-06 after deploying 7bd11ab): the only private-safe model was a small local Ollama model, which
+// refused the mail request as too long, and the task failed at once.
+const localModel: CatalogEntry = { ...groqModel, provider: "ollama", id: "qwen3.5:4b" };
+const LONG_MAIL = `From: dana@example.com | Invoice 4411 is overdue. ${"Line of the thread quoted again. ".repeat(1_200)}`;
+const withLongMail = (): ModelRequest => {
+  const r = withMail();
+  return { ...r, messages: r.messages.map((m) => (m.role === "tool" ? { ...m, text: LONG_MAIL } : m)) };
+};
+function localSetup(ollama: FakeStep[], geminiSteps: FakeStep[] = [{ reply: "should not be asked" }]) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-private-local-"));
+  const logger = createLogger({ file: path.join(dir, "log.jsonl"), level: "debug", secrets: [] });
+  const fakes = { gemini: new FakeProvider("gemini", geminiSteps), ollama: new FakeProvider("ollama", ollama) };
+  const slept: number[] = [];
+  const router = createRouter({
+    candidates: [geminiModel, localModel], usage: createUsageTracker({ file: path.join(dir, "usage.jsonl"), logger }), logger,
+    timeoutMs: 1000, dailyBudgetUsd: 0, ledger: createLedger({}), registry: createRegistry(Object.values(fakes)),
+    maxRateLimitWaitMs: 180_000, retry: { attempts: 0, delayMs: 0 }, sleep: async (ms) => { slept.push(ms); },
+  });
+  return { router, slept, ...fakes };
+}
+const tooLong = { fail: { status: 413, message: "the input length exceeds the context length" } } as const;
+
+test("S-02: a private request the local model refuses as too long is sent again at once, smaller, until it fits", async () => {
+  const { router, slept, gemini, ollama } = localSetup([tooLong, tooLong, { reply: "Dana wants invoice 4411 paid." }]);
+  const r = await router.complete(withLongMail());
+  assert.equal(r.provider, "ollama");
+  assert.equal(ollama.calls.length, 3);
+  assert.equal(gemini.calls.length, 0);
+  assert.deepEqual(slept, [], "no waiting for a size refusal");
+  const budgets = ollama.calls.map((c) => c.budgetChars ?? Infinity);
+  assert.ok(budgets[1]! < budgets[0]! && budgets[2]! < budgets[1]!, `each try is fitted smaller: ${budgets.join(", ")}`);
+});
+
+test("S-02: when the local model cannot take the request at any size, the task fails at once and says why", async () => {
+  // A short request cannot be fitted smaller: one refusal, no wait, a plain reason and the way out.
+  const short = localSetup([tooLong, tooLong, tooLong, tooLong, tooLong, tooLong]);
+  await assert.rejects(short.router.complete(withMail()), (e: unknown) => {
+    assert.ok(e instanceof ModelError);
+    assert.equal(e.kind, "ALL_PROVIDERS_FAILED");
+    assert.match(e.message, /Ollama \(qwen3\.5:4b\) cannot take a request this long/);
+    assert.match(e.message, /add a free Groq or Cerebras key on the Models page/);
+    return true;
+  });
+  assert.equal(short.ollama.calls.length, 1);
+  assert.deepEqual(short.slept, []);
+  assert.equal(short.gemini.calls.length, 0);
+  // A long one shrinks a few times, then stops: bounded, still no wait.
+  const long = localSetup(Array.from({ length: 20 }, () => tooLong));
+  await assert.rejects(long.router.complete(withLongMail()), /cannot take a request this long/);
+  assert.ok(long.ollama.calls.length > 1 && long.ollama.calls.length <= 5, `tries: ${long.ollama.calls.length}`);
+  assert.deepEqual(long.slept, []);
+});
+
+test("S-02: a public request refused for size moves on to the next model; it is not sent again and again", async () => {
+  const { router, ollama, gemini } = localSetup([{ reply: "from the local model" }], [tooLong, tooLong, tooLong]);
+  const r = await router.complete({ ...plain(), messages: [{ role: "user", text: LONG_MAIL }] });
+  assert.equal(r.provider, "ollama");
+  assert.equal(gemini.calls.length, 1);
+  assert.equal(ollama.calls.length, 1);
 });
