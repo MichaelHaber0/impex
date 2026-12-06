@@ -39,7 +39,9 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
 - PR #79 (E-109) fixes a PR #72 regression seen on the server and the PC: with only OVH's keyless endpoint and small local models
   allowed for private data, mail tasks failed at once when those rested or refused the length; such a request now waits for them
   (within `IMPEX_MAX_WAIT_MIN`), is fitted smaller for a model that refused its length, and a failure names the reason and the way
-  out (a free Groq or Cerebras key on the Models page). Not deployed.
+  out (a free Groq or Cerebras key on the Models page). Merged and deployed to both machines 2026-12-06 about 01:14Z/01:27Z: mail
+  still fails, since no private-safe free model can take a mail step there (ADR-0109, measured). PR #81 makes that failure
+  fast and plain (names each model and why); not deployed. Michael decides: private routing off, or a bigger Ollama context on the PC.
 - Executive controller (ADR-0106, PR #49 plus #51, merged): a separate checkout on the PC (`impex-executive`, Claude's work in
   `impex-executive-work`), run by the scheduled task "IMPEX Executive" and watched by "IMPEX Executive Watchdog" (every 10 minutes;
   restarts a dead, hung or silent daemon, never overrides the owner's stop or pause). Never idle: when GPT cannot direct, Claude takes
