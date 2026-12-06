@@ -22,9 +22,11 @@ Format:
   either machine. OVH keyless: one request per model a year now (`x-ratelimit-limit-year: 1`, Retry-After to 1 January);
   Groq free: 8,000 tokens a minute against a ~13,500-token step (skipped in silence); Cerebras held; server local model
   350M; PC Ollama context below IMPEX's ~51,000-character prompt (no per-request `num_ctx` on Ollama's /v1 API).
-- Changed: `src/models/router.ts`: no soft wait for a model that hung on this request; the failure names each private-safe
-  model that cannot take the step and why, leads with that, says long rests in hours; OVH note; ADR-0109 consequence.
-- Verified: `npm run check` 1921 pass, 0 fail, 8 skipped, five evaluations pass; 6 new cases fail on e8de710. Mocked only.
+- Changed: `src/models/router.ts`: no wait for a model that hung (on this request or an earlier one; a bench for hanging,
+  kept across a restart, included: OpenCode review); the failure names each private-safe model that cannot take the step
+  and why, leads with that, says long rests in hours; OVH note; ADR-0109 consequence.
+- Verified: `npm run check` 1923 pass, 0 fail, 8 skipped, five evaluations pass; 8 new cases fail on e8de710 (the 2 review
+  cases on 9569cbc). Mocked only.
 - Open: owner's choice (private routing off, or a bigger Ollama context on the PC); trimming IMPEX's prompt (S-08) would let Groq fit.
 
 ## 2026-12-06: E-109, private mail gets an answer from its private-safe model or a plain reason (Claude Code, branch claude/project-thread-39qbgv, PR #79)

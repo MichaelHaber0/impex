@@ -162,6 +162,8 @@ const freeHoldKey = (provider: string) => `${provider}#free`;
 const accountHoldKey = (provider: string) => `${provider}#account`;
 /** A model benched for failing in a row, kept across restarts. */
 const benchHoldKey = (model: string) => `${model}#bench`;
+/** What a bench hold says, so a bench for hanging is known again after a restart. */
+const benchWhy = (kind: ErrorKind) => `benched after ${kind.toLowerCase().replace(/_/g, " ")}`;
 /** A wrong key is asked again after an hour (doubling, at most a day); a refused request after ten minutes (at most six hours). */
 const disabledRestMs = (kind: ErrorKind, n: number) => (kind === "AUTH" ? Math.min(DAY_MS, 3_600_000 * 2 ** (n - 1)) : Math.min(6 * 3_600_000, 600_000 * 2 ** (n - 1)));
 /** Two different models of one provider failing server-side within this long: the provider is down, not the models. */
@@ -302,7 +304,7 @@ export function createRouter(opts: RouterOptions): Router {
       if (!cur || cur.until < until) modelCooldowns.set(k, { until, hard: true });
       // Kept across restarts (a restart is no reason to ask a model that keeps hanging again at once). A refused
       // request is not kept: it is rolled back when another model refuses it the same way.
-      if (kind !== "BAD_REQUEST") safely("ledger", () => void ledger.hold(benchHoldKey(k), `benched after ${kind.toLowerCase().replace(/_/g, " ")}`, minutes * 60_000));
+      if (kind !== "BAD_REQUEST") safely("ledger", () => void ledger.hold(benchHoldKey(k), benchWhy(kind), minutes * 60_000));
       safely("log", () => logger.warn("model_benched", { provider: e.provider, model: e.id, kind, inRow: n, minutes }));
     }
   }
@@ -938,8 +940,12 @@ export function createRouter(opts: RouterOptions): Router {
       // Only a rest that waiting can end: not a refused request (a bad or unknown one), whose pause is only a guess too.
       const lastKind = new Map(attempts.filter((a) => a.outcome === "failed").map((a) => [`${a.provider}/${a.model}`, a.errorKind]));
       const waitFixes = (c: CatalogEntry) => { const kind = lastKind.get(key(c)); return kind === undefined || WAIT_FIXES.has(kind); };
-      const hard = waiting(true);
-      const soft = privateOnly ? waiting(false, waitFixes) : undefined;
+      // Nor a model resting because it hung, on this request or an earlier one, its bench kept across a restart too: the
+      // rest says when it may be asked again, not that it will answer, and waiting it out asks it to hang once more
+      // (OpenCode review of PR #81: a bench is a hard rest, so the server's hung model was still waited for).
+      const hung = (c: CatalogEntry) => streaks.get(key(c))?.kind === "TIMEOUT" || ledger.held(benchHoldKey(key(c)))?.why === benchWhy("TIMEOUT");
+      const hard = waiting(true, (c) => !hung(c));
+      const soft = privateOnly ? waiting(false, (c) => waitFixes(c) && !hung(c)) : undefined;
       const next = hard && soft ? (soft.cool.until < hard.cool.until ? soft : hard) : hard ?? soft;
       const waitMs = next ? Math.max(0, next.cool.until - now()) : Infinity;
       if (next) soonestMs = waitMs;

@@ -416,16 +416,18 @@ const ovhModel: CatalogEntry = { ...groqModel, provider: "ovh", id: "Meta-Llama-
 const tinyLocal: CatalogEntry = { ...groqModel, provider: "ollama", id: "lfm2:350m" };
 
 /** The server's setup: Gemini (may train), OVH keyless and a tiny local model; `groq` adds a Groq key. */
-function restingSetup(scripts: Partial<Record<"gemini" | "ovh" | "ollama" | "groq", FakeStep[]>>, maxWaitMs = 180_000, withGemini = true) {
+function restingSetup(scripts: Partial<Record<"gemini" | "ovh" | "ollama" | "groq", FakeStep[]>>, maxWaitMs = 180_000, withGemini = true, prep: (ledger: ReturnType<typeof createLedger>) => void = () => {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-private-wait-"));
   const logger = createLogger({ file: path.join(dir, "log.jsonl"), level: "debug", secrets: [] });
   const ids = scripts.groq ? (["gemini", "ovh", "ollama", "groq"] as const) : (["gemini", "ovh", "ollama"] as const);
   const fakes = Object.fromEntries(ids.map((id) => [id, new FakeProvider(id, scripts[id] ?? [])])) as Record<"gemini" | "ovh" | "ollama", FakeProvider>;
   const clock = { t: 1_000_000 };
   const slept: number[] = [];
+  const ledger = createLedger({ now: () => clock.t });
+  prep(ledger);
   const router = createRouter({
     candidates: [...(withGemini ? [geminiModel] : []), ovhModel, tinyLocal, ...(scripts.groq ? [groqModel] : [])], usage: createUsageTracker({ file: path.join(dir, "usage.jsonl"), logger }), logger,
-    timeoutMs: 1000, dailyBudgetUsd: 0, ledger: createLedger({}), registry: createRegistry(Object.values(fakes)),
+    timeoutMs: 1000, dailyBudgetUsd: 0, ledger, registry: createRegistry(Object.values(fakes)),
     maxRateLimitWaitMs: maxWaitMs, retry: { attempts: 0, delayMs: 0 }, now: () => clock.t,
     sleep: async (ms) => { slept.push(ms); clock.t += ms; },
   });
@@ -622,6 +624,37 @@ test("S-02: a small local model that hung on this private request is not waited 
   });
   assert.deepEqual(slept, [], "no three-minute wait for a model that just hung");
   assert.equal(ollama.calls.length, 1);
+});
+
+test("S-02: a local model benched for hanging (kept across a restart) is not waited for when its bench is nearly over", async () => {
+  // OpenCode review of PR #81: a bench is a hard rest, so the wait for hard rests still waited out a hung model's bench
+  // and asked it again, the three-minute hang this change removes. Its bench says when it may be asked, not that it answers.
+  const gone = { fail: { status: 404, message: "model not found" } } as const;
+  const { router, slept, ollama } = restingSetup({ ovh: [gone], ollama: [{ fail: { transport: "timeout" } }] }, 180_000, true, (ledger) => {
+    ledger.hold("ollama/lfm2:350m#bench", "benched after timeout", 2 * 60_000);
+  });
+  await assert.rejects(router.complete(withMail()), (e: unknown) => {
+    assert.ok(e instanceof ModelError);
+    assert.match(e.message, /add a free Groq or Cerebras key on the Models page/);
+    assert.doesNotMatch(e.message, /free again/);
+    return true;
+  });
+  assert.deepEqual(slept, [], "no wait for the end of a hung model's bench");
+  assert.equal(ollama.calls.length, 0);
+});
+
+test("S-02: a model that hung on the last request is not waited for on the next, even with a long wait allowed", async () => {
+  // The same path in one run: hung twice in a row, the model is benched for 20 minutes (a hard rest), and an owner who
+  // set IMPEX_MAX_WAIT_MIN to 30 would wait it out on the next private step.
+  const gone = { fail: { status: 404, message: "model not found" } } as const;
+  const hang = { fail: { transport: "timeout" } } as const;
+  const { router, slept, ollama } = restingSetup({ ovh: [gone], ollama: [hang, hang, { reply: "too late to matter" }] }, 30 * 60_000);
+  await assert.rejects(router.complete(withMail()));
+  await assert.rejects(router.complete(withMail()));
+  const asked = ollama.calls.length;
+  await assert.rejects(router.complete(withMail()));
+  assert.deepEqual(slept, [], "no wait for a model resting because it hung");
+  assert.equal(ollama.calls.length, asked, "not asked again while its bench lasts");
 });
 
 test("S-02: a size refusal is said first; another model's long bench is not called a limit and is said in hours", async () => {
