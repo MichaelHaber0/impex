@@ -1632,8 +1632,10 @@ async function renderView(view) {
     const photonStatus = el("p", "", "Checking pairing status…");
     const photonForm = el("form", "list");
     const photonFields = [
-      ["projectId", "Project ID", "text"], ["ownerPhone", "Your phone in international format", "tel"],
-      ["apiKey", "Project API key", "password"], ["webhookSecret", "Webhook signing secret", "password"],
+      ["projectId", "PHOTON_PROJECT_ID", "text"],
+      ["apiKey", "PHOTON_PROJECT_API_KEY", "password"],
+      ["webhookSecret", "PHOTON_WEBHOOK_SECRET", "password"],
+      ["ownerPhone", "Your phone in international format", "tel"],
     ];
     for (const [name, label, type] of photonFields) {
       const field = el("input", "input");

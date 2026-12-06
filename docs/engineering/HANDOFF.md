@@ -18,7 +18,7 @@ Format:
 ```
 
 ## 2026-12-06: Photon Beta owner webhook (Codex, branch codex/photon-beta, PR #85)
-- Changed: Added an exact-path Caddy handler, paired-conversation binding and durable scoped SQLite receipts. Outbound remains disabled.
+- Changed: Added an exact-path Caddy handler, paired-conversation binding and durable scoped SQLite receipts. Outbound remains disabled. The owner setup form now names the three Photon credential fields explicitly.
 - Verified: Eight offline Photon cases and a local HTTP smoke test for signed intake, duplicate deliveries and foreign scope. Full check passed with 1,930 passed, 0 failed, 9 skipped and five offline evaluations.
 - Open: Production HTTPS returned 404 and SSH was refused. Oracle rollout and a live signed delivery remain pending.
 
