@@ -20,7 +20,7 @@ Format:
 ## 2026-12-06: Operator-only restart and background recovery (Codex, branch codex/owner-only-restart, PR #83)
 - Changed: Removed the built-in nightly test run and application-triggered restarts. Explicit app, tray and chat restart controls remain.
 - Changed: Recheck scheduled jobs before delivery, keep interrupted one-off jobs and their saved sessions, and carry on rate-limited goal rounds without repeating completed actions.
-- Verified: Four E-112 to E-114 regressions failed before the fix and passed after it. The shutdown fixture reopens the schedule and finishes from the saved session.
+- Verified: Four E-112 to E-114 regressions failed before the fix and passed after it. The shutdown fixture reopens the schedule and finishes from the saved session. Full check: 1,931 passed, 0 failed, 9 skipped, five offline evaluations passed.
 - Open: Owner review, deployment and reproduction of the original Windows glitch. No production changes.
 
 ## 2026-12-06: E-109 field result, mail fails closed with the real reason (Claude Code, branch claude/project-thread-39qbgv, PR #81)
