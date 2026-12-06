@@ -85,8 +85,32 @@ test("E-110: a check that failed after the passing ones keeps the code unverifie
   assert.equal(deepCodeGate([...edited, step("run_checks", "FAILED (exit code 2): tsc", { kind: "typecheck" }, false), passed]).ok, false);
   assert.equal(deepCodeGate([...edited, step("shell", "exit code 1\nerror TS2322", { command: "npx tsc --noEmit" }, false), passed]).ok, false);
   assert.deepEqual(deepCodeGate([...edited, step("shell", "exit code 1", { command: "npx tsc --noEmit" }, false), step("shell", "exit code 0", { command: "npx tsc --noEmit" }), passed]), { ok: true });
-  // Checks of another folder are their own checks.
+  // Checks of another folder are their own checks; the same folder written two ways is one.
   assert.equal(deepCodeGate([...edited, passed, step("run_checks", "FAILED (exit code 1): npm test", { path: "../site", kind: "test" }, false)]).ok, false);
+  assert.deepEqual(deepCodeGate([...edited, step("run_checks", "FAILED (exit code 1): npm test", { path: process.cwd(), kind: "test" }, false), step("run_checks", "PASSED: npm test", {})]), { ok: true });
+  // The reason names the check that still fails, so the model knows which one to run again.
+  assert.match(nightly.why!, /self_check/);
+});
+
+test("E-110 review: a narrower run never clears a failed full run; checks that never ran, lint and audit do not hold the work", () => {
+  const edited = [step("edit_code", "Edited src/a.ts", { path: "src/a.ts" })];
+  const passed = step("run_checks", "PASSED: node --test", { kind: "test" });
+  // A filter that matches nothing passes with 0 tests: it must not stand in for the full run that failed.
+  assert.equal(deepCodeGate([...edited, step("self_check", "FAILED at the tests (40 tests, 39 passed, 1 failed)", {}, false), step("self_check", "PASSED so far: typecheck and 0 tests (only the files matching \"zzz\").", { tests: "zzz" })]).ok, false);
+  assert.equal(deepCodeGate([...edited, step("run_checks", "FAILED (exit code 1): npm test", { kind: "test" }, false), step("run_checks", "PASSED: npm test -- zzz", { kind: "test", filter: "zzz" })]).ok, false);
+  // The full run passing afterwards settles both; a failed narrow run is settled by a full one.
+  assert.deepEqual(deepCodeGate([...edited, step("run_checks", "FAILED (exit code 1): npm test -- router", { kind: "test", filter: "router" }, false), passed]), { ok: true });
+  assert.deepEqual(deepCodeGate([...edited, step("self_check", "FAILED at the tests (40 tests)", {}, false), step("self_check", "PASSED so far: typecheck and 3 tests (only the files matching \"router\").", { tests: "router" }), step("self_check", "PASSED: typecheck, 40 tests, and it starts.")]), { ok: true });
+  // A check that never ran: no "lint" script, refused, declined, or a shell command that only mentions a test tool.
+  assert.deepEqual(deepCodeGate([...edited, step("run_checks", "Tool run_checks failed: package.json has no \"lint\" script", { kind: "typecheck" }, false), passed]), { ok: true });
+  assert.deepEqual(deepCodeGate([...edited, { ...step("self_check", "Denied: Michael declined", {}, false), approved: false }, passed]), { ok: true });
+  assert.deepEqual(deepCodeGate([...edited, { ...step("shell", "Denied: needs Michael", { command: "npm test" }, false), denied: true }, passed]), { ok: true });
+  assert.deepEqual(deepCodeGate([...edited, step("shell", "exit code 1", { command: "grep -rn tsc package.json" }, false), passed]), { ok: true });
+  assert.equal(deepCodeGate([...edited, step("shell", "exit code 0", { command: "cat pytest.ini" })]).ok, false); // not a check
+  assert.equal(deepCodeGate([...edited, step("shell", "exit code 1", { command: "cd web && npm test" }, false), passed]).ok, false); // a check after &&
+  // Lint and audit also fail on what was there before the change.
+  assert.deepEqual(deepCodeGate([...edited, step("run_checks", "FAILED (exit code 1): npm audit", { kind: "audit" }, false), passed]), { ok: true });
+  assert.deepEqual(deepCodeGate([...edited, step("run_checks", "FAILED (exit code 1): npm run lint", { kind: "lint" }, false), passed]), { ok: true });
 });
 
 test("deep code runs until done: no auto-continue cap, a long time limit, the same cost limit", () => {

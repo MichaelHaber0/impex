@@ -5,6 +5,7 @@
 //   Ultra code: like Claude Code's ultracode. The work is fanned out to parallel sub-agents that each cover one
 //               part or angle, every finding is checked by an adversarial verifier, and the verified findings are
 //               synthesised before IMPEX implements (src/brain/ultracode.ts).
+import path from "node:path";
 import type { StepRecord, TaskLimits } from "./agent.ts";
 
 export interface CodeModes {
@@ -45,45 +46,82 @@ const TEST_COMMAND = /\b(npm (run )?(test|t)\b|npx (tsc|vitest|jest|eslint|mocha
 function isCheck(s: StepRecord): boolean {
   if (!s.ok) return false;
   if (s.tool === "run_checks" || s.tool === "self_check") return /^PASSED/.test(s.output);
-  if (s.tool === "shell") return TEST_COMMAND.test(shellCommand(s)) && /^exit code 0\b/.test(s.output);
+  if (s.tool === "shell") return isTestCommand(shellCommand(s)) && /^exit code 0\b/.test(s.output);
   return false;
 }
 
-const shellCommand = (s: StepRecord) => (typeof s.input === "object" && s.input !== null ? String((s.input as { command?: unknown }).command ?? "") : "");
+const inputOf = (s: StepRecord) => (typeof s.input === "object" && s.input !== null ? (s.input as Record<string, unknown>) : {});
+const shellCommand = (s: StepRecord) => String(inputOf(s).command ?? "");
+
+/** A test command as a command of its own ("cd a && npm test"), not a word in another one ("grep -rn tsc package.json"). */
+function isTestCommand(command: string): boolean {
+  return command.split(/&&|\|\||[;|\n]/).some((part) => {
+    const words = part.trim();
+    const at = TEST_COMMAND.exec(words);
+    return at !== null && at.index === 0;
+  });
+}
+
+/** A folder as one key: resolved, and case-folded on Windows. */
+function folderKey(p: unknown): string {
+  const dir = path.resolve(typeof p === "string" && p ? p : ".");
+  return process.platform === "win32" ? dir.toLowerCase() : dir;
+}
+
+interface CheckRun { base: string; filter: string; label: string; passed: boolean }
 
 /**
- * Which check a step is, passed or failed: run_checks by folder and kind, self_check, or a test command run in the
- * shell. A later run of the same check replaces an earlier one (a flaky test that passes on a re-run); a different
- * check does not (a passing test run does not cancel a failing typecheck or self_check).
+ * A step that ran a check, with which check it was, or undefined: not a check, or one that never ran (refused,
+ * declined, or a run_checks/self_check that could not start, such as a project with no "lint" script). The lint and
+ * audit kinds are left out: they also fail on problems that were there before the change.
  */
-function checkKind(s: StepRecord): string | undefined {
-  const i = typeof s.input === "object" && s.input !== null ? (s.input as { path?: unknown; kind?: unknown }) : {};
-  if (s.tool === "run_checks") return `run_checks:${String(i.path ?? ".")}:${String(i.kind ?? "test")}`;
-  if (s.tool === "self_check") return "self_check";
-  if (s.tool === "shell" && TEST_COMMAND.test(shellCommand(s))) return `shell:${shellCommand(s).trim()}`;
+function checkRun(s: StepRecord): CheckRun | undefined {
+  if (s.denied || s.approved === false) return undefined;
+  const i = inputOf(s);
+  if (s.tool === "run_checks") {
+    const kind = String(i.kind ?? "test");
+    if (kind === "lint" || kind === "audit" || !/^(PASSED|FAILED)/.test(s.output)) return undefined;
+    const filter = typeof i.filter === "string" ? i.filter.trim() : "";
+    return { base: `run_checks:${folderKey(i.path)}:${kind}`, filter, label: `run_checks ${kind}${filter ? ` (only "${filter}")` : ""}`, passed: isCheck(s) };
+  }
+  if (s.tool === "self_check") {
+    if (!/^(PASSED|FAILED)/.test(s.output)) return undefined;
+    const filter = typeof i.tests === "string" ? i.tests.trim() : "";
+    return { base: "self_check", filter, label: `self_check${filter ? ` (only "${filter}")` : ""}`, passed: isCheck(s) };
+  }
+  if (s.tool === "shell") {
+    const command = shellCommand(s).trim().replace(/\s+/g, " ");
+    if (!isTestCommand(command) || !/^exit code /.test(s.output)) return undefined;
+    return { base: `shell:${folderKey(i.cwd)}:${command}`, filter: "", label: `\`${command.slice(0, 80)}\``, passed: isCheck(s) };
+  }
   return undefined;
 }
 
 export interface GateResult { ok: boolean; why?: string }
 
 /**
- * Deep code's finish check: the task may end only when every change to the code has been followed by a passing
- * test, typecheck or build, and the last check after the last change passed. A task that changed no code
- * (a question, a review) passes.
+ * The finish check for changed code (every task's evidence, and deep code's gate): every check run after the last
+ * change must have passed on its newest run. A re-run of the same check replaces an earlier one (a flaky test that
+ * passes the second time); a different check does not (passing tests do not cancel a failing typecheck or self_check).
+ * A run limited to some tests ("filter", self_check "tests") is its own check: it never clears a failed full run,
+ * while a full run replaces the limited ones before it. A task that changed no code (a question, a review) passes.
  */
 export function deepCodeGate(steps: readonly StepRecord[]): GateResult {
   let lastChange = -1;
   steps.forEach((s, i) => { if (s.ok && CHANGES_CODE.has(s.tool)) lastChange = i; });
   if (lastChange < 0) return { ok: true };
-  // The newest run of each check after the last change. Every one must have passed: on 2026-12-05 a self-improvement
-  // run ended "done" on two passing run_checks although its self_check after them failed (E-110).
-  const newest = new Map<string, StepRecord>();
+  // E-110: on 2026-12-05 a self-improvement run ended "done" on two passing run_checks although its self_check after
+  // them failed, because any passing check after the last change counted.
+  const newest = new Map<string, CheckRun>();
   for (const s of steps.slice(lastChange + 1)) {
-    const kind = checkKind(s);
-    if (kind) newest.set(kind, s);
+    const run = checkRun(s);
+    if (!run) continue;
+    if (!run.filter) for (const key of [...newest.keys()]) if (key.startsWith(`${run.base}|`)) newest.delete(key);
+    newest.set(`${run.base}|${run.filter}`, run);
   }
   if (newest.size === 0) return { ok: false, why: "nothing has run the tests or typecheck since your last change to the code" };
-  if ([...newest.values()].some((s) => !isCheck(s))) return { ok: false, why: "the last tests or typecheck after your last change failed" };
+  const failed = [...newest.values()].filter((r) => !r.passed).map((r) => r.label);
+  if (failed.length) return { ok: false, why: `the last tests or typecheck after your last change failed: ${failed.join(", ")} (run it again once it is fixed)` };
   return { ok: true };
 }
 

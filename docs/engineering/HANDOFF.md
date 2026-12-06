@@ -24,7 +24,8 @@ Format:
   chat request. Saved (`git diff`, files, `data/self-backups/current`) to `impex-backups/pc-self-edits-20261206T002901Z/`, undone the
   way `self_undo` does, then updated. The chat request ("fix the reason IMPEX skips steps") is left for a proper thread.
 - Fixed E-110 (`deepCodeGate`: the newest run of every check after the last change must pass) and E-111 (`self_check`/`ui_check`
-  run with `childEnv()`). Verified: new unit tests and reliability scenario fail on 7bd11ab and pass; `npm run check` (see PR).
+  run with `childEnv()`). A fresh Claude review found a narrower run (`filter`, self_check `tests`) could stand in for a failed full
+  run and that never-run checks held work: fixed. Verified: new tests and reliability scenario fail on 7bd11ab and pass; `npm run check`.
 - PR #79 deployed as e8de710 (server 01:14Z, PC 01:27Z): mail still fails on both (E-109 not fixed in the field).
 - Open: deploy this PR once merged; then a `self_check` on the PC should pass on unchanged code (E-111 acceptance).
 
