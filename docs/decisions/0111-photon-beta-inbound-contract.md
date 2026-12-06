@@ -1,8 +1,18 @@
 # ADR-0111: Verify Photon Beta webhooks before enabling iMessage
 
-Date 2026-12-06. Status proposed. The inbound decoder is tested offline.
+Date 2026-12-06. Status proposed. Owner pairing is implemented and tested offline.
 
-The owner authorized Codex to implement the Photon Beta integration. This branch pins the official `@photon-ai/api` TypeScript SDK at 0.10.0 and uses its Standard Webhooks verifier. The adapter validates the original body, recent signatures and the event ID before inspecting its payload. It accepts the documented direct iMessage message shape for the configured project, with a phone sender and receiving agent. It extracts text and single image, document or voice attachment references. It performs no HTTP calls. The current service has no Photon route or credentials.
+The owner authorized Codex to implement the Photon Beta integration. This branch pins the official `@photon-ai/api` TypeScript SDK at 0.10.0 and uses its Standard Webhooks verifier. The adapter validates the original body, recent signatures and the event ID before inspecting its payload. It accepts the documented direct iMessage message shape for the configured project, with a phone sender and receiving agent. It extracts text and single image, document or voice attachment references. The owner dashboard mounts the signed webhook and adds a Connectors form. The public multi-tenant service has no Photon route.
+
+## Set up owner pairing
+
+1. Create a shared iMessage assignment for your own phone in the Photon Beta project. Keep the project on Free.
+2. Add a project webhook subscribed to `message.received`. Configure your existing HTTPS reverse proxy to route exactly `POST /photon/webhook` to the owner IMPEX server. Keep the other owner routes under their existing access controls. Photon supplies the webhook signing secret.
+3. Open the owner IMPEX dashboard and unlock the vault. In **Connectors → Photon Beta iMessage**, enter your project ID, phone, project key with `platforms:read`, and signing secret. IMPEX uses only the Beta assignment-list GET, rejects an incomplete or over-limit list, and selects the exact assigned phone. It stores the configuration in the encrypted vault without returning the credentials to the browser.
+4. Tap **Connect iMessage** and send the supplied pairing phrase from the assigned phone within ten minutes. Use the manual number and phrase if Apple Messages leaves the body blank. Send only as a blue iMessage. The signed event consumes the token once. Reopen the panel to check pairing.
+5. **Disconnect** deletes the local configuration and invalidates its challenge. Manage the remote assignment in Photon. The connector does not create, release, or purchase provider resources.
+
+The connector acknowledges verified pairing messages. Other IMPEX commands and replies remain paused. This prevents work from running through a channel that cannot return its approvals or results under the current billing policy.
 
 ## What blocks activation
 
@@ -19,4 +29,4 @@ The owner authorized Codex to implement the Photon Beta integration. This branch
 
 ## Verification
 
-`node --import ./test/temp-sandbox.ts --test test/unit/photon-webhook.test.ts` passed four offline cases covering signatures, replay-window rejection, routing fields and media references. Persistent deduplication, onboarding, live delivery, receipt state and tenant execution remain open. No Photon project, Apple device or credentials were used.
+`node --import ./test/temp-sandbox.ts --test test/unit/photon-webhook.test.ts` passed four offline cases covering signatures, replay-window rejection, routing fields and media references. Three further offline cases cover owner pairing and replay, assignment caps, and vault and expiry handling. Full messaging, durable processing of chat events, live device verification, and public tenant onboarding remain open. No Photon project, Apple device or credentials were used.

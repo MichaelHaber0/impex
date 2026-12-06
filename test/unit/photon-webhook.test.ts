@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHmac, randomBytes } from "node:crypto";
 import { test } from "node:test";
-import { photonWebhook } from "../../src/public/photon-webhook.ts";
+import { photonWebhook } from "../../src/photon/webhook.ts";
 
 const projectId = "pho_prj_fixture";
 const platform = "imessage";
