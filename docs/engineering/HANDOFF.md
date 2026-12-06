@@ -18,7 +18,7 @@ Format:
 ```
 
 ## 2026-12-06: Public landing page (Codex, branch codex/public-landing-page, PR #84)
-- Changed: Light paper-and-pencil landing page with the IMPEX mascot and “Hand it over” enrollment link.
+- Changed: Light paper-and-pencil landing page introducing IMPEX as free, with the IMPEX mascot and “Hand it over” enrollment link.
 - Verified: Chromium at 1440 and 390 pixels, signup navigation and mocked verification email. `npm run check` passed with 1,922 passes, 0 failures, 9 skips and five offline evaluations.
 - Open: Draft review and deployment. Live enrollment was not tested.
 
