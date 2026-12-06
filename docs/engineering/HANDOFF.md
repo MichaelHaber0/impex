@@ -19,7 +19,7 @@ Format:
 
 ## 2026-12-06: Photon Beta owner setup and pairing (Codex, branch codex/photon-beta, PR #85)
 - Changed: Owner Connectors setup, vault storage, read-only assignment verification and a one-use signed webhook pairing flow.
-- Verified: Seven offline Photon cases and a local smoke check for authenticated setup, vault state and webhook guards.
+- Verified: Seven offline Photon cases and a local smoke check for authenticated setup, vault state and webhook guards. Full check passed with 1,929 passed, 0 failed, 9 skipped and five offline evaluations.
 - Open: Live Photon and Apple testing. Messaging remains gated on a verifiable zero-cost transport. See ADR-0111.
 
 ## 2026-12-06: E-109 field result, mail fails closed with the real reason (Claude Code, branch claude/project-thread-39qbgv, PR #81)
