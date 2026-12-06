@@ -690,8 +690,10 @@ export function createRouter(opts: RouterOptions): Router {
       privateHeld = [...new Set(candidates.filter((c) => !keepsDataPrivate(c.provider, c.id)).map((c) => providerName(c.provider)))];
       candidates = candidates.filter((c) => keepsDataPrivate(c.provider, c.id));
     }
+    // The way out, in plain words: a free key that keeps the data private and is not added yet, or else only waiting.
+    const keyless = (["groq", "cerebras"] as const).filter((p) => !opts.registry.has(p)).map(providerName);
     const privateNote = privateHeld.length
-      ? ` Your business data was kept off ${listed(privateHeld)}: their free terms allow training on what they are sent or human review, or do not rule it out. ${PRIVATE_SAFE} keep it private; the Models page can switch this off.`
+      ? ` Your business data was kept off ${listed(privateHeld)}: their free terms allow training on what they are sent or human review, or do not rule it out. ${PRIVATE_SAFE} keep it private. ${keyless.length ? `To keep it private and still get answers, add a free ${keyless.join(" or ")} key on the Models page, or switch private routing off there.` : "Try again in a few minutes, or switch private routing off on the Models page."}`
       : "";
     const priced = (c: CatalogEntry) => !isFree(c) || Boolean(c.longPrompt && Object.values(c.longPrompt.priceUsdPerMTok).some((price) => price > 0));
     // Paid models this request may not use, so a failure can say why they were not tried (ADR-0094: never a silent
@@ -899,7 +901,13 @@ export function createRouter(opts: RouterOptions): Router {
     const waitBudget = Math.min(maxWait, req.maxRateLimitWaitMs ?? maxWait);
     let soonestMs: number | undefined;
     for (let waited = 0; ; ) {
-      const next = waiting(true);
+      // A request with private business data (S-02) may go to only a few models, and on a server those are often a
+      // keyless endpoint at a few requests a minute and a small local model. When all of them rest, a guessed rest
+      // (a 429 without Retry-After, a hung model's pause) is waited out too: no other model can take the request, so
+      // failing at once would only fail the task (E-109).
+      const hard = waiting(true);
+      const soft = privateHeld.length ? waiting(false) : undefined;
+      const next = hard && soft ? (soft.cool.until < hard.cool.until ? soft : hard) : hard ?? soft;
       const waitMs = next ? Math.max(0, next.cool.until - now()) : Infinity;
       if (next) soonestMs = waitMs;
       if (!next || waited + waitMs > waitBudget) break;

@@ -409,3 +409,79 @@ test("S-02: the skill and lesson reviews of a task that held private data are wr
   await proposeSkill({ router: plainRun.router }, { ...record, private: undefined } as TaskRecord, []);
   assert.equal(plainRun.gemini.calls.length, 1);
 });
+
+// ---- when the private-safe models are all resting (the server, 2026-12-06) -------------------------------------------
+
+const ovhModel: CatalogEntry = { ...groqModel, provider: "ovh", id: "Meta-Llama-3_3-70B-Instruct" };
+const tinyLocal: CatalogEntry = { ...groqModel, provider: "ollama", id: "lfm2:350m" };
+
+/** The server's setup: Gemini (may train), OVH keyless and a tiny local model; `groq` adds a Groq key. */
+function restingSetup(scripts: Partial<Record<"gemini" | "ovh" | "ollama" | "groq", FakeStep[]>>, maxWaitMs = 180_000) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-private-wait-"));
+  const logger = createLogger({ file: path.join(dir, "log.jsonl"), level: "debug", secrets: [] });
+  const ids = scripts.groq ? (["gemini", "ovh", "ollama", "groq"] as const) : (["gemini", "ovh", "ollama"] as const);
+  const fakes = Object.fromEntries(ids.map((id) => [id, new FakeProvider(id, scripts[id] ?? [])])) as Record<"gemini" | "ovh" | "ollama", FakeProvider>;
+  const clock = { t: 1_000_000 };
+  const slept: number[] = [];
+  const router = createRouter({
+    candidates: [geminiModel, ovhModel, tinyLocal, ...(scripts.groq ? [groqModel] : [])], usage: createUsageTracker({ file: path.join(dir, "usage.jsonl"), logger }), logger,
+    timeoutMs: 1000, dailyBudgetUsd: 0, ledger: createLedger({}), registry: createRegistry(Object.values(fakes)),
+    maxRateLimitWaitMs: maxWaitMs, retry: { attempts: 0, delayMs: 0 }, now: () => clock.t,
+    sleep: async (ms) => { slept.push(ms); clock.t += ms; },
+  });
+  return { router, slept, ...fakes };
+}
+
+test("S-02: when every private-safe model is resting, a private request waits for the first one to free up", async () => {
+  // Seen on the server: OVH's keyless model said 429 with no Retry-After and the tiny local model timed out. Nothing else
+  // may have the mail, so the request waits for OVH (within IMPEX_MAX_WAIT_MIN) instead of failing the task.
+  const { router, slept, gemini, ovh, ollama } = restingSetup({
+    ovh: [{ fail: { status: 429, message: "Too Many Requests" } }, { reply: "Dana wants invoice 4411 paid." }],
+    ollama: [{ fail: { transport: "timeout" } }],
+  });
+  const r = await router.complete(withMail());
+  assert.equal(r.provider, "ovh");
+  assert.match(r.text, /4411/);
+  assert.equal(gemini.calls.length, 0);
+  assert.equal(ollama.calls.length, 1);
+  assert.equal(slept.length, 1, "one wait, for the model that frees up first");
+  assert.ok(slept[0]! > 0 && slept[0]! <= 180_000, `waited ${slept[0]} ms`);
+});
+
+test("S-02: a public request on the same setup still goes to Gemini at once; no wait", async () => {
+  const { router, slept, gemini } = restingSetup({ gemini: [{ reply: "Paris." }] });
+  assert.equal((await router.complete(plain())).provider, "gemini");
+  assert.equal(gemini.calls.length, 1);
+  assert.deepEqual(slept, []);
+});
+
+test("S-02: when no private-safe model frees up within the wait, the failure says so plainly and names the way out", async () => {
+  const { router, gemini, slept } = restingSetup({
+    ovh: [{ fail: { status: 429, message: "Too Many Requests" } }],
+    ollama: [{ fail: { transport: "timeout" } }],
+  }, 0);
+  await assert.rejects(router.complete(withMail()), (e: unknown) => {
+    assert.ok(e instanceof ModelError);
+    assert.equal(e.kind, "ALL_PROVIDERS_FAILED");
+    assert.match(e.message, /kept off Gemini/);
+    assert.match(e.message, /add a free Groq or Cerebras key on the Models page/, "the way out that keeps the data private");
+    assert.match(e.message, /switch private routing off/);
+    return true;
+  });
+  assert.equal(gemini.calls.length, 0);
+  assert.deepEqual(slept, [], "no wait beyond the allowance (0 here)");
+});
+
+test("S-02: with a Groq key already added, the failure does not ask for it again", async () => {
+  const { router } = restingSetup({
+    ovh: [{ fail: { status: 429, message: "Too Many Requests" } }],
+    ollama: [{ fail: { transport: "timeout" } }],
+    groq: [{ fail: { status: 429, message: "Too Many Requests" } }],
+  }, 0);
+  await assert.rejects(router.complete(withMail()), (e: unknown) => {
+    assert.ok(e instanceof ModelError);
+    assert.match(e.message, /add a free Cerebras key/);
+    assert.doesNotMatch(e.message, /Groq or Cerebras key/);
+    return true;
+  });
+});
