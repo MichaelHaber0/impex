@@ -537,7 +537,7 @@ test("S-02: when the local model cannot take the request at any size, the task f
   await assert.rejects(short.router.complete(withMail()), (e: unknown) => {
     assert.ok(e instanceof ModelError);
     assert.equal(e.kind, "ALL_PROVIDERS_FAILED");
-    assert.match(e.message, /Ollama \(qwen3\.5:4b\) cannot take a request this long/);
+    assert.match(e.message, /Ollama \(qwen3\.5:4b\) refused this request as too long/);
     assert.match(e.message, /add a free Groq or Cerebras key on the Models page/);
     return true;
   });
@@ -546,7 +546,7 @@ test("S-02: when the local model cannot take the request at any size, the task f
   assert.equal(short.gemini.calls.length, 0);
   // A long one shrinks a few times, then stops: bounded, still no wait.
   const long = localSetup(Array.from({ length: 20 }, () => tooLong));
-  await assert.rejects(long.router.complete(withLongMail()), /cannot take a request this long/);
+  await assert.rejects(long.router.complete(withLongMail()), /refused this request as too long/);
   assert.ok(long.ollama.calls.length > 1 && long.ollama.calls.length <= 5, `tries: ${long.ollama.calls.length}`);
   assert.deepEqual(long.slept, []);
 });
@@ -572,7 +572,7 @@ test("S-02: a model sent the same size twice (the provider cannot cut it shorter
   // guess of the smallest fit; the same size refused twice ends it, with the plain reason.
   const same = { fail: { status: 413, message: "the input length exceeds the context length", sentChars: 8_510 } } as const;
   const { router, ollama, slept } = localSetup(Array.from({ length: 6 }, () => same));
-  await assert.rejects(router.complete(withLongMail()), /Ollama \(qwen3\.5:4b\) cannot take a request this long/);
+  await assert.rejects(router.complete(withLongMail()), /Ollama \(qwen3\.5:4b\) refused this request as too long/);
   assert.equal(ollama.calls.length, 2);
   assert.deepEqual(slept, []);
 });
@@ -585,4 +585,26 @@ test("S-02: a private request refused as a bad request is not waited for and sen
   await assert.rejects(router.complete(withMail()));
   assert.deepEqual(slept, []);
   assert.equal(ovh.calls.length, 1);
+});
+
+test("S-02: with free Groq and Cerebras keys both added, the failure says to try again instead of asking for a key", async () => {
+  // OpenCode review of PR #79: the other branch of the way out.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-private-keys-"));
+  const logger = createLogger({ file: path.join(dir, "log.jsonl"), level: "debug", secrets: [] });
+  const busy = { fail: { status: 429, message: "Too Many Requests" } } as const;
+  const cerebrasModel: CatalogEntry = { ...groqModel, provider: "cerebras", id: "gpt-oss-120b" };
+  const fakes = [new FakeProvider("gemini", [{ reply: "should not be asked" }]), new FakeProvider("groq", [busy]), new FakeProvider("cerebras", [busy])];
+  const router = createRouter({
+    candidates: [geminiModel, groqModel, cerebrasModel], usage: createUsageTracker({ file: path.join(dir, "usage.jsonl"), logger }), logger,
+    timeoutMs: 1000, dailyBudgetUsd: 0, ledger: createLedger({}), registry: createRegistry(fakes),
+    maxRateLimitWaitMs: 0, retry: { attempts: 0, delayMs: 0 }, sleep: async () => {},
+  });
+  await assert.rejects(router.complete(withMail()), (e: unknown) => {
+    assert.ok(e instanceof ModelError);
+    assert.match(e.message, /kept off Gemini/);
+    assert.match(e.message, /Try again in a few minutes, or switch private routing off on the Models page/);
+    assert.doesNotMatch(e.message, /add a free/);
+    return true;
+  });
+  assert.equal(fakes[0]!.calls.length, 0);
 });

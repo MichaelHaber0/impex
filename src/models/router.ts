@@ -964,7 +964,8 @@ export function createRouter(opts: RouterOptions): Router {
     // The few models a private request may use can be small local ones: say plainly when length was the reason (E-109).
     const lastFailure = new Map(attempts.filter((a) => a.outcome === "failed").map((a) => [`${a.provider}/${a.model}`, a.errorKind]));
     const tooLong = privateOnly ? candidates.filter((c) => lastFailure.get(key(c)) === "TOO_LARGE") : [];
-    const sizeNote = tooLong.length ? ` ${listed(tooLong.map((c) => `${providerName(c.provider)} (${c.id})`))} cannot take a request this long.` : "";
+    // Said as what happened: a model still shrinking when the tries ran out was not shown unable to take it.
+    const sizeNote = tooLong.length ? ` ${listed(tooLong.map((c) => `${providerName(c.provider)} (${c.id})`))} refused this request as too long.` : "";
     throw new ModelError("ALL_PROVIDERS_FAILED", `All model providers failed.${back}${sizeNote}${budgetNote}${privateNote}`, { attempts, ...(soonestMs !== undefined && Number.isFinite(soonestMs) ? { retryAfterMs: soonestMs } : {}) });
   }
 

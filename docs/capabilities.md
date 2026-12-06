@@ -48,7 +48,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   a request that carries it goes only to no-training providers (Groq, Cerebras, OVHcloud, a local Ollama) unless Michael
   sets `privateRouting` off on the Models page. When all of those rest (a keyless endpoint's 429, a hung local model),
   such a request waits for the first to free up within `IMPEX_MAX_WAIT_MIN`; one refused as too long is sent again at
-  once, fitted smaller; a failure names the model that could not take the length and the way out: a free Groq or
+  once, fitted smaller; a failure names the model that refused it as too long and the way out: a free Groq or
   Cerebras key on the Models page (E-109). Mocked only.
 
 ## Agent loop, planning and evidence

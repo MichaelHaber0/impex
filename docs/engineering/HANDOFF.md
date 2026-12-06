@@ -25,7 +25,7 @@ Format:
 - Why: server (OVH keyless 429 + `lfm2:350m` timeout) and PC (Ollama `qwen3.5:4b` too long) failed every mail task at once
   after `email_search` (reported by the S-01 deploy thread). OpenCode: gate on "private", not on "a provider was held back".
   A fresh Claude review (Codex at its limit, OpenCode failed on the second push): 2 P2s fixed, with tests.
-- Verified: `npm run check` 1917 pass, 0 fail, 8 skipped, five evaluations pass; `private-routing.test.ts` 33/33. Mocked only.
+- Verified: `npm run check` 1917 pass, 0 fail, 8 skipped, five evaluations pass; `private-routing.test.ts` 34/34. Mocked only.
 - Open: not deployed. A 4B local model probably cannot take IMPEX's prompt at any size; a free Groq key is the lasting fix (owner).
 
 ## 2026-12-05: S-02 private business data stays off providers that may train on it (Claude Code, branch claude/project-thread-39qbgv, PR #72)
