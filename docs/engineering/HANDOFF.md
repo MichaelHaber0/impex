@@ -18,9 +18,8 @@ Format:
 ```
 
 ## 2026-12-06: Public landing page (Codex, branch codex/public-landing-page, PR #84)
-- Changed: Public welcome page with an interactive sample workflow and a “Start the engine” link to the existing signup form.
-- Verified: `npm run check` passed with 1,922 unit tests, 0 failures and 9 skips. Five offline evaluations passed.
-- Verified: Local Chromium at 1440 and 390 pixels opened the demo, switched scenarios, and submitted signup to a mocked email provider.
+- Changed: Light paper-and-pencil landing page with the IMPEX mascot and “Hand it over” enrollment link.
+- Verified: Chromium at 1440 and 390 pixels, signup navigation and mocked verification email. `npm run check` passed with 1,922 passes, 0 failures, 9 skips and five offline evaluations.
 - Open: Draft review and deployment. Live enrollment was not tested.
 
 ## 2026-12-06: E-109 field result, mail fails closed with the real reason (Claude Code, branch claude/project-thread-39qbgv, PR #81)
