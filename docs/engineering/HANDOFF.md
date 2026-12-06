@@ -17,6 +17,16 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-06: Deployed main 7bd11ab to PC and server; IMPEX's self-edit "done" with failing checks (Claude Code, branch claude/project-thread-a9biqo, PR #80)
+- Deployed on the owner's word: server about 00:05Z (backup `pre-main7bd11ab-20261206T000353Z`), PC about 00:30Z. No `IMPEX_SALES*`
+  on. Start-up, health, warnings, `ask_chatgpt` absent, a plain question pass on both; mail fails on both (S-02 strict, PR #79).
+- The PC fast-forward was blocked by uncommitted edits that IMPEX made itself (`edit_code`): the nightly self-improvement job and a
+  chat request. Saved (`git diff`, files, `data/self-backups/current`) to `impex-backups/pc-self-edits-20261206T002901Z/`, undone the
+  way `self_undo` does, then updated. The chat request ("fix the reason IMPEX skips steps") is left for a proper thread.
+- Fixed E-110 (`deepCodeGate`: the newest run of every check after the last change must pass) and E-111 (`self_check`/`ui_check`
+  run with `childEnv()`). Verified: new unit tests and reliability scenario fail on 7bd11ab and pass; `npm run check` (see PR).
+- Open: deploy PR #79 and this PR once merged; then a `self_check` on the PC should pass on unchanged code (E-111 acceptance).
+
 ## 2026-12-05: S-02 private business data stays off providers that may train on it (Claude Code, branch claude/project-thread-39qbgv, PR #72)
 - Terms read on each provider's own page 2026-12-04 (`PROVIDER_TERMS`, ADR-0109): Gemini's unpaid tier trains and is
   human-reviewed; Mistral, OpenRouter, LLM7 may train; Groq, Cerebras, OVHcloud, local Ollama do not; Kilo, Pollinations,
@@ -175,16 +185,3 @@ Format:
 - Open: E-85 fix (outside S-05's files); S-04 marks the `IMPEX_SALES*` rows retired and takes them off the test's list.
 - Windows CI: this branch carried its own fix for the stale Windows-only `coding.test.ts` test; PR #68 fixed the same test on
   `main` first, so the merge keeps `main`'s version.
-
-## 2026-12-04: S-06, IMPEX fixes its own setup chores (Claude Code, branch claude/project-thread-f97uqu, PR #68)
-- Changed: `src/setup/chores.ts`, `data-folder.ts`, `credentials.ts` (new), `src/config/env-file.ts` (checked .env rewrites), `src/cli/doctor.ts`
-  (`--fix[=id] [--apply]`), status page Housekeeping + `POST /v1/status/fix`, start-up hook in `src/cli/app.ts`, code tools refuse a moved data folder.
-- Verified: `npm run check` 1776 tests, 1768 pass, 0 fail, 8 skipped, five evaluations pass; new tests on temp folders only; doctor `--fix --apply`
-  end to end on a temp copy of the repo (found and fixed an ordering bug: credentials are now cleaned before a move); status page button in headless Chromium.
-- Not verified: a real restart with a pending move through the relaunch helper; the owner's real files (untouched).
-- Windows workflow: red on main too (one test, `coding.test.ts` "self-edit loads both groups", Windows-only). The test's scripted model
-  never ran the checks, so the code gate (ADR-0094) sent it back, and since E-60 the exhausted script falls to Gemini. Fixed in the
-  test: it runs `run_checks` before answering, Gemini answers the reflection, and it asserts the task itself stayed on Groq
-  (reproduced and verified on Linux with the skip lifted, 3 runs).
-- Open: owner presses the buttons on the PC (or `npm run doctor -- --fix --apply` with IMPEX closed), runs `--fix=old-credentials --apply` on the
-  server, rotates the password (E-10). New findings E-87 (logger can write invalid JSON lines), E-88 (`npm run agent` guard ignores `.env` data dir).

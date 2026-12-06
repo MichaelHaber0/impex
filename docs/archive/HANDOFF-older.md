@@ -3,6 +3,19 @@
 Entries moved out of `docs/engineering/HANDOFF.md`, which keeps the newest 15. Newest first; history, not current state
 (some name files at the paths they had then).
 
+## 2026-12-04: S-06, IMPEX fixes its own setup chores (Claude Code, branch claude/project-thread-f97uqu, PR #68)
+- Changed: `src/setup/chores.ts`, `data-folder.ts`, `credentials.ts` (new), `src/config/env-file.ts` (checked .env rewrites), `src/cli/doctor.ts`
+  (`--fix[=id] [--apply]`), status page Housekeeping + `POST /v1/status/fix`, start-up hook in `src/cli/app.ts`, code tools refuse a moved data folder.
+- Verified: `npm run check` 1776 tests, 1768 pass, 0 fail, 8 skipped, five evaluations pass; new tests on temp folders only; doctor `--fix --apply`
+  end to end on a temp copy of the repo (found and fixed an ordering bug: credentials are now cleaned before a move); status page button in headless Chromium.
+- Not verified: a real restart with a pending move through the relaunch helper; the owner's real files (untouched).
+- Windows workflow: red on main too (one test, `coding.test.ts` "self-edit loads both groups", Windows-only). The test's scripted model
+  never ran the checks, so the code gate (ADR-0094) sent it back, and since E-60 the exhausted script falls to Gemini. Fixed in the
+  test: it runs `run_checks` before answering, Gemini answers the reflection, and it asserts the task itself stayed on Groq
+  (reproduced and verified on Linux with the skip lifted, 3 runs).
+- Open: owner presses the buttons on the PC (or `npm run doctor -- --fix --apply` with IMPEX closed), runs `--fix=old-credentials --apply` on the
+  server, rotates the password (E-10). New findings E-87 (logger can write invalid JSON lines), E-88 (`npm run agent` guard ignores `.env` data dir).
+
 ## 2026-12-04: S-07 docs and repository diet (Claude Code, branch claude/project-thread-b09zws, PR #63)
 - Changed: `CLAUDE.md` Status paragraph (17 KB) moved to `docs/capabilities.md`, one section per area (edit that, not
   `CLAUDE.md`); `CLAUDE.md` 29,474 to under 12,000 bytes, the directive unchanged but step 9's pointer. Dated reports and

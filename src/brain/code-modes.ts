@@ -45,11 +45,23 @@ const TEST_COMMAND = /\b(npm (run )?(test|t)\b|npx (tsc|vitest|jest|eslint|mocha
 function isCheck(s: StepRecord): boolean {
   if (!s.ok) return false;
   if (s.tool === "run_checks" || s.tool === "self_check") return /^PASSED/.test(s.output);
-  if (s.tool === "shell") {
-    const cmd = typeof s.input === "object" && s.input !== null ? String((s.input as { command?: unknown }).command ?? "") : "";
-    return TEST_COMMAND.test(cmd) && /^exit code 0\b/.test(s.output);
-  }
+  if (s.tool === "shell") return TEST_COMMAND.test(shellCommand(s)) && /^exit code 0\b/.test(s.output);
   return false;
+}
+
+const shellCommand = (s: StepRecord) => (typeof s.input === "object" && s.input !== null ? String((s.input as { command?: unknown }).command ?? "") : "");
+
+/**
+ * Which check a step is, passed or failed: run_checks by folder and kind, self_check, or a test command run in the
+ * shell. A later run of the same check replaces an earlier one (a flaky test that passes on a re-run); a different
+ * check does not (a passing test run does not cancel a failing typecheck or self_check).
+ */
+function checkKind(s: StepRecord): string | undefined {
+  const i = typeof s.input === "object" && s.input !== null ? (s.input as { path?: unknown; kind?: unknown }) : {};
+  if (s.tool === "run_checks") return `run_checks:${String(i.path ?? ".")}:${String(i.kind ?? "test")}`;
+  if (s.tool === "self_check") return "self_check";
+  if (s.tool === "shell" && TEST_COMMAND.test(shellCommand(s))) return `shell:${shellCommand(s).trim()}`;
+  return undefined;
 }
 
 export interface GateResult { ok: boolean; why?: string }
@@ -63,11 +75,15 @@ export function deepCodeGate(steps: readonly StepRecord[]): GateResult {
   let lastChange = -1;
   steps.forEach((s, i) => { if (s.ok && CHANGES_CODE.has(s.tool)) lastChange = i; });
   if (lastChange < 0) return { ok: true };
-  const after = steps.slice(lastChange + 1);
-  if (!after.some(isCheck)) {
-    const failed = after.some((s) => ((s.tool === "run_checks" || s.tool === "self_check") && !/^PASSED/.test(s.output)) || (s.tool === "shell" && TEST_COMMAND.test(JSON.stringify(s.input ?? "")) && !/^exit code 0\b/.test(s.output)));
-    return { ok: false, why: failed ? "the last tests or typecheck after your last change failed" : "nothing has run the tests or typecheck since your last change to the code" };
+  // The newest run of each check after the last change. Every one must have passed: on 2026-12-05 a self-improvement
+  // run ended "done" on two passing run_checks although its self_check after them failed (E-110).
+  const newest = new Map<string, StepRecord>();
+  for (const s of steps.slice(lastChange + 1)) {
+    const kind = checkKind(s);
+    if (kind) newest.set(kind, s);
   }
+  if (newest.size === 0) return { ok: false, why: "nothing has run the tests or typecheck since your last change to the code" };
+  if ([...newest.values()].some((s) => !isCheck(s))) return { ok: false, why: "the last tests or typecheck after your last change failed" };
   return { ok: true };
 }
 

@@ -70,6 +70,25 @@ test("deep code may only finish after its last code change was followed by passi
   assert.deepEqual(deepCodeGate([...edited, step("run_checks", "PASSED: npm test"), step("edit_code", "no match", {}, false)]), { ok: true });
 });
 
+test("E-110: a check that failed after the passing ones keeps the code unverified; a re-run of the same check settles it", () => {
+  const edited = [step("edit_code", "Edited src/brain/intent.ts", { path: "src/brain/intent.ts" })];
+  const passed = step("run_checks", "PASSED: node --test", { kind: "test" });
+  const selfFailed = step("self_check", "FAILED at the tests (1841 tests, 1823 passed, 11 failed)", {}, false);
+  // The 2026-12-05 nightly self-improvement run: two passing run_checks, then a failing self_check, recorded "done".
+  const nightly = deepCodeGate([...edited, passed, passed, step("code_search", "x"), selfFailed]);
+  assert.equal(nightly.ok, false);
+  assert.match(nightly.why!, /failed/);
+  // The same check run again and passing settles it (a flaky test).
+  assert.deepEqual(deepCodeGate([...edited, selfFailed, step("self_check", "PASSED: typecheck, 1841 tests, and it starts.")]), { ok: true });
+  assert.deepEqual(deepCodeGate([...edited, step("run_checks", "FAILED (exit code 1): npm test", { kind: "test" }, false), passed]), { ok: true });
+  // A different check does not: passing tests do not cancel a failing typecheck.
+  assert.equal(deepCodeGate([...edited, step("run_checks", "FAILED (exit code 2): tsc", { kind: "typecheck" }, false), passed]).ok, false);
+  assert.equal(deepCodeGate([...edited, step("shell", "exit code 1\nerror TS2322", { command: "npx tsc --noEmit" }, false), passed]).ok, false);
+  assert.deepEqual(deepCodeGate([...edited, step("shell", "exit code 1", { command: "npx tsc --noEmit" }, false), step("shell", "exit code 0", { command: "npx tsc --noEmit" }), passed]), { ok: true });
+  // Checks of another folder are their own checks.
+  assert.equal(deepCodeGate([...edited, passed, step("run_checks", "FAILED (exit code 1): npm test", { path: "../site", kind: "test" }, false)]).ok, false);
+});
+
 test("deep code runs until done: no auto-continue cap, a long time limit, the same cost limit", () => {
   const l = deepLimits({ maxSteps: 20, maxTimeMs: 600_000, maxCostUsd: 0.5, autoContinueMax: 25 });
   assert.equal(l.autoContinueMax, Number.MAX_SAFE_INTEGER);
