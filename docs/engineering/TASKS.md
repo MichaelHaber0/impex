@@ -9,6 +9,7 @@ Assignment is by `AGENTS.md` roles (owner's directive of 2026-12-03): Claude Cod
 ## Doing and in review
 | Task | Owner | Status | Evidence / next |
 |-|-|-|-|
+| Remove IMPEX-initiated restarts while keeping explicit owner controls | Codex | doing | Owner requested the application fix. Branch `codex/owner-only-restart` |
 | Executive controller: GPT directs, Claude builds, Codex audits (ADR-0106) | Claude | done (code), deployed | PRs #49 and #51 merged and deployed 2026-12-04 (main 3721275); backlog `docs/exec/queue.json` (seed) and `data/executive/queue.json` (live) |
 | Executive: use the whole ChatGPT window, plan with Fable 5.2 | Claude | done (merged, not deployed) | PR #52 |
 | Fenced egress proxy and Chrome without keys (E-01, E-02) | Claude | done (code) | PR #20 merged; owner deploys the server units |
