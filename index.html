@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IMPEX — You dream. IMPEX builds.</title>
+<meta name="description" content="IMPEX is an autonomous AI agent: it takes an objective, plans the steps, carries them out, checks the results and learns from them.">
+<meta name="theme-color" content="#000000">
+<meta property="og:title" content="IMPEX">
+<meta property="og:description" content="You dream. IMPEX builds.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="logo.png">
+<link rel="icon" type="image/png" href="favicon.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<style>
+  :root { --fg: #f5f5f7; --muted: #8a8a92; --faint: #3a3a40; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    background: #000;
+    color: var(--fg);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    display: flex; flex-direction: column; min-height: 100vh;
+  }
+  main {
+    flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; padding: 64px 24px 32px;
+  }
+  .logo {
+    width: min(220px, 52vw); height: auto; display: block;
+    filter: drop-shadow(0 0 48px rgba(200, 200, 255, .18));
+    animation: float 7s ease-in-out infinite, fade 1.2s ease-out both;
+  }
+  h1 {
+    margin-top: 40px; font-size: clamp(40px, 9vw, 76px); font-weight: 600;
+    letter-spacing: .28em; padding-left: .28em; line-height: 1;
+    animation: fade 1.2s .15s ease-out both;
+  }
+  .expand {
+    margin-top: 16px; font-size: 12px; letter-spacing: .32em; text-transform: uppercase; color: var(--muted);
+    animation: fade 1.2s .3s ease-out both;
+  }
+  .motto {
+    margin-top: 48px; font-size: clamp(22px, 4.2vw, 32px); font-weight: 500; letter-spacing: -.01em;
+    animation: fade 1.2s .45s ease-out both;
+  }
+  .lede {
+    margin-top: 16px; max-width: 520px; font-size: 17px; line-height: 1.6; color: var(--muted);
+    animation: fade 1.2s .6s ease-out both;
+  }
+  .cycle {
+    margin-top: 56px; list-style: none; display: flex; flex-wrap: wrap; justify-content: center; gap: 10px 0;
+    font-size: 12px; letter-spacing: .22em; text-transform: uppercase; color: var(--muted);
+    animation: fade 1.2s .75s ease-out both;
+  }
+  .cycle li { display: flex; align-items: center; }
+  .cycle li + li::before { content: ""; width: 18px; height: 1px; background: var(--faint); margin: 0 12px; }
+  footer { padding: 32px 24px; text-align: center; font-size: 12px; color: var(--faint); letter-spacing: .08em; }
+  @keyframes float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-10px); } }
+  @keyframes fade { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+  @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+</style>
+</head>
+<body>
+<main>
+  <picture>
+    <source srcset="logo.webp" type="image/webp">
+    <img class="logo" src="logo.png" width="640" height="640" alt="IMPEX logo">
+  </picture>
+  <h1>IMPEX</h1>
+  <p class="expand">Intelligent Model for Process Execution</p>
+  <p class="motto">You dream. IMPEX builds.</p>
+  <p class="lede">An autonomous AI agent that takes an objective, plans the steps, carries them out, checks the results and learns from them.</p>
+  <ol class="cycle" aria-label="How IMPEX works">
+    <li>Receive</li><li>Understand</li><li>Plan</li><li>Execute</li><li>Verify</li><li>Learn</li>
+  </ol>
+</main>
+<footer>© 2026 Michael Haber</footer>
+</body>
+</html>
