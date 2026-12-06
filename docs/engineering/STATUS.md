@@ -27,13 +27,13 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
 - CI: `.github/workflows/check.yml` runs `npm run check` on every PR and push to `main` (ubuntu, Node 24). No Windows job.
 
 ## What runs where (per project notes of 2026-12-06; confirm before relying on it)
-- Server (Oracle, 1 GB RAM, fence on, egress allowlist plus public web) and PC: `main` 7bd11ab (PRs through #77, with #59, #64-#66,
-  #69-#73, #76) deployed on the owner's word ("Merge and deploy everything"): server 2026-12-06 about 00:05Z with a backup
-  (`~/impex-backups/pre-main7bd11ab-20261206T000353Z/`, rollback script inside), PC about 00:30Z. No `IMPEX_SALES*` line is on on either
-  machine. Start-up, health, config warnings, `ask_chatgpt` absent and a plain question pass on both. Mail tasks FAIL on both under
-  S-02 strict private routing (server: only the tiny local model and OVH keyless, rate-limited; PC: only Ollama qwen3.5:4b, which
-  refuses the request as too long): fix in PR #79 (E-109), to be deployed after it merges. Previous build e1852cc (2026-12-05 22:50Z,
-  backup `~/impex-backups/pre-maine1852cc-20261205T224413Z/`). No browser tool on the server (no Chrome). Business OS in dry run:
+- Server (Oracle, 1 GB RAM, fence on, egress allowlist plus public web) and PC: `main` e8de710 (PRs through #79) deployed on the
+  owner's word ("Merge and deploy everything"): server 2026-12-06 about 01:14Z with a backup
+  (`~/impex-backups/pre-maine8de710-20261206T011433Z/`, rollback script inside), PC about 01:27Z. No `IMPEX_SALES*` line is on on either
+  machine. Start-up, health, config warnings, `ask_chatgpt` absent and a plain question pass on both. Mail tasks still FAIL on both under
+  S-02 strict private routing after PR #79 (E-109): on the server only the tiny local model was tried (timed out twice; OVH never
+  tried), on the PC only Ollama qwen3.5:4b, which refuses the request as too long. Earlier builds: 7bd11ab (2026-12-06 00:05Z, backup
+  `pre-main7bd11ab-20261206T000353Z`), e1852cc (2026-12-05 22:50Z). No browser tool on the server (no Chrome). Business OS in dry run:
   nothing sent, not live. Public AI is off.
 - `IMPEX_SELF_IMPROVE` is on on both machines (code default off). On the PC IMPEX edits its own live checkout (nightly self-improvement
   job at 02:00, or when asked in chat); an open change set (`data/self-backups/current`) leaves uncommitted edits that stop a

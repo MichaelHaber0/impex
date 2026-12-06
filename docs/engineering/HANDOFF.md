@@ -25,7 +25,8 @@ Format:
   way `self_undo` does, then updated. The chat request ("fix the reason IMPEX skips steps") is left for a proper thread.
 - Fixed E-110 (`deepCodeGate`: the newest run of every check after the last change must pass) and E-111 (`self_check`/`ui_check`
   run with `childEnv()`). Verified: new unit tests and reliability scenario fail on 7bd11ab and pass; `npm run check` (see PR).
-- Open: deploy PR #79 and this PR once merged; then a `self_check` on the PC should pass on unchanged code (E-111 acceptance).
+- PR #79 deployed as e8de710 (server 01:14Z, PC 01:27Z): mail still fails on both (E-109 not fixed in the field).
+- Open: deploy this PR once merged; then a `self_check` on the PC should pass on unchanged code (E-111 acceptance).
 
 ## 2026-12-05: S-02 private business data stays off providers that may train on it (Claude Code, branch claude/project-thread-39qbgv, PR #72)
 - Terms read on each provider's own page 2026-12-04 (`PROVIDER_TERMS`, ADR-0109): Gemini's unpaid tier trains and is
