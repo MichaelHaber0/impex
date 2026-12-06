@@ -68,12 +68,11 @@ export async function collectParts(app: App, signal: AbortSignal, warn: (line: s
   return { parts, notes };
 }
 
-/**
- * Self-restart (ADR-0029): report what the last restart did, keep a known-good copy of the restart helper,
- * and give the app the way to restart (it needs the local web server, whose /health the helper watches, or systemd).
- */
-function wireSelfRestart(a: App, self: NonNullable<App["self"]>, port: number | undefined, stop: () => void): void {
+/** Explicit restarts use the existing hand-over helper or systemd, even when self-editing is disabled. */
+function wireOwnerRestart(a: App, port: number | undefined, stop: () => void): void {
   const { dataDir } = a.config;
+  const self = a.self;
+  const root = self?.root ?? path.resolve(import.meta.dirname, "../..");
   const marker = takeMarker(dataDir);
   if (marker?.rolledBack) {
     void a.notifier.notify(
@@ -81,15 +80,17 @@ function wireSelfRestart(a: App, self: NonNullable<App["self"]>, port: number | 
       { title: "IMPEX: update undone", kind: "result" },
     ).catch(() => {});
   } else if (marker) {
-    self.journal.commit(marker.note);
-    void a.notifier.notify(`I restarted and am now running my updated code: ${marker.note}\nSay "undo your last change" to put the previous code back.`, { title: "IMPEX updated itself", kind: "result" }).catch(() => {});
+    const changed = Boolean(self?.journal.pending().length);
+    self?.journal.commit(marker.note);
+    const update = changed ? " The source changes are now loaded." : "";
+    void a.notifier.notify(`IMPEX is back. ${marker.note}${update}`, { title: "IMPEX restarted", kind: "result" }).catch(() => {});
   }
   const how = marker ? relaunchNote(marker) : undefined;
   if (how) {
     a.logger.warn("relaunch_trouble", { tries: marker?.relaunchTries, failed: Boolean(marker?.relaunchFailed) });
     void a.notifier.notify(how, { title: "IMPEX: restart trouble", kind: "message" }).catch(() => {});
   }
-  const helper = installHelper(self.root, dataDir);
+  const helper = installHelper(root, dataDir);
   const entry = process.argv[1];
   const service = restartMode() === "service"; // under systemd: exit and let it start IMPEX again
   if (!service && (port === undefined || !entry)) return;
@@ -107,7 +108,7 @@ function wireSelfRestart(a: App, self: NonNullable<App["self"]>, port: number | 
         setTimeout(() => process.exit(SERVICE_RESTART_CODE), 8_000).unref(); // whatever still holds the process open
         return;
       }
-      startRelauncher({ pid: process.pid, port, entry, args: process.argv.slice(2), root: self.root, dataDir, currentSet: self.journal.current, env: cleanEnv() }, helper);
+      startRelauncher({ pid: process.pid, port, entry, args: process.argv.slice(2), root, dataDir, ...(self ? { currentSet: self.journal.current } : {}), env: cleanEnv() }, helper);
       stop();
       setTimeout(() => process.exit(0), 8_000).unref(); // whatever still holds the process open
     })();
@@ -141,7 +142,6 @@ function openWindow(port: number, token: string): void {
   openImpexWindow(port, token);
 }
 
-/** The whole unit suite once a night (03:30); a message only when it fails (ADR-0036). */
 /**
  * The model scout once a day (ADR-0089), when IMPEX_MODEL_SCOUT is on: the server runs it, so the PC can be off.
  * A restart does not run it again: the last run's time is in data/model-scout.json. Michael hears about it only when
@@ -184,34 +184,6 @@ export function dailyModelScout(a: Pick<App, "config" | "logger" | "notifier" | 
   });
 }
 
-function nightlyTests(a: App): void {
-  const root = path.resolve(import.meta.dirname, "../..");
-  if (!fs.existsSync(path.join(root, "test", "unit"))) return;
-  const schedule = () => {
-    const next = new Date();
-    next.setHours(3, 30, 0, 0);
-    if (next.getTime() <= Date.now()) next.setDate(next.getDate() + 1);
-    const t = setTimeout(run, next.getTime() - Date.now());
-    t.unref();
-  };
-  const run = () => {
-    const child = spawn(process.execPath, ["--test", "--test-timeout=120000", "test/unit/**/*.test.ts"], { cwd: root, env: childEnv(), windowsHide: true });
-    let out = "";
-    child.stdout.on("data", (c: Buffer) => void (out = (out + c.toString("utf8")).slice(-20_000)));
-    child.on("close", (code) => {
-      const fail = /^\W*fail (\d+)/m.exec(out)?.[1];
-      a.logger.info("nightly_tests", { code, fail });
-      if (code !== 0) {
-        const names = [...new Set(out.split("\n").filter((l) => /^\s*✖/.test(l) && !/failing tests:/.test(l)).map((l) => l.trim()))].slice(0, 8).join("\n");
-        void a.notifier.notify(`My nightly self-test found ${fail ?? "some"} failing test(s):\n${names}\nSay "fix your failing tests" to have me look.`, { title: "IMPEX self-test failed", kind: "alert" }).catch(() => {});
-      }
-      schedule();
-    });
-    child.on("error", () => schedule());
-  };
-  schedule();
-}
-
 /** Whether `pid` is a running IMPEX (a node process); on Linux a recycled pid of something else does not count. */
 function impexAlive(pid: number): boolean {
   try {
@@ -249,7 +221,7 @@ export function takeLock(dataDir: string, pid: number = process.pid, name = "imp
       // without its exit handler, and Windows soon gives that pid to another program.
       const beforeBoot = since < Date.now() - os.uptime() * 1000 - 5_000;
       if (held && Number.isSafeInteger(held) && held !== pid && !beforeBoot && impexAlive(held)) {
-        throw new ConfigError(`IMPEX is already running (pid ${held}); use self_restart or /restart instead of starting another copy.`);
+        throw new ConfigError(`IMPEX is already running (pid ${held}); use Restart IMPEX in the app or /restart in chat instead of starting another copy.`);
       }
       fs.rmSync(file, { force: true });
     }
@@ -345,9 +317,8 @@ export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (
     if (resumeLater.length) void resumeInterrupted(a, resumeLater, ac.signal).catch(() => {});
     const label: Record<InterfaceName, string> = { telegram: "Telegram", email: "Email", http: "HTTP API" };
     for (const n of all.notes) if (!only || n.startsWith(label[only])) console.error(n);
-    if (a.self) wireSelfRestart(a, a.self, parts.http?.port, () => ac.abort());
+    wireOwnerRestart(a, parts.http?.port, () => ac.abort());
     if (process.env.IMPEX_TUNNEL === "on" && parts.http) startTunnel(a, parts.http.port);
-    nightlyTests(a);
     dailyModelScout(a);
     startAutomations(a);
     // The PC keeps a tunnel open to the server, so texts to the server can reach this PC (ADR-0057).

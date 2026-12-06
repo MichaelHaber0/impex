@@ -128,6 +128,7 @@ export function realDeps(job: RestartJob): RelaunchDeps {
       }
     },
     restore() {
+      if (!job.currentSet) return [];
       const restored = restoreSet(job.root, job.currentSet);
       if (restored.length) fs.rmSync(job.currentSet, { recursive: true, force: true });
       return restored;

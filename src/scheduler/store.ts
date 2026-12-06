@@ -63,7 +63,8 @@ export interface Schedule {
   /** With `id` (minted by the caller), adding the same id again returns the job already there instead of a copy. */
   add(job: { id?: string; objective: string; message?: string; at: number; repeat: Repeat; chatId?: number; everyMs?: number; quiet?: boolean; cron?: string; trigger?: Trigger }): Job;
   list(): Job[];
-  due(): Job[];
+  /** With an ID, check that a previously listed job is still due. */
+  due(id?: string): Job[];
   complete(id: string): void;
   /** A one-off job about to run: count the try and move it `delayMs` on, so it is still here if the run fails or is cut
    * off, and `complete` (success or a final failure) removes it. Returns the number of tries so far. */
@@ -153,9 +154,10 @@ export function createSchedule(file: string, now: () => number = Date.now, warn?
       refresh();
       return [...jobs].sort((a, b) => a.nextRunAt.localeCompare(b.nextRunAt));
     },
-    due: () => {
+    due: (id) => {
       refresh();
-      return jobs.filter((j) => Date.parse(j.nextRunAt) <= now());
+      const time = now();
+      return jobs.filter((j) => (id === undefined || j.id === id) && Date.parse(j.nextRunAt) <= time);
     },
     complete(id) {
       load();

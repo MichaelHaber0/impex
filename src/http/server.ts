@@ -20,6 +20,7 @@
 //   GET  /v1/settings             POST /v1/settings {autonomy?, speakReplies?, ...}
 //   POST /v1/voice/transcribe     (audio body) -> { text }      POST /v1/voice/speak {text} -> audio
 // Binds to 127.0.0.1. Without `interactive: true` there is no approval channel: consequential actions are denied.
+import { isRestartRequest } from "../self/restart.ts";
 import { businessApi } from "../business-os/api.ts";
 import { businessRuntime } from "../automations/index.ts";
 import http from "node:http";
@@ -764,7 +765,6 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
           return send(res, 400, { error: e instanceof Error ? e.message : String(e) });
         }
       }
-      // Michael's own restart button (ADR-0029): the same hand-over IMPEX uses after changing its code.
       if (route === "/v1/business" || route.startsWith("/v1/business/")) {
         let body: unknown;
         if (post) {
@@ -778,6 +778,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         }, route, req.method ?? "GET", body);
         return send(res, r.status, r.data);
       }
+      // The authenticated owner's restart button (ADR-0029).
       if (route === "/v1/restart") {
         if (!post) return send(res, 405, { error: "Use POST." });
         const started = app.restart("Restarted from the window.");
@@ -958,6 +959,19 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         if (length > MAX_BODY) return send(res, 413, { error: `Body larger than ${MAX_BODY} bytes.` });
         return send(res, 400, { error: 'Body must be JSON: {"text": "...", "session"?: "..."}.' });
       }
+      if (!parsed.images?.length && isRestartRequest(parsed.text)) {
+        if (parsed.relayed) return send(res, 403, { error: "A restart must come directly from the owner." });
+        const started = app.restart("Restarted from chat.");
+        if (!started) return send(res, 409, { error: "Restart is unavailable in this mode. Close IMPEX and start it again." });
+        const reply = { text: await started, steps: [], notices: [] };
+        const result = { ...(parsed.session ? { session: parsed.session } : {}), reply };
+        if (parsed.stream) {
+          res.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" });
+          return res.end(`${JSON.stringify({ type: "reply", ...result })}\n`);
+        }
+        return send(res, 200, result);
+      }
+
       const fresh = parsed.session ? undefined : app.orchestrator.createSession();
       if (parsed.session && !app.sessions.load(parsed.session)) return send(res, 404, { error: `Unknown session ${parsed.session}.` });
       const sessionId = parsed.session ?? fresh!.id;

@@ -148,6 +148,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   trigger does not fire for it.
 
 ## Scheduling, goals and long-running work
+- The scheduler checks that a job is still due before running it. An interrupted one-off model task keeps its queue entry and resumes from saved work. Rate-limited goals retain the interrupted round for replay protection.
 - Scheduled tasks; watches and `every_minutes` schedules that run with the chat window alone; a one-off scheduled task
   survives a temporary model failure (up to 5 tries, E-26 to E-34).
 - Background goals (`src/goals/`). Durable goals (ADR-0104, `docs/decisions/0104-durable-goals.md`): a goal's work session is
@@ -164,8 +165,10 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   guard, and `cloud_do` hands a whole job from the PC to the server.
 
 ## Self-editing
-- Self-editing (`src/self/`, ADR-0028 to 0030): undo journal, `self_check`, `self_restart` with rollback through
-  `src/cli/relaunch.ts`, `self_undo`; the restart helper retries, logs to `data/relaunch-last.log` and reports (ADR-0090).
+- Use `self_check` to verify a source change. The live runtime does not schedule a nightly test run.
+- Self-editing (`src/self/`, ADR-0028 to 0030): undo journal, `self_check`, and `self_undo`. The owner can
+  restart IMPEX from Settings or with an explicit restart message in authenticated chat. Only an operator restart
+  loads changes. The restart helper checks startup, supports rollback, and logs to `data/relaunch-last.log` (ADR-0090).
 
 ## Connections and MCP
 - Full MCP client with pre-configured servers; hosted MCP connections with OAuth (`src/mcp/http.ts`, `src/mcp/oauth.ts`,

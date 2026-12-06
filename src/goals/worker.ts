@@ -185,7 +185,11 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
     // Every model is at its limit: not the goal's failure. It goes on when the first model is free again (ADR-0028).
     if (e instanceof ModelError && e.kind === "ALL_PROVIDERS_FAILED" && e.retryAfterMs !== undefined) {
       app.logger.info("goal_waits_for_models", { goal: goal.id, ms: e.retryAfterMs });
-      app.goals.update(goal.id, { running: undefined, interrupted: 0, nextRunAt: at(Math.min(Math.max(e.retryAfterMs + 5_000, 60_000), 6 * 3_600_000)) });
+      if (!stillActive) return void app.goals.update(goal.id, { running: undefined });
+      app.goals.update(goal.id, {
+        running: undefined, interrupted: 0, cutOff: cut ?? { round, at: at(0), reason: "failed" },
+        nextRunAt: at(Math.min(Math.max(e.retryAfterMs + 5_000, 60_000), 6 * 3_600_000)),
+      });
       return;
     }
     const errors = goal.errors + 1;

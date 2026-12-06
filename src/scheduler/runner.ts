@@ -59,7 +59,7 @@ const RETRY_AFTER_MIN = [2, 10, 30, 60, 120];
 
 /** The message that carries a retried one-off on; the conversation above it holds what the first try already did. */
 const CARRY_ON =
-  "[IMPEX note, not a message from Michael] This scheduled task was cut off by a temporary model failure and is being carried on. Everything above already happened; nothing was undone and none of it is to be repeated. " +
+  "[IMPEX note, not a message from Michael] This scheduled task was cut off by an interruption and is being carried on. Everything above already happened; nothing was undone and none of it is to be repeated. " +
   "An action marked \"Outcome unknown\" may or may not have happened: check the real state with a tool that only reads before doing it again. Finish the task now; your reply is delivered to Michael as the message, as before.";
 
 const claimed = new WeakMap<Schedule, Set<string>>();
@@ -85,9 +85,11 @@ export async function runDueJobs(app: App, schedule: Schedule, opts: RunnerOptio
 
 async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, claim: (id: string) => boolean): Promise<number> {
   let ran = 0;
-  for (const job of schedule.due()) {
+  for (const candidate of schedule.due()) {
     if (opts.signal.aborted) break;
-    if (!claim(job.id)) continue;
+    // Delivery of an earlier job can yield long enough for this job to be cancelled or advanced.
+    const [job] = schedule.due(candidate.id);
+    if (!job || job.nextRunAt !== candidate.nextRunAt || !claim(job.id)) continue;
     // Advance first: a crash or failure never causes a tight retry loop. A one-off model run is kept instead, a few
     // minutes on, and removed once it has run or has failed for good (below).
     const oneOffModelRun = job.repeat === "none" && !job.everyMs && !job.cron && !job.trigger && reminderText(job) === undefined;
@@ -171,6 +173,7 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, claim: 
         ...(carriedOn ? { resume: true } : {}),
         ...(opts.approve ? { approve: (req: ApprovalRequest) => opts.approve!(job, req, session.id) } : {}),
       });
+      if (opts.signal.aborted && reply.status !== "done") break;
       if (oneOffModelRun) schedule.complete(job.id); // it ran: the one-off is done
       if (job.quiet && NO_UPDATE.test(reply.text)) {
         app.logger.info("schedule_quiet", { job: job.id });
@@ -187,7 +190,8 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, claim: 
       // A short heading only: the reply is the message itself, the task's full instructions are not repeated.
       await send(`Scheduled: ${short(job.objective)}\n\n${body}`, session.id, body);
     } catch (e) {
-      if (oneOffModelRun && isTemporaryFailure(e) && tries < MAX_TRIES && !opts.signal.aborted) {
+      if (opts.signal.aborted) break; // keep the deferred one-off and its session for the next start
+      if (oneOffModelRun && isTemporaryFailure(e) && tries < MAX_TRIES) {
         app.logger.warn("schedule_retry_later", { job: job.id, tries, detail: app.logger.redact(formatError(e)).slice(0, 200) });
         continue; // stays on the schedule, already moved to its next try
       }

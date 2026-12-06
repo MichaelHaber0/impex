@@ -100,7 +100,7 @@ test(".env written twice: the chore names the setting and its lines, never a val
   assert.deepEqual(findChores({ envFile, dataDir: path.join(dir, "data") }), []);
 });
 
-test("the data folder in OneDrive: one press copies, restarts to switch, and the status page follows each state", async () => {
+test("the data folder in OneDrive: the status page prepares the move and an explicit restart switches folders", async () => {
   const root = tmp();
   const dataDir = path.join(root, "OneDrive", "Desktop", "impex-core", "data");
   fs.mkdirSync(dataDir, { recursive: true });
@@ -120,10 +120,12 @@ test("the data folder in OneDrive: one press copies, restarts to switch, and the
   // Dry run first: nothing copied.
   assert.equal((await fixChore("data-folder", { ...ctx, apply: false, redact })).changed, false);
   assert.equal(fs.existsSync(to), false);
-  // The window's press: copied, then a restart is asked for; .env changes only on the next start.
-  let restarts = 0;
-  const pressed = await fixChore("data-folder", { ...ctx, apply: true, redact, restart: () => { restarts += 1; return Promise.resolve("Restarting in a moment."); } });
-  assert.deepEqual([pressed.ok, pressed.changed, restarts], [true, true, 1]);
+  // The running app only prepares the copy. The next explicit restart switches folders.
+  const pressed = await fixChore("data-folder", { ...ctx, apply: true, redact, running: true });
+  assert.deepEqual([pressed.ok, pressed.changed], [true, true]);
+  assert.match(pressed.message, /the next time an operator restarts it/);
+  const again = await fixChore("data-folder", { ...ctx, apply: true, redact, running: true });
+  assert.deepEqual([again.ok, again.changed], [true, false]);
   assert.equal(readMoveRequest(dataDir)?.state, "copied");
   assert.equal(parseEnv(fs.readFileSync(envFile, "utf8")).IMPEX_DATA_DIR, undefined);
   assert.match(findChores(ctx)[0]!.title, /IMPEX switches when it next starts/);
