@@ -17,7 +17,7 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
-## 2026-12-06: Public landing page (Codex, branch codex/public-landing-page, PR pending)
+## 2026-12-06: Public landing page (Codex, branch codex/public-landing-page, PR #84)
 - Changed: Public welcome page with an interactive sample workflow and a “Start the engine” link to the existing signup form.
 - Verified: `npm run check` passed with 1,922 unit tests, 0 failures and 9 skips. Five offline evaluations passed.
 - Verified: Local Chromium at 1440 and 390 pixels opened the demo, switched scenarios, and submitted signup to a mocked email provider.
