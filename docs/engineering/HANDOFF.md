@@ -17,9 +17,9 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
-## 2026-12-06: Photon Beta signed inbound contract (Codex, branch codex/photon-beta)
+## 2026-12-06: Photon Beta signed inbound contract (Codex, branch codex/photon-beta, PR #85)
 - Changed: Pinned the official Beta SDK and added an offline-tested decoder for signed direct iMessage events and media references.
-- Verified: Four offline cases for signatures, timestamp freshness, project and participant checks, and media references.
+- Verified: Four offline cases for signatures, timestamp freshness, project and participant checks, and media references. Full check passed with 1,926 passed, 0 failed, 9 skipped and five offline evaluations.
 - Open: No endpoint, onboarding, outbound sender or device test. Require provider evidence of an iMessage-only $0 Free setup. See ADR-0111.
 
 ## 2026-12-06: E-109 field result, mail fails closed with the real reason (Claude Code, branch claude/project-thread-39qbgv, PR #81)
