@@ -94,9 +94,15 @@ export interface RouterOptions {
   ledger?: Ledger;
 }
 
+/** The skip of a model whose whole per-minute allowance is smaller than the request (never waited for). */
+const OVER_ALLOWANCE = "the request is larger than this model's allowance";
 const RETRYABLE: ReadonlySet<ErrorKind> = new Set(["OVERLOADED", "SERVER", "NETWORK", "BAD_OUTPUT"]);
-/** Failures a wait can end (a limit, a hung or busy model, the connection): a private request waits out their guessed rests (E-109). */
-const WAIT_FIXES: ReadonlySet<ErrorKind> = new Set(["RATE_LIMIT", "TIMEOUT", "SERVER", "OVERLOADED", "NETWORK"]);
+/**
+ * Failures a wait can end (a limit, a busy provider, the connection): a private request waits out their guessed rests
+ * (E-109). Not a model that hung on this very request: seen live, a small local model on the server was waited for three
+ * minutes and hung again, and the task failed five minutes later instead of at once.
+ */
+const WAIT_FIXES: ReadonlySet<ErrorKind> = new Set(["RATE_LIMIT", "SERVER", "OVERLOADED", "NETWORK"]);
 
 const providerName = (p: ProviderId): string => freeProvider(p)?.name ?? (p === "groq" ? "Groq" : p === "anthropic" ? "Claude" : "your custom endpoint");
 /** "A", "A and B", "A, B and C". */
@@ -710,7 +716,7 @@ export function createRouter(opts: RouterOptions): Router {
     // The way out, in plain words: a free key that keeps the data private and is not added yet, or else only waiting.
     const keyless = (["groq", "cerebras"] as const).filter((p) => !opts.registry.has(p)).map(providerName);
     const privateNote = privateOnly
-      ? `${privateHeld.length ? ` Your business data was kept off ${listed(privateHeld)}: their free terms allow training on what they are sent or human review, or do not rule it out.` : " This request holds your business data, so only a model that keeps it private may take it."} ${PRIVATE_SAFE} keep it private. ${keyless.length ? `To keep it private and still get answers, add a free ${keyless.join(" or ")} key on the Models page, or switch private routing off there.` : "Try again in a few minutes, or switch private routing off on the Models page."}`
+      ? `${privateHeld.length ? ` Your business data was kept off ${listed(privateHeld)}: their free terms allow training on what they are sent or human review, or do not rule it out.` : " This request holds your business data, so only a model that keeps it private may take it."} ${PRIVATE_SAFE} keep it private. ${keyless.length ? `To keep it private and still get answers, add a free ${keyless.join(" or ")} key on the Models page, or switch private routing off there.` : "To get an answer now, switch private routing off on the Models page; otherwise try again later."}`
       : "";
     const priced = (c: CatalogEntry) => !isFree(c) || Boolean(c.longPrompt && Object.values(c.longPrompt.priceUsdPerMTok).some((price) => price > 0));
     // Paid models this request may not use, so a failure can say why they were not tried (ADR-0094: never a silent
@@ -848,7 +854,7 @@ export function createRouter(opts: RouterOptions): Router {
       }
       const until = coolFor(entry).until;
       if (until > now()) {
-        const detail = Number.isFinite(until) ? `cooling down for ${Math.ceil((until - now()) / 1000)}s` : "the request is larger than this model's allowance";
+        const detail = Number.isFinite(until) ? `cooling down for ${Math.ceil((until - now()) / 1000)}s` : OVER_ALLOWANCE;
         attempts.push({ ...base, outcome: "skipped", detail, latencyMs: 0 });
         continue;
       }
@@ -955,18 +961,26 @@ export function createRouter(opts: RouterOptions): Router {
     // Nobody did better than a reply cut off before its text: that is still an answer the caller can act on.
     const cutOff = forRequest(req).cutOff;
     if (cutOff) return { ...cutOff, attempts: [...attempts] };
+    // The few models a private request may use can be small local ones: say plainly when length was the reason (E-109),
+    // first, and then that another model rests (a bench after failures is not a limit; seen live: "1334 minutes").
+    const lastFailure = new Map(attempts.filter((a) => a.outcome === "failed").map((a) => [`${a.provider}/${a.model}`, a.errorKind]));
+    const lastTry = new Map(attempts.map((a) => [`${a.provider}/${a.model}`, a]));
+    const tooLong = privateOnly ? candidates.filter((c) => lastFailure.get(key(c)) === "TOO_LARGE") : [];
+    // Skipped without a call: the request is more than the model's whole minute (seen live: Groq's free 8,000 tokens a
+    // minute against a 13,500-token mail step). Silent until now, so the failure only said "try again".
+    const overAllowance = privateOnly ? candidates.filter((c) => lastTry.get(key(c))?.detail === OVER_ALLOWANCE) : [];
+    const byProvider = (list: CatalogEntry[]) =>
+      listed([...new Set(list.map((c) => c.provider))].map((p) => `${providerName(p)} (${listed(list.filter((c) => c.provider === p).map((c) => c.id))})`));
+    // Said as what happened: a model still shrinking when the tries ran out was not shown unable to take it.
+    const sizeNote = `${tooLong.length ? ` ${byProvider(tooLong)} refused this request as too long.` : ""}${overAllowance.length ? ` ${byProvider(overAllowance)} cannot take a request this long within ${overAllowance.length === 1 ? "its" : "their"} free allowance per minute.` : ""}`;
+    const span = (ms: number) => (ms < 90_000 ? `${Math.ceil(ms / 1000)} seconds` : ms <= 180 * 60_000 ? `${Math.ceil(ms / 60_000)} minutes` : `${Math.round(ms / 3_600_000)} hours`);
     const back = soonestMs !== undefined && Number.isFinite(soonestMs) && soonestMs > 0
-      ? ` Every model is at its limit; the first is free again in about ${soonestMs < 90_000 ? `${Math.ceil(soonestMs / 1000)} seconds` : `${Math.ceil(soonestMs / 60_000)} minutes`}.`
+      ? sizeNote ? ` Another model is free again in about ${span(soonestMs)}.` : ` Every model is at its limit; the first is free again in about ${span(soonestMs)}.`
       : "";
     const budgetNote = paidHeld
       ? ` ${paidHeld === 1 ? "A paid model was" : `${paidHeld} paid models were`} not used: ${opts.dailyBudgetUsd === 0 ? "the budget is $0" : "this request is limited to free models"}, and IMPEX never falls back to a paid model without your permission.`
       : "";
-    // The few models a private request may use can be small local ones: say plainly when length was the reason (E-109).
-    const lastFailure = new Map(attempts.filter((a) => a.outcome === "failed").map((a) => [`${a.provider}/${a.model}`, a.errorKind]));
-    const tooLong = privateOnly ? candidates.filter((c) => lastFailure.get(key(c)) === "TOO_LARGE") : [];
-    // Said as what happened: a model still shrinking when the tries ran out was not shown unable to take it.
-    const sizeNote = tooLong.length ? ` ${listed(tooLong.map((c) => `${providerName(c.provider)} (${c.id})`))} refused this request as too long.` : "";
-    throw new ModelError("ALL_PROVIDERS_FAILED", `All model providers failed.${back}${sizeNote}${budgetNote}${privateNote}`, { attempts, ...(soonestMs !== undefined && Number.isFinite(soonestMs) ? { retryAfterMs: soonestMs } : {}) });
+    throw new ModelError("ALL_PROVIDERS_FAILED", `All model providers failed.${sizeNote}${back}${budgetNote}${privateNote}`, { attempts, ...(soonestMs !== undefined && Number.isFinite(soonestMs) ? { retryAfterMs: soonestMs } : {}) });
   }
 
   function providerStatus() {

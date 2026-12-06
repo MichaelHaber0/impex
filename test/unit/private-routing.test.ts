@@ -587,7 +587,7 @@ test("S-02: a private request refused as a bad request is not waited for and sen
   assert.equal(ovh.calls.length, 1);
 });
 
-test("S-02: with free Groq and Cerebras keys both added, the failure says to try again instead of asking for a key", async () => {
+test("S-02: with free Groq and Cerebras keys both added, the failure says how to get an answer instead of asking for a key", async () => {
   // OpenCode review of PR #79: the other branch of the way out.
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-private-keys-"));
   const logger = createLogger({ file: path.join(dir, "log.jsonl"), level: "debug", secrets: [] });
@@ -602,9 +602,67 @@ test("S-02: with free Groq and Cerebras keys both added, the failure says to try
   await assert.rejects(router.complete(withMail()), (e: unknown) => {
     assert.ok(e instanceof ModelError);
     assert.match(e.message, /kept off Gemini/);
-    assert.match(e.message, /Try again in a few minutes, or switch private routing off on the Models page/);
+    assert.match(e.message, /To get an answer now, switch private routing off on the Models page; otherwise try again later\./);
     assert.doesNotMatch(e.message, /add a free/);
     return true;
   });
   assert.equal(fakes[0]!.calls.length, 0);
+});
+
+// Field results after deploying e8de710 (2026-12-06): the server waited three minutes for its small local model, which
+// hung again; the PC's failure led with "Every model is at its limit; ... 1334 minutes" for a size refusal.
+test("S-02: a small local model that hung on this private request is not waited for; the task fails at once with the way out", async () => {
+  const gone = { fail: { status: 404, message: "model not found" } } as const;
+  const { router, slept, ollama } = restingSetup({ ovh: [gone], ollama: [{ fail: { transport: "timeout" } }, { reply: "too late to matter" }] });
+  await assert.rejects(router.complete(withMail()), (e: unknown) => {
+    assert.ok(e instanceof ModelError);
+    assert.equal(e.kind, "ALL_PROVIDERS_FAILED");
+    assert.match(e.message, /add a free Groq or Cerebras key on the Models page/);
+    return true;
+  });
+  assert.deepEqual(slept, [], "no three-minute wait for a model that just hung");
+  assert.equal(ollama.calls.length, 1);
+});
+
+test("S-02: a size refusal is said first; another model's long bench is not called a limit and is said in hours", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-private-bench-"));
+  const logger = createLogger({ file: path.join(dir, "log.jsonl"), level: "debug", secrets: [] });
+  const benched: CatalogEntry = { ...groqModel, provider: "ollama", id: "lfm2:1.2b" };
+  const ledger = createLedger({});
+  ledger.hold("ollama/lfm2:1.2b#bench", "benched after config", 1_334 * 60_000);
+  const ollama = new FakeProvider("ollama", [tooLong, tooLong]);
+  const router = createRouter({
+    candidates: [geminiModel, localModel, benched], usage: createUsageTracker({ file: path.join(dir, "usage.jsonl"), logger }), logger,
+    timeoutMs: 1000, dailyBudgetUsd: 0, ledger, registry: createRegistry([new FakeProvider("gemini", []), ollama]),
+    maxRateLimitWaitMs: 180_000, retry: { attempts: 0, delayMs: 0 }, sleep: async () => {},
+  });
+  await assert.rejects(router.complete(withMail()), (e: unknown) => {
+    assert.ok(e instanceof ModelError);
+    assert.match(e.message, /^All model providers failed\. Ollama \(qwen3\.5:4b\) refused this request as too long\. Another model is free again in about 22 hours\./);
+    assert.doesNotMatch(e.message, /at its limit/);
+    return true;
+  });
+  assert.equal(ollama.calls.length, 1);
+});
+
+test("S-02: a private step bigger than Groq's whole free minute is named in the failure, not passed over in silence", async () => {
+  // Seen on the server 2026-12-06: a mail step of about 13,500 tokens against Groq's free 8,000 tokens a minute. Groq was
+  // skipped without a call and the failure said "try again in a few minutes".
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-private-tpm-"));
+  const logger = createLogger({ file: path.join(dir, "log.jsonl"), level: "debug", secrets: [] });
+  const groq = new FakeProvider("groq", [{ reply: "should not be asked" }]);
+  const ledger = createLedger({ defaults: (k) => (k.startsWith("groq/") ? { charsPerToken: 2.6, limits: { tpm: 800 } } : undefined) });
+  const router = createRouter({
+    candidates: [geminiModel, groqModel], usage: createUsageTracker({ file: path.join(dir, "usage.jsonl"), logger }), logger,
+    timeoutMs: 1000, dailyBudgetUsd: 0, ledger, registry: createRegistry([new FakeProvider("gemini", []), groq, new FakeProvider("cerebras", [])]),
+    maxRateLimitWaitMs: 180_000, retry: { attempts: 0, delayMs: 0 }, sleep: async () => {},
+  });
+  const big: ModelRequest = { ...withLongMail(), system: "s".repeat(6_000) };
+  await assert.rejects(router.complete(big), (e: unknown) => {
+    assert.ok(e instanceof ModelError);
+    assert.match(e.message, /Groq \(openai\/gpt-oss-120b\) cannot take a request this long within its free allowance per minute\./);
+    assert.match(e.message, /switch private routing off on the Models page/);
+    return true;
+  });
+  assert.equal(groq.calls.length, 0);
 });

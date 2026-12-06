@@ -49,7 +49,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   sets `privateRouting` off on the Models page. When all of those rest (a keyless endpoint's 429, a hung local model),
   such a request waits for the first to free up within `IMPEX_MAX_WAIT_MIN`; one refused as too long is sent again at
   once, fitted smaller; a failure names the model that refused it as too long and the way out: a free Groq or
-  Cerebras key on the Models page (E-109). Mocked only.
+  Cerebras key on the Models page (E-109). Measured 2026-12-06: no free private-safe model could take a mail step on
+  either machine (ADR-0109), so mail tasks fail closed with the reason until a provider or Michael's setting changes. Mocked only.
 
 ## Agent loop, planning and evidence
 - Agent loop with planner (`update_plan`) and deterministic verifier (ADR-0008); compaction of long sessions, the `delegate`

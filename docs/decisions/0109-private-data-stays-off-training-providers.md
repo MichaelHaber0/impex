@@ -42,6 +42,11 @@ Where private data is, and where it may go, is decided by code, never by a model
 
 - Mail, contact and customer tasks have fewer models: Groq's free models, Cerebras with a key, OVHcloud's keyless
   models (2 requests a minute each) and a local Ollama. Measure it with S-01's live run; the setting is Michael's way out.
+- Measured 2026-12-06 after deploying (E-109): no private-safe free model could take a mail step on either machine. OVH's
+  keyless tier now allows one request per model a year; Groq's free models take 8,000 tokens a minute against a mail step
+  of about 13,500; Cerebras was held after a refusal of its free tier; the server's local model is 350M parameters; the
+  PC's Ollama runs qwen3.5:4b with a context too small for IMPEX's prompt. Mail tasks fail closed with the reason until
+  one of those changes or Michael switches private routing off.
 - A task that read private data stays private for the rest of its conversation, including later unrelated questions in
   that conversation (a new conversation starts clean). This over-protects rather than leaks.
 - Not covered yet (ISSUES E-93): memory notes and lessons written during a private task, MCP connectors (hosted Gmail,
