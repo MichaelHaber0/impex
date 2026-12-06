@@ -36,6 +36,9 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
   providers that do not train on it; `privateRouting` on the Models page) and PR #64 (S-04, ADR-0108: the two old Saunders outreach engines retired; E-106 time zone check,
   E-107 blank CSV lines). Before deploying it, check that no `IMPEX_SALES*` line is on in the server's `.env`: a retired switch no
   longer holds the Business OS back.
+- PR #79 (E-109) fixes a PR #72 regression seen on the server: with only OVH's keyless endpoint and the local small model allowed
+  for private data, every mail task failed when both rested; such a request now waits for them (within `IMPEX_MAX_WAIT_MIN`) and a
+  failure names the way out (a free Groq or Cerebras key on the Models page). Not deployed.
 - Executive controller (ADR-0106, PR #49 plus #51, merged): a separate checkout on the PC (`impex-executive`, Claude's work in
   `impex-executive-work`), run by the scheduled task "IMPEX Executive" and watched by "IMPEX Executive Watchdog" (every 10 minutes;
   restarts a dead, hung or silent daemon, never overrides the owner's stop or pause). Never idle: when GPT cannot direct, Claude takes

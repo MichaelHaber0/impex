@@ -17,6 +17,15 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-06: E-109, private mail waits for its private-safe model instead of failing (Claude Code, branch claude/project-thread-39qbgv, PR #79)
+- Changed: `src/models/router.ts` wait loop: a request held to the private-safe models (S-02) also waits out a guessed (soft)
+  rest of its own models within `IMPEX_MAX_WAIT_MIN`; public requests unchanged. The failure names a free Groq or Cerebras
+  key not added yet, or private routing off on the Models page.
+- Why: on the server only OVH keyless (429, no Retry-After) and the local `lfm2:350m` (timed out) may take mail, so every mail
+  task failed at once after `email_search` (reported by the S-01 deploy thread).
+- Verified: `private-routing.test.ts` 26/26, 3 of 4 new cases fail on 7bd11ab; `npm run check` result in PR #79. Mocked only.
+- Open: not deployed. A multi-turn mail task on OVH's 2 requests a minute is slow; a free Groq key on the server is the lasting fix (owner).
+
 ## 2026-12-05: S-02 private business data stays off providers that may train on it (Claude Code, branch claude/project-thread-39qbgv, PR #72)
 - Terms read on each provider's own page 2026-12-04 (`PROVIDER_TERMS`, ADR-0109): Gemini's unpaid tier trains and is
   human-reviewed; Mistral, OpenRouter, LLM7 may train; Groq, Cerebras, OVHcloud, local Ollama do not; Kilo, Pollinations,
@@ -175,16 +184,3 @@ Format:
 - Open: E-85 fix (outside S-05's files); S-04 marks the `IMPEX_SALES*` rows retired and takes them off the test's list.
 - Windows CI: this branch carried its own fix for the stale Windows-only `coding.test.ts` test; PR #68 fixed the same test on
   `main` first, so the merge keeps `main`'s version.
-
-## 2026-12-04: S-06, IMPEX fixes its own setup chores (Claude Code, branch claude/project-thread-f97uqu, PR #68)
-- Changed: `src/setup/chores.ts`, `data-folder.ts`, `credentials.ts` (new), `src/config/env-file.ts` (checked .env rewrites), `src/cli/doctor.ts`
-  (`--fix[=id] [--apply]`), status page Housekeeping + `POST /v1/status/fix`, start-up hook in `src/cli/app.ts`, code tools refuse a moved data folder.
-- Verified: `npm run check` 1776 tests, 1768 pass, 0 fail, 8 skipped, five evaluations pass; new tests on temp folders only; doctor `--fix --apply`
-  end to end on a temp copy of the repo (found and fixed an ordering bug: credentials are now cleaned before a move); status page button in headless Chromium.
-- Not verified: a real restart with a pending move through the relaunch helper; the owner's real files (untouched).
-- Windows workflow: red on main too (one test, `coding.test.ts` "self-edit loads both groups", Windows-only). The test's scripted model
-  never ran the checks, so the code gate (ADR-0094) sent it back, and since E-60 the exhausted script falls to Gemini. Fixed in the
-  test: it runs `run_checks` before answering, Gemini answers the reflection, and it asserts the task itself stayed on Groq
-  (reproduced and verified on Linux with the skip lifted, 3 runs).
-- Open: owner presses the buttons on the PC (or `npm run doctor -- --fix --apply` with IMPEX closed), runs `--fix=old-credentials --apply` on the
-  server, rotates the password (E-10). New findings E-87 (logger can write invalid JSON lines), E-88 (`npm run agent` guard ignores `.env` data dir).
