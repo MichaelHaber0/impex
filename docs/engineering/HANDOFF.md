@@ -17,7 +17,7 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
-## 2026-12-06: Deployed main 7bd11ab to PC and server; IMPEX's self-edit "done" with failing checks (Claude Code, branch claude/project-thread-a9biqo, PR #80)
+## 2026-12-06: Deployed main 7bd11ab, then e8de710, to PC and server; IMPEX's self-edit "done" with failing checks (Claude Code, branch claude/project-thread-a9biqo, PR #80)
 - Deployed on the owner's word: server about 00:05Z (backup `pre-main7bd11ab-20261206T000353Z`), PC about 00:30Z. No `IMPEX_SALES*`
   on. Start-up, health, warnings, `ask_chatgpt` absent, a plain question pass on both; mail fails on both (S-02 strict, PR #79).
 - The PC fast-forward was blocked by uncommitted edits that IMPEX made itself (`edit_code`): the nightly self-improvement job and a
@@ -27,6 +27,17 @@ Format:
   run with `childEnv()`). Verified: new unit tests and reliability scenario fail on 7bd11ab and pass; `npm run check` (see PR).
 - PR #79 deployed as e8de710 (server 01:14Z, PC 01:27Z): mail still fails on both (E-109 not fixed in the field).
 - Open: deploy this PR once merged; then a `self_check` on the PC should pass on unchanged code (E-111 acceptance).
+
+## 2026-12-06: E-109, private mail gets an answer from its private-safe model or a plain reason (Claude Code, branch claude/project-thread-39qbgv, PR #79)
+- Changed: `src/models/router.ts`: a request held to the private-safe models (S-02) also waits out a guessed (soft) rest of
+  its own models within `IMPEX_MAX_WAIT_MIN`; a model that refused it as too long is sent it again at once, fitted smaller
+  (up to 4 tries; the same size sent twice ends it), one that cannot take it is not waited for, nor is a refused (bad)
+  request; the failure names that model and the way out.
+- Why: server (OVH keyless 429 + `lfm2:350m` timeout) and PC (Ollama `qwen3.5:4b` too long) failed every mail task at once
+  after `email_search` (reported by the S-01 deploy thread). OpenCode: gate on "private", not on "a provider was held back".
+  A fresh Claude review (Codex at its limit, OpenCode failed on the second push): 2 P2s fixed, with tests.
+- Verified: `npm run check` 1917 pass, 0 fail, 8 skipped, five evaluations pass; `private-routing.test.ts` 34/34. Mocked only.
+- Open: not deployed. A 4B local model probably cannot take IMPEX's prompt at any size; a free Groq key is the lasting fix (owner).
 
 ## 2026-12-05: S-02 private business data stays off providers that may train on it (Claude Code, branch claude/project-thread-39qbgv, PR #72)
 - Terms read on each provider's own page 2026-12-04 (`PROVIDER_TERMS`, ADR-0109): Gemini's unpaid tier trains and is
@@ -172,17 +183,3 @@ Format:
   inbox) instead of starting empty and being erased by the next save.
 - Open: S-09b (goals, connections, settings, model ledgers, business state); wire `warn` to the logger in `app.ts` (restores are told
   on stderr until then); a Windows run of `json-store.test.ts` (OpenCode Q1).
-
-## 2026-12-04: S-05, one table of settings (Claude Code, branch claude/project-thread-kqvela, PR #67)
-- Changed: `src/config/registry.ts` (new: 218 rows, every environment name IMPEX reads: default, values, secret, where, one
-  sentence, retired), `src/config/index.ts` (checked settings take their default and "expected" text from the table;
-  `loaderNames()`), generated `.env.example` and `docs/settings.md` (`npm run settings:docs`), `test/unit/settings-registry.test.ts`.
-- Rule for everyone: a new setting gets a row and is read through `loadConfig`; the 61 settings still read straight from
-  `process.env` are a list in the test that may only shrink. S-06 can flag unknown `.env` names with `settingNamed()`.
-- Verified: `npm run check` 1768 tests, 1760 pass, 0 fail, 8 skipped, five evaluations pass (before merging main e780799;
-  after merging it: 1807 tests, 1799 pass, 0 fail). The new test failed, as it should, on: a new `process.env.IMPEX_*` read, a row nothing reads, a
-  stale `.env.example`, `IMPEX_AUTONOMY` defaulting to `full`. Old and new loader defaults and error texts compared: identical.
-- Found: E-85 (`ask_chatgpt` bills OpenAI with no $0 hold), E-86 (the old `.env.example` was wrong in places; dead `whatsapp.ts`).
-- Open: E-85 fix (outside S-05's files); S-04 marks the `IMPEX_SALES*` rows retired and takes them off the test's list.
-- Windows CI: this branch carried its own fix for the stale Windows-only `coding.test.ts` test; PR #68 fixed the same test on
-  `main` first, so the merge keeps `main`'s version.
