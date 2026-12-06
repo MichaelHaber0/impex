@@ -7,12 +7,18 @@ The owner authorized Codex to implement the Photon Beta integration. This branch
 ## Set up owner pairing
 
 1. Create a shared iMessage assignment for your own phone in the Photon Beta project. Keep the project on Free.
-2. Add a project webhook subscribed to `message.received`. Configure your existing HTTPS reverse proxy to route exactly `POST /photon/webhook` to the owner IMPEX server. Keep the other owner routes under their existing access controls. Photon supplies the webhook signing secret.
+2. Add a project webhook subscribed to `message.received`. Import [the Photon Caddy handler](../../deploy/impex-photon.caddy) inside the existing owner HTTPS site block. It routes only `POST /photon/webhook` to the existing private ingress on loopback port 7700. Photon supplies the webhook signing secret.
 3. Open the owner IMPEX dashboard and unlock the vault. In **Connectors → Photon Beta iMessage**, enter your project ID, phone, project key with `platforms:read`, and signing secret. IMPEX uses only the Beta assignment-list GET, rejects an incomplete or over-limit list, and selects the exact assigned phone. It stores the configuration in the encrypted vault without returning the credentials to the browser.
 4. Tap **Connect iMessage** and send the supplied pairing phrase from the assigned phone within ten minutes. Use the manual number and phrase if Apple Messages leaves the body blank. Send only as a blue iMessage. The signed event consumes the token once. Reopen the panel to check pairing.
 5. **Disconnect** deletes the local configuration and invalidates its challenge. Manage the remote assignment in Photon. The connector does not create, release, or purchase provider resources.
 
 The connector acknowledges verified pairing messages. Other IMPEX commands and replies remain paused. This prevents work from running through a channel that cannot return its approvals or results under the current billing policy.
+
+## Webhook receipts and deployment
+
+Pairing binds the configured project, owner phone, line phone, direct conversation ID, and both participant IDs. The public tenant service cannot use the route. Pairings from earlier builds need to be set up again to capture the conversation and participant IDs. For events in the bound conversation the receiver stores hashed event and message IDs in the owner's SQLite receipt ledger for 30 days. SQLite uniqueness constraints deduplicate both IDs within that scope. The receipt ledger stores no message body or media. Unsupported and foreign events receive an empty acknowledgement. A storage failure returns 503 so Photon can retry. The only event that changes the connector's state is a valid pairing message.
+
+Before rollout, validate the existing Caddy configuration with the added handler, keep a rollback copy, and use the project's existing service deployment and restart procedure. Check the owner HTTPS and public HTTPS health endpoints. On the configured webhook an unsigned POST should return 400. A signed fixture from a paired test phone should return 204 and leave a single receipt after retry. A locked vault returns 503 so queued deliveries can be retried. The requested production path returned 404 before deployment. No server changes were made from Codex.
 
 ## What blocks activation
 
@@ -29,4 +35,4 @@ The connector acknowledges verified pairing messages. Other IMPEX commands and r
 
 ## Verification
 
-`node --import ./test/temp-sandbox.ts --test test/unit/photon-webhook.test.ts` passed four offline cases covering signatures, replay-window rejection, routing fields and media references. Three further offline cases cover owner pairing and replay, assignment caps, and vault and expiry handling. Full messaging, durable processing of chat events, live device verification, and public tenant onboarding remain open. No Photon project, Apple device or credentials were used.
+`node --import ./test/temp-sandbox.ts --test test/unit/photon-webhook.test.ts` passed four offline cases covering signatures, replay-window rejection, routing fields and media references. Three further offline cases cover owner pairing and replay, assignment caps, and vault and expiry handling. A fourth test covers reopening the receipt database, deduplication by event and message ID, and isolation across scopes. Full messaging, live device verification, and public tenant onboarding remain open. No Photon project, Apple device or credentials were used.

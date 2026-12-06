@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { createHmac, randomBytes } from "node:crypto";
 import { test } from "node:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { photonReceipts } from "../../src/photon/receipts.ts";
 import { createPhotonConnector } from "../../src/photon/connector.ts";
 
 function fixture() {
@@ -23,12 +27,13 @@ function fixture() {
   }];
   const page: { assignments: typeof assignments; nextPageToken?: string } = { assignments };
   const requests: string[] = [];
+  const receipts: string[] = [];
   const connector = createPhotonConnector({
     state: () => locked ? "locked" : "unlocked",
     get: () => record,
     put: (_name, value) => { record = value; },
     remove: () => { const existed = record !== undefined; record = undefined; return existed; },
-  }, async (resource, init) => {
+  }, (scope, id) => { receipts.push(scope + id); return true; }, async (resource, init) => {
     const request = new Request(resource);
     assert.equal(request.method, "GET");
     assert.equal(request.headers.get("authorization"), `Bearer ${input.apiKey}`);
@@ -37,7 +42,7 @@ function fixture() {
     return Response.json(page);
   }, () => clock);
 
-  function webhook(text: string, sender = input.ownerPhone, recipient = linePhone) {
+  function webhook(text: string, sender = input.ownerPhone, recipient = linePhone, space = "pho_spc_fixture") {
     const id = "pho_evt_fixture";
     const timestamp = String(Math.floor(now / 1000));
     const common = { projectId: input.projectId, platform: "imessage" };
@@ -46,7 +51,7 @@ function fixture() {
         ...common, id: "pho_msg_fixture", status: "received",
         sentBy: { ...common, id: "pho_usr_owner", handle: sender, kind: "human" },
         receivedBy: { ...common, id: "pho_usr_line", handle: recipient, kind: "agent" },
-        space: { ...common, id: "pho_spc_fixture", kind: "direct", participantIds: ["pho_usr_owner", "pho_usr_line"] },
+        space: { ...common, id: space, kind: "direct", participantIds: ["pho_usr_owner", "pho_usr_line"] },
         content: { type: "text", text },
       } },
     }));
@@ -54,7 +59,7 @@ function fixture() {
     return connector.ingest(bytes, { "webhook-id": id, "webhook-timestamp": timestamp, "webhook-signature": `v1,${signature}` });
   }
 
-  return { input, linePhone, connector, requests, page, webhook, read: () => record, lock: () => { locked = true; }, expire: () => { clock += 600_001; } };
+  return { input, linePhone, connector, requests, receipts, page, webhook, read: () => record, lock: () => { locked = true; }, expire: () => { clock += 600_001; } };
 }
 
 test("Photon uses one read-only request and consumes an owner-only pairing challenge once", async () => {
@@ -72,6 +77,11 @@ test("Photon uses one read-only request and consumes an owner-only pairing chall
   assert.equal(f.webhook(pairing.message), 204);
   assert.equal(f.connector.status().state, "paired");
   const paired = f.read();
+  assert.equal(f.receipts.length, 1);
+  f.webhook("another message", f.input.ownerPhone, f.linePhone, "pho_spc_other");
+  assert.equal(f.receipts.length, 1);
+  f.webhook("another message", "+12025550125");
+  assert.equal(f.receipts.length, 1);
   assert.equal(f.webhook(pairing.message), 204);
   assert.equal(f.read(), paired);
   assert.equal(f.connector.status().outbound, "blocked-by-zero-cost-policy");
@@ -102,4 +112,16 @@ test("Photon refuses pairing after expiration or while the vault is locked", asy
   assert.equal(f.webhook(pairing.message), 503);
   await assert.rejects(f.connector.configure(f.input), /Unlock/);
   assert.equal(f.requests.length, 1);
+});
+
+
+test("Photon receipts survive reopening and deduplicate both event and message within a verified scope", () => {
+  const file = path.join(mkdtempSync(path.join(tmpdir(), "photon-receipts-")), "receipts.sqlite");
+  const now = Date.now();
+  assert.equal(photonReceipts(file)("owner-A", "event-1", "message-1", now), true);
+  const reopened = photonReceipts(file);
+  assert.equal(reopened("owner-A", "event-1", "message-2", now), false);
+  assert.equal(reopened("owner-A", "event-2", "message-1", now), false);
+  assert.equal(reopened("owner-B", "event-1", "message-1", now), true);
+  assert.equal(reopened("owner-A", "event-2", "message-2", now), true);
 });

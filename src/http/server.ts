@@ -20,6 +20,7 @@
 //   GET  /v1/settings             POST /v1/settings {autonomy?, speakReplies?, ...}
 //   POST /v1/voice/transcribe     (audio body) -> { text }      POST /v1/voice/speak {text} -> audio
 // Binds to 127.0.0.1. Without `interactive: true` there is no approval channel: consequential actions are denied.
+import { photonReceipts } from "../photon/receipts.ts";
 import { createPhotonConnector, photonSetup } from "../photon/connector.ts";
 import { businessApi } from "../business-os/api.ts";
 import { businessRuntime } from "../automations/index.ts";
@@ -437,7 +438,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
     }
   }
 
-  const photon = createPhotonConnector(app.vault);
+  const photon = createPhotonConnector(app.vault, photonReceipts(path.join(app.config.dataDir, "photon-receipts.sqlite")));
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? "/", "http://localhost");
@@ -447,7 +448,10 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         let bytes: Buffer;
         try { bytes = await readBody(req, 256 * 1024); }
         catch { res.writeHead(413).end(); return; }
-        res.writeHead(photon.ingest(bytes, req.headers), { "cache-control": "no-store" }).end();
+        let status: number;
+        try { status = photon.ingest(bytes, req.headers); }
+        catch { app.logger.warn("photon_webhook_storage_failure"); status = 503; }
+        res.writeHead(status, { "cache-control": "no-store" }).end();
         return;
       }
       if (req.method === "GET" && route === "/health") return send(res, 200, { ok: true, providers: app.providers, web: webVersion() });

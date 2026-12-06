@@ -3,6 +3,7 @@ import type { IncomingHttpHeaders } from "node:http";
 import { Photon } from "@photon-ai/api";
 import { z } from "zod";
 import type { SecretVault } from "../secrets/vault.ts";
+import type { RecordPhotonReceipt } from "./receipts.ts";
 import { photonWebhook } from "./webhook.ts";
 
 const entry = "photon.imessage";
@@ -20,9 +21,10 @@ const stored = photonSetup.extend({
   linePhone: phone,
   challenge: z.object({ digest: z.string().regex(/^[a-f0-9]{64}$/), expiresAt: z.number() }).optional(),
   pairedAt: z.number().optional(),
+  binding: z.string().regex(/^[a-f0-9]{64}$/).optional(),
 });
 
-export function createPhotonConnector(vault: Pick<SecretVault, "state" | "get" | "put" | "remove">, request = globalThis.fetch, now = Date.now) {
+export function createPhotonConnector(vault: Pick<SecretVault, "state" | "get" | "put" | "remove">, recordReceipt: RecordPhotonReceipt, request = globalThis.fetch, now = Date.now) {
   let revision = 0;
   function read() {
     if (vault.state() !== "unlocked") return;
@@ -36,7 +38,7 @@ export function createPhotonConnector(vault: Pick<SecretVault, "state" | "get" |
       if (vault.state() !== "unlocked") return { state: "vault-locked" };
       const record = read();
       if (!record) return { state: "disconnected" };
-      const state = record.pairedAt ? "paired" : (record.challenge?.expiresAt ?? 0) > now() ? "awaiting-message" : "expired";
+      const state = record.pairedAt && record.binding ? "paired" : (record.challenge?.expiresAt ?? 0) > now() ? "awaiting-message" : "expired";
       return { state, projectId: record.projectId, outbound: "blocked-by-zero-cost-policy" };
     },
 
@@ -97,14 +99,22 @@ export function createPhotonConnector(vault: Pick<SecretVault, "state" | "get" |
       if (!record) return 404;
       const event = photonWebhook(record.projectId, [record.webhookSecret])(bytes, headers);
       if (event.status === "invalid") return 400;
-      if (event.status !== "message" || event.content.type !== "text" || !record.challenge ||
-          event.binding.senderPhone !== record.ownerPhone || event.binding.linePhone !== record.linePhone ||
-          record.challenge.expiresAt <= now()) return 204;
+      if (event.status !== "message" || event.binding.senderPhone !== record.ownerPhone ||
+          event.binding.linePhone !== record.linePhone) return 204;
+
+      const { projectId, spaceId, senderId, lineId } = event.binding;
+      const binding = tokenDigest(JSON.stringify([projectId, spaceId, senderId, lineId, record.ownerPhone, record.linePhone]));
+      if (record.binding) {
+        if (record.binding === binding) recordReceipt(binding, event.eventId, event.messageId, now());
+        return 204;
+      }
+      if (event.content.type !== "text" || !record.challenge || record.challenge.expiresAt <= now()) return 204;
       const digest = Buffer.from(tokenDigest(event.content.text), "hex");
       if (!timingSafeEqual(digest, Buffer.from(record.challenge.digest, "hex"))) return 204;
-      // One encrypted write consumes the token and records successful pairing together.
+      // A single vault write consumes the token. If the receipt write fails, a retry uses the paired branch.
       const { challenge: _, ...configuration } = record;
-      vault.put(entry, JSON.stringify({ ...configuration, pairedAt: now() }));
+      vault.put(entry, JSON.stringify({ ...configuration, pairedAt: now(), binding }));
+      recordReceipt(binding, event.eventId, event.messageId, now());
       return 204;
     },
   };
