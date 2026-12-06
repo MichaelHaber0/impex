@@ -14,6 +14,7 @@ in `AGENTS.md` or a safety default needs an ADR and the owner's word; say in the
 ## Decisions about how we work (not product ADRs)
 | Date | Decision | Why |
 |-|-|-|
+| 2026-12-06 | Owner exception for Codex to implement the Photon Beta integration under the strict $0 and tenant isolation requirements. See proposed [ADR-0111](../decisions/0111-photon-beta-inbound-contract.md). | Owner requested native iMessage support |
 | 2026-12-05 | **Nothing goes above $0** (owner, in the E-85 thread): IMPEX spends nothing. Services billed per use run only when `IMPEX_PAID_SERVICES` names them; a daily budget above $0 no longer switches them on (E-89, ADR-0094 addendum, PR #69) | Nothing meters those services, so a budget could not bound them; the owner's main goal is $0 |
 | 2026-12-03 | **Executive protocol** (owner): GPT is executive manager (priorities, one directive per cycle, accepts only work with a passing controller check), Claude Code chief engineer (owns the code, may challenge with evidence), Codex independent auditor, OpenCode support; Michael owns and can stop everything. Runs through `npm run executive` on the PC at $0 (ADR-0106, `docs/exec/`) | Michael was the bridge between the agents; the Codex CLI's ChatGPT sign-in is the one free, authorized channel to GPT |
 | 2026-12-03 | **Permanent Lead Engineer Directive** (owner): Claude Code is the sole implementer of application code and makes the final technical decisions; Codex (review, security audit, architecture analysis, regression and reliability findings, verification of fixes) and OpenCode (regression, stress, performance, edge cases, token and resource analysis) are independent verifiers who add only tests, reproductions, benchmarks and reports on `codex/*` and `opencode-qa*` branches. Replaces the same day's split where Codex was the reliability engineer who fixed bugs. Findings live in `ISSUES.md`; disagreements are settled by code, reproducible tests and measurements (`CLAUDE.md`, `AGENTS.md`) | One accountable implementer plus independent challenge gives better quality than three agents changing the same code; the repository is the only shared memory |
@@ -27,6 +28,7 @@ in `AGENTS.md` or a safety default needs an ADR and the owner's word; say in the
 ## Architecture decisions (ADRs)
 | ADR | Title |
 |-|-|
+| [0111](../decisions/0111-photon-beta-inbound-contract.md) | Verify Photon Beta webhooks before enabling iMessage |
 | [0001](../decisions/0001-stack.md) | Runtime, language and tooling |
 | [0002](../decisions/0002-model-provider-registry.md) | Model provider registry and fallback |
 | [0003](../decisions/0003-agent-loop.md) | Agent loop, tools and governor (Phase 2) |
