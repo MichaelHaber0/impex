@@ -52,7 +52,7 @@ const choreContext = (app: App) => ({ ...(loadedEnvFile() ? { envFile: loadedEnv
 
 /** One press on the status page (POST /v1/status/fix). Without `apply` it only says what would change. */
 export async function fixFromApp(app: App, id: ChoreId, apply: boolean): Promise<FixResult> {
-  const r = await fixChore(id, { ...choreContext(app), apply, redact: redactor(app), restart: () => app.restart("Moving the data folder off the synced folder.") });
+  const r = await fixChore(id, { ...choreContext(app), apply, redact: redactor(app), running: true });
   if (id === "old-credentials" && r.changed) lastScan = await scrubCredentials(app.config.dataDir, redactor(app)).catch(() => undefined);
   return r;
 }

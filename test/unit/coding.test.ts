@@ -300,18 +300,15 @@ test("the undo journal puts changed files back and removes files that were new",
   assert.deepEqual(restoreSet(root, path.join(dir, "nothing-here")), []);
 });
 
-test("self tools: a change must pass typecheck, tests and a start-up before IMPEX may restart into it", async () => {
+test("self tools verify typecheck, tests and isolated start-up and leave restart to the operator", async () => {
   const root = tmp("impex-self-");
   const file = write(root, "src/a.ts", "export const a = 1;\n");
   const journal = createJournal(root, path.join(tmp("impex-data-"), "self-backups"));
   const state = { types: ok(), tests: ok("ℹ tests 548\nℹ pass 548\nℹ fail 0\n"), boot: { ok: true, detail: "the changed program started and answered" } };
-  const restarts: string[] = [];
-  let canRestart = true;
   const list = selfTools({
     root, journal,
     run: async (_file, args) => (args.includes("--noEmit") ? state.types : state.tests),
     boot: async () => state.boot,
-    restarter: () => (canRestart ? async (note) => (restarts.push(note), "Restarting in a moment.") : undefined),
   });
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const run = async (name: string, input: unknown = {}) => {
@@ -322,7 +319,6 @@ test("self tools: a change must pass typecheck, tests and a start-up before IMPE
   journal.before(file);
   fs.writeFileSync(file, "export const a = 2;\n");
   assert.match(await run("self_info"), /Changed and not yet restarted into: src\/a\.ts\./);
-  await assert.rejects(run("self_restart", { note: "a is 2 now" }), /Run self_check, and restart only when it says PASSED/);
   state.types = ok("src/a.ts(1,1): error TS1005", 2);
   assert.match(await run("self_check"), /^FAILED at the typecheck:\nsrc\/a\.ts\(1,1\): error TS1005/);
   assert.equal((await createToolRegistry(list).execute({ id: "check", name: "self_check", input: {} }, ctx())).isError, true);
@@ -332,20 +328,10 @@ test("self tools: a change must pass typecheck, tests and a start-up before IMPE
   state.tests = ok("ℹ tests 548\nℹ pass 548\nℹ fail 0\n");
   state.boot = { ok: false, detail: "it stopped with exit code 1\nSyntaxError: Unexpected token" };
   assert.match(await run("self_check"), /^FAILED at start-up: it stopped with exit code 1\nSyntaxError/);
-  await assert.rejects(run("self_restart", { note: "a is 2 now" }), /Run self_check/);
   state.boot = { ok: true, detail: "the changed program started and answered" };
-  assert.match(await run("self_check", { tests: "router" }), /PASSED so far.*Run self_check without a filter before self_restart/);
-  await assert.rejects(run("self_restart", { note: "a is 2 now" }), /Run self_check/);
-  assert.match(await run("self_check"), /^PASSED: typecheck, 548 tests, 548 passed, and the changed program started and answered\. You may now self_restart\.$/);
-  // A file changed after the check: the check no longer covers what is on disk.
-  fs.writeFileSync(file, "export const a = 3; // changed again\n");
-  await assert.rejects(run("self_restart", { note: "a is 3 now" }), /The code changed since the last passing self_check/);
-  assert.match(await run("self_check"), /^PASSED/);
-  canRestart = false;
-  await assert.rejects(run("self_restart", { note: "a is 3 now" }), /cannot restart itself in this mode/);
-  canRestart = true;
-  assert.equal(await run("self_restart", { note: "a is 3 now" }), "Restarting in a moment.");
-  assert.deepEqual(restarts, ["a is 3 now"]);
+  assert.match(await run("self_check", { tests: "router" }), /PASSED so far.*Run self_check without a filter before reporting the change ready/);
+  assert.match(await run("self_check"), /^PASSED: typecheck, 548 tests, 548 passed, and the changed program started and answered\. An operator can now restart IMPEX to load the change\.$/);
+  assert.equal(list.some((tool) => tool.name === "self_restart"), false);
   assert.match(await run("self_undo"), /Restored 1 file: src\/a\.ts\. They had not been restarted into/);
   assert.equal(fs.readFileSync(file, "utf8"), "export const a = 1;\n");
   assert.match(await run("self_undo"), /Nothing to undo/);
@@ -388,7 +374,7 @@ test("in the app: coding requests load the code tools and the engineering prompt
   );
   const groups = app.tools.groups();
   assert.deepEqual(groups.find((g) => g.name === "code")!.tools, ["github_search", "github_read", "install_repo", "download_file", "code_search", "code_outline", "read_code", "edit_code", "write_code", "run_checks", "shell", "git", "project_memory", "process_start", "process_output", "process_stop", "process_list", "ultracode"]); // background processes (ADR-0095); the Ultra code team comes with the code tools (ADR-0081)
-  assert.deepEqual(groups.find((g) => g.name === "self")!.tools, ["self_info", "self_check", "ui_check", "self_restart", "self_undo", "self_checkpoints", "self_restore"]);
+  assert.deepEqual(groups.find((g) => g.name === "self")!.tools, ["self_info", "self_check", "ui_check", "self_undo", "self_checkpoints", "self_restore"]);
   assert.deepEqual(groupsFor("fix the bug in my python script", groups), ["code"]);
   assert.deepEqual(groupsFor("add a dark mode button to yourself", groups).sort(), ["code", "self"]);
   assert.deepEqual(groupsFor("what's the weather tomorrow", groups).includes("code"), false);

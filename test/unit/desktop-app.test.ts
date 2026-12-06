@@ -12,13 +12,13 @@ test("the desktop app starts through Electron with IMPEX's node; without Electro
   for (const f of ["main.cjs", "package.json", "icon.ico"]) assert.ok(fs.existsSync(path.join(DESKTOP_APP_DIR, f)), f);
   const main = fs.readFileSync(path.join(DESKTOP_APP_DIR, "main.cjs"), "utf8");
   assert.match(main, /requestSingleInstanceLock/); // one window, brought forward when opened again
-  assert.match(main, /fs\.watch\(dir/); // updates arrive by themselves
+  assert.match(main, /fs\.watch\(dir/); // phone web publishing still watches for changes
 });
 
-test("the desktop app does not restart IMPEX on every new commit unless IMPEX_AUTO_RESTART is on", () => {
+test("desktop file changes and idle polling do not restart IMPEX or reload an active window", () => {
   const main = fs.readFileSync(path.join(DESKTOP_APP_DIR, "main.cjs"), "utf8");
-  assert.match(main, /function autoRestartOn\(\)[^\n]*IMPEX_AUTO_RESTART/);
-  assert.match(main, /if \(autoRestartOn\(\)\) restartImpexIfNew\(false\)/); // the timer only restarts when asked to
-  assert.doesNotMatch(main, /applyWaiting\(\); restartImpexIfNew\(false\)/); // the old unconditional call is gone
-  assert.match(main, /checkForUpdates[\s\S]*restartImpexIfNew\(byHand\)/); // "Check for updates" still does it on demand
+  assert.doesNotMatch(main, /IMPEX_AUTO_RESTART|app\.relaunch\(|watch\(SELF/);
+  assert.doesNotMatch(main, /watch\(WEB,[^\n]*(?:reloadWaiting|reloadIgnoringCache)/);
+  assert.match(main, /label: "Restart IMPEX", click: \(\) => requestImpexRestart\(/);
+  assert.doesNotMatch(main, /async function checkForUpdates\(\) \{[^}]*requestImpexRestart/);
 });

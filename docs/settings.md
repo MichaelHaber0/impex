@@ -7,7 +7,7 @@ Generated from src/config/registry.ts by `npm run settings:docs`: change the tab
 Settings go in `.env` beside `package.json` on the PC or the server (a value already in the real environment wins); free
 provider keys can also be pasted on the Models page. Never commit a `.env`, and never paste a secret into a chat or a document.
 
-199 settings in use, 19 retired. 89 are read once at start by `src/config/` (Loader: yes):
+198 settings in use, 20 retired. 89 are read once at start by `src/config/` (Loader: yes):
 a wrong value there stops the start with a message that names the setting. The others are read where they are used, so a
 typo is not reported; new settings go through the loader (the test lets the others only shrink).
 
@@ -113,7 +113,6 @@ IMPEX never shows, logs or sends.
 | `IMPEX_APP_BROWSER` |  | chrome | PC | no | chrome: show the window in Chrome instead of Edge. |
 | `IMPEX_DESKTOP_APP` | `on` | on \| off | PC | no | off: open IMPEX in a browser window instead of the desktop app. |
 | `IMPEX_DESKTOP_NOTIFY` | `on` | on \| off | PC | yes | A Windows notification when IMPEX has something to say and its window is closed. |
-| `IMPEX_AUTO_RESTART` | `off` | on \| off | PC | no | on: the desktop app restarts IMPEX on new code by itself, instead of on Check for updates. |
 | `IMPEX_NODE` | `node` | a path to node | PC | no | The Node.js the desktop app starts IMPEX with. |
 | `IMPEX_WEB_PUBLISH_URL` |  | an HTTPS origin | PC | no | The server address the desktop updater publishes the shared web app to; needs IMPEX_SYNC_HOST and IMPEX_SYNC_KEY. |
 | `IMPEX_WEB_PUBLISH_DIR` | `/home/ubuntu/impex` | a folder on the server | PC | no | Where IMPEX lives on that server. |
@@ -289,6 +288,7 @@ Left in the table so an old `.env` line is explained. Nothing needs them; delete
 
 | Setting | Why |
 |-|-|
+| `IMPEX_AUTO_RESTART` | Ignored. Restart IMPEX explicitly from the app or authenticated chat. |
 | `IMPEX_SALES` | Retired with the two older Saunders outreach engines (ADR-0108); a set IMPEX_SALES* line that is not off gives one start-up note naming it. |
 | `IMPEX_SALES_OPERATIONS` | Retired with the two older Saunders outreach engines (ADR-0108); a set IMPEX_SALES* line that is not off gives one start-up note naming it. |
 | `IMPEX_SALES_DAILY_CAP` | Retired with the two older Saunders outreach engines (ADR-0108); a set IMPEX_SALES* line that is not off gives one start-up note naming it. |

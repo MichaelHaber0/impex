@@ -37,7 +37,7 @@ test("the shell is PowerShell on Windows and bash everywhere else", () => {
 const DESKTOP = ["open_app", "list_windows", "focus_window", "screen_read", "screen_act", "keyboard", "mouse", "screenshot", "clipboard", "speak", "spotify"];
 const HEADLESS = ["run_command", "read_file", "write_file", "list_dir", "find_files", "system_info", "read_document",
   "code_search", "code_outline", "read_code", "edit_code", "write_code", "run_checks", "shell", "git", "project_memory",
-  "self_info", "self_check", "self_restart", "self_undo", "self_checkpoints", "self_restore", "create_tool", "run_tool"];
+  "self_info", "self_check", "self_undo", "self_checkpoints", "self_restore", "create_tool", "run_tool"];
 
 function appOn(platform: NodeJS.Platform, env: Record<string, string> = { IMPEX_PC_CONTROL: "on", IMPEX_SELF_IMPROVE: "on" }) {
   const { scripts, exec } = recorder();

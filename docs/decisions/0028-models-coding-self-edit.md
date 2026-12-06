@@ -50,14 +50,20 @@ autonomy is still `ask`.
   - every source file is copied aside before its first change (the undo journal, `data/self-backups`);
   - `self_check` is the gate: typecheck, the whole unit suite, then a start of the changed program alone on a
     spare port with an empty data folder and no `.env`;
-  - `self_restart` is refused unless exactly the code on disk passed that check. A small helper
-    (`src/cli/relaunch.ts`, run from a copy kept at the last good start) waits for the old process, starts the
-    new one and watches `/health`; if it does not answer, the journalled files are put back and the old code
-    is started. Either way IMPEX says in the window what happened;
+  - The owner can restart IMPEX with the app's Restart button, `/restart`, or an explicit restart message in
+    authenticated chat. Claude and other authorized operators can restart it through their existing controls.
+    The model has no restart tool. Self-edits and Claude fixes remain on disk until an operator restarts IMPEX.
+    The manual hand-over helper in `src/cli/relaunch.ts` still checks that the new process answers and can restore
+    journalled source if startup fails.
   - `self_undo` restores the last change. `self_info` gives the layout and the rules.
 - Fourteen coding skills and ten lessons are seeded. The settings page has a Restart button (the same hand-over).
 - What it does not do: commit or push for Michael, change a setting or a key, or weaken an approval. Those are
   not code, and the tests that pin the safety model are part of the gate.
+
+- **Owner rule (2026-12-06)**: keep the running process in place during automated work. The data-folder chore
+  prepares the copy and switches folders on the next operator restart. The desktop and web clients keep the
+  open window in place when files or commits change. The isolated boot used in `self_check`
+  is a test of a separate process and does not restart the running application.
 
 ## ADR-0030: getting a key by itself, trusted sites, dictation, scrolling
 - `add_model_key` lets IMPEX store a key it obtained on a provider's page; it is consequential, and the key is

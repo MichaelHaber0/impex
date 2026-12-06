@@ -47,9 +47,8 @@ test("B-12: edits only under src/ and test/, no reading .env or data/, no cat, a
 test("B-12: a change that fails IMPEX's own check is rolled back and IMPEX does not restart", async () => {
   const root = repo();
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-claude-data-"));
-  let restarted = 0;
   const tool = claudeFixTool({
-    root, dataDir, restart: () => void restarted++,
+    root, dataDir,
     run: {
       available: () => true,
       launch: async () => { fs.writeFileSync(path.join(root, "src", "a.ts"), "export const a = ;\n"); return "Fixed it."; },
@@ -60,8 +59,22 @@ test("B-12: a change that fails IMPEX's own check is rolled back and IMPEX does 
   assert.match(out, /rolled back/);
   assert.match(out, /does not restart/);
   assert.equal(fs.readFileSync(path.join(root, "src", "a.ts"), "utf8"), "export const a = 1;\n");
-  await new Promise((r) => setTimeout(r, 50));
-  assert.equal(restarted, 0);
+});
+
+test("a verified Claude fix reports readiness and leaves activation to an operator", async () => {
+  const root = repo();
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-claude-data-"));
+  const tool = claudeFixTool({
+    root, dataDir,
+    run: {
+      available: () => true,
+      launch: async () => { fs.writeFileSync(path.join(root, "src", "a.ts"), "export const a = 2;\n"); return "Fixed it."; },
+      verify: async () => ({ ok: true, detail: "checked" }),
+    },
+  });
+  const out = await tool.run({ task: "fix the thing" }, ctx);
+  assert.match(String(out), /The running process is unchanged\. An operator can restart IMPEX/);
+  assert.equal(fs.readFileSync(path.join(root, "src", "a.ts"), "utf8"), "export const a = 2;\n");
 });
 
 test("B-12: a change outside src/ and test/ is reported and blocks the restart; a clean checked change may restart", async () => {
@@ -107,7 +120,7 @@ test("two reports saved in the same millisecond are both kept", () => {
 // Moved here from the tests of the retired Saunders outreach (ADR-0108), which carried it.
 test("tell Claude: every message is saved for Claude; a fix runs only where Claude Code may run", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-tell-"));
-  const tool = tellClaudeTool({ root: dir, dataDir: dir, restart: () => {}, canRun: () => false });
+  const tool = tellClaudeTool({ root: dir, dataDir: dir, canRun: () => false });
   const ctx = { signal: new AbortController().signal } as any; // eslint-disable-line @typescript-eslint/no-explicit-any
   assert.match(String(await tool.run({ message: "The weekly report looks great", fix: false }, ctx)), /Saved for Claude/);
   assert.match(String(await tool.run({ message: "The report shows 0 sent but 3 went out", fix: true }, ctx)), /can't run here right now/);

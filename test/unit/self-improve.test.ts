@@ -74,7 +74,7 @@ test("skills are judged by the tasks that used them; a failing one is flagged in
 test("the improve-yourself skill is seeded once and Michael's edits survive", () => {
   const store = createSkillStore(path.join(tmp(), "s.json"));
   seedSkills(store);
-  assert.match(store.get(IMPROVE_SKILL.name)!.steps, /self_check until it passes, then self_restart/);
+  assert.match(store.get(IMPROVE_SKILL.name)!.steps, /self_check until it passes, then report the result and leave the restart to the operator/);
   assert.match(store.get(IMPROVE_SKILL.name)!.steps, /Never change approval rules, the default autonomy, \.env or anything under data\//);
   // A routine seeded by an earlier version (git branches, no self_check) is brought up to date.
   store.save(IMPROVE_SKILL.name, IMPROVE_SKILL.description, "1. learn_lesson. 2. work on a git branch. Never merge, push, change approval rules or autonomy, or touch .env.");
