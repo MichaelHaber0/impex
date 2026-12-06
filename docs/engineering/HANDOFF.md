@@ -17,14 +17,11 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
-## 2026-12-06: Operator-only restart (Codex, branch codex/owner-only-restart)
-- Changed: the owner-authorized fix removes the model restart tool, post-fix and migration restarts, the desktop's
-  file-triggered relaunch and auto-restart setting, and background web reloads. The app, tray and authenticated
-  chat keep explicit restart controls. A direct restart works with self-editing disabled.
-- Verified: `npm run check` on Node 24 in Codex Cloud. 1927 passed, 0 failed, 9 skipped. All five offline evaluations
-  passed. Nine focused restart and web checks passed. Tests use fixtures or fake providers.
-- Not verified: the original glitch on the user's PC or native Windows Electron. No production change applied.
-- Open: owner review and deployment.
+## 2026-12-06: Operator-only restart and background recovery (Codex, branch codex/owner-only-restart, PR #83)
+- Changed: Removed the built-in nightly test run and application-triggered restarts. Explicit app, tray and chat restart controls remain.
+- Changed: Recheck scheduled jobs before delivery, keep interrupted one-off jobs and their saved sessions, and carry on rate-limited goal rounds without repeating completed actions.
+- Verified: Four E-112 to E-114 regressions failed before the fix and passed after it. The shutdown fixture reopens the schedule and finishes from the saved session.
+- Open: Owner review, deployment and reproduction of the original Windows glitch. No production changes.
 
 ## 2026-12-06: E-109 field result, mail fails closed with the real reason (Claude Code, branch claude/project-thread-39qbgv, PR #81)
 - Found (deployed e8de710, evidence from the S-01 thread + one probe): no private-safe free model can take a mail step on
