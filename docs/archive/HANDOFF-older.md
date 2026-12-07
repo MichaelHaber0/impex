@@ -3,6 +3,18 @@
 Entries moved out of `docs/engineering/HANDOFF.md`, which keeps the newest 15. Newest first; history, not current state
 (some name files at the paths they had then).
 
+## 2026-12-04: S-03 count the questions, `npm run eval:questions` (Claude Code, branch claude/project-thread-ea54qc, PR #65)
+- Changed: `evals/questions.ts` (new), `docs/evals/questions-2026-12-04.md` (baseline), `package.json` (script, joins `check`), one line each in
+  `AGENTS.md`/`CLAUDE.md` (six evaluations), ISSUES E-80..E-82, a TASKS row. No `src/` change.
+- Verified: `npm run check` on Node 24.23 with main e780799 merged in: 1794 tests, 1786 pass, 0 fail, 8 skipped; reliability 39/39,
+  playbooks 10/10, questions 79/79.
+  Own-words work: 0 questions and 0 blocks on `auto` and `full` (22 requests). Ten mutations in a throwaway copy (governor, initiative,
+  money `mustAsk`, hand-back nudge, standing rules, a naive E-81 fix) each turn the eval red: table in the baseline doc.
+- Found: E-80 (weak-model permission questions reach Michael, 6/6), E-81 (`full` refuses "email Bob that...", "tell her...", "add the
+  sender to my contacts" after reading mail, 3/3; a word-list fix lets an injected send out), E-82 (Info: `auto` asks once on 8 of 30).
+- Not verified: how often real free models have the habits (scripted here; S-01 measures live); browser, screen and PC tools.
+- Open: fix E-80 and E-81 (lower `HABITS_MAX`/`GAPS_MAX` to 0 in the same PR, Codex audit for E-81); owner decides E-82.
+
 ## 2026-12-04: S-09 one way to keep state on disk, first batch (Claude Code, branch claude/project-thread-hbl48u, PR #66)
 - Changed: `src/shared/json-store.ts` (new `jsonFile`: shape-checked read; flushed temp file of this process renamed into place;
   replaced file kept as `.bak` only when whole; damaged file copied aside and the last good copy put back; a file it could not

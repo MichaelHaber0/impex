@@ -557,7 +557,7 @@ function addAssistant(opts = {}) {
       if (reply.steps && reply.steps.length) bits.push(reply.steps.length + (reply.steps.length === 1 ? " step" : " steps"));
       if (typeof reply.costUsd === "number") bits.push(reply.costUsd ? "$" + reply.costUsd.toFixed(4) : "free");
       if (typeof reply.latencyMs === "number") bits.push((reply.latencyMs / 1000).toFixed(1) + "s");
-      bits.push(clockOf());
+      bits.push(clockOf(o.at)); // a reopened conversation shows when the answer was sent, not when it was opened
       meta.appendChild(el("span", "", bits.join(" · ")));
       meta.appendChild(el("span", "sep"));
       meta.appendChild(iconButton("Copy", "M8 8h11v11H8zM5 16V5h11", async () => {
@@ -1164,7 +1164,7 @@ async function loadChats() {
 }
 
 async function openChat(id, title) {
-  if (S.busy) return;
+  if (S.busy) { toast("IMPEX is still answering. Stop it first, or wait for it to finish."); return; }
   show("chat");
   try {
     const data = await api("/v1/sessions/" + encodeURIComponent(id));
@@ -1175,7 +1175,7 @@ async function openChat(id, title) {
     showHello(data.messages.length === 0);
     for (const m of data.messages) {
       if (m.role === "user") addUser(m.text, undefined, m.at || null);
-      else await addAssistant({ working: false }).finish({ text: m.text }, { instant: true });
+      else await addAssistant({ working: false }).finish({ text: m.text }, { instant: true, at: m.at || null });
     }
     $("title").textContent = title || "";
     toBottom(true);
@@ -1186,7 +1186,7 @@ async function openChat(id, title) {
 }
 
 function newChat() {
-  if (S.busy) return;
+  if (S.busy) { toast("IMPEX is still answering. Stop it first, or wait for it to finish."); return; }
   S.session = null;
   store.set("impex.session", null);
   msgs.textContent = "";
@@ -1611,7 +1611,13 @@ async function renderView(view) {
       tile.append(head, el("div", "desc", desc + (on ? " Next: " + when(on.next) + "." : "")));
       const b = el("button", "btn sm" + (on ? "" : " go"), on ? "Turn off" : "Turn on");
       b.type = "button";
-      b.onclick = () => (on ? manage({ kind: "schedule", action: "cancel", id: on.id }, name + " is off") : manage({ kind: "schedule", action: "add", preset: id }, name + " is on"));
+      b.onclick = async () => {
+        if (b.disabled) return; // one click, one request: a double click used to add the preset twice
+        b.disabled = true;
+        try {
+          await (on ? manage({ kind: "schedule", action: "cancel", id: on.id }, name + " is off") : manage({ kind: "schedule", action: "add", preset: id }, name + " is on"));
+        } finally { b.disabled = false; }
+      };
       tile.appendChild(b);
       grid.appendChild(tile);
     }
@@ -2537,7 +2543,7 @@ if (!token) {
       showHello(data.messages.length === 0);
       for (const m of data.messages.slice(-40)) {
         if (m.role === "user") addUser(m.text, undefined, m.at || null);
-        else await addAssistant({ working: false }).finish({ text: m.text }, { instant: true });
+        else await addAssistant({ working: false }).finish({ text: m.text }, { instant: true, at: m.at || null });
       }
       toBottom(true);
     }).catch(() => { S.session = null; store.set("impex.session", null); });
@@ -3197,7 +3203,10 @@ new MutationObserver(() => {
         const r = await api("/v1/schedules", body);
         toast(r.text.replace(/^Scheduled \[[^\]]+\] /, "Scheduled ").replace(/ \(Kept on the IMPEX server[^)]*\)/, "").slice(0, 160), 4500);
         what.value = "";
-        await reload();
+        const jobs = await reload();
+        // The list is built from the server; the job can take a moment to appear there. Check once more instead of
+        // leaving the form empty and the list unchanged, which reads as "the click did nothing".
+        if (Array.isArray(jobs) && !jobs.some((j) => j.text === text)) setTimeout(() => { if (S.view === "scheduled") reload(); }, 2500);
       } catch (err) {
         toast(err.message, 6000);
       } finally {
@@ -3286,10 +3295,12 @@ new MutationObserver(() => {
         const sentReminders = r.sentReminders ?? [];
         sentList.replaceChildren(...sentReminders.map((reminder) => sentReminderRow(reminder, reload)));
         sent.hidden = sentReminders.length === 0;
+        return r.jobs;
       } catch (err) {
         if (request !== refresh) return;
         lead.textContent = "Could not load the schedule: " + err.message;
         lead.classList.add("warn");
+        return [];
       }
     };
     addForm(page, reload);

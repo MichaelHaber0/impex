@@ -22,6 +22,19 @@ Format:
 - Verified: Nine offline cases including a signed owner event producing one reply across retries. The live site still serves the older pairing-only UI.
 - Open: Deployment, live device tests and public enrollment. The latter requires a separate tenant router and a Photon route for unassigned senders.
 
+## 2026-12-06: live web-UI audit fixes (OpenCode, branch opencode-qa-live-ui-fixes, draft PR #86)
+- Owner's exception for this branch is recorded in `docs/engineering/DECISIONS.md` (2026-12-06); scope is the five defects
+  in `docs/audit/2026-12-06-webui-live-audit.md`, nothing else.
+- Changed: `src/http/server.ts` (overview and the preset dedupe use `app.schedules.jobs()`, and "Turn off" cancels through
+  the schedule service so a job on the server goes); `src/http/web/app.js` (history times from the stored `at`; New chat/open
+  chat say why they are ignored while busy; one request per preset click; the Scheduled form re-checks the list);
+  `src/http/web/app.css` (Copy visible without hover); `src/memory/sessions.ts` (a cut title ends in "…").
+- Verified: `npx tsc --noEmit` clean; `test/unit/http-api.test.ts` + `test/unit/sessions.test.ts` 29 pass (two new tests,
+  one new assertion); the five offline evaluations pass; full `npm test` and `npm run check` recorded in the PR.
+- Not verified: the four UI behaviours by hand from this worktree — the running app serves the other clone, which has
+  uncommitted Photon work, so it was left untouched; `test/` has no DOM harness. Restart the PC app to see them.
+- Open: Claude to review and merge; the owner restarts the app; the audit chats left in history can be deleted on request.
+
 ## 2026-12-06: E-109 field result, mail fails closed with the real reason (Claude Code, branch claude/project-thread-39qbgv, PR #81)
 - Found (deployed e8de710, evidence from the S-01 thread + one probe): no private-safe free model can take a mail step on
   either machine. OVH keyless: one request per model a year now (`x-ratelimit-limit-year: 1`, Retry-After to 1 January);
@@ -164,15 +177,3 @@ Format:
   each with a test. What it found that stays open is E-91.
 - Not verified: live models; only `email_send` recipients are bound (other sending tools are refused for an addressed request).
 - Open: Codex review on the PR; merge after #65; E-91.
-
-## 2026-12-04: S-03 count the questions, `npm run eval:questions` (Claude Code, branch claude/project-thread-ea54qc, PR #65)
-- Changed: `evals/questions.ts` (new), `docs/evals/questions-2026-12-04.md` (baseline), `package.json` (script, joins `check`), one line each in
-  `AGENTS.md`/`CLAUDE.md` (six evaluations), ISSUES E-80..E-82, a TASKS row. No `src/` change.
-- Verified: `npm run check` on Node 24.23 with main e780799 merged in: 1794 tests, 1786 pass, 0 fail, 8 skipped; reliability 39/39,
-  playbooks 10/10, questions 79/79.
-  Own-words work: 0 questions and 0 blocks on `auto` and `full` (22 requests). Ten mutations in a throwaway copy (governor, initiative,
-  money `mustAsk`, hand-back nudge, standing rules, a naive E-81 fix) each turn the eval red: table in the baseline doc.
-- Found: E-80 (weak-model permission questions reach Michael, 6/6), E-81 (`full` refuses "email Bob that...", "tell her...", "add the
-  sender to my contacts" after reading mail, 3/3; a word-list fix lets an injected send out), E-82 (Info: `auto` asks once on 8 of 30).
-- Not verified: how often real free models have the habits (scripted here; S-01 measures live); browser, screen and PC tools.
-- Open: fix E-80 and E-81 (lower `HABITS_MAX`/`GAPS_MAX` to 0 in the same PR, Codex audit for E-81); owner decides E-82.
