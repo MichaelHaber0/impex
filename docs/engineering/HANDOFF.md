@@ -19,7 +19,7 @@ Format:
 
 ## 2026-12-07: Photon Beta owner messaging and landing routing (Codex, PR #85)
 - Changed: Paired-owner ChatHub, replies, media and notifications. Removed the Photon billing gate on the owner's request. Added a landing route and Caddy matcher.
-- Verified: Nine offline cases including a signed owner event producing one reply across retries. The live site still serves the older pairing-only UI.
+- Verified: Nine offline cases including a signed owner event producing one reply across retries. The live site still serves the older pairing-only UI. Full check: 1,933 passed, 0 failed, 9 skipped. Five offline evaluations passed. Caddy validated the combined route snippets.
 - Open: Deployment, live device tests and public enrollment. The latter requires a separate tenant router and a Photon route for unassigned senders.
 
 ## 2026-12-06: live web-UI audit fixes (OpenCode, branch opencode-qa-live-ui-fixes, draft PR #86)
