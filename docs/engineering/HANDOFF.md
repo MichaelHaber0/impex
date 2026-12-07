@@ -17,6 +17,18 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-07: build-exercise findings filed as E-122 to E-127 (OpenCode, branch opencode-qa-exercise-findings, PR #88)
+- From `docs/audit/2026-12-07-impex-build-exercise.md` (three apps built through the live UI, artifacts executed in Chrome):
+  E-122 the code/deep-code gates accept any `PASSED` check, including one that re-implements the logic instead of
+  exercising the artifact (P2); E-123 an answer can claim tests passed above a footer that says they failed (P3);
+  E-124 a max_tokens cut is shown as an unfinished sentence (P3); E-125 one observation of a scheduled job's report
+  inside the open chat (Info, needs a repro); E-126 the workspace/code write-path overlap (Info, design note);
+  E-127 record of the 9 defects in the three `data/` artifacts, which are not repo code (Info).
+- E-121's status updated to fixed (PR #87, `7d16a9e`). Docs only; no application code changed.
+- Verified: `node --import ./test/temp-sandbox.ts --test test/unit/docs-budget.test.ts` 5 pass (eight-column and link
+  checks over the new rows).
+- Open: Claude to pick up E-122/E-123/E-124; the owner's call on E-126.
+
 ## 2026-12-07: code tools cannot create new top-level folders in IMPEX's folder (OpenCode, branch opencode-qa-build-containment, PR #87)
 - Found in the build exercise (`docs/audit/2026-12-07-impex-build-exercise.md`): in a workspace task, `write_code`
   resolved `w-5eopvafu7hcd/check-safety.cjs` against the process folder and left it in the checkout (untracked; left
