@@ -17,6 +17,21 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-07: code tools cannot create new top-level folders in IMPEX's folder (OpenCode, branch opencode-qa-build-containment, PR #87)
+- Found in the build exercise (`docs/audit/2026-12-07-impex-build-exercise.md`): in a workspace task, `write_code`
+  resolved `w-5eopvafu7hcd/check-safety.cjs` against the process folder and left it in the checkout (untracked; left
+  in place for the owner to delete, `C:\Users\Mikej\OneDrive\Desktop\impex-core\w-5eopvafu7hcd\`).
+- Owner's exception for this branch is recorded in `docs/engineering/DECISIONS.md` (2026-12-07); scope is the containment
+  defect and its test, nothing else. The exercise's other defects are in `data/` artifacts and were not edited.
+- Changed: `src/tools/builtin/code.ts` — `guardWrite` refuses a new top-level folder in IMPEX's own folder with a pointer
+  to `workspace_write`; `write_code`/`edit_code` descriptions say where a relative path goes.
+- Verified: `npx tsc --noEmit` clean; `node --import ./test/temp-sandbox.ts --test test/unit/coding.test.ts` 22 pass
+  (one new test that fails on main); full `npm run check` result recorded in the PR (the known Windows E-108 failure
+  expected).
+- Not verified: against the running app (it serves the other clone); the guard is unit-tested only. The stray
+  `w-5eopvafu7hcd/` folder is evidence and was not deleted.
+- Open: Claude to review and merge; owner deletes the stray folder when done with it.
+
 ## 2026-12-06: live web-UI audit fixes (OpenCode, branch opencode-qa-live-ui-fixes, draft PR #86)
 - Owner's exception for this branch is recorded in `docs/engineering/DECISIONS.md` (2026-12-06); scope is the five defects
   in `docs/audit/2026-12-06-webui-live-audit.md`, nothing else.
