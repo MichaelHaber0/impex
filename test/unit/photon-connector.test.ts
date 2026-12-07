@@ -84,21 +84,22 @@ test("Photon uses one read-only request and consumes an owner-only pairing chall
   assert.equal(f.receipts.length, 1);
   assert.equal(f.webhook(pairing.message), 204);
   assert.equal(f.read(), paired);
-  assert.equal(f.connector.status().outbound, "blocked-by-zero-cost-policy");
+  assert.equal(f.connector.status().outbound, "enabled");
   f.connector.disconnect();
   assert.equal(f.webhook(pairing.message), 404);
   assert.equal(f.connector.status().state, "disconnected");
   assert.equal(f.requests.length, 1);
 });
 
-test("Photon rejects over-limit or incomplete assignment lists", async () => {
+test("Photon accepts assignment lists beyond Free limits and rejects an invalid pagination loop", async () => {
   const f = fixture();
   const assignment = f.page.assignments[0]!;
-  f.page.assignments = Array.from({ length: 26 }, () => assignment);
-  await assert.rejects(f.connector.configure(f.input), /25 active assignments/);
+  f.page.assignments = [assignment, ...Array.from({ length: 25 }, () => ({ ...assignment, handle: "+12025550125" }))];
+  assert.equal((await f.connector.configure(f.input)).number, f.linePhone);
+  f.connector.disconnect();
   f.page.assignments = [assignment];
   f.page.nextPageToken = "another-page";
-  await assert.rejects(f.connector.configure(f.input), /25 active assignments/);
+  await assert.rejects(f.connector.configure(f.input), /Could not read Photon/);
   assert.equal(f.read(), undefined);
 });
 

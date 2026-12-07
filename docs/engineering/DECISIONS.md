@@ -14,6 +14,7 @@ in `AGENTS.md` or a safety default needs an ADR and the owner's word; say in the
 ## Decisions about how we work (not product ADRs)
 | Date | Decision | Why |
 |-|-|-|
+| 2026-12-07 | Owner exception for Codex to enable Photon Beta owner messaging, remove its billing gate, and prepare the public landing split. [ADR-0111](../decisions/0111-photon-beta-inbound-contract.md) | Owner requested Photon replies and an owner-only web dashboard |
 | 2026-12-06 | Owner exception for Codex to implement the Photon Beta integration under the strict $0 and tenant isolation requirements. See proposed [ADR-0111](../decisions/0111-photon-beta-inbound-contract.md). | Owner requested native iMessage support |
 | 2026-12-05 | **Nothing goes above $0** (owner, in the E-85 thread): IMPEX spends nothing. Services billed per use run only when `IMPEX_PAID_SERVICES` names them; a daily budget above $0 no longer switches them on (E-89, ADR-0094 addendum, PR #69) | Nothing meters those services, so a budget could not bound them; the owner's main goal is $0 |
 | 2026-12-03 | **Executive protocol** (owner): GPT is executive manager (priorities, one directive per cycle, accepts only work with a passing controller check), Claude Code chief engineer (owns the code, may challenge with evidence), Codex independent auditor, OpenCode support; Michael owns and can stop everything. Runs through `npm run executive` on the PC at $0 (ADR-0106, `docs/exec/`) | Michael was the bridge between the agents; the Codex CLI's ChatGPT sign-in is the one free, authorized channel to GPT |

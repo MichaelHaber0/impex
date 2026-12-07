@@ -17,10 +17,10 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
-## 2026-12-06: Photon Beta owner webhook (Codex, branch codex/photon-beta, PR #85)
-- Changed: Added an exact-path Caddy handler, paired-conversation binding and durable scoped SQLite receipts. Outbound remains disabled. The owner setup form now names the three Photon credential fields explicitly.
-- Verified: Eight offline Photon cases and a local HTTP smoke test for signed intake, duplicate deliveries and foreign scope. Full check passed with 1,930 passed, 0 failed, 9 skipped and five offline evaluations.
-- Open: Production HTTPS returned 404 and SSH was refused. Oracle rollout and a live signed delivery remain pending.
+## 2026-12-07: Photon Beta owner messaging and landing routing (Codex, PR #85)
+- Changed: Paired-owner ChatHub, replies, media and notifications. Removed the Photon billing gate on the owner's request. Added a landing route and Caddy matcher.
+- Verified: Nine offline cases including a signed owner event producing one reply across retries. The live site still serves the older pairing-only UI.
+- Open: Deployment, live device tests and public enrollment. The latter requires a separate tenant router and a Photon route for unassigned senders.
 
 ## 2026-12-06: E-109 field result, mail fails closed with the real reason (Claude Code, branch claude/project-thread-39qbgv, PR #81)
 - Found (deployed e8de710, evidence from the S-01 thread + one probe): no private-safe free model can take a mail step on

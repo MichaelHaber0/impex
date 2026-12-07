@@ -20,6 +20,7 @@
 //   GET  /v1/settings             POST /v1/settings {autonomy?, speakReplies?, ...}
 //   POST /v1/voice/transcribe     (audio body) -> { text }      POST /v1/voice/speak {text} -> audio
 // Binds to 127.0.0.1. Without `interactive: true` there is no approval channel: consequential actions are denied.
+import { startPhotonChannel } from "../photon/channel.ts";
 import { photonReceipts } from "../photon/receipts.ts";
 import { createPhotonConnector, photonSetup } from "../photon/connector.ts";
 import { businessApi } from "../business-os/api.ts";
@@ -438,7 +439,9 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
     }
   }
 
-  const photon = createPhotonConnector(app.vault, photonReceipts(path.join(app.config.dataDir, "photon-receipts.sqlite")));
+  const receiptFile = path.join(app.config.dataDir, "photon-receipts.sqlite");
+  const photon = createPhotonConnector(app.vault, photonReceipts(receiptFile));
+  const photonChannel = startPhotonChannel(app, photon, receiptFile);
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? "/", "http://localhost");
@@ -452,6 +455,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         try { status = photon.ingest(bytes, req.headers); }
         catch { app.logger.warn("photon_webhook_storage_failure"); status = 503; }
         res.writeHead(status, { "cache-control": "no-store" }).end();
+        if (status === 204) void photonChannel.kick();
         return;
       }
       if (req.method === "GET" && route === "/health") return send(res, 200, { ok: true, providers: app.providers, web: webVersion() });
@@ -1109,6 +1113,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
     port,
     close: () =>
       new Promise((resolve) => {
+        photonChannel.close();
         app.setLocalUrl(undefined);
         if (app.sessionRunner === runner) delete app.sessionRunner;
         server.close(() => resolve());

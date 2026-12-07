@@ -1661,7 +1661,7 @@ async function renderView(view) {
           disconnected: "Create a shared iMessage assignment in Photon. Subscribe to message.received at /photon/webhook on your IMPEX HTTPS host.",
           "awaiting-message": "Waiting for the pairing message. Send it in Apple Messages, then refresh this panel.",
           expired: "The pairing request expired. Verify the assignment again.",
-          paired: "Your phone is paired. iMessage replies and task execution are paused under the $0 policy.",
+          paired: "Your phone is paired. Send IMPEX a message to start. Photon usage may be billed by your provider.",
         })[state] || "Photon pairing status is unavailable.";
         if (projectId) photonForm.elements.projectId.value = projectId;
         disconnectPhoton.hidden = !projectId;

@@ -17,6 +17,8 @@ const emptyInput = z.object({}).strict();
 const parsedChat = z.object({ text: z.string().trim().min(1).max(2000), requestId: z.uuid().optional() }).strict();
 const parsedMode = z.object({ mode: z.enum(["full", "ask"]) }).strict();
 const webFiles = [
+  ["/messages-landing", ["messages-landing.html", "text/html; charset=utf-8"]],
+  ["/messages-landing.css", ["messages-landing.css", "text/css; charset=utf-8"]],
   ["/", ["index.html", "text/html; charset=utf-8"]], ["/app.js", ["app.js", "text/javascript; charset=utf-8"]],
   ["/app.css", ["app.css", "text/css; charset=utf-8"]], ["/manifest.webmanifest", ["manifest.webmanifest", "application/manifest+json"]],
   ["/privacy", ["privacy.html", "text/html; charset=utf-8"]],

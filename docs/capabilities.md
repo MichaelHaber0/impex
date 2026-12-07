@@ -132,7 +132,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   window, skills track outcomes, `create_tool`/`run_tool` self-written script tools, the seeded `improve-yourself` skill.
 
 ## Channels and interfaces
-- Photon Beta owner pairing (ADR-0111, `src/photon/`): Connectors verifies an existing shared assignment, stores credentials in the vault, and pairs the owner through a signed webhook. Replies and iMessage task execution are paused under the $0 policy.
+- Photon Beta owner iMessage (ADR-0111, `src/photon/`): vault-backed pairing, signed and deduplicated intake, replies through the owner agent, and media through the Beta SDK. Live device verification remains open.
 - CLI, local HTTP API, Telegram bot, WhatsApp (ADR-0013), email (ADR-0010); `npm run agent` runs them all in one process
   (ADR-0012); IMPEX as an MCP server, `npm run mcp` (ADR-0016).
 - Desktop app (`npm run app`: chat window at `GET /` with in-page approvals, ADR-0018); the chat website (`src/http/web/`);
