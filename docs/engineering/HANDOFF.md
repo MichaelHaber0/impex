@@ -17,6 +17,19 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-06: live web-UI audit fixes (OpenCode, branch opencode-qa-live-ui-fixes, draft PR #86)
+- Owner's exception for this branch is recorded in `docs/engineering/DECISIONS.md` (2026-12-06); scope is the five defects
+  in `docs/audit/2026-12-06-webui-live-audit.md`, nothing else.
+- Changed: `src/http/server.ts` (overview and the preset dedupe use `app.schedules.jobs()`, and "Turn off" cancels through
+  the schedule service so a job on the server goes); `src/http/web/app.js` (history times from the stored `at`; New chat/open
+  chat say why they are ignored while busy; one request per preset click; the Scheduled form re-checks the list);
+  `src/http/web/app.css` (Copy visible without hover); `src/memory/sessions.ts` (a cut title ends in "…").
+- Verified: `npx tsc --noEmit` clean; `test/unit/http-api.test.ts` + `test/unit/sessions.test.ts` 29 pass (two new tests,
+  one new assertion); the five offline evaluations pass; full `npm test` and `npm run check` recorded in the PR.
+- Not verified: the four UI behaviours by hand from this worktree — the running app serves the other clone, which has
+  uncommitted Photon work, so it was left untouched; `test/` has no DOM harness. Restart the PC app to see them.
+- Open: Claude to review and merge; the owner restarts the app; the audit chats left in history can be deleted on request.
+
 ## 2026-12-06: E-109 field result, mail fails closed with the real reason (Claude Code, branch claude/project-thread-39qbgv, PR #81)
 - Found (deployed e8de710, evidence from the S-01 thread + one probe): no private-safe free model can take a mail step on
   either machine. OVH keyless: one request per model a year now (`x-ratelimit-limit-year: 1`, Retry-After to 1 January);

@@ -116,9 +116,12 @@ export function createSessionStore(dir: string, now: () => number = Date.now, wa
       if (session.messages.length === 0 || !safeId(session.id)) return;
       const firstUser = session.messages.find((m) => m.role === "user" && !m.internal)?.text ?? "";
       const previousTitle = session.messages[0]?.internal ? read(file(session.id))?.title : undefined;
+      const clean = firstUser.replace(/\s+/g, " ").trim();
+      // A cut title ends in a word fragment ("what ar"), so mark the cut instead of pretending it is the whole title.
+      const title = clean.length > TITLE_LEN ? clean.slice(0, TITLE_LEN - 1).trimEnd() + "…" : clean;
       const record = {
         id: session.id,
-        title: previousTitle || firstUser.replace(/\s+/g, " ").trim().slice(0, TITLE_LEN),
+        title: previousTitle || title,
         updatedAt: new Date(now()).toISOString(),
         messages: session.messages,
       };
