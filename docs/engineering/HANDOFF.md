@@ -17,6 +17,16 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-08: E-122/E-123/E-124: checks must exercise what was built; false "tests pass"; cut-off replies (Claude Code, branch claude/project-thread-798bqf, PR #92)
+- Changed: `src/brain/evidence.ts` (`hollowCheck`, `deepGate`, claim vs record), `src/brain/code-modes.ts` (workspace writes are
+  changes, `workspace_run` a check, optional hollow judge), `src/brain/agent.ts` (finishing pass after max_tokens, `UNFINISHED`).
+  Stacked on PR #80 (base `claude/project-thread-a9biqo`): merge #80 first.
+- Verified: `npm run check` (Node 24.23, Linux): 1,934 pass, 0 fail; reliability 44/44 (2 new build-exercise scenarios on the
+  real workspace sandbox, both red on main); questions 81/81. All model calls mocked.
+- Not verified / assumed: the exercise rule is a source-text heuristic (a checker that names the page and calls `vm` passes);
+  no live rerun of the three builds; no independent review yet.
+- Open: Codex/OpenCode review of #92; rerun the build exercise after deploy to measure.
+
 ## 2026-12-07: build-exercise findings filed as E-122 to E-127 (OpenCode, branch opencode-qa-exercise-findings, PR #88)
 - From `docs/audit/2026-12-07-impex-build-exercise.md` (three apps built through the live UI, artifacts executed in Chrome):
   E-122 the code/deep-code gates accept any `PASSED` check, including one that re-implements the logic instead of
@@ -175,18 +185,3 @@ Format:
 - Verified: live on e780799, keyless free models, cloud container: everyday 15/20 on `auto` (16 after one eval check fix), reruns on `auto` and `full`; playbooks 5/8 on `full`; every run $0.00. Summary `docs/evals/live-proof-2026-12-05.md`. `npm run check` green.
 - Not verified: the PDF job (needs computer control), the Saunders readout on the server's real data, anything on the PC or server network (web search there may behave differently).
 - Open: ISSUES E-95 to E-102 (web search from datacenter IPs, false "not done" after a corrected call, `auto` questions, email-triage drafting unasked, the 1.7B model, two playbooks, the readout run on the server, customer-inbox guessing a fact it lacks). E-81 reproduced live. The PR 60 request to rerun `eval:playbooks:live` after its change: this run is it (5/8, causes in the summary).
-
-## 2026-12-04: Security audit of main 9789906: executive dashboard crash, unscrubbed controller records (Claude Code cloud session, branch claude/project-thread-idvbt2, PR #59)
-- Scope read: credential exposure in logs and errors, tool execution, SSRF and egress, auth on the HTTP API and the executive
-  dashboard, the executive controller, the mute list of draft PR #57. Findings E-70 to E-73 in `ISSUES.md`.
-- Changed: `src/executive/dashboard.ts` (E-70: `tokenMatches` on digests, the listener cannot throw, `Host` check, live port for the
-  Origin check, `referrer-policy`), `src/executive/store.ts` (E-71: `scrubbed` in `log`, `saveState`, `saveQueue`),
-  `src/executive/controller.ts` (E-71: key shapes removed from every prompt, check results scrubbed), `test/unit/executive-security.test.ts`.
-- Verified (Linux, Node 24.23, loopback server and scripted agents only, nothing live): the 5 new tests pass; with the fixes turned
-  off 4 of the 5 fail (the dashboard one with `ERR_CRYPTO_TIMING_SAFE_EQUAL_LENGTH`); `npm run check` exit 0: 1743 tests, 1735 pass,
-  0 fail, 8 skipped; the five evaluations pass.
-- Held up on reading (no defect found): bearer checks in `http/server.ts` and the public service, `fetch_url`'s address rules and
-  per-hop redirect checks, `childEnv` for the controller's children, the router's redacted error details.
-- Not verified: the running controller on the PC (old code until merged; its `data/executive/` was not read). Not fixed here: E-72
-  (legacy sales engine, off) and E-73 (belongs to PR #57).
-- Open: Codex audit of this PR; the owner's word to merge. The PC controller then updates itself; no server change.
