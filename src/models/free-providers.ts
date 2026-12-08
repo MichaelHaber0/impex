@@ -41,6 +41,54 @@ export interface FreeProvider {
   limits?: Limits;
 }
 
+/**
+ * What a provider's terms let it do with what IMPEX sends it (S-02). "no-training": its own terms say it does not
+ * use prompts or answers to train or improve models and nobody reads them for quality (short logs kept only for
+ * abuse and reliability checks are allowed). "may-train": its free terms allow training or human review. "unknown":
+ * not established from the provider's own page; treated as may-train.
+ */
+export type DataUse = "no-training" | "may-train" | "unknown";
+
+/** A provider's terms as read on the date given, from the address given (the provider's own page). */
+export interface ProviderTerms {
+  /** Free use is allowed for this work ("ok"), for testing and evaluation only ("trial"), or not reviewed ("no"). */
+  verdict: "ok" | "trial" | "no";
+  dataUse: DataUse;
+  note: string;
+  url: string;
+  checked: string;
+}
+
+/**
+ * Each provider's terms for the way IMPEX uses it (ADR-0089 for the verdict, S-02 for the data use). The scout reads
+ * the verdict; the router keeps the owner's private business data (mail, contacts, customer records) on the
+ * providers marked no-training. Re-read a page before changing its row, and change the date.
+ */
+export const PROVIDER_TERMS: Readonly<Record<ProviderId, ProviderTerms>> = {
+  anthropic: { verdict: "ok", dataUse: "no-training", note: "Commercial Terms (effective 17 Jun 2025): Anthropic may not train models on what is sent through the API. Paid: never called at a $0 budget", url: "https://www.anthropic.com/legal/commercial-terms", checked: "2026-12-04" },
+  groq: { verdict: "ok", dataUse: "no-training", note: "Services Agreement (last modified 22 Jun 2026): Groq may not use inputs or outputs for training and keeps none by default, only short logs for reliability and abuse checks. Free plan: limits per model (about 30 requests a minute, 1,000 a day)", url: "https://console.groq.com/docs/legal/services-agreement", checked: "2026-12-04" },
+  gemini: { verdict: "ok", dataUse: "may-train", note: "Gemini API Additional Terms (effective 23 Mar 2026): on unpaid quota Google uses prompts and answers to improve its products and machine learning, human reviewers may read them, and it says not to send sensitive, confidential or personal information. Limits per model", url: "https://ai.google.dev/gemini-api/terms", checked: "2026-12-04" },
+  cerebras: { verdict: "ok", dataUse: "no-training", note: "Terms of Service: no right to use what is sent for training or fine-tuning; Privacy Policy: inputs and outputs are not retained. Free tier: about 1M tokens a day", url: "https://www.cerebras.ai/terms-of-service", checked: "2026-12-04" },
+  mistral: { verdict: "ok", dataUse: "may-train", note: "Help centre: in Mistral Studio's free mode Mistral may use inputs and outputs to train its models unless switched off in the console, and Labs and preview models train even then. Free plan: about 1B tokens a month at a low request rate", url: "https://help.mistral.ai/en/articles/347617-do-you-use-my-user-data-to-train-your-artificial-intelligence-models", checked: "2026-12-04" },
+  openrouter: { verdict: "ok", dataUse: "may-train", note: "Each host keeps its own policy and some free hosts train on prompts unless the account's privacy setting excludes them, which IMPEX cannot see. Free models: 20 requests a minute and 50 a day together (1,000 a day after a one-time $10 purchase)", url: "https://openrouter.ai/docs/guides/privacy/provider-logging", checked: "2026-12-04" },
+  nvidia: { verdict: "trial", dataUse: "unknown", note: "API Trial Terms 1.4: internal testing and evaluation only, not production (data use not re-read)", url: "https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf", checked: "2026-12-02" },
+  ollama: { verdict: "ok", dataUse: "no-training", note: "Runs on this computer: nothing is sent anywhere (its -cloud models are the exception and are not trusted with private data)", url: "https://ollama.com", checked: "2026-12-04" },
+  ovh: { verdict: "ok", dataUse: "no-training", note: "AI Endpoints guide (updated 19 Nov 2026): \"we do not store user data\". Anonymous tier measured 2026-12-06: one request per model a year (headers x-ratelimit-limit-year: 1, Retry-After to 1 January), no longer the documented 2 a minute", url: "https://docs.ovhcloud.com/en/guides/public-cloud/ai-machine-learning/ai-endpoints-getting-started", checked: "2026-12-04" },
+  llm7: { verdict: "ok", dataUse: "may-train", note: "Privacy Policy (30 Nov 2026): a research-oriented service that keeps raw interactions for a short time and sells anonymised data sets, AI training included. Keyless turbo models answer; the free tier may end", url: "https://llm7.io/privacy", checked: "2026-12-04" },
+  pollinations: { verdict: "ok", dataUse: "unknown", note: "Its terms page needs JavaScript and could not be read. Open anonymous tier: about one request every 45 seconds", url: "https://pollinations.ai/terms", checked: "2026-12-04" },
+  kilo: { verdict: "ok", dataUse: "unknown", note: "Kilo's privacy policy (29 May 2026) and terms (2 Nov 2026) do not say what the free models' hosts do with prompts, and free hosts may log them. Free models without an account: 200 requests an hour per IP", url: "https://kilo.ai/terms", checked: "2026-12-04" },
+  custom: { verdict: "no", dataUse: "unknown", note: "An endpoint set in .env: IMPEX does not know its terms", url: "", checked: "" },
+};
+
+/** Ollama's -cloud models run on ollama.com, not on this computer. */
+const OLLAMA_CLOUD = /(?:[:/-]cloud)(?:$|[-:])/i;
+
+/** Whether this provider (and model) may be sent the owner's private business data: its own terms rule out training and human review (S-02). */
+export function keepsDataPrivate(provider: string, model = ""): boolean {
+  if (provider === "ollama" && OLLAMA_CLOUD.test(model)) return false;
+  return (PROVIDER_TERMS as Readonly<Record<string, ProviderTerms | undefined>>)[provider]?.dataUse === "no-training";
+}
+
 export const NOT_CHAT = /embed|bge-|whisper|tts|speech|audio|image|imagen|veo|video|guard|moderation|rerank|ocr|vision-preview|learnlm|aqa|live|native-audio|robotics|computer-use|lyria|music|nano-banana|genie|pii|gliner|safety|nvclip|clip\b|calibration|reward|starcoder|santacoder|translate|riva|cosmos|parse|summar|retriev|embedqa|-base$|fim\b/i;
 
 /** Gateways that resell other hosts' free endpoints (ADR-0089): the model's own host decides its terms. */
@@ -157,7 +205,7 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
     keyUrl: "ollama.com/download", free: "locally installed models with no API fee or key",
     fallbackModel: "qwen3.5:4b",
     prefer: [/^qwen3\.5:4b$/, /^gemma4:(e2b|e4b)$/, /^qwen3-coder/, /^gpt-oss/, /^olmo/, /^qwen3\.[5-9]/, /^qwen3/, /^mistral/, /^deepseek/, /^llama3\.[123]/],
-    avoid: new RegExp(`${NOT_CHAT.source}|(?:[:/-]cloud)(?:$|[-:])`, "i"),
+    avoid: new RegExp(`${NOT_CHAT.source}|${OLLAMA_CLOUD.source}`, "i"),
     // Ollama's own default context is small; a request far over it is cut silently, so stay modest.
     count: 8, vision: false, requestChars: 28_000, maxOutputTokens: 4_096,
   },
@@ -165,7 +213,7 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
   {
     id: "ovh", name: "OVHcloud AI Endpoints", keyless: true,
     baseUrl: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1",
-    keyUrl: "nothing to do: open to everyone", free: "no key: open models hosted in the EU, 2 requests a minute for each model",
+    keyUrl: "nothing to do: open to everyone", free: "no key: open models hosted in the EU, now one request a year for each model (measured 2026-12-06)",
     fallbackModel: "gpt-oss-120b",
     prefer: [/^gpt-oss-120b$/i, /^qwen3\.\d+-\d+b$/i, /^gemma-4-/i, /^qwen3-vl-/i, /mistral-small/i, /^gpt-oss-20b$/i, /qwen3.*(397b|235b|480b)/i],
     avoid: NOT_CHAT,

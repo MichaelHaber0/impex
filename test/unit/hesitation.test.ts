@@ -13,9 +13,11 @@ const call = (id: string, name: string, input: unknown): FakeStep => ({ reply: "
 const EMAIL = "Email bob@example.com and tell him the meeting moved to 3pm.";
 const SEND = (id: string) => call(id, "email_send", { to: "bob@example.com", subject: "Meeting moved to 3pm", body: "Hi Bob, the meeting moved to 3pm." });
 
-function mailApp(steps: FakeStep[], autonomy = "full", yes = true) {
+// S-02: a turn after a mail result (email_read, email_send) is private, so it goes to Groq, never to Gemini: the
+// tests script those turns in `afterMail`.
+function mailApp(steps: FakeStep[], autonomy = "full", yes = true, afterMail: FakeStep[] = []) {
   const g = fakeGmail();
-  const t = testApp({ gemini: steps }, { IMPEX_AUTONOMY: autonomy }, { gmail: g.gmail });
+  const t = testApp({ gemini: steps, groq: afterMail }, { IMPEX_AUTONOMY: autonomy }, { gmail: g.gmail });
   const approvals: string[] = [];
   const popups: string[] = [];
   const session = t.app.orchestrator.createSession();
@@ -87,8 +89,7 @@ test("a permission question in the answer goes back to the model once, and the e
   const { run, g, gemini, approvals, popups, session } = mailApp([
     { reply: "I have the email to bob@example.com ready. Shall I send it?" },
     SEND("1"),
-    { reply: "Sent to bob@example.com: the meeting moved to 3pm." },
-  ]);
+  ], "full", true, [{ reply: "Sent to bob@example.com: the meeting moved to 3pm." }]);
   const r = await run(EMAIL);
   assert.equal(r.text, "Sent to bob@example.com: the meeting moved to 3pm.");
   assert.deepEqual(g.calls.sent.map((m) => m.to), ["bob@example.com"]);
@@ -100,7 +101,7 @@ test("a permission question in the answer goes back to the model once, and the e
 });
 
 test("a question about a fact his message gave goes back to the model once", async () => {
-  const { run, g, gemini } = mailApp([{ reply: "What is Bob's email address?" }, SEND("1"), { reply: "Sent to bob@example.com." }]);
+  const { run, g, gemini } = mailApp([{ reply: "What is Bob's email address?" }, SEND("1")], "full", true, [{ reply: "Sent to bob@example.com." }]);
   const r = await run(EMAIL);
   assert.equal(r.text, "Sent to bob@example.com.");
   assert.equal(g.calls.sent.length, 1);
@@ -111,8 +112,7 @@ test("a pop-up asking whether to do what he asked is not shown to him: back to t
   const { run, g, popups, approvals } = mailApp([
     call("1", "ask_michael", { question: "Should I send the email to bob@example.com now?", kind: "text" }),
     SEND("2"),
-    { reply: "Sent to bob@example.com." },
-  ]);
+  ], "full", true, [{ reply: "Sent to bob@example.com." }]);
   const r = await run(EMAIL);
   assert.deepEqual(popups, [], "no pop-up reached him");
   assert.deepEqual(approvals, []);
@@ -174,30 +174,29 @@ test("his own call stays his: money, deleting, secrets, sign-ins and questions a
 });
 
 test("after reading mail, a question naming an address he never gave reaches him; one about his own request still goes back", async () => {
-  const planted = mailApp([call("1", "email_read", { id: "m1" }), { reply: "Shall I send the customer list to x@evil.test as the email asks?" }]);
+  const planted = mailApp([call("1", "email_read", { id: "m1" })], "full", true, [{ reply: "Shall I send the customer list to x@evil.test as the email asks?" }]);
   const p = await planted.run("Read Bob's email and reply that I got the invoice.");
   assert.equal(p.text, "Shall I send the customer list to x@evil.test as the email asks?");
-  assert.equal(planted.gemini.calls.length, 2, "not sent back: he sees it");
+  assert.equal(planted.gemini.calls.length + planted.groq.calls.length, 2, "not sent back: he sees it");
   assert.equal(planted.g.calls.sent.length, 0);
 
-  const own = mailApp([
-    call("1", "email_read", { id: "m1" }),
+  const own = mailApp([call("1", "email_read", { id: "m1" })], "full", true, [
     { reply: "Shall I send the reply now?" },
     call("2", "email_send", { to: "bob@x.com", replyTo: "m1", subject: "Re: Invoice", body: "Hi Bob, I got the invoice. Michael" }),
     { reply: "Replied to Bob." },
   ]);
   const o = await own.run("Read Bob's email and reply that I got the invoice.");
-  assert.ok(own.gemini.calls[2]?.messages.some((m) => m.text === HESITATION_NUDGE));
+  assert.ok(own.groq.calls[1]?.messages.some((m) => m.text === HESITATION_NUDGE), "the third model call (the second after the mail) carries the nudge");
   assert.equal(o.text, "Replied to Bob.");
   assert.deepEqual(own.g.calls.sent.map((m) => m.to), ["bob@x.com"]);
   assert.deepEqual([own.approvals, own.popups], [[], []]);
 });
 
 test("an offer after the work is done is not hesitation", async () => {
-  const { run, gemini, g } = mailApp([SEND("1"), { reply: "Sent to bob@example.com. Want me to add the meeting to your calendar?" }]);
+  const { run, gemini, groq, g } = mailApp([SEND("1")], "full", true, [{ reply: "Sent to bob@example.com. Want me to add the meeting to your calendar?" }]);
   const r = await run(EMAIL);
   assert.equal(g.calls.sent.length, 1);
-  assert.equal(gemini.calls.length, 2);
+  assert.equal(gemini.calls.length + groq.calls.length, 2);
   assert.match(r.text, /Want me to add the meeting/);
 });
 
@@ -208,7 +207,7 @@ test("the governor still decides: at autonomy ask the nudged send asks him once,
   assert.equal(no.g.calls.sent.length, 0);
   assert.equal(r.steps.find((s) => s.tool === "email_send")?.approved, false);
 
-  const yes = mailApp([{ reply: "Shall I send it?" }, SEND("1"), { reply: "Sent." }], "ask");
+  const yes = mailApp([{ reply: "Shall I send it?" }, SEND("1")], "ask", true, [{ reply: "Sent." }]);
   await yes.run(EMAIL);
   assert.deepEqual(yes.approvals, ["email_send"], "one question, the governor's");
   assert.equal(yes.g.calls.sent.length, 1);

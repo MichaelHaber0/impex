@@ -112,10 +112,14 @@ export async function compactHistory(
   if (!split) return undefined;
   let summary = "";
   let reason = "";
+  // Michael's private business data in the old part (S-02): the summary is written by a model that keeps it private,
+  // and carries the mark on, so every later request of this conversation does too.
+  const fromPrivate = split.old.some((m) => m.privateData === true);
   try {
     const r = await opts.router.complete({
       system: SUMMARIZER,
       messages: [{ role: "user", text: renderTranscript(split.old, 30_000) }],
+      ...(fromPrivate ? { privateData: true } : {}),
       maxTokens: 3000, // reasoning models spend part of this thinking before they write
       sessionId: opts.sessionId,
       ...(opts.signal ? { signal: opts.signal } : {}),
@@ -134,7 +138,7 @@ export async function compactHistory(
   // keeps that mark, so a task continued from it is still treated as having read untrusted text (audit E-31).
   const fromUntrusted = split.old.some((m) => m.untrusted === true);
   return [
-    { role: "user", text: `${SUMMARY_TAG}\n${summary}`, internal: true, ...(fromUntrusted ? { untrusted: true } : {}) },
+    { role: "user", text: `${SUMMARY_TAG}\n${summary}`, internal: true, ...(fromUntrusted ? { untrusted: true } : {}), ...(fromPrivate ? { privateData: true } : {}) },
     { role: "assistant", text: "Understood. I will continue from this summary.", internal: true },
     ...split.recent,
   ];

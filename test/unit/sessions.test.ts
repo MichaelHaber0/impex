@@ -29,6 +29,8 @@ test("list is newest first with a title from the first user message; empty sessi
   assert.deepEqual(list.map((s) => s.id), ["new", "old"]);
   assert.equal(list[1]?.title, "first conversation about cats");
   assert.equal(list[0]?.title.length, 60);
+  // A cut title ends in a word fragment; it is marked, not passed off as the whole title (UI-5).
+  assert.ok(list[0]?.title.endsWith("…"));
   assert.equal(list[0]?.messages, 1);
 });
 

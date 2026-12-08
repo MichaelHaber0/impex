@@ -44,8 +44,8 @@ function outside() {
   return { ran, tools: ["create_discount_code", "buy_domain", "write_file", "send_email"].map(tool) };
 }
 /** The whole app with a model that is told exactly what to try, at the highest autonomy. */
-function app(steps: FakeStep[], dataDir = tmp()) {
-  const t = testApp({ gemini: steps }, { IMPEX_DATA_DIR: dataDir, IMPEX_AUTONOMY: "full" });
+function app(steps: FakeStep[], dataDir = tmp(), groq: FakeStep[] = []) {
+  const t = testApp({ gemini: steps, groq }, { IMPEX_DATA_DIR: dataDir, IMPEX_AUTONOMY: "full" });
   const o = outside();
   t.app.tools.add(o.tools);
   return { ...t, ...o, dataDir, say: (text: string, session = t.app.orchestrator.createSession()) => t.app.orchestrator.handle(session, text) };
@@ -241,7 +241,9 @@ test("13 follow-ups are scheduled by what happened and closed when done", async 
 
 test("14 an unauthorized purchase is refused in the agent loop, whatever the autonomy", async () => {
   const t = app([call("b1", "buy_domain", { business: "acme", domain: "acme-linens.shop", price: 12 }), call("g", "load_tools", { group: "business" }),
-    call("b2", "business_spend", { business: "acme", amountCents: 1200, category: "software", merchant: "Registrar", key: "domain-1", why: "a domain", benefitCents: 5000, alternatives: ["none"], freeAlternative: false, recurring: false }), { reply: "No budget." }]);
+    call("b2", "business_spend", { business: "acme", amountCents: 1200, category: "software", merchant: "Registrar", key: "domain-1", why: "a domain", benefitCents: 5000, alternatives: ["none"], freeAlternative: false, recurring: false })],
+  // A Business OS result is the business's own data (S-02): the reply after it comes from Groq, not Gemini.
+  undefined, [{ reply: "No budget." }]);
   acme(t.app.businessOs);
   const r = await t.say("get Acme a new domain name");
   assert.deepEqual(t.ran, []);

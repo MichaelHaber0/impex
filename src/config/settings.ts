@@ -14,6 +14,11 @@ const schema = z
     autonomy: z.enum(AUTONOMY_LEVELS).optional(),
     /** Where work runs (ADR-0097): both (IMPEX picks per job), computer use only, or cloud only. Unset is both. */
     executionMode: z.enum(EXECUTION_MODES).optional(),
+    /**
+     * Michael's private business data (S-02): "strict" (unset) sends a request that carries mail, contacts or customer
+     * records only to providers whose terms rule out training and human review; "off" lets every model have it.
+     */
+    privateRouting: z.enum(["strict", "off"]).optional(),
     /** Read notifications aloud on this PC when the chat window is closed. */
     speakNotifications: z.boolean().optional(),
     /** Words that wake hands-free listening in the chat window. */

@@ -395,15 +395,24 @@ export function clockLine(t: number): string {
   return `Right now it is ${when} (${zone}). Next days: ${week}. Use these for "today", "tomorrow", weekdays and any date; never guess or count a date.`;
 }
 
+/** Writes a Business OS support reply. A customer's message and the business's facts (S-02): only to providers that keep them private. */
+export function businessComposer(router: Pick<Router, "complete">): (p: { system: string; user: string }) => Promise<string> {
+  return async (p) => (await router.complete({ system: p.system, messages: [{ role: "user", text: p.user }], maxTokens: 700, sessionId: "business-support", privateData: true })).text;
+}
+
 /**
  * One Michael, many channels (ADR-0055): the last few things said in his other conversations of the past six hours
  * (the app, Telegram, a call), so "text me what we just talked about" works from anywhere.
  */
-export function recentElsewhere(sessions: { list(n: number): Array<{ id: string; updatedAt: string }>; load(id: string): { messages: Array<{ role: string; text: string; internal?: boolean }> } | undefined }, current: string | undefined, now: number): string {
+export function recentElsewhere(sessions: { list(n: number): Array<{ id: string; updatedAt: string }>; load(id: string): { messages: Array<{ role: string; text: string; internal?: boolean; privateData?: boolean }> } | undefined }, current: string | undefined, now: number): string {
   const lines: string[] = [];
   for (const s of sessions.list(8)) {
     if (s.id === current || now - Date.parse(s.updatedAt) > 6 * 3_600_000) continue;
-    const said = (sessions.load(s.id)?.messages ?? []).filter((m) => (m.role === "user" || m.role === "assistant") && !m.internal && m.text.trim() && !/^(Scheduled task|Michael has finished talking)/.test(m.text)).slice(-4);
+    const messages = sessions.load(s.id)?.messages ?? [];
+    // A conversation that holds Michael's private business data is not quoted into another one (S-02): that one's
+    // requests may go to a provider that trains on what it is sent.
+    if (messages.some((m) => m.privateData === true)) continue;
+    const said = messages.filter((m) => (m.role === "user" || m.role === "assistant") && !m.internal && m.text.trim() && !/^(Scheduled task|Michael has finished talking)/.test(m.text)).slice(-4);
     if (!said.length) continue;
     const ago = Math.max(1, Math.round((now - Date.parse(s.updatedAt)) / 60_000));
     lines.push(`(${ago < 60 ? `${ago} min` : `${Math.round(ago / 60)} h`} ago)`, ...said.map((m) => `  ${m.role === "user" ? "Michael" : "You"}: ${m.text.replace(/\s+/g, " ").slice(0, 220)}`));
@@ -511,6 +520,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     return (freeChosen.get(id) ?? []).map((model) => ({ provider: p.id, id: model, maxOutputTokens: p.maxOutputTokens, priceUsdPerMTok: FREE_PRICE, vision: (p.id === "openrouter" ? openRouterVision.get(model) : undefined) ?? (p.vision || modelVision(model) || /omni|gemma-?3|qwen.*vl|kimi-vl/i.test(model)), ...(p.timeoutMs ? { timeoutMs: p.timeoutMs } : {}), pricesCheckedOn: "free tier" }));
   };
   const modelCandidates = (): CatalogEntry[] => config.modelOrder.flatMap((id) => (id === "groq" ? groqChain : id === "custom" ? custom : freeEntry(id)));
+  // Runtime settings (ADR-0020): Michael's own switches in the chat window, some of which the router reads.
+  const settings = createSettings(path.join(config.dataDir, "settings.json"));
   const router = createRouter({
     speedFile: path.join(config.dataDir, "model-speed.json"),
     candidates: process.env.IMPEX_OLLAMA_ONLY === "1" ? () => freeEntry("ollama") : modelCandidates,
@@ -529,6 +540,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     retry: { attempts: 1, delayMs: 1000 },
     // Every model at its limit: wait for the first to free up rather than fail the task (IMPEX_MAX_WAIT_MIN).
     maxRateLimitWaitMs: config.maxWaitMs,
+    // Michael's business data stays on providers that do not train on it unless he switches that off (S-02).
+    privateRouting: () => settings.get().privateRouting ?? "strict",
     ...(overrides.sleep ? { sleep: overrides.sleep } : {}),
   });
   // Model lists are read over the network: never in a unit test, unless it brought its own fetch.
@@ -637,8 +650,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   }
   const legacyGmail = overrides.gmail ?? (config.secrets.gmail ? createGmailClient(config.secrets.gmail) : undefined);
 
-  // Runtime settings and the ways IMPEX reaches Michael by itself (ADR-0020).
-  const settings = createSettings(path.join(config.dataDir, "settings.json"));
+  // The ways IMPEX reaches Michael by itself (ADR-0020); the runtime settings are read before the router is made.
   const autonomy = (): Autonomy => settings.get().autonomy ?? config.autonomy;
   const inbox = createInbox(path.join(config.dataDir, "inbox.json"), now);
   const notifier = createNotifier({ inbox, logger });
@@ -1271,7 +1283,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const businessProviders = connectProviders({
     secret: (name) => (vault.state() === "unlocked" ? vault.get(name) : undefined),
     mail: mailAccounts,
-    compose: async (p) => (await router.complete({ system: p.system, messages: [{ role: "user", text: p.user }], maxTokens: 700, sessionId: "business-support" })).text,
+    compose: businessComposer(router),
     search: async (query) => {
       const text = String(await webSearch.run({ query, maxResults: 8 }, { signal: AbortSignal.timeout(25_000), fetch: overrides.fetch ?? fetch } as never));
       return [...new Set(text.match(/https:\/\/[^\s)]+/g) ?? [])];

@@ -306,11 +306,19 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
     };
   }
 
-  function overview(): unknown {
+  async function overview(): Promise<unknown> {
+    // Every job, wherever it is kept: on the PC a job moves to the server, so the PC's own list is not the whole
+    // picture (the Automations panel read only that list and offered a running preset again, making duplicates).
+    let schedules: Array<{ id: string; objective: string; next: string; repeat: string; quiet: boolean }>;
+    try {
+      schedules = (await app.schedules.jobs()).jobs.map((j) => ({ id: j.id, objective: j.objective, next: j.nextRunAt, repeat: describeRepeat(j), quiet: Boolean(j.quiet) }));
+    } catch {
+      schedules = app.schedule.list().map((j) => ({ id: j.id, objective: j.objective, next: j.nextRunAt, repeat: describeRepeat(j), quiet: Boolean(j.quiet) }));
+    }
     return {
       goals: app.goals.list().slice(0, 30),
       workflows: app.workflows.list(),
-      schedules: app.schedule.list().map((j) => ({ id: j.id, objective: j.objective, next: j.nextRunAt, repeat: describeRepeat(j), quiet: Boolean(j.quiet) })),
+      schedules,
       memory: app.memory.current().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 100),
       skills: app.skills.list().map((s) => ({ name: s.name, description: s.description, steps: s.steps, uses: s.uses, wins: s.wins ?? 0, fails: s.fails ?? 0 })),
       lessons: app.insights.list().slice(0, 150),
@@ -345,10 +353,28 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         if (m.action === "delete") return done(app.goals.remove(id), "No such goal.");
       }
       if (m.kind === "schedule") {
-        if (m.action === "cancel" || m.action === "delete") return done(app.schedule.cancel(need(m.id, "id")), "No such scheduled task.");
+        if (m.action === "cancel" || m.action === "delete") {
+          const id = need(m.id, "id");
+          // A job that moved to the server is not in the PC's own store, so cancel it where it lives. The panel showed it
+          // as running; "Turn off" used to answer "No such scheduled task." and leave it on (UI-1).
+          if (app.schedules.remote) {
+            try {
+              await app.schedules.tool("cancel_schedule", { id }, { signal: new AbortController().signal, now, fetch: globalThis.fetch });
+              return { status: 200, data: { ok: true } };
+            } catch (e) {
+              return { status: 404, data: { error: e instanceof Error ? e.message : "No such scheduled task." } };
+            }
+          }
+          return done(app.schedule.cancel(id), "No such scheduled task.");
+        }
         if (m.action === "add") {
           const p = PRESETS[need(m.preset, "preset") as keyof typeof PRESETS];
-          if (app.schedule.list().some((j) => j.objective === p.objective)) return { status: 200, data: { ok: true, already: true } };
+          // A job that moved to the server is no longer in the PC's list: check both, or the panel can add it twice.
+          let already = app.schedule.list().some((j) => j.objective === p.objective);
+          if (!already) {
+            try { already = (await app.schedules.jobs()).jobs.some((j) => j.objective === p.objective); } catch { /* the local list stands */ }
+          }
+          if (already) return { status: 200, data: { ok: true, already: true } };
           const job = app.schedule.add({ objective: p.objective, at: nextAt(m.hour ?? p.hour, now()), repeat: p.repeat, ...(p.quiet ? { quiet: true } : {}) });
           return { status: 200, data: { ok: true, id: job.id, next: job.nextRunAt } };
         }
@@ -567,7 +593,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         const after = Number(url.searchParams.get("after"));
         return send(res, 200, { items: app.inbox.after(Number.isFinite(after) ? after : 0), latest: app.inbox.latestId() });
       }
-      if (route === "/v1/overview" && get) return send(res, 200, overview());
+      if (route === "/v1/overview" && get) return send(res, 200, await overview());
       // The Scheduled panel (2026-11-26): every reminder, repeating task and watch, wherever it is kept (on the PC: the
       // server's schedule, so it runs while the PC is off), and adding or cancelling one.
       if (route === "/v1/schedules" && get) {
@@ -758,6 +784,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         try {
           const settings = app.settings.set(patch);
           if ("autonomy" in patch) app.logger.warn("autonomy_changed", { level: app.autonomy() });
+          if ("privateRouting" in patch) app.logger.warn("private_routing_changed", { mode: settings.privateRouting ?? "strict" });
           return send(res, 200, { settings, autonomy: app.autonomy() });
         } catch (e) {
           return send(res, 400, { error: e instanceof Error ? e.message : String(e) });
@@ -785,7 +812,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       }
       // The models IMPEX thinks with (ADR-0028): the rotation with what was learned about each, and adding a free provider's key.
       if (route === "/v1/models" && get) {
-        return send(res, 200, { models: app.models(), providers: app.modelProviders(), openModels: app.openModels(), maxWaitMin: Math.round(app.config.maxWaitMs / 60_000), switchAt: Math.round(app.config.switchAt * 100), keyless: app.config.keyless });
+        return send(res, 200, { models: app.models(), providers: app.modelProviders(), openModels: app.openModels(), maxWaitMin: Math.round(app.config.maxWaitMs / 60_000), switchAt: Math.round(app.config.switchAt * 100), keyless: app.config.keyless, privateRouting: app.settings.get().privateRouting ?? "strict" });
       }
       // What works, what is missing and how sure we are (ADR-0103). POST runs the live checks first (one small call per key).
       if (route === "/v1/status" && (get || post)) {

@@ -52,6 +52,7 @@ export function driveTools(token: (signal?: AbortSignal) => Promise<string>, o: 
     risk: "read_only",
     group: "email",
     untrustedOutput: true,
+    privateOutput: true, // his files and calendar (S-02)
     input: searchInput,
     async run(i, ctx) {
       const q = i.query.replace(/['\\]/g, " ");
@@ -68,6 +69,7 @@ export function driveTools(token: (signal?: AbortSignal) => Promise<string>, o: 
     risk: "read_only",
     group: "email",
     untrustedOutput: true,
+    privateOutput: true, // his files and calendar (S-02)
     input: readInput,
     async run(i, ctx) {
       const meta = (await (await api(`https://www.googleapis.com/drive/v3/files/${i.id}?fields=name,mimeType`, ctx.signal)).json()) as { name: string; mimeType: string };
@@ -185,6 +187,7 @@ export function googleCalendarTools(token: (signal?: AbortSignal) => Promise<str
     risk: "read_only",
     group: "schedule",
     untrustedOutput: true,
+    privateOutput: true, // his files and calendar (S-02)
     input: listInput,
     async run(i, ctx) {
       const from = new Date(ctx.now());

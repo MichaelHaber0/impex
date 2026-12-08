@@ -138,6 +138,26 @@ test("write_code creates files and will not silently replace one", async () => {
   assert.equal(fs.readFileSync(file, "utf8"), "print(2)\n");
 });
 
+test("a task's file cannot create a new top-level folder in IMPEX's own folder", async () => {
+  // 2026-12-07 build exercise: write_code resolved a workspace task's path against the process folder and
+  // left w-5eopvafu7hcd/check-safety.cjs in the checkout.
+  const self = tmp("impex-self-");
+  write(self, "src/app.ts", "export const x = 1;\n");
+  const t = tools({ workspace: path.join(self, "workspace"), selfRoot: self });
+  const stray = path.join(self, "w-5eopvafu7hcd", "check-safety.cjs");
+  await assert.rejects(t.run("write_code", { path: stray, content: "// check\n" }), /new folder "w-5eopvafu7hcd".*workspace_write/);
+  assert.equal(fs.existsSync(path.join(self, "w-5eopvafu7hcd")), false);
+  // An existing folder still takes a new file, a new file at the top is unchanged, and another project on
+  // the PC (an absolute path outside IMPEX's folder) is still written.
+  await t.run("write_code", { path: path.join(self, "src", "new.ts"), content: "export const y = 2;\n" });
+  assert.equal(fs.readFileSync(path.join(self, "src", "new.ts"), "utf8"), "export const y = 2;\n");
+  await t.run("write_code", { path: path.join(self, "NOTE.md"), content: "hi\n" });
+  assert.equal(fs.readFileSync(path.join(self, "NOTE.md"), "utf8"), "hi\n");
+  const other = tmp("impex-project-");
+  await t.run("write_code", { path: path.join(other, "app.js"), content: "1;\n" });
+  assert.equal(fs.readFileSync(path.join(other, "app.js"), "utf8"), "1;\n");
+});
+
 test("a data folder moved outside IMPEX's folder (IMPEX_DATA_DIR, S-06) is still never written by the code tools", async () => {
   const workspace = tmp("impex-ws-");
   const self = tmp("impex-self-");

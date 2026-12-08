@@ -41,6 +41,16 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   no word, a busy server's Retry-After is kept (15 min at most), failed connections are not counted (`ledger.unsent`), and
   timeouts on three providers at once bench nobody.
 - Paid models held back at $0 are named (ADR-0094). Services billed per use (SMS, ElevenLabs, `ask_chatgpt` through the OpenAI API) run only when `IMPEX_PAID_SERVICES` names them, whatever the budget: a tool that bills declares `paid` and the registry refuses it otherwise, before grants, approvals or autonomy, failing closed (E-85, E-89, `src/config/paid.ts`).
+- Private business data (ADR-0109, S-02, `docs/decisions/0109-private-data-stays-off-training-providers.md`): each provider
+  has a `dataUse` read from its own terms (`PROVIDER_TERMS` in `src/models/free-providers.ts`; Gemini, Mistral, OpenRouter
+  and LLM7 may train, Kilo and Pollinations unknown); mail, contact, calendar, Drive and Business OS results are
+  `privateOutput`; the mark is kept in the conversation, its summaries and the task's scope (`src/models/private-data.ts`);
+  a request that carries it goes only to no-training providers (Groq, Cerebras, OVHcloud, a local Ollama) unless Michael
+  sets `privateRouting` off on the Models page. When all of those rest (a keyless endpoint's 429, a hung local model),
+  such a request waits for the first to free up within `IMPEX_MAX_WAIT_MIN`; one refused as too long is sent again at
+  once, fitted smaller; a failure names the model that refused it as too long and the way out: a free Groq or
+  Cerebras key on the Models page (E-109). Measured 2026-12-06: no free private-safe model could take a mail step on
+  either machine (ADR-0109), so mail tasks fail closed with the reason until a provider or Michael's setting changes. Mocked only.
 
 ## Agent loop, planning and evidence
 - Agent loop with planner (`update_plan`) and deterministic verifier (ADR-0008); compaction of long sessions, the `delegate`

@@ -28,6 +28,7 @@ Assignment is by `AGENTS.md` roles (owner's directive of 2026-12-03): Claude Cod
 | Security audit of main 9789906 (logs, tools, SSRF, API and dashboard auth, executive controller, mute list): E-70 to E-73 | Claude | review | branch `claude/project-thread-idvbt2`; `test/unit/executive-security.test.ts`; E-72 and E-73 open |
 | Fix E-12 (sign-up email allowance, code queue and slot, hash queue), E-05 (real refusal fixtures), E-06 (Windows CI) | Claude | review | branch `claude/project-thread-shpb45`; Q1 and Q8 stay open for OpenCode's own Windows run and captured bodies |
 | E-85/E-89: paid tools (ask_chatgpt) never run unless `IMPEX_PAID_SERVICES` names them, whatever the budget; one paid-service rule | Claude | review | PR #69, branch `claude/project-thread-e133je`; `test/unit/paid-services-e85.test.ts`; next: Codex review, owner merge |
+| Fix the live web-UI audit findings E-115 to E-120 (owner's request) | OpenCode | review (draft PR #86) | branch `opencode-qa-live-ui-fixes`; `docs/audit/2026-12-06-webui-live-audit.md` (EXP-1); `npm run check` in the PR; next: Claude/Codex review, owner restarts the app |
 
 ## OpenCode verification backlog (priority order, each from a checked weakness)
 Rules: work on `opencode-qa` or `opencode-qa/<topic>`, report with evidence, add tests, benchmarks and reports only (every
@@ -70,7 +71,7 @@ parallel once the open PRs have landed; wave 2 waits for wave 1; S-12 runs alone
 | Item | Wave | Owner | Status | Notes |
 |-|-|-|-|-|
 | S-01 Live proof pack: 20 everyday jobs and the 8 playbooks on real free models, Saunders dry-run readout | 1 | Claude | done (PR #74 merged and deployed e1852cc; readout PR #75) | Ran 2026-12-04/05: everyday 15/20 (16 after one eval check fix; 15 live-verified), playbooks 5/8; `docs/evals/live-proof-2026-12-05.md`, ISSUES E-95 to E-102. Saunders readout on the server: `docs/evals/saunders-readout-2026-12-05.md` (would email nobody today) |
-| S-02 Private data never goes to a provider that may train on it (`dataUse`, `privateOutput`, `privateRouting`) | 1 | Claude | todo | after PR #56 and #60 |
+| S-02 Private data never goes to a provider that may train on it (`dataUse`, `privateOutput`, `privateRouting`) | 1 | Claude | done (PR #72, merged 2026-12-05) | ADR-0109, E-92 fixed, E-93 open (paths not yet marked) |
 | S-03 Count the questions: `npm run eval:questions`, zero for work in the owner's own words | 1 | Claude | review (draft PR #65) | no `src/` change; 79/79 in `check`, own-words work 0 questions on `auto` and `full`; found E-80, E-81, E-82 (baseline `docs/evals/questions-2026-12-04.md`); next: fix E-80/E-81 and lower the ceilings |
 | Fix E-80: a weak model's question about work he asked for goes back to the model (ADR-0110) | Claude | done (PR #71 merged 2026-12-05; Codex audit open) | `src/brain/hesitation.ts`; `eval:questions` habits 6 to 0 (`HABITS_MAX` 0); next: Codex audit, live rate from S-01 |
 | S-04 Retire the two old outreach engines (`src/business/`), keep the Business OS | 1 | Claude | done (PR #64 merged 2026-12-05, not deployed) | ADR-0108; branch `claude/project-thread-n5xq2v`; `npm run check` green; closes E-72, supersedes E-30, opens E-79 (old opt-outs, before Saunders goes live); owner confirms no `IMPEX_SALES*` is on on the server |
