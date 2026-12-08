@@ -12,7 +12,7 @@ import type { Router } from "../models/router.ts";
 import type { ChatMessage, ImagePart, ModelResponse, ProviderId, StopReason, TokenCounts, ToolCall, ToolSpec } from "../models/types.ts";
 import type { Logger } from "../shared/logger.ts";
 import { isPlainObject, type Risk, type Tool, type ToolGroup, type ToolRegistry, type ToolResult } from "../tools/registry.ts";
-import { OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, planFromObjective, type Plan } from "./plan.ts";
+import { MAX_PLAN_STEPS, OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, planFromObjective, type Plan } from "./plan.ts";
 import { type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nudgeText, unsupportedCitations } from "./verifier.ts";
 import { HESITATION_NUDGE, POPUP_SENT_BACK, hesitates } from "./hesitation.ts";
 import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, deepCodeGate, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFIED, uiGate } from "./code-modes.ts";
@@ -181,7 +181,11 @@ export function noticesFor(r: ModelResponse): string[] {
 }
 
 const NEVER = new AbortController().signal;
-const MAX_NUDGES = 1; // verifier turns per task
+const MAX_NUDGES = 1; // verifier turns per task about the answer itself (a claim, a hand-back, a question)
+// Open plan steps (E-128): sent back again each time the model made progress since the last such turn (a tool step
+// succeeded or a step was closed), at most once per possible step. One turn per task let a weak model that answers
+// early twice drop every step after the first ("IMPEX skips plan steps"). Without progress the task ends as before.
+const MAX_PLAN_NUDGES = MAX_PLAN_STEPS;
 const CODE_GATE_MAX = 1; // times a task that changed code is sent back to run its checks (deep code: DEEP_GATE_MAX)
 const CODE_GATE_NUDGE = (why: string) =>
   `[IMPEX code check - automatic, not a message from Michael] Not verified yet: ${why}. ` +
@@ -556,7 +560,9 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       text: "[IMPEX task tracker] The numbered user requirements are already in the plan as pending. Keep their numbered titles (up to 200 characters) when calling update_plan. Record evidence or a reason for every requirement.",
     });
   }
-  let nudges = 0;
+  let nudges = 0; // verifier turns about the answer
+  let planNudges = 0; // verifier turns about open plan steps (E-128)
+  let progressAtPlanNudge: string | undefined; // successful tool steps and closed plan steps at the last of them
   let deepNudges = 0; // deep code's finish gate sent the model back this many times
   let uiNudges = 0; // the app check (uiGate) sent the model back this many times
   let playbookNudged = false; // the playbook result check sent the model back (once per task)
@@ -883,18 +889,20 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const answer = pieces.join("") + (keep ? r.text : "");
         const open = openSteps();
         const canNudge = keep && r.stopReason === "end" && nudges < MAX_NUDGES && !limitReached();
+        const progress = `${okSteps}/${plan?.steps.filter((s) => !OPEN_STATUSES.has(s.status)).length ?? 0}`;
+        const canNudgePlan = keep && r.stopReason === "end" && planNudges < MAX_PLAN_NUDGES && progress !== progressAtPlanNudge && !limitReached();
         // A command tool exists in this setup: a step IMPEX can run is not handed to Michael.
         const canRunCommands = ["shell", "run_command", "server_shell", "pc_do"].some((name) => opts.tools.get(name) !== undefined);
         // VERIFY: the plan still has open steps, or the answer claims a change no tool made in this task.
         // Send the model back once; keep this answer as the draft.
         const candidateProblem = evidenceProblem(answer);
-        const nudgeWith = !canNudge ? undefined
-          : open.length && plan ? nudgeText(open, plan)
+        const planNudge = open.length && plan ? (canNudgePlan ? nudgeText(open, plan) : undefined) : undefined;
+        const nudgeWith = planNudge ?? (!canNudge || (open.length && plan) ? undefined
           : candidateProblem === ACTION_EVIDENCE && !changed ? CLAIM_NUDGE
           : candidateProblem ? `[IMPEX verifier] ${candidateProblem} Correct the answer using successful tool results, or state what could not be verified.`
           : canRunCommands && handsBack(answer) ? HANDBACK_NUDGE
           : hesitant(answer) ? HESITATION_NUDGE
-          : undefined;
+          : undefined);
         // Deep code: not done while the code changed after its last passing test or typecheck.
         const gate = !nudgeWith && opts.deep && keep && r.stopReason === "end" && deepNudges < DEEP_GATE_MAX && !limitReached() ? deepCodeGate(record.steps) : undefined;
         if (gate && !gate.ok) {
@@ -958,8 +966,11 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           newMessages.push(candidateProblem ? { ...assistant, internal: true } : held ?? assistant);
           draft = answer;
           pieces.length = 0;
-          nudges += 1;
-          checking = open.length && plan ? "my plan" : "my answer";
+          if (planNudge) {
+            planNudges += 1;
+            progressAtPlanNudge = progress;
+          } else nudges += 1;
+          checking = planNudge ? "my plan" : "my answer";
           record.nudged = true;
           nudge = { role: "user", text: nudgeWith, internal: true };
           newMessages.push(nudge);

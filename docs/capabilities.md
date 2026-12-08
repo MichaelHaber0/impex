@@ -55,6 +55,9 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 ## Agent loop, planning and evidence
 - Agent loop with planner (`update_plan`) and deterministic verifier (ADR-0008); compaction of long sessions, the `delegate`
   sub-agent and live evals (ADR-0017).
+- The verifier sends a task with open plan steps back again each time it made progress since the last such turn (a tool
+  step succeeded or a step was closed), at most 12 times; the answer checks (claims, hand-backs, questions) keep one turn of
+  their own (E-128).
 - Loop guard and intent-based group loading in the agent loop; a computational-thinking system prompt (ADR-0020 to 0026).
 - ADR-0027: old tool results are cleared from the model's view, read-only tool calls of one turn run in parallel, memory is
   sent by relevance. Token audit (E-74 to E-76): older results of the running task are kept by count and size and an older
