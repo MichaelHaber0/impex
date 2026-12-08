@@ -41,7 +41,8 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
   (within `IMPEX_MAX_WAIT_MIN`), is fitted smaller for a model that refused its length, and a failure names the reason and the way
   out (a free Groq or Cerebras key on the Models page). Merged and deployed to both machines 2026-12-06 about 01:14Z/01:27Z: mail
   still fails, since no private-safe free model can take a mail step there (ADR-0109, measured). PR #81 makes that failure
-  fast and plain (names each model and why); not deployed. Michael decides: private routing off, or a bigger Ollama context on the PC.
+  fast and plain (names each model and why); not deployed. Draft PR #91 (E-129, ADR-0111) lets the PC's local model take a mail step
+  without an owner choice: Ollama through its own API with a context sized to each request; not merged. The server stays fail-closed.
 - Executive controller (ADR-0106, PR #49 plus #51, merged): a separate checkout on the PC (`impex-executive`, Claude's work in
   `impex-executive-work`), run by the scheduled task "IMPEX Executive" and watched by "IMPEX Executive Watchdog" (every 10 minutes;
   restarts a dead, hung or silent daemon, never overrides the owner's stop or pause). Never idle: when GPT cannot direct, Claude takes

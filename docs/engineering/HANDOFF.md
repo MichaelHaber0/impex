@@ -17,6 +17,14 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-08: E-129, the PC's local model gets a context that holds a mail step (Claude Code, branch claude/project-thread-39qbgv, PR #91)
+- Changed: `src/models/providers/ollama.ts` (Ollama's own `/api/chat`, `options.num_ctx` sized to each request, 8K to 256K steps),
+  `freeAdapter` in `src/app.ts`, new setting `IMPEX_OLLAMA_CONTEXT` (auto: 64K from 16 GiB, 32K from 6 GiB, none below), ADR-0111.
+- Verified: `npm run check` 1934 pass, 0 fail, 8 skipped, five evaluations pass; `ollama-native.test.ts` 8/8, 2 fail with the old
+  `/v1` adapter. Mocked only (a stub `fetch` refuses a prompt longer than its context, as Ollama does).
+- Not verified: a real Ollama. On a PC without a capable graphics card the first 21K-token step may pass `IMPEX_TIMEOUT_MS`.
+- Open: after deploy, ask the PC "Which of my emails need an answer today?" under strict routing. The server stays fail-closed.
+
 ## 2026-12-07: build-exercise findings filed as E-122 to E-127 (OpenCode, branch opencode-qa-exercise-findings, PR #88)
 - From `docs/audit/2026-12-07-impex-build-exercise.md` (three apps built through the live UI, artifacts executed in Chrome):
   E-122 the code/deep-code gates accept any `PASSED` check, including one that re-implements the logic instead of
@@ -211,16 +219,3 @@ Format:
   sender to my contacts" after reading mail, 3/3; a word-list fix lets an injected send out), E-82 (Info: `auto` asks once on 8 of 30).
 - Not verified: how often real free models have the habits (scripted here; S-01 measures live); browser, screen and PC tools.
 - Open: fix E-80 and E-81 (lower `HABITS_MAX`/`GAPS_MAX` to 0 in the same PR, Codex audit for E-81); owner decides E-82.
-
-## 2026-12-04: S-09 one way to keep state on disk, first batch (Claude Code, branch claude/project-thread-hbl48u, PR #66)
-- Changed: `src/shared/json-store.ts` (new `jsonFile`: shape-checked read; flushed temp file of this process renamed into place;
-  replaced file kept as `.bak` only when whole; damaged file copied aside and the last good copy put back; a file it could not
-  read is never moved, `JsonFileUnreadable`), `whileLocked` in `fs-retry.ts`. Moved: `src/memory/` (notes, contacts, lessons, lists,
-  skills, proposals, `_threads.json`; conversation files get the flushed write without backup), schedule, inbox, mutes, rules (+ held
-  counts), go-aheads (+ daily counts). ISSUES E-83, E-84.
-- Verified: `npm run check` (numbers in the PR). `state-recovery.test.ts` 15 of 16 fail on main, 16 pass; `state-formats.test.ts`
-  passes on main and here (files unchanged byte for byte); `json-store.test.ts` 12 pass, one kills a writing process. Offline only.
-- On purpose: a file that is there but cannot be read now throws at start-up (notes, contacts, lessons, lists, skills, proposals,
-  inbox) instead of starting empty and being erased by the next save.
-- Open: S-09b (goals, connections, settings, model ledgers, business state); wire `warn` to the logger in `app.ts` (restores are told
-  on stderr until then); a Windows run of `json-store.test.ts` (OpenCode Q1).
