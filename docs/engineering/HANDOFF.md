@@ -17,7 +17,7 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
-## 2026-12-08: E-128 why IMPEX skipped plan steps (Claude Code, branch claude/project-thread-a2286a, PR #<n>)
+## 2026-12-08: E-128 why IMPEX skipped plan steps (Claude Code, branch claude/project-thread-a2286a, PR #89)
 - Root cause: one verifier turn per task (`MAX_NUDGES = 1`), shared by the plan check and the answer checks. A model that
   answered early a second time, after real progress, ended with its other steps undone. IMPEX's own self-edit of 2026-12-06
   (intent words, plan restore) was read as a hint only: the data words already match the playbook requests.
