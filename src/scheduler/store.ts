@@ -64,10 +64,13 @@ export interface Schedule {
   add(job: { id?: string; objective: string; message?: string; at: number; repeat: Repeat; chatId?: number; everyMs?: number; quiet?: boolean; cron?: string; trigger?: Trigger }): Job;
   list(): Job[];
   due(): Job[];
-  complete(id: string): void;
+  /** Advance a repeating job, remove a one-off. With `dueAt` (the `nextRunAt` a pass saw), only that occurrence: false,
+   * and nothing changes, when the job was cancelled or already advanced since (E-113). */
+  complete(id: string, dueAt?: string): boolean;
   /** A one-off job about to run: count the try and move it `delayMs` on, so it is still here if the run fails or is cut
-   * off, and `complete` (success or a final failure) removes it. Returns the number of tries so far. */
-  defer(id: string, delayMs: number, sessionId?: string): number;
+   * off, and `complete` (success or a final failure) removes it. Returns the number of tries so far; 0 when the job is
+   * gone or, with `dueAt`, no longer at that occurrence. */
+  defer(id: string, delayMs: number, sessionId?: string, dueAt?: string): number;
   cancel(id: string): boolean;
   /** Keep what a run reported, for the job's next run. A job that no longer exists is ignored. */
   setResult(id: string, text: string): void;
@@ -155,21 +158,22 @@ export function createSchedule(file: string, now: () => number = Date.now, warn?
     },
     due: () => {
       refresh();
-      return jobs.filter((j) => Date.parse(j.nextRunAt) <= now());
+      return jobs.filter((j) => Date.parse(j.nextRunAt) <= now()).map((j) => ({ ...j })); // copies: a pass keeps the occurrence it saw (E-113)
     },
-    complete(id) {
+    complete(id, dueAt) {
       load();
       const job = jobs.find((j) => j.id === id);
-      if (!job) return;
+      if (!job || (dueAt !== undefined && job.nextRunAt !== dueAt)) return false;
       const next = job.cron ? nextCron(job.cron, Math.max(now(), Date.parse(job.nextRunAt))) : nextRun(Date.parse(job.nextRunAt), job.repeat, now(), job.everyMs);
       if (next === undefined) jobs = jobs.filter((j) => j.id !== id);
       else job.nextRunAt = new Date(next).toISOString();
       save();
+      return true;
     },
-    defer(id, delayMs, sessionId) {
+    defer(id, delayMs, sessionId, dueAt) {
       load();
       const job = jobs.find((j) => j.id === id);
-      if (!job) return 0;
+      if (!job || (dueAt !== undefined && job.nextRunAt !== dueAt)) return 0;
       job.attempts = (job.attempts ?? 0) + 1;
       if (sessionId) job.sessionId = sessionId;
       job.nextRunAt = new Date(now() + delayMs).toISOString();

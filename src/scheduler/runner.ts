@@ -97,9 +97,15 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, claim: 
     const earlier = oneOffModelRun && job.attempts && job.sessionId ? app.sessions.load(job.sessionId) : undefined;
     const carriedOn = earlier && lastTaskStart(earlier.messages) >= 0 && earlier.messages[lastTaskStart(earlier.messages)]!.text === jobPrompt(job);
     const session = carriedOn ? earlier! : app.orchestrator.createSession();
+    // Taken against the occurrence this pass saw: the list was read before any job ran, so by now a later job may have
+    // been cancelled, or run and advanced by another pass. Then it is not this pass's to run (E-113).
     let tries = 0;
-    if (oneOffModelRun) tries = schedule.defer(job.id, RETRY_AFTER_MIN[Math.min(job.attempts ?? 0, RETRY_AFTER_MIN.length - 1)]! * 60_000, session.id);
-    else schedule.complete(job.id);
+    if (oneOffModelRun) tries = schedule.defer(job.id, RETRY_AFTER_MIN[Math.min(job.attempts ?? 0, RETRY_AFTER_MIN.length - 1)]! * 60_000, session.id, job.nextRunAt);
+    const current = oneOffModelRun ? tries > 0 : schedule.complete(job.id, job.nextRunAt);
+    if (!current) {
+      app.logger.info("schedule_stale_skipped", { job: job.id });
+      continue;
+    }
     ran++;
     // Whatever the channel, the result is also kept in the desktop inbox for the chat window
     // (there the heading is the title, so the text goes in without it).
@@ -187,6 +193,12 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, claim: 
       // A short heading only: the reply is the message itself, the task's full instructions are not repeated.
       await send(`Scheduled: ${short(job.objective)}\n\n${body}`, session.id, body);
     } catch (e) {
+      // IMPEX is shutting down: not a failure of the job. The one-off stays queued (already moved to its next try, with
+      // this conversation), so the next start carries it on under the replay guard instead of dropping it (E-114).
+      if (oneOffModelRun && opts.signal.aborted) {
+        app.logger.info("schedule_interrupted", { job: job.id });
+        continue;
+      }
       if (oneOffModelRun && isTemporaryFailure(e) && tries < MAX_TRIES && !opts.signal.aborted) {
         app.logger.warn("schedule_retry_later", { job: job.id, tries, detail: app.logger.redact(formatError(e)).slice(0, 200) });
         continue; // stays on the schedule, already moved to its next try
