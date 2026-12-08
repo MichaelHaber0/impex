@@ -51,6 +51,8 @@ export interface Config {
   ntfyTopic?: string;
   /** When every model is at its limit, how long one model call may wait for the first to free up (IMPEX_MAX_WAIT_MIN, default 3). */
   maxWaitMs: number;
+  /** The most context, in tokens, IMPEX asks the local Ollama for (IMPEX_OLLAMA_CONTEXT): "auto" by this computer's memory, 0 Ollama's own. */
+  ollamaContext: number | "auto";
   /** The order in which configured providers are tried (IMPEX_MODEL_ORDER). */
   modelOrder: string[];
   /**
@@ -146,6 +148,7 @@ const FIELDS = {
   IMPEX_SCOUT_TRIAL: z.enum(["skip", "keep"]),
   IMPEX_SWITCH_AT: int(50, 100),
   IMPEX_MAX_WAIT_MIN: int(0, 720),
+  IMPEX_OLLAMA_CONTEXT: z.union([z.literal("auto"), z.coerce.number().int().refine((n) => n === 0 || (n >= 4_096 && n <= 262_144))]),
   IMPEX_TTS_VOICE: z.string().regex(/^[\w -]{1,40}$/),
 } as const;
 
@@ -288,6 +291,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const scoutTrial = read("IMPEX_SCOUT_TRIAL");
   // E-44: a short wait when every model rests (often under a minute on the free tiers) beats failing a task halfway.
   const maxWaitMs = read("IMPEX_MAX_WAIT_MIN") * 60_000;
+  const ollamaContext = read("IMPEX_OLLAMA_CONTEXT");
   const switchAt = read("IMPEX_SWITCH_AT") / 100;
   const calendarIcs = read("IMPEX_CALENDAR_ICS");
   const ntfyTopic = read("IMPEX_NTFY_TOPIC");
@@ -398,6 +402,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     modelScout,
     scoutTrial,
     maxWaitMs,
+    ollamaContext,
     switchAt,
     ...(calendarIcs ? { calendarIcs } : {}),
     ...(ntfyTopic ? { ntfyTopic } : {}),
