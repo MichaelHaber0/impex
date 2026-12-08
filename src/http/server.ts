@@ -14,6 +14,7 @@
 //   GET  /v1/overview             goals, schedules, memory, skills, lessons, connections, recent tasks
 //   POST /v1/manage {kind, action, ...}   Michael's own changes from the window (cancel, delete, connect...)
 //   GET  /v1/status               what works, what is missing, verified or assumed; POST also runs the live checks
+//   POST /v1/status/fix {id, apply}   a setup chore IMPEX does itself (S-06); without apply only what it would do
 //   GET  /v1/models                the rotation and providers; POST /v1/models/key {provider, key}; POST /v1/models/refresh
 //   GET  /v1/machine (this machine's specs)   GET /v1/execution[?recheck=1] (both machines, advice, setting)
 //   GET  /v1/settings             POST /v1/settings {autonomy?, speakReplies?, ...}
@@ -29,12 +30,11 @@ import { timingSafeEqual } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { z } from "zod";
 import { clientKey, createLoginGuard, trustedProxy, type LoginGuardOptions, type TrustedProxy } from "./login-guard.ts";
-import { createSalesApi } from "../business/web.ts";
-import { refreshSales } from "../business/engine.ts";
 import type { App } from "../app.ts";
 import { statusReport } from "../cli/commands.ts";
 import { CATALOG } from "../connections/catalog.ts";
-import { runChecks, setupStatus } from "../setup/from-app.ts";
+import { fixFromApp, runChecks, setupStatus } from "../setup/from-app.ts";
+import { CHORE_IDS } from "../setup/chores.ts";
 import { GOOGLE_CALLBACK, GOOGLE_CONNECTOR, setupInput } from "../connections/setup.ts";
 import { isUnfinished } from "../memory/tasks.ts";
 import { ModelError, PROVIDER_NAMES, STEER_PREFIX, type Reply } from "../orchestrator.ts";
@@ -57,7 +57,6 @@ export interface HttpServer {
 }
 
 const MAX_BODY = 64 * 1024;
-const salesBody = z.object({ pasted: z.string().max(4000).optional(), address: z.string().max(300).optional(), brevoKey: z.string().max(200).optional(), braveKey: z.string().max(200).optional() }).strict();
 const MAX_IMAGE_BODY = 12 * 1024 * 1024;
 const MAX_AUDIO_BODY = 24 * 1024 * 1024;
 const image = z.object({ mediaType: z.enum(["image/png", "image/jpeg", "image/webp", "image/gif"]), data: z.string().min(16).max(8_000_000).regex(/^[A-Za-z0-9+/=]+$/) }).strict();
@@ -161,8 +160,6 @@ const STATIC: Record<string, { file: string; type: string }> = {
   "/icon-512.png": { file: "icon-512.png", type: "image/png" },
   "/font.woff2": { file: "font.woff2", type: "font/woff2" }, // Space Grotesk (SIL Open Font License), served locally
   "/manifest.webmanifest": { file: "manifest.webmanifest", type: "application/manifest+json" },
-  "/sales": { file: "sales.html", type: "text/html; charset=utf-8" }, // Saunders outreach setup (ADR-0064)
-  "/sales.js": { file: "sales.js", type: "text/javascript; charset=utf-8" },
   "/status": { file: "status.html", type: "text/html; charset=utf-8" }, // what works and what is missing (ADR-0103); holds no key
   "/status.js": { file: "status.js", type: "text/javascript; charset=utf-8" },
   "/business": { file: "business.html", type: "text/html; charset=utf-8" }, // the Business OS controls (ADR-0091)
@@ -258,10 +255,6 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
   };
   // Read on each request: the files are tiny and local, and an edit shows up on the next reload.
   for (const f of Object.values(STATIC)) fs.accessSync(new URL(f.file, web));
-  const salesApi = createSalesApi({
-    dataDir: app.config.dataDir, on: process.env.IMPEX_SALES === "on", onChange: refreshSales,
-    ...(app.config.secrets.gmailClient ? { client: app.config.secrets.gmailClient } : {}),
-  });
   const files = { get:(route: string) => (STATIC[route] ? { type: STATIC[route].type, data: fs.readFileSync(new URL(STATIC[route].file, web)) } : undefined) };
   const now = () => Date.now();
   // A wrong token is answered slowly once there have been many: guessing over a tunnel gets nowhere.
@@ -313,11 +306,19 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
     };
   }
 
-  function overview(): unknown {
+  async function overview(): Promise<unknown> {
+    // Every job, wherever it is kept: on the PC a job moves to the server, so the PC's own list is not the whole
+    // picture (the Automations panel read only that list and offered a running preset again, making duplicates).
+    let schedules: Array<{ id: string; objective: string; next: string; repeat: string; quiet: boolean }>;
+    try {
+      schedules = (await app.schedules.jobs()).jobs.map((j) => ({ id: j.id, objective: j.objective, next: j.nextRunAt, repeat: describeRepeat(j), quiet: Boolean(j.quiet) }));
+    } catch {
+      schedules = app.schedule.list().map((j) => ({ id: j.id, objective: j.objective, next: j.nextRunAt, repeat: describeRepeat(j), quiet: Boolean(j.quiet) }));
+    }
     return {
       goals: app.goals.list().slice(0, 30),
       workflows: app.workflows.list(),
-      schedules: app.schedule.list().map((j) => ({ id: j.id, objective: j.objective, next: j.nextRunAt, repeat: describeRepeat(j), quiet: Boolean(j.quiet) })),
+      schedules,
       memory: app.memory.current().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 100),
       skills: app.skills.list().map((s) => ({ name: s.name, description: s.description, steps: s.steps, uses: s.uses, wins: s.wins ?? 0, fails: s.fails ?? 0 })),
       lessons: app.insights.list().slice(0, 150),
@@ -352,10 +353,28 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         if (m.action === "delete") return done(app.goals.remove(id), "No such goal.");
       }
       if (m.kind === "schedule") {
-        if (m.action === "cancel" || m.action === "delete") return done(app.schedule.cancel(need(m.id, "id")), "No such scheduled task.");
+        if (m.action === "cancel" || m.action === "delete") {
+          const id = need(m.id, "id");
+          // A job that moved to the server is not in the PC's own store, so cancel it where it lives. The panel showed it
+          // as running; "Turn off" used to answer "No such scheduled task." and leave it on (UI-1).
+          if (app.schedules.remote) {
+            try {
+              await app.schedules.tool("cancel_schedule", { id }, { signal: new AbortController().signal, now, fetch: globalThis.fetch });
+              return { status: 200, data: { ok: true } };
+            } catch (e) {
+              return { status: 404, data: { error: e instanceof Error ? e.message : "No such scheduled task." } };
+            }
+          }
+          return done(app.schedule.cancel(id), "No such scheduled task.");
+        }
         if (m.action === "add") {
           const p = PRESETS[need(m.preset, "preset") as keyof typeof PRESETS];
-          if (app.schedule.list().some((j) => j.objective === p.objective)) return { status: 200, data: { ok: true, already: true } };
+          // A job that moved to the server is no longer in the PC's list: check both, or the panel can add it twice.
+          let already = app.schedule.list().some((j) => j.objective === p.objective);
+          if (!already) {
+            try { already = (await app.schedules.jobs()).jobs.some((j) => j.objective === p.objective); } catch { /* the local list stands */ }
+          }
+          if (already) return { status: 200, data: { ok: true, already: true } };
           const job = app.schedule.add({ objective: p.objective, at: nextAt(m.hour ?? p.hour, now()), repeat: p.repeat, ...(p.quiet ? { quiet: true } : {}) });
           return { status: 200, data: { ok: true, id: job.id, next: job.nextRunAt } };
         }
@@ -574,7 +593,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         const after = Number(url.searchParams.get("after"));
         return send(res, 200, { items: app.inbox.after(Number.isFinite(after) ? after : 0), latest: app.inbox.latestId() });
       }
-      if (route === "/v1/overview" && get) return send(res, 200, overview());
+      if (route === "/v1/overview" && get) return send(res, 200, await overview());
       // The Scheduled panel (2026-11-26): every reminder, repeating task and watch, wherever it is kept (on the PC: the
       // server's schedule, so it runs while the PC is off), and adding or cancelling one.
       if (route === "/v1/schedules" && get) {
@@ -765,6 +784,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         try {
           const settings = app.settings.set(patch);
           if ("autonomy" in patch) app.logger.warn("autonomy_changed", { level: app.autonomy() });
+          if ("privateRouting" in patch) app.logger.warn("private_routing_changed", { mode: settings.privateRouting ?? "strict" });
           return send(res, 200, { settings, autonomy: app.autonomy() });
         } catch (e) {
           return send(res, 400, { error: e instanceof Error ? e.message : String(e) });
@@ -784,19 +804,6 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         }, route, req.method ?? "GET", body);
         return send(res, r.status, r.data);
       }
-      if (route === "/v1/sales" || route.startsWith("/v1/sales/")) {
-        let body: z.infer<typeof salesBody> | undefined;
-        if (post) {
-          body = await json(salesBody, "Send JSON.", 8192);
-          if (!body) return;
-        }
-        try {
-          const r = await salesApi(route, req.method ?? "GET", body);
-          return send(res, r.status, r.data);
-        } catch (e) {
-          return send(res, 400, { error: app.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 300) });
-        }
-      }
       if (route === "/v1/restart") {
         if (!post) return send(res, 405, { error: "Use POST." });
         const started = app.restart("Restarted from the window.");
@@ -805,12 +812,20 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       }
       // The models IMPEX thinks with (ADR-0028): the rotation with what was learned about each, and adding a free provider's key.
       if (route === "/v1/models" && get) {
-        return send(res, 200, { models: app.models(), providers: app.modelProviders(), openModels: app.openModels(), maxWaitMin: Math.round(app.config.maxWaitMs / 60_000), switchAt: Math.round(app.config.switchAt * 100), keyless: app.config.keyless });
+        return send(res, 200, { models: app.models(), providers: app.modelProviders(), openModels: app.openModels(), maxWaitMin: Math.round(app.config.maxWaitMs / 60_000), switchAt: Math.round(app.config.switchAt * 100), keyless: app.config.keyless, privateRouting: app.settings.get().privateRouting ?? "strict" });
       }
       // What works, what is missing and how sure we are (ADR-0103). POST runs the live checks first (one small call per key).
       if (route === "/v1/status" && (get || post)) {
         if (post) await runChecks({ app });
         return send(res, 200, setupStatus(app));
+      }
+      // A setup chore IMPEX does itself on Michael's press (S-06): only with "apply": true; without it, what it would do.
+      if (route === "/v1/status/fix") {
+        if (!post) return send(res, 405, { error: "Use POST." });
+        const b = await json(z.object({ id: z.enum(CHORE_IDS), apply: z.boolean().optional() }).strict(), 'Body must be JSON: {"id": "...", "apply": true}.');
+        if (!b) return;
+        const r = await fixFromApp(app, b.id, b.apply === true);
+        return send(res, r.ok ? 200 : 409, r.ok ? r : { ...r, error: r.message });
       }
       if (route === "/v1/models/refresh" && post) {
         await app.discoverModels();

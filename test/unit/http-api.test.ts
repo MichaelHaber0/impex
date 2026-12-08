@@ -283,6 +283,53 @@ test("overview and manage: Michael's own changes from the window need no model a
   assert.equal((await post("/v1/manage", { kind: "connection", action: "add", name: "x", url: "http://insecure.test/mcp" })).status, 400);
 });
 
+test("a preset that moved to the server is still listed and is not added twice (E-audit UI-1)", async (t) => {
+  const { get, post, app } = await server({}, t);
+  // The real PC: a job created here is moved to the server, so app.schedule.list() no longer holds it while the
+  // server does. The panel read only that list, showed the preset as off and added a duplicate.
+  const job = {
+    id: "j_srv00001",
+    objective: "Give Michael his morning briefing: follow your morning-briefing skill.",
+    repeat: "daily" as const,
+    nextRunAt: new Date(Date.now() + 3_600_000).toISOString(),
+    createdAt: new Date().toISOString(),
+    where: "server" as const,
+  };
+  app.schedules = { ...app.schedules, jobs: async () => ({ jobs: [job], server: "ok" as const }) };
+
+  const o = (await get("/v1/overview")).data;
+  assert.deepEqual(o.schedules.map((s: { id: string }) => s.id), ["j_srv00001"]);
+  assert.equal(app.schedule.list().length, 0, "the job lives on the server, not in the PC's own list");
+
+  const again = await post("/v1/manage", { kind: "schedule", action: "add", preset: "morning-briefing" });
+  assert.equal(again.status, 200);
+  assert.equal(again.data.already, true);
+  assert.equal(app.schedule.list().length, 0, "the running preset is not duplicated");
+});
+
+test("turning a preset off cancels it where it lives, so a job on the server goes (E-115)", async (t) => {
+  const { post, app } = await server({}, t);
+  const asked: string[] = [];
+  app.schedules = {
+    ...app.schedules,
+    remote: true,
+    jobs: async () => ({ jobs: [], server: "ok" as const }),
+    tool: async (name, input) => {
+      asked.push(`${name}:${(input as { id: string }).id}`);
+      return "Cancelled [j_srv00001].";
+    },
+  };
+  const off = await post("/v1/manage", { kind: "schedule", action: "cancel", id: "j_srv00001" });
+  assert.equal(off.status, 200);
+  assert.equal(off.data.ok, true);
+  assert.deepEqual(asked, ["cancel_schedule:j_srv00001"], "the cancel went to the schedule service, not only the PC's store");
+
+  app.schedules = { ...app.schedules, tool: async () => { throw new Error("No scheduled task with id j_srv00001."); } };
+  const missing = await post("/v1/manage", { kind: "schedule", action: "cancel", id: "j_srv00001" });
+  assert.equal(missing.status, 404);
+  assert.match(missing.data.error, /No scheduled task/);
+});
+
 test("settings: the autonomy switch in the window takes effect on the next task and is written down", async (t) => {
   const { get, post, app, dataDir } = await server({ gemini: [toolCall("1", "schedule_task", { objective: "say hi", at: "2030-01-01T08:00:00+00:00" }), { reply: "Scheduled." }] }, t);
   assert.deepEqual((await get("/v1/settings")).data, { settings: {}, autonomy: "ask", levels: ["ask", "auto", "full"] });

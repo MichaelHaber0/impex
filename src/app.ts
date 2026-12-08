@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { Config, Effort } from "./config/index.ts";
+import { paidAllowed as allowPaid, type PaidService } from "./config/paid.ts";
 import { createSettings, type SettingsStore } from "./config/settings.ts";
 import { findModel, freeModels } from "./models/catalog.ts";
 import { GROQ_EFFORT, GroqProvider } from "./models/providers/groq.ts";
@@ -36,7 +37,6 @@ import { createSecretVault, type SecretVault } from "./secrets/vault.ts";
 import { serverKeySealer, windowsSealer, type Sealer } from "./secrets/seal.ts";
 import { createGoalStore, type GoalStore } from "./goals/store.ts";
 import { goalTools, GOALS_DESCRIPTION, GOALS_GRANTED, GOALS_GROUP } from "./goals/tools.ts";
-import { salesTools, SALES_DESCRIPTION, SALES_GROUP } from "./business/tools.ts";
 import { memoryTools, MEMORY_TOOL_NAMES } from "./memory/tools.ts";
 import { createSkillStore, seedSkills, skillTools, type SkillStore } from "./memory/skills.ts";
 import { createProposalStore, type ProposalStore } from "./memory/proposals.ts";
@@ -395,15 +395,24 @@ export function clockLine(t: number): string {
   return `Right now it is ${when} (${zone}). Next days: ${week}. Use these for "today", "tomorrow", weekdays and any date; never guess or count a date.`;
 }
 
+/** Writes a Business OS support reply. A customer's message and the business's facts (S-02): only to providers that keep them private. */
+export function businessComposer(router: Pick<Router, "complete">): (p: { system: string; user: string }) => Promise<string> {
+  return async (p) => (await router.complete({ system: p.system, messages: [{ role: "user", text: p.user }], maxTokens: 700, sessionId: "business-support", privateData: true })).text;
+}
+
 /**
  * One Michael, many channels (ADR-0055): the last few things said in his other conversations of the past six hours
  * (the app, Telegram, a call), so "text me what we just talked about" works from anywhere.
  */
-export function recentElsewhere(sessions: { list(n: number): Array<{ id: string; updatedAt: string }>; load(id: string): { messages: Array<{ role: string; text: string; internal?: boolean }> } | undefined }, current: string | undefined, now: number): string {
+export function recentElsewhere(sessions: { list(n: number): Array<{ id: string; updatedAt: string }>; load(id: string): { messages: Array<{ role: string; text: string; internal?: boolean; privateData?: boolean }> } | undefined }, current: string | undefined, now: number): string {
   const lines: string[] = [];
   for (const s of sessions.list(8)) {
     if (s.id === current || now - Date.parse(s.updatedAt) > 6 * 3_600_000) continue;
-    const said = (sessions.load(s.id)?.messages ?? []).filter((m) => (m.role === "user" || m.role === "assistant") && !m.internal && m.text.trim() && !/^(Scheduled task|Michael has finished talking)/.test(m.text)).slice(-4);
+    const messages = sessions.load(s.id)?.messages ?? [];
+    // A conversation that holds Michael's private business data is not quoted into another one (S-02): that one's
+    // requests may go to a provider that trains on what it is sent.
+    if (messages.some((m) => m.privateData === true)) continue;
+    const said = messages.filter((m) => (m.role === "user" || m.role === "assistant") && !m.internal && m.text.trim() && !/^(Scheduled task|Michael has finished talking)/.test(m.text)).slice(-4);
     if (!said.length) continue;
     const ago = Math.max(1, Math.round((now - Date.parse(s.updatedAt)) / 60_000));
     lines.push(`(${ago < 60 ? `${ago} min` : `${Math.round(ago / 60)} h`} ago)`, ...said.map((m) => `  ${m.role === "user" ? "Michael" : "You"}: ${m.text.replace(/\s+/g, " ").slice(0, 220)}`));
@@ -511,6 +520,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     return (freeChosen.get(id) ?? []).map((model) => ({ provider: p.id, id: model, maxOutputTokens: p.maxOutputTokens, priceUsdPerMTok: FREE_PRICE, vision: (p.id === "openrouter" ? openRouterVision.get(model) : undefined) ?? (p.vision || modelVision(model) || /omni|gemma-?3|qwen.*vl|kimi-vl/i.test(model)), ...(p.timeoutMs ? { timeoutMs: p.timeoutMs } : {}), pricesCheckedOn: "free tier" }));
   };
   const modelCandidates = (): CatalogEntry[] => config.modelOrder.flatMap((id) => (id === "groq" ? groqChain : id === "custom" ? custom : freeEntry(id)));
+  // Runtime settings (ADR-0020): Michael's own switches in the chat window, some of which the router reads.
+  const settings = createSettings(path.join(config.dataDir, "settings.json"));
   const router = createRouter({
     speedFile: path.join(config.dataDir, "model-speed.json"),
     candidates: process.env.IMPEX_OLLAMA_ONLY === "1" ? () => freeEntry("ollama") : modelCandidates,
@@ -529,6 +540,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     retry: { attempts: 1, delayMs: 1000 },
     // Every model at its limit: wait for the first to free up rather than fail the task (IMPEX_MAX_WAIT_MIN).
     maxRateLimitWaitMs: config.maxWaitMs,
+    // Michael's business data stays on providers that do not train on it unless he switches that off (S-02).
+    privateRouting: () => settings.get().privateRouting ?? "strict",
     ...(overrides.sleep ? { sleep: overrides.sleep } : {}),
   });
   // Model lists are read over the network: never in a unit test, unless it brought its own fetch.
@@ -637,15 +650,15 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   }
   const legacyGmail = overrides.gmail ?? (config.secrets.gmail ? createGmailClient(config.secrets.gmail) : undefined);
 
-  // Runtime settings and the ways IMPEX reaches Michael by itself (ADR-0020).
-  const settings = createSettings(path.join(config.dataDir, "settings.json"));
+  // The ways IMPEX reaches Michael by itself (ADR-0020); the runtime settings are read before the router is made.
   const autonomy = (): Autonomy => settings.get().autonomy ?? config.autonomy;
   const inbox = createInbox(path.join(config.dataDir, "inbox.json"), now);
   const notifier = createNotifier({ inbox, logger });
   // A task waiting on Michael also reaches his phone, so he knows to open IMPEX.
   const prompts = createPrompts((p) => void notifier.deliver(`${p.question}\n\nReply in Telegram with /answer ${p.id} <your answer>, or use the pop-up in the IMPEX window.`, { title: "IMPEX needs you" }).catch(() => {}));
-  // Per-use paid services stay off at a $0 budget unless Michael named them (ADR-0094); config warns about it.
-  const paidAllowed = (service: string) => config.dailyBudgetUsd > 0 || config.paidServices.includes(service);
+  // Per-use paid services stay off unless Michael named them, whatever the budget (ADR-0094, E-85, E-89; src/config/paid.ts):
+  // channels are wired only when allowed, and the tool registry refuses any paid tool call the same rule holds back.
+  const paidAllowed = (service: PaidService) => allowPaid(config, service);
   if (config.sms && config.secrets.twilio && paidAllowed("sms")) {
     notifier.addChannel(createSmsChannel({ ...config.secrets.twilio, ...config.sms, ...(overrides.fetch ? { fetch: overrides.fetch } : {}) }));
   }
@@ -808,7 +821,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   let restarter: Restarter | undefined;
   const code = hostOn
     ? codeTools({
-        workspace: path.resolve("workspace"), selfRoot, platform, exec: hostShell,
+        workspace: path.resolve("workspace"), selfRoot, dataDir: config.dataDir, platform, exec: hostShell,
         ...(overrides.git ? { git: overrides.git } : {}),
         onBeforeWrite: (file) => {
           if (!journal) throw new Error("Changing IMPEX's own code is switched off. IMPEX_SELF_IMPROVE=on in .env turns it on.");
@@ -879,7 +892,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       },
     }) : t;
   };
-  // Michael's standing rules (ADR-0090): kept in data/, enforced in the agent loop and the sales engine.
+  // Michael's standing rules (ADR-0090): kept in data/, enforced in the agent loop and the Business OS.
   const directives = createDirectiveStore({ dataDir: config.dataDir, now });
   const mutes = createMuteStore({ dataDir: config.dataDir, now, env: process.env.IMPEX_ALERT_MUTE });
   // The Business OS (ADR-0091). Its policy engine is part of the check before every tool call; it does nothing by
@@ -933,18 +946,17 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     cloudflarePagesTool({ workspace: path.resolve("workspace") }),
     promptTool(prompts),
     ...listTools(lists).map(restrain),
-    // The Saunders Wholesale outreach the server runs by itself (ADR-0064).
-    ...(process.env.IMPEX_SALES === "on" ? salesTools({ dataDir: config.dataDir, hasGmailClient: Boolean(config.secrets.gmailClient), maxPerDay: Math.min(50, Number(process.env.IMPEX_SALES_DAILY_CAP) || 25) }) : []),
     // The server reaches Michael's PC through the bridge, and may run commands on itself (ADR-0057).
     ...(process.env.IMPEX_PC_TOKEN?.trim() ? [pcBridgeTool({ token: process.env.IMPEX_PC_TOKEN.trim(), ...(overrides.fetch ? { fetch: overrides.fetch } : {}) })] : []),
     ...(platform === "linux" && process.env.IMPEX_SERVER_CONTROL === "on" ? [serverShellTool()] : []),
+    // ask_chatgpt bills the OpenAI API per call: offered only when the paid rule allows it (E-85).
     ...assistantTools({
-      ...(config.secrets.openaiApiKey ? { openaiApiKey: config.secrets.openaiApiKey } : {}),
+      ...(config.secrets.openaiApiKey && paidAllowed("openai") ? { openaiApiKey: config.secrets.openaiApiKey } : {}),
     }),
     ...pc, ...code, ...selfEdit, ...(customTools?.tools ?? []), ...(overrides.extraTools ?? []),
     ...workspace, ...webTools,
     ...executionTools({ machines, mode: executionMode, ...(cloudRunner ? { cloud: cloudRunner } : {}) }),
-  ], { guard: placed, hooks });
+  ], { guard: placed, hooks, paid: paidAllowed });
   tools.describeGroup(EXECUTION_GROUP, EXECUTION_DESCRIPTION);
   tools.describeGroup(WORKSPACE_GROUP, WORKSPACE_DESCRIPTION);
   tools.describeGroup(SANDBOX_BROWSER_GROUP, SANDBOX_BROWSER_DESCRIPTION);
@@ -960,7 +972,6 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   tools.describeGroup(LOOKUP_GROUP, LOOKUP_DESCRIPTION);
   tools.describeGroup(LIBRARY_GROUP, LIBRARY_DESCRIPTION);
   tools.describeGroup(LEARNING_GROUP, LEARNING_DESCRIPTION);
-  tools.describeGroup(SALES_GROUP, SALES_DESCRIPTION);
   tools.describeGroup(RULES_GROUP, RULES_DESCRIPTION);
   tools.describeGroup(CONNECTIONS_GROUP, CONNECTIONS_DESCRIPTION);
   tools.describeGroup(MODELS_GROUP, MODELS_DESCRIPTION);
@@ -1272,7 +1283,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const businessProviders = connectProviders({
     secret: (name) => (vault.state() === "unlocked" ? vault.get(name) : undefined),
     mail: mailAccounts,
-    compose: async (p) => (await router.complete({ system: p.system, messages: [{ role: "user", text: p.user }], maxTokens: 700, sessionId: "business-support" })).text,
+    compose: businessComposer(router),
     search: async (query) => {
       const text = String(await webSearch.run({ query, maxResults: 8 }, { signal: AbortSignal.timeout(25_000), fetch: overrides.fetch ?? fetch } as never));
       return [...new Set(text.match(/https:\/\/[^\s)]+/g) ?? [])];

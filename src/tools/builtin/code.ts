@@ -29,6 +29,8 @@ export interface CodeOptions {
   workspace: string;
   /** Where IMPEX's own source code is. Its src/, test/ and docs/ are trusted text and may be edited; its state may not. */
   selfRoot?: string;
+  /** IMPEX's data folder wherever it is (IMPEX_DATA_DIR may put it outside selfRoot, S-06): never written either. */
+  dataDir?: string;
   exec?: PcExec;
   /** Which computer this is (tests inject it): it picks the shell, PowerShell on Windows and bash elsewhere. */
   platform?: NodeJS.Platform;
@@ -332,9 +334,28 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
   const own = (p: string) => isOwnSource(opts.selfRoot, p);
   const writeRisk = (p: string): Risk => (isInside(opts.workspace, p) && !isSensitivePath(p) ? "reversible" : "consequential");
   const ownFolder = (dir: string) => Boolean(opts.selfRoot) && (path.resolve(dir) === path.resolve(opts.selfRoot!) || own(path.join(dir, "x")));
+  // A relative path is resolved against IMPEX's own folder, so a model that names a workspace file with these
+  // tools creates a new top-level folder in the checkout: the 2026-12-07 build exercise wrote
+  // w-5eopvafu7hcd/check-safety.cjs there (a workspace task's file, resolved against the process folder).
+  // A task's files belong in its workspace (workspace_write); a new top-level folder is refused, while an
+  // existing folder (src, test, docs, scripts, deploy, workspace) still takes new files.
+  const guardTopFolder = (file: string) => {
+    if (!opts.selfRoot) return;
+    const root = path.resolve(opts.selfRoot);
+    const rel = path.relative(root, path.resolve(file));
+    if (!rel || path.isAbsolute(rel) || rel === ".." || rel.startsWith(`..${path.sep}`)) return;
+    const parts = rel.split(/[\\/]/);
+    if (parts.length < 2) return; // a file at the top of the folder
+    const first = parts[0]!;
+    if (!fs.existsSync(path.join(root, first))) {
+      throw new Error(`That would create a new folder "${first}" in IMPEX's own folder. Files for a task belong in its workspace: use workspace_write with the workspace id. To work on a separate project, give an absolute path outside IMPEX's folder.`);
+    }
+  };
   const guardWrite = (file: string) => {
-    if (isOwnState(opts.selfRoot, file)) throw new Error("That is IMPEX's own state or secrets (data/, .env, .git, node_modules, the lock file): the code tools never change it. Settings are Michael's to change in the window.");
+    const inData = opts.dataDir !== undefined && (path.resolve(file) === path.resolve(opts.dataDir) || isInside(opts.dataDir, file));
+    if (inData || isOwnState(opts.selfRoot, file)) throw new Error("That is IMPEX's own state or secrets (data/, .env, .git, node_modules, the lock file): the code tools never change it. Settings are Michael's to change in the window.");
     if (isProtectedControl(opts.selfRoot, file)) throw new Error("That file is one of the controls that hold IMPEX to Michael's rules (the governor, his standing rules, the business policy engine, constitution, budget, stop or registry). IMPEX does not change them itself: tell Michael what you would change and why.");
+    guardTopFolder(file);
     if (own(file)) opts.onBeforeWrite?.(file);
   };
 
@@ -488,7 +509,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
   }).strict();
   const editCode: Tool<z.infer<typeof editInput>> = {
     name: "edit_code",
-    description: "Change a file by replacing an exact piece of its text. Read the lines first; the old text must match exactly once. Make small edits, one at a time. Inside IMPEX's workspace it runs at once, elsewhere it asks Michael.",
+    description: "Change a file by replacing an exact piece of its text. Read the lines first; the old text must match exactly once. Make small edits, one at a time. A relative path is inside IMPEX's own folder; a file of a project workspace is changed with workspace_write. Inside IMPEX's workspace it runs at once, elsewhere it asks Michael.",
     risk: "consequential",
     riskFor: (i): Risk => writeRisk(i.path),
     group: CODE_GROUP,
@@ -551,7 +572,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
   const writeInput = z.object({ path: z.string().min(1).max(500), content: z.string().max(400_000), overwrite: z.boolean().optional().describe("Replace an existing file. Default false: use edit_code to change a file.") }).strict();
   const writeCode: Tool<z.infer<typeof writeInput>> = {
     name: "write_code",
-    description: "Create a new source file (folders are created). To change an existing file use edit_code; replacing a whole file needs overwrite. Inside IMPEX's workspace it runs at once, elsewhere it asks Michael.",
+    description: "Create a new source file (folders are created). To change an existing file use edit_code; replacing a whole file needs overwrite. A relative path is inside IMPEX's own folder; a task's files go to workspace_write. Inside IMPEX's workspace it runs at once, elsewhere it asks Michael.",
     risk: "consequential",
     riskFor: (i): Risk => writeRisk(i.path),
     group: CODE_GROUP,

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { ImagePart, ToolCall, ToolSpec } from "../models/types.ts";
 import { classifyError, countsAgainstService, createBreaker, guidance, outcomeUnknown, retryable, serviceOf, type Breaker, type ErrorClass } from "./outcome.ts";
+import { paidRefusal, type PaidService } from "../config/paid.ts";
 
 /** READ.md §7: read-only, reversible, consequential (sends, deletes, payments). */
 export type Risk = "read_only" | "reversible" | "consequential";
@@ -24,6 +25,12 @@ export interface Tool<I = unknown> {
   /** Longest a call may take before it is abandoned as hung (ADR-0094). Default DEFAULT_TOOL_TIMEOUT_MS; 0: no limit. */
   timeoutMs?: number;
   /**
+   * The service this tool bills per use (E-85). Such a call runs only when the registry's `paid` check allows the
+   * service (Michael named it in IMPEX_PAID_SERVICES; a budget does not); a registry without that check refuses it.
+   * Checked before guards, grants, approvals and autonomy, so none of them can open it.
+   */
+  paid?: PaidService;
+  /**
    * The service one call goes to, for the circuit breaker (ADR-0094). Default: the MCP server for `server__tool`, else
    * the tool. A tool that reaches many independent services (fetch_url: any web site) names the one for this input.
    */
@@ -41,6 +48,12 @@ export interface Tool<I = unknown> {
    */
   mustAsk?(input: I): string | undefined;
   /**
+   * The question this call puts to Michael and waits for (a pop-up), or undefined when it does not ask him to answer or
+   * decide (he must act himself, e.g. sign in). A question about work his message already asks for is the model's
+   * hesitation: the agent loop sends it back to the model once instead of asking him (E-80, `src/brain/hesitation.ts`).
+   */
+  asksMichael?(input: I): string | undefined;
+  /**
    * Every effect of this tool stays inside a sandboxed workspace (ADR-0093): files in one tenant's workspace and runs
    * without network or host access. A contained reversible call is allowed at every autonomy level, tainted or not,
    * because nothing outside the workspace changes; consequential inputs (riskFor) still ask.
@@ -48,6 +61,11 @@ export interface Tool<I = unknown> {
   contained?: boolean;
   /** Output may contain text written by third parties (web pages, MCP servers): taints the task. */
   untrustedOutput?: boolean;
+  /**
+   * Output is Michael's private business data (mail, contacts, customer records, business figures): from then on the
+   * task's model requests go only to providers whose terms rule out training and human review (S-02).
+   */
+  privateOutput?: boolean;
   /** Narrows `untrustedOutput` by what came back: true when this result shows only trusted text (pages on sites Michael trusts, ADR-0030). */
   trustedResult?(text: string): boolean;
   /** Narrows `untrustedOutput` by input: false when this particular call reads only trusted text (IMPEX's own source, ADR-0029). */
@@ -113,7 +131,7 @@ export interface ToolRegistry {
   groupOf(name: string): string | undefined;
   describeGroup(group: string, description: string): void;
   get(name: string): Tool | undefined;
-  /** Check the call's input without running it (used before asking for approval). */
+  /** Check the call's input without running it (used before asking for approval); a paid call that may not bill fails it (E-85). */
   validate(call: ToolCall): { ok: true; input: unknown } | { ok: false; error: string };
   execute(call: ToolCall, ctx: ToolContext): Promise<ToolResult>;
   /** Register more tools later (e.g. from MCP servers connected after startup). */
@@ -122,6 +140,15 @@ export interface ToolRegistry {
   remove(names: string[]): void;
   /** What no caller may do on this computer; a sub-agent's registry must carry it too (ADR-0097). */
   readonly guard?: ToolGuard;
+  /** Which per-use paid services may bill (E-85); a sub-agent's registry carries it too. Absent: none may. */
+  readonly paid?: PaidCheck;
+}
+
+export type PaidCheck = (service: PaidService) => boolean;
+
+/** The limits a sub-agent's registry must carry from its parent's: the computer's guard and the paid check. */
+export function inheritedLimits(parent: ToolRegistry): { guard?: ToolGuard; paid?: PaidCheck } {
+  return { ...(parent.guard ? { guard: parent.guard } : {}), ...(parent.paid ? { paid: parent.paid } : {}) };
 }
 
 export type ToolGuard = (name: string, input: unknown, risk: Risk) => string | undefined;
@@ -299,7 +326,7 @@ export interface ToolHooks {
   after(tool: string, input: unknown, result: { ok: boolean; output: string }, sessionId?: string): void;
 }
 
-export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; guard?: (name: string, input: unknown, risk: Risk) => string | undefined; hooks?: ToolHooks } = {}): ToolRegistry {
+export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; guard?: (name: string, input: unknown, risk: Risk) => string | undefined; hooks?: ToolHooks; paid?: PaidCheck } = {}): ToolRegistry {
   const map = new Map<string, Tool>();
   const breaker = o.breaker ?? createBreaker();
   let specs: ToolSpec[] = [];
@@ -378,6 +405,7 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
       return [...out.values()];
     },
     ...(o.guard ? { guard: o.guard } : {}),
+    ...(o.paid ? { paid: o.paid } : {}),
     groupOf: (name) => map.get(name)?.group,
     describeGroup: (group, description) => void descriptions.set(group, description),
     add,
@@ -388,7 +416,9 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
     get: (name) => map.get(name),
     validate(call) {
       const p = parse(call);
-      return p.ok ? { ok: true, input: p.data } : { ok: false, error: p.error };
+      if (!p.ok) return { ok: false, error: p.error };
+      // A call that cannot run is never put to Michael for approval: a paid service at $0 is one (E-85).
+      return billable(p.tool) ? { ok: true, input: p.data } : { ok: false, error: paidRefusal(p.tool.name, p.tool.paid!) };
     },
     async execute(call, ctx) {
       if (!o.hooks) return executeCall(call, ctx);
@@ -407,11 +437,19 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
     },
   };
 
+  /** False for a tool that bills per use while its service may not (fail closed: no check given, none may). */
+  function billable(tool: Tool): boolean {
+    if (!tool.paid) return true;
+    try { return o.paid?.(tool.paid) === true; } catch { return false; }
+  }
+
   async function executeCall(call: ToolCall, ctx: ToolContext): Promise<ToolResult> {
     {
       const p = parse(call);
       if (!p.ok) return { text: p.error, isError: true, errorClass: "invalid" };
       const { tool, data } = p;
+      // A paid service at a $0 budget is refused before any guard, breaker or the tool itself; a hook may only block (E-85).
+      if (!billable(tool)) return { text: paidRefusal(tool.name, tool.paid!), isError: true, errorClass: "invalid" };
       const noted = (text: string) => (p.note ? `${text}\n${p.note}` : text);
       let risk: Risk = tool.risk;
       try { if (tool.riskFor) risk = tool.riskFor(data); } catch { risk = "consequential"; }

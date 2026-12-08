@@ -2,7 +2,7 @@
 
 Where IMPEX stands for the three coding agents. Facts only; "verified" means a command someone ran, quoted with its result.
 Keep it to one screen: history goes to `HANDOFF.md`, bugs to `ISSUES.md`, work to `TASKS.md`, decisions to `DECISIONS.md`.
-Last updated 2026-12-03 against `main` 3a06b53 (team and deploy facts); check numbers below are from a836902. Update it whenever one of these facts changes.
+Last updated 2026-12-04 against `main` f741137 (docs-only refresh; check numbers below are from a836902 and not re-run here). Update it whenever one of these facts changes.
 
 ## Team
 | Agent | Role | Where it runs | Branch |
@@ -26,29 +26,43 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
   many tests: use 24.
 - CI: `.github/workflows/check.yml` runs `npm run check` on every PR and push to `main` (ubuntu, Node 24). No Windows job.
 
-## What runs where (per project notes of 2026-12-03; confirm before relying on it)
-- Server (Oracle, 1 GB RAM, fence on, egress allowlist plus public web) and PC: `main` 02480d1 (PRs through #46) deployed
-  2026-12-03 about 22:25Z on the owner's word (HANDOFF entry of that day). No browser tool on the server (no Chrome). Business OS
-  in dry run: nothing sent, not live. `main` is now 3a06b53 (#48 setup keys, #47 E-34 record): not deployed.
-- Executive controller: a separate checkout on the PC (`impex-executive`, Claude's work in `impex-executive-work`), not part
-  of the deployed app; live cycles are recorded in `docs/exec/reports/`.
+## What runs where (per project notes of 2026-12-05; confirm before relying on it)
+- Server (Oracle, 1 GB RAM, fence on, egress allowlist plus public web) and PC: `main` e1852cc (PRs through #74, with #57, #63, #67,
+  #68) deployed 2026-12-05 about 22:50Z on the owner's word, with a server backup (`~/impex-backups/pre-maine1852cc-20261205T224413Z/`) and all
+  checks passing (HANDOFF). No browser tool on the server (no Chrome). Business OS in dry run: nothing sent, not live. Public AI is off.
+- Saunders dry-run readout on the server's data, 2026-12-05 (`docs/evals/saunders-readout-2026-12-05.md`): if activated today it would email
+  nobody; past customers wait for the owner's marketing-use confirmation, most sign-ups have no email address, template 4 is not approved.
+- Merged after that deploy, not deployed: PR #72 (S-02, ADR-0109: mail, contact, calendar, Drive and Business OS data go only to
+  providers that do not train on it; `privateRouting` on the Models page) and PR #64 (S-04, ADR-0108: the two old Saunders outreach engines retired; E-106 time zone check,
+  E-107 blank CSV lines). Before deploying it, check that no `IMPEX_SALES*` line is on in the server's `.env`: a retired switch no
+  longer holds the Business OS back.
+- PR #79 (E-109) fixes a PR #72 regression seen on the server and the PC: with only OVH's keyless endpoint and small local models
+  allowed for private data, mail tasks failed at once when those rested or refused the length; such a request now waits for them
+  (within `IMPEX_MAX_WAIT_MIN`), is fitted smaller for a model that refused its length, and a failure names the reason and the way
+  out (a free Groq or Cerebras key on the Models page). Merged and deployed to both machines 2026-12-06 about 01:14Z/01:27Z: mail
+  still fails, since no private-safe free model can take a mail step there (ADR-0109, measured). PR #81 makes that failure
+  fast and plain (names each model and why); not deployed. Michael decides: private routing off, or a bigger Ollama context on the PC.
+- Executive controller (ADR-0106, PR #49 plus #51, merged): a separate checkout on the PC (`impex-executive`, Claude's work in
+  `impex-executive-work`), run by the scheduled task "IMPEX Executive" and watched by "IMPEX Executive Watchdog" (every 10 minutes;
+  restarts a dead, hung or silent daemon, never overrides the owner's stop or pause). Never idle: when GPT cannot direct, Claude takes
+  authorized work itself (`src/executive/selfdirect.ts`). Not part of the deployed app; live cycles are in `docs/exec/reports/`.
+  Whether the watchdog task is registered on the PC is a PC-side fact this repo cannot show: check `scripts/executive-task.ps1` was run.
+- Unconfirmed: whether the PR #20 egress units are installed on the server (steps in `docs/zero-cost-egress.md`) and whether E-34 passes on Windows; neither is recorded as checked.
 - Deploys are the owner's call and are done with a backup and rollback script; never copy `.env` or `impex.mcp.json` to the server.
 
-## Merged, not deployed
-PR #37 (OpenCode audit fixes E-26 to E-34) merged 2026-12-03; not deployed. E-34 needs a Windows `npm run check` to confirm.
-PR #20 (fence egress proxy, Chrome without keys: ISSUES E-01, E-02) merged 2026-12-03; the server units are not installed (steps in `docs/zero-cost-egress.md`), owner's deploy.
-PR #36 (E-25: a payment is never sent twice after HTTP 503; 503 is an unknown outcome for actions, ADR-0094 addendum) merged 2026-12-03, not deployed.
-
-## Open pull requests (2026-12-03)
+## Open pull requests (2026-12-04, all drafts)
 | PR | What | State |
 |-|-|-|
+| #53 | E-09: personal contact details removed from tracked files, with a guard test | the git-history scrub (force-push) is the owner's decision |
+| #59 | Security audit: dashboard crash and unscrubbed controller records (E-70, E-71) | open |
+| #60 | Token audit: send less with every model call (E-74 to E-77) | open |
+| #69 | E-85/E-89: paid tools (`ask_chatgpt`) and per-use services run only when named, whatever the budget | open |
 | #9 | `codex/cloud-migration`: 12k-line archive from an early Codex run | **do not merge**; close when the owner agrees |
 
-Other threads in flight (no PR yet when this was written): goals durability, onboarding, security.
-
 ## Verified capabilities vs not
-Verified by offline tests and evaluations only (no real accounts): everything in `CLAUDE.md` "Status".
+Verified by offline tests and evaluations only (no real accounts): everything in `docs/capabilities.md`.
 Live-verified 2026-12-03 on keyless free models (no key, mock mailbox): the eight business playbooks, 7/8 with PR #46 (`npm run eval:playbooks:live`, `docs/evals/playbooks-live-2026-12-03.md`).
+Live-verified 2026-12-04/05 on keyless free models (S-01, `docs/evals/live-proof-2026-12-05.md`): 15 of 20 everyday jobs passed every run (clean a CSV into .xlsx, draft a reply, reminder, shopping list, remember and recall, mortgage, date math, plan dates, sandbox script, weather, exchange rate, fact with source, translate to Word, budget sheet, summarise a page); flaky: send-email, research-doc, inbox-triage, compare-prices; not passed: presentation (E-96); not run: PDF summary (needs the PC). Playbooks 5/8 on 2026-12-05. Web search from a datacenter IP mostly fails (E-95).
 Not live-verified (owner access needed): Business OS with real Brevo/Gmail/web research, Claude and vision (the account has no
 credit), studio voice, Twilio, ElevenLabs, a completed OAuth sign-in, a real sign-up, rollback after a failed self-restart,
 real-provider quota wording (ISSUES E-06). Public AI for other people is **off** by design (ADR-0100): it waits for the owner's

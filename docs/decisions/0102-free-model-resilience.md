@@ -47,6 +47,19 @@ learned limits, usage-based switching, B-17/B-18). A read of the code found thes
 7. **A bench survives a restart.** A model benched for hanging, a refused config or a bad output (the existing
    `BENCH` steps) is also written to the ledger (`<model>#bench`) and honoured after a restart; an answer clears it.
 
+## Addendum 2026-12-04: what a stress test found (ISSUES E-60 to E-65)
+A seeded offline run of every failure kind at once (`test/unit/router-stress.test.ts`) showed six more gaps, fixed the
+same day:
+- An answer nobody foresaw (an HTTP status outside the table, a reply that breaks off in its body, one adapter's bug) is
+  `UNKNOWN` and goes to the next model; that model sits out a minute. Before, it ended the task. 410 retires a model
+  like 404. Only a refused request (400) from a paid model, or one two free models refuse alike, still stops.
+- A wait of 0 (`Retry-After: 0`) is no word from the provider; the ledger's own backoff applies.
+- A failure said with HTTP 200 keeps the code in its body (OpenRouter-style gateways); a 200 with no choice in it is a
+  server failure, not an empty reply.
+- A busy server's `Retry-After` on 503/529 is kept as a hard rest, at most 15 minutes.
+- A connection that never reached the provider is taken back out of the ledger's count (`ledger.unsent`).
+- Timeouts on three providers within ten minutes with no answer in between are a stalled connection: nobody is benched.
+
 ## Not changed, on purpose
 
 - $0: `freeOnly` / budget $0 still removes every priced model before anything is asked, and no new path adds a paid one.

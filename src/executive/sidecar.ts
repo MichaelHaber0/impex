@@ -15,6 +15,7 @@ import { nextFor } from "./queue.ts";
 import type { Item } from "./queue.ts";
 import { ownerOnlyText } from "./selfdirect.ts";
 import type { Store } from "./store.ts";
+import { redactPrompt } from "../shared/logger.ts";
 import { pace, readPlanUsage } from "./usage.ts";
 import type { Pace, PlanUsage } from "./usage.ts";
 
@@ -158,7 +159,7 @@ export class Sidecar {
   private async ask(agent: AgentPort, prompt: string, schema: Record<string, unknown>): Promise<AskResult> {
     this.count();
     return agent.ask({
-      cwd: this.d.repo, prompt, schema, timeoutMs: this.d.timeoutMs, scratch: (n) => this.d.store.scratch(`side-${n}`), now: this.d.now,
+      cwd: this.d.repo, prompt: redactPrompt(prompt), schema, timeoutMs: this.d.timeoutMs, scratch: (n) => this.d.store.scratch(`side-${n}`), now: this.d.now,
       ...(this.d.signal ? { signal: this.d.signal } : {}),
     });
   }

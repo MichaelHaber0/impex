@@ -17,12 +17,16 @@ export interface RenameOptions {
 
 /** fs.renameSync, retried while Windows briefly refuses it. */
 export function renameRetry(from: string, to: string, o: RenameOptions = {}): void {
-  const platform = o.platform ?? process.platform;
   const rename = o.rename ?? fs.renameSync;
+  whileLocked(() => rename(from, to), o);
+}
+
+/** Runs `fn`, again while Windows briefly refuses it (the same waits as a rename); its last error is thrown. */
+export function whileLocked<T>(fn: () => T, o: Pick<RenameOptions, "platform" | "sleep"> = {}): T {
+  const platform = o.platform ?? process.platform;
   for (let i = 0; ; i++) {
     try {
-      rename(from, to);
-      return;
+      return fn();
     } catch (e) {
       if (platform !== "win32" || !TRANSIENT.has((e as NodeJS.ErrnoException).code ?? "") || i >= WAITS_MS.length) throw e;
       (o.sleep ?? sleepSync)(WAITS_MS[i]!);

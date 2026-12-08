@@ -88,6 +88,7 @@ export async function proposeLesson(
     messages: [{ role: "user", text: `${renderFailure(record, opts.trusted, correction)}${known}` }],
     maxTokens: 700,
     sessionId: record.sessionId,
+    ...(record.private ? { privateData: true } : {}), // the task held private business data (S-02)
     ...(opts.signal ? { signal: opts.signal } : {}),
   });
   return r.stopReason === "refusal" ? undefined : parseLesson(r.text);

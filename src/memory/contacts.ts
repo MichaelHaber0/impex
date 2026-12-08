@@ -2,7 +2,7 @@
 // what was said and when. One file (data/contacts.json), synced with the server like notes and skills, so IMPEX
 // knows who someone is wherever Michael talks to it. Before writing to anyone IMPEX looks them up; after, it notes it.
 import fs from "node:fs";
-import { renameRetry } from "../shared/fs-retry.ts";
+import { jsonFile, objectOf } from "../shared/json-store.ts";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
@@ -54,18 +54,19 @@ const low = (s: string) => s.trim().toLowerCase();
 /** Each value once (case and spaces ignored), in the form first seen. */
 const uniq = (xs: string[]) => { const m = new Map<string, string>(); for (const x of xs.map((v) => v.trim()).filter(Boolean)) if (!m.has(low(x))) m.set(low(x), x); return [...m.values()]; };
 
-export function createContactStore(file: string, now: () => number = Date.now): ContactStore {
+export function createContactStore(file: string, now: () => number = Date.now, warn?: (detail: string) => void): ContactStore {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  let contacts: Contact[] = [];
-  try {
-    if (fs.existsSync(file)) {
-      const d = JSON.parse(fs.readFileSync(file, "utf8")) as { contacts?: Contact[] };
-      if (Array.isArray(d.contacts)) contacts = d.contacts.filter((c) => c && typeof c.name === "string" && typeof c.id === "string");
-    }
-  } catch {
-    renameRetry(file, `${file}.corrupt-${now()}`);
-  }
-  const save = () => { fs.writeFileSync(`${file}.tmp`, JSON.stringify({ contacts }, null, 1)); renameRetry(`${file}.tmp`, file); };
+  // A damaged file is kept aside and the last good copy restored (S-09, src/shared/json-store.ts).
+  const disk = jsonFile<{ contacts: Contact[] }>(file, {
+    holds: "contacts", indent: 1, now, ...(warn ? { warn } : {}),
+    parse: (data) => {
+      const d = objectOf(data);
+      return { contacts: Array.isArray(d.contacts) ? (d.contacts as Contact[]).filter((c) => c && typeof c.name === "string" && typeof c.id === "string") : [] };
+    },
+    empty: () => ({ contacts: [] }),
+  });
+  let contacts: Contact[] = disk.read().contacts;
+  const save = () => disk.write({ contacts });
   const stamp = () => new Date(now()).toISOString();
   const touch = (c: Contact) => { c.updatedAt = stamp(); };
 
@@ -159,6 +160,7 @@ export function describeContact(c: Contact, all: Contact[]): string {
 }
 
 export function contactTools(store: ContactStore): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
+  // Who Michael deals with is his private data (S-02): every contact result keeps the task on providers that do not train on it.
   const who = z.string().min(1).max(200).describe("An id like c_1a2b3c4d, an email, or a name.");
   const must = (w: string) => { const c = store.resolve(w); if (!c) throw new Error(`No contact matches "${w}". Use contact_find, or contact_save to add them.`); return c; };
 
@@ -177,6 +179,7 @@ export function contactTools(store: ContactStore): Tool<any>[] { // eslint-disab
     description: "Add a person or company to Michael's contacts, or update one (matched by email, else by name): emails, phones, company, role, tags, a note. A person's company is linked automatically. Never store passwords or card numbers.",
     risk: "reversible",
     group: CONTACTS_GROUP,
+    privateOutput: true,
     input: saveInput,
     async run(i) {
       const { contact, created } = store.upsert(i);
@@ -190,6 +193,7 @@ export function contactTools(store: ContactStore): Tool<any>[] { // eslint-disab
     description: "Look up people and companies Michael knows: who they are, how to reach them, how they connect, notes and the last contact. Look someone up before writing to them or talking about them.",
     risk: "read_only",
     group: CONTACTS_GROUP,
+    privateOutput: true,
     input: findInput,
     async run({ query }) {
       const all = store.list();
@@ -208,6 +212,7 @@ export function contactTools(store: ContactStore): Tool<any>[] { // eslint-disab
     description: "Add a dated note to a contact; with contacted_by it also records the last contact (e.g. after emailing them).",
     risk: "reversible",
     group: CONTACTS_GROUP,
+    privateOutput: true,
     input: noteInput,
     async run({ who: w, note: text, contacted_by }) {
       const c = store.note(must(w).id, text, contacted_by ? { how: contacted_by, about: text.slice(0, 200) } : undefined);
@@ -221,6 +226,7 @@ export function contactTools(store: ContactStore): Tool<any>[] { // eslint-disab
     description: "Record how two contacts are connected (a is <relation> b).",
     risk: "reversible",
     group: CONTACTS_GROUP,
+    privateOutput: true,
     input: linkInput,
     async run({ a, b, relation }) {
       const x = must(a), y = must(b);
@@ -235,6 +241,7 @@ export function contactTools(store: ContactStore): Tool<any>[] { // eslint-disab
     description: "Delete a contact.",
     risk: "reversible",
     group: CONTACTS_GROUP,
+    privateOutput: true,
     input: forgetInput,
     async run({ who: w }) {
       const c = must(w);

@@ -106,11 +106,14 @@ test("400 stops without fallback", async () => {
   assert.equal(groq?.calls.length, 0);
 });
 
-test("code bug in adapter (UNKNOWN) stops without fallback", async () => {
-  const { router, groq } = setup({ anthropic: [{ crash: "boom" }], groq: [{ reply: "unused" }] });
-  const e = await rejection(router.complete(req()));
-  assert.equal(e.kind, "UNKNOWN");
-  assert.equal(groq?.calls.length, 0);
+// Was "stops without fallback" until E-60: one adapter's bug (or an answer it could not read) failed the whole task
+// while another model could have answered. The failure is still recorded as an UNKNOWN attempt and logged.
+test("code bug in one adapter (UNKNOWN) is recorded and the next model answers", async () => {
+  const { router, groq } = setup({ anthropic: [{ crash: "boom" }], groq: [{ reply: "from groq" }] });
+  const r = await router.complete(req());
+  assert.equal(r.text, "from groq");
+  assert.equal(r.attempts[0]?.errorKind, "UNKNOWN");
+  assert.equal(groq?.calls.length, 1);
 });
 
 test("all fail -> ALL_PROVIDERS_FAILED listing both attempts", async () => {

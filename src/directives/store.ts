@@ -4,11 +4,10 @@
 // engine), whatever the autonomy level, so no model and no text a model read can talk its way past it. Only Michael's
 // own message can set, change or lift one (owner.ts, tools.ts). What a rule held back is counted per computer, and
 // Michael hears about it: the first time, then at most weekly while something is still being held (followUps).
-import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
-import { renameRetry } from "../shared/fs-retry.ts";
+import { jsonFile, objectOf } from "../shared/json-store.ts";
 import type { Risk } from "../tools/registry.ts";
 
 export const ACTIONS = ["bulk_email", "email", "messages", "posting", "spending", "deleting"] as const;
@@ -67,14 +66,6 @@ export interface DirectiveGate {
   review?(call: ActionCall): string | undefined;
   /** Told after a call this gate let through really ran (`done`: it succeeded or its outcome is unknown). */
   ran?(call: ActionCall, done: boolean): void;
-}
-
-/** For work nobody is watching (an engine on a timer): a call that needs his yes is held, as there is nobody to ask. */
-export function heldInBackground(gate: DirectiveGate | undefined, call: ActionCall): Hold | undefined {
-  const held = gate?.check(call);
-  if (held) return held;
-  const why = gate?.review?.(call);
-  return why ? { rule: "approval", text: `Not run: ${why}` } : undefined;
 }
 
 // What a tool does, read from its name. Michael's own channels (notify_michael, ask_michael) are never "messages".
@@ -158,7 +149,7 @@ export interface DirectiveStore extends DirectiveGate {
 
 const FOLLOW_UP_EVERY_MS = 7 * 86_400_000;
 
-export function createDirectiveStore(o: { dataDir: string; now?: () => number; host?: string }): DirectiveStore {
+export function createDirectiveStore(o: { dataDir: string; now?: () => number; host?: string; warn?: (detail: string) => void }): DirectiveStore {
   const now = o.now ?? Date.now;
   const host = o.host ?? os.hostname();
   const file = path.join(o.dataDir, "directives.json");
@@ -166,25 +157,37 @@ export function createDirectiveStore(o: { dataDir: string; now?: () => number; h
   const listeners: Array<() => void> = [];
   const stamp = () => new Date(now()).toISOString();
 
-  const readJson = <T>(f: string, fallback: T): T => {
-    try { return JSON.parse(fs.readFileSync(f, "utf8")) as T; } catch { return fallback; }
-  };
-  const writeJson = (f: string, v: unknown) => {
-    fs.mkdirSync(path.dirname(f), { recursive: true });
-    fs.writeFileSync(`${f}.tmp`, JSON.stringify(v, null, 2), { encoding: "utf8", mode: 0o600 });
-    renameRetry(`${f}.tmp`, f);
-  };
+  // Both files: written whole and flushed, the replaced file kept as .bak, a damaged one kept aside and the last good
+  // copy restored (S-09, src/shared/json-store.ts). Owner-only permissions, as before.
+  const shared = { indent: 2, mode: 0o600, now, ...(o.warn ? { warn: o.warn } : {}) };
+  const rules = jsonFile<Record<string, unknown> & { directives: Directive[] }>(file, {
+    ...shared, holds: "standing rules",
+    parse: (data) => {
+      const doc = objectOf(data);
+      const list = Array.isArray(doc.directives) ? (doc.directives as Directive[]).filter((d) => d && typeof d.id === "string" && Array.isArray(d.actions)) : [];
+      return { ...doc, directives: list };
+    },
+    empty: () => ({ directives: [] }),
+  });
+  const heldDisk = jsonFile<Record<string, Held>>(heldFile, { ...shared, holds: "counts of held actions", parse: (data) => objectOf(data) as Record<string, Held>, empty: () => ({}) });
+
   // Read from disk every time: the other computer's rules arrive by sync, and the sales engine and the chat share it.
+  // For a change: a file that cannot be read this time throws, so a save never erases the rules it could not see.
+  let lastGood: Directive[] = [];
+  const loadForChange = (): Directive[] => {
+    const list = rules.read().directives;
+    lastGood = list.map((d) => ({ ...d }));
+    return list;
+  };
+  // For enforcement: one that cannot be read this time (a lock) keeps the rules last read, so they never lapse.
   const load = (): Directive[] => {
-    const doc = readJson<{ directives?: Directive[] }>(file, {});
-    return Array.isArray(doc.directives) ? doc.directives.filter((d) => d && typeof d.id === "string" && Array.isArray(d.actions)) : [];
+    try { return loadForChange(); } catch { return lastGood.map((d) => ({ ...d })); }
   };
   const save = (list: Directive[]) => {
-    const doc = readJson<Record<string, unknown>>(file, {});
-    writeJson(file, { ...doc, directives: list });
+    rules.write({ ...rules.read(), directives: list });
+    lastGood = list.map((d) => ({ ...d }));
     for (const fn of listeners) try { fn(); } catch { /* a listener never stops a save */ }
   };
-  const loadHeld = () => readJson<Record<string, Held>>(heldFile, {});
 
   const store: DirectiveStore = {
     list: () => load().sort((a, b) => a.n - b.n),
@@ -195,7 +198,7 @@ export function createDirectiveStore(o: { dataDir: string; now?: () => number; h
       return all.find((d) => d.id === ref);
     },
     add(rule) {
-      const all = load();
+      const all = loadForChange();
       const t = stamp();
       const d: Directive = {
         id: `d_${randomBytes(4).toString("hex")}`, n: all.reduce((m, x) => Math.max(m, x.n), 0) + 1,
@@ -209,7 +212,7 @@ export function createDirectiveStore(o: { dataDir: string; now?: () => number; h
       return d;
     },
     lift(id, said) {
-      const all = load();
+      const all = loadForChange();
       const d = all.find((x) => x.id === id);
       if (!d || d.status !== "active") return undefined;
       Object.assign(d, { status: "lifted", endedAt: stamp(), updatedAt: stamp(), liftedSaid: said.replace(/\s+/g, " ").trim().slice(0, 300) });
@@ -220,18 +223,18 @@ export function createDirectiveStore(o: { dataDir: string; now?: () => number; h
       const d = breaks(load(), call, now());
       if (!d) return undefined;
       try {
-        const held = loadHeld();
+        const held = heldDisk.read();
         const h = held[d.id];
         const t = stamp();
         held[d.id] = { ...(h ?? { first: t, count: 0 }), count: (h?.count ?? 0) + 1, last: t, what: call.kind === "bulk_email" ? "a Saunders outreach email" : call.tool } as Held;
-        writeJson(heldFile, held);
+        heldDisk.write(held);
       } catch { /* counting is for the follow-up only: never in the way of the hold itself */ }
       return { directive: d, text: holdText(d) };
     },
     followUps() {
       const t = now();
       const out: string[] = [];
-      const all = load();
+      const all = loadForChange();
       let changed = false;
       for (const d of all) {
         if (d.status === "active" && d.until && Date.parse(d.until) <= t) {
@@ -241,7 +244,8 @@ export function createDirectiveStore(o: { dataDir: string; now?: () => number; h
         }
       }
       if (changed) save(all);
-      const held = loadHeld();
+      let held: Record<string, Held>;
+      try { held = heldDisk.read(); } catch { return out; } // the counts could not be read this time: next round
       let told = false;
       for (const d of all.filter((x) => isActive(x, t))) {
         const h = held[d.id];
@@ -253,7 +257,7 @@ export function createDirectiveStore(o: { dataDir: string; now?: () => number; h
         held[d.id] = { ...h, toldAt: stamp(), toldCount: h.count };
         told = true;
       }
-      if (told) writeJson(heldFile, held);
+      if (told) heldDisk.write(held);
       return out;
     },
     promptBlock() {

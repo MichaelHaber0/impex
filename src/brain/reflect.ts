@@ -64,6 +64,7 @@ export async function proposeSkill(
     messages: [{ role: "user", text: `${renderTask(record)}\n\nExisting skills: ${existing.join(", ") || "none"}` }],
     maxTokens: 900,
     sessionId: record.sessionId,
+    ...(record.private ? { privateData: true } : {}), // the task held private business data (S-02)
     ...(opts.signal ? { signal: opts.signal } : {}),
   });
   if (r.stopReason === "refusal") return undefined;

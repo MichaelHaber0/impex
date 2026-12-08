@@ -18,6 +18,17 @@ export function dashboardToken(store: Store): string {
   return fs.readFileSync(file, "utf8").trim();
 }
 
+/**
+ * Is this the dashboard's token? Both sides are hashed first, so the comparison takes the same time for any input and
+ * never throws: `timingSafeEqual` on the raw strings threw for a wrong token of the right length in characters but not
+ * in bytes ("é" x 48), and that uncaught error ended the daemon (E-70).
+ */
+export function tokenMatches(given: unknown, token: string): boolean {
+  if (typeof given !== "string" || !token) return false;
+  const digest = (s: string) => crypto.createHash("sha256").update(s, "utf8").digest();
+  return crypto.timingSafeEqual(digest(given), digest(token));
+}
+
 export function statusOf(store: Store, now: Date) {
   const state = store.loadState(now);
   const queue = store.loadQueue();
@@ -142,17 +153,31 @@ load();setInterval(load,15000);</script></body></html>`;
 export function startDashboard(store: Store, port: number, now: () => Date = () => new Date()): http.Server {
   const token = dashboardToken(store);
   const server = http.createServer((req, res) => {
+    try {
+      handle(req, res);
+    } catch {
+      // A request this page cannot read is that request's failure, never the controller's (E-70): the dashboard runs
+      // inside the daemon, and an error thrown here would end the whole process.
+      if (!res.headersSent) res.writeHead(400, { "content-type": "text/plain" });
+      res.end("Bad request");
+    }
+  });
+  const handle = (req: http.IncomingMessage, res: http.ServerResponse): void => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
-    const given = url.searchParams.get("t") ?? req.headers["x-impex-token"];
-    const ok = typeof given === "string" && given.length === token.length && crypto.timingSafeEqual(Buffer.from(given), Buffer.from(token));
-    // Same-origin only: a page on another site cannot drive the controls even if it guessed the port.
+    const ok = tokenMatches(url.searchParams.get("t") ?? req.headers["x-impex-token"], token);
+    // The port really in use (the configured one may be 0 in tests).
+    const address = server.address();
+    const live = address && typeof address === "object" ? address.port : port;
+    const here = [`127.0.0.1:${live}`, `localhost:${live}`];
+    // Same-origin only: a page on another site cannot drive the controls even if it guessed the port, and a name that
+    // was re-pointed at this computer (DNS rebinding) is not this dashboard's address.
     const origin = req.headers.origin;
-    if (!ok || (origin && origin !== `http://127.0.0.1:${port}` && origin !== `http://localhost:${port}`)) {
+    if (!ok || !here.includes(req.headers.host ?? "") || (origin && !here.some((h) => origin === `http://${h}`))) {
       res.writeHead(403, { "content-type": "text/plain" }).end("Forbidden");
       return;
     }
     if (req.method === "GET" && url.pathname === "/") {
-      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-frame-options": "DENY" }).end(PAGE);
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-frame-options": "DENY", "referrer-policy": "no-referrer" }).end(PAGE);
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/status") {
@@ -172,7 +197,7 @@ export function startDashboard(store: Store, port: number, now: () => Date = () 
       return;
     }
     res.writeHead(404).end();
-  });
+  };
   server.listen(port, "127.0.0.1");
   return server;
 }
