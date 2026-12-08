@@ -57,6 +57,14 @@ Format:
   uncommitted Photon work, so it was left untouched; `test/` has no DOM harness. Restart the PC app to see them.
 - Open: Claude to review and merge; the owner restarts the app; the audit chats left in history can be deleted on request.
 
+## 2026-12-06: Background goal and scheduler recovery review (Codex, branch codex/deep-reliability-review)
+- Changed: added four isolated regressions and the audit report for E-112 through E-114. Findings cover goal
+  replay after a known rate-limit wait, stale scheduler claims after cancellation or delivery, and a one-off lost on shutdown.
+- Verified against `ae3f853`: main `npm run check` 1922 pass, 0 fail, 9 skipped and all five offline evaluations pass.
+  The reproduction branch has 1922 pass, 4 expected failures, 9 skipped. All four reproduce in the isolated test file.
+- Not verified: real providers or production behavior. Telegram standby and vault sync were outside this review.
+- Open: Claude implements the fixes. Codex independently verifies them against the report's acceptance criteria.
+
 ## 2026-12-06: E-109 field result, mail fails closed with the real reason (Claude Code, branch claude/project-thread-39qbgv, PR #81)
 - Found (deployed e8de710, evidence from the S-01 thread + one probe): no private-safe free model can take a mail step on
   either machine. OVH keyless: one request per model a year now (`x-ratelimit-limit-year: 1`, Retry-After to 1 January);
@@ -211,16 +219,3 @@ Format:
   sender to my contacts" after reading mail, 3/3; a word-list fix lets an injected send out), E-82 (Info: `auto` asks once on 8 of 30).
 - Not verified: how often real free models have the habits (scripted here; S-01 measures live); browser, screen and PC tools.
 - Open: fix E-80 and E-81 (lower `HABITS_MAX`/`GAPS_MAX` to 0 in the same PR, Codex audit for E-81); owner decides E-82.
-
-## 2026-12-04: S-09 one way to keep state on disk, first batch (Claude Code, branch claude/project-thread-hbl48u, PR #66)
-- Changed: `src/shared/json-store.ts` (new `jsonFile`: shape-checked read; flushed temp file of this process renamed into place;
-  replaced file kept as `.bak` only when whole; damaged file copied aside and the last good copy put back; a file it could not
-  read is never moved, `JsonFileUnreadable`), `whileLocked` in `fs-retry.ts`. Moved: `src/memory/` (notes, contacts, lessons, lists,
-  skills, proposals, `_threads.json`; conversation files get the flushed write without backup), schedule, inbox, mutes, rules (+ held
-  counts), go-aheads (+ daily counts). ISSUES E-83, E-84.
-- Verified: `npm run check` (numbers in the PR). `state-recovery.test.ts` 15 of 16 fail on main, 16 pass; `state-formats.test.ts`
-  passes on main and here (files unchanged byte for byte); `json-store.test.ts` 12 pass, one kills a writing process. Offline only.
-- On purpose: a file that is there but cannot be read now throws at start-up (notes, contacts, lessons, lists, skills, proposals,
-  inbox) instead of starting empty and being erased by the next save.
-- Open: S-09b (goals, connections, settings, model ledgers, business state); wire `warn` to the logger in `app.ts` (restores are told
-  on stderr until then); a Windows run of `json-store.test.ts` (OpenCode Q1).
