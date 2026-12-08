@@ -16,7 +16,7 @@ import { ExecutiveDecisionSchema, ownerOnlyKinds, parseModelJson, PlanSchema } f
 import type { ExecutiveDecision } from "../../src/executive/protocol.ts";
 import type { Queue } from "../../src/executive/queue.ts";
 import { addItem, loadQueue, moveItem, nextFor, queueProblems } from "../../src/executive/queue.ts";
-import { Store } from "../../src/executive/store.ts";
+import { Store, openChildLog } from "../../src/executive/store.ts";
 import { Sidecar, researchText, sideReport } from "../../src/executive/sidecar.ts";
 import { lastPlanUsage, pace, readPlanUsage } from "../../src/executive/usage.ts";
 import { SWEEPS, pickSelfDirected, selfDirectedToday } from "../../src/executive/selfdirect.ts";
@@ -1088,4 +1088,15 @@ test("Claude Code gets the planning call's own model and read-only tools on its 
   assert.ok(!plan!.includes("Edit") && plan!.includes("Grep"));
   assert.equal(build![build!.indexOf("--model") + 1], "claude-sonnet-5-5");
   assert.ok(build!.includes("Edit"));
+});
+
+test("a busy daemon.log never stops a relaunch: it falls back to its own log, then to none (EBUSY, 2026-12-06)", () => {
+  const busy = (file: string) => Object.assign(new Error(`EBUSY: resource busy or locked, open '${file}'`), { code: "EBUSY" });
+  const tried: string[] = [];
+  assert.equal(openChildLog("/s", "daemon.log", (f) => { tried.push(f); return 7; }), 7);
+  assert.deepEqual(tried.map((f) => path.basename(f)), ["daemon.log"]);
+  tried.length = 0;
+  assert.equal(openChildLog("/s", "daemon.log", (f) => { tried.push(f); if (f.endsWith("daemon.log")) throw busy(f); return 9; }), 9);
+  assert.deepEqual(tried.map((f) => path.basename(f)), ["daemon.log", `daemon-${process.pid}.log`]);
+  assert.equal(openChildLog("/s", "daemon.log", (f) => { throw busy(f); }), "ignore");
 });

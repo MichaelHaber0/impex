@@ -13,7 +13,7 @@ import type { Limits } from "../executive/controller.ts";
 import { dashboardToken, ownerAction, startDashboard, statusOf } from "../executive/dashboard.ts";
 import { readDirectives, reportProblems } from "../executive/documents.ts";
 import { loadQueue, nextFor, queueBench, queueProblems } from "../executive/queue.ts";
-import { Store, pidAlive } from "../executive/store.ts";
+import { Store, openChildLog, pidAlive } from "../executive/store.ts";
 import { Sidecar } from "../executive/sidecar.ts";
 import type { SideOutcome } from "../executive/sidecar.ts";
 import { readPlanUsage } from "../executive/usage.ts";
@@ -255,7 +255,7 @@ async function main(): Promise<number> {
       if (updated) {
         // The lock and the dashboard port are free: the new copy takes them (a scheduler copy that wins the race is fine too).
         const { cmd, args: argv } = relaunchSpec(process.execPath, process.execArgv, process.argv);
-        const log = fs.openSync(path.join(store.dir, "daemon.log"), "a");
+        const log = openChildLog(store.dir, "daemon.log");
         spawn(cmd, argv, { cwd: process.cwd(), detached: true, windowsHide: true, stdio: ["ignore", log, log] }).unref();
       }
       return 0;
@@ -276,7 +276,7 @@ async function main(): Promise<number> {
           if (pidAlive(pid)) { try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } }
         },
         start: async () => {
-          const log = fs.openSync(path.join(store.dir, "daemon.log"), "a");
+          const log = openChildLog(store.dir, "daemon.log");
           const child = spawn(process.execPath, [path.join(repoRoot, "src", "cli", "executive.ts"), "daemon", "--dashboard", "--state", store.dir], { detached: true, stdio: ["ignore", log, log], windowsHide: true, cwd: repoRoot });
           child.unref();
         },
