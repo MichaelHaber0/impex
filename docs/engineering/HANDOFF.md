@@ -17,6 +17,14 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-08: E-112 to E-114 fixed, background goals and scheduled jobs (Claude Code, branch claude/project-thread-niuoui, draft PR #90)
+- Changed: `src/goals/worker.ts` (a known-wait rate limit after work keeps the session carried on), `src/scheduler/store.ts`
+  (`complete`/`defer` apply only to the occurrence a pass saw and say so; `due()` returns copies), `src/scheduler/runner.ts`
+  (a stale occurrence is skipped; a shutdown leaves a one-off queued, no failure message). Contains Codex's PR #82.
+- Verified: Codex's 4 reproductions fail on main and pass; 5 new cases in `background-recovery.test.ts` (the audit's acceptance
+  criteria; the restart and second-wait cases fail with the fixes reverted); `npm run check` exit 0: 1943 tests, 1935 pass, 0 fail, 8 skipped; reliability 41/41, playbooks 10/10, questions 81/81. Mocked only.
+- Open: Codex re-verification; the owner's word to merge; then the next deploy.
+
 ## 2026-12-07: build-exercise findings filed as E-122 to E-127 (OpenCode, branch opencode-qa-exercise-findings, PR #88)
 - From `docs/audit/2026-12-07-impex-build-exercise.md` (three apps built through the live UI, artifacts executed in Chrome):
   E-122 the code/deep-code gates accept any `PASSED` check, including one that re-implements the logic instead of
