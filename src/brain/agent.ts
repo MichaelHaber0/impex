@@ -15,10 +15,10 @@ import { isPlainObject, type Risk, type Tool, type ToolGroup, type ToolRegistry,
 import { OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, planFromObjective, type Plan } from "./plan.ts";
 import { type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nudgeText, unsupportedCitations } from "./verifier.ts";
 import { HESITATION_NUDGE, POPUP_SENT_BACK, hesitates } from "./hesitation.ts";
-import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, deepCodeGate, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFIED, uiGate } from "./code-modes.ts";
+import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFIED, uiGate } from "./code-modes.ts";
 import { lastTaskStart, recentFrom } from "./compact.ts";
 import { createFailureMemory, HARD_LIMIT, REPEAT_LIMIT } from "./failures.ts";
-import { codeGate as sourceCodeGate, evidenceNote, taskEvidence } from "./evidence.ts";
+import { codeGate as sourceCodeGate, deepGate, evidenceNote, taskEvidence } from "./evidence.ts";
 import { certainlyNotDone, type ErrorClass } from "../tools/outcome.ts";
 import type { DirectiveGate } from "../directives/store.ts";
 import { PLAYBOOKS } from "../playbooks/library.ts";
@@ -343,6 +343,11 @@ export const OUTCOME_UNKNOWN = "Outcome unknown: IMPEX stopped (a restart or a c
 export { STEER_PREFIX } from "./steer.ts";
 const CUT_OFF = "[IMPEX - automatic note, not a message from Michael] Your reply was cut off at the length limit. Continue exactly where you stopped; if you were writing a tool call, send it again with shorter input.";
 const MAX_CUT_OFFS = 2; // continuations asked for after a reply hit max_tokens
+const CUT_OFF_REPORT =
+  "[IMPEX - automatic note, not a message from Michael] Your reply was cut off at the length limit again. Without calling tools, write your finished answer for Michael now, " +
+  "short enough to fit: what you did and found (with specifics: names, files, numbers), what is left, and the next step. Do not continue the cut-off text and do not think aloud.";
+/** Put in front of a reply that stopped at the length limit and could not be finished (E-124). */
+export const UNFINISHED = "(Unfinished draft: this reply was cut off at the length limit before it was complete.)\n\n";
 const FINAL_REPORT =
   "[IMPEX - automatic note, not a message from Michael] You have reached your limit for this task. Without calling tools, write your final report for Michael: " +
   "what you did and found (with specifics: names, files, numbers, links), what is left, and the next step.";
@@ -789,6 +794,27 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       return undefined;
     }
   };
+  /** E-124: a reply still cut off after its continuations. One call without tools, with the pieces as context, writes the
+   *  finished answer. Undefined (history untouched) when that call fails, is refused, empty or cut off again. */
+  const finishCutOff = async (cut: ModelResponse): Promise<ModelResponse | undefined> => {
+    const before = newMessages.length;
+    if (isEmpty(cut)) { if (newMessages.at(-1)?.text === CUT_OFF) newMessages.pop(); }
+    else newMessages.push({ role: "assistant", text: cut.text, native: { provider: cut.provider, content: nativeOf(cut, false) }, internal: true });
+    const note: ChatMessage = { role: "user", text: CUT_OFF_REPORT, internal: true };
+    try {
+      const r = await ask([...keepRecentResults([...history, ...pairUp(newMessages)]), note], false);
+      account(r);
+      if (r.stopReason === "end" && !isEmpty(r)) {
+        newMessages.push(note);
+        return r;
+      }
+    } catch (e) {
+      if (signal.aborted || (e instanceof ModelError && e.kind === "CANCELLED")) throw e;
+      opts.logger.warn("cut_off_report_failed", { taskId: record.id, detail: opts.logger.redact((e instanceof Error ? e.message : String(e)).slice(0, 200)) });
+    }
+    newMessages.splice(before);
+    return undefined;
+  };
   try {
     if (localClock) {
       signal.throwIfAborted();
@@ -842,7 +868,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       // A greeting or a thanks needs no tools: answering it without the tool list costs a fraction (ADR-0036).
       // Not when IMPEX just asked or offered something: then the reply is an answer and may need a tool.
       const chat = !steered && record.modelCalls === 0 && SMALL_TALK.test(objective.trim()) && !endsWithOffer(history);
-      const r = await ask(keepRecentResults([...history, ...newMessages]), !chat);
+      let r = await ask(keepRecentResults([...history, ...newMessages]), !chat);
       account(r);
 
       const wantsTools = r.stopReason === "tool_use" && Boolean(r.toolCalls?.length);
@@ -851,7 +877,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       const cleaned = wantsTools ? r.toolCalls!.map(cleanCall) : [];
       const calls = cleaned.map((c) => c.call);
       const badInput = new Map(cleaned.flatMap((c) => (c.error ? [[c.call.id, c.error] as const] : [])));
-      const assistant: ChatMessage = {
+      let assistant: ChatMessage = {
         role: "assistant", text: r.text, native: { provider: r.provider, content: nativeOf(r, wantsTools) },
         ...(wantsTools ? { toolCalls: calls } : {}),
       };
@@ -867,6 +893,18 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           newMessages.push({ role: "user", text: CUT_OFF, internal: true });
           continue;
         }
+        // E-124: the continuations are spent and the reply is still cut off. One pass without tools turns the pieces
+        // into a finished answer; if that fails too, what came is labelled an unfinished draft. Never at the cost limit.
+        const cutOff = r.stopReason === "max_tokens"; // still cut off after its continuations
+        let unfinished = false; // ... and could not be finished: shown as an unfinished draft
+        if (cutOff) {
+          const finished = limitReached()?.startsWith("cost limit") ? undefined : await finishCutOff(r);
+          if (finished) {
+            pieces.length = 0;
+            r = finished;
+            assistant = { role: "assistant", text: r.text, native: { provider: r.provider, content: nativeOf(r, false) } };
+          } else unfinished = true;
+        }
         // Michael wrote while this answer was being written (ADR-0095): keep the answer and work on with his message.
         if (!limitReached() && opts.inbox) {
           const before = newMessages.length;
@@ -880,7 +918,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         // Final answer. Refused and empty turns stay out of history (Claude rejects empty assistant
         // turns); if nothing else happened in this task, leave the session untouched so the user can rephrase.
         const keep = r.stopReason !== "refusal" && !isEmpty(r);
-        const answer = pieces.join("") + (keep ? r.text : "");
+        const partial = pieces.join("") + (keep ? r.text : "");
+        const answer = unfinished && partial.trim() ? UNFINISHED + partial : partial;
         const open = openSteps();
         const canNudge = keep && r.stopReason === "end" && nudges < MAX_NUDGES && !limitReached();
         // A command tool exists in this setup: a step IMPEX can run is not handed to Michael.
@@ -896,7 +935,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           : hesitant(answer) ? HESITATION_NUDGE
           : undefined;
         // Deep code: not done while the code changed after its last passing test or typecheck.
-        const gate = !nudgeWith && opts.deep && keep && r.stopReason === "end" && deepNudges < DEEP_GATE_MAX && !limitReached() ? deepCodeGate(record.steps) : undefined;
+        const gate = !nudgeWith && opts.deep && keep && r.stopReason === "end" && deepNudges < DEEP_GATE_MAX && !limitReached() ? deepGate(record.steps) : undefined;
         if (gate && !gate.ok) {
           newMessages.push(assistant);
           draft = answer;
@@ -968,9 +1007,10 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const proposed = draft !== undefined && (!keep || isAck(r.text)) ? draft : answer;
         const problem = evidenceProblem(proposed) ?? (keep && explicitSourceReview ? await reviewResearch(proposed) : undefined);
         // The runtime's own record decides what is said to be done (ADR-0094), whatever the answer claims.
-        const evidence = taskEvidence(record.steps);
+        const evidence = taskEvidence(record.steps, proposed);
         const note = evidenceNote(evidence);
-        if (!evidence.ok) opts.logger.info("evidence_held", { taskId: record.id, unsettled: evidence.unsettled.map((u) => `${u.tool}:${u.state}`), code: Boolean(evidence.unverifiedCode) });
+        if (evidence.falseClaim) notices.push("The answer says checks passed; IMPEX's record of this task says otherwise (see the note under it).");
+        if (!evidence.ok) opts.logger.info("evidence_held", { taskId: record.id, unsettled: evidence.unsettled.map((u) => `${u.tool}:${u.state}`), code: Boolean(evidence.unverifiedCode), claim: Boolean(evidence.falseClaim) });
         const said = withDownloads(problem ? `I couldn’t verify the proposed answer. ${problem}` : proposed) + note;
         const missingLinks = [...connectionLinks].filter((link) => !said.includes(link));
         const setupLinks = missingLinks.length ? `\n\nOpen in your browser to finish connecting:\n${missingLinks.join("\n")}` : "";
@@ -991,7 +1031,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         if (closedWithExceptions) notices.push("The plan has failed or skipped steps.");
         if (unconfirmedAction) notices.push("An attempted action has an unconfirmed outcome.");
         if (problem) notices.push(problem);
-        finish(open.length || closedWithExceptions || unconfirmedAction || problem || !evidence.ok || !keep || r.stopReason === "max_tokens" || !uiGate(record.steps).ok || (opts.deep && !deepCodeGate(record.steps).ok) ? "incomplete" : "done");
+        finish(open.length || closedWithExceptions || unconfirmedAction || problem || !evidence.ok || !keep || cutOff || !uiGate(record.steps).ok || (opts.deep && !deepGate(record.steps).ok) ? "incomplete" : "done");
         return { text, messages, record, notices, last: r, stopReason: r.stopReason, tokens, costUsd: record.costUsd, latencyMs: now() - started };
       }
 
@@ -1285,7 +1325,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       finish("incomplete", opts.logger.redact((e instanceof Error ? e.message : String(e)).split("\n")[0]!.slice(0, 200)));
       const messages = withoutPictures(pairUp(newMessages));
       if (messages.at(-1)?.text === CUT_OFF) messages.pop();
-      return { text: withDownloads(checked(pieces.join(""))) + ownNote(), messages, record, notices, last, stopReason: "max_tokens", tokens, costUsd: record.costUsd, latencyMs: now() - started };
+      return { text: withDownloads(UNFINISHED + checked(pieces.join(""))) + ownNote(), messages, record, notices, last, stopReason: "max_tokens", tokens, costUsd: record.costUsd, latencyMs: now() - started };
     }
     finish(cancelled ? "cancelled" : "failed", e instanceof Error ? e.message : String(e));
     const err = cancelled && !(e instanceof ModelError && e.kind === "CANCELLED") ? new ModelError("CANCELLED", "Cancelled.") : e;

@@ -316,3 +316,66 @@ test("review 7 and 11: everyday passes and code names are not credentials; retir
   assert.equal(store.get(boston.id), undefined);
   assert.ok((JSON.parse(fs.readFileSync(memFile, "utf8")) as { deletedIds?: string[] }).deletedIds?.includes(boston.id), "a tombstone, so a sync does not bring it back");
 });
+
+// ---------------------------------------------------------------- E-122 / E-123: the 2026-12-07 build exercise, replayed
+const ws = (tool: string, input: Record<string, unknown>, ok = true, output = ""): StepRecord =>
+  step({ tool, input: { workspace: "w-1", ...input }, ok, output, risk: "reversible", ...(tool === "workspace_run" ? { untrusted: true } : {}) });
+const page = "<html><body><input id=bill><script>function recalc(){ /* ... */ }\nrecalc();</script></body></html>";
+// Build 1's verify.cjs: a copy of recalc() and html.includes(...) string checks. It never runs the page.
+const copyChecker = "const fs = require('fs');\nconst html = fs.readFileSync('tip-splitter.html', 'utf8');\nfunction recalc(b, p, n) { return b * p / 100 / n; }\n" +
+  "assert(html.includes('id=bill'));\nassert(recalc(100, 10, 2) === 5);\nconsole.log('Checks passed (19)');";
+// What counts: read the page and run its script.
+const realChecker = "const fs = require('fs'); const vm = require('vm');\nconst html = fs.readFileSync('tip-splitter.html', 'utf8');\n" +
+  "const script = html.match(/<script>([\\s\\S]*?)<\\/script>/)[1];\nvm.runInNewContext(script, { document: stubDom() });";
+
+test("a passing check that re-implements or greps the built page does not verify it (E-122, build 1 2026-12-07)", async () => {
+  const { codeGate, hollowCheck } = await import("../../src/brain/evidence.ts");
+  const built = [ws("workspace_write", { path: "tip-splitter.html", content: page }), ws("workspace_write", { path: "verify.cjs", content: copyChecker })];
+  const ran = ws("workspace_run", { kind: "node", entry: "verify.cjs" }, true, "Ran node verify.cjs in the node sandbox: exit 0 in 0.1 s.");
+  const gate = codeGate([...built, ran]);
+  assert.equal(gate.ok, false, "the copy-and-grep checker is refused");
+  assert.match(gate.why!, /the only check that passed \(verify\.cjs\) never ran or loaded tip-splitter\.html/);
+  assert.match(gate.why!, /loads the real file/, "the nudge says what counts");
+  const e = taskEvidence([...built, ran], "Built tip-splitter.html. Checks passed (19).");
+  assert.equal(e.ok, false);
+  assert.match(evidenceNote(e), /The answer says the checks passed, but the only check that passed \(verify\.cjs\) never ran or loaded tip-splitter\.html/);
+  assert.doesNotMatch(evidenceNote(e), /Not verified/, "said once, not twice");
+
+  // The same task with a checker that runs the page's script: verified.
+  const real = [built[0]!, ws("workspace_write", { path: "verify.cjs", content: realChecker }), ran];
+  assert.deepEqual(codeGate(real), { ok: true });
+  assert.deepEqual(taskEvidence(real, "Checks passed (19)."), { ok: true, unsettled: [] });
+  // A module imported by its test, a script run directly, and an edit that turns a copy into a real check.
+  const mod = [ws("workspace_write", { path: "src/calc.js", content: "export const tip = (b, p) => b * p / 100;" }),
+    ws("workspace_write", { path: "calc.test.js", content: "import { tip } from './src/calc.js';\ntest('tip', () => assert.equal(tip(100, 10), 10));" }),
+    ws("workspace_run", { kind: "test" }, true, "exit 0")];
+  assert.deepEqual(codeGate(mod), { ok: true });
+  assert.deepEqual(codeGate([mod[0]!, ws("workspace_run", { kind: "node", entry: "src/calc.js" }, true)]), { ok: true });
+  const fixed = [...built, ws("workspace_edit", { path: "verify.cjs", find: "function recalc(b, p, n) { return b * p / 100 / n; }", replace: "vm.runInNewContext(html.match(/<script>([^<]*)/)[1], {});" }), ran];
+  assert.equal(hollowCheck(fixed, 3), undefined);
+  assert.deepEqual(codeGate(fixed), { ok: true });
+  // A checker this task never wrote (an existing suite) is not judged; neither are IMPEX's own checks.
+  assert.deepEqual(codeGate([built[0]!, ws("workspace_write", { path: "app.js", content: "x" }), ws("workspace_run", { kind: "test", files: ["old.test.js"] }, true)]), { ok: true });
+  assert.deepEqual(codeGate([step({ tool: "edit_code", input: { path: "src/a.ts" }, risk: "reversible" }), step({ tool: "run_checks", output: "PASSED: npm test", risk: "read_only" })]), { ok: true });
+});
+
+test("an answer that says tests passed over a record of failed runs gets a plain note (E-123, build 2 2026-12-07)", () => {
+  // progress.jsonl of w-kt7708esmqxx: four failed `node verify.js`, no success; the reply said the tests all pass.
+  const failedRun = ws("workspace_run", { kind: "node", entry: "verify.js" }, false, "Ran node verify.js in the node sandbox: exit 1 in 0.2 s.");
+  const steps = [ws("workspace_write", { path: "habit-tracker.html", content: "<html></html>" }), ws("workspace_write", { path: "verify.js", content: "require('./habit-tracker.html')" }), failedRun, failedRun, failedRun, failedRun];
+  const reply = "Built habit-tracker.html.\n- Streak logic unit-tested (7 cases: consecutive days, gaps, grace) — all pass.";
+  const e = taskEvidence(steps, reply);
+  assert.equal(e.ok, false);
+  assert.equal(e.falseClaim, "The answer says the checks passed, but node verify.js failed 4 times and never passed.");
+  const note = evidenceNote(e);
+  assert.match(note, /^\n\nNot done, from IMPEX's own record of this task:\n- The answer says the checks passed, but node verify.js failed 4 times and never passed\.\n- Not verified: the last test or typecheck run after the last code change failed\.$/);
+  assert.doesNotMatch(note, /the service reported an error/, "a failed check is reported as a check, not as a failed action");
+  // The same record with an honest answer: no claim line. Words that deny a pass are not a claim.
+  assert.equal(taskEvidence(steps, "Built it, but verify.js failed and the streak logic is not verified.").falseClaim, undefined);
+  assert.equal(taskEvidence(steps, "The tests did not pass.").falseClaim, undefined);
+  // A claim with no check at all after the change; a claim in a task that changed no code is not judged.
+  assert.equal(taskEvidence(steps.slice(0, 2), "All tests pass.").falseClaim, "The answer says the checks passed, but no check ran after the last change.");
+  assert.equal(taskEvidence([step({ tool: "web_fetch", risk: "read_only" })], "Your CI is green: all tests pass.").falseClaim, undefined);
+  // A failed workspace run with no code change in the task is still an action that failed.
+  assert.deepEqual(unsettledActions([failedRun]).map((u) => u.state), ["failed"]);
+});

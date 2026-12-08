@@ -64,7 +64,11 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   `docs/archive/PROGRESS-reliability-overhaul.md`): tool errors classified (transient, ambiguous, auth, invalid), read-only
   retries, per-call time limits and a per-service circuit breaker in the registry; an action that failed, was refused or has
   an unknown outcome is listed after the answer and the task is not `done`; changed code is done only when the newest run of every check after the last change passed (E-110);
-  MCP actions never replay; `npm run eval:reliability` (30 scenarios).
+  a workspace's writes are code changes and its sandbox runs are checks, and a passing run whose script, written in the task,
+  never ran or loaded what was built (a copy of its logic, a grep of its text) does not count (E-122, `hollowCheck` in
+  `src/brain/evidence.ts`); an answer that says checks passed against that record gets a plain line under it (E-123); a
+  reply still cut off at the length limit after two continuations gets one pass without tools to finish it, or is labelled
+  an unfinished draft (E-124); MCP actions never replay; `npm run eval:reliability` (44 scenarios).
 - Durable done (ADR-0090): `update_plan` done needs a tool result since the step opened and a goal is done only when
   verified; tasks checkpoint into their conversation before every no-replay action.
 - OpenCode audit fixes E-26 to E-34 (`test/unit/audit-e26-e34.test.ts`): a request that names an outbound action, or a claim

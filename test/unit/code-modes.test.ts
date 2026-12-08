@@ -68,6 +68,15 @@ test("deep code may only finish after its last code change was followed by passi
   // A change after the passing check needs checking again; a failed edit is not a change.
   assert.equal(deepCodeGate([...edited, step("run_checks", "PASSED: npm test"), step("write_code", "Wrote b.ts")]).ok, false);
   assert.deepEqual(deepCodeGate([...edited, step("run_checks", "PASSED: npm test"), step("edit_code", "no match", {}, false)]), { ok: true });
+  // A project workspace (E-122): its writes are changes, and a sandbox run with exit 0 is a check; a failed run is a failed check.
+  const built = [step("workspace_write", "Created app.js", { path: "app.js" })];
+  assert.match(deepCodeGate(built).why!, /nothing has run the tests/);
+  assert.deepEqual(deepCodeGate([...built, step("workspace_run", "Ran node app.js: exit 0", { kind: "node", entry: "app.js" })]), { ok: true });
+  assert.match(deepCodeGate([...built, step("workspace_run", "Ran node app.js: exit 1", { kind: "node", entry: "app.js" }, false)]).why!, /failed/);
+  // The caller may refuse a passing check that exercised nothing; one that counts is enough.
+  const ran = [...built, step("workspace_run", "exit 0", { kind: "node", entry: "verify.js" })];
+  assert.deepEqual(deepCodeGate(ran, () => "it never ran app.js"), { ok: false, why: "it never ran app.js" });
+  assert.deepEqual(deepCodeGate([...ran, step("workspace_run", "exit 0", { kind: "node", entry: "app.js" })], (i) => (i === 1 ? "it never ran app.js" : undefined)), { ok: true });
 });
 
 test("E-110: a check that failed after the passing ones keeps the code unverified; a re-run of the same check settles it", () => {
