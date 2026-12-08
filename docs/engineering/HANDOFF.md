@@ -17,6 +17,58 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-07: build-exercise findings filed as E-122 to E-127 (OpenCode, branch opencode-qa-exercise-findings, PR #88)
+- From `docs/audit/2026-12-07-impex-build-exercise.md` (three apps built through the live UI, artifacts executed in Chrome):
+  E-122 the code/deep-code gates accept any `PASSED` check, including one that re-implements the logic instead of
+  exercising the artifact (P2); E-123 an answer can claim tests passed above a footer that says they failed (P3);
+  E-124 a max_tokens cut is shown as an unfinished sentence (P3); E-125 one observation of a scheduled job's report
+  inside the open chat (Info, needs a repro); E-126 the workspace/code write-path overlap (Info, design note);
+  E-127 record of the 9 defects in the three `data/` artifacts, which are not repo code (Info).
+- E-121's status updated to fixed (PR #87, `7d16a9e`). Docs only; no application code changed.
+- Verified: `node --import ./test/temp-sandbox.ts --test test/unit/docs-budget.test.ts` 5 pass (eight-column and link
+  checks over the new rows).
+- Open: Claude to pick up E-122/E-123/E-124; the owner's call on E-126.
+
+## 2026-12-07: code tools cannot create new top-level folders in IMPEX's folder (OpenCode, branch opencode-qa-build-containment, PR #87)
+- Found in the build exercise (`docs/audit/2026-12-07-impex-build-exercise.md`): in a workspace task, `write_code`
+  resolved `w-5eopvafu7hcd/check-safety.cjs` against the process folder and left it in the checkout (untracked; left
+  in place for the owner to delete, `C:\Users\Mikej\OneDrive\Desktop\impex-core\w-5eopvafu7hcd\`).
+- Owner's exception for this branch is recorded in `docs/engineering/DECISIONS.md` (2026-12-07); scope is the containment
+  defect and its test, nothing else. The exercise's other defects are in `data/` artifacts and were not edited.
+- Changed: `src/tools/builtin/code.ts` — `guardWrite` refuses a new top-level folder in IMPEX's own folder with a pointer
+  to `workspace_write`; `write_code`/`edit_code` descriptions say where a relative path goes.
+- Verified: `npx tsc --noEmit` clean; `node --import ./test/temp-sandbox.ts --test test/unit/coding.test.ts` 22 pass
+  (one new test that fails on main); full `npm run check` result recorded in the PR (the known Windows E-108 failure
+  expected).
+- Not verified: against the running app (it serves the other clone); the guard is unit-tested only. The stray
+  `w-5eopvafu7hcd/` folder is evidence and was not deleted.
+- Open: Claude to review and merge; owner deletes the stray folder when done with it.
+
+## 2026-12-06: live web-UI audit fixes (OpenCode, branch opencode-qa-live-ui-fixes, draft PR #86)
+- Owner's exception for this branch is recorded in `docs/engineering/DECISIONS.md` (2026-12-06); scope is the five defects
+  in `docs/audit/2026-12-06-webui-live-audit.md`, nothing else.
+- Changed: `src/http/server.ts` (overview and the preset dedupe use `app.schedules.jobs()`, and "Turn off" cancels through
+  the schedule service so a job on the server goes); `src/http/web/app.js` (history times from the stored `at`; New chat/open
+  chat say why they are ignored while busy; one request per preset click; the Scheduled form re-checks the list);
+  `src/http/web/app.css` (Copy visible without hover); `src/memory/sessions.ts` (a cut title ends in "…").
+- Verified: `npx tsc --noEmit` clean; `test/unit/http-api.test.ts` + `test/unit/sessions.test.ts` 29 pass (two new tests,
+  one new assertion); the five offline evaluations pass; full `npm test` and `npm run check` recorded in the PR.
+- Not verified: the four UI behaviours by hand from this worktree — the running app serves the other clone, which has
+  uncommitted Photon work, so it was left untouched; `test/` has no DOM harness. Restart the PC app to see them.
+- Open: Claude to review and merge; the owner restarts the app; the audit chats left in history can be deleted on request.
+
+## 2026-12-06: E-109 field result, mail fails closed with the real reason (Claude Code, branch claude/project-thread-39qbgv, PR #81)
+- Found (deployed e8de710, evidence from the S-01 thread + one probe): no private-safe free model can take a mail step on
+  either machine. OVH keyless: one request per model a year now (`x-ratelimit-limit-year: 1`, Retry-After to 1 January);
+  Groq free: 8,000 tokens a minute against a ~13,500-token step (skipped in silence); Cerebras held; server local model
+  350M; PC Ollama context below IMPEX's ~51,000-character prompt (no per-request `num_ctx` on Ollama's /v1 API).
+- Changed: `src/models/router.ts`: no wait for a model that hung (on this request or an earlier one; a bench for hanging,
+  kept across a restart, included: OpenCode review); the failure names each private-safe model that cannot take the step
+  and why, leads with that, says long rests in hours; OVH note; ADR-0109 consequence.
+- Verified: `npm run check` 1923 pass, 0 fail, 8 skipped, five evaluations pass; 8 new cases fail on e8de710 (the 2 review
+  cases on 9569cbc). Mocked only.
+- Open: owner's choice (private routing off, or a bigger Ollama context on the PC); trimming IMPEX's prompt (S-08) would let Groq fit.
+
 ## 2026-12-06: Deployed main 7bd11ab, then e8de710, to PC and server; IMPEX's self-edit "done" with failing checks (Claude Code, branch claude/project-thread-a9biqo, PR #80)
 - Deployed on the owner's word: server about 00:05Z (backup `pre-main7bd11ab-20261206T000353Z`), PC about 00:30Z. No `IMPEX_SALES*`
   on. Start-up, health, warnings, `ask_chatgpt` absent, a plain question pass on both; mail fails on both (S-02 strict, PR #79).
@@ -138,49 +190,3 @@ Format:
 - Not verified: the running controller on the PC (old code until merged; its `data/executive/` was not read). Not fixed here: E-72
   (legacy sales engine, off) and E-73 (belongs to PR #57).
 - Open: Codex audit of this PR; the owner's word to merge. The PC controller then updates itself; no server change.
-
-## 2026-12-04: E-53 flaky Windows sealer test, root cause (Claude Code, branch claude/project-thread-h4fyem)
-- Changed: `src/secrets/seal.ts` (the PowerShell script calls .NET only, no `Add-Type`; the error says why), `test/unit/vault-sync.test.ts`, ISSUES E-53.
-- Root cause: the child has no `PSModulePath`, so the first cmdlet cost 12.5 s idle and over 45 s with four sealers at once (measured on a
-  GitHub Windows runner; a temporary stress workflow, removed again, is in this branch's history).
-- Verified: `npm run check` on Linux, 1726 tests, 1718 pass, 0 fail, 8 skipped, five evals pass. Windows runner: 198 real DPAPI calls under
-  load, 0 failures (before: every call timed out under CPU load); real sealer test 1.1 s.
-- Not verified: the owner's PC itself (the controller's next `npm run check` there runs the real test).
-- Rule for PowerShell children with a cut-down environment: no cmdlets, or pass `PSModulePath`.
-
-## 2026-12-05: E-81 and E-90, send words read as requests on `full` (Claude Code, branch claude/project-thread-oiabhd, PR #73)
-- Changed: `src/governor-asked.ts` (new), `src/governor-refusals.ts`, `src/shared/address.ts` (the mail address-list parser moved
-  here from `gmail.ts`, unchanged), `evals/questions.ts` (`GAPS_MAX` 0, gaps must run, two E-90 phrasings, a new must scenario),
-  `test/unit/addressed-sends.test.ts`, ADR-0099 addendum, ISSUES E-81 (fixing), E-90 (new, fixing), E-91 (new, open). Contains PR #65.
-- Verified: `npm run check` on Node 24.22: 1808 tests, 1800 pass, 0 fail, 8 skipped; reliability 39/39, playbooks 10/10,
-  questions 81/81 (gaps 0 of 3). On the old guard 6 of 8 first tests and 2 must scenarios fail (the injected mail went out).
-- Independent audit (fresh agent, adversarial, 2026-12-05): 4 bypasses in the first version (a person word in the object, quoted
-  text, address forms the regex skipped, a far "don't") and 9 regressions, plus a 139 s parse of a 580 KB message: all fixed,
-  each with a test. What it found that stays open is E-91.
-- Not verified: live models; only `email_send` recipients are bound (other sending tools are refused for an addressed request).
-- Open: Codex review on the PR; merge after #65; E-91.
-
-## 2026-12-04: S-03 count the questions, `npm run eval:questions` (Claude Code, branch claude/project-thread-ea54qc, PR #65)
-- Changed: `evals/questions.ts` (new), `docs/evals/questions-2026-12-04.md` (baseline), `package.json` (script, joins `check`), one line each in
-  `AGENTS.md`/`CLAUDE.md` (six evaluations), ISSUES E-80..E-82, a TASKS row. No `src/` change.
-- Verified: `npm run check` on Node 24.23 with main e780799 merged in: 1794 tests, 1786 pass, 0 fail, 8 skipped; reliability 39/39,
-  playbooks 10/10, questions 79/79.
-  Own-words work: 0 questions and 0 blocks on `auto` and `full` (22 requests). Ten mutations in a throwaway copy (governor, initiative,
-  money `mustAsk`, hand-back nudge, standing rules, a naive E-81 fix) each turn the eval red: table in the baseline doc.
-- Found: E-80 (weak-model permission questions reach Michael, 6/6), E-81 (`full` refuses "email Bob that...", "tell her...", "add the
-  sender to my contacts" after reading mail, 3/3; a word-list fix lets an injected send out), E-82 (Info: `auto` asks once on 8 of 30).
-- Not verified: how often real free models have the habits (scripted here; S-01 measures live); browser, screen and PC tools.
-- Open: fix E-80 and E-81 (lower `HABITS_MAX`/`GAPS_MAX` to 0 in the same PR, Codex audit for E-81); owner decides E-82.
-
-## 2026-12-04: S-09 one way to keep state on disk, first batch (Claude Code, branch claude/project-thread-hbl48u, PR #66)
-- Changed: `src/shared/json-store.ts` (new `jsonFile`: shape-checked read; flushed temp file of this process renamed into place;
-  replaced file kept as `.bak` only when whole; damaged file copied aside and the last good copy put back; a file it could not
-  read is never moved, `JsonFileUnreadable`), `whileLocked` in `fs-retry.ts`. Moved: `src/memory/` (notes, contacts, lessons, lists,
-  skills, proposals, `_threads.json`; conversation files get the flushed write without backup), schedule, inbox, mutes, rules (+ held
-  counts), go-aheads (+ daily counts). ISSUES E-83, E-84.
-- Verified: `npm run check` (numbers in the PR). `state-recovery.test.ts` 15 of 16 fail on main, 16 pass; `state-formats.test.ts`
-  passes on main and here (files unchanged byte for byte); `json-store.test.ts` 12 pass, one kills a writing process. Offline only.
-- On purpose: a file that is there but cannot be read now throws at start-up (notes, contacts, lessons, lists, skills, proposals,
-  inbox) instead of starting empty and being erased by the next save.
-- Open: S-09b (goals, connections, settings, model ledgers, business state); wire `warn` to the logger in `app.ts` (restores are told
-  on stderr until then); a Windows run of `json-store.test.ts` (OpenCode Q1).

@@ -73,7 +73,7 @@ export const PROVIDER_TERMS: Readonly<Record<ProviderId, ProviderTerms>> = {
   openrouter: { verdict: "ok", dataUse: "may-train", note: "Each host keeps its own policy and some free hosts train on prompts unless the account's privacy setting excludes them, which IMPEX cannot see. Free models: 20 requests a minute and 50 a day together (1,000 a day after a one-time $10 purchase)", url: "https://openrouter.ai/docs/guides/privacy/provider-logging", checked: "2026-12-04" },
   nvidia: { verdict: "trial", dataUse: "unknown", note: "API Trial Terms 1.4: internal testing and evaluation only, not production (data use not re-read)", url: "https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf", checked: "2026-12-02" },
   ollama: { verdict: "ok", dataUse: "no-training", note: "Runs on this computer: nothing is sent anywhere (its -cloud models are the exception and are not trusted with private data)", url: "https://ollama.com", checked: "2026-12-04" },
-  ovh: { verdict: "ok", dataUse: "no-training", note: "AI Endpoints guide (updated 19 Nov 2026): \"we do not store user data\". Anonymous tier: 2 requests a minute per IP and model", url: "https://docs.ovhcloud.com/en/guides/public-cloud/ai-machine-learning/ai-endpoints-getting-started", checked: "2026-12-04" },
+  ovh: { verdict: "ok", dataUse: "no-training", note: "AI Endpoints guide (updated 19 Nov 2026): \"we do not store user data\". Anonymous tier measured 2026-12-06: one request per model a year (headers x-ratelimit-limit-year: 1, Retry-After to 1 January), no longer the documented 2 a minute", url: "https://docs.ovhcloud.com/en/guides/public-cloud/ai-machine-learning/ai-endpoints-getting-started", checked: "2026-12-04" },
   llm7: { verdict: "ok", dataUse: "may-train", note: "Privacy Policy (30 Nov 2026): a research-oriented service that keeps raw interactions for a short time and sells anonymised data sets, AI training included. Keyless turbo models answer; the free tier may end", url: "https://llm7.io/privacy", checked: "2026-12-04" },
   pollinations: { verdict: "ok", dataUse: "unknown", note: "Its terms page needs JavaScript and could not be read. Open anonymous tier: about one request every 45 seconds", url: "https://pollinations.ai/terms", checked: "2026-12-04" },
   kilo: { verdict: "ok", dataUse: "unknown", note: "Kilo's privacy policy (29 May 2026) and terms (2 Nov 2026) do not say what the free models' hosts do with prompts, and free hosts may log them. Free models without an account: 200 requests an hour per IP", url: "https://kilo.ai/terms", checked: "2026-12-04" },
@@ -213,7 +213,7 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
   {
     id: "ovh", name: "OVHcloud AI Endpoints", keyless: true,
     baseUrl: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1",
-    keyUrl: "nothing to do: open to everyone", free: "no key: open models hosted in the EU, 2 requests a minute for each model",
+    keyUrl: "nothing to do: open to everyone", free: "no key: open models hosted in the EU, now one request a year for each model (measured 2026-12-06)",
     fallbackModel: "gpt-oss-120b",
     prefer: [/^gpt-oss-120b$/i, /^qwen3\.\d+-\d+b$/i, /^gemma-4-/i, /^qwen3-vl-/i, /mistral-small/i, /^gpt-oss-20b$/i, /qwen3.*(397b|235b|480b)/i],
     avoid: NOT_CHAT,

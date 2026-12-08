@@ -41,6 +41,9 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
   2026-12-06 such a set (failing its own checks: E-110, E-111) was saved to `impex-backups/pc-self-edits-20261206T002901Z/`.
 - Saunders dry-run readout on the server's data, 2026-12-05 (`docs/evals/saunders-readout-2026-12-05.md`): if activated today it would email
   nobody; past customers wait for the owner's marketing-use confirmation, most sign-ups have no email address, template 4 is not approved.
+- Merged after e8de710, not deployed: PR #81 (E-109 follow-up: a private mail step that no private-safe model can take fails at
+  once, naming each model and why) and PRs #86-#88 (E-115..E-121 web-UI and code-tool fixes, E-122..E-127 filed). Mail under
+  strict private routing still needs Michael's choice: private routing off, or a bigger Ollama context on the PC (ADR-0109, measured).
 - Executive controller (ADR-0106, PR #49 plus #51, merged): a separate checkout on the PC (`impex-executive`, Claude's work in
   `impex-executive-work`), run by the scheduled task "IMPEX Executive" and watched by "IMPEX Executive Watchdog" (every 10 minutes;
   restarts a dead, hung or silent daemon, never overrides the owner's stop or pause). Never idle: when GPT cannot direct, Claude takes
