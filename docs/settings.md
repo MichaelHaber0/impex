@@ -59,7 +59,7 @@ IMPEX never shows, logs or sends.
 | `IMPEX_MAX_TOKENS` | `16000` | an integer from 1 to 128000 | PC or server | yes | The longest reply one model call may write, in tokens. |
 | `IMPEX_TIMEOUT_MS` | `120000` | an integer from 1000 to 600000 | PC or server | yes | How long one model call may take before the next model is tried, in milliseconds. |
 | `IMPEX_OLLAMA_ONLY` | `0` | 1 \| 0 | PC or server | no | 1: use only the local Ollama models. |
-| `IMPEX_OLLAMA_CONTEXT` | `auto` | auto \| 0 \| an integer from 4096 to 262144 (tokens) | PC or server | yes | The most context IMPEX asks the local Ollama for on a long request; auto decides by this computer's memory, 0 leaves Ollama's own setting. |
+| `IMPEX_OLLAMA_CONTEXT` | `auto` | auto \| 0 \| an integer from 4096 to 262144 (tokens) | PC or server | yes | The most context IMPEX asks Ollama for on a long request; auto decides by this computer's memory (an Ollama on another computer keeps its own), 0 always leaves Ollama's own setting. |
 | `IMPEX_CUSTOM_BASE_URL` |  | an http(s) URL ending before /chat/completions | PC or server | yes | One more OpenAI-compatible provider (a local server or a hosted one): its address. |
 | `IMPEX_CUSTOM_API_KEY` (secret) |  | an API key | PC or server | yes | Key for that provider; a local server needs none. |
 | `IMPEX_CUSTOM_MODEL` |  | a model id | PC or server | yes | The model id that provider expects; required with IMPEX_CUSTOM_BASE_URL. |

@@ -20,8 +20,8 @@ Format:
 ## 2026-12-08: E-129, the PC's local model gets a context that holds a mail step (Claude Code, branch claude/project-thread-39qbgv, PR #91)
 - Changed: `src/models/providers/ollama.ts` (Ollama's own `/api/chat`, `options.num_ctx` sized to each request, 8K to 256K steps),
   `freeAdapter` in `src/app.ts`, new setting `IMPEX_OLLAMA_CONTEXT` (auto: 64K from 16 GiB, 32K from 6 GiB, none below), ADR-0111.
-- Verified: `npm run check` 1934 pass, 0 fail, 8 skipped, five evaluations pass; `ollama-native.test.ts` 8/8, 2 fail with the old
-  `/v1` adapter. Mocked only (a stub `fetch` refuses a prompt longer than its context, as Ollama does).
+- Verified: `npm run check` 1938 pass, 0 fail, 8 skipped, five evaluations pass; `ollama-native.test.ts` 12/12, 2 fail with the old
+  `/v1` adapter, 4 from a fresh Claude review (memory error, pictures, `truncate: false`, auto only on this computer) fail on d1534b2. Mocked only.
 - Not verified: a real Ollama. On a PC without a capable graphics card the first 21K-token step may pass `IMPEX_TIMEOUT_MS`.
 - Open: after deploy, ask the PC "Which of my emails need an answer today?" under strict routing. The server stays fail-closed.
 

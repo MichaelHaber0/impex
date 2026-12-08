@@ -30,6 +30,8 @@ const STEPS = [8_192, 16_384, 32_768, 65_536, 131_072, 262_144] as const;
 const OLLAMA_DEFAULT = 4_096;
 /** Characters per token, on the low side (tool schemas and JSON run short), so a request is not cut by a context that is too small. */
 const CHARS_PER_TOKEN = 2.5;
+/** What one picture may take in a vision model's context (Ollama counts it in tokens; the text estimate does not see it). */
+const IMAGE_TOKENS = 1_600;
 
 /**
  * The most context IMPEX asks for on this computer when IMPEX_OLLAMA_CONTEXT is "auto": 64K tokens from 16 GiB of
@@ -40,13 +42,19 @@ export function autoContextCap(totalMemoryBytes = os.totalmem()): number {
   return totalMemoryBytes >= 16 * GIB ? 65_536 : totalMemoryBytes >= 6 * GIB ? 32_768 : 0;
 }
 
-/** The context to ask for: the smallest step that holds the request and its reply, at most `cap`; undefined leaves Ollama's own. */
-export function contextFor(chars: number, maxTokens: number, cap: number): number | undefined {
+/**
+ * The context to ask for: the smallest step that holds the request, its pictures and its reply, at most `cap`; undefined
+ * leaves Ollama's own. IMPEX reserves 4,096 tokens for a reply, so in practice a size is always sent (0 turns it off).
+ */
+export function contextFor(chars: number, maxTokens: number, cap: number, images = 0): number | undefined {
   if (cap <= 0) return undefined;
-  const needed = Math.ceil(chars / CHARS_PER_TOKEN) + maxTokens + 256;
+  const needed = Math.ceil(chars / CHARS_PER_TOKEN) + images * IMAGE_TOKENS + maxTokens + 256;
   if (needed <= OLLAMA_DEFAULT) return undefined;
   return Math.min(STEPS.find((s) => s >= needed) ?? 262_144, cap);
 }
+
+/** Ollama on this computer: "auto" can judge only this computer's memory. */
+const onThisComputer = (baseUrl: string) => ["127.0.0.1", "localhost", "[::1]"].includes(URL.parse(baseUrl)?.hostname ?? "");
 
 /** `http://127.0.0.1:11434/v1` (or without `/v1`) to its native chat address. */
 export function nativeChatUrl(baseUrl: string): string {
@@ -121,18 +129,21 @@ export class OllamaProvider implements ProviderAdapter {
     this.fetchFn = opts.fetch ?? globalThis.fetch;
     this.maxRequestChars = opts.maxHistoryChars ?? 28_000;
     const max = opts.maxContextTokens ?? "auto";
-    this.cap = max === "auto" ? autoContextCap(opts.totalMemoryBytes) : max;
+    // "auto" judges this computer's memory, so an Ollama on another computer keeps its own setting unless a size is set.
+    this.cap = max !== "auto" ? max : onThisComputer(opts.baseUrl) ? autoContextCap(opts.totalMemoryBytes) : 0;
   }
 
   async complete(req: AdapterRequest): Promise<AdapterResult> {
     const fitted = fitToBudget(req.system, req.messages, req.tools, Math.min(this.maxRequestChars, req.budgetChars ?? Infinity));
-    const numCtx = contextFor(fitted.chars, req.maxTokens, this.cap);
+    const numCtx = contextFor(fitted.chars, req.maxTokens, this.cap, fitted.messages.reduce((n, m) => n + (m.images?.length ?? 0), 0));
     // Thinking stays each model's own default (a model that cannot think refuses `think: true`); gpt-oss takes a level.
     const think = req.effort && /gpt-oss/i.test(req.model.id) ? (req.effort === "low" ? "low" : req.effort === "medium" ? "medium" : "high") : undefined;
     const body = {
       model: req.model.id,
       messages: toNative(req.system, fitted.messages),
       stream: false,
+      // A prompt longer than its context is refused (the router then fits it or says so), never cut silently.
+      truncate: false,
       ...(fitted.tools.length ? { tools: fitted.tools.map((t) => ({ type: "function" as const, function: { name: t.name, description: t.description, parameters: t.inputSchema } })) } : {}),
       ...(think !== undefined ? { think } : {}),
       options: { num_predict: req.maxTokens, ...(numCtx ? { num_ctx: numCtx } : {}) },
@@ -156,8 +167,11 @@ export class OllamaProvider implements ProviderAdapter {
     const said = typeof data.error === "string" ? data.error : isObject(data.error) && typeof data.error.message === "string" ? data.error.message : "";
     if (!res.ok || said) {
       const message = said || raw.slice(0, 300) || `HTTP ${res.status}`;
-      const status = TOO_LONG.test(message) || NO_MEMORY.test(message) ? 413 : res.ok ? 500 : res.status;
-      const detail = NO_MEMORY.test(message) && numCtx ? `${message} (asked for a context of ${numCtx} tokens)` : message;
+      // Not enough memory is a size refusal only for the context IMPEX asked for: without one, a shorter request cannot fix
+      // it, and it stays the model's failure (independent review of PR #91).
+      const noMemory = NO_MEMORY.test(message);
+      const status = TOO_LONG.test(message) || (noMemory && numCtx) ? 413 : res.ok ? 500 : res.status;
+      const detail = noMemory && numCtx ? `${message} (asked for a context of ${numCtx} tokens)` : message;
       throw new ProviderFailure(detail, { status, sentChars: fitted.chars });
     }
     const msg = data.message;

@@ -17,12 +17,14 @@ and a restart, the app's slider) or create a second model (`ollama create` with 
 
 `src/models/providers/ollama.ts` reaches Ollama through its native `/api/chat` (`stream: false`), the one API that
 takes `options.num_ctx` per request. The context asked for is the smallest of 8K, 16K, 32K, 64K, 128K and 256K tokens
-that holds the fitted request (at 2.5 characters a token) and its reply. The steps are few, so a model loaded at one
-size takes most requests without a reload. A request that fits in 4,096 tokens leaves Ollama's own setting. The cap is
-`IMPEX_OLLAMA_CONTEXT`:
+that holds the fitted request (at 2.5 characters a token), its pictures (1,600 tokens each) and its reply. The steps are
+few, so a model loaded at one size takes most requests without a reload. IMPEX reserves 4,096 tokens for a reply, so in
+practice a size is always sent, also over a larger default of Ollama's own. A request longer than its context is refused,
+never cut silently (`truncate: false`). The cap is `IMPEX_OLLAMA_CONTEXT`:
 
 - `auto` (the default): 64K from 16 GiB of memory, 32K from 6 GiB, and none below that, where Ollama's own setting
-  stays. The 1 GB server sends what it sent before.
+  stays. The 1 GB server sends what it sent before. `auto` judges only this computer's memory, so an Ollama on another
+  computer keeps its own setting unless a number is set.
 - `0`: never send a size.
 - A number: that cap.
 
@@ -30,7 +32,8 @@ Ollama's refusals keep their meaning:
 
 - a missing model: 404;
 - a request longer than its context: 413;
-- not enough memory for the context asked: 413, with the size asked for;
+- not enough memory for the context IMPEX asked: 413, with the size asked for (without a size asked, a shorter request
+  cannot fix it, so it stays the model's failure);
 - anything else: its own status.
 
 Thinking stays each model's default; only gpt-oss is given a level. The model list still comes from `/v1/models`, and

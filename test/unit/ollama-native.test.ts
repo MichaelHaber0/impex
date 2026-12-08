@@ -169,3 +169,39 @@ test("E-129: a failed step is still a ModelError naming Ollama when the context 
   await assert.rejects(router.complete({ system: FIXED, messages: MAIL, maxTokens: 4_096, sessionId: "s" }), (e: unknown) =>
     e instanceof ModelError && /Ollama \(qwen3\.5:4b\) refused this request as too long/.test(e.message));
 });
+
+// Independent review of PR #91 (a fresh Claude reviewer; Codex does not review drafts and OpenCode timed out).
+test("E-129 review: not enough memory without a context size asked is the model's trouble, not the request's length", async () => {
+  const noMemory = (async () => json({ error: "model requires more system memory (2.1 GiB) than is available (0.6 GiB)" }, 500)) as typeof fetch;
+  // The 1 GB server sends no size: a shorter request cannot fix this, so it is a server failure (benched, not "too long").
+  const server = new OllamaProvider({ baseUrl: "http://127.0.0.1:11434/v1", fetch: noMemory, totalMemoryBytes: 1 * GIB });
+  await assert.rejects(server.complete(request()), (e: unknown) => e instanceof ProviderFailure && e.status === 500 && !/asked for a context/.test(e.message));
+  // With a size asked for, the request needs more than this computer holds: a size refusal that names the size.
+  const pc = new OllamaProvider({ baseUrl: "http://127.0.0.1:11434/v1", fetch: noMemory, totalMemoryBytes: 8 * GIB });
+  await assert.rejects(pc.complete(request()), (e: unknown) => e instanceof ProviderFailure && e.status === 413 && /asked for a context of 32768 tokens/.test(e.message));
+});
+
+test("E-129 review: pictures count toward the context asked for", async () => {
+  const { fetchFn, seen } = fakeOllama();
+  const ollama = new OllamaProvider({ baseUrl: "http://127.0.0.1:11434/v1", fetch: fetchFn, totalMemoryBytes: 32 * GIB });
+  const pic = { mediaType: "image/png", data: "aGVsbG8=" } as const;
+  await ollama.complete(request({ system: "s".repeat(60_000), messages: [{ role: "user", text: "What is in these?", images: [pic, pic, pic, pic, pic] }] }));
+  // 60,000 characters and a 4,096-token reply fit 32K; with five pictures they do not.
+  assert.equal(seen[0]!.body.options.num_ctx, 65_536);
+});
+
+test("E-129 review: a prompt longer than its context is refused, never cut silently", async () => {
+  const { fetchFn, seen } = fakeOllama();
+  await new OllamaProvider({ baseUrl: "http://127.0.0.1:11434/v1", fetch: fetchFn, totalMemoryBytes: 8 * GIB }).complete(request());
+  assert.equal(seen[0]!.body.truncate, false);
+});
+
+test("E-129 review: auto sizes only an Ollama on this computer; another computer's keeps its own setting unless a size is set", async () => {
+  const { fetchFn, seen } = fakeOllama();
+  await assert.rejects(new OllamaProvider({ baseUrl: "http://192.168.1.20:11434/v1", fetch: fetchFn, totalMemoryBytes: 32 * GIB }).complete(request()));
+  assert.equal(seen[0]!.body.options.num_ctx, undefined);
+  await new OllamaProvider({ baseUrl: "http://192.168.1.20:11434/v1", fetch: fetchFn, maxContextTokens: 32_768 }).complete(request());
+  assert.equal(seen[1]!.body.options.num_ctx, 32_768);
+  await new OllamaProvider({ baseUrl: "http://localhost:11434/v1", fetch: fetchFn, totalMemoryBytes: 32 * GIB }).complete(request());
+  assert.equal(seen[2]!.body.options.num_ctx, 32_768);
+});
