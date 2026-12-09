@@ -17,6 +17,13 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-09 (night): free voice calls, web call page + free Cloudflare voice (Claude Code, branch claude/project-thread-wy0ty6, draft PR)
+- Why: owner asked to call IMPEX from the public number with a good free voice. A real phone call to the shared iMessage number is not possible at $0 (ADR-0176 has the table, E-332).
+- Changed: `src/public/call.ts`, `/api/call/{config,turn,speak}` in `platform-api.ts`, `PlatformChat.listen/speak/callAbilities` and a `voice` turn style, `web/call*.js` + Call view in `platform.html`, `/app` may use the microphone, broker `/v1/speech/synthesize` (`speakTransports`, 40% pool share), `src/voice/cloudflare-tts.ts`, Cloudflare engine in `createVoice`, settings `IMPEX_BROKER_TTS_MODEL/_VOICE`, `npm run voice:smoke`.
+- Verified: 29 new tests (`call-vad`, `voice-call`); headless Chromium + fake microphone against a local HTTPS server: worklet loads under the CSP, an utterance becomes a turn, the reply is spoken sentence by sentence, talking over it starts the next turn; npm run check below.
+- Not verified: anything against live Groq or Cloudflare (no keys here): run `npm run voice:smoke`; real voice quality and latency (E-333, E-334); iPhone Safari; the public line replying by voice note.
+- Open: owner decides on a separate LiveKit number or a paid line (E-332). Deploy: broker needs `IMPEX_BROKER_CLOUDFLARE_API_TOKEN` + `_ACCOUNT_ID` and a `cloudflare` row in its reviewed provider file (endUsers allowed); the public pilot already uses `brokerSpeech()`.
+
 ## 2026-12-09 (evening): keyless free endpoints as last resort on the public line (Claude Code, branch claude/project-thread-2k3iid, PR #119)
 - Why: owner chose "Allow, no private data" for Kilo / AI Horde / OpenCode Zen on the public line; the gate had no way to keep them last.
 - Changed: `src/public/model-gate.ts` (`ProviderPolicy.lastResort`, sorted after every other provider, refused with trainsOnPrompts false), `src/public/conversation.ts` (a last-resort provider gets only the message's own words: no memory, history, attachments, tool results or tools; skipped after a tool or with a file/picture; 110 s limit), `src/billing/model-broker.ts` (110 s for last resort, was 25 s), `src/billing/broker-relay.ts` (idle 125 s, was 35 s), `models:policy --last-resort`.

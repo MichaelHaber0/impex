@@ -9,6 +9,7 @@ import { z } from "zod";
 import { BROKER_PROVIDERS, FREE_PROVIDERS, GROQ_BASE_URL, resolveBaseUrl } from "../models/free-providers.ts";
 import { ProviderFailure } from "../models/errors.ts";
 import { OpenAiCompatProvider } from "../models/providers/openai-compat.ts";
+import { cloudflareSpeak, DEFAULT_TTS_MODEL, DEFAULT_TTS_SPEAKER, isTtsModel, MAX_TTS_CHARS, neurons, type CloudflareTtsModel } from "../voice/cloudflare-tts.ts";
 import type { AdapterRequest, AdapterResult, ChatMessage, ProviderAdapter, ProviderId } from "../models/types.ts";
 import { ModelGate, type Candidate, type ProviderPolicy } from "../public/model-gate.ts";
 
@@ -182,6 +183,35 @@ export interface ModelBrokerOptions {
   timeoutMs?: number;
   /** Speech-to-text per provider (ADR-0170): `speechTransports(env)`. */
   speech?: Map<string, SpeechTransport>;
+  /** Text-to-speech per provider (ADR-0176): `speakTransports(env)`. */
+  speak?: Map<string, SpeakTransport>;
+}
+
+/** What a text costs in the provider's allowance (tokens, the pool's unit) and how it is turned into audio. */
+export interface SpeakTransport { cost(chars: number): number; say(text: string, signal: AbortSignal): Promise<{ audio: Buffer; mime: string }> }
+/** The share of a provider's daily pool that speech may use: the rest stays for chat. Cloudflare's 10,000 Neurons are one pool for both. */
+export const SPEECH_POOL_SHARE = 0.4;
+export const speakRequest = z.object({ provider: text(40).min(1), text: z.string().trim().min(1).max(MAX_TTS_CHARS), private: z.boolean().optional() }).strict();
+
+/**
+ * Cloudflare Workers AI speech with the broker's own key and account (fixed host, fixed model list). One neuron is
+ * about ten pool tokens (10,000 Neurons = the 100,000 tokens the policy builder gives Cloudflare), so a sentence is
+ * charged what it really costs and cannot eat the day's chat allowance unseen.
+ */
+export function speakTransports(env: Record<string, string | undefined>, fetchFn?: typeof fetch): Map<string, SpeakTransport> {
+  const out = new Map<string, SpeakTransport>();
+  const apiToken = env.IMPEX_BROKER_CLOUDFLARE_API_TOKEN?.trim();
+  const accountId = env.IMPEX_BROKER_CLOUDFLARE_ACCOUNT_ID?.trim();
+  const wanted = env.IMPEX_BROKER_TTS_MODEL?.trim() || DEFAULT_TTS_MODEL;
+  if (apiToken && accountId && isTtsModel(wanted)) {
+    const model: CloudflareTtsModel = wanted;
+    const speaker = env.IMPEX_BROKER_TTS_VOICE?.trim() || DEFAULT_TTS_SPEAKER;
+    out.set("cloudflare", {
+      cost: (chars) => neurons(model, chars) * 10,
+      say: (t, signal) => cloudflareSpeak({ accountId, apiToken, model, speaker, ...(fetchFn ? { fetch: fetchFn } : {}) }, t, signal),
+    });
+  }
+  return out;
 }
 
 export type SpeechTransport = (audio: Buffer, mime: string, signal: AbortSignal) => Promise<string>;
@@ -310,9 +340,44 @@ export function modelBroker(o: ModelBrokerOptions) {
     } finally { inFlight.set(`speech:${req.provider}`, (inFlight.get(`speech:${req.provider}`) ?? 1) - 1); }
   }
 
+  /**
+   * Text to speech for the public call page (ADR-0176): same rules as `transcribe` (terms reviewed for end users, no
+   * provider that trains for a private account), charged in the provider's own unit, and capped to a share of the
+   * day's pool so a chatty caller cannot use up the chat allowance.
+   */
+  async function synthesize(raw: unknown): Promise<{ status: 200; body: { audio: string; mime: string } } | { status: 400 | 403 | 429 | 502 | 503; body: { error: string; reason?: string; retryAfterMs?: number } }> {
+    const parsed = speakRequest.safeParse(raw);
+    if (!parsed.success) return { status: 400, body: { error: "invalid" } };
+    const req = parsed.data;
+    let loaded;
+    try { loaded = o.policies(); } catch { return { status: 503, body: { error: "refused", reason: "provider file unreadable" } }; }
+    const policy = loaded.policies.find((p) => p.provider === req.provider);
+    if (!policy || policy.endUsers !== "allowed") return { status: 403, body: { error: "refused", reason: "terms not reviewed for end users" } };
+    if (req.private && policy.trainsOnPrompts !== false) return { status: 403, body: { error: "refused", reason: "provider may keep or train on prompts" } };
+    const transport = o.speak?.get(req.provider);
+    if (!transport) return { status: 503, body: { error: "not-connected" } };
+    if ((inFlight.get(`tts:${req.provider}`) ?? 0) >= 3) return { status: 429, body: { error: "busy", retryAfterMs: 1500 } };
+    const t = now();
+    const own = { requestsPerDay: Math.floor(policy.pool.requestsPerDay * SPEECH_POOL_SHARE), tokensPerDay: Math.floor(policy.pool.tokensPerDay * SPEECH_POOL_SHARE) };
+    const taken = o.pool.takeModel(req.provider, "tts", transport.cost(req.text.length), policy.pool, own, t);
+    if (taken === "stopped") return { status: 503, body: { error: "stopped" } };
+    if (taken !== "ok") return { status: 429, body: { error: "pool-limit", retryAfterMs: (Math.floor(t / DAY) + 1) * DAY - t } };
+    inFlight.set(`tts:${req.provider}`, (inFlight.get(`tts:${req.provider}`) ?? 0) + 1);
+    try {
+      const made = await transport.say(req.text, AbortSignal.timeout(o.timeoutMs ?? 15_000));
+      return { status: 200, body: { audio: made.audio.toString("base64"), mime: made.mime } };
+    } catch (e) {
+      const f = e instanceof ProviderFailure ? e : undefined;
+      if (f?.billing) o.pool.stop(req.provider, "provider-reported-billing", t);
+      if (f?.status === 429) return { status: 429, body: { error: "provider", ...(f.retryAfterMs !== undefined ? { retryAfterMs: f.retryAfterMs } : {}) } };
+      return { status: 502, body: { error: "provider" } };
+    } finally { inFlight.set(`tts:${req.provider}`, (inFlight.get(`tts:${req.provider}`) ?? 1) - 1); }
+  }
+
   return {
     complete,
     transcribe,
+    synthesize,
     usage: () => o.pool.usage(now()),
     stopAll: () => o.pool.halt("*", "owner-emergency-stop", now()),
   };

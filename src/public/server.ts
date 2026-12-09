@@ -24,6 +24,8 @@ const webFiles = [
   ["/privacy", ["privacy.html", "text/html; charset=utf-8"]],
   ["/app", ["platform.html", "text/html; charset=utf-8"]], ["/platform.js", ["platform.js", "text/javascript; charset=utf-8"]],
   ["/platform.css", ["platform.css", "text/css; charset=utf-8"]],
+  ["/call.js", ["call.js", "text/javascript; charset=utf-8"]], ["/call-vad.js", ["call-vad.js", "text/javascript; charset=utf-8"]],
+  ["/call-worklet.js", ["call-worklet.js", "text/javascript; charset=utf-8"]],
   ["/icon.png", ["icon.png", "image/png"]],
   ["/apple-touch-icon.png", ["apple-touch-icon.png", "image/png"]],
   ["/contact-icon.png", ["contact-icon.png", "image/png"]],
@@ -123,7 +125,8 @@ export function publicServer(o: Options) {
     res.setHeader("cache-control", "no-store");
     res.setHeader("x-content-type-options", "nosniff");
     res.setHeader("referrer-policy", "no-referrer");
-    res.setHeader("permissions-policy", "microphone=(), camera=(), geolocation=()");
+    // Only the signed-in app page may ask for the microphone (the call page, ADR-0176); the browser still asks the person.
+    res.setHeader("permissions-policy", `microphone=(${req.url === "/app" ? "self" : ""}), camera=(), geolocation=()`);
     res.setHeader("content-security-policy", "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; connect-src 'self'; manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
     try {
       const url = new URL(req.url ?? "/", origin);

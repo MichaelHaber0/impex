@@ -11,6 +11,7 @@ import { detectWish, feedbackTool, reply as feedbackReply, type Feedback, type S
 import { fileTools, TurnFiles, type TurnFile } from "./files.ts";
 import type { JobQueue } from "./jobs.ts";
 import { MEDIA_LIMITS, picture, textFile, transcribe, type Speech, type TurnAttachment } from "./media.ts";
+import { isPhantom } from "../voice/voice.ts";
 import { MAIL_ALLOWANCES, mailTools } from "./mail/tools.ts";
 import type { MailService } from "./mail/service.ts";
 import { reminderTools } from "./reminders.ts";
@@ -59,10 +60,12 @@ const MAIL_SYSTEM = " The user has a private IMPEX mailbox: email_address, email
 const FEEDBACK_HINT = " The user's message may be a wish for something IMPEX cannot do yet: if so, call submit_feedback once with the wish in one plain sentence and say it was passed to Michael. If it is a task you can do now, just do it.";
 
 const NO_VISION = "I can't look at pictures right now: no free model that can see is available.";
+/** The user is on the call page (ADR-0176): the answer is read aloud, so it is short plain speech. */
+const CALL_STYLE = "This is a live voice call and your answer will be read aloud. Reply in one to three short, warm, plain spoken sentences. No lists, markdown, links, emoji or file names. If the answer is long, give the gist and say you'll put the details in the chat.";
 const PLAN_SYSTEM = "Turn the research question into 2 to 4 short web search queries that together cover it. One query per line, nothing else.";
 
 /** What each public tool may touch, what it costs and how often an account may use it a day (ADR-0170). */
-export const ALLOWANCES = { web_search: 40, read_page: 60, research: 8, make_document: 15, make_spreadsheet: 15, remember: 50, search_memory: 200, set_reminder: 10, list_reminders: 100, cancel_reminder: 50, transcribe: 20, see_image: 20, submit_feedback: 10 } as const;
+export const ALLOWANCES = { web_search: 40, read_page: 60, research: 8, make_document: 15, make_spreadsheet: 15, remember: 50, search_memory: 200, set_reminder: 10, list_reminders: 100, cancel_reminder: 50, transcribe: 20, see_image: 20, submit_feedback: 10, call_listen: 150, call_speak: 300 } as const;
 const OUTPUT_CHARS: Record<string, number> = { research: 16_000, read_page: 6_000, web_search: 4_000 };
 
 const remember = z.object({ text: z.string().trim().min(1).max(1000), kind: z.enum(["fact", "preference", "instruction", "rule", "decision"]).default("fact") }).strict();
@@ -186,8 +189,36 @@ export class PlatformChat {
     return abilityRegistry(t.account, abilities, this.budget);
   }
 
+  /** What the call page may do for this account now: write down speech, speak with the server's voice. */
+  callAbilities(account: string, privateRequest = false): { listen: boolean; speak: boolean } {
+    const sp = this.speech;
+    const ok = (provider: string | undefined) => Boolean(provider && (provider === "local" || this.gate.providerAllowed(provider, privateRequest || this.store.tenant(account).isPrivate())));
+    return { listen: ok(sp?.provider), speak: Boolean(sp?.synthesize) && ok(sp?.speakProvider) };
+  }
+
+  /** One spoken utterance from the call page written down (ADR-0176): the allowance first, then the engine, the way a voice note is. */
+  async listen(account: string, a: TurnAttachment, o: { signal?: AbortSignal; private?: boolean } = {}): Promise<{ text: string } | { error: string; limited?: string }> {
+    const privateRequest = Boolean(o.private) || this.store.tenant(account).isPrivate();
+    if (!this.callAbilities(account, privateRequest).listen) return { error: "I can't listen here yet. Please type the message.", limited: "no-speech" };
+    if (!this.budget.take(account, "call_listen", ALLOWANCES.call_listen)) return { error: `You've used today's ${ALLOWANCES.call_listen} spoken turns; please type for now.`, limited: "user-limit" };
+    const h = await transcribe(a, this.speech, true, AbortSignal.any([AbortSignal.timeout(20_000), ...(o.signal ? [o.signal] : [])]), undefined, privateRequest);
+    if ("error" in h) return { error: h.error, limited: "speech" };
+    // Whisper writes "Thank you." for a breath or a cough: not something the user said.
+    return isPhantom(h.text) ? { error: "", limited: "silence" } : h;
+  }
+
+  /** One sentence of IMPEX's reply as audio from the server's voice; undefined when there is none (the page then uses the device's voice). */
+  async speak(account: string, text: string, o: { signal?: AbortSignal; private?: boolean } = {}): Promise<{ audio: Buffer; mime: string } | { limited: string }> {
+    const privateRequest = Boolean(o.private) || this.store.tenant(account).isPrivate();
+    if (!this.callAbilities(account, privateRequest).speak) return { limited: "no-voice" };
+    if (!this.budget.take(account, "call_speak", ALLOWANCES.call_speak)) return { limited: "user-limit" };
+    try {
+      return await this.speech!.synthesize!(text.slice(0, 400), AbortSignal.any([AbortSignal.timeout(15_000), ...(o.signal ? [o.signal] : [])]), { private: privateRequest });
+    } catch { return { limited: "voice-busy" }; }
+  }
+
   /** One user message in one conversation. The account id comes from the session; nothing here takes it from input. */
-  async turn(account: string, conversation: string, text: string, o: { signal?: AbortSignal; private?: boolean; attachments?: readonly TurnAttachment[] } = {}): Promise<TurnResult> {
+  async turn(account: string, conversation: string, text: string, o: { signal?: AbortSignal; private?: boolean; attachments?: readonly TurnAttachment[]; voice?: boolean } = {}): Promise<TurnResult> {
     if (this.control.isSuspended(account)) return { reply: "This account is suspended. Contact support.", limited: "suspended" };
     if (this.busy.has(account)) return { reply: "IMPEX is still answering your last message. Try again in a moment.", limited: "busy" };
     this.busy.add(account);
@@ -235,6 +266,7 @@ export class PlatformChat {
       const style = learnStyle(t, text);
       const r = t.recall(text);
       const context = [
+        ...(o.voice ? [`[for this message] ${CALL_STYLE}`] : []),
         ...style.now.map((n) => `[for this message] ${n}`),
         ...r.rules.map((m) => `[${m.layer}] ${m.text}`), ...r.relevant.map((m) => `[${m.layer}] ${m.text}`),
         ...r.messages.filter((m) => m.conversation !== conversation).map((m) => `[earlier] ${m.text.slice(0, 300)}`),
