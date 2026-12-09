@@ -39,14 +39,14 @@ export const PHOTON_CAPABILITIES = {
   "text.send": { status: "implemented", billable: false, note: "Plain-text replies in the same blue conversation, after the owner has texted first.", evidence: SDK + " sendMessage text" },
   "text.long": { status: "restricted", billable: false, note: "Long replies are split into parts of at most 3,000 characters; Photon rejects over-long parts (MESSAGE_TOO_LONG) and publishes no exact limit.", evidence: SDK + " MessageTooLongProblem" },
   "text.markdown": { status: "unavailable", billable: false, note: "iMessage shows plain text only; Markdown is rewritten as plain text before sending.", evidence: SDK + " TextContent.format plain" },
-  "reply.inline": { status: "supported", billable: false, note: "Replying to a specific earlier message (parentMessageId) is in the API but not used yet.", evidence: SDK + " SendMessageRequest.parentMessageId; " + DOCS_IMESSAGE },
+  "reply.inline": { status: "implemented", billable: false, note: "An answer that comes after newer messages is sent as a native reply to the message it answers.", evidence: SDK + " SendMessageRequest.parentMessageId; " + DOCS_IMESSAGE },
   "attachment.receive": { status: "implemented", billable: false, note: "Photos, videos, documents and other files up to 10 MB are downloaded and given to IMPEX; nothing received is ever run.", evidence: SDK + " getAttachment/downloadAttachment" },
   "attachment.send": { status: "implemented", billable: false, note: "Files IMPEX made (documents, images, spreadsheets, reports) up to 10 MB are sent as attachments.", evidence: SDK + " uploadAttachment + attachment content" },
   "voice.receive": { status: "implemented", billable: false, note: "Voice messages are transcribed when a free voice engine is set up.", evidence: SDK + " VoiceContent" },
   "voice.send": { status: "implemented", billable: false, note: "M4A or CAF audio is sent as a voice message.", evidence: SDK + " VoiceContent; " + DOCS_IMESSAGE },
   "link.send": { status: "implemented", billable: false, note: "Links go as plain text; iMessage makes its own previews.", evidence: SDK + " TextContent" },
   "read.send": { status: "implemented", billable: false, note: "IMPEX marks the owner's messages read when it picks them up.", evidence: SDK + " markMessageRead" },
-  "read.receive": { status: "supported", billable: false, note: "Whether the owner read IMPEX's message is not reported to IMPEX yet.", evidence: SDK + " MessageReadContent" },
+  "read.receive": { status: "implemented", billable: false, note: "When the person's read receipts are on, IMPEX records that its message was read.", evidence: SDK + " MessageReadContent + ReceivedImessageMessage.parentMessageId; " + DOCS_IMESSAGE },
   "typing.send": { status: "implemented", billable: false, note: "A typing indicator shows only while a task is really running.", evidence: SDK + " setSpaceTyping" },
   "delivery.status": { status: "supported", billable: false, note: "Photon reports dispatched, accepted, delivered or failed per message; only the send's first answer is read so far.", evidence: SDK + " SentMessageStatus, getMessage" },
   "history.read": { status: "supported", billable: false, note: "Photon can list a conversation's messages; IMPEX keeps its own history and does not use this yet.", evidence: SDK + " listMessages" },
@@ -109,9 +109,10 @@ const SEND_TYPES = new Map<string, PhotonCapabilityId>([["text", "text.send"], [
 export function assertPhotonSendBody(body: unknown): void {
   if (!body || typeof body !== "object") throw new Error("iMessage cannot do this operation.");
   const record = body as Record<string, unknown>;
-  const allowed = new Set(["content", "spaceId", "senderId"]);
-  if (Object.keys(record).some((key) => !allowed.has(key))) {
-    assertPhotonCapability("parentMessageId" in record ? "reply.inline" : "sms.fallback");
+  for (const key of Object.keys(record)) {
+    if (key === "content" || key === "spaceId" || key === "senderId") continue;
+    if (key === "parentMessageId" && typeof record[key] === "string") { assertPhotonCapability("reply.inline"); continue; }
+    assertPhotonCapability("sms.fallback"); // email/telegram/other-platform options, or anything unknown
   }
   const content = record.content as { type?: unknown } | undefined;
   const capability = typeof content?.type === "string" ? SEND_TYPES.get(content.type) : undefined;

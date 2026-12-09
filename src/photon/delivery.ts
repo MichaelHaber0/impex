@@ -31,7 +31,8 @@ export function createPhotonDelivery(deps: PhotonDeliveryDeps) {
      * Sends one whole reply. Each call is its own origin: the ledger's own retries reuse the stored key, so a reply is
      * never sent twice; a reply the hub sends again is a new reply. Throws only when Photon refused a part.
      */
-    async sendText(chat: string, text: string, origin = "reply:" + randomUUID()): Promise<DeliveryState[]> {
+    async sendText(chat: string, text: string, opts: { origin?: string; replyTo?: string } = {}): Promise<DeliveryState[]> {
+      const origin = opts.origin ?? "reply:" + randomUUID();
       let rendered = renderReply(text);
       const contents: OutboundContent[] = [];
       if (rendered.file) {
@@ -45,6 +46,8 @@ export function createPhotonDelivery(deps: PhotonDeliveryDeps) {
         }
       }
       if (!contents.length) contents.push(...rendered.messages.map((m) => ({ type: "text", format: "plain", text: m }) as const));
+      // A native inline reply: the first part answers the message it was asked in.
+      if (opts.replyTo && contents[0]) contents[0] = { ...contents[0], replyTo: opts.replyTo };
       // Every part is written before the first is sent, so /stop (cancelQueued) reaches the parts not yet sent.
       const keys = contents.map((content, i) => outbox.enqueue(chat, origin, i, content).key);
       const states: DeliveryState[] = [];
@@ -53,8 +56,8 @@ export function createPhotonDelivery(deps: PhotonDeliveryDeps) {
     },
 
     /** An already-uploaded attachment or voice note, tracked like text. */
-    async sendAttachment(chat: string, type: "attachment" | "voice", attachmentId: string, origin = "file:" + randomUUID()): Promise<DeliveryState> {
-      return deliver(chat, outbox.enqueue(chat, origin, 0, { type, attachmentId }).key);
+    async sendAttachment(chat: string, type: "attachment" | "voice", attachmentId: string, replyTo?: string): Promise<DeliveryState> {
+      return deliver(chat, outbox.enqueue(chat, "file:" + randomUUID(), 0, { type, attachmentId, ...(replyTo ? { replyTo } : {}) }).key);
     },
 
     /** Resends parts left queued, interrupted or unknown, with their stored keys. Returns how many were tried. */

@@ -17,11 +17,11 @@ test("nothing billable is ever usable, and nothing is marked live-verified witho
 });
 
 test("unsupported and unknown operations fail closed with a plain reason", () => {
-  for (const id of ["reaction.send", "message.edit", "message.effect", "interactive.poll", "sticker.send", "reply.inline", "made.up"]) {
+  for (const id of ["reaction.send", "message.edit", "message.effect", "interactive.poll", "sticker.send", "made.up"]) {
     assert.equal(photonCan(id), false, id);
     assert.throws(() => assertPhotonCapability(id), /iMessage cannot/);
   }
-  for (const id of ["text.send", "text.receive", "attachment.send", "voice.send", "typing.send", "text.long", "send.first"]) {
+  for (const id of ["text.send", "text.receive", "attachment.send", "voice.send", "typing.send", "text.long", "send.first", "reply.inline", "read.receive"]) {
     assert.equal(photonCan(id), true, id);
   }
 });
@@ -47,7 +47,7 @@ test("the transport gate allows only the messaging routes IMPEX uses", () => {
   ]) assert.equal(photonRequestAllowed(method!, url!), false, method + " " + url);
 });
 
-test("send bodies: text, attachment and voice pass; reactions, edits, replies and other-platform options are refused", () => {
+test("send bodies: text, attachment, voice and inline replies pass; reactions, edits and other-platform options are refused", () => {
   const base = { spaceId: "pho_spc_1", senderId: "pho_usr_1" };
   assertPhotonSendBody({ ...base, content: { type: "text", format: "plain", text: "hi" } });
   assertPhotonSendBody({ ...base, content: { type: "attachment", attachmentId: "pho_att_1" } });
@@ -55,7 +55,8 @@ test("send bodies: text, attachment and voice pass; reactions, edits, replies an
   assert.throws(() => assertPhotonSendBody({ ...base, content: { type: "reaction", reaction: "love" } }), /Tapbacks/);
   assert.throws(() => assertPhotonSendBody({ ...base, content: { type: "message.update", content: {} } }), /Editing/);
   assert.throws(() => assertPhotonSendBody({ ...base, content: { type: "poll" } }), /sticker/);
-  assert.throws(() => assertPhotonSendBody({ ...base, parentMessageId: "pho_msg_1", content: { type: "text", format: "plain", text: "x" } }), /Replying/);
+  assertPhotonSendBody({ ...base, parentMessageId: "pho_msg_1", content: { type: "text", format: "plain", text: "x" } });
+  assert.throws(() => assertPhotonSendBody({ ...base, parentMessageId: "pho_msg_1", email: {}, content: { type: "text", format: "plain", text: "x" } }), /SMS/, "a reply-to cannot carry other options through");
   assert.throws(() => assertPhotonSendBody({ ...base, telegram: {}, content: { type: "text", format: "plain", text: "x" } }), /SMS/);
   assert.throws(() => assertPhotonSendBody(null), /iMessage cannot/);
 });

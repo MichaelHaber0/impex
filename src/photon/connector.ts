@@ -128,6 +128,7 @@ export function createPhotonConnector(vault: Pick<SecretVault, "state" | "get" |
         if (!record.destination) vault.put(entry, JSON.stringify({ ...record, destination }));
         recordReceipt(binding, event.eventId, event.messageId, now(), {
           chat, messageId: event.messageId, content: event.content,
+          ...(event.parentMessageId ? { parentMessageId: event.parentMessageId } : {}),
         });
         return 204;
       }

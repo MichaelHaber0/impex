@@ -22,6 +22,7 @@ const event = z.object({
       projectId: z.string().min(1),
       platform: z.literal("imessage"),
       status: z.literal("received"),
+      parentMessageId: z.string().regex(/^pho_[\w-]{1,120}$/).optional(),
       sentBy: participant.extend({ kind: z.literal("human") }),
       receivedBy: participant.extend({ kind: z.literal("agent") }),
       space: z.object({
@@ -35,6 +36,8 @@ const event = z.object({
         z.object({ type: z.literal("text"), text: z.string().min(1) }),
         z.object({ type: z.literal("attachment"), attachmentId: z.string().min(1) }),
         z.object({ type: z.literal("voice"), attachmentId: z.string().min(1) }),
+        // A read receipt: the person read the message in parentMessageId (ADR-0145).
+        z.object({ type: z.literal("message.read") }),
       ]),
     }),
   }),
@@ -89,6 +92,7 @@ export function photonWebhook(projectId: string, signingSecrets: readonly string
       status: "message",
       eventId: id,
       messageId: message.id,
+      ...(message.parentMessageId ? { parentMessageId: message.parentMessageId } : {}),
       binding: { projectId, spaceId: space.id, senderId: sentBy.id, senderPhone: sentBy.handle, lineId: receivedBy.id, linePhone: receivedBy.handle },
       content: message.content,
     } as const;

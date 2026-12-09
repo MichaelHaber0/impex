@@ -12,15 +12,18 @@ export type DeliveryState =
   | "submitted"
   /** Photon's own states for a send. "dispatched" and "accepted" do not confirm delivery. */
   | "dispatched" | "accepted" | "delivered"
+  /** The person's phone reported it read (a read receipt; only when they have read receipts on). */
+  | "read"
   | "failed"
   /** Photon's answer could not be learned; retried with the same key while that is safe, then left as unknown. */
   | "unknown"
   /** Stopped by the owner before it was handed to Photon. */
   | "cancelled";
 
+/** `replyTo` is not content: it becomes the send's parentMessageId (a native inline reply), and is part of the key. */
 export type OutboundContent =
-  | { type: "text"; format: "plain"; text: string }
-  | { type: "attachment" | "voice"; attachmentId: string };
+  | { type: "text"; format: "plain"; text: string; replyTo?: string }
+  | { type: "attachment" | "voice"; attachmentId: string; replyTo?: string };
 
 export interface OutboxRow {
   key: string;
@@ -40,8 +43,8 @@ export interface OutboxRow {
 export type SubmitResult = { status: string; id?: string; failureCode?: string };
 export type Submit = (content: OutboundContent, idempotencyKey: string) => Promise<SubmitResult>;
 
-const SETTLED = new Set<DeliveryState>(["dispatched", "accepted", "delivered", "failed", "cancelled"]);
-const RANK: Record<DeliveryState, number> = { queued: 0, submitted: 1, unknown: 1, dispatched: 2, accepted: 3, delivered: 4, failed: 4, cancelled: 4 };
+const SETTLED = new Set<DeliveryState>(["dispatched", "accepted", "delivered", "read", "failed", "cancelled"]);
+const RANK: Record<DeliveryState, number> = { queued: 0, submitted: 1, unknown: 1, dispatched: 2, accepted: 3, delivered: 4, read: 5, failed: 4, cancelled: 4 };
 /** Photon keeps a key's outcome for at least 24 hours; stop resending well before that. */
 export const REPLAY_WINDOW_MS = 12 * 60 * 60_000;
 export const MAX_ATTEMPTS = 5;
@@ -186,6 +189,13 @@ export function createPhotonOutbox(file: string, now: () => number = Date.now) {
     cancelQueued(chat: string): number {
       return use((db) => Number(db.prepare("UPDATE photon_outbox SET state = 'cancelled', content = NULL, updated_at = ? WHERE chat = ? AND state = 'queued'")
         .run(now(), chat).changes));
+    },
+
+    /** A read receipt for a message IMPEX sent: that part (and anything earlier in the chat that Photon took) is read. */
+    markRead(providerId: string): boolean {
+      const row = use((db) => toRow(db.prepare("SELECT * FROM photon_outbox WHERE provider_id = ?").get(providerId) as Record<string, unknown> | undefined));
+      if (!row || row.state === "failed" || row.state === "cancelled") return false;
+      return mark(row.key, "read")?.state === "read";
     },
 
     /** Counts by state, for status pages and benchmarks (no content). */

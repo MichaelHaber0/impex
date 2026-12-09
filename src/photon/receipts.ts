@@ -7,7 +7,9 @@ const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(va
 export interface PhotonWork {
   chat: string;
   messageId: string;
-  content: { type: "text"; text: string } | { type: "attachment" | "voice"; attachmentId: string };
+  content: { type: "text"; text: string } | { type: "attachment" | "voice"; attachmentId: string } | { type: "message.read" };
+  /** The earlier message this one answers or, for a read receipt, the message that was read. */
+  parentMessageId?: string;
 }
 
 export type RecordPhotonReceipt = (scope: string, eventId: string, messageId: string, now: number, work?: PhotonWork) => boolean;

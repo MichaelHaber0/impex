@@ -9,9 +9,10 @@ import { startPhotonChannel } from "../../src/photon/channel.ts";
 import { createPhotonConnector } from "../../src/photon/connector.ts";
 import { claimPhotonWork, photonReceipts } from "../../src/photon/receipts.ts";
 import { testApp } from "./helpers.ts";
+import type { FakeStep } from "../../src/models/providers/fake.ts";
 
-function setup(t: import("node:test").TestContext, replies: string[], files: Record<string, { name: string; type: string; bytes: Buffer }> = {}) {
-  const { app, dataDir, groq } = testApp({ groq: replies.map((reply) => ({ reply })) }, { IMPEX_MODEL_ORDER: "groq" });
+function setup(t: import("node:test").TestContext, replies: (string | FakeStep)[], files: Record<string, { name: string; type: string; bytes: Buffer }> = {}) {
+  const { app, dataDir, groq } = testApp({ groq: replies.map((reply) => typeof reply === "string" ? { reply } : reply) }, { IMPEX_MODEL_ORDER: "groq" });
   const file = path.join(dataDir, "photon.sqlite");
   const key = randomBytes(32);
   const marker = "Connect IMPEX " + randomBytes(24).toString("hex");
@@ -35,13 +36,17 @@ function setup(t: import("node:test").TestContext, replies: string[], files: Rec
       return att[2] ? new Response(f.bytes, { headers: { "content-type": f.type } })
         : Response.json({ id: att[1], filename: f.name, contentType: f.type, sizeBytes: f.bytes.length });
     }
-    if (url.pathname.endsWith("/messages")) sent.push(await request.json() as { content: { type: string; text?: string } });
-    return Response.json({ id: "pho_msg_out" + ++n, status: "dispatched" }, { status: 202 });
+    if (url.pathname.endsWith("/attachments")) return Response.json({ id: "pho_att_up" + ++n }, { status: 201 });
+    if (url.pathname.endsWith("/messages")) {
+      sent.push(await request.json() as { content: { type: string; text?: string } });
+      return Response.json({ id: "pho_msg_out" + sent.length, status: "dispatched" }, { status: 202 });
+    }
+    return Response.json({ id: "pho_msg_act" + ++n, status: "dispatched" }, { status: 202 });
   };
-  const channel = startPhotonChannel(app, connector, file, fetchStub as typeof fetch);
+  const channel = startPhotonChannel(app, connector, file, fetchStub as typeof fetch, { encodeVoice: async (wav) => Buffer.concat([Buffer.from("m4a:"), wav]) });
   t.after(() => { channel.close(); app.close(); });
   let seq = 0;
-  const ingest = (content: Record<string, unknown>) => {
+  const ingest = (content: Record<string, unknown>, extra: Record<string, unknown> = {}) => {
     const id = `pho_evt_${++seq}`;
     const common = { projectId, platform: "imessage" };
     const body = Buffer.from(JSON.stringify({ id, type: "message.received", data: { projectId, object: {
@@ -49,7 +54,7 @@ function setup(t: import("node:test").TestContext, replies: string[], files: Rec
       sentBy: { ...common, id: "pho_usr_owner", handle: ownerPhone, kind: "human" },
       receivedBy: { ...common, id: "pho_usr_line", handle: linePhone, kind: "agent" },
       space: { ...common, id: "pho_spc_owner", kind: "direct", participantIds: ["pho_usr_owner", "pho_usr_line"] },
-      content,
+      content, ...extra,
     } } }));
     const timestamp = String(Math.floor(Date.now() / 1000));
     const signature = createHmac("sha256", key).update(`${id}.${timestamp}.`).update(body).digest("base64");
@@ -111,4 +116,57 @@ test("every Photon request the channel makes passes the capability gate", async 
   await channel.idle();
   assert.ok(paths.length >= 2);
   for (const p of paths) assert.match(p, /^(POST \/v1\/projects\/pho_prj_local\/(messages|messages\/[\w-]+\/read|spaces\/[\w-]+\/typing|attachments)|GET \/v1\/projects\/pho_prj_local\/(messages|attachments)\/[\w/-]+)$/, p);
+});
+
+test("read receipts: IMPEX marks the owner's message read once per message, and records when he read its reply", async (t) => {
+  const { channel, ingest, paths, sent } = setup(t, ["Done."]);
+  ingest({ type: "text", text: "hi." });
+  await channel.kick();
+  await channel.idle();
+  assert.equal(paths.filter((p) => /\/messages\/pho_msg_2\/read$/.test(p)).length, 1);
+  assert.equal(sent.length, 1);
+  assert.deepEqual(channel.outbox.counts(), { dispatched: 1 });
+  ingest({ type: "message.read" }); // no parentMessageId: ignored safely
+  await channel.kick();
+  assert.deepEqual(channel.outbox.counts(), { dispatched: 1 });
+  ingest({ type: "message.read" }, { parentMessageId: "pho_msg_out1" }); // his phone read IMPEX's reply
+  await channel.kick();
+  assert.deepEqual(channel.outbox.counts(), { read: 1 });
+  assert.equal(sent.length, 1, "a read receipt is never answered");
+});
+
+test("an answer that comes after newer messages is a native reply to the message it answers; an in-order answer is plain", async (t) => {
+  const { channel, ingest, sent } = setup(t, [{ delayMs: 400, then: { reply: "Four." } }, { reply: "Six." }]);
+  ingest({ type: "text", text: "What is 2+2?" }); // pho_msg_2
+  await channel.kick();
+  await new Promise((r) => setTimeout(r, 1400)); // the short quiet window hands it to the hub; the model is still thinking
+  ingest({ type: "text", text: "And 3+3?" }); // pho_msg_3, arrives while the first is running
+  await channel.kick();
+  await channel.idle();
+  const reply = (text: string) => sent.find((s) => s.content.text === text) as { parentMessageId?: string } | undefined;
+  assert.equal(reply("Four.")?.parentMessageId, "pho_msg_2", "answered after a newer message: native reply");
+  assert.equal(reply("Six.")?.parentMessageId, undefined, "the newest question's answer needs no quote");
+});
+
+test("a voice note is answered with a voice note (M4A, voice content); text if speaking fails", async (t) => {
+  const audio = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from("ftypM4A "), randomBytes(32)]);
+  const { channel, ingest, sent, app, paths } = setup(t, ["It is sunny.", "Still sunny."], { pho_att_v: { name: "Audio.m4a", type: "audio/mp4", bytes: audio } });
+  let speakOk = true;
+  Object.assign(app, { voice: {
+    ...app.voice,
+    transcribe: async () => "what is the weather",
+    speechEngine: () => "piper",
+    speak: async (text: string) => { if (!speakOk) throw new Error("tts down"); return { audio: Buffer.from("RIFF" + text), mime: "audio/wav" }; },
+  } });
+  ingest({ type: "voice", attachmentId: "pho_att_v" });
+  await channel.kick();
+  await channel.idle();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]!.content.type, "voice");
+  assert.ok(paths.includes("POST /v1/projects/pho_prj_local/attachments"));
+  speakOk = false;
+  ingest({ type: "voice", attachmentId: "pho_att_v" }, {});
+  await channel.kick();
+  await channel.idle();
+  assert.deepEqual(sent.at(-1)!.content, { type: "text", format: "plain", text: "Still sunny." });
 });

@@ -1,5 +1,7 @@
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { Photon } from "@photon-ai/api";
 import type { App } from "../app.ts";
@@ -13,6 +15,7 @@ import { createPhotonOutbox, type OutboundContent, type SubmitResult } from "./o
 import { createPhotonDelivery } from "./delivery.ts";
 import { createAggregator } from "./aggregate.ts";
 import { inspectAttachment } from "./attachments.ts";
+import { toPlainText } from "./render.ts";
 
 const MAX_FILE = 10 * 1024 * 1024;
 const imageTypes = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
@@ -27,7 +30,34 @@ export function photonMediaType(contentType: string): string {
   return /^[a-z0-9][\w.+-]*\/[a-z0-9][\w.+-]*$/.test(bare) ? bare : "application/octet-stream";
 }
 
-export function startPhotonChannel(app: App, connector: ReturnType<typeof createPhotonConnector>, receiptFile: string, request = globalThis.fetch) {
+/** WAV (the speech engines' output) to an AAC .m4a voice note, through a temp file so the MP4 header is complete. */
+export async function wavToM4a(wav: Buffer): Promise<Buffer> {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "impex-voice-"));
+  try {
+    const input = path.join(dir, "in.wav"), output = path.join(dir, "out.m4a");
+    await fs.writeFile(input, wav);
+    await new Promise<void>((resolve, reject) => {
+      const ff = spawn("ffmpeg", ["-loglevel", "error", "-y", "-i", input, "-c:a", "aac", "-b:a", "64k", output], { stdio: "ignore", windowsHide: true });
+      ff.on("error", reject);
+      ff.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`ffmpeg exit ${code}`))));
+    });
+    return await fs.readFile(output);
+  } finally { await fs.rm(dir, { recursive: true, force: true }); }
+}
+
+/** A voice reply is spoken only when it is short enough to listen to and has no links or code to read. */
+export function speakableReply(text: string): string | undefined {
+  const plain = toPlainText(text);
+  if (plain.length > 600 || /https?:\/\/|```|\n\s*\n.*\n\s*\n/s.test(text)) return undefined;
+  return plain;
+}
+
+export interface PhotonChannelOptions {
+  /** Encodes a voice reply as M4A (tests pass a stub; the default uses ffmpeg). */
+  encodeVoice?: (wav: Buffer) => Promise<Buffer>;
+}
+
+export function startPhotonChannel(app: App, connector: ReturnType<typeof createPhotonConnector>, receiptFile: string, request = globalThis.fetch, options: PhotonChannelOptions = {}) {
   const stop = new AbortController();
   function route(chat: string) {
     const destination = connector.destination(chat);
@@ -63,7 +93,8 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
   // One Photon send with the outbound ledger's key; the ledger decides retries and records the state (ADR-0145).
   async function submit(chat: string, content: OutboundContent, idempotencyKey: string): Promise<SubmitResult> {
     const { api, id, spaceId, senderId } = route(chat);
-    const body = { spaceId, senderId, content };
+    const { replyTo, ...sent } = content;
+    const body = { spaceId, senderId, content: sent, ...(replyTo ? { parentMessageId: replyTo } : {}) };
     try { assertPhotonSendBody(body); } catch (e) { throw Object.assign(e as Error, { refused: true }); }
     const response = await api.sendMessage({ path: { id }, headers: { idempotencyKey }, body });
     const failure = (response as { failure?: { code?: unknown } }).failure;
@@ -109,7 +140,7 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
     queueFile: path.join(app.config.dataDir, "photon-queue.json"),
     taskInstructions: photonCapabilityBrief(),
     sendOne: async (chat: string, text) => { await delivery.sendText(chat, text); },
-    sendText: async (chat: string, text) => { await delivery.sendText(chat, text); },
+    sendText: (chat: string, text, answers) => sendReply(chat, text, answers),
     async sendFile(chat, file) {
       const resolved = await fs.realpath(file);
       const relative = path.relative(app.config.dataDir, resolved);
@@ -159,17 +190,48 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
       },
     });
   };
+  // Which Photon message each request answers (the hub knows requests by number), the newest message per chat, and
+  // chats whose last request was spoken (answered by a voice note, like Telegram, ADR-0040).
+  const answers = new Map<number, string>();
+  const newest = new Map<string, string>();
+  const spoken = new Set<string>();
+  let requestSeq = 0;
+  async function sendReply(chat: string, text: string, answer?: number): Promise<void> {
+    const asked = answer !== undefined ? answers.get(answer) : undefined;
+    // A native reply only when newer messages came in since: then it shows which one this answers. Otherwise plain
+    // (Michael asked for no quote in front of answers, 2026-11-26).
+    const replyTo = asked && asked !== newest.get(chat) ? asked : undefined;
+    if (spoken.delete(chat) && app.voice.speechEngine()) {
+      const words = speakableReply(text);
+      if (words) {
+        try {
+          const { audio } = await app.voice.speak(words, stop.signal);
+          const m4a = await (options.encodeVoice ?? wavToM4a)(audio);
+          const attachmentId = await uploadBytes(chat, m4a, "IMPEX.m4a", "audio/mp4");
+          if (await delivery.sendAttachment(chat, "voice", attachmentId, replyTo) !== "failed") return;
+        } catch { app.logger.warn("photon_voice_reply_failed"); }
+      }
+    }
+    await delivery.sendText(chat, text, replyTo ? { replyTo } : {});
+  }
+
   // Messages claimed from the inbox and held by the aggregator; acknowledged once the hub has kept them.
   const held = new Map<string, number[]>();
   const aggregator = createAggregator({
-    deliver(chat, text, attachments) {
+    deliver(chat, text, attachments, meta) {
       // Runs from a timer too: an error here must never take the process down.
       try {
         const ids = held.get(chat) ?? [];
         held.delete(chat);
         if (text === "/stop") outbox.cancelQueued(chat); // reply parts not yet handed to Photon are dropped too
         if (connector.currentChat() === chat && !stop.signal.aborted) {
-          if (text.trim() || attachments) hub.onMessage(chat, text, attachments);
+          if (text.trim() || attachments) {
+            const n = ++requestSeq;
+            const last = meta?.messageIds.at(-1);
+            if (last) { answers.set(n, last); if (answers.size > 500) answers.delete(answers.keys().next().value!); }
+            if (meta?.voice) spoken.add(chat); else if (!text.startsWith("/")) spoken.delete(chat);
+            hub.onMessage(chat, text, attachments, n);
+          }
         } else app.logger.warn("photon_message_dropped_unpaired");
         ackPhotonWork(receiptFile, ids);
       } catch { app.logger.warn("photon_handover_failed"); }
@@ -198,11 +260,20 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
         const claimed = claimPhotonWork(receiptFile, chat);
         if (!claimed) break;
         const { id: rowId, work } = claimed;
+        if (work.content.type === "message.read") {
+          // The owner read one of IMPEX's messages (read receipts on): recorded, nothing to answer.
+          if (work.parentMessageId) outbox.markRead(work.parentMessageId);
+          ackPhotonWork(receiptFile, [rowId]);
+          continue;
+        }
+        newest.set(chat, work.messageId);
         let text = "";
         let attachments: Attachments | undefined;
         try {
           const { api, id } = route(chat);
-          void api.markMessageRead({ path: { id, messageId: work.messageId }, headers: { idempotencyKey: randomUUID() } }).catch(() => {});
+          // The owner sees "Read" under his message. Keyed by the message, so a repeat never marks twice.
+          void api.markMessageRead({ path: { id, messageId: work.messageId }, headers: { idempotencyKey: "read-" + work.messageId } })
+            .catch((e: unknown) => app.logger.warn("photon_mark_read_failed", { status: (e as { status?: unknown })?.status ?? "no_answer" }));
           if (work.content.type === "text") text = work.content.text;
           else {
             const attachmentId = work.content.attachmentId;
@@ -238,7 +309,8 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
           continue;
         }
         held.set(chat, [...(held.get(chat) ?? []), rowId]);
-        aggregator.push(chat, text, attachments, hub.asking(chat) ? "asking" : hub.busy(chat) ? "busy" : "idle");
+        aggregator.push(chat, text, attachments, hub.asking(chat) ? "asking" : hub.busy(chat) ? "busy" : "idle",
+          { messageId: work.messageId, voice: work.content.type === "voice" });
       }
     } catch { app.logger.warn("photon_inbox_unavailable"); }
     finally { draining = false; }

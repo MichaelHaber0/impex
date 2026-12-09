@@ -15,7 +15,7 @@ export interface ChatHubOptions<K extends string | number> {
   /** Sends one message; the hub splits long text first (`maxLength`). */
   sendOne: (chat: K, text: string) => Promise<void>;
   /** Sends a whole reply itself (render, split, track; iMessage, ADR-0145). When set, `sendOne` is not used for replies. */
-  sendText?: (chat: K, text: string) => Promise<void>;
+  sendText?: (chat: K, text: string, answers?: number) => Promise<void>;
   mapFile: string; // chat -> session id
   signal: AbortSignal;
   /** Prefix for log events, e.g. "telegram". */
@@ -252,11 +252,12 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     return s;
   };
 
-  const send = async (chat: K, text: string) => {
+  /** `answers`: the messageId of the message this reply answers (an interface may reply to it natively). */
+  const send = async (chat: K, text: string, answers?: number) => {
     text = takeReaction(text).text;
     if (!text) return;
     if (opts.sendText) {
-      try { await opts.sendText(chat, text); } catch (e) { logErr("send_failed", e); }
+      try { await opts.sendText(chat, text, answers); } catch (e) { logErr("send_failed", e); }
       return;
     }
     for (const part of splitMessage(text, opts.maxLength)) {
@@ -425,7 +426,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       // A reply that is only a reaction sends nothing more; if the reaction could not be set, the emoji is sent instead.
       const body = [said || (emoji && !reactedOk ? emoji : ""), notices].filter(Boolean).join("\n\n") || (emoji ? "" : "(no reply)");
       // No quote of his message in front of the answer: Michael asked several times for it to go (2026-11-26).
-      if (body) await send(chat, body);
+      if (body) await send(chat, body, item.messageId);
       if (opts.sendFile || opts.sendArtifact) {
         const sources = [reply.text, ...reply.steps.filter((step) => step.ok).map((step) => step.output)].join("\n");
         if (opts.sendFile) for (const f of filesIn(sources)) {

@@ -39,3 +39,17 @@ only. Inline replies, read-receipt and delivery webhooks, conversation history a
 `supported` for later. A shared line cannot send first, so proactive messages reach only a person who has texted the
 line. Multi-user needs one Photon assignment per person (25 on the free plan) and a tenant router (ADR-0111): not
 started. Voice replies use the existing voice engine and send M4A/CAF as voice content.
+
+## Addendum 2026-12-09: read receipts, native replies, voice replies
+
+- **Read receipts.** IMPEX marks each of the owner's messages read when it picks it up (key `read-<message id>`, so a
+  repeat never marks twice; a failure is logged with its HTTP status). Photon delivers the owner's own read receipts as
+  `message.received` with content `message.read` and `parentMessageId`; they set the outbound row to `read` and are
+  never answered. Only when the owner has read receipts on.
+- **Native replies.** The hub passes which request a reply answers; the channel sends it with `parentMessageId` only when
+  a newer message arrived since (otherwise plain, per the owner's 2026-11-26 wish for no quotes).
+- **Voice.** A voice note is answered with a voice note when a free speech engine is set up (Piper/Kokoro local, or
+  Groq): WAV to AAC `.m4a` by ffmpeg, sent as `voice` content. Long, linked or code replies stay text; any failure falls
+  back to text. ElevenLabs stays behind `IMPEX_PAID_SERVICES`.
+- **Public line.** The ADR-0112 public pilot's code is not in git (E-213) and holds private files, so it is not changed
+  here; public-line features need a tenant router built in `src/public` (next PR).
