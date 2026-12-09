@@ -17,6 +17,16 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-08: E-112 to E-114 fixed, background goals and scheduled jobs (Claude Code, branch claude/project-thread-niuoui, draft PR #90)
+- Changed: `src/goals/worker.ts` (a known-wait rate limit after work keeps the session carried on), `src/scheduler/store.ts`
+  (`complete`/`defer` apply only to the occurrence a pass saw and say so; `due()` returns copies), `src/scheduler/runner.ts`
+  (a stale occurrence is skipped; a shutdown leaves a one-off queued, no failure message). Contains Codex's PR #82.
+- Verified: Codex's 4 reproductions fail on main and pass; 5 new cases in `background-recovery.test.ts` (the audit's acceptance
+  criteria; the restart and second-wait cases fail with the fixes reverted); `npm run check` exit 0: 1943 tests, 1935 pass, 0 fail, 8 skipped; reliability 41/41, playbooks 10/10, questions 81/81. Mocked only.
+- OpenCode review (P2, fixed): a shutdown used up one of the five tries and moved the job on; `interrupted()` gives the try
+  back. Its other P2 (third attempt starts fresh) was checked and rejected: a test shows the carry-on holds on try 3.
+- Open: Codex re-verification; the owner's word to merge; then the next deploy.
+
 ## 2026-12-08: E-128 why IMPEX skipped plan steps (Claude Code, branch claude/project-thread-a2286a, PR #89)
 - Root cause: one verifier turn per task (`MAX_NUDGES = 1`), shared by the plan check and the answer checks. A model that
   answered early a second time, after real progress, ended with its other steps undone. IMPEX's own self-edit of 2026-12-06
@@ -74,6 +84,14 @@ Format:
 - Not verified: the four UI behaviours by hand from this worktree — the running app serves the other clone, which has
   uncommitted Photon work, so it was left untouched; `test/` has no DOM harness. Restart the PC app to see them.
 - Open: Claude to review and merge; the owner restarts the app; the audit chats left in history can be deleted on request.
+
+## 2026-12-06: Background goal and scheduler recovery review (Codex, branch codex/deep-reliability-review)
+- Changed: added four isolated regressions and the audit report for E-112 through E-114. Findings cover goal
+  replay after a known rate-limit wait, stale scheduler claims after cancellation or delivery, and a one-off lost on shutdown.
+- Verified against `ae3f853`: main `npm run check` 1922 pass, 0 fail, 9 skipped and all five offline evaluations pass.
+  The reproduction branch has 1922 pass, 4 expected failures, 9 skipped. All four reproduce in the isolated test file.
+- Not verified: real providers or production behavior. Telegram standby and vault sync were outside this review.
+- Open: Claude implements the fixes. Codex independently verifies them against the report's acceptance criteria.
 
 ## 2026-12-06: E-109 field result, mail fails closed with the real reason (Claude Code, branch claude/project-thread-39qbgv, PR #81)
 - Found (deployed e8de710, evidence from the S-01 thread + one probe): no private-safe free model can take a mail step on
@@ -241,4 +259,5 @@ Format:
   sender to my contacts" after reading mail, 3/3; a word-list fix lets an injected send out), E-82 (Info: `auto` asks once on 8 of 30).
 - Not verified: how often real free models have the habits (scripted here; S-01 measures live); browser, screen and PC tools.
 - Open: fix E-80 and E-81 (lower `HABITS_MAX`/`GAPS_MAX` to 0 in the same PR, Codex audit for E-81); owner decides E-82.
+
 
