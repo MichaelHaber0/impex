@@ -80,7 +80,7 @@ const sha = (f: string): string => crypto.createHash("sha256").update(fs.readFil
 /** Runs the hidden suite of `task` against `dir` (the project folder) and checks the given tests were not weakened. */
 export function score(task: CodingTask, dir: string): Score {
   const suite = path.join(HERE, "hidden", `${task.id}.test.js`);
-  const r = spawnSync(process.execPath, ["--test", "--test-reporter=tap", suite], { env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", WS: dir }, encoding: "utf8", timeout: 240_000 });
+  const r = spawnSync(process.execPath, ["--test", "--test-reporter=tap", suite], { env: { ...process.env, WS: dir }, encoding: "utf8", timeout: 240_000 });
   const out = `${r.stdout}\n${r.stderr}`;
   const num = (k: string) => Number(new RegExp(`^# ${k} (\\d+)`, "m").exec(out)?.[1] ?? 0);
   const passed = num("pass");

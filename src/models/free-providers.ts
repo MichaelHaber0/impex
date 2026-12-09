@@ -39,6 +39,13 @@ export interface FreeProvider {
   timeoutMs?: number;
   /** What is known of its allowance before the first reply (the ledger corrects it). */
   limits?: Limits;
+  /** The key the service itself publishes for anonymous use (AI Horde's "0000000000"); only text-only endpoints have one. */
+  anonymousKey?: string;
+  /**
+   * Further list entries to test even though `prefer` and `avoid` leave them out: models that may lack tool calls (Gemma).
+   * The probe measures whether each takes a tool call; the public broker's file records the result as `tools`.
+   */
+  probeAlso?: RegExp;
 }
 
 /**
@@ -79,6 +86,10 @@ export const PROVIDER_TERMS: Readonly<Record<ProviderId, ProviderTerms>> = {
   kilo: { verdict: "ok", dataUse: "unknown", note: "Kilo's privacy policy (29 May 2026) and terms (2 Nov 2026) do not say what the free models' hosts do with prompts, and free hosts may log them. Free models without an account: 200 requests an hour per IP", url: "https://kilo.ai/terms", checked: "2026-12-04" },
   cloudflare: { verdict: "ok", dataUse: "no-training", note: "Workers AI data usage page: \"Cloudflare does not use Customer Content processed by Workers AI to train AI models\", and standard inference keeps no inputs or outputs after the answer. Free: 10,000 Neurons a day on a free account", url: "https://developers.cloudflare.com/workers-ai/platform/data-usage/", checked: "2026-12-09" },
   zai: { verdict: "ok", dataUse: "unknown", note: "Pricing page: GLM-4.7-Flash and GLM-4.5-Flash free for input and output. What Z.ai does with prompts was not established from its own pages; treated as may-train", url: "https://docs.z.ai/guides/overview/pricing", checked: "2026-12-09" },
+  zen: { verdict: "ok", dataUse: "may-train", note: "OpenCode Zen docs: the free models (ids ending -free, and big-pickle) may use what is sent to improve the models. Open without a key but 'Free usage limit reached' (HTTP 429) came back from a datacenter address on 2026-12-09, so it is a best-effort extra", url: "https://opencode.ai/docs/zen/", checked: "2026-12-09" },
+  meganova: { verdict: "ok", dataUse: "unknown", note: "Free registration, no card: 50 requests a day per free-quota model, 60 a minute (freellmapihub.com, verified 1 Dec 2026). Its terms on prompts were not read, so unknown and treated as may-train", url: "https://meganova.ai", checked: "2026-12-09" },
+  requesty: { verdict: "ok", dataUse: "unknown", note: "Free plan, no card: models listed at $0, 200 requests a day and 20 a minute across all of them together (freellmapihub.com, verified 1 Dec 2026). What its hosts do with prompts was not read, so unknown. NVIDIA's trial-only models there are never used", url: "https://requesty.ai", checked: "2026-12-09" },
+  horde: { verdict: "ok", dataUse: "may-train", note: "AI Horde is crowd-sourced: volunteers' machines read every prompt and nothing binds them to keep it private. Anonymous key, no sign-up, queue-based, plain text only (no tool calls). Never for private data; for the public line only if the owner reviewed it", url: "https://aihorde.net/terms", checked: "2026-12-09" },
   custom: { verdict: "no", dataUse: "unknown", note: "An endpoint set in .env: IMPEX does not know its terms", url: "", checked: "" },
 };
 
@@ -104,7 +115,7 @@ export const GEMINI_PAID = /(?:^|-)pro(?:$|-)|gemini-4-(?:argon|carbon|neon)|omn
 export const GEMINI_RETIRED = /^gemini-(?:[01]\.|2\.[05]-)/i;
 
 /** Gateways that resell other hosts' free endpoints (ADR-0089): the model's own host decides its terms. */
-export const AGGREGATORS: ReadonlySet<string> = new Set(["openrouter", "kilo"]);
+export const AGGREGATORS: ReadonlySet<string> = new Set(["openrouter", "kilo", "requesty"]);
 // A gateway's routers pick the model for each request and were seen live answering from NVIDIA's trial-only endpoints
 // (E-43, 2026-12-03): openrouter/free, openrouter/auto, kilo-auto/<tier>, kilo/auto.
 const GATEWAY_ROUTER = /^(?:openrouter\/(?:free|auto)(?:$|:)|kilo-auto\/|kilo\/auto(?:$|[-:/]))/i;
@@ -162,6 +173,8 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
     // and only cost a refused call each (E-253). Each free model has its own allowance, so all of them join (count).
     avoid: new RegExp(`${NOT_CHAT.source}|${GEMINI_NOT_CHAT.source}|${GEMINI_PAID.source}|${GEMINI_RETIRED.source}|gemma-?[0-3]|nano|exp-`, "i"),
     count: 16, vision: true, requestChars: 400_000, maxOutputTokens: 16_384,
+    // Gemma models have their own, larger daily allowances; whether one takes a tool call is measured, not assumed (ADR-0175).
+    probeAlso: /^gemma-/i,
   },
   {
     id: "cerebras", name: "Cerebras", keyEnv: "CEREBRAS_API_KEY",
@@ -241,7 +254,8 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
     id: "llm7", name: "LLM7", keyless: true, keyEnv: "LLM7_API_KEY",
     baseUrl: "https://api.llm7.io/v1",
     keyUrl: "nothing to do (a free token from token.llm7.io raises its limits)", free: "no key: a gateway whose open tier serves a few fast models",
-    fallbackModel: "glm-5.3-flash",
+    // glm-5.3-flash needs a token (HTTP 401 "Missing API key" without one, 2026-12-09); gpt-oss:20b is in the keyless turbo tier.
+    fallbackModel: "gpt-oss:20b",
     prefer: [/codestral/i, /deepseek/i, /glm/i, /qwen/i, /gpt-oss/i, /mistral/i],
     avoid: NOT_CHAT,
     // Without a key only the "turbo" tier answers.
@@ -304,7 +318,69 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
     count: 3, vision: false, requestChars: 100_000, maxOutputTokens: 8_192, timeoutMs: 60_000,
     limits: { rpm: 10 },
   },
+  // Added 2026-12-09 (ADR-0175). OpenCode Zen lists its free models without a key (ids ending -free, and big-pickle); a
+  // datacenter address was refused with "Free usage limit reached" the same day, so it is last in the order.
+  {
+    id: "zen", name: "OpenCode Zen", keyless: true,
+    baseUrl: "https://opencode.ai/zen/v1",
+    keyUrl: "nothing to do: open to everyone", free: "no key: about a dozen free models (big-pickle and the -free ones), one allowance per address; they may use prompts to improve the models",
+    fallbackModel: "big-pickle",
+    prefer: [/^deepseek-.*-free$/i, /^mimo-.*-free$/i, /^big-pickle$/i, /-free$/i],
+    // NVIDIA's free models are for trial use only (ADR-0089) and it does not say which host serves these: left out, like the gateways' nvidia/ ids.
+    avoid: new RegExp(`${NOT_CHAT.source}|nemotron`, "i"),
+    usable: (m) => typeof m.id === "string" && (/-free$/i.test(m.id) || m.id === "big-pickle"),
+    count: 6, vision: false, requestChars: 100_000, maxOutputTokens: 8_192, timeoutMs: 60_000,
+    limits: { rpm: 6 },
+  },
+  // MegaNova: free registration gives 50 requests a day on each model its list tags "free", 60 a minute.
+  {
+    id: "meganova", name: "MegaNova", keyEnv: "MEGANOVA_API_KEY",
+    baseUrl: "https://api.meganova.ai/v1",
+    keyUrl: "meganova.ai (free registration, no card)", free: "free tier: 50 requests a day on each model tagged free (about ten, several are role-play tunes); separate allowance per model",
+    fallbackModel: "mistralai/Mistral-Small-3.2-24B-Instruct-2506",
+    prefer: [/Mistral-Small/i, /GLM-4\.7-Flash/i, /manta-pro/i, /manta-flash/i, /manta-mini/i],
+    // Role-play fine-tunes, embedding and re-ranking models are free there too but no use to IMPEX.
+    avoid: new RegExp(`${NOT_CHAT.source}|stheno|euryale|sapphira|nevoria|violet|lotus|roleplay`, "i"),
+    usable: (m) => Array.isArray(m.tags) && m.tags.includes("free"),
+    count: 6, vision: false, requestChars: 100_000, maxOutputTokens: 8_192, timeoutMs: 60_000,
+    limits: { rpm: 30 },
+  },
+  // Requesty: models it lists at a price of zero, 200 requests a day for the whole organization.
+  {
+    id: "requesty", name: "Requesty", keyEnv: "REQUESTY_API_KEY",
+    baseUrl: "https://router.requesty.ai/v1",
+    keyUrl: "requesty.ai (free plan, no card)", free: "free plan: the models listed at $0, 200 requests a day and 20 a minute for all of them together",
+    fallbackModel: "google/gemma-4-31b-it",
+    prefer: [/gemma-4/i, /./],
+    avoid: new RegExp(`${NOT_CHAT.source}|${GATEWAY_BLOCKED}`, "i"),
+    usable: (m) => m.input_price === 0 && m.output_price === 0 && m.api !== "embedding" && typeof m.id === "string" && eligibleModel("requesty", m.id),
+    count: 4, vision: false, requestChars: 100_000, maxOutputTokens: 8_192, timeoutMs: 60_000,
+    limits: { rpm: 15 },
+  },
 ];
+
+/**
+ * Endpoints that cannot take a tool call, so the owner's agent never uses them (it always sends tools). Only the public
+ * line's tool-free fallback (the broker) and the probe use them: when every model that takes tools has used up its
+ * allowance, a plain chat answer is better than none (ADR-0175).
+ */
+export const TEXT_ONLY_PROVIDERS: readonly FreeProvider[] = [
+  {
+    // AI Horde's OpenAI-compatible front. Volunteers run the models, so the list changes by the hour and a reply can queue.
+    id: "horde", name: "AI Horde", keyless: true, anonymousKey: "0000000000",
+    baseUrl: "https://oai.aihorde.net/v1",
+    keyUrl: "nothing to do: the anonymous key 0000000000 is public", free: "no key: volunteers' open models, plain text only, queued (a few seconds to a minute); volunteers can read prompts",
+    fallbackModel: "koboldcpp/gemma-4-E4B-it",
+    prefer: [/gemma-4/i, /mistral|llama|qwen/i],
+    avoid: new RegExp(`${NOT_CHAT.source}|heretic|uncensored|abliterat|erotic|nsfw|roleplay|stheno|euryale|cydonia|skyfall|nevoria|lumimaid|magnum|fimbul|story|270m|-1B|0\\.\\dB|thinking`, "i"),
+    usable: (m) => Number(m.context_length) >= 4_096,
+    count: 8, vision: false, requestChars: 16_000, maxOutputTokens: 512, timeoutMs: 90_000,
+    limits: { rpm: 20 },
+  },
+];
+
+/** Every provider the broker and the probe know: the ones the owner's agent uses, and the text-only ones. */
+export const BROKER_PROVIDERS: readonly FreeProvider[] = [...FREE_PROVIDERS, ...TEXT_ONLY_PROVIDERS];
 
 /** Z.ai's only free models: the plain Flash ones (pricing page, read 2026-12-09). */
 export const ZAI_FREE = /^glm-[\d.]+v?-flash$/i;

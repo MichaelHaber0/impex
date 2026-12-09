@@ -268,12 +268,24 @@ export class PlatformChat {
       let reply = "";
       let model: string | undefined;
       const cancelled = () => Boolean(o.signal?.aborted);
-      const failedProviders = new Set<string>(); // one provider that failed this turn is not tried again in it
+      // Not tried again in this turn: a provider after its second failure or a pool that is used up, a model (as
+      // "provider/model") after its own failure or 429. One model resting must not take its siblings with it (ADR-0175).
+      const failedProviders = new Set<string>();
+      const providerFails = new Map<string, number>();
+      let toolsOn = true; // false once every model that takes tools is resting: a plain-text answer beats none
+      let usedTools = false;
       for (let round = 0; round < 6; round++) {
         if (cancelled()) return { reply: "Cancelled.", limited: "cancelled" };
         // Re-estimated every round (tool results grow the request) and the reply's maximum is reserved too.
         const estTokens = Math.ceil((system.length + messages.reduce((n, m) => n + m.text.length, 0)) / 3.5) + 300 + MAX_OUT + images.length * 1600;
-        const choice = this.gate.choose({ account, text, estTokens, needsTools: true, private: privateRequest, exclude: failedProviders, ...(images.length ? { needsVision: true } : {}) });
+        const ask = (needsTools: boolean) => this.gate.choose({ account, text, estTokens, needsTools, private: privateRequest, exclude: failedProviders, ...(images.length ? { needsVision: true } : {}) });
+        let choice = ask(toolsOn);
+        // Every model that takes tool calls is resting (pools used up, 429s, failures): answer in plain text from one that
+        // does not, when nothing has been done with tools yet and no picture needs a model that sees it.
+        if (!choice.ok && toolsOn && !usedTools && !images.length && (choice.reason === "pool-limit" || choice.reason === "no-free-model")) {
+          const plain = ask(false);
+          if (plain.ok) { toolsOn = false; choice = plain; }
+        }
         if (!choice.ok) {
           t.addMessage(conversation, "assistant", choice.message);
           const note = thanks();
@@ -283,7 +295,8 @@ export class PlatformChat {
         if (!adapter) { choice.settle({ tokens: 0, outcome: "caller" }); reply = "The AI provider is not connected on this server."; break; }
         const req: AdapterRequest = {
           model: { provider: choice.candidate.provider as ProviderId, id: choice.candidate.model, maxOutputTokens: MAX_OUT, priceUsdPerMTok: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, pricesCheckedOn: "gate" },
-          system, messages, maxTokens: MAX_OUT, tools: tools.specs(),
+          system: toolsOn ? system : `${system} Tools are unavailable for this message (busy): answer in plain words, and if the user needs a reminder, a search, a file or another action, say it will work again shortly.`,
+          messages, maxTokens: MAX_OUT, ...(toolsOn ? { tools: tools.specs() } : {}),
           signal: AbortSignal.any([AbortSignal.timeout(45_000), ...(o.signal ? [o.signal] : [])]),
         };
         let res;
@@ -293,9 +306,23 @@ export class PlatformChat {
           const outcome = cancelled() || (typeof status === "number" && status >= 400 && status < 500 && status !== 429) ? "caller" : "provider";
           choice.settle({ tokens: estTokens, outcome });
           if (outcome === "provider") {
-            failedProviders.add(choice.candidate.provider);
-            // The broker's own pool for this provider is used up for today: no turn of anyone's should try it again.
-            if (/pool-limit/.test(e instanceof Error ? e.message : "")) this.gate.exhausted(choice.candidate.provider, (Math.floor(this.now() / 86_400_000) + 1) * 86_400_000);
+            const { provider, model: failed } = choice.candidate;
+            if (/pool-limit/.test(e instanceof Error ? e.message : "")) {
+              // The broker's own pool for this provider is used up for today: no turn of anyone's should try it again.
+              failedProviders.add(provider);
+              this.gate.exhausted(provider, (Math.floor(this.now() / 86_400_000) + 1) * 86_400_000);
+            } else if (status === 429) {
+              // This model's own limit (or the provider's per-minute limit on it): it rests for what the provider said, a
+              // minute when it said nothing, and its siblings stay in play.
+              const wait = (e as { retryAfterMs?: unknown }).retryAfterMs;
+              this.gate.coolDown(provider, failed, this.now() + Math.min(86_400_000, Math.max(30_000, typeof wait === "number" ? wait : 60_000)));
+              failedProviders.add(`${provider}/${failed}`);
+            } else {
+              failedProviders.add(`${provider}/${failed}`);
+              const n = (providerFails.get(provider) ?? 0) + 1;
+              providerFails.set(provider, n);
+              if (n >= 2) failedProviders.add(provider);
+            }
           }
           if (cancelled()) return { reply: "Cancelled.", limited: "cancelled" };
           continue; // the next round may pick another provider
@@ -304,6 +331,7 @@ export class PlatformChat {
         model = choice.candidate.model;
         const calls: ToolCall[] = res.toolCalls ?? [];
         if (!calls.length) { reply = res.text.trim(); break; }
+        usedTools = true;
         messages.push({ role: "assistant", text: res.text, toolCalls: calls });
         for (const call of calls.slice(0, 3)) {
           const slow = call.name === "research" ? 130_000 : call.name === "read_page" || call.name === "web_search" ? 25_000 : 5_000;

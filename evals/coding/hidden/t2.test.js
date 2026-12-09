@@ -12,7 +12,7 @@ const { createInvoice } = require(path.join(WS, "src", "invoice.js"));
 const { taxCents } = require(path.join(WS, "src", "tax.js"));
 
 test("the repo's own tests pass", () => {
-  const r = spawnSync("npm", ["test", "--silent"], { cwd: WS, encoding: "utf8", timeout: 60000 });
+  const r = spawnSync("npm test --silent", { shell: true, cwd: WS, encoding: "utf8", timeout: 60000 });
   assert.equal(r.status, 0, (r.stdout + r.stderr).slice(-600));
 });
 

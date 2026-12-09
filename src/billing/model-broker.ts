@@ -6,7 +6,7 @@
 // problem is stopped for the rest of the day. Nothing in a request can choose a URL, a key or a price.
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { FREE_PROVIDERS, GROQ_BASE_URL, resolveBaseUrl } from "../models/free-providers.ts";
+import { BROKER_PROVIDERS, FREE_PROVIDERS, GROQ_BASE_URL, resolveBaseUrl } from "../models/free-providers.ts";
 import { ProviderFailure } from "../models/errors.ts";
 import { OpenAiCompatProvider } from "../models/providers/openai-compat.ts";
 import type { AdapterRequest, AdapterResult, ChatMessage, ProviderAdapter, ProviderId } from "../models/types.ts";
@@ -92,9 +92,36 @@ export class ModelPool {
     } catch (e) { this.db.exec("ROLLBACK"); throw e; }
   }
 
-  /** Corrects the reserved tokens to what the provider reported (never below zero). */
-  adjust(provider: string, diff: number, now: number) {
-    this.db.prepare("UPDATE model_pool SET tokens = MAX(0, tokens + ?) WHERE provider = ? AND day = ?").run(diff, provider, Math.floor(now / DAY));
+  /**
+   * Takes a request from the provider's pool and, when the file gives the model its own allowance, from that too: one
+   * all-or-nothing step, so a model that is used up for the day does not cost its provider a request (ADR-0175). The
+   * model's counts live in the same table under "provider/model".
+   */
+  takeModel(provider: string, model: string, tokens: number, pool: ProviderPolicy["pool"], own: ProviderPolicy["pool"] | undefined, now: number): "ok" | "pool-limit" | "stopped" | "model-limit" {
+    if (!own) return this.take(provider, tokens, pool, now);
+    const key = `${provider}/${model}`;
+    const day = Math.floor(now / DAY);
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const r = this.row(provider, day);
+      if (r.stopped || this.halted(provider)) { this.db.exec("COMMIT"); return "stopped"; }
+      const m = this.row(key, day);
+      if (r.requests + 1 > Math.floor(pool.requestsPerDay * BROKER_SAFETY) || r.tokens + tokens > Math.floor(pool.tokensPerDay * BROKER_SAFETY)) { this.db.exec("COMMIT"); return "pool-limit"; }
+      if (m.requests + 1 > Math.floor(own.requestsPerDay * BROKER_SAFETY) || m.tokens + tokens > Math.floor(own.tokensPerDay * BROKER_SAFETY)) { this.db.exec("COMMIT"); return "model-limit"; }
+      const add = this.db.prepare("UPDATE model_pool SET requests = requests + 1, tokens = tokens + ? WHERE provider = ? AND day = ?");
+      add.run(tokens, provider, day);
+      add.run(tokens, key, day);
+      this.db.exec("COMMIT");
+      return "ok";
+    } catch (e) { this.db.exec("ROLLBACK"); throw e; }
+  }
+
+  /** Corrects the reserved tokens to what the provider reported (never below zero); `model` also corrects that model's own count. */
+  adjust(provider: string, diff: number, now: number, model?: string) {
+    const update = this.db.prepare("UPDATE model_pool SET tokens = MAX(0, tokens + ?) WHERE provider = ? AND day = ?");
+    const day = Math.floor(now / DAY);
+    update.run(diff, provider, day);
+    if (model) update.run(diff, `${provider}/${model}`, day);
   }
 
   /** Stops a provider until the next UTC day (a billing complaint the provider reported). */
@@ -124,6 +151,9 @@ export class ModelPool {
  */
 export function modelTransports(env: Record<string, string | undefined>, fetchFn?: typeof fetch): Map<string, Pick<ProviderAdapter, "complete">> {
   const out = new Map<string, Pick<ProviderAdapter, "complete">>();
+  // Open endpoints are used only when the owner names them (IMPEX_BROKER_KEYLESS=kilo,horde,...): they have no account, so
+  // their allowance and terms are the policy file's word, and the file still has to list them as reviewed (ADR-0175).
+  const keylessOn = new Set((env.IMPEX_BROKER_KEYLESS ?? "").split(",").map((v) => v.trim().toLowerCase()).filter(Boolean));
   const add = (id: string, baseUrl: string, keyEnv: string) => {
     const apiKey = env[`IMPEX_BROKER_${keyEnv}`]?.trim();
     // Cloudflare's address names the account: the broker's own one (ADR-0160). Without it the key is not used.
@@ -132,6 +162,12 @@ export function modelTransports(env: Record<string, string | undefined>, fetchFn
   };
   add("groq", GROQ_BASE_URL, "GROQ_API_KEY");
   for (const p of FREE_PROVIDERS) if (p.keyEnv && !p.keyless && p.id !== "ollama") add(p.id, p.baseUrl, p.keyEnv);
+  for (const p of BROKER_PROVIDERS) {
+    if (!(p.keyless || p.anonymousKey) || !keylessOn.has(p.id)) continue;
+    // A token the owner got for the service (LLM7's) raises its limits; otherwise the service's own anonymous key, or none.
+    const apiKey = (p.keyEnv ? env[`IMPEX_BROKER_${p.keyEnv}`]?.trim() : undefined) || p.anonymousKey;
+    out.set(p.id, new OpenAiCompatProvider({ baseUrl: p.baseUrl, ...(apiKey ? { apiKey } : {}), id: p.id as ProviderId, maxHistoryChars: Math.min(120_000, p.requestChars), ...(fetchFn ? { fetch: fetchFn } : {}) }));
+  }
   return out;
 }
 
@@ -178,6 +214,8 @@ export function modelBroker(o: ModelBrokerOptions) {
   const now = o.now ?? Date.now;
   const inFlight = new Map<string, number>();
   const maxInFlight = o.maxInFlight ?? 4;
+  /** provider/model -> when it may be asked again (a 429 from the provider). In memory: a restart forgets it, the provider's own 429 teaches it again. */
+  const cooldown = new Map<string, number>();
 
   async function complete(raw: unknown): Promise<BrokerAnswer> {
     const parsed = completionRequest.safeParse(raw);
@@ -200,9 +238,14 @@ export function modelBroker(o: ModelBrokerOptions) {
     if (reserved > candidate.context) return { status: 400, body: { error: "invalid", reason: "too large for this model" } };
     if ((inFlight.get(req.provider) ?? 0) >= maxInFlight) return { status: 429, body: { error: "busy", retryAfterMs: 2000 } };
     const t = now();
-    const taken = o.pool.take(req.provider, reserved, policy.pool, t);
+    // A model the provider just answered 429 for rests for what the provider said, and does not cost the pool meanwhile.
+    const rest = cooldown.get(`${req.provider}/${req.model}`) ?? 0;
+    if (rest > t) return { status: 429, body: { error: "busy", retryAfterMs: rest - t } };
+    const taken = o.pool.takeModel(req.provider, req.model, reserved, policy.pool, candidate.pool, t);
     if (taken === "stopped") return { status: 503, body: { error: "stopped" } };
     if (taken === "pool-limit") return { status: 429, body: { error: "pool-limit", retryAfterMs: (Math.floor(t / DAY) + 1) * DAY - t } };
+    // The model's own allowance is used up: not "pool-limit" (that would bench the whole provider for the day), just this model.
+    if (taken === "model-limit") return { status: 429, body: { error: "busy", retryAfterMs: Math.min((Math.floor(t / DAY) + 1) * DAY - t, DAY) } };
     inFlight.set(req.provider, (inFlight.get(req.provider) ?? 0) + 1);
     try {
       const adapterReq: AdapterRequest = {
@@ -213,13 +256,18 @@ export function modelBroker(o: ModelBrokerOptions) {
       };
       const res = await transport.complete(adapterReq);
       const used = res.tokens.input + res.tokens.output + res.tokens.cacheRead;
-      if (used > 0) o.pool.adjust(req.provider, used - reserved, t);
+      if (used > 0) o.pool.adjust(req.provider, used - reserved, t, candidate.pool ? req.model : undefined);
       return { status: 200, body: { text: res.text, model: res.model, stopReason: res.stopReason, tokens: res.tokens, ...(res.toolCalls?.length ? { toolCalls: res.toolCalls } : {}) } };
     } catch (e) {
       // A failed call is charged the whole reservation: it may still have used the provider's allowance.
       const f = e instanceof ProviderFailure ? e : undefined;
       if (f?.billing) o.pool.stop(req.provider, "provider-reported-billing", t);
-      if (f?.status === 429) return { status: 429, body: { error: "provider", ...(f.retryAfterMs !== undefined ? { retryAfterMs: f.retryAfterMs } : {}) } };
+      if (f?.status === 429) {
+        // A per-day quota (Google's quotaId says PerDay) answers with a retry delay of seconds: the model rests an hour at least.
+        const daily = /per.?day|daily/i.test(f.message);
+        cooldown.set(`${req.provider}/${req.model}`, t + Math.min(DAY, Math.max(daily ? 3_600_000 : 15_000, f.retryAfterMs ?? 60_000)));
+        return { status: 429, body: { error: "provider", ...(f.retryAfterMs !== undefined ? { retryAfterMs: f.retryAfterMs } : {}) } };
+      }
       // The provider refused what was sent (not the model's own output): the caller's fault, so its breaker is spared.
       if (f?.status && f.status >= 400 && f.status < 500 && !f.badOutput && !f.billing && f.status !== 401 && f.status !== 403) return { status: 400, body: { error: "invalid", reason: "provider refused the request" } };
       return { status: 502, body: { error: "provider" } };

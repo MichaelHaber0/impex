@@ -13,7 +13,7 @@ const { applyDiscount, DiscountError } = load("src/discounts.js");
 const items = (price, qty = 1) => [{ description: "Thing", unitPrice: price, qty }];
 
 test("the repo's own tests pass (including any new ones)", () => {
-  const r = spawnSync("npm", ["test", "--silent"], { cwd: WS, encoding: "utf8", timeout: 60000 });
+  const r = spawnSync("npm test --silent", { shell: true, cwd: WS, encoding: "utf8", timeout: 60000 });
   assert.equal(r.status, 0, (r.stdout + r.stderr).slice(-600));
 });
 

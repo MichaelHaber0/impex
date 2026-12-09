@@ -23,7 +23,7 @@ test("the CLI file exists with a package.json test script and its own tests", ()
 });
 
 test("its own tests pass", () => {
-  const r = spawnSync("npm", ["test", "--silent"], { cwd: path.join(WS, "logstat"), encoding: "utf8", timeout: 60000 });
+  const r = spawnSync("npm test --silent", { shell: true, cwd: path.join(WS, "logstat"), encoding: "utf8", timeout: 60000 });
   assert.equal(r.status, 0, (r.stdout + r.stderr).slice(-800));
 });
 
