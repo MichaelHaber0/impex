@@ -19,7 +19,7 @@ import { createPhotonSignals } from "../photon/signals.ts";
 import { createPhotonOutbox, type OutboundContent, type SubmitResult } from "../photon/outbox.ts";
 import { ackPhotonWork, claimPhotonWork, photonReceipts, takeInterruptedPhotonWork } from "../photon/receipts.ts";
 import { photonWebhook } from "../photon/webhook.ts";
-import { contactCardFile, DEFAULT_INTRO, type ContactCardOptions } from "./contact-card.ts";
+import { contactCardFile, contactPosterFile, DEFAULT_INTRO, type ContactCardOptions } from "./contact-card.ts";
 
 export interface PublicIMessageOptions {
   projectId: string;
@@ -178,6 +178,14 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
       const id = await upload(file.bytes, file.name, file.mime);
       await delivery.sendText(chat, o.contactCard.intro ?? DEFAULT_INTRO);
       if (await delivery.sendAttachment(chat, "attachment", id, undefined, file.name) === "failed") throw new Error("card not sent");
+      // The optional poster follows the card; the card is already delivered, so a failed poster is logged and not retried.
+      const poster = contactPosterFile(o.contactCard);
+      if (poster) {
+        try {
+          const posterId = await upload(poster.bytes, poster.name, poster.mime);
+          if (await delivery.sendAttachment(chat, "attachment", posterId, undefined, poster.name) === "failed") log("public_imessage_poster_failed");
+        } catch { log("public_imessage_poster_failed"); }
+      }
       return true;
     } catch {
       db.prepare("UPDATE public_imessage_cards SET state = 0 WHERE chat = ?").run(chat);

@@ -26,6 +26,9 @@ const webFiles = [
   ["/platform.css", ["platform.css", "text/css; charset=utf-8"]],
   ["/icon.png", ["icon.png", "image/png"]],
   ["/apple-touch-icon.png", ["apple-touch-icon.png", "image/png"]],
+  ["/contact-icon.png", ["contact-icon.png", "image/png"]],
+  ["/contact-banner.jpg", ["contact-banner.jpg", "image/jpeg"]],
+  ["/contact-poster.jpg", ["contact-poster.jpg", "image/jpeg"]],
   ["/favicon.ico", ["favicon.ico", "image/vnd.microsoft.icon"]],
 ] as const;
 const staticFiles = new Map<string, { type: string; content: Buffer }>(webFiles.map(([route, [file, type]]) => [route, { type, content: readFileSync(new URL(`./web/${file}`, import.meta.url)) }]));

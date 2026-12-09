@@ -13,8 +13,12 @@ export interface ContactCardOptions {
   url?: string;
   /** A one-line note shown on the card. */
   note?: string;
-  /** The logo: PNG bytes (square, under 100 KB keeps the card small). Without it the card has no picture. */
+  /** The logo: PNG bytes (square, transparent, 256 px and under 100 KB keeps the card small). Without it the card has no picture. */
   photo?: Buffer;
+  /** Optional poster/banner: JPEG bytes, sent as a second attachment after the card. A vCard cannot carry a Contact Poster
+   *  (iOS shows a poster only from the person's own Name and Photo Sharing), so this is a picture the user may choose
+   *  as the contact's photo or poster by hand. Off unless set. */
+  poster?: Buffer;
   /** The sentence sent with the card. Plain text, no links needed. */
   intro?: string;
 }
@@ -23,7 +27,9 @@ export interface ContactCardFile { name: string; mime: string; bytes: Buffer }
 
 const PHONE = /^\+[1-9]\d{6,14}$/;
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const JPEG = Buffer.from([0xff, 0xd8, 0xff]);
 const PHOTO_MAX = 150 * 1024;
+const POSTER_MAX = 400 * 1024;
 export const DEFAULT_INTRO = "Tap the card below, then Add to Contacts, so IMPEX is saved in your phone.";
 
 /** A text value for a vCard line: no control characters, and `\`, `;`, `,` and line breaks escaped as RFC 2426 says. */
@@ -72,9 +78,22 @@ export function contactCardFile(phone: string, options: ContactCardOptions = {})
   return { name: "IMPEX.vcf", mime: "text/vcard", bytes: Buffer.from(buildVCard(phone, options), "utf8") };
 }
 
-/** IMPEX's own card settings: the site's own app icon as the picture (read once from the web folder next to this file). */
-export function defaultContactCard(options: Pick<ContactCardOptions, "url" | "note" | "intro"> = {}): ContactCardOptions {
-  let photo: Buffer | undefined;
-  try { photo = readFileSync(new URL("./web/apple-touch-icon.png", import.meta.url)); } catch { /* the card still works without a picture */ }
-  return { name: "IMPEX", org: "IMPEX", note: "Your AI assistant in iMessage.", ...(photo ? { photo } : {}), ...options };
+/** The poster as a file to attach, or undefined when none is set or it is not a JPEG of a sensible size. */
+export function contactPosterFile(options: ContactCardOptions): ContactCardFile | undefined {
+  const poster = options.poster;
+  if (!poster || poster.length > POSTER_MAX || !poster.subarray(0, 3).equals(JPEG)) return undefined;
+  return { name: "IMPEX-poster.jpg", mime: "image/jpeg", bytes: poster };
+}
+
+function webFile(name: string): Buffer | undefined {
+  try { return readFileSync(new URL(`./web/${name}`, import.meta.url)); } catch { return undefined; }
+}
+
+/** IMPEX's own card settings: the transparent 256 px mascot as the picture (read once from the web folder next to this
+ *  file; the older opaque app icon if that file is missing). `poster: true` also attaches the portrait poster after the card. */
+export function defaultContactCard(options: Pick<ContactCardOptions, "url" | "note" | "intro"> & { poster?: boolean } = {}): ContactCardOptions {
+  const { poster: withPoster, ...rest } = options;
+  const photo = webFile("contact-photo.png") ?? webFile("apple-touch-icon.png");
+  const poster = withPoster ? webFile("contact-poster.jpg") : undefined;
+  return { name: "IMPEX", org: "IMPEX", note: "Your AI assistant in iMessage.", ...(photo ? { photo } : {}), ...(poster ? { poster } : {}), ...rest };
 }

@@ -277,6 +277,21 @@ test("with a contact card set, the first answer is followed by one sentence and 
   assert.equal(sent.filter((s) => s.content.type === "attachment").length, 1);
 });
 
+test("a contact card with a poster sends the card first, then the poster picture, once", async (t) => {
+  const poster = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(100, 1)]);
+  const { ingest, settle, sent, uploaded } = setup(t, async () => ({ reply: "Hi" }), undefined, { contactCard: { ...card, poster } });
+  ingest("+12025550111", { type: "text", text: "hi" });
+  await settle();
+  assert.deepEqual(sent.map((s) => s.content.type), ["text", "text", "attachment", "attachment"]);
+  assert.equal(uploaded.length, 2);
+  assert.match(uploaded[0]!.text, /IMPEX\.vcf/);
+  assert.match(uploaded[1]!.text, /IMPEX-poster\.jpg/);
+  assert.match(uploaded[1]!.text, /image\/jpeg/);
+  ingest("+12025550111", { type: "text", text: "again" });
+  await settle();
+  assert.equal(uploaded.length, 2, "no second card or poster");
+});
+
 test("without a contact card option nothing is sent beyond the answer", async (t) => {
   const { ingest, settle, sent, uploaded } = setup(t, async () => ({ reply: "ok" }));
   ingest("+12025550111", { type: "text", text: "hi" });
