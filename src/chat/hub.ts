@@ -72,6 +72,7 @@ const HELP = [
   "ultracode <job>  a team of sub-agents investigates in parallel, findings are checked, then I build it",
   "deepcode <job>  one long run on the best coding models until it is built, tested and bug-checked",
   "/stop  stop what I'm doing now",
+  "/approvals  questions waiting for your yes or no; /approve 1, /deny 1",
   "/restart  restart IMPEX",
   "/help  this list",
 ].join("\n");
@@ -517,6 +518,25 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
         const again = state.paused;
         state.paused = [];
         enqueue(chat, { text: `Continue the request that was paused, from where it stopped: ${again.map((a) => `"${a}"`).join("; ")}`, ...(messageId !== undefined ? { messageId } : {}) });
+        return;
+      }
+      // Questions background work put on the approval desk (scheduled tasks, goals) are answered here, by a command
+      // only Michael can type: a model never answers an approval (an injected page could say "approve it").
+      const desk = /^\/(approvals|approve|deny)(?:\s+(\S+))?\s*$/i.exec(word);
+      if (desk && !attachments) {
+        const pending = app.approvals.list();
+        const verb = desk[1]!.toLowerCase();
+        if (verb === "approvals") {
+          void send(chat, pending.length
+            ? `Waiting for your answer:\n${pending.map((p, i) => `${i + 1}. ${p.tool}${p.context ? ` (${p.context})` : ""}: ${p.reason}`).join("\n")}\nReply /approve 1 or /deny 1 (or "all").`
+            : "Nothing is waiting for you.");
+          return;
+        }
+        const pick = desk[2]?.toLowerCase();
+        const chosen = pick === "all" || (!pick && pending.length === 1) ? pending : pending.filter((_, i) => String(i + 1) === pick || _.id === pick);
+        if (!chosen.length) { void send(chat, pending.length ? "Which one? Send /approvals for the list, then /approve 1." : "Nothing is waiting for you."); return; }
+        const done = chosen.filter((p) => app.approvals.answer(p.id, verb === "approve")).length;
+        void send(chat, `${verb === "approve" ? "Approved" : "Declined"} ${done} of ${chosen.length}.`);
         return;
       }
       if (text.trim().toLowerCase() === "/stop") {

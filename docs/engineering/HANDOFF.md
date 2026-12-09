@@ -17,6 +17,12 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-09: IMPEX contact card sent into the chat (Claude Code, branch claude/project-thread-4fyhxf)
+- Changed: `src/public/contact-card.ts` (new: vCard 3.0 builder, `defaultContactCard()` with the site's 180px icon), `src/public/imessage-os.ts` (option `contactCard`; one sentence + `IMPEX.vcf` after the first answer of each chat, claimed once, 3 tries; `introduce(sender, account)` for the pilot's activation step; `forget` clears it), tests `public-contact-card.test.ts` (5) + 5 in `public-imessage-os.test.ts`.
+- Verified: mocked only (stub Photon fetch). The card carries the line's number (a shared line's number differs per assignment), never the person's own.
+- Not verified: how iOS shows the attachment and that "Add to Contacts" saves name, number and logo; only the owner's phone shows it. iOS never lets a sender write a contact, so it is one tap in the chat, not zero.
+- Open: the off-git pilot passes `contactCard: defaultContactCard({ url })` to `createPublicIMessage` and calls `pub.introduce(...)` when the start phrase activates a seat (steps in `docs/public-impex.md`); the deploy thread deploys.
+
 ## 2026-12-09: iMessage wishlist gaps: inline replies in, status/pause/change-plan, public egress check (Claude Code, branch claude/project-thread-1nx1d7)
 - Changed: `photon_outbox.preview` + `previewOf` (a reply to IMPEX's message is understood), `aggregate.ts replyContextLine`, `channel.ts`, `public/imessage-os.ts`;
   `chat/hub.ts` status / pause / continue / change-the-plan words (only while a task runs); `public/egress-check.ts`, `deploy/impex-public.service` (E-236).
@@ -381,3 +387,30 @@ Format:
   each with a test. What it found that stays open is E-91.
 - Not verified: live models; only `email_send` recipients are bound (other sending tools are refused for an addressed request).
 - Open: Codex review on the PR; merge after #65; E-91.
+
+## 2026-12-09 (night): everything from iMessage (Claude Code, branch claude/project-thread-1nx1d7)
+- Changed: `src/manage.ts` (new; `doManage` moved out of `server.ts`), `src/tools/builtin/dashboard.ts` (new group `dashboard`,
+  14 tools), `src/chat/hub.ts` (/approvals, /approve, /deny), `src/app.ts` (registers the group, describes `business`),
+  `src/brain/intent.ts` (dashboard words), `src/photon/parity.ts` + `test/unit/imessage-parity.test.ts` (route and tool
+  parity guard), ADR-0145 addendum. Verified: parity test and `npm run check` (see PR). Mocked only.
+- Not verified: any of it from a real phone. Owner test: "show my settings", "switch on the evening recap", "what is
+  waiting for me" then /approve 1.
+
+## 2026-12-09 (night): public turns that fail (Claude Code, branch claude/project-thread-1nx1d7)
+- Found live by the deploy thread: when the broker answered pool-limit, one public turn retried Gemini about 9 times instead of
+  moving to Groq, and failed turns used up the user's own daily allowance (a fresh account hit user-limit after 3 failed turns).
+- Changed: `src/public/conversation.ts` (a provider that failed this turn is excluded for the rest of it; a broker pool-limit
+  marks the provider used up until 00:00 UTC), `src/public/model-gate.ts` (`exclude`, `exhausted()`, and a provider-side
+  failure refunds the user's request and token allowance while the provider pool stays charged), `test/unit/public-turn-failures.test.ts`
+  (3 of 4 fail on the old code). The pool is not raised; $0 unchanged. Mocked only.
+
+## 2026-12-09 (night): contact card icon and banner (Claude Code, branch claude/project-thread-35ntsy)
+- Why: the card's picture was the opaque dark 180 px app icon (mascot about 70% of the frame); the owner wanted a transparent,
+  bigger icon and a contact background/banner.
+- Changed: `scripts/make-contact-art.sh` (ImageMagick, rebuilds the art), `src/public/web/contact-{icon,photo}.png`,
+  `contact-{poster,banner}.jpg` (about 310 KB together), `src/public/contact-card.ts` (default photo is `contact-photo.png`; `poster`
+  option, `contactPosterFile`), `src/public/imessage-os.ts` (optional poster after the card), `src/public/server.ts` (3 routes),
+  tests in `public-contact-card.test.ts` and `public-imessage-os.test.ts`, `docs/public-impex.md`.
+- Verified: typecheck, the two test files (28 pass, Node 22), PNG header checks (RGBA, 512/256 px). Mocked only.
+- Not verified: how iOS draws a transparent contact photo or shows the card; the site button is off git and still uses `/icon.png`.
+

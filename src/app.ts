@@ -15,6 +15,7 @@ import { createLedger, type Ledger, type Limits } from "./models/limits.ts";
 import { classifyError } from "./models/errors.ts";
 import { BUDGETS, emptyState, runScout, scoutChoice, summarize, type ProbeCall, type ScoutReport, type ScoutSource, type ScoutState } from "./models/scout.ts";
 import { storeKey } from "./config/keys.ts";
+import { DASHBOARD_DESCRIPTION, DASHBOARD_GRANTED, DASHBOARD_GROUP, dashboardTools } from "./tools/builtin/dashboard.ts";
 import { MODELS_DESCRIPTION, MODELS_GRANTED, MODELS_GROUP, modelTools } from "./models/tools.ts";
 import { createRegistry } from "./models/registry.ts";
 import { OPEN_MODELS } from "./models/open-models.ts";
@@ -105,7 +106,7 @@ import { applyMuteMessage, createMuteStore, muteNote, muteTools, termMatches, ty
 import { ruleTools, RULES_DESCRIPTION, RULES_GROUP } from "./directives/tools.ts";
 import { unreadClauses } from "./business-os/constitution.ts";
 import { createBusinessOs, unsafeReason, type BusinessContext, type BusinessOs } from "./business-os/index.ts";
-import { businessTools } from "./business-os/tools.ts";
+import { BUSINESS_GROUP, businessTools } from "./business-os/tools.ts";
 import { connectProviders } from "./business-os/connect.ts";
 import type { Providers as BusinessProviders } from "./business-os/runtime.ts";
 import { currentTaskOrigin } from "./brain/initiative.ts";
@@ -880,7 +881,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const grants: ReadonlySet<string> = new Set<string>(
     [
       "create_artifact", "workspace_deliver",
-      ...MEMORY_TOOL_NAMES, ...SCHEDULE_GRANTED, ...GOALS_GRANTED, ...CONNECTIONS_GRANTED, ...MODELS_GRANTED, NOTIFY_TOOL, "learn_lesson", "forget_lesson",
+      ...MEMORY_TOOL_NAMES, ...SCHEDULE_GRANTED, ...GOALS_GRANTED, ...CONNECTIONS_GRANTED, ...MODELS_GRANTED, ...DASHBOARD_GRANTED, NOTIFY_TOOL, "learn_lesson", "forget_lesson",
       "generate_image", "spotify", "ask_chatgpt", "github_search", "github_read", "install_repo", "download_file", "ask_michael", "list_add", "list_done", "list_show", "list_clear", "pc_do", "server_shell", ...(pcOn ? PC_GRANTED : []), ...(hostOn ? CODE_GRANTED : []), ...(journal ? SELF_GRANTED : []), ...config.grants.add,
     ].filter((t) => !config.grants.remove.includes(t)),
   );
@@ -1008,6 +1009,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   tools.describeGroup(RULES_GROUP, RULES_DESCRIPTION);
   tools.describeGroup(CONNECTIONS_GROUP, CONNECTIONS_DESCRIPTION);
   tools.describeGroup(MODELS_GROUP, MODELS_DESCRIPTION);
+  tools.describeGroup(DASHBOARD_GROUP, DASHBOARD_DESCRIPTION);
+  tools.describeGroup(BUSINESS_GROUP, "the businesses IMPEX runs for Michael: overview, customers, spending, reports, setup, and stopping a business");
   // The sub-agent borrows the registry's read-only tools at call time, so it is added after the registry exists.
   tools.add([healthTool({ config })]);
   // Publishing websites (ADR-0071): on the server they are served from data/sites; from the PC they are sent there.
@@ -1529,6 +1532,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       return { where, uptimeH: Math.round(process.uptime() / 3600), ...(health ? { health } : {}), connections: app.connections.list().map((c) => ({ name: c.name, status: c.status })), jobs: { total: jobs.length, triggers: jobs.filter((j) => j.trigger).length }, goals: goals.list().filter((g) => g.status === "active").length };
     },
   })]);
+  tools.add(dashboardTools(app));
   tools.add(modelTools({ models: () => app.models(), providers: () => app.modelProviders(), refresh: () => app.discoverModels(), addKey: (p, k) => app.addKey(p, k), maxWaitMs: config.maxWaitMs }));
   return app;
 }

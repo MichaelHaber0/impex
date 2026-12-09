@@ -19,6 +19,7 @@ import { createPhotonSignals } from "../photon/signals.ts";
 import { createPhotonOutbox, type OutboundContent, type SubmitResult } from "../photon/outbox.ts";
 import { ackPhotonWork, claimPhotonWork, photonReceipts, takeInterruptedPhotonWork } from "../photon/receipts.ts";
 import { photonWebhook } from "../photon/webhook.ts";
+import { contactCardFile, contactPosterFile, DEFAULT_INTRO, type ContactCardOptions } from "./contact-card.ts";
 
 export interface PublicIMessageOptions {
   projectId: string;
@@ -40,6 +41,9 @@ export interface PublicIMessageOptions {
    *  `handled` answers with `reply` (if any) instead of a turn. A plain stop reaches it as "stop" first, so a paired
    *  device can be cut off; when it does not handle it, the line's own stop runs. Absent: nothing changes. */
   intercept?: (account: string, text: string, signal: AbortSignal) => Promise<{ handled: boolean; reply?: string }>;
+  /** Optional: IMPEX's contact card (a .vcf) is sent once into each new chat after the first answer, so the person can
+   *  add IMPEX to Contacts from the chat. Absent: no card is sent. Build the options with `defaultContactCard()`. */
+  contactCard?: ContactCardOptions;
   request?: typeof fetch;
   now?: () => number;
   log?: (event: string, data?: Record<string, unknown>) => void;
@@ -70,7 +74,14 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
   // chat -> where to answer and who it is. Written only from a verified webhook event.
   const db = new DatabaseSync(o.dbFile);
   db.exec(`PRAGMA busy_timeout = 1000;
-    CREATE TABLE IF NOT EXISTS public_imessage_routes (chat TEXT PRIMARY KEY, space TEXT NOT NULL, line TEXT NOT NULL, account TEXT NOT NULL)`);
+    CREATE TABLE IF NOT EXISTS public_imessage_routes (chat TEXT PRIMARY KEY, space TEXT NOT NULL, line TEXT NOT NULL, account TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS public_imessage_cards (chat TEXT PRIMARY KEY, line_phone TEXT NOT NULL, state INTEGER NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0)`);
+  const upsertRoute = (chat: string, space: string, line: string, account: string, linePhone: string) => {
+    db.prepare(`INSERT INTO public_imessage_routes (chat, space, line, account) VALUES (?, ?, ?, ?)
+      ON CONFLICT(chat) DO UPDATE SET space = excluded.space, line = excluded.line, account = excluded.account`).run(chat, space, line, account);
+    // The line's number is IMPEX's own, never the person's. A row exists only while a card is wanted; state 0 = not sent yet, 1 = sent or being sent.
+    if (o.contactCard) db.prepare("INSERT OR IGNORE INTO public_imessage_cards (chat, line_phone) VALUES (?, ?)").run(chat, linePhone);
+  };
   // No phone number is stored here: the chat key is a hash, the account id comes from the caller.
   const routeOf = (chat: string) => db.prepare("SELECT space, line, account FROM public_imessage_routes WHERE chat = ?").get(chat) as
     { space: string; line: string; account: string } | undefined;
@@ -156,6 +167,33 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
     }
   }
 
+  /** Sends IMPEX's contact card once per chat: a short sentence and the .vcf. The claim is taken first, so a card is never
+   *  sent twice; a failed send is given back and tried again after the next answer (three tries at most). */
+  async function sendCard(chat: string, signal?: AbortSignal): Promise<boolean> {
+    if (!o.contactCard || signal?.aborted) return false;
+    const claimed = db.prepare("UPDATE public_imessage_cards SET state = 1, tries = tries + 1 WHERE chat = ? AND state = 0 AND tries < 3 RETURNING line_phone").get(chat) as { line_phone: string } | undefined;
+    if (!claimed) return false;
+    try {
+      const file = contactCardFile(claimed.line_phone, o.contactCard);
+      const id = await upload(file.bytes, file.name, file.mime);
+      await delivery.sendText(chat, o.contactCard.intro ?? DEFAULT_INTRO);
+      if (await delivery.sendAttachment(chat, "attachment", id, undefined, file.name) === "failed") throw new Error("card not sent");
+      // The optional poster follows the card; the card is already delivered, so a failed poster is logged and not retried.
+      const poster = contactPosterFile(o.contactCard);
+      if (poster) {
+        try {
+          const posterId = await upload(poster.bytes, poster.name, poster.mime);
+          if (await delivery.sendAttachment(chat, "attachment", posterId, undefined, poster.name) === "failed") log("public_imessage_poster_failed");
+        } catch { log("public_imessage_poster_failed"); }
+      }
+      return true;
+    } catch {
+      db.prepare("UPDATE public_imessage_cards SET state = 0 WHERE chat = ?").run(chat);
+      log("public_imessage_card_failed");
+      return false;
+    }
+  }
+
   async function answer(chat: string, account: string, text: string, asked?: string, attachments: TurnAttachment[] = []) {
     const control = new AbortController();
     running.set(chat, control);
@@ -168,6 +206,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
         const x = await o.intercept(account, text, signal).catch(() => { log("public_imessage_intercept_failed"); return { handled: false, reply: undefined }; });
         if (x.handled) {
           if (x.reply && !control.signal.aborted) await delivery.sendText(chat, x.reply, asked && asked !== newest.get(chat) ? { replyTo: asked } : {});
+          await sendCard(chat, control.signal);
           return;
         }
       }
@@ -176,6 +215,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
       const replyTo = asked && asked !== newest.get(chat) ? asked : undefined;
       await delivery.sendText(chat, result.reply, replyTo ? { replyTo } : {});
       await sendFiles(chat, result.files ?? [], signal);
+      await sendCard(chat, signal);
     } catch { log("public_imessage_turn_failed"); }
     finally { clearInterval(keepTyping); if (running.get(chat) === control) running.delete(chat); }
   }
@@ -305,8 +345,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
         : o.accountFor({ phone: senderPhone, line: lineId, linePhone, spaceId, ...(text !== undefined ? { text } : {}) });
       if (!account) return 204; // not ours to answer: ignored, nothing sent
       const chat = digest([o.projectId, spaceId, senderPhone]);
-      db.prepare(`INSERT INTO public_imessage_routes (chat, space, line, account) VALUES (?, ?, ?, ?)
-        ON CONFLICT(chat) DO UPDATE SET space = excluded.space, line = excluded.line, account = excluded.account`).run(chat, spaceId, lineId, account);
+      upsertRoute(chat, spaceId, lineId, account, linePhone);
       record(chat, event.eventId, event.messageId, now(), {
         chat, messageId: event.messageId, content: event.content,
         ...(event.parentMessageId ? { parentMessageId: event.parentMessageId } : {}),
@@ -330,6 +369,14 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
       await delivery.sendText(row.chat, text, { origin: "proactive-" + digest([text, now()]).slice(0, 16) });
       return true;
     },
+    /** For the caller that activates a seat (the start phrase): saves the route and sends IMPEX's contact card into that chat
+     *  now, once, so the person has it from the very first reply. Needs `contactCard`; true when the card was sent. */
+    async introduce(sender: { phone: string; line: string; linePhone: string; spaceId: string }, account: string): Promise<boolean> {
+      if (!o.contactCard) return false;
+      const chat = digest([o.projectId, sender.spaceId, sender.phone]);
+      upsertRoute(chat, sender.spaceId, sender.line, account, sender.linePhone);
+      return sendCard(chat);
+    },
     /** Removes everything this layer keeps for an account (call when the pilot frees its seat). */
     forget(account: string) {
       const chats = (db.prepare("SELECT chat FROM public_imessage_routes WHERE account = ?").all(account) as { chat: string }[]).map((r) => r.chat);
@@ -339,6 +386,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
           try { db.prepare(`DELETE FROM ${table} WHERE chat = ?`).run(chat); } catch { /* table not created yet */ }
         }
         db.prepare("DELETE FROM public_imessage_routes WHERE chat = ?").run(chat);
+        db.prepare("DELETE FROM public_imessage_cards WHERE chat = ?").run(chat);
         newest.delete(chat); held.delete(chat); heldFiles.delete(chat); checked.delete(chat);
       }
       return chats.length;

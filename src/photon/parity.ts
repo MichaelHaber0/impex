@@ -1,0 +1,61 @@
+// Everything the window's HTTP API can do, and the way the owner does the same from iMessage (ADR-0145 addendum:
+// "everything from iMessage"). The parity test fails when a /v1 route appears in the server without a line here, when a
+// tool named here does not exist, or when a command named here is not in the chat hub. A new window feature therefore
+// cannot ship without saying how the phone reaches it, or why it never should.
+export type Way =
+  | { via: "tools"; tools: string[] }
+  | { via: "commands"; commands: string[] }
+  | { via: "chat"; note: string } // the iMessage conversation itself does this
+  | { via: "window-only"; why: string }; // a hard limit: nothing that would put a credential or a password in a text
+
+const tools = (...t: string[]): Way => ({ via: "tools", tools: t });
+const cmds = (...c: string[]): Way => ({ via: "commands", commands: c });
+const chat = (note: string): Way => ({ via: "chat", note });
+const only = (why: string): Way => ({ via: "window-only", why });
+
+/** Keyed by the route as written in src/http/server.ts (a trailing slash: every route below it). */
+export const WINDOW_PARITY: Record<string, Way> = {
+  "/v1/login": chat("the paired phone number is the sign-in"),
+  "/v1/ask": chat("every message is a request"),
+  "/v1/react": chat("tapbacks need the Stable plan; replies and reactions as words work"),
+  "/v1/prompts": chat("ask_michael questions arrive as messages and are answered by replying"),
+  "/v1/inbox": chat("what IMPEX sends on its own is a message to the phone"),
+  "/v1/steer": chat("a message sent while a task runs steers it; change-the-plan words stop and replace it"),
+  "/v1/stop": cmds("/stop"),
+  "/v1/restart": cmds("/restart"),
+  "/v1/approvals": cmds("/approvals", "/approve", "/deny"),
+  "/v1/sessions": cmds("/chats", "/switch", "/new"),
+  "/v1/sessions/": cmds("/chats", "/switch", "/new"),
+  "/v1/state": tools("self_status", "capabilities", "system_health"),
+  "/v1/overview": tools("list_goals", "list_schedules", "list_skills", "list_lessons", "list_connections", "recall", "workflow_manage"),
+  "/v1/schedules": tools("list_schedules", "schedule_task", "cancel_schedule", "automation_preset"),
+  "/v1/schedules/cancel": tools("cancel_schedule"),
+  "/v1/schedules/reminders/done": tools("cancel_schedule"),
+  "/v1/settings": tools("settings_show", "settings_change"),
+  "/v1/manage": tools("start_goal", "cancel_goal", "resume_goal", "automation_preset", "workflow_manage", "forget", "memory_correct", "memory_confirm", "delete_skill", "forget_lesson", "connect_service", "disconnect_service", "connection_reconnect", "vault_status"),
+  "/v1/proposals": tools("proposals_show", "proposal_decide"),
+  "/v1/status": tools("setup_status"),
+  "/v1/status/fix": tools("setup_fix"),
+  "/v1/logs": tools("log_tail"),
+  "/v1/models": tools("model_status"),
+  "/v1/models/refresh": tools("refresh_models"),
+  "/v1/models/key": tools("add_model_key"),
+  "/v1/machine": tools("system_info"),
+  "/v1/execution": tools("execution_plan"),
+  "/v1/business": tools("business_overview", "business_setup", "business_report", "business_customers", "business_spend", "business_stop"),
+  "/v1/business/": tools("business_overview", "business_setup", "business_report", "business_customers", "business_spend", "business_stop"),
+  "/v1/browser": tools("web_go", "web_read", "web_act"),
+  "/v1/browser/frame": chat("the picture of the page comes back as an image when asked"),
+  "/v1/voice/transcribe": chat("voice notes are heard"),
+  "/v1/voice/speak": chat("voice-note replies"),
+  "/v1/connect/setup": only("a service's own sign-in page and API keys are opened from a link IMPEX sends; the key is typed there, never in a text"),
+  "/v1/photon": only("the Photon line's own keys are set up in the window; a key is not sent over the line it opens"),
+  "/v1/widget/pairing": only("pairing the phone widget shows a code on the window"),
+  "/v1/widget/reminders": tools("list_schedules"),
+  "/v1/push/key": chat("web push is the window's way of reaching a phone; iMessage is the push"),
+  "/v1/push/subscribe": chat("web push is the window's way of reaching a phone; iMessage is the push"),
+  "/v1/push/test": chat("web push is the window's way of reaching a phone; iMessage is the push"),
+  "/v1/push/message/": chat("web push is the window's way of reaching a phone; iMessage is the push"),
+  "/v1/wake": chat("the window's idle wake-up; not a feature"),
+  "/v1/wallpaper": chat("the window's background picture; not a feature"),
+};
