@@ -651,6 +651,9 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   // as "stalled" at 39-51 steps); repeats, failures and the same answer again are the circles the guard is for.
   let windowFresh = 0;
   const seenAnswers = new Set<string>();
+  // Tool steps that brought something new for the whole task: an action other than the one just run, or a read not made
+  // before whose answer is new. A repeat is not progress for the plan's verifier turns either (E-128, OpenCode review).
+  let freshSteps = 0;
   let checks = 0; // progress checks sent without a plan change since
   let askedForPlan = false;
   let planGated = false;
@@ -889,7 +892,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const answer = pieces.join("") + (keep ? r.text : "");
         const open = openSteps();
         const canNudge = keep && r.stopReason === "end" && nudges < MAX_NUDGES && !limitReached();
-        const progress = `${okSteps}/${plan?.steps.filter((s) => !OPEN_STATUSES.has(s.status)).length ?? 0}`;
+        const progress = `${freshSteps}/${plan?.steps.filter((s) => !OPEN_STATUSES.has(s.status)).length ?? 0}`;
         const canNudgePlan = keep && r.stopReason === "end" && planNudges < MAX_PLAN_NUDGES && progress !== progressAtPlanNudge && !limitReached();
         // A command tool exists in this setup: a step IMPEX can run is not handed to Michael.
         const canRunCommands = ["shell", "run_command", "server_shell", "pc_do"].some((name) => opts.tools.get(name) !== undefined);
@@ -1220,14 +1223,20 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
             if (runs === 1) actionRuns.clear(); // a different action: earlier ones may be run again after it
             actionRuns.set(signature, runs);
             // The same action again with nothing else changed in between is not progress (2026-11-26: one echo ran 25 times).
-            if (runs === 1) changed = windowChanged = true;
+            if (runs === 1) {
+              changed = windowChanged = true;
+              freshSteps += 1;
+            }
             succeeded.clear(); // reading again after a change (a file just edited, tests after a fix) is not a repeat
           } else {
             const first = succeeded.get(signature);
             if (first === undefined) {
               succeeded.set(signature, record.steps.length);
               const answer = result.text.trim().slice(0, 4000);
-              if (answer && !seenAnswers.has(answer)) windowFresh += 1;
+              if (answer && !seenAnswers.has(answer)) {
+                windowFresh += 1;
+                freshSteps += 1;
+              }
               seenAnswers.add(answer);
             } else result = { ...result, text: `${result.text}\n[You already ran this exact call at step ${first}. Note what you need from it in update_plan before reading more.]` };
           }
