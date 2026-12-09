@@ -2,7 +2,7 @@
 // plain code unless Michael's own words ask for them. This is a narrower guard than a question: it names the
 // harms an injected page would aim for (secrets, sending, destroying, spending, planting instructions) and lets
 // everything else run. It narrows, it does not prove, intent; `auto` still asks about everything.
-import { addressedSend, askedFor, askedToAddContact, askedToSend, recipientsNamed, sendRequestRecipients, type Addressee } from "./governor-asked.ts";
+import { ACTION_NOUN_NEXT, addressedSend, askedFor, askedToAddContact, askedToSend, readsRecipients, recipientsNamed, sendRequestRecipients, type Addressee } from "./governor-asked.ts";
 import type { Risk, Tool } from "./tools/registry.ts";
 
 const DELETE_VERBS: ReadonlySet<string> = new Set(["delete", "remove", "forget", "unpublish", "cancel", "disconnect", "clear", "lift", "clean", "erase", "wipe", "unsubscribe", "trash"]);
@@ -13,8 +13,8 @@ const SAVE = "save lasting instructions or notes";
 const GUARDED: ReadonlyArray<{ kind: string; tool: RegExp; said: RegExp | ((words: string) => boolean) }> = [
   { kind: SEND, tool: /^(send|publish|post|forward|reply|share|sms|telegram|whatsapp|webpush|ntfy|deliver|request)$/, said: askedToSend },
   // E-91: read as requests too, so "check my order", "the transfer from Bob" or "did you delete it?" ask for nothing.
-  { kind: "delete or cancel something", tool: /^(delete|remove|forget|unpublish|cancel|disconnect|lift)$/, said: (w) => askedFor(w, DELETE_VERBS) },
-  { kind: "spend money", tool: /^(pay|buy|purchase|spend|order|transfer)$/, said: (w) => askedFor(w, SPEND_VERBS) },
+  { kind: "delete or cancel something", tool: /^(delete|remove|forget|unpublish|cancel|disconnect|lift)$/, said: (w) => askedFor(w, DELETE_VERBS, ACTION_NOUN_NEXT) },
+  { kind: "spend money", tool: /^(pay|buy|purchase|spend|order|transfer)$/, said: (w) => askedFor(w, SPEND_VERBS, ACTION_NOUN_NEXT) },
   { kind: SAVE, tool: /^(remember|learn|save|skill|lesson|rule|schedule|goal|tool)$/, said: /\b(remember|save|note|learn|skill|tool|rule|schedule|remind|goal)\b/ },
   { kind: "add a key, install or connect something", tool: /^(key|install|connect)$/, said: /\b(install|connect|connection|add|set up|key)\b/ },
   { kind: "change code", tool: /^(edit|write)(?=.*code)/, said: /\b(fix|edit|change|write|add|build|improve|update|create|make|implement|refactor|code)\b/ },
@@ -108,7 +108,8 @@ export function refusalAfterOutsideText(
   // own send word ("forward the invoice to books@x.com"), unless another send request of his names nobody ("reply yes").
   if (guard.kind === SEND && parts.some((p) => DIRECTED.test(p)) && !parts.some((p) => PUBLIC.test(p))) {
     const asked = askedToSend(userText);
-    const bySend = asked ? sendRequestRecipients(userText) : [];
+    // Only on a tool whose recipients can be read (email_send): on another, his send word runs as before (review 2026-12-09).
+    const bySend = !asked ? [] : readsRecipients(tool.name) ? sendRequestRecipients(userText) : undefined;
     if (bySend !== undefined) {
       const to: Addressee[] = [...addressedSend(userText), ...bySend];
       if (to.length) return to.some((a) => a.kind === "someone") || recipientsNamed(tool.name, input, to) ? undefined : "it would send to someone his words do not name";

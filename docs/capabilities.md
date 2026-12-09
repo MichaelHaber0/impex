@@ -119,7 +119,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   about; `src/governor-refusals.ts` refuses the few dangerous actions his words did not ask for, typing page-written text
   included (replaces the "still ask" part of ADR-0087 for `full`; `auto` unchanged); his send words are read as
   requests, not nouns, and "email bob@x.com that"/"tell her"/"add the sender to my contacts" count, an address or name he
-  wrote holding `email_send`'s recipients (`src/governor-asked.ts`, E-81, E-90); a business profile's excluded domains
+  wrote holding `email_send`'s recipients, an address after his own send word too, and delete/spend words read as
+  requests as well (`src/governor-asked.ts`, E-81, E-90, E-91); a business profile's excluded domains
   hold every outbound path.
 - Owner directives (ADR-0090, `docs/decisions/0090-owner-directives-and-durable-done.md`): Michael's standing rules
   (`src/directives/`, `data/directives.json`, synced): set or lifted only by his own message (plain-code reader before the

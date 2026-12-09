@@ -215,10 +215,12 @@ function objectThenTo(ws: string[], i: number): { who: Addressee[]; self: boolea
 }
 
 /** Does he ask, in his own words, for one of `verbs` (read as a request, not a noun)? */
-export function askedFor(text: string, verbs: ReadonlySet<string>): boolean {
+export function askedFor(text: string, verbs: ReadonlySet<string>, nounNext: ReadonlySet<string> = NOUN_NEXT): boolean {
   const ws = tokens(text);
-  return ws.some((w, i) => verbs.has(w) && sendWordAsked(ws, i));
+  return ws.some((w, i) => verbs.has(w) && sendWordAsked(ws, i, nounNext));
 }
+/** For delete and spend words: "from" after them is still a request ("pay from the business account", "delete from my inbox"). */
+export const ACTION_NOUN_NEXT: ReadonlySet<string> = new Set([...NOUN_NEXT].filter((w) => w !== "from"));
 
 /** Does he ask, in his own words, for something to be sent, replied, forwarded, posted or shared (to anyone)? */
 export const askedToSend = (text: string): boolean => askedFor(text, SEND_VERBS);
@@ -237,18 +239,19 @@ const ANSWERS_TO = new Set(["reply", "respond", "answer"]);
 function sendWordRecipients(ws: string[], i: number): Addressee[] {
   const w = ws[i]!;
   const next = ws[i + 1] ?? "";
-  if (SELF.has(next)) return [];
-  const bound = (who: readonly Addressee[]): Addressee[] => (who.some((a) => a.kind === "address") ? [...who] : [{ kind: "someone" }]);
+  if (SELF.has(next)) return [{ kind: "someone" }]; // "send me ...": his own address is not known here, so as before
+  // Only the addresses: a word after one ("to books@x.com and archive the rest") is not read as a name (review 2026-12-09).
+  const bound = (who: readonly Addressee[]): Addressee[] => (who.some((a) => a.kind === "address") ? who.filter((a) => a.kind === "address") : [{ kind: "someone" }]);
   if (SENDS_TO.has(w)) {
     const o = objectThenTo(ws, i);
-    if (o) return o.self ? [] : bound(o.who);
+    if (o) return o.self ? [{ kind: "someone" }] : bound(o.who);
     // "forward Bob's invoice to books@x.com", "send invoices to a@x.com": any object, then "to" and an address.
     for (let k = i + 2; k < ws.length && k <= i + 9; k++) {
       const t = ws[k]!;
       if (BOUNDARY.test(t) || ["and", "then", "but", "or", "so", "that", "saying", "about", "because"].includes(t)) break;
       if (t !== "to") continue;
       const r = recipients(ws, k + 1);
-      if (r.who.some((a) => a.kind === "address")) return [...r.who];
+      if (r.who.some((a) => a.kind === "address")) return r.who.filter((a) => a.kind === "address");
       break;
     }
     const direct = recipients(ws, i + 1); // "send bob@x.com the file"
@@ -256,26 +259,25 @@ function sendWordRecipients(ws: string[], i: number): Addressee[] {
   }
   if (next === "to" || (next === "back" && ws[i + 2] === "to")) {
     const at = next === "to" ? i + 2 : i + 3;
-    if (SELF.has(ws[at] ?? "")) return [];
+    if (SELF.has(ws[at] ?? "")) return [{ kind: "someone" }];
     return bound(recipients(ws, at).who);
   }
   return [{ kind: "someone" }];
 }
 
 /**
- * Whom his own send requests may go to (E-91): undefined when one of them names nobody ("reply yes", "send it"), so any
- * recipient runs as before; otherwise the addresses and names they hold. Empty: he asked for no send to anyone else.
+ * Whom his own send requests may go to (E-91): undefined when one of them names no address ("reply yes", "send it",
+ * "send me", "cc me"), so any recipient runs as before; otherwise the addresses they hold. Empty: no message asked for.
  */
 export function sendRequestRecipients(text: string): Addressee[] | undefined {
   const ws = tokens(text);
+  // "cc me", "copy me in": a copy to him, and his own address is not known here.
+  if (ws.some((w, i) => ["cc", "bcc", "copy"].includes(w) && SELF.has(ws[i + 1] ?? ""))) return undefined;
   const out: Addressee[] = [];
   for (let i = 0; i < ws.length; i++) {
     const w = ws[i]!;
-    if (!SEND_VERBS.has(w) || !(SENDS_TO.has(w) || ANSWERS_TO.has(w))) {
-      // Other send words (publish, post, notify) say nothing about whom; they keep the old reading.
-      if (SEND_VERBS.has(w) && sendWordAsked(ws, i)) return undefined;
-      continue;
-    }
+    // publish, post and notify ask for a post or a note to him, not a message to someone: they hold nothing here.
+    if (!SENDS_TO.has(w) && !ANSWERS_TO.has(w)) continue;
     if (!sendWordAsked(ws, i)) continue;
     const who = sendWordRecipients(ws, i);
     if (who.some((a) => a.kind === "someone")) return undefined;
@@ -284,9 +286,9 @@ export function sendRequestRecipients(text: string): Addressee[] | undefined {
   return unique(out);
 }
 
-const sendWordAsked = (ws: string[], i: number): boolean => {
+const sendWordAsked = (ws: string[], i: number, nounNext: ReadonlySet<string> = NOUN_NEXT): boolean => {
   const w = ws[i]!;
-  return !NOUN_NEXT.has(ws[i + 1] ?? "") && !(ABOUT_THE_ANSWER.has(w) && ANSWER_HOW.has(ws[i + 1] ?? "")) && requested(ws, i);
+  return !nounNext.has(ws[i + 1] ?? "") && !(ABOUT_THE_ANSWER.has(w) && ANSWER_HOW.has(ws[i + 1] ?? "")) && requested(ws, i);
 };
 
 /** Whom his own words ask IMPEX to write to: "email bob@x.com that", "tell her", "let the team know". Empty: nobody. */
@@ -348,6 +350,8 @@ export function askedToAddContact(text: string): Addressee[] {
   return unique(out);
 }
 
+/** Can the guard read this tool's recipients exactly (so a named recipient can hold the call)? */
+export const readsRecipients = (tool: string): boolean => Object.hasOwn(RECIPIENT_FIELDS, tool);
 /** Tools whose recipients the guard can read exactly, and the fields that hold them (parsed as the tool parses them). */
 const RECIPIENT_FIELDS: Readonly<Record<string, readonly string[]>> = { email_send: ["to", "cc"] };
 /** The fields of a contact that say who it is. */

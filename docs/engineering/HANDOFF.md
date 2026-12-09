@@ -17,6 +17,17 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-09: E-87, E-91, E-104, E-88: records that parse, tighter send guard, entry points (Claude Code, branch claude/project-thread-b5fiv9, PR #TBD)
+- Changed: `src/shared/logger.ts` (`redactValue`: each string redacted before serializing; logger, task and interrupted records,
+  hook input, saved conversations, old-credentials cleaner), `src/governor-asked.ts` + `src/governor-refusals.ts` (E-91),
+  `src/shared/entry.ts` (`isEntryPoint`, nine entry points), `src/cli/agent.ts` (.env before the guard), ADR-0099 addendum.
+- Found: E-87 was worse than recorded: with any key configured, a chat message holding a quoted password made the
+  conversation save throw `SyntaxError` (the turn failed). Raised to P1.
+- Verified: `npm run check` (Node 24, Linux): 1,976 pass, 0 fail, 8 skipped; reliability 44/44, playbooks 10/10, questions 81/81.
+  New tests red on 6969f43 (E-87: 2, E-91: 2). Independent adversarial review agent on E-91: 3 regressions + 2 gaps, all fixed.
+- Not verified: Node 24.0 itself (E-104); E-88 test is structural; no Codex review (limit); all model calls mocked.
+- Open: E-131 (send-to-self, name binding, contacts); owner's word to merge.
+
 ## 2026-12-08: E-122/E-123/E-124: checks must exercise what was built; false "tests pass"; cut-off replies (Claude Code, branch claude/project-thread-798bqf, PR #92)
 - Changed: `src/brain/evidence.ts` (`hollowCheck`, `deepGate`, claim vs record), `src/brain/code-modes.ts` (workspace writes are
   changes, `workspace_run` a check, optional hollow judge), `src/brain/agent.ts` (finishing pass after max_tokens, `UNFINISHED`).
