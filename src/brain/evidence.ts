@@ -25,9 +25,23 @@ function target(s: StepRecord): string {
   return JSON.stringify(TARGET_KEYS.filter((k) => k in input).map((k) => [k, sortKeys(input[k])]));
 }
 // Tools that do the same kind of change, so one may correct another: a write_code that failed because the file
-// existed is settled by an edit_code of the same file.
-const FAMILY: Record<string, string> = { write_code: "code-change", edit_code: "code-change", write_file: "file-change", edit_file: "file-change" };
+// existed is settled by an edit_code of the same file; a document create_artifact could not make is settled by the
+// same document made with workspace_make (E-96).
+const FAMILY: Record<string, string> = {
+  write_code: "code-change", edit_code: "code-change", write_file: "file-change", edit_file: "file-change",
+  create_artifact: "document", workspace_make: "document", workspace_write: "document", write_document: "document",
+};
 const familyOf = (tool: string) => FAMILY[tool] ?? tool;
+
+// Who or what an action acts on, as against where its result is put (a path, a file name, a title). A call refused for
+// its input did nothing, and its placement may be the very thing that was wrong ("slides" with no extension), so a
+// corrected call may put the result elsewhere; it must still act on whoever the refused call named (E-96).
+const IDENTITY_KEYS = TARGET_KEYS.filter((k) => !["path", "file", "name", "title"].includes(k));
+function identityMatches(failed: StepRecord, later: StepRecord): boolean {
+  const a = failed.input && typeof failed.input === "object" ? (failed.input as Record<string, unknown>) : {};
+  const b = later.input && typeof later.input === "object" ? (later.input as Record<string, unknown>) : {};
+  return IDENTITY_KEYS.every((k) => !(k in a) || JSON.stringify(sortKeys(a[k])) === JSON.stringify(sortKeys(b[k])));
+}
 
 const CLASS_WORDS: Record<ErrorClass, string> = {
   transient: "the service was temporarily unavailable",
@@ -52,7 +66,10 @@ const isCheckRun = (s: StepRecord, i: number, steps: readonly StepRecord[]) =>
 /**
  * Actions (anything not read-only) that did not succeed and were not settled later in the task. Settled: the very
  * same call succeeded later, or (for a clear failure, not an unknown outcome) a later action of the same kind succeeded on
- * the same target, the model having corrected its input. A read never settles an action.
+ * the same target, the model having corrected its input. A call refused for its input before it acted (`rejected`) is
+ * also settled by a later success of the same kind that acts on everyone it named, wherever it puts the result: an
+ * email_draft without `to` by the draft with `to`, a file name without an extension by the file under a proper one
+ * (E-96). A read never settles an action; a refusal by the governor or Michael is never `rejected`.
  */
 export function unsettledActions(steps: readonly StepRecord[]): Unsettled[] {
   const out = new Map<string, Unsettled>();
@@ -64,7 +81,9 @@ export function unsettledActions(steps: readonly StepRecord[]): Unsettled[] {
     const prior = out.get(sig);
     const unknown = Boolean(s.unknown) || prior?.state === "unknown";
     if (!unknown) {
-      if (later.some((x) => x.ok && x.risk && x.risk !== "read_only" && familyOf(x.tool) === familyOf(s.tool) && target(x) === target(s))) return;
+      const sameKind = (x: StepRecord) => x.ok && x.risk && x.risk !== "read_only" && familyOf(x.tool) === familyOf(s.tool);
+      if (later.some((x) => sameKind(x) && target(x) === target(s))) return;
+      if (s.rejected && !s.denied && later.some((x) => sameKind(x) && identityMatches(s, x))) return;
     }
     const state: Unsettled["state"] = unknown ? "unknown" : s.approved === false ? "declined" : s.denied ? "refused" : "failed";
     out.set(sig, { tool: s.tool, state, detail: unknown && prior?.state === "unknown" ? prior.detail : reason(s) });

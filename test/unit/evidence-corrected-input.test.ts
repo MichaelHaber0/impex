@@ -1,0 +1,141 @@
+// E-96: a call refused for its input did nothing; when the model puts it right with another path or another tool,
+// the task is done. Live run 2026-12-04/05 (S-01): presentation, research-doc and customer-inbox were reported
+// "not done" although their result was made and delivered.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { z } from "zod";
+import { runTask, type StepRecord, type TaskOptions } from "../../src/brain/agent.ts";
+import { taskEvidence, unsettledActions } from "../../src/brain/evidence.ts";
+import { findModel } from "../../src/models/catalog.ts";
+import { FakeProvider, type FakeStep } from "../../src/models/providers/fake.ts";
+import { createRegistry } from "../../src/models/registry.ts";
+import { createRouter } from "../../src/models/router.ts";
+import { createUsageTracker } from "../../src/models/usage.ts";
+import { createLogger } from "../../src/shared/logger.ts";
+import { createArtifactTool } from "../../src/tools/builtin/artifacts.ts";
+import { InputRejected } from "../../src/tools/outcome.ts";
+import { createToolRegistry, type Tool, type ToolContext } from "../../src/tools/registry.ts";
+import { NodePermissionBackend } from "../../src/workspace/sandbox.ts";
+import { WorkspaceStore } from "../../src/workspace/store.ts";
+import { workspaceTools } from "../../src/workspace/tools.ts";
+
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "e96-"));
+const ctx = (): ToolContext => ({ signal: new AbortController().signal, now: Date.now, fetch: (() => { throw new Error("no network in unit tests"); }) as never });
+const step = (s: Partial<StepRecord> & { tool: string }): StepRecord => ({ input: {}, ok: true, output: "", latencyMs: 0, risk: "reversible", ...s });
+const rejected = (s: Partial<StepRecord> & { tool: string }) => step({ ok: false, errorClass: "invalid", rejected: true, ...s });
+
+test("E-96: the three live sequences end done once the result was made another way", () => {
+  // presentation: a path with no extension, then the deck under a proper name
+  const presentation = [
+    rejected({ tool: "workspace_make", input: { workspace: "w-1", path: "slides", slides: [{ title: "Compost" }] }, output: "Tool workspace_make failed: workspace_make makes .docx, ..." }),
+    step({ tool: "workspace_make", input: { workspace: "w-1", path: "composting.pptx", slides: [{ title: "Compost" }] } }),
+    step({ tool: "workspace_deliver", input: { workspace: "w-1", path: "composting.pptx" } }),
+  ];
+  assert.deepEqual(unsettledActions(presentation), []);
+  assert.equal(taskEvidence(presentation).ok, true);
+  // research-doc: create_artifact cannot make .docx, workspace_make can
+  const researchDoc = [
+    rejected({ tool: "create_artifact", input: { name: "heat-pumps.docx", format: "docx" }, output: "Invalid input for create_artifact: format: Invalid enum value" }),
+    step({ tool: "workspace_make", input: { workspace: "w-2", path: "heat-pumps.docx", markdown: "# Heat pumps" } }),
+  ];
+  assert.equal(taskEvidence(researchDoc).ok, true);
+  // customer-inbox: two drafts without `to`, then both saved with it
+  const draft = (to?: string) => ({ ...(to ? { to } : {}), subject: "Re: your order", body: "Hi" });
+  const inbox = [
+    rejected({ tool: "email_draft", risk: "consequential", input: draft(), output: "Invalid input for email_draft: to: Required" }),
+    rejected({ tool: "email_draft", risk: "consequential", input: { ...draft(), body: "Hello" }, output: "Invalid input for email_draft: to: Required" }),
+    step({ tool: "email_draft", risk: "consequential", input: draft("rita@shop.test") }),
+    step({ tool: "email_draft", risk: "consequential", input: draft("sam@shop.test") }),
+  ];
+  assert.equal(taskEvidence(inbox).ok, true);
+});
+
+test("E-96: what a refused call did not do is still reported", () => {
+  // the review-3 case: an email to A that failed, then an email to B, stays unsettled (rejected or not)
+  for (const r of [{}, { rejected: true, errorClass: "invalid" as const }]) {
+    const steps = [
+      step({ tool: "email_send", risk: "consequential", input: { to: "a@x.test", body: "hi" }, ok: false, output: "Tool email_send failed: HTTP 400 bad address", ...r }),
+      step({ tool: "email_send", risk: "consequential", input: { to: "b@x.test", body: "hi" } }),
+    ];
+    assert.deepEqual(unsettledActions(steps).map((u) => u.tool), ["email_send"], JSON.stringify(r));
+  }
+  // a failure that is not a refusal of the input (the tool may have acted) still needs the same target
+  const failedWrite = step({ tool: "workspace_make", input: { workspace: "w", path: "a.docx", markdown: "x" }, ok: false, errorClass: "permanent", output: "Tool workspace_make failed: disk full" });
+  assert.equal(unsettledActions([failedWrite, step({ tool: "workspace_make", input: { workspace: "w", path: "b.docx", markdown: "x" } })]).length, 1);
+  // another kind of action never settles it
+  const badDraft = rejected({ tool: "email_draft", risk: "consequential", input: { subject: "s", body: "b" } });
+  assert.equal(unsettledActions([badDraft, step({ tool: "workspace_make", input: { workspace: "w", path: "reply.docx" } })]).length, 1);
+  // a read never settles it, and Michael's or the governor's refusal is never a rejected input
+  assert.equal(unsettledActions([badDraft, step({ tool: "email_read", risk: "read_only", input: { id: "1" } })]).length, 1);
+  const refused = rejected({ tool: "email_draft", risk: "consequential", denied: true, input: { subject: "s", body: "b" } });
+  assert.equal(unsettledActions([refused, step({ tool: "email_draft", risk: "consequential", input: { to: "x@y.test", subject: "s", body: "b" } })]).length, 1);
+  // a refused call that named a target id is settled only on that id
+  const badMove = rejected({ tool: "calendar_move", risk: "consequential", input: { id: "ev-1", when: "tomorrow-ish" } });
+  assert.equal(unsettledActions([badMove, step({ tool: "calendar_move", risk: "consequential", input: { id: "ev-2", when: "2026-12-10T10:00" } })]).length, 1);
+  assert.equal(unsettledActions([badMove, step({ tool: "calendar_move", risk: "consequential", input: { id: "ev-1", when: "2026-12-10T10:00" } })]).length, 0);
+});
+
+test("E-96: a schema failure and a tool's InputRejected are classed invalid and marked rejected; other errors are not", async () => {
+  const tool: Tool<{ path: string; mode?: string | undefined }> = {
+    name: "maker", description: "x", risk: "reversible", input: z.object({ path: z.string(), mode: z.string().optional() }).strict(),
+    run: async ({ path: p, mode }) => {
+      if (mode === "boom") throw new Error("disk full");
+      if (!p.includes(".")) throw new InputRejected("Give the file an extension.");
+      return `made ${p}`;
+    },
+  };
+  const reg = createToolRegistry([tool]);
+  const schema = await reg.execute({ id: "1", name: "maker", input: { nope: 1 } }, ctx());
+  assert.deepEqual([schema.isError, schema.errorClass, schema.rejected], [true, "invalid", true]);
+  const own = await reg.execute({ id: "2", name: "maker", input: { path: "slides" } }, ctx());
+  assert.deepEqual([own.isError, own.errorClass, own.rejected], [true, "invalid", true]);
+  assert.match(own.text, /Give the file an extension/);
+  const other = await reg.execute({ id: "3", name: "maker", input: { path: "a.txt", mode: "boom" } }, ctx());
+  assert.equal(other.rejected, undefined);
+});
+
+test("E-96: the real document tools refuse bad input as rejected before they write anything", async () => {
+  const dataDir = tmp();
+  const tools = [...workspaceTools({ store: new WorkspaceStore({ root: tmp() }), tenant: "owner", dataDir, backends: [new NodePermissionBackend({ pollMs: 100 })], outputsDir: tmp() }), createArtifactTool(dataDir)];
+  const reg = createToolRegistry(tools);
+  const opened = await reg.execute({ id: "o", name: "workspace_open", input: { title: "Deck", objective: "A deck about composting" } }, ctx());
+  const ws = /w-[a-z0-9]{12}/.exec(opened.text)![0];
+  const noExt = await reg.execute({ id: "a", name: "workspace_make", input: { workspace: ws, path: "slides", slides: [{ title: "Compost" }] } }, ctx());
+  assert.deepEqual([noExt.isError, noExt.rejected], [true, true], noExt.text);
+  const noTable = await reg.execute({ id: "b", name: "workspace_make", input: { workspace: ws, path: "t.xlsx" } }, ctx());
+  assert.equal(noTable.rejected, true, noTable.text);
+  const mismatch = await reg.execute({ id: "c", name: "create_artifact", input: { name: "notes.txt", format: "md", content: "x" } }, ctx());
+  assert.equal(mismatch.rejected, true, mismatch.text);
+  const badJson = await reg.execute({ id: "d", name: "create_artifact", input: { name: "a.json", format: "json", content: "{nope" } }, ctx());
+  assert.deepEqual([badJson.rejected, badJson.errorClass], [true, "invalid"], badJson.text);
+  assert.equal(fs.existsSync(path.join(dataDir, "chat-artifacts")) ? fs.readdirSync(path.join(dataDir, "chat-artifacts")).length : 0, 0, "nothing was stored");
+});
+
+test("E-96 end to end: a deck made after a rejected file name is a done task, with no evidence note", async () => {
+  const dir = tmp();
+  const logger = createLogger({ file: path.join(dir, "log.jsonl"), level: "debug", secrets: [] });
+  const usage = createUsageTracker({ file: path.join(dir, "usage.jsonl"), logger });
+  const groqModel = findModel("groq", "openai/gpt-oss-120b")!;
+  const tools = workspaceTools({ store: new WorkspaceStore({ root: tmp() }), tenant: "owner", dataDir: dir, backends: [new NodePermissionBackend({ pollMs: 100 })], outputsDir: tmp() });
+  const reg = createToolRegistry(tools);
+  const opened = await reg.execute({ id: "o", name: "workspace_open", input: { title: "Deck", objective: "A deck about composting" } }, ctx());
+  const ws = /w-[a-z0-9]{12}/.exec(opened.text)![0];
+  const slides = [{ title: "Why compost", bullets: ["Less waste"] }];
+  const script: FakeStep[] = [
+    { reply: "", stopReason: "tool_use", toolCalls: [{ id: "t1", name: "workspace_make", input: { workspace: ws, path: "slides", slides } }] },
+    { reply: "", stopReason: "tool_use", toolCalls: [{ id: "t2", name: "workspace_make", input: { workspace: ws, path: "composting.pptx", slides } }] },
+    { reply: "Made composting.pptx with one slide." },
+  ];
+  const router = createRouter({ candidates: [groqModel], registry: createRegistry([new FakeProvider("groq", script)]), usage, logger, timeoutMs: 1000, dailyBudgetUsd: 5 });
+  const opts: TaskOptions = {
+    router, tools: reg, logger, system: "sys", maxTokens: 1000, sessionId: "s", tasksFile: path.join(dir, "tasks.jsonl"),
+    limits: { maxSteps: 8, maxTimeMs: 20_000, maxCostUsd: 1 },
+  };
+  const r = await runTask(opts, [], "Make a short presentation about composting");
+  assert.deepEqual(r.record.steps.map((s) => [s.tool, s.ok, s.rejected ?? false]), [["workspace_make", false, true], ["workspace_make", true, false]]);
+  assert.equal(r.record.status, "done", r.text);
+  assert.doesNotMatch(r.text, /workspace_make failed/);
+});

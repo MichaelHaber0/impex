@@ -73,7 +73,10 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   never ran or loaded what was built (a copy of its logic, a grep of its text) does not count (E-122, `hollowCheck` in
   `src/brain/evidence.ts`); an answer that says checks passed against that record gets a plain line under it (E-123); a
   reply still cut off at the length limit after two continuations gets one pass without tools to finish it, or is labelled
-  an unfinished draft (E-124); MCP actions never replay; `npm run eval:reliability` (44 scenarios).
+  an unfinished draft (E-124); a call refused for its input before it acted (a schema failure, or a tool's `InputRejected`:
+  no extension, wrong format, missing field) is settled by a later success of the same kind that acts on everyone it named,
+  wherever it puts the result, so a deck made as `composting.pptx` after `slides` was refused is done (E-96); MCP actions
+  never replay; `npm run eval:reliability` (45 scenarios).
 - Durable done (ADR-0090): `update_plan` done needs a tool result since the step opened and a goal is done only when
   verified; tasks checkpoint into their conversation before every no-replay action.
 - OpenCode audit fixes E-26 to E-34 (`test/unit/audit-e26-e34.test.ts`): a request that names an outbound action, or a claim

@@ -5,6 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import { InputRejected } from "../outcome.ts";
 import type { Risk, Tool } from "../registry.ts";
 import { zip } from "./data.ts";
 import { isSensitivePath } from "./pc.ts";
@@ -176,14 +177,14 @@ export function documentTools(opts: { workspace: string; printPdf?: (html: strin
         renamed = ` Saved as Word (.docx): this tool writes .docx, .pdf or .html, not ${ext || "a name without an extension"}.`;
         ext = ".docx";
       }
-      if (![".docx", ".pdf", ".html", ".htm"].includes(ext)) throw new Error(`Save a document as .docx, .pdf or .html (not ${ext}), for example ${path.basename(out, ext)}.docx.`);
-      if (fs.existsSync(out) && !i.overwrite) throw new Error(`${out} already exists; set overwrite to replace it, or pick another name.`);
+      if (![".docx", ".pdf", ".html", ".htm"].includes(ext)) throw new InputRejected(`Save a document as .docx, .pdf or .html (not ${ext}), for example ${path.basename(out, ext)}.docx.`);
+      if (fs.existsSync(out) && !i.overwrite) throw new InputRejected(`${out} already exists; set overwrite to replace it, or pick another name.`);
       const blocks = parseMarkdown(i.content);
       const title = i.title ?? (blocks.find((b) => b.kind === "heading") as { text?: string } | undefined)?.text ?? path.basename(out, ext);
       fs.mkdirSync(path.dirname(out), { recursive: true });
       if (ext === ".docx") fs.writeFileSync(out, toDocx(blocks, title));
       else if (ext === ".pdf") {
-        if (!opts.printPdf) throw new Error("PDFs need IMPEX's own browser, which is not running here; save as .docx or .html instead.");
+        if (!opts.printPdf) throw new InputRejected("PDFs need IMPEX's own browser, which is not running here; save as .docx or .html instead.");
         fs.writeFileSync(out, await opts.printPdf(toHtml(blocks, title)));
       } else fs.writeFileSync(out, toHtml(blocks, title));
       const kinds = blocks.reduce((m, b) => m.set(b.kind, (m.get(b.kind) ?? 0) + 1), new Map<string, number>());

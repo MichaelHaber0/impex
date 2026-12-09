@@ -5,6 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import { InputRejected } from "../tools/outcome.ts";
 import type { Tool, ToolOutput } from "../tools/registry.ts";
 import { storeArtifact } from "../tools/builtin/artifacts.ts";
 import { extOf, makeDocx, makeHtml, makePdf, makePptx, makeXlsx, makeZip, MIME, readZip, validateFile } from "./artifacts.ts";
@@ -248,7 +249,7 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
     async run(i): Promise<ToolOutput> {
       const ws = get(i.workspace);
       const ext = extOf(i.path);
-      const need = (v: unknown, what: string) => { if (v === undefined) throw new Error(`A .${ext} file is made from ${what}.`); };
+      const need = (v: unknown, what: string) => { if (v === undefined) throw new InputRejected(`A .${ext} file is made from ${what}.`); };
       let bytes: Buffer;
       if (ext === "docx" || ext === "pdf" || ext === "html") {
         need(i.markdown, "`markdown`");
@@ -256,7 +257,7 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
       } else if (ext === "xlsx" || ext === "csv") {
         need(i.table, "`table`");
         const t = i.table!;
-        if (t.rows.some((r) => r.length !== t.columns.length)) throw new Error("Every row needs one value per column.");
+        if (t.rows.some((r) => r.length !== t.columns.length)) throw new InputRejected("Every row needs one value per column.");
         if (ext === "xlsx") bytes = makeXlsx({ columns: t.columns, rows: t.rows }, i.title);
         else {
           const cell = (v: string | number | null) => { const s = v === null ? "" : String(v); const safe = /^[\s﻿]*[=+\-@]/.test(s) && typeof v !== "number" ? `'${s}` : s; return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe; };
@@ -268,7 +269,7 @@ export function workspaceTools(o: WorkspaceToolOptions): Tool<any>[] { // eslint
       } else if (ext === "zip") {
         need(i.files, "`files` of the workspace");
         bytes = makeZip(i.files!.map((f) => [f, ws.read(f)]));
-      } else throw new Error("workspace_make makes .docx, .pdf, .html, .xlsx, .csv, .pptx or .zip; write other files with workspace_write.");
+      } else throw new InputRejected("workspace_make makes .docx, .pdf, .html, .xlsx, .csv, .pptx or .zip; write other files with workspace_write.");
       const v = validateFile(i.path, bytes);
       if (!v.ok) return { text: `Did not save ${i.path}: the made file failed its check (${v.detail}).`, failed: true };
       const w = ws.write(i.path, bytes);

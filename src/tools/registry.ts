@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { ImagePart, ToolCall, ToolSpec } from "../models/types.ts";
-import { classifyError, countsAgainstService, createBreaker, guidance, outcomeUnknown, retryable, serviceOf, type Breaker, type ErrorClass } from "./outcome.ts";
+import { classifyError, countsAgainstService, createBreaker, guidance, InputRejected, outcomeUnknown, retryable, serviceOf, type Breaker, type ErrorClass } from "./outcome.ts";
 import { paidRefusal, type PaidService } from "../config/paid.ts";
 
 /** READ.md §7: read-only, reversible, consequential (sends, deletes, payments). */
@@ -110,6 +110,8 @@ export interface ToolResult {
   errorClass?: ErrorClass;
   /** An action that may or may not have happened: its answer was lost, or it was cut off while it ran. */
   unknown?: boolean;
+  /** The call was refused for its input before it acted: its schema failed, or the tool threw `InputRejected` (E-96). */
+  rejected?: boolean;
   urls?: string[];
   source?: ToolOutput["source"];
   artifact?: ToolOutput["artifact"];
@@ -446,7 +448,7 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
   async function executeCall(call: ToolCall, ctx: ToolContext): Promise<ToolResult> {
     {
       const p = parse(call);
-      if (!p.ok) return { text: p.error, isError: true, errorClass: "invalid" };
+      if (!p.ok) return { text: p.error, isError: true, errorClass: "invalid", rejected: true };
       const { tool, data } = p;
       // A paid service at a $0 budget is refused before any guard, breaker or the tool itself; a hook may only block (E-85).
       if (!billable(tool)) return { text: paidRefusal(tool.name, tool.paid!), isError: true, errorClass: "invalid" };
@@ -469,7 +471,7 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
           return { text: noted(truncate(out.text)), isError: out.failed === true, ...(out.urls ? { urls: out.urls } : {}), ...(out.source ? { source: out.source } : {}), ...(out.artifact ? { artifact: out.artifact } : {}), ...(out.images?.length ? { images: out.images } : {}) };
         } catch (e) {
           const message = e instanceof Error ? e.message : String(e);
-          const errorClass = e instanceof ToolTimeout ? "ambiguous" : classifyError(message);
+          const errorClass = e instanceof ToolTimeout ? "ambiguous" : e instanceof InputRejected ? "invalid" : classifyError(message);
           if (ctx.signal.aborted) {
             breaker.abandoned(service);
             return { text: `Tool ${tool.name} failed: ${message}`, isError: true, errorClass, ...(risk !== "read_only" ? { unknown: true } : {}) };
@@ -486,7 +488,7 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
           const unknown = outcomeUnknown(errorClass, risk);
           const tried = attempt > 0 ? ` (tried ${attempt + 1} times)` : "";
           const advice = guidance(errorClass, risk);
-          return { text: `Tool ${tool.name} failed${tried}: ${message}${advice ? `\n${advice}` : ""}`, isError: true, errorClass, ...(unknown ? { unknown: true } : {}) };
+          return { text: `Tool ${tool.name} failed${tried}: ${message}${advice ? `\n${advice}` : ""}`, isError: true, errorClass, ...(unknown ? { unknown: true } : {}), ...(e instanceof InputRejected ? { rejected: true } : {}) };
         }
       }
     }
