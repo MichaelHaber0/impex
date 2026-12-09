@@ -1,0 +1,69 @@
+// Mocked/offline: no Photon request is made. Checks the iMessage capability registry and its fail-closed gates.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  PHOTON_CAPABILITIES, assertPhotonCapability, assertPhotonSendBody, photonCan, photonCapabilityBrief, photonRequestAllowed,
+} from "../../src/photon/capabilities.ts";
+
+const P = "https://api.photon.codes/v1/projects/pho_prj_abc";
+
+test("nothing billable is ever usable, and nothing is marked live-verified without a live phone test", () => {
+  for (const [id, row] of Object.entries(PHOTON_CAPABILITIES)) {
+    if (row.billable) assert.equal(photonCan(id), false, id);
+    // "verified" is reserved for the owner's live two-way test; mocked tests only reach "implemented".
+    assert.notEqual(row.status, "verified", id);
+  }
+  for (const id of ["sms.fallback", "line.dedicated", "group.chat"]) assert.throws(() => assertPhotonCapability(id), /iMessage cannot/);
+});
+
+test("unsupported and unknown operations fail closed with a plain reason", () => {
+  for (const id of ["reaction.send", "message.edit", "message.effect", "interactive.poll", "sticker.send", "reply.inline", "made.up"]) {
+    assert.equal(photonCan(id), false, id);
+    assert.throws(() => assertPhotonCapability(id), /iMessage cannot/);
+  }
+  for (const id of ["text.send", "text.receive", "attachment.send", "voice.send", "typing.send", "text.long", "send.first"]) {
+    assert.equal(photonCan(id), true, id);
+  }
+});
+
+test("the transport gate allows only the messaging routes IMPEX uses", () => {
+  assert.equal(photonRequestAllowed("POST", P + "/messages"), true);
+  assert.equal(photonRequestAllowed("GET", P + "/messages/pho_msg_1"), true);
+  assert.equal(photonRequestAllowed("POST", P + "/messages/pho_msg_1/read"), true);
+  assert.equal(photonRequestAllowed("POST", P + "/attachments"), true);
+  assert.equal(photonRequestAllowed("GET", P + "/attachments/pho_att_1/content"), true);
+  assert.equal(photonRequestAllowed("POST", P + "/spaces/pho_spc_1/typing"), true);
+  assert.equal(photonRequestAllowed("GET", P + "/platforms/imessage/assignments"), true);
+  // Billable or account-changing routes are refused whatever code asks for them.
+  for (const [method, url] of [
+    ["POST", P + "/platforms/imessage/assignments"],
+    ["POST", P + "/platforms/imessage/dedicated-lines"],
+    ["POST", P + "/platforms/sms/numbers"],
+    ["POST", "https://api.photon.codes/v1/organizations/pho_org_1/billing/plans"],
+    ["DELETE", P + "/messages/pho_msg_1"],
+    ["POST", P + "/api-keys"],
+    ["POST", "https://evil.example/v1/projects/pho_prj_abc/messages"],
+    ["POST", "not a url"],
+  ]) assert.equal(photonRequestAllowed(method!, url!), false, method + " " + url);
+});
+
+test("send bodies: text, attachment and voice pass; reactions, edits, replies and other-platform options are refused", () => {
+  const base = { spaceId: "pho_spc_1", senderId: "pho_usr_1" };
+  assertPhotonSendBody({ ...base, content: { type: "text", format: "plain", text: "hi" } });
+  assertPhotonSendBody({ ...base, content: { type: "attachment", attachmentId: "pho_att_1" } });
+  assertPhotonSendBody({ ...base, content: { type: "voice", attachmentId: "pho_att_1" } });
+  assert.throws(() => assertPhotonSendBody({ ...base, content: { type: "reaction", reaction: "love" } }), /Tapbacks/);
+  assert.throws(() => assertPhotonSendBody({ ...base, content: { type: "message.update", content: {} } }), /Editing/);
+  assert.throws(() => assertPhotonSendBody({ ...base, content: { type: "poll" } }), /sticker/);
+  assert.throws(() => assertPhotonSendBody({ ...base, parentMessageId: "pho_msg_1", content: { type: "text", format: "plain", text: "x" } }), /Replying/);
+  assert.throws(() => assertPhotonSendBody({ ...base, telegram: {}, content: { type: "text", format: "plain", text: "x" } }), /SMS/);
+  assert.throws(() => assertPhotonSendBody(null), /iMessage cannot/);
+});
+
+test("the model brief names what works and what does not", () => {
+  const brief = photonCapabilityBrief();
+  assert.match(brief, /^This chat is iMessage/);
+  assert.match(brief, /Tapbacks are only on Photon Stable/);
+  assert.match(brief, /never sends SMS/);
+  assert.ok(brief.length < 3000, "brief stays small: it goes with every iMessage task");
+});
