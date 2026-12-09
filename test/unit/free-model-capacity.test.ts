@@ -317,3 +317,89 @@ test("every model that takes tools is resting: a text-only model answers in plai
   assert.ok(seen.filter((x) => x.model === "withtools").every((x) => x.tools > 0), "the tool-capable model was asked with tools");
   s.done();
 });
+
+// ---- last-resort providers (open endpoints, owner's choice 2026-12-09: "Allow, no private data")
+
+const lastResort = (provider: string): ProviderPolicy =>
+  ({ provider, endUsers: "allowed", reviewedOn: "2026-12-09", trainsOnPrompts: true, pool: { requestsPerDay: 1000, tokensPerDay: 10_000_000 }, lastResort: true });
+
+test("a last-resort provider is chosen only when no other provider can answer, whatever its tier or load", () => {
+  const { gate } = gateOf([free("g", "busy", { tier: "efficient" }), free("k", "open", { tier: "strong" })], [allowed("g"), lastResort("k")]);
+  for (let i = 0; i < 10; i++) {
+    const c = gate.choose(ask({ text: "please analyze and compare these plans" })); // asks for the strong tier, which only "open" has
+    assert.ok(c.ok && c.candidate.provider === "g", `turn ${i} went to ${c.ok ? c.candidate.provider : "none"}`);
+  }
+  const fallback = gate.choose(ask({ exclude: new Set(["g"]) }));
+  assert.ok(fallback.ok && fallback.candidate.provider === "k");
+  assert.equal(gate.choose(ask({ private: true, exclude: new Set(["g"]) })).ok, false, "a private request never reaches it");
+});
+
+test("the provider file refuses a last-resort provider that claims not to train on prompts", () => {
+  const raw = (trainsOnPrompts: boolean | "unknown") => ({ providers: [{ provider: "k", endUsers: "allowed", trainsOnPrompts, pool: { requestsPerDay: 10, tokensPerDay: 1000 }, lastResort: true }], models: [] });
+  assert.throws(() => providerPolicies(raw(false)));
+  assert.equal(providerPolicies(raw("unknown")).policies[0]!.lastResort, true);
+});
+
+test("a last-resort provider gets only this message's words: no saved memory, earlier messages or tools", async () => {
+  const seen: Array<{ provider: string; text: string; tools: number }> = [];
+  const s = turnSetup([free("g", "main"), free("k", "open")], async (req) => {
+    const provider = req.model.id === "main" ? "g" : "k";
+    seen.push({ provider, text: JSON.stringify(req.messages), tools: req.tools?.length ?? 0 });
+    if (provider === "g") throw new ProviderFailure("model broker: pool-limit", { status: 429, retryAfterMs: 3_600_000 });
+    return reply("open answer");
+  }, [allowed("g"), lastResort("k")]);
+  const t = s.platform.store.tenant(s.account);
+  t.remember({ layer: "rule", text: "My locker code is PINEAPPLE42", source: "user" });
+  t.addMessage(s.conversation, "user", "an earlier private message MANGO77");
+  const r = await s.platform.chat.turn(s.account, s.conversation, "what is a good name for a cat");
+  assert.equal(r.reply, "open answer");
+  const g = seen.find((x) => x.provider === "g")!, k = seen.find((x) => x.provider === "k")!;
+  assert.ok(g.text.includes("PINEAPPLE42"), "the regular provider was given the saved context (the test would prove nothing otherwise)");
+  assert.ok(!k.text.includes("PINEAPPLE42") && !k.text.includes("MANGO77"), "nothing saved or earlier reaches the open endpoint");
+  assert.ok(k.text.includes("good name for a cat"));
+  assert.equal(k.tools, 0, "no tools go to it, so it cannot read memory or mail through them");
+  s.done();
+});
+
+test("a turn that has already used a tool never moves to a last-resort provider", async () => {
+  const seen: string[] = [];
+  let first = true;
+  const s = turnSetup([free("g", "main"), free("k", "open")], async (req) => {
+    seen.push(req.model.id);
+    if (req.model.id === "main" && first) { first = false; return { ...reply(""), toolCalls: [{ id: "1", name: "search_memory", input: { query: "code" } }] }; }
+    if (req.model.id === "main") throw new ProviderFailure("model broker: pool-limit", { status: 429, retryAfterMs: 3_600_000 });
+    return reply("open answer");
+  }, [allowed("g"), lastResort("k")]);
+  const r = await s.platform.chat.turn(s.account, s.conversation, "what did I save about my code");
+  assert.ok(!seen.includes("open"), `the open endpoint was asked: ${seen.join(",")}`);
+  assert.notEqual(r.reply, "open answer");
+  s.done();
+});
+
+test("the file builder marks named providers last resort and never as not training", () => {
+  const r = buildBrokerFile([{ provider: "kilo", model: "x:free", status: "answered", tools: true, ms: 10 } as ProbeResult], { allow: ["kilo"], lastResort: ["kilo"], today: "2026-12-09" });
+  const k = r.file.providers.find((p) => p.provider === "kilo")!;
+  assert.equal(k.lastResort, true);
+  assert.notEqual(k.trainsOnPrompts, false);
+});
+
+test("broker: a last-resort provider gets the long time limit its slow endpoints need; the others keep the short one", async () => {
+  const slow = (req: AdapterRequest) => new Promise<AdapterResult>((resolve, reject) => {
+    const t = setTimeout(() => resolve(ok("late")), 120);
+    req.signal?.addEventListener("abort", () => { clearTimeout(t); reject(new ProviderFailure("timed out", { status: 504 })); });
+  });
+  const make = (policy: ProviderPolicy) => modelBroker({
+    policies: () => ({ policies: [policy], candidates: [free(policy.provider, "m")] }),
+    transports: new Map([[policy.provider, { complete: slow }]]), pool: new ModelPool(new DatabaseSync(":memory:")), timeoutMs: 40,
+  });
+  const req = (provider: string) => ({ provider, model: "m", system: "s", messages: [{ role: "user", text: "hi" }], maxTokens: 100 });
+  assert.equal((await make(lastResort("k")).complete(req("k"))).status, 200);
+  assert.notEqual((await make(allowed("g")).complete(req("g"))).status, 200);
+});
+
+test("the namespace relay's idle limit outlasts the broker's longest model call", async () => {
+  const { readFileSync } = await import("node:fs");
+  const relay = readFileSync(new URL("../../src/billing/broker-relay.ts", import.meta.url), "utf8");
+  const idle = Number(/client\.setTimeout\(([\d_]+)/.exec(relay)?.[1]?.replace(/_/g, ""));
+  assert.ok(idle > 110_000, `relay idle limit ${idle} ms cuts off a 110 s last-resort call`);
+});

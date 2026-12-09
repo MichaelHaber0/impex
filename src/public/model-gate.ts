@@ -19,6 +19,12 @@ export interface ProviderPolicy {
   trainsOnPrompts: boolean | "unknown";
   /** The provider account's own daily allowance, shared by all its models (a safety margin is kept below it). */
   pool: { requestsPerDay: number; tokensPerDay: number };
+  /**
+   * Used only when no other provider can answer (open endpoints without an account: Kilo, OpenCode Zen, AI Horde). Such a
+   * provider must also say `trainsOnPrompts` other than false, so a private request never reaches it, and a turn sends it
+   * nothing from the user's saved memory, mail or tool results, and no tools (ADR-0175, owner's choice 2026-12-09).
+   */
+  lastResort?: boolean;
 }
 
 export interface Candidate {
@@ -52,7 +58,8 @@ const policyFile = z.object({
   providers: z.array(z.object({
     provider: z.string().min(1).max(40), endUsers: z.enum(["allowed", "unreviewed", "forbidden"]), reviewedOn: z.string().optional(), source: z.string().url().optional(),
     trainsOnPrompts: z.union([z.boolean(), z.literal("unknown")]), pool: z.object({ requestsPerDay: z.number().int().positive(), tokensPerDay: z.number().int().positive() }),
-  }).strict()),
+    lastResort: z.boolean().optional(),
+  }).strict().refine((p) => !p.lastResort || p.trainsOnPrompts !== false, { message: "a lastResort provider is treated as one that may train: set trainsOnPrompts to true or \"unknown\"" })),
   models: z.array(z.object({
     provider: z.string(), model: z.string(), price: z.object({ input: z.number(), output: z.number() }).optional(),
     tier: z.enum(["strong", "efficient"]), context: z.number().int().positive(), tools: z.boolean(), vision: z.boolean().optional(),
@@ -127,6 +134,11 @@ export class ModelGate {
     return Boolean(p && p.endUsers === "allowed" && (!privateRequest || p.trainsOnPrompts === false) && !this.settings().disabledProviders.has(provider) && !this.settings().inferenceOff);
   }
 
+  /** Is this provider only a last resort (no saved memory, mail, tool results or tools are sent to it)? */
+  lastResort(provider: string): boolean {
+    return this.policies.get(provider)?.lastResort === true;
+  }
+
   /**
    * `exclude` holds providers and `provider/model` pairs not to try again in this turn. Candidates of the same tier are
    * tried least-used first (rotation, ADR-0175), so no single model or provider pool is emptied while others sit idle.
@@ -145,7 +157,9 @@ export class ModelGate {
     const load = new Map(usable.map((c) => [c, this.load(c, now)]));
     const turns = (c: Candidate) => { const e = this.served.get(`${c.provider}/${c.model}`); return e && e.day === Math.floor(now / DAY) ? e.count : 0; };
     // Equal load (nothing has a pool of its own yet): the one asked least today goes first, so the models take turns.
-    usable.sort((a, b) => Number(b.tier === preferred) - Number(a.tier === preferred) || load.get(a)! - load.get(b)! || turns(a) - turns(b));
+    // A last-resort provider comes after every other one, whatever its tier or load.
+    const last = (c: Candidate) => Number(this.lastResort(c.provider));
+    usable.sort((a, b) => last(a) - last(b) || Number(b.tier === preferred) - Number(a.tier === preferred) || load.get(a)! - load.get(b)! || turns(a) - turns(b));
     const tokens = Math.max(1, Math.ceil(req.estTokens));
     const userLimits = [
       { key: `user:${req.account}:requests`, max: this.user.requestsPerDay, window: DAY },

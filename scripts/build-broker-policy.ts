@@ -1,6 +1,6 @@
 // npm run models:policy — proposes the public model broker's reviewed provider file from a probe run (ADR-0175).
 //   npm run models:probe -- --json probe.json
-//   npm run models:policy -- --probe probe.json [--existing /etc/impex/providers.json] [--allow gemini,groq] [--out proposed.json]
+//   npm run models:policy -- --probe probe.json [--existing /etc/impex/providers.json] [--allow gemini,groq] [--last-resort kilo,horde] [--out proposed.json]
 // Nothing is written over the existing file: the proposal goes to --out (or the screen) for the owner to review and install.
 import { readFileSync, writeFileSync } from "node:fs";
 import { buildBrokerFile } from "../src/billing/policy-builder.ts";
@@ -15,6 +15,7 @@ const existingPath = value("existing");
 const built = buildBrokerFile(probe.results, {
   ...(existingPath ? { existing: JSON.parse(readFileSync(existingPath, "utf8")) as unknown } : {}),
   allow: value("allow")?.split(",").map((s) => s.trim()).filter(Boolean) ?? [],
+  lastResort: value("last-resort")?.split(",").map((s) => s.trim()).filter(Boolean) ?? [],
   today: new Date().toISOString().slice(0, 10),
 });
 for (const n of built.notes) console.error(`note: ${n}`);

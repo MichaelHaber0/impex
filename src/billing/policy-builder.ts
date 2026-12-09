@@ -59,6 +59,8 @@ export interface BuildOptions {
   existing?: unknown;
   /** Providers the owner has reviewed for end users, to be written "allowed" (never inferred from the terms table). */
   allow?: readonly string[];
+  /** Providers to use only when no other can answer (`lastResort`, written with trainsOnPrompts other than false). */
+  lastResort?: readonly string[];
   /** The date written as `reviewedOn` for providers added with `allow`. */
   today: string;
 }
@@ -104,6 +106,11 @@ export function buildBrokerFile(results: readonly ProbeResult[], o: BuildOptions
       const measured = list.find((r) => r.model === c.model)?.tools !== null;
       models.set(key, old ? { ...old, ...(measured ? { tools: c.tools } : {}), ...(c.vision ? { vision: true } : {}) } : c);
     }
+  }
+  for (const name of o.lastResort ?? []) {
+    const p = providers.get(name);
+    if (!p) { notes.push(`${name}: named as last resort but not in the file or the probe`); continue; }
+    providers.set(name, { ...p, lastResort: true, trainsOnPrompts: p.trainsOnPrompts === false ? "unknown" : p.trainsOnPrompts });
   }
   for (const [key, c] of models) {
     const seen = answered.some((r) => `${r.provider}/${r.model}` === key);
