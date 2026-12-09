@@ -291,13 +291,23 @@ export class PlatformChat {
           const note = thanks();
           return { reply: note ? `${choice.message}\n\n${note}` : choice.message, limited: choice.reason };
         }
+        // A last-resort provider (open endpoint, may train) gets only this message's own words: no saved memory, mail,
+        // earlier messages, attachments, tool results or tools. A turn that already holds more than that skips it.
+        const lastResort = this.gate.lastResort(choice.candidate.provider);
+        if (lastResort && (usedTools || images.length > 0 || fileTexts.length > 0 || !text.trim())) {
+          choice.settle({ tokens: 0, outcome: "caller" });
+          failedProviders.add(choice.candidate.provider);
+          continue;
+        }
         const adapter = this.providers(choice.candidate.provider);
         if (!adapter) { choice.settle({ tokens: 0, outcome: "caller" }); reply = "The AI provider is not connected on this server."; break; }
+        const plainOnly = lastResort || !toolsOn;
         const req: AdapterRequest = {
           model: { provider: choice.candidate.provider as ProviderId, id: choice.candidate.model, maxOutputTokens: MAX_OUT, priceUsdPerMTok: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, pricesCheckedOn: "gate" },
-          system: toolsOn ? system : `${system} Tools are unavailable for this message (busy): answer in plain words, and if the user needs a reminder, a search, a file or another action, say it will work again shortly.`,
-          messages, maxTokens: MAX_OUT, ...(toolsOn ? { tools: tools.specs() } : {}),
-          signal: AbortSignal.any([AbortSignal.timeout(45_000), ...(o.signal ? [o.signal] : [])]),
+          system: !plainOnly ? system : `${system} Tools are unavailable for this message (busy): answer in plain words, and if the user needs a reminder, a search, a file or another action, say it will work again shortly.`,
+          messages: lastResort ? [{ role: "user", text }] : messages, maxTokens: MAX_OUT, ...(!plainOnly ? { tools: tools.specs() } : {}),
+          // Open endpoints are slow (40 to 110 seconds measured, ADR-0175).
+          signal: AbortSignal.any([AbortSignal.timeout(lastResort ? 110_000 : 45_000), ...(o.signal ? [o.signal] : [])]),
         };
         let res;
         try { res = await adapter.complete(req); } catch (e) {
@@ -329,7 +339,7 @@ export class PlatformChat {
         }
         choice.settle({ tokens: (res.tokens?.input ?? 0) + (res.tokens?.output ?? 0) || estTokens, outcome: "ok" });
         model = choice.candidate.model;
-        const calls: ToolCall[] = res.toolCalls ?? [];
+        const calls: ToolCall[] = plainOnly ? [] : res.toolCalls ?? [];
         if (!calls.length) { reply = res.text.trim(); break; }
         usedTools = true;
         messages.push({ role: "assistant", text: res.text, toolCalls: calls });
