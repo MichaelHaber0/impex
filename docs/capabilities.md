@@ -28,7 +28,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - Model scout (ADR-0089, `src/models/scout.ts`, `IMPEX_MODEL_SCOUT`, `npm run models:scout`): every free provider's list is
   judged (free, terms, chat, tools, context), new models get a live tool-call test within a per-provider budget, verified ones
   become the rotation, dead ones leave; NVIDIA and NVIDIA-hosted free models are excluded as evaluation-only
-  (`IMPEX_SCOUT_TRIAL`); the keyless Kilo Gateway is a provider; runs daily on the server.
+  (`IMPEX_SCOUT_TRIAL`), from the scout and, since E-250, from the production chain whether the scout is on or off; the keyless Kilo Gateway is a provider; runs daily on the server.
 - Kilo and OpenRouter serve production from concrete free models only (`eligibleModel` in `src/models/free-providers.ts`,
   E-43, ADR-0089 addendum): never a router (`openrouter/free`, `kilo-auto/...`) or an `nvidia/` id, whether it comes from the
   list, the fallback, the scout file or `.env`; on a gateway only today's list counts (nothing from the scout file or `.env`

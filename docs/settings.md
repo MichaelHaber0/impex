@@ -51,7 +51,7 @@ IMPEX never shows, logs or sends.
 | `IMPEX_KEYLESS` | `on` | on \| off | PC or server | yes | The open endpoints that need no key (Kilo, OVHcloud, LLM7, Pollinations), tried last; off removes them. |
 | `IMPEX_DISCOVER` | `on` | on \| off | PC or server | yes | Ask each provider for its model list at start-up and every six hours. |
 | `IMPEX_MODEL_SCOUT` | `off` | on \| off | PC or server | yes | on: test every free model once a day and use only the ones that pass (meant for the server, ADR-0089). |
-| `IMPEX_SCOUT_TRIAL` | `skip` | skip \| keep | PC or server | yes | Models a provider offers free for evaluation only (NVIDIA): skip them or keep them. |
+| `IMPEX_SCOUT_TRIAL` | `skip` | skip \| keep | PC or server | yes | Models a provider offers free for evaluation only (NVIDIA): skip them (the scout and the production chain leave them out) or keep them on purpose. |
 | `IMPEX_SWITCH_AT` | `90` | an integer from 50 to 100 (percent) | PC or server | yes | Move to the next model when one has used this share of its minute or its day; 100 waits for the limit. |
 | `IMPEX_MAX_WAIT_MIN` | `3` | an integer from 0 to 720 (minutes) | PC or server | yes | When every model is at its limit, how long one model call waits for the first to free up. |
 | `IMPEX_MODEL_ORDER` |  | comma-separated provider ids: gemini, cerebras, custom, groq, mistral, openrouter, nvidia, ollama, kilo, ovh, llm7, pollinations | PC or server | yes | Providers to try first, in this order; the others follow in the default order. |

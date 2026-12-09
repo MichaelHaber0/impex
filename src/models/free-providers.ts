@@ -91,6 +91,9 @@ export function keepsDataPrivate(provider: string, model = ""): boolean {
 
 export const NOT_CHAT = /embed|bge-|whisper|tts|speech|audio|image|imagen|veo|video|guard|moderation|rerank|ocr|vision-preview|learnlm|aqa|live|native-audio|robotics|computer-use|lyria|music|nano-banana|genie|pii|gliner|safety|nvclip|clip\b|calibration|reward|starcoder|santacoder|translate|riva|cosmos|parse|summar|retriev|embedqa|-base$|fim\b/i;
 
+/** Gemini list entries that are agent products, not chat models (E-251: start-up discovery put deep-research-max in the rotation; only the scout knew to leave it out). */
+export const GEMINI_NOT_CHAT = /deep-research|antigravity|decision|gemma-3n/i;
+
 /** Gateways that resell other hosts' free endpoints (ADR-0089): the model's own host decides its terms. */
 export const AGGREGATORS: ReadonlySet<string> = new Set(["openrouter", "kilo"]);
 // A gateway's routers pick the model for each request and were seen live answering from NVIDIA's trial-only endpoints
@@ -145,7 +148,7 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
     keyUrl: "aistudio.google.com/apikey", free: "free with a Google account: the Flash models, 1M-token context, sees pictures. The best free brain for IMPEX",
     fallbackModel: "gemini-2.5-flash",
     prefer: [/^gemini-[\d.]+-flash$/, /^gemini-[\d.]+-flash-preview/, /^gemini-flash-latest$/, /^gemini-[\d.]+-flash-lite$/, /^gemini-.*flash/],
-    avoid: new RegExp(`${NOT_CHAT.source}|gemma|nano|exp-`, "i"),
+    avoid: new RegExp(`${NOT_CHAT.source}|${GEMINI_NOT_CHAT.source}|gemma|nano|exp-`, "i"),
     count: 6, vision: true, requestChars: 400_000, maxOutputTokens: 16_384,
   },
   {

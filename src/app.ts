@@ -10,7 +10,7 @@ import { findModel, freeModels } from "./models/catalog.ts";
 import { GROQ_EFFORT, GroqProvider } from "./models/providers/groq.ts";
 import { OpenAiCompatProvider } from "./models/providers/openai-compat.ts";
 import { OllamaProvider } from "./models/providers/ollama.ts";
-import { AGGREGATORS, FREE_PROVIDERS, GROQ_BASE_URL, KEY_NAMES, eligibleModel, freeProvider, groqChatModels, isClaudeModel, listModelRecords, modelVision, pickModels, strength, type FreeProviderId } from "./models/free-providers.ts";
+import { AGGREGATORS, FREE_PROVIDERS, GROQ_BASE_URL, KEY_NAMES, PROVIDER_TERMS, eligibleModel, freeProvider, groqChatModels, isClaudeModel, listModelRecords, modelVision, pickModels, strength, type FreeProviderId } from "./models/free-providers.ts";
 import { createLedger, type Ledger, type Limits } from "./models/limits.ts";
 import { classifyError } from "./models/errors.ts";
 import { BUDGETS, emptyState, runScout, scoutChoice, summarize, type ProbeCall, type ScoutReport, type ScoutSource, type ScoutState } from "./models/scout.ts";
@@ -500,7 +500,10 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // Each one's models: the one Michael fixed, else what the scout verified, else the provider's best few as found in its own list.
   const freeChosen = new Map<string, string[]>();
   /** The only way a provider's models are set: nothing Kilo or OpenRouter may not serve production from gets in (E-43). */
-  const choose = (id: string, models: string[]): void => void freeChosen.set(id, models.filter((model) => eligibleModel(id, model)));
+  // A provider whose own terms allow testing and evaluation only (NVIDIA, verdict "trial") serves production only when
+  // Michael keeps trial models on purpose (IMPEX_SCOUT_TRIAL=keep): E-250, its key alone put it in the chain.
+  const trialHeld = (id: string): boolean => PROVIDER_TERMS[id as ProviderId]?.verdict === "trial" && config.scoutTrial !== "keep";
+  const choose = (id: string, models: string[]): void => void freeChosen.set(id, trialHeld(id) ? [] : models.filter((model) => eligibleModel(id, model)));
   /**
    * What a provider serves before its list has been read in this process. On a gateway only today's list shows that
    * a model is free, concrete and not a trial endpoint, so nothing remembered or configured is used before it: not
