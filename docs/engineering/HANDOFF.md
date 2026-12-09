@@ -411,3 +411,14 @@ Format:
   marks the provider used up until 00:00 UTC), `src/public/model-gate.ts` (`exclude`, `exhausted()`, and a provider-side
   failure refunds the user's request and token allowance while the provider pool stays charged), `test/unit/public-turn-failures.test.ts`
   (3 of 4 fail on the old code). The pool is not raised; $0 unchanged. Mocked only.
+
+## 2026-12-09 (night): contact card icon and banner (Claude Code, branch claude/project-thread-35ntsy)
+- Why: the card's picture was the opaque dark 180 px app icon (mascot about 70% of the frame); the owner wanted a transparent,
+  bigger icon and a contact background/banner.
+- Changed: `scripts/make-contact-art.sh` (ImageMagick, rebuilds the art), `src/public/web/contact-{icon,photo}.png`,
+  `contact-{poster,banner}.jpg` (about 310 KB together), `src/public/contact-card.ts` (default photo is `contact-photo.png`; `poster`
+  option, `contactPosterFile`), `src/public/imessage-os.ts` (optional poster after the card), `src/public/server.ts` (3 routes),
+  tests in `public-contact-card.test.ts` and `public-imessage-os.test.ts`, `docs/public-impex.md`.
+- Verified: typecheck, the two test files (28 pass, Node 22), PNG header checks (RGBA, 512/256 px). Mocked only.
+- Not verified: how iOS draws a transparent contact photo or shows the card; the site button is off git and still uses `/icon.png`.
+
