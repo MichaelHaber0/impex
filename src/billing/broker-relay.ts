@@ -11,8 +11,9 @@ const relay = createServer((client) => {
   broker.once("error", () => client.destroy());
   client.once("close", () => broker.destroy());
   broker.once("close", () => client.destroy());
-  // Idle limit: above the broker's 25 s model call, so a slow free model is not cut off mid-answer.
-  client.setTimeout(35_000, () => client.destroy());
+  // Idle limit: above the broker's longest model call (110 s for a last-resort open endpoint, ADR-0175), so a slow
+  // free model is not cut off mid-answer.
+  client.setTimeout(125_000, () => client.destroy());
   client.pipe(broker).pipe(client);
 });
 relay.maxConnections = 32;

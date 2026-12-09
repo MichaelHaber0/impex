@@ -356,3 +356,10 @@ test("broker: a last-resort provider gets the long time limit its slow endpoints
   assert.equal((await make(lastResort("k")).complete(req("k"))).status, 200);
   assert.notEqual((await make(allowed("g")).complete(req("g"))).status, 200);
 });
+
+test("the namespace relay's idle limit outlasts the broker's longest model call", async () => {
+  const { readFileSync } = await import("node:fs");
+  const relay = readFileSync(new URL("../../src/billing/broker-relay.ts", import.meta.url), "utf8");
+  const idle = Number(/client\.setTimeout\(([\d_]+)/.exec(relay)?.[1]?.replace(/_/g, ""));
+  assert.ok(idle > 110_000, `relay idle limit ${idle} ms cuts off a 110 s last-resort call`);
+});
