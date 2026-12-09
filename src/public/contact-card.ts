@@ -19,8 +19,13 @@ export interface ContactCardOptions {
    *  (iOS shows a poster only from the person's own Name and Photo Sharing), so this is a picture the user may choose
    *  as the contact's photo or poster by hand. Off unless set. */
   poster?: Buffer;
-  /** The sentence sent with the card. Plain text, no links needed. */
+  /** The sentence sent with the card. Plain text, no links needed. Ignored when `welcome` is set. */
   intro?: string;
+  /** The welcome sequence for a person's very first message from IMPEX: this text first, then the poster (if any), then the
+   *  card, then `howTo`. Plain text, fixed (no model call). Unset: the older order (intro, card, poster) is used. */
+  welcome?: string;
+  /** The last bubble of the welcome sequence: how to add the contact and set its picture. Plain text. */
+  howTo?: string;
 }
 
 export interface ContactCardFile { name: string; mime: string; bytes: Buffer }
@@ -31,6 +36,18 @@ const JPEG = Buffer.from([0xff, 0xd8, 0xff]);
 const PHOTO_MAX = 150 * 1024;
 const POSTER_MAX = 400 * 1024;
 export const DEFAULT_INTRO = "Tap the card below, then Add to Contacts, so IMPEX is saved in your phone.";
+/** The first message a person gets from IMPEX. Fixed text; says only what is true on every line. */
+export const DEFAULT_WELCOME = "Welcome to IMPEX. You dream. IMPEX builds.\n\n"
+  + "I'm your AI assistant, right here in iMessage. Ask me a question or hand me a task and I'll get to work.\n\n"
+  + "Founded by Michael Haber.";
+/** How to save IMPEX and give it its picture; the poster step is left out when no poster is sent. iOS wording as of iOS 26. */
+export function defaultHowTo(withPoster: boolean): string {
+  const steps = ["Tap the IMPEX card above, then Add to Contacts. Now IMPEX has its own name and number in your phone."];
+  if (withPoster) steps.push(
+    "Want IMPEX to look the part? Touch and hold the poster picture above and tap Save (it goes to Photos). "
+    + "Then open Contacts, tap IMPEX, tap Contact Photo & Poster (or Edit, then Add Photo), choose the saved picture, tap Choose, and tap Done.");
+  return steps.map((step, i) => `${i + 1}. ${step}`).join("\n\n");
+}
 
 /** A text value for a vCard line: no control characters, and `\`, `;`, `,` and line breaks escaped as RFC 2426 says. */
 function text(value: string, max: number): string {
@@ -90,10 +107,15 @@ function webFile(name: string): Buffer | undefined {
 }
 
 /** IMPEX's own card settings: the transparent 256 px mascot as the picture (read once from the web folder next to this
- *  file; the older opaque app icon if that file is missing). `poster: true` also attaches the portrait poster after the card. */
-export function defaultContactCard(options: Pick<ContactCardOptions, "url" | "note" | "intro"> & { poster?: boolean } = {}): ContactCardOptions {
-  const { poster: withPoster, ...rest } = options;
+ *  file; the older opaque app icon if that file is missing), and the welcome sequence a new person gets first: the welcome
+ *  text, the portrait poster, the card, and the instructions. `poster: false` leaves the poster out; `welcome: false` goes
+ *  back to the older order (one sentence, the card, and the poster only when `poster: true`). */
+export function defaultContactCard(options: Pick<ContactCardOptions, "url" | "note" | "intro"> & { poster?: boolean; welcome?: boolean } = {}): ContactCardOptions {
+  const { poster: withPoster, welcome: withWelcome = true, ...rest } = options;
   const photo = webFile("contact-photo.png") ?? webFile("apple-touch-icon.png");
-  const poster = withPoster ? webFile("contact-poster.jpg") : undefined;
-  return { name: "IMPEX", org: "IMPEX", note: "Your AI assistant in iMessage.", ...(photo ? { photo } : {}), ...(poster ? { poster } : {}), ...rest };
+  const poster = (withPoster ?? withWelcome) ? webFile("contact-poster.jpg") : undefined;
+  return {
+    name: "IMPEX", org: "IMPEX", note: "Your AI assistant in iMessage.", ...(photo ? { photo } : {}), ...(poster ? { poster } : {}),
+    ...(withWelcome ? { welcome: DEFAULT_WELCOME, howTo: defaultHowTo(Boolean(poster)) } : {}), ...rest,
+  };
 }
