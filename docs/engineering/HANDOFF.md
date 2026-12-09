@@ -23,7 +23,18 @@ Format:
   (a stale occurrence is skipped; a shutdown leaves a one-off queued, no failure message). Contains Codex's PR #82.
 - Verified: Codex's 4 reproductions fail on main and pass; 5 new cases in `background-recovery.test.ts` (the audit's acceptance
   criteria; the restart and second-wait cases fail with the fixes reverted); `npm run check` exit 0: 1943 tests, 1935 pass, 0 fail, 8 skipped; reliability 41/41, playbooks 10/10, questions 81/81. Mocked only.
+- OpenCode review (P2, fixed): a shutdown used up one of the five tries and moved the job on; `interrupted()` gives the try
+  back. Its other P2 (third attempt starts fresh) was checked and rejected: a test shows the carry-on holds on try 3.
 - Open: Codex re-verification; the owner's word to merge; then the next deploy.
+
+## 2026-12-08: E-108 follow-up (written 12-05, main merged in 12-08), the json-store kill test cannot hang on an early writer exit (Claude Code, branch claude/project-thread-sgrgnr, PR #78)
+- Changed: `test/unit/json-store.test.ts` (test only): `startWriter` makes one exit promise at spawn, races it with "ready" and awaits
+  the same one after the kill; two new cases (a writer that cannot import fails fast with its stderr; one that exits after "ready" but
+  before the kill still ends the wait). ISSUES E-81, E-90 (PR #73) and E-108 (PR #76) moved to `ISSUES-closed.md` as verified.
+- Verified: the old pattern with a writer that exits after "ready" never settles (Node: "unsettled top-level await"); new cases pass in
+  0.06 s and 0.35 s. `npm run check` on Linux: 1889 tests, 1881 pass, 0 fail, 8 skipped; eval:questions 81/81, gaps 0.
+- Not verified: the Windows runner (the PR's own Windows check runs it).
+- Open: none.
 
 ## 2026-12-07: build-exercise findings filed as E-122 to E-127 (OpenCode, branch opencode-qa-exercise-findings, PR #88)
 - From `docs/audit/2026-12-07-impex-build-exercise.md` (three apps built through the live UI, artifacts executed in Chrome):
