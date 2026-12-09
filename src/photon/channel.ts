@@ -13,7 +13,7 @@ import { ackPhotonWork, claimPhotonWork, takeInterruptedPhotonWork } from "./rec
 import { assertPhotonSendBody, photonCapabilityBrief, photonRequestAllowed } from "./capabilities.ts";
 import { createPhotonOutbox, type OutboundContent, type SubmitResult } from "./outbox.ts";
 import { createPhotonDelivery } from "./delivery.ts";
-import { createAggregator } from "./aggregate.ts";
+import { createAggregator, replyContextLine } from "./aggregate.ts";
 import { inspectAttachment } from "./attachments.ts";
 import { createPhotonSignals } from "./signals.ts";
 import { toPlainText } from "./render.ts";
@@ -132,7 +132,7 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
   async function upload(chat: string, bytes: Buffer, filename: string, contentType: string) {
     const attachmentId = await uploadBytes(chat, bytes, filename, contentType);
     const type = /\.(?:m4a|caf)$/i.test(filename) ? "voice" : "attachment";
-    if (await delivery.sendAttachment(chat, type, attachmentId) === "unknown") app.logger.warn("photon_send_unknown");
+    if (await delivery.sendAttachment(chat, type, attachmentId, undefined, filename) === "unknown") app.logger.warn("photon_send_unknown");
   }
 
   const hub = createChatHub(app, {
@@ -219,12 +219,16 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
 
   // Messages claimed from the inbox and held by the aggregator; acknowledged once the hub has kept them.
   const held = new Map<string, number[]>();
+  const replyContexts = new Map<string, string[]>();
   const aggregator = createAggregator({
     deliver(chat, text, attachments, meta) {
       // Runs from a timer too: an error here must never take the process down.
       try {
         const ids = held.get(chat) ?? [];
         held.delete(chat);
+        const context = replyContexts.get(chat) ?? [];
+        replyContexts.delete(chat);
+        if (context.length && text.trim() && !text.startsWith("/")) text = [...new Set(context)].join("\n") + "\n" + text;
         if (text === "/stop") outbox.cancelQueued(chat); // reply parts not yet handed to Photon are dropped too
         if (connector.currentChat() === chat && !stop.signal.aborted) {
           if (text.trim() || attachments) {
@@ -310,6 +314,9 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
           continue;
         }
         held.set(chat, [...(held.get(chat) ?? []), rowId]);
+        // An inline reply to one of IMPEX's own messages: the model is told which one (the sent note kept in the ledger).
+        const said = work.parentMessageId ? outbox.previewOf(chat, work.parentMessageId) : undefined;
+        if (said) replyContexts.set(chat, [...(replyContexts.get(chat) ?? []), replyContextLine(said)]);
         aggregator.push(chat, text, attachments, hub.asking(chat) ? "asking" : hub.busy(chat) ? "busy" : "idle",
           { messageId: work.messageId, voice: work.content.type === "voice" });
       }

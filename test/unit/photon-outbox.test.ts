@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { classifySendError, createPhotonOutbox, MAX_ATTEMPTS, outboxKey, REPLAY_WINDOW_MS, type Submit } from "../../src/photon/outbox.ts";
 
@@ -119,4 +120,28 @@ test("/stop cancels parts not yet handed to Photon and leaves submitted ones alo
   assert.equal(outbox.get(sent.key)!.state, "dispatched");
   assert.equal(outbox.get(other.key)!.state, "queued", "another conversation is untouched");
   assert.deepEqual(outbox.counts(), { cancelled: 1, dispatched: 1, queued: 1 });
+});
+
+test("what was sent stays readable by Photon's message id after the content is dropped, so an inline reply can be understood", async () => {
+  const { outbox } = setup();
+  const a = outbox.enqueue("c", "r1", 0, text("Here is the **chart** you asked for.\n\nMore below."));
+  const b = outbox.enqueue("c", "r2", 0, { type: "attachment", attachmentId: "pho_att_1" }, "chart.png");
+  const v = outbox.enqueue("c", "r3", 0, { type: "voice", attachmentId: "pho_att_2" });
+  for (const [row, id] of [[a, "pho_msg_a"], [b, "pho_msg_b"], [v, "pho_msg_v"]] as const) await outbox.deliver(row.key, async () => ({ status: "delivered", id }));
+  assert.equal(outbox.get(a.key)?.content, undefined, "content itself is dropped once settled");
+  assert.equal(outbox.previewOf("c", "pho_msg_a"), "Here is the **chart** you asked for. More below.");
+  assert.equal(outbox.previewOf("c", "pho_msg_b"), "[the file chart.png IMPEX sent]");
+  assert.equal(outbox.previewOf("c", "pho_msg_v"), "[a voice note IMPEX sent]");
+  assert.equal(outbox.previewOf("other", "pho_msg_a"), undefined, "never across chats");
+  assert.equal(outbox.previewOf("c", "pho_msg_unknown"), undefined);
+});
+
+test("an outbox file made before previews existed gets the column on first use", () => {
+  const { file } = setup();
+  const db = new DatabaseSync(file);
+  db.exec("CREATE TABLE photon_outbox (key TEXT PRIMARY KEY, chat TEXT NOT NULL, origin TEXT NOT NULL, part INTEGER NOT NULL, content TEXT, state TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, provider_id TEXT, failure TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)");
+  db.close();
+  const old = createPhotonOutbox(file, () => 5);
+  old.enqueue("c", "r", 0, text("hi"));
+  assert.deepEqual(old.counts(), { queued: 1 });
 });

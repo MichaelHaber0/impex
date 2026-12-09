@@ -17,6 +17,12 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-09: iMessage wishlist gaps: inline replies in, status/pause/change-plan, public egress check (Claude Code, branch claude/project-thread-1nx1d7)
+- Changed: `photon_outbox.preview` + `previewOf` (a reply to IMPEX's message is understood), `aggregate.ts replyContextLine`, `channel.ts`, `public/imessage-os.ts`;
+  `chat/hub.ts` status / pause / continue / change-the-plan words (only while a task runs); `public/egress-check.ts`, `deploy/impex-public.service` (E-236).
+- Verified: npm run check (Node 24); all mocked (stub fetch, FakeProvider). Not verified: any of it live; the owner's phone must try a reply to an old message, "status", "pause", "continue".
+- Open: group chats and Stable-only effects stay out; no live-view stream.
+
 ## 2026-12-09: Photon read and typing API change (Claude Code, branch claude/photon-read-typing-api)
 - Changed: `src/photon/signals.ts` (new: read receipt = message with message.read content and parentMessageId, typing = message with typing content), `channel.ts` and
   `src/public/imessage-os.ts` use it; `capabilities.ts` drops the removed routes and allows the typing content type.

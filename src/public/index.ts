@@ -9,10 +9,12 @@ import { e164, metaWhatsApp } from "./providers.ts";
 import { backup } from "./backup.ts";
 import { BACKUP_MAX } from "./platform-api.ts";
 import { createPlatform, loadPolicies } from "./platform.ts";
+import { egressWarnings } from "./egress-check.ts";
 import { publicServer } from "./server.ts";
 
 process.umask(0o077);
 const env = process.env;
+for (const warning of egressWarnings(env)) console.error(`WARNING: ${warning}`);
 const key = env.IMPEX_PUBLIC_ACCOUNT_KEY ?? "";
 if (!/^[a-f\d]{64}$/i.test(key)) throw new Error("Set IMPEX_PUBLIC_ACCOUNT_KEY to 64 hex digits and keep the key with encrypted backups.");
 const origin = new URL(env.IMPEX_PUBLIC_ORIGIN ?? "");

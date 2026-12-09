@@ -179,3 +179,31 @@ test("a voice note is answered with a voice note (M4A, voice content); text if s
   await channel.idle();
   assert.deepEqual(sent.at(-1)!.content, { type: "text", format: "plain", text: "Still sunny." });
 });
+
+test("an inline reply to one of IMPEX's messages tells the model which one (\"make it darker\")", async (t) => {
+  const { channel, ingest, groq } = setup(t, ["Here is the plan: first the logo, then the site.", "Done: darker."]);
+  ingest({ type: "text", text: "make me a plan." });
+  await channel.kick();
+  await channel.idle();
+  ingest({ type: "text", text: "make it darker" }, { parentMessageId: "pho_msg_out1" });
+  await channel.kick();
+  await channel.idle();
+  const second = JSON.stringify(groq.calls[1]);
+  assert.match(second, /inline reply to IMPEX's earlier message/);
+  assert.match(second, /Here is the plan: first the logo/);
+  assert.match(second, /make it darker/);
+});
+
+test("a reply to a message IMPEX did not send adds nothing, and 'stop' as an inline reply still stops", async (t) => {
+  const { channel, ingest, groq, sent } = setup(t, ["ok"]);
+  ingest({ type: "text", text: "hello there." }, { parentMessageId: "pho_msg_stranger" });
+  await channel.kick();
+  await channel.idle();
+  assert.doesNotMatch(JSON.stringify(groq.calls[0]), /inline reply/);
+  ingest({ type: "text", text: "stop" }, { parentMessageId: "pho_msg_out1" });
+  await channel.kick();
+  await channel.idle();
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(groq.calls.length, 1);
+  assert.equal(sent.at(-1)?.content.text, "Nothing is running.");
+});

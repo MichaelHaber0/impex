@@ -190,8 +190,21 @@ interface ChatState {
   approvals: Promise<unknown>; // tail of this chat's approval questions
   /** Tasks running alongside the main one (several messages at once). */
   side: Set<AbortController>;
+  /** What each running task is, for "what are you doing" and for pausing it. */
+  jobs: Map<AbortController, { text: string; at: number }>;
+  /** Requests cut short by "pause", offered back when the person says continue. */
+  paused: string[];
 }
 const MAX_SIDE = 3;
+
+// Plain-word controls, honoured only while a task is running (idle, these words are ordinary messages): ask for status,
+// pause (stop now and keep the request for "continue"), or change the plan (stop, then do what comes after the words).
+const STATUS_WORDS = /^(?:\/status|status(?: update)?|progress|update|how(?:'s| is) it going|how far along(?: are you)?|what are you (?:doing|working on)(?: now| right now)?|are you (?:still )?(?:working|there|on it))\s*[?!.]*$/i;
+const PAUSE_WORDS = /^(?:\/pause|pause(?: it| that| this| (?:for )?now)?|hold on|hold it|hold up|wait(?: a (?:sec|second|moment|minute))?)\s*[!.]*$/i;
+const RESUME_WORDS = /^(?:\/resume|continue|resume|go on|carry on|go ahead|keep going)\s*[!.]*$/i;
+const CHANGE_PLAN = /^(?:change (?:of )?(?:the )?plans?|new plan|change course|scratch that|forget that|never ?mind that)\b[\s:,.!\-]*(.*)$/is;
+const since = (at: number) => { const s = Math.max(1, Math.round((Date.now() - at) / 1000)); return s < 90 ? `${s} seconds` : `${Math.round(s / 60)} minutes`; };
+const brief = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, 100);
 
 function loadMap(file: string, warn: (detail: string) => void): Record<string, string> {
   if (!fs.existsSync(file)) return {};
@@ -248,7 +261,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
   const chats = new Map<K, ChatState>();
   const stateOf = (chat: K): ChatState => {
     let s = chats.get(chat);
-    if (!s) chats.set(chat, (s = { inbox: [], reactions: [], abort: undefined, waiter: undefined, running: undefined, approvals: Promise.resolve(), side: new Set() }));
+    if (!s) chats.set(chat, (s = { inbox: [], reactions: [], abort: undefined, waiter: undefined, running: undefined, approvals: Promise.resolve(), side: new Set(), jobs: new Map(), paused: [] }));
     return s;
   };
 
@@ -379,6 +392,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     const timeLimit = timeoutMs > 0 ? setTimeout(() => { timedOut = true; deadline.abort(); }, timeoutMs) : undefined;
     timeLimit?.unref?.();
     if (item.side) state.side.add(stop); else state.abort = stop;
+    state.jobs.set(stop, { text: text.trim().slice(0, 600), at: Date.now() });
     const entry = queue.find((q) => q.id === item.entry);
     if (entry) { entry.state = "running"; saveQueue(); }
     if (opts.typing) typing = setInterval(() => void opts.typing!(chat).catch(() => {}), 4500);
@@ -452,6 +466,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       if (typing) clearInterval(typing);
       taskSignal.removeEventListener("abort", onAbort);
       if (item.side) state.side.delete(stop); else state.abort = undefined;
+      state.jobs.delete(stop);
       // IMPEX itself is stopping (a restart): the entry stays, so the next start says this request was cut off.
       if (!opts.signal.aborted || stop.signal.aborted) forget([item.entry]);
     }
@@ -466,7 +481,46 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     },
     onMessage(chat, text, attachments, messageId) {
       const state = stateOf(chat);
+      const word = text.trim();
+      const running = Boolean(state.abort) || state.side.size > 0;
+      if ((running || word.startsWith("/")) && !attachments) {
+        if (STATUS_WORDS.test(word) && (running || word.startsWith("/"))) {
+          const lines = [...state.jobs.values()].map((j) => `- "${brief(j.text)}" (${since(j.at)})`);
+          void send(chat, lines.length ? `Working on:\n${lines.join("\n")}${state.inbox.length ? `\n${state.inbox.length} more waiting.` : ""}\nSend pause to hold it, or stop to cancel.` : "Nothing is running.");
+          return;
+        }
+        if (!state.waiter && PAUSE_WORDS.test(word) && (running || word.startsWith("/"))) {
+          const held = [...state.jobs.values()].map((j) => j.text);
+          if (!running) { void send(chat, "Nothing is running."); return; }
+          state.paused = held;
+          forget(state.inbox.map((i) => i.entry));
+          state.inbox.length = 0;
+          if (state.abort) state.abort.abort();
+          for (const c of state.side) c.abort();
+          void send(chat, `Paused: ${held.map((h) => `"${brief(h)}"`).join(", ")}. Say continue and I'll pick it up again.`);
+          return;
+        }
+        const change = !state.waiter && running ? CHANGE_PLAN.exec(word) : null;
+        if (change) {
+          forget(state.inbox.map((i) => i.entry));
+          state.inbox.length = 0;
+          state.paused = [];
+          if (state.abort) state.abort.abort();
+          for (const c of state.side) c.abort();
+          const rest = change[1]!.trim();
+          if (rest) enqueue(chat, { text: rest, ...(messageId !== undefined ? { messageId } : {}) });
+          else void send(chat, "Stopped. What should I do instead?");
+          return;
+        }
+      }
+      if (!running && !state.waiter && state.paused.length && RESUME_WORDS.test(word)) {
+        const again = state.paused;
+        state.paused = [];
+        enqueue(chat, { text: `Continue the request that was paused, from where it stopped: ${again.map((a) => `"${a}"`).join("; ")}`, ...(messageId !== undefined ? { messageId } : {}) });
+        return;
+      }
       if (text.trim().toLowerCase() === "/stop") {
+        state.paused = [];
         forget(state.inbox.map((i) => i.entry));
         state.inbox.length = 0;
         if (state.waiter) state.waiter("no");

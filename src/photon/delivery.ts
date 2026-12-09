@@ -56,8 +56,8 @@ export function createPhotonDelivery(deps: PhotonDeliveryDeps) {
     },
 
     /** An already-uploaded attachment or voice note, tracked like text. */
-    async sendAttachment(chat: string, type: "attachment" | "voice", attachmentId: string, replyTo?: string): Promise<DeliveryState> {
-      return deliver(chat, outbox.enqueue(chat, "file:" + randomUUID(), 0, { type, attachmentId, ...(replyTo ? { replyTo } : {}) }).key);
+    async sendAttachment(chat: string, type: "attachment" | "voice", attachmentId: string, replyTo?: string, label?: string): Promise<DeliveryState> {
+      return deliver(chat, outbox.enqueue(chat, "file:" + randomUUID(), 0, { type, attachmentId, ...(replyTo ? { replyTo } : {}) }, label).key);
     },
 
     /** Resends parts left queued, interrupted or unknown, with their stored keys. Returns how many were tried. */

@@ -89,6 +89,9 @@ export function createPhotonOutbox(file: string, now: () => number = Date.now) {
       );
       CREATE INDEX IF NOT EXISTS photon_outbox_chat ON photon_outbox(chat, state);
     `);
+    // Older files have no preview column (it keeps a short note of what was sent, so a reply to it can be understood).
+    const columns = db.prepare("PRAGMA table_info(photon_outbox)").all() as { name: string }[];
+    if (!columns.some((c) => c.name === "preview")) db.exec("ALTER TABLE photon_outbox ADD COLUMN preview TEXT");
     return db;
   }
   function use<T>(fn: (db: DatabaseSync) => T): T {
@@ -132,13 +135,15 @@ export function createPhotonOutbox(file: string, now: () => number = Date.now) {
     mark,
 
     /** Writes one reply part before any send. The same origin, part and content always give the same row. */
-    enqueue(chat: string, origin: string, part: number, content: OutboundContent): OutboxRow {
+    enqueue(chat: string, origin: string, part: number, content: OutboundContent, label?: string): OutboxRow {
       const key = outboxKey(origin, part, content);
+      const preview = content.type === "text" ? content.text.replace(/\s+/g, " ").trim().slice(0, 300)
+        : `[${content.type === "voice" ? "a voice note" : label ? `the file ${label.slice(0, 80)}` : "a file"} IMPEX sent]`;
       return use((db) => {
         const at = now();
         db.prepare("DELETE FROM photon_outbox WHERE updated_at < ?").run(at - RETENTION_MS);
-        db.prepare(`INSERT OR IGNORE INTO photon_outbox (key, chat, origin, part, content, state, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, 'queued', ?, ?)`).run(key, chat, origin, part, JSON.stringify(content), at, at);
+        db.prepare(`INSERT OR IGNORE INTO photon_outbox (key, chat, origin, part, content, state, created_at, updated_at, preview)
+          VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?)`).run(key, chat, origin, part, JSON.stringify(content), at, at, preview);
         return toRow(db.prepare("SELECT * FROM photon_outbox WHERE key = ?").get(key) as Record<string, unknown>)!;
       });
     },
@@ -196,6 +201,12 @@ export function createPhotonOutbox(file: string, now: () => number = Date.now) {
       const row = use((db) => toRow(db.prepare("SELECT * FROM photon_outbox WHERE provider_id = ?").get(providerId) as Record<string, unknown> | undefined));
       if (!row || row.state === "failed" || row.state === "cancelled") return false;
       return mark(row.key, "read")?.state === "read";
+    },
+
+    /** What IMPEX sent as message `providerId` (a short note, kept after the send settles), for a person's reply to it. */
+    previewOf(chat: string, providerId: string): string | undefined {
+      const row = use((db) => db.prepare("SELECT preview FROM photon_outbox WHERE chat = ? AND provider_id = ?").get(chat, providerId) as { preview?: string | null } | undefined);
+      return row?.preview || undefined;
     },
 
     /** Counts by state, for status pages and benchmarks (no content). */

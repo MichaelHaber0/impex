@@ -72,3 +72,22 @@ with content `{type:"message.read"}` and `parentMessageId` = the person's messag
 through the same allow-list and send-body gate; the removed routes are not on the allow-list. The installed `@photon-ai/api`
 0.10.0 predates them, so they are raw requests; the SDK is not bumped here. Mocked tests (`photon-signals.test.ts`); the
 read receipt was verified live by the deploy thread's test call, the typing dots and the owner-visible "Read" still need the owner's phone.
+
+## Addendum 2026-12-09 (night): the owner's wishlist, mapped
+Owner's list (Photon Beta features and ideas) against what exists. Built earlier (ADR-0145, PRs 95, 106): typing, read receipts,
+native replies when an answer comes out of order, voice in and out, attachments both ways, long reply as a file, plain
+"stop", several messages read as one, tracked sends, restart recovery. Already in IMPEX and reachable by text: live task
+progress ("still working" after 60 s, then every 2 min, hub), several tasks at once (up to three side tasks), file generation,
+background tasks and daily briefings and monitors (`schedule_task`, goals, the notifier at priority 5), personal memory,
+remote PC control (the owner agent's own tools), screenshots (`screenshot` tool, sent as files). New here:
+- **Inline replies from the person.** A reply to one of IMPEX's messages tells the model which one ("make it darker").
+  The ledger keeps a short note of each sent message (`photon_outbox.preview`, kept after the content is dropped).
+  Owner line and public line.
+- **Plain-word controls while a task runs** (`src/chat/hub.ts`): "status" / "how's it going" answers at once with no
+  model call; "pause" stops the task and keeps the request, "continue" starts it again from its conversation;
+  "change the plan" stops it, and the words after it (if any) run instead. Idle, these words are ordinary messages.
+- Public line: a missing `NODE_USE_ENV_PROXY=1` silently broke web search (E-236); the unit sets it and the service warns.
+Not built, by Photon's plan: tapbacks, effects, polls (Stable only); group chats (need a dedicated $250/month line). Not
+built, and not claimed: "show me what you're doing right now" as a live stream (a screenshot on request works); proactive
+first contact (a shared line cannot text first; reminders and briefings reach people who have already texted).
+Photon's MCP server is not installed: the owner does not run commands.
