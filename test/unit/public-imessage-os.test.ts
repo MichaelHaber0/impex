@@ -235,3 +235,13 @@ test("a stop the interceptor does not handle is the line's own stop; an intercep
   await settle();
   assert.deepEqual(sent.map((x) => x.content.text), ["Nothing is running."]);
 });
+
+test("an inline reply to one of IMPEX's messages reaches the turn with the earlier message quoted", async (t) => {
+  const { ingest, turns, settle } = setup(t, async () => ({ reply: "Here is your chart, in blue." }));
+  ingest("+12025550111", { type: "text", text: "make a chart" });
+  await settle();
+  ingest("+12025550111", { type: "text", text: "make it red" }, { parentMessageId: "pho_msg_out1" });
+  await settle();
+  assert.equal(turns.length, 2);
+  assert.match(turns[1]!.text, /inline reply to IMPEX's earlier message: "Here is your chart, in blue\."\]\nmake it red$/);
+});

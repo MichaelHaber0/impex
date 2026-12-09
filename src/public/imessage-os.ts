@@ -11,7 +11,7 @@ import { createHash } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import { Photon } from "@photon-ai/api";
-import { createAggregator } from "../photon/aggregate.ts";
+import { createAggregator, replyContextLine } from "../photon/aggregate.ts";
 import { assertPhotonSendBody, photonRequestAllowed } from "../photon/capabilities.ts";
 import { inspectAttachment } from "../photon/attachments.ts";
 import { createPhotonDelivery } from "../photon/delivery.ts";
@@ -149,8 +149,9 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
       total += f.bytes.length;
       if (total > FILES_OUT_BYTES || signal.aborted) break; // a stop while files go out ends the sending
       try {
-        const id = await upload(f.bytes, f.name.replace(/[^\w.\- ]/g, "_").slice(0, 100) || "file", f.mime);
-        if (await delivery.sendAttachment(chat, "attachment", id) === "failed") log("public_imessage_file_failed");
+        const name = f.name.replace(/[^\w.\- ]/g, "_").slice(0, 100) || "file";
+        const id = await upload(f.bytes, name, f.mime);
+        if (await delivery.sendAttachment(chat, "attachment", id, undefined, name) === "failed") log("public_imessage_file_failed");
       } catch { log("public_imessage_file_failed"); }
     }
   }
@@ -179,6 +180,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
     finally { clearInterval(keepTyping); if (running.get(chat) === control) running.delete(chat); }
   }
 
+  const replyContexts = new Map<string, string[]>();
   const aggregator = createAggregator({
     deliver(chat, text, _attachments, meta) {
       try {
@@ -187,6 +189,9 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
         const files = heldFiles.get(chat) ?? [];
         heldFiles.delete(chat);
         const account = routeOf(chat)?.account;
+        const context = replyContexts.get(chat) ?? [];
+        replyContexts.delete(chat);
+        if (context.length && text.trim() && text !== "/stop") text = [...new Set(context)].join("\n") + "\n" + text;
         if (text === "/stop") {
           const lineStop = () => {
             outbox.cancelQueued(chat);
@@ -269,6 +274,8 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
             continue;
           }
           held.set(chat, [...(held.get(chat) ?? []), rowId]);
+          const said = work.parentMessageId ? outbox.previewOf(chat, work.parentMessageId) : undefined;
+          if (said) replyContexts.set(chat, [...(replyContexts.get(chat) ?? []), replyContextLine(said)]);
           aggregator.push(chat, work.content.text, undefined, running.has(chat) ? "busy" : "idle", { messageId: work.messageId });
         }
       }
