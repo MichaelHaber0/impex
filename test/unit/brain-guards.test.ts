@@ -146,12 +146,13 @@ test("a reply cut off at max_tokens is continued and the pieces are joined", asy
   assert.deepEqual(r.messages.map((m) => m.role), ["user", "assistant", "user", "assistant"]);
 });
 
-test("continuations stop after two; the last cut-off reply stands", async () => {
+test("continuations stop after two; then one pass without tools finishes the answer (E-124)", async () => {
   const cut: FakeStep = { reply: "x", stopReason: "max_tokens" };
-  const { opts, anthropic } = setup([cut, cut, cut]);
+  const { opts, anthropic } = setup([cut, cut, cut, { reply: "Done: x." }]);
   const r = await runTask(opts, [], "write it");
-  assert.equal(r.text, "xxx");
-  assert.equal(anthropic.calls.length, 3);
+  assert.equal(r.text, "Done: x.");
+  assert.equal(anthropic.calls.length, 4);
+  assert.equal(anthropic.calls[3]!.tools, undefined);
 });
 
 test("an answer claiming a change no tool made gets one verifier nudge", async () => {
