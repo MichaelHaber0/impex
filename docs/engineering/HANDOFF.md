@@ -25,6 +25,24 @@ Format:
   repeated mistake 2/10 vs 10/10, retrieval 11/12 vs 9/12 at ~1,470 vs ~2,000 chars, continuity 4/4 vs 0/4. All mocked.
 - Not verified: real free models following the style block (E-212); paraphrase coverage of the reader (E-211).
 - Open: independent review; owner Merge; deploy; then a live check. (Older entries not trimmed here, to avoid conflicts.)
+## 2026-12-09: Deployed main 6969f43 to the PC (not the server); self_check on the PC (Claude Code, branch claude/project-thread-a9biqo, PR #93)
+- Deployed: PC fast-forward e8de710 -> 6969f43 on the owner's "Merge all six and deploy"; IMPEX's Dec 6 self-edits saved to
+  `impex-backups/pc-self-edits-20261209T120100Z` and restored. Health, a plain question, tool list pass. Server NOT deployed: it runs a
+  separate Photon release through a systemd drop-in (STATUS.md); the Photon thread stages server releases.
+- Changed: `test/unit/json-store.test.ts` writes `writer.mts` and puts a `"type": "commonjs"` package.json beside it (the PC's user
+  folder has one; `writer.ts` then loaded as CommonJS and the kill test failed there). Fails with `writer.ts`, passes with `.mts`.
+- Open: E-132 (executive git tests ten times slower on the PC; measure before fixing). Private routing is off on the PC (owner's call,
+  S-02 card), so PR #91's local-model path is not live-tested.
+
+## 2026-12-09: E-130, the code gate's last gaps from the PR #80 review (Claude Code, branch claude/project-thread-a9biqo, PR #93)
+- Changed: `src/brain/code-modes.ts` (`deepCodeGate` needs a passing whole check; `isTestCommand` strips `timeout`/`time`/`exec`/
+  `sudo`/`(` and counts a test command only where its failure fails the line; only `kind: test` takes a filter),
+  `src/self/tools.ts` (`self_check` that ran 0 tests is an error), `src/brain/evidence.ts` (note for the narrowed case).
+- Verified: the 3 new tests fail on bdb7528 and pass with the fix; `eval:reliability` 44/44; `npm run check` in the PR.
+- Not verified / assumed: mocked only. Shell-level test filters (`pytest -k`, one test file) are not parsed; `npm run check` via
+  `shell` is still not recognised as a check.
+- Open: owner's word to merge PR #93.
+
 ## 2026-12-09: ADR-0125 planning and execution engine: requirements, enforced plan transitions, one completion controller (Claude Code, branch claude/project-thread-o8mxap, PR #98)
 - Changed: new `src/brain/requirements.ts`, `src/brain/completion.ts`; `plan.ts` (`after`, `superseded`/`replacedBy`, guards,
   version/changes, readySteps/criticalPath/planLevel), `agent.ts` (decideCompletion, replan window, bounded parallel reads,
