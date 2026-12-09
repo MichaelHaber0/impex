@@ -40,6 +40,8 @@ interface Options {
   relayWebhook?: (bytes: Buffer, signature: string) => Promise<boolean>;
   billingAdmin?: (req: IncomingMessage, res: ServerResponse, path: string, origin: string) => boolean;
   trustProxy?: boolean;
+  /** Inbound email from the Cloudflare Worker (ADR-0171): POST /api/email/inbound, guarded by a bearer secret, not by a browser origin. */
+  mail?: { inbound(req: IncomingMessage, res: ServerResponse, source: string): Promise<void> };
   installer?: string;
   /** The multi-user platform API (ADR-0096): accounts with passwords, conversations, memory, tasks, operator console. */
   platform?: { handle(req: IncomingMessage, res: ServerResponse, path: string, source: string): Promise<boolean>; close(): void };
@@ -127,6 +129,7 @@ export function publicServer(o: Options) {
       const forwarded = req.headers["x-impex-client-ip"];
       const peer = req.socket.remoteAddress ?? "unknown";
       const source = o.trustProxy && (peer === "127.0.0.1" || peer === "::1") && typeof forwarded === "string" && isIP(forwarded) ? forwarded : peer;
+      if (o.mail && path === "/api/email/inbound") return await o.mail.inbound(req, res, source);
       if (o.platform && path.startsWith("/admin/")) { if (!await o.platform.handle(req, res, path, source)) throw new HttpError(404, "Not found."); return; }
       if (req.method === "GET") {
         const asset = staticFiles.get(path);

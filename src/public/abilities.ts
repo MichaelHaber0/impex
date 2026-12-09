@@ -9,8 +9,8 @@ import type { Accounts } from "./accounts.ts";
 import { DAY } from "./accounts.ts";
 
 /** Everything a public tool may touch. There is deliberately no permission for the owner's data, a shell, the file
- *  system, credentials or sending anything to anyone but the account itself. */
-export const PUBLIC_PERMISSIONS = ["tenant.memory.read", "tenant.memory.write", "tenant.reminders", "net.public.read", "model.gate", "turn.files"] as const;
+ *  system or credentials. `mail.send` (ADR-0171) is the one way out to other people: only through the user's own approval of a shown draft, under hard daily caps. */
+export const PUBLIC_PERMISSIONS = ["tenant.memory.read", "tenant.memory.write", "tenant.reminders", "net.public.read", "model.gate", "turn.files", "mail.read", "mail.write", "mail.send"] as const;
 export type Permission = typeof PUBLIC_PERMISSIONS[number];
 
 export interface Ability<I = unknown> {
