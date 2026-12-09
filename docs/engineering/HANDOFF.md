@@ -17,6 +17,34 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-09: Public assistant abilities, ADR-0170, E-270 (Claude Code, branch claude/project-thread-yyb0hp, PR #103)
+- Changed: `src/public/abilities.ts`, `web.ts`, `research.ts`, `files.ts`, `media.ts`, `reminders.ts` (new);
+  `conversation.ts` (tools, prompt, attachments, 6 rounds), `model-gate.ts` (`vision`, `providerAllowed`), `jobs.ts`
+  (`waiting`), `platform.ts` (`speech`, `deliver`, `hooks`), `platform-api.ts` (reminder jobs).
+- Verified: `public-abilities.test.ts` (11) and `public-media-reminders.test.ts` (8), mocked provider + stub fetch;
+  npm run check (Node 24) passes. Real ffmpeg conversion tested here (skipped where absent).
+- Not verified: anything live; no free vision model is in the owner's provider file yet; speech engine not wired.
+- Open: pilot wiring (speech, `hooks.deliver = pub.deliver`, `acceptsAttachments: true`, egress proxy env).
+
+## 2026-12-09: iMessage operating environment foundation, ADR-0145 (Claude Code, branch claude/project-thread-1nx1d7, PR #95)
+- Changed: `src/photon/` capabilities, outbox, delivery, aggregate, render, attachments (new); receipts claim/ack; channel wired
+  (gate on every Photon request, tracked sends, hub queue file, capability brief to the model); `src/chat/hub.ts` sendText, busy, asking.
+- Verified: npm run check (Node 24, Linux): 2,012 pass, 0 fail, 8 skipped; reliability 44/44, playbooks 10/10, questions 81/81; 9 photon test files incl. the wired channel (`photon-channel-os.test.ts`). All
+  Photon calls and models mocked. Independent fresh-Claude review: 4 reproduced + 8 reasoned findings, fixed with tests (render, stop mid-reply, timer errors, gate refusals, upload fallback, approval answers).
+- Not verified: anything live; no phone test. Stacked on PR #85 + #99 (deploy thread).
+- Open: owner's live two-way test (then mark rows "verified" in capabilities.ts); inline replies, delivery webhooks, multi-user (needs Photon assignments + tenant router), proactive first message (shared line cannot send first); E-235.
+
+## 2026-12-09: Photon Beta iMessage deployed; public iMessage line answers with free models (Claude Code, branch claude/project-thread-2k3iid, PR #99)
+- Changed: server release fd438fc (main + PR 85 + `photonMediaType` + dashboard chat-list fixes) switched in through the systemd drop-in;
+  owner site on its own hostname; the ADR-0112 public pilot opened (25 seats) and given a model broker (`broker-relay.ts` takes the socket).
+- Root cause of "texting works, no AI reply": the pilot had no reviewed provider file or broker; later its only provider (Groq) tripped
+  the per-provider breaker because gpt-oss-20b returned 429 on the shared key. Fixed by disabling that model and adding Gemini and OpenRouter.
+- Verified on the server: owner HTTPS 200, API 401 without token, Photon paired; apex serves no owner path (404), unsigned webhook 400;
+  each public model answered through the broker; a throwaway public account got 3 model replies (Gemini, 1 to 5 s). `npm run check` here:
+  1,983 tests, 1,973 pass, 9 skipped, 1 environmental fail (E-215); evals pass.
+- Not verified: a real phone round trip on either line at the time of writing (owner asked to test).
+- Open: E-213, E-214; merge PR 99 so `main` matches the server.
+
 ## 2026-12-09: ADR-0160 free-model coverage, trial hold, Cloudflare + Z.ai, E-250..E-257 (Claude Code, branch claude/project-thread-yw8muq, PR #102)
 - Changed: `free-providers.ts` (Cloudflare Workers AI, Z.ai, Gemini list rules), `app.ts` (trial providers held from production,
   E-250), `config/` (CLOUDFLARE_ACCOUNT_ID), broker, `outcome.ts` NotAttempted (E-254), egress hosts, `npm run models:count`.
@@ -134,6 +162,10 @@ Format:
 - Not verified: against the running app (it serves the other clone); the guard is unit-tested only. The stray
   `w-5eopvafu7hcd/` folder is evidence and was not deleted.
 - Open: Claude to review and merge; owner deletes the stray folder when done with it.
+## 2026-12-07: Photon Beta owner messaging and landing routing (Codex, PR #85)
+- Changed: Paired-owner ChatHub, replies, media and notifications. Removed the Photon billing gate on the owner's request. Added a landing route and Caddy matcher.
+- Verified: Nine offline cases including a signed owner event producing one reply across retries. The live site still serves the older pairing-only UI. Full check: 1,933 passed, 0 failed, 9 skipped. Five offline evaluations passed. Caddy validated the combined route snippets.
+- Open: Deployment, live device tests and public enrollment. The latter requires a separate tenant router and a Photon route for unassigned senders.
 
 ## 2026-12-06: live web-UI audit fixes (OpenCode, branch opencode-qa-live-ui-fixes, draft PR #86)
 - Owner's exception for this branch is recorded in `docs/engineering/DECISIONS.md` (2026-12-06); scope is the five defects

@@ -1,0 +1,21 @@
+# Import inside the public theimpex.duckdns.org site block after moving the
+# existing authenticated owner site to its own hostname. Keep the Photon webhook
+# import in this site and remove the old owner catch-all from this public host.
+@impex_landing {
+    method GET
+    path /
+}
+handle @impex_landing {
+    rewrite * /messages-landing
+    reverse_proxy 127.0.0.1:7710
+}
+@impex_landing_assets {
+    method GET
+    path /messages-landing.css /icon.png /favicon.ico /apple-touch-icon.png
+}
+handle @impex_landing_assets {
+    reverse_proxy 127.0.0.1:7710
+}
+handle {
+    respond 404
+}

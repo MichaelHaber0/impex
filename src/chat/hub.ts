@@ -14,6 +14,8 @@ import { runFromChat } from "../scheduler/origin.ts";
 export interface ChatHubOptions<K extends string | number> {
   /** Sends one message; the hub splits long text first (`maxLength`). */
   sendOne: (chat: K, text: string) => Promise<void>;
+  /** Sends a whole reply itself (render, split, track; iMessage, ADR-0145). When set, `sendOne` is not used for replies. */
+  sendText?: (chat: K, text: string, answers?: number) => Promise<void>;
   mapFile: string; // chat -> session id
   signal: AbortSignal;
   /** Prefix for log events, e.g. "telegram". */
@@ -22,6 +24,8 @@ export interface ChatHubOptions<K extends string | number> {
   approvalTimeoutMs?: number;
   /** Send a file IMPEX made or found (a picture, a document) into the chat. */
   sendFile?: (chat: K, file: string, caption?: string) => Promise<void>;
+  /** Deliver a verified chat artifact by its owner-scoped ID. */
+  sendArtifact?: (chat: K, id: string) => Promise<void>;
   /** Show "typing..." while IMPEX works (repeated every few seconds). */
   typing?: (chat: K) => Promise<void>;
   /** Hard wall-clock limit for a chat request. */
@@ -95,6 +99,10 @@ export interface ChatHub<K extends string | number> {
   askApproval(chat: K, req: ApprovalRequest, signal?: AbortSignal): Promise<boolean>;
   /** Resolves when every chat's queue is done. */
   idle(): Promise<void>;
+  /** A task or an approval question is open in this chat: a new message is a correction, answer or side request. */
+  busy(chat: K): boolean;
+  /** An approval question is waiting for this chat's answer. */
+  asking(chat: K): boolean;
 }
 
 const APPROVAL_TIMEOUT_MS = 10 * 60_000;
@@ -244,9 +252,14 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     return s;
   };
 
-  const send = async (chat: K, text: string) => {
+  /** `answers`: the messageId of the message this reply answers (an interface may reply to it natively). */
+  const send = async (chat: K, text: string, answers?: number) => {
     text = takeReaction(text).text;
     if (!text) return;
+    if (opts.sendText) {
+      try { await opts.sendText(chat, text, answers); } catch (e) { logErr("send_failed", e); }
+      return;
+    }
     for (const part of splitMessage(text, opts.maxLength)) {
       try {
         await opts.sendOne(chat, part);
@@ -413,12 +426,19 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       // A reply that is only a reaction sends nothing more; if the reaction could not be set, the emoji is sent instead.
       const body = [said || (emoji && !reactedOk ? emoji : ""), notices].filter(Boolean).join("\n\n") || (emoji ? "" : "(no reply)");
       // No quote of his message in front of the answer: Michael asked several times for it to go (2026-11-26).
-      if (body) await send(chat, body);
-      if (opts.sendFile) {
+      if (body) await send(chat, body, item.messageId);
+      if (opts.sendFile || opts.sendArtifact) {
         const sources = [reply.text, ...reply.steps.filter((step) => step.ok).map((step) => step.output)].join("\n");
-        for (const f of filesIn(sources)) {
+        if (opts.sendFile) for (const f of filesIn(sources)) {
           try { await opts.sendFile(chat, f); }
           catch (e) { logErr("file_send_failed", e); await send(chat, "I made the file but could not attach it: " + path.basename(f) + "."); }
+        }
+        if (opts.sendArtifact) {
+          const ids = new Set([...sources.matchAll(/\/v1\/artifacts\/([a-f0-9-]{36})(?![\w-])/g)].map((match) => match[1]!));
+          for (const id of [...ids].slice(0, 5)) {
+            try { await opts.sendArtifact(chat, id); }
+            catch (e) { logErr("artifact_send_failed", e); await send(chat, "I could not attach the generated file. It is available in the owner dashboard."); }
+          }
         }
       }
     } catch (e) {
@@ -458,6 +478,13 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       }
       if (state.waiter && !attachments) return state.waiter(text); // answer to the approval question just asked
       enqueue(chat, { text, ...(attachments ? { attachments } : {}), ...(messageId !== undefined ? { messageId } : {}) });
+    },
+    busy(chat) {
+      const state = chats.get(chat);
+      return Boolean(state && (state.running || state.side.size > 0 || state.waiter));
+    },
+    asking(chat) {
+      return Boolean(chats.get(chat)?.waiter);
     },
     async idle() {
       for (;;) {

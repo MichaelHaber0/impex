@@ -50,8 +50,9 @@ export class JobQueue {
         const prior = this.db.prepare("SELECT id FROM jobs WHERE account = ? AND key = ?").get(account, o.key);
         if (prior) return String(prior.id);
       }
-      const waiting = Number(this.db.prepare("SELECT COUNT(*) n FROM jobs WHERE account = ? AND status IN ('queued','running')").get(account)!.n);
-      if (waiting >= this.limits.queuedPerAccount) throw new Error(`You have ${waiting} tasks waiting, the limit. Wait for some to finish or cancel one.`);
+      // Counted per kind: a year of reminders must not block background tasks, nor the reverse (review of PR 103).
+      const waiting = Number(this.db.prepare("SELECT COUNT(*) n FROM jobs WHERE account = ? AND kind = ? AND status IN ('queued','running')").get(account, kind)!.n);
+      if (waiting >= this.limits.queuedPerAccount) throw new Error(`You have ${waiting} ${kind === "reminder" ? "reminders" : "tasks"} waiting, the limit. Wait for some to finish or cancel one.`);
       const id = randomUUID();
       const now = this.now();
       this.db.prepare(`INSERT INTO jobs (id, account, kind, key, payload, priority, status, max_attempts, run_at, created, updated)
@@ -139,6 +140,12 @@ export class JobQueue {
   list(account: string, limit = 50): JobView[] {
     return this.db.prepare("SELECT id, kind, status, attempts, created, updated, error FROM jobs WHERE account = ? ORDER BY created DESC LIMIT ?").all(account, Math.min(limit, 200))
       .map((r) => ({ id: String(r.id), kind: String(r.kind), status: String(r.status) as JobStatus, attempts: Number(r.attempts), created: Number(r.created), updated: Number(r.updated), ...(r.error ? { error: String(r.error) } : {}) }));
+  }
+
+  /** The account's own waiting jobs of one kind, with their payloads (its reminders), soonest first. */
+  waiting<P = unknown>(account: string, kind: string, limit = 50): { id: string; runAt: number; payload: P }[] {
+    return this.db.prepare("SELECT id, run_at, payload FROM jobs WHERE account = ? AND kind = ? AND status = 'queued' ORDER BY run_at LIMIT ?").all(account, kind, Math.min(limit, 200))
+      .map((r) => ({ id: String(r.id), runAt: Number(r.run_at), payload: unseal<P>(this.key, String(r.payload), `job:${account}:${String(r.id)}`) }));
   }
 
   result<R = unknown>(account: string, id: string): R | undefined {
