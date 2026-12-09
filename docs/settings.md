@@ -7,7 +7,7 @@ Generated from src/config/registry.ts by `npm run settings:docs`: change the tab
 Settings go in `.env` beside `package.json` on the PC or the server (a value already in the real environment wins); free
 provider keys can also be pasted on the Models page. Never commit a `.env`, and never paste a secret into a chat or a document.
 
-211 settings in use, 19 retired. 98 are read once at start by `src/config/` (Loader: yes):
+217 settings in use, 19 retired. 100 are read once at start by `src/config/` (Loader: yes):
 a wrong value there stops the start with a message that names the setting. The others are read where they are used, so a
 typo is not reported; new settings go through the loader (the test lets the others only shrink).
 
@@ -143,6 +143,8 @@ IMPEX never shows, logs or sends.
 | `IMPEX_GOOGLE_CLIENT_SECRET` (secret) |  | an OAuth client secret | PC or server | no | Browser sign-in for Google Account: that client's secret. |
 | `IMPEX_EMAIL_ADDRESS` (secret) |  | an email address | PC or server | yes | IMPEX's own address for the email interface; unset, <account>+impex@<domain>. |
 | `IMPEX_EMAIL_ALLOW` (secret) |  | comma-separated email addresses | PC or server | yes | Who may give IMPEX work by email; unset, only the Gmail account itself. |
+| `IMPEX_FEEDBACK_EMAIL` (secret) |  | an email address | PC or server | yes | Where `npm run feedback:mail` sends the digests of wishes people texted the public IMPEX (ADR-0171), from the Gmail account; unset, nothing is sent and the digests wait. |
+| `IMPEX_FEEDBACK_SPOOL` | `<IMPEX_DATA_DIR>/public/feedback-spool` | a folder | PC or server | yes | The folder the public service writes feedback digests into (its IMPEX_PUBLIC_FEEDBACK_SPOOL); `npm run feedback:mail` reads it. |
 | `IMPEX_EMAIL_ALERTS` | `on` | on \| off | PC or server | no | Important new mail becomes a banner (ADR-0059); off stops it. |
 | `TWILIO_ACCOUNT_SID` (secret) |  | the Account SID (starts with AC) | PC or server | yes | Outbound SMS through Twilio, which bills per message (see IMPEX_PAID_SERVICES). |
 | `TWILIO_AUTH_TOKEN` (secret) |  | the auth token | PC or server | yes | Outbound SMS: the Twilio auth token. |
@@ -236,6 +238,10 @@ IMPEX never shows, logs or sends.
 | `IMPEX_PUBLIC_MEMORY_MAX_MB` | `180` | an integer from 1 to 65536 | .env.public | no | The service's memory limit in MB, which its own memory reading is measured against. |
 | `IMPEX_PUBLIC_ADMIN_TOKEN` (secret) |  | 32 or more characters | .env.public | no | Operator token for /admin, which shows counts only. |
 | `IMPEX_PUBLIC_BACKUP_DIR` |  | a folder | .env.public | no | Folder for the nightly encrypted backups (the newest 7 are kept). |
+| `IMPEX_PUBLIC_FEEDBACK` |  | 1 | .env.public | no | 1: wishes people text IMPEX for something new are written down and mailed to the owner as a capped digest (ADR-0171); needs the owner side below to deliver. |
+| `IMPEX_PUBLIC_FEEDBACK_SPOOL` | `<folder of IMPEX_PUBLIC_DB>/feedback-spool` | a folder | .env.public | no | Where the public service drops each digest; the owner's side (npm run feedback:mail) turns every file into one email. |
+| `IMPEX_PUBLIC_FEEDBACK_DIGEST` | `first-then-daily` | first-then-daily \| daily \| each | .env.public | no | How often the owner is mailed: the first wish of the UTC day at once and the rest as one digest after midnight, only that digest, or one email per new wish. |
+| `IMPEX_PUBLIC_FEEDBACK_MAX_EMAILS` | `3` | an integer from 1 to 24 | .env.public | no | The most feedback emails the owner gets in a UTC day, whatever the digest mode. |
 | `IMPEX_PUBLIC_TRUST_PROXY` |  | 1 | .env.public | no | 1: believe the client address the proxy in front forwards. |
 | `IMPEX_PUBLIC_INSTALLER` |  | a file path | .env.public | no | The Windows installer served at /download/windows. |
 | `IMPEX_PUBLIC_WA_SECRET` (secret) |  | the Meta app secret | .env.public | no | WhatsApp for the public service (Meta Cloud API): the app secret; set all five IMPEX_PUBLIC_WA_ settings or none. |

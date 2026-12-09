@@ -7,6 +7,7 @@ import type { Speech } from "./media.ts";
 import type { Accounts } from "./accounts.ts";
 import { Control } from "./control.ts";
 import { PlatformChat } from "./conversation.ts";
+import { Feedback, type FeedbackOptions } from "./feedback.ts";
 import { JobQueue } from "./jobs.ts";
 import { ModelGate, providerPolicies, type Candidate, type ProviderPolicy } from "./model-gate.ts";
 import { platformApi } from "./platform-api.ts";
@@ -44,6 +45,8 @@ export interface PlatformConfig {
   speech?: Speech;
   /** Sends a due reminder to the account's own chat (the iMessage line's deliver); also settable later as `platform.hooks.deliver`. */
   deliver?: (account: string, text: string) => Promise<boolean>;
+  /** The feedback collector (ADR-0171): wishes people text IMPEX reach the owner by email. Absent: off. */
+  feedback?: FeedbackOptions;
 }
 
 export function createPlatform(c: PlatformConfig) {
@@ -56,8 +59,9 @@ export function createPlatform(c: PlatformConfig) {
     user: { get requestsPerDay() { return control.settings().userRequestsPerDay; }, get tokensPerDay() { return control.settings().userTokensPerDay; } },
     settings: () => ({ inferenceOff: control.settings().inferenceOff, disabledProviders: new Set(control.settings().disabledProviders) }),
   });
+  const feedback = c.feedback ? c.accounts.attach((db, key) => new Feedback(db, key, c.accounts, { ...c.feedback!, ...(c.now ? { now: c.now } : {}) })) : undefined;
   const chat = new PlatformChat({ store, gate, control, providers: c.providers ?? (() => undefined), budget: new Budget(c.accounts, c.now), jobs,
-    ...(c.webFetch ? { fetch: c.webFetch } : {}), ...(c.speech ? { speech: c.speech } : {}), ...(c.now ? { now: c.now } : {}) });
+    ...(c.webFetch ? { fetch: c.webFetch } : {}), ...(c.speech ? { speech: c.speech } : {}), ...(c.now ? { now: c.now } : {}), ...(feedback ? { feedback } : {}) });
   const hooks: { deliver?: (account: string, text: string) => Promise<boolean> } = c.deliver ? { deliver: c.deliver } : {};
   const api = platformApi({
     accounts: c.accounts, store, chat, jobs, control, gate, dataDir: c.dataDir, memoryLimit: c.memoryLimit ?? 180 * 1024 * 1024, log: c.log ?? (() => {}),
@@ -65,5 +69,5 @@ export function createPlatform(c: PlatformConfig) {
     ...(c.now ? { now: c.now } : {}),
     deliver: (account, text) => hooks.deliver ? hooks.deliver(account, text) : Promise.resolve(false),
   });
-  return { store, jobs, control, gate, chat, api, hooks };
+  return { store, jobs, control, gate, chat, api, hooks, feedback };
 }

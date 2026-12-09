@@ -10,7 +10,7 @@ import { DAY } from "./accounts.ts";
 
 /** Everything a public tool may touch. There is deliberately no permission for the owner's data, a shell, the file
  *  system, credentials or sending anything to anyone but the account itself. */
-export const PUBLIC_PERMISSIONS = ["tenant.memory.read", "tenant.memory.write", "tenant.reminders", "net.public.read", "model.gate", "turn.files"] as const;
+export const PUBLIC_PERMISSIONS = ["tenant.memory.read", "tenant.memory.write", "tenant.reminders", "net.public.read", "model.gate", "turn.files", "feedback.submit"] as const;
 export type Permission = typeof PUBLIC_PERMISSIONS[number];
 
 export interface Ability<I = unknown> {

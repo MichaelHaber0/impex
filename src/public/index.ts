@@ -10,6 +10,7 @@ import { backup } from "./backup.ts";
 import { BACKUP_MAX } from "./platform-api.ts";
 import { createPlatform, loadPolicies } from "./platform.ts";
 import { egressWarnings } from "./egress-check.ts";
+import { feedbackFromEnv } from "./feedback.ts";
 import { publicServer } from "./server.ts";
 
 process.umask(0o077);
@@ -63,7 +64,10 @@ const platform = createPlatform({
   ...(verification ? { sendCode: (email: string, code: string, purpose: "signup" | "reset") => verification.send(email, code, purpose), signupOpen: () => verification.available("signup") } : {}),
   ...(env.IMPEX_PUBLIC_ADMIN_TOKEN && env.IMPEX_PUBLIC_ADMIN_TOKEN.length >= 32 ? { adminToken: env.IMPEX_PUBLIC_ADMIN_TOKEN } : {}),
   ...(backupDir ? { backupDir } : {}),
+  // Wishes people text IMPEX reach the owner as a capped digest (ADR-0171); off until IMPEX_PUBLIC_FEEDBACK=1.
+  ...(() => { const feedback = feedbackFromEnv(env, resolve(accountPath, ".."), undefined); return feedback ? { feedback } : {}; })(),
 });
+platform.feedback?.start(5 * 60_000, console.error);
 if (backupDir) setInterval(() => {
   platform.jobs.prune();
   accounts.attach((db, k) => backup(db, k, backupDir, { keep: 7, maxBytes: BACKUP_MAX })).catch(() => console.error("Public IMPEX backup failed."));
