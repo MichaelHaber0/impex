@@ -219,6 +219,19 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
       for (let i = 0; i < 500 && running.size; i++) await new Promise((r) => setTimeout(r, 10));
       await new Promise((r) => setTimeout(r, 10));
     },
+    /** Removes everything this layer keeps for an account (call when the pilot frees its seat). */
+    forget(account: string) {
+      const chats = (db.prepare("SELECT chat FROM public_imessage_routes WHERE account = ?").all(account) as { chat: string }[]).map((r) => r.chat);
+      for (const chat of chats) {
+        running.get(chat)?.abort();
+        for (const table of ["photon_inbox", "photon_outbox"]) {
+          try { db.prepare(`DELETE FROM ${table} WHERE chat = ?`).run(chat); } catch { /* table not created yet */ }
+        }
+        db.prepare("DELETE FROM public_imessage_routes WHERE chat = ?").run(chat);
+        newest.delete(chat); held.delete(chat); checked.delete(chat);
+      }
+      return chats.length;
+    },
     close() { clearInterval(timer); stop.abort(); db.close(); },
     /** For a status page: counts only, no content. */
     stats() { return { outbox: outbox.counts(), running: running.size }; },

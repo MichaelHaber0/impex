@@ -126,3 +126,18 @@ test("the start phrase is passed to the caller, who decides the account", async 
   assert.deepEqual(seen, ["Start IMPEX abc123"]);
   assert.equal(turns[0]?.account, "acct_new");
 });
+
+test("forget removes an account's route and messages; later texts get nothing", async (t) => {
+  let active = true;
+  const { ingest, sent, turns, settle, pub } = setup(t, async () => ({ reply: "hi" }), (phone) => active && phone === "+12025550111" ? "acct_alice" : undefined);
+  ingest("+12025550111", { type: "text", text: "hello" });
+  await settle();
+  assert.equal(sent.length, 1);
+  active = false;
+  assert.equal(pub.forget("acct_alice"), 1);
+  assert.deepEqual(pub.outbox.counts(), {});
+  ingest("+12025550111", { type: "text", text: "again" });
+  await settle();
+  assert.equal(turns.length, 1);
+  assert.equal(sent.length, 1);
+});
