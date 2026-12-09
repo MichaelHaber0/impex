@@ -17,6 +17,15 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-09: Adaptive user memory: preferences from his own words, typed notes, lean retrieval (Claude Code, branch claude/project-thread-yf38iu, PR pending)
+- Changed: `src/memory/learn.ts` (new), `src/memory/store.ts` (source/confidence/dim, permission refusal, ranked notes in
+  1,200 chars), `src/app.ts` (style block, "like last time" recall), `src/orchestrator.ts` (session id to the owner hook),
+  `src/public/conversation.ts`, Memory page Edit/Confirm, `IMPEX_MEMORY_LEARNING`, `evals/adaptive.ts`, ADR-0135.
+- Verified: `npm run check` (Node 24.22, Linux): 1,989 tests, 0 fail; all six evals pass; `eval:adaptive` vs baseline:
+  repeated mistake 2/10 vs 10/10, retrieval 11/12 vs 9/12 at ~1,400 vs ~2,000 chars, continuity 4/4 vs 0/4. All mocked.
+- Not verified: real free models following the style block (E-212); paraphrase coverage of the reader (E-211).
+- Open: independent review; owner Merge; deploy; then a live check. (Older entries not trimmed here, to avoid conflicts.)
+
 ## 2026-12-08: E-122/E-123/E-124: checks must exercise what was built; false "tests pass"; cut-off replies (Claude Code, branch claude/project-thread-798bqf, PR #92)
 - Changed: `src/brain/evidence.ts` (`hollowCheck`, `deepGate`, claim vs record), `src/brain/code-modes.ts` (workspace writes are
   changes, `workspace_run` a check, optional hollow judge), `src/brain/agent.ts` (finishing pass after max_tokens, `UNFINISHED`).

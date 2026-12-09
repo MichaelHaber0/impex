@@ -28,6 +28,7 @@ Assignment is by `AGENTS.md` roles (owner's directive of 2026-12-03): Claude Cod
 | Security audit of main 9789906 (logs, tools, SSRF, API and dashboard auth, executive controller, mute list): E-70 to E-73 | Claude | review | branch `claude/project-thread-idvbt2`; `test/unit/executive-security.test.ts`; E-72 and E-73 open |
 | Fix E-12 (sign-up email allowance, code queue and slot, hash queue), E-05 (real refusal fixtures), E-06 (Windows CI) | Claude | review | branch `claude/project-thread-shpb45`; Q1 and Q8 stay open for OpenCode's own Windows run and captured bodies |
 | E-85/E-89: paid tools (ask_chatgpt) never run unless `IMPEX_PAID_SERVICES` names them, whatever the budget; one paid-service rule | Claude | review | PR #69, branch `claude/project-thread-e133je`; `test/unit/paid-services-e85.test.ts`; next: Codex review, owner merge |
+| Adaptive user memory and communication (owner spec 2026-12-09; E-210 to E-212, ADR-0135) | Claude | review | branch `claude/project-thread-yf38iu`; `npm run eval:adaptive`, `test/unit/adaptive-memory.test.ts`; next: independent review, owner Merge |
 | Fix the live web-UI audit findings E-115 to E-120 (owner's request) | OpenCode | review (draft PR #86) | branch `opencode-qa-live-ui-fixes`; `docs/audit/2026-12-06-webui-live-audit.md` (EXP-1); `npm run check` in the PR; next: Claude/Codex review, owner restarts the app |
 
 ## OpenCode verification backlog (priority order, each from a checked weakness)

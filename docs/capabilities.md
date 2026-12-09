@@ -137,6 +137,14 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   schedule, the inbox, mutes, standing rules and go-aheads are written whole and flushed, keep the replaced file as `.bak`, and
   a damaged file is set aside and restored from it; a file that cannot be read this time is never moved or saved over.
   A new store uses `jsonFile` too (no hand-made `JSON.parse` and `.tmp` rename); moving one keeps its format byte for byte.
+- Adaptive user memory (ADR-0135, `src/memory/learn.ts`): how Michael likes answers (length, technical level, format, emoji,
+  tone, questions, progress) is read from his own messages with no model call ("for now": that conversation; "always" or
+  "I'm a developer": a confirmed note; a repeated "too long": tentative, then strong) and sent to every model as a short
+  style block that never grants anything (`IMPEX_MEMORY_LEARNING` auto | explicit | off). Notes carry source, confidence and
+  confirmation date; the Memory page edits, confirms and deletes them; notes claiming a permission are refused from every
+  writer. Notes per request: all while they fit 1,200 chars, else ranked (rarity, confidence, recency). "Like last time"
+  recalls the matching older conversation. Public accounts learn fixed-sentence preferences in their own layer.
+  `npm run eval:adaptive` measures it against the old behaviour (mocked; live adherence not measured, E-212).
 - Self-improvement (`IMPEX_SELF_IMPROVE=on`, ADR-0019): reflection after tasks proposes skills Michael accepts in the chat
   window, skills track outcomes, `create_tool`/`run_tool` self-written script tools, the seeded `improve-yourself` skill.
 

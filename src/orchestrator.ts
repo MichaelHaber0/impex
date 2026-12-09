@@ -214,7 +214,7 @@ export interface OrchestratorOptions {
    * Michael's standing rules (ADR-0090): the gate every tool call passes, and the reader of his own messages, which saves a
    * rule he sets or lifts one he ends before the model runs and returns a note for the task.
    */
-  directives?: { gate: DirectiveGate; onOwnerMessage?: (text: string) => string | undefined };
+  directives?: { gate: DirectiveGate; onOwnerMessage?: (text: string, sessionId?: string) => string | undefined };
   /** Told what Michael wrote before the task starts (to notice a correction of the previous answer). */
   onUserTurn?: (sessionId: string, text: string) => void;
   now?: () => number;
@@ -331,7 +331,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       let ruleNote: string | undefined;
       if (!h.unattended) {
         try {
-          ruleNote = opts.directives?.onOwnerMessage?.(text);
+          ruleNote = opts.directives?.onOwnerMessage?.(text, session.id);
         } catch (e) {
           opts.logger.error("directive_read_failed", { detail: e instanceof Error ? e.message : String(e) });
         }
@@ -374,7 +374,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
         if (h.unattended) return t;
         origin.said.push(t); // a reminder he asks for mid-task is his own idea (ADR-0086)
         try {
-          const note = opts.directives?.onOwnerMessage?.(t);
+          const note = opts.directives?.onOwnerMessage?.(t, session.id);
           return note ? `${t}\n\n${note}` : t;
         } catch (e) {
           opts.logger.error("directive_read_failed", { detail: e instanceof Error ? e.message : String(e) });
