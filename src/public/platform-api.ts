@@ -1,6 +1,8 @@
 // The platform's HTTP API (ADR-0096): email + password accounts, conversations, memory, background tasks, export,
 // account deletion, and the operator's console. Mounted by publicServer under /api/ (same-origin POST, session cookie,
 // SameSite=Strict) and /admin/ (operator bearer token). The account always comes from the session cookie.
+import { REMINDER_KIND, type ReminderPayload } from "./reminders.ts";
+import type { Job } from "./jobs.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import { CHALLENGE_TTL, opaque, SESSION_TTL, type Accounts } from "./accounts.ts";
@@ -92,6 +94,8 @@ export interface PlatformOptions {
   maxTurns?: number;
   log: (message: string) => void;
   now?: () => number;
+  /** Sends a due reminder to the account's own chat; false when it could not (ADR-0170). */
+  deliver?: (account: string, text: string) => Promise<boolean>;
 }
 
 export function platformApi(o: PlatformOptions) {
@@ -157,6 +161,7 @@ export function platformApi(o: PlatformOptions) {
     if (lvl === "restrict" || lvl === "reject") return;
     const job = jobs.claim<{ conversation: string; text: string; private?: boolean }>();
     if (!job) return;
+    if (job.kind === REMINDER_KIND) { void remind(job as unknown as Job<ReminderPayload>); return; }
     working = true;
     const beat = setInterval(() => { if (!jobs.heartbeat(job) || jobs.isCancelled(job)) abort.abort(); }, Math.max(1000, jobs.limits.leaseMs / 3));
     const abort = new AbortController();
@@ -169,6 +174,17 @@ export function platformApi(o: PlatformOptions) {
     } catch (e) {
       jobs.fail(job, e instanceof Error ? e.name : "error");
     } finally { clearInterval(beat); working = false; }
+  }
+  /** A due reminder: kept in the account's newest conversation (seen on the web) and sent to its own chat. */
+  async function remind(job: Job<ReminderPayload>) {
+    try {
+      const t = store.tenant(job.account);
+      const conv = t.conversations()[0];
+      const text = `Reminder: ${job.payload.text}`;
+      if (conv) { try { t.addMessage(conv.id, "assistant", text); } catch { /* storage full: the chat send still goes */ } }
+      const sent = o.deliver ? await o.deliver(job.account, text).catch(() => false) : false;
+      jobs.complete(job, { sent });
+    } catch (e) { jobs.fail(job, e instanceof Error ? e.name : "error"); }
   }
   const worker = setInterval(() => { void work().catch(() => o.log("A background task failed to start.")); }, 2_000).unref();
 

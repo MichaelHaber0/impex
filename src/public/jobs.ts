@@ -141,6 +141,12 @@ export class JobQueue {
       .map((r) => ({ id: String(r.id), kind: String(r.kind), status: String(r.status) as JobStatus, attempts: Number(r.attempts), created: Number(r.created), updated: Number(r.updated), ...(r.error ? { error: String(r.error) } : {}) }));
   }
 
+  /** The account's own waiting jobs of one kind, with their payloads (its reminders), soonest first. */
+  waiting<P = unknown>(account: string, kind: string, limit = 50): { id: string; runAt: number; payload: P }[] {
+    return this.db.prepare("SELECT id, run_at, payload FROM jobs WHERE account = ? AND kind = ? AND status = 'queued' ORDER BY run_at LIMIT ?").all(account, kind, Math.min(limit, 200))
+      .map((r) => ({ id: String(r.id), runAt: Number(r.run_at), payload: unseal<P>(this.key, String(r.payload), `job:${account}:${String(r.id)}`) }));
+  }
+
   result<R = unknown>(account: string, id: string): R | undefined {
     const r = this.db.prepare("SELECT result FROM jobs WHERE id = ? AND account = ? AND status = 'done'").get(id, account);
     return r?.result ? unseal<R>(this.key, String(r.result), `job-result:${account}:${id}`) : undefined;
