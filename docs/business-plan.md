@@ -24,7 +24,7 @@ IMPEX only finds and emails new stores, answers their questions, and hands inter
 You already have a real business to grow: **Saunders Wholesale** (saunderswholesale.com).
 It sells wholesale bedding by the case and ships from NJ.
 
-Your Brevo account (free plan, sender saunderswholesalesales@gmail.com) has four campaigns:
+Your Brevo account (free plan, sender: the Saunders Gmail address) has four campaigns:
 
 | Campaign | List | Sent | Opens | Hard bounces |
 |---|---|---|---|---|
@@ -104,7 +104,7 @@ The money goes to a business that exists today, instead of starting from zero. B
 
 For **Option A**:
 1. **Check with whoever owns Saunders** (family?) that IMPEX may email stores in the business's name. Agree on who handles the orders it finds.
-2. **Connect the Saunders Gmail to IMPEX.** Sign in to saunderswholesalesales@gmail.com and click Allow on Google's screen. IMPEX opens the page; you click.
+2. **Connect the Saunders Gmail to IMPEX.** Sign in to the Saunders Gmail account and click Allow on Google's screen. IMPEX opens the page; you click.
 3. Tell IMPEX the business's mailing address for the email footer, which the US CAN-SPAM law requires.
 4. Stop sending the bought or cold daily lists through Brevo, or tell me where they come from.
 
