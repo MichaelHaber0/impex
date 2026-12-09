@@ -207,3 +207,13 @@ test("a reply to a message IMPEX did not send adds nothing, and 'stop' as an inl
   assert.equal(groq.calls.length, 1);
   assert.equal(sent.at(-1)?.content.text, "Nothing is running.");
 });
+
+test("'/background silver' from the owner sets the chat background without running a task", async (t) => {
+  const { channel, ingest, sent, paths, groq } = setup(t, []);
+  ingest({ type: "text", text: "/background silver" });
+  await channel.kick();
+  await channel.idle();
+  assert.equal(groq.calls.length, 0, "no model call");
+  assert.ok(paths.includes("PATCH /v1/projects/pho_prj_local/spaces/pho_spc_owner"), paths.join(", "));
+  assert.match(sent[0]?.content.text ?? "", /^Background set/);
+});

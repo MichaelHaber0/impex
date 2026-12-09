@@ -111,3 +111,17 @@ the gaps were the window's own pages. Closed:
 Stays in the window, by the hard limits: typing the vault password, pasting a Photon or service key into a setup form (a
 credential never travels over text; IMPEX sends a link instead), pairing the phone widget. Mocked tests only; the phone
 check is the owner's: "show my settings", "turn on the morning briefing", "what is waiting for me", then /approve.
+
+## Addendum 2026-12-09 (night): chat background
+Owner asked for the chat's background to be one of Apple's animated colour backgrounds (silver). Photon's live API
+spec (version 2026-07-01, `api.photon.codes/openapi.json`) has `PATCH /v1/projects/{id}/spaces/{spaceId}` with
+`{background: {type:"preset", preset}}`; the preset list includes `colorSilver` (also colorCarbon, colorStone, the sky,
+water and aurora ones). It answers 202 and the outcome arrives as `space.updated` or `space.update.failed`. The Beta docs
+never mention it (the Stable Spectrum docs list "chat backgrounds" under iMessage), and the 0.10.0 SDK predates it, so
+IMPEX uses a raw request through the same allow-list (`space.background`, PATCH on one space only). Apple syncs a
+conversation background to the other participant on iOS 26 and later, so the owner's phone shows it.
+Built: `src/photon/background.ts`, `signals.background(...)`, and the owner's exact command `/background silver`
+(`/background clear` removes it; anything else prints the list). Only presets and a clear are ever sent: no image
+uploads, names or avatars. Not proven live: the shared line may answer 422 OPERATION_UNAVAILABLE as it did for the old
+read route; the failure is reported to the owner in the chat and logged. Not wired for the public line.
+
