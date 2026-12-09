@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { EventEmitter } from "node:events";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -181,6 +182,20 @@ test("ffmpeg converts an ordinary picture but refuses a decompression bomb quick
   assert.ok(Date.now() - started < 10_000);
 });
 
+test("the converter runs ffmpeg with one decoding thread and one filter thread (E-278: busy-machine thread failures)", async () => {
+  const seen: string[][] = [];
+  const fake = ((cmd: string, args: string[]) => {
+    seen.push([cmd, ...args]);
+    const p = new EventEmitter();
+    setImmediate(() => p.emit("close", 1));
+    return p;
+  }) as unknown as typeof import("node:child_process").spawn;
+  assert.equal(await toJpeg(Buffer.from("x"), fake), undefined);
+  const line = seen[0]!.join(" ");
+  assert.match(line, / -threads 1 /);
+  assert.match(line, / -filter_threads 1 /);
+});
+
 test("a call refused as busy does not use up the account's daily allowance (review of PR 103)", async () => {
   const { abilityRegistry, Budget, declare } = await import("../../src/public/abilities.ts");
   const { z } = await import("zod");
@@ -204,4 +219,18 @@ test("reminders and background tasks have separate waiting limits (review of PR 
   for (let i = 0; i < s.platform.jobs.limits.queuedPerAccount; i++) s.platform.jobs.enqueue(a.id, "reminder", { text: `r${i}` }, { runAt: Date.now() + 86_400_000 });
   assert.throws(() => s.platform.jobs.enqueue(a.id, "reminder", { text: "one more" }, { runAt: Date.now() + 86_400_000 }), /reminders waiting/);
   assert.ok(s.platform.jobs.enqueue(a.id, "turn", { conversation: a.conv, text: "hi" }, { runAt: Date.now() + 86_400_000 }));
+});
+
+test("a model that re-runs an earlier turn's reminder does not set it twice (seen live on the pilot)", async () => {
+  const s = setup((req) => {
+    const tool = lastTool(req);
+    if (tool) return { text: tool.text };
+    // The same call on both turns, as a model re-reading "remind me in 2 hours" from the history would make it.
+    return { calls: [{ name: "set_reminder", input: { text: "Call the dentist", in_minutes: /word doc/.test(req.messages.at(-1)!.text) ? 118 : 120 } }] };
+  });
+  const a = s.make("a@example.test");
+  assert.match((await s.platform.chat.turn(a.id, a.conv, "remind me in 2 hours to call the dentist")).reply, /Reminder set/);
+  assert.match((await s.platform.chat.turn(a.id, a.conv, "now make me a word doc about teeth")).reply, /already set/);
+  assert.equal(s.platform.jobs.waiting(a.id, "reminder").length, 1);
+  assert.match(s.requests[0]!.system, /Act only on the user's latest message/);
 });

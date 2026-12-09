@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { BillingFirewall, parseFreeQuotaPolicies } from "./firewall.ts";
 import { billingBroker } from "./broker.ts";
-import { modelBroker, modelTransports, ModelPool } from "./model-broker.ts";
+import { modelBroker, modelTransports, ModelPool, speechTransports } from "./model-broker.ts";
 import { providerPolicies } from "../public/model-gate.ts";
 import { e164 } from "../public/providers.ts";
 
@@ -59,7 +59,7 @@ if (env.IMPEX_BROKER_META_EMERGENCY_STOP === "1") billing.halt("whatsapp", "hist
 const transports = modelTransports(env);
 const models = env.IMPEX_BROKER_MODELS === "1" && transports.size ? modelBroker({
   policies: () => providerPolicies(rootFile("/etc/impex-broker/model-providers.json")),
-  transports, pool: new ModelPool(receipts),
+  transports, pool: new ModelPool(receipts), speech: speechTransports(env),
 }) : undefined;
 const server = billingBroker({ billing, subjectKey, adminToken, brevo, meta, ...(models ? { models } : {}), claimMetaMessage(id, now) {
   prune.run(now - 24 * 60 * 60_000);

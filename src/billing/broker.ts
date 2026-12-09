@@ -4,7 +4,7 @@ import { z } from "zod";
 import { metaWhatsApp } from "../public/providers.ts";
 import { brevoVerificationEmail } from "../public/verification-email.ts";
 import type { BillingFirewall } from "./firewall.ts";
-import { MAX_BODY, type ModelBroker } from "./model-broker.ts";
+import { MAX_BODY, MAX_MODEL_BODY, MAX_SPEECH_BODY, type ModelBroker } from "./model-broker.ts";
 
 // `purpose` says whether the code starts an account or resets a password; a request that does not say counts as a
 // sign-up, so an older caller can never spend the share kept for resets.
@@ -179,10 +179,18 @@ export function billingBroker(o: BrokerOptions) {
       }
       if (req.method === "POST" && req.url === "/v1/model/complete") {
         if (!o.models) return json(res, 503, { error: "not-connected" });
-        const bytes = await read(req, MAX_BODY);
+        const bytes = await read(req, MAX_MODEL_BODY);
         let body: unknown;
         try { body = bytes ? JSON.parse(bytes.toString("utf8")) : undefined; } catch { body = undefined; }
         const answer = await o.models.complete(body);
+        return json(res, answer.status, answer.body);
+      }
+      if (req.method === "POST" && req.url === "/v1/speech/transcribe") {
+        if (!o.models) return json(res, 503, { error: "not-connected" });
+        const bytes = await read(req, MAX_SPEECH_BODY);
+        let body: unknown;
+        try { body = bytes ? JSON.parse(bytes.toString("utf8")) : undefined; } catch { body = undefined; }
+        const answer = await o.models.transcribe(body);
         return json(res, answer.status, answer.body);
       }
       if (req.method === "POST" && req.url === "/v1/whatsapp/webhook") {

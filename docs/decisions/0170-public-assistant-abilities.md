@@ -51,3 +51,15 @@ research 2, search 3, page reads 4 at once.
 - The pilot wires `speech` (and passes `acceptsAttachments: true` + `input.attachments` on the iMessage line) and sets
   `platform.hooks.deliver` to the line's `deliver`. Until a free vision model is listed with `vision: true` in the
   owner's provider file, pictures get a plain "can't look at pictures" note.
+
+## Addendum (2026-12-09, after the pilot's first live tests)
+
+- The public process has no provider keys (ADR-0100), so pictures and voice notes go through the model broker: a
+  completion message may carry `images` (at most 2, png/jpeg/webp/gif, 12 MB body), accepted only for a model listed
+  with `"vision": true` in the broker's own provider file; `POST /v1/speech/transcribe` (`{ provider, mime, audio
+  (base64), private? }`, 15 MB body) uses the broker's speech transport (Groq Whisper `whisper-large-v3` with
+  `IMPEX_BROKER_GROQ_API_KEY`, fixed URL), only for a provider reviewed for end users and, for a private account, one
+  that does not train. One request from that provider's pool, two at a time. `src/public/index.ts` wires
+  `brokerSpeech()` when `IMPEX_PUBLIC_MODEL_BROKER=1`.
+- A model re-ran an earlier turn's `set_reminder` from the history (E-277): the same words within two hours of a
+  waiting reminder are that reminder, and the prompt says earlier requests were already handled.

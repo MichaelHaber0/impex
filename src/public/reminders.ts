@@ -30,6 +30,11 @@ export function reminderTools(o: { account: string; jobs: Pick<JobQueue, "enqueu
       if (!Number.isFinite(when)) throw new Error("Give a time: `at` (ISO with offset) or `in_minutes`.");
       if (when <= now + 30_000) throw new Error("That time has already passed; pick a later time.");
       if (when > now + YEAR) throw new Error("Reminders can be at most a year ahead.");
+      // A model re-reading an earlier "remind me ..." in the history sets the same reminder again (seen live on the
+      // pilot, 2026-12-09): the same words within two hours of an existing one are that reminder, not a new one.
+      const norm = (t: string) => t.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+      const same = o.jobs.waiting<ReminderPayload>(o.account, REMINDER_KIND, 200).find((x) => norm(x.payload.text) === norm(text) && Math.abs(x.runAt - when) <= 2 * 3_600_000);
+      if (same) return `That reminder is already set for ${new Date(same.runAt).toISOString()} (id ${same.id.slice(0, 8)}); nothing new was added.`;
       const id = o.jobs.enqueue(o.account, REMINDER_KIND, { text } satisfies ReminderPayload, { runAt: when, maxAttempts: 3 });
       return `Reminder set for ${new Date(when).toISOString()} (id ${id.slice(0, 8)}).`;
     },

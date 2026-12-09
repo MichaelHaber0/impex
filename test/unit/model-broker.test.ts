@@ -59,9 +59,11 @@ test("the broker forwards only $0 models of providers reviewed for end users, fr
 test("a provider the broker has no key for is refused, and so is anything outside the request shape", async () => {
   const { broker, calls } = setup({ policies: [allowed("p1"), allowed("p3")], candidates: [free("p1", "m"), free("p3", "m")] });
   assert.equal((await broker.complete(ask({ provider: "p3" }))).status, 503);
-  for (const bad of [undefined, "x", ask({ maxTokens: 100_000 }), ask({ baseUrl: "https://evil.example" }), ask({ messages: [{ role: "user", text: "hi", images: [{ mediaType: "image/png", data: "AA" }] }] }), ask({ messages: [{ role: "system", text: "hi" }] }), ask({ messages: [] })]) {
+  for (const bad of [undefined, "x", ask({ maxTokens: 100_000 }), ask({ baseUrl: "https://evil.example" }), ask({ messages: [{ role: "user", text: "hi", images: [{ mediaType: "image/svg+xml", data: "AA" }] }] }), ask({ messages: [{ role: "system", text: "hi" }] }), ask({ messages: [] })]) {
     assert.equal((await broker.complete(bad)).status, 400, JSON.stringify(bad));
   }
+  // Pictures are allowed since ADR-0170, but only to a model listed with vision (this one is not).
+  assert.equal((await broker.complete(ask({ messages: [{ role: "user", text: "hi", images: [{ mediaType: "image/png", data: "AA" }] }] }))).status, 403);
   assert.equal(calls.length, 0);
 });
 
@@ -133,13 +135,13 @@ test("transports exist only for keys given to the broker, with base URLs fixed i
   assert.equal(modelTransports({}).size, 0);
 });
 
-test("the client sends only what the broker accepts: no images, no provider-native content", () => {
+test("the client sends only what the broker accepts: pictures (ADR-0170), no provider-native content", () => {
   const body = toBrokerRequest({
     model: { provider: "groq", id: "m", maxOutputTokens: 10, priceUsdPerMTok: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, pricesCheckedOn: "x" },
     system: "s", maxTokens: 10, signal: AbortSignal.timeout(10),
     messages: [{ role: "user", text: "hi", images: [{ mediaType: "image/png", data: "AA" }], native: { provider: "groq", content: 1 }, internal: true }],
   });
-  assert.deepEqual(body, { provider: "groq", model: "m", system: "s", maxTokens: 10, messages: [{ role: "user", text: "hi" }] });
+  assert.deepEqual(body, { provider: "groq", model: "m", system: "s", maxTokens: 10, messages: [{ role: "user", text: "hi", images: [{ mediaType: "image/png", data: "AA" }] }] });
 });
 
 async function platformThroughBroker(t: TestContext, policies: { gate: ProviderPolicy[]; broker: ProviderPolicy[] }) {

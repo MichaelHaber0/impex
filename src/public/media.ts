@@ -13,7 +13,7 @@ export interface TurnAttachment { kind: "audio" | "image" | "file"; mime: string
 
 /** How the platform writes down speech. `provider` "local" is a server on this machine; anything else is checked
  *  against the owner's provider terms before audio is sent to it. */
-export interface Speech { provider: string; transcribe(audio: Buffer, mime: string, signal?: AbortSignal): Promise<string> }
+export interface Speech { provider: string; transcribe(audio: Buffer, mime: string, signal?: AbortSignal, o?: { private?: boolean }): Promise<string> }
 
 export const MEDIA_LIMITS = { audioBytes: 10 * 1024 * 1024, audioSeconds: 300, imageBytes: 4 * 1024 * 1024, images: 2, textFileChars: 20_000, convertMs: 30_000, maxPixels: 25_000_000, convertBytes: 400 * 1024 * 1024 };
 const prlimit = existsSync("/usr/bin/prlimit");
@@ -43,7 +43,9 @@ async function convertNow(bytes: Buffer, out: { ext: string; args: string[] }, r
     const ok = await new Promise<boolean>((resolve) => {
       // Hardened: local file input only, one thread, at most 25 megapixels decoded (a 731 KB PNG of 16000x16000 took
       // 826 MB in review), and the child's address space capped where prlimit exists, so one upload cannot fill 1 GB.
-      const args = ["-nostdin", "-hide_banner", "-loglevel", "error", "-threads", "1", "-protocol_whitelist", "file", "-max_pixels", String(MEDIA_LIMITS.maxPixels), "-i", src, ...out.args, "-y", dst];
+      // -filter_threads 1 too (E-278): under the address-space cap the scale filter's extra threads sometimes failed
+      // to start on a busy machine ("Resource temporarily unavailable"), turning an ordinary picture into "couldn't open".
+      const args = ["-nostdin", "-hide_banner", "-loglevel", "error", "-threads", "1", "-filter_threads", "1", "-protocol_whitelist", "file", "-max_pixels", String(MEDIA_LIMITS.maxPixels), "-i", src, ...out.args, "-y", dst];
       const p = prlimit ? run("prlimit", [`--as=${MEDIA_LIMITS.convertBytes}`, "--", "ffmpeg", ...args], { stdio: "ignore", timeout: MEDIA_LIMITS.convertMs }) : run("ffmpeg", args, { stdio: "ignore", timeout: MEDIA_LIMITS.convertMs });
       p.on("error", () => resolve(false));
       p.on("close", (code) => resolve(code === 0));
@@ -56,7 +58,7 @@ export const toSpeechWav = (b: Buffer, run?: typeof spawn) => convert(b, { ext: 
 export const toJpeg = (b: Buffer, run?: typeof spawn) => convert(b, { ext: "jpg", args: ["-frames:v", "1", "-vf", "scale='min(1600,iw)':-2", "-f", "image2"] }, run);
 
 /** Speech to text, or a plain reason it could not be done. */
-export async function transcribe(a: TurnAttachment, speech: Speech | undefined, allowed: boolean, signal: AbortSignal, run?: typeof spawn): Promise<{ text: string } | { error: string }> {
+export async function transcribe(a: TurnAttachment, speech: Speech | undefined, allowed: boolean, signal: AbortSignal, run?: typeof spawn, privateRequest = false): Promise<{ text: string } | { error: string }> {
   if (!speech || !allowed) return { error: "I can't listen to voice notes here yet. Please type the message." };
   if (a.bytes.length > MEDIA_LIMITS.audioBytes) return { error: "That voice note is too long for me (about 5 minutes is the limit)." };
   let audio = a.bytes;
@@ -67,7 +69,7 @@ export async function transcribe(a: TurnAttachment, speech: Speech | undefined, 
     audio = wav; mime = "audio/wav";
   }
   try {
-    const text = (await speech.transcribe(audio, mime, signal)).trim();
+    const text = (await speech.transcribe(audio, mime, signal, { private: privateRequest })).trim();
     return text ? { text: text.slice(0, 8000) } : { error: "I couldn't hear any words in that voice note." };
   } catch { return { error: "I couldn't write down that voice note right now. Please type it or try again in a minute." }; }
 }

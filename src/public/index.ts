@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { brokerBilling, brokerVerificationEmail, relayBrokerWebhook } from "../billing/broker-client.ts";
 import { BillingFirewall } from "../billing/firewall.ts";
-import { brokerModels } from "../billing/model-broker-client.ts";
+import { brokerModels, brokerSpeech } from "../billing/model-broker-client.ts";
 import { Accounts } from "./accounts.ts";
 import { PublicAssistant } from "./assistant.ts";
 import { billingAdmin } from "./billing-admin.ts";
@@ -54,7 +54,8 @@ const reviewed = loadPolicies(env.IMPEX_PUBLIC_PROVIDERS || undefined);
 const backupDir = env.IMPEX_PUBLIC_BACKUP_DIR ? resolve(env.IMPEX_PUBLIC_BACKUP_DIR) : undefined;
 const platform = createPlatform({
   accounts, policies: reviewed.policies, candidates: reviewed.candidates,
-  ...(env.IMPEX_PUBLIC_MODEL_BROKER === "1" ? { providers: brokerModels() } : {}),
+  // Voice notes go to the broker too (ADR-0170); it refuses unless its provider file allows Groq for end users.
+  ...(env.IMPEX_PUBLIC_MODEL_BROKER === "1" ? { providers: brokerModels(), speech: brokerSpeech() } : {}),
   dataDir: resolve(accountPath, ".."), log: console.error,
   memoryLimit: integer("IMPEX_PUBLIC_MEMORY_MAX_MB", 180, 65_536) * 1024 * 1024,
   ...(verification ? { sendCode: (email: string, code: string, purpose: "signup" | "reset") => verification.send(email, code, purpose), signupOpen: () => verification.available("signup") } : {}),
