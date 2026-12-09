@@ -4,7 +4,7 @@
 // of the answer and keeps the task from being recorded as done. Code that changed is done only after a passing
 // check. Deterministic: no model call, nothing the model wrote is trusted.
 import type { StepRecord } from "./agent.ts";
-import { CHANGES_CODE, deepCodeGate, isCheckStep, NARROWED, type GateResult } from "./code-modes.ts";
+import { CHANGES_CODE, COMMAND_TOOLS, deepCodeGate, isCheckStep, NARROWED, type GateResult } from "./code-modes.ts";
 import type { ErrorClass } from "../tools/outcome.ts";
 
 export interface Unsettled {
@@ -214,7 +214,7 @@ export function claimsChecksPassed(answer: string): boolean {
 const checkName = (s: StepRecord): string => {
   const i = (s.input ?? {}) as Record<string, unknown>;
   if (s.tool === "workspace_run") return i.kind === "node" ? `node ${String(i.entry ?? "?")}` : `the tests${Array.isArray(i.files) ? ` ${i.files.join(", ")}` : ""}`;
-  if (s.tool === "shell") return String(i.command ?? "the test command").slice(0, 80);
+  if (COMMAND_TOOLS.has(s.tool)) return String(i.command ?? "the test command").slice(0, 80);
   return s.tool;
 };
 
@@ -226,7 +226,7 @@ function contradictedClaim(steps: readonly StepRecord[], answer: string | undefi
   if (lastChange < 0) return undefined;
   const runs = steps.map((s, i) => [s, i] as const).filter(([s]) => isCheckStep(s));
   const after = runs.filter(([, i]) => i > lastChange);
-  const passed = after.filter(([s]) => s.ok && (!/^(run_checks|self_check)$/.test(s.tool) || /^PASSED/.test(s.output)) && (s.tool !== "shell" || /^exit code 0\b/.test(s.output)));
+  const passed = after.filter(([s]) => s.ok && (!/^(run_checks|self_check)$/.test(s.tool) || /^PASSED/.test(s.output)) && (!COMMAND_TOOLS.has(s.tool) || /^exit code 0\b/.test(s.output)));
   if (passed.some(([, i]) => hollowCheck(steps, i) === undefined)) return undefined;
   const say = "The answer says the checks passed, but";
   if (passed.length) return `${say} ${hollowCheck(steps, passed[0]![1])}.`;

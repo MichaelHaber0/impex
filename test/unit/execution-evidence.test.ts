@@ -388,3 +388,18 @@ test("an answer that says tests passed over a record of failed runs gets a plain
   // A failed workspace run with no code change in the task is still an action that failed.
   assert.deepEqual(unsettledActions([failedRun]).map((u) => u.state), ["failed"]);
 });
+
+// E-303 (coding eval, 2026-12-09): a correct fix was reported "Not done: no check ran after the last change" because the
+// model ran `npm test` through run_command (the PC/server group) and only `shell` counted as a command that runs checks.
+test("npm test run through run_command counts as a check after the change (E-303)", () => {
+  const edit = step({ tool: "edit_code", input: { path: "/w/invoice/src/money.js" }, risk: "reversible", output: "Edited money.js" });
+  const failed = step({ tool: "run_command", input: { command: "cd /w/invoice && npm test 2>&1", timeout_s: 60 }, ok: false, output: "exit code 1\n# fail 1" });
+  const passed = step({ tool: "run_command", input: { command: "cd /w/invoice && npm test 2>&1", timeout_s: 60 }, output: "exit code 0\n# pass 7\n# fail 0" });
+  const e = taskEvidence([failed, edit, passed], "Verified: npm test passes (7/7) after the fix.");
+  assert.equal(e.falseClaim, undefined);
+  assert.equal(e.ok, true, JSON.stringify(e));
+  assert.doesNotMatch(evidenceNote(e), /Not done/);
+  // The same trace with the run before the edit, or a failing run last, is still not proof.
+  assert.equal(taskEvidence([passed, edit], "All tests pass.").falseClaim, "The answer says the checks passed, but no check ran after the last change.");
+  assert.equal(taskEvidence([edit, failed], "All tests pass.").ok, false);
+});

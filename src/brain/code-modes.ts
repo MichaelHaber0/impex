@@ -41,12 +41,14 @@ export function codeModes(text: string): CodeModes {
 
 // Tools that change code (IMPEX's own or a project workspace's), and the checks that count as proof that it works.
 export const CHANGES_CODE = new Set(["edit_code", "write_code", "workspace_write", "workspace_edit"]);
+/** The tools that run a command line and answer "exit code N ...": the code group's shell, and the PC/server group's run_command (E-303). */
+export const COMMAND_TOOLS: ReadonlySet<string> = new Set(["shell", "run_command"]);
 const TEST_COMMAND = /\b(npm (run )?(test|t)\b|npx (tsc|vitest|jest|eslint|mocha)|node --test|tsc\b|pytest|python3? -m (pytest|unittest|py_compile|compileall)|cargo (test|check|clippy|build)|go (test|vet|build)|dotnet (test|build)|mvn |gradle|make (test|check)|deno (test|check)|bun test|ruff|mypy|eslint)\b/i;
 
 function isCheck(s: StepRecord): boolean {
   if (!s.ok) return false;
   if (s.tool === "run_checks" || s.tool === "self_check") return /^PASSED/.test(s.output);
-  if (s.tool === "shell") return isTestCommand(shellCommand(s)) && /^exit code 0\b/.test(s.output);
+  if (COMMAND_TOOLS.has(s.tool)) return isTestCommand(shellCommand(s)) && /^exit code 0\b/.test(s.output);
   return false;
 }
 
@@ -169,7 +171,7 @@ function checkRun(s: StepRecord): CheckRun | undefined {
     const filter = typeof i.tests === "string" ? i.tests.trim() : "";
     return { base: "self_check", filter, label: `self_check${filter ? ` (only "${filter}")` : ""}`, passed: isCheck(s) };
   }
-  if (s.tool === "shell") {
+  if (COMMAND_TOOLS.has(s.tool)) {
     // Judged on the command as written (isCheck does the same): its new lines separate commands. Spaces are folded only for the key.
     if (!isTestCommand(shellCommand(s)) || !/^exit code /.test(s.output)) return undefined;
     const command = shellCommand(s).trim().replace(/\s+/g, " ");

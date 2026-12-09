@@ -42,6 +42,7 @@
     "eval:adaptive": "node --import ./test/temp-sandbox.ts evals/adaptive.ts",
     "eval:playbooks:live": "node --import ./test/temp-sandbox.ts evals/playbooks-live.ts",
     "eval:everyday:live": "node --import ./test/temp-sandbox.ts evals/everyday-live.ts",
+    "eval:coding:live": "node --import ./test/temp-sandbox.ts evals/coding-live.ts",
     "eval:business:readout": "node evals/business-readout.ts"
   },
   "author": "Michael Haber",
