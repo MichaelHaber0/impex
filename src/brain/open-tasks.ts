@@ -7,6 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { StepRecord, TaskRecord } from "./agent.ts";
+import { redactValue } from "../shared/logger.ts";
 
 interface StartLine { t: "start"; id: string; sessionId: string; objective: string; startedAt: string; pid: number; unattended?: string }
 interface StepLine { t: "step"; id: string; tool: string; ok: boolean; denied?: boolean }
@@ -104,7 +105,7 @@ export function recoverInterrupted(tasksFile: string, o: { now?: () => number; r
     error: "IMPEX stopped (a restart or a crash) while this task was running. It was not run again.",
   }));
   try {
-    if (records.length) fs.appendFileSync(tasksFile, records.map((r) => redact(JSON.stringify(r)) + "\n").join(""), "utf8");
+    if (records.length) fs.appendFileSync(tasksFile, records.map((r) => JSON.stringify(redactValue(r, redact)) + "\n").join(""), "utf8");
     const still = [...open.values()].filter((x) => !cut.includes(x));
     fs.writeFileSync(file, still.flatMap((x): Line[] => [x.start, ...x.steps, ...(x.running ? [{ t: "inflight" as const, id: x.start.id, tool: x.running }] : [])]).map((l) => JSON.stringify(l) + "\n").join(""), "utf8");
   } catch {

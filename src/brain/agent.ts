@@ -10,7 +10,7 @@ import { ModelError } from "../models/errors.ts";
 import { holdPrivate, inTaskScope, taskHoldsPrivate } from "../models/private-data.ts";
 import type { Router } from "../models/router.ts";
 import type { ChatMessage, ImagePart, ModelResponse, ProviderId, StopReason, TokenCounts, ToolCall, ToolSpec } from "../models/types.ts";
-import type { Logger } from "../shared/logger.ts";
+import { redactValue, type Logger } from "../shared/logger.ts";
 import { isPlainObject, type Risk, type Tool, type ToolGroup, type ToolRegistry, type ToolResult } from "../tools/registry.ts";
 import { MAX_PLAN_STEPS, OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, planFromObjective, type Plan } from "./plan.ts";
 import { type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nudgeText, unsupportedCitations } from "./verifier.ts";
@@ -530,7 +530,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     if (error) record.error = error;
     try {
       fs.mkdirSync(path.dirname(opts.tasksFile), { recursive: true });
-      fs.appendFileSync(opts.tasksFile, opts.logger.redact(JSON.stringify(record)) + "\n", "utf8");
+      fs.appendFileSync(opts.tasksFile, JSON.stringify(redactValue(record, (t) => opts.logger.redact(t))) + "\n", "utf8");
     } catch (e) {
       opts.logger.error("task_record_failed", { detail: e instanceof Error ? e.message : String(e) });
     }
