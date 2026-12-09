@@ -20,6 +20,9 @@
 //   GET  /v1/settings             POST /v1/settings {autonomy?, speakReplies?, ...}
 //   POST /v1/voice/transcribe     (audio body) -> { text }      POST /v1/voice/speak {text} -> audio
 // Binds to 127.0.0.1. Without `interactive: true` there is no approval channel: consequential actions are denied.
+import { startPhotonChannel } from "../photon/channel.ts";
+import { photonReceipts } from "../photon/receipts.ts";
+import { createPhotonConnector, photonSetup } from "../photon/connector.ts";
 import { businessApi } from "../business-os/api.ts";
 import { businessRuntime } from "../automations/index.ts";
 import http from "node:http";
@@ -462,11 +465,25 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
     }
   }
 
+  const receiptFile = path.join(app.config.dataDir, "photon-receipts.sqlite");
+  const photon = createPhotonConnector(app.vault, photonReceipts(receiptFile));
+  const photonChannel = startPhotonChannel(app, photon, receiptFile);
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? "/", "http://localhost");
       const route = url.pathname;
       // web: a fingerprint of the app's files, so an open window (PC app, browser, phone) reloads itself when they change.
+      if (req.method === "POST" && route === "/photon/webhook") {
+        let bytes: Buffer;
+        try { bytes = await readBody(req, 256 * 1024); }
+        catch { res.writeHead(413).end(); return; }
+        let status: number;
+        try { status = photon.ingest(bytes, req.headers); }
+        catch { app.logger.warn("photon_webhook_storage_failure"); status = 503; }
+        res.writeHead(status, { "cache-control": "no-store" }).end();
+        if (status === 204) void photonChannel.kick();
+        return;
+      }
       if (req.method === "GET" && route === "/health") return send(res, 200, { ok: true, providers: app.providers, web: webVersion() });
       // Websites IMPEX published (ADR-0071): public, sandboxed, no sign-in.
       if ((req.method === "GET" || req.method === "HEAD") && route.startsWith("/sites/")) {
@@ -569,6 +586,22 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         }
         return undefined;
       };
+
+      if (route === "/v1/photon") {
+        if (get) return send(res, 200, photon.status());
+        if (req.method === "DELETE") {
+          if (app.vault.state() !== "unlocked") return send(res, 409, { error: "Unlock the IMPEX vault first." });
+          photon.disconnect();
+          return send(res, 200, photon.status());
+        }
+        if (!post) return send(res, 405, { error: "Use GET, POST or DELETE." });
+        const input = await json(photonSetup, "Enter the Photon project, owner phone, key and webhook secret.", 4096);
+        if (!input) return;
+        try { return send(res, 200, await photon.configure(input)); }
+        catch (error) {
+          return send(res, 400, { error: app.logger.redact(error instanceof Error ? error.message : "Photon setup failed.") });
+        }
+      }
 
       if (route === "/v1/state" && get) {
         app.windowSeen();
@@ -1106,6 +1139,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
     port,
     close: () =>
       new Promise((resolve) => {
+        photonChannel.close();
         app.setLocalUrl(undefined);
         if (app.sessionRunner === runner) delete app.sessionRunner;
         server.close(() => resolve());

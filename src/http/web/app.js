@@ -1633,6 +1633,73 @@ async function renderView(view) {
 
   if (view === "connections") {
     const page = pageHead(root, "Connectors", "Connect a Google account, a hosted MCP connector, or an HTTPS API. You can also ask IMPEX to connect from chat.");
+    const photon = el("details", "tile");
+    photon.appendChild(el("summary", "", "Photon Beta iMessage"));
+    const photonStatus = el("p", "", "Checking pairing status…");
+    const photonForm = el("form", "list");
+    const photonFields = [
+      ["projectId", "PHOTON_PROJECT_ID", "text"],
+      ["apiKey", "PHOTON_PROJECT_API_KEY", "password"],
+      ["webhookSecret", "PHOTON_WEBHOOK_SECRET", "password"],
+      ["ownerPhone", "Your phone in international format", "tel"],
+    ];
+    for (const [name, label, type] of photonFields) {
+      const field = el("input", "input");
+      field.name = name;
+      field.type = type;
+      field.autocomplete = "off";
+      field.required = true;
+      const row = el("label", "", label);
+      row.appendChild(field);
+      photonForm.appendChild(row);
+    }
+    const verifyPhoton = el("button", "btn sm go", "Verify assignment");
+    const disconnectPhoton = el("button", "btn sm", "Disconnect");
+    disconnectPhoton.type = "button";
+    disconnectPhoton.hidden = true;
+    photonForm.append(verifyPhoton, disconnectPhoton);
+    const result = el("div", "");
+    const showPhotonState = async () => {
+      try {
+        const { state, projectId } = await api("/v1/photon");
+        photonStatus.textContent = ({
+          "vault-locked": "Unlock the IMPEX vault to set up iMessage.",
+          disconnected: "Create a shared iMessage assignment in Photon. Subscribe to message.received at /photon/webhook on your IMPEX HTTPS host.",
+          "awaiting-message": "Waiting for the pairing message. Send it in Apple Messages, then refresh this panel.",
+          expired: "The pairing request expired. Verify the assignment again.",
+          paired: "Your phone is paired. Send IMPEX a message to start. Photon usage may be billed by your provider.",
+        })[state] || "Photon pairing status is unavailable.";
+        if (projectId) photonForm.elements.projectId.value = projectId;
+        disconnectPhoton.hidden = !projectId;
+      } catch (error) { photonStatus.textContent = error.message; }
+    };
+    photon.addEventListener("toggle", () => { if (photon.open) void showPhotonState(); });
+    photonForm.onsubmit = async (event) => {
+      event.preventDefault();
+      verifyPhoton.disabled = true;
+      result.replaceChildren();
+      const fields = Object.fromEntries(new FormData(photonForm));
+      photonForm.elements.apiKey.value = "";
+      photonForm.elements.webhookSecret.value = "";
+      try {
+        const pairing = await api("/v1/photon", fields);
+        const link = el("a", "btn sm go", "Connect iMessage");
+        link.href = pairing.url;
+        result.append(link, el("p", "", "Send as a blue iMessage. If Apple Messages shows SMS, stop."));
+        result.append(el("p", "", "To " + pairing.number + ": " + pairing.message));
+        await showPhotonState();
+      } catch (error) { photonStatus.textContent = error.message; }
+      finally { verifyPhoton.disabled = false; }
+    };
+    disconnectPhoton.onclick = async () => {
+      try {
+        await api("/v1/photon", undefined, { method: "DELETE" });
+        result.replaceChildren();
+        await showPhotonState();
+      } catch (error) { photonStatus.textContent = error.message; }
+    };
+    photon.append(photonStatus, photonForm, result);
+    page.appendChild(photon);
     const beginSetup = async (body) => {
       const r = await manage({ kind: "connection", action: "setup", ...body });
       if (r?.connection?.signInUrl) {
