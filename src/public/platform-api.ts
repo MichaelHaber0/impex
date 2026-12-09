@@ -96,6 +96,8 @@ export interface PlatformOptions {
   now?: () => number;
   /** Sends a due reminder to the account's own chat; false when it could not (ADR-0170). */
   deliver?: (account: string, text: string) => Promise<boolean>;
+  /** A verified email address is known for an account (sign-up, sign-in): the mailbox name is made from it (ADR-0171). Emails are stored blinded, so this is the only moment the plain address exists. */
+  onEmail?: (account: string, email: string) => void;
 }
 
 export function platformApi(o: PlatformOptions) {
@@ -298,6 +300,7 @@ export function platformApi(o: PlatformOptions) {
       const account = accounts.createPasswordAccount(b.email, p.hash, now());
       if (!account) throw new HttpError(409, "This email already has an account. Sign in instead.");
       store.provision(account, now());
+      try { o.onEmail?.(account, b.email); } catch { /* a mailbox name never blocks sign-up; the next sign-in or sweep makes it */ }
       res.setHeader("set-cookie", [cookie(accounts.startSession(account, now()), SESSION_TTL / 1000), cookie("", 0, CODE_COOKIE)]);
       send(res, 200, { ok: true }); return true;
     }
@@ -320,6 +323,7 @@ export function platformApi(o: PlatformOptions) {
       }
       if (control.isSuspended(found.account)) throw new HttpError(403, "This account is suspended.");
       store.provision(found.account, now()); // older accounts made before the platform get their space now
+      try { o.onEmail?.(found.account, b.email); } catch { /* see sign-up */ }
       signIn(res, found.account, trustDevice(req, b.email));
       send(res, 200, { ok: true }); return true;
     }

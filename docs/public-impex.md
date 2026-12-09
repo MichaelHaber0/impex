@@ -1,6 +1,6 @@
 # Public IMPEX beta
 
-Public IMPEX runs as an independent service on Oracle Cloud. Its SQLite database stores keyed indexes of email addresses and phone numbers and encrypts private account data such as chats and notes. The web interface supports local account commands. Public hosted inference is disabled. Full Access starts on by default. Ask First is an optional setting that requires explicit approval before a note changes.
+Public IMPEX runs as an independent service on Oracle Cloud. Its SQLite database stores keyed indexes of email addresses and phone numbers and encrypts private account data such as chats and notes. The web interface supports local account commands. Public hosted inference is disabled. Full Access starts on by default. Ask First is an optional setting that requires explicit approval before a note changes. Native email (ADR-0171, off by default) gives each account a private address and mailbox; see `docs/native-email.md`.
 
 ## Oracle Cloud setup
 
