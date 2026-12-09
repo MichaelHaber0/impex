@@ -52,4 +52,10 @@ started. Voice replies use the existing voice engine and send M4A/CAF as voice c
   Groq): WAV to AAC `.m4a` by ffmpeg, sent as `voice` content. Long, linked or code replies stay text; any failure falls
   back to text. ElevenLabs stays behind `IMPEX_PAID_SERVICES`.
 - **Public line.** The ADR-0112 public pilot's code is not in git (E-213) and holds private files, so it is not changed
-  here; public-line features need a tenant router built in `src/public` (next PR).
+  here. `src/public/imessage.ts` (`createPublicIMessage`) is the conversation layer the pilot calls from its
+  `POST /photon/public-webhook` handler: verified events, per-sender chat key (a hash; no phone stored), read marks,
+  typing during the turn, aggregation, plain stop, plain-text tracked replies in the shared outbox ledger, native reply
+  when out of order, a note for files and voice (the public assistant reads text only). Seats, the 25-seat cap, the
+  "Start IMPEX" phrase, phone sealing and unknown numbers (ignored, nothing sent) stay in the pilot's `accountFor`;
+  each turn is the pilot's `PlatformChat.turn`. It keeps its own SQLite file (`imessage-os.sqlite` in the pilot's
+  StateDirectory) and touches none of the pilot's tables. Mocked tests only (`test/unit/public-imessage.test.ts`).
