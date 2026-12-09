@@ -222,6 +222,11 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   exactly 0, owner-reviewed terms for end users in `IMPEX_PUBLIC_PROVIDERS`, atomic user + provider-account pools; no
   override), fair durable `JobQueue`, operator `/admin/*` with counts only, encrypted backups, `/app` UI,
   `scripts/load-public.ts`.
+- Public assistant abilities (ADR-0170, `src/public/abilities.ts`, `web.ts`, `research.ts`, `files.ts`): declared $0 tools
+  with permissions and daily allowances per account; web search and page reading (only URLs the user typed or a search
+  returned, wrapped as untrusted, no saved-memory words in searches after web text), planned multi-step research, Word and
+  Excel files returned from the turn, voice notes (allowed speech engine only), pictures (free vision model through the
+  gate), text files, reminders delivered to the account's own chat. Mocked tests only.
 - The model broker for public AI (ADR-0100, `docs/decisions/0100-model-broker-cloud-goals-telegram-standby.md`,
   `src/billing/model-broker.ts`, `POST /v1/model/complete` on the free broker:
   re-checks $0 price, terms and a per-provider daily pool from its own root-owned provider file; off unless

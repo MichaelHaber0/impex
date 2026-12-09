@@ -17,6 +17,15 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-09: Public assistant abilities, ADR-0170, E-270 (Claude Code, branch claude/project-thread-yyb0hp, PR #103)
+- Changed: `src/public/abilities.ts`, `web.ts`, `research.ts`, `files.ts`, `media.ts`, `reminders.ts` (new);
+  `conversation.ts` (tools, prompt, attachments, 6 rounds), `model-gate.ts` (`vision`, `providerAllowed`), `jobs.ts`
+  (`waiting`), `platform.ts` (`speech`, `deliver`, `hooks`), `platform-api.ts` (reminder jobs).
+- Verified: `public-abilities.test.ts` (11) and `public-media-reminders.test.ts` (8), mocked provider + stub fetch;
+  npm run check (Node 24) passes. Real ffmpeg conversion tested here (skipped where absent).
+- Not verified: anything live; no free vision model is in the owner's provider file yet; speech engine not wired.
+- Open: pilot wiring (speech, `hooks.deliver = pub.deliver`, `acceptsAttachments: true`, egress proxy env).
+
 ## 2026-12-09: iMessage operating environment foundation, ADR-0145 (Claude Code, branch claude/project-thread-1nx1d7, PR #95)
 - Changed: `src/photon/` capabilities, outbox, delivery, aggregate, render, attachments (new); receipts claim/ack; channel wired
   (gate on every Photon request, tracked sends, hub queue file, capability brief to the model); `src/chat/hub.ts` sendText, busy, asking.
