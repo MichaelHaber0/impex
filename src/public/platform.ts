@@ -2,6 +2,7 @@
 // same assembly.
 import { readFileSync } from "node:fs";
 import type { ProviderAdapter } from "../models/types.ts";
+import { Budget } from "./abilities.ts";
 import type { Accounts } from "./accounts.ts";
 import { Control } from "./control.ts";
 import { PlatformChat } from "./conversation.ts";
@@ -36,6 +37,8 @@ export interface PlatformConfig {
   log?: (m: string) => void;
   /** The clock of the sign-in limits and sessions; tests freeze it so a rate-limit window edge cannot fall inside a run. */
   now?: () => number;
+  /** How public tools reach the web (tests pass a stub); default: fetchPublic through the server's egress proxy. */
+  webFetch?: typeof fetch;
 }
 
 export function createPlatform(c: PlatformConfig) {
@@ -48,7 +51,7 @@ export function createPlatform(c: PlatformConfig) {
     user: { get requestsPerDay() { return control.settings().userRequestsPerDay; }, get tokensPerDay() { return control.settings().userTokensPerDay; } },
     settings: () => ({ inferenceOff: control.settings().inferenceOff, disabledProviders: new Set(control.settings().disabledProviders) }),
   });
-  const chat = new PlatformChat({ store, gate, control, providers: c.providers ?? (() => undefined) });
+  const chat = new PlatformChat({ store, gate, control, providers: c.providers ?? (() => undefined), budget: new Budget(c.accounts, c.now), ...(c.webFetch ? { fetch: c.webFetch } : {}) });
   const api = platformApi({
     accounts: c.accounts, store, chat, jobs, control, gate, dataDir: c.dataDir, memoryLimit: c.memoryLimit ?? 180 * 1024 * 1024, log: c.log ?? (() => {}),
     ...(c.sendCode ? { sendCode: c.sendCode } : {}), ...(c.signupOpen ? { signupOpen: c.signupOpen } : {}), ...(c.adminToken ? { adminToken: c.adminToken } : {}), ...(c.backupDir ? { backupDir: c.backupDir } : {}),
