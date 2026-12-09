@@ -16,6 +16,12 @@ const mediaTypes: Record<string, string> = {
   ".pdf": "application/pdf", ".m4a": "audio/mp4", ".caf": "audio/x-caf",
 };
 
+/** Photon takes a bare media type for an upload: "text/csv; charset=utf-8" was refused live (2026-12-07). */
+export function photonMediaType(contentType: string): string {
+  const bare = contentType.split(";")[0]!.trim().toLowerCase();
+  return /^[a-z0-9][\w.+-]*\/[a-z0-9][\w.+-]*$/.test(bare) ? bare : "application/octet-stream";
+}
+
 export function startPhotonChannel(app: App, connector: ReturnType<typeof createPhotonConnector>, receiptFile: string, request = globalThis.fetch) {
   const stop = new AbortController();
   function route(chat: string) {
@@ -63,7 +69,7 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
     const { api, id } = route(chat);
     const attachment = await api.uploadAttachment({
       path: { id }, headers: { idempotencyKey: randomUUID() },
-      body: new File([new Uint8Array(bytes)], filename, { type: contentType }),
+      body: new File([new Uint8Array(bytes)], filename, { type: photonMediaType(contentType) }),
     });
     const type = /\.(?:m4a|caf)$/i.test(filename) ? "voice" : "attachment";
     await send(chat, { type, attachmentId: attachment.id });

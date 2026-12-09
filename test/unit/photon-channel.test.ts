@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import path from "node:path";
 import { test } from "node:test";
-import { startPhotonChannel } from "../../src/photon/channel.ts";
+import { photonMediaType, startPhotonChannel } from "../../src/photon/channel.ts";
 import { createPhotonConnector } from "../../src/photon/connector.ts";
 import { photonReceipts } from "../../src/photon/receipts.ts";
 import { testApp } from "./helpers.ts";
@@ -60,4 +60,13 @@ test("a verified paired owner receives one IMPEX reply across Photon redelivery"
     spaceId: "pho_spc_owner", senderId: "pho_usr_line",
     content: { type: "text", format: "plain", text: "IMPEX answered." },
   }]);
+});
+
+test("a file type with parameters is sent to Photon as its bare media type", () => {
+  // Seen live 2026-12-07: Photon refused a generated file ("file Content-Type must not contain parameters").
+  assert.equal(photonMediaType("text/csv; charset=utf-8"), "text/csv");
+  assert.equal(photonMediaType("Application/PDF"), "application/pdf");
+  assert.equal(photonMediaType(" ; charset=utf-8"), "application/octet-stream");
+  assert.equal(photonMediaType("not a type"), "application/octet-stream");
+  assert.equal(photonMediaType("image/png"), "image/png");
 });
