@@ -1,0 +1,15 @@
+# Optional. Import inside the existing theimpex.duckdns.org site block, before its catch-all `respond 404`.
+# It sends exactly POST /api/email/inbound to the public service and nothing else (ADR-0171).
+# Skipping it is fine: https://public.theimpex.duckdns.org/api/email/inbound reaches the same route already.
+@email_inbound {
+    method POST
+    path /api/email/inbound
+}
+handle @email_inbound {
+    request_body {
+        max_size 16MB
+    }
+    reverse_proxy 127.0.0.1:7710 {
+        header_up X-IMPEX-Client-IP {remote_host}
+    }
+}
