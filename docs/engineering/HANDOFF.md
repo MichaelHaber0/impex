@@ -25,6 +25,17 @@ Format:
 - Not verified: anything live; no phone test. Stacked on PR #85 + #99 (deploy thread).
 - Open: owner's live two-way test (then mark rows "verified" in capabilities.ts); inline replies, delivery webhooks, multi-user (needs Photon assignments + tenant router), proactive first message (shared line cannot send first); E-235.
 
+## 2026-12-09: Photon Beta iMessage deployed; public iMessage line answers with free models (Claude Code, branch claude/project-thread-2k3iid, PR #99)
+- Changed: server release fd438fc (main + PR 85 + `photonMediaType` + dashboard chat-list fixes) switched in through the systemd drop-in;
+  owner site on its own hostname; the ADR-0112 public pilot opened (25 seats) and given a model broker (`broker-relay.ts` takes the socket).
+- Root cause of "texting works, no AI reply": the pilot had no reviewed provider file or broker; later its only provider (Groq) tripped
+  the per-provider breaker because gpt-oss-20b returned 429 on the shared key. Fixed by disabling that model and adding Gemini and OpenRouter.
+- Verified on the server: owner HTTPS 200, API 401 without token, Photon paired; apex serves no owner path (404), unsigned webhook 400;
+  each public model answered through the broker; a throwaway public account got 3 model replies (Gemini, 1 to 5 s). `npm run check` here:
+  1,983 tests, 1,973 pass, 9 skipped, 1 environmental fail (E-215); evals pass.
+- Not verified: a real phone round trip on either line at the time of writing (owner asked to test).
+- Open: E-213, E-214; merge PR 99 so `main` matches the server.
+
 ## 2026-12-08: E-122/E-123/E-124: checks must exercise what was built; false "tests pass"; cut-off replies (Claude Code, branch claude/project-thread-798bqf, PR #92)
 - Changed: `src/brain/evidence.ts` (`hollowCheck`, `deepGate`, claim vs record), `src/brain/code-modes.ts` (workspace writes are
   changes, `workspace_run` a check, optional hollow judge), `src/brain/agent.ts` (finishing pass after max_tokens, `UNFINISHED`).
