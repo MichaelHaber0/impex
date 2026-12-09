@@ -154,7 +154,7 @@ test("free providers answer in Michael's configured order, on the model found at
     adapters: [gemini, new FakeProvider("groq", [])],
     fetch: (async () => json({ data: [{ id: "models/gemini-3.1-flash" }, { id: "models/gemini-2.5-flash" }, { id: "anthropic/claude-opus-5-5" }] })) as typeof fetch,
   });
-  assert.equal(app.modelOf("gemini"), "gemini-2.5-flash"); // until the list is read
+  assert.equal(app.modelOf("gemini"), "gemini-flash-latest"); // until the list is read
   assert.deepEqual(await app.discoverModels(), [{ provider: "gemini", model: "gemini-3.1-flash" }]);
   const reply = await app.orchestrator.handle(app.orchestrator.createSession(), "hi");
   assert.deepEqual([reply.text, reply.provider, reply.model, reply.costUsd], ["from gemini", "gemini", "gemini-3.1-flash", 0]);

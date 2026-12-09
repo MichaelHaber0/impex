@@ -8,6 +8,7 @@ import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import type { SecretVault } from "../secrets/vault.ts";
 import { createGmailClient, type GmailClient, type GmailCredentials } from "./gmail.ts";
+import { NotAttempted } from "../tools/outcome.ts";
 import { buildAuthUrl, exchangeGrant, pkce, startLoopback } from "./oauth.ts";
 
 export const LABEL = /^[a-z0-9][a-z0-9-]{0,23}$/;
@@ -155,7 +156,7 @@ export function createMailAccounts(o: {
     async resolve({ account, id, purpose }, signal) {
       const all = list();
       const lockedNote = o.vault?.state() === "locked" ? " Other accounts are in the vault, which is locked: unlock it to use them." : "";
-      if (!all.length) throw new Error(`No Gmail account is connected.${lockedNote}`);
+      if (!all.length) throw new NotAttempted(`No Gmail account is connected.${lockedNote}`);
       let fromId: string | undefined;
       let bare = id;
       const m = id ? PREFIXED.exec(id.trim()) : null;
@@ -168,10 +169,10 @@ export function createMailAccounts(o: {
         return undefined;
       };
       const named = account && account.trim().toLowerCase() !== "default" ? await find(account) : undefined;
-      if (account && account.trim().toLowerCase() !== "default" && !named) throw new Error(`No Gmail account "${account}". Connected: ${names(all)}.${lockedNote}`);
+      if (account && account.trim().toLowerCase() !== "default" && !named) throw new NotAttempted(`No Gmail account "${account}". Connected: ${names(all)}.${lockedNote}`);
       const byId = fromId ? all.find((a) => a.label === fromId) : undefined;
-      if (fromId && !byId) throw new Error(`The id ${id} belongs to the Gmail account "${fromId}", which is not connected. Connected: ${names(all)}.${lockedNote}`);
-      if (named && byId && named !== byId) throw new Error(`Refused: ${id} is a message in the ${byId.label} account, not ${named.label}. One account's mail is never used from another account.`);
+      if (fromId && !byId) throw new NotAttempted(`The id ${id} belongs to the Gmail account "${fromId}", which is not connected. Connected: ${names(all)}.${lockedNote}`);
+      if (named && byId && named !== byId) throw new NotAttempted(`Refused: ${id} is a message in the ${byId.label} account, not ${named.label}. One account's mail is never used from another account.`);
       let chosen = named ?? byId;
       if (!chosen && all.length === 1) chosen = all[0];
       if (!chosen && purpose === "read" && (!account || account.trim().toLowerCase() === "default")) {
@@ -179,7 +180,7 @@ export function createMailAccounts(o: {
         chosen = all.find((a) => a.label === d);
       }
       if (!chosen) {
-        throw new Error(purpose === "send"
+        throw new NotAttempted(purpose === "send"
           ? `Several Gmail accounts are connected, so say which one to send from with account: ${names(all)}. IMPEX never picks the sending account by itself.`
           : `Several Gmail accounts are connected; name one with account: ${names(all)}.`);
       }

@@ -45,6 +45,51 @@ Format:
 - Not verified: a real phone round trip on either line at the time of writing (owner asked to test).
 - Open: E-213, E-214; merge PR 99 so `main` matches the server.
 
+## 2026-12-09: ADR-0160 free-model coverage, trial hold, Cloudflare + Z.ai, E-250..E-257 (Claude Code, branch claude/project-thread-yw8muq, PR #102)
+- Changed: `free-providers.ts` (Cloudflare Workers AI, Z.ai, Gemini list rules), `app.ts` (trial providers held from production,
+  E-250), `config/` (CLOUDFLARE_ACCOUNT_ID), broker, `outcome.ts` NotAttempted (E-254), egress hosts, `npm run models:count`.
+- Verified: `npm run check` 1,997 pass, 0 fail; eval:planning 15/15. Live (PC keys, $0): scout passed 14 models of ~60 listed;
+  everyday-20 11 pass / 8 fail / 1 skip (`docs/evals/everyday-live-2026-12-09.md`); playbooks-8 2/8 (`playbooks-live-2026-12-09.md`).
+- Not verified / assumed: Cloudflare and Z.ai not live-tested (no keys yet); NVIDIA trial traffic stops only once deployed.
+- Open: owner adds Cloudflare token + account ID and Z.ai key; E-255 private routing capacity (only Groq is private-eligible
+  on the PC); E-256 invented recipient; 100+ free models is not reachable at $0 (ADR-0160).
+## 2026-12-09: Adaptive user memory: preferences from his own words, typed notes, lean retrieval (Claude Code, branch claude/project-thread-yf38iu, PR #96)
+- Changed: `src/memory/learn.ts` (new), `src/memory/store.ts` (source/confidence/dim, permission refusal, ranked notes in
+  1,200 chars), `src/app.ts` (style block, "like last time" recall), `src/orchestrator.ts` (session id to the owner hook),
+  `src/public/conversation.ts`, Memory page Edit/Confirm, `IMPEX_MEMORY_LEARNING`, `evals/adaptive.ts`, ADR-0135.
+- Verified: `npm run check` (Node 24.22, Linux): 1,995 tests, 0 fail; all six evals pass; fresh-Claude review: 1 P1 + 3 P2 fixed; `eval:adaptive` vs baseline:
+  repeated mistake 2/10 vs 10/10, retrieval 11/12 vs 9/12 at ~1,470 vs ~2,000 chars, continuity 4/4 vs 0/4. All mocked.
+- Not verified: real free models following the style block (E-212); paraphrase coverage of the reader (E-211).
+- Open: independent review; owner Merge; deploy; then a live check. (Older entries not trimmed here, to avoid conflicts.)
+## 2026-12-09: Deployed main 6969f43 to the PC (not the server); self_check on the PC (Claude Code, branch claude/project-thread-a9biqo, PR #93)
+- Deployed: PC fast-forward e8de710 -> 6969f43 on the owner's "Merge all six and deploy"; IMPEX's Dec 6 self-edits saved to
+  `impex-backups/pc-self-edits-20261209T120100Z` and restored. Health, a plain question, tool list pass. Server NOT deployed: it runs a
+  separate Photon release through a systemd drop-in (STATUS.md); the Photon thread stages server releases.
+- Changed: `test/unit/json-store.test.ts` writes `writer.mts` and puts a `"type": "commonjs"` package.json beside it (the PC's user
+  folder has one; `writer.ts` then loaded as CommonJS and the kill test failed there). Fails with `writer.ts`, passes with `.mts`.
+- Open: E-132 (executive git tests ten times slower on the PC; measure before fixing). Private routing is off on the PC (owner's call,
+  S-02 card), so PR #91's local-model path is not live-tested.
+
+## 2026-12-09: E-130, the code gate's last gaps from the PR #80 review (Claude Code, branch claude/project-thread-a9biqo, PR #93)
+- Changed: `src/brain/code-modes.ts` (`deepCodeGate` needs a passing whole check; `isTestCommand` strips `timeout`/`time`/`exec`/
+  `sudo`/`(` and counts a test command only where its failure fails the line; only `kind: test` takes a filter),
+  `src/self/tools.ts` (`self_check` that ran 0 tests is an error), `src/brain/evidence.ts` (note for the narrowed case).
+- Verified: the 3 new tests fail on bdb7528 and pass with the fix; an independent Claude review's findings (quotes, line
+  continuations, pipefail/set -e, subshell exit, regex backtracking) each got a test; `npm run check` 1,975 tests, 0 fail.
+- Not verified / assumed: mocked only. Shell-level test filters (`pytest -k`, one test file) are not parsed; `npm run check` via
+  `shell` is still not recognised as a check.
+- Open: PR #93 merged (ff27ea9) before the review fixes were pushed; they are in PR #101 (owner's word to merge).
+
+## 2026-12-09: ADR-0125 planning and execution engine: requirements, enforced plan transitions, one completion controller (Claude Code, branch claude/project-thread-o8mxap, PR #98)
+- Changed: new `src/brain/requirements.ts`, `src/brain/completion.ts`; `plan.ts` (`after`, `superseded`/`replacedBy`, guards,
+  version/changes, readySteps/criticalPath/planLevel), `agent.ts` (decideCompletion, replan window, bounded parallel reads,
+  plan journal), `evidence.ts` (`replaced`), `orchestrator.ts` (`restorePlan` seeds the objective), `open-tasks.ts` (plan line).
+- Verified: `npm run check` green (Node 24, Linux); new `eval:planning` 15/15 (main 6969f43: 12/15, 2 false completions,
+  4 omitted steps; 66 vs 67 model calls); `planning-engine.test.ts` 22 cases. Fresh-Claude review: 4 findings, all fixed with
+  its repros as tests. All model calls scripted (mocked).
+- Not verified / assumed: no live free-model run; bullet extraction is a heuristic; plan spec +315 chars per call.
+- Open: E-194 (a read can back an action step); Codex/OpenCode review; live rerun after the owner merges and deploys.
+
 ## 2026-12-08: E-122/E-123/E-124: checks must exercise what was built; false "tests pass"; cut-off replies (Claude Code, branch claude/project-thread-798bqf, PR #92)
 - Changed: `src/brain/evidence.ts` (`hollowCheck`, `deepGate`, claim vs record), `src/brain/code-modes.ts` (workspace writes are
   changes, `workspace_run` a check, optional hollow judge), `src/brain/agent.ts` (finishing pass after max_tokens, `UNFINISHED`).

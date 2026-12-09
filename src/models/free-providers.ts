@@ -77,6 +77,8 @@ export const PROVIDER_TERMS: Readonly<Record<ProviderId, ProviderTerms>> = {
   llm7: { verdict: "ok", dataUse: "may-train", note: "Privacy Policy (30 Nov 2026): a research-oriented service that keeps raw interactions for a short time and sells anonymised data sets, AI training included. Keyless turbo models answer; the free tier may end", url: "https://llm7.io/privacy", checked: "2026-12-04" },
   pollinations: { verdict: "ok", dataUse: "unknown", note: "Its terms page needs JavaScript and could not be read. Open anonymous tier: about one request every 45 seconds", url: "https://pollinations.ai/terms", checked: "2026-12-04" },
   kilo: { verdict: "ok", dataUse: "unknown", note: "Kilo's privacy policy (29 May 2026) and terms (2 Nov 2026) do not say what the free models' hosts do with prompts, and free hosts may log them. Free models without an account: 200 requests an hour per IP", url: "https://kilo.ai/terms", checked: "2026-12-04" },
+  cloudflare: { verdict: "ok", dataUse: "no-training", note: "Workers AI data usage page: \"Cloudflare does not use Customer Content processed by Workers AI to train AI models\", and standard inference keeps no inputs or outputs after the answer. Free: 10,000 Neurons a day on a free account", url: "https://developers.cloudflare.com/workers-ai/platform/data-usage/", checked: "2026-12-09" },
+  zai: { verdict: "ok", dataUse: "unknown", note: "Pricing page: GLM-4.7-Flash and GLM-4.5-Flash free for input and output. What Z.ai does with prompts was not established from its own pages; treated as may-train", url: "https://docs.z.ai/guides/overview/pricing", checked: "2026-12-09" },
   custom: { verdict: "no", dataUse: "unknown", note: "An endpoint set in .env: IMPEX does not know its terms", url: "", checked: "" },
 };
 
@@ -90,6 +92,16 @@ export function keepsDataPrivate(provider: string, model = ""): boolean {
 }
 
 export const NOT_CHAT = /embed|bge-|whisper|tts|speech|audio|image|imagen|veo|video|guard|moderation|rerank|ocr|vision-preview|learnlm|aqa|live|native-audio|robotics|computer-use|lyria|music|nano-banana|genie|pii|gliner|safety|nvclip|clip\b|calibration|reward|starcoder|santacoder|translate|riva|cosmos|parse|summar|retriev|embedqa|-base$|fim\b/i;
+
+/** The placeholder for the account in Cloudflare's address (`resolveBaseUrl`). */
+export const ACCOUNT = "{account}";
+
+/** Gemini list entries that are agent products, not chat models (E-251: start-up discovery put deep-research-max in the rotation; only the scout knew to leave it out). */
+export const GEMINI_NOT_CHAT = /deep-research|antigravity|decision|gemma-3n|transcribe|customtools/i;
+/** Gemini models with no free quota: Pro, Gemini 4 Argon, Carbon and Neon, and the Omni models (the scout's live test on the PC, 2026-12-09: refused on the free tier). */
+export const GEMINI_PAID = /(?:^|-)pro(?:$|-)|gemini-4-(?:argon|carbon|neon)|omni/i;
+/** Listed by Gemini but answering 404 (retired), measured by the scout on the PC 2026-12-09 (E-257). */
+export const GEMINI_RETIRED = /^gemini-(?:[01]\.|2\.[05]-)/i;
 
 /** Gateways that resell other hosts' free endpoints (ADR-0089): the model's own host decides its terms. */
 export const AGGREGATORS: ReadonlySet<string> = new Set(["openrouter", "kilo"]);
@@ -143,10 +155,13 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
     id: "gemini", name: "Gemini", keyEnv: "GEMINI_API_KEY",
     baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
     keyUrl: "aistudio.google.com/apikey", free: "free with a Google account: the Flash models, 1M-token context, sees pictures. The best free brain for IMPEX",
-    fallbackModel: "gemini-2.5-flash",
-    prefer: [/^gemini-[\d.]+-flash$/, /^gemini-[\d.]+-flash-preview/, /^gemini-flash-latest$/, /^gemini-[\d.]+-flash-lite$/, /^gemini-.*flash/],
-    avoid: new RegExp(`${NOT_CHAT.source}|gemma|nano|exp-`, "i"),
-    count: 6, vision: true, requestChars: 400_000, maxOutputTokens: 16_384,
+    // An alias Google keeps pointed at a current free Flash model: gemini-2.5-flash, the fallback before, answers 404 (E-257).
+    fallbackModel: "gemini-flash-latest",
+    prefer: [/^gemini-[\d.]+-flash$/, /^gemini-[\d.]+-flash-preview/, /^gemini-flash-latest$/, /^gemini-4-hydrogen$/, /^gemini-[\d.]+-flash-lite$/, /^gemini-.*flash/],
+    // Only the free tier: Pro and the paid Gemini 4 models (Argon, Carbon, Neon) answer a free key with a zero quota
+    // and only cost a refused call each (E-253). Each free model has its own allowance, so all of them join (count).
+    avoid: new RegExp(`${NOT_CHAT.source}|${GEMINI_NOT_CHAT.source}|${GEMINI_PAID.source}|${GEMINI_RETIRED.source}|gemma-?[0-3]|nano|exp-`, "i"),
+    count: 16, vision: true, requestChars: 400_000, maxOutputTokens: 16_384,
   },
   {
     id: "cerebras", name: "Cerebras", keyEnv: "CEREBRAS_API_KEY",
@@ -260,7 +275,46 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
     count: 8, vision: false, requestChars: 200_000, maxOutputTokens: 8_192, timeoutMs: 60_000,
     limits: { rpm: 3 },
   },
+  // Added 2026-12-09 (ADR-0160). Cloudflare's own data-usage page says it does not train on what Workers AI is sent
+  // and keeps nothing after the answer, so it may take private work, where Groq's 8,000 tokens a minute are too few
+  // (E-255). Its address names the Cloudflare account (CLOUDFLARE_ACCOUNT_ID, not a secret); the list is read from the
+  // account's model search, where each model says whether it takes tool calls.
+  {
+    id: "cloudflare", name: "Cloudflare Workers AI", keyEnv: "CLOUDFLARE_API_TOKEN",
+    baseUrl: `https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/ai/v1`,
+    keyUrl: "dash.cloudflare.com (a free account; Workers AI > Use REST API > Create a token, and the account ID shown there)",
+    free: "free Cloudflare account: 10,000 Neurons a day (roughly 50K-150K tokens), open models with tool calls; no training on what it is sent",
+    fallbackModel: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+    prefer: [/gpt-oss-120b/i, /llama-3\.3-70b/i, /kimi-k2\.5/i, /qwen3.*(30b|32b|coder)/i, /llama-4/i, /mistral-small/i, /gemma-4/i, /nemotron/i, /glm-4\.7-flash/i, /gpt-oss-20b/i],
+    avoid: NOT_CHAT,
+    usable: (m) => (m.tools === undefined || m.tools === true) && (m.context === undefined || Number(m.context) >= 16_000),
+    count: 10, vision: false, requestChars: 60_000, maxOutputTokens: 4_096, timeoutMs: 60_000,
+    limits: { rpm: 20 },
+  },
+  // Added 2026-12-09 (ADR-0160). Z.ai's pricing page lists GLM-4.7-Flash and GLM-4.5-Flash as free for input and
+  // output; its other models are billed, so only the plain -Flash ids are used (FlashX is paid).
+  {
+    id: "zai", name: "Z.ai", keyEnv: "ZAI_API_KEY",
+    baseUrl: "https://api.z.ai/api/paas/v4",
+    keyUrl: "z.ai (sign in, then API Keys)", free: "free GLM Flash models (GLM-4.7-Flash, GLM-4.5-Flash); every other GLM model is billed",
+    fallbackModel: "glm-4.7-flash",
+    prefer: [/^glm-4\.7-flash$/i, /^glm-[\d.]+-flash$/i, /^glm-[\d.]+v-flash$/i],
+    avoid: NOT_CHAT,
+    usable: (m) => typeof m.id === "string" && ZAI_FREE.test(m.id),
+    count: 3, vision: false, requestChars: 100_000, maxOutputTokens: 8_192, timeoutMs: 60_000,
+    limits: { rpm: 10 },
+  },
 ];
+
+/** Z.ai's only free models: the plain Flash ones (pricing page, read 2026-12-09). */
+export const ZAI_FREE = /^glm-[\d.]+v?-flash$/i;
+
+/** A provider address that names the Cloudflare account until it is filled in. */
+export function resolveBaseUrl(baseUrl: string, accountId: string | undefined): string | undefined {
+  if (!baseUrl.includes(ACCOUNT)) return baseUrl;
+  const id = accountId?.trim();
+  return id && /^[a-f0-9]{32}$/i.test(id) ? baseUrl.replace(ACCOUNT, id) : undefined;
+}
 
 /** Every price on a model list's entry is zero ("discount" is not a price). */
 export function freePricing(pricing: unknown): boolean {
@@ -333,6 +387,8 @@ export function pickModel(p: FreeProvider, ids: string[]): string | undefined {
 
 /** A provider's model list as it sends it: `{data:[...]}` (OpenAI), `{models:[...]}` (Gemini, Ollama) or a bare array. */
 export async function listModelRecords(baseUrl: string, apiKey: string | undefined, fetchFn: typeof globalThis.fetch = globalThis.fetch, timeoutMs = 15_000): Promise<Array<Record<string, unknown>>> {
+  const cloudflare = CLOUDFLARE_AI.exec(baseUrl.replace(/\/+$/, ""));
+  if (cloudflare) return listCloudflare(cloudflare[1]!, apiKey, fetchFn, timeoutMs);
   const res = await fetchFn(`${baseUrl.replace(/\/+$/, "")}/models`, {
     headers: { accept: "application/json", ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}) },
     redirect: "error",
@@ -361,4 +417,30 @@ export function groqChatModels(records: Array<Record<string, unknown>>): Array<{
   return records
     .filter((m) => typeof m.id === "string" && m.active !== false && !NOT_CHAT.test(m.id) && !/safeguard|allam|compound|orpheus|playai/i.test(m.id) && Number(m.context_window) >= 32_000)
     .map((m) => ({ id: m.id as string, maxOutputTokens: Math.max(1_024, Math.min(Number(m.max_completion_tokens) || 8_192, 65_536)) }));
+}
+
+const CLOUDFLARE_AI = /^(https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/[^/]+\/ai)\/v1$/;
+
+/**
+ * Cloudflare's OpenAI-compatible API has no model list; the account's model search has, one record per model with its
+ * properties ("function_calling", "context_window"). Each becomes `{ id, tools, context }` so the provider's `usable`
+ * can judge it like any other list.
+ */
+async function listCloudflare(aiBase: string, apiKey: string | undefined, fetchFn: typeof globalThis.fetch, timeoutMs: number): Promise<Array<Record<string, unknown>>> {
+  const res = await fetchFn(`${aiBase}/models/search?task=${encodeURIComponent("Text Generation")}&per_page=100`, {
+    headers: { accept: "application/json", ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}) },
+    redirect: "error",
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const body = (await res.json()) as { result?: unknown } | null;
+  const list = Array.isArray(body?.result) ? body.result : [];
+  return list.flatMap((m): Array<Record<string, unknown>> => {
+    if (!m || typeof m !== "object" || typeof (m as { name?: unknown }).name !== "string") return [];
+    const props = Array.isArray((m as { properties?: unknown }).properties) ? (m as { properties: Array<{ property_id?: unknown; value?: unknown }> }).properties : [];
+    const prop = (id: string) => props.find((p) => p.property_id === id)?.value;
+    const fc = prop("function_calling");
+    const context = Number(prop("context_window"));
+    return [{ id: (m as { name: string }).name, tools: fc === true || fc === "true", ...(Number.isFinite(context) && context > 0 ? { context } : {}) }];
+  });
 }

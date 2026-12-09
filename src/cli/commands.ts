@@ -74,7 +74,7 @@ export function formatWait(provider: ProviderId, ms: number): string {
   return `  ... ${PROVIDER_NAMES[provider]} is rate-limited; waiting ${Math.ceil(ms / 1000)}s (Ctrl+C to cancel)`;
 }
 
-const PLAN_MARK: Record<PlanStep["status"], string> = { pending: " ", in_progress: ">", done: "x", skipped: "-", failed: "!" };
+const PLAN_MARK: Record<PlanStep["status"], string> = { pending: " ", in_progress: ">", done: "x", skipped: "-", failed: "!", superseded: "~" };
 
 /** Plan lines printed as the plan changes: everything the first time, then only new or changed steps. */
 export function formatPlanUpdate(prev: Plan | undefined, next: Plan): string[] {

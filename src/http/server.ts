@@ -95,7 +95,7 @@ const decision = z.object({ id: z.string().min(1).max(100), accept: z.boolean() 
 const manage = z
   .object({
     kind: z.enum(["goal", "schedule", "workflow", "memory", "skill", "lesson", "connection", "tool", "vault"]),
-    action: z.enum(["cancel", "resume", "delete", "add", "update", "remove", "reconnect", "setup", "status", "remember", "forget"]),
+    action: z.enum(["cancel", "resume", "delete", "add", "update", "remove", "reconnect", "setup", "status", "remember", "forget", "confirm"]),
     id: z.string().min(1).max(100).optional(),
     preset: z.enum(["morning-briefing", "evening-recap", "weekly-improve", "news-watch", "model-health"]).optional(),
     hour: z.number().int().min(0).max(23).optional(),
@@ -390,6 +390,16 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         if (m.action === "forget") { vault.forget(); return { status: 200, data: { ok: true, vault: view() } }; }
       }
       if (m.kind === "memory" && m.action === "delete") return done(app.memory.remove(need(m.id, "id")), "No such memory.");
+      // Correct or confirm a note from the Memory page (ADR-0135): an edit is Michael's own words, so it is certain.
+      if (m.kind === "memory" && m.action === "update") {
+        const text = need(m.prompt, "prompt").trim();
+        if (text.length < 3 || text.length > 500) return { status: 400, data: { error: "A memory is 3 to 500 characters." } };
+        try {
+          const id = need(m.id, "id");
+          return done(Boolean(app.memory.update(id, text) && app.memory.confirm(id)), "No such memory.");
+        } catch (e) { return { status: 400, data: { error: e instanceof Error ? e.message : String(e) } }; }
+      }
+      if (m.kind === "memory" && m.action === "confirm") return done(Boolean(app.memory.confirm(need(m.id, "id"))), "No such memory.");
       if (m.kind === "skill" && m.action === "delete") return done(app.skills.remove(need(m.id, "id")), "No such skill.");
       if (m.kind === "lesson" && m.action === "delete") return done(app.insights.remove(need(m.id, "id")), "No such lesson.");
       if (m.kind === "connection") {

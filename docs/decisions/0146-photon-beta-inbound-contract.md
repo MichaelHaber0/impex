@@ -1,4 +1,6 @@
-# ADR-0111: Photon Beta owner messaging and public landing routing
+# ADR-0146: Photon Beta owner messaging and public landing routing
+
+(Numbered ADR-0111 on PR #85; renumbered 0146 on merge because main already had ADR-0111, Ollama native API: E-235.)
 
 Updated 2026-12-07. Status proposed. Owner messaging is tested with a simulated Photon API and model.
 

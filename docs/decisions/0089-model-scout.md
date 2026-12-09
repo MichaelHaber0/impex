@@ -134,3 +134,11 @@ model is free, concrete and not a trial endpoint, so the list is now the one aut
 
 Cost of this: with `IMPEX_DISCOVER=off`, or while a gateway's list cannot be read, OpenRouter serves nothing and Kilo only
 its fallback. That is the intended direction: no call on a remembered price.
+
+## Addendum, 2026-12-09: NVIDIA's own provider (E-250)
+
+The rule above covered NVIDIA endpoints resold by a gateway. NVIDIA's own provider still joined the production chain
+whenever `NVIDIA_API_KEY` was set and the scout was off (the PC), and served more calls than any other provider there
+(2,210 from 27 Nov to 9 Dec). Now a provider whose terms verdict is `trial` gets no models in `createApp`'s one `choose`
+path unless `IMPEX_SCOUT_TRIAL=keep`, the owner's explicit choice to keep trial models. Gemini's agent products
+(deep-research, antigravity) are left out of start-up discovery by the same `GEMINI_NOT_CHAT` rule the scout uses (E-251).
