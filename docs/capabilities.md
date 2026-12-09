@@ -232,6 +232,13 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   `web_read`, `web_act`).
 
 ## Public service for other people (off)
+- Downloadable Windows app controlled from iMessage (ADR-0180, in progress, not deployed): `src/devicelink/relay.ts` links
+  an account on the public iMessage line to the IMPEX app on that person's PC. The PC only connects out (long poll, ack,
+  reply); pairing needs the 8-digit code shown on the PC and a Confirm click there; one account per PC both ways; texting
+  `stop` or `disconnect`, or Disconnect in the app, cuts the link at once and the PC forgets its secret; queued texts expire
+  after 10 minutes and are never run later; the free-model route is for linked PCs only, with daily quotas.
+  `src/devicelink/client.ts` is the PC side (https only, secret in the user's own app-data folder). Mocked: tests run both
+  over a loopback server (`test/unit/devicelink.test.ts`). The iMessage wiring, the device runtime and the installer follow.
 - Multi-tenant platform (ADR-0096, `docs/multi-tenancy.md`, progress `docs/archive/implementation-progress.md`): built on
   the separate public service `src/public/` (never the owner agent): email + password accounts, `TenantStore` (every query
   bound to the session's account, AES-GCM sealed rows bound to account and row, per-account HMAC search terms, cascading

@@ -9,6 +9,7 @@ Assignment is by `AGENTS.md` roles (owner's directive of 2026-12-03): Claude Cod
 ## Doing and in review
 | Task | Owner | Status | Evidence / next |
 |-|-|-|-|
+| Downloadable Windows app controlled from iMessage (ADR-0180, E-300 to E-303) | Claude | doing | branch `claude/project-thread-cd0p62`; milestone 1 relay + pairing `test/unit/devicelink.test.ts` 14/14; next: device runtime (E-301, E-302), packaging (E-303) |
 | Planning and execution engine overhaul: requirements, enforced plan transitions, completion controller (ADR-0125, E-190..E-193) | Claude | review | branch `claude/project-thread-o8mxap`; `npm run eval:planning` 15/15; draft PR #98 |
 | Executive controller: GPT directs, Claude builds, Codex audits (ADR-0106) | Claude | done (code), deployed | PRs #49 and #51 merged and deployed 2026-12-04 (main 3721275); backlog `docs/exec/queue.json` (seed) and `data/executive/queue.json` (live) |
 | Executive: use the whole ChatGPT window, plan with Fable 5.2 | Claude | done (merged, not deployed) | PR #52 |
