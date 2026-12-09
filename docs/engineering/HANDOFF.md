@@ -17,6 +17,15 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-09: E-96, a refused input put right another way is done (Claude Code, branch claude/project-thread-wfprlw, PR #94)
+- Changed: `src/tools/outcome.ts` (`InputRejected`), `src/tools/registry.ts` (`rejected` on schema failures and `InputRejected`),
+  `src/brain/agent.ts` (`StepRecord.rejected`, never for a refusal), `src/brain/evidence.ts` (settled by a later same-kind success
+  acting on everyone the refused call named; document makers one family), pre-checks of `workspace_make`, `create_artifact`, `write_document`.
+- Verified: `npm run check` (Node 24.23, Linux): 1,970 pass, 0 fail; reliability 45/45 (new scenario on the real workspace tools,
+  red on main); new `test/unit/evidence-corrected-input.test.ts` (2 of 5 red before). All model calls mocked.
+- Not verified: live (`eval:everyday:live` presentation, research-doc; `eval:playbooks:live` customer-inbox).
+- Open: other tools still throw plain `Error` for input checks (then the old same-target rule applies); convert them as found.
+
 ## 2026-12-08: E-122/E-123/E-124: checks must exercise what was built; false "tests pass"; cut-off replies (Claude Code, branch claude/project-thread-798bqf, PR #92)
 - Changed: `src/brain/evidence.ts` (`hollowCheck`, `deepGate`, claim vs record), `src/brain/code-modes.ts` (workspace writes are
   changes, `workspace_run` a check, optional hollow judge), `src/brain/agent.ts` (finishing pass after max_tokens, `UNFINISHED`).
