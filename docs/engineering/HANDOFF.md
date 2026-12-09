@@ -89,6 +89,23 @@ Format:
   its repros as tests. All model calls scripted (mocked).
 - Not verified / assumed: no live free-model run; bullet extraction is a heuristic; plan spec +315 chars per call.
 - Open: E-194 (a read can back an action step); Codex/OpenCode review; live rerun after the owner merges and deploys.
+## 2026-12-09: E-98 and E-102, unasked drafts and guessed or asked-for facts (Claude Code, branch claude/project-thread-wfprlw, PR #94)
+- Changed: `src/memory/skill-library.ts` (email-triage drafts only when asked to answer; `FORMER_SEED_STEPS`), `src/memory/skills.ts`
+  (`seedSkills` updates an installed skill still word for word an old seed text; an edited one is kept), `src/playbooks/library.ts`
+  (customer-inbox: a missing fact is neither guessed nor asked mid-task; the draft says it will confirm; listed for Michael at the end).
+- Verified: `npm run check` green (1,973 pass before the E-102 test; reliability 45/45, playbooks 10/10, questions 81/81); new unit tests.
+- Not verified: live. `eval:playbooks:live -- customer-inbox` from the cloud container: every keyless OVH model rests until 2027-01-01
+  (monthly allowance for this address) and private routing keeps the inbox off the others, so the run cannot answer. Rerun on the PC.
+- Open: both are prompt changes; the acceptance is two live passes each.
+
+## 2026-12-09: E-96, a refused input put right another way is done (Claude Code, branch claude/project-thread-wfprlw, PR #94)
+- Changed: `src/tools/outcome.ts` (`NotAttempted`), `src/tools/registry.ts` (`rejected` on schema failures and `NotAttempted`),
+  `src/brain/agent.ts` (`StepRecord.rejected`, never for a refusal), `src/brain/evidence.ts` (settled by a later same-kind success
+  acting on everyone the refused call named; document makers one family), pre-checks of `workspace_make`, `create_artifact`, `write_document`.
+- Verified: `npm run check` (Node 24.23, Linux): 1,970 pass, 0 fail; reliability 45/45 (new scenario on the real workspace tools,
+  red on main); new `test/unit/evidence-corrected-input.test.ts` (2 of 5 red before). All model calls mocked.
+- Not verified: live (`eval:everyday:live` presentation, research-doc; `eval:playbooks:live` customer-inbox).
+- Open: other tools still throw plain `Error` for input checks (then the old same-target rule applies); convert them as found.
 
 ## 2026-12-08: E-122/E-123/E-124: checks must exercise what was built; false "tests pass"; cut-off replies (Claude Code, branch claude/project-thread-798bqf, PR #92)
 - Changed: `src/brain/evidence.ts` (`hollowCheck`, `deepGate`, claim vs record), `src/brain/code-modes.ts` (workspace writes are

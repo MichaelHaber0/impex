@@ -74,7 +74,10 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   never ran or loaded what was built (a copy of its logic, a grep of its text) does not count (E-122, `hollowCheck` in
   `src/brain/evidence.ts`); an answer that says checks passed against that record gets a plain line under it (E-123); a
   reply still cut off at the length limit after two continuations gets one pass without tools to finish it, or is labelled
-  an unfinished draft (E-124); MCP actions never replay; `npm run eval:reliability` (44 scenarios).
+  an unfinished draft (E-124); a call refused for its input before it acted (a schema failure, or a tool's `NotAttempted`:
+  no extension, wrong format, missing field) is settled by a later success of the same kind that acts on everyone it named,
+  wherever it puts the result, so a deck made as `composting.pptx` after `slides` was refused is done (E-96); MCP actions
+  never replay; `npm run eval:reliability` (45 scenarios).
 - Planning and execution engine (ADR-0125, `docs/decisions/0125-planning-and-execution-engine.md`): requirements `R1..Rn`
   from the objective's numbered list or one bulleted list of work (`src/brain/requirements.ts`; constraints and context are
   not requirements) live on the plan and are re-seeded by `restorePlan` after a restart (E-190, E-191); `update_plan` steps

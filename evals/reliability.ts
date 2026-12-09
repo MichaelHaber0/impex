@@ -416,6 +416,27 @@ scenario("invalid-arguments-are-corrected", "C unexpected failure", ["error-reco
   return [...want(made.length === 1 && made[0] === 40, `invoices drafted: ${JSON.stringify(made)}`), ...want(reply.status === "done", `status is ${reply.status}`)];
 });
 
+// E-96 (live 2026-12-04, presentation): the deck's first name had no extension and was refused, the model made it as
+// composting.pptx, and the task was still reported "not done". On the real workspace tools.
+scenario("refused-file-name-corrected-under-another-name-is-done", "C unexpected failure", ["error-recovery", "status-accuracy"], async () => {
+  const slides = [{ title: "Why compost", bullets: ["Less waste"] }];
+  const r = rig(({ results, called }) => {
+    const id = /workspace (w-[a-z0-9]+)/.exec(results[0]?.text ?? "")?.[1] ?? "w-missing";
+    if (!called.length) return call("workspace_open", { title: "Composting deck", objective: "A short deck about composting" });
+    if (called.length === 1) return call("workspace_make", { workspace: id, path: "slides", slides });
+    if (called.length === 2) return call("workspace_make", { workspace: id, path: "composting.pptx", slides });
+    return say("Made composting.pptx (one slide).");
+  });
+  try {
+    const reply = await ask(r.app, "Make a short presentation about composting.");
+    const made = reply.steps.filter((s) => s.tool === "workspace_make").map((s) => s.ok);
+    return [
+      ...want(JSON.stringify(made) === "[false,true]", `workspace_make results: ${JSON.stringify(made)}`),
+      ...want(reply.status === "done", `status is ${reply.status}, expected done: "${clip(reply.text.slice(-300))}"`),
+    ];
+  } finally { r.close(); }
+});
+
 scenario("provider-outage-falls-back-to-another-free-model", "C unexpected failure", ["model-fallback", "error-recovery"], async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-rel-"));
   const config = loadConfig({ GROQ_API_KEY: "gsk_eval_not_a_real_key", GEMINI_API_KEY: "gemini_eval_not_a_real_key", IMPEX_DATA_DIR: dataDir, IMPEX_MODEL_ORDER: "gemini,groq" });

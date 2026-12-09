@@ -64,6 +64,8 @@ export interface StepRecord {
   unknown?: boolean;
   /** How the runtime classed a failed call's error (ADR-0094). */
   errorClass?: ErrorClass;
+  /** Refused for its input before it acted (schema, or the tool's own `NotAttempted`): nothing happened (E-96). */
+  rejected?: boolean;
   /** The tool's output is third-party text: the evidence note describes its error instead of quoting it. */
   untrusted?: boolean;
 }
@@ -1284,6 +1286,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           ...(tool ? { risk } : {}),
           ...(result.isError && result.unknown ? { unknown: true } : {}),
           ...(result.isError && result.errorClass ? { errorClass: result.errorClass } : {}),
+          ...(result.isError && result.rejected && !denied ? { rejected: true } : {}),
           ...(result.isError && ran && tool?.untrustedOutput ? { untrusted: true } : {}),
         };
         if (ran && call.name === "web_search") ranSearch = true;
