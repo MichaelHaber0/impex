@@ -217,11 +217,77 @@ function objectThenTo(ws: string[], i: number): { who: Addressee[]; self: boolea
 /** Does he ask, in his own words, for one of `verbs` (read as a request, not a noun)? */
 export function askedFor(text: string, verbs: ReadonlySet<string>): boolean {
   const ws = tokens(text);
-  return ws.some((w, i) => verbs.has(w) && !NOUN_NEXT.has(ws[i + 1] ?? "") && !(ABOUT_THE_ANSWER.has(w) && ANSWER_HOW.has(ws[i + 1] ?? "")) && requested(ws, i));
+  return ws.some((w, i) => verbs.has(w) && sendWordAsked(ws, i));
 }
 
 /** Does he ask, in his own words, for something to be sent, replied, forwarded, posted or shared (to anyone)? */
 export const askedToSend = (text: string): boolean => askedFor(text, SEND_VERBS);
+
+/** Send words that take "VERB something to someone" or "VERB someone something" ("forward it to books@x.com"). */
+const SENDS_TO = new Set(["send", "forward", "share", "submit", "message"]);
+/** Send words that take "VERB to someone" ("reply to books@x.com"). */
+const ANSWERS_TO = new Set(["reply", "respond", "answer"]);
+
+/**
+ * Whom a send word he used asks for (E-91): "forward the invoice to books@x.com" or "reply to rita@shop.test" names an
+ * address, so it holds the call as "email books@x.com" does. A name alone, or no recipient ("reply yes", "send it"),
+ * stays as it was: anyone (`someone`). "send me ..." asks for nobody else. Only a list that holds an address binds, so a
+ * word read as a name by mistake ("send invoices to customers") never refuses a send he asked for.
+ */
+function sendWordRecipients(ws: string[], i: number): Addressee[] {
+  const w = ws[i]!;
+  const next = ws[i + 1] ?? "";
+  if (SELF.has(next)) return [];
+  const bound = (who: readonly Addressee[]): Addressee[] => (who.some((a) => a.kind === "address") ? [...who] : [{ kind: "someone" }]);
+  if (SENDS_TO.has(w)) {
+    const o = objectThenTo(ws, i);
+    if (o) return o.self ? [] : bound(o.who);
+    // "forward Bob's invoice to books@x.com", "send invoices to a@x.com": any object, then "to" and an address.
+    for (let k = i + 2; k < ws.length && k <= i + 9; k++) {
+      const t = ws[k]!;
+      if (BOUNDARY.test(t) || ["and", "then", "but", "or", "so", "that", "saying", "about", "because"].includes(t)) break;
+      if (t !== "to") continue;
+      const r = recipients(ws, k + 1);
+      if (r.who.some((a) => a.kind === "address")) return [...r.who];
+      break;
+    }
+    const direct = recipients(ws, i + 1); // "send bob@x.com the file"
+    if (direct.who.length) return bound(direct.who);
+  }
+  if (next === "to" || (next === "back" && ws[i + 2] === "to")) {
+    const at = next === "to" ? i + 2 : i + 3;
+    if (SELF.has(ws[at] ?? "")) return [];
+    return bound(recipients(ws, at).who);
+  }
+  return [{ kind: "someone" }];
+}
+
+/**
+ * Whom his own send requests may go to (E-91): undefined when one of them names nobody ("reply yes", "send it"), so any
+ * recipient runs as before; otherwise the addresses and names they hold. Empty: he asked for no send to anyone else.
+ */
+export function sendRequestRecipients(text: string): Addressee[] | undefined {
+  const ws = tokens(text);
+  const out: Addressee[] = [];
+  for (let i = 0; i < ws.length; i++) {
+    const w = ws[i]!;
+    if (!SEND_VERBS.has(w) || !(SENDS_TO.has(w) || ANSWERS_TO.has(w))) {
+      // Other send words (publish, post, notify) say nothing about whom; they keep the old reading.
+      if (SEND_VERBS.has(w) && sendWordAsked(ws, i)) return undefined;
+      continue;
+    }
+    if (!sendWordAsked(ws, i)) continue;
+    const who = sendWordRecipients(ws, i);
+    if (who.some((a) => a.kind === "someone")) return undefined;
+    out.push(...who);
+  }
+  return unique(out);
+}
+
+const sendWordAsked = (ws: string[], i: number): boolean => {
+  const w = ws[i]!;
+  return !NOUN_NEXT.has(ws[i + 1] ?? "") && !(ABOUT_THE_ANSWER.has(w) && ANSWER_HOW.has(ws[i + 1] ?? "")) && requested(ws, i);
+};
 
 /** Whom his own words ask IMPEX to write to: "email bob@x.com that", "tell her", "let the team know". Empty: nobody. */
 export function addressedSend(text: string): Addressee[] {

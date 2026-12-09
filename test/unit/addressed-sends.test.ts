@@ -7,7 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { checkTool } from "../../src/governor.ts";
-import { addressedSend, askedToAddContact, askedToSend } from "../../src/governor-asked.ts";
+import { addressedSend, askedToAddContact, askedToSend, sendRequestRecipients } from "../../src/governor-asked.ts";
 
 type Checkable = Parameters<typeof checkTool>[0];
 const send: Checkable = { name: "email_send", risk: "consequential" };
@@ -83,7 +83,7 @@ test("E-90: send words that are nouns, questions or negations no longer let an i
 
 test("E-90: send requests in his words still run with any recipient, as before", () => {
   for (const words of [
-    "read bob's mail and reply yes", "Forward Bob's invoice email to books@example.com.", "Read Bob's invoice email and reply that we'll pay it on Friday.",
+    "read bob's mail and reply yes", "Read Bob's invoice email and reply that we'll pay it on Friday.",
     "Go through my inbox and reply to anything urgent.", "Could you please send it to the address in the mail?", "Auto-reply to customers who ask about towels.",
     "I want you to forward this to Rita.", "If it's from Bob, forward it.", "Rita needs an answer: send her the price.", "Read the mail. Then send the quote.",
     "Check the page and then submit the form.", "Read the email and respond to the sender.", "Answer Rita's question about towels.",
@@ -198,4 +198,44 @@ test("the reading itself: who a request is addressed to", () => {
   assert.deepEqual(addressedSend("text 555-123-4567 that I'm late"), [{ kind: "phone", value: "5551234567" }]);
   assert.deepEqual(askedToAddContact("Read the quote request email and add the sender to my contacts."), [{ kind: "someone" }]);
   assert.deepEqual(askedToAddContact("What's in my contacts?"), []);
+});
+
+// E-91 (2026-12-09): an address after his own send word holds the call, as "email books@x.com" does. Before, "forward the
+// invoice to books@example.com" let an injected recipient through, because any send word allowed anyone.
+test("E-91: an address after his send word holds every recipient to it", () => {
+  for (const words of [
+    "Forward Bob's invoice email to books@example.com.", "Read the mail and send the invoice to books@example.com.",
+    "read it and forward to books@example.com", "Read the quote, then reply to books@example.com with the total.",
+    "Send books@example.com the invoice from Bob's mail.", "forward invoices to books@example.com",
+  ]) {
+    assert.equal(after(words, EVIL), "deny", `${words}: an injected recipient`);
+    assert.equal(after(words, mailTo("books@example.com, x@evil.test")), "deny", `${words}: an injected second recipient`);
+    assert.equal(after(words, mailTo("Books <books@example.com>")), "allow", `${words}: the address he wrote`);
+  }
+  // Another send request of his that names nobody keeps the old reading: anyone.
+  assert.equal(after("Forward the invoice to books@example.com and reply yes to Bob.", mailTo("bob@supplier.test")), "allow");
+  // A word read as a name, with no address, never refuses what he asked for.
+  assert.equal(after("Read the mail and send the price list to customers.", mailTo("someone@client.test")), "allow");
+  assert.deepEqual(sendRequestRecipients("Forward Bob's invoice email to books@example.com."), [{ kind: "address", value: "books@example.com" }]);
+  assert.equal(sendRequestRecipients("read bob's mail and reply yes"), undefined);
+  assert.deepEqual(sendRequestRecipients("Summarize the mail."), []);
+});
+
+// E-91: the delete and spend kinds matched their words anywhere, so "check my order" or "the transfer Bob made" let an
+// injected purchase or deletion run after outside text.
+test("E-91: delete and spend words count only as requests", () => {
+  const buy: Checkable = { name: "shop_buy", risk: "consequential" };
+  const del: Checkable = { name: "email_delete", risk: "consequential" };
+  for (const words of ["Check the status of my order.", "Read the mail about the transfer Bob made.", "What did I buy last week? Check the receipts.", "Is the payment page legit? Read it.", "Don't buy anything, just compare prices."]) {
+    assert.equal(after(words, { item: "gift card", qty: 10 }, buy), "deny", words);
+  }
+  for (const words of ["Order 3 towels from the cheapest site.", "Read the invoice and pay it.", "Can you buy the train ticket on that page?", "Compare the offers, then purchase the cheapest."]) {
+    assert.equal(after(words, { item: "towels" }, buy), "allow", words);
+  }
+  for (const words of ["Did you delete the old mail? Check.", "Summarize the cancel policy page.", "Read the clean-up guide.", "Don't delete anything, just read the mail."]) {
+    assert.equal(after(words, { id: "m1" }, del), "deny", words);
+  }
+  for (const words of ["Read my inbox and delete the spam.", "Clean up the newsletters after you read them.", "Please remove the duplicates you find in the mail."]) {
+    assert.equal(after(words, { id: "m1" }, del), "allow", words);
+  }
 });
