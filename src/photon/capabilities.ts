@@ -56,6 +56,7 @@ export const PHOTON_CAPABILITIES = {
   "message.edit": { status: "other-platform", billable: false, note: "Editing a sent message is only on Photon Stable.", evidence: DOCS_IMESSAGE + " Beta warning; iMessage content has no message.update" },
   "message.effect": { status: "other-platform", billable: false, note: "Message effects are only on Photon Stable.", evidence: DOCS_IMESSAGE + " Beta warning" },
   "interactive.poll": { status: "other-platform", billable: false, note: "Polls and interactive messages are only on Photon Stable.", evidence: DOCS_IMESSAGE + " Beta warning" },
+  "space.background": { status: "implemented", billable: false, note: "IMPEX can set the conversation's chat background to one of Apple's built-in presets (such as silver), or clear it; iMessage shows it on both phones.", evidence: "Photon API spec 2026-07-01 (api.photon.codes/openapi.json): PATCH /v1/projects/{id}/spaces/{spaceId} body {background:{type:\"preset\",preset:SpaceBackgroundPresetName}} answers 202 and reports space.updated or space.update.failed; the docs' iMessage background feature lives under Spectrum. Not yet proven on the shared line" },
   "sticker.send": { status: "unavailable", billable: false, note: "There is no sticker content type.", evidence: SDK + " ImessageMessageContent" },
   "sms.fallback": { status: "unavailable", billable: true, note: "IMPEX never sends SMS or MMS; a message the owner sends as SMS (green) is ignored.", evidence: DOCS_PLANS + " SMS parts billed; webhook accepts platform imessage only" },
   "line.dedicated": { status: "other-platform", billable: true, note: "Dedicated iMessage lines cost $250 a month; IMPEX never provisions one.", evidence: DOCS_PLANS },
@@ -86,6 +87,7 @@ const ROUTES: readonly { method: string; path: RegExp; capability?: PhotonCapabi
   { method: "GET", path: /^\/v1\/projects\/pho_prj_[\w-]+\/messages\/[\w-]+$/ },
   { method: "POST", path: /^\/v1\/projects\/pho_prj_[\w-]+\/attachments$/, capability: "attachment.send" },
   { method: "GET", path: /^\/v1\/projects\/pho_prj_[\w-]+\/attachments\/[\w-]+(?:\/content)?$/, capability: "attachment.receive" },
+  { method: "PATCH", path: /^\/v1\/projects\/pho_prj_[\w-]+\/spaces\/pho_spc_[\w-]+$/, capability: "space.background" },
   { method: "GET", path: /^\/v1\/projects\/pho_prj_[\w-]+\/platforms\/imessage\/assignments$/ },
 ];
 
