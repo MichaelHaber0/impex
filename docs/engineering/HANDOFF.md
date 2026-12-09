@@ -34,7 +34,7 @@ Format:
   continuations, pipefail/set -e, subshell exit, regex backtracking) each got a test; `npm run check` 1,975 tests, 0 fail.
 - Not verified / assumed: mocked only. Shell-level test filters (`pytest -k`, one test file) are not parsed; `npm run check` via
   `shell` is still not recognised as a check.
-- Open: owner's word to merge PR #93.
+- Open: PR #93 merged (ff27ea9) before the review fixes were pushed; they are in PR #101 (owner's word to merge).
 
 ## 2026-12-09: ADR-0125 planning and execution engine: requirements, enforced plan transitions, one completion controller (Claude Code, branch claude/project-thread-o8mxap, PR #98)
 - Changed: new `src/brain/requirements.ts`, `src/brain/completion.ts`; `plan.ts` (`after`, `superseded`/`replacedBy`, guards,
