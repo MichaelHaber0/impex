@@ -17,6 +17,12 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-09 (late): welcome sequence for a new person's first messages (Claude Code, branch claude/project-thread-ai0kbe)
+- Why: owner wants the very first thing IMPEX sends to be a cool welcome ("Founded by Michael Haber"), then the banner picture and how to add the contact and set its poster.
+- Changed: `src/public/contact-card.ts` (`welcome`/`howTo` options, `DEFAULT_WELCOME`, `defaultHowTo()`; `defaultContactCard()` now returns the welcome sequence with the portrait poster on, `welcome: false` / `poster: false` opt out), `src/public/imessage-os.ts` (`sendCard` is a resumable sequence: welcome text, poster, .vcf, steps; files uploaded before anything is sent; a `step` column records each bubble so none repeats; with `welcome` set it goes before the first answer, so it works with or without `introduce`), tests in `public-contact-card.test.ts` (+2) and `public-imessage-os.test.ts` (+5). Fixed text, no model call, $0. The owner's own line does not use this layer: no variant.
+- Verified: mocked (stub Photon fetch) only. The iOS tap path in the steps text (Contacts, IMPEX, Contact Photo & Poster, or Edit then Add Photo) follows TidBITS' iOS 26 walk-through, not a phone.
+- Open: deploy thread, no code change needed if the pilot already passes `defaultContactCard({ url })` and calls `pub.introduce(...)` (docs/public-impex.md); delete the `public_imessage_cards` rows of test chats first if you want a number to see the welcome again (or `pub.forget(account)`).
+
 ## 2026-12-09: Native email for every public account (Claude Code, branch claude/project-thread-hmhcag)
 - Changed: `src/public/mail/` (address, mime, sanitize, attach, store, inbound, outbound, service, tools), `src/billing/mail-broker.ts` and broker routes,
   public wiring (`index.ts`, `server.ts`, `platform*.ts`, `abilities.ts`, `conversation.ts`, `web.ts`), settings rows (`IMPEX_MAIL*`, `IMPEX_BROKER_RESEND_*`),
@@ -439,4 +445,12 @@ Format:
 - One existing test changed on purpose (`public-model-gate.test.ts`: rotation spreads by pool fullness); keyless-provider lists in
   four tests gained `zen`.
 - Not deployed. The broker's provider file is off git: deploy steps are in ADR-0175. Mocked tests plus one keyless live probe.
+## 2026-12-09 (night): feedback collector (Claude Code, branch claude/project-thread-ws697i)
+- Why: owner wants wishes people text IMPEX (public line and any user) recorded and emailed to him.
+- Changed: `src/public/feedback.ts` (rules, store, dedupe, limits, digest schedule, `submit_feedback` tool, `feedbackFromEnv`),
+  `feedback-text.ts`, `feedback-digest.ts` (digest schema, `FeedbackMailer`, spool, owner-side drain), `src/cli/feedback-mail.ts`
+  (`npm run feedback:mail`), `conversation.ts` / `platform.ts` / `abilities.ts` (permission `feedback.submit`), `src/public/index.ts`,
+  settings rows (4 public, 2 owner side) + loader `config.feedback`, ADR-0172, ISSUES E-279, `test/unit/public-feedback.test.ts`.
+- Verified: new test file passes; see PR for `npm run check`. Mocked only: no real Gmail send, no phone.
+- Deploy steps for the deploy thread: `/mnt/project-files/public-abilities/feedback-wiring.md`.
 

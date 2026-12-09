@@ -19,7 +19,7 @@ import { createPhotonSignals } from "../photon/signals.ts";
 import { createPhotonOutbox, type OutboundContent, type SubmitResult } from "../photon/outbox.ts";
 import { ackPhotonWork, claimPhotonWork, photonReceipts, takeInterruptedPhotonWork } from "../photon/receipts.ts";
 import { photonWebhook } from "../photon/webhook.ts";
-import { contactCardFile, contactPosterFile, DEFAULT_INTRO, type ContactCardOptions } from "./contact-card.ts";
+import { contactCardFile, contactPosterFile, DEFAULT_INTRO, type ContactCardFile, type ContactCardOptions } from "./contact-card.ts";
 
 export interface PublicIMessageOptions {
   projectId: string;
@@ -42,7 +42,9 @@ export interface PublicIMessageOptions {
    *  device can be cut off; when it does not handle it, the line's own stop runs. Absent: nothing changes. */
   intercept?: (account: string, text: string, signal: AbortSignal) => Promise<{ handled: boolean; reply?: string }>;
   /** Optional: IMPEX's contact card (a .vcf) is sent once into each new chat after the first answer, so the person can
-   *  add IMPEX to Contacts from the chat. Absent: no card is sent. Build the options with `defaultContactCard()`. */
+   *  add IMPEX to Contacts from the chat. With `welcome` set (the default of `defaultContactCard()`) the whole welcome
+   *  sequence (welcome text, poster, card, instructions) is sent first instead, before the first answer.
+   *  Absent: nothing is sent. Build the options with `defaultContactCard()`. */
   contactCard?: ContactCardOptions;
   request?: typeof fetch;
   now?: () => number;
@@ -75,7 +77,8 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
   const db = new DatabaseSync(o.dbFile);
   db.exec(`PRAGMA busy_timeout = 1000;
     CREATE TABLE IF NOT EXISTS public_imessage_routes (chat TEXT PRIMARY KEY, space TEXT NOT NULL, line TEXT NOT NULL, account TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS public_imessage_cards (chat TEXT PRIMARY KEY, line_phone TEXT NOT NULL, state INTEGER NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0)`);
+    CREATE TABLE IF NOT EXISTS public_imessage_cards (chat TEXT PRIMARY KEY, line_phone TEXT NOT NULL, state INTEGER NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0, step INTEGER NOT NULL DEFAULT 0)`);
+  try { db.exec("ALTER TABLE public_imessage_cards ADD COLUMN step INTEGER NOT NULL DEFAULT 0"); } catch { /* the column exists */ }
   const upsertRoute = (chat: string, space: string, line: string, account: string, linePhone: string) => {
     db.prepare(`INSERT INTO public_imessage_routes (chat, space, line, account) VALUES (?, ?, ?, ?)
       ON CONFLICT(chat) DO UPDATE SET space = excluded.space, line = excluded.line, account = excluded.account`).run(chat, space, line, account);
@@ -167,24 +170,31 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
     }
   }
 
-  /** Sends IMPEX's contact card once per chat: a short sentence and the .vcf. The claim is taken first, so a card is never
-   *  sent twice; a failed send is given back and tried again after the next answer (three tries at most). */
+  /** Sends a new person's first messages from IMPEX, once per chat. With a `welcome` text the order is: the welcome, the poster,
+   *  the contact card (.vcf), how to use them; otherwise one sentence, the card, then the poster if there is one. Files are uploaded
+   *  before anything is sent, so an upload failure sends nothing. The claim is taken first and each bubble is recorded as sent,
+   *  so no bubble goes out twice: a failed send is tried again after the next answer from the bubble that failed (three tries
+   *  at most). */
   async function sendCard(chat: string, signal?: AbortSignal): Promise<boolean> {
-    if (!o.contactCard || signal?.aborted) return false;
-    const claimed = db.prepare("UPDATE public_imessage_cards SET state = 1, tries = tries + 1 WHERE chat = ? AND state = 0 AND tries < 3 RETURNING line_phone").get(chat) as { line_phone: string } | undefined;
+    const card = o.contactCard;
+    if (!card || signal?.aborted) return false;
+    const claimed = db.prepare("UPDATE public_imessage_cards SET state = 1, tries = tries + 1 WHERE chat = ? AND state = 0 AND tries < 3 RETURNING line_phone, step").get(chat) as { line_phone: string; step: number } | undefined;
     if (!claimed) return false;
     try {
-      const file = contactCardFile(claimed.line_phone, o.contactCard);
-      const id = await upload(file.bytes, file.name, file.mime);
-      await delivery.sendText(chat, o.contactCard.intro ?? DEFAULT_INTRO);
-      if (await delivery.sendAttachment(chat, "attachment", id, undefined, file.name) === "failed") throw new Error("card not sent");
-      // The optional poster follows the card; the card is already delivered, so a failed poster is logged and not retried.
-      const poster = contactPosterFile(o.contactCard);
-      if (poster) {
-        try {
-          const posterId = await upload(poster.bytes, poster.name, poster.mime);
-          if (await delivery.sendAttachment(chat, "attachment", posterId, undefined, poster.name) === "failed") log("public_imessage_poster_failed");
-        } catch { log("public_imessage_poster_failed"); }
+      const vcf = contactCardFile(claimed.line_phone, card);
+      const poster = contactPosterFile(card);
+      type Step = { text: string } | { file: ContactCardFile };
+      const steps: Step[] = card.welcome
+        ? [{ text: card.welcome }, ...(poster ? [{ file: poster }] : []), { file: vcf }, ...(card.howTo ? [{ text: card.howTo }] : [])]
+        : [{ text: card.intro ?? DEFAULT_INTRO }, { file: vcf }, ...(poster ? [{ file: poster }] : [])];
+      const todo = steps.slice(claimed.step);
+      const ids = new Map<ContactCardFile, string>();
+      for (const step of todo) if ("file" in step) ids.set(step.file, await upload(step.file.bytes, step.file.name, step.file.mime));
+      for (const [i, step] of todo.entries()) {
+        if (signal?.aborted) throw new Error("stopped");
+        if ("text" in step) await delivery.sendText(chat, step.text);
+        else await delivery.sendAttachment(chat, "attachment", ids.get(step.file)!, undefined, step.file.name);
+        db.prepare("UPDATE public_imessage_cards SET step = ? WHERE chat = ?").run(claimed.step + i + 1, chat);
       }
       return true;
     } catch {
@@ -198,15 +208,17 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
     const control = new AbortController();
     running.set(chat, control);
     void typing(chat);
+    const welcomeFirst = o.contactCard?.welcome !== undefined;
     const keepTyping = setInterval(() => void typing(chat), 4500);
     keepTyping.unref?.();
     try {
       const signal = AbortSignal.any([control.signal, stop.signal]);
+      if (welcomeFirst) await sendCard(chat, control.signal); // a new person's first message from IMPEX is the welcome, before any answer
       if (o.intercept && text.trim()) {
         const x = await o.intercept(account, text, signal).catch(() => { log("public_imessage_intercept_failed"); return { handled: false, reply: undefined }; });
         if (x.handled) {
           if (x.reply && !control.signal.aborted) await delivery.sendText(chat, x.reply, asked && asked !== newest.get(chat) ? { replyTo: asked } : {});
-          await sendCard(chat, control.signal);
+          if (!welcomeFirst) await sendCard(chat, control.signal);
           return;
         }
       }
@@ -215,7 +227,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
       const replyTo = asked && asked !== newest.get(chat) ? asked : undefined;
       await delivery.sendText(chat, result.reply, replyTo ? { replyTo } : {});
       await sendFiles(chat, result.files ?? [], signal);
-      await sendCard(chat, signal);
+      if (!welcomeFirst) await sendCard(chat, signal);
     } catch { log("public_imessage_turn_failed"); }
     finally { clearInterval(keepTyping); if (running.get(chat) === control) running.delete(chat); }
   }
@@ -370,7 +382,8 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
       return true;
     },
     /** For the caller that activates a seat (the start phrase): saves the route and sends IMPEX's contact card into that chat
-     *  now, once, so the person has it from the very first reply. Needs `contactCard`; true when the card was sent. */
+     *  now, once, so the person has it from the very first reply (with `welcome` set: the whole welcome sequence). Needs
+     *  `contactCard`; true when the sequence was sent. */
     async introduce(sender: { phone: string; line: string; linePhone: string; spaceId: string }, account: string): Promise<boolean> {
       if (!o.contactCard) return false;
       const chat = digest([o.projectId, sender.spaceId, sender.phone]);

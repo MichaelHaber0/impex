@@ -12,6 +12,7 @@ import { createPlatform, loadPolicies } from "./platform.ts";
 import { inboundMail } from "./mail/inbound.ts";
 import { brokerMailSender } from "./mail/outbound.ts";
 import { egressWarnings } from "./egress-check.ts";
+import { feedbackFromEnv } from "./feedback.ts";
 import { publicServer } from "./server.ts";
 
 process.umask(0o077);
@@ -75,7 +76,10 @@ const platform = createPlatform({
     caps: { perAccountDay: integer("IMPEX_MAIL_SEND_PER_USER_DAY", 10, 1000), globalDay: integer("IMPEX_MAIL_SEND_DAY", 80, 100_000), globalMonth: integer("IMPEX_MAIL_SEND_MONTH", 2400, 1_000_000) },
     limits: { accountBytes: integer("IMPEX_MAIL_ACCOUNT_MB", 50, 4096) * 1024 * 1024 },
   } } : {}),
+  // Wishes people text IMPEX reach the owner as a capped digest (ADR-0172); off until IMPEX_PUBLIC_FEEDBACK=1.
+  ...(() => { const feedback = feedbackFromEnv(env, resolve(accountPath, ".."), undefined); return feedback ? { feedback } : {}; })(),
 });
+platform.feedback?.start(5 * 60_000, console.error);
 const mail = platform.mail;
 if (mail) {
   mail.store.backfill();
