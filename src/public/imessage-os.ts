@@ -13,6 +13,7 @@ import { DatabaseSync } from "node:sqlite";
 import { Photon } from "@photon-ai/api";
 import { createAggregator } from "../photon/aggregate.ts";
 import { assertPhotonSendBody, photonRequestAllowed } from "../photon/capabilities.ts";
+import { inspectAttachment } from "../photon/attachments.ts";
 import { createPhotonDelivery } from "../photon/delivery.ts";
 import { createPhotonOutbox, type OutboundContent, type SubmitResult } from "../photon/outbox.ts";
 import { ackPhotonWork, claimPhotonWork, photonReceipts, takeInterruptedPhotonWork } from "../photon/receipts.ts";
@@ -28,14 +29,28 @@ export interface PublicIMessageOptions {
   /** The IMPEX account this sender may use, or undefined to ignore the message silently (unknown numbers get nothing).
    *  Seats, sign-up, the one-time start phrase and phone sealing stay with the caller (the pilot's accounts). */
   accountFor: (sender: { phone: string; line: string; linePhone: string; spaceId: string; text?: string }) => string | undefined;
-  /** One turn of the account's conversation (PlatformChat.turn), cancelled by `signal`. */
-  turn: (account: string, text: string, signal: AbortSignal) => Promise<{ reply: string }>;
+  /** One turn of the account's conversation (PlatformChat.turn), cancelled by `signal`. Files it returns are sent
+   *  after the reply (at most 3, 5 MB in all). */
+  turn: (account: string, text: string, signal: AbortSignal, input?: { attachments: TurnAttachment[] }) => Promise<{ reply: string; files?: TurnFile[] }>;
+  /** True when `turn` reads attachments: photos, files and voice notes are then checked and passed to it. Otherwise
+   *  they get a short note that this line reads text only. */
+  acceptsAttachments?: boolean;
   request?: typeof fetch;
   now?: () => number;
   log?: (event: string, data?: Record<string, unknown>) => void;
 }
 
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+/** A checked incoming attachment: voice notes are "audio", pictures "image", anything else that passed the checks "file". */
+export interface TurnAttachment { kind: "audio" | "image" | "file"; mime: string; bytes: Buffer; name?: string }
+export interface TurnFile { name: string; mime: string; bytes: Buffer }
+const AUDIO_MAX = 10 * 1024 * 1024, IMAGE_MAX = 4 * 1024 * 1024, IMAGES_PER_TURN = 2, FILES_OUT = 3, FILES_OUT_BYTES = 5 * 1024 * 1024;
+const IMAGE_KINDS = new Set(["png", "jpeg", "gif", "webp", "heic"]);
+const AUDIO_KINDS = new Set(["m4a", "mp3", "wav", "caf"]);
+const mediaType = (type: string) => {
+  const bare = type.split(";")[0]!.trim().toLowerCase();
+  return /^[a-z0-9][\w.+-]*\/[a-z0-9][\w.+-]*$/.test(bare) ? bare : "application/octet-stream";
+};
 const TEXT_ONLY = "I can only read text here for now. Send me the question in words.";
 
 export function createPublicIMessage(o: PublicIMessageOptions) {
@@ -93,6 +108,28 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
   const running = new Map<string, AbortController>();
   const newest = new Map<string, string>();
   const held = new Map<string, number[]>();
+  const heldFiles = new Map<string, TurnAttachment[]>();
+
+  async function upload(bytes: Buffer, name: string, type: string): Promise<string> {
+    const attachment = await api.uploadAttachment({
+      path: { id: o.projectId }, headers: { idempotencyKey: "up-" + digest([name, type, createHash("sha256").update(bytes).digest("hex")]) },
+      body: new File([new Uint8Array(bytes)], name, { type: mediaType(type) }),
+    });
+    return attachment.id;
+  }
+
+  /** Downloads and checks one incoming attachment; a refusal is the reason in words. */
+  async function fetchAttachment(attachmentId: string, voice: boolean): Promise<TurnAttachment | string> {
+    const info = await api.getAttachment({ path: { id: o.projectId, attachmentId } });
+    if (info.sizeBytes > AUDIO_MAX) return "That file is over 10 MB, more than I take here.";
+    const file = await api.downloadAttachment({ path: { id: o.projectId, attachmentId } });
+    const bytes = Buffer.from(await file.arrayBuffer());
+    const checked = inspectAttachment(bytes, info.filename ?? (voice ? "voice.m4a" : "attachment"), info.contentType);
+    if (!checked.ok) return checked.reason ?? "I could not use that file.";
+    const kind = voice || AUDIO_KINDS.has(checked.kind) ? "audio" : IMAGE_KINDS.has(checked.kind) ? "image" : "file";
+    if (kind === "image" && bytes.length > IMAGE_MAX) return "That picture is over 4 MB. Send a smaller one.";
+    return { kind, mime: checked.mediaType, bytes, name: checked.name };
+  }
 
   async function typing(chat: string) {
     const route = routeOf(chat);
@@ -100,17 +137,31 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
     try { await api.setSpaceTyping({ path: { id: o.projectId, spaceId: route.space }, body: { senderId: route.line, typing: true } }); } catch { /* optional */ }
   }
 
-  async function answer(chat: string, account: string, text: string, asked?: string) {
+  async function sendFiles(chat: string, files: readonly TurnFile[], signal: AbortSignal) {
+    let total = 0;
+    for (const f of files.slice(0, FILES_OUT)) {
+      total += f.bytes.length;
+      if (total > FILES_OUT_BYTES || signal.aborted) break; // a stop while files go out ends the sending
+      try {
+        const id = await upload(f.bytes, f.name.replace(/[^\w.\- ]/g, "_").slice(0, 100) || "file", f.mime);
+        if (await delivery.sendAttachment(chat, "attachment", id) === "failed") log("public_imessage_file_failed");
+      } catch { log("public_imessage_file_failed"); }
+    }
+  }
+
+  async function answer(chat: string, account: string, text: string, asked?: string, attachments: TurnAttachment[] = []) {
     const control = new AbortController();
     running.set(chat, control);
     void typing(chat);
     const keepTyping = setInterval(() => void typing(chat), 4500);
     keepTyping.unref?.();
     try {
-      const { reply } = await o.turn(account, text, AbortSignal.any([control.signal, stop.signal]));
+      const signal = AbortSignal.any([control.signal, stop.signal]);
+      const result = attachments.length ? await o.turn(account, text, signal, { attachments }) : await o.turn(account, text, signal);
       if (control.signal.aborted) return;
       const replyTo = asked && asked !== newest.get(chat) ? asked : undefined;
-      await delivery.sendText(chat, reply, replyTo ? { replyTo } : {});
+      await delivery.sendText(chat, result.reply, replyTo ? { replyTo } : {});
+      await sendFiles(chat, result.files ?? [], signal);
     } catch { log("public_imessage_turn_failed"); }
     finally { clearInterval(keepTyping); if (running.get(chat) === control) running.delete(chat); }
   }
@@ -120,15 +171,17 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
       try {
         const ids = held.get(chat) ?? [];
         held.delete(chat);
+        const files = heldFiles.get(chat) ?? [];
+        heldFiles.delete(chat);
         const account = routeOf(chat)?.account;
         if (text === "/stop") {
           outbox.cancelQueued(chat);
           const active = running.get(chat);
           if (active) active.abort();
           void delivery.sendText(chat, active ? "Stopped." : "Nothing is running.").catch(() => {});
-        } else if (account && text.trim()) {
+        } else if (account && (text.trim() || files.length)) {
           if (running.has(chat)) void delivery.sendText(chat, "I'm still on your last message. Send stop to cancel it.").catch(() => {});
-          else void answer(chat, account, text, meta?.messageIds.at(-1));
+          else void answer(chat, account, text, meta?.messageIds.at(-1), files);
         }
         ackPhotonWork(o.dbFile, ids);
       } catch { log("public_imessage_handover_failed"); }
@@ -140,8 +193,15 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
   let ticks = 0;
   let retrying = false;
 
-  async function drain(): Promise<void> {
-    if (draining || stop.signal.aborted) return;
+  let current: Promise<void> = Promise.resolve();
+  // A drain already running is waited for, not skipped: downloads make a pass take longer than one tick.
+  function drain(): Promise<void> {
+    if (draining || stop.signal.aborted) return current;
+    current = pass();
+    return current;
+  }
+
+  async function pass(): Promise<void> {
     draining = true;
     try {
       // One row per accepted conversation (25 seats on the free plan); the receipts module owns the inbox table.
@@ -168,7 +228,24 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
           newest.set(chat, work.messageId);
           if (!route) { ackPhotonWork(o.dbFile, [rowId]); continue; }
           if (work.content.type !== "text") {
-            void delivery.sendText(chat, TEXT_ONLY, { replyTo: work.messageId }).catch(() => {});
+            const voice = work.content.type === "voice";
+            let refusal: string = TEXT_ONLY;
+            if (o.acceptsAttachments) {
+              try {
+                const got = await fetchAttachment(work.content.attachmentId, voice);
+                if (typeof got !== "string") {
+                  const list = [...(heldFiles.get(chat) ?? []), got];
+                  if (got.kind !== "image" || list.filter((a) => a.kind === "image").length <= IMAGES_PER_TURN) {
+                    heldFiles.set(chat, list);
+                    held.set(chat, [...(held.get(chat) ?? []), rowId]);
+                    aggregator.push(chat, "", undefined, running.has(chat) ? "busy" : "idle", { messageId: work.messageId, voice });
+                    continue;
+                  }
+                  refusal = "I take two pictures per message. Send the others after this one.";
+                } else refusal = got;
+              } catch { refusal = "I could not download that file. Send it again."; log("public_imessage_attachment_failed"); }
+            }
+            void delivery.sendText(chat, refusal, { replyTo: work.messageId }).catch(() => {});
             ackPhotonWork(o.dbFile, [rowId]);
             continue;
           }
@@ -219,6 +296,14 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
       for (let i = 0; i < 500 && running.size; i++) await new Promise((r) => setTimeout(r, 10));
       await new Promise((r) => setTimeout(r, 10));
     },
+    /** A message IMPEX starts for this account (a due reminder): sent only to that account's own chat. False when the
+     *  account has no chat on this line (the shared line cannot text first). */
+    async deliver(account: string, text: string): Promise<boolean> {
+      const row = db.prepare("SELECT chat FROM public_imessage_routes WHERE account = ? ORDER BY rowid DESC LIMIT 1").get(account) as { chat: string } | undefined;
+      if (!row) return false;
+      await delivery.sendText(row.chat, text, { origin: "proactive-" + digest([text, now()]).slice(0, 16) });
+      return true;
+    },
     /** Removes everything this layer keeps for an account (call when the pilot frees its seat). */
     forget(account: string) {
       const chats = (db.prepare("SELECT chat FROM public_imessage_routes WHERE account = ?").all(account) as { chat: string }[]).map((r) => r.chat);
@@ -228,7 +313,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
           try { db.prepare(`DELETE FROM ${table} WHERE chat = ?`).run(chat); } catch { /* table not created yet */ }
         }
         db.prepare("DELETE FROM public_imessage_routes WHERE chat = ?").run(chat);
-        newest.delete(chat); held.delete(chat); checked.delete(chat);
+        newest.delete(chat); held.delete(chat); heldFiles.delete(chat); checked.delete(chat);
       }
       return chats.length;
     },
