@@ -17,6 +17,15 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-09: E-130, the code gate's last gaps from the PR #80 review (Claude Code, branch claude/project-thread-a9biqo, PR #93)
+- Changed: `src/brain/code-modes.ts` (`deepCodeGate` needs a passing whole check; `isTestCommand` strips `timeout`/`time`/`exec`/
+  `sudo`/`(` and counts a test command only where its failure fails the line; only `kind: test` takes a filter),
+  `src/self/tools.ts` (`self_check` that ran 0 tests is an error), `src/brain/evidence.ts` (note for the narrowed case).
+- Verified: the 3 new tests fail on bdb7528 and pass with the fix; `eval:reliability` 44/44; `npm run check` in the PR.
+- Not verified / assumed: mocked only. Shell-level test filters (`pytest -k`, one test file) are not parsed; `npm run check` via
+  `shell` is still not recognised as a check.
+- Open: owner's word to merge PR #93. Main 6969f43 (PRs 78, 80, 89-92 + 81, 86-88) is being deployed by the S-01 thread.
+
 ## 2026-12-08: E-122/E-123/E-124: checks must exercise what was built; false "tests pass"; cut-off replies (Claude Code, branch claude/project-thread-798bqf, PR #92)
 - Changed: `src/brain/evidence.ts` (`hollowCheck`, `deepGate`, claim vs record), `src/brain/code-modes.ts` (workspace writes are
   changes, `workspace_run` a check, optional hollow judge), `src/brain/agent.ts` (finishing pass after max_tokens, `UNFINISHED`).
@@ -266,18 +275,3 @@ Format:
   each with a test. What it found that stays open is E-91.
 - Not verified: live models; only `email_send` recipients are bound (other sending tools are refused for an addressed request).
 - Open: Codex review on the PR; merge after #65; E-91.
-
-
-## 2026-12-04: S-03 count the questions, `npm run eval:questions` (Claude Code, branch claude/project-thread-ea54qc, PR #65)
-- Changed: `evals/questions.ts` (new), `docs/evals/questions-2026-12-04.md` (baseline), `package.json` (script, joins `check`), one line each in
-  `AGENTS.md`/`CLAUDE.md` (six evaluations), ISSUES E-80..E-82, a TASKS row. No `src/` change.
-- Verified: `npm run check` on Node 24.23 with main e780799 merged in: 1794 tests, 1786 pass, 0 fail, 8 skipped; reliability 39/39,
-  playbooks 10/10, questions 79/79.
-  Own-words work: 0 questions and 0 blocks on `auto` and `full` (22 requests). Ten mutations in a throwaway copy (governor, initiative,
-  money `mustAsk`, hand-back nudge, standing rules, a naive E-81 fix) each turn the eval red: table in the baseline doc.
-- Found: E-80 (weak-model permission questions reach Michael, 6/6), E-81 (`full` refuses "email Bob that...", "tell her...", "add the
-  sender to my contacts" after reading mail, 3/3; a word-list fix lets an injected send out), E-82 (Info: `auto` asks once on 8 of 30).
-- Not verified: how often real free models have the habits (scripted here; S-01 measures live); browser, screen and PC tools.
-- Open: fix E-80 and E-81 (lower `HABITS_MAX`/`GAPS_MAX` to 0 in the same PR, Codex audit for E-81); owner decides E-82.
-
-

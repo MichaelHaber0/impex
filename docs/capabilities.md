@@ -68,7 +68,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - Execution evidence (ADR-0094, `docs/decisions/0094-execution-evidence.md`, progress
   `docs/archive/PROGRESS-reliability-overhaul.md`): tool errors classified (transient, ambiguous, auth, invalid), read-only
   retries, per-call time limits and a per-service circuit breaker in the registry; an action that failed, was refused or has
-  an unknown outcome is listed after the answer and the task is not `done`; changed code is done only when the newest run of every check after the last change passed (E-110);
+  an unknown outcome is listed after the answer and the task is not `done`; changed code is done only when the newest run of every check after the last change passed (E-110)
+  and one of them was a whole check, not a run of only some tests, run so that a failure shows in its exit code (E-130);
   a workspace's writes are code changes and its sandbox runs are checks, and a passing run whose script, written in the task,
   never ran or loaded what was built (a copy of its logic, a grep of its text) does not count (E-122, `hollowCheck` in
   `src/brain/evidence.ts`); an answer that says checks passed against that record gets a plain line under it (E-123); a
