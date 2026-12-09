@@ -17,6 +17,15 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-08: E-128 why IMPEX skipped plan steps (Claude Code, branch claude/project-thread-a2286a, PR #89)
+- Root cause: one verifier turn per task (`MAX_NUDGES = 1`), shared by the plan check and the answer checks. A model that
+  answered early a second time, after real progress, ended with its other steps undone. IMPEX's own self-edit of 2026-12-06
+  (intent words, plan restore) was read as a hint only: the data words already match the playbook requests.
+- Changed: `src/brain/agent.ts` (plan turns counted apart, repeated while progress is made, cap 12); tests `agent.test.ts` "E-128" x3.
+- Verified: the three tests failed on main 490e772; `npm run check` 1937 tests, 1929 pass, 0 fail, 8 skipped; all five evaluations pass. Mocked only (`FakeProvider`).
+- Not verified: no live run; the PC's task records were not read (no access in that session).
+- Open: unbackedDone (E-28) still refuses "done" for a step written open after its work already ran; watch live runs for it.
+
 ## 2026-12-08: E-108 follow-up (written 12-05, main merged in 12-08), the json-store kill test cannot hang on an early writer exit (Claude Code, branch claude/project-thread-sgrgnr, PR #78)
 - Changed: `test/unit/json-store.test.ts` (test only): `startWriter` makes one exit promise at spawn, races it with "ready" and awaits
   the same one after the kill; two new cases (a writer that cannot import fails fast with its stderr; one that exits after "ready" but
@@ -199,3 +208,37 @@ Format:
 - Not verified: the running controller on the PC (old code until merged; its `data/executive/` was not read). Not fixed here: E-72
   (legacy sales engine, off) and E-73 (belongs to PR #57).
 - Open: Codex audit of this PR; the owner's word to merge. The PC controller then updates itself; no server change.
+
+## 2026-12-04: E-53 flaky Windows sealer test, root cause (Claude Code, branch claude/project-thread-h4fyem)
+- Changed: `src/secrets/seal.ts` (the PowerShell script calls .NET only, no `Add-Type`; the error says why), `test/unit/vault-sync.test.ts`, ISSUES E-53.
+- Root cause: the child has no `PSModulePath`, so the first cmdlet cost 12.5 s idle and over 45 s with four sealers at once (measured on a
+  GitHub Windows runner; a temporary stress workflow, removed again, is in this branch's history).
+- Verified: `npm run check` on Linux, 1726 tests, 1718 pass, 0 fail, 8 skipped, five evals pass. Windows runner: 198 real DPAPI calls under
+  load, 0 failures (before: every call timed out under CPU load); real sealer test 1.1 s.
+- Not verified: the owner's PC itself (the controller's next `npm run check` there runs the real test).
+- Rule for PowerShell children with a cut-down environment: no cmdlets, or pass `PSModulePath`.
+
+## 2026-12-05: E-81 and E-90, send words read as requests on `full` (Claude Code, branch claude/project-thread-oiabhd, PR #73)
+- Changed: `src/governor-asked.ts` (new), `src/governor-refusals.ts`, `src/shared/address.ts` (the mail address-list parser moved
+  here from `gmail.ts`, unchanged), `evals/questions.ts` (`GAPS_MAX` 0, gaps must run, two E-90 phrasings, a new must scenario),
+  `test/unit/addressed-sends.test.ts`, ADR-0099 addendum, ISSUES E-81 (fixing), E-90 (new, fixing), E-91 (new, open). Contains PR #65.
+- Verified: `npm run check` on Node 24.22: 1808 tests, 1800 pass, 0 fail, 8 skipped; reliability 39/39, playbooks 10/10,
+  questions 81/81 (gaps 0 of 3). On the old guard 6 of 8 first tests and 2 must scenarios fail (the injected mail went out).
+- Independent audit (fresh agent, adversarial, 2026-12-05): 4 bypasses in the first version (a person word in the object, quoted
+  text, address forms the regex skipped, a far "don't") and 9 regressions, plus a 139 s parse of a 580 KB message: all fixed,
+  each with a test. What it found that stays open is E-91.
+- Not verified: live models; only `email_send` recipients are bound (other sending tools are refused for an addressed request).
+- Open: Codex review on the PR; merge after #65; E-91.
+
+## 2026-12-04: S-03 count the questions, `npm run eval:questions` (Claude Code, branch claude/project-thread-ea54qc, PR #65)
+- Changed: `evals/questions.ts` (new), `docs/evals/questions-2026-12-04.md` (baseline), `package.json` (script, joins `check`), one line each in
+  `AGENTS.md`/`CLAUDE.md` (six evaluations), ISSUES E-80..E-82, a TASKS row. No `src/` change.
+- Verified: `npm run check` on Node 24.23 with main e780799 merged in: 1794 tests, 1786 pass, 0 fail, 8 skipped; reliability 39/39,
+  playbooks 10/10, questions 79/79.
+  Own-words work: 0 questions and 0 blocks on `auto` and `full` (22 requests). Ten mutations in a throwaway copy (governor, initiative,
+  money `mustAsk`, hand-back nudge, standing rules, a naive E-81 fix) each turn the eval red: table in the baseline doc.
+- Found: E-80 (weak-model permission questions reach Michael, 6/6), E-81 (`full` refuses "email Bob that...", "tell her...", "add the
+  sender to my contacts" after reading mail, 3/3; a word-list fix lets an injected send out), E-82 (Info: `auto` asks once on 8 of 30).
+- Not verified: how often real free models have the habits (scripted here; S-01 measures live); browser, screen and PC tools.
+- Open: fix E-80 and E-81 (lower `HABITS_MAX`/`GAPS_MAX` to 0 in the same PR, Codex audit for E-81); owner decides E-82.
+
