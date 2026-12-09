@@ -23,6 +23,14 @@ Format:
 - Verified: mocked (stub Photon fetch) only. The iOS tap path in the steps text (Contacts, IMPEX, Contact Photo & Poster, or Edit then Add Photo) follows TidBITS' iOS 26 walk-through, not a phone.
 - Open: deploy thread, no code change needed if the pilot already passes `defaultContactCard({ url })` and calls `pub.introduce(...)` (docs/public-impex.md); delete the `public_imessage_cards` rows of test chats first if you want a number to see the welcome again (or `pub.forget(account)`).
 
+## 2026-12-09: Native email for every public account (Claude Code, branch claude/project-thread-hmhcag)
+- Changed: `src/public/mail/` (address, mime, sanitize, attach, store, inbound, outbound, service, tools), `src/billing/mail-broker.ts` and broker routes,
+  public wiring (`index.ts`, `server.ts`, `platform*.ts`, `abilities.ts`, `conversation.ts`, `web.ts`), settings rows (`IMPEX_MAIL*`, `IMPEX_BROKER_RESEND_*`),
+  `docs/decisions/0171-native-email.md`, `docs/native-email.md`, `docs/cloudflare/impex-email-worker.js`, `deploy/impex-email-inbound.caddy`.
+- Verified: mocked only (`test/unit/mail-*.test.ts`, stub fetch, in-memory SQLite); settings registry test passes. Nothing live: no real inbound message, no Resend send.
+- Not verified / assumed: Cloudflare's retry behaviour (from its docs), the Worker contract, the Resend request shape and limits.
+- Open: deploy thread deploys on the owner's word; the catch-all stays off until the test mail arrives (docs/native-email.md); E-306..E-309.
+
 ## 2026-12-09: iMessage chat background via Photon (Claude Code, branch claude/project-thread-66xqxh)
 - Changed: `src/photon/background.ts` (24 Apple presets, `/background silver`), `capabilities.ts` (`space.background`, PATCH one space), `signals.ts` (`background`), `channel.ts` (owner command, no model call); ADR-0145 addendum; tests in `photon-background`, `photon-signals`, `photon-channel-os`.
 - Verified: mocked only (stub fetch). Source: Photon live OpenAPI spec 2026-07-01 (UpdateSpaceRequest.background, SpaceBackgroundPresetName incl. colorSilver).

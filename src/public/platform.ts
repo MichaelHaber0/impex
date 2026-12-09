@@ -7,6 +7,9 @@ import type { Speech } from "./media.ts";
 import type { Accounts } from "./accounts.ts";
 import { Control } from "./control.ts";
 import { PlatformChat } from "./conversation.ts";
+import { MailService } from "./mail/service.ts";
+import { MailStore, type MailLimits } from "./mail/store.ts";
+import type { MailSender, SendCaps } from "./mail/outbound.ts";
 import { JobQueue } from "./jobs.ts";
 import { ModelGate, providerPolicies, type Candidate, type ProviderPolicy } from "./model-gate.ts";
 import { platformApi } from "./platform-api.ts";
@@ -44,6 +47,8 @@ export interface PlatformConfig {
   speech?: Speech;
   /** Sends a due reminder to the account's own chat (the iMessage line's deliver); also settable later as `platform.hooks.deliver`. */
   deliver?: (account: string, text: string) => Promise<boolean>;
+  /** Native email (ADR-0171). Absent: no mailboxes, no mail tools. */
+  mail?: { domain?: string; sender?: MailSender; caps?: Partial<SendCaps>; limits?: Partial<MailLimits> };
 }
 
 export function createPlatform(c: PlatformConfig) {
@@ -56,14 +61,20 @@ export function createPlatform(c: PlatformConfig) {
     user: { get requestsPerDay() { return control.settings().userRequestsPerDay; }, get tokensPerDay() { return control.settings().userTokensPerDay; } },
     settings: () => ({ inferenceOff: control.settings().inferenceOff, disabledProviders: new Set(control.settings().disabledProviders) }),
   });
-  const chat = new PlatformChat({ store, gate, control, providers: c.providers ?? (() => undefined), budget: new Budget(c.accounts, c.now), jobs,
-    ...(c.webFetch ? { fetch: c.webFetch } : {}), ...(c.speech ? { speech: c.speech } : {}), ...(c.now ? { now: c.now } : {}) });
   const hooks: { deliver?: (account: string, text: string) => Promise<boolean> } = c.deliver ? { deliver: c.deliver } : {};
+  const mail = c.mail ? new MailService({
+    store: c.accounts.attach((db, key) => new MailStore(db, key, { ...(c.mail!.domain ? { domain: c.mail!.domain } : {}), ...(c.mail!.limits ? { limits: c.mail!.limits } : {}) })),
+    accounts: c.accounts, ...(c.mail.sender ? { sender: c.mail.sender } : {}), ...(c.mail.caps ? { caps: c.mail.caps } : {}), ...(c.now ? { now: c.now } : {}),
+    deliver: (account, text) => hooks.deliver ? hooks.deliver(account, text) : Promise.resolve(false), ...(c.log ? { log: c.log } : {}),
+  }) : undefined;
+  const chat = new PlatformChat({ store, gate, control, providers: c.providers ?? (() => undefined), budget: new Budget(c.accounts, c.now), jobs, ...(mail ? { mail } : {}),
+    ...(c.webFetch ? { fetch: c.webFetch } : {}), ...(c.speech ? { speech: c.speech } : {}), ...(c.now ? { now: c.now } : {}) });
   const api = platformApi({
     accounts: c.accounts, store, chat, jobs, control, gate, dataDir: c.dataDir, memoryLimit: c.memoryLimit ?? 180 * 1024 * 1024, log: c.log ?? (() => {}),
     ...(c.sendCode ? { sendCode: c.sendCode } : {}), ...(c.signupOpen ? { signupOpen: c.signupOpen } : {}), ...(c.adminToken ? { adminToken: c.adminToken } : {}), ...(c.backupDir ? { backupDir: c.backupDir } : {}),
     ...(c.now ? { now: c.now } : {}),
     deliver: (account, text) => hooks.deliver ? hooks.deliver(account, text) : Promise.resolve(false),
+    ...(mail ? { onEmail: (account: string, email: string) => { mail.store.ensureAddress(account, (c.now ?? Date.now)(), email.split("@")[0] ?? ""); } } : {}),
   });
-  return { store, jobs, control, gate, chat, api, hooks };
+  return { store, jobs, control, gate, chat, api, hooks, mail };
 }

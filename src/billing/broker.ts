@@ -4,6 +4,7 @@ import { z } from "zod";
 import { metaWhatsApp } from "../public/providers.ts";
 import { brevoVerificationEmail } from "../public/verification-email.ts";
 import type { BillingFirewall } from "./firewall.ts";
+import { MAX_MAIL_BODY, type mailBroker } from "./mail-broker.ts";
 import { MAX_BODY, MAX_MODEL_BODY, MAX_SPEECH_BODY, type ModelBroker } from "./model-broker.ts";
 
 // `purpose` says whether the code starts an account or resets a password; a request that does not say counts as a
@@ -38,6 +39,8 @@ export interface BrokerOptions {
   claimMetaMessage: (id: string, now: number) => boolean;
   /** Free model completions for the public service (ADR-0100); absent until the owner enables public AI. */
   models?: ModelBroker;
+  /** Outbound mail for public accounts (ADR-0171); absent until the owner sets up a provider. */
+  mail?: ReturnType<typeof mailBroker>;
   fetch?: typeof fetch;
   now?: () => number;
 }
@@ -176,6 +179,15 @@ export function billingBroker(o: BrokerOptions) {
         const body = bytes && emailRequest.safeParse(JSON.parse(bytes.toString("utf8")));
         if (!body?.success) return json(res, 400, { accepted: false });
         return json(res, await deliverEmail(body.data) ? 200 : 503, {});
+      }
+      if (req.method === "GET" && req.url === "/v1/mail/readiness") return json(res, 200, { ready: Boolean(o.mail?.ready()) });
+      if (req.method === "POST" && req.url === "/v1/mail/send") {
+        if (!o.mail) return json(res, 503, { status: "unavailable", reason: "Mail sending is not set up." });
+        const bytes = await read(req, MAX_MAIL_BODY);
+        let body: unknown;
+        try { body = bytes ? JSON.parse(bytes.toString("utf8")) : undefined; } catch { body = undefined; }
+        const answer = await o.mail.send(body);
+        return json(res, answer.status, answer.body);
       }
       if (req.method === "POST" && req.url === "/v1/model/complete") {
         if (!o.models) return json(res, 503, { error: "not-connected" });
