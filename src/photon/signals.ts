@@ -5,6 +5,7 @@
 // {type:"typing", active}. The installed SDK (0.10.0) predates both, so these are raw requests, but they go through the
 // same transport allow-list and send-body gate as every other Photon call (ADR-0145). Both are optional: a failure is
 // reported to `onError`, never thrown into the task.
+import { backgroundBody, type BackgroundChoice } from "./background.ts";
 import { assertPhotonSendBody, photonRequestAllowed } from "./capabilities.ts";
 
 export interface PhotonSignalsOptions {
@@ -17,11 +18,11 @@ export interface PhotonSignalsOptions {
 
 export function createPhotonSignals(o: PhotonSignalsOptions) {
   const request = o.request ?? globalThis.fetch;
-  async function post(path: string, body: unknown, idempotencyKey?: string): Promise<void> {
+  async function post(path: string, body: unknown, idempotencyKey?: string, method = "POST"): Promise<void> {
     const url = `https://api.photon.codes/v1/projects/${encodeURIComponent(o.projectId)}${path}`;
-    if (!photonRequestAllowed("POST", url)) throw Object.assign(new Error("This Photon request is not allowed."), { refused: true });
+    if (!photonRequestAllowed(method, url)) throw Object.assign(new Error("This Photon request is not allowed."), { refused: true });
     const response = await request(new Request(url, {
-      method: "POST", redirect: "error",
+      method, redirect: "error",
       headers: {
         Authorization: `Bearer ${o.apiKey}`, "Photon-Version": "2026-07-01",
         ...(body === undefined ? {} : { "Content-Type": "application/json" }),
@@ -45,6 +46,14 @@ export function createPhotonSignals(o: PhotonSignalsOptions) {
       const body = { spaceId, senderId: lineId, content: { type: "typing", active } };
       try { assertPhotonSendBody(body); } catch (e) { return Promise.resolve(fail("photon_typing_failed")(e)); }
       return post("/messages", body).catch(fail("photon_typing_failed"));
+    },
+    /** Sets (or clears) the conversation's chat background. Resolves true when Photon accepted it (202; the outcome arrives later as space.updated). */
+    async background(spaceId: string, lineId: string, choice: BackgroundChoice): Promise<boolean> {
+      try {
+        const body = backgroundBody(choice);
+        await post(`/spaces/${encodeURIComponent(spaceId)}?actorId=${encodeURIComponent(lineId)}`, body, undefined, "PATCH");
+        return true;
+      } catch (e) { fail("photon_background_failed")(e); return false; }
     },
   };
 }
