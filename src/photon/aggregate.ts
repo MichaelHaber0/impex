@@ -6,9 +6,15 @@ import type { Attachments } from "../chat/hub.ts";
 /** Plain stop instructions that mean "/stop" when they are the whole message. Longer sentences are ordinary requests. */
 const STOP = /^(?:stop|stop it|stop that|stop now|cancel|cancel that|cancel it|abort|halt|never ?mind|nvm|forget it|don'?t do (?:it|that))[.!]*$/i;
 
-export function isStopInstruction(text: string): boolean {
-  return STOP.test(text.trim().replace(/\s+/g, " "));
+/** Stop words that cannot be an answer to a question IMPEX asked ("cancel it" can be: "Should I cancel the meeting?"). */
+const PLAIN_STOP = /^(?:stop|stop it|stop that|stop now|abort|halt)[.!]*$/i;
+
+export function isStopInstruction(text: string, asking = false): boolean {
+  return (asking ? PLAIN_STOP : STOP).test(text.trim().replace(/\s+/g, " "));
 }
+
+/** What the chat is doing when a message arrives: nothing, running a task, or waiting for an answer to a question. */
+export type ChatMode = "idle" | "busy" | "asking";
 
 export interface AggregatorOptions {
   deliver: (chat: string, text: string, attachments?: Attachments) => void;
@@ -51,9 +57,11 @@ export function createAggregator(opts: AggregatorOptions) {
      * One incoming message. `immediate` is set by the channel when a task or an approval question is open in this
      * chat: then the message is a correction, an answer or a side request and goes through without waiting.
      */
-    push(chat: string, text: string, attachments?: Attachments, immediate = false): void {
+    push(chat: string, text: string, attachments?: Attachments, mode: ChatMode | boolean = "idle"): void {
+      const state: ChatMode = mode === true ? "busy" : mode === false ? "idle" : mode;
+      const immediate = state !== "idle";
       const trimmed = text.trim();
-      if (trimmed.toLowerCase() === "/stop" || isStopInstruction(trimmed)) {
+      if (trimmed.toLowerCase() === "/stop" || isStopInstruction(trimmed, state === "asking")) {
         // A stop also drops what was still being collected: the owner does not want it run.
         const p = pending.get(chat);
         if (p) { clearTimer(p.timer); pending.delete(chat); }

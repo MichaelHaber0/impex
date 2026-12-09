@@ -62,6 +62,7 @@ function definitelyRejected(status: number): boolean {
 
 /** Classifies a thrown send error: "failed" when Photon refused before running it, otherwise "unknown". */
 export function classifySendError(error: unknown): "failed" | "unknown" {
+  if ((error as { refused?: unknown } | null)?.refused === true) return "failed"; // IMPEX's own gate: nothing was sent
   const status = (error as { status?: unknown } | null)?.status;
   if (typeof status !== "number" || status < 400) return "unknown"; // network, timeout, undecodable 2xx
   return definitelyRejected(status) ? "failed" : "unknown"; // 408, 409 in progress, 429, 5xx: same key later
@@ -167,11 +168,11 @@ export function createPhotonOutbox(file: string, now: () => number = Date.now) {
       })!.state;
     },
 
-    /** Rows to retry after a restart or an unknown answer: never settled, still inside the replay window. */
-    retryable(): OutboxRow[] {
+    /** Rows to retry after a restart or an unknown answer: never settled, still inside the replay window, untouched for `minAgeMs` (not mid-send). */
+    retryable(minAgeMs = 0): OutboxRow[] {
       return use((db) => (db.prepare(`SELECT * FROM photon_outbox WHERE state IN ('queued', 'submitted', 'unknown')
-          AND content IS NOT NULL AND attempts < ? AND created_at >= ? ORDER BY created_at, part`)
-        .all(MAX_ATTEMPTS, now() - REPLAY_WINDOW_MS) as Record<string, unknown>[]).map((r) => toRow(r)!));
+          AND content IS NOT NULL AND attempts < ? AND created_at >= ? AND updated_at <= ? ORDER BY created_at, part`)
+        .all(MAX_ATTEMPTS, now() - REPLAY_WINDOW_MS, now() - minAgeMs) as Record<string, unknown>[]).map((r) => toRow(r)!));
     },
 
     /** Rows Photon accepted but has not confirmed, recent enough to look up once more. */

@@ -142,6 +142,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 
 ## Channels and interfaces
 - Photon Beta owner iMessage (ADR-0111, `src/photon/`): vault-backed pairing, signed and deduplicated intake, replies through the owner agent, and media through the Beta SDK. Live device verification remains open.
+- iMessage operating environment (ADR-0145, PR #95): capability registry and transport allow-list (`capabilities.ts`; no SMS/MMS, groups, dedicated lines, billing calls), outbound delivery ledger with stable keys and Photon's own states (`outbox.ts`, `delivery.ts`), inbox claim/ack, multi-message aggregation and plain stop words (`aggregate.ts`), plain-text rendering (`render.ts`), byte-typed attachment checks (`attachments.ts`). Mocked tests only; no live phone test yet.
 - CLI, local HTTP API, Telegram bot, WhatsApp (ADR-0013), email (ADR-0010); `npm run agent` runs them all in one process
   (ADR-0012); IMPEX as an MCP server, `npm run mcp` (ADR-0016).
 - Desktop app (`npm run app`: chat window at `GET /` with in-page approvals, ADR-0018); the chat website (`src/http/web/`);

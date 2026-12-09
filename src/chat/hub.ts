@@ -101,6 +101,8 @@ export interface ChatHub<K extends string | number> {
   idle(): Promise<void>;
   /** A task or an approval question is open in this chat: a new message is a correction, answer or side request. */
   busy(chat: K): boolean;
+  /** An approval question is waiting for this chat's answer. */
+  asking(chat: K): boolean;
 }
 
 const APPROVAL_TIMEOUT_MS = 10 * 60_000;
@@ -479,6 +481,9 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     busy(chat) {
       const state = chats.get(chat);
       return Boolean(state && (state.running || state.side.size > 0 || state.waiter));
+    },
+    asking(chat) {
+      return Boolean(chats.get(chat)?.waiter);
     },
     async idle() {
       for (;;) {

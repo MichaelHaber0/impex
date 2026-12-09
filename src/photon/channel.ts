@@ -3,11 +3,16 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { Photon } from "@photon-ai/api";
 import type { App } from "../app.ts";
-import { createChatHub, splitMessage, type Attachments } from "../chat/hub.ts";
+import { createChatHub, type Attachments } from "../chat/hub.ts";
 import type { ImagePart } from "../models/types.ts";
 import type { createPhotonConnector } from "./connector.ts";
 import { readArtifact } from "../tools/builtin/artifacts.ts";
-import { takePhotonWork } from "./receipts.ts";
+import { ackPhotonWork, claimPhotonWork, takeInterruptedPhotonWork } from "./receipts.ts";
+import { assertPhotonSendBody, photonCapabilityBrief, photonRequestAllowed } from "./capabilities.ts";
+import { createPhotonOutbox, type OutboundContent, type SubmitResult } from "./outbox.ts";
+import { createPhotonDelivery } from "./delivery.ts";
+import { createAggregator } from "./aggregate.ts";
+import { inspectAttachment } from "./attachments.ts";
 
 const MAX_FILE = 10 * 1024 * 1024;
 const imageTypes = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
@@ -38,6 +43,8 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
         if (new URL(req.url).origin !== "https://api.photon.codes" || connector.destination(chat)?.apiKey !== apiKey) {
           throw new Error("The Photon destination changed.");
         }
+        // The capability gate (ADR-0145): only the messaging routes IMPEX uses; nothing billable or account-changing.
+        if (!photonRequestAllowed(req.method, req.url)) throw Object.assign(new Error("This Photon request is not allowed."), { refused: true });
         const response = await request(req, { redirect: "error", signal: AbortSignal.any([req.signal, stop.signal]) });
         if (!response.ok || !response.body || !new URL(req.url).pathname.endsWith("/content")) return response;
         let size = 0;
@@ -53,32 +60,56 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
     return { api: client.projects, id: projectId, spaceId, senderId: lineId };
   }
 
-  async function send(chat: string, content: { type: "text"; text: string; format: "plain" } | { type: "attachment" | "voice"; attachmentId: string }) {
+  // One Photon send with the outbound ledger's key; the ledger decides retries and records the state (ADR-0145).
+  async function submit(chat: string, content: OutboundContent, idempotencyKey: string): Promise<SubmitResult> {
     const { api, id, spaceId, senderId } = route(chat);
-    try {
-      const response = await api.sendMessage({ path: { id }, headers: { idempotencyKey: randomUUID() }, body: { spaceId, senderId, content } });
-      if (response.status === "failed") throw new Error("Photon rejected the message.");
-    } catch {
-      app.logger.warn("photon_send_unconfirmed");
-      throw new Error("iMessage delivery could not be confirmed.");
-    }
+    const body = { spaceId, senderId, content };
+    try { assertPhotonSendBody(body); } catch (e) { throw Object.assign(e as Error, { refused: true }); }
+    const response = await api.sendMessage({ path: { id }, headers: { idempotencyKey }, body });
+    const failure = (response as { failure?: { code?: unknown } }).failure;
+    return { status: String(response.status), ...(typeof response.id === "string" ? { id: response.id } : {}),
+      ...(typeof failure?.code === "string" ? { failureCode: failure.code } : {}) };
   }
 
-  async function upload(chat: string, bytes: Buffer, filename: string, contentType: string) {
+  async function uploadBytes(chat: string, bytes: Buffer, filename: string, contentType: string): Promise<string> {
     if (bytes.length > MAX_FILE) throw new Error("The file is too large for iMessage.");
     const { api, id } = route(chat);
     const attachment = await api.uploadAttachment({
       path: { id }, headers: { idempotencyKey: randomUUID() },
       body: new File([new Uint8Array(bytes)], filename, { type: photonMediaType(contentType) }),
     });
+    return attachment.id;
+  }
+
+  const outbox = createPhotonOutbox(receiptFile);
+  const delivery = createPhotonDelivery({
+    outbox,
+    submit,
+    uploadText: (chat, name, text) => uploadBytes(chat, Buffer.from(text, "utf8"), name, "text/plain"),
+    async lookup(chat, messageId) {
+      const { api, id } = route(chat);
+      const message = await api.getMessage({ path: { id, messageId } });
+      if (!message) return { status: "unknown" };
+      const failure = (message as { failure?: { code?: unknown } }).failure;
+      return { status: String(message.status), ...(typeof failure?.code === "string" ? { failureCode: failure.code } : {}) };
+    },
+    warn: (event, data) => app.logger.warn(event, data ?? {}),
+  });
+
+  async function upload(chat: string, bytes: Buffer, filename: string, contentType: string) {
+    const attachmentId = await uploadBytes(chat, bytes, filename, contentType);
     const type = /\.(?:m4a|caf)$/i.test(filename) ? "voice" : "attachment";
-    await send(chat, { type, attachmentId: attachment.id });
+    if (await delivery.sendAttachment(chat, type, attachmentId) === "unknown") app.logger.warn("photon_send_unknown");
   }
 
   const hub = createChatHub(app, {
     name: "photon", signal: stop.signal, maxLength: 3000,
     mapFile: path.join(app.config.dataDir, "photon-chats.json"),
-    sendOne: (chat: string, text) => send(chat, { type: "text", format: "plain", text }),
+    // Kept on disk until answered (B-10): a restart resumes what never started and reports what was running.
+    queueFile: path.join(app.config.dataDir, "photon-queue.json"),
+    taskInstructions: photonCapabilityBrief(),
+    sendOne: async (chat: string, text) => { await delivery.sendText(chat, text); },
+    sendText: async (chat: string, text) => { await delivery.sendText(chat, text); },
     async sendFile(chat, file) {
       const resolved = await fs.realpath(file);
       const relative = path.relative(app.config.dataDir, resolved);
@@ -120,9 +151,7 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
       async send(text, { title }) {
         const chat = connector.currentChat();
         if (!chat) throw new Error("No paired Photon owner.");
-        for (const part of splitMessage(title ? title + "\n\n" + text : text, 3000)) {
-          await send(chat, { type: "text", format: "plain", text: part });
-        }
+        await delivery.sendText(chat, title ? title + "\n\n" + text : text);
       },
       async ask(req) {
         const chat = connector.currentChat();
@@ -130,7 +159,26 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
       },
     });
   };
+  // Messages claimed from the inbox and held by the aggregator; acknowledged once the hub has kept them.
+  const held = new Map<string, number[]>();
+  const aggregator = createAggregator({
+    deliver(chat, text, attachments) {
+      // Runs from a timer too: an error here must never take the process down.
+      try {
+        const ids = held.get(chat) ?? [];
+        held.delete(chat);
+        if (text === "/stop") outbox.cancelQueued(chat); // reply parts not yet handed to Photon are dropped too
+        if (connector.currentChat() === chat && !stop.signal.aborted) {
+          if (text.trim() || attachments) hub.onMessage(chat, text, attachments);
+        } else app.logger.warn("photon_message_dropped_unpaired");
+        ackPhotonWork(receiptFile, ids);
+      } catch { app.logger.warn("photon_handover_failed"); }
+    },
+  });
+  const checked = new Set<string>();
   let draining = false;
+  let ticks = 0;
+  let retrying = false;
   async function drain() {
     if (draining || stop.signal.aborted) return;
     draining = true;
@@ -139,13 +187,22 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
       for (let count = 0; count < 20 && !stop.signal.aborted; count++) {
         const chat = connector.currentChat();
         if (!chat) break;
-        const work = takePhotonWork(receiptFile, chat);
-        if (!work) break;
-        const { api, id } = route(chat);
-        void api.markMessageRead({ path: { id, messageId: work.messageId }, headers: { idempotencyKey: randomUUID() } }).catch(() => {});
+        if (!checked.has(chat)) {
+          // Picked up by a run that stopped before handing them over: told once, never run (they may have started).
+          checked.add(chat);
+          const lost = takeInterruptedPhotonWork(receiptFile, chat);
+          if (lost.length) {
+            void hub.send(chat, `I restarted while picking up ${lost.length === 1 ? "a message" : lost.length + " messages"} from you, so I did not act on ${lost.length === 1 ? "it" : "them"}. Send ${lost.length === 1 ? "it" : "them"} again if you still want ${lost.length === 1 ? "it" : "them"}.`).catch(() => {});
+          }
+        }
+        const claimed = claimPhotonWork(receiptFile, chat);
+        if (!claimed) break;
+        const { id: rowId, work } = claimed;
+        let text = "";
+        let attachments: Attachments | undefined;
         try {
-          let text = "";
-          let attachments: Attachments | undefined;
+          const { api, id } = route(chat);
+          void api.markMessageRead({ path: { id, messageId: work.messageId }, headers: { idempotencyKey: randomUUID() } }).catch(() => {});
           if (work.content.type === "text") text = work.content.text;
           else {
             const attachmentId = work.content.attachmentId;
@@ -159,25 +216,50 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
               // Transcription is quoted as data so a misheard slash command cannot run directly.
               text = "I sent this voice note. Its transcription is: " + transcript;
             } else {
+              // Untrusted: typed by its bytes, programs and unsafe archives refused, never run (ADR-0145).
+              const inspected = inspectAttachment(bytes, info.filename ?? "attachment", info.contentType);
+              if (!inspected.ok) {
+                await hub.send(chat, inspected.reason ?? "I could not use that file.").catch(() => {});
+                ackPhotonWork(receiptFile, [rowId]);
+                continue;
+              }
               const inbox = path.join(app.config.dataDir, "photon-files");
               await fs.mkdir(inbox, { recursive: true });
-              const name = path.basename(info.filename ?? "attachment").replace(/[^\w.-]/g, "_");
-              const saved = path.join(inbox, randomUUID() + "-" + name);
+              const saved = path.join(inbox, randomUUID() + "-" + inspected.name);
               await fs.writeFile(saved, bytes, { mode: 0o600 });
-              const images: ImagePart[] = imageTypes.has(info.contentType) && bytes.length <= 5 * 1024 * 1024
-                ? [{ mediaType: info.contentType as ImagePart["mediaType"], data: bytes.toString("base64") }] : [];
+              const images: ImagePart[] = imageTypes.has(inspected.mediaType) && bytes.length <= 5 * 1024 * 1024
+                ? [{ mediaType: inspected.mediaType as ImagePart["mediaType"], data: bytes.toString("base64") }] : [];
               attachments = { files: [saved], images };
             }
           }
-          if (connector.currentChat() === chat && !stop.signal.aborted) hub.onMessage(chat, text, attachments);
         } catch {
           await hub.send(chat, "I could not process that attachment. You can send it again or describe it in text.").catch(() => {});
+          ackPhotonWork(receiptFile, [rowId]);
+          continue;
         }
+        held.set(chat, [...(held.get(chat) ?? []), rowId]);
+        aggregator.push(chat, text, attachments, hub.asking(chat) ? "asking" : hub.busy(chat) ? "busy" : "idle");
       }
     } catch { app.logger.warn("photon_inbox_unavailable"); }
     finally { draining = false; }
+    // Every 30 s, apart from intake so slow sends never hold up new messages: resend replies whose outcome was
+    // unknown (same key) and ask Photon about accepted ones.
+    if (++ticks % 15 === 0 && !retrying) {
+      retrying = true;
+      void (async () => {
+        try { await delivery.retryPending(60_000); await delivery.confirmRecent(); }
+        catch { app.logger.warn("photon_retry_unavailable"); }
+        finally { retrying = false; }
+      })();
+    }
   }
   const timer = setInterval(() => void drain(), 2000);
   timer.unref();
-  return { kick: drain, idle: () => hub.idle(), close() { clearInterval(timer); stop.abort(); leave?.(); } };
+  return {
+    kick: drain,
+    /** Hands over anything the aggregator still holds, then waits for the hub (tests, shutdown). */
+    async idle() { aggregator.flushAll(); await hub.idle(); },
+    outbox,
+    close() { clearInterval(timer); aggregator.flushAll(); stop.abort(); leave?.(); },
+  };
 }

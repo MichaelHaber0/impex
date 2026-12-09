@@ -18,10 +18,10 @@ export interface PhotonDeliveryDeps {
 
 export function createPhotonDelivery(deps: PhotonDeliveryDeps) {
   const { outbox } = deps;
-  async function one(chat: string, origin: string, part: number, content: OutboundContent): Promise<DeliveryState> {
-    const row = outbox.enqueue(chat, origin, part, content);
-    const state = await outbox.deliver(row.key, (c, key) => deps.submit(chat, c, key));
-    if (state === "unknown") deps.warn("photon_send_unknown", { part });
+  async function deliver(chat: string, key: string): Promise<DeliveryState> {
+    // A part cancelled by /stop while earlier parts were sending is settled as "cancelled" and not sent.
+    const state = await outbox.deliver(key, (c, k) => deps.submit(chat, c, k));
+    if (state === "unknown") deps.warn("photon_send_unknown");
     if (state === "failed") throw new Error("iMessage did not accept the message.");
     return state;
   }
@@ -32,26 +32,34 @@ export function createPhotonDelivery(deps: PhotonDeliveryDeps) {
      * never sent twice; a reply the hub sends again is a new reply. Throws only when Photon refused a part.
      */
     async sendText(chat: string, text: string, origin = "reply:" + randomUUID()): Promise<DeliveryState[]> {
-      const rendered = renderReply(text);
-      const states: DeliveryState[] = [];
-      for (const [i, message] of rendered.messages.entries()) {
-        states.push(await one(chat, origin, i, { type: "text", format: "plain", text: message }));
-      }
+      let rendered = renderReply(text);
+      const contents: OutboundContent[] = [];
       if (rendered.file) {
-        const attachmentId = await deps.uploadText(chat, rendered.file.name, rendered.file.text);
-        states.push(await one(chat, origin, rendered.messages.length, { type: "attachment", attachmentId }));
+        // Upload first: the opening says the full reply is attached, so it is only sent once the file exists.
+        try {
+          const attachmentId = await deps.uploadText(chat, rendered.file.name, rendered.file.text);
+          contents.push(...rendered.messages.map((m) => ({ type: "text", format: "plain", text: m }) as const), { type: "attachment", attachmentId });
+        } catch {
+          deps.warn("photon_upload_failed");
+          rendered = renderReply(text, { maxMessages: Number.MAX_SAFE_INTEGER });
+        }
       }
+      if (!contents.length) contents.push(...rendered.messages.map((m) => ({ type: "text", format: "plain", text: m }) as const));
+      // Every part is written before the first is sent, so /stop (cancelQueued) reaches the parts not yet sent.
+      const keys = contents.map((content, i) => outbox.enqueue(chat, origin, i, content).key);
+      const states: DeliveryState[] = [];
+      for (const key of keys) states.push(await deliver(chat, key));
       return states;
     },
 
     /** An already-uploaded attachment or voice note, tracked like text. */
     async sendAttachment(chat: string, type: "attachment" | "voice", attachmentId: string, origin = "file:" + randomUUID()): Promise<DeliveryState> {
-      return one(chat, origin, 0, { type, attachmentId });
+      return deliver(chat, outbox.enqueue(chat, origin, 0, { type, attachmentId }).key);
     },
 
     /** Resends parts left queued, interrupted or unknown, with their stored keys. Returns how many were tried. */
-    async retryPending(): Promise<number> {
-      const rows = outbox.retryable();
+    async retryPending(minAgeMs = 0): Promise<number> {
+      const rows = outbox.retryable(minAgeMs);
       for (const row of rows) {
         try { await outbox.deliver(row.key, (c, key) => deps.submit(row.chat, c, key)); }
         catch { deps.warn("photon_retry_failed"); }

@@ -140,3 +140,26 @@ test("attachments are typed by their bytes, programs are refused, archives are c
   assert.match(inspectAttachment(zip([["big.bin", deflateRawSync(Buffer.alloc(1000))]], { fakeSize: 500 * 1024 * 1024 }), "b.zip").reason!, /zip bomb/);
   assert.match(listZip(Buffer.from("PK\x03\x04garbage")).bad!, /damaged/);
 });
+
+test("rendering keeps code, URLs, addresses and comparisons exactly (independent review, PR 95)", () => {
+  assert.equal(toPlainText("See <https://example.com/docs>"), "See https://example.com/docs");
+  assert.equal(toPlainText("Write to <owner@example.com>"), "Write to owner@example.com");
+  assert.equal(toPlainText("if a < b and c > d then"), "if a < b and c > d then");
+  assert.equal(toPlainText("Use Vec<String> here"), "Use Vec<String> here");
+  assert.equal(toPlainText("call `__init__` first"), "call __init__ first");
+  assert.equal(toPlainText("open https://ex.com/__x__/y now"), "open https://ex.com/__x__/y now");
+  assert.equal(toPlainText("[docs](https://ex.com/**a**)"), "docs: https://ex.com/**a**");
+  assert.equal(toPlainText(">5 GB free disk needed"), ">5 GB free disk needed");
+  assert.equal(toPlainText("AT&amp;lt;T"), "AT&lt;T");
+  assert.equal(toPlainText("a **bold** and __under__ word, snake__case__x"), "a bold and under word, snake__case__x");
+});
+
+test("while IMPEX waits for an answer, 'cancel it' is the answer, not a stop; plain 'stop' still stops", () => {
+  const clock = fakeClock();
+  const got: string[] = [];
+  const agg = createAggregator({ deliver: (_c, t) => got.push(t), ...clock });
+  agg.push("c", "cancel it", undefined, "asking");
+  agg.push("c", "stop", undefined, "asking");
+  agg.push("c", "cancel that", undefined, "busy");
+  assert.deepEqual(got, ["cancel it", "/stop", "/stop"]);
+});

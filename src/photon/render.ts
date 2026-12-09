@@ -4,15 +4,24 @@
 
 /** Markdown and simple HTML to plain iMessage text. Code keeps its content; links keep their address. */
 export function toPlainText(input: string): string {
-  const fences: string[] = [];
+  // Code, URLs and addresses are set aside first so no rule below can change them (a URL's "__x__" stays as it is).
+  const kept: string[] = [];
+  const keep = (value: string) => { kept.push(value); return `\u0000${kept.length - 1}\u0000`; };
+  const TAGS = "a|b|i|u|s|em|strong|p|div|span|li|ul|ol|h[1-6]|code|pre|small|sup|sub|table|thead|tbody|tr|td|th|blockquote|br|hr|img|font|center|mark|del|ins";
   let text = input.replace(/\r\n?/g, "\n")
-    // Fenced code: kept verbatim (protected from the rules below).
-    .replace(/```[^\n]*\n([\s\S]*?)```/g, (_m, code: string) => { fences.push(code.replace(/\n$/, "")); return `\u0000${fences.length - 1}\u0000`; })
+    .replace(/```[^\n]*\n([\s\S]*?)```/g, (_m, code: string) => keep(code.replace(/\n$/, "")))
+    .replace(/`([^`\n]+)`/g, (_m, code: string) => keep(code))
+    .replace(/<(https?:\/\/[^\s<>]+)>/gi, (_m, url: string) => keep(url))
+    .replace(/<([^\s<>@]+@[^\s<>@]+\.[a-z]{2,})>/gi, (_m, mail: string) => keep(mail))
     .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/(?:p|div|li|h[1-6])>/gi, "\n")
-    .replace(/<a\s[^>]*href="([^"]+)"[^>]*>(.*?)<\/a>/gi, (_m, href: string, label: string) => label && label !== href ? `${label}: ${href}` : href)
-    .replace(/<[^>\n]+>/g, "")
-    .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&#39;/g, "'");
+    .replace(/<\/(?:p|div|li|h[1-6]|tr|blockquote)>/gi, "\n")
+    .replace(/<a\s[^>]*href="([^"]+)"[^>]*>(.*?)<\/a>/gi, (_m, href: string, label: string) => label && label !== href ? `${label}: ${keep(href)}` : keep(href))
+    .replace(new RegExp(`</?(?:${TAGS})(?:\\s[^<>]*)?/?>`, "gi"), "")
+    .replace(/!\[([^\]]*)\]\(([^)\s]+)[^)]*\)/g, (_m, alt: string, url: string) => alt ? `${alt}: ${keep(url)}` : keep(url))
+    .replace(/\[([^\]]+)\]\(([^)\s]+)[^)]*\)/g, (_m, label: string, url: string) => label === url ? keep(url) : `${label}: ${keep(url)}`)
+    .replace(/\bhttps?:\/\/[^\s<>\u0000]+[^\s<>\u0000.,;:!?)]/gi, (url) => keep(url))
+    .replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&#39;/g, "'")
+    .replace(/&amp;/g, "&"); // last, so "&amp;lt;" stays "&lt;"
 
   const lines: string[] = [];
   for (const raw of text.split("\n")) {
@@ -26,20 +35,16 @@ export function toPlainText(input: string): string {
       .replace(/^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$/, "$1")
       .replace(/^(\s*)[-*+]\s+\[( |x|X)\]\s+/, (_m, sp: string, done: string) => `${sp}${done.trim() ? "☑" : "☐"} `)
       .replace(/^(\s*)[-*+]\s+/, "$1• ")
-      .replace(/^\s{0,3}>\s?/, "")
-      .replace(/!\[([^\]]*)\]\(([^)\s]+)[^)]*\)/g, (_m, alt: string, url: string) => alt ? `${alt}: ${url}` : url)
-      .replace(/\[([^\]]+)\]\(([^)\s]+)[^)]*\)/g, (_m, label: string, url: string) => label === url ? url : `${label}: ${url}`)
-      .replace(/(\*\*|__)(?=\S)(.+?)(?<=\S)\1/g, "$2")
+      .replace(/^\s{0,3}>(?:\s|$)/, "") // "> quote", not ">5 GB"
+      .replace(/(^|[^\w*])(\*\*|__)(?=\S)(.+?)(?<=\S)\2(?![\w*])/g, "$1$3")
       .replace(/(^|[\s(])([*_])(?=\S)(.+?)(?<=\S)\2(?=[\s).,!?:;]|$)/g, "$1$3")
-      .replace(/~~(.+?)~~/g, "$1")
-      .replace(/`([^`\n]+)`/g, "$1");
+      .replace(/~~(.+?)~~/g, "$1");
     lines.push(line.replace(/[ \t]+$/, ""));
   }
-  text = lines.join("\n")
-    .replace(/\u0000(\d+)\u0000/g, (_m, i: string) => fences[Number(i)] ?? "")
+  return lines.join("\n")
+    .replace(/\u0000(\d+)\u0000/g, (_m, i: string) => kept[Number(i)] ?? "")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
-  return text;
 }
 
 export interface RenderedReply {
