@@ -15,6 +15,7 @@ import { createPhotonOutbox, type OutboundContent, type SubmitResult } from "./o
 import { createPhotonDelivery } from "./delivery.ts";
 import { createAggregator, replyContextLine } from "./aggregate.ts";
 import { inspectAttachment } from "./attachments.ts";
+import { BACKGROUND_HELP, parseBackgroundCommand } from "./background.ts";
 import { createPhotonSignals } from "./signals.ts";
 import { toPlainText } from "./render.ts";
 
@@ -270,6 +271,22 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
           // The owner read one of IMPEX's messages (read receipts on): recorded, nothing to answer.
           if (work.parentMessageId) outbox.markRead(work.parentMessageId);
           ackPhotonWork(receiptFile, [rowId]);
+          continue;
+        }
+        // "/background silver": the owner's own exact command, handled here without a model call (ADR-0145 addendum).
+        const backgroundAsk = work.content.type === "text" ? parseBackgroundCommand(work.content.text) : undefined;
+        if (backgroundAsk) {
+          ackPhotonWork(receiptFile, [rowId]);
+          try {
+            const { signals, spaceId, senderId } = route(chat);
+            if (backgroundAsk === "help") await hub.send(chat, BACKGROUND_HELP);
+            else {
+              const ok = await signals.background(spaceId, senderId, backgroundAsk);
+              await hub.send(chat, ok
+                ? (backgroundAsk.type === "none" ? "Background cleared." : "Background set. It can take up to 30 seconds to show; reopen Messages if it does not.")
+                : "Photon did not accept the background change, so nothing changed.");
+            }
+          } catch { /* the chat is disconnected: nothing to answer */ }
           continue;
         }
         newest.set(chat, work.messageId);
