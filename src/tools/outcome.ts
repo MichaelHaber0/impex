@@ -12,11 +12,14 @@ import type { Risk } from "./registry.ts";
 export type ErrorClass = "transient" | "ambiguous" | "auth" | "invalid" | "permanent";
 
 /**
- * Thrown by a tool that refuses its input before it acts on anything (a file name it cannot make, a missing field):
- * the call is classed "invalid" and recorded as rejected, so a corrected call by another path or tool settles it (E-96).
- * Only for checks made before any effect; an error from a service or after a write is an ordinary Error.
+ * A tool's own refusal before it did anything (an account or target that does not exist, a file name it cannot make, a
+ * missing field; checked locally): classed "invalid" whatever the words, so an action refused this way is certainly not
+ * done (E-254), and recorded as `rejected`, so a corrected call by another path or tool settles it (E-96). Only for
+ * checks made before any effect; an error from a service or after a write is an ordinary Error.
  */
-export class InputRejected extends Error {}
+export class NotAttempted extends Error {
+  override name = "NotAttempted";
+}
 
 // A status code counts only where the text says it is one ("HTTP 503", "status: 401", "code 429"): a bare number can
 // be an order number or a flight (review 2026-12-02: "Order #503 timed out" was read as a 503).

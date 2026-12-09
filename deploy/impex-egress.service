@@ -4,7 +4,7 @@ Requires=impex-egress.socket
 After=impex-egress.socket network-online.target
 [Service]
 User=impex-egress-proxy
-Environment=IMPEX_EGRESS_ALLOW=api.cerebras.ai,api.groq.com,api.mistral.ai,generativelanguage.googleapis.com,integrate.api.nvidia.com,openrouter.ai,oai.endpoints.kepler.ai.cloud.ovh.net,api.llm7.io,text.pollinations.ai,api.telegram.org,accounts.google.com,oauth2.googleapis.com,gmail.googleapis.com,www.googleapis.com,ntfy.sh,mcp.brevo.com,api.githubcopilot.com,mcp.higgsfield.ai,api.kilo.ai,web.push.apple.com,fcm.googleapis.com,updates.push.services.mozilla.com
+Environment=IMPEX_EGRESS_ALLOW=api.cerebras.ai,api.groq.com,api.mistral.ai,generativelanguage.googleapis.com,integrate.api.nvidia.com,openrouter.ai,oai.endpoints.kepler.ai.cloud.ovh.net,api.llm7.io,text.pollinations.ai,api.telegram.org,accounts.google.com,oauth2.googleapis.com,gmail.googleapis.com,www.googleapis.com,ntfy.sh,mcp.brevo.com,api.githubcopilot.com,mcp.higgsfield.ai,api.kilo.ai,api.cloudflare.com,api.z.ai,web.push.apple.com,fcm.googleapis.com,updates.push.services.mozilla.com
 # Public web reads (owner's choice 2026-12-02): any public host on 443, never a private address; the paid APIs below are
 # refused by name whatever else allows them, so the $0 rule also holds at the network.
 Environment=IMPEX_EGRESS_PUBLIC=1

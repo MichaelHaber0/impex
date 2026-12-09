@@ -3,7 +3,7 @@ import { renameRetry } from "../../shared/fs-retry.ts";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { InputRejected } from "../outcome.ts";
+import { NotAttempted } from "../outcome.ts";
 import type { Tool } from "../registry.ts";
 
 const MAX_BYTES = 512 * 1024;
@@ -100,18 +100,18 @@ export function createArtifactTool(dataDir: string): Tool<z.infer<typeof input>>
     input,
     async run(args, { signal }) {
       signal.throwIfAborted();
-      if (!args.name.toLowerCase().endsWith("." + args.format)) throw new InputRejected("The filename extension must match the format.");
+      if (!args.name.toLowerCase().endsWith("." + args.format)) throw new NotAttempted("The filename extension must match the format.");
       let content: string;
       if (args.format === "csv") {
         const rows = args.rows;
         if (args.content !== undefined || !rows || rows.some((row) => row.length !== rows[0]!.length)) {
-          throw new InputRejected("CSV needs rows with a consistent column count and no separate content.");
+          throw new NotAttempted("CSV needs rows with a consistent column count and no separate content.");
         }
         content = rows.map((row) => row.map(csvCell).join(",")).join("\r\n") + "\r\n";
       } else {
-        if (args.rows || !args.content?.trim()) throw new InputRejected("Provide nonempty file content.");
+        if (args.rows || !args.content?.trim()) throw new NotAttempted("Provide nonempty file content.");
         content = args.content;
-        if (args.format === "json") try { JSON.parse(content); } catch (e) { throw new InputRejected(`The content is not valid JSON: ${e instanceof Error ? e.message : String(e)}`); }
+        if (args.format === "json") try { JSON.parse(content); } catch (e) { throw new NotAttempted(`The content is not valid JSON: ${e instanceof Error ? e.message : String(e)}`); }
       }
       if (Buffer.byteLength(content) > MAX_BYTES) throw new Error("The artifact exceeds 512 KiB.");
       const dir = directory(dataDir);

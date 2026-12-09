@@ -4,12 +4,13 @@
 // of the answer and keeps the task from being recorded as done. Code that changed is done only after a passing
 // check. Deterministic: no model call, nothing the model wrote is trusted.
 import type { StepRecord } from "./agent.ts";
-import { CHANGES_CODE, deepCodeGate, isCheckStep, type GateResult } from "./code-modes.ts";
+import { CHANGES_CODE, deepCodeGate, isCheckStep, NARROWED, type GateResult } from "./code-modes.ts";
 import type { ErrorClass } from "../tools/outcome.ts";
 
 export interface Unsettled {
   tool: string;
-  state: "failed" | "refused" | "declined" | "unknown";
+  /** replaced: it failed, and the plan was then changed to do that step another way (ADR-0125); said, not held against "done". */
+  state: "failed" | "refused" | "declined" | "unknown" | "replaced";
   detail: string;
 }
 
@@ -71,7 +72,7 @@ const isCheckRun = (s: StepRecord, i: number, steps: readonly StepRecord[]) =>
  * email_draft without `to` by the draft with `to`, a file name without an extension by the file under a proper one
  * (E-96). A read never settles an action; a refusal by the governor or Michael is never `rejected`.
  */
-export function unsettledActions(steps: readonly StepRecord[]): Unsettled[] {
+export function unsettledActions(steps: readonly StepRecord[], replanned: (index: number) => boolean = () => false): Unsettled[] {
   const out = new Map<string, Unsettled>();
   steps.forEach((s, i) => {
     if (s.ok || !s.risk || s.risk === "read_only" || isCheckRun(s, i, steps)) return;
@@ -85,7 +86,9 @@ export function unsettledActions(steps: readonly StepRecord[]): Unsettled[] {
       if (later.some((x) => sameKind(x) && target(x) === target(s))) return;
       if (s.rejected && !s.denied && later.some((x) => sameKind(x) && identityMatches(s, x))) return;
     }
-    const state: Unsettled["state"] = unknown ? "unknown" : s.approved === false ? "declined" : s.denied ? "refused" : "failed";
+    // Only a clear failure can be replanned around: never an unknown outcome (it may have happened) and never a refusal
+    // or a decline (a replan must not route around a permission).
+    const state: Unsettled["state"] = unknown ? "unknown" : s.approved === false ? "declined" : s.denied ? "refused" : replanned(i) ? "replaced" : "failed";
     out.set(sig, { tool: s.tool, state, detail: unknown && prior?.state === "unknown" ? prior.detail : reason(s) });
   });
   return [...out.values()];
@@ -237,14 +240,16 @@ function contradictedClaim(steps: readonly StepRecord[], answer: string | undefi
 }
 
 /** The runtime's account of the task's steps; with the answer, also whether it claims checks passed against the record. */
-export function taskEvidence(steps: readonly StepRecord[], answer?: string): Evidence {
-  const unsettled = unsettledActions(steps);
+export function taskEvidence(steps: readonly StepRecord[], answer?: string, replanned?: (index: number) => boolean): Evidence {
+  const unsettled = unsettledActions(steps, replanned);
   const gate = codeGate(steps);
-  const why = /never ran or loaded/.test(gate.why ?? "") ? gate.why!.split(HOLLOW_ADVICE)[0]!
+  // NARROWED first: the reason names the runs, and a filter may itself contain "failed" (review of PR 93).
+  const why = gate.why?.startsWith(NARROWED) ? "only some of the tests ran after the last code change, never the whole check"
+    : /never ran or loaded/.test(gate.why ?? "") ? gate.why!.split(HOLLOW_ADVICE)[0]!
     : /failed/.test(gate.why ?? "") ? "the last test or typecheck run after the last code change failed" : "no test or typecheck ran after the last code change";
   const falseClaim = contradictedClaim(steps, answer);
   // What Michael declined is said in the note but is his decision, not work left undone.
-  const open = unsettled.filter((u) => u.state !== "declined");
+  const open = unsettled.filter((u) => u.state !== "declined" && u.state !== "replaced");
   return { ok: open.length === 0 && gate.ok && !falseClaim, unsettled, ...(gate.ok ? {} : { unverifiedCode: why }), ...(falseClaim ? { falseClaim } : {}) };
 }
 
@@ -252,11 +257,14 @@ const line = (u: Unsettled) =>
   u.state === "unknown" ? `- ${u.tool}: outcome unknown (${u.detail}). It may or may not have happened; check before doing it again.`
   : u.state === "refused" ? `- ${u.tool} was not run: ${u.detail}`
   : u.state === "declined" ? `- ${u.tool} was not run: Michael declined it.`
+  : u.state === "replaced" ? `- ${u.tool} failed (${u.detail}); the plan was changed to do that step another way.`
   : `- ${u.tool} failed: ${u.detail}`;
 
 /** The runtime's own account, added to the answer when the steps contradict a clean "done". Empty when they do not. */
 export function evidenceNote(e: Evidence): string {
   if (!e.unsettled.length && !e.unverifiedCode && !e.falseClaim) return "";
   const lines = [...(e.falseClaim ? [`- ${e.falseClaim}`] : []), ...e.unsettled.map(line), ...(e.unverifiedCode && !(e.falseClaim && e.falseClaim.endsWith(`${e.unverifiedCode}.`)) ? [`- Not verified: ${e.unverifiedCode}.`] : [])];
-  return `\n\n${e.ok ? "Not done, as Michael decided" : "Not done, from IMPEX's own record of this task"}:\n${lines.join("\n")}`;
+  const head = !e.ok ? "Not done, from IMPEX's own record of this task"
+    : e.unsettled.every((u) => u.state === "replaced") ? "Changed along the way, from IMPEX's own record of this task" : "Not done, as Michael decided";
+  return `\n\n${head}:\n${lines.join("\n")}`;
 }

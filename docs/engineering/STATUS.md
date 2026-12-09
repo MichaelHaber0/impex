@@ -26,19 +26,21 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
   many tests: use 24.
 - CI: `.github/workflows/check.yml` runs `npm run check` on every PR and push to `main` (ubuntu, Node 24). No Windows job.
 
-## What runs where (per project notes of 2026-12-06; confirm before relying on it)
-- Server (Oracle, 1 GB RAM, fence on, egress allowlist plus public web) and PC: `main` e8de710 (PRs through #79) deployed on the
-  owner's word ("Merge and deploy everything"): server 2026-12-06 about 01:14Z with a backup
-  (`~/impex-backups/pre-maine8de710-20261206T011433Z/`, rollback script inside), PC about 01:27Z. No `IMPEX_SALES*` line is on on either
-  machine. Start-up, health, config warnings, `ask_chatgpt` absent and a plain question pass on both. Mail tasks still FAIL on both under
-  S-02 strict private routing after PR #79 (E-109): on the server only the tiny local model was tried (timed out twice; OVH never
-  tried), on the PC only Ollama qwen3.5:4b, which refuses the request as too long. Earlier builds: 7bd11ab (2026-12-06 00:05Z, backup
-  `pre-main7bd11ab-20261206T000353Z`), e1852cc (2026-12-05 22:50Z). No browser tool on the server (no Chrome). Business OS in dry run:
-  nothing sent, not live. Public AI is off.
+## What runs where (per project notes of 2026-12-09; confirm before relying on it)
+- PC: `main` 6969f43 (PRs through #92, incl. #80, #81, #86-#91) deployed 2026-12-09 about 12:05Z on the owner's word ("Merge all six
+  and deploy"): fast-forward from e8de710; start-up, health, a plain question pass, `ask_chatgpt` absent. `self_check` fails 7 of
+  1,973 tests there (E-132; none is the E-111 kind). Private routing is **off** on the PC (the owner's setting), so a mail question was
+  answered by a Gemini free model; the local-model path of PR #91 is not live-tested yet.
+- Server (Oracle, 1 GB RAM, fence on, egress allowlist plus public web): `impex.service` no longer runs `~/impex`. A systemd drop-in
+  (`impex.service.d/98-photon-release.conf`) runs a separate release folder (Photon release, PR #85 work), so copying `main` into
+  `~/impex` changes nothing that runs. Server releases are staged by the Photon release thread; 6969f43 was not deployed there by the
+  S-01 thread. Last `~/impex` deploy: e8de710 (2026-12-06 01:14Z, backup `pre-maine8de710-20261206T011433Z`). No browser tool on the
+  server (no Chrome). Business OS in dry run: nothing sent, not live. Public AI is off. No `IMPEX_SALES*` line was on as of 2026-12-06.
 - `IMPEX_SELF_IMPROVE` is on on both machines (code default off). On the PC IMPEX edits its own live checkout (nightly self-improvement
   job at 02:00, or when asked in chat); an open change set (`data/self-backups/current`) leaves uncommitted edits that stop a
   fast-forward deploy. Deploy then: save `git diff` to `~/impex-backups/`, undo the set the way `self_undo` does, then update. On
-  2026-12-06 such a set (failing its own checks: E-110, E-111) was saved to `impex-backups/pc-self-edits-20261206T002901Z/`.
+  2026-12-06 such a set (failing its own checks: E-110, E-111) was saved to `impex-backups/pc-self-edits-20261206T002901Z/`; on
+  2026-12-09 IMPEX's Dec 6 edits to `src/http/server.ts` and `src/http/web/app.js` to `impex-backups/pc-self-edits-20261209T120100Z/`.
 - Saunders dry-run readout on the server's data, 2026-12-05 (`docs/evals/saunders-readout-2026-12-05.md`): if activated today it would email
   nobody; past customers wait for the owner's marketing-use confirmation, most sign-ups have no email address, template 4 is not approved.
 - Merged after that deploy, not deployed: PR #72 (S-02, ADR-0109: mail, contact, calendar, Drive and Business OS data go only to

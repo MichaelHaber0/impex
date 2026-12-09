@@ -43,7 +43,7 @@ test("no notices on a clean reply", async () => {
   const { app } = testApp({ gemini: [{ reply: "ok" }] });
   const r = await app.orchestrator.handle(app.orchestrator.createSession(), "hi");
   assert.deepEqual(r.notices, []);
-  assert.equal(r.model, "gemini-2.5-flash");
+  assert.equal(r.model, "gemini-flash-latest");
   assert.equal(r.costUsd, 0);
 });
 

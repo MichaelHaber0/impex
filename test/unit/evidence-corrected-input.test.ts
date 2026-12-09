@@ -16,7 +16,7 @@ import { createRouter } from "../../src/models/router.ts";
 import { createUsageTracker } from "../../src/models/usage.ts";
 import { createLogger } from "../../src/shared/logger.ts";
 import { createArtifactTool } from "../../src/tools/builtin/artifacts.ts";
-import { InputRejected } from "../../src/tools/outcome.ts";
+import { NotAttempted } from "../../src/tools/outcome.ts";
 import { createToolRegistry, type Tool, type ToolContext } from "../../src/tools/registry.ts";
 import { NodePermissionBackend } from "../../src/workspace/sandbox.ts";
 import { WorkspaceStore } from "../../src/workspace/store.ts";
@@ -78,12 +78,12 @@ test("E-96: what a refused call did not do is still reported", () => {
   assert.equal(unsettledActions([badMove, step({ tool: "calendar_move", risk: "consequential", input: { id: "ev-1", when: "2026-12-10T10:00" } })]).length, 0);
 });
 
-test("E-96: a schema failure and a tool's InputRejected are classed invalid and marked rejected; other errors are not", async () => {
+test("E-96: a schema failure and a tool's NotAttempted are classed invalid and marked rejected; other errors are not", async () => {
   const tool: Tool<{ path: string; mode?: string | undefined }> = {
     name: "maker", description: "x", risk: "reversible", input: z.object({ path: z.string(), mode: z.string().optional() }).strict(),
     run: async ({ path: p, mode }) => {
       if (mode === "boom") throw new Error("disk full");
-      if (!p.includes(".")) throw new InputRejected("Give the file an extension.");
+      if (!p.includes(".")) throw new NotAttempted("Give the file an extension.");
       return `made ${p}`;
     },
   };
