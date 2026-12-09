@@ -53,3 +53,44 @@ export function takePhotonWork(file: string, chat: string): PhotonWork | undefin
     if (row) return JSON.parse(String(row.payload)) as PhotonWork;
   } finally { db.close(); }
 }
+
+// Claim, hand over, acknowledge (ADR-0145). A claimed row stays until the ChatHub has kept the message in its own queue
+// file; only then is it deleted. A row still claimed at the next start was picked up but may or may not have reached
+// the hub, so it is never run again: it is returned once by takeInterruptedPhotonWork so the owner can be told.
+function withInbox<T>(file: string, fn: (db: DatabaseSync) => T): T | undefined {
+  const db = new DatabaseSync(file);
+  try {
+    db.exec("PRAGMA busy_timeout = 1000");
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'photon_inbox'").get()) return;
+    const columns = db.prepare("PRAGMA table_info(photon_inbox)").all() as { name: string }[];
+    if (!columns.some((c) => c.name === "claimed_at")) db.exec("ALTER TABLE photon_inbox ADD COLUMN claimed_at INTEGER");
+    return fn(db);
+  } finally { db.close(); }
+}
+
+/** The oldest unclaimed message of a chat, marked claimed (not deleted). */
+export function claimPhotonWork(file: string, chat: string, now = Date.now()): { id: number; work: PhotonWork } | undefined {
+  return withInbox(file, (db) => {
+    const row = db.prepare(
+      "UPDATE photon_inbox SET claimed_at = ? WHERE id = (SELECT id FROM photon_inbox WHERE chat = ? AND claimed_at IS NULL ORDER BY id LIMIT 1) RETURNING id, payload",
+    ).get(now, chat) as { id: number; payload: string } | undefined;
+    return row ? { id: Number(row.id), work: JSON.parse(String(row.payload)) as PhotonWork } : undefined;
+  });
+}
+
+/** The hub has kept these messages: delete them from the inbox. */
+export function ackPhotonWork(file: string, ids: readonly number[]): void {
+  if (!ids.length) return;
+  withInbox(file, (db) => {
+    const remove = db.prepare("DELETE FROM photon_inbox WHERE id = ?");
+    db.exec("BEGIN IMMEDIATE");
+    for (const id of ids) remove.run(id);
+    db.exec("COMMIT");
+  });
+}
+
+/** Messages claimed by a run that ended before handing them over. Deleted as they are returned: reported once, never run. */
+export function takeInterruptedPhotonWork(file: string, chat: string): PhotonWork[] {
+  return withInbox(file, (db) => (db.prepare("DELETE FROM photon_inbox WHERE chat = ? AND claimed_at IS NOT NULL RETURNING payload")
+    .all(chat) as { payload: string }[]).map((r) => JSON.parse(String(r.payload)) as PhotonWork)) ?? [];
+}
