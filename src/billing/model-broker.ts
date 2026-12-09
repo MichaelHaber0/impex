@@ -38,7 +38,8 @@ export const completionRequest = z.object({
   system: text(12_000),
   messages: z.array(message).min(1).max(48),
   maxTokens: z.number().int().min(1).max(MAX_OUTPUT),
-  tools: z.array(z.object({ name: text(100), description: text(2000), inputSchema: z.record(z.string(), z.unknown()) }).strict()).max(16).optional(),
+  // The public chat with every ability on (mail, feedback) sends about two dozen tools; free providers take 128.
+  tools: z.array(z.object({ name: text(100), description: text(2000), inputSchema: z.record(z.string(), z.unknown()) }).strict()).max(48).optional(),
 }).strict();
 export type CompletionRequest = z.infer<typeof completionRequest>;
 
