@@ -17,6 +17,17 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-09: Photon Beta iMessage deployed; public iMessage line answers with free models (Claude Code, branch claude/project-thread-2k3iid, PR #99)
+- Changed: server release fd438fc (main + PR 85 + `photonMediaType` + dashboard chat-list fixes) switched in through the systemd drop-in;
+  owner site on its own hostname; the ADR-0112 public pilot opened (25 seats) and given a model broker (`broker-relay.ts` takes the socket).
+- Root cause of "texting works, no AI reply": the pilot had no reviewed provider file or broker; later its only provider (Groq) tripped
+  the per-provider breaker because gpt-oss-20b returned 429 on the shared key. Fixed by disabling that model and adding Gemini and OpenRouter.
+- Verified on the server: owner HTTPS 200, API 401 without token, Photon paired; apex serves no owner path (404), unsigned webhook 400;
+  each public model answered through the broker; a throwaway public account got 3 model replies (Gemini, 1 to 5 s). `npm run check` here:
+  1,983 tests, 1,973 pass, 9 skipped, 1 environmental fail (E-215); evals pass.
+- Not verified: a real phone round trip on either line at the time of writing (owner asked to test).
+- Open: E-213, E-214; merge PR 99 so `main` matches the server.
+
 ## 2026-12-08: E-122/E-123/E-124: checks must exercise what was built; false "tests pass"; cut-off replies (Claude Code, branch claude/project-thread-798bqf, PR #92)
 - Changed: `src/brain/evidence.ts` (`hollowCheck`, `deepGate`, claim vs record), `src/brain/code-modes.ts` (workspace writes are
   changes, `workspace_run` a check, optional hollow judge), `src/brain/agent.ts` (finishing pass after max_tokens, `UNFINISHED`).
@@ -270,18 +281,5 @@ Format:
   each with a test. What it found that stays open is E-91.
 - Not verified: live models; only `email_send` recipients are bound (other sending tools are refused for an addressed request).
 - Open: Codex review on the PR; merge after #65; E-91.
-
-
-## 2026-12-04: S-03 count the questions, `npm run eval:questions` (Claude Code, branch claude/project-thread-ea54qc, PR #65)
-- Changed: `evals/questions.ts` (new), `docs/evals/questions-2026-12-04.md` (baseline), `package.json` (script, joins `check`), one line each in
-  `AGENTS.md`/`CLAUDE.md` (six evaluations), ISSUES E-80..E-82, a TASKS row. No `src/` change.
-- Verified: `npm run check` on Node 24.23 with main e780799 merged in: 1794 tests, 1786 pass, 0 fail, 8 skipped; reliability 39/39,
-  playbooks 10/10, questions 79/79.
-  Own-words work: 0 questions and 0 blocks on `auto` and `full` (22 requests). Ten mutations in a throwaway copy (governor, initiative,
-  money `mustAsk`, hand-back nudge, standing rules, a naive E-81 fix) each turn the eval red: table in the baseline doc.
-- Found: E-80 (weak-model permission questions reach Michael, 6/6), E-81 (`full` refuses "email Bob that...", "tell her...", "add the
-  sender to my contacts" after reading mail, 3/3; a word-list fix lets an injected send out), E-82 (Info: `auto` asks once on 8 of 30).
-- Not verified: how often real free models have the habits (scripted here; S-01 measures live); browser, screen and PC tools.
-- Open: fix E-80 and E-81 (lower `HABITS_MAX`/`GAPS_MAX` to 0 in the same PR, Codex audit for E-81); owner decides E-82.
 
 
