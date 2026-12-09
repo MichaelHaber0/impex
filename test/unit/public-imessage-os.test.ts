@@ -12,7 +12,7 @@ import { createPublicIMessage } from "../../src/public/imessage-os.ts";
 const projectId = "pho_prj_public", line = "+12025550199";
 
 function setup(t: import("node:test").TestContext, turn: (account: string, text: string, signal: AbortSignal) => Promise<{ reply: string }>,
-  accept: (phone: string, text?: string) => string | undefined = (phone) => phone === "+12025550111" ? "acct_alice" : phone === "+12025550122" ? "acct_bob" : undefined) {
+  accept: (phone: string, text?: string, linePhone?: string) => string | undefined = (phone, _text, linePhone) => linePhone !== line ? undefined : phone === "+12025550111" ? "acct_alice" : phone === "+12025550122" ? "acct_bob" : undefined) {
   const key = randomBytes(32);
   const dir = mkdtempSync(path.join(os.tmpdir(), "pub-imsg-"));
   const sent: { spaceId: string; content: { type: string; text?: string }; parentMessageId?: string }[] = [];
@@ -31,7 +31,7 @@ function setup(t: import("node:test").TestContext, turn: (account: string, text:
   const turns: { account: string; text: string }[] = [];
   const pub = createPublicIMessage({
     projectId, webhookSecrets: [`whsec_${key.toString("base64")}`], apiKey: "test-key", dbFile: path.join(dir, "imessage-os.sqlite"),
-    accountFor: ({ phone, text }) => accept(phone, text),
+    accountFor: ({ phone, text, linePhone }) => accept(phone, text, linePhone),
     turn: (account, text, signal) => { turns.push({ account, text }); return turn(account, text, signal); },
     request: request as typeof fetch,
   });

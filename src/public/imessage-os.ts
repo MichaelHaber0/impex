@@ -27,7 +27,7 @@ export interface PublicIMessageOptions {
   dbFile: string;
   /** The IMPEX account this sender may use, or undefined to ignore the message silently (unknown numbers get nothing).
    *  Seats, sign-up, the one-time start phrase and phone sealing stay with the caller (the pilot's accounts). */
-  accountFor: (sender: { phone: string; line: string; spaceId: string; text?: string }) => string | undefined;
+  accountFor: (sender: { phone: string; line: string; linePhone: string; spaceId: string; text?: string }) => string | undefined;
   /** One turn of the account's conversation (PlatformChat.turn), cancelled by `signal`. */
   turn: (account: string, text: string, signal: AbortSignal) => Promise<{ reply: string }>;
   request?: typeof fetch;
@@ -196,10 +196,10 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
       const event = verify(bytes, headers);
       if (event.status === "invalid") return 400;
       if (event.status !== "message") return 204;
-      const { spaceId, senderPhone, lineId } = event.binding;
+      const { spaceId, senderPhone, lineId, linePhone } = event.binding;
       const text = event.content.type === "text" ? event.content.text : undefined;
       const account = event.content.type === "message.read" ? routeOf(digest([o.projectId, spaceId, senderPhone]))?.account
-        : o.accountFor({ phone: senderPhone, line: lineId, spaceId, ...(text !== undefined ? { text } : {}) });
+        : o.accountFor({ phone: senderPhone, line: lineId, linePhone, spaceId, ...(text !== undefined ? { text } : {}) });
       if (!account) return 204; // not ours to answer: ignored, nothing sent
       const chat = digest([o.projectId, spaceId, senderPhone]);
       db.prepare(`INSERT INTO public_imessage_routes (chat, space, line, account) VALUES (?, ?, ?, ?)
