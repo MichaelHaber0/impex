@@ -17,6 +17,17 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-09 (night): rate IMPEX on coding work, E-300..E-310 (Claude Code, branch claude/project-thread-9w45z4)
+- Changed: `evals/coding-live.ts` + `evals/coding/` (4 graded tasks, hidden suites, reference solutions; `npm run eval:coding:live`),
+  `src/brain/intent.ts` (coding requests: data/lookup/goals/machines/browser/workspace only on their own words, E-302, E-304),
+  `src/brain/code-modes.ts` + `evidence.ts` (`run_command` counts as a test run E-303; relative and absolute path of one file settle a
+  retry E-309), `src/app.ts` (the coding prompt names the workspace folder, E-301), tests, `docs/evals/coding-rating-2026-12-09.md`.
+- Verified: live on free models in a throwaway container (runs C before, D after; one run per cell): average 69 to 92.5 of 100 against
+  a Claude baseline at 100; first call 71K to 39K characters; `npm run check`: 2186 tests, 2178 pass, 0 fail, 8 skipped, evals green.
+  Each fix has a test that failed without it.
+- Not verified: variance (one run each), t4's reminder step (private-safe models were all at their limit), any run on the PC.
+- Open: E-305, E-306, E-307, E-310 (plan step never closed: `incomplete` on finished work); rerun on a machine with a free Groq key.
+
 ## 2026-12-09: IMPEX contact card sent into the chat (Claude Code, branch claude/project-thread-4fyhxf)
 - Changed: `src/public/contact-card.ts` (new: vCard 3.0 builder, `defaultContactCard()` with the site's 180px icon), `src/public/imessage-os.ts` (option `contactCard`; one sentence + `IMPEX.vcf` after the first answer of each chat, claimed once, 3 tries; `introduce(sender, account)` for the pilot's activation step; `forget` clears it), tests `public-contact-card.test.ts` (5) + 5 in `public-imessage-os.test.ts`.
 - Verified: mocked only (stub Photon fetch). The card carries the line's number (a shared line's number differs per assignment), never the person's own.

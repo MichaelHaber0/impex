@@ -403,3 +403,15 @@ test("npm test run through run_command counts as a check after the change (E-303
   assert.equal(taskEvidence([passed, edit], "All tests pass.").falseClaim, "The answer says the checks passed, but no check ran after the last change.");
   assert.equal(taskEvidence([edit, failed], "All tests pass.").ok, false);
 });
+
+// E-309 (coding eval, 2026-12-09, run D): a write_code refused by the plan gate was retried with the file's absolute path;
+// the relative and the absolute name did not match, so the settled failure stayed on the "Not done" list of a finished task.
+test("a failed write retried under the file's absolute path is settled (E-309)", () => {
+  const first = step({ tool: "write_code", input: { path: "logstat/cli.js", content: "x" }, ok: false, output: "Not run yet: plan before you build.", risk: "reversible" });
+  const retry = step({ tool: "write_code", input: { path: "/home/u/workspace/logstat/cli.js", content: "x" }, risk: "reversible", output: "Wrote cli.js" });
+  assert.deepEqual(unsettledActions([first, retry]), []);
+  // Another file with the same ending is not the same file; a different name is not either.
+  const other = step({ tool: "write_code", input: { path: "/home/u/workspace/other/cli.js", content: "x" }, risk: "reversible", output: "Wrote" });
+  assert.equal(unsettledActions([first, other]).length, 1);
+  assert.equal(unsettledActions([first, step({ tool: "write_code", input: { path: "/home/u/workspace/logstat/main.js", content: "x" }, risk: "reversible" })]).length, 1);
+});

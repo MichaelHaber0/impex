@@ -283,6 +283,10 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   cannot direct (PR #49/#51, deployed; the PC task registration is unverified from the repo).
 - Owner rule 2026-12-04: plan every task with Fable 5.2 (`claude-fable-5-2`, fall back to Opus 5.5 only if refused or out of
   quota, and record it) and use the whole ChatGPT 5-hour window (PR #52, merged, not deployed).
+- Coding evaluation (`npm run eval:coding:live`, `evals/coding/`, 2026-12-09): four graded tasks scored by hidden tests against a Claude
+  baseline; measured live on free models: seeded bug 6/6, CLI from a spec 12/12, multi-file feature 14/14, overdue-invoice workflow 8/9
+  (reminder step not reached, no model free to see business data); cost 2.3M to 4.5M characters per task, 0 to 2 approval prompts. See
+  `docs/evals/coding-rating-2026-12-09.md` (E-300..E-310).
 
 ## Verified live, or not
 - Not live-verified: the Business OS against real Brevo/Gmail/web research, Claude and vision (the account has no credit),

@@ -21,9 +21,24 @@ const signature = (s: StepRecord) => `${s.tool} ${JSON.stringify(sortKeys(s.inpu
 // Fields that say what an action acts on. A later success settles a failure only when it acted on the same thing:
 // an email to B does not settle a failed email to A (review 2026-12-02).
 const TARGET_KEYS = ["to", "cc", "recipient", "recipients", "path", "file", "id", "url", "account", "name", "title", "channel", "chat", "repo", "branch"];
+// A file named by a relative path and by an absolute one (the model is told the workspace folder, E-301, and retries
+// with the longer name) is one file: compared by the end of the path, as the check logic below does.
+const PATH_KEYS = new Set(["path", "file"]);
+const pathTail = (v: unknown): unknown => (typeof v === "string" ? v.replace(/\\/g, "/").replace(/^(?:\.\/)+/, "").toLowerCase() : v);
 function target(s: StepRecord): string {
   const input = s.input && typeof s.input === "object" ? (s.input as Record<string, unknown>) : {};
   return JSON.stringify(TARGET_KEYS.filter((k) => k in input).map((k) => [k, sortKeys(input[k])]));
+}
+function sameTarget(a: StepRecord, b: StepRecord): boolean {
+  if (target(a) === target(b)) return true;
+  const ia = a.input && typeof a.input === "object" ? (a.input as Record<string, unknown>) : {};
+  const ib = b.input && typeof b.input === "object" ? (b.input as Record<string, unknown>) : {};
+  const keys = TARGET_KEYS.filter((k) => k in ia || k in ib);
+  return keys.length > 0 && keys.every((k) => {
+    if (!PATH_KEYS.has(k)) return JSON.stringify(sortKeys(ia[k])) === JSON.stringify(sortKeys(ib[k]));
+    const x = pathTail(ia[k]), y = pathTail(ib[k]);
+    return typeof x === "string" && typeof y === "string" && x !== "" && y !== "" && (x === y || x.endsWith(`/${y}`) || y.endsWith(`/${x}`));
+  });
 }
 // Tools that do the same kind of change, so one may correct another: a write_code that failed because the file
 // existed is settled by an edit_code of the same file; a document create_artifact could not make is settled by the
@@ -83,7 +98,7 @@ export function unsettledActions(steps: readonly StepRecord[], replanned: (index
     const unknown = Boolean(s.unknown) || prior?.state === "unknown";
     if (!unknown) {
       const sameKind = (x: StepRecord) => x.ok && x.risk && x.risk !== "read_only" && familyOf(x.tool) === familyOf(s.tool);
-      if (later.some((x) => sameKind(x) && target(x) === target(s))) return;
+      if (later.some((x) => sameKind(x) && sameTarget(x, s))) return;
       if (s.rejected && !s.denied && later.some((x) => sameKind(x) && identityMatches(s, x))) return;
     }
     // Only a clear failure can be replanned around: never an unknown outcome (it may have happened) and never a refusal
