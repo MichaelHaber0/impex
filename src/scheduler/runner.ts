@@ -94,7 +94,7 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, claim: 
     // A retry carries on the first try's conversation, so the replay guard sees what that try already did (a send or
     // a payment is never run a second time because the model failed after it, Codex review of PR #37). If nothing
     // of the first try was saved, nothing ran and a fresh conversation is right.
-    const earlier = oneOffModelRun && job.attempts && job.sessionId ? app.sessions.load(job.sessionId) : undefined;
+    const earlier = oneOffModelRun && job.sessionId ? app.sessions.load(job.sessionId) : undefined;
     const carriedOn = earlier && lastTaskStart(earlier.messages) >= 0 && earlier.messages[lastTaskStart(earlier.messages)]!.text === jobPrompt(job);
     const session = carriedOn ? earlier! : app.orchestrator.createSession();
     // Taken against the occurrence this pass saw: the list was read before any job ran, so by now a later job may have
@@ -196,6 +196,7 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, claim: 
       // IMPEX is shutting down: not a failure of the job. The one-off stays queued (already moved to its next try, with
       // this conversation), so the next start carries it on under the replay guard instead of dropping it (E-114).
       if (oneOffModelRun && opts.signal.aborted) {
+        schedule.interrupted(job.id); // not a try: due again at the next start
         app.logger.info("schedule_interrupted", { job: job.id });
         continue;
       }

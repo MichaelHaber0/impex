@@ -72,6 +72,9 @@ export interface Schedule {
    * gone or, with `dueAt`, no longer at that occurrence. */
   defer(id: string, delayMs: number, sessionId?: string, dueAt?: string): number;
   cancel(id: string): boolean;
+  /** A deferred one-off whose run was cut off by IMPEX shutting down: the try is given back and the job is due again
+   * at once, keeping its conversation for the carry-on (E-114 review). */
+  interrupted(id: string): void;
   /** Keep what a run reported, for the job's next run. A job that no longer exists is ignored. */
   setResult(id: string, text: string): void;
   /** What a trigger saw on its last check. */
@@ -179,6 +182,15 @@ export function createSchedule(file: string, now: () => number = Date.now, warn?
       job.nextRunAt = new Date(now() + delayMs).toISOString();
       save();
       return job.attempts;
+    },
+    interrupted(id) {
+      load();
+      const job = jobs.find((j) => j.id === id);
+      if (!job) return;
+      if (job.attempts && job.attempts > 1) job.attempts--;
+      else delete job.attempts;
+      job.nextRunAt = new Date(now()).toISOString();
+      save();
     },
     cancel(id) {
       load();

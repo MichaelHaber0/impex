@@ -142,3 +142,43 @@ test("E-114: a one-off cancelled while it runs is not put back", async (t) => {
   });
   assert.deepEqual(schedule.list(), []);
 });
+
+test("E-114 review: a one-off carried on twice still sees the first try's action (third attempt)", async (t) => {
+  let time = T0;
+  let saved = 0;
+  const { app } = testApp({
+    gemini: [call("first"), limited, limited, call("again"), { reply: "Recorded the blue sample." }],
+  }, env, { now: () => time, extraTools: [sampleTool(() => saved++)] });
+  t.after(() => app.close());
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-recovery-"));
+  const schedule = createSchedule(path.join(dir, "schedule.json"), () => time);
+  schedule.add({ objective: "Record one blue sample", at: T0 - 1000, repeat: "none" });
+  const delivered: string[] = [];
+  const opts = { signal: new AbortController().signal, deliver: async (_j: unknown, text: string) => { delivered.push(text); } };
+  for (let i = 0; i < 3 && schedule.list().length; i++) {
+    await runDueJobs(app, schedule, opts);
+    if (schedule.list()[0]) time = Date.parse(schedule.list()[0]!.nextRunAt);
+  }
+  assert.equal(saved, 1, "the third attempt does not repeat the first try's action");
+  assert.deepEqual(schedule.list(), []);
+  assert.equal(delivered.length, 1);
+});
+
+test("E-114 review: a shutdown does not use up a try or push the job later", async (t) => {
+  const stopped = new AbortController();
+  const slow = new FakeProvider("gemini", [{ delayMs: 600_000, then: { reply: "late" } }]);
+  const { app } = testApp({}, env, { adapters: [slow], now: () => T0 });
+  t.after(() => app.close());
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-recovery-"));
+  const schedule = createSchedule(path.join(dir, "schedule.json"), () => T0);
+  const once = schedule.add({ objective: "Summarize fixture inventory", at: T0 - 1000, repeat: "none" });
+  const running = runDueJobs(app, schedule, { signal: stopped.signal, deliver: async () => {} });
+  await new Promise((r) => setTimeout(r, 50));
+  stopped.abort();
+  await running;
+  const [job] = schedule.list();
+  assert.equal(job?.id, once.id);
+  assert.equal(job?.attempts ?? 0, 0, "a shutdown is not a try");
+  assert.ok(Date.parse(job!.nextRunAt) <= T0, "due again at the next start");
+  assert.ok(job?.sessionId, "the conversation is kept for the carry-on");
+});
