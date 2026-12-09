@@ -381,3 +381,11 @@ Format:
   each with a test. What it found that stays open is E-91.
 - Not verified: live models; only `email_send` recipients are bound (other sending tools are refused for an addressed request).
 - Open: Codex review on the PR; merge after #65; E-91.
+
+## 2026-12-09 (night): everything from iMessage (Claude Code, branch claude/project-thread-1nx1d7)
+- Changed: `src/manage.ts` (new; `doManage` moved out of `server.ts`), `src/tools/builtin/dashboard.ts` (new group `dashboard`,
+  14 tools), `src/chat/hub.ts` (/approvals, /approve, /deny), `src/app.ts` (registers the group, describes `business`),
+  `src/brain/intent.ts` (dashboard words), `src/photon/parity.ts` + `test/unit/imessage-parity.test.ts` (route and tool
+  parity guard), ADR-0145 addendum. Verified: parity test and `npm run check` (see PR). Mocked only.
+- Not verified: any of it from a real phone. Owner test: "show my settings", "switch on the evening recap", "what is
+  waiting for me" then /approve 1.
