@@ -7,7 +7,7 @@ Generated from src/config/registry.ts by `npm run settings:docs`: change the tab
 Settings go in `.env` beside `package.json` on the PC or the server (a value already in the real environment wins); free
 provider keys can also be pasted on the Models page. Never commit a `.env`, and never paste a secret into a chat or a document.
 
-200 settings in use, 19 retired. 90 are read once at start by `src/config/` (Loader: yes):
+201 settings in use, 19 retired. 91 are read once at start by `src/config/` (Loader: yes):
 a wrong value there stops the start with a message that names the setting. The others are read where they are used, so a
 typo is not reported; new settings go through the loader (the test lets the others only shrink).
 
@@ -96,6 +96,7 @@ IMPEX never shows, logs or sends.
 | `IMPEX_INITIATIVE_MAX` | `3` | an integer, 0 or more | PC or server | no | With IMPEX_INITIATIVE=allow, the most such items IMPEX gives itself in a day. |
 | `IMPEX_PC_CONTROL` | `off` | on \| off | PC or server | yes | PC control tools: the whole desktop on Windows (ADR-0018); on the Linux server, headless commands and files. |
 | `IMPEX_SERVER_CONTROL` | `off` | on \| off | server | no | on: the server's IMPEX may run commands on the server itself (server_shell) and use the headless PC tools there. |
+| `IMPEX_MEMORY_LEARNING` | `auto` | auto \| explicit \| off | PC or server | yes | How IMPEX learns how you like to be answered (ADR-0135): auto also saves a correction you repeat; explicit only what you say outright ("always", "from now on"); off learns nothing. |
 | `IMPEX_SELF_IMPROVE` | `off` | on \| off | PC or server | yes | Reflection after tasks, the skill library, self-written tools and changes to IMPEX's own code (ADR-0019). |
 | `IMPEX_CLAUDE_FIX` | `off` | on \| off | PC or server | no | on: IMPEX may hand a fix to Claude Code on this machine, which uses Michael's Claude plan. |
 | `IMPEX_FENCE_PROXY` |  | off, or a proxy URL | server | no | Where commands and scripts IMPEX runs on the server may connect: off for nowhere, or a narrower proxy; unset, the service's egress proxy. |
