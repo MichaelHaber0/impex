@@ -9,6 +9,7 @@ import { createSettings, type SettingsStore } from "./config/settings.ts";
 import { findModel, freeModels } from "./models/catalog.ts";
 import { GROQ_EFFORT, GroqProvider } from "./models/providers/groq.ts";
 import { OpenAiCompatProvider } from "./models/providers/openai-compat.ts";
+import { OllamaProvider } from "./models/providers/ollama.ts";
 import { AGGREGATORS, FREE_PROVIDERS, GROQ_BASE_URL, KEY_NAMES, eligibleModel, freeProvider, groqChatModels, isClaudeModel, listModelRecords, modelVision, pickModels, strength, type FreeProviderId } from "./models/free-providers.ts";
 import { createLedger, type Ledger, type Limits } from "./models/limits.ts";
 import { classifyError } from "./models/errors.ts";
@@ -341,13 +342,16 @@ function realAdapters(config: Config): ProviderAdapter[] {
   if (groqApiKey) {
     adapters.push(new GroqProvider({ apiKey: groqApiKey, reasoningEffort: GROQ_EFFORT[effort], timeoutMs: config.timeoutMs }));
   }
-  // The free and open-model providers all speak the OpenAI chat API (ADR-0027).
-  for (const p of config.freeProviders) adapters.push(freeAdapter(p));
+  // The free and open-model providers all speak the OpenAI chat API (ADR-0027); the local Ollama its own (ADR-0111).
+  for (const p of config.freeProviders) adapters.push(freeAdapter(p, undefined, config.ollamaContext));
   return adapters;
 }
 
-function freeAdapter(p: { id: FreeProviderId; baseUrl: string; apiKey?: string }, fetchFn?: typeof globalThis.fetch): ProviderAdapter {
+/** The adapter for one free provider (exported for tests). */
+export function freeAdapter(p: { id: FreeProviderId; baseUrl: string; apiKey?: string }, fetchFn?: typeof globalThis.fetch, ollamaContext: number | "auto" = "auto"): ProviderAdapter {
   const fp = freeProvider(p.id);
+  // The local Ollama through its own API, the only one that takes a context size per request (E-129, ADR-0111).
+  if (p.id === "ollama") return new OllamaProvider({ baseUrl: p.baseUrl, maxHistoryChars: fp!.requestChars, maxContextTokens: ollamaContext, ...(fetchFn ? { fetch: fetchFn } : {}) });
   const disableParallel = fp?.id === "ovh"; // OVHcloud only supports one tool call at a time
   return new OpenAiCompatProvider({ id: p.id, baseUrl: p.baseUrl, maxHistoryChars: fp!.requestChars, parallelToolCalls: !disableParallel, ...(p.apiKey ? { apiKey: p.apiKey } : {}), ...(fetchFn ? { fetch: fetchFn } : {}) });
 }
@@ -1273,7 +1277,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     if (at >= 0) freeOn[at] = mine;
     else freeOn.push(mine);
     if (!freeChosen.has(mine.id)) choose(mine.id, beforeList(mine));
-    registry.add(freeAdapter(mine, overrides.fetch));
+    registry.add(freeAdapter(mine, overrides.fetch, config.ollamaContext));
     if (config.discover) await discoverFree(mine);
     logger.info("provider_added", { provider: mine.id });
     return { ok: true, models: freeChosen.get(mine.id) ?? [] };

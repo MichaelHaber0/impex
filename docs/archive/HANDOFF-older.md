@@ -24,6 +24,9 @@ Entries moved out of `docs/engineering/HANDOFF.md`, which keeps the newest 15. N
   (legacy sales engine, off) and E-73 (belongs to PR #57).
 - Open: Codex audit of this PR; the owner's word to merge. The PC controller then updates itself; no server change.
 
+
+
+
 ## 2026-12-05: E-81 and E-90, send words read as requests on `full` (Claude Code, branch claude/project-thread-oiabhd, PR #73)
 - Changed: `src/governor-asked.ts` (new), `src/governor-refusals.ts`, `src/shared/address.ts` (the mail address-list parser moved
   here from `gmail.ts`, unchanged), `evals/questions.ts` (`GAPS_MAX` 0, gaps must run, two E-90 phrasings, a new must scenario),

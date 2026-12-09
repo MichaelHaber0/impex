@@ -206,7 +206,8 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
     fallbackModel: "qwen3.5:4b",
     prefer: [/^qwen3\.5:4b$/, /^gemma4:(e2b|e4b)$/, /^qwen3-coder/, /^gpt-oss/, /^olmo/, /^qwen3\.[5-9]/, /^qwen3/, /^mistral/, /^deepseek/, /^llama3\.[123]/],
     avoid: new RegExp(`${NOT_CHAT.source}|${OLLAMA_CLOUD.source}`, "i"),
-    // Ollama's own default context is small; a request far over it is cut silently, so stay modest.
+    // Ollama's own default context is small: IMPEX asks for a context sized to each request (providers/ollama.ts, E-129).
+    // The history stays modest all the same, so a model on this computer answers in reasonable time.
     count: 8, vision: false, requestChars: 28_000, maxOutputTokens: 4_096,
   },
   // The keyless ones (checked live 2026-11-15: all three answered a tool call without a key).

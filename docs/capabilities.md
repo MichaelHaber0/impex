@@ -14,6 +14,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   as today's budget is used; `app.modelPlan()`); Groq default `openai/gpt-oss-120b`, then the other free Groq models. Models
   are added via `src/models/catalog.ts` (prices, optional long-prompt tier, `serverFallback`).
 - A custom OpenAI-compatible provider (`IMPEX_CUSTOM_*`, ADR-0020 to 0026).
+- The local Ollama through its own API with a context sized to each request (ADR-0111, `src/models/providers/ollama.ts`,
+  `IMPEX_OLLAMA_CONTEXT`: auto by this computer's memory, 0 for Ollama's own setting); mocked only, not yet live-checked.
 - ADR-0027: requests are fitted to small models (`src/models/providers/fit.ts`, error kind `TOO_LARGE` moves to the next
   model); free/open providers (`src/models/free-providers.ts`: Gemini, Cerebras, Mistral, OpenRouter, NVIDIA, Ollama; model
   chosen from each provider's own list at start-up).
@@ -55,6 +57,9 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 ## Agent loop, planning and evidence
 - Agent loop with planner (`update_plan`) and deterministic verifier (ADR-0008); compaction of long sessions, the `delegate`
   sub-agent and live evals (ADR-0017).
+- The verifier sends a task with open plan steps back again each time it made progress since the last such turn (a tool
+  step succeeded or a step was closed), at most 12 times; the answer checks (claims, hand-backs, questions) keep one turn of
+  their own (E-128).
 - Loop guard and intent-based group loading in the agent loop; a computational-thinking system prompt (ADR-0020 to 0026).
 - ADR-0027: old tool results are cleared from the model's view, read-only tool calls of one turn run in parallel, memory is
   sent by relevance. Token audit (E-74 to E-76): older results of the running task are kept by count and size and an older

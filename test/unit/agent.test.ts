@@ -835,3 +835,92 @@ test("done means verified in the loop: a step marked done with no tool run since
   assert.match(refusal?.text ?? "", /cannot be marked done/);
   assert.equal(r.record.plan?.steps[0]?.status, "failed");
 });
+
+// E-128: one verifier turn per task let a plan with several open steps end after the first of them was done: a weak
+// model that answers early again, after real progress, had its remaining steps dropped ("IMPEX skips plan steps").
+test("E-128: open plan steps are sent back again while the model keeps making progress", async () => {
+  const { opts, anthropic } = setup({
+    anthropic: [
+      planTurn("p1", [planStep("Look up a", "pending"), planStep("Look up b", "pending")]),
+      { reply: "Draft" },
+      planTurn("p2", [planStep("Look up a", "in_progress"), planStep("Look up b", "pending")], [call("t1", "lookup", { q: "a" })]),
+      planTurn("p3", [planStep("Look up a", "done", "result for a"), planStep("Look up b", "pending")]),
+      { reply: "Here is a" },
+      planTurn("p4", [planStep("Look up a", "done", "result for a"), planStep("Look up b", "in_progress")], [call("t2", "lookup", { q: "b" })]),
+      planTurn("p5", [planStep("Look up a", "done", "result for a"), planStep("Look up b", "done", "result for b")]),
+      { reply: "a and b" },
+    ],
+  }, { limits: { maxSteps: 12, maxTimeMs: 10_000, maxCostUsd: 1 } });
+  const r = await runTask(opts, history, "find a and b");
+  assert.equal(r.text, "a and b");
+  assert.equal(r.record.status, "done");
+  assert.deepEqual(r.notices, []);
+  assert.equal(anthropic.calls.length, 8);
+  assert.match(anthropic.calls[5]?.messages.at(-1)?.text ?? "", /^\[IMPEX verifier[\s\S]*step 2 \(pending\)/);
+});
+
+test("E-128: no progress since the last verifier turn ends the task (the plan nudge never loops)", async () => {
+  const { opts, anthropic } = setup({
+    anthropic: [
+      planTurn("p1", [planStep("A", "pending"), planStep("B", "pending")]),
+      { reply: "Draft" },
+      { reply: "", stopReason: "tool_use", toolCalls: [call("t1", "lookup", { q: "a" })] },
+      planTurn("p2", [planStep("A", "done", "result for a"), planStep("B", "pending")]),
+      { reply: "Second" },
+      { reply: "Third" },
+      { reply: "never asked" },
+    ],
+  }, { limits: { maxSteps: 12, maxTimeMs: 10_000, maxCostUsd: 1 } });
+  const r = await runTask(opts, history, "x");
+  assert.equal(r.text, "Third");
+  assert.equal(r.record.status, "incomplete");
+  assert.equal(anthropic.calls.length, 6);
+  assert.deepEqual(r.notices, ["Plan not finished: step 2 (pending)."]);
+});
+
+test("E-128: an earlier verifier turn about the answer does not use up the plan's", async () => {
+  const { opts, anthropic } = setup({
+    anthropic: [
+      { reply: "I've sent the email to Dana." },
+      planTurn("p1", [planStep("Look up Dana", "pending")]),
+      { reply: "Nothing was sent." },
+      planTurn("p2", [planStep("Look up Dana", "in_progress")], [call("t1", "lookup", { q: "dana" })]),
+      planTurn("p3", [planStep("Look up Dana", "done", "result for dana")]),
+      { reply: "Dana looked up; nothing was sent." },
+    ],
+  }, { limits: { maxSteps: 12, maxTimeMs: 10_000, maxCostUsd: 1 } });
+  const r = await runTask(opts, history, "look up Dana");
+  assert.equal(r.text, "Dana looked up; nothing was sent.");
+  assert.equal(anthropic.calls.length, 6);
+  assert.equal(r.record.plan?.steps[0]?.status, "done");
+});
+
+test("E-128: the same read again is not progress: the plan is sent back once, as before (OpenCode review)", async () => {
+  const same: FakeStep = { reply: "", stopReason: "tool_use", toolCalls: [call("t1", "lookup", { q: "a" })] };
+  const { opts, anthropic } = setup({
+    anthropic: [
+      planTurn("p1", [planStep("A", "pending"), planStep("B", "pending")], [call("t0", "lookup", { q: "a" })]),
+      { reply: "Draft" },
+      same,
+      { reply: "Second" },
+      { reply: "never asked" },
+    ],
+  }, { limits: { maxSteps: 12, maxTimeMs: 10_000, maxCostUsd: 1 } });
+  const r = await runTask(opts, history, "x");
+  assert.equal(r.text, "Second");
+  assert.equal(r.record.status, "incomplete");
+  assert.equal(anthropic.calls.length, 4);
+});
+
+test("E-128: plan verifier turns stop at 12 even while each brings something new (OpenCode review)", async () => {
+  const rounds: FakeStep[] = [];
+  for (let i = 0; i < 14; i++) rounds.push({ reply: `Draft ${i}` }, { reply: "", stopReason: "tool_use", toolCalls: [call(`t${i}`, "lookup", { q: `q${i}` })] });
+  const { opts, anthropic } = setup({
+    anthropic: [planTurn("p1", [planStep("A", "pending")]), ...rounds],
+  }, { limits: { maxSteps: 60, maxTimeMs: 10_000, maxCostUsd: 1 } });
+  const r = await runTask(opts, history, "x");
+  const nudges = anthropic.calls.filter((c) => /^\[IMPEX verifier/.test(c.messages.at(-1)?.text ?? "")).length;
+  assert.equal(nudges, 12);
+  assert.equal(r.text, "Draft 12");
+  assert.equal(r.record.status, "incomplete");
+});

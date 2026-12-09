@@ -41,6 +41,18 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
   2026-12-06 such a set (failing its own checks: E-110, E-111) was saved to `impex-backups/pc-self-edits-20261206T002901Z/`.
 - Saunders dry-run readout on the server's data, 2026-12-05 (`docs/evals/saunders-readout-2026-12-05.md`): if activated today it would email
   nobody; past customers wait for the owner's marketing-use confirmation, most sign-ups have no email address, template 4 is not approved.
+- Merged after that deploy, not deployed: PR #72 (S-02, ADR-0109: mail, contact, calendar, Drive and Business OS data go only to
+  providers that do not train on it; `privateRouting` on the Models page) and PR #64 (S-04, ADR-0108: the two old Saunders outreach engines retired; E-106 time zone check,
+  E-107 blank CSV lines). Before deploying it, check that no `IMPEX_SALES*` line is on in the server's `.env`: a retired switch no
+  longer holds the Business OS back.
+- PR #79 (E-109) fixes a PR #72 regression seen on the server and the PC: with only OVH's keyless endpoint and small local models
+  allowed for private data, mail tasks failed at once when those rested or refused the length; such a request now waits for them
+  (within `IMPEX_MAX_WAIT_MIN`), is fitted smaller for a model that refused its length, and a failure names the reason and the way
+  out (a free Groq or Cerebras key on the Models page). Merged and deployed to both machines 2026-12-06 about 01:14Z/01:27Z: mail
+  still fails, since no private-safe free model can take a mail step there (ADR-0109, measured). PR #81 makes that failure
+  fast and plain (names each model and why); not deployed. Draft PR #91 (E-129, ADR-0111) lets the PC's local model take a mail step
+  without an owner choice: Ollama through its own API with a context sized to each request; not merged. The server stays fail-closed.
+
 - Merged after e8de710, not deployed: PR #81 (E-109 follow-up: a private mail step that no private-safe model can take fails at
   once, naming each model and why) and PRs #86-#88 (E-115..E-121 web-UI and code-tool fixes, E-122..E-127 filed). Mail under
   strict private routing still needs Michael's choice: private routing off, or a bigger Ollama context on the PC (ADR-0109, measured).
