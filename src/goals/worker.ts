@@ -182,24 +182,26 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
       }
       return;
     }
-    // Every model is at its limit: not the goal's failure. It goes on when the first model is free again (ADR-0028).
+    // What already ran stays in the conversation (the engine saved it); the next session carries it on, so the replay
+    // guard sees it. A session carried on that fails again stays carried on (its first part's receipts are kept).
+    const carry = cut ?? { round, at: at(0), reason: "failed" as const };
+    const ranSome = Boolean((e as { completed?: unknown[] } | undefined)?.completed?.length);
+    // Every model is at its limit: not the goal's failure. It goes on when the first model is free again (ADR-0028),
+    // carrying this session on when it already did something: a fresh session repeated a finished no-replay action (E-112).
     if (e instanceof ModelError && e.kind === "ALL_PROVIDERS_FAILED" && e.retryAfterMs !== undefined) {
       app.logger.info("goal_waits_for_models", { goal: goal.id, ms: e.retryAfterMs });
-      app.goals.update(goal.id, { running: undefined, interrupted: 0, nextRunAt: at(Math.min(Math.max(e.retryAfterMs + 5_000, 60_000), 6 * 3_600_000)) });
+      app.goals.update(goal.id, { running: undefined, interrupted: 0, ...(ranSome || cut ? { cutOff: carry } : {}), nextRunAt: at(Math.min(Math.max(e.retryAfterMs + 5_000, 60_000), 6 * 3_600_000)) });
       return;
     }
     const errors = goal.errors + 1;
     const detail = app.logger.redact(formatError(e)).split("\n")[0]!.slice(0, 300);
     app.logger.warn("goal_round_failed", { goal: goal.id, errors, detail });
-    // What already ran stays in the conversation (the engine saved it); the next session carries it on.
-    const carry = cut ?? { round, at: at(0), reason: "failed" as const };
-    const ranSome = Boolean((e as { completed?: unknown[] } | undefined)?.completed?.length);
     if (errors >= (passing(e) ? MAX_PASSING_ERRORS : MAX_ERRORS)) {
       app.goals.update(goal.id, { running: undefined, status: "failed", errors, needs: detail });
       await tell(`Goal stopped: ${goal.title}`, `I could not keep working on "${goal.title}": ${detail}\nSay "resume goal ${goal.id}" to try again.`, session.id);
     } else {
       // Waits out a rate limit or an outage, longer each time.
-      app.goals.update(goal.id, { running: undefined, errors, interrupted: 0, ...(ranSome ? { cutOff: carry } : {}), nextRunAt: at(errorWaitMs(errors)) });
+      app.goals.update(goal.id, { running: undefined, errors, interrupted: 0, ...(ranSome || cut ? { cutOff: carry } : {}), nextRunAt: at(errorWaitMs(errors)) });
     }
     return;
   } finally {
