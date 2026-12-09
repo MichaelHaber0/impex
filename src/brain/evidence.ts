@@ -180,7 +180,9 @@ export interface Evidence {
 // "All tests pass", "Checks passed (19)", "unit-tested (7 cases) — all pass", "verified: it works". A claim that checks
 // passed, in any order within one sentence; "the tests failed" or "not verified" is not one.
 const CLAIMS_PASSED = /\b(?:tests?|checks?|self-?checks?|unit[- ]tested|tested|test suite|typecheck)\b[^.\n!?]{0,80}?\b(?:all pass|pass(?:ed|es|ing)?|green|succeed(?:ed|s)?|ok)\b|\b(?:all|every) (?:\d+ )?(?:tests?|checks?) (?:pass|passed|green)\b|\b(?:verified|tested) (?:and|that) (?:it )?works\b/i;
-const DENIES = /\b(?:not|never|didn['’]t|did not|couldn['’]t|could not|no|without|fail(?:ed|s|ing)?|unverified)\b/i;
+// A denial is tied to the claim: "did not pass", "never ran", "verify.js failed", "unverified". A bare "no" or "not" is not
+// one ("All tests pass, no failures." is a claim; OpenCode review of PR 92).
+const DENIES = /\b(?:not|never|\w+n['’]t|no longer)\s+(?:\w+\s+){0,2}?(?:pass(?:ed|es|ing)?|verified|tested|run|ran|green|succeed(?:ed|s)?|work(?:s|ed)?)\b|\b(?:tests?|checks?|it|they|runs?|script|build|typecheck|[\w-]+\.[cm]?[jt]sx?)\s+(?:\w+\s+){0,2}?fail(?:ed|s)?\b|\b(?:unverified|untested|failing)\b|\bno (?:tests?|checks?)\b/i;
 
 /** Sentences of the answer that say checks passed (and do not deny it in the same sentence). */
 export function claimsChecksPassed(answer: string): boolean {

@@ -894,11 +894,11 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           continue;
         }
         // E-124: the continuations are spent and the reply is still cut off. One pass without tools turns the pieces
-        // into a finished answer; if that fails too, what came is labelled an unfinished draft. Never at the cost limit.
+        // into a finished answer; if that fails too, what came is labelled an unfinished draft. Never past a limit.
         const cutOff = r.stopReason === "max_tokens"; // still cut off after its continuations
         let unfinished = false; // ... and could not be finished: shown as an unfinished draft
         if (cutOff) {
-          const finished = limitReached()?.startsWith("cost limit") ? undefined : await finishCutOff(r);
+          const finished = limitReached() ? undefined : await finishCutOff(r); // no call past any limit (OpenCode review of PR 92)
           if (finished) {
             pieces.length = 0;
             r = finished;

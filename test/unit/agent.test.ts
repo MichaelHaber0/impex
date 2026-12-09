@@ -542,6 +542,15 @@ test("a built page checked only by a copy of its logic is sent back once, then r
   assert.equal(r.record.status, "incomplete");
 });
 
+test("no finishing pass for a cut-off reply once a limit is reached: the draft is labelled (E-124, OpenCode review of PR 92)", async () => {
+  const cut = (reply: string) => ({ reply, stopReason: "max_tokens" as const });
+  const { opts, anthropic } = setup({ anthropic: [cut("One. "), cut("Two. "), cut("Three"), { reply: "never asked" }] },
+    { limits: { maxSteps: 3, maxTimeMs: 10_000, maxCostUsd: 1, autoContinueMax: 0 } });
+  const r = await runTask(opts, history, "write it");
+  assert.equal(anthropic.calls.length, 3, "no call past the step limit");
+  assert.equal(r.text, UNFINISHED + "One. Two. Three");
+});
+
 test("cancelling while verifying still cancels", async () => {
   const ac = new AbortController();
   const { opts } = setup({

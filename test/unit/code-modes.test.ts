@@ -65,6 +65,10 @@ test("deep code may only finish after its last code change was followed by passi
   assert.deepEqual(deepCodeGate([...edited, step("shell", "exit code 0\nok 12", { command: "npx tsc --noEmit -p ." })]), { ok: true });
   assert.equal(deepCodeGate([...edited, step("shell", "exit code 0", { command: "dir" })]).ok, false); // not a check
   assert.deepEqual(deepCodeGate([...edited, step("self_check", "PASSED: typecheck, 900 tests")]), { ok: true });
+  for (const command of ["CI=1 npm test", "NODE_OPTIONS=--max-old-space-size=4096 npm test", "env FOO='a b' npx tsc --noEmit"]) {
+    assert.deepEqual(deepCodeGate([...edited, step("shell", "exit code 0", { command })]), { ok: true }, command);
+  }
+  assert.equal(deepCodeGate([...edited, step("shell", "exit code 0", { command: "CI=1 grep -rn tsc package.json" })]).ok, false);
   // A change after the passing check needs checking again; a failed edit is not a change.
   assert.equal(deepCodeGate([...edited, step("run_checks", "PASSED: npm test"), step("write_code", "Wrote b.ts")]).ok, false);
   assert.deepEqual(deepCodeGate([...edited, step("run_checks", "PASSED: npm test"), step("edit_code", "no match", {}, false)]), { ok: true });

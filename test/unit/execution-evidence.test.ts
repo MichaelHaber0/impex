@@ -373,6 +373,13 @@ test("an answer that says tests passed over a record of failed runs gets a plain
   // The same record with an honest answer: no claim line. Words that deny a pass are not a claim.
   assert.equal(taskEvidence(steps, "Built it, but verify.js failed and the streak logic is not verified.").falseClaim, undefined);
   assert.equal(taskEvidence(steps, "The tests did not pass.").falseClaim, undefined);
+  // A bare "no" or "not" elsewhere in the sentence does not cancel the claim (OpenCode review of PR 92).
+  for (const claim of ["All tests pass, no failures.", "Tests pass, not one fails.", "Checks passed without errors."]) {
+    assert.match(taskEvidence(steps, claim).falseClaim ?? "", /node verify\.js failed 4 times/, claim);
+  }
+  for (const honest of ["The tests never passed.", "Tests aren't passing yet.", "verify.js fails, so the streak logic is untested.", "No tests ran."]) {
+    assert.equal(taskEvidence(steps, honest).falseClaim, undefined, honest);
+  }
   // A claim with no check at all after the change; a claim in a task that changed no code is not judged.
   assert.equal(taskEvidence(steps.slice(0, 2), "All tests pass.").falseClaim, "The answer says the checks passed, but no check ran after the last change.");
   assert.equal(taskEvidence([step({ tool: "web_fetch", risk: "read_only" })], "Your CI is green: all tests pass.").falseClaim, undefined);

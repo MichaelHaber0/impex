@@ -56,7 +56,8 @@ const shellCommand = (s: StepRecord) => String(inputOf(s).command ?? "");
 /** A test command as a command of its own ("cd a && npm test"), not a word in another one ("grep -rn tsc package.json"). */
 function isTestCommand(command: string): boolean {
   return command.split(/&&|\|\||[;|\n]/).some((part) => {
-    const words = part.trim();
+    // Leading environment settings ("CI=1 npm test", "env NODE_OPTIONS=x npx tsc") do not make it another command (OpenCode review of PR 92).
+    const words = part.trim().replace(/^(?:env\s+)?(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S*)\s+)+/, "");
     const at = TEST_COMMAND.exec(words);
     return at !== null && at.index === 0;
   });
