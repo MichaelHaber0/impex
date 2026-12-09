@@ -342,3 +342,17 @@ test("the file builder marks named providers last resort and never as not traini
   assert.equal(k.lastResort, true);
   assert.notEqual(k.trainsOnPrompts, false);
 });
+
+test("broker: a last-resort provider gets the long time limit its slow endpoints need; the others keep the short one", async () => {
+  const slow = (req: AdapterRequest) => new Promise<AdapterResult>((resolve, reject) => {
+    const t = setTimeout(() => resolve(ok("late")), 120);
+    req.signal?.addEventListener("abort", () => { clearTimeout(t); reject(new ProviderFailure("timed out", { status: 504 })); });
+  });
+  const make = (policy: ProviderPolicy) => modelBroker({
+    policies: () => ({ policies: [policy], candidates: [free(policy.provider, "m")] }),
+    transports: new Map([[policy.provider, { complete: slow }]]), pool: new ModelPool(new DatabaseSync(":memory:")), timeoutMs: 40,
+  });
+  const req = (provider: string) => ({ provider, model: "m", system: "s", messages: [{ role: "user", text: "hi" }], maxTokens: 100 });
+  assert.equal((await make(lastResort("k")).complete(req("k"))).status, 200);
+  assert.notEqual((await make(allowed("g")).complete(req("g"))).status, 200);
+});
