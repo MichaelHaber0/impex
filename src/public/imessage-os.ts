@@ -35,6 +35,10 @@ export interface PublicIMessageOptions {
   /** True when `turn` reads attachments: photos, files and voice notes are then checked and passed to it. Otherwise
    *  they get a short note that this line reads text only. */
   acceptsAttachments?: boolean;
+  /** Optional: sees each message of an accepted account before the public assistant (the device relay, ADR-0180).
+   *  `handled` answers with `reply` (if any) instead of a turn. A plain stop reaches it as "stop" first, so a paired
+   *  device can be cut off; when it does not handle it, the line's own stop runs. Absent: nothing changes. */
+  intercept?: (account: string, text: string, signal: AbortSignal) => Promise<{ handled: boolean; reply?: string }>;
   request?: typeof fetch;
   now?: () => number;
   log?: (event: string, data?: Record<string, unknown>) => void;
@@ -157,6 +161,13 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
     keepTyping.unref?.();
     try {
       const signal = AbortSignal.any([control.signal, stop.signal]);
+      if (o.intercept && text.trim()) {
+        const x = await o.intercept(account, text, signal).catch(() => { log("public_imessage_intercept_failed"); return { handled: false, reply: undefined }; });
+        if (x.handled) {
+          if (x.reply && !control.signal.aborted) await delivery.sendText(chat, x.reply, asked && asked !== newest.get(chat) ? { replyTo: asked } : {});
+          return;
+        }
+      }
       const result = attachments.length ? await o.turn(account, text, signal, { attachments }) : await o.turn(account, text, signal);
       if (control.signal.aborted) return;
       const replyTo = asked && asked !== newest.get(chat) ? asked : undefined;
@@ -175,10 +186,17 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
         heldFiles.delete(chat);
         const account = routeOf(chat)?.account;
         if (text === "/stop") {
-          outbox.cancelQueued(chat);
-          const active = running.get(chat);
-          if (active) active.abort();
-          void delivery.sendText(chat, active ? "Stopped." : "Nothing is running.").catch(() => {});
+          const lineStop = () => {
+            outbox.cancelQueued(chat);
+            const active = running.get(chat);
+            if (active) active.abort();
+            void delivery.sendText(chat, active ? "Stopped." : "Nothing is running.").catch(() => {});
+          };
+          if (account && o.intercept) {
+            void o.intercept(account, "stop", AbortSignal.any([AbortSignal.timeout(10_000), stop.signal]))
+              .then((x) => { if (!x.handled) return lineStop(); if (x.reply) void delivery.sendText(chat, x.reply).catch(() => {}); })
+              .catch(() => { log("public_imessage_intercept_failed"); lineStop(); });
+          } else lineStop();
         } else if (account && (text.trim() || files.length)) {
           if (running.has(chat)) void delivery.sendText(chat, "I'm still on your last message. Send stop to cancel it.").catch(() => {});
           else void answer(chat, account, text, meta?.messageIds.at(-1), files);
