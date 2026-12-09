@@ -74,6 +74,16 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   `src/brain/evidence.ts`); an answer that says checks passed against that record gets a plain line under it (E-123); a
   reply still cut off at the length limit after two continuations gets one pass without tools to finish it, or is labelled
   an unfinished draft (E-124); MCP actions never replay; `npm run eval:reliability` (44 scenarios).
+- Planning and execution engine (ADR-0125, `docs/decisions/0125-planning-and-execution-engine.md`): requirements `R1..Rn`
+  from the objective's numbered list or one bulleted list of work (`src/brain/requirements.ts`; constraints and context are
+  not requirements) live on the plan and are re-seeded by `restorePlan` after a restart (E-190, E-191); `update_plan` steps
+  take `after` (dependencies; cycles and premature start or done refused) and `superseded` + `replacedBy` (a replan: done
+  work stays, a replacement must still be open and inherits the requirement; a clear failure it worked around is noted, a
+  refusal or unknown outcome never, E-192); plan `version` and `changes`; `readySteps`, `criticalPath`, `planLevel`;
+  `decideCompletion` (`src/brain/completion.ts`) is the one done/incomplete decision, its reasons stored as `incomplete` on
+  the task record with `level`; read-only calls of a turn run at most 6 at once (E-193); the plan goes into the restart
+  journal. `npm run eval:planning` (13 scenarios with deliberately bad scripted models): main 10/13 with 2 false
+  completions, now 13/13 with 0, same model calls. Mocked only; not run live.
 - Durable done (ADR-0090): `update_plan` done needs a tool result since the step opened and a goal is done only when
   verified; tasks checkpoint into their conversation before every no-replay action.
 - OpenCode audit fixes E-26 to E-34 (`test/unit/audit-e26-e34.test.ts`): a request that names an outbound action, or a claim

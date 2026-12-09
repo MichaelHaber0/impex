@@ -17,7 +17,7 @@ export type { ImagePart, ProviderId } from "./models/types.ts";
 export type { ApprovalRequest, StepRecord } from "./brain/agent.ts";
 export { STEER_PREFIX } from "./brain/agent.ts";
 export type { Plan, PlanStep } from "./brain/plan.ts";
-import { applyPlanUpdate, PLAN_TOOL, type Plan } from "./brain/plan.ts";
+import { applyPlanUpdate, planFromObjective, PLAN_TOOL, type Plan } from "./brain/plan.ts";
 import { checkCompletion, describeOpen } from "./brain/verifier.ts";
 import { DEEP_CODE_PROMPT, ULTRA_CODE_PROMPT, codeModes, deepLimits } from "./brain/code-modes.ts";
 export { PROVIDER_NAMES };
@@ -232,8 +232,12 @@ export function isContinuation(text: string, previous?: { status: TaskStatus }):
   return GO_ON.test(t) || ((previous?.status === "limit" || previous?.status === "cancelled") && /^so[.!?]*$/i.test(t));
 }
 
-function restorePlan(history: ChatMessage[]): Plan | undefined {
-  let plan: Plan | undefined;
+/**
+ * The plan of a task, rebuilt from its transcript: the requirements taken from the objective first (ADR-0125: they are
+ * not a tool call, so a task cut off before the model's first update_plan lost them), then every accepted update.
+ */
+export function restorePlan(history: ChatMessage[], objective?: string): Plan | undefined {
+  let plan: Plan | undefined = objective === undefined ? undefined : planFromObjective(objective);
   let calls: ChatMessage["toolCalls"];
   for (const message of history) {
     if (message.role === "assistant") calls = message.toolCalls;
@@ -312,7 +316,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
       const objective = continuing ? session.messages[taskStart]!.text : text;
       const lastSaid = continuing ? ([...session.messages].reverse().find((m) => m.role === "assistant" && !m.internal && m.text.trim())?.text ?? "") : "";
       const query = continuing ? `${objective}\n${lastSaid.slice(0, 500)}` : text;
-      const plan = continuing ? previous?.plan ?? restorePlan(session.messages.slice(taskStart)) : undefined;
+      const plan = continuing ? previous?.plan ?? restorePlan(session.messages.slice(taskStart), objective) : undefined;
       const carried = plan && !checkCompletion(plan).ok ? plan : undefined;
       // Both modes are coding work: the code tools (and the ultracode team) are there from the first step.
       const wanted = [...new Set([...(opts.preload?.(query) ?? []), ...(ultra || deep ? ["code"] : [])])];
