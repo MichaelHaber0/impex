@@ -25,6 +25,15 @@ Format:
 - Not verified: a real Ollama. On a PC without a capable graphics card the first 21K-token step may pass `IMPEX_TIMEOUT_MS`.
 - Open: after deploy, ask the PC "Which of my emails need an answer today?" under strict routing. The server stays fail-closed.
 
+## 2026-12-08: E-108 follow-up (written 12-05, main merged in 12-08), the json-store kill test cannot hang on an early writer exit (Claude Code, branch claude/project-thread-sgrgnr, PR #78)
+- Changed: `test/unit/json-store.test.ts` (test only): `startWriter` makes one exit promise at spawn, races it with "ready" and awaits
+  the same one after the kill; two new cases (a writer that cannot import fails fast with its stderr; one that exits after "ready" but
+  before the kill still ends the wait). ISSUES E-81, E-90 (PR #73) and E-108 (PR #76) moved to `ISSUES-closed.md` as verified.
+- Verified: the old pattern with a writer that exits after "ready" never settles (Node: "unsettled top-level await"); new cases pass in
+  0.06 s and 0.35 s. `npm run check` on Linux: 1889 tests, 1881 pass, 0 fail, 8 skipped; eval:questions 81/81, gaps 0.
+- Not verified: the Windows runner (the PR's own Windows check runs it).
+- Open: none.
+
 ## 2026-12-07: build-exercise findings filed as E-122 to E-127 (OpenCode, branch opencode-qa-exercise-findings, PR #88)
 - From `docs/audit/2026-12-07-impex-build-exercise.md` (three apps built through the live UI, artifacts executed in Chrome):
   E-122 the code/deep-code gates accept any `PASSED` check, including one that re-implements the logic instead of
@@ -207,15 +216,3 @@ Format:
   each with a test. What it found that stays open is E-91.
 - Not verified: live models; only `email_send` recipients are bound (other sending tools are refused for an addressed request).
 - Open: Codex review on the PR; merge after #65; E-91.
-
-## 2026-12-04: S-03 count the questions, `npm run eval:questions` (Claude Code, branch claude/project-thread-ea54qc, PR #65)
-- Changed: `evals/questions.ts` (new), `docs/evals/questions-2026-12-04.md` (baseline), `package.json` (script, joins `check`), one line each in
-  `AGENTS.md`/`CLAUDE.md` (six evaluations), ISSUES E-80..E-82, a TASKS row. No `src/` change.
-- Verified: `npm run check` on Node 24.23 with main e780799 merged in: 1794 tests, 1786 pass, 0 fail, 8 skipped; reliability 39/39,
-  playbooks 10/10, questions 79/79.
-  Own-words work: 0 questions and 0 blocks on `auto` and `full` (22 requests). Ten mutations in a throwaway copy (governor, initiative,
-  money `mustAsk`, hand-back nudge, standing rules, a naive E-81 fix) each turn the eval red: table in the baseline doc.
-- Found: E-80 (weak-model permission questions reach Michael, 6/6), E-81 (`full` refuses "email Bob that...", "tell her...", "add the
-  sender to my contacts" after reading mail, 3/3; a word-list fix lets an injected send out), E-82 (Info: `auto` asks once on 8 of 30).
-- Not verified: how often real free models have the habits (scripted here; S-01 measures live); browser, screen and PC tools.
-- Open: fix E-80 and E-81 (lower `HABITS_MAX`/`GAPS_MAX` to 0 in the same PR, Codex audit for E-81); owner decides E-82.
