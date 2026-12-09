@@ -114,3 +114,24 @@ test("a received message is on disk until it is answered; one cut off by IMPEX s
   const left = (JSON.parse(fs.readFileSync(file2, "utf8")) as { queue: Array<{ text: string; state: string }> }).queue;
   assert.deepEqual(left.map((q) => [q.text, q.state]), [["a long job", "running"]]);
 });
+
+test("sendText takes a whole reply unsplit (iMessage renders it itself); busy is true while an approval is open", async () => {
+  const { app, dataDir } = testApp({});
+  const whole: string[] = [];
+  const parts: string[] = [];
+  const hub = createChatHub<number>(app, {
+    name: "test", signal: new AbortController().signal, mapFile: path.join(dataDir, "chat.json"), maxLength: 10,
+    sendOne: async (_chat, text) => void parts.push(text),
+    sendText: async (_chat, text) => void whole.push(text),
+  });
+  await hub.send(1, "a reply much longer than ten characters");
+  assert.deepEqual(whole, ["a reply much longer than ten characters"]);
+  assert.deepEqual(parts, []);
+  assert.equal(hub.busy(1), false);
+  const answer = hub.askApproval(1, req("tool"));
+  await tick();
+  assert.equal(hub.busy(1), true);
+  hub.onMessage(1, "yes");
+  assert.equal(await answer, true);
+  assert.equal(hub.busy(1), false);
+});

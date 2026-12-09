@@ -14,6 +14,8 @@ import { runFromChat } from "../scheduler/origin.ts";
 export interface ChatHubOptions<K extends string | number> {
   /** Sends one message; the hub splits long text first (`maxLength`). */
   sendOne: (chat: K, text: string) => Promise<void>;
+  /** Sends a whole reply itself (render, split, track; iMessage, ADR-0145). When set, `sendOne` is not used for replies. */
+  sendText?: (chat: K, text: string) => Promise<void>;
   mapFile: string; // chat -> session id
   signal: AbortSignal;
   /** Prefix for log events, e.g. "telegram". */
@@ -97,6 +99,8 @@ export interface ChatHub<K extends string | number> {
   askApproval(chat: K, req: ApprovalRequest, signal?: AbortSignal): Promise<boolean>;
   /** Resolves when every chat's queue is done. */
   idle(): Promise<void>;
+  /** A task or an approval question is open in this chat: a new message is a correction, answer or side request. */
+  busy(chat: K): boolean;
 }
 
 const APPROVAL_TIMEOUT_MS = 10 * 60_000;
@@ -249,6 +253,10 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
   const send = async (chat: K, text: string) => {
     text = takeReaction(text).text;
     if (!text) return;
+    if (opts.sendText) {
+      try { await opts.sendText(chat, text); } catch (e) { logErr("send_failed", e); }
+      return;
+    }
     for (const part of splitMessage(text, opts.maxLength)) {
       try {
         await opts.sendOne(chat, part);
@@ -467,6 +475,10 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       }
       if (state.waiter && !attachments) return state.waiter(text); // answer to the approval question just asked
       enqueue(chat, { text, ...(attachments ? { attachments } : {}), ...(messageId !== undefined ? { messageId } : {}) });
+    },
+    busy(chat) {
+      const state = chats.get(chat);
+      return Boolean(state && (state.running || state.side.size > 0 || state.waiter));
     },
     async idle() {
       for (;;) {
