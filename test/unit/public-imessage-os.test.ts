@@ -7,7 +7,7 @@ import { mkdtempSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { createPublicIMessage } from "../../src/public/imessage.ts";
+import { createPublicIMessage } from "../../src/public/imessage-os.ts";
 
 const projectId = "pho_prj_public", line = "+12025550199";
 
