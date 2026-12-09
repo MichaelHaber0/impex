@@ -26,10 +26,19 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
   many tests: use 24.
 - CI: `.github/workflows/check.yml` runs `npm run check` on every PR and push to `main` (ubuntu, Node 24). No Windows job.
 
-## What runs where (per project notes of 2026-12-05; confirm before relying on it)
-- Server (Oracle, 1 GB RAM, fence on, egress allowlist plus public web) and PC: `main` e1852cc (PRs through #74, with #57, #63, #67,
-  #68) deployed 2026-12-05 about 22:50Z on the owner's word, with a server backup (`~/impex-backups/pre-maine1852cc-20261205T224413Z/`) and all
-  checks passing (HANDOFF). No browser tool on the server (no Chrome). Business OS in dry run: nothing sent, not live. Public AI is off.
+## What runs where (per project notes of 2026-12-06; confirm before relying on it)
+- Server (Oracle, 1 GB RAM, fence on, egress allowlist plus public web) and PC: `main` e8de710 (PRs through #79) deployed on the
+  owner's word ("Merge and deploy everything"): server 2026-12-06 about 01:14Z with a backup
+  (`~/impex-backups/pre-maine8de710-20261206T011433Z/`, rollback script inside), PC about 01:27Z. No `IMPEX_SALES*` line is on on either
+  machine. Start-up, health, config warnings, `ask_chatgpt` absent and a plain question pass on both. Mail tasks still FAIL on both under
+  S-02 strict private routing after PR #79 (E-109): on the server only the tiny local model was tried (timed out twice; OVH never
+  tried), on the PC only Ollama qwen3.5:4b, which refuses the request as too long. Earlier builds: 7bd11ab (2026-12-06 00:05Z, backup
+  `pre-main7bd11ab-20261206T000353Z`), e1852cc (2026-12-05 22:50Z). No browser tool on the server (no Chrome). Business OS in dry run:
+  nothing sent, not live. Public AI is off.
+- `IMPEX_SELF_IMPROVE` is on on both machines (code default off). On the PC IMPEX edits its own live checkout (nightly self-improvement
+  job at 02:00, or when asked in chat); an open change set (`data/self-backups/current`) leaves uncommitted edits that stop a
+  fast-forward deploy. Deploy then: save `git diff` to `~/impex-backups/`, undo the set the way `self_undo` does, then update. On
+  2026-12-06 such a set (failing its own checks: E-110, E-111) was saved to `impex-backups/pc-self-edits-20261206T002901Z/`.
 - Saunders dry-run readout on the server's data, 2026-12-05 (`docs/evals/saunders-readout-2026-12-05.md`): if activated today it would email
   nobody; past customers wait for the owner's marketing-use confirmation, most sign-ups have no email address, template 4 is not approved.
 - Merged after that deploy, not deployed: PR #72 (S-02, ADR-0109: mail, contact, calendar, Drive and Business OS data go only to
@@ -41,7 +50,12 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
   (within `IMPEX_MAX_WAIT_MIN`), is fitted smaller for a model that refused its length, and a failure names the reason and the way
   out (a free Groq or Cerebras key on the Models page). Merged and deployed to both machines 2026-12-06 about 01:14Z/01:27Z: mail
   still fails, since no private-safe free model can take a mail step there (ADR-0109, measured). PR #81 makes that failure
-  fast and plain (names each model and why); not deployed. Michael decides: private routing off, or a bigger Ollama context on the PC.
+  fast and plain (names each model and why); not deployed. Draft PR #91 (E-129, ADR-0111) lets the PC's local model take a mail step
+  without an owner choice: Ollama through its own API with a context sized to each request; not merged. The server stays fail-closed.
+
+- Merged after e8de710, not deployed: PR #81 (E-109 follow-up: a private mail step that no private-safe model can take fails at
+  once, naming each model and why) and PRs #86-#88 (E-115..E-121 web-UI and code-tool fixes, E-122..E-127 filed). Mail under
+  strict private routing still needs Michael's choice: private routing off, or a bigger Ollama context on the PC (ADR-0109, measured).
 - Executive controller (ADR-0106, PR #49 plus #51, merged): a separate checkout on the PC (`impex-executive`, Claude's work in
   `impex-executive-work`), run by the scheduled task "IMPEX Executive" and watched by "IMPEX Executive Watchdog" (every 10 minutes;
   restarts a dead, hung or silent daemon, never overrides the owner's stop or pause). Never idle: when GPT cannot direct, Claude takes

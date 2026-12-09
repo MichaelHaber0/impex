@@ -65,9 +65,65 @@ test("deep code may only finish after its last code change was followed by passi
   assert.deepEqual(deepCodeGate([...edited, step("shell", "exit code 0\nok 12", { command: "npx tsc --noEmit -p ." })]), { ok: true });
   assert.equal(deepCodeGate([...edited, step("shell", "exit code 0", { command: "dir" })]).ok, false); // not a check
   assert.deepEqual(deepCodeGate([...edited, step("self_check", "PASSED: typecheck, 900 tests")]), { ok: true });
+  for (const command of ["CI=1 npm test", "NODE_OPTIONS=--max-old-space-size=4096 npm test", "env FOO='a b' npx tsc --noEmit"]) {
+    assert.deepEqual(deepCodeGate([...edited, step("shell", "exit code 0", { command })]), { ok: true }, command);
+  }
+  assert.equal(deepCodeGate([...edited, step("shell", "exit code 0", { command: "CI=1 grep -rn tsc package.json" })]).ok, false);
   // A change after the passing check needs checking again; a failed edit is not a change.
   assert.equal(deepCodeGate([...edited, step("run_checks", "PASSED: npm test"), step("write_code", "Wrote b.ts")]).ok, false);
   assert.deepEqual(deepCodeGate([...edited, step("run_checks", "PASSED: npm test"), step("edit_code", "no match", {}, false)]), { ok: true });
+  // A project workspace (E-122): its writes are changes, and a sandbox run with exit 0 is a check; a failed run is a failed check.
+  const built = [step("workspace_write", "Created app.js", { path: "app.js" })];
+  assert.match(deepCodeGate(built).why!, /nothing has run the tests/);
+  assert.deepEqual(deepCodeGate([...built, step("workspace_run", "Ran node app.js: exit 0", { kind: "node", entry: "app.js" })]), { ok: true });
+  assert.match(deepCodeGate([...built, step("workspace_run", "Ran node app.js: exit 1", { kind: "node", entry: "app.js" }, false)]).why!, /failed/);
+  // The caller may refuse a passing check that exercised nothing; one that counts is enough.
+  const ran = [...built, step("workspace_run", "exit 0", { kind: "node", entry: "verify.js" })];
+  assert.deepEqual(deepCodeGate(ran, () => "it never ran app.js"), { ok: false, why: "it never ran app.js" });
+  assert.deepEqual(deepCodeGate([...ran, step("workspace_run", "exit 0", { kind: "node", entry: "app.js" })], (i) => (i === 1 ? "it never ran app.js" : undefined)), { ok: true });
+});
+
+test("E-110: a check that failed after the passing ones keeps the code unverified; a re-run of the same check settles it", () => {
+  const edited = [step("edit_code", "Edited src/brain/intent.ts", { path: "src/brain/intent.ts" })];
+  const passed = step("run_checks", "PASSED: node --test", { kind: "test" });
+  const selfFailed = step("self_check", "FAILED at the tests (1841 tests, 1823 passed, 11 failed)", {}, false);
+  // The 2026-12-05 nightly self-improvement run: two passing run_checks, then a failing self_check, recorded "done".
+  const nightly = deepCodeGate([...edited, passed, passed, step("code_search", "x"), selfFailed]);
+  assert.equal(nightly.ok, false);
+  assert.match(nightly.why!, /failed/);
+  // The same check run again and passing settles it (a flaky test).
+  assert.deepEqual(deepCodeGate([...edited, selfFailed, step("self_check", "PASSED: typecheck, 1841 tests, and it starts.")]), { ok: true });
+  assert.deepEqual(deepCodeGate([...edited, step("run_checks", "FAILED (exit code 1): npm test", { kind: "test" }, false), passed]), { ok: true });
+  // A different check does not: passing tests do not cancel a failing typecheck.
+  assert.equal(deepCodeGate([...edited, step("run_checks", "FAILED (exit code 2): tsc", { kind: "typecheck" }, false), passed]).ok, false);
+  assert.equal(deepCodeGate([...edited, step("shell", "exit code 1\nerror TS2322", { command: "npx tsc --noEmit" }, false), passed]).ok, false);
+  assert.deepEqual(deepCodeGate([...edited, step("shell", "exit code 1", { command: "npx tsc --noEmit" }, false), step("shell", "exit code 0", { command: "npx tsc --noEmit" }), passed]), { ok: true });
+  // Checks of another folder are their own checks; the same folder written two ways is one.
+  assert.equal(deepCodeGate([...edited, passed, step("run_checks", "FAILED (exit code 1): npm test", { path: "../site", kind: "test" }, false)]).ok, false);
+  assert.deepEqual(deepCodeGate([...edited, step("run_checks", "FAILED (exit code 1): npm test", { path: process.cwd(), kind: "test" }, false), step("run_checks", "PASSED: npm test", {})]), { ok: true });
+  // The reason names the check that still fails, so the model knows which one to run again.
+  assert.match(nightly.why!, /self_check/);
+});
+
+test("E-110 review: a narrower run never clears a failed full run; checks that never ran, lint and audit do not hold the work", () => {
+  const edited = [step("edit_code", "Edited src/a.ts", { path: "src/a.ts" })];
+  const passed = step("run_checks", "PASSED: node --test", { kind: "test" });
+  // A filter that matches nothing passes with 0 tests: it must not stand in for the full run that failed.
+  assert.equal(deepCodeGate([...edited, step("self_check", "FAILED at the tests (40 tests, 39 passed, 1 failed)", {}, false), step("self_check", "PASSED so far: typecheck and 0 tests (only the files matching \"zzz\").", { tests: "zzz" })]).ok, false);
+  assert.equal(deepCodeGate([...edited, step("run_checks", "FAILED (exit code 1): npm test", { kind: "test" }, false), step("run_checks", "PASSED: npm test -- zzz", { kind: "test", filter: "zzz" })]).ok, false);
+  // The full run passing afterwards settles both; a failed narrow run is settled by a full one.
+  assert.deepEqual(deepCodeGate([...edited, step("run_checks", "FAILED (exit code 1): npm test -- router", { kind: "test", filter: "router" }, false), passed]), { ok: true });
+  assert.deepEqual(deepCodeGate([...edited, step("self_check", "FAILED at the tests (40 tests)", {}, false), step("self_check", "PASSED so far: typecheck and 3 tests (only the files matching \"router\").", { tests: "router" }), step("self_check", "PASSED: typecheck, 40 tests, and it starts.")]), { ok: true });
+  // A check that never ran: no "lint" script, refused, declined, or a shell command that only mentions a test tool.
+  assert.deepEqual(deepCodeGate([...edited, step("run_checks", "Tool run_checks failed: package.json has no \"lint\" script", { kind: "typecheck" }, false), passed]), { ok: true });
+  assert.deepEqual(deepCodeGate([...edited, { ...step("self_check", "Denied: Michael declined", {}, false), approved: false }, passed]), { ok: true });
+  assert.deepEqual(deepCodeGate([...edited, { ...step("shell", "Denied: needs Michael", { command: "npm test" }, false), denied: true }, passed]), { ok: true });
+  assert.deepEqual(deepCodeGate([...edited, step("shell", "exit code 1", { command: "grep -rn tsc package.json" }, false), passed]), { ok: true });
+  assert.equal(deepCodeGate([...edited, step("shell", "exit code 0", { command: "cat pytest.ini" })]).ok, false); // not a check
+  assert.equal(deepCodeGate([...edited, step("shell", "exit code 1", { command: "cd web && npm test" }, false), passed]).ok, false); // a check after &&
+  // Lint and audit also fail on what was there before the change.
+  assert.deepEqual(deepCodeGate([...edited, step("run_checks", "FAILED (exit code 1): npm audit", { kind: "audit" }, false), passed]), { ok: true });
+  assert.deepEqual(deepCodeGate([...edited, step("run_checks", "FAILED (exit code 1): npm run lint", { kind: "lint" }, false), passed]), { ok: true });
 });
 
 test("deep code runs until done: no auto-continue cap, a long time limit, the same cost limit", () => {

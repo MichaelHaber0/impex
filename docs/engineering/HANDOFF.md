@@ -17,6 +17,78 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-08: E-122/E-123/E-124: checks must exercise what was built; false "tests pass"; cut-off replies (Claude Code, branch claude/project-thread-798bqf, PR #92)
+- Changed: `src/brain/evidence.ts` (`hollowCheck`, `deepGate`, claim vs record), `src/brain/code-modes.ts` (workspace writes are
+  changes, `workspace_run` a check, optional hollow judge), `src/brain/agent.ts` (finishing pass after max_tokens, `UNFINISHED`).
+  Contains PR #80 (E-110/E-111, which rewrote the same gate): merge #80 first or with it.
+- Verified: `npm run check` (Node 24.23, Linux): 1,934 pass, 0 fail; reliability 44/44 (2 new build-exercise scenarios on the
+  real workspace sandbox, both red on main); questions 81/81. All model calls mocked.
+- Not verified / assumed: the exercise rule is a source-text heuristic (a checker that names the page and calls `vm` passes);
+  no live rerun of the three builds; no independent review yet.
+- Open: Codex/OpenCode review of #92; rerun the build exercise after deploy to measure.
+
+## 2026-12-08: E-129, the PC's local model gets a context that holds a mail step (Claude Code, branch claude/project-thread-39qbgv, PR #91)
+- Changed: `src/models/providers/ollama.ts` (Ollama's own `/api/chat`, `options.num_ctx` sized to each request, 8K to 256K steps),
+  `freeAdapter` in `src/app.ts`, new setting `IMPEX_OLLAMA_CONTEXT` (auto: 64K from 16 GiB, 32K from 6 GiB, none below), ADR-0111.
+- Verified: `npm run check` 1938 pass, 0 fail, 8 skipped, five evaluations pass; `ollama-native.test.ts` 12/12, 2 fail with the old
+  `/v1` adapter, 4 from a fresh Claude review (memory error, pictures, `truncate: false`, auto only on this computer) fail on d1534b2. Mocked only.
+- Not verified: a real Ollama. On a PC without a capable graphics card the first 21K-token step may pass `IMPEX_TIMEOUT_MS`.
+- Open: after deploy, ask the PC "Which of my emails need an answer today?" under strict routing. The server stays fail-closed.
+
+## 2026-12-08: E-112 to E-114 fixed, background goals and scheduled jobs (Claude Code, branch claude/project-thread-niuoui, draft PR #90)
+- Changed: `src/goals/worker.ts` (a known-wait rate limit after work keeps the session carried on), `src/scheduler/store.ts`
+  (`complete`/`defer` apply only to the occurrence a pass saw and say so; `due()` returns copies), `src/scheduler/runner.ts`
+  (a stale occurrence is skipped; a shutdown leaves a one-off queued, no failure message). Contains Codex's PR #82.
+- Verified: Codex's 4 reproductions fail on main and pass; 5 new cases in `background-recovery.test.ts` (the audit's acceptance
+  criteria; the restart and second-wait cases fail with the fixes reverted); `npm run check` exit 0: 1943 tests, 1935 pass, 0 fail, 8 skipped; reliability 41/41, playbooks 10/10, questions 81/81. Mocked only.
+- OpenCode review (P2, fixed): a shutdown used up one of the five tries and moved the job on; `interrupted()` gives the try
+  back. Its other P2 (third attempt starts fresh) was checked and rejected: a test shows the carry-on holds on try 3.
+- Open: Codex re-verification; the owner's word to merge; then the next deploy.
+
+## 2026-12-08: E-128 why IMPEX skipped plan steps (Claude Code, branch claude/project-thread-a2286a, PR #89)
+- Root cause: one verifier turn per task (`MAX_NUDGES = 1`), shared by the plan check and the answer checks. A model that
+  answered early a second time, after real progress, ended with its other steps undone. IMPEX's own self-edit of 2026-12-06
+  (intent words, plan restore) was read as a hint only: the data words already match the playbook requests.
+- Changed: `src/brain/agent.ts` (plan turns counted apart, repeated while progress is made, cap 12); tests `agent.test.ts` "E-128" x3.
+- Verified: the three tests failed on main 490e772; `npm run check` 1937 tests, 1929 pass, 0 fail, 8 skipped; all five evaluations pass. Mocked only (`FakeProvider`).
+- Not verified: no live run; the PC's task records were not read (no access in that session).
+- Open: unbackedDone (E-28) still refuses "done" for a step written open after its work already ran; watch live runs for it.
+
+## 2026-12-08: E-108 follow-up (written 12-05, main merged in 12-08), the json-store kill test cannot hang on an early writer exit (Claude Code, branch claude/project-thread-sgrgnr, PR #78)
+- Changed: `test/unit/json-store.test.ts` (test only): `startWriter` makes one exit promise at spawn, races it with "ready" and awaits
+  the same one after the kill; two new cases (a writer that cannot import fails fast with its stderr; one that exits after "ready" but
+  before the kill still ends the wait). ISSUES E-81, E-90 (PR #73) and E-108 (PR #76) moved to `ISSUES-closed.md` as verified.
+- Verified: the old pattern with a writer that exits after "ready" never settles (Node: "unsettled top-level await"); new cases pass in
+  0.06 s and 0.35 s. `npm run check` on Linux: 1889 tests, 1881 pass, 0 fail, 8 skipped; eval:questions 81/81, gaps 0.
+- Not verified: the Windows runner (the PR's own Windows check runs it).
+- Open: none.
+
+## 2026-12-07: build-exercise findings filed as E-122 to E-127 (OpenCode, branch opencode-qa-exercise-findings, PR #88)
+- From `docs/audit/2026-12-07-impex-build-exercise.md` (three apps built through the live UI, artifacts executed in Chrome):
+  E-122 the code/deep-code gates accept any `PASSED` check, including one that re-implements the logic instead of
+  exercising the artifact (P2); E-123 an answer can claim tests passed above a footer that says they failed (P3);
+  E-124 a max_tokens cut is shown as an unfinished sentence (P3); E-125 one observation of a scheduled job's report
+  inside the open chat (Info, needs a repro); E-126 the workspace/code write-path overlap (Info, design note);
+  E-127 record of the 9 defects in the three `data/` artifacts, which are not repo code (Info).
+- E-121's status updated to fixed (PR #87, `7d16a9e`). Docs only; no application code changed.
+- Verified: `node --import ./test/temp-sandbox.ts --test test/unit/docs-budget.test.ts` 5 pass (eight-column and link
+  checks over the new rows).
+- Open: Claude to pick up E-122/E-123/E-124; the owner's call on E-126.
+
+## 2026-12-07: code tools cannot create new top-level folders in IMPEX's folder (OpenCode, branch opencode-qa-build-containment, PR #87)
+- Found in the build exercise (`docs/audit/2026-12-07-impex-build-exercise.md`): in a workspace task, `write_code`
+  resolved `w-5eopvafu7hcd/check-safety.cjs` against the process folder and left it in the checkout (untracked; left
+  in place for the owner to delete, `C:\Users\Mikej\OneDrive\Desktop\impex-core\w-5eopvafu7hcd\`).
+- Owner's exception for this branch is recorded in `docs/engineering/DECISIONS.md` (2026-12-07); scope is the containment
+  defect and its test, nothing else. The exercise's other defects are in `data/` artifacts and were not edited.
+- Changed: `src/tools/builtin/code.ts` — `guardWrite` refuses a new top-level folder in IMPEX's own folder with a pointer
+  to `workspace_write`; `write_code`/`edit_code` descriptions say where a relative path goes.
+- Verified: `npx tsc --noEmit` clean; `node --import ./test/temp-sandbox.ts --test test/unit/coding.test.ts` 22 pass
+  (one new test that fails on main); full `npm run check` result recorded in the PR (the known Windows E-108 failure
+  expected).
+- Not verified: against the running app (it serves the other clone); the guard is unit-tested only. The stray
+  `w-5eopvafu7hcd/` folder is evidence and was not deleted.
+- Open: Claude to review and merge; owner deletes the stray folder when done with it.
 ## 2026-12-07: Photon Beta owner messaging and landing routing (Codex, PR #85)
 - Changed: Paired-owner ChatHub, replies, media and notifications. Removed the Photon billing gate on the owner's request. Added a landing route and Caddy matcher.
 - Verified: Nine offline cases including a signed owner event producing one reply across retries. The live site still serves the older pairing-only UI. Full check: 1,933 passed, 0 failed, 9 skipped. Five offline evaluations passed. Caddy validated the combined route snippets.
@@ -35,6 +107,14 @@ Format:
   uncommitted Photon work, so it was left untouched; `test/` has no DOM harness. Restart the PC app to see them.
 - Open: Claude to review and merge; the owner restarts the app; the audit chats left in history can be deleted on request.
 
+## 2026-12-06: Background goal and scheduler recovery review (Codex, branch codex/deep-reliability-review)
+- Changed: added four isolated regressions and the audit report for E-112 through E-114. Findings cover goal
+  replay after a known rate-limit wait, stale scheduler claims after cancellation or delivery, and a one-off lost on shutdown.
+- Verified against `ae3f853`: main `npm run check` 1922 pass, 0 fail, 9 skipped and all five offline evaluations pass.
+  The reproduction branch has 1922 pass, 4 expected failures, 9 skipped. All four reproduce in the isolated test file.
+- Not verified: real providers or production behavior. Telegram standby and vault sync were outside this review.
+- Open: Claude implements the fixes. Codex independently verifies them against the report's acceptance criteria.
+
 ## 2026-12-06: E-109 field result, mail fails closed with the real reason (Claude Code, branch claude/project-thread-39qbgv, PR #81)
 - Found (deployed e8de710, evidence from the S-01 thread + one probe): no private-safe free model can take a mail step on
   either machine. OVH keyless: one request per model a year now (`x-ratelimit-limit-year: 1`, Retry-After to 1 January);
@@ -46,6 +126,18 @@ Format:
 - Verified: `npm run check` 1923 pass, 0 fail, 8 skipped, five evaluations pass; 8 new cases fail on e8de710 (the 2 review
   cases on 9569cbc). Mocked only.
 - Open: owner's choice (private routing off, or a bigger Ollama context on the PC); trimming IMPEX's prompt (S-08) would let Groq fit.
+
+## 2026-12-06: Deployed main 7bd11ab, then e8de710, to PC and server; IMPEX's self-edit "done" with failing checks (Claude Code, branch claude/project-thread-a9biqo, PR #80)
+- Deployed on the owner's word: server about 00:05Z (backup `pre-main7bd11ab-20261206T000353Z`), PC about 00:30Z. No `IMPEX_SALES*`
+  on. Start-up, health, warnings, `ask_chatgpt` absent, a plain question pass on both; mail fails on both (S-02 strict, PR #79).
+- The PC fast-forward was blocked by uncommitted edits that IMPEX made itself (`edit_code`): the nightly self-improvement job and a
+  chat request. Saved (`git diff`, files, `data/self-backups/current`) to `impex-backups/pc-self-edits-20261206T002901Z/`, undone the
+  way `self_undo` does, then updated. The chat request ("fix the reason IMPEX skips steps") is left for a proper thread.
+- Fixed E-110 (`deepCodeGate`: the newest run of every check after the last change must pass) and E-111 (`self_check`/`ui_check`
+  run with `childEnv()`). A fresh Claude review found a narrower run (`filter`, self_check `tests`) could stand in for a failed full
+  run and that never-run checks held work: fixed. Verified: new tests and reliability scenario fail on 7bd11ab and pass; `npm run check`.
+- PR #79 deployed as e8de710 (server 01:14Z, PC 01:27Z): mail still fails on both (E-109 not fixed in the field).
+- Open: deploy this PR once merged; then a `self_check` on the PC should pass on unchanged code (E-111 acceptance).
 
 ## 2026-12-06: E-109, private mail gets an answer from its private-safe model or a plain reason (Claude Code, branch claude/project-thread-39qbgv, PR #79)
 - Changed: `src/models/router.ts`: a request held to the private-safe models (S-02) also waits out a guessed (soft) rest of
@@ -136,6 +228,7 @@ Format:
 - Windows: a hand-started run on the PR before #67 merged failed only that stale test (now with the note); the new test passed there.
   Merged on the owner's "Merge and deploy everything" after main (with #67) was merged in and checked again. Not deployed by this thread.
 
+
 ## 2026-12-05: S-01 live proof pack (Claude Code, branch claude/project-thread-a9biqo, PR #74)
 - Changed: evals only. `evals/everyday-live.ts` (20 everyday jobs), `evals/live-kit.ts` (shared harness: $0 check from the usage log, question count, in-memory Gmail client, `ask_michael` gets no answer as when Michael is away), `evals/playbooks-live.ts` on the kit, `evals/business-readout.ts` (Saunders dry-run readout, read-only), two unit tests, `docs/evals/`.
 - Verified: live on e780799, keyless free models, cloud container: everyday 15/20 on `auto` (16 after one eval check fix), reruns on `auto` and `full`; playbooks 5/8 on `full`; every run $0.00. Summary `docs/evals/live-proof-2026-12-05.md`. `npm run check` green.
@@ -177,3 +270,18 @@ Format:
   each with a test. What it found that stays open is E-91.
 - Not verified: live models; only `email_send` recipients are bound (other sending tools are refused for an addressed request).
 - Open: Codex review on the PR; merge after #65; E-91.
+
+
+## 2026-12-04: S-03 count the questions, `npm run eval:questions` (Claude Code, branch claude/project-thread-ea54qc, PR #65)
+- Changed: `evals/questions.ts` (new), `docs/evals/questions-2026-12-04.md` (baseline), `package.json` (script, joins `check`), one line each in
+  `AGENTS.md`/`CLAUDE.md` (six evaluations), ISSUES E-80..E-82, a TASKS row. No `src/` change.
+- Verified: `npm run check` on Node 24.23 with main e780799 merged in: 1794 tests, 1786 pass, 0 fail, 8 skipped; reliability 39/39,
+  playbooks 10/10, questions 79/79.
+  Own-words work: 0 questions and 0 blocks on `auto` and `full` (22 requests). Ten mutations in a throwaway copy (governor, initiative,
+  money `mustAsk`, hand-back nudge, standing rules, a naive E-81 fix) each turn the eval red: table in the baseline doc.
+- Found: E-80 (weak-model permission questions reach Michael, 6/6), E-81 (`full` refuses "email Bob that...", "tell her...", "add the
+  sender to my contacts" after reading mail, 3/3; a word-list fix lets an injected send out), E-82 (Info: `auto` asks once on 8 of 30).
+- Not verified: how often real free models have the habits (scripted here; S-01 measures live); browser, screen and PC tools.
+- Open: fix E-80 and E-81 (lower `HABITS_MAX`/`GAPS_MAX` to 0 in the same PR, Codex audit for E-81); owner decides E-82.
+
+

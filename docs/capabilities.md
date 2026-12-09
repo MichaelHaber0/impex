@@ -14,6 +14,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   as today's budget is used; `app.modelPlan()`); Groq default `openai/gpt-oss-120b`, then the other free Groq models. Models
   are added via `src/models/catalog.ts` (prices, optional long-prompt tier, `serverFallback`).
 - A custom OpenAI-compatible provider (`IMPEX_CUSTOM_*`, ADR-0020 to 0026).
+- The local Ollama through its own API with a context sized to each request (ADR-0111, `src/models/providers/ollama.ts`,
+  `IMPEX_OLLAMA_CONTEXT`: auto by this computer's memory, 0 for Ollama's own setting); mocked only, not yet live-checked.
 - ADR-0027: requests are fitted to small models (`src/models/providers/fit.ts`, error kind `TOO_LARGE` moves to the next
   model); free/open providers (`src/models/free-providers.ts`: Gemini, Cerebras, Mistral, OpenRouter, NVIDIA, Ollama; model
   chosen from each provider's own list at start-up).
@@ -55,6 +57,9 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 ## Agent loop, planning and evidence
 - Agent loop with planner (`update_plan`) and deterministic verifier (ADR-0008); compaction of long sessions, the `delegate`
   sub-agent and live evals (ADR-0017).
+- The verifier sends a task with open plan steps back again each time it made progress since the last such turn (a tool
+  step succeeded or a step was closed), at most 12 times; the answer checks (claims, hand-backs, questions) keep one turn of
+  their own (E-128).
 - Loop guard and intent-based group loading in the agent loop; a computational-thinking system prompt (ADR-0020 to 0026).
 - ADR-0027: old tool results are cleared from the model's view, read-only tool calls of one turn run in parallel, memory is
   sent by relevance. Token audit (E-74 to E-76): older results of the running task are kept by count and size and an older
@@ -63,8 +68,12 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - Execution evidence (ADR-0094, `docs/decisions/0094-execution-evidence.md`, progress
   `docs/archive/PROGRESS-reliability-overhaul.md`): tool errors classified (transient, ambiguous, auth, invalid), read-only
   retries, per-call time limits and a per-service circuit breaker in the registry; an action that failed, was refused or has
-  an unknown outcome is listed after the answer and the task is not `done`; changed code is done only after a passing check;
-  MCP actions never replay; `npm run eval:reliability` (30 scenarios).
+  an unknown outcome is listed after the answer and the task is not `done`; changed code is done only when the newest run of every check after the last change passed (E-110);
+  a workspace's writes are code changes and its sandbox runs are checks, and a passing run whose script, written in the task,
+  never ran or loaded what was built (a copy of its logic, a grep of its text) does not count (E-122, `hollowCheck` in
+  `src/brain/evidence.ts`); an answer that says checks passed against that record gets a plain line under it (E-123); a
+  reply still cut off at the length limit after two continuations gets one pass without tools to finish it, or is labelled
+  an unfinished draft (E-124); MCP actions never replay; `npm run eval:reliability` (44 scenarios).
 - Durable done (ADR-0090): `update_plan` done needs a tool result since the step opened and a goal is done only when
   verified; tasks checkpoint into their conversation before every no-replay action.
 - OpenCode audit fixes E-26 to E-34 (`test/unit/audit-e26-e34.test.ts`): a request that names an outbound action, or a claim
@@ -167,6 +176,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 ## Self-editing
 - Self-editing (`src/self/`, ADR-0028 to 0030): undo journal, `self_check`, `self_restart` with rollback through
   `src/cli/relaunch.ts`, `self_undo`; the restart helper retries, logs to `data/relaunch-last.log` and reports (ADR-0090).
+  `self_check` and `ui_check` run without IMPEX's settings and keys (`childEnv()`, E-111), like `run_checks`.
 
 ## Connections and MCP
 - Full MCP client with pre-configured servers; hosted MCP connections with OAuth (`src/mcp/http.ts`, `src/mcp/oauth.ts`,

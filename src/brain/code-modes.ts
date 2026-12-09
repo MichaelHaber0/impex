@@ -5,6 +5,7 @@
 //   Ultra code: like Claude Code's ultracode. The work is fanned out to parallel sub-agents that each cover one
 //               part or angle, every finding is checked by an adversarial verifier, and the verified findings are
 //               synthesised before IMPEX implements (src/brain/ultracode.ts).
+import path from "node:path";
 import type { StepRecord, TaskLimits } from "./agent.ts";
 
 export interface CodeModes {
@@ -38,36 +39,104 @@ export function codeModes(text: string): CodeModes {
   return { text: rest || "Carry on with the coding task in this conversation.", ultracode, deepcode };
 }
 
-// Tools that change code, and the checks that count as proof that it works.
-const CHANGES_CODE = new Set(["edit_code", "write_code"]);
+// Tools that change code (IMPEX's own or a project workspace's), and the checks that count as proof that it works.
+export const CHANGES_CODE = new Set(["edit_code", "write_code", "workspace_write", "workspace_edit"]);
 const TEST_COMMAND = /\b(npm (run )?(test|t)\b|npx (tsc|vitest|jest|eslint|mocha)|node --test|tsc\b|pytest|python3? -m (pytest|unittest|py_compile|compileall)|cargo (test|check|clippy|build)|go (test|vet|build)|dotnet (test|build)|mvn |gradle|make (test|check)|deno (test|check)|bun test|ruff|mypy|eslint)\b/i;
 
 function isCheck(s: StepRecord): boolean {
   if (!s.ok) return false;
   if (s.tool === "run_checks" || s.tool === "self_check") return /^PASSED/.test(s.output);
-  if (s.tool === "shell") {
-    const cmd = typeof s.input === "object" && s.input !== null ? String((s.input as { command?: unknown }).command ?? "") : "";
-    return TEST_COMMAND.test(cmd) && /^exit code 0\b/.test(s.output);
-  }
+  if (s.tool === "shell") return isTestCommand(shellCommand(s)) && /^exit code 0\b/.test(s.output);
   return false;
+}
+
+const inputOf = (s: StepRecord) => (typeof s.input === "object" && s.input !== null ? (s.input as Record<string, unknown>) : {});
+const shellCommand = (s: StepRecord) => String(inputOf(s).command ?? "");
+
+/** A test command as a command of its own ("cd a && npm test"), not a word in another one ("grep -rn tsc package.json"). */
+function isTestCommand(command: string): boolean {
+  return command.split(/&&|\|\||[;|\n]/).some((part) => {
+    // Leading environment settings ("CI=1 npm test", "env NODE_OPTIONS=x npx tsc") do not make it another command (OpenCode review of PR 92).
+    const words = part.trim().replace(/^(?:env\s+)?(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S*)\s+)+/, "");
+    const at = TEST_COMMAND.exec(words);
+    return at !== null && at.index === 0;
+  });
+}
+
+/** A folder as one key: resolved, and case-folded on Windows. */
+function folderKey(p: unknown): string {
+  const dir = path.resolve(typeof p === "string" && p ? p : ".");
+  return process.platform === "win32" ? dir.toLowerCase() : dir;
+}
+
+interface CheckRun { base: string; filter: string; label: string; passed: boolean; /** E-122: why this pass proves nothing. */ hollow?: string | undefined }
+
+/** A run of tests, a typecheck, a build or a workspace script that really ran: its result proves or disproves the code. */
+export function isCheckStep(s: StepRecord): boolean {
+  return checkRun(s) !== undefined;
+}
+
+/**
+ * A step that ran a check, with which check it was, or undefined: not a check, or one that never ran (refused,
+ * declined, or a run_checks/self_check that could not start, such as a project with no "lint" script). The lint and
+ * audit kinds are left out: they also fail on problems that were there before the change.
+ */
+function checkRun(s: StepRecord): CheckRun | undefined {
+  if (s.denied || s.approved === false) return undefined;
+  const i = inputOf(s);
+  if (s.tool === "run_checks") {
+    const kind = String(i.kind ?? "test");
+    if (kind === "lint" || kind === "audit" || !/^(PASSED|FAILED)/.test(s.output)) return undefined;
+    const filter = typeof i.filter === "string" ? i.filter.trim() : "";
+    return { base: `run_checks:${folderKey(i.path)}:${kind}`, filter, label: `run_checks ${kind}${filter ? ` (only "${filter}")` : ""}`, passed: isCheck(s) };
+  }
+  if (s.tool === "self_check") {
+    if (!/^(PASSED|FAILED)/.test(s.output)) return undefined;
+    const filter = typeof i.tests === "string" ? i.tests.trim() : "";
+    return { base: "self_check", filter, label: `self_check${filter ? ` (only "${filter}")` : ""}`, passed: isCheck(s) };
+  }
+  if (s.tool === "shell") {
+    const command = shellCommand(s).trim().replace(/\s+/g, " ");
+    if (!isTestCommand(command) || !/^exit code /.test(s.output)) return undefined;
+    return { base: `shell:${folderKey(i.cwd)}:${command}`, filter: "", label: `\`${command.slice(0, 80)}\``, passed: isCheck(s) };
+  }
+  if (s.tool === "workspace_run") {
+    // A run in a workspace's sandbox: ok is exit code 0. Whether it exercised what was built is judged in evidence.ts.
+    const what = i.kind === "node" ? `node ${String(i.entry ?? "?")}` : `tests${Array.isArray(i.files) && i.files.length ? ` ${i.files.join(", ")}` : ""}`;
+    return { base: `workspace_run:${String(i.workspace ?? "")}:${what}`, filter: "", label: `workspace_run ${what}`.slice(0, 100), passed: s.ok };
+  }
+  return undefined;
 }
 
 export interface GateResult { ok: boolean; why?: string }
 
 /**
- * Deep code's finish check: the task may end only when every change to the code has been followed by a passing
- * test, typecheck or build, and the last check after the last change passed. A task that changed no code
- * (a question, a review) passes.
+ * The finish check for changed code (every task's evidence, and deep code's gate): every check run after the last
+ * change must have passed on its newest run. A re-run of the same check replaces an earlier one (a flaky test that
+ * passes the second time); a different check does not (passing tests do not cancel a failing typecheck or self_check).
+ * A run limited to some tests ("filter", self_check "tests") is its own check: it never clears a failed full run,
+ * while a full run replaces the limited ones before it. A task that changed no code (a question, a review) passes.
  */
-export function deepCodeGate(steps: readonly StepRecord[]): GateResult {
+export function deepCodeGate(steps: readonly StepRecord[], hollow?: (index: number) => string | undefined): GateResult {
   let lastChange = -1;
   steps.forEach((s, i) => { if (s.ok && CHANGES_CODE.has(s.tool)) lastChange = i; });
   if (lastChange < 0) return { ok: true };
-  const after = steps.slice(lastChange + 1);
-  if (!after.some(isCheck)) {
-    const failed = after.some((s) => ((s.tool === "run_checks" || s.tool === "self_check") && !/^PASSED/.test(s.output)) || (s.tool === "shell" && TEST_COMMAND.test(JSON.stringify(s.input ?? "")) && !/^exit code 0\b/.test(s.output)));
-    return { ok: false, why: failed ? "the last tests or typecheck after your last change failed" : "nothing has run the tests or typecheck since your last change to the code" };
+  // E-110: on 2026-12-05 a self-improvement run ended "done" on two passing run_checks although its self_check after
+  // them failed, because any passing check after the last change counted.
+  const newest = new Map<string, CheckRun>();
+  for (let i = lastChange + 1; i < steps.length; i++) {
+    const found = checkRun(steps[i]!);
+    if (!found) continue;
+    const run = found.passed && hollow ? { ...found, hollow: hollow(i) } : found;
+    if (!run.filter) for (const key of [...newest.keys()]) if (key.startsWith(`${run.base}|`)) newest.delete(key);
+    newest.set(`${run.base}|${run.filter}`, run);
   }
+  if (newest.size === 0) return { ok: false, why: "nothing has run the tests or typecheck since your last change to the code" };
+  const failed = [...newest.values()].filter((r) => !r.passed).map((r) => r.label);
+  if (failed.length) return { ok: false, why: `the last tests or typecheck after your last change failed: ${failed.join(", ")} (run it again once it is fixed)` };
+  // E-122: passing checks that only ran a copy of the logic or grepped the file's text prove nothing; one real one is enough.
+  const passed = [...newest.values()];
+  if (passed.every((r) => r.hollow !== undefined)) return { ok: false, why: passed[0]!.hollow! };
   return { ok: true };
 }
 

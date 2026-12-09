@@ -711,6 +711,8 @@ async function sendMessage(text, opts = {}) {
         const data = await res.json().catch(() => ({}));
         throw Object.assign(new Error(data.error || "HTTP " + res.status), { status: res.status });
       }
+      // New chat is listable on the server the moment it's sent: put it in the sidebar at once
+      if (!session) loadChats();
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buf = "";
@@ -729,7 +731,7 @@ async function sendMessage(text, opts = {}) {
           buf = buf.slice(nl + 1);
           if (!line.trim()) continue;
           const ev = JSON.parse(line);
-          if (ev.type === "session") { S.session = ev.session; store.set("impex.session", S.session); }
+          if (ev.type === "session") { S.session = ev.session; store.set("impex.session", S.session); loadChats(); }
           else if (ev.type === "step") view.step(ev.step);
           else if (ev.type === "plan") view.plan(ev.plan);
           else if (ev.type === "wait") view.wait(ev.provider, ev.ms);
@@ -1758,7 +1760,16 @@ async function renderView(view) {
     };
     f.append(nameIn, urlIn, add);
     page.appendChild(f);
-    if (o.connections.some((c) => c.status === "sign_in")) setTimeout(() => { if (S.view === "connections") renderView("connections"); }, 4000);
+    // Re-render for a pending sign-in, but never while the owner is filling in a form (it wiped the Photon fields).
+    const refreshConnectorStatus = () => {
+      if (S.view !== "connections" || !page.isConnected) return;
+      if (photon.open || page.contains(document.activeElement) || nameIn.value || urlIn.value) {
+        setTimeout(refreshConnectorStatus, 4000);
+        return;
+      }
+      void renderView("connections");
+    };
+    if (o.connections.some((c) => c.status === "sign_in")) setTimeout(refreshConnectorStatus, 4000);
   }
 
   if (view === "knowledge") {

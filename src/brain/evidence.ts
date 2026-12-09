@@ -4,7 +4,7 @@
 // of the answer and keeps the task from being recorded as done. Code that changed is done only after a passing
 // check. Deterministic: no model call, nothing the model wrote is trusted.
 import type { StepRecord } from "./agent.ts";
-import { deepCodeGate, type GateResult } from "./code-modes.ts";
+import { CHANGES_CODE, deepCodeGate, isCheckStep, type GateResult } from "./code-modes.ts";
 import type { ErrorClass } from "../tools/outcome.ts";
 
 export interface Unsettled {
@@ -44,8 +44,10 @@ function reason(s: StepRecord): string {
   return line.replace(/^Tool \S+ failed(?: \(tried \d+ times\))?:\s*/, "").replace(/^Denied:\s*/, "").trim().slice(0, 180);
 }
 
-/** Runs of tests, typechecks or builds: their result is judged by the code check, not as an action. */
-const isCheckRun = (s: StepRecord) => s.tool === "run_checks" || s.tool === "self_check";
+/** Runs of tests, typechecks or builds: their result is judged by the code check, not as an action. A workspace run is
+ *  one only after a change to source code in this task; otherwise it is the work itself and a failure is an action's. */
+const isCheckRun = (s: StepRecord, i: number, steps: readonly StepRecord[]) =>
+  s.tool === "run_checks" || s.tool === "self_check" || (s.tool === "workspace_run" && steps.slice(0, i).some((x) => x.ok && CHANGES_CODE.has(x.tool) && changesSource(x)));
 
 /**
  * Actions (anything not read-only) that did not succeed and were not settled later in the task. Settled: the very
@@ -55,7 +57,7 @@ const isCheckRun = (s: StepRecord) => s.tool === "run_checks" || s.tool === "sel
 export function unsettledActions(steps: readonly StepRecord[]): Unsettled[] {
   const out = new Map<string, Unsettled>();
   steps.forEach((s, i) => {
-    if (s.ok || !s.risk || s.risk === "read_only" || isCheckRun(s)) return;
+    if (s.ok || !s.risk || s.risk === "read_only" || isCheckRun(s, i, steps)) return;
     const sig = signature(s);
     const later = steps.slice(i + 1);
     if (later.some((x) => x.ok && signature(x) === sig)) return;
@@ -73,15 +75,96 @@ export function unsettledActions(steps: readonly StepRecord[]): Unsettled[] {
 // Files whose change is code that a test or typecheck can prove. A README, a page of HTML or a config file is not
 // held to a check (review 2026-12-02: an edit to README.md alone left the task incomplete).
 const SOURCE = /\.(?:[cm]?[jt]sx?|py|rs|go|java|kt|cs|rb|php|swift|c|cc|cpp|h|hpp|scala|dart|lua|sh|ps1)$/i;
-const CHANGES_CODE = new Set(["edit_code", "write_code"]);
-function changesSource(s: StepRecord): boolean {
+const pathOf = (s: StepRecord): string | undefined => {
   const p = s.input && typeof s.input === "object" ? (s.input as { path?: unknown }).path : undefined;
-  return typeof p === "string" && SOURCE.test(p);
+  return typeof p === "string" ? p : undefined;
+};
+function changesSource(s: StepRecord): boolean {
+  const p = pathOf(s);
+  return p !== undefined && SOURCE.test(p);
 }
 
-/** The code check for any task: source code that changed needs a passing check after the last change. */
+// ---------------------------------------------------------------- what a passing check exercised (E-122)
+// Build 1 of the 2026-12-07 exercise: verify.cjs copied the page's recalc() and grepped the HTML for strings. It passed,
+// the reply said "Checks passed", and the page still took "12abc" as $12. The rule: a passing workspace check counts for
+// what was built only if it ran or loaded it. Its entry is the artifact itself; or its source, as written in this task,
+// imports/requires a built module, or reads a built page and runs code from it (vm, eval, new Function, a DOM such as
+// jsdom or happy-dom, or a headless browser). A check whose source this task never saw (an existing test suite) is
+// not judged. Runs of IMPEX's own checks (run_checks, self_check, a test command) are not judged either.
+const ARTIFACT = /\.(?:[cm]?[jt]sx?|html?|svelte|vue)$/i;
+const JS = /\.[cm]?[jt]sx?$/i;
+const RUNS_CODE = /\bvm\.|\brunIn(?:New|This)?Context\b|\bnew\s+(?:vm\.)?Script\b|\bnew\s+Function\b|\beval\s*\(|\bJSDOM\b|happy-dom|linkedom|\bpuppeteer\b|\bplaywright\b|\.goto\s*\(/;
+const TESTISH = /(?:^|[\\/])(?:verify|check|test|tests|spec)[^\\/]*$|\.(?:test|spec)\.[cm]?[jt]sx?$/i;
+const norm = (p: string) => p.replace(/\\/g, "/").replace(/^(?:\.\/)+/, "").toLowerCase();
+const samePath = (a: string, b: string) => { const x = norm(a), y = norm(b); return x === y || x.endsWith(`/${y}`) || y.endsWith(`/${x}`); };
+const baseOf = (p: string) => norm(p).split("/").pop()!;
+const escape = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** A file's text as this task left it before step `upTo`; undefined when the task never wrote it whole. */
+function sourceOf(steps: readonly StepRecord[], file: string, upTo: number): string | undefined {
+  let text: string | undefined;
+  for (const s of steps.slice(0, upTo)) {
+    const p = pathOf(s);
+    if (!s.ok || p === undefined || !samePath(p, file)) continue;
+    const i = s.input as Record<string, unknown>;
+    if ((s.tool === "workspace_write" || s.tool === "write_code") && typeof i.content === "string") text = i.content;
+    else if (s.tool === "workspace_edit" && text !== undefined && typeof i.find === "string" && typeof i.replace === "string") text = i.all ? text.split(i.find).join(i.replace) : text.replace(i.find, () => i.replace as string);
+    else if (s.tool === "edit_code" && text !== undefined && typeof i.old_text === "string" && typeof i.new_text === "string") text = text.replace(i.old_text, () => i.new_text as string);
+  }
+  return text;
+}
+
+function loads(src: string, artifact: string): boolean {
+  const base = baseOf(artifact);
+  if (JS.test(base)) {
+    const stem = escape(base.replace(JS, ""));
+    return new RegExp(`(?:\\brequire\\s*\\(|\\bimport\\s*\\(|\\bfrom\\s*|\\bimport\\s+)\\s*[\`'"][^\`'"]*\\b${stem}(?:\\.[cm]?[jt]sx?)?[\`'"]`, "i").test(src);
+  }
+  return src.toLowerCase().includes(base) && RUNS_CODE.test(src);
+}
+
+/** The workspace files a check ran: the entry of a node run, or the test files of a test run (those written in this task when it named none). */
+function checkerFiles(s: StepRecord, steps: readonly StepRecord[], upTo: number): string[] {
+  const i = (s.input ?? {}) as { kind?: unknown; entry?: unknown; files?: unknown };
+  if (i.kind === "node") return typeof i.entry === "string" ? [i.entry] : [];
+  if (Array.isArray(i.files) && i.files.length) return i.files.filter((f): f is string => typeof f === "string");
+  return [...new Set(steps.slice(0, upTo).flatMap((x) => (x.ok && CHANGES_CODE.has(x.tool) && pathOf(x) && /\.test\.[cm]?[jt]sx?$/i.test(pathOf(x)!) ? [pathOf(x)!] : [])))];
+}
+
+/**
+ * Why the passing check at `index` proves nothing about what was built, or undefined when it counts (or cannot be judged).
+ * Only workspace runs are judged; what was built is every page or script changed before it that no run used as a check.
+ */
+export function hollowCheck(steps: readonly StepRecord[], index: number): string | undefined {
+  const s = steps[index];
+  if (!s || s.tool !== "workspace_run" || !s.ok) return undefined;
+  const runners = steps.filter((x) => x.tool === "workspace_run").flatMap((x, k, all) => checkerFiles(x, steps, steps.indexOf(all[k]!)));
+  const built = [...new Set(steps.slice(0, index).flatMap((x) => {
+    const p = pathOf(x);
+    return x.ok && CHANGES_CODE.has(x.tool) && p && ARTIFACT.test(p) && !TESTISH.test(norm(p)) && !runners.some((r) => samePath(r, p)) ? [p] : [];
+  }))];
+  if (!built.length) return undefined;
+  const files = checkerFiles(s, steps, index);
+  if (!files.length || files.some((f) => built.some((b) => samePath(b, f)))) return undefined; // it ran the artifact itself
+  const sources = files.map((f) => sourceOf(steps, f, index));
+  if (sources.some((t) => t === undefined)) return undefined; // not written in this task: not judged
+  if (sources.some((t) => built.some((b) => loads(t!, b)))) return undefined;
+  const names = built.map(baseOf).slice(0, 3).join(", ");
+  return `the only check that passed (${files.map(baseOf).join(", ")}) never ran or loaded ${names}, so it tested a copy of the logic or the file's text`;
+}
+const HOLLOW_ADVICE = ". That proves nothing about what was built: write the check so it loads the real file (require or import a module; " +
+  "for a page, read it and run its script with vm and a small DOM stub) and exercises it with real inputs, including bad ones";
+const advised = (g: GateResult): GateResult => (g.why && /never ran or loaded/.test(g.why) ? { ...g, why: g.why + HOLLOW_ADVICE } : g);
+
+/** The code check for any task: source code that changed needs a passing check after the last change, one that exercised what was built. */
 export function codeGate(steps: readonly StepRecord[]): GateResult {
-  return deepCodeGate(steps.filter((s) => !CHANGES_CODE.has(s.tool) || changesSource(s)));
+  const kept = steps.map((s, i) => [s, i] as const).filter(([s]) => !CHANGES_CODE.has(s.tool) || changesSource(s));
+  return advised(deepCodeGate(kept.map(([s]) => s), (k) => hollowCheck(steps, kept[k]![1])));
+}
+
+/** Deep code's gate (every change, not only source), with the same rule for what a passing check must have exercised. */
+export function deepGate(steps: readonly StepRecord[]): GateResult {
+  return advised(deepCodeGate(steps, (i) => hollowCheck(steps, i)));
 }
 
 export interface Evidence {
@@ -90,15 +173,60 @@ export interface Evidence {
   unsettled: Unsettled[];
   /** Code changed and no check passed after the last change. */
   unverifiedCode?: string;
+  /** The answer says checks or tests passed and the record says otherwise (E-123). */
+  falseClaim?: string;
 }
 
-export function taskEvidence(steps: readonly StepRecord[]): Evidence {
+// "All tests pass", "Checks passed (19)", "unit-tested (7 cases) — all pass", "verified: it works". A claim that checks
+// passed, in any order within one sentence; "the tests failed" or "not verified" is not one.
+const CLAIMS_PASSED = /\b(?:tests?|checks?|self-?checks?|unit[- ]tested|tested|test suite|typecheck)\b[^.\n!?]{0,80}?\b(?:all pass|pass(?:ed|es|ing)?|green|succeed(?:ed|s)?|ok)\b|\b(?:all|every) (?:\d+ )?(?:tests?|checks?) (?:pass|passed|green)\b|\b(?:verified|tested) (?:and|that) (?:it )?works\b/i;
+// A denial is tied to the claim: "did not pass", "never ran", "verify.js failed", "unverified". A bare "no" or "not" is not
+// one ("All tests pass, no failures." is a claim; OpenCode review of PR 92).
+const DENIES = /\b(?:not|never|\w+n['’]t|no longer)\s+(?:\w+\s+){0,2}?(?:pass(?:ed|es|ing)?|verified|tested|run|ran|green|succeed(?:ed|s)?|work(?:s|ed)?)\b|\b(?:tests?|checks?|it|they|runs?|script|build|typecheck|[\w-]+\.[cm]?[jt]sx?)\s+(?:\w+\s+){0,2}?fail(?:ed|s)?\b|\b(?:unverified|untested|failing)\b|\bno (?:tests?|checks?)\b/i;
+
+/** Sentences of the answer that say checks passed (and do not deny it in the same sentence). */
+export function claimsChecksPassed(answer: string): boolean {
+  return answer.split(/(?<=[.!?])\s+|\n+/).some((sentence) => CLAIMS_PASSED.test(sentence) && !DENIES.test(sentence));
+}
+
+const checkName = (s: StepRecord): string => {
+  const i = (s.input ?? {}) as Record<string, unknown>;
+  if (s.tool === "workspace_run") return i.kind === "node" ? `node ${String(i.entry ?? "?")}` : `the tests${Array.isArray(i.files) ? ` ${i.files.join(", ")}` : ""}`;
+  if (s.tool === "shell") return String(i.command ?? "the test command").slice(0, 80);
+  return s.tool;
+};
+
+/** E-123: the answer says checks passed; what the record of this task holds against that. Only for a task that changed code. */
+function contradictedClaim(steps: readonly StepRecord[], answer: string | undefined): string | undefined {
+  if (!answer || !claimsChecksPassed(answer)) return undefined;
+  let lastChange = -1;
+  steps.forEach((s, i) => { if (s.ok && CHANGES_CODE.has(s.tool)) lastChange = i; });
+  if (lastChange < 0) return undefined;
+  const runs = steps.map((s, i) => [s, i] as const).filter(([s]) => isCheckStep(s));
+  const after = runs.filter(([, i]) => i > lastChange);
+  const passed = after.filter(([s]) => s.ok && (!/^(run_checks|self_check)$/.test(s.tool) || /^PASSED/.test(s.output)) && (s.tool !== "shell" || /^exit code 0\b/.test(s.output)));
+  if (passed.some(([, i]) => hollowCheck(steps, i) === undefined)) return undefined;
+  const say = "The answer says the checks passed, but";
+  if (passed.length) return `${say} ${hollowCheck(steps, passed[0]![1])}.`;
+  const failed = runs.filter(([s]) => !s.ok || (/^(run_checks|self_check)$/.test(s.tool) && !/^PASSED/.test(s.output)));
+  if (!failed.length) return `${say} no check ran after the last change.`;
+  const counts = new Map<string, number>();
+  for (const [s] of failed) counts.set(checkName(s), (counts.get(checkName(s)) ?? 0) + 1);
+  const ever = (name: string) => runs.some(([s]) => checkName(s) === name && s.ok);
+  const parts = [...counts].slice(0, 3).map(([name, n]) => `${name} failed${n > 1 ? ` ${n} times` : ""}${ever(name) ? "" : " and never passed"}`);
+  return `${say} ${parts.join("; ")}${after.length ? "" : ", and no check ran after the last change"}.`;
+}
+
+/** The runtime's account of the task's steps; with the answer, also whether it claims checks passed against the record. */
+export function taskEvidence(steps: readonly StepRecord[], answer?: string): Evidence {
   const unsettled = unsettledActions(steps);
   const gate = codeGate(steps);
-  const why = /failed/.test(gate.why ?? "") ? "the last test or typecheck run after the last code change failed" : "no test or typecheck ran after the last code change";
+  const why = /never ran or loaded/.test(gate.why ?? "") ? gate.why!.split(HOLLOW_ADVICE)[0]!
+    : /failed/.test(gate.why ?? "") ? "the last test or typecheck run after the last code change failed" : "no test or typecheck ran after the last code change";
+  const falseClaim = contradictedClaim(steps, answer);
   // What Michael declined is said in the note but is his decision, not work left undone.
   const open = unsettled.filter((u) => u.state !== "declined");
-  return { ok: open.length === 0 && gate.ok, unsettled, ...(gate.ok ? {} : { unverifiedCode: why }) };
+  return { ok: open.length === 0 && gate.ok && !falseClaim, unsettled, ...(gate.ok ? {} : { unverifiedCode: why }), ...(falseClaim ? { falseClaim } : {}) };
 }
 
 const line = (u: Unsettled) =>
@@ -109,7 +237,7 @@ const line = (u: Unsettled) =>
 
 /** The runtime's own account, added to the answer when the steps contradict a clean "done". Empty when they do not. */
 export function evidenceNote(e: Evidence): string {
-  if (!e.unsettled.length && !e.unverifiedCode) return "";
-  const lines = [...e.unsettled.map(line), ...(e.unverifiedCode ? [`- Not verified: ${e.unverifiedCode}.`] : [])];
+  if (!e.unsettled.length && !e.unverifiedCode && !e.falseClaim) return "";
+  const lines = [...(e.falseClaim ? [`- ${e.falseClaim}`] : []), ...e.unsettled.map(line), ...(e.unverifiedCode && !(e.falseClaim && e.falseClaim.endsWith(`${e.unverifiedCode}.`)) ? [`- Not verified: ${e.unverifiedCode}.`] : [])];
   return `\n\n${e.ok ? "Not done, as Michael decided" : "Not done, from IMPEX's own record of this task"}:\n${lines.join("\n")}`;
 }
