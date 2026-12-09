@@ -115,9 +115,9 @@ test("in the app: Michael is told once per task that the model switched, and the
   // Provider unavailable / switched notices are filtered per user preference
   assert.deepEqual(reply.notices, []);
   const rows = app.models();
-  assert.deepEqual(rows.slice(0, 2).map((m) => [m.model, m.saving, m.next]), [["gemini-2.5-flash", true, false], ["openai/gpt-oss-120b", false, true]]);
+  assert.deepEqual(rows.slice(0, 2).map((m) => [m.model, m.saving, m.next]), [["gemini-flash-latest", true, false], ["openai/gpt-oss-120b", false, true]]);
   const text = renderModels(rows, app.modelProviders());
-  assert.match(text, /1\. Gemini gemini-2\.5-flash: ready.*used (99|100)% of its minute; being saved \(others have more room\)/);
+  assert.match(text, /1\. Gemini gemini-flash-latest: ready.*used (99|100)% of its minute; being saved \(others have more room\)/);
   assert.match(text, /2\. Groq openai\/gpt-oss-120b: ready.*answers next/);
   app.close();
 });

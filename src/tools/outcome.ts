@@ -11,6 +11,14 @@ import type { Risk } from "./registry.ts";
 
 export type ErrorClass = "transient" | "ambiguous" | "auth" | "invalid" | "permanent";
 
+/**
+ * A tool's own refusal before it did anything (an account or target that does not exist, checked locally): classed
+ * "invalid" whatever the words, so an action refused this way is certainly not done (E-254).
+ */
+export class NotAttempted extends Error {
+  override name = "NotAttempted";
+}
+
 // A status code counts only where the text says it is one ("HTTP 503", "status: 401", "code 429"): a bare number can
 // be an order number or a flight (review 2026-12-02: "Order #503 timed out" was read as a 503).
 const status = (codes: string) => new RegExp(`\\b(?:HTTP|status|code)\\s*:?\\s*(?:${codes})\\b`, "i");

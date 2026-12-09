@@ -12,7 +12,8 @@ import type { Router } from "../models/router.ts";
 import type { ChatMessage, ImagePart, ModelResponse, ProviderId, StopReason, TokenCounts, ToolCall, ToolSpec } from "../models/types.ts";
 import { redactValue, type Logger } from "../shared/logger.ts";
 import { isPlainObject, type Risk, type Tool, type ToolGroup, type ToolRegistry, type ToolResult } from "../tools/registry.ts";
-import { MAX_PLAN_STEPS, OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, planFromObjective, type Plan } from "./plan.ts";
+import { MAX_PLAN_STEPS, OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, planFromObjective, planLevel, uncoveredRequirements, type Plan } from "./plan.ts";
+import { decideCompletion, type IncompleteReason } from "./completion.ts";
 import { type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nudgeText, unsupportedCitations } from "./verifier.ts";
 import { HESITATION_NUDGE, POPUP_SENT_BACK, hesitates } from "./hesitation.ts";
 import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFIED, uiGate } from "./code-modes.ts";
@@ -27,7 +28,7 @@ import { playbookResearch, playbookResultMissing, RESEARCH_TOOLS } from "../play
 /** `custom` is renamed at start-up to whatever IMPEX_CUSTOM_NAME says (app.ts). */
 export const PROVIDER_NAMES: Record<ProviderId, string> = {
   anthropic: "Claude", groq: "Groq", custom: "Custom", gemini: "Gemini", cerebras: "Cerebras", mistral: "Mistral", openrouter: "OpenRouter", nvidia: "NVIDIA", ollama: "Ollama",
-  ovh: "OVHcloud", llm7: "LLM7", pollinations: "Pollinations", kilo: "Kilo",
+  ovh: "OVHcloud", llm7: "LLM7", pollinations: "Pollinations", kilo: "Kilo", cloudflare: "Cloudflare", zai: "Z.ai",
 };
 
 // Max number of automatic step‑budget extensions before we finally stop and tell Michael.
@@ -89,6 +90,10 @@ export interface TaskRecord {
   /** The models that answered, provider/model, in order (ADR-0036). */
   models?: string[];
   plan?: Plan; // the plan as it stood at the end
+  /** Why the completion controller did not call it done (ADR-0125); absent for a done task. */
+  incomplete?: IncompleteReason[];
+  /** How much planning it took (ADR-0125): 1 none, 2 a plan, 3 a dependency graph or a replan. */
+  level?: 1 | 2 | 3;
   nudged?: boolean; // the verifier sent the model back once
   autoContinues?: number; // times the step budget auto-extended so the task kept working (Michael prefers it to)
   /** The task read third-party text (web, MCP, the PC): what it learned is not saved without Michael (ADR-0021). */
@@ -181,6 +186,19 @@ export function noticesFor(r: ModelResponse): string[] {
 }
 
 const NEVER = new AbortController().signal;
+/** A limiter: at most `n` of the functions it is given run at once, the rest in order as slots free up. */
+export function bounded(n: number): <T>(fn: () => Promise<T>) => Promise<T> {
+  let running = 0;
+  const waiting: Array<() => void> = [];
+  const release = () => { running -= 1; waiting.shift()?.(); };
+  return <T>(fn: () => Promise<T>) => new Promise<T>((resolve, reject) => {
+    const start = () => { running += 1; Promise.resolve().then(fn).then(resolve, reject).finally(release); };
+    if (running < n) start(); else waiting.push(start);
+  });
+}
+
+/** Read-only calls of one turn that run at the same time (ADR-0125); a 1 GB server must not open 20 pages at once. */
+export const MAX_PARALLEL = 6;
 const MAX_NUDGES = 1; // verifier turns per task about the answer itself (a claim, a hand-back, a question)
 // Open plan steps (E-128): sent back again each time the model made progress since the last such turn (a tool step
 // succeeded or a step was closed), at most once per possible step. One turn per task let a weak model that answers
@@ -515,6 +533,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   };
   // Written down as it goes, so a restart in the middle leaves a trace of the task and of what it already did (B-10).
   const openTask = beginOpenTask(opts.tasksFile, { id: record.id, sessionId: opts.sessionId, objective: opts.logger.redact(objective), startedAt: record.startedAt, ...(opts.unattended ? { unattended: opts.unattended } : {}) });
+  // The plan goes into the journal redacted, as tasks.jsonl gets it (titles and notes may quote what was read).
+  const journalPlan = (p: Plan) => { try { openTask.plan(redactValue(p, (t) => opts.logger.redact(t))); } catch { /* the journal is a safety net */ } };
   const addStep = (step: StepRecord) => {
     record.steps.push(step);
     openTask.step(step);
@@ -524,6 +544,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     openTask.end();
     if (taskHoldsPrivate()) record.private = true;
     record.status = status;
+    if (record.plan) record.level = planLevel(record.plan);
     record.endedAt = new Date(now()).toISOString();
     record.tokens = { input: tokens.input, output: tokens.output };
     if (record.modelCalls > 0) record.sent = { ...sentChars };
@@ -557,7 +578,10 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   let waitedMs = 0;
   const requestedPlan = opts.initialPlan ? undefined : planFromObjective(objective);
   let plan: Plan | undefined = opts.initialPlan ?? requestedPlan;
-  if (plan) record.plan = plan;
+  if (plan) {
+    record.plan = plan;
+    journalPlan(plan);
+  }
   if (requestedPlan) {
     opts.onPlan?.(requestedPlan);
     newMessages.push({
@@ -599,6 +623,22 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     for (const s of p?.steps ?? []) if (OPEN_STATUSES.has(s.status) && !openedAt.has(s.title.toLowerCase())) openedAt.set(s.title.toLowerCase(), at);
   };
   noteOpened(plan, 0);
+  // Where in the step records each plan step first opened, and the windows of the steps later superseded (ADR-0125):
+  // a clear failure inside such a window is the reason for the replan, said in the note but not held against "done".
+  const openedIdx = new Map<string, number>();
+  const replanWindows: Array<[number, number]> = [];
+  const noteOpenedIdx = (p: Plan | undefined) => {
+    for (const s of p?.steps ?? []) if (OPEN_STATUSES.has(s.status) && !openedIdx.has(s.title.toLowerCase())) openedIdx.set(s.title.toLowerCase(), record.steps.length);
+  };
+  noteOpenedIdx(plan);
+  // Only a failure that the same kind of action later did successfully ("post to #team" failed, "post to #general" worked):
+  // a replan elsewhere in the plan does not excuse an unrelated failure (review of PR 98).
+  const family = (t: string) => (/^(?:write|edit)_code$/.test(t) ? "code" : /^(?:write|edit)_file$/.test(t) ? "file" : t);
+  const replanned = (i: number) => {
+    const failed = record.steps[i];
+    return Boolean(failed) && replanWindows.some(([from, to]) => i >= from && i < to)
+      && record.steps.slice(i + 1).some((x) => x.ok && x.risk !== undefined && x.risk !== "read_only" && family(x.tool) === family(failed!.tool));
+  };
   // A task continued after compaction also carries the mark of its summary: what the summary condensed was read earlier
   // in this conversation, and the summary is the only trace of it left (audit E-31).
   let tainted = continuedTask.some((m) => m.role === "tool" && m.untrusted === true)
@@ -715,7 +755,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   // IMPEX's own account of what the steps leave unsettled or unchecked (ADR-0094), added to the answer on every way out
   // that is not the normal finish: a limit, or a model call that failed while checking the answer or finishing a cut-off
   // reply (E-94: a failed code-check call returned "Changed it." without "Not verified").
-  const ownNote = () => evidenceNote(taskEvidence(record.steps)) + (uiGate(record.steps).ok ? "" : UI_UNVERIFIED);
+  const ownNote = () => evidenceNote(taskEvidence(record.steps, undefined, replanned)) + (uiGate(record.steps).ok ? "" : UI_UNVERIFIED);
 
   const sentChars = { system: 0, tools: 0, history: 0, task: 0 };
   const chars = (list: ChatMessage[]) => list.reduce((n, m) => n + m.text.length + (m.toolCalls ? JSON.stringify(m.toolCalls).length : 0), 0);
@@ -1021,7 +1061,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const proposed = draft !== undefined && (!keep || isAck(r.text)) ? draft : answer;
         const problem = evidenceProblem(proposed) ?? (keep && explicitSourceReview ? await reviewResearch(proposed) : undefined);
         // The runtime's own record decides what is said to be done (ADR-0094), whatever the answer claims.
-        const evidence = taskEvidence(record.steps, proposed);
+        const evidence = taskEvidence(record.steps, proposed, replanned);
         const note = evidenceNote(evidence);
         if (evidence.falseClaim) notices.push("The answer says checks passed; IMPEX's record of this task says otherwise (see the note under it).");
         if (!evidence.ok) opts.logger.info("evidence_held", { taskId: record.id, unsettled: evidence.unsettled.map((u) => `${u.tool}:${u.state}`), code: Boolean(evidence.unverifiedCode), claim: Boolean(evidence.falseClaim) });
@@ -1045,7 +1085,15 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         if (closedWithExceptions) notices.push("The plan has failed or skipped steps.");
         if (unconfirmedAction) notices.push("An attempted action has an unconfirmed outcome.");
         if (problem) notices.push(problem);
-        finish(open.length || closedWithExceptions || unconfirmedAction || problem || !evidence.ok || !keep || cutOff || !uiGate(record.steps).ok || (opts.deep && !deepGate(record.steps).ok) ? "incomplete" : "done");
+        // The completion controller (ADR-0125): one deterministic decision from the runtime's facts, reasons recorded.
+        const completion = decideCompletion({
+          ...(plan ? { plan } : {}), unconfirmedAction, answerProblem: Boolean(problem), evidenceOk: evidence.ok, answered: keep, cutOff,
+          appChecked: uiGate(record.steps).ok, ...(opts.deep ? { deepOk: deepGate(record.steps).ok } : {}),
+        });
+        const uncovered = uncoveredRequirements(plan);
+        if (uncovered.length && !open.length && !closedWithExceptions) notices.push(`Not every requirement of the request was done: ${uncovered.map((r) => r.id).join(", ")}.`);
+        if (!completion.done) record.incomplete = completion.reasons;
+        finish(completion.done ? "done" : "incomplete");
         return { text, messages, record, notices, last: r, stopReason: r.stopReason, tokens, costUsd: record.costUsd, latencyMs: now() - started };
       }
 
@@ -1072,9 +1120,11 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         return risk === "read_only" && checkTool(tool, opts.grants, { input: valid.input, tainted, knownUrls, userText, ...(opts.autonomy ? { autonomy: opts.autonomy } : {}) }).decision === "allow";
       };
       if (calls.length > 1 && calls.every(readOnly)) {
+        // Bounded (ADR-0125): at most MAX_PARALLEL at once; the rest start as earlier ones finish.
+        const gate = bounded(MAX_PARALLEL);
         for (const call of calls) {
           if (activate(call)) specs = buildSpecs();
-          lane.set(call.id, opts.tools.execute(call, toolCtx));
+          lane.set(call.id, gate(() => opts.tools.execute(call, toolCtx)));
         }
       }
       for (const call of calls) {
@@ -1106,6 +1156,12 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           // Bookkeeping inside the task: no governor, not a tool step.
           const u = applyPlanUpdate(plan, call.input, { okSteps, openedAt });
           if (u.ok) {
+            for (const st of u.plan.steps) {
+              const was = plan?.steps.find((x) => x.title.toLowerCase() === st.title.toLowerCase())?.status;
+              if (st.status === "superseded" && was !== "superseded") replanWindows.push([openedIdx.get(st.title.toLowerCase()) ?? 0, record.steps.length]);
+            }
+            noteOpenedIdx(u.plan);
+            journalPlan(u.plan);
             plan = u.plan;
             noteOpened(plan, okSteps);
             record.plan = plan;

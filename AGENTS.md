@@ -33,7 +33,7 @@ Disagreements are settled by source code, a reproducible test and measurements, 
 
 ## Setup and checks (no secrets needed)
 - Linux: `bash scripts/codex-setup.sh` (Node 24 required, `npm ci` without Electron). Windows: Node 24.
-- Before saying anything is done: `npm run check` (typecheck, tests, five offline evaluations; CI runs it). One test file:
+- Before saying anything is done: `npm run check` (typecheck, tests, seven offline evaluations; CI runs it). One test file:
   `node --import ./test/temp-sandbox.ts --test test/unit/<file>.test.ts`. Code conventions: `CLAUDE.md`.
 - Never run `test:live`, `eval -- --live-groq`, `npm start`/`agent`/`app`/`serve`/`telegram`/`email`/`business`/`sync`, or
   anything needing `.env`, real keys, the owner's accounts or network.
