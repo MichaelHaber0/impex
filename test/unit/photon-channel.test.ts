@@ -27,7 +27,8 @@ test("a verified paired owner receives one IMPEX reply across Photon redelivery"
     const request = new Request(resource);
     if (new URL(request.url).pathname.endsWith("/messages")) {
       assert.ok(request.headers.get("idempotency-key"));
-      sent.push(await request.json());
+      const body = await request.json() as { content?: { type?: string } };
+      if (body.content?.type !== "message.read" && body.content?.type !== "typing") sent.push(body); // signals are not replies
     }
     return Response.json({ status: "dispatched" }, { status: 202 });
   });

@@ -29,11 +29,12 @@ test("unsupported and unknown operations fail closed with a plain reason", () =>
 test("the transport gate allows only the messaging routes IMPEX uses", () => {
   assert.equal(photonRequestAllowed("POST", P + "/messages"), true);
   assert.equal(photonRequestAllowed("GET", P + "/messages/pho_msg_1"), true);
-  assert.equal(photonRequestAllowed("POST", P + "/spaces/pho_spc_1/read"), true);
   assert.equal(photonRequestAllowed("POST", P + "/attachments"), true);
   assert.equal(photonRequestAllowed("GET", P + "/attachments/pho_att_1/content"), true);
   // Photon removed the per-message read and the /typing routes (404, 2026-12-09): no code may call them any more.
   assert.equal(photonRequestAllowed("POST", P + "/messages/pho_msg_1/read"), false);
+  assert.equal(photonRequestAllowed("POST", P + "/spaces/pho_spc_1/read"), false); // 422 on the shared line
+  assert.doesNotThrow(() => assertPhotonSendBody({ spaceId: "s", senderId: "l", parentMessageId: "pho_msg_1", content: { type: "message.read" } }));
   assert.equal(photonRequestAllowed("POST", P + "/spaces/pho_spc_1/typing"), false);
   assert.doesNotThrow(() => assertPhotonSendBody({ spaceId: "s", senderId: "l", content: { type: "typing", active: true } }));
   assert.equal(photonRequestAllowed("GET", P + "/platforms/imessage/assignments"), true);

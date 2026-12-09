@@ -26,6 +26,7 @@ function setup(t: import("node:test").TestContext, replies: (string | FakeStep)[
   const sent: { content: { type: string; text?: string } }[] = [];
   const paths: string[] = [];
   const typingBodies: { content: { type: string; active?: boolean } }[] = [];
+  const readBodies: { parentMessageId?: string; content: { type: string } }[] = [];
   let n = 0;
   const fetchStub = async (resource: Request | string | URL) => {
     const request = new Request(resource);
@@ -41,6 +42,7 @@ function setup(t: import("node:test").TestContext, replies: (string | FakeStep)[
     if (url.pathname.endsWith("/messages")) {
       const body = await request.json() as { content: { type: string; text?: string; active?: boolean } };
       if (body.content.type === "typing") { typingBodies.push(body); return new Response(null, { status: 204 }); }
+      if (body.content.type === "message.read") { readBodies.push(body as typeof body & { parentMessageId?: string }); return Response.json({ id: "pho_msg_rd" + readBodies.length, status: "dispatched" }, { status: 202 }); }
       sent.push(body);
       return Response.json({ id: "pho_msg_out" + sent.length, status: "dispatched" }, { status: 202 });
     }
@@ -64,7 +66,7 @@ function setup(t: import("node:test").TestContext, replies: (string | FakeStep)[
     assert.equal(connector.ingest(body, { "webhook-id": id, "webhook-timestamp": timestamp, "webhook-signature": "v1," + signature }), 204);
   };
   ingest({ type: "text", text: marker });
-  return { app, channel, connector, groq, ingest, sent, paths, file, typingBodies };
+  return { app, channel, connector, groq, ingest, sent, paths, file, typingBodies, readBodies };
 }
 
 test("four short texts become one task and one tracked plain-text reply; the model is told what iMessage can do", async (t) => {
@@ -118,16 +120,17 @@ test("every Photon request the channel makes passes the capability gate", async 
   await channel.kick();
   await channel.idle();
   assert.ok(paths.length >= 2);
-  for (const p of paths) assert.match(p, /^(POST \/v1\/projects\/pho_prj_local\/(messages|spaces\/[\w-]+\/read|attachments)|GET \/v1\/projects\/pho_prj_local\/(messages|attachments)\/[\w/-]+)$/, p);
+  for (const p of paths) assert.match(p, /^(POST \/v1\/projects\/pho_prj_local\/(messages|attachments)|GET \/v1\/projects\/pho_prj_local\/(messages|attachments)\/[\w/-]+)$/, p);
 });
 
 test("read receipts: IMPEX marks the owner's message read once per message, and records when he read its reply", async (t) => {
-  const { channel, ingest, paths, sent, typingBodies } = setup(t, ["Done."]);
+  const { channel, ingest, paths, sent, typingBodies, readBodies } = setup(t, ["Done."]);
   ingest({ type: "text", text: "hi." });
   await channel.kick();
   await channel.idle();
-  // Photon's current routes (2026-12-09): the space is marked read, and typing is a message with a typing content.
-  assert.deepEqual(paths.filter((p) => /\/read$/.test(p)), ["POST /v1/projects/pho_prj_local/spaces/pho_spc_owner/read"]);
+  // Photon's current API (2026-12-09): a read receipt is a message with read content answering the person's message, and
+  // typing is a message with typing content.
+  assert.deepEqual(readBodies.map((b) => b.parentMessageId), ["pho_msg_2"]);
   assert.ok(!paths.some((p) => /\/messages\/[\w-]+\/read$|\/typing$/.test(p)), "the removed routes are never called");
   assert.deepEqual(typingBodies[0]?.content, { type: "typing", active: true });
   assert.equal(sent.length, 1);

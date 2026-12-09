@@ -16,13 +16,13 @@ function setup(status = 204) {
   return { signals, calls, errors };
 }
 
-test("marking read is POST spaces/{id}/read with no body, the line as actor and a per-message key", async () => {
+test("marking read is a message with read content answering the person's message, with a per-message key", async () => {
   const { signals, calls, errors } = setup();
   await signals.markRead("pho_spc_1", "pho_usr_line", "pho_msg_9");
   assert.equal(calls.length, 1);
   assert.equal(calls[0]!.method, "POST");
-  assert.equal(calls[0]!.url, "https://api.photon.codes/v1/projects/pho_prj_x/spaces/pho_spc_1/read?actorId=pho_usr_line");
-  assert.equal(calls[0]!.body, undefined);
+  assert.equal(calls[0]!.url, "https://api.photon.codes/v1/projects/pho_prj_x/messages");
+  assert.deepEqual(calls[0]!.body, { spaceId: "pho_spc_1", senderId: "pho_usr_line", parentMessageId: "pho_msg_9", content: { type: "message.read" } });
   assert.equal(calls[0]!.headers.get("idempotency-key"), "read-pho_msg_9");
   assert.equal(calls[0]!.headers.get("authorization"), "Bearer k");
   assert.deepEqual(errors, []);
@@ -42,11 +42,4 @@ test("a refused or failing signal is reported, never thrown into the task", asyn
   await signals.markRead("pho_spc_1", "pho_usr_line", "pho_msg_9");
   await signals.typing("pho_spc_1", "pho_usr_line");
   assert.deepEqual(errors, [["photon_mark_read_failed", { status: 404 }], ["photon_typing_failed", { status: 404 }]]);
-});
-
-test("a malformed space id is stopped by the transport gate, not sent", async () => {
-  const { signals, calls, errors } = setup();
-  await signals.markRead("pho_spc_1/../../billing", "pho_usr_line", "m");
-  assert.equal(calls.length, 0);
-  assert.equal(errors.length, 1);
 });
