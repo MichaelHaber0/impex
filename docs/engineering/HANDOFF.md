@@ -24,6 +24,14 @@ Format:
 - Live (deploy thread): the message.read send answers 202 (the space /read route gave 422). Not verified: the owner-visible "Read" and typing dots. The SDK stays 0.10.0 (0.12.0 has markSpaceRead / SendTypingContent); bump separately when the check stays green.
 - Open: owner phone test that "Read" and the typing dots show.
 
+## 2026-12-09: E-09 personal contact details out of the files (Claude Code, branch claude/project-thread-bsposn, PR #53)
+- Changed: docs and test fixtures (owner and business mailbox addresses, the owner's phone number) now use reserved domains,
+  555 numbers or the setting that holds the value; new `test/unit/no-personal-contacts.test.ts` in `npm run check`.
+- Verified: the test failed on the tree before the scrub; `npm run check` result is in the PR.
+- Not verified / assumed: nothing. The business line in the sales facts stays: it is printed on the business website.
+- Open: git history still holds the old values (owner decides on a rewrite). New tests and docs use reserved domains and
+  555 numbers, or extend the allow-lists at the top of the test with a reason.
+
 ## 2026-12-09: Public assistant abilities, ADR-0170, E-270 (Claude Code, branch claude/project-thread-yyb0hp, PR #103)
 - Changed: `src/public/abilities.ts`, `web.ts`, `research.ts`, `files.ts`, `media.ts`, `reminders.ts` (new);
   `conversation.ts` (tools, prompt, attachments, 6 rounds), `model-gate.ts` (`vision`, `providerAllowed`), `jobs.ts`
