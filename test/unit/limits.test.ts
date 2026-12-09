@@ -262,7 +262,7 @@ test("free providers: the best few models are taken from a list IMPEX has never 
 test("keyless endpoints are on by default, tried last, and one switch turns them off", () => {
   const c = loadConfig({ GROQ_API_KEY: "gsk_x" });
   assert.equal(c.keyless, true);
-  assert.deepEqual(c.freeProviders.map((p) => p.id), ["ovh", "llm7", "pollinations", "kilo"]);
+  assert.deepEqual(c.freeProviders.map((p) => p.id), ["ovh", "llm7", "pollinations", "kilo", "zen"]);
   assert.deepEqual(c.modelOrder.slice(-3), ["ovh", "llm7", "pollinations"]);
   assert.equal(c.maxWaitMs, 180_000, "E-44: when every model rests, a call waits up to 3 minutes by default instead of failing the task");
   assert.equal(loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_MAX_WAIT_MIN: "0" }).maxWaitMs, 0, "0 still means never wait");
@@ -271,7 +271,7 @@ test("keyless endpoints are on by default, tried last, and one switch turns them
   assert.equal(off.maxWaitMs, 120_000);
   // First run (ADR-0103): they are enough to start with; only with them off is a key truly required.
   const bare = loadConfig({});
-  assert.deepEqual(bare.freeProviders.map((p) => p.id), ["ovh", "llm7", "pollinations", "kilo"]);
+  assert.deepEqual(bare.freeProviders.map((p) => p.id), ["ovh", "llm7", "pollinations", "kilo", "zen"]);
   assert.match(bare.warnings.join("\n"), /No free model key yet/);
   assert.throws(() => loadConfig({ IMPEX_KEYLESS: "off" }), /No model provider key set/);
   assert.ok(FREE_PROVIDERS.filter((p) => p.keyless).every((p) => p.baseUrl.startsWith("https://")));

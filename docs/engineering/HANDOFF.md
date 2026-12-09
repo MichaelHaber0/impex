@@ -414,3 +414,15 @@ Format:
 - Verified: typecheck, the two test files (28 pass, Node 22), PNG header checks (RGBA, 512/256 px). Mocked only.
 - Not verified: how iOS draws a transparent contact photo or shows the card; the site button is off git and still uses `/icon.png`.
 
+## 2026-12-09 (night): free-model capacity for the iMessage lines (Claude Code, branch claude/project-thread-ns678q)
+- Why: owner asked for 100+ free models so the lines never run out of credits. Honest result: 16 free endpoints answered keyless
+  from the cloud container; 100+ at $0 does not exist (ADR-0175). The real failure was per-provider pools vs per-model allowances.
+- Changed: `src/public/model-gate.ts` (per-model `pool`, rotation, `coolDown`), `src/public/conversation.ts` (`provider/model`
+  exclusion, 429 rest, plain-text fallback), `src/billing/model-broker.ts` (`takeModel`, model cooldown, `IMPEX_BROKER_KEYLESS`),
+  `src/models/free-providers.ts` (zen, meganova, requesty, TEXT_ONLY horde, LLM7 fallback), `src/models/probe.ts` +
+  `scripts/probe-free-models.ts` (`npm run models:probe`), `src/billing/policy-builder.ts` + `scripts/build-broker-policy.ts`
+  (`npm run models:policy`), `test/unit/free-model-capacity.test.ts`, `deploy/impex-egress.service` (4 hosts), settings docs.
+- One existing test changed on purpose (`public-model-gate.test.ts`: rotation spreads by pool fullness); keyless-provider lists in
+  four tests gained `zen`.
+- Not deployed. The broker's provider file is off git: deploy steps are in ADR-0175. Mocked tests plus one keyless live probe.
+
