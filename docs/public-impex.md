@@ -1,6 +1,6 @@
 # Public IMPEX beta
 
-Public IMPEX runs as an independent service on Oracle Cloud. Its SQLite database stores keyed indexes of email addresses and phone numbers and encrypts private account data such as chats and notes. The web interface supports local account commands. Public hosted inference is disabled. Full Access starts on by default. Ask First is an optional setting that requires explicit approval before a note changes.
+Public IMPEX runs as an independent service on Oracle Cloud. Its SQLite database stores keyed indexes of email addresses and phone numbers and encrypts private account data such as chats and notes. The web interface supports local account commands. Public hosted inference is disabled. Full Access starts on by default. Ask First is an optional setting that requires explicit approval before a note changes. Native email (ADR-0171, off by default) gives each account a private address and mailbox; see `docs/native-email.md`.
 
 ## Oracle Cloud setup
 
@@ -39,9 +39,9 @@ What iOS supports: a vCard carries a contact photo (PNG/JPEG) and nothing else v
 
 Wiring in the pilot (off git): pass `contactCard: defaultContactCard({ url: "https://<public host>" })` when it creates the layer; when the start phrase activates a seat, call `await pub.introduce({ phone, line, linePhone, spaceId }, accountId)` with the values from that message's binding, so the card arrives with the "you're in" reply (later messages that reach `pub.ingest` for the same chat send nothing more). The site's "Save IMPEX Contact" button stays as the fallback for anyone who skips the chat card. A shared line cannot text first, so the card always follows the person's first text.
 
-## Feedback: wishes people text IMPEX (ADR-0171)
+## Feedback: wishes people text IMPEX (ADR-0172)
 Off until `IMPEX_PUBLIC_FEEDBACK=1` in `.env.public`. When someone texts a wish for something new ("IMPEX should...", "it would be great if...") the service
 writes down one cleaned sentence (no phone number, address or link) with a vote count, answers "Passed to Michael", and mails the owner a capped digest.
 - Public side: `IMPEX_PUBLIC_FEEDBACK=1`, optional `IMPEX_PUBLIC_FEEDBACK_DIGEST` (`first-then-daily` default | `daily` | `each`), `IMPEX_PUBLIC_FEEDBACK_MAX_EMAILS` (3), `IMPEX_PUBLIC_FEEDBACK_SPOOL`. The process calls `feedbackFromEnv(...)` and `platform.feedback?.start()` (`src/public/index.ts` does; a pilot that builds its own platform must too).
 - Owner side (the machine that holds the Gmail sign-in, `npm run gmail:auth`): `IMPEX_FEEDBACK_EMAIL=<owner address>` and, only if the folders differ, `IMPEX_FEEDBACK_SPOOL`. Run `npm run feedback:mail` every ten minutes (systemd timer or Task Scheduler). It sends at most 2 emails per run and 6 per day.
-- The owner address lives only in `.env`, never in git. Until the native IMPEX email system exists the mail goes out from the owner's Gmail; to swap, give `createPlatform` a different `FeedbackMailer` (ADR-0171 §6).
+- The owner address lives only in `.env`, never in git. The native email system (ADR-0171) is a possible later sender; today the mail goes out from the owner's Gmail; to swap, give `createPlatform` a different `FeedbackMailer` (ADR-0172 §6).

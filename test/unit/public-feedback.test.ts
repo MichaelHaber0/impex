@@ -1,4 +1,4 @@
-// The feedback collector (ADR-0171). Mocked: scripted provider, in-memory accounts, a fake clock, a recording mailer. No
+// The feedback collector (ADR-0172). Mocked: scripted provider, in-memory accounts, a fake clock, a recording mailer. No
 // network, no mail. Covers: wish detection by rules (no model call per message), the tool, injection text, flood limits,
 // duplicates, privacy (no phone number, address or account id leaves), the capped digest schedule and the spool hand-over.
 import assert from "node:assert/strict";

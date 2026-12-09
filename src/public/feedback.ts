@@ -1,4 +1,4 @@
-// Feedback collector (ADR-0171): when someone texts IMPEX a wish for something new ("it would be great if you could...",
+// Feedback collector (ADR-0172): when someone texts IMPEX a wish for something new ("it would be great if you could...",
 // "IMPEX should...") the wish is written down, and Michael gets an email about it.
 //
 // Fixed cost, $0: the wish is found by rules over the user's own message (no model call per message). Clear wishes are

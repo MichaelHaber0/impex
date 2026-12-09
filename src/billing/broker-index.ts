@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { BillingFirewall, parseFreeQuotaPolicies } from "./firewall.ts";
 import { billingBroker } from "./broker.ts";
+import { mailBroker } from "./mail-broker.ts";
 import { modelBroker, modelTransports, ModelPool, speechTransports } from "./model-broker.ts";
 import { providerPolicies } from "../public/model-gate.ts";
 import { e164 } from "../public/providers.ts";
@@ -21,6 +22,12 @@ const brevo = env.IMPEX_BROKER_BREVO_KEY ? z.object({
 }).parse({
   key: env.IMPEX_BROKER_BREVO_KEY, sender: env.IMPEX_BROKER_BREVO_SENDER,
   account: env.IMPEX_BROKER_BREVO_ACCOUNT_ID, keySha256: env.IMPEX_BROKER_BREVO_KEY_SHA256,
+}) : undefined;
+// Outbound mail for public accounts (ADR-0171): Resend, with its own free-tier evidence in the policy file.
+const resend = env.IMPEX_BROKER_RESEND_KEY ? z.object({
+  key: z.string().min(16), account: z.string().regex(/^[a-zA-Z0-9_.:-]{1,64}$/), domain: z.string().regex(/^(?:[a-z0-9-]+\.)+[a-z]{2,}$/), keySha256: secret,
+}).parse({
+  key: env.IMPEX_BROKER_RESEND_KEY, account: env.IMPEX_BROKER_RESEND_ACCOUNT_ID, domain: env.IMPEX_BROKER_RESEND_DOMAIN, keySha256: env.IMPEX_BROKER_RESEND_KEY_SHA256,
 }) : undefined;
 const meta = env.IMPEX_BROKER_META_TOKEN ? z.object({
   token: z.string().min(16), appSecret: z.string().min(16), numberId: numericId, wabaId: numericId,
@@ -46,6 +53,7 @@ const billing = new BillingFirewall(file, () =>
   parseFreeQuotaPolicies(rootFile("/etc/impex-broker/free-quota-policies.json")).filter((p) => {
     const source = new URL(p.source);
     return p.service === "whatsapp" ? source.origin === "https://developers.facebook.com" :
+      p.service === "resend" ? source.origin === "https://resend.com" :
       p.service === "brevo" && ["https://developers.brevo.com", "https://help.brevo.com"].includes(source.origin);
   }));
 const receipts = new DatabaseSync(file);
@@ -61,7 +69,8 @@ const models = env.IMPEX_BROKER_MODELS === "1" && transports.size ? modelBroker(
   policies: () => providerPolicies(rootFile("/etc/impex-broker/model-providers.json")),
   transports, pool: new ModelPool(receipts), speech: speechTransports(env),
 }) : undefined;
-const server = billingBroker({ billing, subjectKey, adminToken, brevo, meta, ...(models ? { models } : {}), claimMetaMessage(id, now) {
+const mail = resend && mailBroker({ billing, subjectKey, resend });
+const server = billingBroker({ billing, subjectKey, adminToken, brevo, meta, ...(models ? { models } : {}), ...(mail ? { mail } : {}), claimMetaMessage(id, now) {
   prune.run(now - 24 * 60 * 60_000);
   return save.run(id, now).changes === 1;
 } });

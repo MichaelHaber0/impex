@@ -1,6 +1,6 @@
-# ADR-0171: Feedback collector: wishes people text IMPEX reach the owner
+# ADR-0172: Feedback collector: wishes people text IMPEX reach the owner
 
-2026-12-09. Status proposed. Builds on ADR-0170 (public abilities) and ADR-0096. Mocked tests only (scripted provider, recording
+2026-12-09. Status proposed. Builds on ADR-0170 (public abilities), ADR-0171 (native email) and ADR-0096. Mocked tests only (scripted provider, recording
 mailer, temp folders); nothing was sent by email and no live phone or Gmail test has run.
 
 ## Context

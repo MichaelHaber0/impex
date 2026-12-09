@@ -1,4 +1,4 @@
-// What the owner is mailed about feedback, and how it gets there (ADR-0171).
+// What the owner is mailed about feedback, and how it gets there (ADR-0172).
 //
 // The public service holds no mail credentials: it hands a `Digest` to a `FeedbackMailer`. Today's mailer is a SPOOL: it
 // writes the digest as a small JSON file into a folder, and `drainFeedbackSpool` on the owner's side (npm run

@@ -1,4 +1,4 @@
-// Cleaning of a stranger's wish before it is stored or mailed (ADR-0171). Pure text, shared by the collector and the owner's mail side.
+// Cleaning of a stranger's wish before it is stored or mailed (ADR-0172). Pure text, shared by the collector and the owner's mail side.
 
 export const MAX_TEXT = 280;
 const INVISIBLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu; // controls, zero-width, bidi marks and overrides

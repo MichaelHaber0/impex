@@ -1,4 +1,4 @@
-// npm run feedback:mail: mails the owner the digests of wishes people texted the public IMPEX (ADR-0171).
+// npm run feedback:mail: mails the owner the digests of wishes people texted the public IMPEX (ADR-0172).
 // The public service only drops small JSON files into a folder; this is the side that holds the Gmail sign-in. It sends to
 // IMPEX_FEEDBACK_EMAIL only (a file can never name a recipient), at most two emails per run and six a day, and leaves a
 // file where it is when the send failed. Run it every ten minutes or so (a systemd timer or a Task Scheduler job).

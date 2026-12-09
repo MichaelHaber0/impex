@@ -7,7 +7,7 @@ Generated from src/config/registry.ts by `npm run settings:docs`: change the tab
 Settings go in `.env` beside `package.json` on the PC or the server (a value already in the real environment wins); free
 provider keys can also be pasted on the Models page. Never commit a `.env`, and never paste a secret into a chat or a document.
 
-217 settings in use, 19 retired. 100 are read once at start by `src/config/` (Loader: yes):
+231 settings in use, 19 retired. 100 are read once at start by `src/config/` (Loader: yes):
 a wrong value there stops the start with a message that names the setting. The others are read where they are used, so a
 typo is not reported; new settings go through the loader (the test lets the others only shrink).
 
@@ -143,7 +143,7 @@ IMPEX never shows, logs or sends.
 | `IMPEX_GOOGLE_CLIENT_SECRET` (secret) |  | an OAuth client secret | PC or server | no | Browser sign-in for Google Account: that client's secret. |
 | `IMPEX_EMAIL_ADDRESS` (secret) |  | an email address | PC or server | yes | IMPEX's own address for the email interface; unset, <account>+impex@<domain>. |
 | `IMPEX_EMAIL_ALLOW` (secret) |  | comma-separated email addresses | PC or server | yes | Who may give IMPEX work by email; unset, only the Gmail account itself. |
-| `IMPEX_FEEDBACK_EMAIL` (secret) |  | an email address | PC or server | yes | Where `npm run feedback:mail` sends the digests of wishes people texted the public IMPEX (ADR-0171), from the Gmail account; unset, nothing is sent and the digests wait. |
+| `IMPEX_FEEDBACK_EMAIL` (secret) |  | an email address | PC or server | yes | Where `npm run feedback:mail` sends the digests of wishes people texted the public IMPEX (ADR-0172), from the Gmail account; unset, nothing is sent and the digests wait. |
 | `IMPEX_FEEDBACK_SPOOL` | `<IMPEX_DATA_DIR>/public/feedback-spool` | a folder | PC or server | yes | The folder the public service writes feedback digests into (its IMPEX_PUBLIC_FEEDBACK_SPOOL); `npm run feedback:mail` reads it. |
 | `IMPEX_EMAIL_ALERTS` | `on` | on \| off | PC or server | no | Important new mail becomes a banner (ADR-0059); off stops it. |
 | `TWILIO_ACCOUNT_SID` (secret) |  | the Account SID (starts with AC) | PC or server | yes | Outbound SMS through Twilio, which bills per message (see IMPEX_PAID_SERVICES). |
@@ -235,10 +235,20 @@ IMPEX never shows, logs or sends.
 | `IMPEX_PUBLIC_DAILY_CHAT` | `100` | an integer from 1 to 100000 | .env.public | no | Chat messages one account may send in a day. |
 | `IMPEX_PUBLIC_PROVIDERS` |  | a file path | .env.public | no | The owner's reviewed provider-terms file; without it public AI stays off (ADR-0096). |
 | `IMPEX_PUBLIC_MODEL_BROKER` |  | 1 | .env.public | no | 1: public AI calls go through the model broker, which checks each one again (ADR-0100). |
+| `IMPEX_MAIL` | `off` | on or off | .env.public | no | on gives public accounts mailboxes and mail tools, and the inbound route also needs its secret (ADR-0171). |
+| `IMPEX_MAIL_DOMAIN` | `impex.dpdns.org` | a domain name | .env.public | no | The domain of account addresses (name@domain). |
+| `IMPEX_MAIL_INBOUND_SECRET` (secret) |  | 32 or more random characters | .env.public | no | The bearer secret the Cloudflare Worker sends to the inbound route, which does not exist without it. |
+| `IMPEX_MAIL_INBOUND_SECRET_NEXT` (secret) |  | 32 or more random characters | .env.public | no | A second accepted secret, so the Worker's secret can be replaced without a gap. |
+| `IMPEX_MAIL_MAX_BYTES` | `15728640` | an integer up to 26214400 | .env.public | no | Largest raw inbound message accepted (Cloudflare's own limit is 25 MiB). |
+| `IMPEX_MAIL_ACCOUNT_MB` | `50` | an integer from 1 to 4096 | .env.public | no | Mailbox storage per account, in megabytes. |
+| `IMPEX_MAIL_SEND` | `off` | broker or off | .env.public | no | broker sends outgoing mail through the billing broker's mail route, and off leaves reading and drafting only. |
+| `IMPEX_MAIL_SEND_PER_USER_DAY` | `10` | an integer from 1 to 1000 | .env.public | no | Messages one account may send per UTC day. |
+| `IMPEX_MAIL_SEND_DAY` | `80` | an integer from 1 to 100000 | .env.public | no | Messages all accounts together may send per UTC day (Resend Free allows 100). |
+| `IMPEX_MAIL_SEND_MONTH` | `2400` | an integer from 1 to 1000000 | .env.public | no | Messages all accounts together may send per 30 days (Resend Free allows 3,000 a month). |
 | `IMPEX_PUBLIC_MEMORY_MAX_MB` | `180` | an integer from 1 to 65536 | .env.public | no | The service's memory limit in MB, which its own memory reading is measured against. |
 | `IMPEX_PUBLIC_ADMIN_TOKEN` (secret) |  | 32 or more characters | .env.public | no | Operator token for /admin, which shows counts only. |
 | `IMPEX_PUBLIC_BACKUP_DIR` |  | a folder | .env.public | no | Folder for the nightly encrypted backups (the newest 7 are kept). |
-| `IMPEX_PUBLIC_FEEDBACK` |  | 1 | .env.public | no | 1: wishes people text IMPEX for something new are written down and mailed to the owner as a capped digest (ADR-0171); needs the owner side below to deliver. |
+| `IMPEX_PUBLIC_FEEDBACK` |  | 1 | .env.public | no | 1: wishes people text IMPEX for something new are written down and mailed to the owner as a capped digest (ADR-0172); needs the owner side below to deliver. |
 | `IMPEX_PUBLIC_FEEDBACK_SPOOL` | `<folder of IMPEX_PUBLIC_DB>/feedback-spool` | a folder | .env.public | no | Where the public service drops each digest; the owner's side (npm run feedback:mail) turns every file into one email. |
 | `IMPEX_PUBLIC_FEEDBACK_DIGEST` | `first-then-daily` | first-then-daily \| daily \| each | .env.public | no | How often the owner is mailed: the first wish of the UTC day at once and the rest as one digest after midnight, only that digest, or one email per new wish. |
 | `IMPEX_PUBLIC_FEEDBACK_MAX_EMAILS` | `3` | an integer from 1 to 24 | .env.public | no | The most feedback emails the owner gets in a UTC day, whatever the digest mode. |
@@ -263,6 +273,10 @@ IMPEX never shows, logs or sends.
 | `IMPEX_BROKER_BREVO_SENDER` (secret) |  | an email address | broker | no | The sender of those emails. |
 | `IMPEX_BROKER_BREVO_ACCOUNT_ID` |  | a numeric id | broker | no | The Brevo account the key must belong to. |
 | `IMPEX_BROKER_BREVO_KEY_SHA256` (secret) |  | 64 hex digits | broker | no | SHA-256 of the Brevo key, so a swapped key is refused. |
+| `IMPEX_BROKER_RESEND_KEY` (secret) |  | an API key | broker | no | Resend key for outgoing user mail (ADR-0171); with it the other three IMPEX_BROKER_RESEND_ settings are required. |
+| `IMPEX_BROKER_RESEND_ACCOUNT_ID` |  | a short id | broker | no | The account name written in the free-quota evidence file for service resend. |
+| `IMPEX_BROKER_RESEND_DOMAIN` |  | a domain name | broker | no | The verified sending domain; every From address must be on it. |
+| `IMPEX_BROKER_RESEND_KEY_SHA256` (secret) |  | 64 hex digits | broker | no | SHA-256 of the Resend key, so a swapped key is refused. |
 | `IMPEX_BROKER_META_TOKEN` (secret) |  | an access token | broker | no | WhatsApp through the broker (Meta Cloud API): the access token; with it the other META settings are required. |
 | `IMPEX_BROKER_META_APP_SECRET` (secret) |  | the Meta app secret | broker | no | WhatsApp through the broker: the app secret. |
 | `IMPEX_BROKER_META_PHONE_NUMBER_ID` |  | a numeric id | broker | no | WhatsApp through the broker: the phone number id. |
