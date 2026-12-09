@@ -118,13 +118,13 @@ export class ModelGate {
     return Boolean(p && p.endUsers === "allowed" && (!privateRequest || p.trainsOnPrompts === false) && !this.settings().disabledProviders.has(provider) && !this.settings().inferenceOff);
   }
 
-  choose(req: { account: string; text: string; estTokens: number; needsTools: boolean; private: boolean; needsVision?: boolean }): Choice {
+  choose(req: { account: string; text: string; estTokens: number; needsTools: boolean; private: boolean; needsVision?: boolean; exclude?: ReadonlySet<string> }): Choice {
     const s = this.settings();
     if (s.inferenceOff) return { ok: false, reason: "off", message: "IMPEX's AI is paused by the operator. Your messages are saved; try again later." };
     const now = this.now();
     const want = complexity(req.text);
     const usable = this.eligible(req.private).filter((c) => !s.disabledProviders.has(c.provider) && (!req.needsTools || c.tools) && (!req.needsVision || c.vision === true) && c.context >= req.estTokens * 1.2
-      && (this.breaker.get(c.provider)?.openUntil ?? 0) <= now);
+      && (this.breaker.get(c.provider)?.openUntil ?? 0) <= now && !req.exclude?.has(c.provider));
     if (!usable.length) return { ok: false, reason: "no-free-model", message: "No verified free AI model is available right now. Your message is saved; try again later." };
     usable.sort((a, b) => Number(b.tier === (want === "complex" ? "strong" : "efficient")) - Number(a.tier === (want === "complex" ? "strong" : "efficient")));
     const tokens = Math.max(1, Math.ceil(req.estTokens));
@@ -150,6 +150,14 @@ export class ModelGate {
           if (settled) return;
           settled = true;
           if (outcome !== "caller") this.record(c.provider, outcome === "ok");
+          // A turn that failed on the provider's side gives the user's own allowance back (a fresh account ran out after
+          // three failed turns); the provider pool stays charged, because the call may still have used it.
+          if (outcome === "provider") {
+            this.accounts.refund([{ key: userLimits[0]!.key, window: DAY, units: 1 }, { key: userLimits[1]!.key, window: DAY, units: tokens }], now);
+            const poolDiff = Math.ceil(Math.max(0, used)) - tokens;
+            if (poolDiff > 0) this.accounts.charge([{ key: pool[1]!.key, window: DAY, units: poolDiff }], now);
+            return;
+          }
           const diff = Math.ceil(Math.max(0, used)) - tokens;
           const keys = [{ key: userLimits[1]!.key, window: DAY, units: Math.abs(diff) }, { key: pool[1]!.key, window: DAY, units: Math.abs(diff) }];
           if (diff < 0) this.accounts.refund(keys, now);
@@ -158,6 +166,11 @@ export class ModelGate {
       };
     }
     return { ok: false, reason: "pool-limit", message: "IMPEX's free AI capacity for today is used up. Your message is saved; it resets at 00:00 UTC.", retryAt: tomorrow };
+  }
+
+  /** A provider said its own daily pool is used up (the broker's pool-limit): leave it alone until the pool resets. */
+  exhausted(provider: string, until: number) {
+    this.breaker.set(provider, { fails: 3, openUntil: Math.max(until, this.now() + 60_000) });
   }
 
   /** Circuit breaker per provider: three failures in a row stop it for a minute, then one try decides. */

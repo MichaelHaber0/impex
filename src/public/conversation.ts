@@ -218,11 +218,12 @@ export class PlatformChat {
       let reply = "";
       let model: string | undefined;
       const cancelled = () => Boolean(o.signal?.aborted);
+      const failedProviders = new Set<string>(); // one provider that failed this turn is not tried again in it
       for (let round = 0; round < 6; round++) {
         if (cancelled()) return { reply: "Cancelled.", limited: "cancelled" };
         // Re-estimated every round (tool results grow the request) and the reply's maximum is reserved too.
         const estTokens = Math.ceil((system.length + messages.reduce((n, m) => n + m.text.length, 0)) / 3.5) + 300 + MAX_OUT + images.length * 1600;
-        const choice = this.gate.choose({ account, text, estTokens, needsTools: true, private: privateRequest, ...(images.length ? { needsVision: true } : {}) });
+        const choice = this.gate.choose({ account, text, estTokens, needsTools: true, private: privateRequest, exclude: failedProviders, ...(images.length ? { needsVision: true } : {}) });
         if (!choice.ok) {
           t.addMessage(conversation, "assistant", choice.message);
           return { reply: choice.message, limited: choice.reason };
@@ -240,6 +241,11 @@ export class PlatformChat {
           const status = (e as { status?: unknown }).status;
           const outcome = cancelled() || (typeof status === "number" && status >= 400 && status < 500 && status !== 429) ? "caller" : "provider";
           choice.settle({ tokens: estTokens, outcome });
+          if (outcome === "provider") {
+            failedProviders.add(choice.candidate.provider);
+            // The broker's own pool for this provider is used up for today: no turn of anyone's should try it again.
+            if (/pool-limit/.test(e instanceof Error ? e.message : "")) this.gate.exhausted(choice.candidate.provider, (Math.floor(this.now() / 86_400_000) + 1) * 86_400_000);
+          }
           if (cancelled()) return { reply: "Cancelled.", limited: "cancelled" };
           continue; // the next round may pick another provider
         }
