@@ -26,6 +26,15 @@ Format:
 - Not verified: no live run; the PC's task records were not read (no access in that session).
 - Open: unbackedDone (E-28) still refuses "done" for a step written open after its work already ran; watch live runs for it.
 
+## 2026-12-08: E-108 follow-up (written 12-05, main merged in 12-08), the json-store kill test cannot hang on an early writer exit (Claude Code, branch claude/project-thread-sgrgnr, PR #78)
+- Changed: `test/unit/json-store.test.ts` (test only): `startWriter` makes one exit promise at spawn, races it with "ready" and awaits
+  the same one after the kill; two new cases (a writer that cannot import fails fast with its stderr; one that exits after "ready" but
+  before the kill still ends the wait). ISSUES E-81, E-90 (PR #73) and E-108 (PR #76) moved to `ISSUES-closed.md` as verified.
+- Verified: the old pattern with a writer that exits after "ready" never settles (Node: "unsettled top-level await"); new cases pass in
+  0.06 s and 0.35 s. `npm run check` on Linux: 1889 tests, 1881 pass, 0 fail, 8 skipped; eval:questions 81/81, gaps 0.
+- Not verified: the Windows runner (the PR's own Windows check runs it).
+- Open: none.
+
 ## 2026-12-07: build-exercise findings filed as E-122 to E-127 (OpenCode, branch opencode-qa-exercise-findings, PR #88)
 - From `docs/audit/2026-12-07-impex-build-exercise.md` (three apps built through the live UI, artifacts executed in Chrome):
   E-122 the code/deep-code gates accept any `PASSED` check, including one that re-implements the logic instead of
@@ -77,6 +86,18 @@ Format:
 - Verified: `npm run check` 1923 pass, 0 fail, 8 skipped, five evaluations pass; 8 new cases fail on e8de710 (the 2 review
   cases on 9569cbc). Mocked only.
 - Open: owner's choice (private routing off, or a bigger Ollama context on the PC); trimming IMPEX's prompt (S-08) would let Groq fit.
+
+## 2026-12-06: Deployed main 7bd11ab, then e8de710, to PC and server; IMPEX's self-edit "done" with failing checks (Claude Code, branch claude/project-thread-a9biqo, PR #80)
+- Deployed on the owner's word: server about 00:05Z (backup `pre-main7bd11ab-20261206T000353Z`), PC about 00:30Z. No `IMPEX_SALES*`
+  on. Start-up, health, warnings, `ask_chatgpt` absent, a plain question pass on both; mail fails on both (S-02 strict, PR #79).
+- The PC fast-forward was blocked by uncommitted edits that IMPEX made itself (`edit_code`): the nightly self-improvement job and a
+  chat request. Saved (`git diff`, files, `data/self-backups/current`) to `impex-backups/pc-self-edits-20261206T002901Z/`, undone the
+  way `self_undo` does, then updated. The chat request ("fix the reason IMPEX skips steps") is left for a proper thread.
+- Fixed E-110 (`deepCodeGate`: the newest run of every check after the last change must pass) and E-111 (`self_check`/`ui_check`
+  run with `childEnv()`). A fresh Claude review found a narrower run (`filter`, self_check `tests`) could stand in for a failed full
+  run and that never-run checks held work: fixed. Verified: new tests and reliability scenario fail on 7bd11ab and pass; `npm run check`.
+- PR #79 deployed as e8de710 (server 01:14Z, PC 01:27Z): mail still fails on both (E-109 not fixed in the field).
+- Open: deploy this PR once merged; then a `self_check` on the PC should pass on unchanged code (E-111 acceptance).
 
 ## 2026-12-06: E-109, private mail gets an answer from its private-safe model or a plain reason (Claude Code, branch claude/project-thread-39qbgv, PR #79)
 - Changed: `src/models/router.ts`: a request held to the private-safe models (S-02) also waits out a guessed (soft) rest of
@@ -220,3 +241,4 @@ Format:
   sender to my contacts" after reading mail, 3/3; a word-list fix lets an injected send out), E-82 (Info: `auto` asks once on 8 of 30).
 - Not verified: how often real free models have the habits (scripted here; S-01 measures live); browser, screen and PC tools.
 - Open: fix E-80 and E-81 (lower `HABITS_MAX`/`GAPS_MAX` to 0 in the same PR, Codex audit for E-81); owner decides E-82.
+
