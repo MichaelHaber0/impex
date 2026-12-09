@@ -63,3 +63,12 @@ started. Voice replies use the existing voice engine and send M4A/CAF as voice c
   "Start IMPEX" phrase, phone sealing and unknown numbers (ignored, nothing sent) stay in the pilot's `accountFor`;
   each turn is the pilot's `PlatformChat.turn`. It keeps its own SQLite file (`imessage-os.sqlite` in the pilot's
   StateDirectory) and touches none of the pilot's tables. Mocked tests only (`test/unit/public-imessage-os.test.ts`).
+
+## Addendum 2026-12-09 (evening): Photon changed read and typing
+Photon removed `POST /messages/{id}/read` and `POST /spaces/{id}/typing` (both 404), and `POST /spaces/{id}/read` answered
+422 OPERATION_UNAVAILABLE on the shared line. What works live (deploy thread, 202): both signals are ordinary sends, `POST /messages`
+with content `{type:"message.read"}` and `parentMessageId` = the person's message (read receipt), and `{type:"typing", active}`.
+`src/photon/signals.ts` makes them for the owner line (`channel.ts`) and the public line (`src/public/imessage-os.ts`)
+through the same allow-list and send-body gate; the removed routes are not on the allow-list. The installed `@photon-ai/api`
+0.10.0 predates them, so they are raw requests; the SDK is not bumped here. Mocked tests (`photon-signals.test.ts`); the
+read receipt was verified live by the deploy thread's test call, the typing dots and the owner-visible "Read" still need the owner's phone.
