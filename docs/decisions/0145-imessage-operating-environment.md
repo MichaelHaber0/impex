@@ -91,3 +91,23 @@ Not built, by Photon's plan: tapbacks, effects, polls (Stable only); group chats
 built, and not claimed: "show me what you're doing right now" as a live stream (a screenshot on request works); proactive
 first contact (a shared line cannot text first; reminders and briefings reach people who have already texted).
 Photon's MCP server is not installed: the owner does not run commands.
+
+## Addendum 2026-12-09 (night): everything the window does, from iMessage
+Owner: "make sure all tools and EVERYTHING that can be done with IMPEX can be done from imessages". Audit result: the agent's
+tools already reached the owner line (it runs the same hub and tool registry as Telegram; 110 tools in the default setup);
+the gaps were the window's own pages. Closed:
+- `src/manage.ts`: the window's Manage buttons (goal, schedule preset, workflow, memory, skill, lesson, connection, vault)
+  as one function; `/v1/manage` and the chat tools call it, so they cannot drift apart.
+- `src/tools/builtin/dashboard.ts`, group `dashboard`: `settings_show`, `settings_change` (autonomy, private routing and
+  execution mode are consequential and always ask), `setup_status`, `setup_fix` (only `apply` changes anything),
+  `log_tail`, `workflow_manage`, `automation_preset`, `connection_reconnect`, `vault_status`, `memory_correct`,
+  `memory_confirm`, `proposals_show`, `proposal_decide`, `approvals_show`. The `business` group was never described, so the
+  model could not see it in `load_tools`: fixed.
+- Hub commands `/approvals`, `/approve [n|all]`, `/deny [n|all]` answer what background work put on the approval desk. They
+  are commands, not a tool, on purpose: a model that could approve would let an injected page approve itself.
+- `src/photon/parity.ts` maps every `/v1` route of the window to its phone path (tools, commands, "the chat itself") or a
+  stated reason it stays in the window. `imessage-parity.test.ts` fails when a route has no line, a named tool or command
+  does not exist, or the owner line narrows the tool list. A new window feature now cannot ship without a phone path.
+Stays in the window, by the hard limits: typing the vault password, pasting a Photon or service key into a setup form (a
+credential never travels over text; IMPEX sends a link instead), pairing the phone widget. Mocked tests only; the phone
+check is the owner's: "show my settings", "turn on the morning briefing", "what is waiting for me", then /approve.
