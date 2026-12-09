@@ -1,7 +1,7 @@
 import path from "node:path";
 import { z } from "zod";
 import { DEFAULT_GROQ_MODEL, findModel, modelIds } from "../models/catalog.ts";
-import { FREE_PROVIDERS, gatewayRefusal, isClaudeModel, isFreeOpenRouterModel, type FreeProviderId } from "../models/free-providers.ts";
+import { FREE_PROVIDERS, gatewayRefusal, resolveBaseUrl, isClaudeModel, isFreeOpenRouterModel, type FreeProviderId } from "../models/free-providers.ts";
 import { isEmailAddress } from "../shared/address.ts";
 import { AUTONOMY_LEVELS, type Autonomy } from "../governor.ts";
 import { paidAllowed, parsePaidServices, type PaidService } from "./paid.ts";
@@ -35,6 +35,8 @@ export interface Config {
   custom?: { baseUrl: string; model: string; name: string; vision: boolean; priceIn: number; priceOut: number; maxOutputTokens: number; historyChars: number };
   /** Free and open-model providers switched on by their key (ADR-0027); `model` only when Michael fixed one. */
   freeProviders: Array<{ id: FreeProviderId; apiKey?: string; model?: string; baseUrl: string }>;
+  /** The Cloudflare account Workers AI runs in (CLOUDFLARE_ACCOUNT_ID, ADR-0160): a key added at run time needs it. */
+  cloudflareAccountId?: string;
   /** The open endpoints that need no key are in use (IMPEX_KEYLESS, default on). */
   keyless: boolean;
   /** Ask each provider for its model list at start-up and every few hours (IMPEX_DISCOVER, default on). */
@@ -218,7 +220,12 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     }
     const model = requestedModel && !refusal && !isClaudeModel(requestedModel) ? requestedModel : undefined;
     const configuredUrl = clean(env[p.id === "ollama" ? "OLLAMA_BASE_URL" : `IMPEX_${upper}_BASE_URL`]);
-    const baseUrl = configuredUrl ?? p.baseUrl;
+    // Cloudflare's address names the account (ADR-0160): without CLOUDFLARE_ACCOUNT_ID its key cannot be used yet.
+    const baseUrl = configuredUrl ?? resolveBaseUrl(p.baseUrl, clean(env.CLOUDFLARE_ACCOUNT_ID));
+    if (!baseUrl) {
+      if (apiKey) ignoredModels.push(`${p.keyEnv} is set but CLOUDFLARE_ACCOUNT_ID (the 32-character account ID on Cloudflare's Workers AI page) is not, so ${p.name} stays off.`);
+      continue;
+    }
     if (!/^https?:\/\/\S+$/.test(baseUrl)) problems.push(`${p.id === "ollama" ? "OLLAMA_BASE_URL" : `IMPEX_${upper}_BASE_URL`}: expected an http(s) URL`);
     const localOllamaDiscovery = p.id === "ollama" && configuredUrl && isLoopbackEndpoint(configuredUrl);
     if (p.keyless ? keyless : p.keyEnv ? apiKey : model || localOllamaDiscovery) freeProviders.push({ id: p.id, baseUrl, ...(apiKey ? { apiKey } : {}), ...(model ? { model } : {}) });
@@ -401,6 +408,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
       : {}),
     ...(secrets.twilio && smsFrom && smsTo ? { sms: Object.freeze({ from: smsFrom, to: smsTo }) } : {}),
     freeProviders: Object.freeze(freeProviders) as Config["freeProviders"],
+    ...(clean(env.CLOUDFLARE_ACCOUNT_ID) ? { cloudflareAccountId: clean(env.CLOUDFLARE_ACCOUNT_ID)! } : {}),
     keyless,
     discover,
     modelScout,

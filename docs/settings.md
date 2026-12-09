@@ -7,7 +7,7 @@ Generated from src/config/registry.ts by `npm run settings:docs`: change the tab
 Settings go in `.env` beside `package.json` on the PC or the server (a value already in the real environment wins); free
 provider keys can also be pasted on the Models page. Never commit a `.env`, and never paste a secret into a chat or a document.
 
-201 settings in use, 19 retired. 91 are read once at start by `src/config/` (Loader: yes):
+211 settings in use, 19 retired. 98 are read once at start by `src/config/` (Loader: yes):
 a wrong value there stops the start with a message that names the setting. The others are read where they are used, so a
 typo is not reported; new settings go through the loader (the test lets the others only shrink).
 
@@ -46,15 +46,22 @@ IMPEX never shows, logs or sends.
 | `IMPEX_POLLINATIONS_BASE_URL` | `https://text.pollinations.ai/openai` | an http(s) URL | PC or server | yes | Address of Pollinations's OpenAI-compatible API. |
 | `IMPEX_KILO_MODEL` |  | a model id | PC or server | yes | Fix one Kilo Gateway model instead of letting IMPEX choose from its list (a concrete free model, never a router). |
 | `IMPEX_KILO_BASE_URL` | `https://api.kilo.ai/api/gateway` | an http(s) URL | PC or server | yes | Address of Kilo Gateway's OpenAI-compatible API. |
+| `CLOUDFLARE_API_TOKEN` (secret) |  | an API key | PC or server | yes | Key for Cloudflare Workers AI's free tier, from dash.cloudflare.com (a free account; Workers AI > Use REST API > Create a token, and the account ID shown there); setting it switches Cloudflare Workers AI on. |
+| `IMPEX_CLOUDFLARE_MODEL` |  | a model id | PC or server | yes | Fix one Cloudflare Workers AI model instead of letting IMPEX choose from its list. |
+| `IMPEX_CLOUDFLARE_BASE_URL` | `https://api.cloudflare.com/client/v4/accounts/{account}/ai/v1` | an http(s) URL | PC or server | yes | Address of Cloudflare Workers AI's OpenAI-compatible API. |
+| `ZAI_API_KEY` (secret) |  | an API key | PC or server | yes | Key for Z.ai's free tier, from z.ai (sign in, then API Keys); setting it switches Z.ai on. |
+| `IMPEX_ZAI_MODEL` |  | a model id | PC or server | yes | Fix one Z.ai model instead of letting IMPEX choose from its list. |
+| `IMPEX_ZAI_BASE_URL` | `https://api.z.ai/api/paas/v4` | an http(s) URL | PC or server | yes | Address of Z.ai's OpenAI-compatible API. |
 | `POLLINATIONS_API_KEY` (secret) |  | an API key | PC or server | no | Optional Pollinations key for generate_image (it can then use the Z-Image Turbo model); without it the open tier is used. |
 | `OPENAI_API_KEY` (secret) |  | an API key | PC or server | yes | OpenAI key for the ask_chatgpt tool, which OpenAI bills per call, so it stays off unless IMPEX_PAID_SERVICES names openai (E-85). |
+| `CLOUDFLARE_ACCOUNT_ID` |  | a 32-character account ID | PC or server | yes | The Cloudflare account Workers AI runs in, shown on its Workers AI page and not a secret; with CLOUDFLARE_API_TOKEN it switches Cloudflare Workers AI on (ADR-0160). |
 | `IMPEX_KEYLESS` | `on` | on \| off | PC or server | yes | The open endpoints that need no key (Kilo, OVHcloud, LLM7, Pollinations), tried last; off removes them. |
 | `IMPEX_DISCOVER` | `on` | on \| off | PC or server | yes | Ask each provider for its model list at start-up and every six hours. |
 | `IMPEX_MODEL_SCOUT` | `off` | on \| off | PC or server | yes | on: test every free model once a day and use only the ones that pass (meant for the server, ADR-0089). |
-| `IMPEX_SCOUT_TRIAL` | `skip` | skip \| keep | PC or server | yes | Models a provider offers free for evaluation only (NVIDIA): skip them or keep them. |
+| `IMPEX_SCOUT_TRIAL` | `skip` | skip \| keep | PC or server | yes | Models a provider offers free for evaluation only (NVIDIA): skip them (the scout and the production chain leave them out) or keep them on purpose. |
 | `IMPEX_SWITCH_AT` | `90` | an integer from 50 to 100 (percent) | PC or server | yes | Move to the next model when one has used this share of its minute or its day; 100 waits for the limit. |
 | `IMPEX_MAX_WAIT_MIN` | `3` | an integer from 0 to 720 (minutes) | PC or server | yes | When every model is at its limit, how long one model call waits for the first to free up. |
-| `IMPEX_MODEL_ORDER` |  | comma-separated provider ids: gemini, cerebras, custom, groq, mistral, openrouter, nvidia, ollama, kilo, ovh, llm7, pollinations | PC or server | yes | Providers to try first, in this order; the others follow in the default order. |
+| `IMPEX_MODEL_ORDER` |  | comma-separated provider ids: gemini, cerebras, custom, groq, cloudflare, mistral, openrouter, zai, nvidia, ollama, kilo, ovh, llm7, pollinations | PC or server | yes | Providers to try first, in this order; the others follow in the default order. |
 | `IMPEX_MODEL_EFFORT` | `low` | low \| medium \| high \| xhigh \| max | PC or server | yes | Reasoning effort asked of models that support it. |
 | `IMPEX_MAX_TOKENS` | `16000` | an integer from 1 to 128000 | PC or server | yes | The longest reply one model call may write, in tokens. |
 | `IMPEX_TIMEOUT_MS` | `120000` | an integer from 1000 to 600000 | PC or server | yes | How long one model call may take before the next model is tried, in milliseconds. |
@@ -243,6 +250,7 @@ IMPEX never shows, logs or sends.
 
 | Setting | Default | Values | Where | Loader | What it does |
 |-|-|-|-|-|-|
+| `IMPEX_BROKER_CLOUDFLARE_ACCOUNT_ID` |  | a 32-character account ID | broker | no | The broker's own Cloudflare account for public AI, with IMPEX_BROKER_CLOUDFLARE_API_TOKEN (ADR-0160). |
 | `IMPEX_BROKER_SUBJECT_KEY` (secret) |  | 64 hex digits | broker | no | Key the broker derives its per-person subjects with; required. |
 | `IMPEX_BROKER_ADMIN_TOKEN` (secret) |  | 64 hex digits | broker | no | Token of the broker's admin control. |
 | `IMPEX_BROKER_BREVO_KEY` (secret) |  | an API key | broker | no | Brevo key for sign-up emails; with it the other three IMPEX_BROKER_BREVO_ settings are required. |
@@ -264,6 +272,8 @@ IMPEX never shows, logs or sends.
 | `IMPEX_BROKER_MISTRAL_API_KEY` (secret) |  | an API key | broker | no | The broker's own Mistral key for public AI (ADR-0100); the owner agent's key is never used there. |
 | `IMPEX_BROKER_OPENROUTER_API_KEY` (secret) |  | an API key | broker | no | The broker's own OpenRouter key for public AI (ADR-0100); the owner agent's key is never used there. |
 | `IMPEX_BROKER_NVIDIA_API_KEY` (secret) |  | an API key | broker | no | The broker's own NVIDIA key for public AI (ADR-0100); the owner agent's key is never used there. |
+| `IMPEX_BROKER_CLOUDFLARE_API_TOKEN` (secret) |  | an API key | broker | no | The broker's own Cloudflare Workers AI key for public AI (ADR-0100); the owner agent's key is never used there. |
+| `IMPEX_BROKER_ZAI_API_KEY` (secret) |  | an API key | broker | no | The broker's own Z.ai key for public AI (ADR-0100); the owner agent's key is never used there. |
 
 ## Set by IMPEX itself
 

@@ -28,7 +28,7 @@ import { playbookResearch, playbookResultMissing, RESEARCH_TOOLS } from "../play
 /** `custom` is renamed at start-up to whatever IMPEX_CUSTOM_NAME says (app.ts). */
 export const PROVIDER_NAMES: Record<ProviderId, string> = {
   anthropic: "Claude", groq: "Groq", custom: "Custom", gemini: "Gemini", cerebras: "Cerebras", mistral: "Mistral", openrouter: "OpenRouter", nvidia: "NVIDIA", ollama: "Ollama",
-  ovh: "OVHcloud", llm7: "LLM7", pollinations: "Pollinations", kilo: "Kilo",
+  ovh: "OVHcloud", llm7: "LLM7", pollinations: "Pollinations", kilo: "Kilo", cloudflare: "Cloudflare", zai: "Z.ai",
 };
 
 // Max number of automatic step‑budget extensions before we finally stop and tell Michael.

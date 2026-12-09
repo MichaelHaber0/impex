@@ -245,7 +245,7 @@ test("free providers: the best few models are taken from a list IMPEX has never 
   assert.equal(picked[0], "google/gemma-4-31b-it:free"); // the preferred family, the biggest first
   assert.ok(!picked.includes("openai/gpt-9:paid") && !picked.includes("x/embed-large:free") && !picked.includes("liquid/lfm-3-1.7b:free"));
   assert.ok(strength("qwen3.5-397b") > strength("gemma-4-31b") && strength("gemma-4-31b") > strength("lfm-3-1.7b"));
-  assert.deepEqual(pickModels(freeProvider("gemini")!, ["models/gemini-3.1-flash", "models/gemini-3.1-flash-lite", "models/gemini-2.5-flash", "models/gemma-3-27b-it"]), ["gemini-3.1-flash", "gemini-3.1-flash-lite", "gemini-2.5-flash"]);
+  assert.deepEqual(pickModels(freeProvider("gemini")!, ["models/gemini-3.1-flash", "models/gemini-3.1-flash-lite", "models/gemini-2.5-flash", "models/gemma-3-27b-it"]), ["gemini-3.1-flash", "gemini-3.1-flash-lite"]); // 2.5 Flash answers 404 now (E-257)
   // Groq's list as it was on 2026-11-15: speech, safety and tiny models stay out.
   const groq = groqChatModels([
     { id: "allam-2-7b", context_window: 4096 }, { id: "canopylabs/orpheus-v1-english", context_window: 4000 }, { id: "meta-llama/llama-prompt-guard-2-86m", context_window: 512 },
@@ -328,7 +328,7 @@ test("the model tools tell IMPEX what is in its rotation and where more free mod
   const { app } = testApp({ groq: [] });
   const text = renderModels(app.models(), app.modelProviders());
   assert.match(text, /Models in the rotation.*\(4 of 4 ready\)/);
-  assert.match(text, /1\. Gemini gemini-2\.5-flash: ready/);
+  assert.match(text, /1\. Gemini gemini-flash-latest: ready/);
   assert.match(text, /2\. Groq openai\/gpt-oss-120b: ready/);
   assert.match(text, /Not switched on[\s\S]*Cerebras:/);
   assert.deepEqual(groupsFor("which models are you using and what is your rate limit", app.tools.groups()), ["models"]);

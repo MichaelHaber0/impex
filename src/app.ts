@@ -10,7 +10,7 @@ import { findModel, freeModels } from "./models/catalog.ts";
 import { GROQ_EFFORT, GroqProvider } from "./models/providers/groq.ts";
 import { OpenAiCompatProvider } from "./models/providers/openai-compat.ts";
 import { OllamaProvider } from "./models/providers/ollama.ts";
-import { AGGREGATORS, FREE_PROVIDERS, GROQ_BASE_URL, KEY_NAMES, eligibleModel, freeProvider, groqChatModels, isClaudeModel, listModelRecords, modelVision, pickModels, strength, type FreeProviderId } from "./models/free-providers.ts";
+import { AGGREGATORS, FREE_PROVIDERS, GROQ_BASE_URL, KEY_NAMES, PROVIDER_TERMS, eligibleModel, resolveBaseUrl, freeProvider, groqChatModels, isClaudeModel, listModelRecords, modelVision, pickModels, strength, type FreeProviderId } from "./models/free-providers.ts";
 import { createLedger, type Ledger, type Limits } from "./models/limits.ts";
 import { classifyError } from "./models/errors.ts";
 import { BUDGETS, emptyState, runScout, scoutChoice, summarize, type ProbeCall, type ScoutReport, type ScoutSource, type ScoutState } from "./models/scout.ts";
@@ -524,7 +524,10 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // Each one's models: the one Michael fixed, else what the scout verified, else the provider's best few as found in its own list.
   const freeChosen = new Map<string, string[]>();
   /** The only way a provider's models are set: nothing Kilo or OpenRouter may not serve production from gets in (E-43). */
-  const choose = (id: string, models: string[]): void => void freeChosen.set(id, models.filter((model) => eligibleModel(id, model)));
+  // A provider whose own terms allow testing and evaluation only (NVIDIA, verdict "trial") serves production only when
+  // Michael keeps trial models on purpose (IMPEX_SCOUT_TRIAL=keep): E-250, its key alone put it in the chain.
+  const trialHeld = (id: string): boolean => PROVIDER_TERMS[id as ProviderId]?.verdict === "trial" && config.scoutTrial !== "keep";
+  const choose = (id: string, models: string[]): void => void freeChosen.set(id, trialHeld(id) ? [] : models.filter((model) => eligibleModel(id, model)));
   /**
    * What a provider serves before its list has been read in this process. On a gateway only today's list shows that
    * a model is free, concrete and not a trial endpoint, so nothing remembered or configured is used before it: not
@@ -1290,7 +1293,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     if (!/^[\w.:-]{12,400}$/.test(key)) return { ok: false, error: "That does not look like an API key." };
     // A provider whose key was refused is not "active": a new key replaces it, and the router forgets the refusal.
     if (registry.has(providerId as ProviderId) && router.providerStatus()[providerId as ProviderId] !== "disabled") return { ok: false, error: "That provider is already active." };
-    const baseUrl = providerId === "groq" ? GROQ_BASE_URL : (freeOn.find((p) => p.id === providerId)?.baseUrl ?? meta!.baseUrl);
+    const baseUrl = providerId === "groq" ? GROQ_BASE_URL : (freeOn.find((p) => p.id === providerId)?.baseUrl ?? resolveBaseUrl(meta!.baseUrl, config.cloudflareAccountId));
+    if (!baseUrl) return { ok: false, error: `${meta!.name} also needs its account ID: set CLOUDFLARE_ACCOUNT_ID (the 32-character ID on the Workers AI page; it is not a secret), then add the token again.` };
     try {
       await listModelRecords(baseUrl, key, overrides.fetch);
     } catch (e) {

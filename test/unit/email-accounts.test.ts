@@ -73,6 +73,9 @@ test("missing account: an unknown label or address is refused and lists the real
   const r = await s.run("email_send", { account: "work", to: "bob@x.com", subject: "Hi", body: "Hello" });
   assert.equal(r.isError, true);
   assert.match(r.text, /No Gmail account "work"\. Connected: main.*saunders <sales@saunders\.test>/);
+  // E-254: nothing was attempted, so the task record must not call the send unconfirmed.
+  assert.equal(r.errorClass, "invalid");
+  assert.notEqual(r.unknown, true);
   assert.equal((await s.run("email_search", { account: "nobody@else.test", query: "x" })).isError, true);
   assert.ok(s.nothingSent());
   assert.equal(s.saunders.calls.search.length + s.main.calls.search.length, 0);
