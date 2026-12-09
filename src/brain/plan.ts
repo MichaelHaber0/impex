@@ -250,6 +250,10 @@ export function applyPlanUpdate(previous: Plan | undefined, input: unknown, evid
   // State transitions the model may not make (ADR-0125).
   for (const s of steps) {
     const was = before.get(key(s.title))?.status;
+    const oldBy = before.get(key(s.title))?.replacedBy;
+    if (was === "superseded" && s.status === "superseded" && (s.replacedBy ?? []).map(key).join("|") !== (oldBy ?? []).map(key).join("|")) {
+      return { ok: false, error: `Step ${n(s)} is already superseded; what replaces it cannot change. Add a new step for new work. The plan was not changed.` };
+    }
     if (was === "superseded" && s.status !== "superseded") return { ok: false, error: `Step ${n(s)} was superseded; it stays superseded. Add a new step for new work. The plan was not changed.` };
     if (was === "done" && (s.status === "skipped" || s.status === "superseded")) {
       return { ok: false, error: `Step ${n(s)} is done: finished work is kept, not ${s.status}. The plan was not changed.` };

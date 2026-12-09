@@ -12,8 +12,8 @@ plan turns (E-128), the evidence check over step records (ADR-0094, E-110, E-122
 "outcome unknown" after a restart, read-only calls of one turn in parallel (ADR-0027).
 
 A new offline evaluation, `npm run eval:planning` (scripted bad models, real app, counted side effects), measured main
-`6969f43` before this change: 10 of 13 scenarios passed, 2 false completions, 4 required steps omitted in tasks recorded as
-done, 56 model calls. The three failures were real gaps:
+`6969f43` before this change: 12 of 15 scenarios passed, 2 false completions, 4 required steps omitted in tasks recorded as
+done, 67 model calls. The three failures were real gaps:
 
 1. **E-190** A bulleted list of work was not seeded as requirements; a model that did one of three bullets and said "All
    done!" ended `done`.
@@ -32,14 +32,15 @@ Build on the existing loop; no new model calls, no new agent, no new dependency.
 
 - **Requirements** (`src/brain/requirements.ts`): taken from the objective before any model call, `R1..Rn`: the numbered
   list as before, or exactly one block of top-level bullets after a directive lead-in ("Please do all of this:") or made
-  only of imperatives. Constraints ("don't email Bob"), examples and facts are not requirements; two lists are a guess and
+  only of imperatives when the list is the whole message (a pasted email's or a bug report's bullets are not work).
+  Constraints ("don't email Bob"), examples and facts are not requirements; two lists are a guess and
   seed nothing. They live on the plan (`plan.requirements`, each seeded step's `req`), so they are in the task record, the
   checkpoint and the journal, and `restorePlan` seeds them from the objective before replaying updates (E-191).
 - **The plan is the runtime's** (`applyPlanUpdate`). A step's title is its id (unique, never removed). New, optional
   fields: `after` (step numbers that must finish first; stored as titles) and the status `superseded` with `replacedBy`.
   Enforced: cycles in `after` or `replacedBy` are refused; a step cannot start or be done before its `after` steps are
   satisfied; superseded is terminal; done work cannot be skipped or superseded; a replacement must still be open when it
-  takes over (so it earns its own tool result) and inherits the requirement; a step that already serves another
+  takes over (so it earns its own tool result) and inherits the requirement; what replaces a superseded step never changes; a step that already serves another
   requirement cannot be a replacement (one-to-one). Shape changes bump `version` and add a line to `changes`.
   Derived states: READY = `readySteps`, RUNNING = in_progress, BLOCKED = a pending step whose `after` is not met,
   NOT_APPLICABLE = skipped, SUPERSEDED = superseded; VERIFYING/RETRYING are the loop's existing gates and retries.
@@ -47,8 +48,8 @@ Build on the existing loop; no new model calls, no new agent, no new dependency.
   in `finish` is now one pure function with named reasons, plus two new ones (`requirement_uncovered`,
   `replacement_unfinished`). Reasons are stored on the task record (`incomplete`), with `level` (1 no plan, 2 plan, 3
   graph or replan).
-- **Replanning around a failure** (E-192): a clear failure inside the window of a step that was later superseded is said
-  in the note ("the plan was changed to do that step another way") and not held against done. Never a refusal, a decline
+- **Replanning around a failure** (E-192): a clear failure inside the window of a step that was later superseded, and
+  that a later successful action of the same kind did another way, is said in the note ("the plan was changed to do that step another way") and not held against done. Never a refusal, a decline
   or an unknown outcome: a replan must not route around a permission or repeat what may have happened.
 - **Scheduler**: the model still chooses calls; the runtime blocks premature transitions, renders "Ready now: 2, 4
   (independent)" when the plan has dependencies, and runs a turn's read-only calls at most `MAX_PARALLEL` (6) at once.
@@ -57,7 +58,12 @@ Build on the existing loop; no new model calls, no new agent, no new dependency.
 
 ## Consequences
 
-- `eval:planning` after the change: 13 of 13, 0 false completions, 0 omissions, 56 model calls (the same as before).
+- `eval:planning` after the change: 15 of 15, 0 false completions, 0 omissions, 66 model calls (67 before).
+- An independent fresh-Claude review of the first version found a replan excusing an unrelated failure (a false done),
+  bullets in quoted text seeded as work, old transcripts reset by the seeded restore, and a re-pointable `replacedBy`; all
+  four are fixed with the reviewer's reproductions kept as tests.
+- Still open (E-194): one successful tool step of any kind backs one plan step (E-28), so a read can back a step that
+  names an action; the evidence check over the answer (E-26) catches the common cases, not all.
   `eval:reliability` 44/44, `eval:questions` 81/81 unchanged.
 - The `update_plan` spec grew from 1,525 to 1,840 characters (about 80 tokens per call that carries it).
 - Bullet extraction is a heuristic; a list it misreads as work leaves a task incomplete (the safe side), and a list it

@@ -631,7 +631,14 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     for (const s of p?.steps ?? []) if (OPEN_STATUSES.has(s.status) && !openedIdx.has(s.title.toLowerCase())) openedIdx.set(s.title.toLowerCase(), record.steps.length);
   };
   noteOpenedIdx(plan);
-  const replanned = (i: number) => replanWindows.some(([from, to]) => i >= from && i < to);
+  // Only a failure that the same kind of action later did successfully ("post to #team" failed, "post to #general" worked):
+  // a replan elsewhere in the plan does not excuse an unrelated failure (review of PR 98).
+  const family = (t: string) => (/^(?:write|edit)_code$/.test(t) ? "code" : /^(?:write|edit)_file$/.test(t) ? "file" : t);
+  const replanned = (i: number) => {
+    const failed = record.steps[i];
+    return Boolean(failed) && replanWindows.some(([from, to]) => i >= from && i < to)
+      && record.steps.slice(i + 1).some((x) => x.ok && x.risk !== undefined && x.risk !== "read_only" && family(x.tool) === family(failed!.tool));
+  };
   // A task continued after compaction also carries the mark of its summary: what the summary condensed was read earlier
   // in this conversation, and the summary is the only trace of it left (audit E-31).
   let tainted = continuedTask.some((m) => m.role === "tool" && m.untrusted === true)

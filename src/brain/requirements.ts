@@ -13,8 +13,9 @@ export const MAX_REQUIREMENTS = 12;
 
 // A bullet that limits how the work is done rather than naming work: a constraint, not a step.
 const CONSTRAINT = /^(?:don['’]?t|do not|never|no\b|not\b|avoid|without|only\b|keep\b|make sure not|note\b|nb\b|e\.g\.|for example|example)/i;
-// A lead-in that says the bullets below are things to do.
-const DIRECTIVE_LEAD = /\b(?:do|please|need|needs|want|following|tasks?|to-?dos?|steps?|requirements?|make sure|can you|could you|I'd like|I would like)\b[^:\n]*:\s*$/i;
+// A lead-in that hands the bullets below to IMPEX as work ("Please do all of this:", "Can you:"), ending in a colon.
+// "Here are the steps I took:" or a pasted email's "Hi team," is context, not a request (review of PR 98).
+const DIRECTIVE_LEAD = /\b(?:please|can you|could you|would you|I need you to|I want you to|do (?:all of )?(?:this|these|the following)|your (?:tasks?|to-?dos?))\b[^:\n]*:\s*$/i;
 // Words a bullet that names work starts with (an imperative), for a list without a lead-in.
 const IMPERATIVE = /^(?:add|analy[sz]e|answer|archive|ask|book|build|buy|calculate|call|cancel|change|check|clean|collect|compare|compile|confirm|connect|convert|copy|create|delete|deploy|design|draft|email|ensure|estimate|export|file|find|fix|follow|gather|generate|get|import|install|invite|issue|list|look|make|message|migrate|move|order|organi[sz]e|pay|plan|post|prepare|print|publish|put|read|record|refactor|remind|remove|rename|reply|report|research|reserve|reset|respond|review|run|save|schedule|search|send|set|share|sign|sort|start|submit|summari[sz]e|tell|test|text|translate|update|upload|verify|write)\b/i;
 
@@ -60,10 +61,12 @@ function bulleted(lines: string[]): string[] | undefined {
       current.items.push(b[2]!.trim());
     } else if (line.trim() && !/^\s/.test(line)) current = undefined; // a paragraph ends the block; indented lines continue it
   });
+  const whole = lines.every((l) => !l.trim() || BULLET.test(l) || /^\s/.test(l));
   // Exactly one list of work: with two, which one is the work is a guess.
   const work = blocks.map((block) => {
     const steps = block.items.filter((t) => !CONSTRAINT.test(t));
-    const directed = DIRECTIVE_LEAD.test(block.lead.trim()) || (steps.length > 0 && steps.every((t) => IMPERATIVE.test(t)));
+    // Without such a lead-in, only a list that is the whole message and names work in every item.
+    const directed = DIRECTIVE_LEAD.test(block.lead.trim()) || (whole && steps.length > 0 && steps.every((t) => IMPERATIVE.test(t)));
     return directed && steps.length >= 2 && steps.length <= MAX_REQUIREMENTS ? steps : undefined;
   }).filter((s): s is string[] => Boolean(s));
   return work.length === 1 ? work[0]!.map((t) => t.slice(0, 200)) : undefined;

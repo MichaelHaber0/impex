@@ -82,8 +82,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   refusal or unknown outcome never, E-192); plan `version` and `changes`; `readySteps`, `criticalPath`, `planLevel`;
   `decideCompletion` (`src/brain/completion.ts`) is the one done/incomplete decision, its reasons stored as `incomplete` on
   the task record with `level`; read-only calls of a turn run at most 6 at once (E-193); the plan goes into the restart
-  journal. `npm run eval:planning` (13 scenarios with deliberately bad scripted models): main 10/13 with 2 false
-  completions, now 13/13 with 0, same model calls. Mocked only; not run live.
+  journal. `npm run eval:planning` (15 scenarios with deliberately bad scripted models): main 12/15 with 2 false
+  completions, now 15/15 with 0, 66 model calls against 67. Mocked only; not run live.
 - Durable done (ADR-0090): `update_plan` done needs a tool result since the step opened and a goal is done only when
   verified; tasks checkpoint into their conversation before every no-replay action.
 - OpenCode audit fixes E-26 to E-34 (`test/unit/audit-e26-e34.test.ts`): a request that names an outbound action, or a claim

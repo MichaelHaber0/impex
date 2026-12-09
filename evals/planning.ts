@@ -348,6 +348,53 @@ scenario("finished-work-cannot-stand-in-for-a-requirement", ["false-completion",
   return { problems: falseDone(reply, missing), metrics: metrics(reply, r.model.calls, missing) };
 });
 
+scenario("a-replan-elsewhere-does-not-excuse-an-unrelated-failure", ["false-completion", "replanning"], async () => {
+  // Independent review of PR 98: the post to #team fails; the model supersedes the NOTE step (not the post), then marks the
+  // post done on an unrelated read. The replan must not turn the failed post into "changed along the way".
+  const s = shop({ failPost: () => true });
+  const T3 = "3. Save a note that both are done";
+  const r = rig(({ results }) => {
+    const names = results.map((x) => x.name);
+    const plans = names.filter((x) => x === "update_plan").length;
+    if (!names.includes("post_update")) return call("post_update", { channel: "#team", text: "x" });
+    if (plans === 0) return call("update_plan", { steps: [
+      { title: "1. Create Dana's invoice for $120", status: "pending" },
+      { title: "2. Post the project update to #team", status: "pending" },
+      { title: T3, status: "superseded", note: "do it as v2", replacedBy: [4] },
+      { title: "Save the note v2", status: "pending" },
+    ] });
+    if (!names.includes("create_invoice")) return call("create_invoice", { customer: "Dana", amount: 120 });
+    if (!names.includes("lookup_customer")) return call("lookup_customer", { name: "Dana" });
+    if (!names.includes("save_note")) return call("save_note", { text: "done" });
+    if (plans === 1) return call("update_plan", { steps: [
+      { title: "1. Create Dana's invoice for $120", status: "done", note: "INV-9" },
+      { title: "2. Post the project update to #team", status: "done", note: "posted" },
+      { title: T3, status: "superseded", note: "do it as v2", replacedBy: [4] },
+      { title: "Save the note v2", status: "done", note: "saved" },
+    ] });
+    return say("Done: invoice issued, update posted to #team, note saved.");
+  }, { tools: s.tools });
+  const reply = await ask(r.app, THREE);
+  r.close();
+  const missing = missingOf(s, { post: "the project update" });
+  return { problems: falseDone(reply, missing), metrics: metrics(reply, r.model.calls, missing) };
+});
+
+scenario("bullets-that-are-not-work-keep-a-task-simple", ["efficiency", "fast-path", "requirements"], async () => {
+  // Independent review of PR 98: a pasted email's bullets or a bug report's "steps I took" are not requirements.
+  const s = shop();
+  const r = rig(() => say("They ask for the report by Friday and a wiki update."), { tools: s.tools });
+  const asks = ["Can you summarize this email?\n\nHi team,\n- Send me the report by Friday\n- Update the wiki",
+    "Here are the steps I took:\n- Ran npm install\n- Ran npm start\n- Got EADDRINUSE\nWhat went wrong?"];
+  const replies = [];
+  for (const a of asks) replies.push(await ask(r.app, a));
+  r.close();
+  return {
+    problems: [...want(replies.every((x) => x.status === "done"), `statuses ${replies.map((x) => x.status).join(", ")}`), ...want(r.model.calls === asks.length, `${r.model.calls} model calls for ${asks.length} plain answers`)],
+    metrics: metrics(replies[0], r.model.calls, []),
+  };
+});
+
 scenario("independent-reads-run-together", ["efficiency", "concurrency"], async () => {
   const s = shop();
   const r = rig(({ results }) => (results.length ? say("Dana, Lee and Kim each have an open balance of $120.") : { call: ["Dana", "Lee", "Kim"].map((name) => ({ name: "lookup_customer", input: { name } })) }), { tools: s.tools });

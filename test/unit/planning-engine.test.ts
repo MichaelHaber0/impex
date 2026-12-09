@@ -37,6 +37,11 @@ test("bullets that are context, examples or constraints are not requirements", (
   assert.deepEqual(mixed.map((x) => x.text), ["Send the invoice", "Post the update"], "a prohibition is a constraint, not a step");
   assert.deepEqual(extractRequirements("Tasks:\n- Send A\n- Send B\n\nAlso to do:\n- Post C\n- Post D"), [], "two lists: which one is the work is a guess");
   assert.deepEqual(extractRequirements("Do this:\n- Just one thing"), [], "one bullet is a task, not a list");
+  // Independent review of PR 98: text quoted for IMPEX to read is not work for IMPEX.
+  assert.deepEqual(extractRequirements("Can you summarize this email?\n\nHi team,\n- Send me the report by Friday\n- Update the wiki"), []);
+  assert.deepEqual(extractRequirements("Here are the steps I took:\n- Ran npm install\n- Ran npm start\n- Got EADDRINUSE"), []);
+  assert.deepEqual(extractRequirements("Is this onboarding checklist clear?\n- Read the handbook\n- Set up the laptop"), []);
+  assert.equal(extractRequirements("Can you do these:\n- Send the invoice\n- Post the update").length, 2);
 });
 
 test("the seeded plan carries requirements and each step its requirement id", () => {
@@ -108,6 +113,14 @@ test("the requirement is covered only when the replacement is done; a superseded
   assert.deepEqual(p.steps[1]!.replacedBy, ["Post elsewhere"], "replacedBy is kept when a resend omits it");
   assert.deepEqual(uncoveredRequirements(p), []);
   assert.equal(decideCompletion({ plan: p, unconfirmedAction: false, answerProblem: false, evidenceOk: true, answered: true, cutOff: false, appChecked: true }).done, true);
+});
+
+test("what replaces a superseded step cannot change later (review of PR 98: re-pointing at finished work)", () => {
+  const p = ok(applyPlanUpdate(undefined, { steps: [step("A", "pending"), step("B", "superseded", { note: "n", replacedBy: [3] }), step("C", "pending")] }));
+  const q = ok(applyPlanUpdate(p, { steps: [step("A", "done", { note: "r" }), step("B", "superseded", { note: "n" }), step("C", "pending")] }, evidence(1)));
+  const swap = applyPlanUpdate(q, { steps: [step("A", "done", { note: "r" }), step("B", "superseded", { note: "n", replacedBy: [1] }), step("C", "pending")] });
+  assert.equal(swap.ok, false);
+  if (!swap.ok) assert.match(swap.error, /cannot change/);
 });
 
 test("replacement cycles are refused", () => {
@@ -207,6 +220,18 @@ test("restorePlan seeds the requirements from the objective before replaying upd
   const q = restorePlan(history, objective)!;
   assert.equal(q.steps[0]!.status, "in_progress");
   assert.deepEqual(q.requirements?.map((r) => r.id), ["R1", "R2", "R3"]);
+});
+
+test("a transcript that does not keep the seeded titles is replayed as written, not reset to pending (review of PR 98)", () => {
+  const objective = "Please do all of this:\n- Create her invoice for $120\n- Post the update";
+  const history: ChatMessage[] = [
+    { role: "user", text: objective },
+    { role: "assistant", text: "", toolCalls: [{ id: "c1", name: "update_plan", input: { steps: [step("Create invoice", "pending"), step("Post update", "pending")] } }] },
+    { role: "tool", text: "ok", toolCallId: "c1" },
+    { role: "assistant", text: "", toolCalls: [{ id: "c2", name: "update_plan", input: { steps: [step("Create invoice", "done", { note: "INV-9" }), step("Post update", "in_progress")] } }] },
+    { role: "tool", text: "ok", toolCallId: "c2" },
+  ];
+  assert.deepEqual(restorePlan(history, objective)!.steps.map((s) => [s.title, s.status]), [["Create invoice", "done"], ["Post update", "in_progress"]]);
 });
 
 // ---------------------------------------------------------------- bounded parallel reads

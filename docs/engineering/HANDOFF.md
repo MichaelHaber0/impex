@@ -17,14 +17,15 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
-## 2026-12-09: ADR-0125 planning and execution engine: requirements, enforced plan transitions, one completion controller (Claude Code, branch claude/project-thread-o8mxap, PR draft)
+## 2026-12-09: ADR-0125 planning and execution engine: requirements, enforced plan transitions, one completion controller (Claude Code, branch claude/project-thread-o8mxap, PR #98)
 - Changed: new `src/brain/requirements.ts`, `src/brain/completion.ts`; `plan.ts` (`after`, `superseded`/`replacedBy`, guards,
   version/changes, readySteps/criticalPath/planLevel), `agent.ts` (decideCompletion, replan window, bounded parallel reads,
   plan journal), `evidence.ts` (`replaced`), `orchestrator.ts` (`restorePlan` seeds the objective), `open-tasks.ts` (plan line).
-- Verified: `npm run check` green (Node 24, Linux); new `eval:planning` 13/13 (main 6969f43: 10/13, 2 false completions,
-  4 omitted steps; model calls 56 both); `test/unit/planning-engine.test.ts` 20 cases. All model calls scripted (mocked).
+- Verified: `npm run check` green (Node 24, Linux); new `eval:planning` 15/15 (main 6969f43: 12/15, 2 false completions,
+  4 omitted steps; 66 vs 67 model calls); `planning-engine.test.ts` 22 cases. Fresh-Claude review: 4 findings, all fixed with
+  its repros as tests. All model calls scripted (mocked).
 - Not verified / assumed: no live free-model run; bullet extraction is a heuristic; plan spec +315 chars per call.
-- Open: E-190..E-193 rows; independent review (Codex at its limit); live rerun after the owner merges and deploys.
+- Open: E-194 (a read can back an action step); Codex/OpenCode review; live rerun after the owner merges and deploys.
 
 ## 2026-12-08: E-122/E-123/E-124: checks must exercise what was built; false "tests pass"; cut-off replies (Claude Code, branch claude/project-thread-798bqf, PR #92)
 - Changed: `src/brain/evidence.ts` (`hollowCheck`, `deepGate`, claim vs record), `src/brain/code-modes.ts` (workspace writes are

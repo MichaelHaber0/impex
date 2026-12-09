@@ -237,7 +237,16 @@ export function isContinuation(text: string, previous?: { status: TaskStatus }):
  * not a tool call, so a task cut off before the model's first update_plan lost them), then every accepted update.
  */
 export function restorePlan(history: ChatMessage[], objective?: string): Plan | undefined {
-  let plan: Plan | undefined = objective === undefined ? undefined : planFromObjective(objective);
+  const seed = objective === undefined ? undefined : planFromObjective(objective);
+  const seeded = replayPlan(history, seed);
+  // A transcript written before ADR-0125 (or by another extractor) may not keep the seeded titles: its updates would all be
+  // refused and the progress they hold lost, so it is replayed as it was written (review of PR 98).
+  return seed && seeded.refused ? replayPlan(history, undefined).plan ?? seeded.plan : seeded.plan;
+}
+
+function replayPlan(history: ChatMessage[], seed: Plan | undefined): { plan: Plan | undefined; refused: boolean } {
+  let plan = seed;
+  let refused = false;
   let calls: ChatMessage["toolCalls"];
   for (const message of history) {
     if (message.role === "assistant") calls = message.toolCalls;
@@ -246,9 +255,10 @@ export function restorePlan(history: ChatMessage[], objective?: string): Plan | 
     if (call) {
       const update = applyPlanUpdate(plan, call.input);
       if (update.ok) plan = update.plan;
+      else refused = true;
     }
   }
-  return plan;
+  return { plan, refused };
 }
 
 /** Build personality instructions from settings to prepend to system prompt. */
