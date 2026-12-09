@@ -1,16 +1,33 @@
 // The task plan: PLAN in RECEIVE → UNDERSTAND → PLAN → EXECUTE → VERIFY → LEARN (READ.md §3).
 // The model keeps it with the loop-internal update_plan tool; the verifier checks it before the task ends.
 // Plan state is per task, so the agent loop handles this tool itself instead of the global registry.
+//
+// ADR-0125 makes the plan machine-readable and its state transitions the runtime's, not the model's:
+// - A step's title is its id: unique, never removed or renamed (a step that is no longer needed is closed with a reason).
+// - Requirements (requirements.ts) seed the plan before any model call; a seeded step carries its requirement id in
+//   `req`, and only a done step with that id covers it. Requirements are on the plan, so they survive compaction,
+//   a model switch and a restart (the orchestrator re-seeds before replaying update_plan calls).
+// - `after`: steps that must be finished first (a DAG; cycles are refused). A step cannot start or be done before them.
+// - `superseded` + `replacedBy`: a replan. Finished work stays done (a done step cannot be superseded); a replacement
+//   must still be open when it takes over, so it earns its own evidence, and it inherits the requirement.
+// - Every accepted update that changes the plan's shape (new steps, a supersede) gets a new version and a log line.
 import { z } from "zod";
 import type { ToolSpec } from "../models/types.ts";
+import { extractRequirements, type Requirement } from "./requirements.ts";
 
-export type PlanStepStatus = "pending" | "in_progress" | "done" | "skipped" | "failed";
+export type PlanStepStatus = "pending" | "in_progress" | "done" | "skipped" | "failed" | "superseded";
 
 export interface PlanStep {
   title: string;
   check?: string; // how the model will confirm the step worked
   status: PlanStepStatus;
-  note?: string; // evidence (done) or reason (skipped, failed)
+  note?: string; // evidence (done) or reason (skipped, failed, superseded)
+  /** Requirement ids this step satisfies (seeded from the objective, or inherited by a replacement). */
+  req?: string[];
+  /** Titles of the steps that must be finished before this one starts. */
+  after?: string[];
+  /** superseded only: titles of the steps that do this step's job instead. */
+  replacedBy?: string[];
 }
 
 export interface Plan {
@@ -18,35 +35,32 @@ export interface Plan {
   /** The method (ADR-0021): which known pattern this is and the algorithm chosen for it. */
   approach?: string;
   steps: PlanStep[];
+  /** What the objective itself asks for (ADR-0125): the source of truth for completion. */
+  requirements?: Requirement[];
+  /** Bumped when the plan's shape changes (steps added, a step superseded). */
+  version?: number;
+  /** Why the shape changed, newest last (at most 20 lines). */
+  changes?: string[];
 }
 
 export const MAX_PLAN_STEPS = 12;
 export const OPEN_STATUSES: ReadonlySet<PlanStepStatus> = new Set(["pending", "in_progress"]);
 
-/** An explicit top-level checklist already gives us the requirements, before any model call. */
+/** An explicit top-level checklist (numbered, or bullets of work) already gives us the requirements, before any model call. */
 export function planFromObjective(objective: string): Plan | undefined {
-  const steps: PlanStep[] = [];
-  let fenced = false;
-  for (const line of objective.split(/\r?\n/)) {
-    if (/^\s*(?:`{3,}|~{3,})/.test(line)) {
-      fenced = !fenced;
-      continue;
-    }
-    if (fenced) continue;
-    const item = /^(\d{1,2})[.)]\s+(\S.*)$/.exec(line);
-    if (!item) continue;
-    const n = Number(item[1]);
-    if (n !== steps.length + 1 || n > MAX_PLAN_STEPS) return undefined;
-    steps.push({ title: `${n}. ${item[2]}`.slice(0, 200).trim(), status: "pending" });
-  }
-  return steps.length >= 2 ? { steps } : undefined;
+  const requirements = extractRequirements(objective);
+  if (requirements.length < 2) return undefined;
+  return { steps: requirements.map((r) => ({ title: r.text, status: "pending", req: [r.id] })), requirements, version: 1 };
 }
 
+const StepNumbers = z.array(z.number());
 const Step = z.object({
   title: z.string().trim().min(1).max(200).describe("What this step does"),
   check: z.string().trim().max(200).optional().describe("How you will confirm it worked"),
-  status: z.enum(["pending", "in_progress", "done", "skipped", "failed"]),
-  note: z.string().trim().max(300).optional().describe("done: the evidence (from a tool result). skipped/failed: the reason."),
+  status: z.enum(["pending", "in_progress", "done", "skipped", "failed", "superseded"]),
+  note: z.string().trim().max(300).optional().describe("done: the evidence (from a tool result). skipped/failed/superseded: the reason."),
+  after: StepNumbers.optional().describe("Step numbers to finish first"),
+  replacedBy: StepNumbers.optional().describe("superseded: the new steps' numbers"),
 }).strict();
 
 const PlanInput = z.object({
@@ -57,6 +71,10 @@ const PlanInput = z.object({
   plan.steps.forEach((s, i) => {
     if (!OPEN_STATUSES.has(s.status) && !s.note) {
       ctx.addIssue({ code: "custom", path: ["steps", i, "note"], message: `a ${s.status} step needs a note (${s.status === "done" ? "the evidence" : "the reason"})` });
+    }
+    if (s.status !== "superseded" && s.replacedBy?.length) ctx.addIssue({ code: "custom", path: ["steps", i, "replacedBy"], message: "replacedBy is only for a superseded step" });
+    for (const n of [...(s.after ?? []), ...(s.replacedBy ?? [])]) {
+      if (!Number.isInteger(n) || n < 1 || n === i + 1 || n > plan.steps.length) ctx.addIssue({ code: "custom", path: ["steps", i], message: `step number ${n} is not another step of this plan` });
     }
   });
 });
@@ -71,16 +89,97 @@ export const PLAN_TOOL: ToolSpec = {
   description:
     "Write or update your plan for the current objective. Use it when the objective needs several steps or any action; skip it for simple questions. " +
     "Send the whole plan every time. Mark a step done only with evidence from a tool result (note), or skipped/failed with the reason. " +
-    "Keep one step in_progress while you work on it. Do not give your final answer while steps are pending or in_progress.",
+    "Keep one step in_progress while you work on it. Do not give your final answer while steps are pending or in_progress. " +
+    "To change approach, mark the old step superseded with replacedBy; done steps stay done.",
   inputSchema: jsonSchema(),
 };
+
+const numberOf = (plan: Plan, title: string) => plan.steps.findIndex((s) => s.title.toLowerCase() === title.toLowerCase()) + 1;
 
 export function renderPlan(plan: Plan): string {
   const lines = [...(plan.goal ? [`Goal: ${plan.goal}`] : []), ...(plan.approach ? [`Approach: ${plan.approach}`] : [])];
   plan.steps.forEach((s, i) => {
-    lines.push(`${i + 1}. [${s.status}] ${s.title}${s.note ? ` - ${s.note}` : ""}${s.check && OPEN_STATUSES.has(s.status) ? ` (check: ${s.check})` : ""}`);
+    const after = s.after?.length && OPEN_STATUSES.has(s.status) ? ` (after ${s.after.map((t) => numberOf(plan, t)).join(", ")})` : "";
+    const by = s.replacedBy?.length ? ` (replaced by ${s.replacedBy.map((t) => numberOf(plan, t)).join(", ")})` : "";
+    lines.push(`${i + 1}. [${s.status}] ${s.title}${s.note ? ` - ${s.note}` : ""}${by}${after}${s.check && OPEN_STATUSES.has(s.status) ? ` (check: ${s.check})` : ""}`);
   });
+  if (plan.steps.some((s) => s.after?.length)) {
+    const ready = readySteps(plan);
+    if (ready.length) lines.push(`Ready now: ${ready.join(", ")}${ready.length > 1 ? " (independent: their read-only calls can go in one turn)" : ""}.`);
+  }
   return lines.join("\n");
+}
+
+// ---------------------------------------------------------------- the dependency graph (scheduler)
+
+const key = (t: string) => t.toLowerCase();
+
+/** A step is satisfied when it is done, or superseded and every replacement is satisfied. */
+export function satisfied(plan: Plan, title: string, seen = new Set<string>()): boolean {
+  if (seen.has(key(title))) return false;
+  seen.add(key(title));
+  const s = plan.steps.find((x) => key(x.title) === key(title));
+  if (!s) return false;
+  if (s.status === "done") return true;
+  return s.status === "superseded" && Boolean(s.replacedBy?.length) && s.replacedBy!.every((t) => satisfied(plan, t, seen));
+}
+
+/** Pending steps whose prerequisites are all satisfied (1-based numbers): what may run now. */
+export function readySteps(plan: Plan): number[] {
+  return plan.steps.flatMap((s, i) => (s.status === "pending" && (s.after ?? []).every((t) => satisfied(plan, t)) ? [i + 1] : []));
+}
+
+/** A cycle in the edges (step title -> titles it points at), as 1-based step numbers; undefined when there is none. */
+export function findCycle(plan: Plan, edges: (s: PlanStep) => readonly string[]): number[] | undefined {
+  const state = new Map<string, 1 | 2>(); // 1 = on the current path, 2 = finished
+  const path: string[] = [];
+  const visit = (t: string): string[] | undefined => {
+    const k = key(t);
+    if (state.get(k) === 2) return undefined;
+    if (state.get(k) === 1) return path.slice(path.indexOf(k));
+    state.set(k, 1);
+    path.push(k);
+    const s = plan.steps.find((x) => key(x.title) === k);
+    for (const next of s ? edges(s) : []) {
+      const c = visit(next);
+      if (c) return c;
+    }
+    path.pop();
+    state.set(k, 2);
+    return undefined;
+  };
+  for (const s of plan.steps) {
+    const c = visit(s.title);
+    if (c) return c.map((k) => numberOf(plan, k));
+  }
+  return undefined;
+}
+
+/** The longest chain of unfinished steps through `after` (how many turns the rest needs at the least). */
+export function criticalPath(plan: Plan): number {
+  const memo = new Map<string, number>();
+  const depth = (s: PlanStep): number => {
+    const k = key(s.title);
+    if (memo.has(k)) return memo.get(k)!;
+    memo.set(k, 0); // a cycle (refused on update) cannot loop here
+    const open = OPEN_STATUSES.has(s.status) ? 1 : 0;
+    const before = Math.max(0, ...(s.after ?? []).map((t) => plan.steps.find((x) => key(x.title) === key(t))).filter((x): x is PlanStep => Boolean(x)).map(depth));
+    memo.set(k, before + open);
+    return before + open;
+  };
+  return Math.max(0, ...plan.steps.map(depth));
+}
+
+/** Requirement ids no done step covers (a superseded step's requirement moved to its replacements). */
+export function uncoveredRequirements(plan: Plan | undefined): Requirement[] {
+  if (!plan?.requirements?.length) return [];
+  return plan.requirements.filter((r) => !plan.steps.some((s) => s.status === "done" && s.req?.includes(r.id)));
+}
+
+/** How much planning a task needs (ADR-0125), decided from the plan, never by the model: 1 none, 2 a plan, 3 a graph. */
+export function planLevel(plan: Plan | undefined): 1 | 2 | 3 {
+  if (!plan) return 1;
+  return plan.steps.some((s) => s.after?.length || s.status === "superseded") || plan.steps.length > 5 ? 3 : 2;
 }
 
 export type PlanUpdate = { ok: true; plan: Plan; text: string } | { ok: false; error: string };
@@ -123,15 +222,75 @@ export function applyPlanUpdate(previous: Plan | undefined, input: unknown, evid
   }
   const goal = parsed.data.goal ?? previous?.goal;
   const approach = parsed.data.approach ?? previous?.approach;
-  const steps: PlanStep[] = parsed.data.steps.map((s) => ({
-    title: s.title, status: s.status,
-    ...(s.check ? { check: s.check } : {}),
-    ...(s.note ? { note: s.note } : {}),
-  }));
-  const titles = new Set(steps.map((step) => step.title.toLowerCase()));
-  if (titles.size !== steps.length) return { ok: false, error: "Plan step titles must be unique." };
+  const given = parsed.data.steps;
+  const titles = new Set(given.map((step) => step.title.toLowerCase()));
+  if (titles.size !== given.length) return { ok: false, error: "Plan step titles must be unique." };
   if (previous?.steps.some((step) => !titles.has(step.title.toLowerCase()))) {
     return { ok: false, error: "Keep every existing plan step. Record skipped or failed steps with their reason." };
+  }
+  const before = new Map((previous?.steps ?? []).map((s) => [key(s.title), s]));
+  const titleAt = (n: number) => given[n - 1]!.title;
+  const steps: PlanStep[] = given.map((s) => {
+    const old = before.get(key(s.title));
+    const after = s.after ? s.after.map(titleAt) : old?.after; // omitted on a resend: the dependencies stay
+    const replacedBy = s.status === "superseded" ? (s.replacedBy ? s.replacedBy.map(titleAt) : old?.replacedBy) : undefined;
+    return {
+      title: s.title, status: s.status,
+      ...(s.check ? { check: s.check } : {}),
+      ...(s.note ? { note: s.note } : {}),
+      ...(old?.req?.length ? { req: old.req } : {}),
+      ...(after?.length ? { after } : {}),
+      ...(replacedBy?.length ? { replacedBy } : {}),
+    };
+  });
+  const draft: Plan = { steps };
+  const bare = steps.findIndex((s) => s.status === "superseded" && !s.replacedBy?.length);
+  if (bare >= 0) return { ok: false, error: `Invalid input for update_plan: steps.${bare}.replacedBy: a superseded step needs replacedBy: the numbers of the steps that replace it` };
+  const n = (s: PlanStep) => numberOf(draft, s.title);
+  // State transitions the model may not make (ADR-0125).
+  for (const s of steps) {
+    const was = before.get(key(s.title))?.status;
+    const oldBy = before.get(key(s.title))?.replacedBy;
+    if (was === "superseded" && s.status === "superseded" && (s.replacedBy ?? []).map(key).join("|") !== (oldBy ?? []).map(key).join("|")) {
+      return { ok: false, error: `Step ${n(s)} is already superseded; what replaces it cannot change. Add a new step for new work. The plan was not changed.` };
+    }
+    if (was === "superseded" && s.status !== "superseded") return { ok: false, error: `Step ${n(s)} was superseded; it stays superseded. Add a new step for new work. The plan was not changed.` };
+    if (was === "done" && (s.status === "skipped" || s.status === "superseded")) {
+      return { ok: false, error: `Step ${n(s)} is done: finished work is kept, not ${s.status}. The plan was not changed.` };
+    }
+  }
+  const depCycle = findCycle(draft, (s) => s.after ?? []);
+  if (depCycle) return { ok: false, error: `Steps ${depCycle.join(", ")} wait for each other in a circle (after). Remove one of the dependencies. The plan was not changed.` };
+  const byCycle = findCycle(draft, (s) => s.replacedBy ?? []);
+  if (byCycle) return { ok: false, error: `Steps ${byCycle.join(", ")} replace each other in a circle (replacedBy). The plan was not changed.` };
+  // A replan: the replacements must still be open, must not be superseded, and take over the requirement.
+  const lines: string[] = [];
+  for (const s of steps) {
+    if (s.status !== "superseded" || before.get(key(s.title))?.status === "superseded") continue;
+    for (const t of s.replacedBy ?? []) {
+      const r = steps.find((x) => key(x.title) === key(t))!;
+      const wasDone = before.get(key(t))?.status === "done";
+      if (r.status === "superseded" || r.status === "done" || wasDone) {
+        return { ok: false, error: `Step ${n(r)} cannot replace step ${n(s)}: a replacement must be a step still to do (pending or in_progress), so its own result shows the work was done. The plan was not changed.` };
+      }
+      if (s.req?.length) {
+        if (r.req?.length && r.req.join() !== s.req.join()) {
+          return { ok: false, error: `Step ${n(r)} already does another requirement of the request; give step ${n(s)} its own replacement step. The plan was not changed.` };
+        }
+        r.req = [...s.req];
+      }
+    }
+    lines.push(`step ${n(s)} superseded by ${s.replacedBy!.map((t) => numberOf(draft, t)).join(", ")}: ${s.note ?? ""}`.slice(0, 200));
+  }
+  // The scheduler's rule: nothing starts or finishes before what it waits for.
+  for (const s of steps) {
+    if (s.status !== "in_progress" && s.status !== "done") continue;
+    const was = before.get(key(s.title))?.status;
+    if (was === s.status) continue;
+    const waiting = (s.after ?? []).filter((t) => !satisfied(draft, t));
+    if (waiting.length) {
+      return { ok: false, error: `Step ${n(s)} cannot be ${s.status === "done" ? "done" : "started"} yet: it waits for step ${waiting.map((t) => numberOf(draft, t)).join(", ")}, which ${waiting.length === 1 ? "is" : "are"} not done. Do that first, or mark this step blocked with failed and the reason. The plan was not changed.` };
+    }
   }
   if (evidence) {
     const unbacked = unbackedDone(steps, previous, evidence);
@@ -143,7 +302,17 @@ export function applyPlanUpdate(previous: Plan | undefined, input: unknown, evid
       };
     }
   }
-  const plan: Plan = { ...(goal ? { goal } : {}), ...(approach ? { approach } : {}), steps };
+  const added = steps.filter((s) => !before.has(key(s.title)));
+  if (previous && added.length) lines.unshift(`added ${added.map((s) => numberOf(draft, s.title)).join(", ")}`);
+  // Versions count shape changes only; a status change is progress, not a new plan.
+  const version = (previous?.version ?? 1) + (lines.length ? 1 : 0);
+  const changes = lines.length ? [...(previous?.changes ?? []), `v${version}: ${lines.join("; ")}`].slice(-20) : previous?.changes;
+  const plan: Plan = {
+    ...(goal ? { goal } : {}), ...(approach ? { approach } : {}), steps,
+    ...(previous?.requirements?.length ? { requirements: previous.requirements } : {}),
+    ...(lines.length || previous?.version !== undefined ? { version } : {}),
+    ...(changes?.length ? { changes } : {}),
+  };
   const done = steps.filter((s) => s.status === "done").length;
   const finished = steps.every((s) => !OPEN_STATUSES.has(s.status));
   const text = `Plan updated (${done}/${steps.length} done).\n${renderPlan(plan)}${finished ? "\nAll steps are finished; give your final answer." : ""}`;
