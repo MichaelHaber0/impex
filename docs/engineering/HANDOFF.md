@@ -17,6 +17,12 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-09: IMPEX contact card sent into the chat (Claude Code, branch claude/project-thread-4fyhxf)
+- Changed: `src/public/contact-card.ts` (new: vCard 3.0 builder, `defaultContactCard()` with the site's 180px icon), `src/public/imessage-os.ts` (option `contactCard`; one sentence + `IMPEX.vcf` after the first answer of each chat, claimed once, 3 tries; `introduce(sender, account)` for the pilot's activation step; `forget` clears it), tests `public-contact-card.test.ts` (5) + 5 in `public-imessage-os.test.ts`.
+- Verified: mocked only (stub Photon fetch). The card carries the line's number (a shared line's number differs per assignment), never the person's own.
+- Not verified: how iOS shows the attachment and that "Add to Contacts" saves name, number and logo; only the owner's phone shows it. iOS never lets a sender write a contact, so it is one tap in the chat, not zero.
+- Open: the off-git pilot passes `contactCard: defaultContactCard({ url })` to `createPublicIMessage` and calls `pub.introduce(...)` when the start phrase activates a seat (steps in `docs/public-impex.md`); the deploy thread deploys.
+
 ## 2026-12-09: iMessage wishlist gaps: inline replies in, status/pause/change-plan, public egress check (Claude Code, branch claude/project-thread-1nx1d7)
 - Changed: `photon_outbox.preview` + `previewOf` (a reply to IMPEX's message is understood), `aggregate.ts replyContextLine`, `channel.ts`, `public/imessage-os.ts`;
   `chat/hub.ts` status / pause / continue / change-the-plan words (only while a task runs); `public/egress-check.ts`, `deploy/impex-public.service` (E-236).

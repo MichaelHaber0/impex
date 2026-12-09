@@ -26,3 +26,9 @@ Set `IMPEX_BILLING_ADMIN_TOKEN` to a separate random 64-hex-character secret and
 ## Windows installer
 
 Build with `./scripts/build-public-windows.ps1 -Origin https://public.theimpex.duckdns.org`. The default output is `data/public/IMPEX-Setup.exe`. Apply an Authenticode signature for distribution, place the installer in a service-readable directory, and set `IMPEX_PUBLIC_INSTALLER` to its path. Running the downloaded installer opens the standalone cloud window and a local PowerShell terminal. Its tray icon can reopen either one, and starting at Windows sign-in is enabled by the installation prompt. Oracle handles cloud messages even while Windows is off.
+
+## IMPEX contact card in the iMessage chat
+
+A new user should not have to type the line's number into Contacts. `createPublicIMessage` takes an optional `contactCard` (build it with `defaultContactCard({ url })` from `src/public/contact-card.ts`: name, company, website, the 180 px app icon). With it set, the first answer in each chat is followed by one sentence and `IMPEX.vcf` (vCard 3.0) built from the line number the person was assigned, so a tap on the card and "Add to Contacts" saves IMPEX with its name, number and logo. It is sent once per chat (claimed before sending, three tries, cleared by `forget`) and never carries the person's own number. Without the option nothing changes.
+
+Wiring in the pilot (off git): pass `contactCard: defaultContactCard({ url: "https://<public host>" })` when it creates the layer; when the start phrase activates a seat, call `await pub.introduce({ phone, line, linePhone, spaceId }, accountId)` with the values from that message's binding, so the card arrives with the "you're in" reply (later messages that reach `pub.ingest` for the same chat send nothing more). The site's "Save IMPEX Contact" button stays as the fallback for anyone who skips the chat card. A shared line cannot text first, so the card always follows the person's first text.

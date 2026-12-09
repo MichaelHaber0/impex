@@ -14,12 +14,15 @@ const projectId = "pho_prj_public", line = "+12025550199";
 function setup(t: import("node:test").TestContext, turn: (account: string, text: string, signal: AbortSignal) => Promise<{ reply: string }>,
   accept: (phone: string, text?: string, linePhone?: string) => string | undefined = (phone, _text, linePhone) => linePhone !== line ? undefined : phone === "+12025550111" ? "acct_alice" : phone === "+12025550122" ? "acct_bob" : undefined,
   extra: { acceptsAttachments?: boolean; files?: Record<string, { name: string; type: string; bytes: Buffer }>;
-    intercept?: (account: string, text: string, signal: AbortSignal) => Promise<{ handled: boolean; reply?: string }> } = {}) {
+    intercept?: (account: string, text: string, signal: AbortSignal) => Promise<{ handled: boolean; reply?: string }>;
+    contactCard?: import("../../src/public/contact-card.ts").ContactCardOptions; failUploads?: number } = {}) {
+  let failing = extra.failUploads ?? 0;
   const key = randomBytes(32);
   const dir = mkdtempSync(path.join(os.tmpdir(), "pub-imsg-"));
   const sent: { spaceId: string; content: { type: string; text?: string }; parentMessageId?: string }[] = [];
   const paths: string[] = [];
   const uploads: string[] = [];
+  const uploaded: { type: string; text: string }[] = [];
   const typingSpaces: string[] = [];
   const readMarks: string[] = [];
   let n = 0;
@@ -31,7 +34,11 @@ function setup(t: import("node:test").TestContext, turn: (account: string, text:
     const f = att ? extra.files?.[att[1]!] : undefined;
     if (att && f) return att[2] ? new Response(f.bytes, { headers: { "content-type": f.type } })
       : Response.json({ id: att[1], filename: f.name, contentType: f.type, sizeBytes: f.bytes.length });
-    if (url.pathname.endsWith("/attachments")) { uploads.push(req.method); return Response.json({ id: "pho_att_up" + ++n }, { status: 201 }); }
+    if (url.pathname.endsWith("/attachments")) {
+      if (failing > 0) { failing--; return Response.json({ error: "boom" }, { status: 500 }); }
+      uploads.push(req.method);
+      uploaded.push({ type: req.headers.get("content-type") ?? "", text: await req.text() });
+      return Response.json({ id: "pho_att_up" + ++n }, { status: 201 }); }
     if (url.pathname.endsWith("/messages")) {
       const body = await req.json() as typeof sent[number];
       if (body.content.type === "typing") { typingSpaces.push(body.spaceId); return new Response(null, { status: 204 }); }
@@ -51,6 +58,7 @@ function setup(t: import("node:test").TestContext, turn: (account: string, text:
     },
     ...(extra.acceptsAttachments ? { acceptsAttachments: true } : {}),
     ...(extra.intercept ? { intercept: extra.intercept } : {}),
+    ...(extra.contactCard ? { contactCard: extra.contactCard } : {}),
     request: request as typeof fetch,
   });
   t.after(() => pub.close());
@@ -71,7 +79,7 @@ function setup(t: import("node:test").TestContext, turn: (account: string, text:
     return { status: pub.ingest(body, { "webhook-id": id, "webhook-timestamp": timestamp, "webhook-signature": "v1," + signature }), messageId: `pho_msg_${seq}` };
   };
   const settle = async () => { await pub.kick(); await pub.idle(); await new Promise((r) => setTimeout(r, 30)); };
-  return { pub, ingest, sent, paths, turns, settle, uploads, typingSpaces, readMarks };
+  return { pub, ingest, sent, paths, turns, settle, uploads, uploaded, typingSpaces, readMarks };
 }
 
 test("several texts become one turn; the reply is plain text, tracked, and goes to that person's space only", async (t) => {
@@ -244,4 +252,88 @@ test("an inline reply to one of IMPEX's messages reaches the turn with the earli
   await settle();
   assert.equal(turns.length, 2);
   assert.match(turns[1]!.text, /inline reply to IMPEX's earlier message: "Here is your chart, in blue\."\]\nmake it red$/);
+});
+
+// ---- IMPEX contact card (a .vcf attachment, once per chat) ----
+const card = { name: "IMPEX", url: "https://theimpex.duckdns.org", intro: "Tap the card to save IMPEX." };
+
+test("with a contact card set, the first answer is followed by one sentence and IMPEX.vcf with the line's number; later answers send none", async (t) => {
+  const { ingest, settle, sent, uploaded, turns } = setup(t, async () => ({ reply: "Hello! How can I help?" }), undefined, { contactCard: card });
+  ingest("+12025550111", { type: "text", text: "hi" });
+  await settle();
+  assert.deepEqual(sent.map((s) => s.content.type), ["text", "text", "attachment"]);
+  assert.equal(sent[0]!.content.text, "Hello! How can I help?", "the answer comes first");
+  assert.equal(sent[1]!.content.text, "Tap the card to save IMPEX.");
+  assert.equal(uploaded.length, 1);
+  assert.match(uploaded[0]!.text, /IMPEX\.vcf/);
+  assert.match(uploaded[0]!.text, /text\/vcard/);
+  assert.match(uploaded[0]!.text, /BEGIN:VCARD\r\nVERSION:3\.0\r\n/);
+  assert.match(uploaded[0]!.text, new RegExp("TEL;TYPE=CELL,VOICE,pref:" + line.replace("+", "\\+")));
+  assert.doesNotMatch(uploaded[0]!.text, /2025550111/, "the person's own number is never on the card");
+  ingest("+12025550111", { type: "text", text: "and again" });
+  await settle();
+  assert.equal(turns.length, 2);
+  assert.equal(uploaded.length, 1, "no second card");
+  assert.equal(sent.filter((s) => s.content.type === "attachment").length, 1);
+});
+
+test("without a contact card option nothing is sent beyond the answer", async (t) => {
+  const { ingest, settle, sent, uploaded } = setup(t, async () => ({ reply: "ok" }));
+  ingest("+12025550111", { type: "text", text: "hi" });
+  await settle();
+  assert.deepEqual(sent.map((s) => s.content.type), ["text"]);
+  assert.equal(uploaded.length, 0);
+});
+
+test("introduce sends the card at once for a seat the caller just activated, and only once; each person gets their own card", async (t) => {
+  const { pub, ingest, settle, sent, uploaded } = setup(t, async () => ({ reply: "ok" }), undefined, { contactCard: card });
+  const sender = { phone: "+12025550111", line: "pho_usr_line", linePhone: line, spaceId: "pho_spc_111" };
+  // The route must exist for a later message from the same space; introduce makes it.
+  assert.equal(await pub.introduce(sender, "acct_alice"), true);
+  assert.equal(await pub.introduce(sender, "acct_alice"), false, "the second call sends nothing");
+  assert.deepEqual(sent.map((s) => s.content.type), ["text", "attachment"]);
+  assert.equal(sent[0]!.spaceId, "pho_spc_111");
+  ingest("+12025550111", { type: "text", text: "hi" });
+  await settle();
+  assert.equal(uploaded.length, 1, "the first answer after introduce does not send another card");
+  assert.equal(sent.at(-1)!.content.type, "text");
+  assert.equal(await pub.introduce({ ...sender, phone: "+12025550122", spaceId: "pho_spc_122" }, "acct_bob"), true);
+  assert.equal(sent.filter((s) => s.spaceId === "pho_spc_122").length, 2);
+});
+
+test("a failed card upload is not lost: it is tried again after the next answer, never sent twice, and given up after three tries", async (t) => {
+  const { ingest, settle, sent, uploaded } = setup(t, async () => ({ reply: "ok" }), undefined, { contactCard: card, failUploads: 2 });
+  const cards = () => sent.filter((s) => s.content.type === "attachment").length;
+  ingest("+12025550111", { type: "text", text: "one" });
+  await settle();
+  assert.equal(cards(), 0, "the first upload failed; the answer itself still went out");
+  assert.equal(sent.length, 1);
+  ingest("+12025550111", { type: "text", text: "two" });
+  await settle();
+  assert.equal(cards(), 0, "the second upload failed too");
+  ingest("+12025550111", { type: "text", text: "three" });
+  await settle();
+  assert.equal(cards(), 1, "the third try sent it");
+  ingest("+12025550111", { type: "text", text: "four" });
+  await settle();
+  assert.equal(cards(), 1);
+  assert.equal(uploaded.length, 1);
+});
+
+test("a card that keeps failing is dropped after three tries", async (t) => {
+  const { ingest, settle, sent } = setup(t, async () => ({ reply: "ok" }), undefined, { contactCard: card, failUploads: 99 });
+  for (const word of ["a", "b", "c", "d", "e"]) { ingest("+12025550111", { type: "text", text: word }); await settle(); }
+  assert.equal(sent.filter((s) => s.content.type === "attachment").length, 0);
+  assert.equal(sent.length, 5, "only the five answers; the failing card never blocks or repeats text");
+});
+
+test("forget also removes the person's card record, so a new seat gets a new card", async (t) => {
+  const { pub, ingest, settle, uploaded } = setup(t, async () => ({ reply: "ok" }), undefined, { contactCard: card });
+  ingest("+12025550111", { type: "text", text: "hi" });
+  await settle();
+  assert.equal(uploaded.length, 1);
+  assert.equal(pub.forget("acct_alice"), 1);
+  ingest("+12025550111", { type: "text", text: "hi again" });
+  await settle();
+  assert.equal(uploaded.length, 2, "a returning person after forget is a new chat and gets the card once more");
 });
