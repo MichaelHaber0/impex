@@ -24,6 +24,16 @@ Format:
 - Deployed: public pilot and its broker run this branch (Kilo + Horde lastResort, Horde text-only, Zen left out).
 - Open: none in code. Feedback mail timer waits for the owner's yes.
 
+## 2026-12-09 (night): rate IMPEX on coding work, E-320..E-330 (Claude Code, branch claude/project-thread-9w45z4)
+- Changed: `evals/coding-live.ts` + `evals/coding/` (4 graded tasks, hidden suites, reference solutions; `npm run eval:coding:live`),
+  `src/brain/intent.ts` (coding requests: data/lookup/goals/machines/browser/workspace only on their own words, E-322, E-324),
+  `src/brain/code-modes.ts` + `evidence.ts` (`run_command` counts as a test run E-323; relative and absolute path of one file settle a
+  retry E-329), `src/app.ts` (the coding prompt names the workspace folder, E-321), tests, `docs/evals/coding-rating-2026-12-09.md`.
+- Verified: live on free models in a throwaway container (runs C before, D after; one run per cell): average 69 to 92.5 of 100 against
+  a Claude baseline at 100; first call 71K to 39K characters; `npm run check`: 2186 tests, 2178 pass, 0 fail, 8 skipped, evals green.
+  Each fix has a test that failed without it.
+- Not verified: variance (one run each), t4's reminder step (private-safe models were all at their limit), any run on the PC.
+- Open: E-325, E-326, E-327, E-330 (plan step never closed: `incomplete` on finished work); rerun on a machine with a free Groq key.
 ## 2026-12-09 (late): welcome sequence for a new person's first messages (Claude Code, branch claude/project-thread-ai0kbe)
 - Why: owner wants the very first thing IMPEX sends to be a cool welcome ("Founded by Michael Haber"), then the banner picture and how to add the contact and set its poster.
 - Changed: `src/public/contact-card.ts` (`welcome`/`howTo` options, `DEFAULT_WELCOME`, `defaultHowTo()`; `defaultContactCard()` now returns the welcome sequence with the portrait poster on, `welcome: false` / `poster: false` opt out), `src/public/imessage-os.ts` (`sendCard` is a resumable sequence: welcome text, poster, .vcf, steps; files uploaded before anything is sent; a `step` column records each bubble so none repeats; with `welcome` set it goes before the first answer, so it works with or without `introduce`), tests in `public-contact-card.test.ts` (+2) and `public-imessage-os.test.ts` (+5). Fixed text, no model call, $0. The owner's own line does not use this layer: no variant.
@@ -452,3 +462,15 @@ Format:
 - One existing test changed on purpose (`public-model-gate.test.ts`: rotation spreads by pool fullness); keyless-provider lists in
   four tests gained `zen`.
 - Not deployed. The broker's provider file is off git: deploy steps are in ADR-0175. Mocked tests plus one keyless live probe.
+## 2026-12-09 (night): feedback collector (Claude Code, branch claude/project-thread-ws697i)
+- Why: owner wants wishes people text IMPEX (public line and any user) recorded and emailed to him.
+- Changed: `src/public/feedback.ts` (rules, store, dedupe, limits, digest schedule, `submit_feedback` tool, `feedbackFromEnv`),
+  `feedback-text.ts`, `feedback-digest.ts` (digest schema, `FeedbackMailer`, spool, owner-side drain), `src/cli/feedback-mail.ts`
+  (`npm run feedback:mail`), `conversation.ts` / `platform.ts` / `abilities.ts` (permission `feedback.submit`), `src/public/index.ts`,
+  settings rows (4 public, 2 owner side) + loader `config.feedback`, ADR-0172, ISSUES E-279, `test/unit/public-feedback.test.ts`.
+- Verified: new test file passes; see PR for `npm run check`. Mocked only: no real Gmail send, no phone.
+- Deploy steps for the deploy thread: `/mnt/project-files/public-abilities/feedback-wiring.md`.
+
+## 2026-12-09 (night): follow-up to PR 115 review findings (Claude Code, branch claude/free-model-probe-fixes)
+- Why: OpenCode reviewed merged PR 115 and found four valid P2 defects in the probe and the broker-file builder (E-331).
+- Changed: `src/models/probe.ts` (pacing and call budget count every call; tool test is `null` unless the provider refused it with 400/404/422; listed context window carried), `src/billing/policy-builder.ts` (`tools: null` never overwrites; new models use the listed context), `test/unit/free-model-capacity.test.ts` (4 tests, each failed before). `npm run check` 2,259 pass, 0 fail. Mocked; not deployed.

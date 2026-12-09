@@ -45,6 +45,20 @@ export function registerNeeds(group: string, needs: string[]): void {
   NEEDS[group] = needs.filter((n) => n !== group);
 }
 
+/** Words that say a request is about code itself: a test run, a source file, a bug, a refactor. */
+const CODING_TASK = /\b(npm (?:run )?test|node --test|pytest|unit tests?|test suite|failing tests?|tests? (?:pass|fail)\w*|(?:write|add|run) (?:the |some |your )?tests?|source code|the code\b|refactor\w*|debug\w*|stack ?trace|bugs?\b|\w+\.(?:js|ts|tsx|jsx|py|rs|go|java|rb|php|cs|cpp|sh)\b)/i;
+/** For a coding request, the words a group needs to be wanted at all (the group's general words are too common in code). */
+const OWN_WORDS: Record<string, RegExp> = {
+  data: /\b(csv|tsv|xlsx|excel|spreadsheets?|datasets?|data ?set|pivot|charts?|graphs?|plot|docx|word (doc|document|file)|pdfs?|bank statements?|dedupe|de-?duplicate)\b/i,
+  lookup: /\b(directions?|translat\w*|dictionary|synonyms?|holidays?|qr ?codes?|whois|stocks?|bitcoin|ethereum|crypto\w*|air quality|wayback|research|papers?|books?)\b/i,
+  goals: /\b(goals?|missions?|in the background|overnight|keep working|on your own|autonomous(ly)?|long[- ]running|while i('m| am) (away|asleep|out|gone))\b/i,
+  machines: /\b(cloud|computer use|which (machine|computer)|how much (ram|memory)|cpus?)\b/i,
+  browser: /\b(browser|browse|websites?|web ?sites?|web ?pages?|sign ?up|log ?in|login|checkout|youtube|amazon|ebay|linkedin|twitter|facebook|instagram|reddit)\b/i,
+  // The managed project workspaces (a sandbox with its own files) are for building deliverables; "your workspace" or "the project"
+  // in a request about a folder of code made models write into a sandbox the user's project is not in (E-322).
+  workspace: /\b(sandbox(ed)?|(build|make|create|generate|prepare) (me |us )?(an? |the )?(spreadsheet|excel|word (doc|document|file)|powerpoint|presentation|slide ?deck|slides|pdf|zip|website|web ?site|web ?app|landing page|game)|pptx|xlsx|docx|continue (building|working on)|(publish|deploy|host) (it|this|that|the|my) (site|website|page)|cloudflare|pages\.dev|w-[a-z0-9]{12})\b/i,
+};
+
 /** The groups whose tools this request will clearly need. Unknown groups (any MCP server) match by their own name. */
 export function groupsFor(text: string, groups: ToolGroup[]): string[] {
   const t = text.slice(0, 2000);
@@ -52,6 +66,16 @@ export function groupsFor(text: string, groups: ToolGroup[]): string[] {
   const wanted = groups
     .filter((g) => (HINTS[g.name] ? HINTS[g.name]!.test(t) : new RegExp(`\\b${escape(g.name)}\\b`, "i").test(t)))
     .map((g) => g.name);
+  // A request that is plainly about code mentions invoices, totals, packages and folders as the thing it builds, and
+  // everyday words must not load the data, lookup, goals, machines and browser tools on top of the coding ones: on the
+  // coding evaluation (2026-12-09) that was half of every model call (about 33K of 70K characters) and the free models'
+  // allowances ran out within one task (E-324). Such a group still loads when its own, specific words are there.
+  if (wanted.includes("code") && CODING_TASK.test(t)) {
+    for (let i = wanted.length - 1; i >= 0; i--) {
+      const own = OWN_WORDS[wanted[i]!];
+      if (own && !own.test(t)) wanted.splice(i, 1);
+    }
+  }
   for (const g of [...wanted]) for (const also of NEEDS[g] ?? []) if (names.has(also) && !wanted.includes(also)) wanted.push(also);
   return wanted;
 }

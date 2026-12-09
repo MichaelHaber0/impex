@@ -197,6 +197,41 @@ test("the probe never calls a router, a paid model or a model with no list entry
   assert.equal(result.status, "answered");
 });
 
+test("the probe carries the list's own context window into its result", async () => {
+  const { fn } = probeFetch();
+  const { results } = await runProbe({ providers: [{ id: "kilo", baseUrl: "https://api.kilo.ai/api/gateway" }], fetch: fn, sleep: async () => {} });
+  assert.equal(results.find((r) => r.provider === "horde")!.context, 8192);
+});
+
+test("a tool call the provider refuses with 400 is text-only; a 429 on that call leaves tools unmeasured", async () => {
+  const mk = (status: number) => (async (url: string, init?: RequestInit) => {
+    if (String(url).endsWith("/models")) return list([{ id: "m:free", isFree: true, pricing: { prompt: "0", completion: "0" }, supported_parameters: ["tools"] }]);
+    const sent = JSON.parse(String(init?.body)) as { tools?: unknown[] };
+    if (sent.tools) return json({ error: { message: "nope" } }, status);
+    return json({ id: "x", model: "m:free", choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: "OK" } }], usage: { prompt_tokens: 1, completion_tokens: 1 } });
+  }) as unknown as typeof fetch;
+  const run = async (status: number) => (await runProbe({ providers: [{ id: "kilo", baseUrl: "https://api.kilo.ai/api/gateway" }], only: ["kilo"], fetch: mk(status), sleep: async () => {} })).results[0]!;
+  assert.equal((await run(400)).tools, false);
+  assert.equal((await run(429)).tools, null);
+});
+
+test("pacing and the call budget count every call a model costs, pictures included", async () => {
+  const many = Array.from({ length: 4 }, (_, i) => ({ id: `m${i}-vl:free`, isFree: true, pricing: { prompt: "0", completion: "0" }, supported_parameters: ["tools"], architecture: { input_modalities: ["text", "image"] } }));
+  const sleeps: number[] = [];
+  const calls: number[] = [];
+  const fn = (async (url: string, init?: RequestInit) => {
+    if (String(url).endsWith("/models")) return list(many);
+    const sent = JSON.parse(String(init?.body)) as { tools?: unknown[] };
+    calls.push(1);
+    return json({ id: "x", model: "m", choices: [{ index: 0, finish_reason: sent.tools ? "tool_calls" : "stop", message: { role: "assistant", content: sent.tools ? null : "OK", ...(sent.tools ? { tool_calls: [{ id: "c", type: "function", function: { name: "ping", arguments: "{\"value\":7}" } }] } : {}) } }], usage: { prompt_tokens: 1, completion_tokens: 1 } });
+  }) as unknown as typeof fetch;
+  const out = await runProbe({ providers: [{ id: "kilo", baseUrl: "https://api.kilo.ai/api/gateway" }], only: ["kilo"], fetch: fn, vision: true, sleep: async (ms) => { sleeps.push(ms); }, maxCalls: 6 });
+  assert.ok(calls.length <= 6, `budget 6 but ${calls.length} calls were made`);
+  assert.ok(out.results.some((r) => r.status === "skipped"), "the budget stopped the run");
+  assert.ok(sleeps.every((ms) => ms >= 500));
+  assert.equal(calls.length, 6, "two models at three calls each (plain, tools, picture) use the budget exactly");
+});
+
 // ---- the policy-file builder
 
 const answered = (provider: string, model: string, tools: boolean | null = true): ProbeResult =>
@@ -221,6 +256,11 @@ test("the broker file builder adds new providers as unreviewed, keeps the owner'
   const m = (id: string) => file.models.find((c) => c.model === id)!;
   assert.deepEqual(m("gemini-flash-latest").pool, { requestsPerDay: 99, tokensPerDay: 99_000 }, "the file's own pool wins");
   assert.equal(m("gemma-3-27b-it").tools, false, "measured text-only");
+  // an unmeasured tool test leaves the file's own value; a model new to the file takes the probe's listed context window
+  const kept = buildBrokerFile([answered("gemini", "gemini-flash-latest", null)], { existing, today: "2026-12-09" });
+  assert.equal(kept.file.models.find((c) => c.model === "gemini-flash-latest")!.tools, true, "tools: null does not overwrite");
+  const ctx = buildBrokerFile([{ ...answered("horde", "koboldcpp/x", false), context: 4096 }, answered("horde", "koboldcpp/y", false)], { today: "2026-12-09" });
+  assert.equal(ctx.file.models.find((c) => c.model === "koboldcpp/x")!.context, 4096, "the listed window, not a guess");
   assert.equal(m("gemma-4-31b-it").pool?.requestsPerDay, 5_000, "Gemma has its own, larger allowance");
   // every model is $0 and the whole file parses as the broker's own format
   assert.ok(file.models.every((c) => c.price?.input === 0 && c.price?.output === 0));
