@@ -86,8 +86,8 @@ its section there. Deployed and live-checked: `docs/engineering/STATUS.md`. Date
 - Node.js ≥ 24 runs TypeScript directly (type stripping), no build step. ESM, `strict`, `erasableSyntaxOnly`: no enums,
   namespaces or parameter properties. Imports use `.ts` extensions; type-only imports use `import type`.
 - Commands: `npm start`, `npm run agent`, `mcp`, `app`, `setup:desktop`, `npm test`, `npm run typecheck`. `npm run check`
-  (typecheck, tests, the six offline evaluations `eval:engineering`, `business`, `reliability`, `playbooks`, `questions`,
-  `planning`) runs before any work is called done; `scripts/codex-setup.sh` prepares a Linux container. Add a case for
+  (typecheck, tests, the seven offline evaluations `eval:engineering`, `business`, `reliability`, `playbooks`, `questions`,
+  `planning`, `adaptive`) runs before any work is called done; `scripts/codex-setup.sh` prepares a Linux container. Add a case for
   real failures. Real APIs: `npm run eval -- --live-groq`, `npm run test:live`.
 - TDD with `node:test`. Unit tests never touch the network: use `FakeProvider` (`src/models/providers/fake.ts`) or a stub
   `fetch` passed to the SDK.

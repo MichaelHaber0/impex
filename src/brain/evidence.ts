@@ -4,7 +4,7 @@
 // of the answer and keeps the task from being recorded as done. Code that changed is done only after a passing
 // check. Deterministic: no model call, nothing the model wrote is trusted.
 import type { StepRecord } from "./agent.ts";
-import { CHANGES_CODE, deepCodeGate, isCheckStep, type GateResult } from "./code-modes.ts";
+import { CHANGES_CODE, deepCodeGate, isCheckStep, NARROWED, type GateResult } from "./code-modes.ts";
 import type { ErrorClass } from "../tools/outcome.ts";
 
 export interface Unsettled {
@@ -224,7 +224,9 @@ function contradictedClaim(steps: readonly StepRecord[], answer: string | undefi
 export function taskEvidence(steps: readonly StepRecord[], answer?: string, replanned?: (index: number) => boolean): Evidence {
   const unsettled = unsettledActions(steps, replanned);
   const gate = codeGate(steps);
-  const why = /never ran or loaded/.test(gate.why ?? "") ? gate.why!.split(HOLLOW_ADVICE)[0]!
+  // NARROWED first: the reason names the runs, and a filter may itself contain "failed" (review of PR 93).
+  const why = gate.why?.startsWith(NARROWED) ? "only some of the tests ran after the last code change, never the whole check"
+    : /never ran or loaded/.test(gate.why ?? "") ? gate.why!.split(HOLLOW_ADVICE)[0]!
     : /failed/.test(gate.why ?? "") ? "the last test or typecheck run after the last code change failed" : "no test or typecheck ran after the last code change";
   const falseClaim = contradictedClaim(steps, answer);
   // What Michael declined is said in the note but is his decision, not work left undone.

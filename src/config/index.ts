@@ -45,6 +45,8 @@ export interface Config {
   modelScout: boolean;
   /** Models whose provider allows free use for trial / evaluation only: left out (skip, default) or kept (IMPEX_SCOUT_TRIAL). */
   scoutTrial: "skip" | "keep";
+  /** How preferences are learned from Michael's messages (ADR-0135). */
+  memoryLearning: "auto" | "explicit" | "off";
   /** Switch to the next model when one has used this share of its minute or its day (IMPEX_SWITCH_AT percent, default 90; 100 waits for the limit). */
   switchAt: number;
   /** Michael's calendar as a private iCal address (IMPEX_CALENDAR_ICS). */
@@ -148,6 +150,7 @@ const FIELDS = {
   IMPEX_DISCOVER: onOff,
   IMPEX_MODEL_SCOUT: onOff,
   IMPEX_SCOUT_TRIAL: z.enum(["skip", "keep"]),
+  IMPEX_MEMORY_LEARNING: z.enum(["auto", "explicit", "off"]),
   IMPEX_SWITCH_AT: int(50, 100),
   IMPEX_MAX_WAIT_MIN: int(0, 720),
   IMPEX_OLLAMA_CONTEXT: z.union([z.literal("auto"), z.coerce.number().int().refine((n) => n === 0 || (n >= 4_096 && n <= 262_144))]),
@@ -296,6 +299,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const discover = read("IMPEX_DISCOVER") === "on";
   const modelScout = read("IMPEX_MODEL_SCOUT") === "on";
   const scoutTrial = read("IMPEX_SCOUT_TRIAL");
+  const memoryLearning = read("IMPEX_MEMORY_LEARNING");
   // E-44: a short wait when every model rests (often under a minute on the free tiers) beats failing a task halfway.
   const maxWaitMs = read("IMPEX_MAX_WAIT_MIN") * 60_000;
   const ollamaContext = read("IMPEX_OLLAMA_CONTEXT");
@@ -409,6 +413,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     discover,
     modelScout,
     scoutTrial,
+    memoryLearning,
     maxWaitMs,
     ollamaContext,
     switchAt,

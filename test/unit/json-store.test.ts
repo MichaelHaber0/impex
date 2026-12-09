@@ -190,7 +190,11 @@ test("json-store: a process killed while it saves over and over leaves a whole f
   const f = path.join(d, "state.json");
   const store = jsonFile(f, opts());
   store.write({ items: ["start"] });
-  const writer = path.join(d, "writer.mts"); // E-252: .mts is ESM whatever package.json sits above the temp folder
+  // .mts, not .ts: a package.json with "type": "commonjs" above the temp folder (the owner's PC has one in his user folder)
+  // made Node load writer.ts as CommonJS, so the writer died on its import and self_check failed there (2026-12-09).
+  // The test puts such a package.json next to it, so every machine runs it the way that PC does.
+  fs.writeFileSync(path.join(d, "package.json"), JSON.stringify({ type: "commonjs" }));
+  const writer = path.join(d, "writer.mts");
   // A file URL, not a path: on Windows an absolute path ("D:\...") is not a valid import specifier, the writer died at once
   // and the test waited for its "ready" until the Windows job was cancelled 30 minutes later (2026-12-05).
   const lib = pathToFileURL(path.resolve("src/shared/json-store.ts")).href;
@@ -213,7 +217,7 @@ test("json-store: a process killed while it saves over and over leaves a whole f
 
 test("json-store: a writer that cannot start fails the kill test at once instead of hanging (E-108 follow-up)", async () => {
   const d = dir();
-  const writer = path.join(d, "writer.mts"); // E-252: .mts is ESM whatever package.json sits above the temp folder
+  const writer = path.join(d, "writer.mts");
   fs.writeFileSync(writer, `import { jsonFile } from ${JSON.stringify(pathToFileURL(path.join(d, "missing.ts")).href)};\nconsole.log("ready");\n`);
   const started = Date.now();
   const run = startWriter(writer);
@@ -224,7 +228,7 @@ test("json-store: a writer that cannot start fails the kill test at once instead
 
 test("json-store: a writer that dies after \"ready\" but before the kill still ends the wait (E-108 follow-up)", async () => {
   const d = dir();
-  const writer = path.join(d, "writer.mts"); // E-252: .mts is ESM whatever package.json sits above the temp folder
+  const writer = path.join(d, "writer.mts");
   fs.writeFileSync(writer, `console.log("ready");\nprocess.exit(3);\n`);
   const run = startWriter(writer);
   await run.ready;
