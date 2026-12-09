@@ -63,7 +63,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - Execution evidence (ADR-0094, `docs/decisions/0094-execution-evidence.md`, progress
   `docs/archive/PROGRESS-reliability-overhaul.md`): tool errors classified (transient, ambiguous, auth, invalid), read-only
   retries, per-call time limits and a per-service circuit breaker in the registry; an action that failed, was refused or has
-  an unknown outcome is listed after the answer and the task is not `done`; changed code is done only after a passing check;
+  an unknown outcome is listed after the answer and the task is not `done`; changed code is done only when the newest run of every check after the last change passed (E-110);
   MCP actions never replay; `npm run eval:reliability` (30 scenarios).
 - Durable done (ADR-0090): `update_plan` done needs a tool result since the step opened and a goal is done only when
   verified; tasks checkpoint into their conversation before every no-replay action.
@@ -166,6 +166,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 ## Self-editing
 - Self-editing (`src/self/`, ADR-0028 to 0030): undo journal, `self_check`, `self_restart` with rollback through
   `src/cli/relaunch.ts`, `self_undo`; the restart helper retries, logs to `data/relaunch-last.log` and reports (ADR-0090).
+  `self_check` and `ui_check` run without IMPEX's settings and keys (`childEnv()`, E-111), like `run_checks`.
 
 ## Connections and MCP
 - Full MCP client with pre-configured servers; hosted MCP connections with OAuth (`src/mcp/http.ts`, `src/mcp/oauth.ts`,
