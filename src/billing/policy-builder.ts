@@ -51,6 +51,7 @@ function providerPool(provider: string, models: Array<{ pool?: Pool }>): Pool {
 }
 
 const tierOf = (model: string): Candidate["tier"] => (/120b|70b|72b|large|pro|405b|235b|397b|480b|550b|ultra|k2|k3|35b|31b|27b|32b/i.test(model) ? "strong" : "efficient");
+/** Only when the provider's list gave no window: a floor, never a claim of more than 8,000 for the open endpoints. */
 const contextOf = (provider: string): number => (provider === "horde" ? 8_000 : provider === "pollinations" || provider === "ovh" || provider === "kilo" ? 32_000 : 128_000);
 
 export interface BuildOptions {
@@ -82,7 +83,7 @@ export function buildBrokerFile(results: readonly ProbeResult[], o: BuildOptions
   for (const [provider, list] of byProvider) {
     const fresh: Candidate[] = list.map((r) => {
       const pool = modelPool(provider, r.model);
-      return { provider, model: r.model, price: { input: 0, output: 0 }, tier: tierOf(r.model), context: contextOf(provider), tools: r.tools === true, ...(r.vision ? { vision: true } : {}), ...(pool ? { pool } : {}) };
+      return { provider, model: r.model, price: { input: 0, output: 0 }, tier: tierOf(r.model), context: r.context ?? contextOf(provider), tools: r.tools === true, ...(r.vision ? { vision: true } : {}), ...(pool ? { pool } : {}) };
     });
     if (!providers.has(provider)) {
       const terms = PROVIDER_TERMS[provider as ProviderId];
@@ -99,7 +100,9 @@ export function buildBrokerFile(results: readonly ProbeResult[], o: BuildOptions
       const key = `${c.provider}/${c.model}`;
       const old = models.get(key);
       // The file's own word wins on price, tier, context and pool; the probe's measurement wins on tools and pictures.
-      models.set(key, old ? { ...old, tools: c.tools, ...(c.vision ? { vision: true } : {}) } : c);
+      // An unmeasured tool test (--no-tools, or a timeout) leaves the file's word alone.
+      const measured = list.find((r) => r.model === c.model)?.tools !== null;
+      models.set(key, old ? { ...old, ...(measured ? { tools: c.tools } : {}), ...(c.vision ? { vision: true } : {}) } : c);
     }
   }
   for (const [key, c] of models) {

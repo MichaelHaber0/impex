@@ -23,6 +23,8 @@ export interface ProbeTarget {
   vision: boolean;
   /** Only found through `probeAlso` (a model that may lack tool calls). */
   extra?: boolean;
+  /** The context window in tokens, when the provider's own list gives one. */
+  context?: number;
   /** Where the number "outputTokens" can be capped for this provider. */
   maxOutputTokens: number;
   timeoutMs: number;
@@ -42,6 +44,8 @@ export interface ProbeResult {
   /** What the provider's own terms say it does with prompts (PROVIDER_TERMS), and whether private data may go there. */
   dataUse: string;
   privateOk: boolean;
+  /** The listed context window in tokens (the broker's file must not claim a bigger one). */
+  context?: number;
   ms: number;
   httpStatus?: number;
   detail?: string;
@@ -73,10 +77,18 @@ const PING: ToolSpec = { name: "ping", description: "Reports a number back. Call
 const PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
 const DEFAULT_RPM = 20;
 
+/** The context window a list entry states, in tokens: OpenAI-style `context_length`, Groq's number, LLM7's `{tokens}`, Cloudflare's `context`. */
+function listedContext(m: Record<string, unknown>): number | undefined {
+  const w = m.context_length ?? m.context_window ?? m.context ?? (m.top_provider as { context_length?: unknown } | undefined)?.context_length;
+  const n = Number(typeof w === "object" && w !== null ? (w as { tokens?: unknown }).tokens : w);
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+}
+
 /** The ids a provider's list gives that IMPEX may call: free, a chat model, not a router, not Claude. */
-function listedIds(p: FreeProvider, records: Array<Record<string, unknown>>): { ids: string[]; extra: Set<string>; vision: Map<string, boolean> } {
+function listedIds(p: FreeProvider, records: Array<Record<string, unknown>>): { ids: string[]; extra: Set<string>; vision: Map<string, boolean>; context: Map<string, number> } {
   const usable = p.usable ?? ((m: Record<string, unknown>) => !Array.isArray(m.supported_parameters) || m.supported_parameters.includes("tools"));
   const vision = new Map<string, boolean>();
+  const context = new Map<string, number>();
   const named = (m: Record<string, unknown>) => String(m.id ?? m.name ?? "").replace(/^models\//, "");
   const chat: string[] = [];
   const extra = new Set<string>();
@@ -84,10 +96,12 @@ function listedIds(p: FreeProvider, records: Array<Record<string, unknown>>): { 
     const id = named(m);
     if (!id || isClaudeModel(id) || !eligibleModel(p.id, id)) continue;
     vision.set(id, modelVision(id, m));
+    const window = listedContext(m);
+    if (window) context.set(id, window);
     if (p.probeAlso?.test(id) && !NOT_CHAT.test(id) && !/guard|embed|tts|speech|audio|image|live/i.test(id)) { extra.add(id); continue; }
     if (usable(m) && !p.avoid.test(id)) chat.push(id);
   }
-  return { ids: [...new Set(chat)], extra, vision };
+  return { ids: [...new Set(chat)], extra, vision, context };
 }
 
 /** Every model the probe would call, per provider, best first (the order the rotation would take them). */
@@ -114,11 +128,11 @@ export async function enumerateTargets(o: ProbeOptions): Promise<{ targets: Prob
     if (!resolved) { listed[p.id] = "no account id"; return; }
     try {
       const records = await listModelRecords(resolved, apiKey, fetchFn);
-      const { ids, extra, vision } = listedIds(p, records);
+      const { ids, extra, vision, context } = listedIds(p, records);
       listed[p.id] = records.length;
       const picked = pickModels(p, ids, perProvider);
-      for (const model of picked) targets.push(target(p, resolved, apiKey, keyed, model, vision.get(model) ?? p.vision, false));
-      for (const model of [...extra].slice(0, Math.max(0, perProvider - picked.length))) targets.push(target(p, resolved, apiKey, keyed, model, vision.get(model) ?? false, true));
+      for (const model of picked) targets.push(target(p, resolved, apiKey, keyed, model, vision.get(model) ?? p.vision, false, context.get(model)));
+      for (const model of [...extra].slice(0, Math.max(0, perProvider - picked.length))) targets.push(target(p, resolved, apiKey, keyed, model, vision.get(model) ?? false, true, context.get(model)));
     } catch (e) { listed[p.id] = `list failed: ${e instanceof Error ? e.message : String(e)}`; }
   }));
 
@@ -126,7 +140,10 @@ export async function enumerateTargets(o: ProbeOptions): Promise<{ targets: Prob
     try {
       const records = await listModelRecords(GROQ_BASE_URL, o.groqKey, fetchFn);
       listed.groq = records.length;
-      for (const m of groqChatModels(records)) targets.push({ provider: "groq", model: m.id, baseUrl: GROQ_BASE_URL, apiKey: o.groqKey, keyed: true, vision: modelVision(m.id), maxOutputTokens: m.maxOutputTokens, timeoutMs: 45_000, rpm: 20 });
+      for (const m of groqChatModels(records)) {
+        const context = listedContext(records.find((r) => r.id === m.id) ?? {});
+        targets.push({ provider: "groq", model: m.id, baseUrl: GROQ_BASE_URL, apiKey: o.groqKey, keyed: true, vision: modelVision(m.id), ...(context ? { context } : {}), maxOutputTokens: m.maxOutputTokens, timeoutMs: 45_000, rpm: 20 });
+      }
       for (const m of records) if (typeof m.id === "string" && /whisper/i.test(m.id)) speech.push({ provider: "groq", model: m.id });
     } catch (e) { listed.groq = `list failed: ${e instanceof Error ? e.message : String(e)}`; }
   }
@@ -134,8 +151,8 @@ export async function enumerateTargets(o: ProbeOptions): Promise<{ targets: Prob
   return { targets, listed, speech };
 }
 
-function target(p: FreeProvider, baseUrl: string, apiKey: string | undefined, keyed: boolean, model: string, vision: boolean, extra: boolean): ProbeTarget {
-  return { provider: p.id, model, baseUrl, ...(apiKey ? { apiKey } : {}), keyed, vision: vision && (p.vision || modelVision(model)), ...(extra ? { extra: true } : {}), maxOutputTokens: Math.min(p.maxOutputTokens, 1024), timeoutMs: Math.min(p.timeoutMs ?? 45_000, 90_000), rpm: p.limits?.rpm ?? DEFAULT_RPM };
+function target(p: FreeProvider, baseUrl: string, apiKey: string | undefined, keyed: boolean, model: string, vision: boolean, extra: boolean, context?: number): ProbeTarget {
+  return { provider: p.id, model, baseUrl, ...(apiKey ? { apiKey } : {}), keyed, vision: vision && (p.vision || modelVision(model)), ...(extra ? { extra: true } : {}), ...(context ? { context } : {}), maxOutputTokens: Math.min(p.maxOutputTokens, 1024), timeoutMs: Math.min(p.timeoutMs ?? 45_000, 90_000), rpm: p.limits?.rpm ?? DEFAULT_RPM };
 }
 
 const FREE_PRICE = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -165,7 +182,7 @@ export async function probeModel(t: ProbeTarget, o: Pick<ProbeOptions, "fetch" |
   const now = o.now ?? Date.now;
   const adapter = new OpenAiCompatProvider({ baseUrl: t.baseUrl, ...(t.apiKey ? { apiKey: t.apiKey } : {}), id: t.provider as ProviderId, maxHistoryChars: 8_000, ...(o.fetch ? { fetch: o.fetch } : {}) });
   const terms = PROVIDER_TERMS[t.provider as ProviderId];
-  const base = { provider: t.provider, model: t.model, vision: t.vision, keyed: t.keyed, dataUse: terms?.dataUse ?? "unknown", privateOk: keepsDataPrivate(t.provider, t.model), at: new Date(now()).toISOString() };
+  const base = { provider: t.provider, model: t.model, vision: t.vision, keyed: t.keyed, dataUse: terms?.dataUse ?? "unknown", privateOk: keepsDataPrivate(t.provider, t.model), ...(t.context ? { context: t.context } : {}), at: new Date(now()).toISOString() };
   const started = now();
   try {
     const res = await adapter.complete(request(t, "Reply with the single word OK.", {}));
@@ -175,7 +192,12 @@ export async function probeModel(t: ProbeTarget, o: Pick<ProbeOptions, "fetch" |
       try {
         const r = await adapter.complete(request(t, "Call the ping tool with value 7. Do not answer in words.", { tools: true }));
         tools = Boolean(r.toolCalls?.some((c) => c.name === "ping"));
-      } catch { tools = false; }
+      } catch (e) {
+        // The provider refusing a request that carries tools (400, 404, 422) means it has none; a 429, a timeout or a dropped
+        // connection says nothing about tools, so the result stays unmeasured (null) and the builder leaves the file's value.
+        const { httpStatus } = classify(e);
+        tools = httpStatus === 400 || httpStatus === 404 || httpStatus === 422 ? false : null;
+      }
     }
     let seesPictures = t.vision;
     if (o.vision && t.vision) {
@@ -204,10 +226,11 @@ export async function runProbe(o: ProbeOptions): Promise<{ results: ProbeResult[
       if (resting >= 3) r = skipped("provider kept answering 429; left alone for this run");
       else if (calls >= maxCalls) r = skipped("call budget used");
       else {
-        calls += o.noTools ? 1 : 2;
+        const used = (o.noTools ? 1 : 2) + (o.vision && t.vision ? 1 : 0); // calls probeModel makes for this target
+        calls += used;
         r = await probeModel(t, o);
         resting = r.status === "rate-limited" ? resting + 1 : 0;
-        if (i < list.length - 1) await sleep(Math.max(500, Math.ceil(60_000 / t.rpm)));
+        if (i < list.length - 1) await sleep(Math.max(500, Math.ceil(60_000 / t.rpm)) * used);
       }
       results.push(r);
       o.onResult?.(r);
