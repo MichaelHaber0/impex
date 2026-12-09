@@ -118,7 +118,7 @@ test("S-02: with only providers that may train left, nothing is sent and the mes
     assert.equal(e.kind, "NO_PROVIDER");
     assert.match(e.message, /No model that keeps business data private is switched on/);
     assert.match(e.message, /kept off Gemini and Mistral/);
-    assert.match(e.message, /Groq, Cerebras, Ollama and OVHcloud AI Endpoints keep it private/);
+    assert.match(e.message, /Groq, Cerebras, Ollama, OVHcloud AI Endpoints and Cloudflare Workers AI keep it private/);
     assert.match(e.message, /Models page/);
     return true;
   });
@@ -478,7 +478,7 @@ test("S-02: when no private-safe model frees up within the wait, the failure say
     assert.ok(e instanceof ModelError);
     assert.equal(e.kind, "ALL_PROVIDERS_FAILED");
     assert.match(e.message, /kept off Gemini/);
-    assert.match(e.message, /add a free Groq or Cerebras key on the Models page/, "the way out that keeps the data private");
+    assert.match(e.message, /add a free Groq or Cloudflare Workers AI key on the Models page/, "the way out that keeps the data private");
     assert.match(e.message, /switch private routing off/);
     return true;
   });
@@ -494,8 +494,8 @@ test("S-02: with a Groq key already added, the failure does not ask for it again
   }, 0);
   await assert.rejects(router.complete(withMail()), (e: unknown) => {
     assert.ok(e instanceof ModelError);
-    assert.match(e.message, /add a free Cerebras key/);
-    assert.doesNotMatch(e.message, /Groq or Cerebras key/);
+    assert.match(e.message, /add a free Cloudflare Workers AI key/);
+    assert.doesNotMatch(e.message, /Groq or Cloudflare Workers AI key/);
     return true;
   });
 });
@@ -540,7 +540,7 @@ test("S-02: when the local model cannot take the request at any size, the task f
     assert.ok(e instanceof ModelError);
     assert.equal(e.kind, "ALL_PROVIDERS_FAILED");
     assert.match(e.message, /Ollama \(qwen3\.5:4b\) refused this request as too long/);
-    assert.match(e.message, /add a free Groq or Cerebras key on the Models page/);
+    assert.match(e.message, /add a free Groq or Cloudflare Workers AI key on the Models page/);
     return true;
   });
   assert.equal(short.ollama.calls.length, 1);
@@ -589,13 +589,13 @@ test("S-02: a private request refused as a bad request is not waited for and sen
   assert.equal(ovh.calls.length, 1);
 });
 
-test("S-02: with free Groq and Cerebras keys both added, the failure says how to get an answer instead of asking for a key", async () => {
+test("S-02: with free Groq and Cloudflare keys both added (Cerebras needs a card since late 2026, ADR-0160), the failure says how to get an answer instead of asking for a key", async () => {
   // OpenCode review of PR #79: the other branch of the way out.
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-private-keys-"));
   const logger = createLogger({ file: path.join(dir, "log.jsonl"), level: "debug", secrets: [] });
   const busy = { fail: { status: 429, message: "Too Many Requests" } } as const;
-  const cerebrasModel: CatalogEntry = { ...groqModel, provider: "cerebras", id: "gpt-oss-120b" };
-  const fakes = [new FakeProvider("gemini", [{ reply: "should not be asked" }]), new FakeProvider("groq", [busy]), new FakeProvider("cerebras", [busy])];
+  const cerebrasModel: CatalogEntry = { ...groqModel, provider: "cloudflare", id: "@cf/openai/gpt-oss-120b" };
+  const fakes = [new FakeProvider("gemini", [{ reply: "should not be asked" }]), new FakeProvider("groq", [busy]), new FakeProvider("cloudflare", [busy])];
   const router = createRouter({
     candidates: [geminiModel, groqModel, cerebrasModel], usage: createUsageTracker({ file: path.join(dir, "usage.jsonl"), logger }), logger,
     timeoutMs: 1000, dailyBudgetUsd: 0, ledger: createLedger({}), registry: createRegistry(fakes),
@@ -619,7 +619,7 @@ test("S-02: a small local model that hung on this private request is not waited 
   await assert.rejects(router.complete(withMail()), (e: unknown) => {
     assert.ok(e instanceof ModelError);
     assert.equal(e.kind, "ALL_PROVIDERS_FAILED");
-    assert.match(e.message, /add a free Groq or Cerebras key on the Models page/);
+    assert.match(e.message, /add a free Groq or Cloudflare Workers AI key on the Models page/);
     return true;
   });
   assert.deepEqual(slept, [], "no three-minute wait for a model that just hung");
@@ -635,7 +635,7 @@ test("S-02: a local model benched for hanging (kept across a restart) is not wai
   });
   await assert.rejects(router.complete(withMail()), (e: unknown) => {
     assert.ok(e instanceof ModelError);
-    assert.match(e.message, /add a free Groq or Cerebras key on the Models page/);
+    assert.match(e.message, /add a free Groq or Cloudflare Workers AI key on the Models page/);
     assert.doesNotMatch(e.message, /free again/);
     return true;
   });
@@ -687,7 +687,7 @@ test("S-02: a private step bigger than Groq's whole free minute is named in the 
   const ledger = createLedger({ defaults: (k) => (k.startsWith("groq/") ? { charsPerToken: 2.6, limits: { tpm: 800 } } : undefined) });
   const router = createRouter({
     candidates: [geminiModel, groqModel], usage: createUsageTracker({ file: path.join(dir, "usage.jsonl"), logger }), logger,
-    timeoutMs: 1000, dailyBudgetUsd: 0, ledger, registry: createRegistry([new FakeProvider("gemini", []), groq, new FakeProvider("cerebras", [])]),
+    timeoutMs: 1000, dailyBudgetUsd: 0, ledger, registry: createRegistry([new FakeProvider("gemini", []), groq, new FakeProvider("cerebras", []), new FakeProvider("cloudflare", [])]),
     maxRateLimitWaitMs: 180_000, retry: { attempts: 0, delayMs: 0 }, sleep: async () => {},
   });
   const big: ModelRequest = { ...withLongMail(), system: "s".repeat(6_000) };

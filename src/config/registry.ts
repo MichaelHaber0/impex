@@ -59,7 +59,7 @@ export interface Setting {
 }
 
 /** The providers IMPEX tries, in this order unless IMPEX_MODEL_ORDER puts some first. */
-export const DEFAULT_MODEL_ORDER: readonly string[] = ["gemini", "cerebras", "custom", "groq", "mistral", "openrouter", "nvidia", "ollama", "kilo", "ovh", "llm7", "pollinations"];
+export const DEFAULT_MODEL_ORDER: readonly string[] = ["gemini", "cerebras", "custom", "groq", "cloudflare", "mistral", "openrouter", "zai", "nvidia", "ollama", "kilo", "ovh", "llm7", "pollinations"];
 
 const ON_OFF = "on | off";
 
@@ -101,6 +101,8 @@ export const SETTINGS: readonly Setting[] = Object.freeze([
   ...providerSettings,
   { name: "POLLINATIONS_API_KEY", section: "models", where: "any", type: "text", values: "an API key", secret: true, about: "Optional Pollinations key for generate_image (it can then use the Z-Image Turbo model); without it the open tier is used." },
   { name: "OPENAI_API_KEY", section: "models", where: "any", type: "text", values: "an API key", secret: true, about: "OpenAI key for the ask_chatgpt tool, which OpenAI bills per call, so it stays off unless IMPEX_PAID_SERVICES names openai (E-85)." },
+  { name: "CLOUDFLARE_ACCOUNT_ID", section: "models", where: "any", type: "text", values: "a 32-character account ID", about: "The Cloudflare account Workers AI runs in, shown on its Workers AI page and not a secret; with CLOUDFLARE_API_TOKEN it switches Cloudflare Workers AI on (ADR-0160)." },
+  { name: "IMPEX_BROKER_CLOUDFLARE_ACCOUNT_ID", section: "broker", where: "broker", type: "text", values: "a 32-character account ID", about: "The broker's own Cloudflare account for public AI, with IMPEX_BROKER_CLOUDFLARE_API_TOKEN (ADR-0160)." },
   { name: "IMPEX_KEYLESS", section: "models", where: "any", type: "switch", values: ON_OFF, default: "on", about: "The open endpoints that need no key (Kilo, OVHcloud, LLM7, Pollinations), tried last; off removes them." },
   { name: "IMPEX_DISCOVER", section: "models", where: "any", type: "switch", values: ON_OFF, default: "on", about: "Ask each provider for its model list at start-up and every six hours." },
   { name: "IMPEX_MODEL_SCOUT", section: "models", where: "any", type: "switch", values: ON_OFF, default: "off", about: "on: test every free model once a day and use only the ones that pass (meant for the server, ADR-0089)." },

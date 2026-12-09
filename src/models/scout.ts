@@ -379,7 +379,7 @@ export function scoutChoice(state: ScoutState | undefined, provider: string, tri
   return undefined;
 }
 
-const NAMES: Record<string, string> = { groq: "Groq", gemini: "Gemini", cerebras: "Cerebras", mistral: "Mistral", openrouter: "OpenRouter", nvidia: "NVIDIA", ovh: "OVHcloud", llm7: "LLM7", pollinations: "Pollinations", kilo: "Kilo" };
+const NAMES: Record<string, string> = { groq: "Groq", gemini: "Gemini", cerebras: "Cerebras", mistral: "Mistral", openrouter: "OpenRouter", nvidia: "NVIDIA", ovh: "OVHcloud", llm7: "LLM7", pollinations: "Pollinations", kilo: "Kilo", cloudflare: "Cloudflare", zai: "Z.ai" };
 
 /** One short paragraph for Michael: how many models are usable, and what changed. */
 export function summarize(report: ScoutReport): string {
@@ -404,4 +404,6 @@ export const BUDGETS: Readonly<Record<string, { daily: number; sweep: number; ga
   llm7: { daily: 8, sweep: 12, gapMs: 2_000 },
   pollinations: { daily: 2, sweep: 4, gapMs: 46_000 },
   kilo: { daily: 20, sweep: 40, gapMs: 1_500 },
+  cloudflare: { daily: 10, sweep: 20, gapMs: 3_000 },
+  zai: { daily: 4, sweep: 6, gapMs: 6_000 },
 };

@@ -52,9 +52,16 @@ test("E-251 regression: Gemini's agent products (deep-research, antigravity) nev
 test("E-253: Gemini's rotation takes every free model of its list (each has its own allowance) and none without a free quota", async () => {
   const { freeProvider, pickModels } = await import("../../src/models/free-providers.ts");
   // Gemini's list as the PC read it on 2026-12-09 (chat models only).
-  const listed = "gemini-3.8-flash gemini-3-flash-preview gemini-flash-latest gemini-3.5-flash-lite gemini-3.7-flash gemini-pro-latest gemini-2.5-pro gemini-3.1-pro-preview gemini-3.1-pro-preview-customtools gemini-flash-lite-latest gemini-2.5-flash gemini-2.5-flash-lite gemini-3.1-flash-lite-preview gemini-3.1-flash-lite gemini-3.5-flash gemini-3.5-transcribe gemini-3.6-flash gemini-4-argon gemini-4-carbon gemini-4-hydrogen gemini-4-neon".split(" ");
+  const listed = "gemini-3.8-flash gemini-3-flash-preview gemini-flash-latest gemini-3.5-flash-lite gemini-3.7-flash gemini-pro-latest gemini-2.5-pro gemini-3.1-pro-preview gemini-3.1-pro-preview-customtools gemini-flash-lite-latest gemini-2.5-flash gemini-2.5-flash-lite gemini-3.1-flash-lite-preview gemini-3.1-flash-lite gemini-3.5-flash gemini-3.5-transcribe gemini-3.6-flash gemini-4-argon gemini-4-carbon gemini-4-hydrogen gemini-4-neon gemini-omni-flash-preview gemini-omni-1.2-flash gemma-4-31b-it gemma-4-26b-a4b-it gemma-3-27b-it".split(" ");
   const picked = pickModels(freeProvider("gemini")!, listed.map((id) => `models/${id}`));
-  assert.deepEqual(picked.filter((id) => /pro|argon|carbon|neon|transcribe|customtools/.test(id)), []);
+  // Refused on the free tier or retired (404) in the scout's live test on the PC, 2026-12-09.
+  assert.deepEqual(picked.filter((id) => /pro|argon|carbon|neon|omni|transcribe|customtools|2\.5|gemma-3/.test(id)), []);
   assert.ok(picked.includes("gemini-4-hydrogen"));
-  assert.equal(picked.length, 13); // the 12 Flash and Flash-Lite models and Gemini 4 Hydrogen
+  assert.ok(picked.includes("gemma-4-31b-it"), "Gemma 4 passed the scout's tool-call test on Gemini");
+  assert.equal(picked.length, 13); // 10 current Flash and Flash-Lite models, Gemini 4 Hydrogen, Gemma 4 (2)
+});
+
+test("E-257 regression: Gemini's model before its list is read is one that still answers (gemini-2.5-flash answers 404)", async () => {
+  const { freeProvider } = await import("../../src/models/free-providers.ts");
+  assert.doesNotMatch(freeProvider("gemini")!.fallbackModel, /2\.5/);
 });

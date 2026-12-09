@@ -7,7 +7,9 @@ import type { RateInfo } from "./limits.ts";
 export type ProviderId =
   | "anthropic" | "groq" | "custom" | "gemini" | "cerebras" | "mistral" | "openrouter" | "nvidia" | "ollama"
   // Open endpoints that need no key (ADR-0028): the last resort when every keyed model is resting.
-  | "ovh" | "llm7" | "pollinations" | "kilo";
+  | "ovh" | "llm7" | "pollinations" | "kilo"
+  // Keyed free tiers added 2026-12-09 (ADR-0160).
+  | "cloudflare" | "zai";
 
 /** A picture the model can look at (a screenshot, something Michael attached). `data` is base64. */
 export interface ImagePart {

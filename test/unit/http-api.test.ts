@@ -395,7 +395,7 @@ test("models: the window sees the rotation and can add a free provider's key, wh
   }) as typeof fetch;
   const { get, post, dataDir } = await server({}, t, {}, { fetch: fetchFn });
   const before = (await get("/v1/models")).data;
-  assert.deepEqual(before.models.map((m: { model: string; state: string }) => [m.model, m.state]), [["gemini-2.5-flash", "ready"], ["openai/gpt-oss-120b", "ready"], ["qwen/qwen3.8-27b", "ready"], ["openai/gpt-oss-20b", "ready"]]);
+  assert.deepEqual(before.models.map((m: { model: string; state: string }) => [m.model, m.state]), [["gemini-flash-latest", "ready"], ["openai/gpt-oss-120b", "ready"], ["qwen/qwen3.8-27b", "ready"], ["openai/gpt-oss-20b", "ready"]]);
   assert.equal(before.maxWaitMin, 3); // E-44: the default wait when every model rests
   assert.equal(before.providers.find((p: { id: string }) => p.id === "cerebras").on, false);
   assert.equal(before.providers.find((p: { id: string }) => p.id === "ovh").keyless, true);
