@@ -389,3 +389,11 @@ Format:
   parity guard), ADR-0145 addendum. Verified: parity test and `npm run check` (see PR). Mocked only.
 - Not verified: any of it from a real phone. Owner test: "show my settings", "switch on the evening recap", "what is
   waiting for me" then /approve 1.
+
+## 2026-12-09 (night): public turns that fail (Claude Code, branch claude/project-thread-1nx1d7)
+- Found live by the deploy thread: when the broker answered pool-limit, one public turn retried Gemini about 9 times instead of
+  moving to Groq, and failed turns used up the user's own daily allowance (a fresh account hit user-limit after 3 failed turns).
+- Changed: `src/public/conversation.ts` (a provider that failed this turn is excluded for the rest of it; a broker pool-limit
+  marks the provider used up until 00:00 UTC), `src/public/model-gate.ts` (`exclude`, `exhausted()`, and a provider-side
+  failure refunds the user's request and token allowance while the provider pool stays charged), `test/unit/public-turn-failures.test.ts`
+  (3 of 4 fail on the old code). The pool is not raised; $0 unchanged. Mocked only.
