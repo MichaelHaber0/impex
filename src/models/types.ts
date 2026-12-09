@@ -9,7 +9,9 @@ export type ProviderId =
   // Open endpoints that need no key (ADR-0028): the last resort when every keyed model is resting.
   | "ovh" | "llm7" | "pollinations" | "kilo"
   // Keyed free tiers added 2026-12-09 (ADR-0160).
-  | "cloudflare" | "zai";
+  | "cloudflare" | "zai"
+  // Added 2026-12-09 (ADR-0175): OpenCode Zen (keyless, its -free models), MegaNova and Requesty (free-quota keys), AI Horde (anonymous, text only).
+  | "zen" | "meganova" | "requesty" | "horde";
 
 /** A picture the model can look at (a screenshot, something Michael attached). `data` is base64. */
 export interface ImagePart {
