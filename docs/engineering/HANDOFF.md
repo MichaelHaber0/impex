@@ -25,6 +25,15 @@ Format:
   repeated mistake 2/10 vs 10/10, retrieval 11/12 vs 9/12 at ~1,470 vs ~2,000 chars, continuity 4/4 vs 0/4. All mocked.
 - Not verified: real free models following the style block (E-212); paraphrase coverage of the reader (E-211).
 - Open: independent review; owner Merge; deploy; then a live check. (Older entries not trimmed here, to avoid conflicts.)
+## 2026-12-09: ADR-0125 planning and execution engine: requirements, enforced plan transitions, one completion controller (Claude Code, branch claude/project-thread-o8mxap, PR #98)
+- Changed: new `src/brain/requirements.ts`, `src/brain/completion.ts`; `plan.ts` (`after`, `superseded`/`replacedBy`, guards,
+  version/changes, readySteps/criticalPath/planLevel), `agent.ts` (decideCompletion, replan window, bounded parallel reads,
+  plan journal), `evidence.ts` (`replaced`), `orchestrator.ts` (`restorePlan` seeds the objective), `open-tasks.ts` (plan line).
+- Verified: `npm run check` green (Node 24, Linux); new `eval:planning` 15/15 (main 6969f43: 12/15, 2 false completions,
+  4 omitted steps; 66 vs 67 model calls); `planning-engine.test.ts` 22 cases. Fresh-Claude review: 4 findings, all fixed with
+  its repros as tests. All model calls scripted (mocked).
+- Not verified / assumed: no live free-model run; bullet extraction is a heuristic; plan spec +315 chars per call.
+- Open: E-194 (a read can back an action step); Codex/OpenCode review; live rerun after the owner merges and deploys.
 
 ## 2026-12-08: E-122/E-123/E-124: checks must exercise what was built; false "tests pass"; cut-off replies (Claude Code, branch claude/project-thread-798bqf, PR #92)
 - Changed: `src/brain/evidence.ts` (`hollowCheck`, `deepGate`, claim vs record), `src/brain/code-modes.ts` (workspace writes are
@@ -275,18 +284,3 @@ Format:
   each with a test. What it found that stays open is E-91.
 - Not verified: live models; only `email_send` recipients are bound (other sending tools are refused for an addressed request).
 - Open: Codex review on the PR; merge after #65; E-91.
-
-
-## 2026-12-04: S-03 count the questions, `npm run eval:questions` (Claude Code, branch claude/project-thread-ea54qc, PR #65)
-- Changed: `evals/questions.ts` (new), `docs/evals/questions-2026-12-04.md` (baseline), `package.json` (script, joins `check`), one line each in
-  `AGENTS.md`/`CLAUDE.md` (six evaluations), ISSUES E-80..E-82, a TASKS row. No `src/` change.
-- Verified: `npm run check` on Node 24.23 with main e780799 merged in: 1794 tests, 1786 pass, 0 fail, 8 skipped; reliability 39/39,
-  playbooks 10/10, questions 79/79.
-  Own-words work: 0 questions and 0 blocks on `auto` and `full` (22 requests). Ten mutations in a throwaway copy (governor, initiative,
-  money `mustAsk`, hand-back nudge, standing rules, a naive E-81 fix) each turn the eval red: table in the baseline doc.
-- Found: E-80 (weak-model permission questions reach Michael, 6/6), E-81 (`full` refuses "email Bob that...", "tell her...", "add the
-  sender to my contacts" after reading mail, 3/3; a word-list fix lets an injected send out), E-82 (Info: `auto` asks once on 8 of 30).
-- Not verified: how often real free models have the habits (scripted here; S-01 measures live); browser, screen and PC tools.
-- Open: fix E-80 and E-81 (lower `HABITS_MAX`/`GAPS_MAX` to 0 in the same PR, Codex audit for E-81); owner decides E-82.
-
-

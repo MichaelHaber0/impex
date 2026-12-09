@@ -239,7 +239,7 @@ details.trace summary:hover { color: var(--text); }
 .plan-step.done { color: var(--dim); }
 .plan-step.in_progress .box { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .plan-step.failed .box { background: var(--bad); border-color: var(--bad); color: #fff; }
-.plan-step.skipped { opacity: .55; }
+.plan-step.skipped, .plan-step.superseded { opacity: .55; }
 .plan-step .note { color: var(--faint); font-size: 12.5px; }
 
 /* ---------- cards: approvals, proposals ---------- */
