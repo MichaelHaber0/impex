@@ -17,6 +17,15 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-09: E-98 and E-102, unasked drafts and guessed or asked-for facts (Claude Code, branch claude/project-thread-wfprlw, PR #94)
+- Changed: `src/memory/skill-library.ts` (email-triage drafts only when asked to answer; `FORMER_SEED_STEPS`), `src/memory/skills.ts`
+  (`seedSkills` updates an installed skill still word for word an old seed text; an edited one is kept), `src/playbooks/library.ts`
+  (customer-inbox: a missing fact is neither guessed nor asked mid-task; the draft says it will confirm; listed for Michael at the end).
+- Verified: `npm run check` green (1,973 pass before the E-102 test; reliability 45/45, playbooks 10/10, questions 81/81); new unit tests.
+- Not verified: live. `eval:playbooks:live -- customer-inbox` from the cloud container: every keyless OVH model rests until 2027-01-01
+  (monthly allowance for this address) and private routing keeps the inbox off the others, so the run cannot answer. Rerun on the PC.
+- Open: both are prompt changes; the acceptance is two live passes each.
+
 ## 2026-12-09: E-96, a refused input put right another way is done (Claude Code, branch claude/project-thread-wfprlw, PR #94)
 - Changed: `src/tools/outcome.ts` (`InputRejected`), `src/tools/registry.ts` (`rejected` on schema failures and `InputRejected`),
   `src/brain/agent.ts` (`StepRecord.rejected`, never for a refusal), `src/brain/evidence.ts` (settled by a later same-kind success
