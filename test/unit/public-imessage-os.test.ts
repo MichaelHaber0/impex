@@ -13,7 +13,8 @@ const projectId = "pho_prj_public", line = "+12025550199";
 
 function setup(t: import("node:test").TestContext, turn: (account: string, text: string, signal: AbortSignal) => Promise<{ reply: string }>,
   accept: (phone: string, text?: string, linePhone?: string) => string | undefined = (phone, _text, linePhone) => linePhone !== line ? undefined : phone === "+12025550111" ? "acct_alice" : phone === "+12025550122" ? "acct_bob" : undefined,
-  extra: { acceptsAttachments?: boolean; files?: Record<string, { name: string; type: string; bytes: Buffer }> } = {}) {
+  extra: { acceptsAttachments?: boolean; files?: Record<string, { name: string; type: string; bytes: Buffer }>;
+    intercept?: (account: string, text: string, signal: AbortSignal) => Promise<{ handled: boolean; reply?: string }> } = {}) {
   const key = randomBytes(32);
   const dir = mkdtempSync(path.join(os.tmpdir(), "pub-imsg-"));
   const sent: { spaceId: string; content: { type: string; text?: string }; parentMessageId?: string }[] = [];
@@ -44,6 +45,7 @@ function setup(t: import("node:test").TestContext, turn: (account: string, text:
       return turn(account, text, signal);
     },
     ...(extra.acceptsAttachments ? { acceptsAttachments: true } : {}),
+    ...(extra.intercept ? { intercept: extra.intercept } : {}),
     request: request as typeof fetch,
   });
   t.after(() => pub.close());
@@ -203,4 +205,27 @@ test("deliver sends a reminder only to that account's own chat; an account with 
   assert.equal(last.spaceId, "pho_spc_122");
   assert.equal(last.content.text, "Reminder: call the supplier");
   assert.equal(sent.length, 3);
+});
+
+test("an interceptor (device relay) answers instead of the assistant, and can take a plain stop first", async (t) => {
+  const seen: string[] = [];
+  const { ingest, turns, settle, sent } = setup(t, async () => ({ reply: "assistant" }), undefined, {
+    intercept: async (account, text) => { seen.push(`${account}:${text}`); return text.startsWith("pc ") || text === "stop" ? { handled: true, reply: text === "stop" ? "Your PC is disconnected." : "Done on your PC." } : { handled: false }; },
+  });
+  ingest("+12025550111", { type: "text", text: "pc open the report" });
+  await settle();
+  ingest("+12025550111", { type: "text", text: "what time is it in Tokyo?" });
+  await settle();
+  ingest("+12025550111", { type: "text", text: "stop" });
+  await settle();
+  assert.deepEqual(seen, ["acct_alice:pc open the report", "acct_alice:what time is it in Tokyo?", "acct_alice:stop"]);
+  assert.equal(turns.length, 1);
+  assert.deepEqual(sent.map((x) => x.content.text), ["Done on your PC.", "assistant", "Your PC is disconnected."]);
+});
+
+test("a stop the interceptor does not handle is the line's own stop; an interceptor that throws still lets stop work", async (t) => {
+  const { ingest, settle, sent } = setup(t, async () => ({ reply: "x" }), undefined, { intercept: async (_a, text) => { if (text === "stop") throw new Error("relay down"); return { handled: false }; } });
+  ingest("+12025550111", { type: "text", text: "stop" });
+  await settle();
+  assert.deepEqual(sent.map((x) => x.content.text), ["Nothing is running."]);
 });

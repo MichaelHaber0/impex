@@ -53,14 +53,88 @@ function isCheck(s: StepRecord): boolean {
 const inputOf = (s: StepRecord) => (typeof s.input === "object" && s.input !== null ? (s.input as Record<string, unknown>) : {});
 const shellCommand = (s: StepRecord) => String(inputOf(s).command ?? "");
 
-/** A test command as a command of its own ("cd a && npm test"), not a word in another one ("grep -rn tsc package.json"). */
+// What runs a command unchanged in front of it: environment settings ("CI=1 npm test", "env NODE_OPTIONS=x npx tsc"),
+// "timeout 300", "time", "exec", "nice", "nohup", "sudo", "command", and an opening bracket ("(npm test)", "{ npm test; }").
+// None of them makes it another command (OpenCode reviews of PRs 80 and 92). Each part matches one way only: an option
+// of timeout starts with a letter after its dashes, so "--ab --ab ..." cannot be split many ways (review of PR 93).
+const WRAPPER = /^(?:[({]\s*|(?:time(?:\s+-p)?|exec|nohup|command|nice(?:\s+-n\s*-?\d+)?|sudo(?:\s+-[A-Za-z]+)*|env(?:\s+-[A-Za-z]+)*|timeout(?:\s+--?[A-Za-z][A-Za-z-]*(?:=\S+)?)*\s+\d+(?:\.\d+)?[smhd]?)\s+|[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S*)\s+)/;
+// Where a command line splits into commands: "&&", "||", pipes, ";", new lines and a lone "&" (background), not "2>&1" or "&>".
+const SEPARATOR = /(&&|\|\||\|&|\||;|\n|(?<![<>&])&(?![>&]))/;
+
+interface Part { words: string; then: string; /** Unclosed "(" around it: inside a subshell, "exit" ends only that. */ depth: number }
+
+/** The line with quoted text blanked out, same length: a separator or a test word inside quotes is an argument
+ *  (`git commit -m "fix; npm test green"`, `npm test -- --grep "a;b"`), not a command (review of PR 93). */
+const hideQuoted = (line: string) => line.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, (q) => q[0] + "_".repeat(q.length - 2) + q[q.length - 1]);
+
+/** Each command of a command line, without what runs it unchanged, and the separator after it ("" after the last). */
+function commandsOf(line: string): Part[] {
+  // A backslash at the end of a line continues the command on the next one.
+  const bits = hideQuoted(line.replace(/\\\r?\n/g, " ")).split(SEPARATOR);
+  const out: Part[] = [];
+  let depth = 0;
+  for (let k = 0; k < bits.length; k += 2) {
+    const raw = bits[k]!;
+    let words = raw.trim();
+    for (let before = ""; before !== words; ) { before = words; words = words.replace(WRAPPER, "").trimStart(); }
+    out.push({ words, then: bits[k + 1] ?? "", depth: depth + (/^\s*\(/.test(raw) ? 1 : 0) });
+    depth = Math.max(0, depth + (raw.match(/\(/g)?.length ?? 0) - (raw.match(/\)/g)?.length ?? 0));
+  }
+  return out;
+}
+
+/** What a "set" command turns on or off: "set -e", "set -euo pipefail", "set +o pipefail", "set -o errexit". */
+function setOptions(words: string, on: Set<string>): void {
+  const t = words.split(/\s+/);
+  if (t[0] !== "set") return;
+  for (let i = 1; i < t.length; i++) {
+    const m = /^([-+])([A-Za-z]+)$/.exec(t[i]!);
+    if (!m) continue;
+    const change = (name: string) => (m[1] === "-" ? on.add(name) : on.delete(name));
+    for (const flag of m[2]!) {
+      if (flag === "e") change("errexit");
+      if (flag === "o" && t[i + 1]) change(t[++i]!);
+    }
+  }
+}
+
+/**
+ * Whether a failure of the command at `k` makes the whole line fail: "&&" after it, "|| exit 1", nothing after ";", a
+ * pipe under pipefail, ";" under "set -e" (the shell stops there), or "; exit $?" / "; exit $LASTEXITCODE".
+ * "npm test; echo done", "npm test || true" and "npm test | tail" exit 0 whatever the tests did, so their exit code
+ * proves nothing (OpenCode review of PR 80).
+ */
+function failureShows(cmds: readonly Part[], k: number, on: ReadonlySet<string>): boolean {
+  let hopped = false; // passed an "&&": "set -e" no longer stops at the failure
+  for (let j = k; ; ) {
+    let then = cmds[j]!.then;
+    // Nothing but a closing bracket after ";" or a new line: the group or the line ends there ("npm test;", "{ npm test; } && x").
+    while ((then === ";" || then === "\n") && j + 1 < cmds.length && /^[)}\s]*$/.test(cmds[j + 1]!.words)) then = cmds[++j]!.then;
+    if (then === "") return true;
+    const next = cmds[j + 1]!;
+    if (then === "&&") { hopped = true; j++; continue; }
+    if ((then === "|" || then === "|&") && on.has("pipefail")) { j++; continue; }
+    if (then === ";" || then === "\n") return (on.has("errexit") && !hopped) || /^exit\s+(?:\$\?|"?\$LASTEXITCODE"?)$/.test(next.words);
+    return then === "||" && next.depth === 0 && /^exit\s+[1-9]\d*$/.test(next.words);
+  }
+}
+
+/**
+ * A test command as a command of its own ("cd a && npm test"), not a word in another one ("grep -rn tsc package.json"),
+ * and placed so that its failure is the line's failure: otherwise the line's exit code says nothing about the tests.
+ * Only "set" options given before it, outside a subshell, count (not "echo pipefail" or "set +o pipefail").
+ */
 function isTestCommand(command: string): boolean {
-  return command.split(/&&|\|\||[;|\n]/).some((part) => {
-    // Leading environment settings ("CI=1 npm test", "env NODE_OPTIONS=x npx tsc") do not make it another command (OpenCode review of PR 92).
-    const words = part.trim().replace(/^(?:env\s+)?(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S*)\s+)+/, "");
-    const at = TEST_COMMAND.exec(words);
-    return at !== null && at.index === 0;
-  });
+  const cmds = commandsOf(command);
+  const on = new Set<string>();
+  let found = false;
+  for (let k = 0; k < cmds.length; k++) {
+    if (cmds[k]!.depth === 0) setOptions(cmds[k]!.words, on);
+    if (TEST_COMMAND.exec(cmds[k]!.words)?.index !== 0) continue;
+    if (!failureShows(cmds, k, on)) return false;
+    found = true;
+  }
+  return found;
 }
 
 /** A folder as one key: resolved, and case-folded on Windows. */
@@ -87,7 +161,7 @@ function checkRun(s: StepRecord): CheckRun | undefined {
   if (s.tool === "run_checks") {
     const kind = String(i.kind ?? "test");
     if (kind === "lint" || kind === "audit" || !/^(PASSED|FAILED)/.test(s.output)) return undefined;
-    const filter = typeof i.filter === "string" ? i.filter.trim() : "";
+    const filter = kind === "test" && typeof i.filter === "string" ? i.filter.trim() : ""; // only tests take a filter
     return { base: `run_checks:${folderKey(i.path)}:${kind}`, filter, label: `run_checks ${kind}${filter ? ` (only "${filter}")` : ""}`, passed: isCheck(s) };
   }
   if (s.tool === "self_check") {
@@ -96,8 +170,9 @@ function checkRun(s: StepRecord): CheckRun | undefined {
     return { base: "self_check", filter, label: `self_check${filter ? ` (only "${filter}")` : ""}`, passed: isCheck(s) };
   }
   if (s.tool === "shell") {
+    // Judged on the command as written (isCheck does the same): its new lines separate commands. Spaces are folded only for the key.
+    if (!isTestCommand(shellCommand(s)) || !/^exit code /.test(s.output)) return undefined;
     const command = shellCommand(s).trim().replace(/\s+/g, " ");
-    if (!isTestCommand(command) || !/^exit code /.test(s.output)) return undefined;
     return { base: `shell:${folderKey(i.cwd)}:${command}`, filter: "", label: `\`${command.slice(0, 80)}\``, passed: isCheck(s) };
   }
   if (s.tool === "workspace_run") {
@@ -110,12 +185,16 @@ function checkRun(s: StepRecord): CheckRun | undefined {
 
 export interface GateResult { ok: boolean; why?: string }
 
+/** The start of the gate's reason when only runs limited to some tests passed after the last change. */
+export const NARROWED = "only some of the tests ran after your last change";
+
 /**
  * The finish check for changed code (every task's evidence, and deep code's gate): every check run after the last
  * change must have passed on its newest run. A re-run of the same check replaces an earlier one (a flaky test that
  * passes the second time); a different check does not (passing tests do not cancel a failing typecheck or self_check).
  * A run limited to some tests ("filter", self_check "tests") is its own check: it never clears a failed full run,
- * while a full run replaces the limited ones before it. A task that changed no code (a question, a review) passes.
+ * while a full run replaces the limited ones before it, and limited runs alone are not proof: a whole check must pass.
+ * A task that changed no code (a question, a review) passes.
  */
 export function deepCodeGate(steps: readonly StepRecord[], hollow?: (index: number) => string | undefined): GateResult {
   let lastChange = -1;
@@ -134,10 +213,14 @@ export function deepCodeGate(steps: readonly StepRecord[], hollow?: (index: numb
   if (newest.size === 0) return { ok: false, why: "nothing has run the tests or typecheck since your last change to the code" };
   const failed = [...newest.values()].filter((r) => !r.passed).map((r) => r.label);
   if (failed.length) return { ok: false, why: `the last tests or typecheck after your last change failed: ${failed.join(", ")} (run it again once it is fixed)` };
-  // E-122: passing checks that only ran a copy of the logic or grepped the file's text prove nothing; one real one is enough.
+  // Proof is one passing run of a whole check that exercised what was built. E-122: a check that only ran a copy of the
+  // logic or grepped the file's text proves nothing. A run limited to some tests proves nothing about the rest, and a
+  // filter that matches nothing passes with 0 tests (OpenCode review of PR 80).
   const passed = [...newest.values()];
-  if (passed.every((r) => r.hollow !== undefined)) return { ok: false, why: passed[0]!.hollow! };
-  return { ok: true };
+  if (passed.some((r) => !r.filter && r.hollow === undefined)) return { ok: true };
+  const narrowed = passed.filter((r) => r.filter).map((r) => r.label);
+  if (narrowed.length) return { ok: false, why: `${NARROWED} (${narrowed.join(", ")}): run the whole check once (self_check or run_checks without a filter)` };
+  return { ok: false, why: passed[0]!.hollow! };
 }
 
 export const DEEP_GATE_NUDGE = (why: string) =>

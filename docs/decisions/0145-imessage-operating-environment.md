@@ -1,6 +1,6 @@
 # ADR-0145: iMessage as an operating environment (foundation)
 
-2026-12-09. Status proposed. Builds on ADR-0111 (Photon Beta owner messaging, PR 85). Everything here is tested with
+2026-12-09. Status proposed. Builds on ADR-0146 (Photon Beta owner messaging, PR 85; numbered 0111 there). Everything here is tested with
 mocks only (stub `submit`, fake timers, SQLite files); no live iMessage claim is made until the owner's phone test.
 
 ## Decision
@@ -37,7 +37,7 @@ iMessage-only agent. Around it, five small modules in `src/photon/`:
 Groups need a dedicated line ($250/month, Business plan): refused. Tapbacks, edits, effects and polls are Photon Stable
 only. Inline replies, read-receipt and delivery webhooks, conversation history are supported by Beta and listed as
 `supported` for later. A shared line cannot send first, so proactive messages reach only a person who has texted the
-line. Multi-user needs one Photon assignment per person (25 on the free plan) and a tenant router (ADR-0111): not
+line. Multi-user needs one Photon assignment per person (25 on the free plan) and a tenant router (ADR-0146): not
 started. Voice replies use the existing voice engine and send M4A/CAF as voice content.
 
 ## Addendum 2026-12-09: read receipts, native replies, voice replies

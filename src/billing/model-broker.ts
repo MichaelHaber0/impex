@@ -6,7 +6,7 @@
 // problem is stopped for the rest of the day. Nothing in a request can choose a URL, a key or a price.
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { FREE_PROVIDERS, GROQ_BASE_URL } from "../models/free-providers.ts";
+import { FREE_PROVIDERS, GROQ_BASE_URL, resolveBaseUrl } from "../models/free-providers.ts";
 import { ProviderFailure } from "../models/errors.ts";
 import { OpenAiCompatProvider } from "../models/providers/openai-compat.ts";
 import type { AdapterRequest, AdapterResult, ChatMessage, ProviderAdapter, ProviderId } from "../models/types.ts";
@@ -126,7 +126,9 @@ export function modelTransports(env: Record<string, string | undefined>, fetchFn
   const out = new Map<string, Pick<ProviderAdapter, "complete">>();
   const add = (id: string, baseUrl: string, keyEnv: string) => {
     const apiKey = env[`IMPEX_BROKER_${keyEnv}`]?.trim();
-    if (apiKey) out.set(id, new OpenAiCompatProvider({ baseUrl, apiKey, id: id as ProviderId, maxHistoryChars: 120_000, ...(fetchFn ? { fetch: fetchFn } : {}) }));
+    // Cloudflare's address names the account: the broker's own one (ADR-0160). Without it the key is not used.
+    const url = apiKey ? resolveBaseUrl(baseUrl, env.IMPEX_BROKER_CLOUDFLARE_ACCOUNT_ID) : undefined;
+    if (apiKey && url) out.set(id, new OpenAiCompatProvider({ baseUrl: url, apiKey, id: id as ProviderId, maxHistoryChars: 120_000, ...(fetchFn ? { fetch: fetchFn } : {}) }));
   };
   add("groq", GROQ_BASE_URL, "GROQ_API_KEY");
   for (const p of FREE_PROVIDERS) if (p.keyEnv && !p.keyless && p.id !== "ollama") add(p.id, p.baseUrl, p.keyEnv);
