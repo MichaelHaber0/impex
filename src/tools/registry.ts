@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { ImagePart, ToolCall, ToolSpec } from "../models/types.ts";
-import { classifyError, countsAgainstService, createBreaker, guidance, outcomeUnknown, retryable, serviceOf, type Breaker, type ErrorClass } from "./outcome.ts";
+import { NotAttempted, classifyError, countsAgainstService, createBreaker, guidance, outcomeUnknown, retryable, serviceOf, type Breaker, type ErrorClass } from "./outcome.ts";
 import { paidRefusal, type PaidService } from "../config/paid.ts";
 
 /** READ.md §7: read-only, reversible, consequential (sends, deletes, payments). */
@@ -469,7 +469,7 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
           return { text: noted(truncate(out.text)), isError: out.failed === true, ...(out.urls ? { urls: out.urls } : {}), ...(out.source ? { source: out.source } : {}), ...(out.artifact ? { artifact: out.artifact } : {}), ...(out.images?.length ? { images: out.images } : {}) };
         } catch (e) {
           const message = e instanceof Error ? e.message : String(e);
-          const errorClass = e instanceof ToolTimeout ? "ambiguous" : classifyError(message);
+          const errorClass = e instanceof ToolTimeout ? "ambiguous" : e instanceof NotAttempted ? "invalid" : classifyError(message);
           if (ctx.signal.aborted) {
             breaker.abandoned(service);
             return { text: `Tool ${tool.name} failed: ${message}`, isError: true, errorClass, ...(risk !== "read_only" ? { unknown: true } : {}) };

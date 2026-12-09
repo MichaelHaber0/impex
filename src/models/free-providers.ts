@@ -92,7 +92,9 @@ export function keepsDataPrivate(provider: string, model = ""): boolean {
 export const NOT_CHAT = /embed|bge-|whisper|tts|speech|audio|image|imagen|veo|video|guard|moderation|rerank|ocr|vision-preview|learnlm|aqa|live|native-audio|robotics|computer-use|lyria|music|nano-banana|genie|pii|gliner|safety|nvclip|clip\b|calibration|reward|starcoder|santacoder|translate|riva|cosmos|parse|summar|retriev|embedqa|-base$|fim\b/i;
 
 /** Gemini list entries that are agent products, not chat models (E-251: start-up discovery put deep-research-max in the rotation; only the scout knew to leave it out). */
-export const GEMINI_NOT_CHAT = /deep-research|antigravity|decision|gemma-3n/i;
+export const GEMINI_NOT_CHAT = /deep-research|antigravity|decision|gemma-3n|transcribe|customtools/i;
+/** Gemini models with no free quota (Google's pricing page, read 2026-12-09 via a directory that re-tests nightly): Pro, and Gemini 4 Argon, Carbon and Neon. */
+export const GEMINI_PAID = /(?:^|-)pro(?:$|-)|gemini-4-(?:argon|carbon|neon)/i;
 
 /** Gateways that resell other hosts' free endpoints (ADR-0089): the model's own host decides its terms. */
 export const AGGREGATORS: ReadonlySet<string> = new Set(["openrouter", "kilo"]);
@@ -147,9 +149,11 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
     baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
     keyUrl: "aistudio.google.com/apikey", free: "free with a Google account: the Flash models, 1M-token context, sees pictures. The best free brain for IMPEX",
     fallbackModel: "gemini-2.5-flash",
-    prefer: [/^gemini-[\d.]+-flash$/, /^gemini-[\d.]+-flash-preview/, /^gemini-flash-latest$/, /^gemini-[\d.]+-flash-lite$/, /^gemini-.*flash/],
-    avoid: new RegExp(`${NOT_CHAT.source}|${GEMINI_NOT_CHAT.source}|gemma|nano|exp-`, "i"),
-    count: 6, vision: true, requestChars: 400_000, maxOutputTokens: 16_384,
+    prefer: [/^gemini-[\d.]+-flash$/, /^gemini-[\d.]+-flash-preview/, /^gemini-flash-latest$/, /^gemini-4-hydrogen$/, /^gemini-[\d.]+-flash-lite$/, /^gemini-.*flash/],
+    // Only the free tier: Pro and the paid Gemini 4 models (Argon, Carbon, Neon) answer a free key with a zero quota
+    // and only cost a refused call each (E-253). Each free model has its own allowance, so all of them join (count).
+    avoid: new RegExp(`${NOT_CHAT.source}|${GEMINI_NOT_CHAT.source}|${GEMINI_PAID.source}|gemma|nano|exp-`, "i"),
+    count: 16, vision: true, requestChars: 400_000, maxOutputTokens: 16_384,
   },
   {
     id: "cerebras", name: "Cerebras", keyEnv: "CEREBRAS_API_KEY",

@@ -48,3 +48,13 @@ test("E-251 regression: Gemini's agent products (deep-research, antigravity) nev
   const ids = ["models/gemini-3.8-flash", "models/gemini-3.5-flash-lite", "models/deep-research-max-preview-04-2026", "models/antigravity-preview", "models/gemini-3-decision-preview"];
   assert.deepEqual(pickModels(freeProvider("gemini")!, ids, 6).filter((id) => /deep-research|antigravity|decision/.test(id)), []);
 });
+
+test("E-253: Gemini's rotation takes every free model of its list (each has its own allowance) and none without a free quota", async () => {
+  const { freeProvider, pickModels } = await import("../../src/models/free-providers.ts");
+  // Gemini's list as the PC read it on 2026-12-09 (chat models only).
+  const listed = "gemini-3.8-flash gemini-3-flash-preview gemini-flash-latest gemini-3.5-flash-lite gemini-3.7-flash gemini-pro-latest gemini-2.5-pro gemini-3.1-pro-preview gemini-3.1-pro-preview-customtools gemini-flash-lite-latest gemini-2.5-flash gemini-2.5-flash-lite gemini-3.1-flash-lite-preview gemini-3.1-flash-lite gemini-3.5-flash gemini-3.5-transcribe gemini-3.6-flash gemini-4-argon gemini-4-carbon gemini-4-hydrogen gemini-4-neon".split(" ");
+  const picked = pickModels(freeProvider("gemini")!, listed.map((id) => `models/${id}`));
+  assert.deepEqual(picked.filter((id) => /pro|argon|carbon|neon|transcribe|customtools/.test(id)), []);
+  assert.ok(picked.includes("gemini-4-hydrogen"));
+  assert.equal(picked.length, 13); // the 12 Flash and Flash-Lite models and Gemini 4 Hydrogen
+});
