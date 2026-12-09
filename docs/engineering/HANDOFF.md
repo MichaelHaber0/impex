@@ -17,6 +17,14 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-08: E-129, the PC's local model gets a context that holds a mail step (Claude Code, branch claude/project-thread-39qbgv, PR #91)
+- Changed: `src/models/providers/ollama.ts` (Ollama's own `/api/chat`, `options.num_ctx` sized to each request, 8K to 256K steps),
+  `freeAdapter` in `src/app.ts`, new setting `IMPEX_OLLAMA_CONTEXT` (auto: 64K from 16 GiB, 32K from 6 GiB, none below), ADR-0111.
+- Verified: `npm run check` 1938 pass, 0 fail, 8 skipped, five evaluations pass; `ollama-native.test.ts` 12/12, 2 fail with the old
+  `/v1` adapter, 4 from a fresh Claude review (memory error, pictures, `truncate: false`, auto only on this computer) fail on d1534b2. Mocked only.
+- Not verified: a real Ollama. On a PC without a capable graphics card the first 21K-token step may pass `IMPEX_TIMEOUT_MS`.
+- Open: after deploy, ask the PC "Which of my emails need an answer today?" under strict routing. The server stays fail-closed.
+
 ## 2026-12-08: E-112 to E-114 fixed, background goals and scheduled jobs (Claude Code, branch claude/project-thread-niuoui, draft PR #90)
 - Changed: `src/goals/worker.ts` (a known-wait rate limit after work keeps the session carried on), `src/scheduler/store.ts`
   (`complete`/`defer` apply only to the occurrence a pass saw and say so; `due()` returns copies), `src/scheduler/runner.ts`
@@ -247,6 +255,7 @@ Format:
   each with a test. What it found that stays open is E-91.
 - Not verified: live models; only `email_send` recipients are bound (other sending tools are refused for an addressed request).
 - Open: Codex review on the PR; merge after #65; E-91.
+
 
 ## 2026-12-04: S-03 count the questions, `npm run eval:questions` (Claude Code, branch claude/project-thread-ea54qc, PR #65)
 - Changed: `evals/questions.ts` (new), `docs/evals/questions-2026-12-04.md` (baseline), `package.json` (script, joins `check`), one line each in
