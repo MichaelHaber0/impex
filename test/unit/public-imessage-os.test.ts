@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { createPublicIMessage } from "../../src/public/imessage-os.ts";
+import { defaultContactCard } from "../../src/public/contact-card.ts";
 
 const projectId = "pho_prj_public", line = "+12025550199";
 
@@ -15,8 +16,10 @@ function setup(t: import("node:test").TestContext, turn: (account: string, text:
   accept: (phone: string, text?: string, linePhone?: string) => string | undefined = (phone, _text, linePhone) => linePhone !== line ? undefined : phone === "+12025550111" ? "acct_alice" : phone === "+12025550122" ? "acct_bob" : undefined,
   extra: { acceptsAttachments?: boolean; files?: Record<string, { name: string; type: string; bytes: Buffer }>;
     intercept?: (account: string, text: string, signal: AbortSignal) => Promise<{ handled: boolean; reply?: string }>;
-    contactCard?: import("../../src/public/contact-card.ts").ContactCardOptions; failUploads?: number } = {}) {
+    contactCard?: import("../../src/public/contact-card.ts").ContactCardOptions; failUploads?: number; failSendsAfter?: number } = {}) {
   let failing = extra.failUploads ?? 0;
+  const failSends = { count: 0 };
+  let okSends = 0;
   const key = randomBytes(32);
   const dir = mkdtempSync(path.join(os.tmpdir(), "pub-imsg-"));
   const sent: { spaceId: string; content: { type: string; text?: string }; parentMessageId?: string }[] = [];
@@ -43,6 +46,8 @@ function setup(t: import("node:test").TestContext, turn: (account: string, text:
       const body = await req.json() as typeof sent[number];
       if (body.content.type === "typing") { typingSpaces.push(body.spaceId); return new Response(null, { status: 204 }); }
       if (body.content.type === "message.read") { readMarks.push((body as { parentMessageId?: string }).parentMessageId ?? ""); return Response.json({ id: "pho_msg_rd" + readMarks.length, status: "dispatched" }, { status: 202 }); }
+      if (extra.failSendsAfter !== undefined && okSends >= extra.failSendsAfter && failSends.count === 0) { failSends.count++; return Response.json({ error: "refused" }, { status: 400 }); }
+      okSends++;
       sent.push(body);
       return Response.json({ id: "pho_msg_out" + sent.length, status: "dispatched" }, { status: 202 });
     }
@@ -79,7 +84,7 @@ function setup(t: import("node:test").TestContext, turn: (account: string, text:
     return { status: pub.ingest(body, { "webhook-id": id, "webhook-timestamp": timestamp, "webhook-signature": "v1," + signature }), messageId: `pho_msg_${seq}` };
   };
   const settle = async () => { await pub.kick(); await pub.idle(); await new Promise((r) => setTimeout(r, 30)); };
-  return { pub, ingest, sent, paths, turns, settle, uploads, uploaded, typingSpaces, readMarks };
+  return { pub, ingest, sent, paths, turns, settle, uploads, uploaded, typingSpaces, readMarks, failSends };
 }
 
 test("several texts become one turn; the reply is plain text, tracked, and goes to that person's space only", async (t) => {
@@ -351,4 +356,76 @@ test("forget also removes the person's card record, so a new seat gets a new car
   ingest("+12025550111", { type: "text", text: "hi again" });
   await settle();
   assert.equal(uploaded.length, 2, "a returning person after forget is a new chat and gets the card once more");
+});
+
+// ---- the welcome sequence: a new person's first messages from IMPEX ----
+const welcomeCard = defaultContactCard({ url: "https://theimpex.duckdns.org" });
+const types = (sent: { content: { type: string } }[]) => sent.map((s) => s.content.type);
+
+test("the first message a person gets is the welcome, then the poster, the card and the steps, all before the first answer, once", async (t) => {
+  const { ingest, settle, sent, uploaded, turns } = setup(t, async () => ({ reply: "Hello! How can I help?" }), undefined, { contactCard: welcomeCard });
+  ingest("+12025550111", { type: "text", text: "hi" });
+  await settle();
+  assert.deepEqual(types(sent), ["text", "attachment", "attachment", "text", "text"]);
+  assert.match(sent[0]!.content.text!, /Welcome to IMPEX/);
+  assert.match(sent[0]!.content.text!, /Founded by Michael Haber/);
+  assert.equal(uploaded.length, 2);
+  assert.match(uploaded[0]!.text, /IMPEX-poster\.jpg/, "the poster is uploaded first");
+  assert.match(uploaded[1]!.text, /IMPEX\.vcf/);
+  assert.match(sent[3]!.content.text!, /Contact Photo & Poster/);
+  assert.equal(sent[4]!.content.text, "Hello! How can I help?", "the answer comes after the welcome");
+  assert.equal(turns.length, 1);
+  assert.doesNotMatch(JSON.stringify(sent) + uploaded.map((u) => u.text).join(""), /2025550111/, "the person's own number is never in it");
+  ingest("+12025550111", { type: "text", text: "again" });
+  await settle();
+  assert.equal(sent.length, 6, "only the second answer");
+  assert.equal(uploaded.length, 2);
+});
+
+test("welcome via introduce is the same sequence, exactly once, and the first answer after it sends no second welcome", async (t) => {
+  const { pub, ingest, settle, sent, uploaded } = setup(t, async () => ({ reply: "ok" }), undefined, { contactCard: welcomeCard });
+  const sender = { phone: "+12025550111", line: "pho_usr_line", linePhone: line, spaceId: "pho_spc_111" };
+  assert.equal(await pub.introduce(sender, "acct_alice"), true);
+  assert.equal(await pub.introduce(sender, "acct_alice"), false);
+  assert.deepEqual(types(sent), ["text", "attachment", "attachment", "text"]);
+  ingest("+12025550111", { type: "text", text: "hi" });
+  await settle();
+  assert.deepEqual(types(sent), ["text", "attachment", "attachment", "text", "text"]);
+  assert.equal(uploaded.length, 2);
+});
+
+test("an upload failure sends no part of the welcome; the retry sends the whole sequence once, in order", async (t) => {
+  const { ingest, settle, sent, uploaded } = setup(t, async () => ({ reply: "ok" }), undefined, { contactCard: welcomeCard, failUploads: 1 });
+  ingest("+12025550111", { type: "text", text: "one" });
+  await settle();
+  assert.deepEqual(types(sent), ["text"], "only the answer: no half a welcome");
+  ingest("+12025550111", { type: "text", text: "two" });
+  await settle();
+  assert.deepEqual(types(sent), ["text", "text", "attachment", "attachment", "text", "text"]);
+  assert.match(sent[1]!.content.text!, /Welcome to IMPEX/);
+  ingest("+12025550111", { type: "text", text: "three" });
+  await settle();
+  assert.equal(types(sent).length, 7);
+  assert.equal(uploaded.length, 2);
+});
+
+test("a send that fails midway resumes at the bubble that failed: the welcome text is never sent twice", async (t) => {
+  const { ingest, settle, sent, failSends } = setup(t, async () => ({ reply: "ok" }), undefined, { contactCard: welcomeCard, failSendsAfter: 2 });
+  ingest("+12025550111", { type: "text", text: "one" });
+  await settle();
+  assert.ok(failSends.count > 0, "the third send was refused");
+  const welcomes = () => sent.filter((s) => /Welcome to IMPEX/.test(s.content.text ?? "")).length;
+  assert.equal(welcomes(), 1);
+  ingest("+12025550111", { type: "text", text: "two" });
+  await settle();
+  assert.equal(welcomes(), 1, "still one welcome");
+  assert.equal(sent.filter((s) => s.content.type === "attachment").length, 2, "poster and card each once");
+  assert.equal(sent.filter((s) => /Contact Photo & Poster/.test(s.content.text ?? "")).length, 1, "the steps once");
+});
+
+test("without a contact card option there is no welcome (the owner's own line never uses this layer)", async (t) => {
+  const { ingest, settle, sent } = setup(t, async () => ({ reply: "ok" }));
+  ingest("+12025550111", { type: "text", text: "hi" });
+  await settle();
+  assert.deepEqual(types(sent), ["text"]);
 });

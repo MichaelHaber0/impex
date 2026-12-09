@@ -21,7 +21,7 @@ const signature = (s: StepRecord) => `${s.tool} ${JSON.stringify(sortKeys(s.inpu
 // Fields that say what an action acts on. A later success settles a failure only when it acted on the same thing:
 // an email to B does not settle a failed email to A (review 2026-12-02).
 const TARGET_KEYS = ["to", "cc", "recipient", "recipients", "path", "file", "id", "url", "account", "name", "title", "channel", "chat", "repo", "branch"];
-// A file named by a relative path and by an absolute one (the model is told the workspace folder, E-301, and retries
+// A file named by a relative path and by an absolute one (the model is told the workspace folder, E-321, and retries
 // with the longer name) is one file: compared by the end of the path, as the check logic below does.
 const PATH_KEYS = new Set(["path", "file"]);
 const pathTail = (v: unknown): unknown => (typeof v === "string" ? v.replace(/\\/g, "/").replace(/^(?:\.\/)+/, "").toLowerCase() : v);

@@ -1,5 +1,5 @@
 // The coding evaluation (evals/coding-live.ts) judged offline: its hidden tests accept a reference solution and reject
-// the seeded bug, and the workspace folder is named to the model on a coding task (E-301).
+// the seeded bug, and the workspace folder is named to the model on a coding task (E-321).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -42,7 +42,7 @@ test("a coding task's system prompt names the workspace folder", async () => {
   }
 });
 
-// E-304: everyday words in a coding request loaded the data, lookup, goals and machines tools: half of every call.
+// E-324: everyday words in a coding request loaded the data, lookup, goals and machines tools: half of every call.
 import { groupsFor } from "../../src/brain/intent.ts";
 const allGroups = ["code", "data", "lookup", "goals", "machines", "browser", "pc", "workspace", "contacts"].map((name) => ({ name, description: name }));
 test("a coding request does not load the data, lookup, goals, machines or browser tools on everyday words", () => {
@@ -60,7 +60,7 @@ test("their own words still load those groups, in a coding request and in a busi
   assert.ok(groupsFor("Which customers owe me money? Use the invoice list.", allGroups as never).includes("data"));
 });
 
-test("a request about a folder of code does not open the managed project workspaces on the word 'workspace' (E-302)", () => {
+test("a request about a folder of code does not open the managed project workspaces on the word 'workspace' (E-322)", () => {
   for (const t of TASKS) assert.ok(!groupsFor(t.prompt, allGroups as never).includes("workspace"), t.id);
   assert.ok(groupsFor("Fix the bug in app.js and build me a website for the bakery with tests.", allGroups as never).includes("workspace"));
   assert.ok(groupsFor("Continue building the bakery site in my workspace", allGroups as never).includes("workspace")); // no coding signal: as before

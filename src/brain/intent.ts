@@ -55,7 +55,7 @@ const OWN_WORDS: Record<string, RegExp> = {
   machines: /\b(cloud|computer use|which (machine|computer)|how much (ram|memory)|cpus?)\b/i,
   browser: /\b(browser|browse|websites?|web ?sites?|web ?pages?|sign ?up|log ?in|login|checkout|youtube|amazon|ebay|linkedin|twitter|facebook|instagram|reddit)\b/i,
   // The managed project workspaces (a sandbox with its own files) are for building deliverables; "your workspace" or "the project"
-  // in a request about a folder of code made models write into a sandbox the user's project is not in (E-302).
+  // in a request about a folder of code made models write into a sandbox the user's project is not in (E-322).
   workspace: /\b(sandbox(ed)?|(build|make|create|generate|prepare) (me |us )?(an? |the )?(spreadsheet|excel|word (doc|document|file)|powerpoint|presentation|slide ?deck|slides|pdf|zip|website|web ?site|web ?app|landing page|game)|pptx|xlsx|docx|continue (building|working on)|(publish|deploy|host) (it|this|that|the|my) (site|website|page)|cloudflare|pages\.dev|w-[a-z0-9]{12})\b/i,
 };
 
@@ -69,7 +69,7 @@ export function groupsFor(text: string, groups: ToolGroup[]): string[] {
   // A request that is plainly about code mentions invoices, totals, packages and folders as the thing it builds, and
   // everyday words must not load the data, lookup, goals, machines and browser tools on top of the coding ones: on the
   // coding evaluation (2026-12-09) that was half of every model call (about 33K of 70K characters) and the free models'
-  // allowances ran out within one task (E-304). Such a group still loads when its own, specific words are there.
+  // allowances ran out within one task (E-324). Such a group still loads when its own, specific words are there.
   if (wanted.includes("code") && CODING_TASK.test(t)) {
     for (let i = wanted.length - 1; i >= 0; i--) {
       const own = OWN_WORDS[wanted[i]!];

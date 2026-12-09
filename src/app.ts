@@ -1243,7 +1243,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     autonomy,
     preload: (objective) => groupsFor(objective, tools.groups()),
     // The workspace path is IMPEX's own setting, never tool output; without it a model asked to work "in your workspace"
-    // guessed /home/impex/workspace or a temp path (E-301).
+    // guessed /home/impex/workspace or a temp path (E-321).
     groupPrompt: (groups) => (groups.includes(CODE_GROUP) || groups.includes(SELF_GROUP) ? [CODING_PROMPT, hostOn ? `Your workspace folder, where "your workspace" and new projects live: ${path.resolve("workspace")}. Use absolute paths under it.` : "", journal ? SELF_CODE_PROMPT : ""].filter(Boolean).join("\n") : ""),
     // The clock goes in with every request (2026-11-18: dates were guessed wrong without it), then the memories.
     memoryBlock: (objective, sessionId) => [clockLine(now()), elsewhere(sessionId, objective), learner.styleBlock(sessionId), memory.relevantBlock(objective, MEMORY_IN_PROMPT), directives.promptBlock(), businessOs.constitution.promptBlock()].filter(Boolean).join("\n\n"),

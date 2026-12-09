@@ -27,6 +27,7 @@
     "business": "node --env-file-if-exists=.env src/cli/business.ts",
     "eval:business": "node --import ./test/temp-sandbox.ts evals/business-os.ts",
     "gmail:auth": "node src/cli/gmail-auth.ts",
+    "feedback:mail": "node src/cli/feedback-mail.ts",
     "test": "node --import ./test/temp-sandbox.ts --test \"test/unit/**/*.test.ts\"",
     "eval": "node --import ./test/temp-sandbox.ts evals/run.ts",
     "eval:engineering": "node --import ./test/temp-sandbox.ts evals/engineering.ts",

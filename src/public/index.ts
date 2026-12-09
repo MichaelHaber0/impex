@@ -9,7 +9,10 @@ import { e164, metaWhatsApp } from "./providers.ts";
 import { backup } from "./backup.ts";
 import { BACKUP_MAX } from "./platform-api.ts";
 import { createPlatform, loadPolicies } from "./platform.ts";
+import { inboundMail } from "./mail/inbound.ts";
+import { brokerMailSender } from "./mail/outbound.ts";
 import { egressWarnings } from "./egress-check.ts";
+import { feedbackFromEnv } from "./feedback.ts";
 import { publicServer } from "./server.ts";
 
 process.umask(0o077);
@@ -54,6 +57,10 @@ const verification = useBroker ? brokerVerificationEmail() : undefined;
 // end users AND IMPEX_PUBLIC_MODEL_BROKER=1 connects the model broker (ADR-0100), which checks every call again.
 const reviewed = loadPolicies(env.IMPEX_PUBLIC_PROVIDERS || undefined);
 const backupDir = env.IMPEX_PUBLIC_BACKUP_DIR ? resolve(env.IMPEX_PUBLIC_BACKUP_DIR) : undefined;
+// Native email (ADR-0171): off until IMPEX_MAIL=on. Inbound needs the Worker's bearer secret; sending needs the broker's Resend setup.
+const mailOn = env.IMPEX_MAIL === "on";
+const mailSecrets = [env.IMPEX_MAIL_INBOUND_SECRET, env.IMPEX_MAIL_INBOUND_SECRET_NEXT].filter((x): x is string => Boolean(x));
+if (mailSecrets.some((x) => x.length < 32)) throw new Error("IMPEX_MAIL_INBOUND_SECRET must be at least 32 characters.");
 const platform = createPlatform({
   accounts, policies: reviewed.policies, candidates: reviewed.candidates,
   // Voice notes go to the broker too (ADR-0170); it refuses unless its provider file allows Groq for end users.
@@ -63,7 +70,21 @@ const platform = createPlatform({
   ...(verification ? { sendCode: (email: string, code: string, purpose: "signup" | "reset") => verification.send(email, code, purpose), signupOpen: () => verification.available("signup") } : {}),
   ...(env.IMPEX_PUBLIC_ADMIN_TOKEN && env.IMPEX_PUBLIC_ADMIN_TOKEN.length >= 32 ? { adminToken: env.IMPEX_PUBLIC_ADMIN_TOKEN } : {}),
   ...(backupDir ? { backupDir } : {}),
+  ...(mailOn ? { mail: {
+    ...(env.IMPEX_MAIL_DOMAIN ? { domain: env.IMPEX_MAIL_DOMAIN } : {}),
+    ...(env.IMPEX_MAIL_SEND === "broker" ? { sender: brokerMailSender() } : {}),
+    caps: { perAccountDay: integer("IMPEX_MAIL_SEND_PER_USER_DAY", 10, 1000), globalDay: integer("IMPEX_MAIL_SEND_DAY", 80, 100_000), globalMonth: integer("IMPEX_MAIL_SEND_MONTH", 2400, 1_000_000) },
+    limits: { accountBytes: integer("IMPEX_MAIL_ACCOUNT_MB", 50, 4096) * 1024 * 1024 },
+  } } : {}),
+  // Wishes people text IMPEX reach the owner as a capped digest (ADR-0172); off until IMPEX_PUBLIC_FEEDBACK=1.
+  ...(() => { const feedback = feedbackFromEnv(env, resolve(accountPath, ".."), undefined); return feedback ? { feedback } : {}; })(),
 });
+platform.feedback?.start(5 * 60_000, console.error);
+const mail = platform.mail;
+if (mail) {
+  mail.store.backfill();
+  setInterval(() => { void mail.tick().catch(() => console.error("Public mail tick failed.")); }, 30_000).unref();
+}
 if (backupDir) setInterval(() => {
   platform.jobs.prune();
   accounts.attach((db, k) => backup(db, k, backupDir, { keep: 7, maxBytes: BACKUP_MAX })).catch(() => console.error("Public IMPEX backup failed."));
@@ -71,6 +92,10 @@ if (backupDir) setInterval(() => {
 const { server, drained } = publicServer({ platform: platform.api,
   accounts, assistant, origin: origin.origin, trustProxy: env.IMPEX_PUBLIC_TRUST_PROXY === "1",
   log: console.error,
+  ...(mail && mailSecrets.length ? { mail: { inbound: inboundMail({
+    store: mail.store, accounts, secrets: () => mailSecrets, maxBytes: integer("IMPEX_MAIL_MAX_BYTES", 15 * 1024 * 1024, 25 * 1024 * 1024), log: console.error,
+    onStored: (account, id, folder, info) => mail.onStored(account, id, folder, info),
+  }) } } : {}),
   billingAdmin: billingAdmin(billing, adminToken, useBroker && adminToken ? (control) => brokerBilling(adminToken, control) : undefined),
   ...(verification ? { verificationEmail: verification, relayWebhook: relayBrokerWebhook } : {}),
   ...(whatsapp && whatsappNumber ? { whatsapp, whatsappNumber } : {}), ...(env.IMPEX_PUBLIC_INSTALLER ? { installer: env.IMPEX_PUBLIC_INSTALLER } : {}),
