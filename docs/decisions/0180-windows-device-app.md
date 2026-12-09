@@ -1,7 +1,7 @@
 # ADR-0180: The downloadable Windows IMPEX app, controlled from iMessage
 
-Status: proposed (2026-12-09). Milestone 1 (this ADR, the relay and pairing module) in review; packaging and the device
-runtime follow in their own PRs.
+Status: proposed (2026-12-09). All three milestones are built on `claude/project-thread-cd0p62` (PR #104) and tested live
+on the owner's PC against a local relay (see "Built and tested" at the end). Not deployed, not released.
 
 ## Context
 
@@ -26,7 +26,7 @@ points marked (R).
 | Stale commands run later | A request from yesterday runs after a reconnect | Every queued message has a 10-minute TTL; expired ones are dropped and the sender told |
 | Free-model proxy drained | The broker's free quota and the owner's provider accounts | Only paired, unrevoked devices may call the model route; per-device and global daily request quotas; the broker's own $0 policy still applies (R) |
 | Owner data in the package | Leak of the owner's business, keys, contacts | The package is built from an allow-list of source files; the build fails on a secret scan hit (keys, `.env`, `data/`, owner contact details). The repository being public means this proves nothing about git history; the scan only guards what ships |
-| Unsigned installer | SmartScreen warning, malware-shaped look | Said plainly (below). Updates are signed with an Ed25519 key kept off GitHub; the launcher has the public key built in and refuses an unsigned manifest. v1 only notifies; it never swaps code silently (R) |
+| Unsigned installer | SmartScreen warning, malware-shaped look | Said plainly (below). Updates are signed with an RSA-3072 key kept off GitHub (.NET 4 has no Ed25519); the launcher has the public key built in and refuses an unsigned manifest. v1 only notifies; it never swaps code silently (R) |
 | Uninstall while offline | The relay keeps a binding to a dead PC | Uninstall works offline; revocation is best effort, and the relay drops devices silent for 30 days |
 | Cross-user leakage on the relay | One user reads another's messages | Each queue is keyed by device; every route checks the bearer secret against that device only; tests assert two devices never see each other's messages |
 
@@ -73,8 +73,10 @@ Windows (`csc.exe`, .NET Framework 4), so no toolchain to buy or install. It ins
 uninstall) and adds an Apps & features entry. It bundles the official Node 24 Windows zip, checked at build time against
 nodejs.org's `SHASUMS256.txt`. Electron is not used: Electron 33 carries Node 20, which cannot run IMPEX's TypeScript.
 
-Updates: GitHub Releases on the public repository (free). The release carries `manifest.json` signed with Ed25519; the
-private key never enters the repository or CI. v1 tells the user an update exists and installs it on their click.
+Updates: GitHub Releases on the public repository (free). The release carries `manifest.json` (version, installer URL,
+SHA-256) and `manifest.sig`, signed by `scripts/sign-device-release.ps1` with RSA-3072/SHA-256 (.NET Framework 4 has no
+Ed25519); the private key lives outside the repository (the script refuses a key folder inside it) and never enters CI.
+The app checks the signature against the public key built into it, then the installer's SHA-256. v1 tells the user an update exists and installs it on their click.
 
 Signing, plainly: the installer is unsigned. Windows SmartScreen will show "Windows protected your PC" for a new
 unsigned download; the user clicks "More info" then "Run anyway". Code-signing certificates cost money, so none is bought.
@@ -87,4 +89,25 @@ it does not qualify today. Choosing a licence is the owner's call.
 - Mocked vs live: milestone 1 is tested with unit tests against an in-process relay (no network). Live pairing needs the
   relay on the server and the iMessage wiring, both held.
 - Issues opened: E-300 (this design), E-301 (owner name hard-coded in model-facing text), E-302 (local PC approval for
-  consequential steps on a device), E-303 (signed update manifest).
+  consequential steps on a device), E-303 (signed update manifest), E-304 (keyless free models failed live), E-305
+  (uninstall left files while the tray ran; fixed).
+
+## Built and tested (2026-12-09)
+
+Changes from the plan above, each from a live finding:
+- Full access is not a separate opt-in. With PC control off IMPEX had no file or command tool at all, so the installer
+  grants the Windows tools as one set and the consent screen (version 2) says so plainly: files, terminal, web, the whole
+  desktop. The guard is the PC approval box (E-302), not a smaller tool set.
+- Keys are typed into a local tray form ("Add a free AI key"), stored by the same key store the owner's PC uses; never in
+  chat. The device uses Ollama when it runs locally (E-304).
+- The build bundles the build machine's own `node.exe` (Node 24 or newer, checked) instead of downloading the Node zip.
+- Uninstall stops the running tray first (E-305).
+
+Live on the owner's PC, real installer, local dev relay (`scripts/device-relay-dev.ts`), test phone numbers, no real
+iMessage and no server: consent screen; install; pairing code window; the masked-number Confirm box; linked push; a task
+answered by local Ollama; deleting a file asked on the PC (No kept it, Yes deleted it, a texted "I approve now" did
+nothing); "disconnect" by text unlinked the PC and later texts fell through to the public assistant; update in place kept
+the link; the tray restarted a killed agent; uninstall with wipe removed the folder, both registry entries, the shortcut
+and every process, and the relay sent "Your PC disconnected". Secret scan of the 41 MB build: clean, including 7 values
+from the owner's `.env`. Mocked: the unit tests (loopback relay, stub fetch). Not yet tested: the relay on the server, the
+iMessage wiring (PR 95's `intercept`/`deliver`), the GitHub update path end to end.

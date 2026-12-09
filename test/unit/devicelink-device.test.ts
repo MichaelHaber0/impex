@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
-import { CONSENT_VERSION, approvalText, askScript, createAuditLog, createDeviceRunner, deviceEnv, deviceHint, readSettings, type DeviceSettings } from "../../src/devicelink/device.ts";
+import { CONSENT_VERSION, NO_MODEL_HINT, detectOllama, approvalText, askScript, createAuditLog, createDeviceRunner, deviceEnv, deviceHint, readSettings, type DeviceSettings } from "../../src/devicelink/device.ts";
 import { createApp } from "../../src/app.ts";
 import { loadConfig } from "../../src/config/index.ts";
 import { KEY_NAMES } from "../../src/models/free-providers.ts";
@@ -94,6 +94,21 @@ test("approvals are asked on the PC, never in the chat; the audit log records to
   assert.ok(!log.includes("secret plans"), "no message text in the audit log");
   assert.match(log, /"approval_answered","tool":"delete_file","allowed":false/);
   assert.match(log, /delete_file:failed/);
+});
+
+test("no free model: the reply says where to add a key on the PC, never asks for one by text", async () => {
+  const f = fakeOrchestrator(async () => { throw new Error("All model providers failed. Every model is at its limit"); });
+  const run = createDeviceRunner({ ...f, sessionFile: path.join(dir, "session3.json"), name: "Dana", audit: createAuditLog(path.join(dir, "a3.jsonl")), ask: async () => false });
+  const answer = await run("hi", new AbortController().signal);
+  assert.equal(answer, NO_MODEL_HINT);
+  assert.match(answer, /never by text/);
+});
+
+test("a local Ollama with a model is offered; none, an empty one or a timeout is not", async () => {
+  const stub = (body: unknown, ok = true) => (async () => new Response(JSON.stringify(body), { status: ok ? 200 : 500 })) as typeof fetch;
+  assert.equal(await detectOllama(stub({ models: [{ name: "qwen3.5:4b" }] })), "http://127.0.0.1:11434/v1");
+  assert.equal(await detectOllama(stub({ models: [] })), undefined);
+  assert.equal(await detectOllama((async () => { throw new Error("refused"); }) as typeof fetch), undefined);
 });
 
 test("the answer names the person, and 'new' starts a fresh conversation", async () => {

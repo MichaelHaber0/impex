@@ -17,6 +17,14 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-09: Windows app controlled from iMessage, ADR-0180, E-300..E-305 (Claude Code, branch claude/project-thread-cd0p62, PR #104)
+- Changed: `src/devicelink/` (relay, client, device runtime), `src/cli/device.ts`, `src/desktop/device/DeviceApp.cs` (installer +
+  tray, csc.exe), `scripts/build-device-windows.ps1` (build + secret scan), `scripts/sign-device-release.ps1`, `device-relay-dev.ts`.
+- Verified: devicelink unit tests (mocked relay and fetch). Live on the owner's PC against the local dev relay (not the server,
+  not real iMessage): consent, install, pairing + PC Confirm, a task answered by local Ollama, the PC approval box (No kept the
+  file, Yes deleted it, a texted "I approve" did nothing), "disconnect" by text, update in place, uninstall with wipe.
+- Not verified: the real relay on the server, real iMessage (waits for PR 95's intercept/deliver), the GitHub update path.
+- Open: wire relay.handle into PR 95's intercept; owner's word for server deploy, release and the Download button; E-301, E-304.
 ## 2026-12-09: ADR-0160 free-model coverage, trial hold, Cloudflare + Z.ai, E-250..E-257 (Claude Code, branch claude/project-thread-yw8muq, PR #102)
 - Changed: `free-providers.ts` (Cloudflare Workers AI, Z.ai, Gemini list rules), `app.ts` (trial providers held from production,
   E-250), `config/` (CLOUDFLARE_ACCOUNT_ID), broker, `outcome.ts` NotAttempted (E-254), egress hosts, `npm run models:count`.

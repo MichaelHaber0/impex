@@ -186,6 +186,7 @@ test("an item handed to a poll that never acknowledged it is offered again, and 
     s.ctl.abort();
     await d.running;
     const creds = readCredentials(path.join(dir, `cred-${n}.json`))!;
+    await wait(200); // the relay notices the PC's last poll closed
     await s.relay.handle("+1aaa", "job");
     // A poll that receives the item and then vanishes without acknowledging it.
     const lost = await (await fetch(`${s.origin}/device/v1/poll`, { headers: { authorization: `Bearer ${creds.secret}` } })).json() as { items: { text?: string }[] };

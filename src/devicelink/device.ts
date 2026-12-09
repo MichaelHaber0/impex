@@ -21,7 +21,8 @@ export interface DeviceSettings {
   consent: number;
 }
 
-export const CONSENT_VERSION = 1;
+/** Raised whenever the consent screen says something new (2: desktop control is part of full access): an update then asks again. */
+export const CONSENT_VERSION = 2;
 
 export function readSettings(file: string): DeviceSettings {
   const v = JSON.parse(fs.readFileSync(file, "utf8").replace(/^﻿/, "")) as Partial<DeviceSettings>;
@@ -52,6 +53,21 @@ export function deviceEnv(home: string, settings: DeviceSettings, extra: Record<
     IMPEX_KEYLESS: "on",
   };
 }
+
+/**
+ * A local Ollama with at least one model, offered as a free private model (checked live 2026-12-09: the keyless public
+ * endpoints alone failed on a fresh install, E-304). Never throws; undefined when none answers within the time limit.
+ */
+export async function detectOllama(f: typeof globalThis.fetch = globalThis.fetch, timeoutMs = 1500): Promise<string | undefined> {
+  try {
+    const r = await f("http://127.0.0.1:11434/api/tags", { signal: AbortSignal.timeout(timeoutMs) });
+    const v = await r.json() as { models?: unknown[] };
+    return r.ok && Array.isArray(v.models) && v.models.length > 0 ? "http://127.0.0.1:11434/v1" : undefined;
+  } catch { return undefined; }
+}
+
+/** The reply when no free model answered: where the person can fix it, without ever sending a key by text. */
+export const NO_MODEL_HINT = "No free AI model answered on your PC. Right-click the IMPEX icon near the clock, choose \"Add a free AI key\" and paste a free key from Google AI Studio or Groq there (never by text). Then text me again.";
 
 /**
  * Operating instructions for every task on a device. IMPEX's built-in instructions and tool descriptions call the person
@@ -138,7 +154,14 @@ export function createDeviceRunner(o: DeviceRunnerOptions) {
       o.audit("approval_answered", { tool: req.tool, allowed: yes });
       return yes;
     };
-    const reply = await o.orchestrator.handle(session(), text, { signal, systemHint: hint, approve });
+    let reply: Reply;
+    try { reply = await o.orchestrator.handle(session(), text, { signal, systemHint: hint, approve }); }
+    catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      o.audit("failed", { reason: /model providers failed|at its limit/i.test(msg) ? "no_model" : "error" });
+      if (/model providers failed|at its limit/i.test(msg)) return NO_MODEL_HINT;
+      throw e;
+    }
     o.audit("done", { status: reply.status, tools: reply.steps.map((s) => `${s.tool}:${s.ok ? "ok" : s.denied ? "denied" : "failed"}`) });
     const notices = reply.notices.map((n) => `! ${n}`).join("\n");
     return [reply.text.replace(/\bMichael\b/g, o.name), notices].filter(Boolean).join("\n\n") || "Done.";
