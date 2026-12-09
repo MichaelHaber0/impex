@@ -43,7 +43,9 @@ async function convertNow(bytes: Buffer, out: { ext: string; args: string[] }, r
     const ok = await new Promise<boolean>((resolve) => {
       // Hardened: local file input only, one thread, at most 25 megapixels decoded (a 731 KB PNG of 16000x16000 took
       // 826 MB in review), and the child's address space capped where prlimit exists, so one upload cannot fill 1 GB.
-      const args = ["-nostdin", "-hide_banner", "-loglevel", "error", "-threads", "1", "-protocol_whitelist", "file", "-max_pixels", String(MEDIA_LIMITS.maxPixels), "-i", src, ...out.args, "-y", dst];
+      // -filter_threads 1 too (E-278): under the address-space cap the scale filter's extra threads sometimes failed
+      // to start on a busy machine ("Resource temporarily unavailable"), turning an ordinary picture into "couldn't open".
+      const args = ["-nostdin", "-hide_banner", "-loglevel", "error", "-threads", "1", "-filter_threads", "1", "-protocol_whitelist", "file", "-max_pixels", String(MEDIA_LIMITS.maxPixels), "-i", src, ...out.args, "-y", dst];
       const p = prlimit ? run("prlimit", [`--as=${MEDIA_LIMITS.convertBytes}`, "--", "ffmpeg", ...args], { stdio: "ignore", timeout: MEDIA_LIMITS.convertMs }) : run("ffmpeg", args, { stdio: "ignore", timeout: MEDIA_LIMITS.convertMs });
       p.on("error", () => resolve(false));
       p.on("close", (code) => resolve(code === 0));

@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { EventEmitter } from "node:events";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -179,6 +180,20 @@ test("ffmpeg converts an ordinary picture but refuses a decompression bomb quick
   const started = Date.now();
   assert.equal(await toJpeg(bomb), undefined);
   assert.ok(Date.now() - started < 10_000);
+});
+
+test("the converter runs ffmpeg with one decoding thread and one filter thread (E-278: busy-machine thread failures)", async () => {
+  const seen: string[][] = [];
+  const fake = ((cmd: string, args: string[]) => {
+    seen.push([cmd, ...args]);
+    const p = new EventEmitter();
+    setImmediate(() => p.emit("close", 1));
+    return p;
+  }) as unknown as typeof import("node:child_process").spawn;
+  assert.equal(await toJpeg(Buffer.from("x"), fake), undefined);
+  const line = seen[0]!.join(" ");
+  assert.match(line, / -threads 1 /);
+  assert.match(line, / -filter_threads 1 /);
 });
 
 test("a call refused as busy does not use up the account's daily allowance (review of PR 103)", async () => {
