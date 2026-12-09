@@ -15,6 +15,7 @@ import { createPhotonOutbox, type OutboundContent, type SubmitResult } from "./o
 import { createPhotonDelivery } from "./delivery.ts";
 import { createAggregator } from "./aggregate.ts";
 import { inspectAttachment } from "./attachments.ts";
+import { createPhotonSignals } from "./signals.ts";
 import { toPlainText } from "./render.ts";
 
 const MAX_FILE = 10 * 1024 * 1024;
@@ -87,7 +88,8 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
         })), { status: response.status, headers: response.headers });
       },
     });
-    return { api: client.projects, id: projectId, spaceId, senderId: lineId };
+    const signals = createPhotonSignals({ projectId, apiKey, request, signal: stop.signal, onError: (event, data) => app.logger.warn(event, data) });
+    return { api: client.projects, id: projectId, spaceId, senderId: lineId, signals };
   }
 
   // One Photon send with the outbound ledger's key; the ledger decides retries and records the state (ADR-0145).
@@ -162,8 +164,8 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
       await upload(chat, artifact.bytes, artifact.name, artifact.contentType);
     },
     async typing(chat) {
-      const { api, id, spaceId, senderId } = route(chat);
-      try { await api.setSpaceTyping({ path: { id, spaceId }, body: { senderId, typing: true } }); } catch { /* Optional indicator. */ }
+      const { signals, spaceId, senderId } = route(chat);
+      await signals.typing(spaceId, senderId); // optional indicator: a failure is only logged
     },
   });
   let leave: (() => void) | undefined;
@@ -270,10 +272,9 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
         let text = "";
         let attachments: Attachments | undefined;
         try {
-          const { api, id } = route(chat);
+          const { api, id, signals, spaceId, senderId } = route(chat);
           // The owner sees "Read" under his message. Keyed by the message, so a repeat never marks twice.
-          void api.markMessageRead({ path: { id, messageId: work.messageId }, headers: { idempotencyKey: "read-" + work.messageId } })
-            .catch((e: unknown) => app.logger.warn("photon_mark_read_failed", { status: (e as { status?: unknown })?.status ?? "no_answer" }));
+          void signals.markRead(spaceId, senderId, work.messageId);
           if (work.content.type === "text") text = work.content.text;
           else {
             const attachmentId = work.content.attachmentId;

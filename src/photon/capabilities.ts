@@ -45,9 +45,9 @@ export const PHOTON_CAPABILITIES = {
   "voice.receive": { status: "implemented", billable: false, note: "Voice messages are transcribed when a free voice engine is set up.", evidence: SDK + " VoiceContent" },
   "voice.send": { status: "implemented", billable: false, note: "M4A or CAF audio is sent as a voice message.", evidence: SDK + " VoiceContent; " + DOCS_IMESSAGE },
   "link.send": { status: "implemented", billable: false, note: "Links go as plain text; iMessage makes its own previews.", evidence: SDK + " TextContent" },
-  "read.send": { status: "implemented", billable: false, note: "IMPEX marks the owner's messages read when it picks them up.", evidence: SDK + " markMessageRead" },
+  "read.send": { status: "implemented", billable: false, note: "IMPEX marks the owner's messages read when it picks them up.", evidence: "@photon-ai/api 0.12.0 markSpaceRead: POST /v1/projects/{id}/spaces/{spaceId}/read (the per-message route was removed, 2026-12-09)" },
   "read.receive": { status: "implemented", billable: false, note: "When the person's read receipts are on, IMPEX records that its message was read.", evidence: SDK + " MessageReadContent + ReceivedImessageMessage.parentMessageId; " + DOCS_IMESSAGE },
-  "typing.send": { status: "implemented", billable: false, note: "A typing indicator shows only while a task is really running.", evidence: SDK + " setSpaceTyping" },
+  "typing.send": { status: "implemented", billable: false, note: "A typing indicator shows only while a task is really running.", evidence: "@photon-ai/api 0.12.0 SendTypingContent: POST /messages with content {type:\"typing\", active} (the /typing route was removed, 2026-12-09)" },
   "delivery.status": { status: "supported", billable: false, note: "Photon reports dispatched, accepted, delivered or failed per message; only the send's first answer is read so far.", evidence: SDK + " SentMessageStatus, getMessage" },
   "history.read": { status: "supported", billable: false, note: "Photon can list a conversation's messages; IMPEX keeps its own history and does not use this yet.", evidence: SDK + " listMessages" },
   "send.first": { status: "restricted", billable: false, note: "On a shared line IMPEX can only reply after the person has texted the line first; reminders reach a person who has.", evidence: DOCS_IMESSAGE + " 'The person texts first'" },
@@ -84,10 +84,9 @@ export function assertPhotonCapability(id: string): void {
 const ROUTES: readonly { method: string; path: RegExp; capability?: PhotonCapabilityId }[] = [
   { method: "POST", path: /^\/v1\/projects\/pho_prj_[\w-]+\/messages$/ },
   { method: "GET", path: /^\/v1\/projects\/pho_prj_[\w-]+\/messages\/[\w-]+$/ },
-  { method: "POST", path: /^\/v1\/projects\/pho_prj_[\w-]+\/messages\/[\w-]+\/read$/, capability: "read.send" },
+  { method: "POST", path: /^\/v1\/projects\/pho_prj_[\w-]+\/spaces\/[\w-]+\/read$/, capability: "read.send" },
   { method: "POST", path: /^\/v1\/projects\/pho_prj_[\w-]+\/attachments$/, capability: "attachment.send" },
   { method: "GET", path: /^\/v1\/projects\/pho_prj_[\w-]+\/attachments\/[\w-]+(?:\/content)?$/, capability: "attachment.receive" },
-  { method: "POST", path: /^\/v1\/projects\/pho_prj_[\w-]+\/spaces\/[\w-]+\/typing$/, capability: "typing.send" },
   { method: "GET", path: /^\/v1\/projects\/pho_prj_[\w-]+\/platforms\/imessage\/assignments$/ },
 ];
 
@@ -100,10 +99,10 @@ export function photonRequestAllowed(method: string, url: string): boolean {
   return Boolean(route && (!route.capability || photonCan(route.capability)));
 }
 
-const SEND_TYPES = new Map<string, PhotonCapabilityId>([["text", "text.send"], ["attachment", "attachment.send"], ["voice", "voice.send"]]);
+const SEND_TYPES = new Map<string, PhotonCapabilityId>([["text", "text.send"], ["attachment", "attachment.send"], ["voice", "voice.send"], ["typing", "typing.send"]]);
 
 /**
- * Checks an outgoing message body before it is sent: only text, attachment or voice, to an iMessage space, with no
+ * Checks an outgoing message body before it is sent: only text, attachment, voice or a typing indicator, to an iMessage space, with no
  * channel options for other platforms (email, telegram) and no reply-to until inline replies are built.
  */
 export function assertPhotonSendBody(body: unknown): void {

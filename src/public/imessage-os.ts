@@ -15,6 +15,7 @@ import { createAggregator } from "../photon/aggregate.ts";
 import { assertPhotonSendBody, photonRequestAllowed } from "../photon/capabilities.ts";
 import { inspectAttachment } from "../photon/attachments.ts";
 import { createPhotonDelivery } from "../photon/delivery.ts";
+import { createPhotonSignals } from "../photon/signals.ts";
 import { createPhotonOutbox, type OutboundContent, type SubmitResult } from "../photon/outbox.ts";
 import { ackPhotonWork, claimPhotonWork, photonReceipts, takeInterruptedPhotonWork } from "../photon/receipts.ts";
 import { photonWebhook } from "../photon/webhook.ts";
@@ -86,6 +87,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
     },
   });
   const api = client.projects;
+  const signals = createPhotonSignals({ projectId: o.projectId, apiKey: o.apiKey, request, signal: stop.signal, onError: (event, data) => log("public_imessage_" + event.replace(/^photon_/, ""), data) });
 
   async function submit(chat: string, content: OutboundContent, idempotencyKey: string): Promise<SubmitResult> {
     const route = routeOf(chat);
@@ -138,7 +140,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
   async function typing(chat: string) {
     const route = routeOf(chat);
     if (!route) return;
-    try { await api.setSpaceTyping({ path: { id: o.projectId, spaceId: route.space }, body: { senderId: route.line, typing: true } }); } catch { /* optional */ }
+    await signals.typing(route.space, route.line); // optional: a failure is only logged
   }
 
   async function sendFiles(chat: string, files: readonly TurnFile[], signal: AbortSignal) {
@@ -241,8 +243,7 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
             ackPhotonWork(o.dbFile, [rowId]);
             continue;
           }
-          void api.markMessageRead({ path: { id: o.projectId, messageId: work.messageId }, headers: { idempotencyKey: "read-" + work.messageId } })
-            .catch((e: unknown) => log("public_imessage_mark_read_failed", { status: (e as { status?: unknown })?.status ?? "no_answer" }));
+          if (route) void signals.markRead(route.space, route.line, work.messageId);
           newest.set(chat, work.messageId);
           if (!route) { ackPhotonWork(o.dbFile, [rowId]); continue; }
           if (work.content.type !== "text") {

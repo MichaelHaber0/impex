@@ -17,6 +17,13 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-09: Photon read and typing API change (Claude Code, branch claude/photon-read-typing-api)
+- Changed: `src/photon/signals.ts` (new: mark-read = POST spaces/{id}/read, typing = message with typing content), `channel.ts` and
+  `src/public/imessage-os.ts` use it; `capabilities.ts` drops the removed routes and allows the typing content type.
+- Verified: npm run check (Node 24): 2,129 pass, 0 fail, 8 skipped. All mocked (stub fetch); `photon-signals.test.ts` (4) and updated channel tests.
+- Not verified: live. The SDK stays 0.10.0 (0.12.0 has markSpaceRead / SendTypingContent); bump separately when the check stays green.
+- Open: owner phone test that "Read" and the typing dots show.
+
 ## 2026-12-09: Public assistant abilities, ADR-0170, E-270 (Claude Code, branch claude/project-thread-yyb0hp, PR #103)
 - Changed: `src/public/abilities.ts`, `web.ts`, `research.ts`, `files.ts`, `media.ts`, `reminders.ts` (new);
   `conversation.ts` (tools, prompt, attachments, 6 rounds), `model-gate.ts` (`vision`, `providerAllowed`), `jobs.ts`

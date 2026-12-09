@@ -20,6 +20,7 @@ function setup(t: import("node:test").TestContext, turn: (account: string, text:
   const sent: { spaceId: string; content: { type: string; text?: string }; parentMessageId?: string }[] = [];
   const paths: string[] = [];
   const uploads: string[] = [];
+  const typingSpaces: string[] = [];
   let n = 0;
   const request = async (resource: Request | string | URL) => {
     const req = new Request(resource);
@@ -31,7 +32,9 @@ function setup(t: import("node:test").TestContext, turn: (account: string, text:
       : Response.json({ id: att[1], filename: f.name, contentType: f.type, sizeBytes: f.bytes.length });
     if (url.pathname.endsWith("/attachments")) { uploads.push(req.method); return Response.json({ id: "pho_att_up" + ++n }, { status: 201 }); }
     if (url.pathname.endsWith("/messages")) {
-      sent.push(await req.json() as typeof sent[number]);
+      const body = await req.json() as typeof sent[number];
+      if (body.content.type === "typing") { typingSpaces.push(body.spaceId); return new Response(null, { status: 204 }); }
+      sent.push(body);
       return Response.json({ id: "pho_msg_out" + sent.length, status: "dispatched" }, { status: 202 });
     }
     return Response.json({ id: "pho_msg_act" + ++n, status: "dispatched" }, { status: 202 });
@@ -66,11 +69,11 @@ function setup(t: import("node:test").TestContext, turn: (account: string, text:
     return { status: pub.ingest(body, { "webhook-id": id, "webhook-timestamp": timestamp, "webhook-signature": "v1," + signature }), messageId: `pho_msg_${seq}` };
   };
   const settle = async () => { await pub.kick(); await pub.idle(); await new Promise((r) => setTimeout(r, 30)); };
-  return { pub, ingest, sent, paths, turns, settle, uploads };
+  return { pub, ingest, sent, paths, turns, settle, uploads, typingSpaces };
 }
 
 test("several texts become one turn; the reply is plain text, tracked, and goes to that person's space only", async (t) => {
-  const { pub, ingest, sent, turns, settle, paths } = setup(t, async () => ({ reply: "**Three stores** found: [list](https://example.com/a)" }));
+  const { pub, ingest, sent, turns, settle, paths, typingSpaces } = setup(t, async () => ({ reply: "**Three stores** found: [list](https://example.com/a)" }));
   ingest("+12025550111", { type: "text", text: "Find stores" });
   ingest("+12025550111", { type: "text", text: "in Boston" });
   await settle();
@@ -81,8 +84,9 @@ test("several texts become one turn; the reply is plain text, tracked, and goes 
   assert.match(sent[0]!.content.text!, /https:\/\/example\.com\/a/);
   assert.equal(sent[0]!.parentMessageId, undefined, "no quote when the answer follows the newest message");
   assert.deepEqual(pub.outbox.counts(), { dispatched: 1 });
-  assert.ok(paths.some((p) => /\/messages\/pho_msg_1\/read$/.test(p)), "marked read");
-  assert.ok(paths.some((p) => /\/spaces\/pho_spc_111\/typing$/.test(p)), "typing while working");
+  assert.ok(paths.some((p) => /\/spaces\/pho_spc_111\/read$/.test(p)), "marked read");
+  assert.ok(typingSpaces.includes("pho_spc_111"), "typing while working");
+  assert.ok(!paths.some((p) => /\/messages\/[\w-]+\/read$|\/typing$/.test(p)), "the removed routes are never called");
 });
 
 test("an unknown number and an unsigned event get nothing", async (t) => {
