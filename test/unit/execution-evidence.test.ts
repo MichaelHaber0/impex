@@ -138,6 +138,7 @@ test("code that changed is not done until a check passed after the last change",
   assert.match(taskEvidence([edit]).unverifiedCode ?? "", /no test or typecheck ran/);
   assert.match(taskEvidence([edit, failed]).unverifiedCode ?? "", /failed/);
   assert.match(taskEvidence([edit, step({ tool: "self_check", output: "PASSED so far: typecheck and 3 tests (only the files matching \"router\").", input: { tests: "router" } })]).unverifiedCode ?? "", /only some of the tests ran after the last code change/);
+  assert.match(taskEvidence([edit, step({ tool: "run_checks", output: "PASSED: npm test -- failed-login", input: { kind: "test", filter: "failed-login" } })]).unverifiedCode ?? "", /only some of the tests ran/, "a filter that says failed is still a run of some tests");
   assert.equal(taskEvidence([passed, edit]).ok, false, "a check before the change proves nothing");
 });
 

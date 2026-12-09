@@ -55,48 +55,86 @@ const shellCommand = (s: StepRecord) => String(inputOf(s).command ?? "");
 
 // What runs a command unchanged in front of it: environment settings ("CI=1 npm test", "env NODE_OPTIONS=x npx tsc"),
 // "timeout 300", "time", "exec", "nice", "nohup", "sudo", "command", and an opening bracket ("(npm test)", "{ npm test; }").
-// None of them makes it another command (OpenCode reviews of PRs 80 and 92).
-const WRAPPER = /^(?:[({]\s*|(?:time(?:\s+-p)?|exec|nohup|command|nice(?:\s+-n\s*-?\d+)?|sudo(?:\s+-[A-Za-z]+)*|env(?:\s+-[A-Za-z]+)*|timeout(?:\s+--?[A-Za-z-]+(?:=\S+)?)*\s+\d+(?:\.\d+)?[smhd]?)\s+|[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S*)\s+)/;
+// None of them makes it another command (OpenCode reviews of PRs 80 and 92). Each part matches one way only: an option
+// of timeout starts with a letter after its dashes, so "--ab --ab ..." cannot be split many ways (review of PR 93).
+const WRAPPER = /^(?:[({]\s*|(?:time(?:\s+-p)?|exec|nohup|command|nice(?:\s+-n\s*-?\d+)?|sudo(?:\s+-[A-Za-z]+)*|env(?:\s+-[A-Za-z]+)*|timeout(?:\s+--?[A-Za-z][A-Za-z-]*(?:=\S+)?)*\s+\d+(?:\.\d+)?[smhd]?)\s+|[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S*)\s+)/;
 // Where a command line splits into commands: "&&", "||", pipes, ";", new lines and a lone "&" (background), not "2>&1" or "&>".
 const SEPARATOR = /(&&|\|\||\|&|\||;|\n|(?<![<>&])&(?![>&]))/;
 
+interface Part { words: string; then: string; /** Unclosed "(" around it: inside a subshell, "exit" ends only that. */ depth: number }
+
+/** The line with quoted text blanked out, same length: a separator or a test word inside quotes is an argument
+ *  (`git commit -m "fix; npm test green"`, `npm test -- --grep "a;b"`), not a command (review of PR 93). */
+const hideQuoted = (line: string) => line.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, (q) => q[0] + "_".repeat(q.length - 2) + q[q.length - 1]);
+
 /** Each command of a command line, without what runs it unchanged, and the separator after it ("" after the last). */
-function commandsOf(line: string): { words: string; then: string }[] {
-  const bits = line.split(SEPARATOR);
-  const out: { words: string; then: string }[] = [];
+function commandsOf(line: string): Part[] {
+  // A backslash at the end of a line continues the command on the next one.
+  const bits = hideQuoted(line.replace(/\\\r?\n/g, " ")).split(SEPARATOR);
+  const out: Part[] = [];
+  let depth = 0;
   for (let k = 0; k < bits.length; k += 2) {
-    let words = bits[k]!.trim();
+    const raw = bits[k]!;
+    let words = raw.trim();
     for (let before = ""; before !== words; ) { before = words; words = words.replace(WRAPPER, "").trimStart(); }
-    out.push({ words, then: bits[k + 1] ?? "" });
+    out.push({ words, then: bits[k + 1] ?? "", depth: depth + (/^\s*\(/.test(raw) ? 1 : 0) });
+    depth = Math.max(0, depth + (raw.match(/\(/g)?.length ?? 0) - (raw.match(/\)/g)?.length ?? 0));
   }
   return out;
 }
 
-/**
- * Whether a failure of the command at `k` makes the whole line fail: only "&&" may follow it, or "|| exit 1", or a pipe
- * under pipefail. "npm test; echo done", "npm test || true" and "npm test | tail" exit 0 whatever the tests did, so their
- * exit code proves nothing (OpenCode review of PR 80).
- */
-function failureShows(cmds: readonly { words: string; then: string }[], k: number, pipefail: boolean): boolean {
-  for (let j = k; j < cmds.length - 1; j++) {
-    const { then } = cmds[j]!;
-    const rest = cmds.slice(j + 1);
-    if (rest.every((c) => /^[)}\s]*$/.test(c.words)) && then !== "&") return true; // "npm test;" or "{ npm test; }"
-    if (then === "&&" || (pipefail && (then === "|" || then === "|&"))) continue;
-    return then === "||" && /^exit\s+[1-9]\d*\b/.test(rest[0]!.words);
+/** What a "set" command turns on or off: "set -e", "set -euo pipefail", "set +o pipefail", "set -o errexit". */
+function setOptions(words: string, on: Set<string>): void {
+  const t = words.split(/\s+/);
+  if (t[0] !== "set") return;
+  for (let i = 1; i < t.length; i++) {
+    const m = /^([-+])([A-Za-z]+)$/.exec(t[i]!);
+    if (!m) continue;
+    const change = (name: string) => (m[1] === "-" ? on.add(name) : on.delete(name));
+    for (const flag of m[2]!) {
+      if (flag === "e") change("errexit");
+      if (flag === "o" && t[i + 1]) change(t[++i]!);
+    }
   }
-  return true;
+}
+
+/**
+ * Whether a failure of the command at `k` makes the whole line fail: "&&" after it, "|| exit 1", nothing after ";", a
+ * pipe under pipefail, ";" under "set -e" (the shell stops there), or "; exit $?" / "; exit $LASTEXITCODE".
+ * "npm test; echo done", "npm test || true" and "npm test | tail" exit 0 whatever the tests did, so their exit code
+ * proves nothing (OpenCode review of PR 80).
+ */
+function failureShows(cmds: readonly Part[], k: number, on: ReadonlySet<string>): boolean {
+  let hopped = false; // passed an "&&": "set -e" no longer stops at the failure
+  for (let j = k; ; ) {
+    let then = cmds[j]!.then;
+    // Nothing but a closing bracket after ";" or a new line: the group or the line ends there ("npm test;", "{ npm test; } && x").
+    while ((then === ";" || then === "\n") && j + 1 < cmds.length && /^[)}\s]*$/.test(cmds[j + 1]!.words)) then = cmds[++j]!.then;
+    if (then === "") return true;
+    const next = cmds[j + 1]!;
+    if (then === "&&") { hopped = true; j++; continue; }
+    if ((then === "|" || then === "|&") && on.has("pipefail")) { j++; continue; }
+    if (then === ";" || then === "\n") return (on.has("errexit") && !hopped) || /^exit\s+(?:\$\?|"?\$LASTEXITCODE"?)$/.test(next.words);
+    return then === "||" && next.depth === 0 && /^exit\s+[1-9]\d*$/.test(next.words);
+  }
 }
 
 /**
  * A test command as a command of its own ("cd a && npm test"), not a word in another one ("grep -rn tsc package.json"),
  * and placed so that its failure is the line's failure: otherwise the line's exit code says nothing about the tests.
+ * Only "set" options given before it, outside a subshell, count (not "echo pipefail" or "set +o pipefail").
  */
 function isTestCommand(command: string): boolean {
   const cmds = commandsOf(command);
-  const pipefail = /\bpipefail\b/.test(command);
-  const tests = cmds.flatMap((c, k) => (TEST_COMMAND.exec(c.words)?.index === 0 ? [k] : []));
-  return tests.length > 0 && tests.every((k) => failureShows(cmds, k, pipefail));
+  const on = new Set<string>();
+  let found = false;
+  for (let k = 0; k < cmds.length; k++) {
+    if (cmds[k]!.depth === 0) setOptions(cmds[k]!.words, on);
+    if (TEST_COMMAND.exec(cmds[k]!.words)?.index !== 0) continue;
+    if (!failureShows(cmds, k, on)) return false;
+    found = true;
+  }
+  return found;
 }
 
 /** A folder as one key: resolved, and case-folded on Windows. */
@@ -132,8 +170,9 @@ function checkRun(s: StepRecord): CheckRun | undefined {
     return { base: "self_check", filter, label: `self_check${filter ? ` (only "${filter}")` : ""}`, passed: isCheck(s) };
   }
   if (s.tool === "shell") {
+    // Judged on the command as written (isCheck does the same): its new lines separate commands. Spaces are folded only for the key.
+    if (!isTestCommand(shellCommand(s)) || !/^exit code /.test(s.output)) return undefined;
     const command = shellCommand(s).trim().replace(/\s+/g, " ");
-    if (!isTestCommand(command) || !/^exit code /.test(s.output)) return undefined;
     return { base: `shell:${folderKey(i.cwd)}:${command}`, filter: "", label: `\`${command.slice(0, 80)}\``, passed: isCheck(s) };
   }
   if (s.tool === "workspace_run") {
