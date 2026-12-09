@@ -62,7 +62,7 @@ export function createPlatform(c: PlatformConfig) {
   const gate = new ModelGate({
     accounts: c.accounts, policies: loaded.policies, candidates: loaded.candidates,
     user: { get requestsPerDay() { return control.settings().userRequestsPerDay; }, get tokensPerDay() { return control.settings().userTokensPerDay; } },
-    settings: () => ({ inferenceOff: control.settings().inferenceOff, disabledProviders: new Set(control.settings().disabledProviders) }),
+    settings: () => ({ inferenceOff: control.settings().inferenceOff, disabledProviders: new Set(control.settings().disabledProviders), unlimitedAccounts: new Set(control.settings().unlimitedAccounts) }),
   });
   const feedback = c.feedback ? c.accounts.attach((db, key) => new Feedback(db, key, c.accounts, { ...c.feedback!, ...(c.now ? { now: c.now } : {}) })) : undefined;
   const hooks: { deliver?: (account: string, text: string) => Promise<boolean> } = c.deliver ? { deliver: c.deliver } : {};

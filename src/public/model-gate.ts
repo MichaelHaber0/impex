@@ -48,7 +48,12 @@ export interface Candidate {
 export type Outcome = "ok" | "provider" | "caller";
 
 export interface UserAllowance { requestsPerDay: number; tokensPerDay: number }
-export interface GateSettings { inferenceOff: boolean; disabledProviders: ReadonlySet<string> }
+export interface GateSettings {
+  inferenceOff: boolean;
+  disabledProviders: ReadonlySet<string>;
+  /** Accounts the operator exempted from the per-user daily allowance (the provider pools still apply). */
+  unlimitedAccounts?: ReadonlySet<string>;
+}
 
 export type Choice =
   | { ok: true; candidate: Candidate; settle(used: { tokens: number; outcome: Outcome }): void }
@@ -143,7 +148,7 @@ export class ModelGate {
    * `exclude` holds providers and `provider/model` pairs not to try again in this turn. Candidates of the same tier are
    * tried least-used first (rotation, ADR-0175), so no single model or provider pool is emptied while others sit idle.
    */
-  choose(req: { account: string; text: string; estTokens: number; needsTools: boolean; private: boolean; needsVision?: boolean; exclude?: ReadonlySet<string> }): Choice {
+  choose(req: { account: string; text: string; estTokens: number; needsTools: boolean; private: boolean; needsVision?: boolean; exclude?: ReadonlySet<string>; countsRequest?: boolean }): Choice {
     const s = this.settings();
     if (s.inferenceOff) return { ok: false, reason: "off", message: "IMPEX's AI is paused by the operator. Your messages are saved; try again later." };
     const now = this.now();
@@ -161,12 +166,14 @@ export class ModelGate {
     const last = (c: Candidate) => Number(this.lastResort(c.provider));
     usable.sort((a, b) => last(a) - last(b) || Number(b.tier === preferred) - Number(a.tier === preferred) || load.get(a)! - load.get(b)! || turns(a) - turns(b));
     const tokens = Math.max(1, Math.ceil(req.estTokens));
-    const userLimits = [
-      { key: `user:${req.account}:requests`, max: this.user.requestsPerDay, window: DAY },
-      { key: `user:${req.account}:tokens`, max: this.user.tokensPerDay, window: DAY, units: tokens },
-    ];
+    // The user's allowance counts messages, not model calls: a turn's tool rounds, retries and planning call pass
+    // countsRequest: false, so one message with two tool steps costs one request, not three. Tokens always count.
+    const unlimited = s.unlimitedAccounts?.has(req.account) === true;
+    const requestKey: { key: string; max: number; window: number; units?: number } = { key: `user:${req.account}:requests`, max: this.user.requestsPerDay, window: DAY };
+    const tokenKey = { key: `user:${req.account}:tokens`, max: this.user.tokensPerDay, window: DAY, units: tokens };
+    const userLimits = unlimited ? [] : [...(req.countsRequest === false ? [] : [requestKey]), tokenKey];
     const tomorrow = (Math.floor(now / DAY) + 1) * DAY;
-    if (this.accounts.used(userLimits[0]!.key, DAY, now) >= this.user.requestsPerDay || this.accounts.used(userLimits[1]!.key, DAY, now) + tokens > this.user.tokensPerDay) {
+    if (!unlimited && ((req.countsRequest !== false && this.accounts.used(requestKey.key, DAY, now) >= this.user.requestsPerDay) || this.accounts.used(tokenKey.key, DAY, now) + tokens > this.user.tokensPerDay)) {
       return { ok: false, reason: "user-limit", message: "You have used today's free AI allowance. It resets at 00:00 UTC.", retryAt: tomorrow };
     }
     for (const c of usable) {
@@ -193,14 +200,17 @@ export class ModelGate {
           if (outcome !== "caller") this.record(c.provider, outcome === "ok");
           // A turn that failed on the provider's side gives the user's own allowance back (a fresh account ran out after
           // three failed turns); the provider pool stays charged, because the call may still have used it.
+          const giveBack = () => this.accounts.refund(userLimits.map((k) => ({ key: k.key, window: DAY, units: k.units ?? 1 })), now);
+          // Nothing was asked of the provider (a call skipped before it went out): the user's allowance comes back whole.
+          if (outcome === "caller" && Math.max(0, used) === 0) { giveBack(); return; }
           if (outcome === "provider") {
-            this.accounts.refund([{ key: userLimits[0]!.key, window: DAY, units: 1 }, { key: userLimits[1]!.key, window: DAY, units: tokens }], now);
+            giveBack();
             const poolDiff = Math.ceil(Math.max(0, used)) - tokens;
             if (poolDiff > 0) this.accounts.charge([pool[1]!, ...own.slice(1)].map((k) => ({ key: k.key, window: DAY, units: poolDiff })), now);
             return;
           }
           const diff = Math.ceil(Math.max(0, used)) - tokens;
-          const keys = [userLimits[1]!, pool[1]!, ...own.slice(1)].map((k) => ({ key: k.key, window: DAY, units: Math.abs(diff) }));
+          const keys = [...userLimits.filter((k) => k === tokenKey), pool[1]!, ...own.slice(1)].map((k) => ({ key: k.key, window: DAY, units: Math.abs(diff) }));
           if (diff < 0) this.accounts.refund(keys, now);
           else if (diff > 0) this.accounts.charge(keys, now); // what was used beyond the reservation still counts
         },
