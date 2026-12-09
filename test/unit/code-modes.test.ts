@@ -155,6 +155,32 @@ test("OpenCode review of PR 80: a hidden exit code, a wrapped test command and r
   assert.deepEqual(deepCodeGate([...edited, narrow, step("run_checks", "PASSED: npm test", { kind: "test" })]), { ok: true });
 });
 
+test("review of PR 93: quotes, line breaks, set options and subshells decide whether a test's failure shows", () => {
+  const edited = [step("edit_code", "Edited src/a.ts", { path: "src/a.ts" })];
+  const shell = (command: string, output = "exit code 0", ok = true) => step("shell", output, { command }, ok);
+  // A command continued over lines is one command; a new line between commands separates them (not proof, and not a failure).
+  assert.deepEqual(deepCodeGate([...edited, shell("npm test \\\n  --coverage")]), { ok: true });
+  assert.deepEqual(deepCodeGate([...edited, shell("npm test\n")]), { ok: true });
+  assert.match(deepCodeGate([...edited, shell("npm test\necho done")]).why!, /nothing has run the tests/);
+  // Not proof: pipefail only as a word, or turned off; "exit" inside a subshell; test words inside quotes.
+  for (const command of ["set +o pipefail; npm test | tail -5", "npm test | tail -20 && echo pipefail", "npm test | tail -5 # pipefail",
+    "set -o pipefail; set +o pipefail; npm test | tail -5", "(set -o pipefail); npm test | tail -5",
+    "(npm test || exit 1); echo done", "npm test || (exit 1); echo done", "git commit -m \"fix router; npm test green\"",
+    "echo \"run: cd web && npm test\"", "echo 'npm test'", "set -e; npm test && echo ok; echo done"]) {
+    assert.equal(deepCodeGate([...edited, shell(command)]).ok, false, command);
+  }
+  // Proof: the failure shows in the exit code.
+  for (const command of ["set -euo pipefail; npm test 2>&1 | tail -20", "set -o pipefail\nnpm test | tee log.txt", "set -e; npm test; echo done",
+    "set -e\ncd web\nnpm test\necho done", "npm test; exit $?", "npm test; exit $LASTEXITCODE", "{ npm test; } && echo ok",
+    "npm test -- --grep \"a;b\"", "FOO='a; b' npm test", "npm test && echo ok || exit 1"]) {
+    assert.deepEqual(deepCodeGate([...edited, shell(command)]), { ok: true }, command);
+  }
+  // No input makes the command reading slow (it runs on every finished task; a command may be 8,000 characters).
+  const started = performance.now();
+  for (const command of ["timeout " + "--ab ".repeat(2000) + "npm test", "timeout " + "--a=b ".repeat(1300) + "npm test", "(".repeat(4000) + "npm test", "\"".repeat(8000)]) deepCodeGate([...edited, shell(command)]);
+  assert.ok(performance.now() - started < 1_000, `took ${Math.round(performance.now() - started)} ms`);
+});
+
 test("deep code runs until done: no auto-continue cap, a long time limit, the same cost limit", () => {
   const l = deepLimits({ maxSteps: 20, maxTimeMs: 600_000, maxCostUsd: 0.5, autoContinueMax: 25 });
   assert.equal(l.autoContinueMax, Number.MAX_SAFE_INTEGER);

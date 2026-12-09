@@ -30,7 +30,8 @@ Format:
 - Changed: `src/brain/code-modes.ts` (`deepCodeGate` needs a passing whole check; `isTestCommand` strips `timeout`/`time`/`exec`/
   `sudo`/`(` and counts a test command only where its failure fails the line; only `kind: test` takes a filter),
   `src/self/tools.ts` (`self_check` that ran 0 tests is an error), `src/brain/evidence.ts` (note for the narrowed case).
-- Verified: the 3 new tests fail on bdb7528 and pass with the fix; `eval:reliability` 44/44; `npm run check` in the PR.
+- Verified: the 3 new tests fail on bdb7528 and pass with the fix; an independent Claude review's findings (quotes, line
+  continuations, pipefail/set -e, subshell exit, regex backtracking) each got a test; `npm run check` 1,975 tests, 0 fail.
 - Not verified / assumed: mocked only. Shell-level test filters (`pytest -k`, one test file) are not parsed; `npm run check` via
   `shell` is still not recognised as a check.
 - Open: owner's word to merge PR #93.
