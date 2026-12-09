@@ -414,7 +414,11 @@ test("restart: the marker, the clean environment, and a kept copy of the restart
   assert.match(fs.readFileSync(helper, "utf8"), /restoreSet/);
 });
 
-test("in the app: coding requests load the code tools and the engineering prompt; self-edit loads both groups", { skip: process.platform !== "win32" }, async () => {
+// The code tools come with PC control on Windows and with server control on Linux (src/app.ts), so both run here; until
+// 2026-12-09 (E-171) these two ran on Windows only, and Linux CI never checked the self-edit switch.
+const CODE_TOOLS_HERE = process.platform === "win32" || process.platform === "linux" ? false : "the code tools need Windows or Linux";
+
+test("in the app: coding requests load the code tools and the engineering prompt; self-edit loads both groups", { skip: CODE_TOOLS_HERE }, async () => {
   const self = tmp("impex-self-");
   const file = write(self, "src/hello.ts", "export const hello = 'hi';\n");
   const { app, groq, gemini } = testApp(
@@ -458,7 +462,7 @@ test("in the app: coding requests load the code tools and the engineering prompt
   app.close();
 });
 
-test("without self-improvement the code tools leave IMPEX's own source alone", { skip: process.platform !== "win32" }, async () => {
+test("without self-improvement the code tools leave IMPEX's own source alone", { skip: CODE_TOOLS_HERE }, async () => {
   const self = tmp("impex-self-");
   const file = write(self, "src/hello.ts", "export const hello = 'hi';\n");
   const { app } = testApp({}, { IMPEX_PC_CONTROL: "on" }, { selfRoot: self, pcExec: async () => ok() });

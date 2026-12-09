@@ -3278,3 +3278,7 @@ new MutationObserver(() => {
   addEventListener("pageshow", (event) => { if (event.persisted) check(); });
   document.addEventListener("visibilitychange", () => { if (!document.hidden) check(); });
 })();
+
+// Last line of the app (2026-12-09, E-170): every button is wired. src/http/ui-check.ts waits for this mark before it
+// clicks; without it a slow first load (a cold Windows runner) was reported as buttons that "do nothing".
+document.documentElement.dataset.appReady = "1";

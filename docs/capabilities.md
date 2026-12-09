@@ -210,7 +210,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   DOCX/XLSX/PPTX/PDF/CSV/HTML/ZIP made and validated then delivered as tenant-owned binary artifacts, a capability registry
   that never picks a chargeable backend at $0 and lists each connection's real state, `contained` tools that never ask; a
   private headless Chrome per workspace behind an SSRF-blocking egress proxy with a human-only guard (`web` group: `web_go`,
-  `web_read`, `web_act`).
+  `web_read`, `web_act`; all three taint the task, and a new tab whose address carries a query asks after a page was read,
+  E-173). The UI check waits for the app's `appReady` mark before it clicks (E-170).
 
 ## Public service for other people (off)
 - Multi-tenant platform (ADR-0096, `docs/multi-tenancy.md`, progress `docs/archive/implementation-progress.md`): built on
