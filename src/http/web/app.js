@@ -1707,7 +1707,15 @@ async function renderView(view) {
     const list = el("div", "list");
     list.style.marginTop = "16px";
     const del = (kind, id) => [["Delete", "no", (node) => leave(node, () => manage({ kind, action: "delete", id }))]];
-    if (S.tab === "memory") for (const m of o.memory) list.appendChild(item(m.text, "", m.kind + " · " + when(m.updatedAt), null, del("memory", m.id)));
+    // ADR-0135: each note says what kind it is, who wrote it and how sure IMPEX is; Edit corrects it, Confirm makes a guess certain.
+    if (S.tab === "memory") for (const m of o.memory) {
+      const from = { owner: "from you", learned: "learned from your corrections", model: "saved by IMPEX" }[m.source] || "";
+      const sure = m.confidence && m.confidence !== "confirmed" ? m.confidence : "";
+      const badge = sure ? [sure, "warn"] : null;
+      const acts = [["Edit", "", () => { const t = prompt("Correct this memory:", m.text); if (t && t.trim() && t.trim() !== m.text) manage({ kind: "memory", action: "update", id: m.id, prompt: t.trim() }, "Corrected."); }]];
+      if (sure) acts.push(["Confirm", "", () => manage({ kind: "memory", action: "confirm", id: m.id }, "Confirmed.")]);
+      list.appendChild(item(m.text, "", [m.dim ? "how to answer you" : m.kind, from, when(m.updatedAt)].filter(Boolean).join(" · "), badge, acts.concat(del("memory", m.id))));
+    }
     if (S.tab === "skills") {
       for (const s of o.skills) {
         const it = item(s.name, s.description, "used " + s.uses + " times" + (s.wins || s.fails ? " · " + s.wins + " worked, " + s.fails + " did not" : ""), null, del("skill", s.name));

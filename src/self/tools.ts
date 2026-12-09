@@ -175,6 +175,10 @@ export function selfTools(opts: SelfOptions): Tool<any>[] {
       const serial = (opts.platform ?? process.platform) === "win32" ? [] : ["--test-concurrency=1"];
       const tests = await run(process.execPath, ["--import", "./test/temp-sandbox.ts", "--test", ...serial, "--test-timeout=120000", pattern], { cwd, signal: ctx.signal, timeoutMs: serial.length ? 1_200_000 : 600_000, env });
       const summary = testSummary(`${tests.stdout}\n${tests.stderr}`);
+      // A filter that matches no file runs 0 tests and exits 0: that is not a pass (OpenCode review of PR 80).
+      if (tests.code === 0 && /^0 tests\b/.test(summary)) {
+        throw new Error(`No test ran: ${i.tests ? `no test file matches "${i.tests}" (${pattern})` : `no test file under ${pattern}`}. The typecheck passed. ${i.tests ? "Name part of a test file's name, or run self_check without tests." : ""}`.trim());
+      }
       if (tests.code !== 0) {
         const failures = `${tests.stdout}\n${tests.stderr}`.split("\n").filter((l) => /^\s*(✖|not ok\b)/.test(l)).slice(0, 12).join("\n");
         return { text: `FAILED at the tests (${summary}):\n${failures}\n${tail(tests, 2_500)}\nFix the cause (the code, or a test that describes the old behaviour) and run self_check again, or self_undo.`, failed: true };

@@ -121,7 +121,7 @@ test("a failed message prints one line per attempt and continues", async () => {
   const o = io();
   assert.equal(await processLine(app, state, "hi", o.io), "continue");
   assert.match(o.text(), /All model providers failed/);
-  assert.match(o.text(), /Gemini \(gemini-2.5-flash\): AUTH/);
+  assert.match(o.text(), /Gemini \(gemini-flash-latest\): AUTH/);
   assert.match(o.text(), /Groq \(openai\/gpt-oss-120b\): NETWORK/);
 });
 

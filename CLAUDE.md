@@ -71,25 +71,23 @@ GitHub is the source of truth. `AGENTS.md` (every agent), this file, `docs/engin
 each assignment. Never give OpenCode secrets, `.env`, `data/` or customer data. Update `STATUS.md` when what is deployed or open changes.
 
 ## Architecture
-- Core loop: plan → execute → verify → learn (not just Q&A); full MCP client; long-term memory across sessions; reachable
-  over WhatsApp, email, Telegram and other messaging, not just the CLI.
+- Core loop: plan → execute → verify → learn; full MCP client; long-term memory across sessions; reachable over WhatsApp,
+  email, Telegram and other messaging.
 - Models: Claude while it has credit, then free models through a provider-fallback router, never one hard-coded call.
 - Safety: anything irreversible (sends, deletes, payments) needs an explicit confirm step unless the owner raised
   `IMPEX_AUTONOMY` (`ask` default | `auto` | `full`, ADR-0014). Code and tests default to `ask`; never change that default.
 - Non-goals: IMPEX Glasses, Energy and FEEL are hardware. This repo is software only (IMPEX Core).
 
 ## Status
-What is built, area by area with its ADRs and files: `docs/capabilities.md` (models, agent loop and evidence, tools, safety
-and owner rules, memory, channels, scheduling and goals, self-editing, connections, business, workspaces, the public
-service, setup, the executive controller, and what is live-verified). A change that adds or changes a capability edits its
-area's section there, not this file. Deployed and live-checked: `docs/engineering/STATUS.md`. Dated reports: `docs/archive/`.
+What is built, area by area with ADRs and files, and what is live-verified: `docs/capabilities.md`; a capability change edits
+its section there. Deployed and live-checked: `docs/engineering/STATUS.md`. Dated reports: `docs/archive/`.
 
 ## Conventions
 - Node.js ≥ 24 runs TypeScript directly (type stripping), no build step. ESM, `strict`, `erasableSyntaxOnly`: no enums,
   namespaces or parameter properties. Imports use `.ts` extensions; type-only imports use `import type`.
 - Commands: `npm start`, `npm run agent`, `mcp`, `app`, `setup:desktop`, `npm test`, `npm run typecheck`. `npm run check`
-  (typecheck, tests, the five offline evaluations `eval:engineering`, `eval:business`, `eval:reliability`, `eval:playbooks`,
-  `eval:questions`) runs before any work is called done; `scripts/codex-setup.sh` prepares a Linux container. Add a case for
+  (typecheck, tests, the seven offline evaluations `eval:engineering`, `business`, `reliability`, `playbooks`, `questions`,
+  `planning`, `adaptive`) runs before any work is called done; `scripts/codex-setup.sh` prepares a Linux container. Add a case for
   real failures. Real APIs: `npm run eval -- --live-groq`, `npm run test:live`.
 - TDD with `node:test`. Unit tests never touch the network: use `FakeProvider` (`src/models/providers/fake.ts`) or a stub
   `fetch` passed to the SDK.
@@ -114,6 +112,9 @@ area's section there, not this file. Deployed and live-checked: `docs/engineerin
   env. A tool that creates future work for IMPEX (reminder, task, goal) is wrapped with `restrained` in `src/app.ts`.
 - What a task did is decided from its step records, never from the model's answer (ADR-0094, `src/brain/evidence.ts`): keep
   it deterministic; add an `eval:reliability` scenario for every real false completion.
+- Planning (ADR-0125): requirements come from the objective and live on the plan through compaction, model switch, restart
+  and replan; `applyPlanUpdate` owns transitions (no done without evidence or before `after`; done work is never skipped or
+  superseded); only `decideCompletion` says done. Simple tasks: one call, no plan.
 - Model calls go through the router only; SDK clients use `maxRetries: 0`. Rate limits are learned: `limits` in
   `free-providers.ts` is only a first guess.
 - The code tools never write `data/`, `.env`, `.git` or `node_modules`. Test self-editing on a copy of the repository.
@@ -126,4 +127,4 @@ area's section there, not this file. Deployed and live-checked: `docs/engineerin
   `settings-registry.test.ts` fails on any drift.
 - Windows: patch files with the Edit tool, not a shell heredoc or `node -e` (Git Bash halves `\\`: broken regexes, `\n` turned
   into line breaks). Live-test anything that opens a window from PowerShell (in Git Bash `Start-Process notepad` finds Git's
-  script). `npm run doctor` checks the whole setup (never prints a key).
+  script). `npm run doctor` checks the setup (never prints a key).

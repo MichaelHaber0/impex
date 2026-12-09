@@ -355,6 +355,12 @@ test("self tools: a change must pass typecheck, tests and a start-up before IMPE
   await assert.rejects(run("self_restart", { note: "a is 2 now" }), /Run self_check/);
   state.boot = { ok: true, detail: "the changed program started and answered" };
   assert.match(await run("self_check", { tests: "router" }), /PASSED so far.*Run self_check without a filter before self_restart/);
+  // A filter that matches no test file runs 0 tests and exits 0: not a pass (OpenCode review of PR 80).
+  const all = state.tests;
+  state.tests = ok("ℹ tests 0\nℹ suites 0\nℹ pass 0\nℹ fail 0\n");
+  await assert.rejects(run("self_check", { tests: "zzz" }), /^Error: No test ran: no test file matches "zzz" \(test\/unit\/\*zzz\*\.test\.ts\)\. The typecheck passed\./);
+  await assert.rejects(run("self_check"), /No test ran: no test file under test\/unit\/\*\*\/\*\.test\.ts\. The typecheck passed\.$/);
+  state.tests = all;
   await assert.rejects(run("self_restart", { note: "a is 2 now" }), /Run self_check/);
   assert.match(await run("self_check"), /^PASSED: typecheck, 548 tests, 548 passed, and the changed program started and answered\. You may now self_restart\.$/);
   // A file changed after the check: the check no longer covers what is on disk.

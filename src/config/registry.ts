@@ -59,7 +59,7 @@ export interface Setting {
 }
 
 /** The providers IMPEX tries, in this order unless IMPEX_MODEL_ORDER puts some first. */
-export const DEFAULT_MODEL_ORDER: readonly string[] = ["gemini", "cerebras", "custom", "groq", "mistral", "openrouter", "nvidia", "ollama", "kilo", "ovh", "llm7", "pollinations"];
+export const DEFAULT_MODEL_ORDER: readonly string[] = ["gemini", "cerebras", "custom", "groq", "cloudflare", "mistral", "openrouter", "zai", "nvidia", "ollama", "kilo", "ovh", "llm7", "pollinations"];
 
 const ON_OFF = "on | off";
 
@@ -101,10 +101,12 @@ export const SETTINGS: readonly Setting[] = Object.freeze([
   ...providerSettings,
   { name: "POLLINATIONS_API_KEY", section: "models", where: "any", type: "text", values: "an API key", secret: true, about: "Optional Pollinations key for generate_image (it can then use the Z-Image Turbo model); without it the open tier is used." },
   { name: "OPENAI_API_KEY", section: "models", where: "any", type: "text", values: "an API key", secret: true, about: "OpenAI key for the ask_chatgpt tool, which OpenAI bills per call, so it stays off unless IMPEX_PAID_SERVICES names openai (E-85)." },
+  { name: "CLOUDFLARE_ACCOUNT_ID", section: "models", where: "any", type: "text", values: "a 32-character account ID", about: "The Cloudflare account Workers AI runs in, shown on its Workers AI page and not a secret; with CLOUDFLARE_API_TOKEN it switches Cloudflare Workers AI on (ADR-0160)." },
+  { name: "IMPEX_BROKER_CLOUDFLARE_ACCOUNT_ID", section: "broker", where: "broker", type: "text", values: "a 32-character account ID", about: "The broker's own Cloudflare account for public AI, with IMPEX_BROKER_CLOUDFLARE_API_TOKEN (ADR-0160)." },
   { name: "IMPEX_KEYLESS", section: "models", where: "any", type: "switch", values: ON_OFF, default: "on", about: "The open endpoints that need no key (Kilo, OVHcloud, LLM7, Pollinations), tried last; off removes them." },
   { name: "IMPEX_DISCOVER", section: "models", where: "any", type: "switch", values: ON_OFF, default: "on", about: "Ask each provider for its model list at start-up and every six hours." },
   { name: "IMPEX_MODEL_SCOUT", section: "models", where: "any", type: "switch", values: ON_OFF, default: "off", about: "on: test every free model once a day and use only the ones that pass (meant for the server, ADR-0089)." },
-  { name: "IMPEX_SCOUT_TRIAL", section: "models", where: "any", type: "choice", values: "skip | keep", default: "skip", about: "Models a provider offers free for evaluation only (NVIDIA): skip them or keep them." },
+  { name: "IMPEX_SCOUT_TRIAL", section: "models", where: "any", type: "choice", values: "skip | keep", default: "skip", about: "Models a provider offers free for evaluation only (NVIDIA): skip them (the scout and the production chain leave them out) or keep them on purpose." },
   { name: "IMPEX_SWITCH_AT", section: "models", where: "any", type: "number", values: "an integer from 50 to 100 (percent)", default: "90", about: "Move to the next model when one has used this share of its minute or its day; 100 waits for the limit." },
   { name: "IMPEX_MAX_WAIT_MIN", section: "models", where: "any", type: "number", values: "an integer from 0 to 720 (minutes)", default: "3", about: "When every model is at its limit, how long one model call waits for the first to free up." },
   { name: "IMPEX_MODEL_ORDER", section: "models", where: "any", type: "list", values: `comma-separated provider ids: ${DEFAULT_MODEL_ORDER.join(", ")}`, about: "Providers to try first, in this order; the others follow in the default order." },
@@ -143,6 +145,7 @@ export const SETTINGS: readonly Setting[] = Object.freeze([
   { name: "IMPEX_INITIATIVE_MAX", section: "safety", where: "any", type: "number", values: "an integer, 0 or more", default: "3", about: "With IMPEX_INITIATIVE=allow, the most such items IMPEX gives itself in a day." },
   { name: "IMPEX_PC_CONTROL", section: "safety", where: "any", type: "switch", values: ON_OFF, default: "off", about: "PC control tools: the whole desktop on Windows (ADR-0018); on the Linux server, headless commands and files." },
   { name: "IMPEX_SERVER_CONTROL", section: "safety", where: "server", type: "switch", values: ON_OFF, default: "off", about: "on: the server's IMPEX may run commands on the server itself (server_shell) and use the headless PC tools there." },
+  { name: "IMPEX_MEMORY_LEARNING", section: "safety", where: "any", type: "choice", values: "auto | explicit | off", default: "auto", about: "How IMPEX learns how you like to be answered (ADR-0135): auto also saves a correction you repeat; explicit only what you say outright (\"always\", \"from now on\"); off learns nothing." },
   { name: "IMPEX_SELF_IMPROVE", section: "safety", where: "any", type: "switch", values: ON_OFF, default: "off", about: "Reflection after tasks, the skill library, self-written tools and changes to IMPEX's own code (ADR-0019)." },
   { name: "IMPEX_CLAUDE_FIX", section: "safety", where: "any", type: "switch", values: ON_OFF, default: "off", about: "on: IMPEX may hand a fix to Claude Code on this machine, which uses Michael's Claude plan." },
   { name: "IMPEX_FENCE_PROXY", section: "safety", where: "server", type: "url", values: "off, or a proxy URL", about: "Where commands and scripts IMPEX runs on the server may connect: off for nowhere, or a narrower proxy; unset, the service's egress proxy." },

@@ -18,7 +18,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   `IMPEX_OLLAMA_CONTEXT`: auto by this computer's memory, 0 for Ollama's own setting); mocked only, not yet live-checked.
 - ADR-0027: requests are fitted to small models (`src/models/providers/fit.ts`, error kind `TOO_LARGE` moves to the next
   model); free/open providers (`src/models/free-providers.ts`: Gemini, Cerebras, Mistral, OpenRouter, NVIDIA, Ollama; model
-  chosen from each provider's own list at start-up).
+  chosen from each provider's own list at start-up). ADR-0160: Cloudflare Workers AI (no-training, may take private work; `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID`) and Z.ai (free GLM Flash, `ZAI_API_KEY`), offline-tested only until keys are added; Gemini takes every free model, paid and retired ones left out; `npm run models:count` counts free models per list without calling any. Measured 2026-12-09: about 60 free models listed, 14 passed a live tool call.
 - ADR-0028 to 0031 (`docs/decisions/0028-models-coding-self-edit.md`): the usage ledger (`src/models/limits.ts`: limits
   learned from reply headers and refusals, a model without room is skipped, the router waits up to `IMPEX_MAX_WAIT_MIN` when
   all rest); several models per provider chosen from its own list; usage-based switching before the limit
@@ -28,7 +28,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - Model scout (ADR-0089, `src/models/scout.ts`, `IMPEX_MODEL_SCOUT`, `npm run models:scout`): every free provider's list is
   judged (free, terms, chat, tools, context), new models get a live tool-call test within a per-provider budget, verified ones
   become the rotation, dead ones leave; NVIDIA and NVIDIA-hosted free models are excluded as evaluation-only
-  (`IMPEX_SCOUT_TRIAL`); the keyless Kilo Gateway is a provider; runs daily on the server.
+  (`IMPEX_SCOUT_TRIAL`), from the scout and, since E-250, from the production chain whether the scout is on or off; the keyless Kilo Gateway is a provider; runs daily on the server.
 - Kilo and OpenRouter serve production from concrete free models only (`eligibleModel` in `src/models/free-providers.ts`,
   E-43, ADR-0089 addendum): never a router (`openrouter/free`, `kilo-auto/...`) or an `nvidia/` id, whether it comes from the
   list, the fallback, the scout file or `.env`; on a gateway only today's list counts (nothing from the scout file or `.env`
@@ -68,12 +68,23 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - Execution evidence (ADR-0094, `docs/decisions/0094-execution-evidence.md`, progress
   `docs/archive/PROGRESS-reliability-overhaul.md`): tool errors classified (transient, ambiguous, auth, invalid), read-only
   retries, per-call time limits and a per-service circuit breaker in the registry; an action that failed, was refused or has
-  an unknown outcome is listed after the answer and the task is not `done`; changed code is done only when the newest run of every check after the last change passed (E-110);
+  an unknown outcome is listed after the answer and the task is not `done`; changed code is done only when the newest run of every check after the last change passed (E-110)
+  and one of them was a whole check, not a run of only some tests, run so that a failure shows in its exit code (E-130);
   a workspace's writes are code changes and its sandbox runs are checks, and a passing run whose script, written in the task,
   never ran or loaded what was built (a copy of its logic, a grep of its text) does not count (E-122, `hollowCheck` in
   `src/brain/evidence.ts`); an answer that says checks passed against that record gets a plain line under it (E-123); a
   reply still cut off at the length limit after two continuations gets one pass without tools to finish it, or is labelled
   an unfinished draft (E-124); MCP actions never replay; `npm run eval:reliability` (44 scenarios).
+- Planning and execution engine (ADR-0125, `docs/decisions/0125-planning-and-execution-engine.md`): requirements `R1..Rn`
+  from the objective's numbered list or one bulleted list of work (`src/brain/requirements.ts`; constraints and context are
+  not requirements) live on the plan and are re-seeded by `restorePlan` after a restart (E-190, E-191); `update_plan` steps
+  take `after` (dependencies; cycles and premature start or done refused) and `superseded` + `replacedBy` (a replan: done
+  work stays, a replacement must still be open and inherits the requirement; a clear failure it worked around is noted, a
+  refusal or unknown outcome never, E-192); plan `version` and `changes`; `readySteps`, `criticalPath`, `planLevel`;
+  `decideCompletion` (`src/brain/completion.ts`) is the one done/incomplete decision, its reasons stored as `incomplete` on
+  the task record with `level`; read-only calls of a turn run at most 6 at once (E-193); the plan goes into the restart
+  journal. `npm run eval:planning` (15 scenarios with deliberately bad scripted models): main 12/15 with 2 false
+  completions, now 15/15 with 0, 66 model calls against 67. Mocked only; not run live.
 - Durable done (ADR-0090): `update_plan` done needs a tool result since the step opened and a goal is done only when
   verified; tasks checkpoint into their conversation before every no-replay action.
 - OpenCode audit fixes E-26 to E-34 (`test/unit/audit-e26-e34.test.ts`): a request that names an outbound action, or a claim
@@ -137,6 +148,14 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   schedule, the inbox, mutes, standing rules and go-aheads are written whole and flushed, keep the replaced file as `.bak`, and
   a damaged file is set aside and restored from it; a file that cannot be read this time is never moved or saved over.
   A new store uses `jsonFile` too (no hand-made `JSON.parse` and `.tmp` rename); moving one keeps its format byte for byte.
+- Adaptive user memory (ADR-0135, `src/memory/learn.ts`): how Michael likes answers (length, technical level, format, emoji,
+  tone, questions, progress) is read from his own messages with no model call ("for now": that conversation; "always" or
+  "I'm a developer": a confirmed note; a repeated "too long": tentative, then strong) and sent to every model as a short
+  style block that never grants anything (`IMPEX_MEMORY_LEARNING` auto | explicit | off). Notes carry source, confidence and
+  confirmation date; the Memory page edits, confirms and deletes them; notes claiming a permission are refused from every
+  writer. Notes per request: all while they fit 1,200 chars, else ranked (rarity, confidence, recency). "Like last time"
+  recalls the matching older conversation. Public accounts learn fixed-sentence preferences in their own layer.
+  `npm run eval:adaptive` measures it against the old behaviour (mocked; live adherence not measured, E-212).
 - Self-improvement (`IMPEX_SELF_IMPROVE=on`, ADR-0019): reflection after tasks proposes skills Michael accepts in the chat
   window, skills track outcomes, `create_tool`/`run_tool` self-written script tools, the seeded `improve-yourself` skill.
 

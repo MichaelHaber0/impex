@@ -3,7 +3,7 @@
 // test: one tool call and one answer. Models that pass join the rotation; models that disappear or keep failing
 // leave it. The test is budgeted per provider, because some free allowances are per account (OpenRouter: 50
 // requests a day for all its free models together) and every probe spends from them.
-import { AGGREGATORS, NOT_CHAT, PROVIDER_TERMS, eligibleModel, freePricing as allZero, gatewayRefusal, isClaudeModel, modelVision, saysTrialOnly, strength, type ProviderTerms } from "./free-providers.ts";
+import { AGGREGATORS, GEMINI_NOT_CHAT, NOT_CHAT, PROVIDER_TERMS, eligibleModel, freePricing as allZero, gatewayRefusal, isClaudeModel, modelVision, saysTrialOnly, strength, type ProviderTerms } from "./free-providers.ts";
 import type { Limits, RateInfo } from "./limits.ts";
 import type { ErrorKind } from "./errors.ts";
 import type { ChatMessage, ToolCall, ToolSpec } from "./types.ts";
@@ -88,7 +88,7 @@ export function judge(provider: string, r: Record<string, unknown>, trial: "skip
   if (isClaudeModel(model)) return no("unsuitable", "Claude is never used through a free provider");
   if (NOT_CHAT.test(model) || r.active === false) return no("unsuitable", "not a chat model");
   if (provider === "groq" && /safeguard|allam|compound|orpheus|playai|prompt-guard/i.test(model)) return no("unsuitable", "not a chat model");
-  if (provider === "gemini" && /deep-research|antigravity|decision|gemma-3n/i.test(model)) return no("unsuitable", "an agent product, not a chat model");
+  if (provider === "gemini" && GEMINI_NOT_CHAT.test(model)) return no("unsuitable", "an agent product, not a chat model");
   if (provider === "llm7" && (r.model_type !== "chat" || r.tier !== "turbo")) return no("unsuitable", "not served without a key");
   if (context !== undefined && context < 32_000) return no("unsuitable", `context ${context} tokens`);
   if (Array.isArray(r.supported_parameters) && !r.supported_parameters.includes("tools")) return no("unsuitable", "no tool calls");
@@ -379,7 +379,7 @@ export function scoutChoice(state: ScoutState | undefined, provider: string, tri
   return undefined;
 }
 
-const NAMES: Record<string, string> = { groq: "Groq", gemini: "Gemini", cerebras: "Cerebras", mistral: "Mistral", openrouter: "OpenRouter", nvidia: "NVIDIA", ovh: "OVHcloud", llm7: "LLM7", pollinations: "Pollinations", kilo: "Kilo" };
+const NAMES: Record<string, string> = { groq: "Groq", gemini: "Gemini", cerebras: "Cerebras", mistral: "Mistral", openrouter: "OpenRouter", nvidia: "NVIDIA", ovh: "OVHcloud", llm7: "LLM7", pollinations: "Pollinations", kilo: "Kilo", cloudflare: "Cloudflare", zai: "Z.ai" };
 
 /** One short paragraph for Michael: how many models are usable, and what changed. */
 export function summarize(report: ScoutReport): string {
@@ -404,4 +404,6 @@ export const BUDGETS: Readonly<Record<string, { daily: number; sweep: number; ga
   llm7: { daily: 8, sweep: 12, gapMs: 2_000 },
   pollinations: { daily: 2, sweep: 4, gapMs: 46_000 },
   kilo: { daily: 20, sweep: 40, gapMs: 1_500 },
+  cloudflare: { daily: 10, sweep: 20, gapMs: 3_000 },
+  zai: { daily: 4, sweep: 6, gapMs: 6_000 },
 };
