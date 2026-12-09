@@ -205,3 +205,17 @@ test("reminders and background tasks have separate waiting limits (review of PR 
   assert.throws(() => s.platform.jobs.enqueue(a.id, "reminder", { text: "one more" }, { runAt: Date.now() + 86_400_000 }), /reminders waiting/);
   assert.ok(s.platform.jobs.enqueue(a.id, "turn", { conversation: a.conv, text: "hi" }, { runAt: Date.now() + 86_400_000 }));
 });
+
+test("a model that re-runs an earlier turn's reminder does not set it twice (seen live on the pilot)", async () => {
+  const s = setup((req) => {
+    const tool = lastTool(req);
+    if (tool) return { text: tool.text };
+    // The same call on both turns, as a model re-reading "remind me in 2 hours" from the history would make it.
+    return { calls: [{ name: "set_reminder", input: { text: "Call the dentist", in_minutes: /word doc/.test(req.messages.at(-1)!.text) ? 118 : 120 } }] };
+  });
+  const a = s.make("a@example.test");
+  assert.match((await s.platform.chat.turn(a.id, a.conv, "remind me in 2 hours to call the dentist")).reply, /Reminder set/);
+  assert.match((await s.platform.chat.turn(a.id, a.conv, "now make me a word doc about teeth")).reply, /already set/);
+  assert.equal(s.platform.jobs.waiting(a.id, "reminder").length, 1);
+  assert.match(s.requests[0]!.system, /Act only on the user's latest message/);
+});

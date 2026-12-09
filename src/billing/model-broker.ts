@@ -17,6 +17,10 @@ const DAY = 86_400_000;
 export const BROKER_SAFETY = 0.9;
 export const MAX_OUTPUT = 2048;
 export const MAX_BODY = 256 * 1024;
+/** A completion with pictures (2 of at most 4 MB, base64) and a voice note (10 MB, base64) need larger bodies (ADR-0170). */
+export const MAX_MODEL_BODY = 12 * 1024 * 1024;
+export const MAX_SPEECH_BODY = 15 * 1024 * 1024;
+const IMAGE_TOKENS = 1600;
 
 const text = (max: number) => z.string().max(max);
 const toolCall = z.object({ id: text(200), name: text(100), input: z.unknown() }).strict();
@@ -26,6 +30,7 @@ const message = z.object({
   toolCalls: z.array(toolCall).max(8).optional(),
   toolCallId: text(200).optional(),
   isError: z.boolean().optional(),
+  images: z.array(z.object({ mediaType: z.enum(["image/png", "image/jpeg", "image/webp", "image/gif"]), data: z.string().max(5_600_000).regex(/^[A-Za-z0-9+/=]*$/) }).strict()).max(2).optional(),
 }).strict();
 export const completionRequest = z.object({
   provider: text(40).min(1),
@@ -137,6 +142,34 @@ export interface ModelBrokerOptions {
   /** Calls in flight per provider (the free tiers limit requests per minute too). */
   maxInFlight?: number;
   timeoutMs?: number;
+  /** Speech-to-text per provider (ADR-0170): `speechTransports(env)`. */
+  speech?: Map<string, SpeechTransport>;
+}
+
+export type SpeechTransport = (audio: Buffer, mime: string, signal: AbortSignal) => Promise<string>;
+export const speechRequest = z.object({
+  provider: text(40).min(1),
+  mime: z.enum(["audio/mpeg", "audio/mp3", "audio/mp4", "audio/m4a", "audio/x-m4a", "audio/wav", "audio/x-wav", "audio/ogg", "audio/webm", "audio/flac"]),
+  audio: z.string().min(1).max(14_000_000).regex(/^[A-Za-z0-9+/=]*$/),
+  private: z.boolean().optional(),
+}).strict();
+export type SpeechRequest = z.infer<typeof speechRequest>;
+
+/** Groq's Whisper with the broker's own key (fixed URL and model); nothing in a request picks either. */
+export function speechTransports(env: Record<string, string | undefined>, fetchFn: typeof fetch = fetch): Map<string, SpeechTransport> {
+  const out = new Map<string, SpeechTransport>();
+  const key = env.IMPEX_BROKER_GROQ_API_KEY?.trim();
+  if (key) out.set("groq", async (audio, mime, signal) => {
+    const form = new FormData();
+    form.append("file", new Blob([new Uint8Array(audio)], { type: mime }), `voice.${mime.split("/")[1]!.replace(/^x-/, "").replace("mpeg", "mp3")}`);
+    form.append("model", "whisper-large-v3");
+    form.append("response_format", "json");
+    const res = await fetchFn(`${GROQ_BASE_URL.replace(/\/$/, "")}/audio/transcriptions`, { method: "POST", headers: { authorization: `Bearer ${key}` }, body: form, redirect: "error", signal });
+    if (!res.ok) { await res.body?.cancel(); throw new ProviderFailure(`speech HTTP ${res.status}`, { status: res.status }); }
+    const body = await res.json() as { text?: unknown };
+    return typeof body.text === "string" ? body.text : "";
+  });
+  return out;
 }
 
 export function modelBroker(o: ModelBrokerOptions) {
@@ -155,10 +188,13 @@ export function modelBroker(o: ModelBrokerOptions) {
     const refusal = candidate ? ModelGate.refusal(candidate, policy, false) : "model not listed";
     if (refusal || !policy || !candidate) return { status: 403, body: { error: "refused", reason: refusal ?? "model not listed" } };
     if (req.tools?.length && !candidate.tools) return { status: 403, body: { error: "refused", reason: "model has no tool calls" } };
+    const images = req.messages.reduce((n, m) => n + (m.images?.length ?? 0), 0);
+    if (images > 2) return { status: 400, body: { error: "invalid", reason: "at most 2 pictures" } };
+    if (images && !candidate.vision) return { status: 403, body: { error: "refused", reason: "model cannot see pictures" } };
     const transport = o.transports.get(req.provider);
     if (!transport) return { status: 503, body: { error: "not-connected" } };
     const chars = req.system.length + req.messages.reduce((n, m) => n + m.text.length + (m.toolCalls ? JSON.stringify(m.toolCalls).length : 0), 0) + (req.tools ? JSON.stringify(req.tools).length : 0);
-    const reserved = Math.ceil(chars / 3.5) + req.maxTokens;
+    const reserved = Math.ceil(chars / 3.5) + req.maxTokens + images * IMAGE_TOKENS;
     if (reserved > candidate.context) return { status: 400, body: { error: "invalid", reason: "too large for this model" } };
     if ((inFlight.get(req.provider) ?? 0) >= maxInFlight) return { status: 429, body: { error: "busy", retryAfterMs: 2000 } };
     const t = now();
@@ -190,8 +226,42 @@ export function modelBroker(o: ModelBrokerOptions) {
     }
   }
 
+  /**
+   * Speech to text for the public service's voice notes (ADR-0170): only through a speech transport the broker was
+   * given (Groq Whisper with the broker's own key), only for a provider whose terms the owner reviewed for end users,
+   * and for a private account only one that does not train on what it gets. One request from the provider's pool.
+   */
+  async function transcribe(raw: unknown): Promise<{ status: 200; body: { text: string } } | { status: 400 | 403 | 429 | 502 | 503; body: { error: string; reason?: string; retryAfterMs?: number } }> {
+    const parsed = speechRequest.safeParse(raw);
+    if (!parsed.success) return { status: 400, body: { error: "invalid" } };
+    const req = parsed.data;
+    let loaded;
+    try { loaded = o.policies(); } catch { return { status: 503, body: { error: "refused", reason: "provider file unreadable" } }; }
+    const policy = loaded.policies.find((p) => p.provider === req.provider);
+    if (!policy || policy.endUsers !== "allowed") return { status: 403, body: { error: "refused", reason: "terms not reviewed for end users" } };
+    if (req.private && policy.trainsOnPrompts !== false) return { status: 403, body: { error: "refused", reason: "provider may keep or train on prompts" } };
+    const transport = o.speech?.get(req.provider);
+    if (!transport) return { status: 503, body: { error: "not-connected" } };
+    if ((inFlight.get(`speech:${req.provider}`) ?? 0) >= 2) return { status: 429, body: { error: "busy", retryAfterMs: 3000 } };
+    const t = now();
+    const taken = o.pool.take(req.provider, 500, policy.pool, t);
+    if (taken === "stopped") return { status: 503, body: { error: "stopped" } };
+    if (taken === "pool-limit") return { status: 429, body: { error: "pool-limit", retryAfterMs: (Math.floor(t / DAY) + 1) * DAY - t } };
+    inFlight.set(`speech:${req.provider}`, (inFlight.get(`speech:${req.provider}`) ?? 0) + 1);
+    try {
+      const text = await transport(Buffer.from(req.audio, "base64"), req.mime, AbortSignal.timeout(o.timeoutMs ?? 25_000));
+      return { status: 200, body: { text: text.slice(0, 20_000) } };
+    } catch (e) {
+      const f = e instanceof ProviderFailure ? e : undefined;
+      if (f?.billing) o.pool.stop(req.provider, "provider-reported-billing", t);
+      if (f?.status === 429) return { status: 429, body: { error: "provider" } };
+      return { status: 502, body: { error: "provider" } };
+    } finally { inFlight.set(`speech:${req.provider}`, (inFlight.get(`speech:${req.provider}`) ?? 1) - 1); }
+  }
+
   return {
     complete,
+    transcribe,
     usage: () => o.pool.usage(now()),
     stopAll: () => o.pool.halt("*", "owner-emergency-stop", now()),
   };
