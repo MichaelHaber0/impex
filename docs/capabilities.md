@@ -259,6 +259,10 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   returned, wrapped as untrusted, no saved-memory words in searches after web text), planned multi-step research, Word and
   Excel files returned from the turn, voice notes (allowed speech engine only), pictures (free vision model through the
   gate), text files, reminders delivered to the account's own chat. Mocked tests only.
+- Feedback collector (ADR-0172, `src/public/feedback.ts`, `feedback-digest.ts`, `feedback-text.ts`, `src/cli/feedback-mail.ts`): wishes people text the public
+  IMPEX are found by rules (no model call per message; vague ones add one prompt sentence and the declared `submit_feedback` tool), cleaned
+  (no phone, address or link), merged when similar, limited per account and overall, and mailed to the owner as a capped digest through a
+  swappable `FeedbackMailer` (spool + `npm run feedback:mail` on the owner's side). Mocked tests only; no real email sent yet; off until `IMPEX_PUBLIC_FEEDBACK=1`.
 - The model broker for public AI (ADR-0100, `docs/decisions/0100-model-broker-cloud-goals-telegram-standby.md`,
   `src/billing/model-broker.ts`, `POST /v1/model/complete` on the free broker:
   re-checks $0 price, terms and a per-provider daily pool from its own root-owned provider file; off unless

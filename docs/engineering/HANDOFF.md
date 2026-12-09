@@ -434,3 +434,12 @@ Format:
 - Verified: typecheck, the two test files (28 pass, Node 22), PNG header checks (RGBA, 512/256 px). Mocked only.
 - Not verified: how iOS draws a transparent contact photo or shows the card; the site button is off git and still uses `/icon.png`.
 
+## 2026-12-09 (night): feedback collector (Claude Code, branch claude/project-thread-ws697i)
+- Why: owner wants wishes people text IMPEX (public line and any user) recorded and emailed to him.
+- Changed: `src/public/feedback.ts` (rules, store, dedupe, limits, digest schedule, `submit_feedback` tool, `feedbackFromEnv`),
+  `feedback-text.ts`, `feedback-digest.ts` (digest schema, `FeedbackMailer`, spool, owner-side drain), `src/cli/feedback-mail.ts`
+  (`npm run feedback:mail`), `conversation.ts` / `platform.ts` / `abilities.ts` (permission `feedback.submit`), `src/public/index.ts`,
+  settings rows (4 public, 2 owner side) + loader `config.feedback`, ADR-0172, ISSUES E-279, `test/unit/public-feedback.test.ts`.
+- Verified: new test file passes; see PR for `npm run check`. Mocked only: no real Gmail send, no phone.
+- Deploy steps for the deploy thread: `/mnt/project-files/public-abilities/feedback-wiring.md`.
+
