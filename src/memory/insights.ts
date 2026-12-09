@@ -3,7 +3,7 @@
 // the request at hand go into the prompt, so a long list costs nothing until a lesson is relevant.
 // Stored in data/insights.json. The deterministic failure notes in experience.ts are separate and stay.
 import fs from "node:fs";
-import { renameRetry } from "../shared/fs-retry.ts";
+import { jsonFile, objectOf } from "../shared/json-store.ts";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { z } from "zod";
@@ -58,22 +58,23 @@ export function isSafeLesson(when: string, advice: string): boolean {
 
 const key = (i: { when: string; advice: string }) => [...keywords(`${i.when} ${i.advice}`)].sort().join(" ");
 
-export function createInsightStore(file: string, now: () => number = Date.now, opts: { seed?: boolean } = {}): InsightStore {
+export function createInsightStore(file: string, now: () => number = Date.now, opts: { seed?: boolean; warn?: (detail: string) => void } = {}): InsightStore {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  let items: Insight[] = [];
-  let seeded = 0;
-  try {
-    const data = JSON.parse(fs.readFileSync(file, "utf8")) as { seeded?: number; insights?: Insight[] };
-    if (Array.isArray(data.insights)) items = data.insights.filter((i) => i && typeof i.when === "string" && typeof i.advice === "string");
-    seeded = Number(data.seeded) || 0;
-  } catch {
-    // missing or unreadable: start empty
-  }
-  const persist = () => {
-    const tmp = `${file}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ version: 1, seeded, insights: items }, null, 2), "utf8");
-    renameRetry(tmp, file);
-  };
+  // A damaged file is kept aside and the last good copy restored (S-09, src/shared/json-store.ts); a missing one is empty.
+  const disk = jsonFile<{ version?: number; seeded: number; insights: Insight[] }>(file, {
+    holds: "lessons", indent: 2, now, ...(opts.warn ? { warn: opts.warn } : {}),
+    parse: (raw) => {
+      const data = objectOf(raw);
+      return {
+        insights: Array.isArray(data.insights) ? (data.insights as Insight[]).filter((i) => i && typeof i.when === "string" && typeof i.advice === "string") : [],
+        seeded: Number(data.seeded) || 0,
+      };
+    },
+    empty: () => ({ seeded: 0, insights: [] }),
+  });
+  // A file that is there but cannot be read throws (JsonFileUnreadable): starting empty would erase it at the next save.
+  let { insights: items, seeded } = disk.read();
+  const persist = () => disk.write({ version: 1, seeded, insights: items });
 
   function add(i: { when: string; advice: string; source: InsightSource }): { insight: Insight; created: boolean } {
     const k = key(i);

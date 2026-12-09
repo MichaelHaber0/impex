@@ -11,7 +11,6 @@ import type { Sealer } from "../../src/secrets/seal.ts";
 import { createConnectionSetup } from "../../src/connections/setup.ts";
 import { createMailAccounts } from "../../src/email/accounts.ts";
 import { GMAIL_SCOPE } from "../../src/email/gmail.ts";
-import { salesMailbox } from "../../src/business/engine.ts";
 import { startEmailWatch } from "../../src/automations/email-watch.ts";
 import { createApp } from "../../src/app.ts";
 import { FakeProvider } from "../../src/models/providers/fake.ts";
@@ -122,19 +121,6 @@ test("start-up with a remembered vault: the email tools use the Google connectio
   } finally {
     await app.close?.();
   }
-});
-
-test("the Saunders outreach sends from the registry account for its own address, else its old token, never another account", () => {
-  const main = fakeGmail({ address: "michael@gmail.com" });
-  const saunders = fakeGmail({ address: "sales@saunders.example" });
-  const registry = { byAddress: (a: string) => (a.toLowerCase() === "sales@saunders.example" ? { label: "saunders", address: a, primary: false, client: saunders.gmail } : undefined) };
-  const own = salesMailbox(registry, { gmailAddress: "Sales@Saunders.Example", gmailRefreshToken: "1//OLD" }, { clientId: "old", clientSecret: "s" });
-  assert.equal(own.gmail, saunders.gmail);
-  assert.equal(own.own, true);
-  const old = salesMailbox(registry, { gmailAddress: "other@shop.test", gmailRefreshToken: "1//OLD" }, { clientId: "old", clientSecret: "s" });
-  assert.equal(old.own, false);
-  assert.ok(old.gmail && old.gmail !== main.gmail && old.gmail !== saunders.gmail);
-  assert.equal(salesMailbox(registry, {}, undefined).gmail, undefined, "no address, no mailbox: never the main account");
 });
 
 test("the email watch takes the main account's current sign-in at each check", async () => {

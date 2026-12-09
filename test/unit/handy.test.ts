@@ -72,7 +72,7 @@ test("/status and the start-up line show the model in use, budget, autonomy, int
   const { app } = testApp({}, { TELEGRAM_BOT_TOKEN: "123456:ABCDEF_secret_token_value" });
   app.memory.add("Michael prefers short answers", "preference");
   const s = statusReport(app);
-  assert.match(s, /Providers: Gemini ok \(gemini-2\.5-flash\), Groq ok \(openai\/gpt-oss-120b\)/);
+  assert.match(s, /Providers: Gemini ok \(gemini-flash-latest\), Groq ok \(openai\/gpt-oss-120b\)/);
   assert.match(s, /Effort: low/);
   assert.match(s, /Budget: \$0\.0000 of \$0\.00 spent today \(0% left\); \$0\.50 per task/);
   assert.match(s, /Autonomy: ask/);
@@ -81,7 +81,7 @@ test("/status and the start-up line show the model in use, budget, autonomy, int
   assert.match(s, /Connections: none \| Reaches you on: the IMPEX window/);
   assert.match(s, /Voice: hears you \(Whisper\), speaks with groq \| Vision: can see pictures/);
   assert.doesNotMatch(s, /secret|SECRET/);
-  assert.match(startupLine(app), /Gemini \(gemini-2\.5-flash\)/);
+  assert.match(startupLine(app), /Gemini \(gemini-flash-latest\)/);
   assert.match(startupLine(testApp({}, { IMPEX_GEMINI_MODEL: "gemini-3.1-flash" }).app), /Gemini \(gemini-3\.1-flash\)/);
 });
 
@@ -160,7 +160,7 @@ test("MCP server: impex_ask runs a task on the engine and a second call continue
   const first = (await rpc(app, [callTool(1, "impex_ask", { text: "hi" })])).get(1)!.result;
   assert.equal(first.isError, false);
   const text: string = first.content[0].text;
-  assert.match(text, /^Hello Michael\.\n\[session [\w-]+ \| gemini-2.5-flash \| \$\d+\.\d{4}\]$/);
+  assert.match(text, /^Hello Michael\.\n\[session [\w-]+ \| gemini-flash-latest \| \$\d+\.\d{4}\]$/);
   const session = text.match(/session ([\w-]+)/)![1]!;
   const second = (await rpc(app, [callTool(2, "impex_ask", { text: "and now?", session })])).get(2)!.result;
   assert.match(second.content[0].text, /^Still here\./);

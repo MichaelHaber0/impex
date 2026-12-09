@@ -16,9 +16,9 @@ const mail = (over: Partial<Mail> = {}): Mail => ({
   messageId: "<e1@mail.gmail.com>", text: "What is 2+2?", attachments: [], unread: true, labels: ["INBOX", "SENT", "UNREAD"], ...over,
 });
 
-function setup(inbox: Mail[], gemini: FakeStep[]) {
+function setup(inbox: Mail[], gemini: FakeStep[], groq: FakeStep[] = []) {
   const g = fakeGmail({ inbox, address: ME });
-  const t = testApp({ gemini }, {}, { gmail: g.gmail });
+  const t = testApp({ gemini, groq }, {}, { gmail: g.gmail });
   const clock = { t: Date.parse("2026-11-09T09:00:00Z") };
   const channel = createEmailChannel(t.app, {
     gmail: g.gmail, account: ME, address: IMPEX, allow: new Set([ME, "work@corp.com"]),
@@ -124,7 +124,8 @@ On Mon, 9 Nov 2026 at 09:00, IMPEX <${ME}> wrote:
 }
 
 test("over email, a consequential action asks in the thread; 'yes' runs it", async () => {
-  const g = setup([mail({ text: "Email bob that I'm late" })], [sendBob, { reply: "Sent." }]);
+  // After the send ran, its result (recipient, subject) is private data (S-02): Groq writes the last reply, not Gemini.
+  const g = setup([mail({ text: "Email bob that I'm late" })], [sendBob], [{ reply: "Sent." }]);
   answerApprovals(g, "Yes");
   assert.equal(await g.channel.pollOnce(), 1);
   const [ask, toBob, final] = g.calls.sent;

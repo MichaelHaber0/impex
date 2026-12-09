@@ -23,8 +23,9 @@ import type { AuditResult, EngineeringResult, ExecutiveDecision, Message, Party 
 import { addItem, moveItem, queueBench } from "./queue.ts";
 import type { Item, Queue } from "./queue.ts";
 import { SELF_NOTE, pickSelfDirected } from "./selfdirect.ts";
+import { redactPrompt } from "../shared/logger.ts";
 import { planNote, planPace, researchText, sideReport } from "./sidecar.ts";
-import { bumpUsage, usageToday } from "./store.ts";
+import { bumpUsage, scrubbed, usageToday } from "./store.ts";
 import type { State, Store, Verification } from "./store.ts";
 import type { PlanUsage } from "./usage.ts";
 
@@ -97,11 +98,49 @@ export interface ControllerDeps {
    * Plan each task before Claude builds it (owner, 2026-12-04: "Always plan with Fable 5.2"): a read-only Claude Code
    * call with `primary`; `fallback` only when the primary model is refused or out of quota, and that is recorded.
    */
-  planModels?: { primary: string; fallback?: string };
+  planModels?: PlanOptions;
 }
+
+/**
+ * How much of the planning model is used (owner, 2026-12-04 20:08Z: "use less usage for fable 5.2"): one plan per task,
+ * never again for its revisions; none for a short, simple task; at most `perDay` planning calls a day; the lowest effort
+ * that works; a small answer. Building, fixes and revisions never use it (they run on the configured build model).
+ */
+export interface PlanOptions {
+  primary: string;
+  fallback?: string;
+  effort?: "low" | "medium" | "high" | "xhigh" | "max";
+  /** Planning calls a day, fallback included. */
+  perDay?: number;
+  /** A task whose title, objective, actions and acceptance together are shorter than this, or that GPT rated effort 1,
+   * is built without a plan. */
+  minChars?: number;
+  timeoutMs?: number;
+}
+
+/** A signed-out CLI is looked at again this often (only the owner can sign it in). */
+export const SIGNED_OUT_RETRY_MS = 30 * 60_000;
+const SIGNED_OUT_REASON = "signed out: ";
 
 /** The owner's planning model (2026-12-04) and the next best when it is refused or out of quota. */
 export const PLAN_MODELS = { primary: "claude-fable-5-2", fallback: "claude-opus-5-5" } as const;
+/** Building, fixes and revisions run on this model unless the config names another, so they never fall to whatever
+ * the PC's Claude Code default is (it may be the planning model). */
+export const BUILD_MODEL = "claude-opus-5-5";
+/** Clips a plan answer to PlanSchema's caps (10 steps of 300 characters, ...) instead of refusing it. */
+export function clipPlan(raw: string): string {
+  try {
+    const fenced = /^```(?:json)?\s*\n([\s\S]*?)\n```$/.exec(raw.trim());
+    const v = JSON.parse(fenced ? fenced[1]! : raw) as Record<string, unknown>;
+    const str = (x: unknown, n: number) => (typeof x === "string" && x.length > n ? `${x.slice(0, n - 1)}…` : x);
+    const arr = (x: unknown, items: number, n: number) => (Array.isArray(x) ? x.slice(0, items).map((y) => str(y, n)) : x);
+    return JSON.stringify({ ...v, summary: str(v.summary, 800), steps: arr(v.steps, 10, 300), tests: arr(v.tests, 6, 300), risks: arr(v.risks, 5, 300) });
+  } catch {
+    return raw;
+  }
+}
+
+export const PLAN_DEFAULTS = { effort: "low", perDay: 4, minChars: 160, timeoutMs: 15 * 60_000 } as const;
 
 export type CycleOutcome =
   | { kind: "progress"; step: State["step"]; taskId?: string }
@@ -354,46 +393,64 @@ export class ExecutiveController {
   // ---------------------------------------------------------------- plan
 
   /**
-   * The task's plan, made once per directive by the planning model in a fresh read-only Claude Code session and kept in
-   * `plans.json`. A model that is refused or out of quota rests until its reset and the fallback plans instead (logged);
-   * any other failure builds without a plan rather than stall the cycle.
+   * The task's plan, made once per task by the planning model in a fresh read-only Claude Code session and kept in
+   * `plans.json`; revisions and new directives for the same task reuse it. A short, simple task gets none, and at most
+   * `perDay` planning calls are made a day. A model that is refused or out of quota rests until its reset and the
+   * fallback plans instead (logged); any other failure builds without a plan rather than stall the cycle.
    */
-  private async planFor(state: State, item: Item, directive: ExecutiveDecision | undefined, challenges: number): Promise<string> {
+  private async planFor(state: State, item: Item, directive: ExecutiveDecision | undefined): Promise<string> {
     const models = this.d.planModels;
     if (!models) return "";
     const { store, now } = this.d;
-    const key = crypto.createHash("sha256").update(JSON.stringify({ d: directive ?? item.title, challenges })).digest("hex").slice(0, 16);
-    type Saved = { key: string; at: string; model: string; text: string };
+    type Saved = { at: string; model: string; text: string };
     const plans = store.readJson<Record<string, Saved>>("plans.json", {});
-    if (plans[item.id]?.key === key) return plans[item.id]!.text;
-    const rests = store.readJson<Record<string, string>>("plan-rests.json", {});
-    const order = [models.primary, models.fallback].filter((m): m is string => Boolean(m) && !(rests[m!] && Date.parse(rests[m!]!) > now().getTime()));
+    if (plans[item.id]) return plans[item.id]!.text;
     const t = directive?.task;
-    const prompt = [
-      `You are Claude, Chief Engineer of IMPEX, planning task ${item.id} before it is built. Follow CLAUDE.md and AGENTS.md. Read the code (read-only: change nothing) and make a concrete plan.`,
+    const brief = [
       `Title: ${t?.title ?? item.title}`,
       t ? `Objective: ${t.objective}\nRequired actions:\n- ${t.required_actions.join("\n- ")}\nAcceptance criteria:\n- ${t.acceptance.join("\n- ")}` : `Acceptance: ${item.acceptance}`,
-      researchText(store, item),
+    ].join("\n");
+    // A trivial task (GPT rated its effort 1 of 5, or the brief is a line or two) is built without a plan.
+    if ((t && t.effort <= 1) || brief.length < (models.minChars ?? PLAN_DEFAULTS.minChars)) return "";
+    const day = now().toISOString().slice(0, 10);
+    const calls = store.readJson<Record<string, number>>("plan-calls.json", {});
+    const perDay = models.perDay ?? PLAN_DEFAULTS.perDay;
+    if ((calls[day] ?? 0) >= perDay) return "";
+    const rests = store.readJson<Record<string, string>>("plan-rests.json", {});
+    const order = [models.primary, models.fallback].filter((m): m is string => Boolean(m) && !(rests[m!] && Date.parse(rests[m!]!) > now().getTime()));
+    const prompt = [
+      `You are Claude, Chief Engineer of IMPEX, planning task ${item.id} before it is built. Follow CLAUDE.md and AGENTS.md. Read only the code you need (read-only: change nothing) and make a short, concrete plan: at most 10 one-line steps.`,
+      brief,
+      researchText(store, item).slice(0, 3000),
       "Answer with one JSON object matching the output schema.",
     ].filter(Boolean).join("\n");
+    let why = "";
     for (const model of order) {
       if (this.live?.aborted || store.control().mode !== "run") return "";
+      const used = store.readJson<Record<string, number>>("plan-calls.json", {});
+      if ((used[day] ?? 0) >= perDay) return "";
+      store.writeJson("plan-calls.json", { [day]: (used[day] ?? 0) + 1 });
       bumpUsage(state, "claude", now());
       store.saveState(state, now());
       const res = await this.d.engineer.ask({
-        cwd: this.d.workdir, prompt, schema: jsonSchemaOf(PlanSchema), timeoutMs: Math.min(30 * 60_000, this.d.limits.timeoutMs.claude), scratch: (n) => store.scratch(`plan-${n}`),
-        now, model, tools: PLAN_TOOLS, ...(this.live ? { signal: this.live } : {}),
+        cwd: this.d.workdir, prompt: redactPrompt(prompt), schema: jsonSchemaOf(PlanSchema), timeoutMs: Math.min(models.timeoutMs ?? PLAN_DEFAULTS.timeoutMs, this.d.limits.timeoutMs.claude), scratch: (n) => store.scratch(`plan-${n}`),
+        now, model, tools: PLAN_TOOLS, effort: models.effort ?? PLAN_DEFAULTS.effort, ...(this.live ? { signal: this.live } : {}),
       });
       if (res.ok) {
-        const parsed = parseModelJson(res.text, PlanSchema);
-        if (!parsed.ok) break;
+        // A plan that runs over the size caps is clipped, not thrown away: the call is already spent.
+        const parsed = parseModelJson(clipPlan(res.text), PlanSchema);
+        if (!parsed.ok) {
+          why = `${model}: answer refused: ${parsed.error}`;
+          break;
+        }
         const p = parsed.value;
         const text = [`Plan for ${item.id}, made read-only by ${model} before this step (follow it unless the code shows it is wrong; say so in findings):`, p.summary,
           `Steps:\n- ${p.steps.join("\n- ")}`, p.tests.length ? `Tests first:\n- ${p.tests.join("\n- ")}` : "", p.risks.length ? `Risks: ${p.risks.join("; ")}` : ""].filter(Boolean).join("\n");
-        store.writeJson("plans.json", Object.fromEntries(Object.entries({ ...plans, [item.id]: { key, at: now().toISOString(), model, text } }).slice(-40)));
+        store.writeJson("plans.json", Object.fromEntries(Object.entries({ ...plans, [item.id]: { at: now().toISOString(), model, text } }).slice(-40)));
         store.log(makeMessage({ from: "claude", to: "gpt", type: "ENGINEERING_RESULT", taskId: item.id, priority: "P3", objective: `Plan for ${item.id} (${model})`, context: p.summary, actions: p.steps.slice(0, 30), risks: p.risks, status: "info" }, now()));
         return text;
       }
+      if (res.kind === "signed_out") return ""; // the build step that follows rests on it and asks the owner once
       if (res.kind === "usage_limit" || modelRefused(res.error)) {
         const until = (res.restUntil ?? new Date(now().getTime() + 60 * 60_000)).toISOString();
         store.writeJson("plan-rests.json", { ...rests, [model]: until });
@@ -401,9 +458,10 @@ export class ExecutiveController {
         store.log(makeMessage({ from: "controller", to: "owner", type: "USAGE_LIMIT_REACHED", taskId: item.id, priority: "P3", objective: `Planning model ${model} ${res.kind === "usage_limit" ? "out of quota" : "refused"}; ${next ? `planning with ${next} instead` : "no fallback left"}`, context: `${res.error}; ${model} not asked again before ${until}`.slice(0, 2000), status: "info" }, now()));
         continue;
       }
+      why = `${model}: ${res.kind}: ${res.error}`;
       break;
     }
-    store.log(makeMessage({ from: "controller", to: "gpt", type: "TASK_FAILED", taskId: item.id, priority: "P3", objective: `No plan for ${item.id}; Claude builds without one`, context: `planning models tried: ${order.join(", ") || "none (all resting)"}`, status: "info" }, now()));
+    store.log(makeMessage({ from: "controller", to: "gpt", type: "TASK_FAILED", taskId: item.id, priority: "P3", objective: `No plan for ${item.id}; Claude builds without one`, context: `${why || "no planning model available"}; tried: ${order.join(", ") || "none (all resting)"}`.slice(0, 2000), status: "info" }, now()));
     return "";
   }
 
@@ -419,7 +477,7 @@ export class ExecutiveController {
     const directive = this.directiveFor(item);
     const challenges = item.history.filter((h) => h.note.startsWith("challenged")).length;
     const mergeNote = await this.prepareBranch(item);
-    const plan = await this.planFor(state, item, directive, challenges);
+    const plan = await this.planFor(state, item, directive);
     if (this.live?.aborted) return { kind: "paused", reason: "shutting down; this step runs again on the next start" };
     const prompt = [this.engineerPrompt(item, directive, challenges), researchText(store, item), plan, mergeNote].filter(Boolean).join("\n\n");
     const session = state.sessions.engineer[item.id];
@@ -491,7 +549,7 @@ export class ExecutiveController {
       }
       results.push({ check: id, exitCode: r.code, ok: r.code === 0 && !r.timedOut, durationMs: r.durationMs, counts: testCounts(out), tail: out.slice(-1500), ...(firstRun ? { firstRun } : {}) });
     }
-    state.pending.verification = results;
+    state.pending.verification = scrubbed(results);
     const failed = results.filter((v) => !v.ok);
     store.log(makeMessage({
       from: "controller", to: "gpt", type: failed.length ? "REGRESSION_DETECTED" : "ENGINEERING_RESULT", taskId: item.id, priority: failed.length ? "P1" : "P3",
@@ -556,7 +614,9 @@ export class ExecutiveController {
       if (store.control().mode !== "run") return { ok: false, outcome: { kind: "paused", reason: "stopped before a model call" } };
       bumpUsage(state, who, now());
       store.saveState(state, now());
-      const res: AskResult = await agent.ask({ cwd, prompt: text, schema: jsonSchemaOf(schema), timeoutMs: this.d.limits.timeoutMs[who as keyof Limits["timeoutMs"]] ?? 15 * 60_000, scratch: (n) => store.scratch(n), now, ...(session ? { sessionId: session } : {}), ...(this.live ? { signal: this.live } : {}) });
+      // Key shapes never leave in a prompt (E-71): a diff, a check's output or a model's own words may carry one, and
+      // the reader is a hosted model (OpenCode's is a free one that may keep what it is sent).
+      const res: AskResult = await agent.ask({ cwd, prompt: redactPrompt(text), schema: jsonSchemaOf(schema), timeoutMs: this.d.limits.timeoutMs[who as keyof Limits["timeoutMs"]] ?? 15 * 60_000, scratch: (n) => store.scratch(n), now, ...(session ? { sessionId: session } : {}), ...(this.live ? { signal: this.live } : {}) });
       if (this.live?.aborted) return { ok: false, outcome: { kind: "paused", reason: "shutting down; this step runs again on the next start" } };
       if (!res.ok) {
         if (res.sessionId) session = res.sessionId;
@@ -567,6 +627,20 @@ export class ExecutiveController {
           store.saveState(state, now());
           return { ok: false, outcome: { kind: "waiting", who, until, reason: res.error } };
         }
+        if (res.kind === "signed_out") {
+          // Only Michael can sign the CLI in again. Ask him once, then look again every 30 minutes: no attempt, failure
+          // count or self-pause is spent on it, and the cycle carries on by itself once he has signed in.
+          const until = new Date(now().getTime() + SIGNED_OUT_RETRY_MS).toISOString();
+          const already = state.rests[who]?.reason.startsWith(SIGNED_OUT_REASON);
+          state.rests[who] = { until, reason: `${SIGNED_OUT_REASON}${res.error}`.slice(0, 500) };
+          store.saveState(state, now());
+          if (!already) {
+            const msg = makeMessage({ from: "controller", to: "owner", type: "OWNER_ACTION_REQUIRED", priority: "P1", objective: `Sign ${agent.label} in again`, context: `${res.error}. Sign in on this PC; the controller looks again every ${SIGNED_OUT_RETRY_MS / 60_000} minutes and carries on by itself.`.slice(0, 2000), status: "new" }, now());
+            store.log(msg);
+            this.d.notify?.(msg);
+          }
+          return { ok: false, outcome: { kind: "waiting", who, until, reason: `${agent.label} signed out` } };
+        }
         if (res.kind === "billing_refused" || res.kind === "unavailable") {
           const msg = makeMessage({ from: "controller", to: "owner", type: res.kind === "billing_refused" ? "SECURITY_ALERT" : "OWNER_ACTION_REQUIRED", priority: "P1", objective: `${agent.label} unavailable`, context: res.error, status: "new" }, now());
           store.log(msg);
@@ -575,6 +649,10 @@ export class ExecutiveController {
         return { ok: false, outcome: this.fail(state, `${who}: ${res.kind}: ${res.error}`, who === "gpt" && this.d.limits.selfDirectPerDay > 0) };
       }
       if (res.sessionId) session = res.sessionId;
+      if (state.rests[who]) {
+        delete state.rests[who];
+        store.saveState(state, now());
+      }
       const parsed = parseModelJson(res.text, schema);
       if (parsed.ok) return { ok: true, value: parsed.value, ...(session ? { sessionId: session } : {}) };
       store.log(makeMessage({ from: "controller", to: who, type: "TASK_FAILED", priority: "P3", objective: "Malformed answer refused", context: parsed.error, status: "rejected" }, now()));
@@ -588,7 +666,9 @@ export class ExecutiveController {
     const now = this.d.now();
     const rest = state.rests[who];
     if (rest && Date.parse(rest.until) > now.getTime()) return { kind: "waiting", who, until: rest.until, reason: rest.reason };
-    if (rest) delete state.rests[who];
+    // A signed-out rest stays on record after it runs out, so the owner is asked once, not every half hour; the next
+    // answer that works clears it.
+    if (rest && !rest.reason.startsWith(SIGNED_OUT_REASON)) delete state.rests[who];
     if ((who === "gpt" || who === "codex") && this.d.planUsage) {
       const p = planPace(this.d.store, now, this.d.planUsage, this.d.reservePercent);
       if (!p.allow && p.until) return { kind: "waiting", who, until: p.until, reason: p.reason };

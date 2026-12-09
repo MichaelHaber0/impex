@@ -47,6 +47,9 @@ const FLAG_VALUE = /(--[\w-]*(?:key|secret|token|password|passwd|credentials?)(?
 // AWS-style access key ids, and a user and password inside a URL (`https://user:pass@host`).
 const ACCESS_KEY_ID = /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g;
 const URL_USERINFO = /(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@"'\\]+:[^\s/@"'\\]+@/gi;
+// A PEM private key, whole: the body between the BEGIN and END lines (or to the end of the text when it was cut).
+const PRIVATE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g;
+const namedTokens = (text: string) => text.replace(NAMED_TOKEN, (m, value: string) => (looksRandom(value) ? m.replace(value, "[REDACTED]") : m));
 
 /**
  * For anything written to disk (logs, task records, journals): known secrets and key shapes, a password in words, a
@@ -54,11 +57,20 @@ const URL_USERINFO = /(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@"'\\]+:[^\s/@"'\\]+@/gi;
  */
 export function redactRecord(text: string, secrets: readonly string[]): string {
   let out = redact(text, secrets).replace(PASSWORD_WORDS, "$1$2$3[REDACTED]$3");
-  out = out.replace(ACCESS_KEY_ID, "[REDACTED]").replace(URL_USERINFO, "$1[REDACTED]@");
+  out = out.replace(PRIVATE_KEY, "[REDACTED]").replace(ACCESS_KEY_ID, "[REDACTED]").replace(URL_USERINFO, "$1[REDACTED]@");
   out = out.replace(NAMED_VALUE, "$1$2[REDACTED]");
   out = out.replace(FLAG_VALUE, "$1$2[REDACTED]");
-  out = out.replace(NAMED_TOKEN, (m, value: string) => (looksRandom(value) ? m.replace(value, "[REDACTED]") : m));
-  return out;
+  return namedTokens(out);
+}
+/**
+ * For a prompt that carries code (a diff, a check's output) to a hosted model: key shapes, AWS key ids, a password
+ * inside a URL and a password said in words. Not the named-assignment rules of `redactRecord`: those turn ordinary
+ * code such as `token = randomBytes(24)` into `[REDACTED]`, and the reader has to audit that code.
+ */
+export function redactPrompt(text: string): string {
+  const out = redact(text, []).replace(PRIVATE_KEY, "[REDACTED]").replace(ACCESS_KEY_ID, "[REDACTED]").replace(URL_USERINFO, "$1[REDACTED]@").replace(PASSWORD_WORDS, "$1$2$3[REDACTED]$3");
+  // A generated-looking value named as a token ("Authorization: Bearer x9Y..."); `token = randomBytes(24)` is not one.
+  return namedTokens(out);
 }
 const RANK: Record<LogLevel, number> = { debug: 10, info: 20, warn: 30, error: 40 };
 

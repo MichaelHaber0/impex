@@ -12,8 +12,6 @@ import { applyOwnerMessage, liftsRule, untilIn } from "../../src/directives/owne
 import { ruleTools } from "../../src/directives/tools.ts";
 import { runWithOrigin } from "../../src/brain/initiative.ts";
 import { mergeDocs } from "../../src/cli/sync.ts";
-import { createSalesEngine } from "../../src/business/engine.ts";
-import { emptyState, loadSales, saveSales, type Lead } from "../../src/business/sales.ts";
 import { testApp } from "./helpers.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 
@@ -209,38 +207,3 @@ test("the PC/server sync: a rule set on one side holds on the other; a lift is n
   assert.equal((merged.directives as Array<{ status: string }>)[0]!.status, "lifted");
 });
 
-test("the Saunders engine holds its outreach while the rule is in force and sends once it is lifted", async () => {
-  const dir = tmp();
-  const file = path.join(dir, "business", "sales.json");
-  const THU_10AM = Date.parse("2026-11-19T15:00:00Z");
-  const st = emptyState(THU_10AM);
-  const lead: Lead = { email: "buyer@linenshop.com", company: "Linen Shop", domain: "linenshop.com", kind: "linen store", place: "Columbus, OH", status: "new", foundAt: new Date(THU_10AM).toISOString() };
-  st.leads.push(lead);
-  saveSales(file, st);
-  const sent: string[] = [];
-  const gmail = {
-    profile: async () => ({ emailAddress: "sales@saunders.example" }), listIds: async () => [], search: async () => [],
-    read: async (id: string) => ({ id, threadId: "t1", from: "", to: "", cc: "", subject: "", date: "", text: "", attachments: [], labels: [], messageId: "<m@x>" }),
-    send: async (m: { to: string }) => (sent.push(m.to), { id: "s1", threadId: "t1" }),
-  };
-  const store = createDirectiveStore({ dataDir: dir, now: () => THU_10AM });
-  const rule = store.add({ said: SAID, actions: ["bulk_email"], business: "saunders" });
-  const engine = () => createSalesEngine({
-    file, gmail: gmail as never, address: "123 Main St, Elizabeth, NJ 07201", maxPerDay: 25, waitingFor: [], now: () => THU_10AM, rand: () => 0.9, log: () => {},
-    complete: async () => "", notify: async () => {}, fetch: (async () => new Response("")) as typeof fetch, sleep: async () => {}, directives: store,
-  });
-  assert.equal(await engine().sendNext(), "held by rule 1");
-  assert.deepEqual(sent, []);
-  assert.equal(loadSales(file, THU_10AM).leads[0]!.status, "new");
-  // A rule that needs his yes (ADR-0091) holds it too: nobody is there to ask while the engine runs by itself.
-  const asking = createSalesEngine({
-    file, gmail: gmail as never, address: "123 Main St, Elizabeth, NJ 07201", maxPerDay: 25, waitingFor: [], now: () => THU_10AM, rand: () => 0.9, log: () => {},
-    complete: async () => "", notify: async () => {}, fetch: (async () => new Response("")) as typeof fetch, sleep: async () => {},
-    directives: { check: () => undefined, review: () => "Rule B1 of the business constitution may cover this." },
-  });
-  assert.equal(await asking.sendNext(), "held by rule approval");
-  assert.deepEqual(sent, []);
-  store.lift(rule.id, "resume saunders emails");
-  assert.equal(await engine().sendNext(), "sent first");
-  assert.deepEqual(sent, ["buyer@linenshop.com"]);
-});

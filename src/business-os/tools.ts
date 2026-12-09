@@ -12,7 +12,9 @@ export const BUSINESS_GROUP = "business";
 export function businessTools(os: BusinessOs, o: { origin: () => Origin }): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
   const open = (name: string): BusinessContext => os.open(os.idOf(name));
   const id = z.string().min(2).max(40).describe("The business id");
-  const tool = <S extends z.ZodType>(t: Omit<Tool<z.infer<S>>, "group" | "input"> & { input: S }): Tool<z.infer<S>> => ({ ...t, group: BUSINESS_GROUP } as Tool<z.infer<S>>);
+  // Every result here is a business's own data (its figures, customers, rules and budget): S-02 keeps it off models
+  // whose providers may train on it.
+  const tool = <S extends z.ZodType>(t: Omit<Tool<z.infer<S>>, "group" | "input"> & { input: S }): Tool<z.infer<S>> => ({ ...t, group: BUSINESS_GROUP, privateOutput: true } as Tool<z.infer<S>>);
   return [
     tool({
       name: "business_overview", description: "The businesses IMPEX operates: mode, whether stopped, what still blocks each from running by itself, and the owner's business rules.",

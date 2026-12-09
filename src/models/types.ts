@@ -7,7 +7,9 @@ import type { RateInfo } from "./limits.ts";
 export type ProviderId =
   | "anthropic" | "groq" | "custom" | "gemini" | "cerebras" | "mistral" | "openrouter" | "nvidia" | "ollama"
   // Open endpoints that need no key (ADR-0028): the last resort when every keyed model is resting.
-  | "ovh" | "llm7" | "pollinations" | "kilo";
+  | "ovh" | "llm7" | "pollinations" | "kilo"
+  // Keyed free tiers added 2026-12-09 (ADR-0160).
+  | "cloudflare" | "zai";
 
 /** A picture the model can look at (a screenshot, something Michael attached). `data` is base64. */
 export interface ImagePart {
@@ -42,6 +44,9 @@ export interface ChatMessage {
   isError?: boolean; // tool: the call failed
   actionAttempted?: boolean; // tool: a non-replayable action was sent to its executor
   untrusted?: boolean; // tool: external output that affected this task's approval rules; a compaction summary: it condensed such output (audit E-31)
+  /** tool: Michael's private business data (mail, contacts, customer records); a compaction summary: it condensed
+   *  such data. Every model request that carries it goes only to providers that do not train on it (S-02). */
+  privateData?: boolean;
   continuation?: boolean; // user: this turn carries on the preceding task
   internal?: boolean; // user: written by IMPEX itself (e.g. the verifier), not by Michael
   /** When it was said (ISO), for the times shown in the chat. Older messages have none. */
@@ -88,6 +93,12 @@ export interface ModelRequest {
   onlyProvider?: ProviderId; // CLI /use override
   /** Keep workspace requests off open endpoints and their raw provider diagnostics out of logs. */
   privateWorkspace?: boolean;
+  /**
+   * Carries Michael's private business data (S-02): only providers whose terms rule out training and human review
+   * (`keepsDataPrivate`) are asked. The router also sets it for a request whose messages carry the mark, and for every
+   * request made inside a task that has read such data (`private-data.ts`).
+   */
+  privateData?: boolean;
   /** Use only models whose configured pricing is zero for every token category. */
   freeOnly?: boolean;
   /** Upper bound on how long this request may wait for provider quotas to reset. */

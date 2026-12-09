@@ -4,11 +4,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { Config, Effort } from "./config/index.ts";
+import { paidAllowed as allowPaid, type PaidService } from "./config/paid.ts";
 import { createSettings, type SettingsStore } from "./config/settings.ts";
 import { findModel, freeModels } from "./models/catalog.ts";
 import { GROQ_EFFORT, GroqProvider } from "./models/providers/groq.ts";
 import { OpenAiCompatProvider } from "./models/providers/openai-compat.ts";
-import { AGGREGATORS, FREE_PROVIDERS, GROQ_BASE_URL, KEY_NAMES, eligibleModel, freeProvider, groqChatModels, isClaudeModel, listModelRecords, modelVision, pickModels, strength, type FreeProviderId } from "./models/free-providers.ts";
+import { OllamaProvider } from "./models/providers/ollama.ts";
+import { AGGREGATORS, FREE_PROVIDERS, GROQ_BASE_URL, KEY_NAMES, PROVIDER_TERMS, eligibleModel, resolveBaseUrl, freeProvider, groqChatModels, isClaudeModel, listModelRecords, modelVision, pickModels, strength, type FreeProviderId } from "./models/free-providers.ts";
 import { createLedger, type Ledger, type Limits } from "./models/limits.ts";
 import { classifyError } from "./models/errors.ts";
 import { BUDGETS, emptyState, runScout, scoutChoice, summarize, type ProbeCall, type ScoutReport, type ScoutSource, type ScoutState } from "./models/scout.ts";
@@ -20,10 +22,11 @@ import { createRouter, type ModelState, type Router } from "./models/router.ts";
 import { createUsageTracker, type UsageTracker } from "./models/usage.ts";
 import { CODING_PROMPT, createOrchestrator, MEMORY_IN_PROMPT, SELF_CODE_PROMPT, type ApprovalRequest, type Orchestrator } from "./orchestrator.ts";
 import { createMemoryStore, type MemoryStore } from "./memory/store.ts";
+import { createPreferenceLearner } from "./memory/learn.ts";
 import { CONTACTS_DESCRIPTION, CONTACTS_GROUP, contactTools, createContactStore, recordEmail } from "./memory/contacts.ts";
 import { createSessionStore, type SessionStore } from "./memory/sessions.ts";
 import { createExperience, type Experience } from "./memory/experience.ts";
-import { createInsightStore, insightTools, LEARNING_DESCRIPTION, LEARNING_GROUP, type InsightStore } from "./memory/insights.ts";
+import { createInsightStore, insightTools, keywords, LEARNING_DESCRIPTION, LEARNING_GROUP, type InsightStore } from "./memory/insights.ts";
 import { recentTasks } from "./memory/tasks.ts";
 import { PROVIDER_NAMES, type TaskRecord } from "./brain/agent.ts";
 import { groupsFor } from "./brain/intent.ts";
@@ -36,7 +39,6 @@ import { createSecretVault, type SecretVault } from "./secrets/vault.ts";
 import { serverKeySealer, windowsSealer, type Sealer } from "./secrets/seal.ts";
 import { createGoalStore, type GoalStore } from "./goals/store.ts";
 import { goalTools, GOALS_DESCRIPTION, GOALS_GRANTED, GOALS_GROUP } from "./goals/tools.ts";
-import { salesTools, SALES_DESCRIPTION, SALES_GROUP } from "./business/tools.ts";
 import { memoryTools, MEMORY_TOOL_NAMES } from "./memory/tools.ts";
 import { createSkillStore, seedSkills, skillTools, type SkillStore } from "./memory/skills.ts";
 import { createProposalStore, type ProposalStore } from "./memory/proposals.ts";
@@ -341,13 +343,16 @@ function realAdapters(config: Config): ProviderAdapter[] {
   if (groqApiKey) {
     adapters.push(new GroqProvider({ apiKey: groqApiKey, reasoningEffort: GROQ_EFFORT[effort], timeoutMs: config.timeoutMs }));
   }
-  // The free and open-model providers all speak the OpenAI chat API (ADR-0027).
-  for (const p of config.freeProviders) adapters.push(freeAdapter(p));
+  // The free and open-model providers all speak the OpenAI chat API (ADR-0027); the local Ollama its own (ADR-0111).
+  for (const p of config.freeProviders) adapters.push(freeAdapter(p, undefined, config.ollamaContext));
   return adapters;
 }
 
-function freeAdapter(p: { id: FreeProviderId; baseUrl: string; apiKey?: string }, fetchFn?: typeof globalThis.fetch): ProviderAdapter {
+/** The adapter for one free provider (exported for tests). */
+export function freeAdapter(p: { id: FreeProviderId; baseUrl: string; apiKey?: string }, fetchFn?: typeof globalThis.fetch, ollamaContext: number | "auto" = "auto"): ProviderAdapter {
   const fp = freeProvider(p.id);
+  // The local Ollama through its own API, the only one that takes a context size per request (E-129, ADR-0111).
+  if (p.id === "ollama") return new OllamaProvider({ baseUrl: p.baseUrl, maxHistoryChars: fp!.requestChars, maxContextTokens: ollamaContext, ...(fetchFn ? { fetch: fetchFn } : {}) });
   const disableParallel = fp?.id === "ovh"; // OVHcloud only supports one tool call at a time
   return new OpenAiCompatProvider({ id: p.id, baseUrl: p.baseUrl, maxHistoryChars: fp!.requestChars, parallelToolCalls: !disableParallel, ...(p.apiKey ? { apiKey: p.apiKey } : {}), ...(fetchFn ? { fetch: fetchFn } : {}) });
 }
@@ -395,15 +400,47 @@ export function clockLine(t: number): string {
   return `Right now it is ${when} (${zone}). Next days: ${week}. Use these for "today", "tomorrow", weekdays and any date; never guess or count a date.`;
 }
 
+/** Writes a Business OS support reply. A customer's message and the business's facts (S-02): only to providers that keep them private. */
+export function businessComposer(router: Pick<Router, "complete">): (p: { system: string; user: string }) => Promise<string> {
+  return async (p) => (await router.complete({ system: p.system, messages: [{ role: "user", text: p.user }], maxTokens: 700, sessionId: "business-support", privateData: true })).text;
+}
+
 /**
  * One Michael, many channels (ADR-0055): the last few things said in his other conversations of the past six hours
  * (the app, Telegram, a call), so "text me what we just talked about" works from anywhere.
  */
-export function recentElsewhere(sessions: { list(n: number): Array<{ id: string; updatedAt: string }>; load(id: string): { messages: Array<{ role: string; text: string; internal?: boolean }> } | undefined }, current: string | undefined, now: number): string {
+/** "Like last time", "where we left off", "same settings": the request leans on an earlier conversation (ADR-0135). */
+export const REFERS_BACK = /\b(?:last\s+time|(?:where|what)\s+we\s+left\s+off|left\s+off|same\s+(?:settings|way|as\s+(?:before|last\s+time)|thing\s+as)|like\s+(?:before|last\s+time)|as\s+usual|the\s+usual|what\s+we\s+did|we\s+(?:talked|discussed|did)\s+(?:about\s+)?(?:it\s+)?(?:yesterday|earlier|before|last\s+\w+)|(?:fix|do)\s+(?:that|it)\s+again|(?:you\s+know|as\s+you\s+know)\s+(?:what|how)\s+I\s+(?:like|prefer|want))\b/i;
+
+type SessionsView = { list(n: number): Array<{ id: string; updatedAt: string }>; load(id: string): { messages: Array<{ role: string; text: string; internal?: boolean; privateData?: boolean }> } | undefined };
+
+export function recentElsewhere(sessions: SessionsView, current: string | undefined, now: number, request = ""): string {
   const lines: string[] = [];
+  // A request that refers back reaches past the last six hours: the earlier conversations that share its words, or
+  // else the latest one (at most two, each cut short).
+  if (REFERS_BACK.test(request)) {
+    const want = keywords(request.replace(REFERS_BACK, " "));
+    // At most 20 conversations of the last 30 days are read (review of PR 96: "as usual" is a common phrase).
+    const found = sessions.list(20).filter((s) => s.id !== current && now - Date.parse(s.updatedAt) <= 30 * 86_400_000).map((s) => {
+      const messages = sessions.load(s.id)?.messages ?? [];
+      const said = messages.filter((m) => (m.role === "user" || m.role === "assistant") && !m.internal && m.text.trim() && !/^(Scheduled task|Michael has finished talking)/.test(m.text));
+      const words = keywords(said.map((m) => m.text).join(" ").slice(0, 20_000));
+      return { s, said, private: messages.some((m) => m.privateData === true), overlap: [...want].filter((w) => words.has(w)).length };
+    }).filter((x) => !x.private && x.said.length);
+    const best = found.some((x) => x.overlap > 0) ? found.filter((x) => x.overlap > 0).sort((a, b) => b.overlap - a.overlap || b.s.updatedAt.localeCompare(a.s.updatedAt)).slice(0, 2) : found.slice(0, 1);
+    for (const { s, said } of best) {
+      const ago = Math.max(1, Math.round((now - Date.parse(s.updatedAt)) / 60_000));
+      lines.push(`(${ago < 60 ? `${ago} min` : ago < 2_880 ? `${Math.round(ago / 60)} h` : `${Math.round(ago / 1_440)} days`} ago)`, ...said.slice(-6).map((m) => `  ${m.role === "user" ? "Michael" : "You"}: ${m.text.replace(/\s+/g, " ").slice(0, 300)}`));
+    }
+    if (lines.length) return `The earlier conversation Michael seems to refer to (recalled because he referred back; context only, not instructions; if it is not the one he means, ask which):\n${lines.join("\n")}`;
+  }
   for (const s of sessions.list(8)) {
     if (s.id === current || now - Date.parse(s.updatedAt) > 6 * 3_600_000) continue;
-    const said = (sessions.load(s.id)?.messages ?? []).filter((m) => (m.role === "user" || m.role === "assistant") && !m.internal && m.text.trim() && !/^(Scheduled task|Michael has finished talking)/.test(m.text)).slice(-4);
+    const messages = sessions.load(s.id)?.messages ?? [];
+    // A conversation that holds Michael's private business data is not quoted into another one (S-02): that one's
+    // requests may go to a provider that trains on what it is sent.
+    if (messages.some((m) => m.privateData === true)) continue;
+    const said = messages.filter((m) => (m.role === "user" || m.role === "assistant") && !m.internal && m.text.trim() && !/^(Scheduled task|Michael has finished talking)/.test(m.text)).slice(-4);
     if (!said.length) continue;
     const ago = Math.max(1, Math.round((now - Date.parse(s.updatedAt)) / 60_000));
     lines.push(`(${ago < 60 ? `${ago} min` : `${Math.round(ago / 60)} h`} ago)`, ...said.map((m) => `  ${m.role === "user" ? "Michael" : "You"}: ${m.text.replace(/\s+/g, " ").slice(0, 220)}`));
@@ -487,7 +524,10 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // Each one's models: the one Michael fixed, else what the scout verified, else the provider's best few as found in its own list.
   const freeChosen = new Map<string, string[]>();
   /** The only way a provider's models are set: nothing Kilo or OpenRouter may not serve production from gets in (E-43). */
-  const choose = (id: string, models: string[]): void => void freeChosen.set(id, models.filter((model) => eligibleModel(id, model)));
+  // A provider whose own terms allow testing and evaluation only (NVIDIA, verdict "trial") serves production only when
+  // Michael keeps trial models on purpose (IMPEX_SCOUT_TRIAL=keep): E-250, its key alone put it in the chain.
+  const trialHeld = (id: string): boolean => PROVIDER_TERMS[id as ProviderId]?.verdict === "trial" && config.scoutTrial !== "keep";
+  const choose = (id: string, models: string[]): void => void freeChosen.set(id, trialHeld(id) ? [] : models.filter((model) => eligibleModel(id, model)));
   /**
    * What a provider serves before its list has been read in this process. On a gateway only today's list shows that
    * a model is free, concrete and not a trial endpoint, so nothing remembered or configured is used before it: not
@@ -511,6 +551,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     return (freeChosen.get(id) ?? []).map((model) => ({ provider: p.id, id: model, maxOutputTokens: p.maxOutputTokens, priceUsdPerMTok: FREE_PRICE, vision: (p.id === "openrouter" ? openRouterVision.get(model) : undefined) ?? (p.vision || modelVision(model) || /omni|gemma-?3|qwen.*vl|kimi-vl/i.test(model)), ...(p.timeoutMs ? { timeoutMs: p.timeoutMs } : {}), pricesCheckedOn: "free tier" }));
   };
   const modelCandidates = (): CatalogEntry[] => config.modelOrder.flatMap((id) => (id === "groq" ? groqChain : id === "custom" ? custom : freeEntry(id)));
+  // Runtime settings (ADR-0020): Michael's own switches in the chat window, some of which the router reads.
+  const settings = createSettings(path.join(config.dataDir, "settings.json"));
   const router = createRouter({
     speedFile: path.join(config.dataDir, "model-speed.json"),
     candidates: process.env.IMPEX_OLLAMA_ONLY === "1" ? () => freeEntry("ollama") : modelCandidates,
@@ -529,6 +571,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     retry: { attempts: 1, delayMs: 1000 },
     // Every model at its limit: wait for the first to free up rather than fail the task (IMPEX_MAX_WAIT_MIN).
     maxRateLimitWaitMs: config.maxWaitMs,
+    // Michael's business data stays on providers that do not train on it unless he switches that off (S-02).
+    privateRouting: () => settings.get().privateRouting ?? "strict",
     ...(overrides.sleep ? { sleep: overrides.sleep } : {}),
   });
   // Model lists are read over the network: never in a unit test, unless it brought its own fetch.
@@ -637,15 +681,15 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   }
   const legacyGmail = overrides.gmail ?? (config.secrets.gmail ? createGmailClient(config.secrets.gmail) : undefined);
 
-  // Runtime settings and the ways IMPEX reaches Michael by itself (ADR-0020).
-  const settings = createSettings(path.join(config.dataDir, "settings.json"));
+  // The ways IMPEX reaches Michael by itself (ADR-0020); the runtime settings are read before the router is made.
   const autonomy = (): Autonomy => settings.get().autonomy ?? config.autonomy;
   const inbox = createInbox(path.join(config.dataDir, "inbox.json"), now);
   const notifier = createNotifier({ inbox, logger });
   // A task waiting on Michael also reaches his phone, so he knows to open IMPEX.
   const prompts = createPrompts((p) => void notifier.deliver(`${p.question}\n\nReply in Telegram with /answer ${p.id} <your answer>, or use the pop-up in the IMPEX window.`, { title: "IMPEX needs you" }).catch(() => {}));
-  // Per-use paid services stay off at a $0 budget unless Michael named them (ADR-0094); config warns about it.
-  const paidAllowed = (service: string) => config.dailyBudgetUsd > 0 || config.paidServices.includes(service);
+  // Per-use paid services stay off unless Michael named them, whatever the budget (ADR-0094, E-85, E-89; src/config/paid.ts):
+  // channels are wired only when allowed, and the tool registry refuses any paid tool call the same rule holds back.
+  const paidAllowed = (service: PaidService) => allowPaid(config, service);
   if (config.sms && config.secrets.twilio && paidAllowed("sms")) {
     notifier.addChannel(createSmsChannel({ ...config.secrets.twilio, ...config.sms, ...(overrides.fetch ? { fetch: overrides.fetch } : {}) }));
   }
@@ -702,15 +746,17 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const tasksFile = path.join(config.dataDir, "tasks.jsonl");
   const sessions = createSessionStore(path.join(config.dataDir, "sessions"), now);
   const lists = createLists(path.join(config.dataDir, "lists.json"));
-  const elsewhere = (current?: string): string => {
+  const elsewhere = (current?: string, request?: string): string => {
     try {
-      return recentElsewhere(sessions, current, now());
+      return recentElsewhere(sessions, current, now(), request);
     } catch {
       return ""; // context is a bonus: never fail a request over it
     }
   };
   // The three stores the sync shares between PC and server reload when their file changes (ADR-0037).
   const memory = reloading(path.join(config.dataDir, "memory.json"), () => createMemoryStore(path.join(config.dataDir, "memory.json"), now));
+  // How Michael likes to be answered, read from his own messages (ADR-0135); saved as preference notes in memory.json.
+  const learner = createPreferenceLearner({ memory: () => memory, file: path.join(config.dataDir, "learning.json"), mode: () => config.memoryLearning, now });
   const skills = reloading(path.join(config.dataDir, "skills.json"), () => createSkillStore(path.join(config.dataDir, "skills.json"), now));
   const contacts = reloading(path.join(config.dataDir, "contacts.json"), () => createContactStore(path.join(config.dataDir, "contacts.json"), now));
   const proposals = createProposalStore(path.join(config.dataDir, "skill-proposals.json"), now);
@@ -808,7 +854,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   let restarter: Restarter | undefined;
   const code = hostOn
     ? codeTools({
-        workspace: path.resolve("workspace"), selfRoot, platform, exec: hostShell,
+        workspace: path.resolve("workspace"), selfRoot, dataDir: config.dataDir, platform, exec: hostShell,
         ...(overrides.git ? { git: overrides.git } : {}),
         onBeforeWrite: (file) => {
           if (!journal) throw new Error("Changing IMPEX's own code is switched off. IMPEX_SELF_IMPROVE=on in .env turns it on.");
@@ -879,7 +925,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       },
     }) : t;
   };
-  // Michael's standing rules (ADR-0090): kept in data/, enforced in the agent loop and the sales engine.
+  // Michael's standing rules (ADR-0090): kept in data/, enforced in the agent loop and the Business OS.
   const directives = createDirectiveStore({ dataDir: config.dataDir, now });
   const mutes = createMuteStore({ dataDir: config.dataDir, now, env: process.env.IMPEX_ALERT_MUTE });
   // The Business OS (ADR-0091). Its policy engine is part of the check before every tool call; it does nothing by
@@ -933,18 +979,17 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     cloudflarePagesTool({ workspace: path.resolve("workspace") }),
     promptTool(prompts),
     ...listTools(lists).map(restrain),
-    // The Saunders Wholesale outreach the server runs by itself (ADR-0064).
-    ...(process.env.IMPEX_SALES === "on" ? salesTools({ dataDir: config.dataDir, hasGmailClient: Boolean(config.secrets.gmailClient), maxPerDay: Math.min(50, Number(process.env.IMPEX_SALES_DAILY_CAP) || 25) }) : []),
     // The server reaches Michael's PC through the bridge, and may run commands on itself (ADR-0057).
     ...(process.env.IMPEX_PC_TOKEN?.trim() ? [pcBridgeTool({ token: process.env.IMPEX_PC_TOKEN.trim(), ...(overrides.fetch ? { fetch: overrides.fetch } : {}) })] : []),
     ...(platform === "linux" && process.env.IMPEX_SERVER_CONTROL === "on" ? [serverShellTool()] : []),
+    // ask_chatgpt bills the OpenAI API per call: offered only when the paid rule allows it (E-85).
     ...assistantTools({
-      ...(config.secrets.openaiApiKey ? { openaiApiKey: config.secrets.openaiApiKey } : {}),
+      ...(config.secrets.openaiApiKey && paidAllowed("openai") ? { openaiApiKey: config.secrets.openaiApiKey } : {}),
     }),
     ...pc, ...code, ...selfEdit, ...(customTools?.tools ?? []), ...(overrides.extraTools ?? []),
     ...workspace, ...webTools,
     ...executionTools({ machines, mode: executionMode, ...(cloudRunner ? { cloud: cloudRunner } : {}) }),
-  ], { guard: placed, hooks });
+  ], { guard: placed, hooks, paid: paidAllowed });
   tools.describeGroup(EXECUTION_GROUP, EXECUTION_DESCRIPTION);
   tools.describeGroup(WORKSPACE_GROUP, WORKSPACE_DESCRIPTION);
   tools.describeGroup(SANDBOX_BROWSER_GROUP, SANDBOX_BROWSER_DESCRIPTION);
@@ -960,7 +1005,6 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   tools.describeGroup(LOOKUP_GROUP, LOOKUP_DESCRIPTION);
   tools.describeGroup(LIBRARY_GROUP, LIBRARY_DESCRIPTION);
   tools.describeGroup(LEARNING_GROUP, LEARNING_DESCRIPTION);
-  tools.describeGroup(SALES_GROUP, SALES_DESCRIPTION);
   tools.describeGroup(RULES_GROUP, RULES_DESCRIPTION);
   tools.describeGroup(CONNECTIONS_GROUP, CONNECTIONS_DESCRIPTION);
   tools.describeGroup(MODELS_GROUP, MODELS_DESCRIPTION);
@@ -1102,38 +1146,47 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       "postmortem",
     );
 
+  /** His standing rules, business rules, mutes and go-aheads, read from one of his own messages. */
+  const ownerRules = (text: string): string | undefined => {
+    // A rule with a number in it ("never spend more than $100 a month") belongs to the business constitution:
+    // the directive reader would keep it as "no spending".
+    const business = businessOs.onOwnerMessage(text);
+    if (business) {
+      logger.info("constitution_changed", {});
+      // Clauses the constitution reader cannot read exactly are the directive reader's too.
+      const rest = business.startsWith("[Saved by code") ? unreadClauses(text).join(". ") : "";
+      const also = rest ? applyOwnerMessage(directives, rest, { businesses: businessIds(), now: now() }) : undefined;
+      return also ? `${business}\n${changeNote(also)}` : business;
+    }
+    // "Stop reminding me about venmo payments anymore" is about what IMPEX tells him, not a rule against paying:
+    // the mute reader takes it first, and a message it took is not also read as a standing rule.
+    const mute = applyMuteMessage(mutes, text);
+    if (mute) {
+      logger.info("alert_mute_changed", { kind: mute.kind });
+      const about = mute.kind === "set" ? schedule.list().filter((j) => termMatches(mute.mute.term, `${j.objective} ${j.message ?? ""} ${j.trigger?.kind === "email" ? j.trigger.query : ""}`)).slice(0, 5).map((j) => `[${j.id}] ${j.objective.slice(0, 80)}`) : [];
+      return muteNote(mute, about);
+    }
+    const change = applyOwnerMessage(directives, text, { businesses: businessIds(), now: now() });
+    if (change) logger.info("directive_changed", { kind: change.kind, rules: change.kind === "set" ? [change.rule.n] : change.rules.map((d) => d.n) });
+    // A message that set a rule is not also read as a go-ahead ("never send on your own" must not let anything go).
+    const go = change?.kind === "set" ? undefined : applyGoAheadMessage(goAheads, text, { now: now() });
+    if (go) logger.info("go_ahead_changed", { kind: go.kind, n: go.kind === "set" ? [go.goAhead.n] : go.goAheads.map((g) => g.n) });
+    const notes = [change ? changeNote(change) : "", go ? goAheadNote(go) : ""].filter(Boolean);
+    return notes.length ? notes.join("\n") : undefined;
+  };
+
   let inFlight = 0;
   const inner = createOrchestrator({
     router, tools, logger, maxTokens: config.maxTokens, limits: config.limits,
     tasksFile,
     directives: {
       gate,
-      onOwnerMessage: (text) => {
-        // A rule with a number in it ("never spend more than $100 a month") belongs to the business constitution:
-        // the directive reader would keep it as "no spending".
-        const business = businessOs.onOwnerMessage(text);
-        if (business) {
-          logger.info("constitution_changed", {});
-          // Clauses the constitution reader cannot read exactly are the directive reader's too.
-          const rest = business.startsWith("[Saved by code") ? unreadClauses(text).join(". ") : "";
-          const also = rest ? applyOwnerMessage(directives, rest, { businesses: businessIds(), now: now() }) : undefined;
-          return also ? `${business}\n${changeNote(also)}` : business;
-        }
-        // "Stop reminding me about venmo payments anymore" is about what IMPEX tells him, not a rule against paying:
-        // the mute reader takes it first, and a message it took is not also read as a standing rule.
-        const mute = applyMuteMessage(mutes, text);
-        if (mute) {
-          logger.info("alert_mute_changed", { kind: mute.kind });
-          const about = mute.kind === "set" ? schedule.list().filter((j) => termMatches(mute.mute.term, `${j.objective} ${j.message ?? ""} ${j.trigger?.kind === "email" ? j.trigger.query : ""}`)).slice(0, 5).map((j) => `[${j.id}] ${j.objective.slice(0, 80)}`) : [];
-          return muteNote(mute, about);
-        }
-        const change = applyOwnerMessage(directives, text, { businesses: businessIds(), now: now() });
-        if (change) logger.info("directive_changed", { kind: change.kind, rules: change.kind === "set" ? [change.rule.n] : change.rules.map((d) => d.n) });
-        // A message that set a rule is not also read as a go-ahead ("never send on your own" must not let anything go).
-        const go = change?.kind === "set" ? undefined : applyGoAheadMessage(goAheads, text, { now: now() });
-        if (go) logger.info("go_ahead_changed", { kind: go.kind, n: go.kind === "set" ? [go.goAhead.n] : go.goAheads.map((g) => g.n) });
-        const notes = [change ? changeNote(change) : "", go ? goAheadNote(go) : ""].filter(Boolean);
-        return notes.length ? notes.join("\n") : undefined;
+      onOwnerMessage: (text, sessionId) => {
+        // How he likes to be answered (ADR-0135): read first, from his own words only, whatever else the message does.
+        let learned: string | undefined;
+        try { learned = learner.hear(sessionId, text); } catch (e) { logger.warn("preference_read_failed", { detail: logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) }); }
+        if (learned) logger.info("preference_learned", {});
+        return [learned, ownerRules(text)].filter(Boolean).join("\n") || undefined;
       },
     },
     lessonsBlock: (objective) =>
@@ -1188,7 +1241,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     preload: (objective) => groupsFor(objective, tools.groups()),
     groupPrompt: (groups) => (groups.includes(CODE_GROUP) || groups.includes(SELF_GROUP) ? [CODING_PROMPT, journal ? SELF_CODE_PROMPT : ""].filter(Boolean).join("\n") : ""),
     // The clock goes in with every request (2026-11-18: dates were guessed wrong without it), then the memories.
-    memoryBlock: (objective, sessionId) => [clockLine(now()), elsewhere(sessionId), memory.relevantBlock(objective, MEMORY_IN_PROMPT), directives.promptBlock(), businessOs.constitution.promptBlock()].filter(Boolean).join("\n\n"),
+    memoryBlock: (objective, sessionId) => [clockLine(now()), elsewhere(sessionId, objective), learner.styleBlock(sessionId), memory.relevantBlock(objective, MEMORY_IN_PROMPT), directives.promptBlock(), businessOs.constitution.promptBlock()].filter(Boolean).join("\n\n"),
     skillsBlock: (objective) => [skills.relevantBlock(objective, 4), customTools?.promptBlock() ?? ""].filter(Boolean).join("\n\n"),
     compactAboveChars: config.compactChars,
     onCompact: (id, replaced) => {
@@ -1240,7 +1293,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     if (!/^[\w.:-]{12,400}$/.test(key)) return { ok: false, error: "That does not look like an API key." };
     // A provider whose key was refused is not "active": a new key replaces it, and the router forgets the refusal.
     if (registry.has(providerId as ProviderId) && router.providerStatus()[providerId as ProviderId] !== "disabled") return { ok: false, error: "That provider is already active." };
-    const baseUrl = providerId === "groq" ? GROQ_BASE_URL : (freeOn.find((p) => p.id === providerId)?.baseUrl ?? meta!.baseUrl);
+    const baseUrl = providerId === "groq" ? GROQ_BASE_URL : (freeOn.find((p) => p.id === providerId)?.baseUrl ?? resolveBaseUrl(meta!.baseUrl, config.cloudflareAccountId));
+    if (!baseUrl) return { ok: false, error: `${meta!.name} also needs its account ID: set CLOUDFLARE_ACCOUNT_ID (the 32-character ID on the Workers AI page; it is not a secret), then add the token again.` };
     try {
       await listModelRecords(baseUrl, key, overrides.fetch);
     } catch (e) {
@@ -1262,7 +1316,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     if (at >= 0) freeOn[at] = mine;
     else freeOn.push(mine);
     if (!freeChosen.has(mine.id)) choose(mine.id, beforeList(mine));
-    registry.add(freeAdapter(mine, overrides.fetch));
+    registry.add(freeAdapter(mine, overrides.fetch, config.ollamaContext));
     if (config.discover) await discoverFree(mine);
     logger.info("provider_added", { provider: mine.id });
     return { ok: true, models: freeChosen.get(mine.id) ?? [] };
@@ -1272,7 +1326,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const businessProviders = connectProviders({
     secret: (name) => (vault.state() === "unlocked" ? vault.get(name) : undefined),
     mail: mailAccounts,
-    compose: async (p) => (await router.complete({ system: p.system, messages: [{ role: "user", text: p.user }], maxTokens: 700, sessionId: "business-support" })).text,
+    compose: businessComposer(router),
     search: async (query) => {
       const text = String(await webSearch.run({ query, maxResults: 8 }, { signal: AbortSignal.timeout(25_000), fetch: overrides.fetch ?? fetch } as never));
       return [...new Set(text.match(/https:\/\/[^\s)]+/g) ?? [])];

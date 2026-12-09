@@ -26,6 +26,18 @@ export function lastTaskStart(messages: ChatMessage[]): number {
   return start >= 0 ? start : messages.findIndex((m) => m.role === "user" && !m.internal);
 }
 
+const RECENT_TASKS = 3;
+const RECENT_MESSAGES = 40;
+/**
+ * Where the recent part of a conversation starts: Michael's last three requests, or the last 40 messages when those
+ * reach further back. The tool groups a new request starts with are the ones used since then (E-74).
+ */
+export function recentFrom(messages: ChatMessage[]): number {
+  const starts = messages.flatMap((m, i) => (startsTask(m) ? [i] : []));
+  const byTask = starts[starts.length - RECENT_TASKS] ?? 0;
+  return Math.min(byTask, Math.max(0, messages.length - RECENT_MESSAGES));
+}
+
 /**
  * Tool result clearing (ADR-0027): once a request has been answered, the raw results of its tool calls are
  * rarely needed again, yet they are most of what a conversation weighs. For the model's view, results from
@@ -100,10 +112,14 @@ export async function compactHistory(
   if (!split) return undefined;
   let summary = "";
   let reason = "";
+  // Michael's private business data in the old part (S-02): the summary is written by a model that keeps it private,
+  // and carries the mark on, so every later request of this conversation does too.
+  const fromPrivate = split.old.some((m) => m.privateData === true);
   try {
     const r = await opts.router.complete({
       system: SUMMARIZER,
       messages: [{ role: "user", text: renderTranscript(split.old, 30_000) }],
+      ...(fromPrivate ? { privateData: true } : {}),
       maxTokens: 3000, // reasoning models spend part of this thinking before they write
       sessionId: opts.sessionId,
       ...(opts.signal ? { signal: opts.signal } : {}),
@@ -122,7 +138,7 @@ export async function compactHistory(
   // keeps that mark, so a task continued from it is still treated as having read untrusted text (audit E-31).
   const fromUntrusted = split.old.some((m) => m.untrusted === true);
   return [
-    { role: "user", text: `${SUMMARY_TAG}\n${summary}`, internal: true, ...(fromUntrusted ? { untrusted: true } : {}) },
+    { role: "user", text: `${SUMMARY_TAG}\n${summary}`, internal: true, ...(fromUntrusted ? { untrusted: true } : {}), ...(fromPrivate ? { privateData: true } : {}) },
     { role: "assistant", text: "Understood. I will continue from this summary.", internal: true },
     ...split.recent,
   ];

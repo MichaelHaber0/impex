@@ -1,6 +1,8 @@
 // The platform's HTTP API (ADR-0096): email + password accounts, conversations, memory, background tasks, export,
 // account deletion, and the operator's console. Mounted by publicServer under /api/ (same-origin POST, session cookie,
 // SameSite=Strict) and /admin/ (operator bearer token). The account always comes from the session cookie.
+import { REMINDER_KIND, type ReminderPayload } from "./reminders.ts";
+import type { Job } from "./jobs.ts";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
 import { CHALLENGE_TTL, opaque, SESSION_TTL, type Accounts } from "./accounts.ts";
@@ -92,6 +94,8 @@ export interface PlatformOptions {
   maxTurns?: number;
   log: (message: string) => void;
   now?: () => number;
+  /** Sends a due reminder to the account's own chat; false when it could not (ADR-0170). */
+  deliver?: (account: string, text: string) => Promise<boolean>;
 }
 
 export function platformApi(o: PlatformOptions) {
@@ -157,6 +161,7 @@ export function platformApi(o: PlatformOptions) {
     if (lvl === "restrict" || lvl === "reject") return;
     const job = jobs.claim<{ conversation: string; text: string; private?: boolean }>();
     if (!job) return;
+    if (job.kind === REMINDER_KIND) { void remind(job as unknown as Job<ReminderPayload>); return; }
     working = true;
     const beat = setInterval(() => { if (!jobs.heartbeat(job) || jobs.isCancelled(job)) abort.abort(); }, Math.max(1000, jobs.limits.leaseMs / 3));
     const abort = new AbortController();
@@ -165,10 +170,23 @@ export function platformApi(o: PlatformOptions) {
       const r = await o.chat.turn(job.account, job.payload.conversation, job.payload.text, { signal: abort.signal, private: job.payload.private === true });
       if (r.limited === "cancelled") return;
       if (r.limited === "pool-limit" || r.limited === "user-limit" || r.limited === "no-free-model" || r.limited === "busy") jobs.fail(job, r.limited, 10 * 60_000);
-      else jobs.complete(job, { reply: r.reply.slice(0, 2000) });
+      // A background task's files cannot be kept (results are small, sealed rows): say so instead of implying they were sent.
+      else jobs.complete(job, { reply: r.reply.slice(0, 2000), ...(r.files?.length ? { filesNotKept: r.files.map((f) => f.name) } : {}) });
     } catch (e) {
       jobs.fail(job, e instanceof Error ? e.name : "error");
     } finally { clearInterval(beat); working = false; }
+  }
+  /** A due reminder: kept in the account's newest conversation (seen on the web) and sent to its own chat. */
+  async function remind(job: Job<ReminderPayload>) {
+    try {
+      const t = store.tenant(job.account);
+      const conv = t.conversations()[0];
+      const text = `Reminder: ${job.payload.text}`;
+      if (conv) { try { t.addMessage(conv.id, "assistant", text); } catch { /* storage full: the chat send still goes */ } }
+      // Well inside the 60 s lease, so a slow send is never handed out (and sent) a second time.
+      const sent = o.deliver ? await Promise.race([o.deliver(job.account, text).catch(() => false), new Promise<boolean>((r) => setTimeout(() => r(false), 20_000).unref?.())]) : false;
+      jobs.complete(job, { sent });
+    } catch (e) { jobs.fail(job, e instanceof Error ? e.name : "error"); }
   }
   const worker = setInterval(() => { void work().catch(() => o.log("A background task failed to start.")); }, 2_000).unref();
 
@@ -358,7 +376,9 @@ export function platformApi(o: PlatformOptions) {
       const release = await slot();
       try {
         const r = await quota(() => o.chat.turn(account, b.conversation, b.text, { private: Boolean(b.private) }));
-        send(res, 200, { ...r, usage: t.usage() }); return true;
+        // Files go to the web app as base64 (a Buffer would serialise as an array of numbers, 3-4x larger).
+        const { files, ...rest } = r;
+        send(res, 200, { ...rest, ...(files ? { files: files.map((f) => ({ name: f.name, mime: f.mime, data: f.bytes.toString("base64") })) } : {}), usage: t.usage() }); return true;
       } finally { release(); }
     }
     if (path === "/api/memory/list") { const b = await input(req, S.memList); send(res, 200, t.memories({ ...(b.layer ? { layer: b.layer } : {}), history: Boolean(b.history), offset: b.offset ?? 0 })); return true; }

@@ -91,10 +91,10 @@ export type ExecutiveDecision = z.infer<typeof ExecutiveDecisionSchema>;
 
 /** Claude's plan for a task, made read-only with the planning model (owner, 2026-12-04: always plan with Fable 5.2). */
 export const PlanSchema = z.object({
-  summary: text(2000).describe("The approach in a few sentences"),
-  steps: list(20, 800).describe("Ordered implementation steps, concrete: files and functions"),
-  tests: list(10, 600).describe("Tests to write first; each must fail before the change"),
-  risks: list(10, 600),
+  summary: text(800).describe("The approach in two or three sentences"),
+  steps: list(10, 300).describe("Ordered implementation steps, concrete: files and functions; one line each"),
+  tests: list(6, 300).describe("Tests to write first; each must fail before the change"),
+  risks: list(5, 300),
 }).strict();
 export type Plan = z.infer<typeof PlanSchema>;
 

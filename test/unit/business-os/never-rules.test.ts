@@ -1,5 +1,5 @@
 // "Never email @this domain" and "never mention that company" are exact rules: refused by code for everyone, the
-// older Saunders outreach included, and nothing else is held by them (ADR-0091). Mocks and stubs only.
+// gate that unattended work goes through included, and nothing else is held by them (ADR-0091). Mocks and stubs only.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -7,8 +7,6 @@ import path from "node:path";
 import { compileRule, Constitution, constitutionRuleIn } from "../../../src/business-os/constitution.ts";
 import { createBusinessOs } from "../../../src/business-os/index.ts";
 import { policyGate } from "../../../src/business-os/policy.ts";
-import { createSalesEngine } from "../../../src/business/engine.ts";
-import { emptyState, loadSales, saveSales, type Lead } from "../../../src/business/sales.ts";
 import { setupSaunders } from "../../../src/business-os/saunders.ts";
 import { addSignups, T0, tmp, world, type World } from "./kit.ts";
 
@@ -70,31 +68,17 @@ test("a rule saved by the earlier reader is read exactly from now on", () => {
   assert.equal(rule!.exact, true);
 });
 
-test("the older Saunders outreach skips an excluded store and a banned name, and writes to the others", async () => {
-  const dir = tmp();
-  const file = path.join(dir, "business", "sales.json");
-  const THU_10AM = Date.parse("2026-11-19T15:00:00Z");
-  const st = emptyState(THU_10AM);
-  const lead = (address: string, company: string): Lead => ({ email: address, company, domain: address.split("@")[1]!, kind: "linen store", place: "Columbus, OH", status: "new", foundAt: new Date(THU_10AM).toISOString() });
-  st.leads.push(lead("buyer@mustanggrp.com", "Mustang"), lead("buyer@linenshop.com", "Linen Shop"));
-  saveSales(file, st);
-  const sent: string[] = [];
-  const gmail = {
-    profile: async () => ({ emailAddress: "sales@saunders.example" }), listIds: async () => [], search: async () => [],
-    read: async (id: string) => ({ id, threadId: "t1", from: "", to: "", cc: "", subject: "", date: "", text: "", attachments: [], labels: [], messageId: "<m@x>" }),
-    send: async (m: { to: string }) => (sent.push(m.to), { id: "s1", threadId: "t1" }),
-  };
-  const os = createBusinessOs({ dataDir: dir, now: () => THU_10AM });
+// The older Saunders outreach engines that used to prove this were retired (ADR-0108); the gate they called is the one
+// the agent loop and every unattended task call, so the same calls are checked here directly.
+const bulkTo = (to: string, body?: string) => ({ tool: "saunders_outreach", input: { to, ...(body ? { body } : {}) }, risk: "consequential" as const, kind: "bulk_email" as const, business: "saunders" });
+
+test("through the gate unattended work uses, the exact rule holds the excluded store and the banned name, and nothing else", () => {
+  const os = createBusinessOs({ dataDir: tmp(), now: () => T0 });
   os.constitution.add(SAID, { owner: { via: "dashboard" } });
-  const engine = createSalesEngine({
-    file, gmail: gmail as never, address: "123 Main St, Elizabeth, NJ 07201", maxPerDay: 25, waitingFor: [], now: () => THU_10AM, rand: () => 0.9, log: () => {},
-    complete: async () => "", notify: async () => {}, fetch: (async () => new Response("")) as typeof fetch, sleep: async () => {},
-    directives: policyGate(os.policy, { check: () => undefined }, () => "agent"),
-  });
-  assert.match(await engine.sendNext(), /^held by rule B1/);
-  assert.equal(await engine.sendNext(), "sent first");
-  assert.deepEqual(sent, ["buyer@linenshop.com"]);
-  assert.equal(loadSales(file, THU_10AM).leads[0]!.status, "skipped");
+  const gate = policyGate(os.policy, { check: () => undefined }, () => "agent");
+  assert.match(gate.check(bulkTo("buyer@mustanggrp.com"))?.rule ?? "", /^B1/);
+  assert.match(gate.check(bulkTo("buyer@linenshop.com", "We also supply Country Club Wholesale."))?.rule ?? "", /^B1/);
+  assert.equal(gate.check(bulkTo("buyer@linenshop.com", "Our sheets are back in stock.")), undefined);
 });
 
 test("a business's own excluded domains are never written to, even with no constitution rule", async () => {
@@ -106,28 +90,11 @@ test("a business's own excluded domains are never written to, even with no const
   assert.equal(call("buyer@linenshop.example.com"), "allow");
 });
 
-test("the older Saunders outreach skips a store on a domain the Saunders profile excludes", async () => {
-  const dir = tmp();
-  const file = path.join(dir, "business", "sales.json");
-  const THU_10AM = Date.parse("2026-11-19T15:00:00Z");
-  const st = emptyState(THU_10AM);
-  const lead = (address: string, company: string): Lead => ({ email: address, company, domain: address.split("@")[1]!, kind: "linen store", place: "Columbus, OH", status: "new", foundAt: new Date(THU_10AM).toISOString() });
-  st.leads.push(lead("buyer@countryclubwholesale.com", "Club"), lead("buyer@linenshop.com", "Linen Shop"));
-  saveSales(file, st);
-  const sent: string[] = [];
-  const gmail = {
-    profile: async () => ({ emailAddress: "sales@saunders.example" }), listIds: async () => [], search: async () => [],
-    read: async (id: string) => ({ id, threadId: "t1", from: "", to: "", cc: "", subject: "", date: "", text: "", attachments: [], labels: [], messageId: "<m@x>" }),
-    send: async (m: { to: string }) => (sent.push(m.to), { id: "s1", threadId: "t1" }),
-  };
-  const os = createBusinessOs({ dataDir: dir, now: () => THU_10AM });
+test("through the same gate, a store on a domain the Saunders profile excludes is held and the others are not", () => {
+  const os = createBusinessOs({ dataDir: tmp(), now: () => T0 });
   setupSaunders(os);
-  const engine = createSalesEngine({
-    file, gmail: gmail as never, address: "123 Main St, Elizabeth, NJ 07201", maxPerDay: 25, waitingFor: [], now: () => THU_10AM, rand: () => 0.9, log: () => {},
-    complete: async () => "", notify: async () => {}, fetch: (async () => new Response("")) as typeof fetch, sleep: async () => {},
-    directives: policyGate(os.policy, { check: () => undefined }, () => "agent"),
-  });
-  assert.match(await engine.sendNext(), /^held by rule/);
-  assert.equal(await engine.sendNext(), "sent first");
-  assert.deepEqual(sent, ["buyer@linenshop.com"]);
+  const gate = policyGate(os.policy, { check: () => undefined }, () => "agent");
+  assert.ok(gate.check(bulkTo("buyer@countryclubwholesale.com")));
+  assert.equal(gate.check(bulkTo("buyer@linenshop.com", "Our sheets are back in stock.")), undefined);
 });
+

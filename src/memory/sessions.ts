@@ -3,6 +3,7 @@
 // in data/sessions/_threads.json, beside the conversations, so saving a conversation never has to read it back first.
 import fs from "node:fs";
 import { renameRetry } from "../shared/fs-retry.ts";
+import { jsonFile, objectOf, writeFileAtomic } from "../shared/json-store.ts";
 import path from "node:path";
 import type { ChatMessage } from "../models/types.ts";
 
@@ -47,7 +48,7 @@ const safeId = (id: string) => /^[\w-]+$/.test(id);
 
 interface ThreadMeta { title?: string; archived?: boolean; parent?: string }
 
-export function createSessionStore(dir: string, now: () => number = Date.now): SessionStore {
+export function createSessionStore(dir: string, now: () => number = Date.now, warn?: (detail: string) => void): SessionStore {
   fs.mkdirSync(dir, { recursive: true });
   const file = (id: string) => path.join(dir, `${id}.json`);
   const metaFile = path.join(dir, META);
@@ -61,21 +62,20 @@ export function createSessionStore(dir: string, now: () => number = Date.now): S
     }
   }
 
+  // Names, archive marks and forks: a damaged file is kept aside and the last good copy restored (S-09).
+  const threads = jsonFile<Record<string, ThreadMeta>>(metaFile, {
+    holds: "conversation names and archive marks", now, ...(warn ? { warn } : {}),
+    parse: (data) => objectOf(data) as Record<string, ThreadMeta>, empty: () => ({}),
+  });
   function readMeta(): Record<string, ThreadMeta> {
     try {
-      const m = JSON.parse(fs.readFileSync(metaFile, "utf8")) as unknown;
-      return m && typeof m === "object" && !Array.isArray(m) ? (m as Record<string, ThreadMeta>) : {};
+      return threads.read();
     } catch {
-      return {};
+      return {}; // could not be read this time: the conversations still list, without their names
     }
   }
-  function writeMeta(m: Record<string, ThreadMeta>): void {
-    const tmp = `${metaFile}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(m), "utf8");
-    renameRetry(tmp, metaFile);
-  }
   function patchMeta(id: string, patch: ThreadMeta | undefined): void {
-    const m = readMeta();
+    const m = threads.read(); // throws when it cannot be read this time, rather than save over every other name
     if (patch === undefined) delete m[id];
     else {
       const next = { ...m[id], ...patch };
@@ -83,7 +83,7 @@ export function createSessionStore(dir: string, now: () => number = Date.now): S
       if (Object.keys(next).length) m[id] = next;
       else delete m[id];
     }
-    writeMeta(m);
+    threads.write(m);
   }
 
   function summary(s: StoredSession & { title: string; updatedAt: string }, meta: ThreadMeta | undefined): SessionSummary {
@@ -116,15 +116,17 @@ export function createSessionStore(dir: string, now: () => number = Date.now): S
       if (session.messages.length === 0 || !safeId(session.id)) return;
       const firstUser = session.messages.find((m) => m.role === "user" && !m.internal)?.text ?? "";
       const previousTitle = session.messages[0]?.internal ? read(file(session.id))?.title : undefined;
+      const clean = firstUser.replace(/\s+/g, " ").trim();
+      // A cut title ends in a word fragment ("what ar"), so mark the cut instead of pretending it is the whole title.
+      const title = clean.length > TITLE_LEN ? clean.slice(0, TITLE_LEN - 1).trimEnd() + "…" : clean;
       const record = {
         id: session.id,
-        title: previousTitle || firstUser.replace(/\s+/g, " ").trim().slice(0, TITLE_LEN),
+        title: previousTitle || title,
         updatedAt: new Date(now()).toISOString(),
         messages: session.messages,
       };
-      const tmp = `${file(session.id)}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(record), "utf8");
-      renameRetry(tmp, file(session.id));
+      // Flushed and renamed into place (S-09). No backup copy: one per conversation would double the folder.
+      writeFileAtomic(file(session.id), JSON.stringify(record));
     },
 
     load(id) {

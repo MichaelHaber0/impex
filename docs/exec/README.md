@@ -23,7 +23,12 @@ Application code stays Claude's (`AGENTS.md`); GPT decides what is built and whe
 2. **plan**: before building, Claude Code plans the task in a fresh read-only session with Fable 5.2 (owner, 2026-12-04:
    "Always plan with Fable 5.2"; `planModel`, default `claude-fable-5-2`). Only if Fable is refused or out of quota does
    the next best (`planFallbackModel`, default `claude-opus-5-5`) plan instead, recorded as `USAGE_LIMIT_REACHED`, and
-   Fable rests until its reset. One plan per directive (`plans.json`); it goes into Claude's build prompt.
+   Fable rests until its reset. Fable is used sparingly (owner, 2026-12-04 20:08Z: "use less usage for fable 5.2"): one
+   plan per task (`plans.json`), reused by every revision and new directive for it; none for a trivial task (GPT rated
+   its effort 1, or the brief is shorter than `planMinChars`, default 160); at most `planPerDay` planning calls a day
+   (default 4, fallback included, `plan-calls.json`); `planEffort` (default `low`); a short answer (at most 10 one-line
+   steps). The plan goes into Claude's build prompt. Building, fixes and revisions run on `claudeModel` (default
+   `claude-opus-5-5`, `BUILD_MODEL`), never on whatever Claude Code's own default is.
    **implement**: Claude Code works the task in `impex-executive-work` on branch `claude/exec-t-nnn` and answers with an
    `ENGINEERING_RESULT` (or `challenged` with evidence). A revision first gets the newest main merged into its branch so the
    PR stays mergeable; a conflict is Claude's to resolve in that step, and an unfinished merge is never verified or pushed.
@@ -60,6 +65,11 @@ parent ids, priority, objective, findings, evidence, actions, risks, acceptance,
   A provider that reports a limit rests until its reset
   (`USAGE_LIMIT_REACHED`; Claude's "You've hit your 5-hour limit · resets 10pm (America/New_York)" is read with its time
   zone); a rest is not an attempt.
+  A CLI whose own sign-in is gone ("Failed to authenticate ... Run `claude auth login`", "Not logged in", a `codex login`
+  request) is `signed_out`: Michael is asked once (`OWNER_ACTION_REQUIRED` "Sign ... in again"), the agent is looked at again
+  every 30 minutes (`SIGNED_OUT_RETRY_MS`), and nothing counts as an attempt, a failure or towards the self-pause; the first
+  answer that works clears it. (Live 2026-12-04 19:42Z: Claude Code's login expired overnight and four failed asks paused
+  the controller.)
 - **Loops**: 2 tries for a malformed answer, 3 attempts per task, 3 failures in a row or 3 identical errors pause the
   controller and tell Michael once; that self-pause lifts itself after 120 minutes (`selfPauseMin`; Michael's own pause or
   stop never does); backoff 2, 4, 8 ... 60 minutes; repeated GPT-Claude disagreement goes to Michael.
@@ -116,7 +126,7 @@ and every process.
 | IMPEX_MISSION | `READ.md` |
 | EXECUTIVE_DECISIONS | `docs/engineering/DECISIONS.md` (how we work) + controller log `data/executive/messages.jsonl` |
 | PROJECT_STATE | `docs/engineering/STATUS.md` |
-| DEVELOPMENT_ROADMAP | `docs/ROADMAP.md` |
+| DEVELOPMENT_ROADMAP | `READ.md` §10, the newest plan in `docs/superpowers/plans/` (the 2026-11-16 list is `docs/archive/ROADMAP.md`) |
 | ACTIVE_TASKS | `docs/exec/queue.json` (shared backlog) + `data/executive/queue.json` (live), `docs/engineering/TASKS.md` |
 | KNOWN_ISSUES | `docs/engineering/ISSUES.md` |
 | SECURITY_POLICY, FINANCIAL_POLICY, OWNER_RULES | `docs/exec/OWNER_RULES.md` (+ `READ.md` §7, `docs/zero-cost-policy.md`) |

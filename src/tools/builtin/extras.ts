@@ -52,6 +52,7 @@ export function driveTools(token: (signal?: AbortSignal) => Promise<string>, o: 
     risk: "read_only",
     group: "email",
     untrustedOutput: true,
+    privateOutput: true, // his files and calendar (S-02)
     input: searchInput,
     async run(i, ctx) {
       const q = i.query.replace(/['\\]/g, " ");
@@ -68,6 +69,7 @@ export function driveTools(token: (signal?: AbortSignal) => Promise<string>, o: 
     risk: "read_only",
     group: "email",
     untrustedOutput: true,
+    privateOutput: true, // his files and calendar (S-02)
     input: readInput,
     async run(i, ctx) {
       const meta = (await (await api(`https://www.googleapis.com/drive/v3/files/${i.id}?fields=name,mimeType`, ctx.signal)).json()) as { name: string; mimeType: string };
@@ -131,31 +133,37 @@ export function driveTools(token: (signal?: AbortSignal) => Promise<string>, o: 
   return [search, read, backup];
 }
 
-// ---- Ask ChatGPT (OpenAI API key) for a second opinion.
+// ---- Ask ChatGPT (OpenAI API key) for a second opinion. The API bills every call, so the tool declares it (`paid`) and
+// the registry refuses it unless Michael named openai in IMPEX_PAID_SERVICES, whatever the budget (E-85, E-89); app.ts
+// does not offer it then. A ChatGPT subscription is not this path (it has no API key).
 export function assistantTools(o: { openaiApiKey?: string }): Tool<any>[] {
   const input = z.object({ question: z.string().min(2).max(8000).describe("The full question, with the context it needs.") }).strict();
   const tools: Tool<any>[] = [];
-  if (o.openaiApiKey) {
+  const key = o.openaiApiKey;
+  if (key) {
     let model: string | undefined;
+    // OpenAI's refusals can quote the key they were given.
+    const scrub = (text: string) => text.split(key).join("[key]");
     const chatgpt: Tool<z.infer<typeof input>> = {
       name: "ask_chatgpt",
-      description: "Ask ChatGPT (OpenAI) a question for a second opinion or a different take. Uses Michael's OpenAI API key, paid per use.",
+      description: "Ask ChatGPT (OpenAI) a question for a second opinion or a different take. Uses Michael's OpenAI API key: OpenAI bills each call.",
       risk: "reversible",
+      paid: "openai",
       group: "world",
       input,
       async run(i, ctx) {
-        const headers = { authorization: `Bearer ${o.openaiApiKey}`, "content-type": "application/json" };
+        const headers = { authorization: `Bearer ${key}`, "content-type": "application/json" };
         if (!model) {
           try {
-            const ids = (((await (await fetch("https://api.openai.com/v1/models", { headers, signal: ctx.signal })).json()) as { data?: Array<{ id: string }> }).data ?? []).map((m) => m.id);
+            const ids = (((await (await ctx.fetch("https://api.openai.com/v1/models", { headers, signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(30_000)]) })).json()) as { data?: Array<{ id: string }> }).data ?? []).map((m) => m.id);
             model = ids.filter((id) => /^gpt-[\d.]+(-mini)?$/.test(id)).sort().reverse().find((id) => id.endsWith("-mini")) ?? ids.find((id) => /^gpt-/.test(id)) ?? "gpt-4o-mini";
           } catch {
             model = "gpt-4o-mini";
           }
         }
-        const res = await fetch("https://api.openai.com/v1/chat/completions", { method: "POST", headers, body: JSON.stringify({ model, messages: [{ role: "user", content: i.question }] }), signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(120_000)]) });
+        const res = await ctx.fetch("https://api.openai.com/v1/chat/completions", { method: "POST", headers, body: JSON.stringify({ model, messages: [{ role: "user", content: i.question }] }), signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(120_000)]) });
         const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } };
-        if (!res.ok) throw new Error(`OpenAI: ${data.error?.message ?? `HTTP ${res.status}`}`.slice(0, 300));
+        if (!res.ok) throw new Error(scrub(`OpenAI: ${data.error?.message ?? `HTTP ${res.status}`}`).slice(0, 300));
         return `ChatGPT (${model}) says:\n${data.choices?.[0]?.message?.content ?? "(no answer)"}`;
       },
     };
@@ -179,6 +187,7 @@ export function googleCalendarTools(token: (signal?: AbortSignal) => Promise<str
     risk: "read_only",
     group: "schedule",
     untrustedOutput: true,
+    privateOutput: true, // his files and calendar (S-02)
     input: listInput,
     async run(i, ctx) {
       const from = new Date(ctx.now());

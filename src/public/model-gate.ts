@@ -29,6 +29,8 @@ export interface Candidate {
   tier: "strong" | "efficient";
   context: number;
   tools: boolean;
+  /** The model can look at pictures (ADR-0170). Default false. */
+  vision?: boolean;
 }
 
 /** "ok" and "provider" feed the circuit breaker; "caller" (an abort, a request the provider refused as invalid) does not. */
@@ -48,7 +50,7 @@ const policyFile = z.object({
   }).strict()),
   models: z.array(z.object({
     provider: z.string(), model: z.string(), price: z.object({ input: z.number(), output: z.number() }).optional(),
-    tier: z.enum(["strong", "efficient"]), context: z.number().int().positive(), tools: z.boolean(),
+    tier: z.enum(["strong", "efficient"]), context: z.number().int().positive(), tools: z.boolean(), vision: z.boolean().optional(),
   }).strict()).default([]),
 }).strict();
 
@@ -59,7 +61,7 @@ const policyFile = z.object({
  */
 export function providerPolicies(raw?: unknown): { policies: ProviderPolicy[]; candidates: Candidate[] } {
   const builtIn: Candidate[] = CATALOG.filter(isFree).map((m) => ({
-    provider: m.provider, model: m.id, price: { input: 0, output: 0 }, tier: /120b|70b|large|pro/i.test(m.id) ? "strong" : "efficient", context: 128_000, tools: true,
+    provider: m.provider, model: m.id, price: { input: 0, output: 0 }, tier: /120b|70b|large|pro/i.test(m.id) ? "strong" : "efficient", context: 128_000, tools: true, ...(m.vision ? { vision: true } : {}),
   }));
   if (raw === undefined) return { policies: [], candidates: builtIn };
   const parsed = policyFile.parse(raw);
@@ -109,12 +111,19 @@ export class ModelGate {
     return this.candidates.filter((c) => !ModelGate.refusal(c, this.policies.get(c.provider), privateRequest));
   }
 
-  choose(req: { account: string; text: string; estTokens: number; needsTools: boolean; private: boolean }): Choice {
+  /** May data go to this provider for a public user at all (terms reviewed for end users; for a private request, it
+   *  does not train on or keep it)? For services other than chat, such as speech-to-text (ADR-0170). */
+  providerAllowed(provider: string, privateRequest: boolean): boolean {
+    const p = this.policies.get(provider);
+    return Boolean(p && p.endUsers === "allowed" && (!privateRequest || p.trainsOnPrompts === false) && !this.settings().disabledProviders.has(provider) && !this.settings().inferenceOff);
+  }
+
+  choose(req: { account: string; text: string; estTokens: number; needsTools: boolean; private: boolean; needsVision?: boolean }): Choice {
     const s = this.settings();
     if (s.inferenceOff) return { ok: false, reason: "off", message: "IMPEX's AI is paused by the operator. Your messages are saved; try again later." };
     const now = this.now();
     const want = complexity(req.text);
-    const usable = this.eligible(req.private).filter((c) => !s.disabledProviders.has(c.provider) && (!req.needsTools || c.tools) && c.context >= req.estTokens * 1.2
+    const usable = this.eligible(req.private).filter((c) => !s.disabledProviders.has(c.provider) && (!req.needsTools || c.tools) && (!req.needsVision || c.vision === true) && c.context >= req.estTokens * 1.2
       && (this.breaker.get(c.provider)?.openUntil ?? 0) <= now);
     if (!usable.length) return { ok: false, reason: "no-free-model", message: "No verified free AI model is available right now. Your message is saved; try again later." };
     usable.sort((a, b) => Number(b.tier === (want === "complex" ? "strong" : "efficient")) - Number(a.tier === (want === "complex" ? "strong" : "efficient")));
