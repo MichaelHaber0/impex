@@ -17,6 +17,15 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-09: ADR-0160 free-model coverage, trial hold, Cloudflare + Z.ai, E-250..E-257 (Claude Code, branch claude/project-thread-yw8muq, PR #102)
+- Changed: `free-providers.ts` (Cloudflare Workers AI, Z.ai, Gemini list rules), `app.ts` (trial providers held from production,
+  E-250), `config/` (CLOUDFLARE_ACCOUNT_ID), broker, `outcome.ts` NotAttempted (E-254), egress hosts, `npm run models:count`.
+- Verified: `npm run check` 1,997 pass, 0 fail; eval:planning 15/15. Live (PC keys, $0): scout passed 14 models of ~60 listed;
+  everyday-20 11 pass / 8 fail / 1 skip (`docs/evals/everyday-live-2026-12-09.md`); playbooks-8 2/8 (`playbooks-live-2026-12-09.md`).
+- Not verified / assumed: Cloudflare and Z.ai not live-tested (no keys yet); NVIDIA trial traffic stops only once deployed.
+- Open: owner adds Cloudflare token + account ID and Z.ai key; E-255 private routing capacity (only Groq is private-eligible
+  on the PC); E-256 invented recipient; 100+ free models is not reachable at $0 (ADR-0160).
+
 ## 2026-12-09: ADR-0125 planning and execution engine: requirements, enforced plan transitions, one completion controller (Claude Code, branch claude/project-thread-o8mxap, PR #98)
 - Changed: new `src/brain/requirements.ts`, `src/brain/completion.ts`; `plan.ts` (`after`, `superseded`/`replacedBy`, guards,
   version/changes, readySteps/criticalPath/planLevel), `agent.ts` (decideCompletion, replan window, bounded parallel reads,
