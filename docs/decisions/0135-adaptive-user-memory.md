@@ -57,5 +57,9 @@ and models, retrieve only what a request needs, and never let memory become a pe
   languages (the model's `remember` still covers those) and its labelled set was written with it, so its 100% is a
   regression guard, not a measure of generalisation (ISSUES E-211).
 - Whether a real free model follows the style it is given is not measured offline (E-212); run a live eval after deploy.
+- An independent review (fresh Claude, 2026-12-09) found one P1 and three P2s before merge, all fixed with tests that
+  failed first: standing instructions were cut by the budget (now exempt); negated or topical wording ("don't stop asking
+  me", "the meeting was too long", "I hate emojis in Slack") was saved; a correction counted per message (now once per
+  conversation, expiring after 30 days); the permission filter refused ordinary facts (now only claims addressed to IMPEX).
 - A preference never authorizes anything; autonomy is still IMPEX_AUTONOMY, standing rules and go-aheads.
 - Measured by `npm run eval:adaptive` (part of `npm run check`), tests in `test/unit/adaptive-memory.test.ts`.

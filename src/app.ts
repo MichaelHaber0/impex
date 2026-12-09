@@ -420,7 +420,8 @@ export function recentElsewhere(sessions: SessionsView, current: string | undefi
   // else the latest one (at most two, each cut short).
   if (REFERS_BACK.test(request)) {
     const want = keywords(request.replace(REFERS_BACK, " "));
-    const found = sessions.list(30).filter((s) => s.id !== current).map((s) => {
+    // At most 20 conversations of the last 30 days are read (review of PR 96: "as usual" is a common phrase).
+    const found = sessions.list(20).filter((s) => s.id !== current && now - Date.parse(s.updatedAt) <= 30 * 86_400_000).map((s) => {
       const messages = sessions.load(s.id)?.messages ?? [];
       const said = messages.filter((m) => (m.role === "user" || m.role === "assistant") && !m.internal && m.text.trim() && !/^(Scheduled task|Michael has finished talking)/.test(m.text));
       const words = keywords(said.map((m) => m.text).join(" ").slice(0, 20_000));

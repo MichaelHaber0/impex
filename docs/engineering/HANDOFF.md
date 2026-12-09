@@ -17,12 +17,12 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
-## 2026-12-09: Adaptive user memory: preferences from his own words, typed notes, lean retrieval (Claude Code, branch claude/project-thread-yf38iu, PR pending)
+## 2026-12-09: Adaptive user memory: preferences from his own words, typed notes, lean retrieval (Claude Code, branch claude/project-thread-yf38iu, PR #96)
 - Changed: `src/memory/learn.ts` (new), `src/memory/store.ts` (source/confidence/dim, permission refusal, ranked notes in
   1,200 chars), `src/app.ts` (style block, "like last time" recall), `src/orchestrator.ts` (session id to the owner hook),
   `src/public/conversation.ts`, Memory page Edit/Confirm, `IMPEX_MEMORY_LEARNING`, `evals/adaptive.ts`, ADR-0135.
-- Verified: `npm run check` (Node 24.22, Linux): 1,989 tests, 0 fail; all six evals pass; `eval:adaptive` vs baseline:
-  repeated mistake 2/10 vs 10/10, retrieval 11/12 vs 9/12 at ~1,400 vs ~2,000 chars, continuity 4/4 vs 0/4. All mocked.
+- Verified: `npm run check` (Node 24.22, Linux): 1,995 tests, 0 fail; all six evals pass; fresh-Claude review: 1 P1 + 3 P2 fixed; `eval:adaptive` vs baseline:
+  repeated mistake 2/10 vs 10/10, retrieval 11/12 vs 9/12 at ~1,470 vs ~2,000 chars, continuity 4/4 vs 0/4. All mocked.
 - Not verified: real free models following the style block (E-212); paraphrase coverage of the reader (E-211).
 - Open: independent review; owner Merge; deploy; then a live check. (Older entries not trimmed here, to avoid conflicts.)
 

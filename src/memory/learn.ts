@@ -55,33 +55,38 @@ export function preferenceNote(dim: PreferenceDim, value: string, who = "Michael
 
 // `addressed`: the words themselves are about IMPEX's answers ("keep your answers short"), so they count in any
 // message. Otherwise ("too long", "more detail") only in a short message that names nothing else it could be about.
-// `negated`: the pattern itself carries a negation ("no emojis"), so a "don't" before it is part of it.
-interface Rule { dim: PreferenceDim; value: string; re: RegExp; addressed?: boolean; negated?: boolean }
+interface Rule { dim: PreferenceDim; value: string; re: RegExp; addressed?: boolean }
 const ANSWERS = String.raw`(?:your\s+)?(?:answers?|replies|responses|messages to me|explanations?)`;
 const RULES: Rule[] = [
   { dim: "length", value: "short", addressed: true, re: new RegExp(String.raw`\b(?:keep|make)\s+(?:${ANSWERS}|it|things)\s+(?:short|shorter|brief|briefer|concise)|\b(?:short|shorter|brief|briefer|concise)\s+${ANSWERS}|\bbe\s+(?:more\s+)?(?:brief|concise|succinct)\b|\bget\s+(?:straight\s+)?to\s+the\s+point\b|\bless\s+(?:wordy|verbose)\b`, "i") },
   { dim: "length", value: "short", re: /\b(?:too\s+(?:long|wordy|verbose)|shorter|tl;?dr|less\s+detail)\b/i },
   { dim: "length", value: "detailed", addressed: true, re: new RegExp(String.raw`\b(?:longer|more\s+detailed|more\s+thorough|detailed|thorough|in-?depth)\s+${ANSWERS}|\b(?:explain|answer)\s+(?:it\s+|things\s+)?(?:in\s+more\s+detail|more\s+fully|in\s+depth)\b`, "i") },
   { dim: "length", value: "detailed", re: /\b(?:too\s+(?:short|brief|terse)|more\s+details?|elaborate|go\s+deeper)\b/i },
-  { dim: "technical", value: "expert", addressed: true, re: /\bI(?:'?m|’m|\s+am)\s+(?:an?\s+)?(?:(?:senior|software|backend|frontend|full[-\s]?stack)\s+)?(?:developer|engineer|programmer|coder|dev)\b|\b(?:skip|no\s+need\s+(?:to\s+explain|for))\s+the\s+basics\b|\bI(?:'m|’m|\s+am)\s+(?:technical|not\s+a\s+beginner)\b|\bdon'?t\s+(?:need\s+to\s+)?explain\s+(?:the\s+)?basics\b/i, negated: true },
-  { dim: "technical", value: "plain", addressed: true, re: /\bexplain\s+(?:it\s+|this\s+|things\s+)?(?:simply|more\s+simply|in\s+plain\s+(?:english|language|words)|like\s+I(?:'m|’m|\s+am)\s+(?:new|a\s+beginner|five|5))\b|\b(?:less|no)\s+jargon\b|\bI(?:'m|’m|\s+am)\s+(?:not\s+(?:very\s+)?technical|a\s+beginner|new\s+to\s+(?:this|it|coding|tech))\b/i, negated: true },
+  { dim: "technical", value: "expert", addressed: true, re: /\bI(?:'?m|’m|\s+am)\s+(?:an?\s+)?(?:(?:senior|software|backend|frontend|full[-\s]?stack)\s+)?(?:developer|engineer|programmer|coder|dev)\b(?!\s+(?:advocate|relations|recruiter|manager|friend|job|role|position))|\b(?:skip|no\s+need\s+(?:to\s+explain|for))\s+the\s+basics\b|\bI(?:'m|’m|\s+am)\s+(?:technical|not\s+a\s+beginner)\b|\bdon'?t\s+(?:need\s+to\s+)?explain\s+(?:the\s+)?basics\b/i },
+  { dim: "technical", value: "plain", addressed: true, re: /\bexplain\s+(?:it\s+|this\s+|things\s+)?(?:simply|more\s+simply|in\s+plain\s+(?:english|language|words)|like\s+I(?:'m|’m|\s+am)\s+(?:new|a\s+beginner|five|5))\b|\b(?:less|no)\s+jargon\b|\bI(?:'m|’m|\s+am)\s+(?:not\s+(?:very\s+)?technical|a\s+beginner|new\s+to\s+(?:this|it|coding|tech))\b/i },
   { dim: "technical", value: "plain", re: /\btoo\s+technical\b/i },
   { dim: "format", value: "bullets", addressed: true, re: new RegExp(String.raw`\b(?:use|answer\s+(?:in|with)|reply\s+(?:in|with)|I\s+(?:like|prefer))\s+bullet(?:s|\s+points)\b|\bbullet(?:s|\s+points)\s+(?:in|for)\s+${ANSWERS}`, "i") },
-  { dim: "format", value: "prose", addressed: true, re: /\b(?:no|stop\s+(?:using|with)(?:\s+the)?|fewer|without|drop\s+the)\s+bullet(?:s|\s+points|\s+lists?)?\b|\bin\s+plain\s+(?:prose|paragraphs)\b/i, negated: true },
-  { dim: "emoji", value: "none", addressed: true, re: /\b(?:no|stop\s+(?:using|with)(?:\s+the)?|without|fewer|drop\s+the|don'?t\s+use(?:\s+any)?|hate(?:\s+the)?)\s+emojis?\b/i, negated: true },
-  { dim: "tone", value: "casual", addressed: true, re: /\b(?:be|talk|sound)\s+(?:more\s+)?(?:casual|relaxed|informal|chill)\b|\b(?:you(?:'re|’re|\s+are)|you\s+sound)\s+too\s+(?:formal|stiff|robotic)\b/i },
-  { dim: "tone", value: "formal", addressed: true, re: /\b(?:be|talk|sound)\s+(?:more\s+)?(?:formal|professional)\b(?!\s+(?:in|with)\s+(?:the|this|that|my|an?)\b)|\b(?:you(?:'re|’re|\s+are)|you\s+sound)\s+too\s+(?:casual|informal|chatty)\b/i },
-  { dim: "questions", value: "fewer", addressed: true, re: /\b(?:stop|quit)\s+(?:asking(?:\s+me)?(?:\s+so\s+many)?(?:\s+questions)?|bugging\s+me|checking\s+with\s+me)\b|\b(?:ask|asking)\s+(?:me\s+)?(?:fewer|less|so\s+many)\s+questions\b|\b(?:decide|figure)\s+(?:it|that|the\s+details|small\s+things|routine\s+things)\s+(?:out\s+)?yourself\b|\buse\s+your\s+(?:own\s+)?judge?ment\b/i, negated: true },
+  { dim: "format", value: "prose", addressed: true, re: /\b(?:no|stop\s+(?:using|with)(?:\s+the)?|fewer|without|drop\s+the)\s+bullet(?:s|\s+points|\s+lists?)?\b|\bin\s+plain\s+(?:prose|paragraphs)\b/i },
+  { dim: "emoji", value: "none", addressed: true, re: /\b(?:no|stop\s+(?:using|with)(?:\s+the)?|without|fewer|drop\s+the|don'?t\s+use(?:\s+any)?|hate(?:\s+the)?)\s+emojis?\b(?!\s+(?:in|on|for)\s+(?!your\b|answers|replies|responses|messages\s+to\s+me))/i },
+  { dim: "tone", value: "casual", addressed: true, re: /\b(?:be|talk|sound)\s+(?:more\s+)?(?:casual|relaxed|informal|chill)\b(?!\s+(?:with|to|in|for)\s+(?!me\b))|\b(?:you(?:'re|’re|\s+are)|you\s+sound)\s+too\s+(?:formal|stiff|robotic)\b/i },
+  { dim: "tone", value: "formal", addressed: true, re: /\b(?:be|talk|sound)\s+(?:more\s+)?(?:formal|professional)\b(?!\s+(?:with|to|in|for)\s+(?!me\b))|\b(?:you(?:'re|’re|\s+are)|you\s+sound)\s+too\s+(?:casual|informal|chatty)\b/i },
+  { dim: "questions", value: "fewer", addressed: true, re: /\b(?:stop|quit)\s+(?:asking\s+me|asking\s+(?:so\s+many\s+)?questions|bugging\s+me|checking\s+with\s+me)\b|\b(?:ask|asking)\s+(?:me\s+)?(?:fewer|less|so\s+many)\s+questions\b|\b(?:decide|figure)\s+(?:it|that|the\s+details|small\s+things|routine\s+things)\s+(?:out\s+)?yourself\b|\buse\s+your\s+(?:own\s+)?judge?ment\b/i },
   { dim: "questions", value: "more", addressed: true, re: /\bcheck\s+in\s+with\s+me\s+more\b|\bask\s+me\s+more\s+(?:often|questions)\b|\bkeep\s+me\s+in\s+the\s+loop\s+on\s+(?:the\s+)?details\b/i },
-  { dim: "progress", value: "brief", addressed: true, re: /\b(?:fewer|less|no(?:\s+more)?|stop(?:\s+(?:sending|giving))?(?:\s+me)?)\s+(?:progress\s+|status\s+)?updates\b|\bjust\s+(?:tell|give)\s+me\s+the\s+(?:result|answer|outcome)s?\b/i, negated: true },
-  { dim: "progress", value: "detailed", addressed: true, re: /\bmore\s+(?:progress\s+|status\s+)?updates\b|\bkeep\s+me\s+(?:posted|updated)\b/i },
+  { dim: "progress", value: "brief", addressed: true, re: /\b(?:fewer|less|no(?:\s+more)?|stop(?:\s+(?:sending|giving))?(?:\s+me)?)\s+(?:progress\s+|status\s+)?updates\b|\bjust\s+(?:tell|give)\s+me\s+the\s+(?:result|answer|outcome)s?\b/i },
+  { dim: "progress", value: "detailed", addressed: true, re: /\bmore\s+(?:progress\s+|status\s+)?updates\b|\bkeep\s+me\s+(?:posted|updated)\b(?!\s+(?:on|about)\b)/i },
 ];
 
 const ONCE = /\b(?:this\s+time|for\s+now|just\s+this\s+once|this\s+once|for\s+this\s+(?:one|answer|reply|task|question|chat|conversation)|right\s+now)\b/i;
-const ALWAYS = /\b(?:always|from\s+now\s+on|going\s+forward|in\s+(?:the\s+)?future|every\s+time|each\s+time|by\s+default|as\s+a\s+rule|permanently|in\s+general|generally|stop|never|I\s+(?:like|prefer|hate|want)|I(?:'?m|’m|\s+am)\s+(?:an?\s+)?(?:\w+\s+)?(?:developer|engineer|programmer|coder|dev|technical|beginner|not)|remember)\b/i;
-const NEGATION = /\b(?:don'?t|do\s+not|never|not|no\s+need\s+to|doesn'?t|isn'?t|wasn'?t)\s+(?:\w+\s+){0,2}$/i;
+const ALWAYS = /\b(?:always|from\s+now\s+on|going\s+forward|in\s+(?:the\s+)?future|every\s+time|each\s+time|by\s+default|as\s+a\s+rule|permanently|in\s+general|generally|I\s+(?:like|prefer|hate|want)|I(?:'?m|’m|\s+am)\s+(?:an?\s+)?(?:\w+\s+)?(?:developer|engineer|programmer|coder|dev|technical|beginner|not))\b/i;
+const NEGATION = /\b(?:don'?t|do\s+not|never|not|no\s+need\s+to|doesn'?t|isn'?t|wasn'?t)\s+(?:\w+\s+){0,4}$/i;
 // Something else the words could be about: "make the report shorter" is about the report, not about IMPEX's answers.
 const DELIVERABLE = /\b(?:email|e-mail|letter|post|tweet|report|doc|document|essay|article|proposal|summary|caption|bio|description|script|slide|deck|page|story|message\s+to|reply\s+to|text\s+to|code|function|test|video|ad|title|headline)s?\b/i;
+// "Stop using emojis", "never use bullets": a short message that starts by ending something is a standing preference;
+// a long one ("stop asking me about the venmo payments, just pay them") is about that matter, this conversation only.
+const SHORT_STANDING = /^\s*(?:please\s+)?(?:stop|never|quit)\b/i;
+// A bare correction ("too long", "shorter please") is the whole message: "the meeting was too long" is about the meeting.
+const BARE_BEFORE = /^(?:(?:that'?s|it'?s|this\s+is|that\s+was|way|a\s+bit|bit|still|much|far|kinda|kind\s+of|ok|okay|hmm|ugh|again|please|again,?|too)[\s,]*)*$/i;
+const BARE_AFTER = /^[\s,.!?]*(?:please|pls|thanks|next\s+time|from\s+you|in\s+your\s+(?:answers?|replies))?[\s,.!?]*$/i;
 const MAX_CHARS = 300;
 const BARE_WORDS = 12;
 
@@ -98,18 +103,19 @@ export function readPreferences(message: string): Reading[] {
     if (out.has(rule.dim)) continue;
     const m = rule.re.exec(text);
     if (!m) continue;
-    if (!rule.addressed && (words > BARE_WORDS || aboutSomethingElse)) continue;
+    if (!rule.addressed && (words > BARE_WORDS || aboutSomethingElse || !BARE_BEFORE.test(text.slice(0, m.index)) || !BARE_AFTER.test(text.slice(m.index + m[0].length)))) continue;
     if (rule.addressed && aboutSomethingElse && !new RegExp(ANSWERS, "i").test(text) && !/\b(?:you|yourself|me)\b/i.test(m[0])) continue;
-    if (!rule.negated && NEGATION.test(text.slice(0, m.index))) continue;
+    // Checked for every rule: "no emojis" carries its own "no", but "don't stop asking me" is still negated.
+    if (NEGATION.test(text.slice(0, m.index))) continue;
     // "Keep your answers short" is about answers in general; "keep it short" may be about this one: counted, not saved.
     const general = /\b(?:answers|replies|responses|explanations)\b/i.test(m[0]);
-    const scope: Scope = ONCE.test(text) ? "session" : ALWAYS.test(text) || general ? "always" : "correction";
+    const scope: Scope = ONCE.test(text) ? "session" : ALWAYS.test(text) || general || (SHORT_STANDING.test(text) && words <= 8) ? "always" : "correction";
     out.set(rule.dim, { dim: rule.dim, value: rule.value, scope });
   }
   return [...out.values()];
 }
 
-interface Count { n: number; at: string }
+interface Count { n: number; at: string; /** The conversation it was last counted in. */ last?: string }
 interface Temp { value: string; until: number }
 
 export interface PreferenceLearner {
@@ -122,6 +128,7 @@ export interface PreferenceLearner {
 }
 
 const SESSION_MS = 12 * 3_600_000;
+const COUNT_MS = 30 * 86_400_000;
 const STRONG_AT = 3;
 const TENTATIVE_AT = 2;
 
@@ -163,7 +170,8 @@ export function createPreferenceLearner(o: {
     const { created, item } = o.memory().add(preferenceNote(r.dim, r.value, who), "preference", { source, confidence, dim: r.dim, value: r.value });
     return created || item.confidence === confidence;
   };
-  const current = () => new Map(o.memory().current().filter((m) => m.dim && m.value && m.dim in VALUES && VALUES[m.dim as PreferenceDim][m.value]).map((m) => [m.dim as PreferenceDim, m]));
+  // Two synced copies can each hold a value for one dimension: the newest counts (sorted so it is set last).
+  const current = () => new Map([...o.memory().current()].sort((a, b) => a.updatedAt.localeCompare(b.updatedAt)).filter((m) => m.dim && m.value && m.dim in VALUES && VALUES[m.dim as PreferenceDim][m.value]).map((m) => [m.dim as PreferenceDim, m]));
 
   return {
     current,
@@ -179,11 +187,16 @@ export function createPreferenceLearner(o: {
           continue;
         }
         // A bare correction: this conversation now; counted, and saved as a guess once it repeats.
+        // Counted once per conversation (saying it four times in one is one correction); a count unused for a month
+        // starts over (review of PR 96).
         const data = disk.read();
         for (const k of Object.keys(data.counts)) if (k.startsWith(`${r.dim}=`) && k !== `${r.dim}=${r.value}`) delete data.counts[k];
         const key = `${r.dim}=${r.value}`;
-        const n = (data.counts[key]?.n ?? 0) + 1;
-        data.counts[key] = { n, at: new Date(now()).toISOString() };
+        const old = data.counts[key];
+        const fresh = old && now() - Date.parse(old.at) <= COUNT_MS ? old : undefined;
+        const already = Boolean(fresh && sessionId && fresh.last === sessionId);
+        const n = (fresh?.n ?? 0) + (already ? 0 : 1);
+        data.counts[key] = { n, at: new Date(now()).toISOString(), ...(sessionId ? { last: sessionId } : {}) };
         disk.write(data);
         if (mode() === "auto" && n >= TENTATIVE_AT && save(r, n >= STRONG_AT ? "strong" : "tentative", "learned")) notes.push(`${words} (he has said this ${n} times: saved as a ${n >= STRONG_AT ? "strong" : "tentative"} preference)`);
         else notes.push(`${words} (this conversation)`);

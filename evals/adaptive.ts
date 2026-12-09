@@ -80,6 +80,12 @@ const LABELLED: Array<[string, Want]> = [
   ["hi", null],
   ["send the invoice to Dana", null],
   ["what's on my calendar today", null],
+  // Found by the independent review of PR 96: negations, topics and other things' length.
+  ["don't stop asking me questions", null], ["I don't want you to stop asking me questions", null],
+  ["Stop asking the API for more data every second", null], ["I am a developer advocate looking for a job in Boston", null],
+  ["I hate emojis in Slack, tell the team", null], ["the meeting was too long", null], ["Why is the lambda too long running?", null],
+  ["keep me updated on the stock price", null], ["more details on the venmo charge", null], ["be more professional with customers", null],
+  ["the queue is too long", null],
 ];
 let tp = 0, fp = 0, fn = 0, scopeRight = 0;
 const misses: string[] = [];

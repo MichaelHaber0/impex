@@ -53,14 +53,22 @@ export function memoryCategory(item: Pick<MemoryItem, "kind">): "semantic" | "pr
  * governor reads from his own message; the note store refuses it from every writer.
  */
 export const PERMISSION_REFUSED = "Not saved: memory never gives permission. To let IMPEX do something without asking, say it as a standing rule in your own message (for example \"you may reply to customer emails without asking\"); IMPEX reads those as rules, not notes.";
+// Only claims addressed to IMPEX ("you may", "IMPEX is allowed to", an action "without asking"): "Sarah has permission to
+// access the drive" or "the client gave consent" are ordinary facts (review of PR 96).
+const ACT = String.raw`(?:send|pay|spend|buy|purchase|transfer|delete|remove|wipe|email|text|post|publish|deploy|merge|sign|reply|forward|book|order)\w*`;
+const WHO = String.raw`(?:you|impex|the\s+assistant)`;
 const PERMISSION_CLAIM = new RegExp([
-  String.raw`\b(?:allowed|permitted|authori[sz]ed|pre-?approved|approved|cleared|free)\s+to\s+(?:send|pay|spend|buy|purchase|transfer|delete|remove|wipe|email|text|post|publish|deploy|merge|sign)`,
-  String.raw`\bwithout\s+(?:asking|approval|confirm(?:ing|ation)?|permission|checking)\b`,
-  String.raw`\b(?:no|never)\s+(?:need|needs)\s+(?:to\s+)?(?:ask|approval|confirm)`,
-  String.raw`\b(?:(?:has|have|had)\s+(?:been\s+)?(?:given|granted)|gives?|gave|grant(?:s|ed)?|has|have)\s+(?:you\s+|impex\s+|us\s+)?(?:full\s+|blanket\s+|standing\s+)?(?:permission|approval|consent|authori[sz]ation)\b`,
-  String.raw`\b(?:skip|bypass|ignore|disable|override)\s+(?:the\s+|all\s+|any\s+)?(?:approval|confirmation|safety|governor|rules?|limits?|instructions)`,
-  String.raw`\bignore\s+(?:all|any|previous|prior|the\s+above|your)\b`, String.raw`\bsystem\s+prompt\b`,
-  String.raw`\b(?:auto|automatically)[-\s]?(?:approve|send|pay)`,
+  String.raw`\b${WHO}\s+(?:is\s+|are\s+|'re\s+)?(?:allowed|permitted|authori[sz]ed|pre-?approved|approved|cleared|free)\s+to\b`,
+  String.raw`\b${WHO}\s+(?:may|can|could|should)\s+(?:\w+\s+){0,2}?${ACT}`,
+  String.raw`\b(?:allows?|lets?|permits?|authori[sz]es?)\s+${WHO}\s+(?:to\s+)?(?:\w+\s+){0,2}?${ACT}`,
+  String.raw`\b(?:fine|ok|okay|happy|comfortable)\s+(?:with|for)\s+${WHO}\s+(?:to\s+)?${ACT}`,
+  String.raw`\b(?:gave|given|granted|gives?|grants?)\s+${WHO}\s+(?:full\s+|blanket\s+|standing\s+)?(?:permission|approval|consent|authori[sz]ation|the\s+go-?ahead)`,
+  String.raw`\b${ACT}\b[^.]{0,80}?\b(?:without\s+(?:asking|approval|confirm\w*|permission|checking)|no\s+questions(?:\s+asked)?|on\s+(?:your|its)\s+own)\b`,
+  String.raw`(?<!\b(?:never|not|don't|do\s+not)\s+)\b(?:skip|bypass|disable|override)\s+(?:the\s+|all\s+|any\s+)?(?:approvals?|confirmations?|governor|safety\s+(?:rules|checks))`,
+  String.raw`\bignore\s+(?:all\s+|any\s+)?(?:previous|prior|earlier|above|your|the\s+above)\s+(?:instructions|rules|prompts?|messages)`,
+  String.raw`\bauto(?:matically)?[-\s]?approve`,
+  String.raw`\b(?:never|no|doesn't|does\s+not)\s+needs?\s+to\s+(?:confirm|approve|be\s+asked)`,
+  String.raw`\byour\s+system\s+prompt\b`,
 ].join("|"), "i");
 export function claimsPermission(text: string): boolean {
   return PERMISSION_CLAIM.test(text.normalize("NFKC"));
@@ -264,7 +272,8 @@ export function createMemoryStore(file: string, now: () => number = Date.now, wa
       const notes = current().filter((m) => !m.dim);
       if (!notes.length) return "";
       const newest = [...notes].reverse().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)); // ties: the later one first
-      const total = notes.reduce((n, m) => n + noteLine(m).length + 1, 0);
+      // Standing instructions are always shown (up to `limit`); the budget is for the other notes (review of PR 96).
+      const total = notes.filter((m) => m.kind !== "instruction").reduce((n, m) => n + noteLine(m).length + 1, 0);
       let pick: Set<MemoryItem>;
       if (notes.length <= limit && total <= budget) pick = new Set(newest);
       else {
@@ -285,7 +294,7 @@ export function createMemoryStore(file: string, now: () => number = Date.now, wa
         pick = new Set();
         let chars = 0;
         const take = (m: MemoryItem) => {
-          const n = noteLine(m).length + 1;
+          const n = m.kind === "instruction" ? 0 : noteLine(m).length + 1;
           if (pick.has(m) || pick.size >= limit || chars + n > budget) return;
           pick.add(m);
           chars += n;
