@@ -4,7 +4,7 @@
 // goes to a free vision model through the $0 gate. Conversions use ffmpeg on a temporary file with a time limit and
 // fixed arguments, one at a time, so a few users cannot fill the 1 GB server.
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ImagePart } from "../models/types.ts";
@@ -15,7 +15,8 @@ export interface TurnAttachment { kind: "audio" | "image" | "file"; mime: string
  *  against the owner's provider terms before audio is sent to it. */
 export interface Speech { provider: string; transcribe(audio: Buffer, mime: string, signal?: AbortSignal): Promise<string> }
 
-export const MEDIA_LIMITS = { audioBytes: 10 * 1024 * 1024, audioSeconds: 300, imageBytes: 4 * 1024 * 1024, images: 2, textFileChars: 20_000, convertMs: 30_000 };
+export const MEDIA_LIMITS = { audioBytes: 10 * 1024 * 1024, audioSeconds: 300, imageBytes: 4 * 1024 * 1024, images: 2, textFileChars: 20_000, convertMs: 30_000, maxPixels: 25_000_000, convertBytes: 400 * 1024 * 1024 };
+const prlimit = existsSync("/usr/bin/prlimit");
 
 /** Audio formats the speech engines read as they are; anything else (iPhone's .caf voice notes) is converted first. */
 const SPEECH_READY = new Set(["audio/mpeg", "audio/mp3", "audio/mp4", "audio/m4a", "audio/x-m4a", "audio/wav", "audio/x-wav", "audio/ogg", "audio/webm", "audio/flac"]);
@@ -40,7 +41,10 @@ async function convertNow(bytes: Buffer, out: { ext: string; args: string[] }, r
     const dst = join(dir, `out.${out.ext}`);
     writeFileSync(src, bytes, { mode: 0o600 });
     const ok = await new Promise<boolean>((resolve) => {
-      const p = run("ffmpeg", ["-nostdin", "-hide_banner", "-loglevel", "error", "-i", src, ...out.args, "-y", dst], { stdio: "ignore", timeout: MEDIA_LIMITS.convertMs });
+      // Hardened: local file input only, one thread, at most 25 megapixels decoded (a 731 KB PNG of 16000x16000 took
+      // 826 MB in review), and the child's address space capped where prlimit exists, so one upload cannot fill 1 GB.
+      const args = ["-nostdin", "-hide_banner", "-loglevel", "error", "-threads", "1", "-protocol_whitelist", "file", "-max_pixels", String(MEDIA_LIMITS.maxPixels), "-i", src, ...out.args, "-y", dst];
+      const p = prlimit ? run("prlimit", [`--as=${MEDIA_LIMITS.convertBytes}`, "--", "ffmpeg", ...args], { stdio: "ignore", timeout: MEDIA_LIMITS.convertMs }) : run("ffmpeg", args, { stdio: "ignore", timeout: MEDIA_LIMITS.convertMs });
       p.on("error", () => resolve(false));
       p.on("close", (code) => resolve(code === 0));
     });

@@ -29,7 +29,7 @@ export class TurnFiles {
     if (this.files.some((x) => x.name === f.name)) throw new Error(`A file named ${f.name} was already made in this message; pick another name.`);
     this.files.push(f);
     this.bytes += f.bytes.length;
-    return `Made ${f.name} (${Math.max(1, Math.round(f.bytes.length / 1024))} KB). It is sent to the user with your reply; do not paste its content again.`;
+    return `Made ${f.name} (${Math.max(1, Math.round(f.bytes.length / 1024))} KB). It goes to the user with your reply; do not paste its content again.`;
   }
 }
 

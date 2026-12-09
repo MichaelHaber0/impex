@@ -60,11 +60,13 @@ export function abilityRegistry(account: string, abilities: readonly Ability<any
     const tool: Tool<unknown> = {
       ...a.tool,
       async run(input: unknown, ctx: ToolContext): Promise<string | ToolOutput> {
-        if (a.perDay !== undefined && !budget.take(account, a.tool.name, a.perDay)) {
-          throw new Error(`Today's allowance for ${a.tool.name} (${a.perDay} a day) is used up; it resets at 00:00 UTC. Answer without it.`);
-        }
+        // The slot first: a call refused as busy must not use up the account's allowance (review of PR 103).
         const free = a.concurrent ? budget.slot(a.tool.name, a.concurrent) : () => {};
         if (!free) throw new Error(`${a.tool.name} is busy for other people right now; try once more in a minute or answer without it.`);
+        if (a.perDay !== undefined && !budget.take(account, a.tool.name, a.perDay)) {
+          free();
+          throw new Error(`Today's allowance for ${a.tool.name} (${a.perDay} a day) is used up; it resets at 00:00 UTC. Answer without it.`);
+        }
         try { return await run(input as never, ctx); } finally { free(); }
       },
     };

@@ -25,6 +25,7 @@ const SYSTEM = "You are IMPEX, the user's private assistant. Do the work, then a
   + "Cite web facts with their URL. If a tool fails or a limit is reached, say so plainly and give the best answer you can. "
   + "You cannot send messages or email to anyone, control a computer, or reach other people's accounts.";
 
+const NO_VISION = "I can't look at pictures right now: no free model that can see is available.";
 const PLAN_SYSTEM = "Turn the research question into 2 to 4 short web search queries that together cover it. One query per line, nothing else.";
 
 /** What each public tool may touch, what it costs and how often an account may use it a day (ADR-0170). */
@@ -142,14 +143,16 @@ export class PlatformChat {
       const fileTexts: { name: string; text: string }[] = [];
       const marks: string[] = [];
       let heard = "";
+      const canSee = this.gate.eligible(privateRequest).some((c) => c.vision && c.tools);
       for (const a of (o.attachments ?? []).slice(0, 6)) {
         if (a.kind === "audio") {
-          if (!this.budget.take(account, "transcribe", ALLOWANCES.transcribe)) { notes.push(`You've sent today's ${ALLOWANCES.transcribe} voice notes; please type for now.`); continue; }
           const allowed = Boolean(this.speech && (this.speech.provider === "local" || this.gate.providerAllowed(this.speech.provider, privateRequest)));
+          if (allowed && !this.budget.take(account, "transcribe", ALLOWANCES.transcribe)) { notes.push(`You've sent today's ${ALLOWANCES.transcribe} voice notes; please type for now.`); continue; }
           const h = await transcribe(a, this.speech, allowed, AbortSignal.any([AbortSignal.timeout(60_000), ...(o.signal ? [o.signal] : [])]));
           if ("text" in h) { heard += `${heard ? "\n" : ""}${h.text}`; marks.push("[voice note]"); } else notes.push(h.error);
         } else if (a.kind === "image") {
           if (images.length >= MEDIA_LIMITS.images) { notes.push(`I looked at the first ${MEDIA_LIMITS.images} pictures only.`); continue; }
+          if (!canSee) { if (!notes.includes(NO_VISION)) notes.push(NO_VISION); continue; }
           if (!this.budget.take(account, "see_image", ALLOWANCES.see_image)) { notes.push(`You've sent today's ${ALLOWANCES.see_image} pictures; describe it in words for now.`); continue; }
           const p = await picture(a);
           if ("error" in p) notes.push(p.error); else { images.push(p); marks.push("[picture]"); }
@@ -158,10 +161,6 @@ export class PlatformChat {
           if (ft === undefined) notes.push(`I can't read ${a.name ? `“${a.name.slice(0, 60)}”` : "that kind of file"} yet; send text, a picture or a voice note.`);
           else { fileTexts.push({ name: (a.name ?? "file").slice(0, 60), text: ft }); marks.push(`[file ${(a.name ?? "").slice(0, 60)}]`); }
         }
-      }
-      if (images.length && !this.gate.eligible(privateRequest).some((c) => c.vision && c.tools)) {
-        images.length = 0;
-        notes.push("I can't look at pictures right now: no free model that can see is available.");
       }
       if (heard) text = text.trim() ? `${text}\n[Voice note] ${heard}` : `[Voice note] ${heard}`;
       if (!text.trim() && !images.length && !fileTexts.length) {

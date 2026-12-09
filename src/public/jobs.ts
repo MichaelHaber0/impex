@@ -50,8 +50,9 @@ export class JobQueue {
         const prior = this.db.prepare("SELECT id FROM jobs WHERE account = ? AND key = ?").get(account, o.key);
         if (prior) return String(prior.id);
       }
-      const waiting = Number(this.db.prepare("SELECT COUNT(*) n FROM jobs WHERE account = ? AND status IN ('queued','running')").get(account)!.n);
-      if (waiting >= this.limits.queuedPerAccount) throw new Error(`You have ${waiting} tasks waiting, the limit. Wait for some to finish or cancel one.`);
+      // Counted per kind: a year of reminders must not block background tasks, nor the reverse (review of PR 103).
+      const waiting = Number(this.db.prepare("SELECT COUNT(*) n FROM jobs WHERE account = ? AND kind = ? AND status IN ('queued','running')").get(account, kind)!.n);
+      if (waiting >= this.limits.queuedPerAccount) throw new Error(`You have ${waiting} ${kind === "reminder" ? "reminders" : "tasks"} waiting, the limit. Wait for some to finish or cancel one.`);
       const id = randomUUID();
       const now = this.now();
       this.db.prepare(`INSERT INTO jobs (id, account, kind, key, payload, priority, status, max_attempts, run_at, created, updated)

@@ -10,7 +10,7 @@ import { test } from "node:test";
 import type { AdapterRequest, AdapterResult, ToolCall } from "../../src/models/types.ts";
 import { Accounts } from "../../src/public/accounts.ts";
 import type { Candidate, ProviderPolicy } from "../../src/public/model-gate.ts";
-import { toSpeechWav, transcribe, type Speech } from "../../src/public/media.ts";
+import { toJpeg, toSpeechWav, transcribe, type Speech } from "../../src/public/media.ts";
 import { hashPasswordSync } from "../../src/public/passwords.ts";
 import { createPlatform } from "../../src/public/platform.ts";
 
@@ -167,4 +167,41 @@ test("an unreadable voice note fails plainly; ffmpeg converts a real one when in
   assert.equal(gen.status, 0);
   const wav = await toSpeechWav(gen.stdout);
   assert.ok(wav && wav.subarray(0, 4).toString() === "RIFF");
+});
+
+test("ffmpeg converts an ordinary picture but refuses a decompression bomb quickly (review of PR 103)", async (t) => {
+  if (spawnSync("ffmpeg", ["-version"]).status !== 0) { t.skip("ffmpeg not installed"); return; }
+  const make = (size: string) => spawnSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", `color=c=white:s=${size}`, "-frames:v", "1", "-f", "image2", "-c:v", "png", "pipe:1"], { maxBuffer: 50_000_000 }).stdout;
+  const small = await toJpeg(make("640x480"));
+  assert.ok(small && small[0] === 0xff && small[1] === 0xd8, "a JPEG came out");
+  const bomb = make("16000x16000"); // under 1 MB compressed, 256 megapixels decoded
+  assert.ok(bomb.length < 4 * 1024 * 1024);
+  const started = Date.now();
+  assert.equal(await toJpeg(bomb), undefined);
+  assert.ok(Date.now() - started < 10_000);
+});
+
+test("a call refused as busy does not use up the account's daily allowance (review of PR 103)", async () => {
+  const { abilityRegistry, Budget, declare } = await import("../../src/public/abilities.ts");
+  const { z } = await import("zod");
+  const accounts = new Accounts(":memory:", randomBytes(32));
+  const budget = new Budget(accounts);
+  let release!: () => void;
+  const held = new Promise<void>((r) => { release = r; });
+  let first = true;
+  const tool = declare({ tool: { name: "research", description: "x", risk: "read_only" as const, input: z.object({}).strict(), async run() { if (first) { first = false; await held; } return "ok"; } }, permissions: ["net.public.read"], cost: "$0", perDay: 2, concurrent: 1 });
+  const reg = abilityRegistry("acct", [tool], budget);
+  const ctx = { signal: AbortSignal.timeout(5000), now: Date.now, fetch };
+  const one = reg.execute({ id: "1", name: "research", input: {} }, ctx);
+  assert.match((await reg.execute({ id: "2", name: "research", input: {} }, ctx)).text, /busy/);
+  release(); await one;
+  assert.equal((await reg.execute({ id: "3", name: "research", input: {} }, ctx)).text, "ok", "the busy refusal did not count");
+});
+
+test("reminders and background tasks have separate waiting limits (review of PR 103)", async () => {
+  const s = setup(() => ({ text: "x" }));
+  const a = s.make("a@example.test");
+  for (let i = 0; i < s.platform.jobs.limits.queuedPerAccount; i++) s.platform.jobs.enqueue(a.id, "reminder", { text: `r${i}` }, { runAt: Date.now() + 86_400_000 });
+  assert.throws(() => s.platform.jobs.enqueue(a.id, "reminder", { text: "one more" }, { runAt: Date.now() + 86_400_000 }), /reminders waiting/);
+  assert.ok(s.platform.jobs.enqueue(a.id, "turn", { conversation: a.conv, text: "hi" }, { runAt: Date.now() + 86_400_000 }));
 });
