@@ -6,3 +6,15 @@
 - 2026-12-10 01:32Z Phase 2 started. Goal g_254762e2 added through `/v1/manage` (the app's own goal path), objective points at
   BRIEF.md. IMPEX-only so far (0 interventions). Watch: `node scripts/task-telemetry.ts --data ../impex-core/data --since 2026-12-10T01:32:00Z`;
   goal state in `impex-core/data/goals.json`; game in `impex-core/workspace/game-benchmark/`.
+- 2026-12-10 01:32-02:00Z RUN 1 (IMPEX main 58312dd, owner's live app, 3 sessions, 0 interventions, goal g_254762e2) ended `done`:
+  Void Breach, 752-line prototype, wrong Desktop. QA: 9/25 features pass (`qa/QA-run1-2026-12-10.md`), findings G-01..G-08.
+- 2026-12-10 02:00-02:10Z Phase 4 (branch claude/project-thread-qafnof, worktree impex-core-gamebench): fixes F1 acceptance gate
+  (`src/goals/acceptance.ts`), F2 known folders (`src/shared/known-folders.ts`), F3 skill ship-a-program. Tests in
+  `test/unit/goal-acceptance.test.ts`, `known-folders.test.ts`, `ship-skill.test.ts`.
+- 2026-12-10 02:10Z RUN 2 started on the improved code: a SECOND isolated IMPEX (`node src/cli/agent.ts` from the worktree, port 7711,
+  data dir `C:\Users\Mikej\impex-bench-data` with only model keys + settings copied; no Gmail/Telegram/WhatsApp/connections, so it
+  cannot touch the owner's mail or accounts; self-improve off; IMPEX_GOAL_ROUNDS=30). Same objective text and BRIEF.md as run 1,
+  goal g_33d78132, project folder under `impex-core-gamebench/workspace/game-benchmark/`.
+  Condition differences vs run 1 (not equivalent, recorded honestly): run 2 starts with empty memory/lessons/skills-from-use
+  (run 1 had 43 memories, 183 lessons) and 188 tools (run 1: 709 incl. MCP connectors). Same models and keys.
+  Stop the instance: kill the `node src/cli/agent.ts` process listening on 7711.
