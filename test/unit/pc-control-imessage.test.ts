@@ -113,7 +113,7 @@ test("'take a screenshot of my PC' from the owner's chat runs on the PC and the 
   assert.equal(app.pcControl!.recent(1)[0]!.outcome, "done");
 });
 
-test("'disconnect' switches it off before any model sees it; a job after that never reaches the PC; /pc on is his alone", async (t) => {
+test("'disconnect' switches it off before any model sees it; a job after that never reaches the PC; only his own words turn it on", async (t) => {
   const pc = pcStub();
   const { channel, ingest, sent, groq, app } = setup(t, [pcJob("Take a screenshot of the screen"), "It is switched off, so I did nothing on the PC."], pc.fetch);
   ingest({ type: "text", text: "disconnect" });
@@ -127,15 +127,29 @@ test("'disconnect' switches it off before any model sees it; a job after that ne
   await channel.idle();
   await new Promise((r) => setTimeout(r, 50));
   assert.deepEqual(pc.calls, [], "nothing was sent to the PC");
-  assert.equal(app.pcControl!.recent(2).map((r) => r.event + ":" + r.outcome).join(","), "control:off,refused:switched off or paused");
-  ingest({ type: "text", text: "/pc" });
+  assert.equal(app.pcControl!.recent(2).map((r) => r.event + ":" + r.outcome).join(","), "control:off,refused:switched off");
+  ingest({ type: "text", text: "is my pc connected" });
   await channel.kick();
   await channel.idle();
   await new Promise((r) => setTimeout(r, 120));
   assert.ok(sent.some((s) => /Computer control from the phone: OFF/.test(s.content.text ?? "")));
-  ingest({ type: "text", text: "/pc on" });
+  ingest({ type: "text", text: "turn on computer control" });
   await channel.kick();
   await channel.idle();
   await new Promise((r) => setTimeout(r, 50));
   assert.ok(sent.some((s) => /Computer control from the phone is on/.test(s.content.text ?? "")));
+});
+
+test("/reset restarts IMPEX itself, answered before any model; it is the one slash command this adds", async (t) => {
+  const pc = pcStub();
+  const { channel, ingest, sent, groq, app } = setup(t, [], pc.fetch);
+  let restarted = "";
+  (app as { restart: (note: string) => Promise<string> | undefined }).restart = (note) => { restarted = note; return Promise.resolve("ok"); };
+  ingest({ type: "text", text: "/reset" });
+  await channel.kick();
+  await channel.idle();
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(restarted, "Restarted from chat.");
+  assert.equal(groq.calls.length, 0);
+  assert.ok(sent.some((s) => /Restarting IMPEX/.test(s.content.text ?? "")));
 });

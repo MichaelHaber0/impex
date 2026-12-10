@@ -23,6 +23,12 @@ Format:
 - Verified: mocked only; new tests failed before each fix. Nothing live, nothing deployed, the live pilot was not touched.
 - Open: E-357 (web chat unaware of iMessage), E-358 (read the server ledger with the owner's OK for latency/duplicates). The off-git public pilot must be rebuilt from the scratch pilot tree to get E-355 and E-356.
 
+## 2026-12-10: PC control in plain words, /reset (Claude Code, branch claude/pc-plain-words, draft PR, follow-up to #124)
+- Why: owner: no switch or settings commands, just say it ("go on X on my PC"); the only slash command is /reset. E-360.
+- Changed: `src/pc-control.ts` (no `/pc ...`, no pause; plain-word off/on/status/log), `src/chat/hub.ts` (`/reset`, `/restart` still works), `src/orchestrator.ts` (an "on my PC" request is a pc_do job, no setup question), parity, Telegram help, ADR-0181, capabilities.
+- Verified: `pc-control*.test.ts`, `imessage-parity`, `chat-hub` pass; full check below in the PR.
+- Kept: kill word, one-time notice, questions to the phone for destructive steps, untrusted output. Other chat commands (`/stop`, `/approve`, `/new`) are untouched: `/stop` and `/approve` are safety controls.
+
 ## 2026-12-10: owner's PC from his iMessage line (Claude Code, branch claude/project-thread-pxbh7t, draft PR)
 - Why: owner: "Allow IMPEX to use my computer from iMessages." The bridge (ADR-0057) and `pc_do` already carried jobs; missing were a switch, consent, status, audit, approvals to the phone, stop, files back and taint (ADR-0181, E-350..E-353).
 - Changed: `src/pc-control.ts` (switch/consent/audit/commands), `src/pc-files.ts`, `src/bridge.ts` (`pc_do`: gate, stream, approvals relay, stop, files, `untrustedOutput`, `preAuthorized`), `src/governor.ts` + `src/tools/registry.ts` (`preAuthorized`), `src/chat/hub.ts` (`control` hook; wired in iMessage, Telegram, WhatsApp), `src/http/server.ts` (`via: "phone"`, `POST /v1/pc/file`), `src/app.ts`.
