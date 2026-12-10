@@ -18,7 +18,7 @@ Format:
 ```
 
 ## 2026-12-10: PC control in plain words, /reset (Claude Code, branch claude/pc-plain-words, draft PR, follow-up to #124)
-- Why: owner: no switch or settings commands, just say it ("go on X on my PC"); the only slash command is /reset. E-355.
+- Why: owner: no switch or settings commands, just say it ("go on X on my PC"); the only slash command is /reset. E-360.
 - Changed: `src/pc-control.ts` (no `/pc ...`, no pause; plain-word off/on/status/log), `src/chat/hub.ts` (`/reset`, `/restart` still works), `src/orchestrator.ts` (an "on my PC" request is a pc_do job, no setup question), parity, Telegram help, ADR-0181, capabilities.
 - Verified: `pc-control*.test.ts`, `imessage-parity`, `chat-hub` pass; full check below in the PR.
 - Kept: kill word, one-time notice, questions to the phone for destructive steps, untrusted output. Other chat commands (`/stop`, `/approve`, `/new`) are untouched: `/stop` and `/approve` are safety controls.
