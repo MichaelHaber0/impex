@@ -62,6 +62,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--fullscreen", action="store_true", help="with --bench: measure in fullscreen at the desktop resolution")
     ap.add_argument("--seed", type=int, default=None)
     ap.add_argument("--no-sound", action="store_true")
+    ap.add_argument("--selftest-crash", action="store_true", help="raise on purpose to check the crash dialog and log")
     args = ap.parse_args(argv)
     log = vlog.setup()
     log.info("%s %s starting", config.TITLE, config.VERSION)
@@ -79,6 +80,8 @@ def main(argv: list[str] | None = None) -> int:
                 app.toggle_fullscreen()          # leave the saved setting as the player had it
             app.shutdown()
             return 0
+        if args.selftest_crash:
+            raise RuntimeError("selftest-crash: this error is on purpose")
         if args.demo:
             app.new_run(autopilot=True, seed=args.seed or 1, start_sector=args.start_sector)
         app.run()
