@@ -33,6 +33,13 @@ test("a short list is sent as it is, and a mail turn is recognised from the last
   assert.equal(offerTools(NAMES.slice(0, 10).map(spec), "hi").length, 10);
   assert.equal(aboutMail("yes, send it", ["Here is your draft email to Bob"]), true);
   assert.equal(aboutMail("what's 2+2", ["hello"]), false);
+  // Review of PR 126: a new, complete request after a mail exchange is not a mail turn and keeps the general tools.
+  const earlier = ["Here is your draft email to Bob", "Do you want me to send it?"];
+  assert.equal(aboutMail("calculate 18% of 84", earlier), false);
+  assert.equal(aboutMail("make a spreadsheet of Q3 sales", earlier), false);
+  const names = offerTools(NAMES.map(spec), "make a spreadsheet of Q3 sales", earlier).map((s) => s.name);
+  for (const n of ["make_spreadsheet", "make_document", "calculate", "research"]) assert.ok(names.includes(n), n);
+  assert.equal(aboutMail("make it shorter", earlier), true);
   assert.ok(offerTools(Array.from({ length: 40 }, (_, i) => spec(`t${i}`)), "x").length <= MAX_OFFERED_TOOLS);
 });
 

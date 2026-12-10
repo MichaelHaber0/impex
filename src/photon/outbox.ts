@@ -198,7 +198,7 @@ export function createPhotonOutbox(file: string, now: () => number = Date.now) {
      */
     undelivered(afterMs = 10 * 60_000, maxAgeMs = 24 * 60 * 60_000): (OutboxRow & { preview: string })[] {
       return use((db) => (db.prepare(`SELECT * FROM photon_outbox WHERE told = 0 AND provider_id IS NOT NULL AND created_at >= ?
-          AND ((state IN ('dispatched', 'accepted') AND created_at <= ?) OR state = 'failed') ORDER BY created_at`)
+          AND ((state IN ('dispatched', 'accepted') AND updated_at <= ?) OR state = 'failed') ORDER BY created_at`)
         .all(now() - maxAgeMs, now() - afterMs) as Record<string, unknown>[]).map((r) => ({ ...toRow(r)!, preview: String(r.preview ?? "") })));
     },
 
