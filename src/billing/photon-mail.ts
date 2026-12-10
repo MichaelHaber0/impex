@@ -32,6 +32,11 @@ const requestSchema = (domain: string) => z.object({
   text: z.string().min(1).max(100_000),
   /** A reply: the Photon space and message of the mail being answered (both came from a verified webhook event). */
   thread: z.object({ space: photonId, parent: photonId }).strict().optional(),
+  // The public service's own threading headers. Photon's send request takes no custom headers (it threads by `thread`), so they are
+  // accepted and not forwarded; refusing them refused every draft, since each one carries its own Message-ID.
+  messageId: z.string().max(300).optional(),
+  inReplyTo: z.string().max(300).optional(),
+  references: z.array(z.string().max(300)).max(50).optional(),
   idempotencyKey: z.string().regex(/^impex-[a-f0-9]{32}$/),
   user: z.string().regex(/^[a-zA-Z0-9_.:-]{1,128}$/),
   files: z.array(z.object({ name: oneLine(120), type: z.string().regex(/^[a-z0-9][\w.+-]*\/[a-z0-9][\w.+-]*$/i).max(100), data: z.string().max(Math.ceil(MAX_FILE_BYTES * 1.4)).regex(/^[A-Za-z0-9+/=]*$/) }).strict()).max(MAX_FILES).default([]),
@@ -144,7 +149,10 @@ export function photonMailBroker(o: PhotonMailOptions) {
         const bytes = Buffer.from(f.data, "base64");
         files.push((await o.api.upload(bytes, f.name, f.type, `up-${createHash("sha256").update(bytes).update(f.name).digest("hex")}`)).id);
       }
-      const content = { type: "group", parts: [{ type: "text", format: "plain", text: body.text }, ...files.map((attachmentId) => ({ type: "attachment", attachmentId }))] };
+      // Photon's email takes a bare text object, or a group only for text plus attachments (or plain plus html); a group holding one
+      // text part was refused live with 422 UNSUPPORTED_CONTENT (2026-12-10).
+      const text = { type: "text", format: "plain", text: body.text };
+      const content = files.length ? { type: "group", parts: [text, ...files.map((attachmentId) => ({ type: "attachment", attachmentId }))] } : text;
       if (body.thread) spaceId = body.thread.space;
       else {
         const recipients = await Promise.all(body.to.map(userId));

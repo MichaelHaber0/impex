@@ -104,7 +104,7 @@ export class PlatformChat {
 
   /** One planning call for research: only the question goes out (no saved memory, no tools), through the $0 gate. */
   private async plan(account: string, privateRequest: boolean, question: string, signal: AbortSignal): Promise<string> {
-    const choice = this.gate.choose({ account, text: question, estTokens: Math.ceil((PLAN_SYSTEM.length + question.length) / 3.5) + 250, needsTools: false, private: privateRequest });
+    const choice = this.gate.choose({ account, text: question, estTokens: Math.ceil((PLAN_SYSTEM.length + question.length) / 3.5) + 250, needsTools: false, private: privateRequest, countsRequest: false });
     if (!choice.ok) throw new Error(choice.message);
     const adapter = this.providers(choice.candidate.provider);
     if (!adapter) { choice.settle({ tokens: 0, outcome: "caller" }); throw new Error("No provider."); }
@@ -276,11 +276,13 @@ export class PlatformChat {
       const providerFails = new Map<string, number>();
       let toolsOn = true; // false once every model that takes tools is resting: a plain-text answer beats none
       let usedTools = false;
+      let answered = false; // a model answered in this turn: the message's one request is spent
       for (let round = 0; round < 6; round++) {
         if (cancelled()) return { reply: "Cancelled.", limited: "cancelled" };
         // Re-estimated every round (tool results grow the request) and the reply's maximum is reserved too.
         const estTokens = Math.ceil((system.length + messages.reduce((n, m) => n + m.text.length, 0)) / 3.5) + 300 + MAX_OUT + images.length * 1600;
-        const ask = (needsTools: boolean) => this.gate.choose({ account, text, estTokens, needsTools, private: privateRequest, exclude: failedProviders, ...(images.length ? { needsVision: true } : {}) });
+        // One message is one request of the user's allowance: only until a model has answered in this turn.
+        const ask = (needsTools: boolean) => this.gate.choose({ account, text, estTokens, needsTools, private: privateRequest, exclude: failedProviders, countsRequest: !answered, ...(images.length ? { needsVision: true } : {}) });
         let choice = ask(toolsOn);
         // Every model that takes tool calls is resting (pools used up, 429s, failures): answer in plain text from one that
         // does not, when nothing has been done with tools yet and no picture needs a model that sees it.
@@ -340,6 +342,7 @@ export class PlatformChat {
           continue; // the next round may pick another provider
         }
         choice.settle({ tokens: (res.tokens?.input ?? 0) + (res.tokens?.output ?? 0) || estTokens, outcome: "ok" });
+        answered = true;
         model = choice.candidate.model;
         const calls: ToolCall[] = plainOnly ? [] : res.toolCalls ?? [];
         if (!calls.length) { reply = res.text.trim(); break; }

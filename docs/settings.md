@@ -7,7 +7,7 @@ Generated from src/config/registry.ts by `npm run settings:docs`: change the tab
 Settings go in `.env` beside `package.json` on the PC or the server (a value already in the real environment wins); free
 provider keys can also be pasted on the Models page. Never commit a `.env`, and never paste a secret into a chat or a document.
 
-259 settings in use, 19 retired. 110 are read once at start by `src/config/` (Loader: yes):
+260 settings in use, 19 retired. 110 are read once at start by `src/config/` (Loader: yes):
 a wrong value there stops the start with a message that names the setting. The others are read where they are used, so a
 typo is not reported; new settings go through the loader (the test lets the others only shrink).
 
@@ -252,6 +252,7 @@ IMPEX never shows, logs or sends.
 | `IMPEX_MAIL_MAX_BYTES` | `15728640` | an integer up to 26214400 | .env.public | no | Largest raw inbound message accepted (Cloudflare's own limit is 25 MiB). |
 | `IMPEX_MAIL_ACCOUNT_MB` | `50` | an integer from 1 to 4096 | .env.public | no | Mailbox storage per account, in megabytes. |
 | `IMPEX_MAIL_SEND` | `off` | broker or off | .env.public | no | broker sends outgoing mail through the billing broker's mail route, and off leaves reading and drafting only. |
+| `IMPEX_MAIL_SEND_ACCOUNTS` |  | comma-separated account ids | .env.public | no | Only these accounts may send email (the rest keep reading and drafting), and unset lets every account send once sending is on. |
 | `IMPEX_MAIL_PHOTON_PROJECT_ID` |  | pho_prj_ followed by an id | .env.public | no | The Photon project that holds the email domain; with a webhook secret it turns on the signed Photon mail route (ADR-0178). |
 | `IMPEX_MAIL_PHOTON_WEBHOOK_SECRET` (secret) |  | whsec_ followed by base64 | .env.public | no | Signing secret of the Photon webhook destination for email events; the route does not exist without it. |
 | `IMPEX_MAIL_PHOTON_WEBHOOK_SECRET_NEXT` (secret) |  | whsec_ followed by base64 | .env.public | no | A second accepted signing secret, so the destination's secret can be rotated without a gap. |

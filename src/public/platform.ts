@@ -52,7 +52,7 @@ export interface PlatformConfig {
   /** The feedback collector (ADR-0172): wishes people text IMPEX reach the owner by email. Absent: off. */
   feedback?: FeedbackOptions;
   /** Native email (ADR-0171). Absent: no mailboxes, no mail tools. */
-  mail?: { domain?: string; sender?: MailSender; photon?: PhotonBroker; caps?: Partial<SendCaps>; limits?: Partial<MailLimits> };
+  mail?: { domain?: string; sender?: MailSender; photon?: PhotonBroker; caps?: Partial<SendCaps>; sendAccounts?: (account: string) => boolean; limits?: Partial<MailLimits> };
 }
 
 export function createPlatform(c: PlatformConfig) {
@@ -63,13 +63,13 @@ export function createPlatform(c: PlatformConfig) {
   const gate = new ModelGate({
     accounts: c.accounts, policies: loaded.policies, candidates: loaded.candidates,
     user: { get requestsPerDay() { return control.settings().userRequestsPerDay; }, get tokensPerDay() { return control.settings().userTokensPerDay; } },
-    settings: () => ({ inferenceOff: control.settings().inferenceOff, disabledProviders: new Set(control.settings().disabledProviders) }),
+    settings: () => ({ inferenceOff: control.settings().inferenceOff, disabledProviders: new Set(control.settings().disabledProviders), unlimitedAccounts: new Set(control.settings().unlimitedAccounts) }),
   });
   const feedback = c.feedback ? c.accounts.attach((db, key) => new Feedback(db, key, c.accounts, { ...c.feedback!, ...(c.now ? { now: c.now } : {}) })) : undefined;
   const hooks: { deliver?: (account: string, text: string) => Promise<boolean> } = c.deliver ? { deliver: c.deliver } : {};
   const mail = c.mail ? new MailService({
     store: c.accounts.attach((db, key) => new MailStore(db, key, { ...(c.mail!.domain ? { domain: c.mail!.domain } : {}), ...(c.mail!.limits ? { limits: c.mail!.limits } : {}) })),
-    accounts: c.accounts, ...(c.mail.sender ? { sender: c.mail.sender } : {}), ...(c.mail.photon ? { photon: c.mail.photon } : {}), ...(c.mail.caps ? { caps: c.mail.caps } : {}), ...(c.now ? { now: c.now } : {}),
+    accounts: c.accounts, ...(c.mail.sender ? { sender: c.mail.sender } : {}), ...(c.mail.photon ? { photon: c.mail.photon } : {}), ...(c.mail.caps ? { caps: c.mail.caps } : {}), ...(c.mail.sendAccounts ? { sendAccounts: c.mail.sendAccounts } : {}), ...(c.now ? { now: c.now } : {}),
     deliver: (account, text) => hooks.deliver ? hooks.deliver(account, text) : Promise.resolve(false), ...(c.log ? { log: c.log } : {}),
   }) : undefined;
   const chat = new PlatformChat({ store, gate, control, providers: c.providers ?? (() => undefined), budget: new Budget(c.accounts, c.now), jobs, ...(mail ? { mail } : {}),
