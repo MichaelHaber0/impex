@@ -35,6 +35,11 @@ export interface ChatHubOptions<K extends string | number> {
   progressEveryMs?: number;
   /** Operating instructions specific to this chat channel. */
   taskInstructions?: string;
+  /**
+   * Commands only Michael can type, answered without a model and even while a task runs (the PC kill switch, ADR-0181).
+   * Returns the answer, or undefined when the text is not one of them. A question waiting for his answer is declined.
+   */
+  control?: (text: string) => string | Promise<string> | undefined;
   /** Put an emoji reaction on one of Michael's messages (a reply's [react:EMOJI] marker). */
   react?: (chat: K, messageId: number, emoji: string) => Promise<void>;
   /**
@@ -484,6 +489,12 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       const state = stateOf(chat);
       const word = text.trim();
       const running = Boolean(state.abort) || state.side.size > 0;
+      const controlled = opts.control && !attachments ? opts.control(word) : undefined;
+      if (controlled !== undefined) {
+        if (state.waiter) state.waiter("no"); // a switch is never an answer to a question: that question is declined
+        void Promise.resolve(controlled).then((answer) => send(chat, answer)).catch((e) => logErr("control_failed", e));
+        return;
+      }
       if ((running || word.startsWith("/")) && !attachments) {
         if (STATUS_WORDS.test(word) && (running || word.startsWith("/"))) {
           const lines = [...state.jobs.values()].map((j) => `- "${brief(j.text)}" (${since(j.at)})`);

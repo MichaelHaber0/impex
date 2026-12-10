@@ -332,14 +332,16 @@ test("the owner's side distrusts the folder: forged, oversized and recipient-bea
   writeFileSync(name(3, "cccccc"), "not json");
   mkdirSync(join(dir, "sent"), { recursive: true });
   const mails: unknown[] = [];
-  const r = await drainFeedbackSpool({ dir, send: async (m) => { mails.push(m); }, now: () => T0 });
+  const r = await drainFeedbackSpool({ dir, send: async (m) => { mails.push(m); }, now: Date.now });
   assert.deepEqual([r.sent, r.rejected], [0, 3]);
   assert.equal(mails.length, 0);
   assert.equal(readdirSync(join(dir, "rejected")).length, 3);
+  // The daily cap counts files by their real modification time, so this test runs on the real clock (a fixed T0 stopped
+  // matching "today" at the first UTC midnight after it was written).
   // A hundred valid files: at most two per run and six a day.
   for (let i = 0; i < 100; i++) writeFileSync(name(10 + i, (0xa00000 + i).toString(16)), JSON.stringify(digest({ id: `fb-1-${(0xa00000 + i).toString(16)}` })));
   let total = 0;
-  for (let run = 0; run < 10; run++) total += (await drainFeedbackSpool({ dir, send: async () => {}, now: () => T0 })).sent;
+  for (let run = 0; run < 10; run++) total += (await drainFeedbackSpool({ dir, send: async () => {}, now: Date.now })).sent;
   assert.equal(total, 6);
 });
 
