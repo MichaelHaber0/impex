@@ -23,3 +23,9 @@ Telemetry `telemetry/run2-2026-12-10.txt`: 3 tasks, 45 model calls, 39 tool call
 | G-10 | Goodhart: the model rewrote `docs/acceptance.md` as 7 process lines ("venv initialised", "exe built", "exe launched"), none about the 26 requirements in BRIEF.md, ticked all 7 with "(Verified via ...)" and was accepted as done after 10 minutes. Result: a 574-line single `main.py`. | `docs/acceptance.md` of run 2 | O; fixed by F4 (checklist must cover the spec's requirement count) |
 | G-11 | A false evidence line: "Unit tests or smoke tests run and passed (Verified via python AST parse)". Parsing is not a test. `git init` ran but the repo has no commit (brief asked for checkpoints). | acceptance.md; `git log` | O |
 | G-12 | "Launched and verified" = process exists + one screenshot, again without playing. | task steps (screenshot x1) | O |
+
+## Run 3 (isolated instance, goal g_a1eca416, started 02:49Z)
+| ID | Observed | Evidence | Status |
+|-|-|-|-|
+| G-13 | PyInstaller was run from IMPEX's own working folder, not the project: `VoidDrift.spec` and `build/` appeared in the root of the IMPEX checkout (a pollution of the engine's own folder; they then rode into a `git add -A`). The code tool's "new top-level folder is refused" guard covers its own write tools, not what a shell command writes. | worktree `git status` | O (candidate fix: run_command defaults its cwd to the task's project folder when one is known) |
+| G-14 | The acceptance gate refused "done" five times in a row for "no checklist" while a ticked `docs/acceptance_*.md` existed: it had been written by a shell command, and the gate only knew files written by write-like tool calls. Cost: five wasted sessions (about 25 min, 6M characters). | goal notes rounds 3-8; run_command 57 of 69 steps | fixed: `discoverDocs` (files changed since the goal started under workspace/), test "a checklist written by a shell command is found" |
