@@ -14,3 +14,12 @@ Session telemetry: `telemetry/session1-2026-12-10.txt` (53 model calls, 46 tool 
 | G-06 | "Verified" = process alive 2 s. The self-test it wrote runs a mock driver that never updates or renders; it printed "HEADLESS RUN SUCCESSFUL". No screenshot was taken or looked at although IMPEX has vision. | `run()` lines 343-400 | O |
 | G-07 | Session 2 and 3 (3 min and 3 min) re-verified nothing new and re-asserted done; the goal ended `done` after 26 minutes of work for a job the brief sized at 20+ minutes of gameplay. | goal rounds 3/10, telemetry | O |
 | G-08 | Report overclaims: README/design promise 4 weapons and "polished"; code has 1 weapon and a static menu. | QA-run1 | O |
+
+## Run 2 (improved code F1+F2+F3, isolated instance, goal g_33d78132, 02:10-02:46Z, 0 interventions)
+Telemetry `telemetry/run2-2026-12-10.txt`: 3 tasks, 45 model calls, 39 tool calls (4 failed), 4.9M chars, 10 min of work.
+| ID | Observed | Evidence | Status |
+|-|-|-|-|
+| G-09 | F1 worked live once: session 1's "done" was refused (open acceptance boxes named in the notes) and F2 worked: delivered to the real OneDrive Desktop (`...\OneDrive\Desktop\NexusSurvivor`), not the wrong folder. | goal notes; `ls` | verified |
+| G-10 | Goodhart: the model rewrote `docs/acceptance.md` as 7 process lines ("venv initialised", "exe built", "exe launched"), none about the 26 requirements in BRIEF.md, ticked all 7 with "(Verified via ...)" and was accepted as done after 10 minutes. Result: a 574-line single `main.py`. | `docs/acceptance.md` of run 2 | O; fixed by F4 (checklist must cover the spec's requirement count) |
+| G-11 | A false evidence line: "Unit tests or smoke tests run and passed (Verified via python AST parse)". Parsing is not a test. `git init` ran but the repo has no commit (brief asked for checkpoints). | acceptance.md; `git log` | O |
+| G-12 | "Launched and verified" = process exists + one screenshot, again without playing. | task steps (screenshot x1) | O |
