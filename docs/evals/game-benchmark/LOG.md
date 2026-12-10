@@ -22,3 +22,4 @@
   Added F4b (checklists found by file change time, G-14) and F5 (independent audit session, can only reopen). Run 4 started 03:16Z (goal g_8b253ac8).
   Run 2/3 project folders archived under impex-core-gamebench/workspace/archive-*. Their Desktop deliveries (NexusSurvivor, VoidDrift on the OneDrive
   Desktop, VoidBreach on C:\Users\Mikej\Desktop) are intermediates to remove before the final delivery.
+- 2026-12-10 03:16-03:55Z RUN 4 (F1-F5): done after 12 sessions; audits=2; delivered Desktop\VoidRunner\VoidRunner.exe but the exe goes straight to GAME OVER (G-18). Tick falsity down (3 of 18 vs 8 of 26) but the game does not work. Added unproven-claims block (G-17). Run 5 started 04:07Z (goal g_1b8c7afa) with the final gate.
