@@ -46,6 +46,30 @@ export function writtenDocs(steps: ReadonlyArray<{ tool: string; input: unknown;
 export const mergeDocs = (known: readonly string[] | undefined, added: readonly string[]): string[] =>
   [...new Set([...(known ?? []), ...added])].slice(-MAX_DOCS);
 
+const SKIP_DIRS = new Set(["node_modules", ".git", "venv", ".venv", "__pycache__", "dist", "build", "site-packages", ".idea"]);
+
+/**
+ * Text and Markdown files under `roots` changed since `sinceMs`, whatever tool wrote them: a model that writes its
+ * checklist with a shell command (`Set-Content`, `echo >`) leaves no write-tool step to find it by (run 3: five refusals
+ * for "no checklist" while a ticked one sat in docs/). Bounded: depth 5, 400 files, skips build and package folders.
+ */
+export function discoverDocs(roots: readonly string[], sinceMs: number): string[] {
+  const out: string[] = [];
+  const walk = (dir: string, depth: number): void => {
+    if (depth > 5 || out.length >= 400) return;
+    let entries: fs.Dirent[];
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) { if (!SKIP_DIRS.has(e.name)) walk(full, depth + 1); continue; }
+      if (!e.isFile() || !DOC.test(e.name)) continue;
+      try { if (fs.statSync(full).mtimeMs >= sinceMs) out.push(full); } catch { /* vanished */ }
+    }
+  };
+  for (const r of roots) walk(r, 0);
+  return out;
+}
+
 /** Paths in the objective that are used as the specification of the work and exist on disk. */
 export function specFiles(objective: string, exists: (p: string) => boolean): string[] {
   const out: string[] = [];
@@ -72,6 +96,9 @@ export function acceptanceVerdict(g: GateInput): Verdict {
     const text = g.read(f);
     if (text !== undefined) items.push(...checklistItems(text, f).filter(isAcceptance));
   }
+  // The same file named two ways (relative and absolute) must not count twice.
+  const seen = new Set<string>();
+  for (let i = items.length - 1; i >= 0; i--) { const k = path.basename(items[i]!.file) + "|" + items[i]!.text; if (seen.has(k)) items.splice(i, 1); else seen.add(k); }
   const open = items.filter((i) => !i.done);
   if (open.length) {
     const shown = open.slice(0, 6).map((i) => `"${i.text.slice(0, 90)}" (${path.basename(i.file)})`).join("; ");

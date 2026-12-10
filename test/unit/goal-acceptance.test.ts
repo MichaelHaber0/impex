@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { acceptanceVerdict, checklistItems, diskReaders, mergeDocs, specFiles, specUnits, writtenDocs } from "../../src/goals/acceptance.ts";
+import { acceptanceVerdict, checklistItems, discoverDocs, diskReaders, mergeDocs, specFiles, specUnits, writtenDocs } from "../../src/goals/acceptance.ts";
 import { runGoalRound } from "../../src/goals/worker.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 import { testApp } from "./helpers.ts";
@@ -101,4 +101,21 @@ test("a seven-line process checklist does not cover a brief of thirty requiremen
   const honest = Array.from({ length: 21 }, (_, i) => `- [x] requirement ${i} (checked with a run)`).join("\n");
   files["docs/acceptance.md"] = `## Acceptance\n${honest}\n`;
   assert.equal(acceptanceVerdict(input).ok, true);
+});
+
+test("a checklist written by a shell command is found by its change time, and a file counted under two names counts once", async () => {
+  const root = tmp();
+  fs.mkdirSync(path.join(root, "proj", "docs"), { recursive: true });
+  fs.mkdirSync(path.join(root, "proj", "venv", "lib"), { recursive: true });
+  fs.writeFileSync(path.join(root, "proj", "docs", "acceptance.md"), "# Acceptance\n- [x] one\n- [ ] two\n");
+  fs.writeFileSync(path.join(root, "proj", "venv", "lib", "README.md"), "- [ ] not ours\n");
+  const old = path.join(root, "old.md");
+  fs.writeFileSync(old, "- [ ] stale\n");
+  fs.utimesSync(old, new Date(2020, 1, 1), new Date(2020, 1, 1));
+  const found = discoverDocs([root], Date.now() - 60_000).map((p) => path.relative(root, p).split(path.sep).join("/"));
+  assert.deepEqual(found, ["proj/docs/acceptance.md"]);
+  const r = diskReaders([root]);
+  const v = acceptanceVerdict({ objective: "x", docs: ["proj/docs/acceptance.md", path.join(root, "proj", "docs", "acceptance.md")], ...r });
+  assert.equal(v.ok, false);
+  assert.match(v.reason!, /1 of 2 acceptance items/);
 });

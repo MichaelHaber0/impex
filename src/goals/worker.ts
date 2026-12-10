@@ -9,7 +9,7 @@
 // allows; a session that cannot run waits longer each time, and longer still before giving up on a passing outage.
 import path from "node:path";
 import type { App } from "../app.ts";
-import { acceptanceVerdict, diskReaders, mergeDocs, writtenDocs } from "./acceptance.ts";
+import { acceptanceVerdict, discoverDocs, diskReaders, mergeDocs, writtenDocs } from "./acceptance.ts";
 import { lastTaskStart } from "../brain/compact.ts";
 import { formatError } from "../cli/commands.ts";
 import type { ErrorKind } from "../models/errors.ts";
@@ -221,7 +221,8 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
   let refusal = "";
   if (out.state === "done") {
     const roots = [process.cwd(), path.join(process.cwd(), "workspace")];
-    const verdict = acceptanceVerdict({ objective: goal.objective, docs, ...diskReaders(roots) });
+    const found = discoverDocs([path.join(process.cwd(), "workspace")], Date.parse(goal.createdAt));
+    const verdict = acceptanceVerdict({ objective: goal.objective, docs: [...docs, ...found], ...diskReaders(roots) });
     if (!verdict.ok) {
       refusal = `\n\nYour "GOAL: done" was refused. ${verdict.reason}`;
       app.logger.info("goal_done_refused", { goal: goal.id, round });
