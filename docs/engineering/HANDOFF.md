@@ -17,6 +17,39 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-10: game-development benchmark and goal acceptance gate, ADR-0183 (Claude Code, branch claude/project-thread-qafnof, PR #128)
+- Why: owner asked for an end-to-end benchmark (IMPEX builds a sci-fi roguelike .exe). Five runs on free models; run 1 declared done after one session with a wrong Desktop, no tracking of the 25 requirements, false self-verification.
+- Changed: `src/goals/{acceptance,store,worker}.ts` (acceptance gate, independent audit that can only reopen ticks, `unproven` block), `src/shared/known-folders.ts`, `src/memory/skill-library.ts` (ship-a-program skill), `src/tools/engine-folder.ts` + `app.ts` (goal shell commands with no cwd cannot write build/git history into the engine folder), tests, ADR-0183, ISSUES E-370..E-375, `docs/evals/game-benchmark/` (log, findings G-01..G-23, scores, QA shots, telemetry) and the Claude-written assisted game `assisted-game/voidline` (the Desktop VOIDLINE exe).
+- Verified: 21 new Node tests, each failed before its fix; npm run check earlier green, full npm test 2291 pass / 1 fail (`public-feedback`, fails on main too); VOIDLINE exe 60 FPS at 1080p, save, crash dialog, 63 tests. IMPEX-only result: no playable game from free models (runs 4 and 5), run 5 ended blocked with 10 refuted claims.
+- Not verified: engine-folder guard in a live goal run; human 20-minute playthrough; unseen-task baseline on main.
+- Open: owner's merge decision (not deployed, nothing on the server); cost per goal (E-375); free models still ship software they never ran (E-374).
+
+## 2026-12-10: iMessage messaging bugs (Claude Code, branch claude/project-thread-nhz3im, draft PR)
+- Why: owner: "fix messaging, look at previous messaging in Photon, fix bugs". A read-only look at the PC found the real history is on the server, not the PC (E-358); bugs found from code plus the PC's data are E-355, E-356, E-346.
+- Changed: `src/public/tool-offer.ts` + `conversation.ts` (at most 16 tools per model call, E-355); `src/photon/outbox.ts`, `delivery.ts`, `channel.ts` (owner told once of a part Photon took but never delivered, E-356); `src/public/mail/store.ts` (answers join the sent mail's conversation by "Re:" subject plus a recipient sender, E-346).
+- Verified: mocked only; new tests failed before each fix. Nothing live, nothing deployed, the live pilot was not touched.
+- Review follow-up (PR 126's OpenCode review, two P2): the undelivered window counts from the hand-off to Photon (`updated_at`), and a new request after a mail exchange keeps the general tools (mail is chosen from the message itself or a short reply such as "send it"). Both have tests that failed before.
+- Open: E-357 (web chat unaware of iMessage), E-358 (read the server ledger with the owner's OK for latency/duplicates). The off-git public pilot must be rebuilt from the scratch pilot tree to get E-355 and E-356.
+
+## 2026-12-10: goals that last a day or more, E-361 (Claude Code, branch claude/project-thread-t2uhrp, draft PR)
+- Changed: `src/goals/worker.ts` (wall-clock allowance, watchdog from config, progress is not a hang, 24 h outage clock), `store.ts` (`startedAt`, `maxHours`, `faultSince`), `tools.ts` (`max_hours`), `src/brain/agent.ts` (`madeProgress` on a failed task's error, 4 lines), config + 2 new settings rows (`IMPEX_GOAL_HOURS`, `IMPEX_GOAL_SESSION_MIN`), `IMPEX_GOAL_ROUNDS` default 100 / max 500, generated `.env.example` and `docs/settings.md`, ADR-0182, capabilities.
+- Verified: `goals-long-run.test.ts` (5, fail on main), `goals-durable.test.ts` and `goals.test.ts` updated and green; npm run check result in the PR. Mocked only.
+- Not verified: a real 24-hour goal on the PC. $0 rules, the paid-model allowance, kill word, stop and approvals untouched. Not deployed.
+- Open: deploy only on the owner's word. The game-benchmark thread's goal-done checklist gate lives in other files (this change leaves `parseOutcome` and `goalPrompt` alone).
+
+## 2026-12-10: PC control in plain words, /reset (Claude Code, branch claude/pc-plain-words, draft PR, follow-up to #124)
+- Why: owner: no switch or settings commands, just say it ("go on X on my PC"); the only slash command is /reset. E-360.
+- Changed: `src/pc-control.ts` (no `/pc ...`, no pause; plain-word off/on/status/log), `src/chat/hub.ts` (`/reset`, `/restart` still works), `src/orchestrator.ts` (an "on my PC" request is a pc_do job, no setup question), parity, Telegram help, ADR-0181, capabilities.
+- Verified: `pc-control*.test.ts`, `imessage-parity`, `chat-hub` pass; full check below in the PR.
+- Kept: kill word, one-time notice, questions to the phone for destructive steps, untrusted output. Other chat commands (`/stop`, `/approve`, `/new`) are untouched: `/stop` and `/approve` are safety controls.
+
+## 2026-12-10: owner's PC from his iMessage line (Claude Code, branch claude/project-thread-pxbh7t, draft PR)
+- Why: owner: "Allow IMPEX to use my computer from iMessages." The bridge (ADR-0057) and `pc_do` already carried jobs; missing were a switch, consent, status, audit, approvals to the phone, stop, files back and taint (ADR-0181, E-350..E-353).
+- Changed: `src/pc-control.ts` (switch/consent/audit/commands), `src/pc-files.ts`, `src/bridge.ts` (`pc_do`: gate, stream, approvals relay, stop, files, `untrustedOutput`, `preAuthorized`), `src/governor.ts` + `src/tools/registry.ts` (`preAuthorized`), `src/chat/hub.ts` (`control` hook; wired in iMessage, Telegram, WhatsApp), `src/http/server.ts` (`via: "phone"`, `POST /v1/pc/file`), `src/app.ts`.
+- Verified: mocked only: `pc-control.test.ts` (19 tests), `pc-control-imessage.test.ts` (2, real channel and hub; Photon and PC are stub fetches).
+- Not verified: anything live (PC, tunnel, phone). Deploy order: PC first, then the server's owner release; see the PR.
+- Open: owner's live check (E-353).
+
 ## 2026-12-09 (evening): keyless free endpoints as last resort on the public line (Claude Code, branch claude/project-thread-2k3iid, PR #119)
 - Why: owner chose "Allow, no private data" for Kilo / AI Horde / OpenCode Zen on the public line; the gate had no way to keep them last.
 - Changed: `src/public/model-gate.ts` (`ProviderPolicy.lastResort`, sorted after every other provider, refused with trainsOnPrompts false), `src/public/conversation.ts` (a last-resort provider gets only the message's own words: no memory, history, attachments, tool results or tools; skipped after a tool or with a file/picture; 110 s limit), `src/billing/model-broker.ts` (110 s for last resort, was 25 s), `src/billing/broker-relay.ts` (idle 125 s, was 35 s), `models:policy --last-resort`.

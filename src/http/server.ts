@@ -4,7 +4,8 @@
 //   GET  /health                           { ok, providers }
 //   GET  /oauth/callback?state&code        a connection's sign-in coming back (the state is the secret)
 // Everything under /v1 needs  Authorization: Bearer <IMPEX_API_TOKEN>:
-//   POST /v1/messages {text, session?, interactive?, stream?, images?, spoken?}  -> { session, reply }, or a line-per-event stream
+//   POST /v1/pc/file {path}   a file a phone job's report named (the server's pc_do fetches it, ADR-0181); nothing else
+//   POST /v1/messages {text, session?, interactive?, stream?, images?, spoken?, via?}  -> { session, reply }, or a line-per-event stream
 //   POST /v1/ask?wait=<s>&new=1   plain text in, plain text to speak out: the "Hey Siri, IMPEX" Shortcut (ADR-0065)
 //   GET  /v1/approvals            POST /v1/approvals {id, approve, remember?, all?}
 //   GET  /v1/proposals            POST /v1/proposals {id, accept}
@@ -20,6 +21,7 @@
 //   GET  /v1/settings             POST /v1/settings {autonomy?, speakReplies?, ...}
 //   POST /v1/voice/transcribe     (audio body) -> { text }      POST /v1/voice/speak {text} -> audio
 // Binds to 127.0.0.1. Without `interactive: true` there is no approval channel: consequential actions are denied.
+import { createPhoneFiles } from "../pc-files.ts";
 import { startPhotonChannel } from "../photon/channel.ts";
 import { photonReceipts } from "../photon/receipts.ts";
 import { createPhotonConnector, photonSetup } from "../photon/connector.ts";
@@ -76,6 +78,8 @@ const body = z
     deepcode: z.boolean().optional(),
     /** A job handed over by the other IMPEX (cloud_do, ADR-0097): run as unattended, never as Michael's own message. */
     relayed: z.literal("computer").optional(),
+    /** A job from Michael's phone through the server's bridge (ADR-0181): its report may name files to send back. */
+    via: z.literal("phone").optional(),
   })
   .strict();
 // The Scheduled panel's forms: the schedule_task tool's own inputs (it checks them), without triggers.
@@ -201,6 +205,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
   const loginGuard = createLoginGuard(opts.loginGuard);
   if (opts.token.length < 24) throw new Error("IMPEX_API_TOKEN must be at least 24 characters.");
   const locks = new Map<string, Promise<unknown>>(); // one request at a time per session
+  const phoneFiles = createPhoneFiles();
   const running = new Map<string, AbortController>(); // session -> the request working on it
   const reactions = new Map<string, string[]>(); // session -> reactions not yet shown to IMPEX
   const steering = new Map<string, string[]>(); // session -> Michael's messages sent while it works (ADR-0095)
@@ -597,6 +602,16 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         reactions.set(sid, list.slice(-5));
         return send(res, 200, { ok: true });
       }
+      // A file a phone job's report named, for the server to put in Michael's chat (ADR-0181).
+      if (route === "/v1/pc/file" && post) {
+        let want = "";
+        try { want = String((JSON.parse((await readBody(req, 4096)).toString("utf8")) as { path?: unknown }).path ?? ""); } catch { /* none */ }
+        const got = await phoneFiles.take(want);
+        if (got.status !== 200) return send(res, got.status, { error: got.error });
+        res.writeHead(200, { "content-type": "application/octet-stream", "content-length": got.bytes.length, "cache-control": "no-store" });
+        res.end(got.bytes);
+        return;
+      }
       if (route === "/v1/stop" && post) {
         let sid = "";
         try { sid = String((JSON.parse((await readBody(req, 4096)).toString("utf8")) as { session?: unknown }).session ?? ""); } catch { /* none */ }
@@ -923,6 +938,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       });
       try {
         const reply = await run;
+        if (parsed.via === "phone") phoneFiles.offer(reply.text);
         if (parsed.stream) {
           emit({ type: "reply", session: sessionId, reply });
           res.end();

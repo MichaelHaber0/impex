@@ -17,7 +17,7 @@ export function describeGoal(g: Goal): string {
  * Adds a goal unless the same one is already open; the one place both start_goal and the cloud server's owner API
  * (a goal handed over from the PC, ADR-0100) create goals, so both keep the same rules.
  */
-export function addGoal(store: GoalStore, g: { title: string; objective: string; maxRounds: number; parentSession?: string }): string {
+export function addGoal(store: GoalStore, g: { title: string; objective: string; maxRounds: number; maxHours?: number; parentSession?: string }): string {
   // The same goal again (ADR-0086): the one already running or waiting is enough.
   const twin = store.list().find((x) => (x.status === "active" || x.status === "blocked") && (nearlySame(x.title, g.title) || nearlySame(x.objective, g.objective)));
   if (twin) return `Already a goal: [${twin.id}] "${twin.title}" (${twin.status}). Nothing was added; use resume_goal or list_goals.`;
@@ -32,18 +32,19 @@ export function addGoal(store: GoalStore, g: { title: string; objective: string;
  * running while the PC is off; it cannot use the PC's apps, files, screen or signed-in browser.
  */
 export interface CloudGoals {
-  add(g: { title: string; objective: string; maxRounds: number }): Promise<string>;
+  add(g: { title: string; objective: string; maxRounds: number; maxHours?: number }): Promise<string>;
   list(): Promise<string>;
   /** Michael's "Where work runs" setting. */
   mode(): "both" | "computer" | "cloud";
 }
 
-export function goalTools(store: GoalStore, limits: { maxRounds: number }, cloud?: CloudGoals): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
+export function goalTools(store: GoalStore, limits: { maxRounds: number; maxHours?: number }, cloud?: CloudGoals): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
   const baseInput = z
     .object({
       title: z.string().min(3).max(80).describe("A short name for the goal."),
       objective: z.string().min(10).max(2000).describe("The whole goal as a complete brief: what to achieve, what 'done' looks like, any limits. It runs later without this conversation."),
       max_sessions: z.number().int().min(1).max(limits.maxRounds).optional().describe(`Work sessions allowed before you stop and report. Default ${limits.maxRounds}.`),
+      max_hours: z.number().int().min(1).max(limits.maxHours ?? 720).optional().describe(`Wall-clock hours the goal may work in all (waiting for free models counts). Default ${limits.maxHours ?? 72}; a big build such as a game may need a day or more.`),
     })
     .strict();
   const placedInput = baseInput.extend({
@@ -58,7 +59,7 @@ export function goalTools(store: GoalStore, limits: { maxRounds: number }, cloud
       "You then work on it by yourself in sessions, each under the normal limits and approval rules, and message Michael when it is done or you need him. Michael is asked to approve each new goal.",
     risk: "reversible", // not granted: like a schedule, it creates future autonomous work
     input: startInput,
-    async run({ title, objective, max_sessions, where }, ctx) {
+    async run({ title, objective, max_sessions, max_hours, where }, ctx) {
       const maxRounds = max_sessions ?? limits.maxRounds;
       if (cloud) {
         const mode = cloud.mode();
@@ -66,13 +67,13 @@ export function goalTools(store: GoalStore, limits: { maxRounds: number }, cloud
         if (place === "cloud") {
           if (mode === "computer") throw new Error("Michael chose to run work on his computer only, so the goal is not sent to the cloud server. Start it here instead (where: here).");
           let out: string;
-          try { out = await cloud.add({ title, objective, maxRounds }); } catch (e) {
+          try { out = await cloud.add({ title, objective, maxRounds, ...(max_hours ? { maxHours: max_hours } : {}) }); } catch (e) {
             throw new Error(`The cloud server could not take the goal, so nothing was started there: ${e instanceof Error ? e.message : String(e)}`);
           }
           return `On the cloud server: ${out}`;
         }
       }
-      return addGoal(store, { title, objective, maxRounds, ...(ctx?.sessionId ? { parentSession: ctx.sessionId } : {}) });
+      return addGoal(store, { title, objective, maxRounds, ...(max_hours ? { maxHours: max_hours } : {}), ...(ctx?.sessionId ? { parentSession: ctx.sessionId } : {}) });
     },
   };
 
@@ -119,7 +120,7 @@ export function goalTools(store: GoalStore, limits: { maxRounds: number }, cloud
       if (!g) throw new Error(`No goal with id ${id}.`);
       if (g.status === "active") return `Goal [${id}] is already running.`;
       store.resume(id, answer ? `${g.notes}\nMichael answered: ${answer}`.trim().slice(-1800) : undefined);
-      return `Resumed goal [${id}] "${g.title}" with ${g.maxRounds} more sessions.`;
+      return `Resumed goal [${id}] "${g.title}" with ${g.maxRounds} more sessions and a fresh time allowance.`;
     },
   };
 

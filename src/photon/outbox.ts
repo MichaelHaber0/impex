@@ -92,6 +92,8 @@ export function createPhotonOutbox(file: string, now: () => number = Date.now) {
     // Older files have no preview column (it keeps a short note of what was sent, so a reply to it can be understood).
     const columns = db.prepare("PRAGMA table_info(photon_outbox)").all() as { name: string }[];
     if (!columns.some((c) => c.name === "preview")) db.exec("ALTER TABLE photon_outbox ADD COLUMN preview TEXT");
+    // E-356: 1 once the owner was told that Photon took this part but never delivered it (told once, never again).
+    if (!columns.some((c) => c.name === "told")) db.exec("ALTER TABLE photon_outbox ADD COLUMN told INTEGER NOT NULL DEFAULT 0");
     return db;
   }
   function use<T>(fn: (db: DatabaseSync) => T): T {
@@ -189,6 +191,19 @@ export function createPhotonOutbox(file: string, now: () => number = Date.now) {
           AND provider_id IS NOT NULL AND created_at >= ? ORDER BY created_at`)
         .all(now() - maxAgeMs) as Record<string, unknown>[]).map((r) => toRow(r)!));
     },
+
+    /**
+     * E-356: parts Photon took (it gave an id) that never reached the phone and the owner has not been told about: still
+     * "dispatched"/"accepted" after `afterMs` (the confirm window), or reported "failed" later. Photon's 202 is not delivery.
+     */
+    undelivered(afterMs = 10 * 60_000, maxAgeMs = 24 * 60 * 60_000): (OutboxRow & { preview: string })[] {
+      return use((db) => (db.prepare(`SELECT * FROM photon_outbox WHERE told = 0 AND provider_id IS NOT NULL AND created_at >= ?
+          AND ((state IN ('dispatched', 'accepted') AND updated_at <= ?) OR state = 'failed') ORDER BY created_at`)
+        .all(now() - maxAgeMs, now() - afterMs) as Record<string, unknown>[]).map((r) => ({ ...toRow(r)!, preview: String(r.preview ?? "") })));
+    },
+
+    /** The owner was told about this part; it is never listed by `undelivered` again. */
+    markTold(key: string): void { use((db) => { db.prepare("UPDATE photon_outbox SET told = 1 WHERE key = ?").run(key); }); },
 
     /** /stop: parts not yet handed to Photon are cancelled. Anything already submitted cannot be called back. */
     cancelQueued(chat: string): number {

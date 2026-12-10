@@ -134,7 +134,9 @@ export const SETTINGS: readonly Setting[] = Object.freeze([
   { name: "IMPEX_MAX_STEPS", section: "limits", where: "any", type: "number", values: "an integer from 1 to 200", default: "40", about: "Model calls in one round of a task, before it checks its limits and carries on." },
   { name: "IMPEX_AUTO_CONTINUE", section: "limits", where: "any", type: "number", values: "an integer from 0 to 100000", default: "100000", about: "How often a task may extend its round by itself; the default means it keeps going until done." },
   { name: "IMPEX_COMPACT_CHARS", section: "limits", where: "any", type: "number", values: "an integer from 10000 to 2000000", default: "120000", about: "A conversation longer than this, in characters, has its older part summarized." },
-  { name: "IMPEX_GOAL_ROUNDS", section: "limits", where: "any", type: "number", values: "an integer from 1 to 40", default: "10", about: "Work sessions one background goal may use." },
+  { name: "IMPEX_GOAL_ROUNDS", section: "limits", where: "any", type: "number", values: "an integer from 1 to 500", default: "100", about: "Work sessions one background goal may use (ADR-0182: enough for a job of a day or more)." },
+  { name: "IMPEX_GOAL_HOURS", section: "limits", where: "any", type: "number", values: "an integer from 1 to 720", default: "72", about: "Wall-clock hours one background goal may work before it pauses and asks to be resumed; sessions that wait for free models count." },
+  { name: "IMPEX_GOAL_SESSION_MIN", section: "limits", where: "any", type: "number", values: "an integer from 10 to 720", default: "120", about: "The longest one goal work session may run before the watchdog stops it and the next one carries on." },
   { name: "IMPEX_GOAL_BUDGET_USD", section: "limits", where: "any", type: "number", values: "a number greater than 0", default: "2", about: "The most one background goal may spend on paid models." },
   { name: "IMPEX_PROCESS_MAX_MIN", section: "limits", where: "any", type: "number", values: "minutes, 1 or more", default: "120", about: "The longest a background process IMPEX started may run before it is stopped." },
 

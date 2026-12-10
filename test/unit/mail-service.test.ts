@@ -670,8 +670,9 @@ test("organize, search, follow-up reminders (code-written text), settings, and a
 test("mail tools are declared with their own permissions and the system prompt tells the model the rules", async () => {
   const t = agent();
   const mary = t.make("mary@example.test");
-  await t.say(mary, "hello", [{ text: "hi" }]);
+  await t.say(mary, "what is in my inbox?", [{ text: "hi" }]); // a mail question: every mail tool is offered (E-355 cuts the list to 16 otherwise)
   const names = (t.requests[0]!.tools ?? []).map((x) => x.name);
+  assert.ok(names.length <= 16, `${names.length} tools`);
   for (const n of ["email_address", "email_list", "email_search", "email_read", "email_thread", "email_attachment_text", "email_compose", "email_send", "email_organize", "email_settings", "email_follow_up", "email_status"]) assert.ok(names.includes(n), n);
   assert.match(t.requests[0]!.system, /never send email yourself/);
   assert.match(t.requests[0]!.system, /<mail-data>/);

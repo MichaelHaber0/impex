@@ -1410,7 +1410,11 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     finish(cancelled ? "cancelled" : "failed", e instanceof Error ? e.message : String(e));
     const err = cancelled && !(e instanceof ModelError && e.kind === "CANCELLED") ? new ModelError("CANCELLED", "Cancelled.") : e;
     // Actions that already ran must stay in history, or the model may plan to repeat them.
-    if (record.steps.length > 0 && err instanceof Error) (err as Error & { completed?: ChatMessage[] }).completed = withoutPictures(pairUp(newMessages));
+    if (record.steps.length > 0 && err instanceof Error) {
+      (err as Error & { completed?: ChatMessage[] }).completed = withoutPictures(pairUp(newMessages));
+      // ADR-0182: a tool step that succeeded before the failure is progress; a goal's outage clock and hang count start again.
+      (err as Error & { madeProgress?: boolean }).madeProgress = record.steps.some((s) => s.ok && !s.denied);
+    }
     throw err;
   }
 }
