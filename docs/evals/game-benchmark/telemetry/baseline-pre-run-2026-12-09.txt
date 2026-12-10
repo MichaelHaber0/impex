@@ -1,0 +1,19 @@
+tasks 8 {"incomplete":1,"done":5,"limit":1,"failed":1}; model calls 126; tool calls 122 (46 failed); chars sent 20.05M; tokens in/out 1057590/26305; wall 52 min
+models: {"gemini/gemini-3.5-flash-lite":7,"openrouter/meta/muse-ember-1.1:free":1,"openrouter/liquid/lfm-3-1.7b:free":1,"nvidia/thinkingmachines/inkling-2-small":1,"nvidia/private/nvidia/nemotron-3.5-super-120b-a12b":1,"kilo/reflection/beam-contributor":1,"gemini/gemini-3-flash-preview":1,"nvidia/nvidia/nemotron-3-ultra-550b-a55b":1}
+tools: shell 32(29 failed), read_code 27, browser__browser_snapshot 9, browser__browser_click 7(4 failed), self_check 7(3 failed), code_search 7, load_tools 6, browser__browser_navigate 3(3 failed), browser__browser_fill_form 3(3 failed), list_windows 2, browser__browser_find 2(1 failed), browser__browser_evaluate 2, email_search 2, web_go 1(1 failed), screen_read 1(1 failed), run_command 1, browser__browser_navigate_back 1, fetch_url 1(1 failed), browser__browser_wait_for 1, list_lessons 1, self_status 1, model_status 1, list_skills 1, self_info 1, project_memory 1
+top errors:
+  13x shell: exit code 1 RUN v5.1.2 C:/Users/Mikej/OneDrive/Desktop/impex-core ✔ json-store: a missing file is the empty va
+  3x browser__browser_navigate: Refused: browser__browser_navigate was not run because this task read outside text and the address could carry
+  3x browser__browser_fill_form: Refused: browser__browser_fill_form was not run because this task read outside text and it would type text he 
+  2x browser__browser_click: Tool browser__browser_click failed: ### Error TimeoutError: browserBackend.callTool: Timeout 5000ms exceeded. 
+  2x shell: exit code 1 stderr: tail : The term 'tail' is not recognized as the name of a cmdlet, function, script file, o
+  2x shell: Tool shell failed: timed out after 120s [Outcome unknown: the request may have reached the service before the 
+  2x shell: exit code 1 ✔ json-store: an emptied file (a power cut after the rename) and a file of the wrong shape count a
+  2x shell: Not run: shell failed 3 times in a row with temporary errors (last: timed out after 180s; last output: rive/De
+  2x shell: exit code 1 stderr: head : The term 'head' is not recognized as the name of a cmdlet, function, script file, o
+  1x web_go: Refused: web_go was not run because this task read outside text and it would send data to a place chosen after
+  1x screen_read: Tool screen_read failed: No window with a title containing 'f57e1'. Use list_windows to see the titles. At lin
+  1x browser__browser_click: Tool browser__browser_click failed: ### Error Error: Ref f60e601 not found in the current page snapshot. Try c
+  1x fetch_url: Refused: fetch_url was not run because this task read outside text and it would send data to a place chosen af
+  1x browser__browser_find: Refused: browser__browser_find was not run because this task read outside text and it would type text he did n
+  1x browser__browser_click: Tool browser__browser_click failed: ### Error Error: Ref f60e2064 not found in the current page snapshot. Try 
