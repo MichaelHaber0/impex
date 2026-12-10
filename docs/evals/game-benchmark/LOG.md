@@ -18,3 +18,7 @@
   Condition differences vs run 1 (not equivalent, recorded honestly): run 2 starts with empty memory/lessons/skills-from-use
   (run 1 had 43 memories, 183 lessons) and 188 tools (run 1: 709 incl. MCP connectors). Same models and keys.
   Stop the instance: kill the `node src/cli/agent.ts` process listening on 7711.
+- 2026-12-10 02:49-03:12Z RUN 3 (F1-F4 live): modular 802-line game, delivered to the right Desktop folder, passed the gate, but 8+ ticks false (G-15).
+  Added F4b (checklists found by file change time, G-14) and F5 (independent audit session, can only reopen). Run 4 started 03:16Z (goal g_8b253ac8).
+  Run 2/3 project folders archived under impex-core-gamebench/workspace/archive-*. Their Desktop deliveries (NexusSurvivor, VoidDrift on the OneDrive
+  Desktop, VoidBreach on C:\Users\Mikej\Desktop) are intermediates to remove before the final delivery.
