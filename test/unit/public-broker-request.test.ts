@@ -34,8 +34,12 @@ test("with every ability on (mail, feedback), a turn's request passes the broker
   const account = accounts.createPasswordAccount("u@example.com", "hash", at)!;
   platform.store.provision(account, at);
   const conversation = platform.store.tenant(account).createConversation("c", at).id;
-  const r = await platform.chat.turn(account, conversation, "hi");
-  assert.equal(r.reply, "hello", `the broker refused the request: ${r.reply}`);
-  assert.ok(seen[0]! > 16, `the test should carry the mail tools too (it sent ${seen[0]})`);
+  // PR 126 (E-355) cuts the offer to 16 for free models' own limit; both an ordinary and a mail turn must still pass.
+  for (const text of ["hi", "check my email inbox"]) {
+    const r = await platform.chat.turn(account, conversation, text);
+    assert.equal(r.reply, "hello", `the broker refused the request: ${r.reply}`);
+  }
+  assert.equal(seen.length, 2);
+  assert.ok(seen.every((n) => n > 0 && n <= 48), `tools sent: ${seen.join(", ")}`);
   accounts.close(); rmSync(dir, { recursive: true, force: true });
 });
