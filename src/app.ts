@@ -38,7 +38,7 @@ import { localScheduleService, remoteScheduleService, serviceScheduleTools, sshT
 import { WorkflowStore } from "./workflows/workflowStore.ts";
 import { createSecretVault, type SecretVault } from "./secrets/vault.ts";
 import { serverKeySealer, windowsSealer, type Sealer } from "./secrets/seal.ts";
-import { createGoalStore, type GoalStore } from "./goals/store.ts";
+import { createGoalStore, GOAL_RUN, type GoalStore } from "./goals/store.ts";
 import { goalTools, GOALS_DESCRIPTION, GOALS_GRANTED, GOALS_GROUP } from "./goals/tools.ts";
 import { memoryTools, MEMORY_TOOL_NAMES } from "./memory/tools.ts";
 import { createSkillStore, seedSkills, skillTools, type SkillStore } from "./memory/skills.ts";
@@ -54,6 +54,7 @@ import { detectMachine, type Machine } from "./execution/machine.ts";
 import { placementRefusal, type ExecutionMode } from "./execution/placement.ts";
 import { cloudGoals, executionTools, Machines, probeCloud, probePc, sshCloudRunner, EXECUTION_GROUP, EXECUTION_DESCRIPTION, type CloudRunner } from "./execution/tools.ts";
 import { createLogger, type Logger } from "./shared/logger.ts";
+import { guardEngineFolder } from "./tools/engine-folder.ts";
 import { createToolRegistry, type Risk, type Tool, type ToolRegistry } from "./tools/registry.ts";
 import { McpClient } from "./mcp/client.ts";
 import { loadMcpConfig } from "./mcp/config.ts";
@@ -960,6 +961,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const webTools = browserTools({ store: workspaceStore, tenant: "owner", browsers: workspaceBrowsers, registry: workspaceCapabilities });
   // Michael's lifecycle hooks (ADR-0095): data/hooks.json, read again whenever it changes.
   const hooks = createHooks({ file: path.join(config.dataDir, "hooks.json"), redact: (t) => logger.redact(t), warn: (e, d) => logger.warn(e, d), platform });
+  // A background goal's shell command with no cwd may not write build files or git history into the engine's own checkout (E-373).
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const guardFolder = (t: Tool<any>): Tool<any> => guardEngineFolder(t, { selfRoot, unattended: () => currentTaskOrigin()?.unattended, goalRun: GOAL_RUN });
   const tools = createToolRegistry([
     ...ruleTools(directives, { now }),
     ...muteTools(mutes, RULES_GROUP),
@@ -987,7 +991,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...assistantTools({
       ...(config.secrets.openaiApiKey && paidAllowed("openai") ? { openaiApiKey: config.secrets.openaiApiKey } : {}),
     }),
-    ...pc, ...code, ...selfEdit, ...(customTools?.tools ?? []), ...(overrides.extraTools ?? []),
+    ...pc.map(guardFolder), ...code.map(guardFolder), ...selfEdit, ...(customTools?.tools ?? []), ...(overrides.extraTools ?? []),
     ...workspace, ...webTools,
     ...executionTools({ machines, mode: executionMode, ...(cloudRunner ? { cloud: cloudRunner } : {}) }),
   ], { guard: placed, hooks, paid: paidAllowed });

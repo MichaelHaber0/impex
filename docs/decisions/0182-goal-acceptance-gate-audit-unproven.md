@@ -32,7 +32,8 @@ Four general rules, none specific to games (all in `src/goals/`):
 3. **Unproven claims block** (`Goal.unproven`, G-17). When audits are used up while the last audit's refutations stand, "done"
    is reported `blocked` with "Not verified: ...", not accepted. The owner sees a blocked goal and the exact unverified claims instead
    of a false completion.
-4. **Known folders** (`shared/known-folders.ts`, F2) and the ship-a-program skill (F3): "the Desktop" resolves through the shell's
+4. **Engine folder guard** (`tools/engine-folder.ts`, E-373): see Not done below.
+5. **Known folders** (`shared/known-folders.ts`, F2) and the ship-a-program skill (F3): "the Desktop" resolves through the shell's
    known folder (`...\OneDrive\Desktop`), not a guessed path (G-02).
 
 ## Consequences
@@ -46,6 +47,5 @@ Four general rules, none specific to games (all in `src/goals/`):
 
 ## Not done
 
-- G-13: a shell command run with no `cwd` executes in IMPEX's own folder (PyInstaller wrote `*.spec` and `build/` into the engine
-  checkout). A default `cwd` change would alter self-editing tasks, so it is documented, not changed.
+- G-13 and G-20 (shell commands with no `cwd` run in IMPEX's own checkout: PyInstaller wrote `*.spec` and `build/` there in runs 3 and 5, and in run 5 a `git commit` committed an unrelated edit to the engine's branch) are handled narrowly by `src/tools/engine-folder.ts`: in a background goal, `shell` and `run_command` refuse build and git-writing commands (`pyinstaller`, `git add/commit/...`, `venv`, `npm install`) when no `cwd` is given and the process folder is the engine's own; an explicit `cwd`, even the engine's, is respected, so self-editing is unchanged. The change was made after run 5 started, so runs 5 and the unseen task ran without it.
 - The audit uses the same free models as the author; it is cheaper and asymmetric, not infallible.
