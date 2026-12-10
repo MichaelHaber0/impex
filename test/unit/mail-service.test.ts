@@ -655,7 +655,7 @@ test("mail tools are declared with their own permissions and the system prompt t
   const mary = t.make("mary@example.test");
   await t.say(mary, "hello", [{ text: "hi" }]);
   const names = (t.requests[0]!.tools ?? []).map((x) => x.name);
-  for (const n of ["email_address", "email_list", "email_search", "email_read", "email_thread", "email_attachment_text", "email_compose", "email_send", "email_organize", "email_settings", "email_follow_up"]) assert.ok(names.includes(n), n);
+  for (const n of ["email_address", "email_list", "email_search", "email_read", "email_thread", "email_attachment_text", "email_compose", "email_send", "email_organize", "email_settings", "email_follow_up", "email_status"]) assert.ok(names.includes(n), n);
   assert.match(t.requests[0]!.system, /never send email yourself/);
   assert.match(t.requests[0]!.system, /<mail-data>/);
   // Without the mail option the public assistant has no mail tools at all.
