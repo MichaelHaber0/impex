@@ -44,6 +44,8 @@ export interface Goal {
   docs?: string[];
   /** Independent audits of its "done" so far (at most MAX_AUDITS block it). */
   audits?: number;
+  /** What the last audit refuted. Still set when the audits run out: "done" is then reported as blocked, not as success (run 4). */
+  unproven?: string[];
 }
 
 /** restart: IMPEX died in the session; stopped: shut down cleanly; timeout: ran too long; failed: a model or service fault. */

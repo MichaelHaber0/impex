@@ -131,7 +131,7 @@ export interface GoalRunOptions {
  * The independent audit of a "done" claim (acceptance.ts): a fresh session that tries to refute the ticks with tools. It can
  * only reopen items. An audit that fails to run, or that looked at fewer than three things, reopens nothing.
  */
-async function runAudit(app: App, goal: Goal, files: string[], signal: AbortSignal): Promise<string[]> {
+async function runAudit(app: App, goal: Goal, files: string[], signal: AbortSignal): Promise<string[] | undefined> {
   const limit = new AbortController();
   const timer = setTimeout(() => limit.abort(), 30 * 60_000);
   timer.unref?.();
@@ -139,11 +139,11 @@ async function runAudit(app: App, goal: Goal, files: string[], signal: AbortSign
     const session = app.orchestrator.createSession();
     const r = await app.orchestrator.handle(session, auditPrompt(goal.title, files), { signal: AbortSignal.any([signal, limit.signal]), unattended: GOAL_RUN, request: `Audit the acceptance checklists of "${goal.title}"` });
     const looked = (r.steps ?? []).filter((x) => x.ok && !x.denied).length;
-    if (looked < 3) { app.logger.warn("goal_audit_shallow", { goal: goal.id, looked }); return []; }
+    if (looked < 3) { app.logger.warn("goal_audit_shallow", { goal: goal.id, looked }); return undefined; }
     return parseAudit(r.text);
   } catch (e) {
     app.logger.warn("goal_audit_failed", { goal: goal.id, detail: app.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) });
-    return [];
+    return undefined;
   } finally {
     clearTimeout(timer);
   }
@@ -243,6 +243,7 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
   const docs = mergeDocs(app.goals.get(goal.id)?.docs, writtenDocs(reply.steps ?? []));
   let refusal = "";
   let audits = app.goals.get(goal.id)?.audits ?? 0;
+  let unproven = app.goals.get(goal.id)?.unproven;
   const readers = diskReaders([process.cwd(), path.join(process.cwd(), "workspace")]);
   if (out.state === "done") {
     const found = discoverDocs([path.join(process.cwd(), "workspace")], Date.parse(goal.createdAt));
@@ -251,12 +252,21 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
       refusal = `\n\nYour "GOAL: done" was refused. ${verdict.reason}`;
       app.logger.info("goal_done_refused", { goal: goal.id, round });
       out = { ...out, state: "continue" };
+    } else if (verdict.checklists?.length && (app.goals.get(goal.id)?.audits ?? 0) >= MAX_AUDITS && app.goals.get(goal.id)?.unproven?.length) {
+      // Run 4: two audits refuted the ticks, the author re-ticked them, the audits ran out and "done" went through with
+      // boss fights, gamepad and lighting still missing from the source. No third judge: the outcome says so instead.
+      const list = app.goals.get(goal.id)!.unproven!;
+      unproven = list;
+      refusal = `\n\nNot verified: the independent audit refuted ${list.length} claim(s) and no audit has cleared them since: ${list.slice(0, 6).map((t) => `"${t.slice(0, 80)}"`).join("; ")}.`;
+      out = { ...out, state: "blocked", needs: `Work sessions finished, but ${list.length} claim(s) the independent audit refuted were ticked again without a passing audit (${list.slice(0, 4).map((t) => t.slice(0, 60)).join("; ")}). They are not proven.` };
+      app.logger.info("goal_done_unproven", { goal: goal.id, round, unproven: list.length });
     } else if (verdict.checklists?.length && (app.goals.get(goal.id)?.audits ?? 0) < MAX_AUDITS) {
       // Every box is ticked and the checklist covers the brief: now someone who did not do the work tries to refute the ticks.
       const files = verdict.checklists.map((f) => readers.locate(f) ?? f);
       audits += 1;
       const failed = await runAudit(app, goal, files, opts.signal);
-      if (failed.length) {
+      if (failed) unproven = failed; // an audit that proved nothing neither clears nor adds
+      if (failed?.length) {
         for (const f of files) {
           const text = readers.read(f);
           if (text === undefined) continue;
@@ -269,7 +279,7 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
       }
     }
   }
-  const base = { ...settled, rounds, costUsd, errors: 0, docs, audits, notes: clipEnd(clipEnd(out.report, MAX_NOTES - 700) + refusal, MAX_NOTES) };
+  const base = { ...settled, rounds, costUsd, errors: 0, docs, audits, unproven, notes: clipEnd(clipEnd(out.report, MAX_NOTES - 700) + refusal, MAX_NOTES) };
   if (out.state === "done") {
     app.goals.update(goal.id, { ...base, status: "done" });
     await tell(`Goal finished: ${goal.title}`, out.report || "Done.", session.id);

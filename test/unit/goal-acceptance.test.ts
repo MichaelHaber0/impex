@@ -162,3 +162,16 @@ test("an audit that looked at nothing reopens nothing, and a goal whose audits a
   await runGoalRound(spent.app, spent.app.goals.get(b.id)!, { signal, restMs: 0 });
   assert.equal(spent.app.goals.get(b.id)!.status, "done");
 });
+
+test("audits used up while the last one's refutations stand: 'done' is reported as blocked, not as success (run 4)", async () => {
+  const doc = path.join(tmp(), "acceptance.md");
+  fs.writeFileSync(doc, "## Acceptance\n- [x] Boss battles\n- [x] Pause menu\n");
+  const { app } = testApp({ gemini: [calc, { reply: "Done.\nGOAL: done" }] });
+  const g = app.goals.add({ title: "C", objective: "Build a small program and ship it", maxRounds: 4 });
+  app.goals.update(g.id, { docs: [doc], audits: 2, unproven: ["Boss battles"] });
+  await runGoalRound(app, app.goals.get(g.id)!, { signal, restMs: 0 });
+  const after = app.goals.get(g.id)!;
+  assert.equal(after.status, "blocked");
+  assert.match(after.needs ?? "", /Boss battles/);
+  assert.match(after.notes, /Not verified/);
+});
