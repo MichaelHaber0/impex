@@ -18,7 +18,8 @@ import { hashPasswordSync } from "../../src/public/passwords.ts";
 import { createPlatform } from "../../src/public/platform.ts";
 
 const DAY = 86_400_000;
-const T0 = Date.UTC(2026, 11, 9, 12, 0, 0);
+// The spool tests compare file modification times (real time) with the injected clock, so the clock must be on the real current UTC day (E-340).
+const T0 = Math.floor(Date.now() / 86_400_000) * 86_400_000 + 12 * 3_600_000;
 type Step = { text?: string; calls?: Omit<ToolCall, "id">[] };
 const answer = (r: Step, n: number): AdapterResult => ({
   text: r.text ?? "", toolCalls: (r.calls ?? []).map((c, i) => ({ ...c, id: `c${n}-${i}` })), model: "m",
