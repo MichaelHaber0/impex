@@ -136,3 +136,16 @@ test("E-356: a part Photon later reports failed is reported once; one it deliver
   now += 11 * 60_000;
   assert.equal(await delivery.noticeUndelivered(async (t) => { notices.push(t); }), 0);
 });
+
+test("E-356: a part Photon holds as 'accepted' (the live stuck case) is reported like a dispatched one", async () => {
+  let now = 1_000_000;
+  const outbox = createPhotonOutbox(path.join(fs.mkdtempSync(path.join(os.tmpdir(), "photon-undelivered-")), "p.sqlite"), () => now);
+  const delivery = createPhotonDelivery({
+    outbox, submit: async () => ({ status: "accepted", id: "pho_msg_1" }), uploadText: async () => "a", lookup: async () => ({ status: "accepted" }), warn: () => {},
+  });
+  await delivery.sendText("chat", "hello");
+  now += 11 * 60_000;
+  const notices: string[] = [];
+  assert.equal(await delivery.noticeUndelivered(async (t) => { notices.push(t); }), 1);
+  assert.equal(notices.length, 1);
+});
