@@ -149,3 +149,21 @@ test("E-356: a part Photon holds as 'accepted' (the live stuck case) is reported
   assert.equal(await delivery.noticeUndelivered(async (t) => { notices.push(t); }), 1);
   assert.equal(notices.length, 1);
 });
+
+test("E-356 (review of PR 126): a part that sat queued a long time and was handed to Photon just now is not reported before the confirm window", async () => {
+  let now = 1_000_000;
+  const outbox = createPhotonOutbox(path.join(fs.mkdtempSync(path.join(os.tmpdir(), "photon-undelivered-")), "p.sqlite"), () => now);
+  let down = true;
+  const delivery = createPhotonDelivery({
+    outbox, submit: async () => { if (down) throw new Error("outage"); return { status: "dispatched", id: "pho_msg_1" }; },
+    uploadText: async () => "a", lookup: async () => ({ status: "dispatched" }), warn: () => {},
+  });
+  await delivery.sendText("chat", "late reply"); // unknown: the outage
+  now += 20 * 60_000;
+  down = false;
+  assert.equal(await delivery.retryPending(), 1); // handed over now, 20 minutes after it was written
+  const notices: string[] = [];
+  assert.equal(await delivery.noticeUndelivered(async (t) => { notices.push(t); }), 0, "handed over this minute: inside the confirm window");
+  now += 11 * 60_000;
+  assert.equal(await delivery.noticeUndelivered(async (t) => { notices.push(t); }), 1);
+});

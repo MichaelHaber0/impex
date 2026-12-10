@@ -28,6 +28,7 @@ Format:
 - Why: owner: "fix messaging, look at previous messaging in Photon, fix bugs". A read-only look at the PC found the real history is on the server, not the PC (E-358); bugs found from code plus the PC's data are E-355, E-356, E-346.
 - Changed: `src/public/tool-offer.ts` + `conversation.ts` (at most 16 tools per model call, E-355); `src/photon/outbox.ts`, `delivery.ts`, `channel.ts` (owner told once of a part Photon took but never delivered, E-356); `src/public/mail/store.ts` (answers join the sent mail's conversation by "Re:" subject plus a recipient sender, E-346).
 - Verified: mocked only; new tests failed before each fix. Nothing live, nothing deployed, the live pilot was not touched.
+- Review follow-up (PR 126's OpenCode review, two P2): the undelivered window counts from the hand-off to Photon (`updated_at`), and a new request after a mail exchange keeps the general tools (mail is chosen from the message itself or a short reply such as "send it"). Both have tests that failed before.
 - Open: E-357 (web chat unaware of iMessage), E-358 (read the server ledger with the owner's OK for latency/duplicates). The off-git public pilot must be rebuilt from the scratch pilot tree to get E-355 and E-356.
 
 ## 2026-12-10: goals that last a day or more, E-361 (Claude Code, branch claude/project-thread-t2uhrp, draft PR)

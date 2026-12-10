@@ -15,9 +15,17 @@ const WITH_MAIL = ["web_search", "read_page", "remember", "set_reminder"];
 /** Mail tools that read or start a draft, kept in an ordinary turn so "what is in my inbox" works without the word "email". */
 const MAIL_GLANCE = ["email_list", "email_search", "email_read", "email_compose"];
 
-/** True when this message, or one of the last few of the conversation, is about the user's mail. */
+/** A short answer to something IMPEX just asked or drafted ("yes, send it", "make it shorter"): it carries no topic of its own. */
+const ELLIPTICAL = /^\s*(?:yes|yep|yeah|ok|okay|sure|no|nope|cancel|stop|send|go ahead|do it|approve|approved|looks good|change|edit|make it|shorter|longer|add|remove|also|and)\b/i;
+
+/**
+ * True when this message is about the user's mail: it says so itself, or it is a short reply ("yes, send it") to a
+ * conversation whose last few messages were about mail. A new, complete request ("calculate 18% of 84") is judged by
+ * its own words only, so a mail exchange earlier never takes its tools away.
+ */
 export function aboutMail(text: string, recent: readonly string[] = []): boolean {
-  return MAIL_WORDS.test(text) || recent.slice(-4).some((t) => MAIL_WORDS.test(t));
+  if (MAIL_WORDS.test(text)) return true;
+  return text.length <= 60 && ELLIPTICAL.test(text) && recent.slice(-4).some((t) => MAIL_WORDS.test(t));
 }
 
 /**
