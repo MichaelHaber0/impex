@@ -130,6 +130,8 @@ test("send: what the public service's sender really posts (Message-ID, In-Reply-
   });
   assert.equal(r.status, "sent", JSON.stringify(r));
   assert.equal(w.calls.sends.length, 1);
+  // Without attachments the body is a bare text object: Photon refused a group holding one text part (422 UNSUPPORTED_CONTENT, live).
+  assert.deepEqual(w.calls.sends[0]!.body.content, { type: "text", format: "plain", text: "Thanks" });
 });
 
 test("send: a Photon domain on a subdomain sends From the subdomain with the real address as Reply-To", async () => {

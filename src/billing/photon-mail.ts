@@ -149,7 +149,10 @@ export function photonMailBroker(o: PhotonMailOptions) {
         const bytes = Buffer.from(f.data, "base64");
         files.push((await o.api.upload(bytes, f.name, f.type, `up-${createHash("sha256").update(bytes).update(f.name).digest("hex")}`)).id);
       }
-      const content = { type: "group", parts: [{ type: "text", format: "plain", text: body.text }, ...files.map((attachmentId) => ({ type: "attachment", attachmentId }))] };
+      // Photon's email takes a bare text object, or a group only for text plus attachments (or plain plus html); a group holding one
+      // text part was refused live with 422 UNSUPPORTED_CONTENT (2026-12-10).
+      const text = { type: "text", format: "plain", text: body.text };
+      const content = files.length ? { type: "group", parts: [text, ...files.map((attachmentId) => ({ type: "attachment", attachmentId }))] } : text;
       if (body.thread) spaceId = body.thread.space;
       else {
         const recipients = await Promise.all(body.to.map(userId));
