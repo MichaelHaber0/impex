@@ -223,7 +223,7 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
     const roots = [process.cwd(), path.join(process.cwd(), "workspace")];
     const verdict = acceptanceVerdict({ objective: goal.objective, docs, ...diskReaders(roots) });
     if (!verdict.ok) {
-      refusal = `Your "GOAL: done" was refused. ${verdict.reason}\n\n`;
+      refusal = `\n\nYour "GOAL: done" was refused. ${verdict.reason}`;
       app.logger.info("goal_done_refused", { goal: goal.id, round });
       out = { ...out, state: "continue" };
     }
