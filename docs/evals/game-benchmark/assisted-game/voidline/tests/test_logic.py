@@ -398,6 +398,28 @@ class AutopilotPathingTests(unittest.TestCase):
                 break
         self.assertFalse(t.alive, "bot never got a shot at the turret behind the wall")
 
+    def test_bot_switches_to_a_weapon_that_reaches_a_far_turret(self):
+        # Regression: the full-run soak sat 5 minutes in sector 11 shooting a turret 400 px away with the Scatter Cannon, whose pellets
+        # die after about 230 px. The bot never changed weapon.
+        from voidline.controls import Bot
+        w = make_world(sector=3, seed=4, weapons=("scatter", "pulse"))
+        w.player.x, w.player.y = 300, 500
+        t = add_enemy(w, "turret", 700, 500)
+        w.intro = 0
+        w.waves = [["turret"]]
+        w.wave_i = 1
+        bot = Bot()
+        self.assertEqual(w.player.cur, 0)
+        for _ in range(60 * 25):
+            it = bot.intent(w, 1 / 60)
+            w.player.hp = w.player.stats.max_hp
+            w.update(1 / 60, it)
+            if it.switch is not None:
+                w.player.cur = it.switch
+            if not t.alive:
+                break
+        self.assertFalse(t.alive)
+
     def test_hunt_arrows_only_appear_for_the_last_few_offscreen_enemies(self):
         from voidline import ui
         w = make_world()

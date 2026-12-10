@@ -48,7 +48,7 @@ def scaling(sector: int) -> tuple[float, float]:
 
 def plan_waves(sector: int, rng: random.Random) -> list[list[str]]:
     """Waves for a regular sector: three groups bought from a budget with the kinds unlocked so far."""
-    budget = 26 + 7.5 * sector
+    budget = 30 + 8.5 * sector
     kinds = [k for k in REGULAR if UNLOCK_SECTOR[k] <= sector]
     fractions = (0.30, 0.34, 0.36)
     waves = []

@@ -22,6 +22,27 @@ def _blocked(world, x0, y0, x1, y1) -> bool:
     return False
 
 
+def _range(wd) -> float:
+    if wd.kind == "rail":
+        return 1200.0
+    if wd.kind == "arc":
+        return 260.0
+    return wd.speed * wd.life
+
+
+def _best_weapon(p, dist: float) -> int:
+    """Index of the weapon that can reach `dist` with the best damage rate, else the longest-reaching one."""
+    best_i, best_s = 0, -1.0
+    for i, wp in enumerate(p.weapons):
+        d = wp.d
+        reach = _range(d)
+        dps = d.damage * d.pellets / max(d.cooldown, 0.05) * (0.5 if d.kind == "spread" else 1.0)
+        score = dps if reach >= dist * 0.9 else reach * 0.001
+        if score > best_s:
+            best_i, best_s = i, score
+    return best_i
+
+
 def _waypoint(world, p, target):
     """Corner of an obstacle to head for when a wall hides the target: the visible corner with the shortest detour."""
     best, pick = 1e18, None
@@ -119,6 +140,7 @@ class Bot:
         self.t = 0.0
         self.free = False
         self.dir = 1.0
+        self.switch_t = 0.0
 
     def intent(self, world, dt: float) -> Intent:
         self.t += dt
@@ -204,4 +226,10 @@ class Bot:
             lead = d / spd if p.weapon.d.speed else 0
             aim = math.atan2(target.y + target.vy * lead - p.y, target.x + target.vx * lead - p.x)
             fire = d < 640 and not _blocked(world, p.x, p.y, target.x, target.y)
-        return Intent((mx, my), aim, fire, threatened and p.dash_cd <= 0, None, 0)
+        switch = None
+        self.switch_t -= dt
+        if target is not None and self.switch_t <= 0:
+            want = _best_weapon(p, math.hypot(target.x - p.x, target.y - p.y))
+            if want != p.cur:
+                switch, self.switch_t = want, 1.2
+        return Intent((mx, my), aim, fire, threatened and p.dash_cd <= 0, switch, 0)

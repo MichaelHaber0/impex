@@ -426,16 +426,16 @@ def draw_hud(dst: pygame.Surface, run, t: float, fps_text: str | None = None):
     # boss bar
     b = w.boss
     if b is not None and b.alive:
-        bw2 = 520
-        x = (W - bw2) // 2
-        gfx.blit_text(dst, b.NAME, 18, (W // 2, 34), b.COLOR, True, anchor="midtop")
-        pygame.draw.rect(dst, (20, 14, 22), (x, 58, bw2, 14), border_radius=3)
-        pygame.draw.rect(dst, b.COLOR, (x, 58, int(bw2 * max(0, b.hp / b.max_hp) * min(1.0, 1.0 - max(0.0, b.intro) / 2.0)), 14), border_radius=3)
-        pygame.draw.rect(dst, (230, 220, 235), (x, 58, bw2, 14), 2, border_radius=3)
+        bw2 = 480
+        x = (W - bw2) // 2 + 40
+        gfx.blit_text(dst, b.NAME, 18, (W // 2 + 40, 46), b.COLOR, True, anchor="midtop")
+        pygame.draw.rect(dst, (20, 14, 22), (x, 72, bw2, 14), border_radius=3)
+        pygame.draw.rect(dst, b.COLOR, (x, 72, int(bw2 * max(0, b.hp / b.max_hp) * min(1.0, 1.0 - max(0.0, b.intro) / 2.0)), 14), border_radius=3)
+        pygame.draw.rect(dst, (230, 220, 235), (x, 72, bw2, 14), 2, border_radius=3)
         for mk in (0.33, 0.66):
-            pygame.draw.line(dst, (230, 220, 235), (x + bw2 * mk, 58), (x + bw2 * mk, 72), 2)
+            pygame.draw.line(dst, (230, 220, 235), (x + bw2 * mk, 72), (x + bw2 * mk, 86), 2)
     # banner
-    if w.banner_t > 0:
+    if w.banner_t > 0 and run.mode != "pause":
         a = min(1.0, w.banner_t / 0.5)
         s = gfx.text(w.banner_text, 46, config.WHITE, True)
         s.set_alpha(int(255 * a))
