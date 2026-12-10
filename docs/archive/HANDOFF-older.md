@@ -3,6 +3,10 @@
 Entries moved out of `docs/engineering/HANDOFF.md`, which keeps the newest 15. Newest first; history, not current state
 (some name files at the paths they had then).
 
+## 2026-12-09 (night): follow-up to PR 115 review findings (Claude Code, branch claude/free-model-probe-fixes)
+- Why: OpenCode reviewed merged PR 115 and found four valid P2 defects in the probe and the broker-file builder (E-331).
+- Changed: `src/models/probe.ts` (pacing and call budget count every call; tool test is `null` unless the provider refused it with 400/404/422; listed context window carried), `src/billing/policy-builder.ts` (`tools: null` never overwrites; new models use the listed context), `test/unit/free-model-capacity.test.ts` (4 tests, each failed before). `npm run check` 2,259 pass, 0 fail. Mocked; not deployed.
+
 ## 2026-12-09 (night): feedback collector (Claude Code, branch claude/project-thread-ws697i)
 - Why: owner wants wishes people text IMPEX (public line and any user) recorded and emailed to him.
 - Changed: `src/public/feedback.ts` (rules, store, dedupe, limits, digest schedule, `submit_feedback` tool, `feedbackFromEnv`),

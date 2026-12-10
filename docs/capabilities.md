@@ -252,8 +252,9 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   domain, a mailbox (inbox, sent, drafts, trash, spam, archive, threads, blinded search, sealed bodies, per-account quota) and
   mail tools (read, search, summarize, organize, draft, send after the user's plain approval, follow-up reminders written by code).
   `POST /api/email/inbound` answers 2xx only after commit; mail is untrusted data, HTML is sanitized, attachments quarantined by
-  bytes. Sending goes broker to Resend Free with hard caps and reports `sent` only on a provider id. Off by default; mocked
-  tests only, not live-verified. Not built: PDF/Office extraction, bounce events.
+  bytes. Sending goes broker to Brevo's transactional API (ADR-0177, one 280-a-day pool shared with sign-up codes, 10 a day per user,
+  From always the account's own address, bound per account, forward and reply threading) and reports `sent` only on Brevo's message id. Off by
+  default and gated on the owner's written Brevo terms confirmation; mocked tests only, not live-verified. Not built: PDF/Office extraction, bounce events.
 - Public assistant abilities (ADR-0170, `src/public/abilities.ts`, `web.ts`, `research.ts`, `files.ts`): declared $0 tools
   with permissions and daily allowances per account; web search and page reading (only URLs the user typed or a search
   returned, wrapped as untrusted, no saved-memory words in searches after web text), planned multi-step research, Word and

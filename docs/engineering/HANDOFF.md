@@ -17,6 +17,12 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-10: outbound mail through Brevo instead of Resend, ADR-0177 (Claude Code, branch claude/project-thread-55eogb, draft PR)
+- Changed: `src/billing/mail-broker.ts` (Brevo `v3/smtp/email`, one pool with the sign-up codes capped at 280 a day, headroom for codes, free-plan and domain checks against Brevo itself, sender registration, per-account address binding, idempotency records), `mail-store.ts` (SQLite), `broker-index.ts`, `src/public/mail/send-limits.ts` (attachment types, safe names), `tools.ts` (`forward_id`), `store.ts` (a sent message takes Brevo's Message-ID so replies thread), caps 180/day 5,400/month, settings rows (Resend rows removed), `docs/native-email.md`, ADR-0177, issues E-335..E-340.
+- Verified: `mail-broker-brevo.test.ts` (10, request shape, 401/402/403/429/5xx/lost, quota pool, impersonation, injection, idempotency, registration) and `mail-service.test.ts` (forward, threading, guard) pass; typecheck clean; `npm test` 2,284 pass, 1 fail (E-340, a date-dependent feedback test, fails without this change too); the offline evals ran green. All mocked.
+- Not verified / assumed: every Brevo behaviour (E-338), that `impex.dpdns.org` is authenticated in the account the broker holds (E-336: the connector's account lists only another domain), the "Sent with Brevo" sticker (E-337). **No email was sent to anyone.**
+- Open: public sending needs Brevo's written confirmation (E-335) in `IMPEX_BROKER_BREVO_TERMS_REF`; owner gives the key by file path (docs/native-email.md); deploy thread adds the shared-pool evidence (E-339) and deploys only on the owner's word.
+
 ## 2026-12-09 (evening): keyless free endpoints as last resort on the public line (Claude Code, branch claude/project-thread-2k3iid, PR #119)
 - Why: owner chose "Allow, no private data" for Kilo / AI Horde / OpenCode Zen on the public line; the gate had no way to keep them last.
 - Changed: `src/public/model-gate.ts` (`ProviderPolicy.lastResort`, sorted after every other provider, refused with trainsOnPrompts false), `src/public/conversation.ts` (a last-resort provider gets only the message's own words: no memory, history, attachments, tool results or tools; skipped after a tool or with a file/picture; 110 s limit), `src/billing/model-broker.ts` (110 s for last resort, was 25 s), `src/billing/broker-relay.ts` (idle 125 s, was 35 s), `models:policy --last-resort`.
@@ -470,7 +476,3 @@ Format:
   settings rows (4 public, 2 owner side) + loader `config.feedback`, ADR-0172, ISSUES E-279, `test/unit/public-feedback.test.ts`.
 - Verified: new test file passes; see PR for `npm run check`. Mocked only: no real Gmail send, no phone.
 - Deploy steps for the deploy thread: `/mnt/project-files/public-abilities/feedback-wiring.md`.
-
-## 2026-12-09 (night): follow-up to PR 115 review findings (Claude Code, branch claude/free-model-probe-fixes)
-- Why: OpenCode reviewed merged PR 115 and found four valid P2 defects in the probe and the broker-file builder (E-331).
-- Changed: `src/models/probe.ts` (pacing and call budget count every call; tool test is `null` unless the provider refused it with 400/404/422; listed context window carried), `src/billing/policy-builder.ts` (`tools: null` never overwrites; new models use the listed context), `test/unit/free-model-capacity.test.ts` (4 tests, each failed before). `npm run check` 2,259 pass, 0 fail. Mocked; not deployed.

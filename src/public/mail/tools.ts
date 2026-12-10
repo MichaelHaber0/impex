@@ -14,6 +14,7 @@ import { REMINDER_KIND, type ReminderPayload } from "../reminders.ts";
 import type { WebTurn } from "../web.ts";
 import type { MailMessage } from "./store.ts";
 import { oneLine, type MailService } from "./service.ts";
+import { canSendFile, safeFileName, SEND_FILE_BYTES } from "./send-limits.ts";
 
 /** What each mail tool may do and how often an account may use it a day (declared in conversation.ts through `declare`). */
 export const MAIL_ALLOWANCES = { email_address: 50, email_list: 200, email_search: 200, email_read: 300, email_thread: 100, email_attachment_text: 50, email_compose: 30, email_send: 15, email_organize: 300, email_settings: 20, email_follow_up: 20 } as const;
@@ -38,6 +39,7 @@ const composeInput = z.object({
   subject: z.string().trim().min(1).max(200).describe("Leave a short subject; for a reply it is made from the original."),
   body: z.string().trim().min(1).max(20_000),
   reply_to_id: z.string().trim().min(6).max(40).optional().describe("The id of the message being answered."),
+  forward_id: z.string().trim().min(6).max(40).optional().describe("The id of a message to forward. The original text and its sendable attachments are added by IMPEX; give the recipients in `to` and a short note in `body`."),
   attach_files: z.boolean().optional().describe("Attach the files the user sent in this message and the documents made in this turn."),
 }).strict();
 const sendInput = z.object({ draft_id: z.string().trim().min(6).max(40).optional() }).strict();
@@ -167,13 +169,27 @@ export function mailTools(o: MailToolsOptions) {
 
   const compose: Tool<z.infer<typeof composeInput>> = {
     name: "email_compose",
-    description: "Write a draft email from the user's IMPEX address (to a new recipient, or as a reply with reply_to_id). The draft is NOT sent: the user sees it under your reply and approves it by answering 'send'. Never invent a recipient: use an address the user wrote, the sender being answered, or someone the user mailed before; otherwise ask.",
+    description: "Write a draft email from the user's IMPEX address (to a new recipient, as a reply with reply_to_id, or forwarding a message with forward_id). The draft is NOT sent: the user sees it under your reply and approves it by answering 'send'. Never invent a recipient: use an address the user wrote, the sender being answered, or someone the user mailed before; otherwise ask.",
     risk: "reversible", input: composeInput,
-    async run({ to, subject, body, reply_to_id, attach_files }) {
+    async run({ to, subject, body, reply_to_id, forward_id, attach_files }) {
       let recipients: string[];
       let inReplyTo: string | undefined;
       let references: string[] = [];
       let subj = subject;
+      let text = body;
+      const forwarded: { name: string; type: string; bytes: Buffer }[] = [];
+      const notForwarded: string[] = [];
+      if (reply_to_id && forward_id) throw new Error("A message is either answered or forwarded, not both.");
+      const newRecipients = () => {
+        if (!to?.length) throw new Error("Who should it go to? I need an address from the user.");
+        const list = [...new Set(to.map((a) => a.toLowerCase()))];
+        for (const a of list) {
+          if (!EMAIL.test(a)) throw new Error(`“${oneLine(a, 60)}” is not a valid email address.`);
+          const said = o.userText.toLowerCase().includes(a);
+          if (!said && !box.hasMailed(a)) throw new Error(`I can't use ${a}: the user did not write that address and has never emailed it. Ask the user for the address.`);
+        }
+        return list;
+      };
       if (reply_to_id) {
         const m = need(reply_to_id);
         const target = m.from?.address;
@@ -182,21 +198,36 @@ export function mailTools(o: MailToolsOptions) {
         if (to?.length && to.some((a) => a.toLowerCase() !== target)) throw new Error("A reply goes to the sender of the message; to write to someone else, start a new email.");
         if (m.body.messageId) { inReplyTo = m.body.messageId; references = [...m.body.references, m.body.messageId].slice(-20); }
         subj = /^re:/i.test(m.subject) ? m.subject : `Re: ${m.subject || subject}`.slice(0, 200);
-      } else {
-        if (!to?.length) throw new Error("Who should it go to? I need an address from the user.");
-        recipients = [...new Set(to.map((a) => a.toLowerCase()))];
-        for (const a of recipients) {
-          if (!EMAIL.test(a)) throw new Error(`“${oneLine(a, 60)}” is not a valid email address.`);
-          const said = o.userText.toLowerCase().includes(a);
-          if (!said && !box.hasMailed(a)) throw new Error(`I can't use ${a}: the user did not write that address and has never emailed it. Ask the user for the address.`);
+      } else if (forward_id) {
+        // The quoted part is assembled here from the stored message, not written by the model; the recipient is never taken from it.
+        const m = need(forward_id);
+        if (m.folder === "drafts") throw new Error("A draft cannot be forwarded.");
+        recipients = newRecipients();
+        subj = /^fwd?:/i.test(m.subject) ? m.subject.slice(0, 200) : `Fwd: ${m.subject || subject}`.slice(0, 200);
+        text = [
+          body, "", "---------- Forwarded message ----------", `From: ${who(m.from)}`, `Date: ${when(m.at)} UTC`, `Subject: ${oneLine(m.subject || "(no subject)", 200)}`,
+          `To: ${m.to.map((a) => oneLine(a.address, 80)).join(", ") || "?"}`, "", m.body.text.slice(0, 40_000),
+        ].join("\n");
+        let total = 0;
+        for (const meta of m.body.attachments) {
+          const label = oneLine(meta.name, 60);
+          const file = box.attachment(m.id, meta.id);
+          const name = safeFileName(meta.name);
+          if (!file) notForwarded.push(`${label} (${meta.quarantine ? "quarantined" : "not available"})`);
+          else if (!canSendFile(name)) notForwarded.push(`${label} (type cannot be sent)`);
+          else if (forwarded.length >= 3 || total + file.bytes.length > SEND_FILE_BYTES) notForwarded.push(`${label} (too many or too large)`);
+          else { total += file.bytes.length; forwarded.push({ name, type: meta.type, bytes: file.bytes }); }
         }
+      } else {
+        recipients = newRecipients();
       }
       for (const a of recipients) if (a === box.address()) throw new Error("That is the user's own address.");
-      const files = attach_files ? o.files() : [];
-      const d = box.saveDraft({ to: recipients, subject: subj.replace(/[\r\n]+/g, " ").slice(0, 200), text: body, ...(inReplyTo ? { inReplyTo } : {}), references, files }, o.now());
+      const files = [...(attach_files ? o.files() : []), ...forwarded];
+      const d = box.saveDraft({ to: recipients, subject: subj.replace(/[\r\n]+/g, " ").slice(0, 200), text, ...(inReplyTo ? { inReplyTo } : {}), references, files }, o.now());
       o.previews.push([
         "Draft email (not sent yet)", `From: ${box.address()}`, `To: ${recipients.join(", ")}`, `Subject: ${d.subject}`,
-        ...(files.length ? [`Attachments: ${files.map((f) => oneLine(f.name, 60)).join(", ")}`] : []), "", body.slice(0, 3000), ...(body.length > 3000 ? ["[…]"] : []), "", "Reply “send” to send it, or tell me what to change.",
+        ...(files.length ? [`Attachments: ${files.map((f) => oneLine(f.name, 60)).join(", ")}`] : []),
+        ...(notForwarded.length ? [`Attachments not forwarded: ${notForwarded.join(", ")}`] : []), "", text.slice(0, 3000), ...(text.length > 3000 ? ["[…]"] : []), "", "Reply “send” to send it, or tell me what to change.",
       ].join("\n"));
       return "Draft saved. It is NOT sent. The user is shown the full draft under your reply; tell them to answer “send” to send it or what to change. Do not call email_send in this turn.";
     },

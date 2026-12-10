@@ -7,7 +7,7 @@ Generated from src/config/registry.ts by `npm run settings:docs`: change the tab
 Settings go in `.env` beside `package.json` on the PC or the server (a value already in the real environment wins); free
 provider keys can also be pasted on the Models page. Never commit a `.env`, and never paste a secret into a chat or a document.
 
-242 settings in use, 19 retired. 108 are read once at start by `src/config/` (Loader: yes):
+244 settings in use, 19 retired. 108 are read once at start by `src/config/` (Loader: yes):
 a wrong value there stops the start with a message that names the setting. The others are read where they are used, so a
 typo is not reported; new settings go through the loader (the test lets the others only shrink).
 
@@ -251,8 +251,8 @@ IMPEX never shows, logs or sends.
 | `IMPEX_MAIL_ACCOUNT_MB` | `50` | an integer from 1 to 4096 | .env.public | no | Mailbox storage per account, in megabytes. |
 | `IMPEX_MAIL_SEND` | `off` | broker or off | .env.public | no | broker sends outgoing mail through the billing broker's mail route, and off leaves reading and drafting only. |
 | `IMPEX_MAIL_SEND_PER_USER_DAY` | `10` | an integer from 1 to 1000 | .env.public | no | Messages one account may send per UTC day. |
-| `IMPEX_MAIL_SEND_DAY` | `80` | an integer from 1 to 100000 | .env.public | no | Messages all accounts together may send per UTC day (Resend Free allows 100). |
-| `IMPEX_MAIL_SEND_MONTH` | `2400` | an integer from 1 to 1000000 | .env.public | no | Messages all accounts together may send per 30 days (Resend Free allows 3,000 a month). |
+| `IMPEX_MAIL_SEND_DAY` | `180` | an integer from 1 to 100000 | .env.public | no | Messages all accounts together may send per UTC day (Brevo Free allows 300 for everything, 280 usable, 100 kept for sign-up codes). |
+| `IMPEX_MAIL_SEND_MONTH` | `5400` | an integer from 1 to 1000000 | .env.public | no | Messages all accounts together may send per 30 days (180 a day for 30 days; Brevo Free has no monthly cap). |
 | `IMPEX_PUBLIC_MEMORY_MAX_MB` | `180` | an integer from 1 to 65536 | .env.public | no | The service's memory limit in MB, which its own memory reading is measured against. |
 | `IMPEX_PUBLIC_ADMIN_TOKEN` (secret) |  | 32 or more characters | .env.public | no | Operator token for /admin, which shows counts only. |
 | `IMPEX_PUBLIC_BACKUP_DIR` |  | a folder | .env.public | no | Folder for the nightly encrypted backups (the newest 7 are kept). |
@@ -282,10 +282,12 @@ IMPEX never shows, logs or sends.
 | `IMPEX_BROKER_BREVO_SENDER` (secret) |  | an email address | broker | no | The sender of those emails. |
 | `IMPEX_BROKER_BREVO_ACCOUNT_ID` |  | a numeric id | broker | no | The Brevo account the key must belong to. |
 | `IMPEX_BROKER_BREVO_KEY_SHA256` (secret) |  | 64 hex digits | broker | no | SHA-256 of the Brevo key, so a swapped key is refused. |
-| `IMPEX_BROKER_RESEND_KEY` (secret) |  | an API key | broker | no | Resend key for outgoing user mail (ADR-0171); with it the other three IMPEX_BROKER_RESEND_ settings are required. |
-| `IMPEX_BROKER_RESEND_ACCOUNT_ID` |  | a short id | broker | no | The account name written in the free-quota evidence file for service resend. |
-| `IMPEX_BROKER_RESEND_DOMAIN` |  | a domain name | broker | no | The verified sending domain; every From address must be on it. |
-| `IMPEX_BROKER_RESEND_KEY_SHA256` (secret) |  | 64 hex digits | broker | no | SHA-256 of the Resend key, so a swapped key is refused. |
+| `IMPEX_BROKER_BREVO_MAIL` | `off` | on \| off | broker | no | Lets public accounts send mail through Brevo's transactional API (ADR-0177); it also needs the terms reference, the domain and evidence for operation send-email in the same pool as the sign-up codes. |
+| `IMPEX_BROKER_BREVO_MAIL_DOMAIN` |  | a domain name | broker | no | The Brevo-authenticated domain every From address must be on (impex.dpdns.org). |
+| `IMPEX_BROKER_BREVO_MAIL_KEY` (secret) |  | an API key | broker | no | Optional separate Brevo key for user mail; without it the sign-up key is used. |
+| `IMPEX_BROKER_BREVO_MAIL_KEY_SHA256` (secret) |  | 64 hex digits | broker | no | SHA-256 of the separate mail key; required with it. |
+| `IMPEX_BROKER_BREVO_MAIL_HEADROOM` | `100` | an integer from 0 to 280 | broker | no | Daily sends of the shared pool kept for sign-up and reset codes; user mail stops before them. |
+| `IMPEX_BROKER_BREVO_TERMS_REF` |  | 8 to 128 letters, digits, . _ : - | broker | no | Reference to Brevo's written confirmation that this public multi-user use is allowed; without it nothing is sent. |
 | `IMPEX_BROKER_META_TOKEN` (secret) |  | an access token | broker | no | WhatsApp through the broker (Meta Cloud API): the access token; with it the other META settings are required. |
 | `IMPEX_BROKER_META_APP_SECRET` (secret) |  | the Meta app secret | broker | no | WhatsApp through the broker: the app secret. |
 | `IMPEX_BROKER_META_PHONE_NUMBER_ID` |  | a numeric id | broker | no | WhatsApp through the broker: the phone number id. |
