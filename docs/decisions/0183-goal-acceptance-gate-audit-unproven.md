@@ -1,4 +1,4 @@
-# ADR-0182: A goal is done only against its own checklist: acceptance gate, independent audit, unproven claims
+# ADR-0183: A goal is done only against its own checklist: acceptance gate, independent audit, unproven claims
 
 2026-12-10. Status accepted (draft PR on `claude/project-thread-qafnof`, not merged, not deployed). Builds on ADR-0090 (durable
 done), ADR-0104 (durable goals), ADR-0125 (planning requirements). Evidence: `docs/evals/game-benchmark/` (runs 1 to 5, `findings.md`

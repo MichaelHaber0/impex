@@ -39,7 +39,7 @@ playable game; it makes the report honest and the goal stop with named gaps.
 | Fixed with a regression test | acceptance gate (G-05/10/11/14), wrong Desktop (G-02), false ticks/unproven blocks (G-15/16/17), cwd pollution (G-13/20/22: unit-tested, not live-run). 21 new Node tests in 5 files (each failed before its fix); Node suite: 2291 pass, 1 fail (`public-feedback`, fails on main too), 11 skipped |
 | Not fixed | G-03 schema slips, G-04/E-375 cost, G-06/G-12 shallow verification, G-18 game quality, visual checking |
 | Game tests (assisted game) | 63 Python tests, all pass; bot soak: 12 sectors cleared in about 18.4 min simulated time |
-| IMPEX improvements shipped | acceptance gate with coverage rule, independent audit, unproven-block, known folders, ship-a-program skill, engine-folder guard (ADR-0182) |
+| IMPEX improvements shipped | acceptance gate with coverage rule, independent audit, unproven-block, known folders, ship-a-program skill, engine-folder guard (ADR-0183) |
 
 ## Verified vs not verified
 
