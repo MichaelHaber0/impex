@@ -30,20 +30,23 @@ Ask (owner, 2026-12-10, his words): "Allow IMPEX to use my computer from iMessag
 
 ## Decisions
 
-1. **One switch, kept on disk, changed only by commands in his own chat** (`src/pc-control.ts`, `data/pc-control.json`,
-   state `on | paused | off`). The commands are matched on the whole message, in the ChatHub before any model, so a model,
-   a web page or a mail can never switch it on (`/pc on`) or answer for him. Works in every owner channel that uses the
-   hub (iMessage, Telegram, WhatsApp). While a task runs they still work (the aggregator lets commands through).
-   - off: `disconnect`, `disconnect my pc`, `stop computer control`, `stop controlling my computer`, `turn off pc control`,
-     `/pc off`. Switching off tells every running PC job to stop (`POST /v1/stop` on the PC) and declines any open question.
-   - on: `/pc on`, `allow computer control`, `reconnect my pc`. Pause: `/pc pause 30` (minutes), `/pc resume`.
-   - status: `/pc`, `pc status`, `is my pc connected`: on/paused/off, whether the PC answers through the bridge, running
-     jobs, the consent, the last job. Log: `/pc log`.
+1. **One switch, kept on disk, changed only by his own plain words in his own chat** (`src/pc-control.ts`,
+   `data/pc-control.json`, state `on | off`). No slash commands and no settings: he just says what he wants, and a plain
+   request such as "go on X on my PC" needs no setup. The words are matched on the whole message, in the ChatHub before
+   any model, so a model, a web page or a mail can never switch it on or answer for him. Works in every owner channel that
+   uses the hub (iMessage, Telegram, WhatsApp), also while a task runs.
+   - off: `disconnect`, `disconnect my pc`, `stop computer control`, `stop controlling my computer`, `turn off pc control`.
+     Tells every running PC job to stop (`POST /v1/stop` on the PC) and declines any open question.
+   - on: `turn on computer control`, `allow computer control`, `reconnect my pc`.
+   - status: `is my pc connected`, `pc status`: on/off, whether the PC answers through the bridge, running jobs, consent, last job.
+     Log: `what did you do on my pc`.
    - A sentence that merely contains those words ("disconnect the database") is an ordinary request.
+   - The one slash command is `/reset` (restarts IMPEX itself; `/restart` still works). The older chat commands
+     (`/stop`, `/new`, `/approve`...) are untouched.
 2. **Consent is recorded once.** The first state file records his written authorization of 2026-12-10 as the basis, with the
    time. The first time the owner's channel connects after the deploy, IMPEX tells him once that PC control is on, what it
-   asks first, and how to cut it. A `/pc on` records a new basis. The state starts **on** only because he authorized it in
-   writing; `/pc off` is permanent until his own `/pc on`.
+   asks first, and how to cut it. Turning it on again records a new basis. The state starts **on** only because he authorized it in
+   writing; "disconnect" is permanent until his own words turn it on.
 3. **His consent covers PC jobs, not the PC's destructive steps.** `Tool.preAuthorized()` (new, `src/governor.ts`): a PC job
    from a task he started himself, with no outside text read yet, runs without the pre-job yes/no at every autonomy level.
    It never lowers `risk`; a schedule or goal (`unattended`) never rides it; after the task reads outside text, or when the
@@ -65,7 +68,7 @@ Ask (owner, 2026-12-10, his words): "Allow IMPEX to use my computer from iMessag
    inputs ask (READ.md section 7). A page the PC read cannot make the server's model run the next PC job without his words.
 8. **Audit** (`data/pc-audit.jsonl`): time, outcome, step and failure counts, tool names, duration, questions asked and
    approved, files returned, the job's length and a 10-character fingerprint. Never the words of a job or of a result.
-   `/pc log` shows the last ten. The file keeps its newest 500 lines.
+   "what did you do on my pc" shows the last ten. The file keeps its newest 500 lines.
 9. **Hard limits are unchanged**: $0, excluded domains, credentials never in chat, the PC's own governor and taint rules.
    A PC that has not been updated yet gets the plain request it always got (the server retries without the new fields).
 

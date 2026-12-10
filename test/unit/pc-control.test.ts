@@ -27,7 +27,7 @@ test("it starts on with the owner's written authorization recorded, and the reco
 });
 
 test("'disconnect' and its plain-word forms switch it off, for good, across a restart", () => {
-  for (const words of ["disconnect", "Disconnect.", "disconnect my pc", "stop computer control", "stop controlling my computer", "turn off pc control", "/pc off"]) {
+  for (const words of ["disconnect", "Disconnect.", "disconnect my pc", "stop computer control", "stop controlling my computer", "turn off pc control"]) {
     const dir = tmp();
     const c = createPcControl({ dataDir: dir });
     assert.match(String(c.command(words)), /Computer control is off/, words);
@@ -38,29 +38,22 @@ test("'disconnect' and its plain-word forms switch it off, for good, across a re
 
 test("a sentence that merely contains those words is an ordinary request, never the switch", () => {
   const c = createPcControl({ dataDir: tmp() });
-  for (const words of ["disconnect the database from the app", "please stop computer control of the lights in my demo", "how do I disconnect my pc from wifi?", "what does /pc do", "I will disconnect later", "stop"]) {
+  for (const words of ["disconnect the database from the app", "please stop computer control of the lights in my demo", "how do I disconnect my pc from wifi?", "what does /pc do", "/pc on", "/pc off", "/pc", "/pc pause 30", "I will disconnect later", "stop"]) {
     assert.equal(c.command(words), undefined, words);
   }
   assert.equal(c.gate(), undefined);
 });
 
-test("only his own command turns it back on; a pause ends by itself and stops a running job", () => {
-  let now = Date.parse("2026-12-10T10:00:00Z");
-  const c = createPcControl({ dataDir: tmp(), now: () => now });
+test("only his own plain words turn it back on; slash commands for it no longer exist", () => {
+  const c = createPcControl({ dataDir: tmp() });
   c.command("disconnect");
   assert.ok(c.gate());
-  assert.match(String(c.command("/pc on")), /Computer control from the phone is on/);
+  assert.equal(c.command("/pc on"), undefined, "no /pc commands");
+  assert.ok(c.gate(), "still off");
+  assert.match(String(c.command("turn on computer control")), /Computer control from the phone is on/);
   assert.equal(c.gate(), undefined);
-  let stopped = 0;
-  c.register(() => { stopped++; });
-  assert.match(String(c.command("/pc pause 30")), /paused for 30 minutes/);
-  assert.equal(stopped, 1, "a running job is told to stop");
-  assert.match(c.gate()!, /paused until 10:30 UTC/);
-  now += 31 * 60_000;
-  assert.equal(c.gate(), undefined, "the pause is over");
-  c.command("/pc pause 30");
-  assert.match(String(c.command("/pc resume")), /continues/);
-  assert.equal(c.gate(), undefined);
+  assert.match(c.state().consent!.basis, /said so in his own chat/);
+  assert.match(String(c.command("turn on computer control")), /already on/);
 });
 
 test("switching off tells every running job to stop, and says how many", () => {
@@ -75,12 +68,12 @@ test("switching off tells every running job to stop, and says how many", () => {
 test("status says on, paused or off, whether the PC answers, and the consent; the log keeps no words", async () => {
   const c = createPcControl({ dataDir: tmp(), reachable: async () => false });
   c.audit({ event: "job", outcome: "done", steps: 2, tools: ["screenshot", "shell"], ms: 4000, taskChars: 30, taskHash: "abc" });
-  const status = await c.command("/pc");
+  const status = await c.command("is my PC connected?");
   assert.match(String(status), /Computer control from the phone: ON/);
   assert.match(String(status), /PC: not reachable/);
   assert.match(String(status), /written authorization/);
   assert.match(String(status), /Last: .* job done/);
-  const log = String(await c.command("/pc log"));
+  const log = String(await c.command("what did you do on my PC"));
   assert.match(log, /job done \(2 steps; screenshot, shell; 4s\)/);
   assert.doesNotMatch(log, /abc/, "no job text or fingerprint is shown");
 });
