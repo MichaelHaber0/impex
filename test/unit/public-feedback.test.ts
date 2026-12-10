@@ -338,7 +338,7 @@ test("the owner's side distrusts the folder: forged, oversized and recipient-bea
   // A hundred valid files: at most two per run and six a day.
   for (let i = 0; i < 100; i++) writeFileSync(name(10 + i, (0xa00000 + i).toString(16)), JSON.stringify(digest({ id: `fb-1-${(0xa00000 + i).toString(16)}` })));
   let total = 0;
-  for (let run = 0; run < 10; run++) total += (await drainFeedbackSpool({ dir, send: async () => {}, now: () => T0 })).sent;
+  for (let run = 0; run < 10; run++) total += (await drainFeedbackSpool({ dir, send: async () => {}, now: () => Date.now() })).sent; // the daily count reads the files' real modification times, so it needs the real clock (E-340)
   assert.equal(total, 6);
 });
 

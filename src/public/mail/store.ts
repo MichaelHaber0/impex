@@ -487,6 +487,11 @@ export class Mailbox {
     this.store.tx(() => {
       this.db.prepare("UPDATE mail_sends SET state = 'sent', provider = ?, provider_id = ?, at = ? WHERE id = ? AND account = ?").run(provider, providerId, now, send, this.account);
       this.db.prepare("UPDATE mail_messages SET folder = 'sent', at = ? WHERE id = ? AND account = ? AND folder = 'drafts'").run(now, message, this.account);
+      // A provider that assigns its own Message-ID (Brevo does) would otherwise leave replies without a thread: the sent message
+      // answers to that id from now on. Another message that already holds it keeps it.
+      if (/^[^@\s<>]{1,200}@[^@\s<>]{1,200}$/.test(providerId)) {
+        this.db.prepare("UPDATE OR IGNORE mail_messages SET mid = ? WHERE id = ? AND account = ?").run(`m:${this.blind(providerId.toLowerCase())}`, message, this.account);
+      }
       for (const a of to) this.touch(a, "sent", now);
     });
   }

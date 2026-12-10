@@ -7,11 +7,10 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { BillingFirewall, type FreeQuotaPolicy } from "../../src/billing/firewall.ts";
-import { mailBroker } from "../../src/billing/mail-broker.ts";
 import type { AdapterRequest, AdapterResult, ToolCall } from "../../src/models/types.ts";
 import { Accounts } from "../../src/public/accounts.ts";
 import { inboundMail } from "../../src/public/mail/inbound.ts";
+import { safeFileName } from "../../src/public/mail/send-limits.ts";
 import { brokerMailSender, type MailSender, type OutgoingEmail, type SendResult } from "../../src/public/mail/outbound.ts";
 import { MailService } from "../../src/public/mail/service.ts";
 import { MailStore } from "../../src/public/mail/store.ts";
@@ -366,7 +365,7 @@ test("the broker client counts only an explicit 'sent' with an id; timeouts and 
   const mk = (f: typeof fetch) => brokerMailSender({ fetch: f });
   const mail: OutgoingEmail = { from: `a@${DOMAIN}`, to: ["b@x.test"], subject: "s", text: "t", files: [], idempotencyKey: "impex-" + "a".repeat(32), user: "u" };
   const reply = (status: number, body: unknown) => (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
-  assert.deepEqual(await mk(reply(200, { status: "sent", provider: "resend", id: "re_1" })).send(mail), { status: "sent", provider: "resend", id: "re_1" });
+  assert.deepEqual(await mk(reply(200, { status: "sent", provider: "brevo", id: "msg-1" })).send(mail), { status: "sent", provider: "brevo", id: "msg-1" });
   assert.equal((await mk(reply(200, { status: "sent" })).send(mail)).status, "unknown");
   assert.equal((await mk(reply(200, {})).send(mail)).status, "unknown");
   assert.equal((await mk(reply(500, "oops")).send(mail)).status, "unknown");
@@ -377,72 +376,7 @@ test("the broker client counts only an explicit 'sent' with an id; timeouts and 
   assert.equal(await mk(reply(200, { ready: false })).available(), false);
 });
 
-// ---------------------------------------------------------------- the mail broker (provider side)
-
-const KEY = "re_" + "k".repeat(30);
-function policy(o: Partial<FreeQuotaPolicy> = {}): FreeQuotaPolicy {
-  const now = Date.now();
-  return { service: "resend", operation: "send-email", account: "acct", pool: "daily", periodStart: now - 3_600_000, resetAt: now + 20 * 3_600_000, verifiedAt: now - 60_000, expiresAt: now + 3_600_000, allowance: 6, safetyBuffer: 1, perUserLimit: 2, zeroCost: true, noAutoCharge: true, source: "https://resend.com/pricing", ...o };
-}
-const body = (o: Record<string, unknown> = {}) => ({ from: `mary@${DOMAIN}`, to: ["bob@example.com"], subject: "Hi", text: "Hello", idempotencyKey: "impex-" + "b".repeat(32), user: "user-1", files: [], ...o });
-async function sha(s: string) { const { createHash } = await import("node:crypto"); return createHash("sha256").update(s).digest("hex"); }
-
-test("mail broker: no evidence, no send; with evidence one Resend call with the idempotency key; per-user and global caps", async () => {
-  const calls: { url: string; headers: Headers; body: Record<string, unknown> }[] = [];
-  const f = (async (url: string, init: RequestInit) => { calls.push({ url, headers: new Headers(init.headers), body: JSON.parse(String(init.body)) }); return new Response(JSON.stringify({ id: "re_abc" }), { status: 200 }); }) as unknown as typeof fetch;
-  const keySha256 = await sha(KEY);
-  const none = new BillingFirewall(":memory:", () => []);
-  const noEvidence = mailBroker({ billing: none, subjectKey: "k".repeat(64), resend: { key: KEY, account: "acct", domain: DOMAIN, keySha256 }, fetch: f });
-  assert.equal(noEvidence.ready(), false);
-  const refused = await noEvidence.send(body());
-  assert.equal(refused.status, 429);
-  assert.equal(calls.length, 0);
-
-  const billing = new BillingFirewall(":memory:", ((p) => () => [p])(policy()));
-  const broker = mailBroker({ billing, subjectKey: "k".repeat(64), resend: { key: KEY, account: "acct", domain: DOMAIN, keySha256 }, fetch: f });
-  assert.equal(broker.ready(), true);
-  const ok = await broker.send(body({ inReplyTo: "orig@example.com", references: ["root@example.com"] }));
-  assert.deepEqual(ok, { status: 200, body: { status: "sent", provider: "resend", id: "re_abc" } });
-  assert.equal(calls[0]!.url, "https://api.resend.com/emails");
-  assert.equal(calls[0]!.headers.get("authorization"), `Bearer ${KEY}`);
-  assert.equal(calls[0]!.headers.get("idempotency-key"), "impex-" + "b".repeat(32));
-  assert.deepEqual((calls[0]!.body.headers as Record<string, string>)["In-Reply-To"], "<orig@example.com>");
-  const second = await broker.send(body());
-  assert.equal(second.body.status, "sent", JSON.stringify(second));
-  const perUser = await broker.send(body()); // perUserLimit 2
-  assert.equal(perUser.status, 429);
-  assert.equal(calls.length, 2);
-  // Another user draws on the shared allowance of 6 - 1 buffer = 5: two more, then it is gone.
-  assert.equal((await broker.send(body({ user: "user-2" }))).body.status, "sent");
-  assert.equal((await broker.send(body({ user: "user-2" }))).body.status, "sent");
-  assert.equal((await broker.send(body({ user: "user-3" }))).body.status, "sent");
-  assert.equal((await broker.send(body({ user: "user-4" }))).status, 429);
-  assert.equal(calls.length, 5);
-});
-
-test("mail broker: validates again, refuses foreign From addresses and header injection, maps provider failures honestly", async () => {
-  const keySha256 = await sha(KEY);
-  let reply: () => Response = () => new Response(JSON.stringify({ id: "x" }), { status: 200 });
-  let n = 0;
-  const f = (async () => { n++; return reply(); }) as unknown as typeof fetch;
-  const billing = new BillingFirewall(":memory:", ((p) => () => [p])(policy({ allowance: 100, perUserLimit: 100 })));
-  const broker = mailBroker({ billing, subjectKey: "k".repeat(64), resend: { key: KEY, account: "acct", domain: DOMAIN, keySha256 }, fetch: f });
-  for (const bad of [body({ from: "ceo@bank.test" }), body({ from: `x@${DOMAIN}` }), body({ subject: "a\r\nBcc: evil@x.test" }), body({ to: [] }), body({ to: Array(6).fill("a@b.test") }), body({ to: ["a@b.test\nbcc:c@d.test"] }), body({ idempotencyKey: "weak" }), body({ extra: 1 }), body({ files: Array(4).fill({ name: "a.txt", type: "text/plain", data: "QQ==" }) })]) {
-    assert.equal((await broker.send(bad)).status, 400, JSON.stringify(bad).slice(0, 80));
-  }
-  assert.equal(n, 0);
-  reply = () => new Response(JSON.stringify({ message: "domain not verified" }), { status: 403 });
-  assert.equal((await broker.send(body())).body.status, "unavailable");
-  assert.equal((await broker.send(body())).status, 429); // the provider refused the account: the service is stopped
-  const b2 = mailBroker({ billing: new BillingFirewall(":memory:", ((p) => () => [p])(policy({ allowance: 100, perUserLimit: 100 }))), subjectKey: "k".repeat(64), resend: { key: KEY, account: "acct", domain: DOMAIN, keySha256 }, fetch: f });
-  reply = () => new Response(JSON.stringify({ message: "invalid to" }), { status: 422 });
-  assert.equal((await b2.send(body())).body.status, "rejected");
-  reply = () => new Response("bad gateway", { status: 502 });
-  assert.equal((await b2.send(body())).body.status, "unknown");
-  const wrongKey = mailBroker({ billing: new BillingFirewall(":memory:", ((p) => () => [p])(policy())), subjectKey: "k".repeat(64), resend: { key: KEY, account: "acct", domain: DOMAIN, keySha256: "0".repeat(64) }, fetch: f });
-  assert.equal(wrongKey.ready(), false);
-  assert.equal((await wrongKey.send(body())).status, 503);
-});
+// The broker's provider side (Brevo) is tested in mail-broker-brevo.test.ts.
 
 // ---------------------------------------------------------------- notifications
 
@@ -624,6 +558,57 @@ test("replies go to the sender with threading headers; a failed or unclear send 
   await t.say(mary, "send", [{ calls: [call("email_send", {})] }, { text: "x" }]);
   assert.match(t.toolResults().at(-1)!.text, /unclear/);
   assert.equal(stub.sent.length, 1);
+});
+
+test("a reply to a message we sent joins its thread through the provider's own Message-ID (Brevo replaces ours)", async () => {
+  let now = 6_000_000;
+  const stub = stubSender({ status: "sent", provider: "brevo", id: "202612091200.55@smtp-relay.mailin.fr" });
+  const t = agent({ sender: stub.sender, now: () => now });
+  const mary = t.make("mary@example.test");
+  await t.say(mary, "Email bob@example.com that lunch is at noon", [{ calls: [call("email_compose", { to: ["bob@example.com"], subject: "Lunch", body: "Lunch is at noon." })] }, { text: "drafted" }]);
+  now += 1000;
+  await t.say(mary, "send", [{ calls: [call("email_send", {})] }, { text: "sent" }]);
+  const sent = mary.box.list({ folder: "sent" })[0]!;
+  const reply = t.deliver(mary, { from: "Bob <bob@example.com>", subject: "Re: Lunch", id: "bobreply1", inReplyTo: "202612091200.55@smtp-relay.mailin.fr", body: "Noon works." });
+  assert.equal(mary.box.get(reply.id)!.thread, sent.thread);
+  const stranger = t.deliver(mary, { from: "Eve <eve@example.com>", subject: "Re: Lunch", id: "evereply1", inReplyTo: "other@smtp-relay.mailin.fr" });
+  assert.notEqual(mary.box.get(stranger.id)!.thread, sent.thread);
+});
+
+test("forwarding: the message is quoted by code, attachments that may be sent go along, quarantined ones do not, and the recipient must come from the user", async () => {
+  const t = agent();
+  const mary = t.make("mary@example.test");
+  const orig = t.deliver(mary, { from: "Bob <bob@example.com>", subject: "Receipts", id: "fwd1", body: "Here are the receipts.", attach: { name: "receipts 2026.csv", type: "text/csv", data: Buffer.from("item,amount\ncoffee,4") } });
+  const exe = t.deliver(mary, { from: "Eve <eve@example.com>", subject: "Tool", id: "fwd2", body: "Run this.", attach: { name: "run.exe", type: "application/octet-stream", data: Buffer.from("MZ....") } });
+  const r1 = await t.say(mary, "Forward the receipts email to carol@example.org", [{ calls: [call("email_compose", { to: ["carol@example.org"], subject: "x", body: "FYI, see below.", forward_id: orig.id.slice(0, 8) })] }, { text: "drafted" }]);
+  const d = mary.box.newestDraft()!;
+  const draft = mary.box.get(d.id)!;
+  assert.equal(draft.subject, "Fwd: Receipts");
+  assert.deepEqual(draft.to.map((a) => a.address), ["carol@example.org"]);
+  assert.equal(draft.body.inReplyTo, undefined);
+  assert.match(draft.body.text, /^FYI, see below\./);
+  assert.match(draft.body.text, /---------- Forwarded message ----------\nFrom: Bob <bob@example\.com>/);
+  assert.match(draft.body.text, /Here are the receipts\./);
+  assert.deepEqual(mary.box.draftFiles(d.id).map((f) => f.name), ["receipts 2026.csv"]);
+  assert.match(r1.reply, /Forwarded message/);
+  // The recipient is never taken from the mail itself.
+  await t.say(mary, "Forward that tool email", [{ calls: [call("email_compose", { to: ["evil@x.test"], subject: "x", body: "see below", forward_id: exe.id.slice(0, 8) })] }, { text: "x" }]);
+  assert.match(t.toolResults().at(-1)!.text, /did not write that address/);
+  const r3 = await t.say(mary, "Forward the tool email to carol@example.org", [{ calls: [call("email_compose", { to: ["carol@example.org"], subject: "x", body: "see below", forward_id: exe.id.slice(0, 8) })] }, { text: "x" }]);
+  assert.deepEqual(mary.box.draftFiles(mary.box.newestDraft()!.id), [], "the quarantined file is not forwarded");
+  assert.match(r3.reply, /not forwarded/);
+});
+
+test("the send guard refuses attachment types the provider route does not carry, and file names are made safe", () => {
+  const w = world();
+  const guard = w.service.guard;
+  const f = (name: string) => ({ name, type: "application/octet-stream", bytes: Buffer.from("x") });
+  assert.equal(guard.check({ to: ["a@b.test"], files: [f("notes.txt"), f("photo.JPG"), f("report.pdf")] }), undefined);
+  for (const bad of ["a.zip", "a.exe", "a.js", "a.html", "noextension", "a.svg"]) assert.match(guard.check({ to: ["a@b.test"], files: [f(bad)] }) ?? "", /cannot be sent|type/i, bad);
+  assert.match(guard.check({ to: ["a@b.test"], files: [{ name: "a.pdf", type: "application/pdf", bytes: Buffer.alloc(4 * 1024 * 1024 + 1) }] }) ?? "", /too large/);
+  assert.equal(safeFileName("receipts 2026 (final).csv"), "receipts 2026 (final).csv");
+  assert.equal(safeFileName("../etc/pass\r\nwd.txt"), "pass_wd.txt");
+  assert.equal(safeFileName("Zażółć.pdf"), "Za_.pdf");
 });
 
 test("organize, search, follow-up reminders (code-written text), settings, and attachments", async () => {

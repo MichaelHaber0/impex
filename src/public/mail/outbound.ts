@@ -1,11 +1,12 @@
 // Sending mail (ADR-0171). A provider-independent interface, a guard with hard caps that fail closed, and the one wired
-// provider: the billing broker, which holds the Resend key (the public process has no network and no keys, ADR-0100).
+// provider: the billing broker, which holds the Brevo key (the public process has no network and no keys, ADR-0100).
 //
 // Truth rules: a message is "sent" only when a provider answered 2xx with its own message id. A timeout or a lost answer is
 // "unknown" and is never retried by IMPEX (the same draft could have gone out). Anything refused is reported as not sent.
 import { randomBytes } from "node:crypto";
 import type { Accounts } from "../accounts.ts";
 import { DAY } from "../accounts.ts";
+import { canSendFile, SEND_FILE_BYTES } from "./send-limits.ts";
 
 export interface OutgoingFile { name: string; type: string; bytes: Buffer }
 export interface OutgoingEmail {
@@ -50,8 +51,9 @@ export interface SendCaps {
   files: number;
   fileBytes: number;
 }
-// Resend Free (official pricing page, read 2026-12-09): 100 emails a day, 3,000 a month. The defaults stay below that.
-export const DEFAULT_CAPS: SendCaps = { perAccountDay: 10, perAccountHour: 5, globalDay: 80, globalMonth: 2_400, recipients: 5, files: 3, fileBytes: 5 * 1024 * 1024 };
+// Brevo Free (official help page): 300 emails a day for everything, sign-up codes included. User mail may use 180 of the 280 usable;
+// 100 stay for codes (broker headroom, ADR-0177). The broker's shared pool is the real cap; these are the second, public-side one.
+export const DEFAULT_CAPS: SendCaps = { perAccountDay: 10, perAccountHour: 5, globalDay: 180, globalMonth: 5_400, recipients: 5, files: 3, fileBytes: SEND_FILE_BYTES };
 
 export type GuardResult = { ok: true; units: number } | { ok: false; reason: string };
 
@@ -80,6 +82,8 @@ export class SendGuard {
     if (!mail.to.length) return "There is no recipient.";
     if (mail.to.length > c.recipients) return `At most ${c.recipients} recipients per message.`;
     if (mail.files.length > c.files) return `At most ${c.files} attachments per message.`;
+    const odd = mail.files.find((f) => !canSendFile(f.name));
+    if (odd) return "That attachment type cannot be sent (documents, pictures and text files only).";
     if (mail.files.reduce((n, f) => n + f.bytes.length, 0) > c.fileBytes) return "The attachments are too large to send.";
     return undefined;
   }

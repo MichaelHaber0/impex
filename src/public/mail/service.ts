@@ -3,6 +3,7 @@
 // pass the account from the session (tools) or from the recipient lookup (inbound).
 import { createHash } from "node:crypto";
 import type { Accounts } from "../accounts.ts";
+import { safeFileName } from "./send-limits.ts";
 import { newIdempotencyKey, SendGuard, type MailSender, type SendCaps, type SendResult } from "./outbound.ts";
 import { MailStore, type Mailbox, type MailMessage } from "./store.ts";
 
@@ -90,7 +91,7 @@ export class MailService {
     const prior = box.sendState(draftId);
     if (prior === "sent") return { ok: false, state: "refused", reason: "That message was already sent." };
     if (prior === "sending" || prior === "unknown") return { ok: false, state: "refused", reason: "An earlier attempt to send this message has an unclear result, so IMPEX will not send it again. Check the recipient or write a new message." };
-    const files = box.draftFiles(draftId);
+    const files = box.draftFiles(draftId).map((f) => ({ ...f, name: safeFileName(f.name) }));
     const mail = { to: draft.to.map((a) => a.address), files };
     const problem = this.guard.check(mail);
     if (problem) return { ok: false, state: "refused", reason: problem };
