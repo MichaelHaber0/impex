@@ -12,6 +12,7 @@ import { fileTools, TurnFiles, type TurnFile } from "./files.ts";
 import type { JobQueue } from "./jobs.ts";
 import { MEDIA_LIMITS, picture, textFile, transcribe, type Speech, type TurnAttachment } from "./media.ts";
 import { MAIL_ALLOWANCES, mailTools } from "./mail/tools.ts";
+import { offerTools } from "./tool-offer.ts";
 import type { MailService } from "./mail/service.ts";
 import { reminderTools } from "./reminders.ts";
 import { researchTool } from "./research.ts";
@@ -306,7 +307,7 @@ export class PlatformChat {
         const req: AdapterRequest = {
           model: { provider: choice.candidate.provider as ProviderId, id: choice.candidate.model, maxOutputTokens: MAX_OUT, priceUsdPerMTok: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, pricesCheckedOn: "gate" },
           system: !plainOnly ? system : `${system} Tools are unavailable for this message (busy): answer in plain words, and if the user needs a reminder, a search, a file or another action, say it will work again shortly.`,
-          messages: lastResort ? [{ role: "user", text }] : messages, maxTokens: MAX_OUT, ...(!plainOnly ? { tools: tools.specs() } : {}),
+          messages: lastResort ? [{ role: "user", text }] : messages, maxTokens: MAX_OUT, ...(!plainOnly ? { tools: offerTools(tools.specs(), text, history.map((m) => m.text)) } : {}),
           // Open endpoints are slow (40 to 110 seconds measured, ADR-0175).
           signal: AbortSignal.any([AbortSignal.timeout(lastResort ? 110_000 : 45_000), ...(o.signal ? [o.signal] : [])]),
         };
