@@ -80,7 +80,7 @@ export function specFiles(objective: string, exists: (p: string) => boolean): st
   return out;
 }
 
-export interface Verdict { ok: boolean; reason?: string }
+export interface Verdict { ok: boolean; reason?: string; /** When ok: the checklist files (as named) the verdict rests on. */ checklists?: string[] }
 
 export interface GateInput {
   objective: string;
@@ -116,7 +116,7 @@ export function acceptanceVerdict(g: GateInput): Verdict {
       return { ok: false, reason: `Your acceptance checklist has ${items.length} items but ${s} lists about ${units} separate requirements. Give every requirement of ${s} its own "- [ ]" line (features, quality, packaging, delivery), in its own words, then verify each with a tool.` };
     }
   }
-  return { ok: true };
+  return { ok: true, checklists: [...new Set(items.map((i) => i.file))] };
 }
 
 /** A checklist must have at least this share of the specification's requirement count. */
@@ -136,13 +136,56 @@ export function specUnits(text: string): number {
 }
 
 /** The real-file readers for `acceptanceVerdict`: a relative path is tried against each folder in `roots`. */
-export function diskReaders(roots: readonly string[]): Pick<GateInput, "read" | "exists"> {
+export function diskReaders(roots: readonly string[]): Pick<GateInput, "read" | "exists"> & { locate: (p: string) => string | undefined } {
   const find = (p: string): string | undefined => {
     const cands = path.isAbsolute(p) ? [p] : roots.map((r) => path.resolve(r, p));
     return cands.find((c) => { try { return fs.statSync(c).isFile(); } catch { return false; } });
   };
   return {
+    locate: find,
     exists: (p) => find(p) !== undefined,
     read: (p) => { const f = find(p); if (!f) return undefined; try { return fs.readFileSync(f, "utf8").slice(0, 200_000); } catch { return undefined; } },
   };
+}
+
+/** Audits that may block one goal's "done" (a lasting disagreement is then reported, not looped on). */
+export const MAX_AUDITS = 2;
+
+/**
+ * The independent audit of a goal that says it is done (run 3: eight ticked boxes for settings, fullscreen, pause menu, music
+ * and lighting that were nowhere in the source). A fresh session with no memory of the work, whose only job is to refute the
+ * ticks with tool evidence. Its verdict can only reopen items, never grant "done", so a wrong or lazy auditor costs one session.
+ */
+export function auditPrompt(title: string, files: readonly string[]): string {
+  return [
+    `Independent audit of "${title}". You did not do this work and you are not here to be kind to it.`,
+    "These acceptance checklists claim every ticked item is done and verified:",
+    ...files.map((f) => `- ${f}`),
+    "Read them, find the project they describe, and try to REFUTE each ticked item with a tool: search the source for the feature, read the code that should implement it, run the program or its tests. An item you cannot prove from a tool result you got just now counts as failed; a claim about a feature that is not in the source is failed; a test that only parses or imports does not prove behaviour.",
+    "Reply with one line per failed item, exactly: FAIL: <the item's text, copied> - <what you found>. Then one last line: AUDIT: <failed> failed of <checked>. Do not fix anything and do not tick or edit any file.",
+  ].join("\n");
+}
+
+const norm = (t: string): string => t.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+/** The FAIL lines of an audit reply: the item text each names. */
+export function parseAudit(text: string): string[] {
+  const out: string[] = [];
+  for (const m of text.matchAll(/^[ \t>*_-]*FAIL:\s*(.+?)(?:\s+[-–—]\s+.*)?$/gim)) if (m[1]!.trim()) out.push(m[1]!.trim());
+  return out;
+}
+
+/** Untick the ticked items an audit named (matched on the start of their normalized text, either way round). */
+export function reopen(text: string, failed: readonly string[]): { text: string; reopened: number } {
+  const keys = failed.map((f) => norm(f).slice(0, 40)).filter(Boolean);
+  let reopened = 0;
+  const lines = text.split(/\r?\n/).map((line) => {
+    const m = ITEM.exec(line);
+    if (!m || m[1] === " ") return line;
+    const t = norm(m[2]!);
+    if (!keys.some((k) => t.startsWith(k) || k.startsWith(t.slice(0, 40)))) return line;
+    reopened++;
+    return line.replace(/\[[xX]\]/, "[ ]");
+  });
+  return { text: lines.join(text.includes("\r\n") ? "\r\n" : "\n"), reopened };
 }

@@ -42,6 +42,8 @@ export interface Goal {
   interrupted?: number;
   /** Text and Markdown files this goal's sessions wrote (as named): the acceptance gate reads their checklists before it accepts "done". */
   docs?: string[];
+  /** Independent audits of its "done" so far (at most MAX_AUDITS block it). */
+  audits?: number;
 }
 
 /** restart: IMPEX died in the session; stopped: shut down cleanly; timeout: ran too long; failed: a model or service fault. */

@@ -7,9 +7,10 @@
 // same task, from what the conversation saved as it went: an action that ran, or may have run, is not run again.
 // A goal that keeps dying with IMPEX stops after three in a row; one session never runs longer than the watchdog
 // allows; a session that cannot run waits longer each time, and longer still before giving up on a passing outage.
+import fs from "node:fs";
 import path from "node:path";
 import type { App } from "../app.ts";
-import { acceptanceVerdict, discoverDocs, diskReaders, mergeDocs, writtenDocs } from "./acceptance.ts";
+import { acceptanceVerdict, auditPrompt, discoverDocs, diskReaders, MAX_AUDITS, mergeDocs, parseAudit, reopen, writtenDocs } from "./acceptance.ts";
 import { lastTaskStart } from "../brain/compact.ts";
 import { formatError } from "../cli/commands.ts";
 import type { ErrorKind } from "../models/errors.ts";
@@ -126,6 +127,28 @@ export interface GoalRunOptions {
   now?: () => number;
 }
 
+/**
+ * The independent audit of a "done" claim (acceptance.ts): a fresh session that tries to refute the ticks with tools. It can
+ * only reopen items. An audit that fails to run, or that looked at fewer than three things, reopens nothing.
+ */
+async function runAudit(app: App, goal: Goal, files: string[], signal: AbortSignal): Promise<string[]> {
+  const limit = new AbortController();
+  const timer = setTimeout(() => limit.abort(), 30 * 60_000);
+  timer.unref?.();
+  try {
+    const session = app.orchestrator.createSession();
+    const r = await app.orchestrator.handle(session, auditPrompt(goal.title, files), { signal: AbortSignal.any([signal, limit.signal]), unattended: GOAL_RUN, request: `Audit the acceptance checklists of "${goal.title}"` });
+    const looked = (r.steps ?? []).filter((x) => x.ok && !x.denied).length;
+    if (looked < 3) { app.logger.warn("goal_audit_shallow", { goal: goal.id, looked }); return []; }
+    return parseAudit(r.text);
+  } catch (e) {
+    app.logger.warn("goal_audit_failed", { goal: goal.id, detail: app.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) });
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 const clipEnd = (s: string, n: number) => (s.length > n ? `...${s.slice(-n)}` : s);
 
 /** One work session for one goal. Never throws: a failure is recorded on the goal. */
@@ -219,17 +242,34 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
   // never turned into a checklist, is not done. The refusal goes to the next session in its notes.
   const docs = mergeDocs(app.goals.get(goal.id)?.docs, writtenDocs(reply.steps ?? []));
   let refusal = "";
+  let audits = app.goals.get(goal.id)?.audits ?? 0;
+  const readers = diskReaders([process.cwd(), path.join(process.cwd(), "workspace")]);
   if (out.state === "done") {
-    const roots = [process.cwd(), path.join(process.cwd(), "workspace")];
     const found = discoverDocs([path.join(process.cwd(), "workspace")], Date.parse(goal.createdAt));
-    const verdict = acceptanceVerdict({ objective: goal.objective, docs: [...docs, ...found], ...diskReaders(roots) });
+    const verdict = acceptanceVerdict({ objective: goal.objective, docs: [...docs, ...found], ...readers });
     if (!verdict.ok) {
       refusal = `\n\nYour "GOAL: done" was refused. ${verdict.reason}`;
       app.logger.info("goal_done_refused", { goal: goal.id, round });
       out = { ...out, state: "continue" };
+    } else if (verdict.checklists?.length && (app.goals.get(goal.id)?.audits ?? 0) < MAX_AUDITS) {
+      // Every box is ticked and the checklist covers the brief: now someone who did not do the work tries to refute the ticks.
+      const files = verdict.checklists.map((f) => readers.locate(f) ?? f);
+      audits += 1;
+      const failed = await runAudit(app, goal, files, opts.signal);
+      if (failed.length) {
+        for (const f of files) {
+          const text = readers.read(f);
+          if (text === undefined) continue;
+          const r = reopen(text, failed);
+          if (r.reopened) { try { fs.writeFileSync(f, r.text); } catch { /* read-only: the notes still carry it */ } }
+        }
+        refusal = `\n\nThe independent audit refuted ${failed.length} of your ticks and they were reopened: ${failed.slice(0, 6).map((t) => `"${t.slice(0, 80)}"`).join("; ")}${failed.length > 6 ? "; ..." : ""}. Fix each one for real, check it with a tool, tick it again.`;
+        app.logger.info("goal_done_audit_failed", { goal: goal.id, round, failed: failed.length });
+        out = { ...out, state: "continue" };
+      }
     }
   }
-  const base = { ...settled, rounds, costUsd, errors: 0, docs, notes: clipEnd(clipEnd(out.report, MAX_NOTES - 700) + refusal, MAX_NOTES) };
+  const base = { ...settled, rounds, costUsd, errors: 0, docs, audits, notes: clipEnd(clipEnd(out.report, MAX_NOTES - 700) + refusal, MAX_NOTES) };
   if (out.state === "done") {
     app.goals.update(goal.id, { ...base, status: "done" });
     await tell(`Goal finished: ${goal.title}`, out.report || "Done.", session.id);

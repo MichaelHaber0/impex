@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { acceptanceVerdict, checklistItems, discoverDocs, diskReaders, mergeDocs, specFiles, specUnits, writtenDocs } from "../../src/goals/acceptance.ts";
+import { acceptanceVerdict, checklistItems, discoverDocs, diskReaders, mergeDocs, parseAudit, reopen, specFiles, specUnits, writtenDocs } from "../../src/goals/acceptance.ts";
 import { runGoalRound } from "../../src/goals/worker.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 import { testApp } from "./helpers.ts";
@@ -118,4 +118,47 @@ test("a checklist written by a shell command is found by its change time, and a 
   const v = acceptanceVerdict({ objective: "x", docs: ["proj/docs/acceptance.md", path.join(root, "proj", "docs", "acceptance.md")], ...r });
   assert.equal(v.ok, false);
   assert.match(v.reason!, /1 of 2 acceptance items/);
+});
+
+test("audit lines are parsed and only the named ticked items are reopened", () => {
+  const reply = "I checked.\nFAIL: Settings menu with audio volume - no settings code in src\n* FAIL: Fullscreen toggle\nAUDIT: 2 failed of 3";
+  assert.deepEqual(parseAudit(reply), ["Settings menu with audio volume", "Fullscreen toggle"]);
+  const text = "## Acceptance\n- [x] Settings menu with audio volume (verified)\n- [x] Pause menu\n- [x] Fullscreen toggle\n";
+  const r = reopen(text, parseAudit(reply));
+  assert.equal(r.reopened, 2);
+  assert.equal(r.text, "## Acceptance\n- [ ] Settings menu with audio volume (verified)\n- [x] Pause menu\n- [ ] Fullscreen toggle\n");
+});
+
+const toolCall = (id: string): FakeStep => ({ reply: "", stopReason: "tool_use", toolCalls: [{ id, name: "calculate", input: { expression: `${id}+1` } }] });
+
+test("an independent audit that refutes a tick reopens it in the file and keeps the goal going (run 3: eight false ticks)", async () => {
+  const dir = tmp();
+  const doc = path.join(dir, "acceptance.md");
+  fs.writeFileSync(doc, "## Acceptance\n- [x] Fullscreen toggle (verified via run)\n- [x] Pause menu\n");
+  const { app } = testApp({ gemini: [calc, { reply: "All done.\nGOAL: done" }, toolCall("1"), toolCall("2"), toolCall("3"), { reply: "FAIL: Fullscreen toggle - grep finds no fullscreen anywhere\nAUDIT: 1 failed of 2" }] });
+  const goal = app.goals.add({ title: "Ship it", objective: "Build a small program and ship it", maxRounds: 4 });
+  app.goals.update(goal.id, { docs: [doc] });
+  await runGoalRound(app, app.goals.get(goal.id)!, { signal, restMs: 0 });
+  const g = app.goals.get(goal.id)!;
+  assert.equal(g.status, "active");
+  assert.equal(g.audits, 1);
+  assert.match(g.notes, /independent audit refuted 1 of your ticks/);
+  assert.equal(fs.readFileSync(doc, "utf8"), "## Acceptance\n- [ ] Fullscreen toggle (verified via run)\n- [x] Pause menu\n");
+});
+
+test("an audit that looked at nothing reopens nothing, and a goal whose audits are used up finishes", async () => {
+  const doc = path.join(tmp(), "acceptance.md");
+  fs.writeFileSync(doc, "## Acceptance\n- [x] Pause menu\n");
+  const lazy = testApp({ gemini: [calc, { reply: "Done.\nGOAL: done" }, { reply: "FAIL: Pause menu - looks wrong\nAUDIT: 1 failed of 1" }] });
+  const a = lazy.app.goals.add({ title: "A", objective: "Build a small program and ship it", maxRounds: 4 });
+  lazy.app.goals.update(a.id, { docs: [doc] });
+  await runGoalRound(lazy.app, lazy.app.goals.get(a.id)!, { signal, restMs: 0 });
+  assert.equal(lazy.app.goals.get(a.id)!.status, "done"); // no tool call in the audit: it proved nothing, so it cannot block
+  assert.equal(fs.readFileSync(doc, "utf8"), "## Acceptance\n- [x] Pause menu\n");
+
+  const spent = testApp({ gemini: [calc, { reply: "Done.\nGOAL: done" }] });
+  const b = spent.app.goals.add({ title: "B", objective: "Build a small program and ship it", maxRounds: 4 });
+  spent.app.goals.update(b.id, { docs: [doc], audits: 2 });
+  await runGoalRound(spent.app, spent.app.goals.get(b.id)!, { signal, restMs: 0 });
+  assert.equal(spent.app.goals.get(b.id)!.status, "done");
 });
