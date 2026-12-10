@@ -276,7 +276,7 @@ test("overview and manage: Michael's own changes from the window need no model a
   assert.equal((await post("/v1/manage", { kind: "lesson", action: "delete", id: lesson.id })).status, 200);
   assert.equal((await post("/v1/manage", { kind: "skill", action: "delete", id: "tidy-a-folder" })).status, 200);
   o = (await get("/v1/overview")).data;
-  assert.deepEqual([o.memory.length, o.goals.length, o.skills.length], [0, 0, 38]);
+  assert.deepEqual([o.memory.length, o.goals.length, o.skills.length], [0, 0, 39]);
   assert.equal((await post("/v1/manage", { kind: "memory", action: "delete", id: "m_missing" })).status, 404);
   assert.equal((await post("/v1/manage", { kind: "memory", action: "resume", id: "x" })).status, 400);
   assert.equal((await post("/v1/manage", { kind: "nonsense", action: "delete" })).status, 400);
