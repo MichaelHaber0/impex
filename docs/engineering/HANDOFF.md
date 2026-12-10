@@ -23,6 +23,11 @@ Format:
 - Verified: 21 new Node tests, each failed before its fix; npm run check earlier green, full npm test 2291 pass / 1 fail (`public-feedback`, fails on main too); VOIDLINE exe 60 FPS at 1080p, save, crash dialog, 63 tests. IMPEX-only result: no playable game from free models (runs 4 and 5), run 5 ended blocked with 10 refuted claims.
 - Not verified: engine-folder guard in a live goal run; human 20-minute playthrough; unseen-task baseline on main.
 - Open: owner's merge decision (not deployed, nothing on the server); cost per goal (E-375); free models still ship software they never ran (E-374).
+## 2026-12-10: goals that last a day or more, E-361 (Claude Code, branch claude/project-thread-t2uhrp, draft PR)
+- Changed: `src/goals/worker.ts` (wall-clock allowance, watchdog from config, progress is not a hang, 24 h outage clock), `store.ts` (`startedAt`, `maxHours`, `faultSince`), `tools.ts` (`max_hours`), `src/brain/agent.ts` (`madeProgress` on a failed task's error, 4 lines), config + 2 new settings rows (`IMPEX_GOAL_HOURS`, `IMPEX_GOAL_SESSION_MIN`), `IMPEX_GOAL_ROUNDS` default 100 / max 500, generated `.env.example` and `docs/settings.md`, ADR-0182, capabilities.
+- Verified: `goals-long-run.test.ts` (5, fail on main), `goals-durable.test.ts` and `goals.test.ts` updated and green; npm run check result in the PR. Mocked only.
+- Not verified: a real 24-hour goal on the PC. $0 rules, the paid-model allowance, kill word, stop and approvals untouched. Not deployed.
+- Open: deploy only on the owner's word. The game-benchmark thread's goal-done checklist gate lives in other files (this change leaves `parseOutcome` and `goalPrompt` alone).
 
 ## 2026-12-10: PC control in plain words, /reset (Claude Code, branch claude/pc-plain-words, draft PR, follow-up to #124)
 - Why: owner: no switch or settings commands, just say it ("go on X on my PC"); the only slash command is /reset. E-360.

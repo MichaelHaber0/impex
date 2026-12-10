@@ -31,6 +31,11 @@ export interface Goal {
   nextRunAt: string;
   /** Sessions in a row that could not run at all (no model available). */
   errors: number;
+  /** ADR-0182: when the goal's wall-clock allowance began (creation, or the last resume), and the hours it may work (default IMPEX_GOAL_HOURS). */
+  startedAt?: string;
+  maxHours?: number;
+  /** ADR-0182: when the current run of passing faults (an outage, free models at their limit) began; cleared by progress. */
+  faultSince?: string;
   /**
    * A work session is running now: written before it starts and removed when it ends, whatever the end. One still
    * here when IMPEX starts belonged to a process that died in the middle of it (a crash, a kill, a power cut).
@@ -61,7 +66,7 @@ export const MAX_INTERRUPTED = 3;
 export const interruptedWait = (n: number): number => (n <= 1 ? 0 : Math.min(60, 5 * 2 ** (n - 2)) * 60_000);
 
 export interface GoalStore {
-  add(g: { title: string; objective: string; maxRounds: number; parentSession?: string }): Goal;
+  add(g: { title: string; objective: string; maxRounds: number; maxHours?: number; parentSession?: string }): Goal;
   list(): Goal[];
   get(id: string): Goal | undefined;
   /** Active goals whose next session is due, oldest first. */
@@ -121,10 +126,11 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
     renameRetry(tmp, file);
   };
   return {
-    add({ title, objective, maxRounds, parentSession }) {
+    add({ title, objective, maxRounds, maxHours, parentSession }) {
       const goal: Goal = {
         id: `g_${randomBytes(4).toString("hex")}`, title: title.trim(), objective: objective.trim(), status: "active",
         createdAt: stamp(), updatedAt: stamp(), rounds: 0, maxRounds, costUsd: 0, notes: "", nextRunAt: stamp(), errors: 0,
+        startedAt: stamp(), ...(maxHours ? { maxHours } : {}),
         ...(parentSession ? { parentSession } : {}),
       };
       goals.push(goal);
@@ -148,7 +154,8 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
       if (!goal) return undefined;
       delete goal.needs;
       delete goal.running;
-      Object.assign(goal, { status: "active", rounds: 0, errors: 0, interrupted: 0, nextRunAt: stamp(), updatedAt: stamp(), ...(notes !== undefined ? { notes } : {}) });
+      delete goal.faultSince;
+      Object.assign(goal, { status: "active", rounds: 0, errors: 0, interrupted: 0, startedAt: stamp(), nextRunAt: stamp(), updatedAt: stamp(), ...(notes !== undefined ? { notes } : {}) });
       persist();
       return goal;
     },

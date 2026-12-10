@@ -7,7 +7,7 @@ Generated from src/config/registry.ts by `npm run settings:docs`: change the tab
 Settings go in `.env` beside `package.json` on the PC or the server (a value already in the real environment wins); free
 provider keys can also be pasted on the Models page. Never commit a `.env`, and never paste a secret into a chat or a document.
 
-257 settings in use, 19 retired. 108 are read once at start by `src/config/` (Loader: yes):
+259 settings in use, 19 retired. 110 are read once at start by `src/config/` (Loader: yes):
 a wrong value there stops the start with a message that names the setting. The others are read where they are used, so a
 typo is not reported; new settings go through the loader (the test lets the others only shrink).
 
@@ -96,7 +96,9 @@ IMPEX never shows, logs or sends.
 | `IMPEX_MAX_STEPS` | `40` | an integer from 1 to 200 | PC or server | yes | Model calls in one round of a task, before it checks its limits and carries on. |
 | `IMPEX_AUTO_CONTINUE` | `100000` | an integer from 0 to 100000 | PC or server | yes | How often a task may extend its round by itself; the default means it keeps going until done. |
 | `IMPEX_COMPACT_CHARS` | `120000` | an integer from 10000 to 2000000 | PC or server | yes | A conversation longer than this, in characters, has its older part summarized. |
-| `IMPEX_GOAL_ROUNDS` | `10` | an integer from 1 to 40 | PC or server | yes | Work sessions one background goal may use. |
+| `IMPEX_GOAL_ROUNDS` | `100` | an integer from 1 to 500 | PC or server | yes | Work sessions one background goal may use (ADR-0182: enough for a job of a day or more). |
+| `IMPEX_GOAL_HOURS` | `72` | an integer from 1 to 720 | PC or server | yes | Wall-clock hours one background goal may work before it pauses and asks to be resumed; sessions that wait for free models count. |
+| `IMPEX_GOAL_SESSION_MIN` | `120` | an integer from 10 to 720 | PC or server | yes | The longest one goal work session may run before the watchdog stops it and the next one carries on. |
 | `IMPEX_GOAL_BUDGET_USD` | `2` | a number greater than 0 | PC or server | yes | The most one background goal may spend on paid models. |
 | `IMPEX_PROCESS_MAX_MIN` | `120` | minutes, 1 or more | PC or server | no | The longest a background process IMPEX started may run before it is stopped. |
 
