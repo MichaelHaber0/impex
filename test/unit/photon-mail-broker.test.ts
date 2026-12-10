@@ -8,6 +8,7 @@ import { billingBroker } from "../../src/billing/broker.ts";
 import { PhotonCreditLedger } from "../../src/billing/photon-credit.ts";
 import { PhotonApiError, photonMailBroker, type PhotonMailApi } from "../../src/billing/photon-mail.ts";
 import { photonMailApi, photonMailRequestAllowed } from "../../src/billing/photon-mail-api.ts";
+import { brokerMailSender } from "../../src/public/mail/outbound.ts";
 
 const DOMAIN = "impex.dpdns.org";
 const KEY = "a".repeat(64);
@@ -115,6 +116,20 @@ test("send: ready only after a healthy domain was read from Photon; it is sent f
   assert.equal(call.body.email.replyTo, undefined, "From is the account's address itself, so no Reply-To");
   assert.deepEqual((call.body.content as { parts: { type: string }[] }).parts.map((p) => p.type), ["text", "attachment"]);
   assert.equal(w.ledger.snapshot().outUnits, 1);
+});
+
+test("send: what the public service's sender really posts (Message-ID, In-Reply-To, References) is accepted, not refused as invalid", async () => {
+  // Found live 2026-12-10: every draft carries its own Message-ID, the broker's strict schema did not know the field, and the owner's
+  // first real send came back "The message is not valid." Mocked: the sender's fetch is wired straight into the broker.
+  const w = world();
+  await w.broker.refresh();
+  const f = (async (_url: string, init: { body: string }) => { const a = await w.broker.send(JSON.parse(init.body)); return Response.json(a.body, { status: a.status }); }) as unknown as typeof fetch;
+  const r = await brokerMailSender({ fetch: f }).send({
+    from: FROM, to: ["bob@example.com"], subject: "Re: Hello", text: "Thanks", files: [], idempotencyKey: `impex-${"b".repeat(32)}`, user: "c".repeat(64),
+    messageId: "abc123@impex.dpdns.org", inReplyTo: "orig-1@example.com", references: ["orig-0@example.com", "orig-1@example.com"],
+  });
+  assert.equal(r.status, "sent", JSON.stringify(r));
+  assert.equal(w.calls.sends.length, 1);
 });
 
 test("send: a Photon domain on a subdomain sends From the subdomain with the real address as Reply-To", async () => {

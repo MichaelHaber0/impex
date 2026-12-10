@@ -32,6 +32,11 @@ const requestSchema = (domain: string) => z.object({
   text: z.string().min(1).max(100_000),
   /** A reply: the Photon space and message of the mail being answered (both came from a verified webhook event). */
   thread: z.object({ space: photonId, parent: photonId }).strict().optional(),
+  // The public service's own threading headers. Photon's send request takes no custom headers (it threads by `thread`), so they are
+  // accepted and not forwarded; refusing them refused every draft, since each one carries its own Message-ID.
+  messageId: z.string().max(300).optional(),
+  inReplyTo: z.string().max(300).optional(),
+  references: z.array(z.string().max(300)).max(50).optional(),
   idempotencyKey: z.string().regex(/^impex-[a-f0-9]{32}$/),
   user: z.string().regex(/^[a-zA-Z0-9_.:-]{1,128}$/),
   files: z.array(z.object({ name: oneLine(120), type: z.string().regex(/^[a-z0-9][\w.+-]*\/[a-z0-9][\w.+-]*$/i).max(100), data: z.string().max(Math.ceil(MAX_FILE_BYTES * 1.4)).regex(/^[A-Za-z0-9+/=]*$/) }).strict()).max(MAX_FILES).default([]),
