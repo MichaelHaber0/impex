@@ -11,6 +11,7 @@ import { Feedback, type FeedbackOptions } from "./feedback.ts";
 import { MailService } from "./mail/service.ts";
 import { MailStore, type MailLimits } from "./mail/store.ts";
 import type { MailSender, SendCaps } from "./mail/outbound.ts";
+import type { PhotonBroker } from "./mail/photon.ts";
 import { JobQueue } from "./jobs.ts";
 import { ModelGate, providerPolicies, type Candidate, type ProviderPolicy } from "./model-gate.ts";
 import { platformApi } from "./platform-api.ts";
@@ -51,7 +52,7 @@ export interface PlatformConfig {
   /** The feedback collector (ADR-0172): wishes people text IMPEX reach the owner by email. Absent: off. */
   feedback?: FeedbackOptions;
   /** Native email (ADR-0171). Absent: no mailboxes, no mail tools. */
-  mail?: { domain?: string; sender?: MailSender; caps?: Partial<SendCaps>; limits?: Partial<MailLimits> };
+  mail?: { domain?: string; sender?: MailSender; photon?: PhotonBroker; caps?: Partial<SendCaps>; limits?: Partial<MailLimits> };
 }
 
 export function createPlatform(c: PlatformConfig) {
@@ -68,7 +69,7 @@ export function createPlatform(c: PlatformConfig) {
   const hooks: { deliver?: (account: string, text: string) => Promise<boolean> } = c.deliver ? { deliver: c.deliver } : {};
   const mail = c.mail ? new MailService({
     store: c.accounts.attach((db, key) => new MailStore(db, key, { ...(c.mail!.domain ? { domain: c.mail!.domain } : {}), ...(c.mail!.limits ? { limits: c.mail!.limits } : {}) })),
-    accounts: c.accounts, ...(c.mail.sender ? { sender: c.mail.sender } : {}), ...(c.mail.caps ? { caps: c.mail.caps } : {}), ...(c.now ? { now: c.now } : {}),
+    accounts: c.accounts, ...(c.mail.sender ? { sender: c.mail.sender } : {}), ...(c.mail.photon ? { photon: c.mail.photon } : {}), ...(c.mail.caps ? { caps: c.mail.caps } : {}), ...(c.now ? { now: c.now } : {}),
     deliver: (account, text) => hooks.deliver ? hooks.deliver(account, text) : Promise.resolve(false), ...(c.log ? { log: c.log } : {}),
   }) : undefined;
   const chat = new PlatformChat({ store, gate, control, providers: c.providers ?? (() => undefined), budget: new Budget(c.accounts, c.now), jobs, ...(mail ? { mail } : {}),

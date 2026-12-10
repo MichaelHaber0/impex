@@ -48,6 +48,12 @@ export interface Tool<I = unknown> {
    */
   mustAsk?(input: I): string | undefined;
   /**
+   * Michael's recorded, revocable written consent covers this whole tool for a task he started himself (ADR-0181: his PC
+   * from his phone): it runs without a question while the task has read no outside text, at every autonomy level. After
+   * outside text the usual rules apply. It never lowers `risk`; the tool answers false when the consent is switched off.
+   */
+  preAuthorized?(): boolean;
+  /**
    * The question this call puts to Michael and waits for (a pop-up), or undefined when it does not ask him to answer or
    * decide (he must act himself, e.g. sign in). A question about work his message already asks for is the model's
    * hesitation: the agent loop sends it back to the model once instead of asking him (E-80, `src/brain/hesitation.ts`).

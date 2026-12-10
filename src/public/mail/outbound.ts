@@ -19,6 +19,8 @@ export interface OutgoingEmail {
   inReplyTo?: string;
   references?: string[];
   files: OutgoingFile[];
+  /** A reply through Photon: the provider's own conversation and message id of the mail being answered (from our own database, never from a message). */
+  thread?: { space: string; parent: string };
   /** Same key, same message: the provider answers a repeat with the first result instead of sending twice. */
   idempotencyKey: string;
   /** An opaque, stable id of the sending account (the provider side keeps a per-user cap); never an address. */
@@ -26,7 +28,7 @@ export interface OutgoingEmail {
 }
 
 export type SendResult =
-  | { status: "sent"; provider: string; id: string }
+  | { status: "sent"; provider: string; id: string; space?: string }
   | { status: "rejected"; reason: string }
   | { status: "unavailable"; reason: string }
   | { status: "unknown"; reason: string };
@@ -115,16 +117,16 @@ export function brokerMailSender(o: { base?: string; fetch?: typeof fetch } = {}
           method: "POST", headers: { "content-type": "application/json" }, redirect: "error", signal: AbortSignal.timeout(20_000),
           body: JSON.stringify({
             from: mail.from, to: mail.to, subject: mail.subject, text: mail.text, ...(mail.messageId ? { messageId: mail.messageId } : {}), ...(mail.inReplyTo ? { inReplyTo: mail.inReplyTo } : {}),
-            ...(mail.references?.length ? { references: mail.references } : {}), idempotencyKey: mail.idempotencyKey, user: mail.user,
+            ...(mail.references?.length ? { references: mail.references } : {}), ...(mail.thread ? { thread: mail.thread } : {}), idempotencyKey: mail.idempotencyKey, user: mail.user,
             files: mail.files.map((x) => ({ name: x.name, type: x.type, data: x.bytes.toString("base64") })),
           }),
         });
       } catch { return { status: "unknown", reason: "The mail service did not answer in time; the message may or may not have been sent." }; }
-      let body: { status?: unknown; id?: unknown; provider?: unknown; reason?: unknown } = {};
+      let body: { status?: unknown; id?: unknown; provider?: unknown; reason?: unknown; space?: unknown } = {};
       try { body = (await response.json()) as typeof body; } catch { /* not JSON */ }
       const reason = typeof body.reason === "string" ? body.reason.slice(0, 200) : "";
       // Only an explicit "sent" with the provider's id counts; everything else is a failure or an unknown.
-      if (response.ok && body.status === "sent" && typeof body.id === "string" && body.id) return { status: "sent", provider: typeof body.provider === "string" ? body.provider.slice(0, 40) : "broker", id: body.id.slice(0, 200) };
+      if (response.ok && body.status === "sent" && typeof body.id === "string" && body.id) return { status: "sent", provider: typeof body.provider === "string" ? body.provider.slice(0, 40) : "broker", id: body.id.slice(0, 200), ...(typeof body.space === "string" && /^pho_[\w-]{1,120}$/.test(body.space) ? { space: body.space } : {}) };
       if (body.status === "rejected") return { status: "rejected", reason: reason || "The mail provider refused the message." };
       if (body.status === "unavailable" || response.status === 503 || response.status === 429) return { status: "unavailable", reason: reason || "Sending is not available right now." };
       return { status: "unknown", reason: reason || "The mail service gave an unclear answer; the message may or may not have been sent." };

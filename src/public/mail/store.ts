@@ -34,7 +34,13 @@ export interface MailMessage extends MailHead {
 export interface FullMessage extends MailMessage { body: MailBody }
 
 /** What the envelope and headers of one inbound message say (the Worker's X-Email-* headers and the raw message). */
-export interface Inbound { envelopeFrom: string; envelopeTo: string; raw: Buffer; parsed: ParsedMail; now: number }
+export interface Inbound {
+  envelopeFrom: string; envelopeTo: string; raw: Buffer; parsed: ParsedMail; now: number;
+  /** A provider that checked the sender itself (Photon sends no SPF/DKIM results): its verdict replaces the header-based one. */
+  verdict?: { folder: Folder; flag?: string; suspect?: string };
+  /** The provider's own ids for this message, saved in the same transaction so a reply can be threaded and answered in its conversation. */
+  link?: { photonId: string; space: string };
+}
 export type DeliverResult =
   | { result: "stored"; id: string; folder: Folder; account: string }
   | { result: "duplicate" }
@@ -68,6 +74,12 @@ CREATE TABLE IF NOT EXISTS mail_sends (
   id TEXT PRIMARY KEY, account TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, message TEXT NOT NULL, state TEXT NOT NULL,
   provider TEXT, provider_id TEXT, detail TEXT, at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS mail_sends_account ON mail_sends(account, at DESC);
+CREATE INDEX IF NOT EXISTS mail_sends_provider ON mail_sends(provider_id);
+CREATE TABLE IF NOT EXISTS mail_events (id TEXT PRIMARY KEY, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS mail_photon (photon_id TEXT PRIMARY KEY, account TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, message TEXT NOT NULL REFERENCES mail_messages(id) ON DELETE CASCADE, space TEXT, at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS mail_photon_message ON mail_photon(account, message);
+CREATE TABLE IF NOT EXISTS mail_delivery (provider_id TEXT PRIMARY KEY, account TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, message TEXT NOT NULL, state TEXT NOT NULL, detail TEXT, confirmed INTEGER, told INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS mail_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL, at INTEGER NOT NULL);
 `;
 
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -185,7 +197,7 @@ export class MailStore {
   deliver(account: string, i: Inbound): DeliverResult {
     const m = i.parsed;
     const mid = m.messageId ? `m:${this.blindFor(account, m.messageId.toLowerCase())}` : `h:${hash(i.raw.toString("latin1"))}`;
-    const cls = this.classify(i);
+    const cls = i.verdict ?? this.classify(i);
     const id = randomUUID();
     // Bodies: the assistant and the search read text; the HTML is kept sanitized for display.
     const html = m.html ? sanitizeHtml(m.html) : "";
@@ -223,6 +235,7 @@ export class MailStore {
       this.db.prepare("INSERT INTO mail_messages (id, account, thread, folder, direction, mid, at, read, head, body, bytes) VALUES (?, ?, ?, ?, 'in', ?, ?, 0, ?, ?, ?)")
         .run(id, account, thread, cls.folder, mid, i.now, sealedHead, sealedBody, bytes);
       for (const b of blobs) this.db.prepare("INSERT INTO mail_attachments VALUES (?, ?, ?, ?, ?)").run(b.id, account, id, b.sealed, b.sealed.length);
+      if (i.link) this.photonLink(account, i.link.photonId, id, i.link.space, i.now);
       this.db.prepare("UPDATE mail_threads SET updated = ? WHERE id = ?").run(i.now, thread);
       this.db.prepare("UPDATE mail_usage SET bytes = bytes + ? WHERE account = ?").run(bytes, account);
       this.index(account, id, [m.subject, m.from?.address ?? "", m.from?.name ?? "", text.slice(0, 20_000), ...metas.map((a) => a.name)].join(" "));
@@ -259,6 +272,7 @@ export class MailStore {
 
   /** Whole-day deletion of old trash and spam (30 days). Returns how many messages went. */
   purge(now: number, olderThanMs = 30 * 86_400_000): number {
+    this.db.prepare("DELETE FROM mail_events WHERE at < ?").run(now - 7 * 86_400_000);
     return this.tx(() => {
       const rows = this.db.prepare("SELECT id, account, bytes FROM mail_messages WHERE folder IN ('trash','spam') AND at < ?").all(now - olderThanMs) as { id: string; account: string; bytes: number }[];
       for (const r of rows) this.drop(r.account, r.id, r.bytes);
@@ -303,6 +317,88 @@ export class MailStore {
 
   claimDigest(account: string, now: number): boolean {
     return this.db.prepare("UPDATE mail_settings SET digest_day = ? WHERE account = ? AND digest_day < ?").run(Math.floor(now / 86_400_000), account, Math.floor(now / 86_400_000)).changes === 1;
+  }
+
+  // ---- Provider events (Photon, ADR-0178): duplicates, links between provider ids and stored messages, delivery results ----
+
+  /** Takes a webhook event for processing; false when it was taken before (a retry of the same event). Old claims are dropped after a week. */
+  claimEvent(id: string, now: number): boolean {
+    return this.db.prepare("INSERT OR IGNORE INTO mail_events VALUES (?, ?)").run(id, now).changes === 1;
+  }
+
+  /** Forgets a claim whose work failed, so the provider's retry of the same event is processed. */
+  releaseEvent(id: string) { this.db.prepare("DELETE FROM mail_events WHERE id = ?").run(id); }
+
+  /** Remembers that provider message `photonId` is stored message `message` of `account` (and which provider conversation it is in). */
+  photonLink(account: string, photonId: string, message: string, space: string | undefined, now: number) {
+    this.db.prepare("INSERT OR IGNORE INTO mail_photon VALUES (?, ?, ?, ?, ?)").run(photonId, account, message, space ?? null, now);
+  }
+
+  /** The stored message and conversation behind a provider message id, only when it belongs to `account`. */
+  photonParent(account: string, photonId: string): { message: string; space: string | undefined; messageId: string | undefined } | undefined {
+    const r = this.db.prepare("SELECT message, space FROM mail_photon WHERE photon_id = ? AND account = ?").get(photonId, account);
+    if (!r) return undefined;
+    return { message: String(r.message), space: r.space ? String(r.space) : undefined, messageId: this.box(account).get(String(r.message))?.body.messageId };
+  }
+
+  /** The provider ids of the stored message of `account` whose Message-ID is `messageId` (no angle brackets). */
+  photonByMessageId(account: string, messageId: string): { photonId: string; space: string | undefined } | undefined {
+    const row = this.db.prepare("SELECT id FROM mail_messages WHERE account = ? AND mid = ?").get(account, `m:${this.blindFor(account, messageId.toLowerCase())}`);
+    return row ? this.photonOf(account, String(row.id)) : undefined;
+  }
+
+  /** The provider ids of a stored message of `account`. */
+  photonOf(account: string, message: string): { photonId: string; space: string | undefined } | undefined {
+    const r = this.db.prepare("SELECT photon_id, space FROM mail_photon WHERE account = ? AND message = ?").get(account, message);
+    return r ? { photonId: String(r.photon_id), space: r.space ? String(r.space) : undefined } : undefined;
+  }
+
+  /** The send that produced provider message `providerId`. */
+  sendOf(providerId: string): { send: string; account: string; message: string } | undefined {
+    const r = this.db.prepare("SELECT id, account, message FROM mail_sends WHERE provider_id = ? AND state = 'sent'").get(providerId);
+    return r ? { send: String(r.id), account: String(r.account), message: String(r.message) } : undefined;
+  }
+
+  /**
+   * Records what the provider says happened to a sent message. A result is final: delivered, failed or partial never change back
+   * to "dispatched" if an old event arrives late. Returns the owner of the message, or undefined for an id we never sent.
+   */
+  recordDelivery(providerId: string, state: "dispatched" | "delivered" | "failed" | "partial", detail: string, confirmed: number | undefined, now: number): { account: string; message: string; changed: boolean } | undefined {
+    const send = this.sendOf(providerId);
+    if (!send) return undefined;
+    const prior = this.db.prepare("SELECT state FROM mail_delivery WHERE provider_id = ?").get(providerId)?.state as string | undefined;
+    if (prior && prior !== "dispatched" && state === "dispatched") return { account: send.account, message: send.message, changed: false };
+    if (prior === state) return { account: send.account, message: send.message, changed: false };
+    this.db.prepare(`INSERT INTO mail_delivery (provider_id, account, message, state, detail, confirmed, told, at) VALUES (?, ?, ?, ?, ?, ?, 0, ?)
+      ON CONFLICT(provider_id) DO UPDATE SET state = excluded.state, detail = excluded.detail, confirmed = excluded.confirmed, at = excluded.at,
+        told = CASE WHEN excluded.state = mail_delivery.state THEN mail_delivery.told ELSE 0 END`).run(providerId, send.account, send.message, state, detail.slice(0, 120), confirmed ?? null, now);
+    return { account: send.account, message: send.message, changed: true };
+  }
+
+  /** Delivery results not yet handled by the notifier (failures and partial deliveries are told; successes only to accounts that asked for every notice). */
+  deliveryNotices(limit = 20): { providerId: string; account: string; message: string; state: string; confirmed: number | null }[] {
+    return (this.db.prepare("SELECT provider_id, account, message, state, confirmed FROM mail_delivery WHERE told = 0 AND state IN ('failed','partial','delivered') ORDER BY at LIMIT ?").all(limit) as Record<string, unknown>[])
+      .map((r) => ({ providerId: String(r.provider_id), account: String(r.account), message: String(r.message), state: String(r.state), confirmed: r.confirmed === null ? null : Number(r.confirmed) }));
+  }
+
+  /** Marks a delivery notice told; false when someone else did (no duplicate notice). */
+  claimDeliveryNotice(providerId: string): boolean {
+    return this.db.prepare("UPDATE mail_delivery SET told = 1 WHERE provider_id = ? AND told = 0").run(providerId).changes === 1;
+  }
+
+  /** Sent through the provider more than `olderThan` ago and still without a delivery result: asked about again, in case an event was lost. */
+  unsettledSends(olderThan: number, limit = 10): { providerId: string; account: string }[] {
+    return (this.db.prepare(`SELECT s.provider_id AS pid, s.account AS account FROM mail_sends s LEFT JOIN mail_delivery d ON d.provider_id = s.provider_id
+      WHERE s.state = 'sent' AND s.provider = 'photon' AND s.provider_id IS NOT NULL AND s.at < ? AND s.at > ? AND (d.state IS NULL OR d.state = 'dispatched') ORDER BY s.at LIMIT ?`)
+      .all(olderThan, olderThan - 3 * 86_400_000, limit) as Record<string, unknown>[]).map((r) => ({ providerId: String(r.pid), account: String(r.account) }));
+  }
+
+  setMeta(key: string, value: string, now: number) {
+    this.db.prepare("INSERT INTO mail_meta VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, at = excluded.at").run(key, value, now);
+  }
+  getMeta(key: string): { value: string; at: number } | undefined {
+    const r = this.db.prepare("SELECT value, at FROM mail_meta WHERE key = ?").get(key);
+    return r ? { value: String(r.value), at: Number(r.at) } : undefined;
   }
 
   /** The only way to reach one account's mail; the id must come from an authenticated session. */
@@ -493,6 +589,12 @@ export class Mailbox {
 
   failSend(send: string, state: "rejected" | "unavailable" | "unknown", detail: string, now: number) {
     this.db.prepare("UPDATE mail_sends SET state = ?, detail = ?, at = ? WHERE id = ? AND account = ?").run(state, detail.slice(0, 200), now, send, this.account);
+  }
+
+  /** What the provider reported for a sent message of this mailbox (delivered, failed, partial or still dispatched), if anything. */
+  deliveryOf(message: string): { state: string; detail: string; confirmed: number | null; at: number } | undefined {
+    const r = this.db.prepare("SELECT state, detail, confirmed, at FROM mail_delivery WHERE account = ? AND message = ?").get(this.account, message);
+    return r ? { state: String(r.state), detail: String(r.detail ?? ""), confirmed: r.confirmed === null ? null : Number(r.confirmed), at: Number(r.at) } : undefined;
   }
 
   /** The latest recorded send state of a draft, or undefined when it was never tried. */

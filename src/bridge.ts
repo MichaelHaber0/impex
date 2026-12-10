@@ -7,6 +7,12 @@ import { z } from "zod";
 import type { App } from "./app.ts";
 import type { Tool } from "./tools/registry.ts";
 import { childEnv, runProcess } from "./tools/builtin/pc.ts";
+import fs from "node:fs";
+import path from "node:path";
+import type { ApprovalRequest } from "./brain/agent.ts";
+import { NotAttempted } from "./tools/outcome.ts";
+import { fingerprint, type PcControl } from "./pc-control.ts";
+import { pcFilesIn, savedName } from "./pc-files.ts";
 
 export const BRIDGE_PORT = 17700;
 
@@ -32,8 +38,26 @@ export function startBridge(a: App, localPort: number, target: { host: string; k
   open();
 }
 
+export interface PcBridgeOptions {
+  token: string;
+  fetch?: typeof globalThis.fetch;
+  /** The switch, consent and audit log (ADR-0181). Without it the tool runs as before, ungated. */
+  control?: PcControl;
+  /** Puts a question the PC's own rules ask to Michael's phone and returns his answer (a model never answers). */
+  ask?: (req: ApprovalRequest, context: string) => Promise<boolean>;
+  /** Where files the PC names in its report are saved on this server, so the chat can send them. */
+  saveDir?: string;
+  /** How often the PC is asked for questions waiting for Michael (ms). */
+  pollMs?: number;
+  /** The running task was started by Michael himself, not by a schedule or a goal (those never ride his consent). */
+  attended?: () => boolean;
+}
+
+const PC_JOB_HEAD = "(Sent from Michael's phone through the server. Do it now, then reply with a short result. If he asked for a file or a screenshot, or you made one, write its full Windows path in your reply.)";
+const MAX_PC_FILE = 10 * 1024 * 1024;
+
 /** On the server: do a job on Michael's PC through the bridge. */
-export function pcBridgeTool(o: { token: string; fetch?: typeof globalThis.fetch }): Tool<any> {
+export function pcBridgeTool(o: PcBridgeOptions): Tool<any> {
   const input = z.object({
     task: z.string().min(3).max(4000).describe("The whole job for the PC, written as a complete request, e.g. \"Open Spotify and play my Discover Weekly\" or \"In your browser, log in to Amazon and tell me when my order arrives\"."),
   }).strict();
@@ -41,38 +65,153 @@ export function pcBridgeTool(o: { token: string; fetch?: typeof globalThis.fetch
     name: "pc_do",
     timeoutMs: 21 * 60_000, // it waits up to 20 minutes for the PC itself and reports that as unknown
     description:
-      "Use only when Michael's request needs a resource that exists specifically on his Windows PC: its desktop apps or screen, a file stored only there, or its signed-in browser session. " +
+      "Use only when Michael's request needs a resource that exists specifically on his Windows PC: its desktop apps or screen (a screenshot of it), a file stored only there, or its signed-in browser session. " +
       "Do not use this as a general task runner or for work the always-on IMPEX server can do, including web/API requests, image or media generation, and creating files. Run those directly with the server's tools and send results back in the requesting chat. " +
       "The server has its own code, file, command and self-edit tools (read_code, code_search, edit_code, shell, git, read_file, run_command, self_check, self_restart): use those for IMPEX's own code and the server's files, never pc_do. " +
-      "The PC's IMPEX carries out PC-only work and reports back. It works only while the PC is on; if it is off or asleep you are told so.",
+      "The PC's IMPEX carries out PC-only work and reports back; anything destructive it asks Michael about in this chat. Files and screenshots it names come back and are sent to him with your reply. " +
+      "It works only while the PC is on and computer control is not switched off; if it is off or asleep you are told so.",
     risk: "consequential",
+    // What the PC read (pages, mail, files, the screen) comes back in its report: third-party text, so it taints the task.
+    untrustedOutput: true,
+    // His written consent (recorded in the control file) covers PC jobs from a task he started himself; the PC's own rules
+    // then ask him in this chat before anything destructive (ADR-0181). When he has switched it off the call is not put
+    // to him as a question either: the tool refuses it itself, with the reason.
+    preAuthorized: () => Boolean(o.control && (o.attended?.() ?? true)),
     input,
     async run(i, ctx) {
       const f = o.fetch ?? globalThis.fetch;
-      let res: Response;
-      try {
-        res = await f(`http://127.0.0.1:${BRIDGE_PORT}/v1/messages`, {
-          method: "POST",
-          headers: { authorization: `Bearer ${o.token}`, "content-type": "application/json" },
-          body: JSON.stringify({ text: `(Sent from Michael's phone through the server. Do it now, then reply with a short result.)\n\n${i.task}` }),
-          signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(20 * 60_000)]),
-        });
-      } catch (e) {
-        if (ctx.signal.aborted) throw e;
-        // A time-out is not "the PC is off": the PC may have done some or all of it (audit P18).
-        if (e instanceof Error && e.name === "TimeoutError") throw new Error("Michael's PC took longer than 20 minutes and did not answer. The outcome is UNKNOWN: it may have done some or all of it. Check what happened (ask the PC) before doing anything again.");
-        throw new Error("Michael's PC is not reachable right now (it is off, asleep or offline), so nothing was done there. Tell him, and offer to do it when the PC is back.");
+      const refusal = o.control?.gate();
+      if (refusal) {
+        o.control?.audit({ event: "refused", outcome: "switched off" });
+        throw new NotAttempted(refusal);
       }
-      const data = (await res.json().catch(() => ({}))) as { reply?: { text?: string; status?: string; stopReason?: string; steps?: Array<{ tool: string; ok: boolean }> }; error?: string };
-      if (!res.ok) throw new Error(`The PC answered with an error, so it did not do it: ${data.error ?? `HTTP ${res.status}`}`);
-      const steps = data.reply?.steps ?? [];
-      const failedSteps = steps.filter((s) => !s.ok).length;
-      const count = steps.length ? ` (${steps.length} step${steps.length === 1 ? "" : "s"}${failedSteps ? `, ${failedSteps} failed` : ""})` : "";
-      const status = data.reply?.status ?? "done";
-      const finished = status === "done" && data.reply?.stopReason !== "limit";
-      // The PC's own words are its claim, not proof: say how it ended, and pass it on as its report.
-      const head = finished ? `The PC's IMPEX finished${count}. Its report:` : `The PC's IMPEX stopped before finishing (${status === "done" ? "it hit a limit" : status})${count}. Its report:`;
-      return { text: `${head}\n${data.reply?.text ?? "(no reply)"}`, failed: !finished };
+      const started = Date.now();
+      const ac = new AbortController();
+      let switchedOff = false;
+      const unregister = o.control?.register(() => { switchedOff = true; ac.abort(); });
+      const signal = AbortSignal.any([ctx.signal, ac.signal, AbortSignal.timeout(20 * 60_000)]);
+      const base = `http://127.0.0.1:${BRIDGE_PORT}`;
+      const headers = { authorization: `Bearer ${o.token}`, "content-type": "application/json" };
+      let sid: string | undefined;
+      const seenTools: string[] = [];
+      const approvals = { asked: 0, approved: 0 };
+      const done = new Set<string>();
+      let polling = false;
+      // Questions the PC's rules put to Michael travel to his phone; his answer goes back to the PC (E-350).
+      const poll = o.ask ? setInterval(() => {
+        if (polling || !sid || signal.aborted) return;
+        polling = true;
+        void (async () => {
+          try {
+            const r = await f(`${base}/v1/approvals`, { headers, signal: AbortSignal.timeout(5000) });
+            const list = ((await r.json()) as { pending?: Array<{ id: string; session: string; tool: string; risk: string; reason: string; input: unknown }> }).pending ?? [];
+            for (const p of list) {
+              if (p.session !== sid || done.has(p.id) || signal.aborted) continue;
+              done.add(p.id);
+              approvals.asked++;
+              const risk = p.risk === "read_only" || p.risk === "reversible" ? p.risk : "consequential";
+              const yes = await o.ask!({ tool: `${p.tool} on your PC`, input: p.input, risk, reason: p.reason }, "your PC").catch(() => false);
+              if (yes) approvals.approved++;
+              await f(`${base}/v1/approvals`, { method: "POST", headers, body: JSON.stringify({ id: p.id, approve: yes }), signal: AbortSignal.timeout(5000) }).catch(() => {});
+            }
+          } catch { /* the PC is busy or the link blinked: asked again next time */ } finally { polling = false; }
+        })();
+      }, o.pollMs ?? 2000) : undefined;
+      poll?.unref?.();
+      const stopPc = async () => {
+        if (!sid) return;
+        await f(`${base}/v1/stop`, { method: "POST", headers, body: JSON.stringify({ session: sid }), signal: AbortSignal.timeout(5000) }).catch(() => {});
+      };
+      const text = `${PC_JOB_HEAD}\n\n${i.task}`;
+      let outcome = "error";
+      let reply: { text?: string; status?: string; stopReason?: string; steps?: Array<{ tool: string; ok: boolean }> } | undefined;
+      let saved: string[] = [];
+      try {
+        const send = (body: object) => f(`${base}/v1/messages`, { method: "POST", headers, body: JSON.stringify(body), signal });
+        let res: Response;
+        try {
+          res = await send({ text, stream: true, interactive: true, via: "phone" });
+          // A PC that has not been updated yet does not know the new fields: it gets the plain request it always did.
+          if (res.status === 400 && /unrecognized key/i.test(await res.clone().text().catch(() => ""))) res = await send({ text });
+        } catch (e) {
+          if (ctx.signal.aborted) { outcome = "stopped by Michael"; await stopPc(); throw e; }
+          if (switchedOff) { outcome = "stopped: switched off"; await stopPc(); throw new Error("Computer control was switched off while the PC was working. I told the PC to stop; what it had already done stays done. The outcome is UNKNOWN: ask the PC what it did before doing anything again."); }
+          // A time-out is not "the PC is off": the PC may have done some or all of it (audit P18).
+          if (e instanceof Error && e.name === "TimeoutError") { outcome = "unknown: timeout"; await stopPc(); throw new Error("Michael's PC took longer than 20 minutes and did not answer. I told it to stop. The outcome is UNKNOWN: it may have done some or all of it. Check what happened (ask the PC) before doing anything again."); }
+          outcome = "unreachable";
+          throw new Error("Michael's PC is not reachable right now (it is off, asleep or offline), so nothing was done there. Tell him, and offer to do it when the PC is back.");
+        }
+        let data: { reply?: typeof reply; error?: string } = {};
+        const streamed = (res.headers.get("content-type") ?? "").includes("ndjson") && res.body;
+        if (streamed) {
+          try {
+            let buffer = "";
+            const decoder = new TextDecoder();
+            for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+              buffer += decoder.decode(chunk, { stream: true });
+              for (let nl = buffer.indexOf("\n"); nl >= 0; nl = buffer.indexOf("\n")) {
+                const line = buffer.slice(0, nl).trim();
+                buffer = buffer.slice(nl + 1);
+                if (!line) continue;
+                let ev: { type?: string; session?: string; step?: { tool?: string }; reply?: typeof reply; error?: string };
+                try { ev = JSON.parse(line); } catch { continue; }
+                if (ev.type === "session" && typeof ev.session === "string") sid = ev.session;
+                else if (ev.type === "step" && ev.step?.tool) seenTools.push(ev.step.tool);
+                else if (ev.type === "reply") data = { reply: ev.reply };
+                else if (ev.type === "error") data = { error: ev.error ?? "the PC failed" };
+              }
+            }
+          } catch (e) {
+            if (ctx.signal.aborted) { outcome = "stopped by Michael"; await stopPc(); throw e; }
+            if (switchedOff) { outcome = "stopped: switched off"; await stopPc(); throw new Error("Computer control was switched off while the PC was working. I told the PC to stop; what it had already done stays done. The outcome is UNKNOWN: ask the PC what it did before doing anything again."); }
+            if (e instanceof Error && e.name === "TimeoutError") { outcome = "unknown: timeout"; await stopPc(); throw new Error("Michael's PC took longer than 20 minutes and did not answer. I told it to stop. The outcome is UNKNOWN: it may have done some or all of it. Check what happened (ask the PC) before doing anything again."); }
+            outcome = "unknown: link dropped";
+            throw new Error("The link to Michael's PC dropped while it was working. The outcome is UNKNOWN: it may have finished or still be running. Ask the PC what it did before doing anything again.");
+          }
+          if (!data.reply && !data.error) { outcome = "unknown: no answer"; throw new Error("The PC stopped answering before it reported. The outcome is UNKNOWN: it may have done some or all of it. Ask the PC what it did before doing anything again."); }
+        } else {
+          data = (await res.json().catch(() => ({}))) as typeof data;
+        }
+        if (!res.ok || data.error) { outcome = "error"; throw new Error(`The PC answered with an error, so it did not do it: ${data.error ?? `HTTP ${res.status}`}`); }
+        reply = data.reply;
+        const steps = reply?.steps ?? seenTools.map((tool) => ({ tool, ok: true }));
+        const failedSteps = steps.filter((st) => !st.ok).length;
+        const count = steps.length ? ` (${steps.length} step${steps.length === 1 ? "" : "s"}${failedSteps ? `, ${failedSteps} failed` : ""})` : "";
+        const status = reply?.status ?? "done";
+        const finished = status === "done" && reply?.stopReason !== "limit";
+        outcome = finished ? "done" : status === "done" ? "stopped: limit" : `stopped: ${status}`;
+        // Files and screenshots the PC names come to this server, where the chat can send them (ADR-0181).
+        const names = o.saveDir && reply?.text ? pcFilesIn(reply.text) : [];
+        const notes: string[] = [];
+        for (const name of names) {
+          try {
+            const r = await f(`${base}/v1/pc/file`, { method: "POST", headers, body: JSON.stringify({ path: name }), signal: AbortSignal.timeout(30_000) });
+            if (!r.ok) { notes.push(`${path.win32.basename(name)}: the PC did not give it (${r.status})`); continue; }
+            const bytes = Buffer.from(await r.arrayBuffer());
+            if (bytes.length > MAX_PC_FILE) { notes.push(`${path.win32.basename(name)}: too large for the chat`); continue; }
+            fs.mkdirSync(o.saveDir!, { recursive: true });
+            const target = path.join(o.saveDir!, `pc-${Date.now().toString(36)}-${savedName(name)}`);
+            fs.writeFileSync(target, bytes, { mode: 0o600 });
+            saved.push(target);
+          } catch { notes.push(`${path.win32.basename(name)}: could not be fetched`); }
+        }
+        // Before the report: the chat sends the files a step's output names, and it reads only the start of the output.
+        const fileLines = saved.length || notes.length
+          ? `${saved.length ? `Files from the PC, saved here and sent to Michael with your reply:\n${saved.join("\n")}\n` : ""}${notes.length ? `Not fetched: ${notes.join("; ")}\n` : ""}`
+          : "";
+        // The PC's own words are its claim, not proof: say how it ended, and pass it on as its report.
+        const head = finished ? `The PC's IMPEX finished${count}. Its report:` : `The PC's IMPEX stopped before finishing (${status === "done" ? "it hit a limit" : status})${count}. Its report:`;
+        return { text: `${head}\n${fileLines}${reply?.text ?? "(no reply)"}`, failed: !finished };
+      } finally {
+        if (poll) clearInterval(poll);
+        unregister?.();
+        const steps = reply?.steps ?? seenTools.map((tool) => ({ tool, ok: true }));
+        o.control?.audit({
+          event: "job", outcome, steps: steps.length, failed: steps.filter((st) => !st.ok).length,
+          tools: [...new Set(steps.map((st) => st.tool))].slice(0, 20), ms: Date.now() - started,
+          taskChars: i.task.length, taskHash: fingerprint(i.task), approvals, files: saved.length,
+        });
+      }
     },
   };
 }

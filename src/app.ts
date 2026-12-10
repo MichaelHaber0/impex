@@ -124,6 +124,7 @@ import { createLists, listTools, type ListStore } from "./memory/lists.ts";
 import { linuxFence, setFence, type Fence } from "./shell/fence.ts";
 import { hiddenInput } from "./shell/hidden.ts";
 import { BRIDGE_PORT, OWN_CODE_REFUSAL, editsOwnCode, pcBridgeTool, serverShellTool } from "./bridge.ts";
+import { createPcControl, type PcControl } from "./pc-control.ts";
 import { NOTIFY_TOOL, notifyTools } from "./notify/tools.ts";
 import { createVoice, type Voice } from "./voice/voice.ts";
 import { createConnections, type Connections } from "./connections/manager.ts";
@@ -205,6 +206,8 @@ export interface App {
   inbox: Inbox;
   /** Reaches Michael without being asked: the inbox plus whatever channels are running. */
   notifier: Notifier;
+  /** The switch, consent and audit log of controlling his PC from the phone (ADR-0181). On the server that has the bridge. */
+  pcControl?: PcControl;
   /** Michael's standing rules (ADR-0090). */
   directives: DirectiveStore;
   /** Subjects Michael does not want to be told about (ADR-0107, data/alert-mutes.json). */
@@ -712,6 +715,15 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     void notifier.deliver(`IMPEX needs your approval to run ${req.tool} (${context}). Open the IMPEX window to answer.`, { title: "IMPEX needs your approval" });
     return approvals.ask("background", req, { context });
   };
+  // Controlling his PC from the phone (ADR-0181): on only where the bridge to the PC is set up.
+  const pcControl = process.env.IMPEX_PC_TOKEN?.trim()
+    ? createPcControl({
+      dataDir: config.dataDir, now, warn: (detail) => logger.warn("pc_control_file", { detail }),
+      reachable: async () => {
+        try { return (await (overrides.fetch ?? globalThis.fetch)(`http://127.0.0.1:${BRIDGE_PORT}/health`, { signal: AbortSignal.timeout(4000) })).ok; } catch { return false; }
+      },
+    })
+    : undefined;
   let localUrl: string | undefined;
   let windowSeenAt = -Infinity;
   // The local open-source voice, when it has been installed into data/piper.
@@ -985,7 +997,12 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     promptTool(prompts),
     ...listTools(lists).map(restrain),
     // The server reaches Michael's PC through the bridge, and may run commands on itself (ADR-0057).
-    ...(process.env.IMPEX_PC_TOKEN?.trim() ? [pcBridgeTool({ token: process.env.IMPEX_PC_TOKEN.trim(), ...(overrides.fetch ? { fetch: overrides.fetch } : {}) })] : []),
+    ...(process.env.IMPEX_PC_TOKEN?.trim() ? [pcBridgeTool({
+      token: process.env.IMPEX_PC_TOKEN.trim(), ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
+      ...(pcControl ? { control: pcControl } : {}),
+      // A question the PC's own rules put to Michael goes to his phone, never answered by a model.
+      ask: askMichael, saveDir: path.join(config.dataDir, "screenshots"), attended: () => !currentTaskOrigin()?.unattended,
+    })] : []),
     ...(platform === "linux" && process.env.IMPEX_SERVER_CONTROL === "on" ? [serverShellTool()] : []),
     // ask_chatgpt bills the OpenAI API per call: offered only when the paid rule allows it (E-85).
     ...assistantTools({
@@ -1402,6 +1419,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     config, machines, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, workflows, vault, tools, modelPlan, grants,
     get providers() { return registry.ids(); }, inbox, notifier, directives, mutes, businessOs, businessProviders, gate, prompts, lists, webPush, approvals, askMichael, settings, autonomy, voice, browser, connections, connectionSetup,
     mailAccounts, processes,
+    ...(pcControl ? { pcControl } : {}),
     get gmail() {
       const account = connectionSetup.account();
       return account ? (account.gmail ? account.client : undefined) : legacyGmail;
