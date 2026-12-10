@@ -184,7 +184,7 @@ test("config: a custom provider needs an address and a model, and can stand in f
   assert.deepEqual(sms.sms, { from: "+15550001111", to: "+15550002222" });
   assert.match(loadConfig({ GROQ_API_KEY: "gsk_x", TWILIO_AUTH_TOKEN: "t" }).warnings.join(" "), /SMS not connected/);
   assert.throws(() => loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_SMS_TO: "0501234567" }), /IMPEX_SMS_TO/);
-  assert.deepEqual(loadConfig({ GROQ_API_KEY: "gsk_x" }).goals, { maxRounds: 10, maxCostUsd: 2 });
+  assert.deepEqual(loadConfig({ GROQ_API_KEY: "gsk_x" }).goals, { maxRounds: 100, maxCostUsd: 2, maxHours: 72, sessionMs: 120 * 60_000 });
 });
 
 test("OpenAI-compatible wire format: tool calls, tool results, and pictures as image_url parts", () => {
