@@ -233,7 +233,7 @@ export const SEED_SKILLS: readonly SeedSkill[] = [
   },
   {
     name: "ship-a-program",
-    description: "When Michael asks to build, make or ship a whole program, app, tool, game or product from a brief or a list of requirements, deliver it as an executable or installer, or finish a big multi-session build.",
+    description: "When Michael asks to build or ship a whole program, app, tool or game from a brief or requirements, deliver an exe or installer, or finish a big multi-session build.",
     steps: steps(
       "load_tools code and the PC tools. Learn the machine before choosing tools: language and package versions with shell, what is installed, and that the shell is PowerShell. The shell tool names the user's real Desktop, Documents and Downloads: use those paths, never a guess from the home folder.",
       "Turn the request (and any brief file it points at) into docs/ACCEPTANCE.md under an Acceptance heading: one '- [ ]' line per requirement, in the brief's own words, nothing left out. The list is the definition of done: tick a line only after a tool result proves it.",
