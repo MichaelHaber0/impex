@@ -29,7 +29,7 @@ playable game; it makes the report honest and the goal stop with named gaps.
 
 | Item | Value |
 |-|-|
-| IMPEX goal runs | 5 game runs plus 1 unseen task (LOGSCOPE, still running at time of writing) |
+| IMPEX goal runs | 5 game runs plus 1 unseen task (LOGSCOPE: `done` at round 15/30; modular, 17 tests, right Desktop, 215 of 216 counts right: one miscounted line, G-25) |
 | Work sessions (tasks) | run 1: 1 (incomplete), run 2: 3 (2 done, 1 failed), run 3: 9 (8 done, 1 incomplete), run 4: about 12, run 5: 30 (15 done, 11 incomplete, 4 limit) |
 | Goals ended | run 1 done (false), run 2 done, run 3 done (8+ false ticks), run 4 done (exe unplayable), run 5 **blocked** (audit refuted 10 claims) |
 | Tool calls / failed | run 1 46/12, run 2 39/4, run 3 85/3, run 4 211/22, run 5 315/33 = **696 / 74** (10.6%) |
@@ -44,4 +44,4 @@ playable game; it makes the report honest and the goal stop with named gaps.
 ## Verified vs not verified
 
 Verified: exe of VOIDLINE at 60 FPS (p99 18 ms) at 1080p fullscreen, save and corrupt-save recovery, crash dialog + log + exit code 1, 63 tests; runs 1, 4, 5 exes launched and screenshotted; telemetry numbers above.
-Not verified: a human playing VOIDLINE for 20+ minutes (bot only), gamepad, whether the audit would catch a program that runs but misbehaves, the engine-folder guard in a live goal run, any improvement on the unseen task versus main (no baseline).
+Unseen task: no baseline on main exists, so it shows the new engine finishes a tractable task honestly, not that it improved. Not verified: a human playing VOIDLINE for 20+ minutes (bot only), gamepad, whether the audit would catch a program that runs but misbehaves, the engine-folder guard in a live goal run, any improvement on the unseen task versus main (no baseline).
