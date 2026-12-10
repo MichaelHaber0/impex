@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { acceptanceVerdict, checklistItems, diskReaders, mergeDocs, specFiles, writtenDocs } from "../../src/goals/acceptance.ts";
+import { acceptanceVerdict, checklistItems, diskReaders, mergeDocs, specFiles, specUnits, writtenDocs } from "../../src/goals/acceptance.ts";
 import { runGoalRound } from "../../src/goals/worker.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 import { testApp } from "./helpers.ts";
@@ -87,4 +87,18 @@ test("disk readers resolve a relative path against each root", () => {
   assert.equal(r.exists("p/A.md"), true);
   assert.equal(r.exists("workspace/p/A.md"), true);
   assert.equal(r.read("p/missing.md"), undefined);
+});
+
+test("a seven-line process checklist does not cover a brief of thirty requirements (run 2: all ticked, 9 of 25 features missing)", () => {
+  const spec = ["# Brief", "Required: alpha; bravo menu; charlie; delta; echoo; foxtrot", "Also: g thing; h thing; i thing; j thing; k thing", ...Array.from({ length: 10 }, (_, i) => `- requirement number ${i}`)].join("\n");
+  assert.equal(specUnits(spec), 10 + 6 + 5);
+  const process = Array.from({ length: 7 }, (_, i) => `- [x] step ${i} done (verified)`).join("\n");
+  const files: Record<string, string> = { "BRIEF.md": spec, "docs/acceptance.md": `## Acceptance\n${process}\n` };
+  const input = { objective: "Read BRIEF.md and build it", docs: ["docs/acceptance.md"], read: (p: string) => files[p], exists: (p: string) => p in files };
+  const refused = acceptanceVerdict(input);
+  assert.equal(refused.ok, false);
+  assert.match(refused.reason!, /7 items but BRIEF\.md lists about 21/);
+  const honest = Array.from({ length: 21 }, (_, i) => `- [x] requirement ${i} (checked with a run)`).join("\n");
+  files["docs/acceptance.md"] = `## Acceptance\n${honest}\n`;
+  assert.equal(acceptanceVerdict(input).ok, true);
 });

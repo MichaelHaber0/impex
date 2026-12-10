@@ -81,7 +81,31 @@ export function acceptanceVerdict(g: GateInput): Verdict {
   if (specs.length && !items.length) {
     return { ok: false, reason: `The goal points at ${specs.join(", ")} as its specification, but you never turned it into an acceptance checklist. Write one (a file in the project with one "- [ ]" line per requirement), then build and verify each item with a tool and tick it.` };
   }
+  // A checklist of process steps ("project set up", "exe built") that leaves out most of what the specification asks for
+  // is not the specification (run 2: 7 items for a brief of about 35 requirements, all ticked).
+  for (const s of specs) {
+    const units = specUnits(g.read(s) ?? "");
+    if (units >= 6 && items.length < Math.ceil(units * COVERAGE)) {
+      return { ok: false, reason: `Your acceptance checklist has ${items.length} items but ${s} lists about ${units} separate requirements. Give every requirement of ${s} its own "- [ ]" line (features, quality, packaging, delivery), in its own words, then verify each with a tool.` };
+    }
+  }
   return { ok: true };
+}
+
+/** A checklist must have at least this share of the specification's requirement count. */
+const COVERAGE = 0.6;
+
+/**
+ * Separate requirements a specification lists: every bullet or numbered line, and every `;`-separated clause of a prose
+ * list (a line with two or more semicolons). Counting only; what they say is the model's to copy.
+ */
+export function specUnits(text: string): number {
+  let n = 0;
+  for (const line of text.split(/\r?\n/)) {
+    if (/^\s*(?:[-*+]|\d+[.)])\s+\S/.test(line)) n++;
+    else if ((line.match(/;/g)?.length ?? 0) >= 2) n += line.split(";").filter((c) => c.trim().length > 3).length;
+  }
+  return n;
 }
 
 /** The real-file readers for `acceptanceVerdict`: a relative path is tried against each folder in `roots`. */
