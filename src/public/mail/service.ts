@@ -15,6 +15,8 @@ export interface MailServiceOptions {
   /** Photon (ADR-0178): delivery results are looked up here when an event was missed. */
   photon?: PhotonBroker;
   caps?: Partial<SendCaps>;
+  /** When given, only accounts it accepts may send (the owner tests live sending before it opens to everyone); the rest keep drafts. */
+  sendAccounts?: (account: string) => boolean;
   /** The channel's own-chat send (the iMessage line's `deliver`). It is never given a recipient and never writes into the conversation. */
   deliver?: (account: string, text: string) => Promise<boolean>;
   now?: () => number;
@@ -40,13 +42,14 @@ export class MailService {
   private readonly accounts: MailServiceOptions["accounts"];
   private sender: MailSender | undefined;
   private readonly photon: PhotonBroker | undefined;
+  private readonly sendAccounts: ((account: string) => boolean) | undefined;
   deliver: MailServiceOptions["deliver"];
   private readonly now: () => number;
   private readonly log: (m: string) => void;
   private lastPurge = 0;
 
   constructor(o: MailServiceOptions) {
-    this.store = o.store; this.accounts = o.accounts; this.sender = o.sender; this.photon = o.photon; this.deliver = o.deliver;
+    this.store = o.store; this.accounts = o.accounts; this.sender = o.sender; this.photon = o.photon; this.sendAccounts = o.sendAccounts; this.deliver = o.deliver;
     this.now = o.now ?? Date.now; this.log = o.log ?? (() => {});
     this.guard = new SendGuard(o.accounts, o.caps, this.now);
   }
@@ -98,6 +101,7 @@ export class MailService {
     const mail = { to: draft.to.map((a) => a.address), files };
     const problem = this.guard.check(mail);
     if (problem) return { ok: false, state: "refused", reason: problem };
+    if (this.sendAccounts && !this.sendAccounts(account)) return { ok: false, state: "unavailable", reason: "Sending email is not open for this account yet; the draft is saved and nothing was sent." };
     if (!this.sender || !(await this.outboundReady())) return { ok: false, state: "unavailable", reason: "Sending email is not set up yet on this server; the draft is saved and nothing was sent." };
     // A reply to mail that came through Photon is answered in the same Photon conversation (looked up in OUR database by the draft's In-Reply-To).
     const thread = draft.body.inReplyTo ? this.store.photonByMessageId(account, draft.body.inReplyTo) : undefined;

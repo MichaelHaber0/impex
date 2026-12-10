@@ -68,6 +68,8 @@ const photonSecrets = [env.IMPEX_MAIL_PHOTON_WEBHOOK_SECRET, env.IMPEX_MAIL_PHOT
 if (photonProject && !/^pho_prj_[\w-]+$/.test(photonProject)) throw new Error("Invalid IMPEX_MAIL_PHOTON_PROJECT_ID.");
 if (photonSecrets.some((x) => !/^whsec_[A-Za-z0-9+/]+={0,2}$/.test(x))) throw new Error("Invalid Photon webhook secret.");
 const photonBroker = photonProject && photonSecrets.length && mailOn ? brokerPhoton() : undefined;
+// Sending opened for chosen accounts only (comma-separated account ids); unset means every account, as before.
+const sendAccounts = env.IMPEX_MAIL_SEND_ACCOUNTS?.trim() ? new Set(env.IMPEX_MAIL_SEND_ACCOUNTS.split(",").map((x) => x.trim()).filter(Boolean)) : undefined;
 const platform = createPlatform({
   accounts, policies: reviewed.policies, candidates: reviewed.candidates,
   // Voice notes go to the broker too (ADR-0170); it refuses unless its provider file allows Groq for end users.
@@ -80,6 +82,7 @@ const platform = createPlatform({
   ...(mailOn ? { mail: {
     ...(env.IMPEX_MAIL_DOMAIN ? { domain: env.IMPEX_MAIL_DOMAIN } : {}),
     ...(env.IMPEX_MAIL_SEND === "broker" ? { sender: brokerMailSender() } : {}),
+    ...(sendAccounts ? { sendAccounts: (account: string) => sendAccounts.has(account) } : {}),
     ...(photonBroker ? { photon: photonBroker } : {}),
     caps: { perAccountDay: integer("IMPEX_MAIL_SEND_PER_USER_DAY", 10, 1000), globalDay: integer("IMPEX_MAIL_SEND_DAY", 80, 100_000), globalMonth: integer("IMPEX_MAIL_SEND_MONTH", 2400, 1_000_000) },
     limits: { accountBytes: integer("IMPEX_MAIL_ACCOUNT_MB", 50, 4096) * 1024 * 1024 },
