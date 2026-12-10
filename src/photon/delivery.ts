@@ -16,6 +16,9 @@ export interface PhotonDeliveryDeps {
   warn: (event: string, data?: Record<string, unknown>) => void;
 }
 
+/** The first words of a delivery notice: such a part is never reported itself (a notice that is stuck must not make another notice). */
+export const UNDELIVERED_NOTICE = "iMessage delivery problem:";
+
 export function createPhotonDelivery(deps: PhotonDeliveryDeps) {
   const { outbox } = deps;
   async function deliver(chat: string, key: string): Promise<DeliveryState> {
@@ -68,6 +71,38 @@ export function createPhotonDelivery(deps: PhotonDeliveryDeps) {
         catch { deps.warn("photon_retry_failed"); }
       }
       return rows.length;
+    },
+
+    /**
+     * E-356: tells the owner, once, about replies Photon took (202 "dispatched") that still have not reached the phone
+     * after `afterMs`, or that it later reported failed. The notice goes through `notify` (the owner's other channels,
+     * the dashboard), never as a resend: the reply is not sent again, and a notice about a notice is never made.
+     * Returns how many parts were reported.
+     */
+    async noticeUndelivered(notify: (text: string) => Promise<void>, afterMs = 10 * 60_000): Promise<number> {
+      const rows = outbox.undelivered(afterMs).filter((r) => !r.preview.startsWith(UNDELIVERED_NOTICE));
+      for (const row of outbox.undelivered(afterMs).filter((r) => r.preview.startsWith(UNDELIVERED_NOTICE))) outbox.markTold(row.key);
+      const fresh: typeof rows = [];
+      for (const row of rows) {
+        // One last look: Photon may have delivered it since the last confirm.
+        if (deps.lookup && (row.state === "dispatched" || row.state === "accepted")) {
+          try {
+            const result = await deps.lookup(row.chat, row.providerId!);
+            if (result.status === "delivered" || result.status === "failed") outbox.mark(row.key, result.status, result.failureCode ? { failure: result.failureCode } : {});
+            if (result.status === "delivered") { outbox.markTold(row.key); continue; }
+          } catch { /* still unconfirmed: report it */ }
+        }
+        fresh.push(row);
+      }
+      if (!fresh.length) return 0;
+      const first = fresh[0]!.preview.slice(0, 60);
+      const lines = fresh.length === 1 ? `one reply ("${first}") was handed to Photon but never reached the phone`
+        : `${fresh.length} replies (the first: "${first}") were handed to Photon but never reached the phone`;
+      try { await notify(`${UNDELIVERED_NOTICE} ${lines}. IMPEX did not resend it; ask again if you still need it.`); }
+      catch { deps.warn("photon_undelivered_notice_failed"); return 0; } // not marked: tried again on the next tick
+      for (const row of fresh) outbox.markTold(row.key);
+      deps.warn("photon_undelivered", { parts: fresh.length });
+      return fresh.length;
     },
 
     /** Asks Photon about recently accepted parts once; records delivered or failed when Photon reports it. */

@@ -22,6 +22,9 @@ export const DEFAULT_MAIL_LIMITS: MailLimits = { accountBytes: 50 * 1024 * 1024,
 
 export class MailQuotaError extends Error {}
 
+/** A subject with every leading "Re:" / "Fwd:" removed, lower case, white space folded: the words two messages of one conversation share. */
+const normalizeSubject = (s: string): string => s.replace(/^(?:\s*(?:re|aw|sv|antw|fwd?|wg)\s*:)+/i, "").replace(/\s+/g, " ").trim().toLowerCase();
+
 export interface AttachmentMeta { id: string; name: string; type: string; kind: string; size: number; quarantine?: string }
 export interface MailHead { from: Addr | undefined; to: Addr[]; subject: string; snippet: string; attachments: number; flag?: string; suspect?: string }
 export interface MailBody {
@@ -231,7 +234,7 @@ export class MailStore {
       const all = Number(this.db.prepare("SELECT COALESCE(SUM(bytes),0) n FROM mail_usage").get()!.n);
       const count = Number(this.db.prepare("SELECT COUNT(*) n FROM mail_messages WHERE account = ?").get(account)!.n);
       if (used + bytes > this.limits.accountBytes || all + bytes > this.limits.globalBytes || count >= this.limits.messages) return { result: "mailbox-full" } as const;
-      const thread = this.threadFor(account, m, i.now);
+      const thread = this.threadFor(account, m, i.now, this.answeredThread(account, m.from?.address, m.subject, i.now));
       this.db.prepare("INSERT INTO mail_messages (id, account, thread, folder, direction, mid, at, read, head, body, bytes) VALUES (?, ?, ?, ?, 'in', ?, ?, 0, ?, ?, ?)")
         .run(id, account, thread, cls.folder, mid, i.now, sealedHead, sealedBody, bytes);
       for (const b of blobs) this.db.prepare("INSERT INTO mail_attachments VALUES (?, ?, ?, ?, ?)").run(b.id, account, id, b.sealed, b.sealed.length);
@@ -245,15 +248,36 @@ export class MailStore {
   }
 
   /** Threads follow In-Reply-To / References to a message already in THIS mailbox; the subject alone never joins a thread. */
-  private threadFor(account: string, m: { inReplyTo?: string | undefined; references: string[]; messageId?: string | undefined }, now: number): string {
+  private threadFor(account: string, m: { inReplyTo?: string | undefined; references: string[]; messageId?: string | undefined }, now: number, fallback?: string): string {
     const ids = [...(m.inReplyTo ? [m.inReplyTo] : []), ...[...m.references].reverse()];
     for (const ref of ids.slice(0, 20)) {
       const row = this.db.prepare("SELECT thread FROM mail_messages WHERE account = ? AND mid = ?").get(account, `m:${this.blindFor(account, ref.toLowerCase())}`);
       if (row) return String(row.thread);
     }
+    if (fallback) return fallback;
     const id = randomUUID();
     this.db.prepare("INSERT INTO mail_threads VALUES (?, ?, ?)").run(id, account, now);
     return id;
+  }
+
+  /**
+   * E-346: an answer to mail Photon sent arrives with a Message-ID of Photon's own, so no header names a message we hold.
+   * It still joins the sent mail's conversation when ALL of these hold: the subject is "Re:" (or Aw:, Sv:, Fwd-free) of the
+   * subject of a message this account sent in the last 30 days, and the sender is one of that message's recipients. The
+   * subject alone never joins (anyone can write "Re: ..."); it only groups, never gives the sender any extra permission.
+   */
+  private answeredThread(account: string, from: string | undefined, subject: string, now: number): string | undefined {
+    const m = /^\s*(?:re|aw|sv|antw)\s*:\s*(.+)$/i.exec(subject);
+    if (!from || !m) return undefined;
+    const want = normalizeSubject(m[1]!);
+    if (!want) return undefined;
+    const rows = this.db.prepare("SELECT id, thread, head FROM mail_messages WHERE account = ? AND direction = 'out' AND folder = 'sent' AND at > ? ORDER BY at DESC LIMIT 100").all(account, now - 30 * 86_400_000) as Record<string, unknown>[];
+    for (const r of rows) {
+      let head: MailHead;
+      try { head = unseal<MailHead>(this.key, String(r.head), `mail-head:${account}:${String(r.id)}`); } catch { continue; }
+      if (normalizeSubject(head.subject) === want && head.to.some((a) => a.address.toLowerCase() === from.toLowerCase())) return String(r.thread);
+    }
+    return undefined;
   }
 
   private index(account: string, ref: string, text: string) {
