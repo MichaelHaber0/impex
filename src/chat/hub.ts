@@ -78,7 +78,7 @@ const HELP = [
   "deepcode <job>  one long run on the best coding models until it is built, tested and bug-checked",
   "/stop  stop what I'm doing now",
   "/approvals  questions waiting for your yes or no; /approve 1, /deny 1",
-  "/restart  restart IMPEX",
+  "/reset  restart IMPEX",
   "/help  this list",
 ].join("\n");
 
@@ -238,8 +238,8 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       logErr("map_save_failed", e);
     }
   };
-  // Messages received and not yet answered, on disk (B-10). Commands (/new, /restart) are never kept: they are instant,
-  // and a /restart read back after the restart would restart again.
+  // Messages received and not yet answered, on disk (B-10). Commands (/new, /reset) are never kept: they are instant,
+  // and a /reset read back after the restart would restart again.
   let queue: QueueEntry<K>[] = [];
   let entrySeq = 0;
   const saveQueue = () => {
@@ -374,7 +374,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       saveMap();
       return send(chat, `Continuing "${s.title || "(untitled)"}".`);
     }
-    if (cmd === "/restart") {
+    if (cmd === "/reset" || cmd === "/restart") { // /reset is the word Michael uses; /restart keeps working
       const started = app.restart("Restarted from chat.");
       return send(chat, started ? "Restarting IMPEX. I'll be back in about 20 seconds." : "IMPEX cannot restart itself in this mode.");
     }

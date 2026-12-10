@@ -14,8 +14,6 @@ const State = z.object({
   enabled: z.boolean().default(true),
   /** When he allowed it and on what basis (his own words, or the command he typed). */
   consent: z.object({ at: z.string(), basis: z.string() }).optional(),
-  /** Paused until this time (ms since 1970). */
-  pausedUntil: z.number().optional(),
   changedAt: z.string().optional(),
   changedBy: z.string().optional(),
   /** The one-time message about computer control was sent to him. */
@@ -45,7 +43,6 @@ export interface PcControl {
   gate(): string | undefined;
   enable(by: string): string;
   disable(by: string): string;
-  pause(minutes: number, by: string): string;
   /** A running PC job: switching off or pausing calls `stop` for it. Returns the way to unregister. */
   register(stop: () => void): () => void;
   running(): number;
@@ -109,15 +106,13 @@ export function createPcControl(o: { dataDir: string; now?: () => number; warn?:
 
   const gate = (): string | undefined => {
     const s = load();
-    if (!s.enabled) return "Computer control from the phone is switched off (Michael did it, or said disconnect). Nothing was done on the PC. Tell him it is off; only he can switch it on again, by sending /pc on in this chat.";
-    if (s.pausedUntil && s.pausedUntil > now()) return `Computer control from the phone is paused until ${new Date(s.pausedUntil).toISOString().slice(11, 16)} UTC. Nothing was done on the PC. Tell him; he can send /pc resume.`;
+    if (!s.enabled) return "Computer control from the phone is switched off (Michael said disconnect). Nothing was done on the PC. Tell him it is off; only he can switch it on again, by saying \"turn on computer control\" himself.";
     return undefined;
   };
 
   const control = (action: string, by: string, patch: Partial<PcControlState>): void => {
     const s = load();
     const next: PcControlState = { ...s, ...patch, changedAt: new Date(now()).toISOString(), changedBy: by };
-    if (patch.pausedUntil === undefined) delete next.pausedUntil;
     save(next);
     audit({ event: "control", outcome: action });
   };
@@ -127,22 +122,16 @@ export function createPcControl(o: { dataDir: string; now?: () => number; warn?:
     gate,
     enable(by) {
       const was = load();
-      control("on", by, { enabled: true, consent: { at: new Date(now()).toISOString(), basis: `${by} typed /pc on` } });
-      return was.enabled && !was.pausedUntil ? "Computer control from the phone was already on." : "Computer control from the phone is on. Text disconnect any time to cut it.";
+      control("on", by, { enabled: true, consent: { at: new Date(now()).toISOString(), basis: `${by} said so in his own chat` } });
+      return was.enabled ? "Computer control from the phone was already on." : "Computer control from the phone is on. Text disconnect any time to cut it.";
     },
     disable(by) {
       const had = stops.size;
       control("off", by, { enabled: false });
       stopAll();
       return had
-        ? `Computer control is off. I told the PC to stop the ${had === 1 ? "job" : `${had} jobs`} it was doing; what it had already done stays done. Send /pc on to allow it again.`
-        : "Computer control is off. Nothing runs on the PC from the phone until you send /pc on.";
-    },
-    pause(minutes, by) {
-      const until = now() + Math.min(Math.max(1, Math.round(minutes)), 24 * 60) * 60_000;
-      control(`pause ${Math.round((until - now()) / 60_000)}m`, by, { pausedUntil: until });
-      stopAll();
-      return `Computer control is paused for ${Math.round((until - now()) / 60_000)} minutes. Send /pc resume to continue sooner.`;
+        ? `Computer control is off. I told the PC to stop the ${had === 1 ? "job" : `${had} jobs`} it was doing; what it had already done stays done. Say \"turn on computer control\" to allow it again.`
+        : "Computer control is off. Nothing runs on the PC from the phone until you say \"turn on computer control\".";
     },
     register(stop) {
       stops.add(stop);
@@ -155,23 +144,14 @@ export function createPcControl(o: { dataDir: string; now?: () => number; warn?:
       const s = load();
       if (s.noticeSentAt || !s.enabled) return undefined;
       try { save({ ...s, noticeSentAt: new Date(now()).toISOString() }); } catch { return undefined; }
-      return "Heads up: you can now control your PC from this chat (you allowed it). I will ask here before anything destructive, such as deleting files, installing software, sending messages or money, or changing security settings. Text disconnect or stop computer control any time to cut it; /pc shows the status.";
+      return "Heads up: you can now control your PC from this chat (you allowed it). I will ask here before anything destructive, such as deleting files, installing software, sending messages or money, or changing security settings. Say disconnect any time to cut it, or ask whether your PC is connected.";
     },
     command(text) {
       const t = text.trim().replace(/\s+/g, " ").replace(/[.!?]+$/, "").toLowerCase();
       if (!t || t.length > 60) return undefined;
-      if (OFF.test(t) || t === "/pc off") return self.disable("Michael's chat");
-      if (ON.test(t) || t === "/pc on") return self.enable("Michael");
-      if (t === "/pc resume" || t === "/pc continue") {
-        const s = load();
-        if (!s.enabled) return "Computer control is off, not paused. Send /pc on to allow it again.";
-        if (!s.pausedUntil || s.pausedUntil <= now()) return "Computer control is not paused.";
-        control("resume", "Michael", {});
-        return "Computer control continues.";
-      }
-      const pause = /^\/pc pause(?: (\d{1,4}))?$/.exec(t);
-      if (pause) return self.pause(pause[1] ? Number(pause[1]) : 60, "Michael");
-      if (t === "/pc log" || t === "/pc audit") {
+      if (OFF.test(t)) return self.disable("Michael's chat");
+      if (ON.test(t)) return self.enable("Michael");
+      if (LOG.test(t)) {
         const rows = recent(10);
         if (!rows.length) return "Nothing has run on the PC from the phone yet.";
         return `Last ${rows.length} on the PC (times are UTC; no job text is kept):\n` + rows.map((r) => {
@@ -183,7 +163,7 @@ export function createPcControl(o: { dataDir: string; now?: () => number; warn?:
         return (async () => {
           const s = load();
           const live = o.reachable ? await o.reachable().catch(() => undefined) : undefined;
-          const state = !s.enabled ? "OFF" : s.pausedUntil && s.pausedUntil > now() ? `PAUSED until ${new Date(s.pausedUntil).toISOString().slice(11, 16)} UTC` : "ON";
+          const state = s.enabled ? "ON" : "OFF";
           const last = recent(1)[0];
           return [
             `Computer control from the phone: ${state}.`,
@@ -191,7 +171,7 @@ export function createPcControl(o: { dataDir: string; now?: () => number; warn?:
             `Running now: ${stops.size}.`,
             s.consent ? `Allowed: ${s.consent.at.slice(0, 10)}, ${s.consent.basis}.` : "",
             last ? `Last: ${last.at.slice(5, 16).replace("T", " ")} UTC, ${last.event} ${last.outcome}.` : "Nothing has run yet.",
-            "Disconnect: text disconnect or stop computer control. Pause: /pc pause 60. Log: /pc log.",
+            "Say disconnect to cut it, or what did you do on my PC for the log.",
           ].filter(Boolean).join("\n");
         })();
       }
@@ -204,4 +184,5 @@ export function createPcControl(o: { dataDir: string; now?: () => number; warn?:
 // The whole message, never part of a sentence: "disconnect the database" is an ordinary request.
 const OFF = /^(?:disconnect(?: (?:my |the )?(?:pc|computer|laptop))?|stop (?:the |my )?(?:pc|computer) control|stop controlling (?:my |the )?(?:pc|computer)|(?:disable|turn off|switch off|cut) (?:the |my )?(?:pc|computer)(?: control| access)?|(?:pc|computer) control off)$/;
 const ON = /^(?:(?:allow|enable|turn on|switch on|resume|restore) (?:the |my )?(?:pc|computer)(?: control| access)?|reconnect (?:my |the )?(?:pc|computer)|(?:pc|computer) control on)$/;
-const STATUS = /^(?:\/pc(?: status)?|\/computer|(?:pc|computer) (?:control )?status|is my (?:pc|computer) (?:connected|on|online|reachable)|(?:pc|computer) control)$/;
+const STATUS = /^(?:(?:pc|computer) (?:control )?status|is my (?:pc|computer) (?:connected|on|online|reachable)|(?:pc|computer) control)$/;
+const LOG = /^(?:(?:pc|computer) log|what (?:did|have) you (?:do|done) on my (?:pc|computer)(?: today| lately| so far)?)$/;

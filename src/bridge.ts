@@ -82,7 +82,7 @@ export function pcBridgeTool(o: PcBridgeOptions): Tool<any> {
       const f = o.fetch ?? globalThis.fetch;
       const refusal = o.control?.gate();
       if (refusal) {
-        o.control?.audit({ event: "refused", outcome: "switched off or paused" });
+        o.control?.audit({ event: "refused", outcome: "switched off" });
         throw new NotAttempted(refusal);
       }
       const started = Date.now();
