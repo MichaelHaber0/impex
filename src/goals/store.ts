@@ -40,6 +40,8 @@ export interface Goal {
   cutOff?: { round: number; at: string; reason: CutReason };
   /** Work sessions in a row that died with IMPEX. Three and the goal stops: it may be what takes IMPEX down. */
   interrupted?: number;
+  /** Text and Markdown files this goal's sessions wrote (as named): the acceptance gate reads their checklists before it accepts "done". */
+  docs?: string[];
 }
 
 /** restart: IMPEX died in the session; stopped: shut down cleanly; timeout: ran too long; failed: a model or service fault. */

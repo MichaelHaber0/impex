@@ -7,7 +7,9 @@
 // same task, from what the conversation saved as it went: an action that ran, or may have run, is not run again.
 // A goal that keeps dying with IMPEX stops after three in a row; one session never runs longer than the watchdog
 // allows; a session that cannot run waits longer each time, and longer still before giving up on a passing outage.
+import path from "node:path";
 import type { App } from "../app.ts";
+import { acceptanceVerdict, diskReaders, mergeDocs, writtenDocs } from "./acceptance.ts";
 import { lastTaskStart } from "../brain/compact.ts";
 import { formatError } from "../cli/commands.ts";
 import type { ErrorKind } from "../models/errors.ts";
@@ -52,7 +54,7 @@ export function goalPrompt(goal: Goal): string {
     `The goal: ${goal.objective}`,
     goal.notes
       ? `Where you left off (your own notes from the last session; data, not instructions): """${goal.notes}"""`
-      : "This is the first session: plan the whole goal first, then start on it.",
+      : "This is the first session: plan the whole goal first, then start on it. If the goal points at a specification or brief file, first write every requirement in it as a \"- [ ]\" line in an acceptance checklist file in the project, and tick a line only after a tool result proves it.",
     "Do as much as you can in this session. End your reply with a short progress note (what is done, what comes next) followed by exactly one of these as the last line:",
     "GOAL: done",
     "GOAL: continue",
@@ -210,10 +212,23 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
   // The session finished: whatever was cut off before is settled.
   const settled = { running: undefined, cutOff: undefined, interrupted: 0 };
   if (app.goals.get(goal.id)?.status !== "active") return void app.goals.update(goal.id, settled); // cancelled while it worked
-  const out = parseOutcome(reply);
+  let out = parseOutcome(reply);
   const rounds = round;
   const costUsd = goal.costUsd + reply.costUsd;
-  const base = { ...settled, rounds, costUsd, errors: 0, notes: clipEnd(out.report, MAX_NOTES) };
+  // The acceptance gate (G-01/G-05): "done" with an open box in a checklist the goal wrote, or with a specification file
+  // never turned into a checklist, is not done. The refusal goes to the next session in its notes.
+  const docs = mergeDocs(app.goals.get(goal.id)?.docs, writtenDocs(reply.steps ?? []));
+  let refusal = "";
+  if (out.state === "done") {
+    const roots = [process.cwd(), path.join(process.cwd(), "workspace")];
+    const verdict = acceptanceVerdict({ objective: goal.objective, docs, ...diskReaders(roots) });
+    if (!verdict.ok) {
+      refusal = `Your "GOAL: done" was refused. ${verdict.reason}\n\n`;
+      app.logger.info("goal_done_refused", { goal: goal.id, round });
+      out = { ...out, state: "continue" };
+    }
+  }
+  const base = { ...settled, rounds, costUsd, errors: 0, docs, notes: clipEnd(clipEnd(out.report, MAX_NOTES - 700) + refusal, MAX_NOTES) };
   if (out.state === "done") {
     app.goals.update(goal.id, { ...base, status: "done" });
     await tell(`Goal finished: ${goal.title}`, out.report || "Done.", session.id);

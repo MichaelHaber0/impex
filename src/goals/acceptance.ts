@@ -1,0 +1,97 @@
+// The acceptance gate of a background goal (benchmark finding G-01/G-05/G-07, docs/evals/game-benchmark).
+// A model that wrote itself an acceptance checklist and then said "GOAL: done" with every box unticked, or that was told
+// to carry out a specification file and never turned it into checks, ended the goal `done` after one session. A goal
+// is not done while a checklist the goal itself wrote has an open box, and a goal that points at a specification file
+// must have turned it into a checklist first. Deterministic: it reads files, never the model's answer.
+import fs from "node:fs";
+import path from "node:path";
+
+export interface ChecklistItem { text: string; done: boolean; file: string; /** Nearest heading above it. */ section: string }
+
+const ITEM = /^\s*[-*+]\s+\[([ xX])\]\s+(.+?)\s*$/;
+const DOC = /\.(md|markdown|txt)$/i;
+const WRITES = /(write|edit|create|append|overwrite|replace|save|patch)/i;
+/** The words in front of a path that make it the specification of the work ("read BRIEF.md", "follow the spec in ..."). */
+const SPEC_LEAD = /\b(read|follow|implement|carry out|per|according to|spec(?:ification)?|brief|requirements?|assignment|instructions?)\b[^\n]{0,80}$/i;
+const MAX_DOCS = 40;
+
+/** A "Future work" or "Ideas" list is not acceptance: only checklists under an acceptance-like heading, or in an acceptance-named file. */
+const ACCEPTANCE = /accept|criteria|checklist|requirement|definition of done|verif|release|deliver|ship|must/i;
+const isAcceptance = (i: ChecklistItem): boolean => ACCEPTANCE.test(i.section) || /accept|checklist|criteria/i.test(path.basename(i.file));
+
+export function checklistItems(text: string, file: string): ChecklistItem[] {
+  const out: ChecklistItem[] = [];
+  let section = "";
+  for (const line of text.split(/\r?\n/)) {
+    const h = /^#{1,6}\s+(.*)$/.exec(line);
+    if (h) { section = h[1]!; continue; }
+    const m = ITEM.exec(line);
+    if (m) out.push({ text: m[2]!, done: m[1] !== " ", file, section });
+  }
+  return out;
+}
+
+/** Text or Markdown files that a goal's successful write-like steps created or changed (paths as the model wrote them). */
+export function writtenDocs(steps: ReadonlyArray<{ tool: string; input: unknown; ok: boolean }>): string[] {
+  const out: string[] = [];
+  for (const s of steps) {
+    if (!s.ok || !WRITES.test(s.tool) || typeof s.input !== "object" || s.input === null) continue;
+    const i = s.input as Record<string, unknown>;
+    const p = [i.path, i.file_path, i.filename, i.file].find((v): v is string => typeof v === "string");
+    if (p && DOC.test(p) && !out.includes(p)) out.push(p);
+  }
+  return out;
+}
+
+export const mergeDocs = (known: readonly string[] | undefined, added: readonly string[]): string[] =>
+  [...new Set([...(known ?? []), ...added])].slice(-MAX_DOCS);
+
+/** Paths in the objective that are used as the specification of the work and exist on disk. */
+export function specFiles(objective: string, exists: (p: string) => boolean): string[] {
+  const out: string[] = [];
+  for (const m of objective.matchAll(/[\w./\\:~-]+\.(?:md|markdown|txt)\b/gi)) {
+    const before = objective.slice(Math.max(0, m.index! - 90), m.index!);
+    if (SPEC_LEAD.test(before) && exists(m[0]) && !out.includes(m[0])) out.push(m[0]);
+  }
+  return out;
+}
+
+export interface Verdict { ok: boolean; reason?: string }
+
+export interface GateInput {
+  objective: string;
+  /** Docs the goal wrote (see `writtenDocs`), as the model named them. */
+  docs: readonly string[];
+  read: (p: string) => string | undefined;
+  exists: (p: string) => boolean;
+}
+
+export function acceptanceVerdict(g: GateInput): Verdict {
+  const items: ChecklistItem[] = [];
+  for (const f of g.docs) {
+    const text = g.read(f);
+    if (text !== undefined) items.push(...checklistItems(text, f).filter(isAcceptance));
+  }
+  const open = items.filter((i) => !i.done);
+  if (open.length) {
+    const shown = open.slice(0, 6).map((i) => `"${i.text.slice(0, 90)}" (${path.basename(i.file)})`).join("; ");
+    return { ok: false, reason: `${open.length} of ${items.length} acceptance items in the checklists you wrote are still unticked: ${shown}${open.length > 6 ? "; ..." : ""}. Build or verify each one with a tool and tick it in the file; tick nothing you did not check.` };
+  }
+  const specs = specFiles(g.objective, g.exists);
+  if (specs.length && !items.length) {
+    return { ok: false, reason: `The goal points at ${specs.join(", ")} as its specification, but you never turned it into an acceptance checklist. Write one (a file in the project with one "- [ ]" line per requirement), then build and verify each item with a tool and tick it.` };
+  }
+  return { ok: true };
+}
+
+/** The real-file readers for `acceptanceVerdict`: a relative path is tried against each folder in `roots`. */
+export function diskReaders(roots: readonly string[]): Pick<GateInput, "read" | "exists"> {
+  const find = (p: string): string | undefined => {
+    const cands = path.isAbsolute(p) ? [p] : roots.map((r) => path.resolve(r, p));
+    return cands.find((c) => { try { return fs.statSync(c).isFile(); } catch { return false; } });
+  };
+  return {
+    exists: (p) => find(p) !== undefined,
+    read: (p) => { const f = find(p); if (!f) return undefined; try { return fs.readFileSync(f, "utf8").slice(0, 200_000); } catch { return undefined; } },
+  };
+}
