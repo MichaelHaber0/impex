@@ -141,6 +141,47 @@ Cloudflare inbound is unaffected at every step. To stop sending without touching
    `IMPEX_BROKER_PHOTON_MAIL_BUDGET_CENTS` (for example 8000 of the $100, keeping $20 for unsolicited inbound).
 8. Brevo is unchanged: its sign-up settings keep working; no Brevo mail setting is needed.
 
+## Webhook signing secret: how the owner hands it over
+
+The secret (`whsec_...`) is shown by Photon for the email webhook destination. It must never go into chat, a message, a ticket or git.
+
+1. On the PC, create the folder `C:\Users\Mikej\impex-secrets` (not inside OneDrive) and keep only your own Windows user on it:
+   `icacls "C:\Users\Mikej\impex-secrets" /inheritance:r /grant:r "%USERNAME%:(OI)(CI)F"`.
+2. In it create `photon-mail-webhook.txt` with exactly one line: `IMPEX_MAIL_PHOTON_WEBHOOK_SECRET=whsec_...` (paste the secret from the
+   Photon dashboard into Notepad, not into chat).
+3. Tell the deploy thread only the path. It copies the line into the public service's environment without printing it, then you may
+   delete the file. If the secret is ever shown anywhere else, rotate it in the dashboard: the code accepts a second secret
+   (`IMPEX_MAIL_PHOTON_WEBHOOK_SECRET_NEXT`) so there is no gap.
+
+## Deploy thread handoff (existing Photon key, sending off)
+
+The email integration **reuses the existing public-line Photon key and project** (project `pho_prj_01m990kxnbe028jmk2k6qn3adh`, "IMPEX
+Public Pilot"). Do not create, rotate or replace a key, and do not touch the `IMPEX_PUBLIC_PHOTON_*` settings or the iMessage route.
+The broker's route allow-list means the key, inside the broker, can only reach the email routes; the iMessage code keeps its own use.
+
+1. **Before deploying (read-only, prints no secret):** after PR 123 is on main, from the checked-out release run
+   `node scripts/photon-mail-preflight.ts --env <the file that holds the public-line key> --key-name <that key's variable name> --project-name <its project variable name> --project pho_prj_01m990kxnbe028jmk2k6qn3adh --domain mail.impex.dpdns.org`.
+   Expected: `PASS` for the policy read, the healthy domain and the usage read (the credit read is optional and needs `--org`).
+   Any `FAIL` (403 or 404 means the key is not for this project or lacks the read permission; "not healthy" means DNS is not done) means
+   **stop and report to the owner**; never make a new key. Never `cat` or echo an environment file. The write permissions (users,
+   spaces, messages, attachments) are not tried: the iMessage line already uses them with this key.
+2. **Release:** new release folder plus drop-in switch with rollback, exactly as the previous Photon releases (`docs/engineering/HANDOFF.md`);
+   back up the environment files first. Check no `IMPEX_SALES*` is on.
+3. **Broker settings** (`impex-free-broker`): `IMPEX_BROKER_PHOTON_MAIL_KEY` copied by a script from the existing key's file to the broker's
+   file (read one, write one, print nothing), `IMPEX_BROKER_PHOTON_PROJECT_ID=pho_prj_01m990kxnbe028jmk2k6qn3adh`,
+   `IMPEX_BROKER_PHOTON_MAIL_DOMAIN=impex.dpdns.org`, `IMPEX_BROKER_PHOTON_DOMAIN=mail.impex.dpdns.org`,
+   `IMPEX_BROKER_PHOTON_MAIL_SEND=off`, `IMPEX_BROKER_PHOTON_MAIL_BUDGET_CENTS=0`. Leave the Brevo settings alone.
+4. **Public service settings:** `IMPEX_MAIL=on`, `IMPEX_MAIL_DOMAIN=impex.dpdns.org`, `IMPEX_MAIL_PHOTON_PROJECT_ID`,
+   `IMPEX_MAIL_PHOTON_WEBHOOK_SECRET` (from the owner's file), `IMPEX_MAIL_PHOTON_DOMAIN=mail.impex.dpdns.org`. Leave `IMPEX_MAIL_SEND` unset
+   (read and draft only). Sending stays off and the budget 0 until the owner decides after the safeguards are verified.
+5. **Restart** the broker first, then the public service. Do not restart or reconfigure the iMessage pilot. Afterwards confirm an iMessage
+   still gets an answer and `/photon/public-webhook` is unchanged.
+6. **Check:** broker status shows `sendEnabled` false and `budgetCents` 0; an unsigned POST to `/api/email/photon` gets 401; the dashboard's test
+   event gets 200; one outside mail to `name@mail.impex.dpdns.org` arrives once; mail to `name@impex.dpdns.org` still arrives through
+   Cloudflare. Report names and numbers only.
+7. **Rollback:** switch the drop-in back and restore the environment backups. Removing the broker key and the public Photon settings
+   returns to Cloudflare-only mail; no DNS change is needed in either direction.
+
 ## Verification checklist (nothing below has been done)
 
 Done by the deploy thread and the owner after deployment, in this order; stop at the first failure.
