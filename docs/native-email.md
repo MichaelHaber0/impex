@@ -6,7 +6,7 @@ Every public account gets a permanent private address `name@impex.dpdns.org`, a 
 | Transport | In | Out | State |
 |-|-|-|-|
 | Cloudflare (ADR-0171, merged) | Cloudflare Email Routing + Worker `impex-email` posts to `/api/email/inbound` | Resend through the broker (never set up) | live inbound; stays as the **rollback** |
-| Photon Beta (ADR-0178, this change) | Photon webhook `POST /api/email/photon` | Photon through the billing broker | mocked only, nothing live |
+| Photon Beta (ADR-0178) on the subdomain `mail.impex.dpdns.org` | Photon webhook `POST /api/email/photon` (bounces, delivery results, mail to the subdomain) | Photon through the billing broker, Reply-To is the root address | mocked only, nothing live, sending off and budget 0 |
 
 Brevo is **not** used for user mail any more (ADR-0177's public sending stays disabled); Brevo sign-up codes are untouched.
 Nothing here is live-verified until the owner's first real message in each direction (see "Verified / not verified").
@@ -81,81 +81,82 @@ What IMPEX does about it:
 3. IMPEX's own count can lag Photon's by the length of one refresh; the reserve covers that.
 4. Whether the promotional credit really is $100, and whether it expires, is unverified until someone reads the dashboard.
 
-**Front door options** (the owner asked for a recommendation):
+**Front door: decided by the owner on 2026-12-10, the subdomain layout.** Cloudflare Email Routing and the Worker stay in front of
+`impex.dpdns.org` exactly as today (free, junk costs nothing). Photon is connected only for the unused subdomain
+`mail.impex.dpdns.org`. Outgoing mail is sent as `name@mail.impex.dpdns.org` with `Reply-To: name@impex.dpdns.org`, so a person's
+answer goes to the real address and arrives through Cloudflare. Nobody is told the subdomain address, so Photon-billed inbound
+mail is limited to bounces, delivery notices and whatever scanners guess. Moving the root domain to Photon, or forwarding
+registered addresses from a Cloudflare Worker (E-344), were considered and are **not** part of this change: the first bills all
+junk and needs Cloudflare's MX records removed, the second is not built.
 
-| | A. Photon MX at the apex (full migration) | B. Cloudflare keeps the apex; Photon only sends (+ subdomain inbound) | C. Cloudflare front door forwarding **registered** addresses only to Photon |
-|-|-|-|-|
-| Junk billed by Photon | **all** of it | none inbound | only mail for registered users |
-| Needs the Cloudflare MX removed | yes (single-MX rule) | no | no |
-| Replies by email thread correctly | yes | partly (Reply-To) | yes, if the forward keeps the address |
-| Rollback | re-add 3 MX + SPF | none needed | none needed |
-| Extra code | none | none | a Worker rule per user (Cloudflare rules do not scale; a Worker can check our `/api/email/known` list: not built) |
+Consequences of this layout to know about:
 
-**Recommendation: B (hybrid) first.** Keep Cloudflare Email Routing and the Worker as the apex front door (free, already
-works, junk costs nothing). Connect Photon on a **subdomain** `mail.impex.dpdns.org` (Photon requires an unused subdomain
-anyway when other MX records exist). Outgoing mail is sent as `name@mail.impex.dpdns.org` with `Reply-To: name@impex.dpdns.org`,
-so replies come back through Cloudflare. Inbound-by-Photon then exists only for the subdomain, which nobody knows. Move to
-A only if the owner accepts point 1 above. The code supports both with `IMPEX_MAIL_PHOTON_DOMAIN` / `IMPEX_BROKER_PHOTON_DOMAIN`.
-Option C is the only way to get Photon inbound without junk billing, and it is not built.
+- Photon's inbound path is almost unused, so most of the billing risk above (point 1) shrinks to the subdomain only.
+- An answer to a sent mail arrives through Cloudflare carrying Photon's own Message-ID, which IMPEX does not know, so it may show
+  as a **new conversation** in the mailbox instead of joining the sent one (E-346). Nothing is lost.
+- The recipient sees `name@mail.impex.dpdns.org` as the sender; mail clients answer to the Reply-To.
+- The five Photon records already added at the root domain (`impex.dpdns.org`, `bounce.impex.dpdns.org`) belong to a connection
+  that will not be made. They are harmless; delete them after the subdomain is healthy if you want a clean zone.
 
-## DNS migration and rollback (owner does this in Cloudflare; IMPEX does not touch DNS)
+## Subdomain setup and rollback (owner does this in Cloudflare and Photon; IMPEX does not touch DNS)
 
-Before anything: in Cloudflare DNS, export the zone (Advanced → Export) and keep the file. Cloudflare Email Routing normally
-adds, at the apex `impex.dpdns.org`: three MX records (`route1/2/3.mx.cloudflare.net`, priorities 71 / 21 / 5 or similar), one SPF
-TXT (`v=spf1 include:_spf.mx.cloudflare.net ~all`) and `cf2024-1._domainkey` TXT. **Confirm against the export; do not
-trust this list.** Already added by the owner: 3 DKIM CNAMEs, `bounce` MX and `bounce` SPF TXT (they do not clash with
-Cloudflare's records).
+Settings for this layout (names only): public `IMPEX_MAIL_DOMAIN=impex.dpdns.org`, `IMPEX_MAIL_PHOTON_DOMAIN=mail.impex.dpdns.org`;
+broker `IMPEX_BROKER_PHOTON_MAIL_DOMAIN=impex.dpdns.org`, `IMPEX_BROKER_PHOTON_DOMAIN=mail.impex.dpdns.org`.
 
-**Path B (recommended), subdomain `mail.impex.dpdns.org`:**
+**DNS: only these, only for the subdomain.** Nothing at `impex.dpdns.org` changes: its Cloudflare MX, SPF and DKIM records stay.
+Photon shows six records for `mail.impex.dpdns.org` after you connect it. Their shape (copy the exact DKIM names and targets from
+the dashboard, never from here):
 
-1. Dashboard: connect the domain `mail.impex.dpdns.org` in the project "IMPEX Public Pilot" (this starts Photon's provisioning
-   and shows its **own** six records for that domain; the five already added belong to the apex and are not reused).
-2. Add the six records exactly as the dashboard shows, **DNS only (grey cloud)**, TTL **Auto** (300 s while testing).
-3. Wait until the domain shows READY / healthy. Nothing changes for the apex: Cloudflare keeps all apex records.
-4. Add the webhook destination and credentials below, set the settings, deploy (deploy thread), send the verification mails.
-5. Roll back: delete the six subdomain records and disconnect the domain in the dashboard. Nothing else was touched.
+| Record | Host | Value |
+|-|-|-|
+| CNAME x 3 (DKIM) | `<token>._domainkey.mail.impex.dpdns.org` | the host Photon shows for each token |
+| MX, priority 10 (bounces) | `bounce.mail.impex.dpdns.org` | `feedback-smtp.us-west-2.amazonses.com` |
+| TXT (SPF for bounces) | `bounce.mail.impex.dpdns.org` | `v=spf1 include:amazonses.com ~all` |
+| MX, priority 10 (receiving) | `mail.impex.dpdns.org` | `inbound-smtp.us-west-2.amazonaws.com` |
 
-**Path A (apex), only on the owner's explicit word:**
+In Cloudflare, add each as **DNS only** (grey cloud). TTL: Auto, or 300 s while testing. Photon needs each MX to be the only MX at its
+host: `mail.impex.dpdns.org` and `bounce.mail.impex.dpdns.org` have none today, so there is no conflict. Do **not** touch the
+apex MX records.
 
-1. Dashboard: connect `impex.dpdns.org` (the five existing records match it). Do **not** add the receiving MX yet.
-2. Ship and test everything with the webhook first (below) so the first real message has somewhere to go.
-3. In one sitting, in Cloudflare DNS: delete the three Cloudflare MX records at the apex, the Cloudflare SPF TXT is left alone only
-   if Photon's check passes (Photon's SPF is on `bounce.`, so the apex SPF may stay), then add MX priority **10**
-   `inbound-smtp.us-west-2.amazonaws.com` at `impex.dpdns.org`, TTL 300 s. Photon requires that to be the **only** MX at the host.
-4. Mail between the delete and Photon's check passing is lost or bounced: do it when nobody expects mail. Email Routing's own rules
-   and the Worker stay configured (disabled records, not deleted rules) so they can be restored.
-5. **Rollback:** delete the Photon MX, re-add the three Cloudflare MX records from the exported zone with their original
-   priorities, or press "Enable Email Routing" in Cloudflare (it recreates them). TTL 300 s makes caches expire in minutes. Messages in
-   flight are retried by senders for days; the Worker route is unchanged, so inbound works again as before.
+**Rollback:** delete the six subdomain records (and disconnect the domain in the Photon dashboard). Nothing else was changed, so
+Cloudflare inbound is unaffected at every step. To stop sending without touching DNS: set `IMPEX_BROKER_PHOTON_MAIL_SEND=off`.
 
 ## Dashboard steps and credentials (owner)
 
-1. Photon dashboard → project **IMPEX Public Pilot** → Email → connect the domain (card is required here; see billing).
-2. Webhooks → add a destination `https://public.theimpex.duckdns.org/api/email/photon` with the events `message.received`,
-   `message.accepted`, `message.delivered`, `message.failed`, `platform.sending.paused`, `platform.sending.resumed`. Copy the
-   signing secret (`whsec_…`).
-3. Create an API key for the broker with the **minimum** permissions: platforms read/write for email (domain, policy),
-   users and spaces write, messages write/read, attachments read/write, billing read. Add organization billing read only if
-   you want the broker to read the credit.
-4. Put the values in a file **outside OneDrive** with owner-only permissions (0600), e.g. `~/impex-secrets/photon-mail.env`, and tell
-   the deploy thread the **path**. Never paste a key or secret into chat. Names: public side `IMPEX_MAIL_PHOTON_PROJECT_ID`,
-   `IMPEX_MAIL_PHOTON_WEBHOOK_SECRET`; broker `IMPEX_BROKER_PHOTON_MAIL_KEY`, `IMPEX_BROKER_PHOTON_PROJECT_ID`,
-   `IMPEX_BROKER_PHOTON_MAIL_DOMAIN`, optional `IMPEX_BROKER_PHOTON_DOMAIN` (subdomain), `IMPEX_BROKER_PHOTON_ORG_ID`.
-5. **Sending stays off** until the owner sets `IMPEX_BROKER_PHOTON_MAIL_SEND=on` and a budget, for example
-   `IMPEX_BROKER_PHOTON_MAIL_BUDGET_CENTS=8000` ($80 of the $100, leaving $20 for unsolicited inbound).
-6. Brevo is unchanged: its key and sender settings keep sign-up codes working; no Brevo mail setting is needed here.
+1. Photon dashboard, project **IMPEX Public Pilot**, Email: connect the domain `mail.impex.dpdns.org` (Photon asks for a card here).
+2. Add the six records it shows to Cloudflare DNS (above). Wait until the domain shows healthy (minutes, up to an hour).
+3. Webhooks: add a destination `https://public.theimpex.duckdns.org/api/email/photon` with the events `message.received`,
+   `message.accepted`, `message.delivered`, `message.failed`, `platform.sending.paused`, `platform.sending.resumed`. Copy its signing
+   secret (`whsec_...`).
+4. API key: create one for the broker with the minimum permissions: email platform read/write (domain, sending policy), users and
+   spaces write, messages read/write, attachments read/write, billing read. Add organization billing read only if you want the
+   broker to see the real credit; note the organization id (`pho_org_...`) if so.
+5. Look at the real credit balance and whether it expires (billing page) and write it down for the budget.
+6. Credentials go in a file on the PC **outside OneDrive** that only your Windows user can read, for example
+   `C:\Users\<you>\impex-secrets\photon-mail.env` (right-click, Properties, Security: remove everyone else). Lines are
+   `NAME=value` using the names below. Tell the deploy thread **only the path**; never paste a key or secret into chat or a message.
+   Public side: `IMPEX_MAIL_PHOTON_PROJECT_ID`, `IMPEX_MAIL_PHOTON_WEBHOOK_SECRET`. Broker: `IMPEX_BROKER_PHOTON_MAIL_KEY`,
+   `IMPEX_BROKER_PHOTON_PROJECT_ID`, optional `IMPEX_BROKER_PHOTON_ORG_ID`.
+7. Sending stays **off, budget 0** until you decide: later set `IMPEX_BROKER_PHOTON_MAIL_SEND=on` and
+   `IMPEX_BROKER_PHOTON_MAIL_BUDGET_CENTS` (for example 8000 of the $100, keeping $20 for unsolicited inbound).
+8. Brevo is unchanged: its sign-up settings keep working; no Brevo mail setting is needed.
 
 ## Verification checklist (nothing below has been done)
 
-1. Webhook health: send a test event from the dashboard; expect `200` and `x-impex-result: ignored` or `stored`.
-2. Inbound: a real mail from outside to the owner's own address arrives in the inbox once (not twice), on the web and as an iMessage notice.
-3. Unknown address: mail to a name that does not exist is not stored and shows in the broker status as counted.
-4. Outbound: `email_status` says sending is available; the owner asks for a draft to a personal address, answers "send";
-   the mail arrives with the account address as From; `email_status` later says delivered.
-5. Reply: answer that mail from the outside; it arrives in the same thread.
-6. Failure: send to a bad address; the owner is told once that it could not be delivered.
-7. Credit: the broker status (`GET /v1/mail/photon/status` on loopback, counts and cents only) matches the Photon dashboard to within the refresh.
-8. Hard stop: set the budget to the current spend; the next send is refused with nothing sent.
+Done by the deploy thread and the owner after deployment, in this order; stop at the first failure.
+
+1. Broker status (loopback `GET /v1/mail/photon/status`, counts and cents only): `domain` is `mail.impex.dpdns.org`, `sendEnabled` false,
+   `budgetCents` 0, `reason` says sending is off. Photon domain healthy.
+2. Webhook: use the dashboard's test event; the public service answers 200 and `x-impex-result` is `ignored` or `stored`; a wrong secret gets 401.
+3. Inbound on the subdomain (the only Photon inbound path): from an outside address send one mail to `name@mail.impex.dpdns.org` for
+   the owner's account; it appears once in the inbox. A name that does not exist is not stored and `inUnits` in the status rises by one.
+4. Cloudflare still works: mail to `name@impex.dpdns.org` arrives as before.
+5. Turn sending on with a small budget (for example 200 cents). Ask IMPEX for a draft to a personal address and answer "send";
+   `email_status` says accepted, the mail arrives From `name@mail.impex.dpdns.org`, and Reply-To is the root address.
+6. Reply from the outside: the answer arrives through Cloudflare in the same mailbox (it may be a new conversation, E-346).
+7. Delivery: `email_status` later says delivered; a send to an invalid address makes IMPEX tell the owner once that it failed.
+8. Credit: the status `localCents` matches Photon's usage within the refresh; set the budget to the current spend and check the
+   next send is refused with nothing sent; set it back.
 
 ## Limits
 
