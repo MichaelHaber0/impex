@@ -236,6 +236,7 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
     name: "telegram", signal: opts.signal, mapFile: path.join(app.config.dataDir, "telegram.json"),
     queueFile: path.join(app.config.dataDir, "telegram-queue.json"),
     taskInstructions: TELEGRAM_INSTRUCTIONS,
+    ...(app.pcControl ? { control: (text: string) => app.pcControl!.command(text) } : {}),
     sendOne: async (chat, text) => {
       const id = await sendText(chat, text);
       if (typeof id === "number") remember(chat, id, text);
