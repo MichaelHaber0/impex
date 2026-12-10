@@ -232,6 +232,20 @@ export const SEED_SKILLS: readonly SeedSkill[] = [
     ),
   },
   {
+    name: "ship-a-program",
+    description: "When Michael asks to build or ship a whole program, app, tool or game from a brief or requirements, deliver an exe or installer, or finish a big multi-session build.",
+    steps: steps(
+      "load_tools code and the PC tools. Learn the machine before choosing tools: language and package versions with shell, what is installed, and that the shell is PowerShell. The shell tool names the user's real Desktop, Documents and Downloads: use those paths, never a guess from the home folder.",
+      "Turn the request (and any brief file it points at) into docs/ACCEPTANCE.md under an Acceptance heading: one '- [ ]' line per requirement, in the brief's own words, nothing left out. The list is the definition of done: tick a line only after a tool result proves it.",
+      "update_plan in milestones: a skeleton that starts, one thin playable or usable slice, then each requirement, then polish, then packaging and delivery. Commit to git after each milestone.",
+      "One module per concern (loop, state, rendering or UI, input, audio, save, settings, logging), never one giant file; pin dependencies in a requirements file; keep a build script so the build repeats.",
+      "Write tests that call the real code (update, render, save and load round trips, edge input). A mock driver that skips the code under test proves nothing. run_checks after each module.",
+      "If it has a window, run it for real: process_start, then screenshot every screen and look at it, and use the keyboard and mouse tools to use it the way a user would (menus, the main action, pause, settings, quit). Fix what you see.",
+      "Package it, run the packaged result from a clean folder (not the project folder), check it starts, shows the right screen, and exits cleanly. Put it where the user asked, in their real folder.",
+      "Report each acceptance line with how you verified it, and name what you could not verify. Say done only when every line is ticked on evidence.",
+    ),
+  },
+  {
     name: "change-my-own-code",
     description: "When Michael asks IMPEX to change, edit, fix, improve, extend or update itself, its own code, its window, website or interface, its tools, its prompt, or to add an ability or feature to IMPEX.",
     steps: steps(

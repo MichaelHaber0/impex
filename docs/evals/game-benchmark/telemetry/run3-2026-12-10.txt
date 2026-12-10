@@ -1,0 +1,7 @@
+tasks 9 {"done":8,"incomplete":1}; model calls 115; tool calls 85 (3 failed); chars sent 12.71M; tokens in/out 986177/42086; wall 19 min
+models: {"gemini/gemini-3.5-flash-lite":9,"kilo/reflection/beam-contributor":8,"kilo/stealth/glyph-cluster":3,"gemini/gemini-flash-lite-latest":3,"kilo/meta/muse-ember-1.1:free":1}
+tools: run_command 73(3 failed), write_file 8, read_file 3, load_tools 1
+top errors:
+  1x run_command: Invalid input for run_command: command: Too big: expected string to have <=8000 characters. Accepted: command 
+  1x run_command: exit code 1 pygame 2.6.1 (SDL 2.28.4, Python 3.11.0) Hello from the pygame community. https://www.pygame.org/c
+  1x run_command: exit code 1 On branch master nothing to commit, working tree clean
