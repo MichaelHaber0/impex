@@ -90,3 +90,49 @@ test("if the full-reply file cannot be uploaded, the whole reply goes as text in
   assert.ok(sent.length > 3);
   assert.ok(sent.every((c) => c.type === "text" && !/attached file/.test(c.text)));
 });
+
+test("E-356: a reply Photon took (202) that never reaches the phone is reported to the owner once, not resent", async () => {
+  let now = 1_000_000;
+  const outbox = createPhotonOutbox(path.join(fs.mkdtempSync(path.join(os.tmpdir(), "photon-undelivered-")), "p.sqlite"), () => now);
+  const sent: string[] = [];
+  let looked: string = "dispatched";
+  const delivery = createPhotonDelivery({
+    outbox, submit: async (_c, _content, key) => { sent.push(key); return { status: "dispatched", id: "pho_msg_1" }; },
+    uploadText: async () => "a", lookup: async () => ({ status: looked }), warn: () => {},
+  });
+  await delivery.sendText("chat", "Here is your answer");
+  const notices: string[] = [];
+  const notify = async (t: string) => { notices.push(t); };
+  now += 9 * 60_000;
+  assert.equal(await delivery.noticeUndelivered(notify), 0, "still inside the confirm window");
+  now += 2 * 60_000; // 11 minutes, Photon still says dispatched
+  assert.equal(await delivery.noticeUndelivered(notify), 1);
+  assert.match(notices[0]!, /^iMessage delivery problem: one reply \("Here is your answer"\)/);
+  assert.equal(await delivery.noticeUndelivered(notify), 0, "told once");
+  assert.equal(await delivery.retryPending(), 0);
+  assert.equal(sent.length, 1, "never resent");
+});
+
+test("E-356: a part Photon later reports failed is reported once; one it delivered meanwhile is not", async () => {
+  let now = 1_000_000;
+  const outbox = createPhotonOutbox(path.join(fs.mkdtempSync(path.join(os.tmpdir(), "photon-undelivered-")), "p.sqlite"), () => now);
+  let status = "failed";
+  const delivery = createPhotonDelivery({
+    outbox, submit: async () => ({ status: "dispatched", id: "pho_msg_1" }), uploadText: async () => "a", lookup: async () => ({ status }), warn: () => {},
+  });
+  await delivery.sendText("chat", "one");
+  now += 11 * 60_000;
+  const notices: string[] = [];
+  assert.equal(await delivery.noticeUndelivered(async (t) => { notices.push(t); }), 1);
+  assert.equal(notices.length, 1);
+  await delivery.sendText("chat", "two");
+  status = "delivered";
+  now += 11 * 60_000;
+  assert.equal(await delivery.noticeUndelivered(async (t) => { notices.push(t); }), 0);
+  assert.equal(notices.length, 1);
+  // A notice that itself gets stuck does not make another notice.
+  await delivery.sendText("chat", notices[0]!);
+  status = "dispatched";
+  now += 11 * 60_000;
+  assert.equal(await delivery.noticeUndelivered(async (t) => { notices.push(t); }), 0);
+});

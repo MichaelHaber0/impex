@@ -348,7 +348,10 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
     if (++ticks % 15 === 0 && !retrying) {
       retrying = true;
       void (async () => {
-        try { await delivery.retryPending(60_000); await delivery.confirmRecent(); }
+        try {
+          await delivery.retryPending(60_000); await delivery.confirmRecent();
+          await delivery.noticeUndelivered(async (text) => { await app.notifier.notify(text, { title: "iMessage delivery" }); });
+        }
         catch { app.logger.warn("photon_retry_unavailable"); }
         finally { retrying = false; }
       })();

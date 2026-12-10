@@ -211,3 +211,24 @@ test("a delivered result is told only to accounts that asked for every notice", 
   assert.equal(t.delivered.some((x) => /was delivered/.test(x)), false);
   assert.equal(mary.box.deliveryOf(mary.box.sends(1)[0]!.message)?.state, "delivered");
 });
+
+test("E-346: an answer that comes back with a Message-ID we never stored joins the conversation of the mail we sent to that person", async () => {
+  let now = 9_000_000;
+  const t = agent({ now: () => now });
+  const mary = t.make("mary@example.test");
+  await t.say(mary, "email bob@example.com asking about lunch", [{ calls: [call("email_compose", { to: ["bob@example.com"], subject: "Lunch on Friday?", body: "Are you free?" })] }, { text: "drafted" }]);
+  now += 1000;
+  await t.say(mary, "send", [{ calls: [call("email_send", {})] }, { text: "sent" }]);
+  const sentThread = t.mail.box(mary.id).list({ folder: "sent" })[0]!.thread;
+  const answer = (from: string, subject: string, id: string) => {
+    const raw = Buffer.from(`From: ${from}\r\nTo: x@${DOMAIN}\r\nSubject: ${subject}\r\nMessage-ID: <${id}@mail.example.com>\r\n\r\nSure`);
+    now += 1000;
+    return t.mail.store.deliver(mary.id, { envelopeFrom: from, envelopeTo: `x@${DOMAIN}`, raw, parsed: parseMime(raw), now }) as { id: string };
+  };
+  const ok = answer("bob@example.com", "Re: Lunch on Friday?", "a1");
+  assert.equal(t.mail.box(mary.id).get(ok.id)!.thread, sentThread, "Bob's answer joins the sent mail's conversation");
+  // Not joined: someone we never wrote to, a subject that is not an answer, a different subject.
+  assert.notEqual(t.mail.box(mary.id).get(answer("eve@example.com", "Re: Lunch on Friday?", "a2").id)!.thread, sentThread);
+  assert.notEqual(t.mail.box(mary.id).get(answer("bob@example.com", "Lunch on Friday?", "a3").id)!.thread, sentThread);
+  assert.notEqual(t.mail.box(mary.id).get(answer("bob@example.com", "Re: Something else", "a4").id)!.thread, sentThread);
+});
