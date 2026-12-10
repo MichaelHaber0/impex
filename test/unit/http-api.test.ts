@@ -459,7 +459,7 @@ test("a job handed over from the computer (cloud_do) runs as unattended, never a
 
 test("a goal handed over from the PC is added on this machine once, within its session limit (ADR-0100)", async (t) => {
   const { post, app } = await server({}, t);
-  const add = (o: Record<string, unknown> = {}) => post("/v1/manage", { kind: "goal", action: "add", title: "Price watch", prompt: "Track the price of the blue kettle every day and report", sessions: 99, ...o });
+  const add = (o: Record<string, unknown> = {}) => post("/v1/manage", { kind: "goal", action: "add", title: "Price watch", prompt: "Track the price of the blue kettle every day and report", sessions: 500, ...o });
   const first = await add();
   assert.equal(first.status, 200);
   assert.match(first.data.text, /^Started goal \[g_[0-9a-f]{8}\]/);

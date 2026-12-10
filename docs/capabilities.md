@@ -189,10 +189,15 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - Scheduled tasks; watches and `every_minutes` schedules that run with the chat window alone; a one-off scheduled task
   survives a temporary model failure (up to 5 tries, E-26 to E-34).
 - Background goals (`src/goals/`). Durable goals (ADR-0104, `docs/decisions/0104-durable-goals.md`): a goal's work session is
-  marked `running` in goals.json; one cut off by a crash, shutdown, watchdog (90 min) or failure is carried on as a
+  marked `running` in goals.json; one cut off by a crash, shutdown, watchdog or failure is carried on as a
   continuation of the same task (`HandleOptions.resume`), so the replay guard sees what it did; three deaths in a row stop the
-  goal; waits grow (5 to 60 min) and passing outages get 8 tries; done needs a successful step and no unknown outcome; a tool
+  goal; waits grow (5 to 60 min); done needs a successful step and no unknown outcome; a tool
   call ends when its task is stopped even if it ignores its signal; goals.json is flushed and keeps `goals.json.bak`.
+- Goals that last a day or more (ADR-0182, `docs/decisions/0182-goals-that-last-a-day.md`; mocked tests only, not deployed):
+  100 sessions (`IMPEX_GOAL_ROUNDS`, up to 500), a wall-clock allowance (`IMPEX_GOAL_HOURS` default 72, or `max_hours` on
+  `start_goal`; past it the goal pauses and `resume_goal` renews it), a 2-hour watchdog (`IMPEX_GOAL_SESSION_MIN`) that does
+  not count a session which did real work, and passing outages waited out for 24 hours of wall clock (progress restarts it).
+  $0 stays: the paid-model allowance per goal is unchanged.
 - `start_goal` `where: cloud` puts a goal on the server over the cloud link (`src/cli/cloud.ts goal`, `/v1/manage` goal add,
   `addGoal`) so it runs with the PC off (ADR-0100).
 - Restart journals (`<channel>-queue.json`, `data/tasks-open.jsonl`, task status `interrupted`, ADR-0086).

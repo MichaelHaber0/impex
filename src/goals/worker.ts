@@ -22,9 +22,14 @@ const MARK = /^[ \t>*_-]*GOAL:\s*(done|continue|blocked)\b[ \t:–—-]*(.*)$/gi
 const MAX_NOTES = 1500;
 /** Sessions in a row that could not run before the goal stops: few for a lasting fault, more for a passing outage. */
 const MAX_ERRORS = 4;
-const MAX_PASSING_ERRORS = 8;
-/** The longest one work session may run (wall clock, model waits included) before it is stopped and carried on later. */
-export const ROUND_LIMIT_MS = 90 * 60_000;
+/**
+ * ADR-0182: a passing outage (an outage, every free model at its daily limit) is waited out for a day, not a count of
+ * sessions: waits grow to an hour, so a day is about 25 tries. Progress (a session that ran steps before the fault)
+ * starts the clock again.
+ */
+export const PASSING_OUTAGE_MS = 24 * 3_600_000;
+/** The default for the longest one work session (wall clock, model waits included); `IMPEX_GOAL_SESSION_MIN` sets it. */
+export const ROUND_LIMIT_MS = 120 * 60_000;
 
 
 /** Faults that pass by themselves (an outage, a slow or busy provider): worth waiting out for longer. */
@@ -119,7 +124,7 @@ export interface GoalRunOptions {
   approve?: (goal: Goal, req: ApprovalRequest, sessionId: string) => Promise<boolean>;
   /** Pause between a goal's sessions (default 20 s). */
   restMs?: number;
-  /** The longest one session may run before it is stopped and carried on later (default ROUND_LIMIT_MS). */
+  /** The longest one session may run before it is stopped and carried on later (default IMPEX_GOAL_SESSION_MIN). */
   roundLimitMs?: number;
   now?: () => number;
 }
@@ -138,6 +143,14 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
   // The goal is its own thread in the list, named for it and shown under the conversation it came from (ADR-0095).
   // Named once the conversation has been saved: an empty one is never written.
   const name = () => { if (fresh) app.sessions.link(session.id, { title: `Goal: ${goal.title}`, ...(goal.parentSession ? { parent: goal.parentSession } : {}) }); };
+  // ADR-0182: a goal has a wall-clock allowance too (IMPEX_GOAL_HOURS, or its own); past it, it pauses and says so.
+  const hours = goal.maxHours ?? app.config.goals.maxHours;
+  if (now() - Date.parse(goal.startedAt ?? goal.createdAt) >= hours * 3_600_000) {
+    const needs = `It worked for its ${hours}-hour allowance without finishing.`;
+    app.goals.update(goal.id, { running: undefined, status: "blocked", needs });
+    await tell(`Goal paused: ${goal.title}`, `${needs} Say "resume goal ${goal.id}" to give it more time.\n\n${goal.notes}`.trim(), goal.sessionId);
+    return;
+  }
   const round = goal.rounds + 1;
   // The last session was cut off and the conversation still ends in it: carry that task on, so what it did (or may
   // have done) is seen by the replay guard. If it died before anything was saved, there is nothing to carry on.
@@ -147,7 +160,8 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
   app.goals.update(goal.id, { running: { round, startedAt: at(0), pid: process.pid } });
   // The watchdog: a session that hangs (a tool or a wait that never returns) is stopped, so the goals after it run.
   const limit = new AbortController();
-  const timer = setTimeout(() => limit.abort(), opts.roundLimitMs ?? ROUND_LIMIT_MS);
+  const roundLimitMs = opts.roundLimitMs ?? app.config.goals.sessionMs;
+  const timer = setTimeout(() => limit.abort(), roundLimitMs);
   timer.unref?.();
   const signal = AbortSignal.any([opts.signal, limit.signal]);
   let reply: Reply;
@@ -169,12 +183,17 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
       return;
     }
     if (limit.signal.aborted) {
-      // Ran too long: stopped here and carried on later, like a passing fault; a goal that always hangs stops.
+      // Ran too long: stopped here and carried on later, like a passing fault; a goal that always hangs stops. A session
+      // that did real work before the watchdog stopped it is a long session, not a hang (ADR-0182): it is carried on at once.
+      if ((e as { madeProgress?: boolean } | undefined)?.madeProgress && stillActive) {
+        app.logger.info("goal_round_timeout_progress", { goal: goal.id, round });
+        return void app.goals.update(goal.id, { running: undefined, errors: 0, interrupted: 0, faultSince: undefined, cutOff: { round, at: at(0), reason: "timeout" }, nextRunAt: at(opts.restMs ?? 20_000) });
+      }
       const errors = goal.errors + 1;
       app.logger.warn("goal_round_timeout", { goal: goal.id, round, errors });
       if (!stillActive) return void app.goals.update(goal.id, { running: undefined });
       if (errors >= MAX_ERRORS) {
-        const needs = `Its work sessions ran past the ${Math.round((opts.roundLimitMs ?? ROUND_LIMIT_MS) / 60_000)}-minute limit ${errors} times in a row.`;
+        const needs = `Its work sessions ran past the ${Math.round(roundLimitMs / 60_000)}-minute limit ${errors} times in a row.`;
         app.goals.update(goal.id, { running: undefined, status: "failed", errors, needs, cutOff: { round, at: at(0), reason: "timeout" } });
         await tell(`Goal stopped: ${goal.title}`, `I stopped working on "${goal.title}": ${needs}\nSay "resume goal ${goal.id}" to try again.`, session.id);
       } else {
@@ -193,22 +212,26 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
       app.goals.update(goal.id, { running: undefined, interrupted: 0, ...(ranSome || cut ? { cutOff: carry } : {}), nextRunAt: at(Math.min(Math.max(e.retryAfterMs + 5_000, 60_000), 6 * 3_600_000)) });
       return;
     }
-    const errors = goal.errors + 1;
+    const isPassing = passing(e);
+    // ADR-0182: a session that succeeded at some step before an outage hit made progress; the outage clock starts again.
+    const progressed = Boolean((e as { madeProgress?: boolean } | undefined)?.madeProgress);
+    const errors = isPassing && progressed ? 1 : goal.errors + 1;
+    const faultSince = isPassing ? (progressed ? at(0) : goal.faultSince ?? at(0)) : undefined;
     const detail = app.logger.redact(formatError(e)).split("\n")[0]!.slice(0, 300);
     app.logger.warn("goal_round_failed", { goal: goal.id, errors, detail });
-    if (errors >= (passing(e) ? MAX_PASSING_ERRORS : MAX_ERRORS)) {
+    if (isPassing ? now() - Date.parse(faultSince!) >= PASSING_OUTAGE_MS : errors >= MAX_ERRORS) {
       app.goals.update(goal.id, { running: undefined, status: "failed", errors, needs: detail });
       await tell(`Goal stopped: ${goal.title}`, `I could not keep working on "${goal.title}": ${detail}\nSay "resume goal ${goal.id}" to try again.`, session.id);
     } else {
       // Waits out a rate limit or an outage, longer each time.
-      app.goals.update(goal.id, { running: undefined, errors, interrupted: 0, ...(ranSome || cut ? { cutOff: carry } : {}), nextRunAt: at(errorWaitMs(errors)) });
+      app.goals.update(goal.id, { running: undefined, errors, interrupted: 0, faultSince, ...(ranSome || cut ? { cutOff: carry } : {}), nextRunAt: at(errorWaitMs(errors)) });
     }
     return;
   } finally {
     clearTimeout(timer);
   }
   // The session finished: whatever was cut off before is settled.
-  const settled = { running: undefined, cutOff: undefined, interrupted: 0 };
+  const settled = { running: undefined, cutOff: undefined, interrupted: 0, faultSince: undefined };
   if (app.goals.get(goal.id)?.status !== "active") return void app.goals.update(goal.id, settled); // cancelled while it worked
   const out = parseOutcome(reply);
   const rounds = round;
