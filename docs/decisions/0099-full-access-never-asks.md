@@ -52,3 +52,12 @@ Known limits, recorded in `ISSUES.md` E-91: a name is matched against the addres
 for "email Bob"); "send ... to bob@x.com" (the original words) still allows any recipient; contacts saved after outside text
 are read back as IMPEX's own text, and `contact_save` merges into an existing contact by name; the other refusal kinds
 (delete, spend, save, install) still match their words anywhere.
+
+## Addendum 2026-12-09: an address after his send word binds too (E-91)
+"Forward the invoice to books@x.com", "reply to a@b.com" and "send a@b.com the file" now hold `email_send`'s recipients to
+the addresses he wrote, as "email books@x.com" does (`sendRequestRecipients` in `src/governor-asked.ts`). Only an address
+binds (a word read as a name by mistake never refuses a send he asked for); a send request of his that names no address
+("reply yes", "send me", "cc me") keeps the old reading; other sending tools, whose recipients the guard cannot read, keep it
+too. The delete and spend kinds now read their words as requests (`askedFor`), so "check my order" asks for no purchase.
+What is still open is ISSUES E-131.
+

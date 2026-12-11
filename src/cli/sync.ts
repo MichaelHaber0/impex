@@ -8,6 +8,7 @@ import { renameRetry } from "../shared/fs-retry.ts";
 import path from "node:path";
 import { memoryDeletionIds } from "../memory/store.ts";
 import type { SecretVault, VaultFile } from "../secrets/vault.ts";
+import { isEntryPoint } from "../shared/entry.ts";
 
 const FILES = [
   { name: "memory.json", list: "items", key: "id" },
@@ -105,7 +106,7 @@ export function syncTarget(env: NodeJS.ProcessEnv = process.env): SyncTarget | u
   return { host, keyFile, remoteDir: env.IMPEX_SYNC_DIR?.trim() || "/home/ubuntu/impex/data" };
 }
 
-if (import.meta.main) {
+if (isEntryPoint(import.meta.url)) {
   const { loadEnvFile } = await import("../config/env-file.ts");
   process.chdir(path.resolve(import.meta.dirname, "../.."));
   loadEnvFile(".env");

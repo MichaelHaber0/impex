@@ -10,7 +10,7 @@ import { ModelError } from "../models/errors.ts";
 import { holdPrivate, inTaskScope, taskHoldsPrivate } from "../models/private-data.ts";
 import type { Router } from "../models/router.ts";
 import type { ChatMessage, ImagePart, ModelResponse, ProviderId, StopReason, TokenCounts, ToolCall, ToolSpec } from "../models/types.ts";
-import type { Logger } from "../shared/logger.ts";
+import { redactValue, type Logger } from "../shared/logger.ts";
 import { isPlainObject, type Risk, type Tool, type ToolGroup, type ToolRegistry, type ToolResult } from "../tools/registry.ts";
 import { MAX_PLAN_STEPS, OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, planFromObjective, planLevel, uncoveredRequirements, type Plan } from "./plan.ts";
 import { decideCompletion, type IncompleteReason } from "./completion.ts";
@@ -537,7 +537,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   // Written down as it goes, so a restart in the middle leaves a trace of the task and of what it already did (B-10).
   const openTask = beginOpenTask(opts.tasksFile, { id: record.id, sessionId: opts.sessionId, objective: opts.logger.redact(objective), startedAt: record.startedAt, ...(opts.unattended ? { unattended: opts.unattended } : {}) });
   // The plan goes into the journal redacted, as tasks.jsonl gets it (titles and notes may quote what was read).
-  const journalPlan = (p: Plan) => { try { openTask.plan(JSON.parse(opts.logger.redact(JSON.stringify(p))) as Plan); } catch { /* the journal is a safety net */ } };
+  const journalPlan = (p: Plan) => { try { openTask.plan(redactValue(p, (t) => opts.logger.redact(t))); } catch { /* the journal is a safety net */ } };
   const addStep = (step: StepRecord) => {
     record.steps.push(step);
     openTask.step(step);
@@ -554,7 +554,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     if (error) record.error = error;
     try {
       fs.mkdirSync(path.dirname(opts.tasksFile), { recursive: true });
-      fs.appendFileSync(opts.tasksFile, opts.logger.redact(JSON.stringify(record)) + "\n", "utf8");
+      fs.appendFileSync(opts.tasksFile, JSON.stringify(redactValue(record, (t) => opts.logger.redact(t))) + "\n", "utf8");
     } catch (e) {
       opts.logger.error("task_record_failed", { detail: e instanceof Error ? e.message : String(e) });
     }
