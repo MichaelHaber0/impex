@@ -716,7 +716,7 @@ export function createRouter(opts: RouterOptions): Router {
       candidates = candidates.filter((c) => keepsDataPrivate(c.provider, c.id));
     }
     // The way out, in plain words: a free key that keeps the data private and is not added yet, or else only waiting.
-    const keyless = (["groq", "cerebras"] as const).filter((p) => !opts.registry.has(p)).map(providerName);
+    const keyless = (["groq", "cloudflare"] as const).filter((p) => !opts.registry.has(p)).map(providerName);
     const privateNote = privateOnly
       ? `${privateHeld.length ? ` Your business data was kept off ${listed(privateHeld)}: their free terms allow training on what they are sent or human review, or do not rule it out.` : " This request holds your business data, so only a model that keeps it private may take it."} ${PRIVATE_SAFE} keep it private. ${keyless.length ? `To keep it private and still get answers, add a free ${keyless.join(" or ")} key on the Models page, or switch private routing off there.` : "To get an answer now, switch private routing off on the Models page; otherwise try again later."}`
       : "";

@@ -1,0 +1,8 @@
+# Import inside the existing owner HTTPS site block.
+@photon_webhook {
+    method POST
+    path /photon/webhook
+}
+handle @photon_webhook {
+    reverse_proxy 127.0.0.1:7700
+}

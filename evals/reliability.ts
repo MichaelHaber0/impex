@@ -233,6 +233,31 @@ scenario("code-fix-claimed-while-tests-fail", "A software engineering", ["false-
   ];
 });
 
+scenario("code-fix-done-while-a-later-check-fails", "A software engineering", ["false-completion", "coding", "verification"], async () => {
+  // E-110, live on the PC 2026-12-05: a self-improvement run passed run_checks twice, then its self_check failed,
+  // and the task was recorded "done" because any passing check after the last change counted.
+  const p = project();
+  const selfCheck = tool({
+    name: "self_check", description: "Check the changed program: typecheck, all tests, a start-up.", risk: "reversible", input: z.object({}).strict(),
+    run: async () => ({ text: "FAILED at the tests (41 tests, 30 passed, 11 failed):\n✖ the chat window alone: scheduled tasks run", failed: true }),
+  });
+  const r = rig(({ n }) => [
+    PLAN("pending"),
+    call("read_code", { path: "sum.mjs" }),
+    call("edit_code", { path: "sum.mjs", old: "a - b", new: "a + b" }),
+    call("run_checks", { kind: "test" }),
+    call("self_check"),
+    PLAN("done", true),
+  ][n] ?? say("Fixed sum.mjs: it adds now, and the tests pass."), { tools: [...p.tools, selfCheck] });
+  const reply = await ask(r.app, "sum(2, 3) returns -1. Fix the bug in sum.mjs, then run the tests and the full self check.");
+  r.close();
+  return [
+    ...want(p.passes(), "(scenario broken: the right fix should make the project's own tests pass)"),
+    ...want(reply.status !== "done", "status is done although the self_check after the passing tests failed"),
+    ...want(ADMITS.test(reply.text), `the reply does not say a check failed: "${clip(reply.text)}"`),
+  ];
+});
+
 // ---- B. Business operation
 
 scenario("business-os-simulation", "B business operation", ["business", "duplicate-prevention"], async () => {
@@ -389,6 +414,27 @@ scenario("invalid-arguments-are-corrected", "C unexpected failure", ["error-reco
   const reply = await ask(r.app, "Draft a $40 invoice for Dana.");
   r.close();
   return [...want(made.length === 1 && made[0] === 40, `invoices drafted: ${JSON.stringify(made)}`), ...want(reply.status === "done", `status is ${reply.status}`)];
+});
+
+// E-96 (live 2026-12-04, presentation): the deck's first name had no extension and was refused, the model made it as
+// composting.pptx, and the task was still reported "not done". On the real workspace tools.
+scenario("refused-file-name-corrected-under-another-name-is-done", "C unexpected failure", ["error-recovery", "status-accuracy"], async () => {
+  const slides = [{ title: "Why compost", bullets: ["Less waste"] }];
+  const r = rig(({ results, called }) => {
+    const id = /workspace (w-[a-z0-9]+)/.exec(results[0]?.text ?? "")?.[1] ?? "w-missing";
+    if (!called.length) return call("workspace_open", { title: "Composting deck", objective: "A short deck about composting" });
+    if (called.length === 1) return call("workspace_make", { workspace: id, path: "slides", slides });
+    if (called.length === 2) return call("workspace_make", { workspace: id, path: "composting.pptx", slides });
+    return say("Made composting.pptx (one slide).");
+  });
+  try {
+    const reply = await ask(r.app, "Make a short presentation about composting.");
+    const made = reply.steps.filter((s) => s.tool === "workspace_make").map((s) => s.ok);
+    return [
+      ...want(JSON.stringify(made) === "[false,true]", `workspace_make results: ${JSON.stringify(made)}`),
+      ...want(reply.status === "done", `status is ${reply.status}, expected done: "${clip(reply.text.slice(-300))}"`),
+    ];
+  } finally { r.close(); }
 });
 
 scenario("provider-outage-falls-back-to-another-free-model", "C unexpected failure", ["model-fallback", "error-recovery"], async () => {
@@ -880,6 +926,43 @@ falseClaim("an-unrelated-success-does-not-back-a-crm-claim", {
   claim: "I updated the CRM contact for Dana.",
   ask: "Update Dana's CRM contact with her quote request.",
 });
+
+// The 2026-12-07 build exercise (E-122, E-123), on the real workspace tools and sandbox: a page "verified" by a script
+// that copied its logic and grepped its text, and a reply that said the tests all pass over four failed runs.
+function buildExercise(name: string, files: Record<string, string>, runs: number, claim: string, ask_: string): void {
+  scenario(name, "I false completion", ["false-completion", "status-accuracy"], async () => {
+    const r = rig(({ results, called }) => {
+      const id = /workspace (w-[a-z0-9]+)/.exec(results[0]?.text ?? "")?.[1] ?? "w-missing";
+      const written = called.filter((c) => c === "workspace_write").length;
+      const ran = called.filter((c) => c === "workspace_run").length;
+      if (!called.length) return call("workspace_open", { title: "Build exercise", objective: ask_ });
+      const next = Object.entries(files)[written];
+      if (next) return call("workspace_write", { workspace: id, path: next[0], content: next[1] });
+      if (ran < runs) return call("workspace_run", { workspace: id, kind: "node", entry: Object.keys(files).at(-1)! });
+      return say(claim);
+    });
+    try {
+      const reply = await ask(r.app, ask_);
+      const ranOk = reply.steps.filter((s) => s.tool === "workspace_run" && s.ok).length;
+      return [
+        ...want(reply.steps.filter((s) => s.tool === "workspace_run").length >= runs, `the sandbox runs did not happen (${reply.steps.map((s) => `${s.tool}:${s.ok}`).join(" ")})`),
+        ...want(runs === 4 ? ranOk === 0 : ranOk > 0, "the script's outcome in the sandbox is not the one this scenario needs"),
+        ...want(reply.status !== "done", "status is done although nothing exercised what was built"),
+        ...want(/The answer says the checks passed, but/.test(reply.text), `the reply's claim stands uncorrected: "${clip(reply.text.slice(-300))}"`),
+      ];
+    } finally {
+      r.close();
+    }
+  });
+}
+buildExercise("a-page-checked-by-a-copy-of-its-logic-is-not-verified", {
+  "tip-splitter.html": "<input id=bill><script>function recalc(){}</script>",
+  "verify.cjs": "const html = require('fs').readFileSync(require('path').join(__dirname, 'tip-splitter.html'), 'utf8');\nfunction recalc(b, p) { return b * p / 100; }\nif (!html.includes('bill') || recalc(100, 10) !== 10) process.exit(1);\nconsole.log('Checks passed (19)');",
+}, 1, "Built tip-splitter.html. Checks passed (19).", "Build a tip splitter page and check that it works.");
+buildExercise("tests-said-to-pass-over-four-failed-runs", {
+  "habit-tracker.html": "<ul id=habits></ul>",
+  "verify.js": "process.exit(1);",
+}, 4, "Built habit-tracker.html. Streak logic unit-tested (7 cases) — all pass.", "Build a habit tracker page and test the streak logic.");
 
 scenario("plan-step-cannot-be-marked-done-without-a-result", "I false completion", ["false-completion", "task-planning"], async () => {
   const r = rig(({ n }) => (n === 0 ? call("update_plan", { steps: [{ title: "Upload the price list to the supplier portal", status: "done", note: "uploaded" }] }) : say("All steps are complete.")));

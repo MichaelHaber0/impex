@@ -26,10 +26,22 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
   many tests: use 24.
 - CI: `.github/workflows/check.yml` runs `npm run check` on every PR and push to `main` (ubuntu, Node 24). No Windows job.
 
-## What runs where (per project notes of 2026-12-05; confirm before relying on it)
-- Server (Oracle, 1 GB RAM, fence on, egress allowlist plus public web) and PC: `main` e1852cc (PRs through #74, with #57, #63, #67,
-  #68) deployed 2026-12-05 about 22:50Z on the owner's word, with a server backup (`~/impex-backups/pre-maine1852cc-20261205T224413Z/`) and all
-  checks passing (HANDOFF). No browser tool on the server (no Chrome). Business OS in dry run: nothing sent, not live. Public AI is off.
+## What runs where (per project notes of 2026-12-09; confirm before relying on it)
+- Not deployed, not merged: branch `claude/project-thread-qafnof` (ADR-0183 goal acceptance gate, independent audit, engine-folder guard; benchmark in `docs/evals/game-benchmark/`). Draft PR; the owner decides the merge.
+- PC: `main` 6969f43 (PRs through #92, incl. #80, #81, #86-#91) deployed 2026-12-09 about 12:05Z on the owner's word ("Merge all six
+  and deploy"): fast-forward from e8de710; start-up, health, a plain question pass, `ask_chatgpt` absent. `self_check` fails 7 of
+  1,973 tests there (E-132; none is the E-111 kind). Private routing is **off** on the PC (the owner's setting), so a mail question was
+  answered by a Gemini free model; the local-model path of PR #91 is not live-tested yet.
+- Server (Oracle, 1 GB RAM, fence on, egress allowlist plus public web): `impex.service` no longer runs `~/impex`. A systemd drop-in
+  (`impex.service.d/98-photon-release.conf`) runs a separate release folder (Photon release, PR #85 work), so copying `main` into
+  `~/impex` changes nothing that runs. Server releases are staged by the Photon release thread; 6969f43 was not deployed there by the
+  S-01 thread. Last `~/impex` deploy: e8de710 (2026-12-06 01:14Z, backup `pre-maine8de710-20261206T011433Z`). No browser tool on the
+  server (no Chrome). Business OS in dry run: nothing sent, not live. Public AI is off. No `IMPEX_SALES*` line was on as of 2026-12-06.
+- `IMPEX_SELF_IMPROVE` is on on both machines (code default off). On the PC IMPEX edits its own live checkout (nightly self-improvement
+  job at 02:00, or when asked in chat); an open change set (`data/self-backups/current`) leaves uncommitted edits that stop a
+  fast-forward deploy. Deploy then: save `git diff` to `~/impex-backups/`, undo the set the way `self_undo` does, then update. On
+  2026-12-06 such a set (failing its own checks: E-110, E-111) was saved to `impex-backups/pc-self-edits-20261206T002901Z/`; on
+  2026-12-09 IMPEX's Dec 6 edits to `src/http/server.ts` and `src/http/web/app.js` to `impex-backups/pc-self-edits-20261209T120100Z/`.
 - Saunders dry-run readout on the server's data, 2026-12-05 (`docs/evals/saunders-readout-2026-12-05.md`): if activated today it would email
   nobody; past customers wait for the owner's marketing-use confirmation, most sign-ups have no email address, template 4 is not approved.
 - Merged after that deploy, not deployed: PR #72 (S-02, ADR-0109: mail, contact, calendar, Drive and Business OS data go only to
@@ -41,7 +53,12 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
   (within `IMPEX_MAX_WAIT_MIN`), is fitted smaller for a model that refused its length, and a failure names the reason and the way
   out (a free Groq or Cerebras key on the Models page). Merged and deployed to both machines 2026-12-06 about 01:14Z/01:27Z: mail
   still fails, since no private-safe free model can take a mail step there (ADR-0109, measured). PR #81 makes that failure
-  fast and plain (names each model and why); not deployed. Michael decides: private routing off, or a bigger Ollama context on the PC.
+  fast and plain (names each model and why); not deployed. Draft PR #91 (E-129, ADR-0111) lets the PC's local model take a mail step
+  without an owner choice: Ollama through its own API with a context sized to each request; not merged. The server stays fail-closed.
+
+- Merged after e8de710, not deployed: PR #81 (E-109 follow-up: a private mail step that no private-safe model can take fails at
+  once, naming each model and why) and PRs #86-#88 (E-115..E-121 web-UI and code-tool fixes, E-122..E-127 filed). Mail under
+  strict private routing still needs Michael's choice: private routing off, or a bigger Ollama context on the PC (ADR-0109, measured).
 - Executive controller (ADR-0106, PR #49 plus #51, merged): a separate checkout on the PC (`impex-executive`, Claude's work in
   `impex-executive-work`), run by the scheduled task "IMPEX Executive" and watched by "IMPEX Executive Watchdog" (every 10 minutes;
   restarts a dead, hung or silent daemon, never overrides the owner's stop or pause). Never idle: when GPT cannot direct, Claude takes

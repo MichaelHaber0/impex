@@ -138,6 +138,26 @@ test("write_code creates files and will not silently replace one", async () => {
   assert.equal(fs.readFileSync(file, "utf8"), "print(2)\n");
 });
 
+test("a task's file cannot create a new top-level folder in IMPEX's own folder", async () => {
+  // 2026-12-07 build exercise: write_code resolved a workspace task's path against the process folder and
+  // left w-5eopvafu7hcd/check-safety.cjs in the checkout.
+  const self = tmp("impex-self-");
+  write(self, "src/app.ts", "export const x = 1;\n");
+  const t = tools({ workspace: path.join(self, "workspace"), selfRoot: self });
+  const stray = path.join(self, "w-5eopvafu7hcd", "check-safety.cjs");
+  await assert.rejects(t.run("write_code", { path: stray, content: "// check\n" }), /new folder "w-5eopvafu7hcd".*workspace_write/);
+  assert.equal(fs.existsSync(path.join(self, "w-5eopvafu7hcd")), false);
+  // An existing folder still takes a new file, a new file at the top is unchanged, and another project on
+  // the PC (an absolute path outside IMPEX's folder) is still written.
+  await t.run("write_code", { path: path.join(self, "src", "new.ts"), content: "export const y = 2;\n" });
+  assert.equal(fs.readFileSync(path.join(self, "src", "new.ts"), "utf8"), "export const y = 2;\n");
+  await t.run("write_code", { path: path.join(self, "NOTE.md"), content: "hi\n" });
+  assert.equal(fs.readFileSync(path.join(self, "NOTE.md"), "utf8"), "hi\n");
+  const other = tmp("impex-project-");
+  await t.run("write_code", { path: path.join(other, "app.js"), content: "1;\n" });
+  assert.equal(fs.readFileSync(path.join(other, "app.js"), "utf8"), "1;\n");
+});
+
 test("a data folder moved outside IMPEX's folder (IMPEX_DATA_DIR, S-06) is still never written by the code tools", async () => {
   const workspace = tmp("impex-ws-");
   const self = tmp("impex-self-");
@@ -335,6 +355,12 @@ test("self tools: a change must pass typecheck, tests and a start-up before IMPE
   await assert.rejects(run("self_restart", { note: "a is 2 now" }), /Run self_check/);
   state.boot = { ok: true, detail: "the changed program started and answered" };
   assert.match(await run("self_check", { tests: "router" }), /PASSED so far.*Run self_check without a filter before self_restart/);
+  // A filter that matches no test file runs 0 tests and exits 0: not a pass (OpenCode review of PR 80).
+  const all = state.tests;
+  state.tests = ok("ℹ tests 0\nℹ suites 0\nℹ pass 0\nℹ fail 0\n");
+  await assert.rejects(run("self_check", { tests: "zzz" }), /^Error: No test ran: no test file matches "zzz" \(test\/unit\/\*zzz\*\.test\.ts\)\. The typecheck passed\./);
+  await assert.rejects(run("self_check"), /No test ran: no test file under test\/unit\/\*\*\/\*\.test\.ts\. The typecheck passed\.$/);
+  state.tests = all;
   await assert.rejects(run("self_restart", { note: "a is 2 now" }), /Run self_check/);
   assert.match(await run("self_check"), /^PASSED: typecheck, 548 tests, 548 passed, and the changed program started and answered\. You may now self_restart\.$/);
   // A file changed after the check: the check no longer covers what is on disk.
@@ -350,6 +376,33 @@ test("self tools: a change must pass typecheck, tests and a start-up before IMPE
   assert.equal(fs.readFileSync(file, "utf8"), "export const a = 1;\n");
   assert.match(await run("self_undo"), /Nothing to undo/);
   assert.equal(testSummary("ℹ tests 12\nℹ pass 12\nℹ fail 0"), "12 tests, 12 passed");
+});
+
+test("E-111: self_check and ui_check run the typecheck and tests without IMPEX's own settings and keys", async () => {
+  const root = tmp("impex-self-");
+  const journal = createJournal(root, path.join(tmp("impex-data-"), "self-backups"));
+  const seen: Array<Record<string, string>> = [];
+  const list = selfTools({
+    root, journal,
+    run: async (_file, args, o) => (seen.push(o.env), args.includes("--noEmit") ? ok() : ok("ℹ tests 3\nℹ pass 3\nℹ fail 0\n")),
+    boot: async () => ({ ok: true, detail: "it started" }),
+  });
+  const saved = { setting: process.env.IMPEX_SELFCHECK_PROBE, key: process.env.SELFCHECK_PROBE_API_KEY };
+  process.env.IMPEX_SELFCHECK_PROBE = "full";
+  process.env.SELFCHECK_PROBE_API_KEY = "not-a-real-key";
+  try {
+    for (const name of ["self_check", "ui_check"]) await (list.find((t) => t.name === name) as Tool<any>).run({}, ctx()); // eslint-disable-line @typescript-eslint/no-explicit-any
+  } finally {
+    if (saved.setting === undefined) delete process.env.IMPEX_SELFCHECK_PROBE; else process.env.IMPEX_SELFCHECK_PROBE = saved.setting;
+    if (saved.key === undefined) delete process.env.SELFCHECK_PROBE_API_KEY; else process.env.SELFCHECK_PROBE_API_KEY = saved.key;
+  }
+  assert.equal(seen.length, 3); // typecheck, tests, the app's page test
+  for (const env of seen) {
+    assert.ok(env && typeof env === "object", "every run gets its own environment");
+    assert.equal(env.IMPEX_SELFCHECK_PROBE, undefined, "IMPEX's settings stay out (the tests that start the app read them)");
+    assert.equal(env.SELFCHECK_PROBE_API_KEY, undefined, "keys stay out");
+    if (process.env.PATH !== undefined) assert.ok(Object.keys(env).some((k) => k.toUpperCase() === "PATH"), "the PATH stays (Path on Windows)");
+  }
 });
 
 test("restart: the marker, the clean environment, and a kept copy of the restart helper", () => {

@@ -557,7 +557,7 @@ function addAssistant(opts = {}) {
       if (reply.steps && reply.steps.length) bits.push(reply.steps.length + (reply.steps.length === 1 ? " step" : " steps"));
       if (typeof reply.costUsd === "number") bits.push(reply.costUsd ? "$" + reply.costUsd.toFixed(4) : "free");
       if (typeof reply.latencyMs === "number") bits.push((reply.latencyMs / 1000).toFixed(1) + "s");
-      bits.push(clockOf());
+      bits.push(clockOf(o.at)); // a reopened conversation shows when the answer was sent, not when it was opened
       meta.appendChild(el("span", "", bits.join(" · ")));
       meta.appendChild(el("span", "sep"));
       meta.appendChild(iconButton("Copy", "M8 8h11v11H8zM5 16V5h11", async () => {
@@ -711,6 +711,8 @@ async function sendMessage(text, opts = {}) {
         const data = await res.json().catch(() => ({}));
         throw Object.assign(new Error(data.error || "HTTP " + res.status), { status: res.status });
       }
+      // New chat is listable on the server the moment it's sent: put it in the sidebar at once
+      if (!session) loadChats();
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buf = "";
@@ -729,7 +731,7 @@ async function sendMessage(text, opts = {}) {
           buf = buf.slice(nl + 1);
           if (!line.trim()) continue;
           const ev = JSON.parse(line);
-          if (ev.type === "session") { S.session = ev.session; store.set("impex.session", S.session); }
+          if (ev.type === "session") { S.session = ev.session; store.set("impex.session", S.session); loadChats(); }
           else if (ev.type === "step") view.step(ev.step);
           else if (ev.type === "plan") view.plan(ev.plan);
           else if (ev.type === "wait") view.wait(ev.provider, ev.ms);
@@ -1164,7 +1166,7 @@ async function loadChats() {
 }
 
 async function openChat(id, title) {
-  if (S.busy) return;
+  if (S.busy) { toast("IMPEX is still answering. Stop it first, or wait for it to finish."); return; }
   show("chat");
   try {
     const data = await api("/v1/sessions/" + encodeURIComponent(id));
@@ -1175,7 +1177,7 @@ async function openChat(id, title) {
     showHello(data.messages.length === 0);
     for (const m of data.messages) {
       if (m.role === "user") addUser(m.text, undefined, m.at || null);
-      else await addAssistant({ working: false }).finish({ text: m.text }, { instant: true });
+      else await addAssistant({ working: false }).finish({ text: m.text }, { instant: true, at: m.at || null });
     }
     $("title").textContent = title || "";
     toBottom(true);
@@ -1186,7 +1188,7 @@ async function openChat(id, title) {
 }
 
 function newChat() {
-  if (S.busy) return;
+  if (S.busy) { toast("IMPEX is still answering. Stop it first, or wait for it to finish."); return; }
   S.session = null;
   store.set("impex.session", null);
   msgs.textContent = "";
@@ -1611,7 +1613,13 @@ async function renderView(view) {
       tile.append(head, el("div", "desc", desc + (on ? " Next: " + when(on.next) + "." : "")));
       const b = el("button", "btn sm" + (on ? "" : " go"), on ? "Turn off" : "Turn on");
       b.type = "button";
-      b.onclick = () => (on ? manage({ kind: "schedule", action: "cancel", id: on.id }, name + " is off") : manage({ kind: "schedule", action: "add", preset: id }, name + " is on"));
+      b.onclick = async () => {
+        if (b.disabled) return; // one click, one request: a double click used to add the preset twice
+        b.disabled = true;
+        try {
+          await (on ? manage({ kind: "schedule", action: "cancel", id: on.id }, name + " is off") : manage({ kind: "schedule", action: "add", preset: id }, name + " is on"));
+        } finally { b.disabled = false; }
+      };
       tile.appendChild(b);
       grid.appendChild(tile);
     }
@@ -1627,6 +1635,73 @@ async function renderView(view) {
 
   if (view === "connections") {
     const page = pageHead(root, "Connectors", "Connect a Google account, a hosted MCP connector, or an HTTPS API. You can also ask IMPEX to connect from chat.");
+    const photon = el("details", "tile");
+    photon.appendChild(el("summary", "", "Photon Beta iMessage"));
+    const photonStatus = el("p", "", "Checking pairing status…");
+    const photonForm = el("form", "list");
+    const photonFields = [
+      ["projectId", "PHOTON_PROJECT_ID", "text"],
+      ["apiKey", "PHOTON_PROJECT_API_KEY", "password"],
+      ["webhookSecret", "PHOTON_WEBHOOK_SECRET", "password"],
+      ["ownerPhone", "Your phone in international format", "tel"],
+    ];
+    for (const [name, label, type] of photonFields) {
+      const field = el("input", "input");
+      field.name = name;
+      field.type = type;
+      field.autocomplete = "off";
+      field.required = true;
+      const row = el("label", "", label);
+      row.appendChild(field);
+      photonForm.appendChild(row);
+    }
+    const verifyPhoton = el("button", "btn sm go", "Verify assignment");
+    const disconnectPhoton = el("button", "btn sm", "Disconnect");
+    disconnectPhoton.type = "button";
+    disconnectPhoton.hidden = true;
+    photonForm.append(verifyPhoton, disconnectPhoton);
+    const result = el("div", "");
+    const showPhotonState = async () => {
+      try {
+        const { state, projectId } = await api("/v1/photon");
+        photonStatus.textContent = ({
+          "vault-locked": "Unlock the IMPEX vault to set up iMessage.",
+          disconnected: "Create a shared iMessage assignment in Photon. Subscribe to message.received at /photon/webhook on your IMPEX HTTPS host.",
+          "awaiting-message": "Waiting for the pairing message. Send it in Apple Messages, then refresh this panel.",
+          expired: "The pairing request expired. Verify the assignment again.",
+          paired: "Your phone is paired. Send IMPEX a message to start. Photon usage may be billed by your provider.",
+        })[state] || "Photon pairing status is unavailable.";
+        if (projectId) photonForm.elements.projectId.value = projectId;
+        disconnectPhoton.hidden = !projectId;
+      } catch (error) { photonStatus.textContent = error.message; }
+    };
+    photon.addEventListener("toggle", () => { if (photon.open) void showPhotonState(); });
+    photonForm.onsubmit = async (event) => {
+      event.preventDefault();
+      verifyPhoton.disabled = true;
+      result.replaceChildren();
+      const fields = Object.fromEntries(new FormData(photonForm));
+      photonForm.elements.apiKey.value = "";
+      photonForm.elements.webhookSecret.value = "";
+      try {
+        const pairing = await api("/v1/photon", fields);
+        const link = el("a", "btn sm go", "Connect iMessage");
+        link.href = pairing.url;
+        result.append(link, el("p", "", "Send as a blue iMessage. If Apple Messages shows SMS, stop."));
+        result.append(el("p", "", "To " + pairing.number + ": " + pairing.message));
+        await showPhotonState();
+      } catch (error) { photonStatus.textContent = error.message; }
+      finally { verifyPhoton.disabled = false; }
+    };
+    disconnectPhoton.onclick = async () => {
+      try {
+        await api("/v1/photon", undefined, { method: "DELETE" });
+        result.replaceChildren();
+        await showPhotonState();
+      } catch (error) { photonStatus.textContent = error.message; }
+    };
+    photon.append(photonStatus, photonForm, result);
+    page.appendChild(photon);
     const beginSetup = async (body) => {
       const r = await manage({ kind: "connection", action: "setup", ...body });
       if (r?.connection?.signInUrl) {
@@ -1685,7 +1760,16 @@ async function renderView(view) {
     };
     f.append(nameIn, urlIn, add);
     page.appendChild(f);
-    if (o.connections.some((c) => c.status === "sign_in")) setTimeout(() => { if (S.view === "connections") renderView("connections"); }, 4000);
+    // Re-render for a pending sign-in, but never while the owner is filling in a form (it wiped the Photon fields).
+    const refreshConnectorStatus = () => {
+      if (S.view !== "connections" || !page.isConnected) return;
+      if (photon.open || page.contains(document.activeElement) || nameIn.value || urlIn.value) {
+        setTimeout(refreshConnectorStatus, 4000);
+        return;
+      }
+      void renderView("connections");
+    };
+    if (o.connections.some((c) => c.status === "sign_in")) setTimeout(refreshConnectorStatus, 4000);
   }
 
   if (view === "knowledge") {
@@ -1701,7 +1785,15 @@ async function renderView(view) {
     const list = el("div", "list");
     list.style.marginTop = "16px";
     const del = (kind, id) => [["Delete", "no", (node) => leave(node, () => manage({ kind, action: "delete", id }))]];
-    if (S.tab === "memory") for (const m of o.memory) list.appendChild(item(m.text, "", m.kind + " · " + when(m.updatedAt), null, del("memory", m.id)));
+    // ADR-0135: each note says what kind it is, who wrote it and how sure IMPEX is; Edit corrects it, Confirm makes a guess certain.
+    if (S.tab === "memory") for (const m of o.memory) {
+      const from = { owner: "from you", learned: "learned from your corrections", model: "saved by IMPEX" }[m.source] || "";
+      const sure = m.confidence && m.confidence !== "confirmed" ? m.confidence : "";
+      const badge = sure ? [sure, "warn"] : null;
+      const acts = [["Edit", "", () => { const t = prompt("Correct this memory:", m.text); if (t && t.trim() && t.trim() !== m.text) manage({ kind: "memory", action: "update", id: m.id, prompt: t.trim() }, "Corrected."); }]];
+      if (sure) acts.push(["Confirm", "", () => manage({ kind: "memory", action: "confirm", id: m.id }, "Confirmed.")]);
+      list.appendChild(item(m.text, "", [m.dim ? "how to answer you" : m.kind, from, when(m.updatedAt)].filter(Boolean).join(" · "), badge, acts.concat(del("memory", m.id))));
+    }
     if (S.tab === "skills") {
       for (const s of o.skills) {
         const it = item(s.name, s.description, "used " + s.uses + " times" + (s.wins || s.fails ? " · " + s.wins + " worked, " + s.fails + " did not" : ""), null, del("skill", s.name));
@@ -2470,7 +2562,7 @@ if (!token) {
       showHello(data.messages.length === 0);
       for (const m of data.messages.slice(-40)) {
         if (m.role === "user") addUser(m.text, undefined, m.at || null);
-        else await addAssistant({ working: false }).finish({ text: m.text }, { instant: true });
+        else await addAssistant({ working: false }).finish({ text: m.text }, { instant: true, at: m.at || null });
       }
       toBottom(true);
     }).catch(() => { S.session = null; store.set("impex.session", null); });
@@ -3130,7 +3222,10 @@ new MutationObserver(() => {
         const r = await api("/v1/schedules", body);
         toast(r.text.replace(/^Scheduled \[[^\]]+\] /, "Scheduled ").replace(/ \(Kept on the IMPEX server[^)]*\)/, "").slice(0, 160), 4500);
         what.value = "";
-        await reload();
+        const jobs = await reload();
+        // The list is built from the server; the job can take a moment to appear there. Check once more instead of
+        // leaving the form empty and the list unchanged, which reads as "the click did nothing".
+        if (Array.isArray(jobs) && !jobs.some((j) => j.text === text)) setTimeout(() => { if (S.view === "scheduled") reload(); }, 2500);
       } catch (err) {
         toast(err.message, 6000);
       } finally {
@@ -3219,10 +3314,12 @@ new MutationObserver(() => {
         const sentReminders = r.sentReminders ?? [];
         sentList.replaceChildren(...sentReminders.map((reminder) => sentReminderRow(reminder, reload)));
         sent.hidden = sentReminders.length === 0;
+        return r.jobs;
       } catch (err) {
         if (request !== refresh) return;
         lead.textContent = "Could not load the schedule: " + err.message;
         lead.classList.add("warn");
+        return [];
       }
     };
     addForm(page, reload);

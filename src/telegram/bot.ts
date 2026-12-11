@@ -236,6 +236,7 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
     name: "telegram", signal: opts.signal, mapFile: path.join(app.config.dataDir, "telegram.json"),
     queueFile: path.join(app.config.dataDir, "telegram-queue.json"),
     taskInstructions: TELEGRAM_INSTRUCTIONS,
+    ...(app.pcControl ? { control: (text: string) => app.pcControl!.command(text) } : {}),
     sendOne: async (chat, text) => {
       const id = await sendText(chat, text);
       if (typeof id === "number") remember(chat, id, text);
@@ -302,7 +303,7 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
   const HELP = [
     "IMPEX uses the same agent and tools here as in the desktop app. Ask naturally; tool groups load on demand to keep model calls smaller.",
     "Send text, voice notes, photos or files. Actions that change things keep IMPEX's normal approval rules.",
-    "/new · /chats · /switch N · /stop · /restart",
+    "/new · /chats · /switch N · /stop · /reset",
     "/status · /tools · /models · /goals · /connections · /automations · /today · /list",
     "/screen (see IMPEX's browser) · /browse <site or search>",
     "/settings · /autonomy ask|auto|full confirm",
@@ -626,7 +627,7 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
         // The primary keeps its place. Conflicts that go on mean the other copy is not stepping back: tell Michael once.
         if (role === "primary" && conflicts >= 3 && !conflictTold) {
           conflictTold = true;
-          void app.notifier.notify(`Two IMPEX copies are polling Telegram with the same bot (pid ${process.pid} is one), so your messages are split between them. Stop the extra copy; restart IMPEX only with /restart or self_restart.`, { title: "IMPEX", kind: "alert" }).catch(() => {});
+          void app.notifier.notify(`Two IMPEX copies are polling Telegram with the same bot (pid ${process.pid} is one), so your messages are split between them. Stop the extra copy; restart IMPEX only with /reset or self_restart.`, { title: "IMPEX", kind: "alert" }).catch(() => {});
         }
         await pause(opts.conflictRetryMs ?? (role === "primary" && conflicts < 3 ? 3_000 : 60_000), opts.signal);
         continue;

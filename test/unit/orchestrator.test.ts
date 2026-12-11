@@ -43,7 +43,7 @@ test("no notices on a clean reply", async () => {
   const { app } = testApp({ gemini: [{ reply: "ok" }] });
   const r = await app.orchestrator.handle(app.orchestrator.createSession(), "hi");
   assert.deepEqual(r.notices, []);
-  assert.equal(r.model, "gemini-2.5-flash");
+  assert.equal(r.model, "gemini-flash-latest");
   assert.equal(r.costUsd, 0);
 });
 
@@ -70,7 +70,7 @@ test("onlyProvider is passed through", async () => {
 
 test("createApp registers real adapters only for providers with keys", () => {
   const app = createApp(testConfig({ GEMINI_API_KEY: "" }), { stderr: { write: () => true } });
-  assert.deepEqual(app.providers, ["groq", "ovh", "llm7", "pollinations", "kilo"]); // the keyless endpoints need no key (ADR-0028)
+  assert.deepEqual(app.providers, ["groq", "ovh", "llm7", "pollinations", "kilo", "zen"]); // the keyless endpoints need no key (ADR-0028)
   const off = createApp(testConfig({ GEMINI_API_KEY: "", IMPEX_KEYLESS: "off" }), { stderr: { write: () => true } });
   assert.deepEqual(off.providers, ["groq"]);
 });

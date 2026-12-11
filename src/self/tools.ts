@@ -12,7 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
-import { runProcess, type PcExecResult } from "../tools/builtin/pc.ts";
+import { childEnv, runProcess, type PcExecResult } from "../tools/builtin/pc.ts";
 import type { Journal } from "./journal.ts";
 import { listCheckpoints, restoreCheckpoint } from "./checkpoint.ts";
 import { cleanEnv } from "./restart.ts";
@@ -21,7 +21,7 @@ export const SELF_GROUP = "self";
 export const SELF_DESCRIPTION = "your own source code: its layout and rules, checking a change (typecheck, tests, start-up), restarting into it, undoing it";
 export const SELF_GRANTED = ["self_check", "self_undo", "ui_check"];
 
-export type Runner = (file: string, args: string[], opts: { cwd: string; signal: AbortSignal; timeoutMs: number }) => Promise<PcExecResult>;
+export type Runner = (file: string, args: string[], opts: { cwd: string; signal: AbortSignal; timeoutMs: number; env: Record<string, string> }) => Promise<PcExecResult>;
 export type Restarter = (note: string) => Promise<string>;
 
 export interface SelfOptions {
@@ -164,14 +164,21 @@ export function selfTools(opts: SelfOptions): Tool<any>[] {
       const cwd = opts.root;
       const narrowed = typecheckNarrowed(opts.root);
       if (narrowed) return { text: `FAILED: ${narrowed}`, failed: true };
-      const types = await run(process.execPath, [path.join(opts.root, "node_modules", "typescript", "bin", "tsc"), "--noEmit"], { cwd, signal: ctx.signal, timeoutMs: 240_000 });
+      // The checks run the way CI and run_checks do, without IMPEX's own settings and keys (E-111): with them, the
+      // tests that start the app read Michael's .env, so 11 failed on unchanged code and no change could ever pass.
+      const env = childEnv();
+      const types = await run(process.execPath, [path.join(opts.root, "node_modules", "typescript", "bin", "tsc"), "--noEmit"], { cwd, signal: ctx.signal, timeoutMs: 240_000, env });
       if (types.code !== 0) return { text: `FAILED at the typecheck:\n${tail(types, 3_000)}\nFix the errors with edit_code and run self_check again, or self_undo.`, failed: true };
       const pattern = i.tests ? `test/unit/*${i.tests}*.test.ts` : "test/unit/**/*.test.ts";
       // The server has 2 CPUs and under 1 GB of memory: one test file at a time there, so the suite cannot run it
       // out of memory while IMPEX itself keeps running. The PC runs them in parallel as before.
       const serial = (opts.platform ?? process.platform) === "win32" ? [] : ["--test-concurrency=1"];
-      const tests = await run(process.execPath, ["--import", "./test/temp-sandbox.ts", "--test", ...serial, "--test-timeout=120000", pattern], { cwd, signal: ctx.signal, timeoutMs: serial.length ? 1_200_000 : 600_000 });
+      const tests = await run(process.execPath, ["--import", "./test/temp-sandbox.ts", "--test", ...serial, "--test-timeout=120000", pattern], { cwd, signal: ctx.signal, timeoutMs: serial.length ? 1_200_000 : 600_000, env });
       const summary = testSummary(`${tests.stdout}\n${tests.stderr}`);
+      // A filter that matches no file runs 0 tests and exits 0: that is not a pass (OpenCode review of PR 80).
+      if (tests.code === 0 && /^0 tests\b/.test(summary)) {
+        throw new Error(`No test ran: ${i.tests ? `no test file matches "${i.tests}" (${pattern})` : `no test file under ${pattern}`}. The typecheck passed. ${i.tests ? "Name part of a test file's name, or run self_check without tests." : ""}`.trim());
+      }
       if (tests.code !== 0) {
         const failures = `${tests.stdout}\n${tests.stderr}`.split("\n").filter((l) => /^\s*(✖|not ok\b)/.test(l)).slice(0, 12).join("\n");
         return { text: `FAILED at the tests (${summary}):\n${failures}\n${tail(tests, 2_500)}\nFix the cause (the code, or a test that describes the old behaviour) and run self_check again, or self_undo.`, failed: true };
@@ -192,7 +199,7 @@ export function selfTools(opts: SelfOptions): Tool<any>[] {
     group: SELF_GROUP,
     input: z.object({}).strict(),
     async run(_i, ctx) {
-      const r = await run(process.execPath, ["--import", "./test/temp-sandbox.ts", "--test", "--test-timeout=170000", "test/unit/web-ui.test.ts"], { cwd: opts.root, signal: ctx.signal, timeoutMs: 200_000 });
+      const r = await run(process.execPath, ["--import", "./test/temp-sandbox.ts", "--test", "--test-timeout=170000", "test/unit/web-ui.test.ts"], { cwd: opts.root, signal: ctx.signal, timeoutMs: 200_000, env: childEnv() });
       const out = `${r.stdout}\n${r.stderr}`;
       if (/^\W*skipped [1-9]/m.test(out)) return "SKIPPED: there is no Chrome or Edge on this computer to open the app with. Say the app is unverified.";
       if (r.code === 0) return "PASSED: the app loads with no errors and every page button opens its page.";

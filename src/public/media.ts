@@ -1,0 +1,93 @@
+// Voice notes and pictures sent to the public assistant (ADR-0170). A voice note is written down by a speech engine the
+// owner allowed (a local server on this machine, or a provider whose terms the owner reviewed for end users and, for a
+// private account, one that does not train on what it gets); the words then count as the user's message. A picture
+// goes to a free vision model through the $0 gate. Conversions use ffmpeg on a temporary file with a time limit and
+// fixed arguments, one at a time, so a few users cannot fill the 1 GB server.
+import { spawn } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { ImagePart } from "../models/types.ts";
+
+export interface TurnAttachment { kind: "audio" | "image" | "file"; mime: string; bytes: Buffer; name?: string }
+
+/** How the platform writes down speech. `provider` "local" is a server on this machine; anything else is checked
+ *  against the owner's provider terms before audio is sent to it. */
+export interface Speech { provider: string; transcribe(audio: Buffer, mime: string, signal?: AbortSignal, o?: { private?: boolean }): Promise<string> }
+
+export const MEDIA_LIMITS = { audioBytes: 10 * 1024 * 1024, audioSeconds: 300, imageBytes: 4 * 1024 * 1024, images: 2, textFileChars: 20_000, convertMs: 30_000, maxPixels: 25_000_000, convertBytes: 400 * 1024 * 1024 };
+const prlimit = existsSync("/usr/bin/prlimit");
+
+/** Audio formats the speech engines read as they are; anything else (iPhone's .caf voice notes) is converted first. */
+const SPEECH_READY = new Set(["audio/mpeg", "audio/mp3", "audio/mp4", "audio/m4a", "audio/x-m4a", "audio/wav", "audio/x-wav", "audio/ogg", "audio/webm", "audio/flac"]);
+const VISION_READY = new Set<ImagePart["mediaType"]>(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+
+// One conversion at a time; at most 4 wait, more get "couldn't open" rather than piling up in memory.
+let chain: Promise<unknown> = Promise.resolve();
+let waiting = 0;
+/** Runs ffmpeg on the bytes with fixed arguments; undefined when it is not installed, overloaded or fails. */
+export function convert(bytes: Buffer, out: { ext: string; args: string[] }, run: typeof spawn = spawn): Promise<Buffer | undefined> {
+  if (waiting >= 5) return Promise.resolve(undefined);
+  waiting++;
+  const next = chain.then(() => convertNow(bytes, out, run)).finally(() => { waiting--; });
+  chain = next.catch(() => undefined);
+  return next;
+}
+
+async function convertNow(bytes: Buffer, out: { ext: string; args: string[] }, run: typeof spawn): Promise<Buffer | undefined> {
+  const dir = mkdtempSync(join(tmpdir(), "impex-media-"));
+  try {
+    const src = join(dir, "in");
+    const dst = join(dir, `out.${out.ext}`);
+    writeFileSync(src, bytes, { mode: 0o600 });
+    const ok = await new Promise<boolean>((resolve) => {
+      // Hardened: local file input only, one thread, at most 25 megapixels decoded (a 731 KB PNG of 16000x16000 took
+      // 826 MB in review), and the child's address space capped where prlimit exists, so one upload cannot fill 1 GB.
+      // -filter_threads 1 too (E-278): under the address-space cap the scale filter's extra threads sometimes failed
+      // to start on a busy machine ("Resource temporarily unavailable"), turning an ordinary picture into "couldn't open".
+      const args = ["-nostdin", "-hide_banner", "-loglevel", "error", "-threads", "1", "-filter_threads", "1", "-protocol_whitelist", "file", "-max_pixels", String(MEDIA_LIMITS.maxPixels), "-i", src, ...out.args, "-y", dst];
+      const p = prlimit ? run("prlimit", [`--as=${MEDIA_LIMITS.convertBytes}`, "--", "ffmpeg", ...args], { stdio: "ignore", timeout: MEDIA_LIMITS.convertMs }) : run("ffmpeg", args, { stdio: "ignore", timeout: MEDIA_LIMITS.convertMs });
+      p.on("error", () => resolve(false));
+      p.on("close", (code) => resolve(code === 0));
+    });
+    return ok ? readFileSync(dst) : undefined;
+  } catch { return undefined; } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+export const toSpeechWav = (b: Buffer, run?: typeof spawn) => convert(b, { ext: "wav", args: ["-t", String(MEDIA_LIMITS.audioSeconds), "-ac", "1", "-ar", "16000", "-f", "wav"] }, run);
+export const toJpeg = (b: Buffer, run?: typeof spawn) => convert(b, { ext: "jpg", args: ["-frames:v", "1", "-vf", "scale='min(1600,iw)':-2", "-f", "image2"] }, run);
+
+/** Speech to text, or a plain reason it could not be done. */
+export async function transcribe(a: TurnAttachment, speech: Speech | undefined, allowed: boolean, signal: AbortSignal, run?: typeof spawn, privateRequest = false): Promise<{ text: string } | { error: string }> {
+  if (!speech || !allowed) return { error: "I can't listen to voice notes here yet. Please type the message." };
+  if (a.bytes.length > MEDIA_LIMITS.audioBytes) return { error: "That voice note is too long for me (about 5 minutes is the limit)." };
+  let audio = a.bytes;
+  let mime = a.mime.toLowerCase().split(";")[0]!.trim();
+  if (!SPEECH_READY.has(mime)) {
+    const wav = await toSpeechWav(a.bytes, run);
+    if (!wav) return { error: "I couldn't open that voice note. Please type the message or try again." };
+    audio = wav; mime = "audio/wav";
+  }
+  try {
+    const text = (await speech.transcribe(audio, mime, signal, { private: privateRequest })).trim();
+    return text ? { text: text.slice(0, 8000) } : { error: "I couldn't hear any words in that voice note." };
+  } catch { return { error: "I couldn't write down that voice note right now. Please type it or try again in a minute." }; }
+}
+
+/** A picture ready for a vision model, or a plain reason it is not. */
+export async function picture(a: TurnAttachment, run?: typeof spawn): Promise<ImagePart | { error: string }> {
+  if (a.bytes.length > MEDIA_LIMITS.imageBytes) return { error: "That picture is too large (4 MB is the limit)." };
+  const mime = a.mime.toLowerCase().split(";")[0]!.trim();
+  if (VISION_READY.has(mime as ImagePart["mediaType"])) return { mediaType: mime as ImagePart["mediaType"], data: a.bytes.toString("base64") };
+  const jpeg = await toJpeg(a.bytes, run); // HEIC from an iPhone
+  return jpeg ? { mediaType: "image/jpeg", data: jpeg.toString("base64") } : { error: "I couldn't open that picture; send it as a JPEG or PNG." };
+}
+
+/** A plain-text file's content (as untrusted text), or undefined for any other kind of file. */
+export function textFile(a: TurnAttachment): string | undefined {
+  const mime = a.mime.toLowerCase();
+  if (!/^text\/(plain|csv|markdown|tab-separated-values)|^application\/(json|csv)/.test(mime) && !/\.(txt|csv|md|json|tsv)$/i.test(a.name ?? "")) return undefined;
+  const text = a.bytes.subarray(0, MEDIA_LIMITS.textFileChars * 4).toString("utf8");
+  if (text.includes("\u0000")) return undefined;
+  return text.slice(0, MEDIA_LIMITS.textFileChars);
+}

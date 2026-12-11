@@ -4,7 +4,9 @@ import { z } from "zod";
 import { metaWhatsApp } from "../public/providers.ts";
 import { brevoVerificationEmail } from "../public/verification-email.ts";
 import type { BillingFirewall } from "./firewall.ts";
-import { MAX_BODY, type ModelBroker } from "./model-broker.ts";
+import { MAX_MAIL_BODY, type mailBroker } from "./mail-broker.ts";
+import { MAX_PHOTON_MAIL_BODY, type PhotonMailBroker } from "./photon-mail.ts";
+import { MAX_BODY, MAX_MODEL_BODY, MAX_SPEECH_BODY, type ModelBroker } from "./model-broker.ts";
 
 // `purpose` says whether the code starts an account or resets a password; a request that does not say counts as a
 // sign-up, so an older caller can never spend the share kept for resets.
@@ -38,6 +40,10 @@ export interface BrokerOptions {
   claimMetaMessage: (id: string, now: number) => boolean;
   /** Free model completions for the public service (ADR-0100); absent until the owner enables public AI. */
   models?: ModelBroker;
+  /** Outbound mail for public accounts (ADR-0171); absent until the owner sets up a provider. */
+  mail?: ReturnType<typeof mailBroker>;
+  /** Outbound and inbound mail through Photon (ADR-0178); takes over the mail routes when both are configured. */
+  photon?: PhotonMailBroker;
   fetch?: typeof fetch;
   now?: () => number;
 }
@@ -177,12 +183,51 @@ export function billingBroker(o: BrokerOptions) {
         if (!body?.success) return json(res, 400, { accepted: false });
         return json(res, await deliverEmail(body.data) ? 200 : 503, {});
       }
+      if (req.method === "GET" && req.url === "/v1/mail/readiness") return json(res, 200, { ready: Boolean(o.photon ? o.photon.ready() : o.mail?.ready()), ...(o.photon ? { provider: "photon" } : {}) });
+      if (req.method === "POST" && req.url === "/v1/mail/send") {
+        const sender = o.photon ?? o.mail;
+        if (!sender) return json(res, 503, { status: "unavailable", reason: "Mail sending is not set up." });
+        const bytes = await read(req, o.photon ? MAX_PHOTON_MAIL_BODY : MAX_MAIL_BODY);
+        let body: unknown;
+        try { body = bytes ? JSON.parse(bytes.toString("utf8")) : undefined; } catch { body = undefined; }
+        const answer = await sender.send(body);
+        return json(res, answer.status, answer.body);
+      }
+      if (o.photon && req.url?.startsWith("/v1/mail/photon/")) {
+        const url = req.url;
+        if (req.method === "GET" && url === "/v1/mail/photon/status") return json(res, 200, o.photon.status());
+        if (req.method === "POST" && url === "/v1/mail/photon/inbound") {
+          const bytes = await read(req, 256);
+          const body = bytes && z.object({ units: z.number().int().min(1).max(100) }).strict().safeParse(JSON.parse(bytes.toString("utf8")));
+          if (!body?.success) return json(res, 400, {});
+          o.photon.noteInbound(body.data.units);
+          return json(res, 200, {});
+        }
+        const message = req.method === "GET" ? /^\/v1\/mail\/photon\/message\/(pho_[\w-]{1,120})$/.exec(url) : null;
+        if (message) { const answer = await o.photon.message(message[1]!); return json(res, answer.status, answer.body); }
+        const attachment = req.method === "GET" ? /^\/v1\/mail\/photon\/attachment\/(pho_[\w-]{1,120})$/.exec(url) : null;
+        if (attachment) {
+          const got = await o.photon.attachment(attachment[1]!);
+          if (!got.file) return json(res, got.status, {});
+          res.writeHead(200, { "content-type": "application/octet-stream", "content-length": got.file.bytes.length, "cache-control": "no-store", "x-impex-name": encodeURIComponent(got.file.name), "x-impex-type": encodeURIComponent(got.file.type) });
+          return void res.end(got.file.bytes);
+        }
+        return json(res, 404, {});
+      }
       if (req.method === "POST" && req.url === "/v1/model/complete") {
         if (!o.models) return json(res, 503, { error: "not-connected" });
-        const bytes = await read(req, MAX_BODY);
+        const bytes = await read(req, MAX_MODEL_BODY);
         let body: unknown;
         try { body = bytes ? JSON.parse(bytes.toString("utf8")) : undefined; } catch { body = undefined; }
         const answer = await o.models.complete(body);
+        return json(res, answer.status, answer.body);
+      }
+      if (req.method === "POST" && req.url === "/v1/speech/transcribe") {
+        if (!o.models) return json(res, 503, { error: "not-connected" });
+        const bytes = await read(req, MAX_SPEECH_BODY);
+        let body: unknown;
+        try { body = bytes ? JSON.parse(bytes.toString("utf8")) : undefined; } catch { body = undefined; }
+        const answer = await o.models.transcribe(body);
         return json(res, answer.status, answer.body);
       }
       if (req.method === "POST" && req.url === "/v1/whatsapp/webhook") {

@@ -169,12 +169,32 @@ test("json-store: writeFileAtomic replaces a file whole", () => {
   assert.deepEqual(fs.readdirSync(path.dirname(f)), ["conversation.json"]);
 });
 
+// Starts a writer script. `exited` is made once, at spawn, so an exit that comes at any time (before "ready", between "ready"
+// and the kill, or after it) settles it: a listener added later would miss an exit that already happened and wait forever.
+const startWriter = (script: string) => {
+  const child = spawn(process.execPath, [script], { stdio: ["ignore", "pipe", "pipe"] });
+  let stderr = "";
+  child.stderr.on("data", (b) => void (stderr += String(b)));
+  const exited = new Promise<number | null>((resolve) => child.once("close", (code) => resolve(code)));
+  const ready = Promise.race([
+    new Promise<void>((resolve) => child.stdout.once("data", () => resolve())),
+    exited.then((code) => {
+      throw new Error(`the writer stopped (exit ${code}) before it began saving: ${stderr.trim().slice(0, 500)}`);
+    }),
+  ]);
+  return { child, ready, exited };
+};
+
 test("json-store: a process killed while it saves over and over leaves a whole file", async () => {
   const d = dir();
   const f = path.join(d, "state.json");
   const store = jsonFile(f, opts());
   store.write({ items: ["start"] });
-  const writer = path.join(d, "writer.ts");
+  // .mts, not .ts: a package.json with "type": "commonjs" above the temp folder (the owner's PC has one in his user folder)
+  // made Node load writer.ts as CommonJS, so the writer died on its import and self_check failed there (2026-12-09).
+  // The test puts such a package.json next to it, so every machine runs it the way that PC does.
+  fs.writeFileSync(path.join(d, "package.json"), JSON.stringify({ type: "commonjs" }));
+  const writer = path.join(d, "writer.mts");
   // A file URL, not a path: on Windows an absolute path ("D:\...") is not a valid import specifier, the writer died at once
   // and the test waited for its "ready" until the Windows job was cancelled 30 minutes later (2026-12-05).
   const lib = pathToFileURL(path.resolve("src/shared/json-store.ts")).href;
@@ -185,15 +205,34 @@ test("json-store: a process killed while it saves over and over leaves a whole f
     `console.log("ready");`,
     `for (let n = 0; ; n++) store.write({ items: [String(n), ...big] });`,
   ].join("\n"));
-  const child = spawn(process.execPath, [writer], { stdio: ["ignore", "pipe", "inherit"] });
-  await new Promise<void>((resolve, reject) => {
-    child.stdout.once("data", () => resolve());
-    child.once("exit", (code) => reject(new Error(`the writer stopped (exit ${code}) before it began saving`)));
-  });
+  const run = startWriter(writer);
+  await run.ready;
   await new Promise((r) => setTimeout(r, 300));
-  child.kill("SIGKILL");
-  await new Promise((r) => child.once("exit", r));
+  run.child.kill("SIGKILL");
+  await run.exited;
   const after = jsonFile(f, opts()).read();
   assert.ok(after.items.length === 1 || after.items.length === 20001, `a whole file (${after.items.length} items)`);
   assert.equal(asides(f).length, 0, "nothing was damaged");
+});
+
+test("json-store: a writer that cannot start fails the kill test at once instead of hanging (E-108 follow-up)", async () => {
+  const d = dir();
+  const writer = path.join(d, "writer.mts");
+  fs.writeFileSync(writer, `import { jsonFile } from ${JSON.stringify(pathToFileURL(path.join(d, "missing.ts")).href)};\nconsole.log("ready");\n`);
+  const started = Date.now();
+  const run = startWriter(writer);
+  await assert.rejects(run.ready, /the writer stopped \(exit [1-9]\d*\) before it began saving/);
+  assert.notEqual(await run.exited, 0);
+  assert.ok(Date.now() - started < 20_000, "it failed fast");
+});
+
+test("json-store: a writer that dies after \"ready\" but before the kill still ends the wait (E-108 follow-up)", async () => {
+  const d = dir();
+  const writer = path.join(d, "writer.mts");
+  fs.writeFileSync(writer, `console.log("ready");\nprocess.exit(3);\n`);
+  const run = startWriter(writer);
+  await run.ready;
+  await new Promise((r) => setTimeout(r, 300)); // the writer is gone before the kill, as in the crash this guards against
+  run.child.kill("SIGKILL");
+  assert.equal(await run.exited, 3);
 });

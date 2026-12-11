@@ -6,6 +6,7 @@
 // Risk: reading is read-only; writing is reversible inside IMPEX's workspace folder and consequential
 // anywhere else (so it asks). IMPEX's state and secrets (data/, .env, .git, node_modules of its own folder)
 // are never written by these tools at all.
+import { knownFolders, knownFoldersNote, type KnownFolders } from "../../shared/known-folders.ts";
 import { commandIsThirdParty, thirdPartyPath } from "./trust.ts";
 import fs from "node:fs";
 import path from "node:path";
@@ -34,6 +35,8 @@ export interface CodeOptions {
   exec?: PcExec;
   /** Which computer this is (tests inject it): it picks the shell, PowerShell on Windows and bash elsewhere. */
   platform?: NodeJS.Platform;
+  /** The user's real Desktop, Documents and Downloads (tests inject them); read from the registry on Windows when absent. */
+  folders?: KnownFolders;
   git?: GitRunner;
   /** Called with the absolute path just before a file of IMPEX's own source is changed (the undo journal). */
   onBeforeWrite?: (file: string) => void;
@@ -329,15 +332,33 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
   const exec = opts.exec ?? hostExec(platform);
   const shellName = hostShell(platform);
   // Models write bash on a PowerShell host (head, ls -la, &&) and fail (audit B-23).
-  const shellHint = shellName === "PowerShell" ? " This is Windows PowerShell 5.1, not bash: no head, tail, grep, ls -la, find or &&. Use Select-Object -First N, Select-String, Get-ChildItem, and ; to chain." : "";
+  const shellHint = shellName === "PowerShell" ? " This is Windows PowerShell 5.1, not bash: no head, tail, grep, ls -la, find or &&. Use Select-Object -First N, Select-String, Get-ChildItem, and ; to chain." + knownFoldersNote(opts.folders ?? knownFolders()) : "";
   const git = opts.git ?? realGit;
   const own = (p: string) => isOwnSource(opts.selfRoot, p);
   const writeRisk = (p: string): Risk => (isInside(opts.workspace, p) && !isSensitivePath(p) ? "reversible" : "consequential");
   const ownFolder = (dir: string) => Boolean(opts.selfRoot) && (path.resolve(dir) === path.resolve(opts.selfRoot!) || own(path.join(dir, "x")));
+  // A relative path is resolved against IMPEX's own folder, so a model that names a workspace file with these
+  // tools creates a new top-level folder in the checkout: the 2026-12-07 build exercise wrote
+  // w-5eopvafu7hcd/check-safety.cjs there (a workspace task's file, resolved against the process folder).
+  // A task's files belong in its workspace (workspace_write); a new top-level folder is refused, while an
+  // existing folder (src, test, docs, scripts, deploy, workspace) still takes new files.
+  const guardTopFolder = (file: string) => {
+    if (!opts.selfRoot) return;
+    const root = path.resolve(opts.selfRoot);
+    const rel = path.relative(root, path.resolve(file));
+    if (!rel || path.isAbsolute(rel) || rel === ".." || rel.startsWith(`..${path.sep}`)) return;
+    const parts = rel.split(/[\\/]/);
+    if (parts.length < 2) return; // a file at the top of the folder
+    const first = parts[0]!;
+    if (!fs.existsSync(path.join(root, first))) {
+      throw new Error(`That would create a new folder "${first}" in IMPEX's own folder. Files for a task belong in its workspace: use workspace_write with the workspace id. To work on a separate project, give an absolute path outside IMPEX's folder.`);
+    }
+  };
   const guardWrite = (file: string) => {
     const inData = opts.dataDir !== undefined && (path.resolve(file) === path.resolve(opts.dataDir) || isInside(opts.dataDir, file));
     if (inData || isOwnState(opts.selfRoot, file)) throw new Error("That is IMPEX's own state or secrets (data/, .env, .git, node_modules, the lock file): the code tools never change it. Settings are Michael's to change in the window.");
     if (isProtectedControl(opts.selfRoot, file)) throw new Error("That file is one of the controls that hold IMPEX to Michael's rules (the governor, his standing rules, the business policy engine, constitution, budget, stop or registry). IMPEX does not change them itself: tell Michael what you would change and why.");
+    guardTopFolder(file);
     if (own(file)) opts.onBeforeWrite?.(file);
   };
 
@@ -491,7 +512,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
   }).strict();
   const editCode: Tool<z.infer<typeof editInput>> = {
     name: "edit_code",
-    description: "Change a file by replacing an exact piece of its text. Read the lines first; the old text must match exactly once. Make small edits, one at a time. Inside IMPEX's workspace it runs at once, elsewhere it asks Michael.",
+    description: "Change a file by replacing an exact piece of its text. Read the lines first; the old text must match exactly once. Make small edits, one at a time. A relative path is inside IMPEX's own folder; a file of a project workspace is changed with workspace_write. Inside IMPEX's workspace it runs at once, elsewhere it asks Michael.",
     risk: "consequential",
     riskFor: (i): Risk => writeRisk(i.path),
     group: CODE_GROUP,
@@ -554,7 +575,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
   const writeInput = z.object({ path: z.string().min(1).max(500), content: z.string().max(400_000), overwrite: z.boolean().optional().describe("Replace an existing file. Default false: use edit_code to change a file.") }).strict();
   const writeCode: Tool<z.infer<typeof writeInput>> = {
     name: "write_code",
-    description: "Create a new source file (folders are created). To change an existing file use edit_code; replacing a whole file needs overwrite. Inside IMPEX's workspace it runs at once, elsewhere it asks Michael.",
+    description: "Create a new source file (folders are created). To change an existing file use edit_code; replacing a whole file needs overwrite. A relative path is inside IMPEX's own folder; a task's files go to workspace_write. Inside IMPEX's workspace it runs at once, elsewhere it asks Michael.",
     risk: "consequential",
     riskFor: (i): Risk => writeRisk(i.path),
     group: CODE_GROUP,
