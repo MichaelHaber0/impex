@@ -16,7 +16,7 @@ import { AUTONOMY_LEVELS } from "../../governor.ts";
 
 export const DASHBOARD_GROUP = "dashboard";
 export const DASHBOARD_DESCRIPTION = "IMPEX's own settings and pages: settings, autonomy, setup status and fixes, logs, automations presets, workflows, reconnecting a service, proposals, memory corrections";
-export const DASHBOARD_GRANTED = ["settings_show", "setup_status", "log_tail", "proposals_show", "approvals_show", "vault_status", "memory_correct", "memory_confirm"];
+export const DASHBOARD_GRANTED = ["settings_show", "setup_status", "log_tail", "proposals_show", "approvals_show", "vault_status", "memory_correct", "memory_confirm", "imessage_status"];
 
 /** The settings whose change widens what IMPEX may do alone, or where its data goes: always a consequential call. */
 const SENSITIVE_SETTINGS = ["autonomy", "privateRouting", "executionMode"];
@@ -47,6 +47,15 @@ export function dashboardTools(app: App): Tool<any>[] {
       if ("autonomy" in changes) app.logger.warn("autonomy_changed", { level: app.autonomy(), via: "chat" });
       if ("privateRouting" in changes) app.logger.warn("private_routing_changed", { mode: settings.privateRouting ?? "strict", via: "chat" });
       return JSON.stringify({ settings, autonomy: app.autonomy() });
+    },
+  };
+
+  const imessageStatus: Tool<z.infer<typeof none>> = {
+    name: "imessage_status",
+    description: "Michael's own iMessage line: whether it is connected, when his last text arrived, what happened to IMPEX's replies, and his last texts there. Use it for \"is iMessage working\", \"what was my last text\".",
+    risk: "read_only", group: DASHBOARD_GROUP, input: none,
+    async run() {
+      return app.imessage ? app.imessage.describe() : "iMessage is not running on this machine (the line is set up and answered on the machine that holds its connection; ask there, or see Settings).";
     },
   };
 
@@ -190,5 +199,5 @@ export function dashboardTools(app: App): Tool<any>[] {
     },
   };
 
-  return [settingsShow, settingsChange, memoryCorrect, memoryConfirm, workflow, preset, reconnect, vaultStatus, proposalsShow, proposalDecide, approvalsShow, setupStatusTool, setupFix, logTail];
+  return [settingsShow, settingsChange, imessageStatus, memoryCorrect, memoryConfirm, workflow, preset, reconnect, vaultStatus, proposalsShow, proposalDecide, approvalsShow, setupStatusTool, setupFix, logTail];
 }

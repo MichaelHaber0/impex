@@ -18,6 +18,7 @@ import { inspectAttachment } from "./attachments.ts";
 import { BACKGROUND_HELP, parseBackgroundCommand } from "./background.ts";
 import { createPhotonSignals } from "./signals.ts";
 import { toPlainText } from "./render.ts";
+import { createLineView } from "./line-view.ts";
 
 const MAX_FILE = 10 * 1024 * 1024;
 const imageTypes = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
@@ -136,9 +137,11 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
     if (await delivery.sendAttachment(chat, type, attachmentId, undefined, filename) === "unknown") app.logger.warn("photon_send_unknown");
   }
 
+  const chatMap = path.join(app.config.dataDir, "photon-chats.json");
+  app.imessage = createLineView({ status: () => connector.status(), outbox, receiptFile, mapFile: chatMap, sessions: app.sessions });
   const hub = createChatHub(app, {
     name: "photon", signal: stop.signal, maxLength: 3000,
-    mapFile: path.join(app.config.dataDir, "photon-chats.json"),
+    mapFile: chatMap,
     // Kept on disk until answered (B-10): a restart resumes what never started and reports what was running.
     queueFile: path.join(app.config.dataDir, "photon-queue.json"),
     taskInstructions: photonCapabilityBrief(),
@@ -364,6 +367,6 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
     /** Hands over anything the aggregator still holds, then waits for the hub (tests, shutdown). */
     async idle() { aggregator.flushAll(); await hub.idle(); },
     outbox,
-    close() { clearInterval(timer); aggregator.flushAll(); stop.abort(); leave?.(); },
+    close() { clearInterval(timer); aggregator.flushAll(); stop.abort(); leave?.(); delete app.imessage; },
   };
 }

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
+import { holdPrivate, taskHoldsPrivate } from "../models/private-data.ts";
 import { MEMORY_KINDS, type MemoryItem, type MemoryStore } from "./store.ts";
 
 export const MEMORY_TOOL_NAMES = ["remember", "forget"] as const; // reversible: granted by default
@@ -24,11 +25,11 @@ export function memoryTools(store: MemoryStore, semantic?: (query: string, items
     input: rememberInput,
     async run({ text, kind, replaces }) {
       if (replaces) {
-        const item = store.update(replaces, text, kind);
+        const item = store.update(replaces, text, kind, taskHoldsPrivate());
         if (!item) throw new Error(`No memory with id ${replaces}.`);
         return `Updated [${item.id}]: ${item.text}`;
       }
-      const { item, created, replaced } = store.add(text, kind ?? "fact", { source: "model" });
+      const { item, created, replaced } = store.add(text, kind ?? "fact", { source: "model", ...(taskHoldsPrivate() ? { private: true } : {}) });
       const retired = replaced.length ? ` It replaces the older note${replaced.length > 1 ? "s" : ""} ${replaced.map((m) => `[${m.id}] "${m.text}"`).join(", ")}, now marked outdated; if both are true, save the older one again.` : "";
       return created ? `Remembered [${item.id}]: ${item.text}${retired}` : `Already remembered as [${item.id}].`;
     },
@@ -60,6 +61,8 @@ export function memoryTools(store: MemoryStore, semantic?: (query: string, items
           }
         }
       }
+      // E-93: a note written during a private task may carry private data; reading one makes this task private too.
+      if (hits.some((m) => m.private)) holdPrivate();
       return hits.length ? hits.map((m) => `[${m.id}] (${m.kind}) ${m.text}`).join("\n") : "No matching memories.";
     },
   };

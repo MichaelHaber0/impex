@@ -224,6 +224,14 @@ export function createPhotonOutbox(file: string, now: () => number = Date.now) {
       return row?.preview || undefined;
     },
 
+    /** The newest outbound part's state and time, or undefined when nothing was ever sent (E-357). */
+    last(): { state: DeliveryState; at: number } | undefined {
+      return use((db) => {
+        const r = db.prepare("SELECT state, updated_at FROM photon_outbox ORDER BY created_at DESC, part DESC LIMIT 1").get() as { state: string; updated_at: number } | undefined;
+        return r ? { state: r.state as DeliveryState, at: Number(r.updated_at) } : undefined;
+      });
+    },
+
     /** Counts by state, for status pages and benchmarks (no content). */
     counts(): Record<string, number> {
       return use((db) => Object.fromEntries((db.prepare("SELECT state, COUNT(*) AS n FROM photon_outbox GROUP BY state").all() as { state: string; n: number }[])
