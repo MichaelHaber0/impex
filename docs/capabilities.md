@@ -246,6 +246,19 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   E-173). The UI check waits for the app's `appReady` mark before it clicks (E-170).
 
 ## Public service for other people (off)
+- Downloadable Windows app controlled from iMessage (ADR-0180, in progress, not deployed): `src/devicelink/relay.ts` links
+  an account on the public iMessage line to the IMPEX app on that person's PC. The PC only connects out (long poll, ack,
+  reply); pairing needs the 8-digit code shown on the PC and a Confirm click there; one account per PC both ways; texting
+  `stop` or `disconnect`, or Disconnect in the app, cuts the link at once and the PC forgets its secret; queued texts expire
+  after 10 minutes and are never run later; the free-model route is for linked PCs only, with daily quotas.
+  `src/devicelink/client.ts` is the PC side (https only, secret in the user's own app-data folder). Mocked: tests run both
+  over a loopback server (`test/unit/devicelink.test.ts`). The device runtime (`src/devicelink/device.ts`,
+  `src/cli/device.ts`) runs IMPEX with its own data folder, autonomy `ask`, owner features off and the person's name;
+  consequential steps are approved in a box on the PC, never by a chat "yes"; an audit log keeps tool names and outcomes.
+  The Windows app (`src/desktop/device/DeviceApp.cs`, built by `scripts/build-device-windows.ps1` with a secret scan,
+  updates signed by `scripts/sign-device-release.ps1`) installs per user with a consent screen, a tray and an uninstall.
+  Live-tested on the owner's PC against a local relay 2026-12-09 (ADR-0180 "Built and tested"); the server relay, the
+  iMessage wiring and a release wait for the owner.
 - Multi-tenant platform (ADR-0096, `docs/multi-tenancy.md`, progress `docs/archive/implementation-progress.md`): built on
   the separate public service `src/public/` (never the owner agent): email + password accounts, `TenantStore` (every query
   bound to the session's account, AES-GCM sealed rows bound to account and row, per-account HMAC search terms, cascading

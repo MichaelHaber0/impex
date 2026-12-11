@@ -17,6 +17,14 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-09: Windows app controlled from iMessage, ADR-0180, E-300..E-305 (Claude Code, branch claude/project-thread-cd0p62, PR #104)
+- Changed: `src/devicelink/` (relay, client, device runtime), `src/cli/device.ts`, `src/desktop/device/DeviceApp.cs` (installer +
+  tray, csc.exe), `scripts/build-device-windows.ps1` (build + secret scan), `scripts/sign-device-release.ps1`, `device-relay-dev.ts`.
+- Verified: devicelink unit tests (mocked relay and fetch). Live on the owner's PC against the local dev relay (not the server,
+  not real iMessage): consent, install, pairing + PC Confirm, a task answered by local Ollama, the PC approval box (No kept the
+  file, Yes deleted it, a texted "I approve" did nothing), "disconnect" by text, update in place, uninstall with wipe.
+- Not verified: the real relay on the server, real iMessage (waits for PR 95's intercept/deliver), the GitHub update path.
+- Open: wire relay.handle into PR 95's intercept; owner's word for server deploy, release and the Download button; E-301, E-304.
 ## 2026-12-03: trust.ts allow-list (E-03) and checked opens (E-11) (Claude Code, branch claude/project-thread-6853ig)
 - E-03: `commandIsThirdParty` now taints anything it does not know. Local: a list of programs (files, text, build/test/lint,
   PowerShell cmdlets), package managers only for run/test/build-type subcommands (their package.json scripts are followed),

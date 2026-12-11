@@ -29,3 +29,6 @@ IMPEX Animation Tools/
 # Local test output
 test/*.log
 !src/workspace/
+
+# Windows device app build output (scripts/build-device-windows.ps1)
+dist/
