@@ -144,7 +144,8 @@ export class Crm {
       this.db.sql.prepare("INSERT OR IGNORE INTO suppression VALUES (?, ?, ?)").run(key, reason, now);
       for (const row of this.db.sql.prepare("SELECT id, email FROM customers WHERE email IS NOT NULL").all()) {
         if (legacyEmailKey(String(row.email)) !== key) continue;
-        this.db.sql.prepare("UPDATE customers SET marketing = ?, updated_at = ? WHERE id = ?").run(reason, now, String(row.id));
+        // An address already marked as a complaint stays one: an old "unsubscribed" row must not soften it.
+        this.db.sql.prepare("UPDATE customers SET marketing = ?, updated_at = ? WHERE id = ? AND marketing IS NOT 'complained'").run(reason, now, String(row.id));
         matched += 1;
       }
       this.db.audit(now, "suppressed", hash.slice(0, 16), { reason, legacy: true });

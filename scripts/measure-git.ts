@@ -47,6 +47,8 @@ console.log(`without them (isolated):   ${median(without).toFixed(1)} s (runs: $
 console.log(median(mine) > 3 * median(without) && median(mine) - median(without) > 2 ? "=> a git setting of yours slows git down; see the list below." : "=> your git settings are not the cause.");
 try {
   const rows = execFileSync("git", ["config", "--show-scope", "--show-origin", "--list"], { encoding: "utf8", cwd: os.tmpdir() }).split(/\r?\n/)
-    .filter((l) => /^(global|system)\b/.test(l) && /fsmonitor|untrackedcache|gc\.|maintenance|fscache|credential\.helper|core\.(preloadindex|autocrlf|symlinks)|safecrlf|protocol|hooksPath|trace2|index\./i.test(l) && !/\b(token|password|secret)\b/i.test(l));
+    .filter((l) => /^(global|system)\b/.test(l) && /fsmonitor|untrackedcache|gc\.|maintenance|fscache|credential\.helper|core\.(preloadindex|autocrlf|symlinks)|safecrlf|protocol|hooksPath|trace2|index\./i.test(l) && !/\b(token|password|secret)\b/i.test(l))
+    // A credential helper or protocol line can carry a key or a URL with a login: name and scope only, never the value.
+    .map((l) => (/\b(credential|protocol)\./i.test(l) ? l.replace(/=.*$/, "=<value hidden>") : l));
   console.log(rows.length ? `Settings that can matter:\n  ${rows.join("\n  ")}` : "No git setting of the usual suspects is set.");
 } catch { console.log("Could not read git's settings."); }
