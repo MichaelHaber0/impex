@@ -9,6 +9,7 @@ Assignment is by `AGENTS.md` roles (owner's directive of 2026-12-03): Claude Cod
 ## Doing and in review
 | Task | Owner | Status | Evidence / next |
 |-|-|-|-|
+| Build the public IMPEX landing page | Codex | review | Owner requested the page. Branch `codex/public-landing-page` |
 | Downloadable Windows app controlled from iMessage (ADR-0180, E-300 to E-303) | Claude | doing | branch `claude/project-thread-cd0p62`; milestone 1 relay + pairing `test/unit/devicelink.test.ts` 14/14; next: device runtime (E-301, E-302), packaging (E-303) |
 | Photon Beta native iMessage | Codex | review | Owner messaging tested offline in PR #85. Public one-tap signup needs a separate unassigned-sender route. |
 | Planning and execution engine overhaul: requirements, enforced plan transitions, completion controller (ADR-0125, E-190..E-193) | Claude | review | branch `claude/project-thread-o8mxap`; `npm run eval:planning` 15/15; draft PR #98 |

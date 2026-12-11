@@ -246,6 +246,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   E-173). The UI check waits for the app's `appReady` mark before it clicks (E-170).
 
 ## Public service for other people (off)
+- The public welcome page (`src/public/web/`) features the IMPEX mascot and links to the existing signup form.
 - Downloadable Windows app controlled from iMessage (ADR-0180, in progress, not deployed): `src/devicelink/relay.ts` links
   an account on the public iMessage line to the IMPEX app on that person's PC. The PC only connects out (long poll, ack,
   reply); pairing needs the 8-digit code shown on the PC and a Confirm click there; one account per PC both ways; texting
