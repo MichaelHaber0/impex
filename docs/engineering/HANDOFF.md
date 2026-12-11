@@ -513,3 +513,11 @@ Format:
 - Changed: `src/billing/photon-credit.ts` (credit hard stop), `photon-mail.ts`, `photon-mail-api.ts` (broker, allow-listed SDK adapter), routes in `broker.ts` and `broker-index.ts`; `src/public/mail/photon.ts` (signed webhook, dedupe, broker client), `store.ts` (four tables, verdict and link), `service.ts` (thread lookup, delivery follow-up), `tools.ts` (forward, `email_status`), wiring in `index.ts`, `server.ts`, `platform.ts`, `conversation.ts`; 15 settings rows; ADR-0178; `docs/native-email.md` rewritten (billing, options, DNS runbook, credentials, checklist); issues E-341..E-345.
 - Verified: three new test files (44 tests, mocked). Not verified: any live Photon call, real credit, key scope, MX, real mail.
 - Not deployed, DNS not touched. Deploy thread: credentials by file path only (0600, outside OneDrive); sending stays off until `IMPEX_BROKER_PHOTON_MAIL_SEND=on` and a budget are set by the owner.
+
+## 2026-12-11: backlog sweep (Claude Code, branch claude/project-thread-gr7n6v, ADR-0184)
+- Why: owner said "build everything left"; picked open items on areas no open draft PR touches.
+- Changed: `src/setup/autostart.ts` + chores `autostart`/`ollama-autostart` (E-362); `private` memory notes in `src/memory/store.ts`, `tools.ts`, `src/app.ts` (E-93 part); `src/business-os/legacy-optouts.ts`, `Crm.suppressLegacyHash`, CLI `import-optouts` (E-79); `test/unit/git-env.ts` + `scripts/measure-git.ts` (E-132 part); `src/photon/line-view.ts`, `imessage_status` tool, `App.imessage` (E-357).
+- Verified: five new test files, mocked/temp files only. Not verified: a real Startup folder or reboot, the PC's git slowness, a real iMessage line, the server's old outreach files.
+- Owner steps after deploy: press "Start IMPEX with Windows" and "Start Ollama with Windows" on the status page; run `npm run business -- import-optouts saunders` (dry run), then `--apply`, on the server's data before Saunders goes live; run `node scripts/measure-git.ts` on the PC and note the numbers in E-132.
+- Next free: E-376 (E-362 used here; check open PRs), ADR 0185.
+

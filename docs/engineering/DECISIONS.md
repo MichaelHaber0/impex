@@ -91,3 +91,4 @@ in `AGENTS.md` or a safety default needs an ADR and the owner's word; say in the
 | [0105](../decisions/0105-playbook-go-aheads.md) | Standing go-aheads: Michael's own message lets a playbook's routine sends run, a few a day, never payments |
 | [0106](../decisions/0106-executive-controller.md) | The executive controller: GPT directs, Claude builds, Codex audits |
 | [0108](../decisions/0108-retire-old-outreach-engines.md) | The two older Saunders outreach engines are retired; the Business OS is the one business system |
+| [0184](../decisions/0184-backlog-sweep-2026-12-11.md) | Backlog sweep: start with Windows, private memory notes, old opt-outs carried over, hermetic git tests, iMessage status in the web chat |

@@ -22,6 +22,7 @@ import { lastPlanUsage, pace, readPlanUsage } from "../../src/executive/usage.ts
 import { SWEEPS, pickSelfDirected, selfDirectedToday } from "../../src/executive/selfdirect.ts";
 import { assess, readLoop, recover, writeLoop } from "../../src/executive/watchdog.ts";
 import { openIssueRows } from "../../src/executive/documents.ts";
+import { isolateGit } from "./git-env.ts";
 
 const T0 = Date.parse("2026-12-04T00:00:00Z");
 
@@ -517,6 +518,8 @@ test("the repository's docs/exec files are valid (backlog, directives, reports)"
 });
 
 test("the daemon's self-update only fast-forwards: new commits are taken, a diverged checkout is left alone", async () => {
+  const restoreGit = isolateGit(); // E-132: not the machine's own git settings
+  try {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "exec-ff-"));
   const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid" } }).trim();
   const origin = path.join(dir, "origin.git");
@@ -544,6 +547,7 @@ test("the daemon's self-update only fast-forwards: new commits are taken, a dive
   const head = git(clone, "rev-parse", "HEAD");
   assert.equal(await fastForward(clone), undefined);
   assert.equal(git(clone, "rev-parse", "HEAD"), head);
+  } finally { restoreGit(); }
 });
 
 test("Claude's own limit message is a usage limit that rests until its stated reset, not a failure", async () => {
@@ -644,6 +648,8 @@ test("the controller's own pause lifts after its cool-down; the owner's pause ne
 
 test("a revision merges the newest main into the task branch; a conflict is Claude's to resolve before anything is delivered", async () => {
   // Found live 2026-12-04: PR 50 (claude/exec-t-013) conflicted with main after three revisions.
+  const restoreGit = isolateGit(); // E-132: not the machine's own git settings
+  try {
   for (const resolves of [true, false]) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "exec-merge-"));
     const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
@@ -693,6 +699,7 @@ test("a revision merges the newest main into the task branch; a conflict is Clau
       assert.equal(store.loadState(new Date(T0)).step, "implement", "redone, never verified or pushed");
     }
   }
+  } finally { restoreGit(); }
 });
 
 

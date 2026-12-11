@@ -5,11 +5,12 @@
 import { LOADED_FROM_FILES, backupEnvFile, duplicateSettings, readEnvText, withoutDuplicates, writeEnvText } from "../config/env-file.ts";
 import { finishDataMove, heldByRunningImpex, planDataMove, prepareDataMove, readMoveRecord, readMoveRequest, syncServiceOf, type Where } from "./data-folder.ts";
 import { scrubCredentials, type Redact, type ScrubReport } from "./credentials.ts";
+import { autostartState, enableImpexAutostart, enableOllamaAutostart, type AutostartWhere, type RunShell, runShell } from "./autostart.ts";
 import fs from "node:fs";
 import path from "node:path";
 
 /** In the order they are best done: credentials are removed before a move, so the copy left behind as a backup is clean too. */
-export const CHORE_IDS = ["env-duplicates", "old-credentials", "data-folder"] as const;
+export const CHORE_IDS = ["env-duplicates", "old-credentials", "data-folder", "autostart", "ollama-autostart"] as const;
 export type ChoreId = (typeof CHORE_IDS)[number];
 
 export interface Chore {
@@ -29,6 +30,8 @@ export interface ChoreContext extends Where {
   fromRealEnv?: boolean;
   /** The last credential scan, when one ran. */
   credentials?: ScrubReport;
+  /** For tests: whether a file exists (the Startup folder check). */
+  exists?: (p: string) => boolean;
 }
 
 /** IMPEX_DATA_DIR is set outside .env (a shell, a service file), where .env cannot change it. */
@@ -100,9 +103,32 @@ function credentialChores(r: ScrubReport | undefined): Chore[] {
   }];
 }
 
+/** E-362: IMPEX and Ollama come back by themselves after a reboot (Windows only; both are a shortcut in the Startup folder). */
+function autostartChores(c: ChoreContext): Chore[] {
+  const w: AutostartWhere = { ...(c.platform ? { platform: c.platform } : {}), ...(c.env ? { env: c.env } : {}), ...(c.exists ? { exists: c.exists } : {}) };
+  const a = autostartState(w);
+  if (!a) return [];
+  const out: Chore[] = [];
+  if (!a.impex) {
+    out.push({
+      id: "autostart", level: "info", title: "IMPEX does not start when Windows starts",
+      detail: "After a restart or a power cut IMPEX stays off until someone opens it, so reminders, goals and messages to it wait. This puts IMPEX in your Startup folder (a shortcut, nothing else); delete that shortcut, or run npm run setup:desktop -- --no-autostart, to undo it.",
+      action: "Start IMPEX with Windows",
+    });
+  }
+  if (a.ollamaInstalled && !a.ollama) {
+    out.push({
+      id: "ollama-autostart", level: "info", title: "Ollama (IMPEX's local model) does not start when Windows starts",
+      detail: "Private mail and other work kept on this computer uses the local model. Without Ollama running after a restart those tasks wait or fail. This puts Ollama's own app in your Startup folder, minimised.",
+      action: "Start Ollama with Windows",
+    });
+  }
+  return out;
+}
+
 /** What needs doing, in plain words. Reads only; the credential part needs a scan (`scrubCredentials` without apply). */
 export function findChores(c: ChoreContext): Chore[] {
-  return [...(c.envFile ? envChores(c.envFile) : []), ...credentialChores(c.credentials), ...dataChores(c)];
+  return [...(c.envFile ? envChores(c.envFile) : []), ...credentialChores(c.credentials), ...dataChores(c), ...autostartChores(c)];
 }
 
 export interface FixContext extends ChoreContext {
@@ -112,6 +138,8 @@ export interface FixContext extends ChoreContext {
   /** The running window: restart IMPEX so it switches to the new data folder (undefined where it cannot). */
   restart?: () => Promise<string> | undefined;
   now?: () => Date;
+  /** Runs PowerShell (the Startup shortcuts); a stub in tests. */
+  shell?: RunShell;
 }
 
 export interface FixResult {
@@ -170,11 +198,30 @@ async function fixCredentials(c: FixContext): Promise<FixResult> {
     : { ok: true, changed: false, message: `Would remove ${n} from ${list(r.files.map((f) => f.file))}. No copy is kept.${busy}` };
 }
 
+async function fixAutostart(id: "autostart" | "ollama-autostart", c: FixContext): Promise<FixResult> {
+  const w: AutostartWhere = { ...(c.platform ? { platform: c.platform } : {}), ...(c.env ? { env: c.env } : {}), ...(c.exists ? { exists: c.exists } : {}) };
+  const a = autostartState(w);
+  if (!a) return { ok: false, changed: false, message: "Starting with Windows only applies on a Windows computer." };
+  const run = c.shell ?? runShell;
+  if (id === "autostart") {
+    if (a.impex) return { ok: true, changed: false, message: "IMPEX already starts with Windows." };
+    if (!c.apply) return { ok: true, changed: false, message: "Would add an IMPEX shortcut to your Startup folder." };
+    const lnk = await enableImpexAutostart(run);
+    return { ok: true, changed: true, message: `IMPEX now starts when you sign in to Windows (${lnk}). Delete that shortcut to undo it.` };
+  }
+  if (!a.ollamaInstalled) return { ok: false, changed: false, message: "Ollama's app was not found on this computer. Install it from ollama.com, then this works." };
+  if (a.ollama) return { ok: true, changed: false, message: "Ollama already starts with Windows." };
+  if (!c.apply) return { ok: true, changed: false, message: "Would add Ollama's app to your Startup folder, minimised." };
+  const lnk = await enableOllamaAutostart(w, run);
+  return { ok: true, changed: true, message: `Ollama now starts when you sign in to Windows (${lnk}). Delete that shortcut to undo it.` };
+}
+
 /** Do one chore (or, without `apply`, say what it would do). */
 export async function fixChore(id: ChoreId, c: FixContext): Promise<FixResult> {
   try {
     if (id === "env-duplicates") return await fixEnv(c);
     if (id === "data-folder") return await fixData(c);
+    if (id === "autostart" || id === "ollama-autostart") return await fixAutostart(id, c);
     return await fixCredentials(c);
   } catch (e) {
     return { ok: false, changed: false, message: (e as Error).message };

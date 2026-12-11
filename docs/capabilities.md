@@ -151,6 +151,13 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   schedule, the inbox, mutes, standing rules and go-aheads are written whole and flushed, keep the replaced file as `.bak`, and
   a damaged file is set aside and restored from it; a file that cannot be read this time is never moved or saved over.
   A new store uses `jsonFile` too (no hand-made `JSON.parse` and `.tmp` rename); moving one keeps its format byte for byte.
+- Backlog sweep 2026-12-11 (ADR-0184, all mocked, not deployed): memory notes the model saves during a private task are
+  marked `private` and left out of prompts of conversations that hold no private data, and `recall` of one makes the task
+  private (E-93, one path of several; `test/unit/private-notes-e93.test.ts`); `npm run business -- import-optouts <id>
+  [--apply]` carries the retired outreach engines' opt-outs and bounces into a business's suppression, hashed ones as
+  `legacy:` keys (E-79); the web chat's `imessage_status` tool says whether the owner's iMessage line is connected, when his
+  last text came and how IMPEX's replies fared (E-357); the git-heavy executive tests ignore the machine's git settings and
+  `node scripts/measure-git.ts` times git with and without them (E-132, cause on the PC unmeasured).
 - Adaptive user memory (ADR-0135, `src/memory/learn.ts`): how Michael likes answers (length, technical level, format, emoji,
   tone, questions, progress) is read from his own messages with no model call ("for now": that conversation; "always" or
   "I'm a developer": a confirmed note; a repeated "too long": tentative, then strong) and sent to every model as a short
@@ -286,7 +293,9 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - Setup chores (S-06, `src/setup/chores.ts`): `npm run doctor -- --fix [--apply]` and the status page's Housekeeping buttons
   remove repeated `.env` lines (backup, same parsed settings), move `data/` off OneDrive/Dropbox/iCloud to the local app-data
   folder (copy, switch on the next start, old folder kept) and remove old saved credentials from records (no copy); dry run
-  unless applied.
+  unless applied. E-362 (ADR-0184, `src/setup/autostart.ts`): on Windows two more chores put IMPEX and the local Ollama's
+  tray app into the user's Startup folder so both come back after a reboot (a shortcut; delete it to undo). Mocked: the real
+  Startup folder and a reboot are not exercised.
 - Setup guides: `docs/IMPEX-GUIDE.txt` (the PC), `docs/ORACLE-CLOUD-SETUP.txt` (the server), `docs/zero-cost-egress.md`,
   `docs/disaster-recovery.md`.
 

@@ -150,7 +150,7 @@ test("doctor: chores appear as findings with the command that does them; --fix n
   assert.equal(line.level, "warn");
   assert.match(line.detail ?? "", /npm run doctor -- --fix=env-duplicates --apply/);
   assert.equal(fixesAsked(["node", "doctor.ts"]), undefined);
-  assert.deepEqual(fixesAsked(["node", "doctor.ts", "--fix"]), ["env-duplicates", "old-credentials", "data-folder"]); // credentials go before a move
+  assert.deepEqual(fixesAsked(["node", "doctor.ts", "--fix"]), ["env-duplicates", "old-credentials", "data-folder", "autostart", "ollama-autostart"]); // credentials go before a move
   assert.deepEqual(fixesAsked(["node", "doctor.ts", "--fix=old-credentials"]), ["old-credentials"]);
   assert.throws(() => fixesAsked(["node", "doctor.ts", "--fix=everything"]), /Unknown fix/);
 });
