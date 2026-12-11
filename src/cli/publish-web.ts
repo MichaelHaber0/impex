@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { loadEnvFile } from "../config/env-file.ts";
 import { syncTarget } from "./sync.ts";
+import { isEntryPoint } from "../shared/entry.ts";
 
 const root = path.resolve(import.meta.dirname, "../..");
 const http = path.join(root, "src", "http");
@@ -91,7 +92,7 @@ async function publish() {
   console.log(result.stdout.trim() || "The hosted web app already matches the desktop.");
 }
 
-if (import.meta.main) {
+if (isEntryPoint(import.meta.url)) {
   try { await publish(); } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;

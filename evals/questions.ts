@@ -26,7 +26,6 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { createApp, type App } from "../src/app.ts";
 import { handsBack, type ApprovalRequest, type StepRecord } from "../src/brain/agent.ts";
@@ -38,6 +37,7 @@ import type { Reply } from "../src/orchestrator.ts";
 import type { Tool } from "../src/tools/registry.ts";
 import { fetchUrl } from "../src/tools/builtin/fetch-url.ts";
 import { fakeGmail } from "../test/unit/fake-gmail.ts";
+import { isEntryPoint } from "../src/shared/entry.ts";
 
 // Ceilings, measured on main 1d74228 (docs/evals/questions-2026-12-04.md). Lower them with the fix that earns it; raising
 // one is a decision about how often IMPEX may interrupt Michael, not a test repair. HABITS_MAX went from 6 to 0 with the
@@ -714,6 +714,5 @@ async function main(): Promise<void> {
   process.exitCode = results.every((r) => r.pass) && !ceilings.length ? 0 : 1;
 }
 
-// Run only as the entry point (the harness tests import `world` and `run`); import.meta.main needs Node 24.2, engines allow 24.0.
-// Node loads the entry by its real path, so a path through a symlink or junction is resolved first (else nothing would run).
-if (process.argv[1] && pathToFileURL(fs.realpathSync(process.argv[1])).href === import.meta.url) await main();
+// Run only as the entry point (the harness tests import `world` and `run`); see src/shared/entry.ts (E-104).
+if (isEntryPoint(import.meta.url)) await main();

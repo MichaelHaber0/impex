@@ -72,6 +72,47 @@ export function redactPrompt(text: string): string {
   // A generated-looking value named as a token ("Authorization: Bearer x9Y..."); `token = randomBytes(24)` is not one.
   return namedTokens(out);
 }
+// A key that names a credential (`apiKey`, `HF_TOKEN`, `password`): its string value is checked as `key=value`, the way
+// NAMED_VALUE read it when records were redacted as one serialized line.
+const CREDENTIAL_KEY = /(?:key|secret|token|password|passwd|passphrase|credentials?)$/i;
+/**
+ * A JSON value with every string inside it (keys too) put through `redact`, so the result serializes to valid JSON
+ * (ISSUES E-87: redacting the serialized line cut `\"` escapes in half, the line no longer parsed and was lost, and a
+ * saved conversation threw). A string under a credential-named key that holds a value of its own shape is replaced
+ * whole. `hits.n` counts the strings that changed. Values that are not plain JSON come back as JSON would write them.
+ */
+export function redactValue<T>(value: T, redactText: (text: string) => string, hits: { n: number } = { n: 0 }): T {
+  const seen = new WeakSet<object>();
+  const walk = (v: unknown, key?: string): unknown => {
+    if (typeof v === "string") {
+      const own = redactText(v);
+      if (own !== v) { hits.n += 1; return own; }
+      if (key !== undefined && CREDENTIAL_KEY.test(key)) {
+        const pair = `${key}=${v}`;
+        if (redactText(pair) !== pair) { hits.n += 1; return "[REDACTED]"; }
+      }
+      return v;
+    }
+    if (!v || typeof v !== "object") return v;
+    const json = (v as { toJSON?: unknown }).toJSON;
+    if (typeof json === "function") return walk((json as () => unknown).call(v), key);
+    if (seen.has(v)) return undefined; // JSON.stringify would throw on a cycle; a record keeps the rest
+    seen.add(v);
+    try {
+      if (Array.isArray(v)) return v.map((x) => walk(x));
+      const out: Record<string, unknown> = {};
+      for (const [k, x] of Object.entries(v)) {
+        const rk = redactText(k);
+        if (rk !== k) hits.n += 1;
+        out[rk] = walk(x, k);
+      }
+      return out;
+    } finally {
+      seen.delete(v);
+    }
+  };
+  return walk(value) as T;
+}
 const RANK: Record<LogLevel, number> = { debug: 10, info: 20, warn: 30, error: 40 };
 
 export function redact(text: string, secrets: readonly string[]): string {
@@ -108,10 +149,11 @@ function humanValue(v: unknown): string {
 export function createLogger(opts: LoggerOptions): Logger {
   fs.mkdirSync(path.dirname(opts.file), { recursive: true });
   const scrub = (text: string) => redactRecord(text, opts.secrets);
+  const redactJson = (value: unknown) => JSON.stringify(redactValue(value, scrub));
 
   function write(level: LogLevel, event: string, meta: Meta = {}): void {
     if (RANK[level] < RANK[opts.level]) return;
-    const line = scrub(JSON.stringify({ ts: new Date().toISOString(), level, event, ...meta }));
+    const line = redactJson({ ts: new Date().toISOString(), level, event, ...meta });
     fs.appendFileSync(opts.file, line + "\n", "utf8");
     if (opts.stderr && RANK[level] >= RANK.warn) {
       const pairs = Object.entries(meta)

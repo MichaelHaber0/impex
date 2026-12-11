@@ -7,6 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { StepRecord, TaskRecord } from "./agent.ts";
+import { redactValue } from "../shared/logger.ts";
 import type { Plan } from "./plan.ts";
 
 interface StartLine { t: "start"; id: string; sessionId: string; objective: string; startedAt: string; pid: number; unattended?: string }
@@ -117,7 +118,7 @@ export function recoverInterrupted(tasksFile: string, o: { now?: () => number; r
     ...(plan ? { plan } : {}),
   }));
   try {
-    if (records.length) fs.appendFileSync(tasksFile, records.map((r) => redact(JSON.stringify(r)) + "\n").join(""), "utf8");
+    if (records.length) fs.appendFileSync(tasksFile, records.map((r) => JSON.stringify(redactValue(r, redact)) + "\n").join(""), "utf8");
     const still = [...open.values()].filter((x) => !cut.includes(x));
     fs.writeFileSync(file, still.flatMap((x): Line[] => [x.start, ...x.steps, ...(x.plan ? [{ t: "plan" as const, id: x.start.id, plan: x.plan }] : []), ...(x.running ? [{ t: "inflight" as const, id: x.start.id, tool: x.running }] : [])]).map((l) => JSON.stringify(l) + "\n").join(""), "utf8");
   } catch {
