@@ -1,6 +1,6 @@
 # Task-specific quality review
 
-On main at `4a70846`, seven deliberately defective drafts reached the user with a completed task record. With bounded review enabled, the same scripted provider received a correction opportunity on all seven. The final products passed all ten offline scenarios. The added work increased model calls from 12 to 33 across the suite.
+On main at `c406d88`, seven deliberately defective drafts reached the user with a completed task record. With bounded review enabled, the same scripted provider received a correction opportunity on all seven. The final products passed all ten offline scenarios. The added work increased model calls from 12 to 33 across the suite.
 
 ## Runtime design
 
@@ -22,7 +22,7 @@ Run the benchmark from the branch with normal development dependencies installed
 
 ```sh
 npm run eval:excellence
-git worktree add --detach ../impex-quality-baseline 4a70846
+git worktree add --detach ../impex-quality-baseline c406d88
 cp evals/excellence.ts ../impex-quality-baseline/evals/excellence.ts
 (cd ../impex-quality-baseline && ln -s ../impex-excellence/node_modules node_modules && node --import ./test/temp-sandbox.ts evals/excellence.ts)
 ```
