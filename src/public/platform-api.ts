@@ -9,7 +9,8 @@ import { CHALLENGE_TTL, opaque, SESSION_TTL, type Accounts } from "./accounts.ts
 import { backup, list as listBackups } from "./backup.ts";
 import { measure, worst, type Control, type Level, type PlatformSettings } from "./control.ts";
 import type { PlatformChat } from "./conversation.ts";
-import { cookie, equal, HttpError, input, send, sessionToken } from "./http.ts";
+import { cookie, equal, HttpError, input, readBody, send, sessionToken } from "./http.ts";
+import { CALL_LIMITS, CALL_NOTICE, checkWav, spoken } from "./call.ts";
 import type { JobQueue } from "./jobs.ts";
 import type { ModelGate } from "./model-gate.ts";
 import { HashBusy, hashPassword, passwordProblem, verifyPassword } from "./passwords.ts";
@@ -40,6 +41,7 @@ const S = {
   memFlag: z.object({ id, disabled: z.boolean() }).strict(),
   task: z.object({ conversation: id, text: z.string().trim().min(1).max(8000), private: z.boolean().optional() }).strict(),
   deleteAccount: z.object({ password }).strict(),
+  callSpeak: z.object({ text: z.string().trim().min(1).max(CALL_LIMITS.speakChars), private: z.boolean().optional() }).strict(),
 };
 const A = {
   settings: z.object({
@@ -352,7 +354,7 @@ export function platformApi(o: PlatformOptions) {
     }
 
     // ---- Everything below needs a signed-in, active account ----
-    const platformPaths = /^\/api\/(conversations|messages|say|memory|tasks|export|usage|account|logout-everywhere)(\/|$)/;
+    const platformPaths = /^\/api\/(conversations|messages|say|memory|tasks|export|usage|account|logout-everywhere|call)(\/|$)/;
     if (!platformPaths.test(path)) return false;
     const token = sessionToken(req);
     const account = token ? accounts.sessionAccount(token, now()) : undefined;
@@ -385,6 +387,47 @@ export function platformApi(o: PlatformOptions) {
         const { files, ...rest } = r;
         send(res, 200, { ...rest, ...(files ? { files: files.map((f) => ({ name: f.name, mime: f.mime, data: f.bytes.toString("base64") })) } : {}), usage: t.usage() }); return true;
       } finally { release(); }
+    }
+    // ---- The call page (ADR-0176): speak, hear the answer. One utterance in, one reply out; the server keeps no audio. ----
+    if (path === "/api/call/config") {
+      await input(req, S.none);
+      const can = o.chat.callAbilities(account);
+      send(res, 200, { listen: can.listen, serverVoice: can.speak, maxSeconds: 20, notice: CALL_NOTICE }); return true;
+    }
+    if (path === "/api/call/turn") {
+      limit([{ key: `call-turn:${account}`, max: 30, window: 60_000 }], "Slow down a little: too many spoken turns in a minute.");
+      if (resources().level === "reject") throw new HttpError(503, "IMPEX is at capacity right now. Your conversations are safe; try again in a few minutes.");
+      if (req.method !== "POST" || String(req.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase() !== "audio/wav") throw new HttpError(415, "Expected WAV audio.");
+      const url = new URL(req.url ?? "/", "http://x");
+      const conversation = z.string().uuid().safeParse(url.searchParams.get("c"));
+      if (!conversation.success) throw new HttpError(400, "Check the information you entered.");
+      const priv = url.searchParams.get("p") === "1";
+      const wav = await readBody(req, CALL_LIMITS.maxBytes);
+      const checked = checkWav(wav);
+      if (!checked.ok) throw new HttpError(400, checked.reason);
+      // A caller who hangs up or closes the page stops the work: no answer is generated for nobody.
+      const gone = new AbortController();
+      res.on("close", () => { if (!res.writableEnded) gone.abort(); });
+      const release = await slot();
+      try {
+        const t0 = performance.now();
+        const heard = await o.chat.listen(account, { kind: "audio", mime: "audio/wav", bytes: wav }, { signal: gone.signal, private: priv });
+        const listenMs = Math.round(performance.now() - t0);
+        if ("error" in heard) { send(res, 200, { heard: "", reply: "", limited: heard.limited ?? "speech", ...(heard.error ? { note: heard.error } : {}), listenMs }); return true; }
+        const t1 = performance.now();
+        const r = await quota(() => o.chat.turn(account, conversation.data, heard.text, { signal: AbortSignal.any([gone.signal, AbortSignal.timeout(CALL_LIMITS.turnMs)]), private: priv, voice: true }));
+        const thinkMs = Math.round(performance.now() - t1);
+        const reply = r.limited === "cancelled" ? "Sorry, that took too long. Could you say it again?" : spoken(r.reply);
+        send(res, 200, { heard: heard.text, reply, ...(r.limited ? { limited: r.limited } : {}), ...(r.model ? { model: r.model } : {}), ...(r.files?.length ? { filesInChat: true } : {}), listenMs, thinkMs }); return true;
+      } finally { release(); }
+    }
+    if (path === "/api/call/speak") {
+      limit([{ key: `call-speak:${account}`, max: 90, window: 60_000 }], "Too many sentences to speak in a minute.");
+      const b = await input(req, S.callSpeak);
+      const made = await o.chat.speak(account, b.text, { private: Boolean(b.private) });
+      if ("limited" in made) { send(res, 200, { limited: made.limited }); return true; }
+      res.writeHead(200, { "content-type": made.mime === "audio/mpeg" ? "audio/mpeg" : "application/octet-stream" });
+      res.end(made.audio); return true;
     }
     if (path === "/api/memory/list") { const b = await input(req, S.memList); send(res, 200, t.memories({ ...(b.layer ? { layer: b.layer } : {}), history: Boolean(b.history), offset: b.offset ?? 0 })); return true; }
     if (path === "/api/memory/add") { const b = await input(req, S.memAdd); send(res, 200, quota(() => t.remember({ layer: b.layer, text: b.text, source: "user", ...(b.scope ? { scope: b.scope } : {}) }))); return true; }

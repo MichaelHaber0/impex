@@ -7,7 +7,7 @@ Generated from src/config/registry.ts by `npm run settings:docs`: change the tab
 Settings go in `.env` beside `package.json` on the PC or the server (a value already in the real environment wins); free
 provider keys can also be pasted on the Models page. Never commit a `.env`, and never paste a secret into a chat or a document.
 
-261 settings in use, 19 retired. 111 are read once at start by `src/config/` (Loader: yes):
+263 settings in use, 19 retired. 111 are read once at start by `src/config/` (Loader: yes):
 a wrong value there stops the start with a message that names the setting. The others are read where they are used, so a
 typo is not reported; new settings go through the loader (the test lets the others only shrink).
 
@@ -282,6 +282,8 @@ IMPEX never shows, logs or sends.
 
 | Setting | Default | Values | Where | Loader | What it does |
 |-|-|-|-|-|-|
+| `IMPEX_BROKER_TTS_MODEL` | `@cf/deepgram/aura-1` | @cf/deepgram/aura-1, @cf/deepgram/aura-2-en or @cf/myshell-ai/melotts | broker | no | The Cloudflare voice for the public call page (ADR-0176); aura-1 costs about 1,364 of the free 10,000 daily Neurons per 1,000 characters, and speech gets 40% of the pool. |
+| `IMPEX_BROKER_TTS_VOICE` | `asteria` | an Aura speaker name, such as asteria, luna or thalia | broker | no | Which Aura voice the public call page speaks with. |
 | `IMPEX_BROKER_KEYLESS` |  | provider ids, comma separated (e.g. kilo,horde,pollinations) | broker | no | Open endpoints the broker may use for public AI (ADR-0175); off by default, and the reviewed provider file must still list each as allowed. |
 | `IMPEX_BROKER_CLOUDFLARE_ACCOUNT_ID` |  | a 32-character account ID | broker | no | The broker's own Cloudflare account for public AI, with IMPEX_BROKER_CLOUDFLARE_API_TOKEN (ADR-0160). |
 | `IMPEX_BROKER_SUBJECT_KEY` (secret) |  | 64 hex digits | broker | no | Key the broker derives its per-person subjects with; required. |

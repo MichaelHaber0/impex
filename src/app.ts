@@ -750,11 +750,14 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   }
   const kokoro = kokoroOn ? { exe: kokoroPy, pre: [kokoroScript], model: "blend", serveUrl: `http://127.0.0.1:${kokoroPort}/` } : undefined;
   const piper = !config.voice.enabled || overrides.fetch ? undefined : kokoro ?? (fs.existsSync(piperExe) && fs.existsSync(piperModel) ? { exe: piperExe, model: voiceFile } : undefined);
+  const cloudflareVoiceKey = config.freeProviders.find((p) => p.id === "cloudflare")?.apiKey;
   const voice = createVoice({
     ...(piper ? { piper } : {}),
     ...(config.voice.enabled && config.secrets.groqApiKey ? { groqApiKey: config.secrets.groqApiKey } : {}),
     ...(config.voice.enabled && config.secrets.elevenLabsApiKey && paidAllowed("elevenlabs") ? { elevenLabsApiKey: config.secrets.elevenLabsApiKey } : {}),
     ...(config.voice.enabled && config.voice.localStt ? { localStt: config.voice.localStt } : {}),
+    // Free Cloudflare voice for spoken replies (ADR-0176): only with the key and account the models already use.
+    ...(config.voice.enabled && cloudflareVoiceKey && config.cloudflareAccountId ? { cloudflare: { accountId: config.cloudflareAccountId, apiToken: cloudflareVoiceKey } } : {}),
     ...(config.voice.elevenLabsVoiceId ? { elevenLabsVoiceId: config.voice.elevenLabsVoiceId } : {}),
     sttModel: config.voice.sttModel, ttsModel: config.voice.ttsModel, ttsVoice: config.voice.ttsVoice, logger,
     ...(overrides.fetch ? { fetch: overrides.fetch } : {}),

@@ -8,7 +8,7 @@ import { mailBroker } from "./mail-broker.ts";
 import { PhotonCreditLedger } from "./photon-credit.ts";
 import { photonMailBroker } from "./photon-mail.ts";
 import { photonMailApi } from "./photon-mail-api.ts";
-import { modelBroker, modelTransports, ModelPool, speechTransports } from "./model-broker.ts";
+import { modelBroker, modelTransports, ModelPool, speakTransports, speechTransports } from "./model-broker.ts";
 import { providerPolicies } from "../public/model-gate.ts";
 import { e164 } from "../public/providers.ts";
 
@@ -85,7 +85,7 @@ if (env.IMPEX_BROKER_META_EMERGENCY_STOP === "1") billing.halt("whatsapp", "hist
 const transports = modelTransports(env);
 const models = env.IMPEX_BROKER_MODELS === "1" && transports.size ? modelBroker({
   policies: () => providerPolicies(rootFile("/etc/impex-broker/model-providers.json")),
-  transports, pool: new ModelPool(receipts), speech: speechTransports(env),
+  transports, pool: new ModelPool(receipts), speech: speechTransports(env), speak: speakTransports(env),
 }) : undefined;
 const mail = resend && !photonMail && mailBroker({ billing, subjectKey, resend });
 const photon = photonMail && photonMailBroker({
