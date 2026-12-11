@@ -10,6 +10,7 @@
 import type { IssueRow } from "./documents.ts";
 import { OWNER_ONLY } from "./protocol.ts";
 import { nextFor } from "./queue.ts";
+import { findingId, type FindingRecord } from "../sessionlog/findings.ts";
 import type { Item, NewItem, Queue } from "./queue.ts";
 
 export const SELF_NOTE = "self-directed";
@@ -49,9 +50,29 @@ export function selfDirectedToday(queue: Queue, now: Date): number {
 
 export type Pick =
   | { kind: "queue"; id: string; why: string }
-  | { kind: "issue" | "sweep"; input: NewItem; why: string };
+  | { kind: "issue" | "sweep"; input: NewItem; why: string }
+  /** A defect the conversation review found in a live chat (ADR-0185); `findingId` is the record to mark as taken. */
+  | { kind: "finding"; input: NewItem; why: string; findingId: string };
 
-export interface PickOptions { perDay: number; now: Date }
+export interface PickOptions {
+  perDay: number;
+  now: Date;
+  /** Open findings from the conversation reviews, worst first (`openFindings`). */
+  findings?: readonly FindingRecord[];
+}
+
+/** The `source` of a queue item made from a conversation finding. */
+export const FINDING_SOURCE = "SR:";
+
+function findingItem(f: FindingRecord): NewItem {
+  const sev = SEVERITY[f.severity] ?? 3;
+  const seen = f.sightings > 1 ? ` (seen ${f.sightings} times${f.regressions ? `, came back ${f.regressions}x after a fix` : ""})` : "";
+  return {
+    title: `Live chat defect: ${f.title}${seen}`.slice(0, 200), owner: "claude", source: `${FINDING_SOURCE}${findingId(f.fingerprint)}`,
+    impact: 5 - Math.min(sev, 3), urgency: 4 - Math.min(sev, 2), value: 4 - Math.min(sev, 2), effort: 3, needsOwner: false, dependsOn: [],
+    acceptance: `${f.acceptance}. Fix the root cause with a test that failed before; \`npm run check\` passes.`.slice(0, 500),
+  };
+}
 
 /** The next piece of work for Claude when GPT cannot direct; undefined when the daily cap is reached. */
 export function pickSelfDirected(queue: Queue, issues: IssueRow[], opts: PickOptions): Pick | undefined {
@@ -75,6 +96,13 @@ export function pickSelfDirected(queue: Queue, issues: IssueRow[], opts: PickOpt
       && !ownerOnlyText(`${r.finding}\n${r.status}\n${r.acceptance}`).length)
     .sort((a, b) => (SEVERITY[a.severity] ?? 9) - (SEVERITY[b.severity] ?? 9) || a.id.localeCompare(b.id, undefined, { numeric: true }));
   const row = rows[0];
+  // A defect found in a live conversation competes with the backlog by severity; the backlog wins a tie.
+  const taken = new Set(queue.items.map((i) => i.source));
+  const finding = (opts.findings ?? []).find((f) => f.status === "open" && !taken.has(`${FINDING_SOURCE}${findingId(f.fingerprint)}`)
+    && !ownerOnlyText(`${f.title}\n${f.acceptance}`).length);
+  if (finding && (!row || (SEVERITY[finding.severity] ?? 9) < (SEVERITY[row.severity] ?? 9))) {
+    return { kind: "finding", why: `open ${finding.severity} defect found in a live conversation (${finding.rule})`, input: findingItem(finding), findingId: findingId(finding.fingerprint) };
+  }
   if (row) {
     const sev = SEVERITY[row.severity] ?? 3;
     return {

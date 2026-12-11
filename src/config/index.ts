@@ -77,6 +77,8 @@ export interface Config {
   email: { address?: string; allow: string[] };
   /** Feedback digests from the public service (ADR-0171): where `npm run feedback:mail` mails them and where it finds them. */
   feedback: { email?: string; spool: string };
+  /** The record and review of each of Michael's own conversations (ADR-0185). */
+  sessionLog: { enabled: boolean; idleMs: number; dir: string };
   /** How much IMPEX may do without asking (ADR-0014): ask (default) | auto | full. */
   autonomy: Autonomy;
   /** Autonomy (READ.md §7): reversible tools that may run without asking (add) or must always ask (remove). */
@@ -143,6 +145,8 @@ const FIELDS = {
   IMPEX_CUSTOM_MAX_OUTPUT: int(256, 128_000),
   IMPEX_CUSTOM_HISTORY_CHARS: int(4_000, 4_000_000),
   IMPEX_DESKTOP_NOTIFY: onOff,
+  IMPEX_SESSION_LOG: onOff,
+  IMPEX_SESSION_IDLE_MIN: int(5, 1440),
   IMPEX_GOAL_ROUNDS: int(1, 500),
   IMPEX_GOAL_HOURS: int(1, 720),
   IMPEX_GOAL_SESSION_MIN: int(10, 720),
@@ -287,6 +291,9 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const feedbackEmail = clean(env.IMPEX_FEEDBACK_EMAIL)?.toLowerCase();
   if (feedbackEmail && !isAddr(feedbackEmail)) problems.push("IMPEX_FEEDBACK_EMAIL: expected an email address");
   const feedbackSpool = clean(env.IMPEX_FEEDBACK_SPOOL);
+  const sessionLogOn = read("IMPEX_SESSION_LOG") === "on";
+  const sessionIdleMin = read("IMPEX_SESSION_IDLE_MIN");
+  const sessionDir = clean(env.IMPEX_SESSION_REPORTS_DIR);
   const toolList = (name: "IMPEX_GRANTS" | "IMPEX_ASK") => {
     const names = (clean(env[name]) ?? "").split(",").map((s) => s.trim()).filter(Boolean);
     if (names.some((n) => !/^[\w-]{1,64}$/.test(n))) problems.push(`${name}: expected comma-separated tool names`);
@@ -413,6 +420,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     autonomy,
     ownGitOwners: Object.freeze(ownGitOwners) as string[],
     grants: Object.freeze({ add: Object.freeze(grantsAdd) as string[], remove: Object.freeze(grantsRemove) as string[] }),
+    sessionLog: Object.freeze({ enabled: sessionLogOn, idleMs: sessionIdleMin * 60_000, dir: sessionDir ? path.resolve(sessionDir) : path.join(path.resolve(dataDir), "session-reports") }),
     feedback: Object.freeze({ ...(feedbackEmail ? { email: feedbackEmail } : {}), spool: feedbackSpool ? path.resolve(feedbackSpool) : path.join(path.resolve(dataDir), "public", "feedback-spool") }),
     email: Object.freeze({ ...(emailAddress ? { address: emailAddress } : {}), allow: Object.freeze(emailAllow) as string[] }),
     // Michael never presses Continue (2026-11-18): the step budget extends itself until the time or cost limit.

@@ -68,6 +68,8 @@ const Config = z.object({
   planEffort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional(),
   planPerDay: z.number().int().min(0).max(50).optional(),
   planMinChars: z.number().int().min(0).optional(),
+  /** Where the live IMPEX keeps its conversation reviews (its data/session-reports folder, ADR-0185). Unset: not read. */
+  sessionReports: z.string().optional(),
   /** Watchdog thresholds in minutes (defaults in src/executive/watchdog.ts). */
   watchdog: z.object({ marginMin: z.number().min(0), silentMin: z.number().min(1), heartbeatMin: z.number().min(1) }).partial().optional(),
 }).strict();
@@ -110,6 +112,7 @@ function build(store: Store, config: Config, signal?: AbortSignal, sideSignal: A
     store, executive, engineer, auditor, ...(support ? { support } : {}), run: spawnRunner, checks: defaultChecks(), repo: config.repo,
     workdir: config.workdir, mandate: fs.readFileSync(mandateFile, "utf8"), limits, now: () => new Date(), ...(signal ? { signal } : {}),
     pushBranches: config.pushBranches === true,
+    ...(config.sessionReports ? { sessionFindings: path.resolve(config.sessionReports) } : {}),
     ...(config.planPacing !== false ? { planUsage: (now: Date) => readPlanUsage(now) } : {}),
     ...(config.reservePercent !== undefined ? { reservePercent: config.reservePercent } : {}),
     ...(config.plan !== false ? { planModels: {

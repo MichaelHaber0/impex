@@ -19,6 +19,7 @@ import { createPhotonSignals } from "../photon/signals.ts";
 import { createPhotonOutbox, type OutboundContent, type SubmitResult } from "../photon/outbox.ts";
 import { ackPhotonWork, claimPhotonWork, photonReceipts, takeInterruptedPhotonWork } from "../photon/receipts.ts";
 import { photonWebhook } from "../photon/webhook.ts";
+import type { EventInput } from "../sessionlog/events.ts";
 import { contactCardFile, contactPosterFile, DEFAULT_INTRO, type ContactCardFile, type ContactCardOptions } from "./contact-card.ts";
 
 export interface PublicIMessageOptions {
@@ -46,6 +47,11 @@ export interface PublicIMessageOptions {
    *  sequence (welcome text, poster, card, instructions) is sent first instead, before the first answer.
    *  Absent: nothing is sent. Build the options with `defaultContactCard()`. */
   contactCard?: ContactCardOptions;
+  /**
+   * Optional: notes each turn for the conversation review (ADR-0185): lengths, timings and outcomes only, never a
+   * message, a reply, a phone number or a file. `account` is the IMPEX account id. Absent: nothing is recorded.
+   */
+  session?: (account: string, event: EventInput) => void;
   request?: typeof fetch;
   now?: () => number;
   log?: (event: string, data?: Record<string, unknown>) => void;
@@ -211,6 +217,10 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
     const welcomeFirst = o.contactCard?.welcome !== undefined;
     const keepTyping = setInterval(() => void typing(chat), 4500);
     keepTyping.unref?.();
+    const note = (event: EventInput) => { try { o.session?.(account, event); } catch { /* a review must never stop a chat */ } };
+    const began = (o.now ?? Date.now)();
+    note({ t: "in", len: text.length, ...(attachments.length ? { files: attachments.length } : {}), outcome: "task" });
+    let answered = false;
     try {
       const signal = AbortSignal.any([control.signal, stop.signal]);
       if (welcomeFirst) await sendCard(chat, control.signal); // a new person's first message from IMPEX is the welcome, before any answer
@@ -218,17 +228,28 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
         const x = await o.intercept(account, text, signal).catch(() => { log("public_imessage_intercept_failed"); return { handled: false, reply: undefined }; });
         if (x.handled) {
           if (x.reply && !control.signal.aborted) await delivery.sendText(chat, x.reply, asked && asked !== newest.get(chat) ? { replyTo: asked } : {});
+          note({ t: "task", status: "done", len: x.reply?.length ?? 0, ms: Math.round((o.now ?? Date.now)() - began) });
+          answered = true;
           if (!welcomeFirst) await sendCard(chat, control.signal);
           return;
         }
       }
       const result = attachments.length ? await o.turn(account, text, signal, { attachments }) : await o.turn(account, text, signal);
-      if (control.signal.aborted) return;
+      if (control.signal.aborted) { answered = true; note({ t: "stopped" }); return; }
       const replyTo = asked && asked !== newest.get(chat) ? asked : undefined;
-      await delivery.sendText(chat, result.reply, replyTo ? { replyTo } : {});
+      const turnMs = Math.round((o.now ?? Date.now)() - began);
+      try {
+        await delivery.sendText(chat, result.reply, replyTo ? { replyTo } : {});
+      } catch (e) { answered = true; note({ t: "send_failed", detail: e instanceof Error ? e.name : "Error" }); throw e; }
+      note({ t: "task", status: "done", len: result.reply.length, ms: turnMs });
+      if (!result.reply.trim()) note({ t: "reply_empty" });
+      answered = true;
       await sendFiles(chat, result.files ?? [], signal);
       if (!welcomeFirst) await sendCard(chat, signal);
-    } catch { log("public_imessage_turn_failed"); }
+    } catch (e) {
+      log("public_imessage_turn_failed");
+      if (!answered) note(control.signal.aborted ? { t: "stopped" } : { t: "error", ms: Math.round((o.now ?? Date.now)() - began), detail: e instanceof Error ? e.name : "Error" });
+    }
     finally { clearInterval(keepTyping); if (running.get(chat) === control) running.delete(chat); }
   }
 

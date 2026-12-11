@@ -233,6 +233,7 @@ export async function runTelegramBot(app: App, opts: BotOptions): Promise<void> 
     await opts.api.sendVoice!(chat, await toOgg(audio));
   }
   const hub = createChatHub<number>(app, {
+    ...(app.sessionLog ? { sessionLog: app.sessionLog } : {}),
     name: "telegram", signal: opts.signal, mapFile: path.join(app.config.dataDir, "telegram.json"),
     queueFile: path.join(app.config.dataDir, "telegram-queue.json"),
     taskInstructions: TELEGRAM_INSTRUCTIONS,

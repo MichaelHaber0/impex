@@ -129,6 +129,7 @@ interface WaPayload { entry?: Array<{ changes?: Array<{ value?: { metadata?: { p
 
 export async function startWhatsApp(app: App, opts: WhatsAppOptions): Promise<WhatsAppServer> {
   const hub = createChatHub<string>(app, {
+    ...(app.sessionLog ? { sessionLog: app.sessionLog } : {}),
     name: "whatsapp", signal: opts.signal, mapFile: path.join(app.config.dataDir, "whatsapp.json"), queueFile: path.join(app.config.dataDir, "whatsapp-queue.json"),
     sendOne: (to, text) => opts.api.sendText(to, text),
     ...(app.pcControl ? { control: (text: string) => app.pcControl!.command(text) } : {}),

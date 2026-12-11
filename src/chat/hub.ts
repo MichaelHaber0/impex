@@ -10,6 +10,7 @@ import { formatError } from "../cli/commands.ts";
 import type { ApprovalRequest } from "../orchestrator.ts";
 import { approvalQuestion, isYes } from "../shared/approval.ts";
 import { runFromChat } from "../scheduler/origin.ts";
+import type { SessionLog } from "../sessionlog/index.ts";
 
 export interface ChatHubOptions<K extends string | number> {
   /** Sends one message; the hub splits long text first (`maxLength`). */
@@ -48,6 +49,11 @@ export interface ChatHubOptions<K extends string | number> {
    * being worked on is reported, never run again. Unset: nothing is kept (as before).
    */
   queueFile?: string;
+  /**
+   * The record of each conversation, reviewed for defects when it is over (ADR-0185). Michael's own chats: redacted text is
+   * kept. Unset: nothing is recorded.
+   */
+  sessionLog?: SessionLog;
 }
 
 const REACT_MARK = /[*_]{0,2}\[react:([^\]]{1,8})\][*_]{0,2}/g;
@@ -181,7 +187,7 @@ export function buildTodaySummary(data: TodayData, now: number = Date.now()): st
   return `Today, ${day}\n\n${sections.join("\n\n")}`;
 }
 
-interface Item { text: string; attachments?: Attachments; /** Runs alongside the main task, in a session of its own. */ side?: boolean; messageId?: number; /** Its entry in the queue file. */ entry?: string }
+interface Item { /** When it was received. */ at?: number; text: string; attachments?: Attachments; /** Runs alongside the main task, in a session of its own. */ side?: boolean; messageId?: number; /** Its entry in the queue file. */ entry?: string }
 interface QueueEntry<K> { id: string; chat: K; text: string; files?: string[]; messageId?: number; state: "queued" | "running"; at: string }
 /** A message that waited longer than this across a restart is reported, not run: it may no longer be wanted. */
 const QUEUE_MAX_AGE_MS = 12 * 3_600_000;
@@ -228,6 +234,8 @@ function loadMap(file: string, warn: (detail: string) => void): Record<string, s
 
 export function createChatHub<K extends string | number>(app: App, opts: ChatHubOptions<K>): ChatHub<K> {
   const logErr = (event: string, e: unknown) => app.logger.error(`${opts.name}_${event}`, { detail: e instanceof Error ? e.message : String(e) });
+  opts.sessionLog?.start();
+  const rec = (chat: K) => ({ channel: opts.name, chat, level: "owner" as const });
   const sessionOf = loadMap(opts.mapFile, (detail) => app.logger.warn(`${opts.name}_map_reset`, { detail }));
   const saveMap = () => {
     try {
@@ -276,7 +284,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     text = takeReaction(text).text;
     if (!text) return;
     if (opts.sendText) {
-      try { await opts.sendText(chat, text, answers); } catch (e) { logErr("send_failed", e); }
+      try { await opts.sendText(chat, text, answers); } catch (e) { logErr("send_failed", e); opts.sessionLog?.note(rec(chat), { t: "send_failed", detail: sendError(e) }); }
       return;
     }
     for (const part of splitMessage(text, opts.maxLength)) {
@@ -284,9 +292,11 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
         await opts.sendOne(chat, part);
       } catch (e) {
         logErr("send_failed", e);
+        opts.sessionLog?.note(rec(chat), { t: "send_failed", detail: sendError(e) });
       }
     }
   };
+  const sendError = (e: unknown) => app.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200);
 
   /** The next message from this chat that arrives AFTER now. Queued messages are never answers. */
   function nextReply(state: ChatState, timeoutMs: number, signal: AbortSignal = opts.signal): Promise<string> {
@@ -311,7 +321,9 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     const answer = state.approvals.then(async () => {
       if (signal.aborted) return false;
       await send(chat, approvalQuestion(req));
-      return isYes(await nextReply(state, opts.approvalTimeoutMs ?? APPROVAL_TIMEOUT_MS, signal));
+      const said = await nextReply(state, opts.approvalTimeoutMs ?? APPROVAL_TIMEOUT_MS, signal);
+      if (!signal.aborted) opts.sessionLog?.note(rec(chat), { t: "approval", tool: req.tool, outcome: said === "" ? "timeout" : isYes(said) ? "yes" : "no" });
+      return isYes(said);
     });
     state.approvals = answer.catch(() => {});
     return answer;
@@ -325,6 +337,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     if (cmd === "/new") {
       delete sessionOf[key];
       saveMap();
+      void opts.sessionLog?.end(rec(chat), "new");
       return send(chat, "Started a new conversation.");
     }
     if (cmd === "/list" || cmd === "/lists" || cmd === "/todo") return send(chat, app.lists.show(cmd === "/todo" ? "to-do" : undefined));
@@ -436,6 +449,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       // Tools see which chat asked (a reminder set here is sent back here).
       const handling = typeof chat === "number" ? runFromChat({ channel: opts.name, chatId: chat }, run) : run();
       const reply = await Promise.race([handling, aborted]);
+      opts.sessionLog?.task(rec(chat), reply, Date.now() - (item.at ?? Date.now()));
       const notices = reply.notices.map((n) => `! ${n}`).join("\n");
       const { emoji, text: said } = takeReaction(reply.text);
       let reactedOk = false;
@@ -446,6 +460,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       // A reply that is only a reaction sends nothing more; if the reaction could not be set, the emoji is sent instead.
       const body = [said || (emoji && !reactedOk ? emoji : ""), notices].filter(Boolean).join("\n\n") || (emoji ? "" : "(no reply)");
       // No quote of his message in front of the answer: Michael asked several times for it to go (2026-11-26).
+      if (body === "(no reply)") opts.sessionLog?.note(rec(chat), { t: "reply_empty" });
       if (body) await send(chat, body, item.messageId);
       if (opts.sendFile || opts.sendArtifact) {
         const sources = [reply.text, ...reply.steps.filter((step) => step.ok).map((step) => step.output)].join("\n");
@@ -462,6 +477,14 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
         }
       }
     } catch (e) {
+      const log = opts.sessionLog;
+      if (log) {
+        const ms = Date.now() - (item.at ?? Date.now());
+        if (timedOut) log.note(rec(chat), { t: "timeout", ms });
+        else if (opts.signal.aborted && !stop.signal.aborted) log.note(rec(chat), { t: "restart_cut", count: 1 }); // IMPEX itself stopped
+        else if (stop.signal.aborted) log.note(rec(chat), { t: "stopped", ms });
+        else log.note(rec(chat), { t: "error", ms, detail: app.logger.redact(formatError(e)).replace(/\s+/g, " ").slice(0, 200) });
+      }
       await send(chat, timedOut
         ? "I stopped this request after " + Math.ceil(timeoutMs / 60_000) + " minutes. Send it again in a smaller part if you still need it."
         : (stop.signal.aborted || opts.signal.aborted) ? "Stopped." : app.logger.redact(formatError(e)));
@@ -490,20 +513,28 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       const word = text.trim();
       const running = Boolean(state.abort) || state.side.size > 0;
       const controlled = opts.control && !attachments ? opts.control(word) : undefined;
+      // What this message is, for the conversation record: work to do goes through enqueue, which records it.
+      const seen = (outcome: "command" | "answer" | "control", dropped = 0) => {
+        opts.sessionLog?.inbound(rec(chat), { text: outcome === "control" ? "" : word, outcome });
+        if (dropped) opts.sessionLog?.note(rec(chat), { t: "control", outcome: "dropped", count: dropped });
+      };
       if (controlled !== undefined) {
+        seen("control");
         if (state.waiter) state.waiter("no"); // a switch is never an answer to a question: that question is declined
         void Promise.resolve(controlled).then((answer) => send(chat, answer)).catch((e) => logErr("control_failed", e));
         return;
       }
       if ((running || word.startsWith("/")) && !attachments) {
         if (STATUS_WORDS.test(word) && (running || word.startsWith("/"))) {
+          seen("command");
           const lines = [...state.jobs.values()].map((j) => `- "${brief(j.text)}" (${since(j.at)})`);
           void send(chat, lines.length ? `Working on:\n${lines.join("\n")}${state.inbox.length ? `\n${state.inbox.length} more waiting.` : ""}\nSend pause to hold it, or stop to cancel.` : "Nothing is running.");
           return;
         }
         if (!state.waiter && PAUSE_WORDS.test(word) && (running || word.startsWith("/"))) {
           const held = [...state.jobs.values()].map((j) => j.text);
-          if (!running) { void send(chat, "Nothing is running."); return; }
+          if (!running) { seen("command"); void send(chat, "Nothing is running."); return; }
+          seen("command", state.inbox.length);
           state.paused = held;
           forget(state.inbox.map((i) => i.entry));
           state.inbox.length = 0;
@@ -514,6 +545,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
         }
         const change = !state.waiter && running ? CHANGE_PLAN.exec(word) : null;
         if (change) {
+          seen("command", state.inbox.length);
           forget(state.inbox.map((i) => i.entry));
           state.inbox.length = 0;
           state.paused = [];
@@ -526,6 +558,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
         }
       }
       if (!running && !state.waiter && state.paused.length && RESUME_WORDS.test(word)) {
+        seen("command");
         const again = state.paused;
         state.paused = [];
         enqueue(chat, { text: `Continue the request that was paused, from where it stopped: ${again.map((a) => `"${a}"`).join("; ")}`, ...(messageId !== undefined ? { messageId } : {}) });
@@ -535,6 +568,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       // only Michael can type: a model never answers an approval (an injected page could say "approve it").
       const desk = /^\/(approvals|approve|deny)(?:\s+(\S+))?\s*$/i.exec(word);
       if (desk && !attachments) {
+        seen("command");
         const pending = app.approvals.list();
         const verb = desk[1]!.toLowerCase();
         if (verb === "approvals") {
@@ -551,6 +585,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
         return;
       }
       if (text.trim().toLowerCase() === "/stop") {
+        seen("command", state.inbox.length);
         state.paused = [];
         forget(state.inbox.map((i) => i.entry));
         state.inbox.length = 0;
@@ -561,7 +596,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
         if (!any) void send(chat, "Nothing is running.");
         return;
       }
-      if (state.waiter && !attachments) return state.waiter(text); // answer to the approval question just asked
+      if (state.waiter && !attachments) { seen("answer"); return state.waiter(text); } // answer to the approval question just asked
       enqueue(chat, { text, ...(attachments ? { attachments } : {}), ...(messageId !== undefined ? { messageId } : {}) });
     },
     busy(chat) {
@@ -584,13 +619,15 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
   function enqueue(chat: K, item: Item): void {
       const state = stateOf(chat);
       const { text, attachments, messageId } = item;
+      item.at ??= Date.now();
+      opts.sessionLog?.inbound(rec(chat), { text, ...(attachments?.files?.length ? { files: attachments.files.length } : {}), outcome: text.trim().startsWith("/") ? "command" : "task" });
       if (!item.entry) keep(chat, item);
       state.inbox.push(item);
       // Busy with another task: a new request starts right away alongside it (up to MAX_SIDE), instead of waiting.
       // Commands and attachments keep the queue; so does everything once MAX_SIDE side tasks are running.
       if (state.running && !text.trim().startsWith("/") && !attachments && state.side.size < MAX_SIDE && !opts.signal.aborted) {
         state.inbox.pop();
-        const side: Item = { text, side: true, ...(messageId !== undefined ? { messageId } : {}), ...(item.entry ? { entry: item.entry } : {}) };
+        const side: Item = { text, side: true, ...(item.at ? { at: item.at } : {}), ...(messageId !== undefined ? { messageId } : {}), ...(item.entry ? { entry: item.entry } : {}) };
         void process(chat, side).catch((e) => logErr("task_failed", e));
         return;
       }
