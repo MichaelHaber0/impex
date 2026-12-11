@@ -3,6 +3,7 @@
 // screen), links to the iMessage line through the relay and runs each text as an IMPEX task. Approvals are asked on the
 // PC. --disconnect cuts the link (the tray's Disconnect and the uninstaller) and works offline.
 import path from "node:path";
+import { isEntryPoint } from "../shared/entry.ts";
 import { createApp } from "../app.ts";
 import { loadStoredKeys, storeKey } from "../config/keys.ts";
 import { loadConfig } from "../config/index.ts";
@@ -101,7 +102,7 @@ async function main() {
   writeStatus(statusFile, { state: "unlinked" });
 }
 
-if (import.meta.main) {
+if (isEntryPoint(import.meta.url)) {
   main().catch((e) => {
     const home = path.resolve(arg("--home") ?? path.join(process.env.LOCALAPPDATA ?? ".", "IMPEX"));
     try { writeStatus(path.join(home, "status.json"), { state: "error", message: e instanceof Error ? e.message : String(e) }); } catch { /* no folder */ }
