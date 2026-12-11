@@ -17,9 +17,9 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
-## 2026-12-11: Task-specific quality review (Codex with Astra, branch codex/universal-excellence)
+## 2026-12-11: Task-specific quality review (Codex with Astra, branch codex/universal-excellence, PR #135)
 - Changed: Domain-specific criteria, bounded owner review and refinement through the existing router and approval path, and a deterministic public deliverable check.
-- Verified: Replayed the same ten offline scenarios against current main and the branch. Results improved from 3/10 to 10/10, with model calls increasing from 12 to 33.
+- Verified: Replayed the same ten offline scenarios against current main and the branch. Results improved from 3/10 to 10/10, with model calls increasing from 12 to 33. Full check: 2,500 passed, 0 failed, 7 skipped.
 - Open: Review and live-model evaluation. The earlier free-model game benchmark still stands.
 
 ## 2026-12-06: Public landing page (Codex, branch codex/public-landing-page, PR #84)
