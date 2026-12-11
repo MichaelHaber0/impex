@@ -15,6 +15,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { isEntryPoint } from "../src/shared/entry.ts";
 import type { Reply } from "../src/orchestrator.ts";
 import { HERE, score, TASKS, type CodingTask, type Score } from "./coding/tasks.ts";
 import { ask, leaveHome, mailbox, rig, runScenarios, setupHome, want, clip, type Autonomy, type Outcome, type Scenario } from "./live-kit.ts";
@@ -175,7 +176,7 @@ function listFiles(dir: string, base = dir): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.name === "node_modules" || e.name === ".git" ? [] : e.isDirectory() ? listFiles(path.join(dir, e.name), base) : [path.relative(base, path.join(dir, e.name))]));
 }
 
-if (import.meta.main) {
+if (isEntryPoint(import.meta.url)) {
   const args = process.argv.slice(2);
   const flag = (name: string) => { const i = args.indexOf(name); return i >= 0 ? args.splice(i, 2)[1] : undefined; };
   const autonomy = (flag("--autonomy") ?? "auto") as Autonomy;
