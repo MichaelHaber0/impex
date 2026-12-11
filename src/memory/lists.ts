@@ -1,7 +1,7 @@
 // Lists (ADR-0056): Michael's to-dos, groceries and any other list, kept in data/lists.json and shared by every
 // channel ("add milk to my grocery list" on Telegram, "what's on my to-do list?" by voice, /list in a chat).
 import fs from "node:fs";
-import { renameRetry } from "../shared/fs-retry.ts";
+import { jsonFile, objectOf } from "../shared/json-store.ts";
 import path from "node:path";
 import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
@@ -13,11 +13,12 @@ const norm = (name: string) => name.trim().toLowerCase().replace(/\s+list$/, "")
 const ALIASES: Record<string, string> = { todo: "to-do", todos: "to-do", "to do": "to-do", tasks: "to-do", task: "to-do", grocery: "groceries", shopping: "groceries" };
 const key = (name: string) => ALIASES[norm(name)] ?? norm(name);
 
-export function createLists(file: string) {
+export function createLists(file: string, warn?: (detail: string) => void) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  let lists: Lists = {};
-  try { lists = JSON.parse(fs.readFileSync(file, "utf8")) as Lists; } catch { /* first use */ }
-  const save = () => { const tmp = `${file}.tmp`; fs.writeFileSync(tmp, JSON.stringify(lists, null, 2)); renameRetry(tmp, file); };
+  // Missing: first use. Damaged: kept aside and the last good copy restored (S-09, src/shared/json-store.ts).
+  const disk = jsonFile<Lists>(file, { holds: "lists", indent: 2, ...(warn ? { warn } : {}), parse: (data) => objectOf(data) as Lists, empty: () => ({}) });
+  const lists: Lists = disk.read();
+  const save = () => disk.write(lists);
   const find = (items: ListItem[], what: string) => {
     const w = what.trim().toLowerCase();
     const n = Number(w);

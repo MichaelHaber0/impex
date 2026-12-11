@@ -6,10 +6,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { readChecked, writeChecked } from "../../shell/opened.ts";
 import { z } from "zod";
+import { NotAttempted } from "../outcome.ts";
 import type { Risk, Tool } from "../registry.ts";
 import { zip } from "./data.ts";
 import { isSensitivePath } from "./pc.ts";
-import { DATA_GROUP } from "./data.ts";
+import { DATA_GROUP, inWorkspace } from "./data.ts";
 
 export type Block =
   | { kind: "heading"; level: 1 | 2 | 3; text: string }
@@ -152,7 +153,7 @@ export function toDocx(blocks: Block[], title: string): Buffer {
 }
 
 export function documentTools(opts: { workspace: string; printPdf?: (html: string) => Promise<Buffer> }): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
-  const resolve = (f: string) => path.resolve(opts.workspace, f);
+  const resolve = (f: string) => inWorkspace(opts.workspace, f);
   const input = z.object({
     path: z.string().min(1).max(500).describe("Where to save it: .docx (Word, also opens in Google Docs), .pdf, or .html. Relative paths are in IMPEX's workspace."),
     content: z.string().min(1).max(200_000).describe("The document in simple Markdown: # Title, ## Section, paragraphs, - bullets, 1. steps, | table | rows |, **bold**, *italic*, [link](https://...), --- for a line."),
@@ -167,20 +168,28 @@ export function documentTools(opts: { workspace: string; printPdf?: (html: strin
     group: DATA_GROUP,
     input,
     async run(i) {
-      const out = resolve(i.path);
-      const ext = path.extname(out).toLowerCase();
-      if (![".docx", ".pdf", ".html", ".htm"].includes(ext)) throw new Error("Save a document as .docx, .pdf or .html.");
-      if (fs.existsSync(out) && !i.overwrite) throw new Error(`${out} already exists; set overwrite to replace it, or pick another name.`);
+      let out = resolve(i.path);
+      let ext = path.extname(out).toLowerCase();
+      // A name for the same text in another form (.md, .txt, .doc, none) is a Word file under that name: seen live on
+      // free models (2026-12-03), which named their report "report.md" three times in a row and ended with no file.
+      let renamed = "";
+      if ([".md", ".markdown", ".txt", ".text", ".doc", ""].includes(ext)) {
+        out = out.slice(0, out.length - ext.length) + ".docx";
+        renamed = ` Saved as Word (.docx): this tool writes .docx, .pdf or .html, not ${ext || "a name without an extension"}.`;
+        ext = ".docx";
+      }
+      if (![".docx", ".pdf", ".html", ".htm"].includes(ext)) throw new NotAttempted(`Save a document as .docx, .pdf or .html (not ${ext}), for example ${path.basename(out, ext)}.docx.`);
+      if (fs.existsSync(out) && !i.overwrite) throw new NotAttempted(`${out} already exists; set overwrite to replace it, or pick another name.`);
       const blocks = parseMarkdown(i.content);
       const title = i.title ?? (blocks.find((b) => b.kind === "heading") as { text?: string } | undefined)?.text ?? path.basename(out, ext);
       fs.mkdirSync(path.dirname(out), { recursive: true });
       if (ext === ".docx") writeChecked(out, toDocx(blocks, title));
       else if (ext === ".pdf") {
-        if (!opts.printPdf) throw new Error("PDFs need IMPEX's own browser, which is not running here; save as .docx or .html instead.");
+        if (!opts.printPdf) throw new NotAttempted("PDFs need IMPEX's own browser, which is not running here; save as .docx or .html instead.");
         writeChecked(out, await opts.printPdf(toHtml(blocks, title)));
       } else writeChecked(out, toHtml(blocks, title));
       const kinds = blocks.reduce((m, b) => m.set(b.kind, (m.get(b.kind) ?? 0) + 1), new Map<string, number>());
-      return `Wrote ${out} (${(fs.statSync(out).size / 1024).toFixed(0)} KB: ${[...kinds].map(([k, n]) => `${n} ${k}${n === 1 ? "" : "s"}`).join(", ")}).`;
+      return `Wrote ${out} (${(fs.statSync(out).size / 1024).toFixed(0)} KB: ${[...kinds].map(([k, n]) => `${n} ${k}${n === 1 ? "" : "s"}`).join(", ")}).${renamed}`;
     },
   };
   return [write];

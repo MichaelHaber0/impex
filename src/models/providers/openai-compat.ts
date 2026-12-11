@@ -33,6 +33,23 @@ const BAD_TOOL_CALL = /tool_use_failed|failed to (parse|call) (a )?(tool|functio
 const FREE_LIMIT = /free[_ ]limit|retry after \d/i;
 const OUT_OF_CREDIT = /insufficient[_ ]quota|credit balance|billing|payment required/i;
 
+const tooLong400 = (status: number, message: string) => status === 400 && /context length|context window|too many tokens|reduce the length|maximum.{0,20}tokens/i.test(message);
+
+/** The quota facts inside an error's details (Google: quotaId, quotaValue, retryDelay), as `"name": "value"` text. */
+function quotaDetails(err: unknown): string {
+  if (typeof err !== "object" || err === null) return "";
+  const facts: string[] = [];
+  const walk = (v: unknown, depth: number) => {
+    if (depth > 6 || facts.length >= 6 || typeof v !== "object" || v === null) return;
+    for (const [k, x] of Object.entries(v)) {
+      if (["quotaId", "quotaValue", "retryDelay"].includes(k) && (typeof x === "string" || typeof x === "number")) facts.push(`"${k}": "${String(x).slice(0, 120)}"`);
+      else walk(x, depth + 1);
+    }
+  };
+  walk((err as { details?: unknown }).details, 0);
+  return facts.length ? ` (${facts.join(", ")})` : "";
+}
+
 const imageParts = (m: ChatMessage): Part[] => (m.images ?? []).map((i) => ({ type: "image_url", image_url: { url: `data:${i.mediaType};base64,${i.data}` } }));
 
 /** Neutral history as OpenAI chat messages. A tool result cannot carry a picture there, so its pictures follow in a user turn. */
@@ -60,6 +77,7 @@ interface WireResponse {
   model?: string;
   choices?: Array<{
     finish_reason?: string | null;
+    error?: { message?: unknown; code?: unknown; type?: unknown };
     message?: { content?: string | Array<{ text?: string }> | null; tool_calls?: Array<{ id?: string; function?: { name?: string; arguments?: unknown }; extra_content?: unknown }> };
   }>;
   usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } };
@@ -114,7 +132,15 @@ export class OpenAiCompatProvider implements ProviderAdapter {
       const aborted = req.signal.aborted || (e instanceof Error && (e.name === "AbortError" || e.name === "TimeoutError"));
       throw new ProviderFailure(e instanceof Error ? e.message : String(e), { transport: aborted ? "abort" : "connection" }, { cause: e });
     }
-    const raw = await res.text();
+    // The answer can still break off while its body arrives (a reset connection, a proxy giving up). That is a failed
+    // connection like any other, so the next model is asked, instead of an error nobody classifies (E-60).
+    let raw: string;
+    try {
+      raw = await res.text();
+    } catch (e) {
+      const aborted = req.signal.aborted || (e instanceof Error && (e.name === "AbortError" || e.name === "TimeoutError"));
+      throw new ProviderFailure(e instanceof Error ? e.message : String(e), { transport: aborted ? "abort" : "connection" }, { cause: e });
+    }
     const rate = parseRateHeaders(res.headers);
     let data: WireResponse;
     try {
@@ -122,14 +148,28 @@ export class OpenAiCompatProvider implements ProviderAdapter {
     } catch {
       data = {};
     }
-    if (!res.ok || data.error) {
-      const err = data.error;
-      const message = (typeof err === "string" ? err : typeof err?.message === "string" ? err.message : "") || raw.slice(0, 300) || `HTTP ${res.status}`;
+    // Google's OpenAI-compatible endpoint answers an error as a one-element list.
+    if (Array.isArray(data)) data = (data[0] ?? {}) as WireResponse;
+    if (typeof data !== "object" || data === null) data = {}; // `null`, a bare string or number: no answer
+    // A gateway that already answered 200 reports a failure further up inside the body: `error` at the top, or on the
+    // choice with finish_reason "error" (OpenRouter and gateways built like it: "Mid-stream errors" in its docs).
+    const first = data.choices?.[0];
+    const inChoice = first?.error ?? (first?.finish_reason === "error" ? { message: "the provider ended the reply with an error" } : undefined);
+    if (!res.ok || data.error || inChoice) {
+      const err = data.error ?? inChoice;
+      let message = (typeof err === "string" ? err : typeof err?.message === "string" ? err.message : "") || raw.slice(0, 300) || `HTTP ${res.status}`;
+      // A refusal's words often say only "quota exceeded"; which allowance and how big it is are in the details
+      // (Gemini's QuotaFailure and RetryInfo). They go along so the ledger can read them (E-05).
       const code = typeof err === "object" && err ? `${String(err.code ?? "")} ${String(err.type ?? "")}` : "";
+      // Said with a 200: the status is the code in the body (429, 402, 502 ...), so a used-up allowance or a provider
+      // that is down is handled as one, not as a bad request (E-62). No usable code: an error on a choice is the
+      // upstream's failure (502), anything else stays a refused request.
+      const bodyCode = typeof err === "object" && err ? Number(err.code) : NaN;
+      const said = Number.isInteger(bodyCode) && bodyCode >= 400 && bodyCode <= 599 ? bodyCode : inChoice && !data.error ? 502 : 400;
+      const got = res.ok ? said : res.status;
+      if (got === 429) message += quotaDetails(err);
       // A free tier that is used up for now is a rate limit, whatever status it comes with (Pollinations answers 402 FREE_LIMIT).
-      const freeLimit = res.status === 402 && FREE_LIMIT.test(`${code} ${message}`);
-      const tooLong = res.status === 400 && /context length|context window|too many tokens|reduce the length|maximum.{0,20}tokens/i.test(message);
-      const status = res.ok ? 400 : freeLimit ? 429 : tooLong ? 413 : res.status;
+      const status = got === 402 && FREE_LIMIT.test(`${code} ${message}`) ? 429 : tooLong400(got, message) ? 413 : got;
       const retryAfterMs = parseRetryAfter(res.headers, Date.now());
       throw new ProviderFailure(message, {
         status,
@@ -140,7 +180,10 @@ export class OpenAiCompatProvider implements ProviderAdapter {
         ...(status === 400 && BAD_TOOL_CALL.test(`${code} ${message}`) ? { badOutput: true } : {}),
       });
     }
-    const choice = data.choices?.[0];
+    // 200, and no answer in it at all (an HTML page from a proxy, `{}`, an empty list of choices): the endpoint is
+    // broken right now. Without this it was handed on as an empty reply from a healthy model (E-62).
+    if (!first) throw new ProviderFailure(`no reply in the provider's answer (HTTP ${res.status}): ${raw.slice(0, 120) || "empty body"}`, { status: 502, sentChars: fitted.chars, ...(rate ? { rate } : {}) });
+    const choice = first;
     const content = choice?.message?.content;
     const text = typeof content === "string" ? content : Array.isArray(content) ? content.map((p) => p.text ?? "").join("") : "";
     const toolCalls: ToolCall[] = (choice?.message?.tool_calls ?? [])

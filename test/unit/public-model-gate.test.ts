@@ -53,7 +53,10 @@ test("private requests skip providers that may train on or keep prompts", () => 
 test("a provider account's pool is shared by all its models and falls over to the next provider", () => {
   const g = gate({ policies: [allowed("p1", 3), allowed("p2", 1000)], candidates: [free("p1", "a"), free("p1", "b"), free("p2", "c")] });
   const used = Array.from({ length: 5 }, (_, i) => g.choose(ask("hi", `u${i}`))).map((r) => r.ok && r.candidate.provider);
-  assert.deepEqual(used, ["p1", "p1", "p2", "p2", "p2"]); // 90% of 3 = 2 on p1, never 3+
+  // Rotation (ADR-0175) spreads by how full each pool is, so the small pool is not emptied first; it still never takes more
+  // than 90% of 3 = 2, and everyone is served.
+  assert.ok(used.every(Boolean), JSON.stringify(used));
+  assert.ok(used.filter((p) => p === "p1").length <= 2, JSON.stringify(used));
 });
 
 test("user allowance: refused with a reset time, never charged when refused", () => {

@@ -14,6 +14,12 @@ in `AGENTS.md` or a safety default needs an ADR and the owner's word; say in the
 ## Decisions about how we work (not product ADRs)
 | Date | Decision | Why |
 |-|-|-|
+| 2026-12-07 | **Owner's exception for this branch:** Michael asked OpenCode in writing in the live session ("fix them and merge when your done") to fix the defects in `docs/audit/2026-12-07-impex-build-exercise.md` and merge. Scope: the one application-code defect that exercise found — the code tools' workspace containment (`src/tools/builtin/code.ts`) and its test — plus the report, an `ISSUES.md` row and this entry; the three built artifacts live under `data/` and are not changed. Branch `opencode-qa-build-containment` | The verifier boundary must stay auditable; a named, dated, owner-requested exception keeps it so without weakening the rule for the next change |
+| 2026-12-07 | Owner exception for Codex to enable Photon Beta owner messaging, remove its billing gate, and prepare the public landing split. [ADR-0146](../decisions/0146-photon-beta-inbound-contract.md) | Owner requested Photon replies and an owner-only web dashboard |
+| 2026-12-06 | Owner exception for Codex to implement the Photon Beta integration under the strict $0 and tenant isolation requirements. See proposed [ADR-0146](../decisions/0146-photon-beta-inbound-contract.md). | Owner requested native iMessage support |
+| 2026-12-06 | **Owner's exception for this branch:** Michael asked OpenCode, in writing in the live session and again on the command line ("i want you to fix all of them and add it to the github"), to fix the bugs in `docs/audit/2026-12-06-webui-live-audit.md` and push them. Scope: `src/http/server.ts`, `src/http/web/app.js`, `src/http/web/app.css`, `src/memory/sessions.ts` and their tests; branch `opencode-qa-live-ui-fixes`, draft PR; nothing else. EXP-1 in that report is the record of what changed and how it was verified | The verifier boundary must stay auditable; a named, dated, owner-requested exception keeps it so without weakening the rule for the next change |
+| 2026-12-05 | **Nothing goes above $0** (owner, in the E-85 thread): IMPEX spends nothing. Services billed per use run only when `IMPEX_PAID_SERVICES` names them; a daily budget above $0 no longer switches them on (E-89, ADR-0094 addendum, PR #69) | Nothing meters those services, so a budget could not bound them; the owner's main goal is $0 |
+| 2026-12-03 | **Executive protocol** (owner): GPT is executive manager (priorities, one directive per cycle, accepts only work with a passing controller check), Claude Code chief engineer (owns the code, may challenge with evidence), Codex independent auditor, OpenCode support; Michael owns and can stop everything. Runs through `npm run executive` on the PC at $0 (ADR-0106, `docs/exec/`) | Michael was the bridge between the agents; the Codex CLI's ChatGPT sign-in is the one free, authorized channel to GPT |
 | 2026-12-03 | **Permanent Lead Engineer Directive** (owner): Claude Code is the sole implementer of application code and makes the final technical decisions; Codex (review, security audit, architecture analysis, regression and reliability findings, verification of fixes) and OpenCode (regression, stress, performance, edge cases, token and resource analysis) are independent verifiers who add only tests, reproductions, benchmarks and reports on `codex/*` and `opencode-qa*` branches. Replaces the same day's split where Codex was the reliability engineer who fixed bugs. Findings live in `ISSUES.md`; disagreements are settled by code, reproducible tests and measurements (`CLAUDE.md`, `AGENTS.md`) | One accountable implementer plus independent challenge gives better quality than three agents changing the same code; the repository is the only shared memory |
 | 2026-12-03 | Exceptions to the directive (a verifier changing application code) need the owner's explicit written word and are listed here with scope and date. None granted. (Codex's earlier evidence fix, PR #19, predates the directive.) | The boundary must be auditable |
 | 2026-12-03 | The hand-off log moved from `docs/agents/HANDOFF.md` to `docs/engineering/HANDOFF.md`, next to STATUS, TASKS, ISSUES and DECISIONS | One folder for shared engineering state, no second copy |
@@ -25,6 +31,7 @@ in `AGENTS.md` or a safety default needs an ADR and the owner's word; say in the
 ## Architecture decisions (ADRs)
 | ADR | Title |
 |-|-|
+| [0146](../decisions/0146-photon-beta-inbound-contract.md) | Verify Photon Beta webhooks before enabling iMessage |
 | [0001](../decisions/0001-stack.md) | Runtime, language and tooling |
 | [0002](../decisions/0002-model-provider-registry.md) | Model provider registry and fallback |
 | [0003](../decisions/0003-agent-loop.md) | Agent loop, tools and governor (Phase 2) |
@@ -47,7 +54,7 @@ in `AGENTS.md` or a safety default needs an ADR and the owner's word; say in the
 | [0020-0026](../decisions/0020-jarvis-release.md) | the 1.0 ("JARVIS") release |
 | [0028-0030](../decisions/0028-models-coding-self-edit.md) | never out of models, a software engineer, and changing itself |
 | [0062, 0063](../decisions/0062-barge-in-and-0063-internal-browser.md) | interrupting IMPEX, and IMPEX's own browser |
-| [0064](../decisions/0064-saunders-outreach.md) | Saunders Wholesale outreach, run by IMPEX on the server |
+| [0064](../decisions/0064-saunders-outreach.md) | Saunders Wholesale outreach, run by IMPEX on the server (superseded by 0108) |
 | [0065](../decisions/0065-hey-siri-and-dynamic-island.md) | "Hey Siri, IMPEX" and the Dynamic Island |
 | [0066](../decisions/0066-triggers.md) | triggers ("when X happens, do Y") |
 | [0067](../decisions/0067-data-tool.md) | the data tool |
@@ -82,3 +89,5 @@ in `AGENTS.md` or a safety default needs an ADR and the owner's word; say in the
 | [0103](../decisions/0103-zero-config-first-run.md) | Zero-config first run: start without a key, one-step setup, a status page that says what is proven |
 | [0104](../decisions/0104-durable-goals.md) | Durable background goals: a cut-off work session is carried on, never redone |
 | [0105](../decisions/0105-playbook-go-aheads.md) | Standing go-aheads: Michael's own message lets a playbook's routine sends run, a few a day, never payments |
+| [0106](../decisions/0106-executive-controller.md) | The executive controller: GPT directs, Claude builds, Codex audits |
+| [0108](../decisions/0108-retire-old-outreach-engines.md) | The two older Saunders outreach engines are retired; the Business OS is the one business system |

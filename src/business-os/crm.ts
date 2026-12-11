@@ -7,8 +7,8 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { readSalesCsv } from "../business/sales-history.ts";
 import { renameRetry } from "../shared/fs-retry.ts";
+import { readCsv } from "./csv.ts";
 import { newId, type BusinessDb } from "./db.ts";
 import type { BusinessProfile } from "./registry.ts";
 
@@ -257,7 +257,7 @@ export class Crm {
 
   /** The store's order export (Date, Name, Email, Phone, Status, Items, Total, ...). No order id: the reference is a hash. */
   importOrdersCsv(text: string, source: string, now: number): Record<"created" | "updated" | "duplicate" | "excluded" | "invalid", number> {
-    const rows = readSalesCsv(text, ["Date", "Email", "Status", "Items", "Total"]);
+    const rows = readCsv(text, ["Date", "Email", "Status", "Items", "Total"]);
     const out = { created: 0, updated: 0, duplicate: 0, excluded: 0, invalid: 0 };
     for (const r of rows) {
       const at = dateMs(r.Date);
@@ -274,7 +274,7 @@ export class Crm {
   }
 
   importSignupsCsv(text: string, source: string, now: number): Record<"created" | "duplicate" | "excluded" | "invalid", number> {
-    const rows = readSalesCsv(text, ["Date", "Email"]);
+    const rows = readCsv(text, ["Date", "Email"]);
     const out = { created: 0, duplicate: 0, excluded: 0, invalid: 0 };
     for (const r of rows) {
       const at = dateMs(r.Date);

@@ -1,0 +1,314 @@
+# What IMPEX can do, area by area
+
+What is built, with the decision record (ADR, `docs/decisions/`) and the files behind it. Moved here from the `CLAUDE.md`
+"Status" paragraph on 2026-12-04 (S-07) so that two pull requests rarely edit the same lines: when a change adds or changes a
+capability, edit its area's section here (one bullet per capability; detail belongs in the ADR and the PR). "Built" means it
+passes offline tests and evaluations; what was checked against real services is in the last section and in
+`docs/engineering/STATUS.md`. Version 1.0 (ADR-0020 to 0027) is one file, `docs/decisions/0020-jarvis-release.md`; ADR-0028
+to 0031 are `docs/decisions/0028-models-coding-self-edit.md`; Stage 4 (ADR-0086) is `docs/decisions/0086-architecture-stage.md`.
+Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
+
+## Models and routing
+- Model router (`src/models/router.ts`): Claude → Groq, retries, rate-limit waits, budgets; model calls go through it only.
+- Credit-aware model choice (ADR-0015): Claude model and effort default to `auto` (Opus → Sonnet → Haiku → free Groq models
+  as today's budget is used; `app.modelPlan()`); Groq default `openai/gpt-oss-120b`, then the other free Groq models. Models
+  are added via `src/models/catalog.ts` (prices, optional long-prompt tier, `serverFallback`).
+- A custom OpenAI-compatible provider (`IMPEX_CUSTOM_*`, ADR-0020 to 0026).
+- The local Ollama through its own API with a context sized to each request (ADR-0111, `src/models/providers/ollama.ts`,
+  `IMPEX_OLLAMA_CONTEXT`: auto by this computer's memory, 0 for Ollama's own setting); mocked only, not yet live-checked.
+- ADR-0027: requests are fitted to small models (`src/models/providers/fit.ts`, error kind `TOO_LARGE` moves to the next
+  model); free/open providers (`src/models/free-providers.ts`: Gemini, Cerebras, Mistral, OpenRouter, NVIDIA, Ollama; model
+  chosen from each provider's own list at start-up). ADR-0160: Cloudflare Workers AI (no-training, may take private work; `CLOUDFLARE_API_TOKEN` + `CLOUDFLARE_ACCOUNT_ID`) and Z.ai (free GLM Flash, `ZAI_API_KEY`), offline-tested only until keys are added; Gemini takes every free model, paid and retired ones left out; `npm run models:count` counts free models per list without calling any. Measured 2026-12-09: about 60 free models listed, 14 passed a live tool call. ADR-0175: the public line's gate and broker take each model's own daily allowance (`Candidate.pool`), rotate same-tier models least-full first, rest a model on its own 429 while its siblings serve, and fall back to a plain-text model when every tool-capable one is resting; open endpoints are opt-in for the broker (`IMPEX_BROKER_KEYLESS`); `npm run models:probe` calls every free model once (plain and tool) and `npm run models:policy` proposes the broker's provider file from it. New: OpenCode Zen (keyless), MegaNova and Requesty (keys), AI Horde (text only, broker only). Keyless live probe: 16 answered (offline tests otherwise); 100+ free endpoints at $0 do not exist today. A provider marked `lastResort` in the broker file (Kilo and Horde on the public line, owner's choice 2026-12-09) is tried only after every other one and gets only the message's own words: no memory, history, attachments, tool results or tools; never a private request (PR 119). A public user's daily allowance counts messages, not model calls (tool rounds, retries and the planning call are free of it; a call that never went out is refunded), default 60 messages and 400k tokens a day; `unlimitedAccounts` in the operator settings exempts the operator's own account (the provider pools still apply).
+- ADR-0028 to 0031 (`docs/decisions/0028-models-coding-self-edit.md`): the usage ledger (`src/models/limits.ts`: limits
+  learned from reply headers and refusals, a model without room is skipped, the router waits up to `IMPEX_MAX_WAIT_MIN` when
+  all rest); several models per provider chosen from its own list; usage-based switching before the limit
+  (`IMPEX_SWITCH_AT`, ADR-0031); keyless endpoints (OVHcloud, LLM7, Pollinations; `IMPEX_KEYLESS`); keys pasted on the
+  Models page (`data/model-keys.json`); the `models` tools, `add_model_key` and the `get-a-free-api-key` skill.
+- Hard requests go to the stronger free models first (`isWeakModel`, ADR-0086).
+- Model scout (ADR-0089, `src/models/scout.ts`, `IMPEX_MODEL_SCOUT`, `npm run models:scout`): every free provider's list is
+  judged (free, terms, chat, tools, context), new models get a live tool-call test within a per-provider budget, verified ones
+  become the rotation, dead ones leave; NVIDIA and NVIDIA-hosted free models are excluded as evaluation-only
+  (`IMPEX_SCOUT_TRIAL`), from the scout and, since E-250, from the production chain whether the scout is on or off; the keyless Kilo Gateway is a provider; runs daily on the server.
+- Kilo and OpenRouter serve production from concrete free models only (`eligibleModel` in `src/models/free-providers.ts`,
+  E-43, ADR-0089 addendum): never a router (`openrouter/free`, `kilo-auto/...`) or an `nvidia/` id, whether it comes from the
+  list, the fallback, the scout file or `.env`; on a gateway only today's list counts (nothing from the scout file or `.env`
+  before it is read, every entry of an id must be free, the newest refresh wins, and the router asks again at the call:
+  `mayCall`).
+- Free-model resilience (ADR-0102, `docs/decisions/0102-free-model-resilience.md`): no provider is written off for good (a
+  refused key or request rests it, then it is asked again), a new key lifts the old refusal, a 429 on an allowance shared by a
+  provider's free models rests them all (`sharedAllowance`), a provider whose models fail together rests as a whole, a model's
+  health fades after 30 minutes and is kept per kind of work, and model benches survive a restart;
+  `test/unit/router-resilience.test.ts`. Its 2026-12-04 addendum (E-60 to E-65, `test/unit/router-stress.test.ts`): an
+  unforeseen answer (`UNKNOWN`) goes to the next model, errors said with HTTP 200 keep their body's code, `Retry-After: 0` is
+  no word, a busy server's Retry-After is kept (15 min at most), failed connections are not counted (`ledger.unsent`), and
+  timeouts on three providers at once bench nobody.
+- Paid models held back at $0 are named (ADR-0094). Services billed per use (SMS, ElevenLabs, `ask_chatgpt` through the OpenAI API) run only when `IMPEX_PAID_SERVICES` names them, whatever the budget: a tool that bills declares `paid` and the registry refuses it otherwise, before grants, approvals or autonomy, failing closed (E-85, E-89, `src/config/paid.ts`).
+- Private business data (ADR-0109, S-02, `docs/decisions/0109-private-data-stays-off-training-providers.md`): each provider
+  has a `dataUse` read from its own terms (`PROVIDER_TERMS` in `src/models/free-providers.ts`; Gemini, Mistral, OpenRouter
+  and LLM7 may train, Kilo and Pollinations unknown); mail, contact, calendar, Drive and Business OS results are
+  `privateOutput`; the mark is kept in the conversation, its summaries and the task's scope (`src/models/private-data.ts`);
+  a request that carries it goes only to no-training providers (Groq, Cerebras, OVHcloud, a local Ollama) unless Michael
+  sets `privateRouting` off on the Models page. When all of those rest (a keyless endpoint's 429, a hung local model),
+  such a request waits for the first to free up within `IMPEX_MAX_WAIT_MIN`; one refused as too long is sent again at
+  once, fitted smaller; a failure names the model that refused it as too long and the way out: a free Groq or
+  Cerebras key on the Models page (E-109). Measured 2026-12-06: no free private-safe model could take a mail step on
+  either machine (ADR-0109), so mail tasks fail closed with the reason until a provider or Michael's setting changes. Mocked only.
+
+## Agent loop, planning and evidence
+- Agent loop with planner (`update_plan`) and deterministic verifier (ADR-0008); compaction of long sessions, the `delegate`
+  sub-agent and live evals (ADR-0017).
+- The verifier sends a task with open plan steps back again each time it made progress since the last such turn (a tool
+  step succeeded or a step was closed), at most 12 times; the answer checks (claims, hand-backs, questions) keep one turn of
+  their own (E-128).
+- Loop guard and intent-based group loading in the agent loop; a computational-thinking system prompt (ADR-0020 to 0026).
+- ADR-0027: old tool results are cleared from the model's view, read-only tool calls of one turn run in parallel, memory is
+  sent by relevance. Token audit (E-74 to E-76): older results of the running task are kept by count and size and an older
+  call's long arguments are cut (`keepRecentResults`; the saved conversation is never changed), tool groups stay loaded only
+  for the recent part of a conversation (`recentFrom`), and task records say what was sent by part (`sent`).
+- Execution evidence (ADR-0094, `docs/decisions/0094-execution-evidence.md`, progress
+  `docs/archive/PROGRESS-reliability-overhaul.md`): tool errors classified (transient, ambiguous, auth, invalid), read-only
+  retries, per-call time limits and a per-service circuit breaker in the registry; an action that failed, was refused or has
+  an unknown outcome is listed after the answer and the task is not `done`; changed code is done only when the newest run of every check after the last change passed (E-110)
+  and one of them was a whole check, not a run of only some tests, run so that a failure shows in its exit code (E-130);
+  a workspace's writes are code changes and its sandbox runs are checks, and a passing run whose script, written in the task,
+  never ran or loaded what was built (a copy of its logic, a grep of its text) does not count (E-122, `hollowCheck` in
+  `src/brain/evidence.ts`); an answer that says checks passed against that record gets a plain line under it (E-123); a
+  reply still cut off at the length limit after two continuations gets one pass without tools to finish it, or is labelled
+  an unfinished draft (E-124); a call refused for its input before it acted (a schema failure, or a tool's `NotAttempted`:
+  no extension, wrong format, missing field) is settled by a later success of the same kind that acts on everyone it named,
+  wherever it puts the result, so a deck made as `composting.pptx` after `slides` was refused is done (E-96); MCP actions
+  never replay; `npm run eval:reliability` (45 scenarios).
+- Planning and execution engine (ADR-0125, `docs/decisions/0125-planning-and-execution-engine.md`): requirements `R1..Rn`
+  from the objective's numbered list or one bulleted list of work (`src/brain/requirements.ts`; constraints and context are
+  not requirements) live on the plan and are re-seeded by `restorePlan` after a restart (E-190, E-191); `update_plan` steps
+  take `after` (dependencies; cycles and premature start or done refused) and `superseded` + `replacedBy` (a replan: done
+  work stays, a replacement must still be open and inherits the requirement; a clear failure it worked around is noted, a
+  refusal or unknown outcome never, E-192); plan `version` and `changes`; `readySteps`, `criticalPath`, `planLevel`;
+  `decideCompletion` (`src/brain/completion.ts`) is the one done/incomplete decision, its reasons stored as `incomplete` on
+  the task record with `level`; read-only calls of a turn run at most 6 at once (E-193); the plan goes into the restart
+  journal. `npm run eval:planning` (15 scenarios with deliberately bad scripted models): main 12/15 with 2 false
+  completions, now 15/15 with 0, 66 model calls against 67. Mocked only; not run live.
+- Durable done (ADR-0090): `update_plan` done needs a tool result since the step opened and a goal is done only when
+  verified; tasks checkpoint into their conversation before every no-replay action.
+- OpenCode audit fixes E-26 to E-34 (`test/unit/audit-e26-e34.test.ts`): a request that names an outbound action, or a claim
+  about a CRM record, calendar event or invoice, needs a successful changing tool of that kind (`claimsAskedAction`,
+  `claimsUnrelatedAction`); one tool result backs one plan step; a compaction summary of untrusted text keeps the mark for a
+  continued task.
+- Execution engine (ADR-0095, `docs/decisions/0095-execution-engine-gaps.md`, matrix
+  `docs/audit/2026-12-02-execution-engine-capability-matrix.md`): messages sent while a task runs join it (`POST /v1/steer`,
+  `STEER_PREFIX`/`withoutSteer` in `src/brain/steer.ts`; late ones come back as `unanswered`); conversations can be renamed,
+  searched, archived, deleted (to `sessions/deleted/`) and forked (`_threads.json`), and a goal is its own named thread under
+  the one that started it; background processes (`process_*` in `src/tools/builtin/processes.ts`, ended by Stop, delete,
+  lifetime and exit); read-only tasks Michael started are carried on after a restart through the window's own turn
+  (`src/cli/resume.ts`, `app.sessionRunner`; unattended ones never); lifecycle hooks in `data/hooks.json`
+  (`src/hooks/hooks.ts`, exit 2 blocks); repository AGENTS.md/CLAUDE.md added to code tool results
+  (`project-instructions.ts`, never untainted from a downloaded repo).
+
+## Tools
+- Built-in: datetime, calculate, get_weather, web_search, fetch_url, memory, scheduler, MCP; `screen_read`/`screen_act` and
+  image input; the `world` tools; on-demand tool groups (`load_tools`).
+- Gmail search/read/draft/send (ADR-0009) over several accounts with an `account` argument, `email_accounts` and sends that
+  never guess the account (ADR-0085, `src/email/accounts.ts`); `email_send` keeps a hash-only sent ledger
+  (`data/email-sent.json`, ADR-0090); `google_calendar_delete` is consequential (E-26 to E-34).
+- PC control tools (`src/tools/builtin/pc.ts`, `IMPEX_PC_CONTROL=on`, Windows) and browser control through the Playwright MCP
+  server (ADR-0018); `trustedHosts` for a browser server; browser `target`s written as `link 'Next'` are resolved to snapshot
+  refs (`uiControl` in `impex.mcp.json`, ADR-0087).
+- The `code` tools (`src/tools/builtin/code.ts`) and coding prompt (ADR-0028 to 0030).
+- Exact calculators in the `data` group (`receivables_aging`, `compare_periods`, `plan_dates`, and a `categorize` step in
+  `data_table`, ADR-0101).
+
+## Safety, autonomy and owner rules
+- Governor (`src/governor.ts`): allow/ask, taint tracking, configurable grants (ADR-0011); autonomy `ask` (default) | `auto` |
+  `full` (ADR-0014); approvals (REPL y/N, Telegram and email yes/no); the approval desk (ADR-0020 to 0026).
+- Restraint for work IMPEX would give itself (`src/brain/initiative.ts`, `IMPEX_INITIATIVE`, governor `mustAsk`, ADR-0086).
+- Local commands and Michael's own files are not third-party text (`src/tools/builtin/trust.ts`) and an answer that hands him a
+  runnable step is sent back once (`handsBack`, ADR-0086).
+- A question about work his message already asks for (in the answer or an `ask_michael` pop-up) goes back to the model once;
+  secrets, spending, deleting and, after outside text, addresses he never gave stay his (ADR-0110, `src/brain/hesitation.ts`).
+- ADR-0087 (`docs/decisions/0087-user-directed-actions-are-not-asked-about.md`): on `auto`/`full` a call made after reading
+  untrusted text still runs when everything it carries is in Michael's own words (UI clicks, key presses and navigation he
+  asked for never prompt; page-written text, links, commands and sending/destroying controls he did not mention still ask;
+  outside UI tools a call must carry at least one of his words, matched as whole words).
+- ADR-0099 (`docs/decisions/0099-full-access-never-asks.md`): on `full` a task that has read third-party text is never asked
+  about; `src/governor-refusals.ts` refuses the few dangerous actions his words did not ask for, typing page-written text
+  included (replaces the "still ask" part of ADR-0087 for `full`; `auto` unchanged); his send words are read as
+  requests, not nouns, and "email bob@x.com that"/"tell her"/"add the sender to my contacts" count, an address or name he
+  wrote holding `email_send`'s recipients (`src/governor-asked.ts`, E-81, E-90); a business profile's excluded domains
+  hold every outbound path.
+- Owner directives (ADR-0090, `docs/decisions/0090-owner-directives-and-durable-done.md`): Michael's standing rules
+  (`src/directives/`, `data/directives.json`, synced): set or lifted only by his own message (plain-code reader before the
+  model, checked `rules` tools), enforced in the agent loop and the Business OS before any grant or autonomy, followed up
+  only while they hold something.
+- The server fence (ADR-0091): beside computer control at `auto`/`full` the Business OS runs only on a fenced Linux server
+  (`src/shell/fence.py`, Landlock: every process IMPEX starts; a new spawn of anything the agent can influence must go through
+  `fencedPlan` or `runProcess`; in-process tools refuse the same paths, `src/shell/hidden.ts`).
+- Credentials never enter memory and a restated fact retires the old note (`supersededBy`, ADR-0094).
+
+## Memory and learning
+- Long-term memory, saved sessions and deterministic lessons; skills (`save_skill`/`use_skill`, ADR-0017); 15 built-in skills.
+- Lessons learned and post-mortems (`src/memory/insights.ts`, `src/brain/postmortem.ts`, ADR-0020 to 0026).
+- State files (S-09, `src/shared/json-store.ts`): notes, contacts, lessons, lists, skills, proposals, conversation names, the
+  schedule, the inbox, mutes, standing rules and go-aheads are written whole and flushed, keep the replaced file as `.bak`, and
+  a damaged file is set aside and restored from it; a file that cannot be read this time is never moved or saved over.
+  A new store uses `jsonFile` too (no hand-made `JSON.parse` and `.tmp` rename); moving one keeps its format byte for byte.
+- Adaptive user memory (ADR-0135, `src/memory/learn.ts`): how Michael likes answers (length, technical level, format, emoji,
+  tone, questions, progress) is read from his own messages with no model call ("for now": that conversation; "always" or
+  "I'm a developer": a confirmed note; a repeated "too long": tentative, then strong) and sent to every model as a short
+  style block that never grants anything (`IMPEX_MEMORY_LEARNING` auto | explicit | off). Notes carry source, confidence and
+  confirmation date; the Memory page edits, confirms and deletes them; notes claiming a permission are refused from every
+  writer. Notes per request: all while they fit 1,200 chars, else ranked (rarity, confidence, recency). "Like last time"
+  recalls the matching older conversation. Public accounts learn fixed-sentence preferences in their own layer.
+  `npm run eval:adaptive` measures it against the old behaviour (mocked; live adherence not measured, E-212).
+- Self-improvement (`IMPEX_SELF_IMPROVE=on`, ADR-0019): reflection after tasks proposes skills Michael accepts in the chat
+  window, skills track outcomes, `create_tool`/`run_tool` self-written script tools, the seeded `improve-yourself` skill.
+
+## Channels and interfaces
+- Photon Beta owner iMessage (ADR-0146, `src/photon/`): vault-backed pairing, signed and deduplicated intake, replies through the owner agent, and media through the Beta SDK. Live device verification remains open.
+- iMessage operating environment (ADR-0145, PR #95): capability registry and transport allow-list (`capabilities.ts`; no SMS/MMS, groups, dedicated lines, billing calls), outbound delivery ledger with stable keys and Photon's own states (`outbox.ts`, `delivery.ts`), inbox claim/ack, multi-message aggregation and plain stop words (`aggregate.ts`), plain-text rendering (`render.ts`), byte-typed attachment checks (`attachments.ts`); owner chat wired with read receipts both ways, native replies when out of order, voice-note replies; public-line conversation layer `src/public/imessage-os.ts` for the pilot to call. inline replies from the person (the model is told which IMPEX message), plain-word status / pause / continue / change-the-plan while a task runs (`src/chat/hub.ts`). IMPEX contact card (`src/public/contact-card.ts`, option `contactCard`, `introduce`; transparent 256 px mascot photo, optional poster attachment, art rebuilt by `scripts/make-contact-art.sh`): the public line sends a fixed welcome sequence once into each new chat (welcome text with "Founded by Michael Haber", portrait poster, `IMPEX.vcf` built from the person's assigned line, how-to-set-the-poster steps; resumable, nothing repeats; mocked; iOS display not yet seen on a phone). Chat background (`src/photon/background.ts`, capability `space.background`): the owner texts `/background silver` (or any Apple preset, `clear` removes it) and IMPEX sets the conversation background through Photon's `PATCH /spaces/{id}` (mocked; not yet proven on the shared line). Mocked tests only; no live phone test yet. Everything the window does is reachable from the phone (`src/manage.ts`, group `dashboard`, `/approvals`, parity guard `src/photon/parity.ts`).
+- Owner PC control from the phone (ADR-0181, `src/pc-control.ts`, `src/bridge.ts`): he just says it ("go on X on my PC"), no setup, no settings commands; the server's `pc_do` hands the job to the PC through the bridge. His plain words switch it: `disconnect` / `stop computer control` (off, stops running jobs), `turn on computer control`, `is my pc connected`, `what did you do on my pc` (matched on the whole message in the hub before any model). The only slash command added is `/reset` (restarts IMPEX). Recorded consent, an audit log without job text, the PC's own questions about destructive steps put to his phone, files and screenshots sent back, output treated as untrusted. Mocked tests only; not live-verified.
+- CLI, local HTTP API, Telegram bot, WhatsApp (ADR-0013), email (ADR-0010); `npm run agent` runs them all in one process
+  (ADR-0012); IMPEX as an MCP server, `npm run mcp` (ADR-0016).
+- Desktop app (`npm run app`: chat window at `GET /` with in-page approvals, ADR-0018); the chat website (`src/http/web/`);
+  the window is glass over the wallpaper in warm paper and clay (ADR-0027); dictation auto-send; scrolling pages.
+- Voice (`src/voice/`, Whisper in, browser/ElevenLabs/Groq out, Telegram voice notes).
+- Inbox and notifier (`src/notify/`, `notify_michael`, Windows toasts, Twilio SMS); a scheduled message reaches the phone
+  through the notifier (ADR-0098).
+- One Telegram listener across copies (`telegramRole`, standby and takeover, `takeTelegramLock`, ADR-0086); the standby
+  starts by watching unread counts, not polling, and confirms a batch before answering it (F-6, ADR-0100);
+  `IMPEX_TELEGRAM_CHAT_IDS` defaults to empty (a bot with no ids only tells senders their id, ADR-0103).
+- Muted alerts (ADR-0107, `docs/decisions/0107-muted-alerts.md`, `src/notify/mutes.ts`): Michael's own message ("stop
+  reminding me about venmo") mutes a subject in `data/alert-mutes.json` (synced; `unmute venmo` lifts it;
+  `IMPEX_ALERT_MUTE`; tools in group `rules`); the important-email watch drops muted mail before the model and an email
+  trigger does not fire for it.
+
+## Scheduling, goals and long-running work
+- Scheduled tasks; watches and `every_minutes` schedules that run with the chat window alone; a one-off scheduled task
+  survives a temporary model failure (up to 5 tries, E-26 to E-34).
+- Background goals (`src/goals/`). Durable goals (ADR-0104, `docs/decisions/0104-durable-goals.md`): a goal's work session is
+  marked `running` in goals.json; one cut off by a crash, shutdown, watchdog or failure is carried on as a
+  continuation of the same task (`HandleOptions.resume`), so the replay guard sees what it did; three deaths in a row stop the
+  goal; waits grow (5 to 60 min); done needs a successful step and no unknown outcome; a tool
+  call ends when its task is stopped even if it ignores its signal; goals.json is flushed and keeps `goals.json.bak`.
+- Goal acceptance (ADR-0183, `src/goals/acceptance.ts`, `worker.ts`; draft PR, not merged): a goal whose objective points at a specification file cannot end `done` until the project holds a checklist covering the spec's requirement count with every box ticked (checklists are found by file change time, so a shell-written one counts); a fresh audit session then re-checks the ticks and can only reopen them; if the audits are used up with refutations standing, the goal is `blocked` with "Not verified: ...", never done. `shared/known-folders.ts` resolves "the Desktop" through the shell (OneDrive-redirected). Evidence: game benchmark runs 1 to 5 (`docs/evals/game-benchmark/`); verified live on free models, mocked in `goal-acceptance.test.ts`. Not verified: that the audit catches a program that runs but misbehaves (E-374).
+- Goals that last a day or more (ADR-0182, `docs/decisions/0182-goals-that-last-a-day.md`; mocked tests only, not deployed):
+  100 sessions (`IMPEX_GOAL_ROUNDS`, up to 500), a wall-clock allowance (`IMPEX_GOAL_HOURS` default 72, or `max_hours` on
+  `start_goal`; past it the goal pauses and `resume_goal` renews it), a 2-hour watchdog (`IMPEX_GOAL_SESSION_MIN`) that does
+  not count a session which did real work, and passing outages waited out for 24 hours of wall clock (progress restarts it).
+  $0 stays: the paid-model allowance per goal is unchanged.
+- `start_goal` `where: cloud` puts a goal on the server over the cloud link (`src/cli/cloud.ts goal`, `/v1/manage` goal add,
+  `addGoal`) so it runs with the PC off (ADR-0100).
+- Restart journals (`<channel>-queue.json`, `data/tasks-open.jsonl`, task status `interrupted`, ADR-0086).
+- Computer use or cloud (ADR-0097, `src/execution/`): both machines' specs measured (the server over the SSH link with
+  `src/cli/cloud.ts`, the PC through `GET /v1/machine`), deterministic advice per kind of work (`execution_plan`, group
+  `machines`), Michael's `executionMode` setting (both | computer | cloud, Settings "Where work runs") enforced in the registry
+  guard, and `cloud_do` hands a whole job from the PC to the server.
+
+## Self-editing
+- Self-editing (`src/self/`, ADR-0028 to 0030): undo journal, `self_check`, `self_restart` with rollback through
+  `src/cli/relaunch.ts`, `self_undo`; the restart helper retries, logs to `data/relaunch-last.log` and reports (ADR-0090).
+  `self_check` and `ui_check` run without IMPEX's settings and keys (`childEnv()`, E-111), like `run_checks`.
+
+## Connections and MCP
+- Full MCP client with pre-configured servers; hosted MCP connections with OAuth (`src/mcp/http.ts`, `src/mcp/oauth.ts`,
+  `src/connections/`, ADR-0020 to 0026).
+- Key-based connectors reconnect when the vault unlocks and `verified` says a real request succeeded (ADR-0086); the Windows
+  vault sealer waits 45 s and retries once (E-26 to E-34).
+- Universal connect (ADR-0092): official API first (`src/connections/apis.ts`, key on the private setup page, probed before
+  it is kept, money APIs always ask), OAuth and website sign-ins per computer in `data/connections.device.json` sealed with
+  the vault key, `connections.json` synced with tombstones, `check_connection`.
+
+## Business
+- Business OS (ADR-0091, `docs/decisions/0091-business-os.md`, guide `docs/business-os.md`): `src/business-os/` runs
+  businesses inside owner-only settings (per-business SQLite, constitution rules from his own messages, one policy engine
+  behind the directives gate, $0 budget ledger, emergency stop, CRM, leads, approved-template campaigns, checked support
+  replies, daily report, `/business`, `npm run business`, `npm run eval:business`); off unless `IMPEX_BUSINESS_OS=on`,
+  tested on mocks only; it is the only business system since the two older Saunders outreach engines were retired
+  (ADR-0108, S-04).
+- Business playbooks (ADR-0101, `docs/decisions/0101-business-playbooks.md`, `src/playbooks/`): 8 built-in skills for the
+  recurring jobs of a small business (customer inbox, chasing invoices, weekly report, leads, content calendar, spreadsheets,
+  business documents, expenses) and a drafts-first hold: while a playbook is in force its sends, posts and payments are held
+  unless Michael's own words ask for them (an unattended run is judged by its own request, `HandleOptions.request`);
+  `npm run eval:playbooks`.
+- Standing go-aheads (ADR-0105, `docs/decisions/0105-playbook-go-aheads.md`, `src/playbooks/standing.ts`): Michael's own
+  message ("from now on send the invoice reminders automatically, at most 5 a day") lets one playbook's sends run without the
+  hold, in unattended runs too, at most `perDay` a day (default 10, max 50), never spending or deleting, after his rules;
+  ended by his words ("lift go-ahead 2") or its date; `data/playbook-go-aheads.json`.
+
+## Workspaces and sandboxed work
+- Universal workspace (ADR-0093, `src/workspace/`): per-tenant project workspaces under `data/workspaces/` (quotas,
+  checkpoints, `progress.jsonl` with evidence, worker claims), sandboxed JS/TS runs (`node --permission` plus a
+  network-locking preload, `--no-experimental-sqlite`, time/memory/output/disk limits, run limiter), real
+  DOCX/XLSX/PPTX/PDF/CSV/HTML/ZIP made and validated then delivered as tenant-owned binary artifacts, a capability registry
+  that never picks a chargeable backend at $0 and lists each connection's real state, `contained` tools that never ask; a
+  private headless Chrome per workspace behind an SSRF-blocking egress proxy with a human-only guard (`web` group: `web_go`,
+  `web_read`, `web_act`).
+
+## Public service for other people (off)
+- Multi-tenant platform (ADR-0096, `docs/multi-tenancy.md`, progress `docs/archive/implementation-progress.md`): built on
+  the separate public service `src/public/` (never the owner agent): email + password accounts, `TenantStore` (every query
+  bound to the session's account, AES-GCM sealed rows bound to account and row, per-account HMAC search terms, cascading
+  deletion), layered memory (model-written memory confirmed only in the user's own words), `ModelGate` ($0 only: price
+  exactly 0, owner-reviewed terms for end users in `IMPEX_PUBLIC_PROVIDERS`, atomic user + provider-account pools; no
+  override), fair durable `JobQueue`, operator `/admin/*` with counts only, encrypted backups, `/app` UI,
+  `scripts/load-public.ts`.
+- Native email (ADR-0171, `src/public/mail/`, `docs/native-email.md`): every public account gets a permanent private address on our
+  domain, a mailbox (inbox, sent, drafts, trash, spam, archive, threads, blinded search, sealed bodies, per-account quota) and
+  mail tools (read, search, summarize, organize, draft, send after the user's plain approval, follow-up reminders written by code).
+  `POST /api/email/inbound` answers 2xx only after commit; mail is untrusted data, HTML is sanitized, attachments quarantined by
+  bytes. Sending goes through the broker with hard caps and reports `sent` only on a provider id. Photon Beta transport (ADR-0178,
+  `src/public/mail/photon.ts`, `src/billing/photon-*.ts`): signed webhook with dedupe, threaded replies, forwarding, delivery results and
+  `email_status`, a broker credit hard stop (in and out at $0.001, budget default 0). Inbound junk is billed by Photon and cannot be
+  refused (docs/native-email.md). Off by default; mocked tests only, not live-verified. Not built: PDF/Office extraction.
+- Public assistant abilities (ADR-0170, `src/public/abilities.ts`, `web.ts`, `research.ts`, `files.ts`): declared $0 tools
+  with permissions and daily allowances per account; web search and page reading (only URLs the user typed or a search
+  returned, wrapped as untrusted, no saved-memory words in searches after web text), planned multi-step research, Word and
+  Excel files returned from the turn, voice notes (allowed speech engine only), pictures (free vision model through the
+  gate), text files, reminders delivered to the account's own chat. Mocked tests only.
+- Feedback collector (ADR-0172, `src/public/feedback.ts`, `feedback-digest.ts`, `feedback-text.ts`, `src/cli/feedback-mail.ts`): wishes people text the public
+  IMPEX are found by rules (no model call per message; vague ones add one prompt sentence and the declared `submit_feedback` tool), cleaned
+  (no phone, address or link), merged when similar, limited per account and overall, and mailed to the owner as a capped digest through a
+  swappable `FeedbackMailer` (spool + `npm run feedback:mail` on the owner's side). Mocked tests only; no real email sent yet; off until `IMPEX_PUBLIC_FEEDBACK=1`.
+- The model broker for public AI (ADR-0100, `docs/decisions/0100-model-broker-cloud-goals-telegram-standby.md`,
+  `src/billing/model-broker.ts`, `POST /v1/model/complete` on the free broker:
+  re-checks $0 price, terms and a per-provider daily pool from its own root-owned provider file; off unless
+  `IMPEX_BROKER_MODELS=1` and `IMPEX_PUBLIC_MODEL_BROKER=1`). Public AI stays off until a provider is reviewed and the broker
+  is switched on.
+
+## Setup and operations
+- Runtime settings (`data/settings.json`, autonomy switch in the window, ADR-0020 to 0026); `npm run doctor` checks the
+  whole setup (never prints a key).
+- Zero-config first run (ADR-0103, `docs/decisions/0103-zero-config-first-run.md`, `src/setup/`): no key is needed to start
+  (the keyless endpoints carry a copy with none; only `IMPEX_KEYLESS=off` still requires one), `npm run setup` / the first
+  `npm run app` make `.env` with a sign-in code and the recommended defaults (`IMPEX_AUTONOMY=auto` written to the file on a
+  fresh install only, never assumed in code), `start-impex.cmd` is the one-step Windows start, `GET/POST /v1/status` +
+  `/status` page + Settings "Setup status" say what is `verified` (a real request worked) or `assumed` and offer the best free
+  key with a paste box, and `src/setup/friendly.ts` gives plain-language startup errors.
+- Setup chores (S-06, `src/setup/chores.ts`): `npm run doctor -- --fix [--apply]` and the status page's Housekeeping buttons
+  remove repeated `.env` lines (backup, same parsed settings), move `data/` off OneDrive/Dropbox/iCloud to the local app-data
+  folder (copy, switch on the next start, old folder kept) and remove old saved credentials from records (no copy); dry run
+  unless applied.
+- Setup guides: `docs/IMPEX-GUIDE.txt` (the PC), `docs/ORACLE-CLOUD-SETUP.txt` (the server), `docs/zero-cost-egress.md`,
+  `docs/disaster-recovery.md`.
+
+## Engineering automation
+- Executive controller (ADR-0106, `src/executive/`, `npm run executive`, `docs/exec/`): GPT through the Codex CLI's ChatGPT
+  sign-in directs, Claude Code implements on `claude/exec-*` in its own checkout, the controller runs the checks itself and a
+  fresh read-only Codex session audits; validated JSON messages, a durable queue, checkpoints,
+  stop/pause/redirect/reject/restore, a token-protected 127.0.0.1 dashboard (a bad request
+  cannot end the daemon, E-70), usage caps and rests, $0 child environment, records and prompts scrubbed of credentials
+  (`scrubbed`, E-71).
+- Never idle (owner rule 2026-12-04): a watchdog (`watchdog`, scheduled task "IMPEX Executive Watchdog" every 10 min)
+  replaces a dead, hung or silent daemon, and `src/executive/selfdirect.ts` lets Claude take authorized work itself when GPT
+  cannot direct (PR #49/#51, deployed; the PC task registration is unverified from the repo).
+- Owner rule 2026-12-04: plan every task with Fable 5.2 (`claude-fable-5-2`, fall back to Opus 5.5 only if refused or out of
+  quota, and record it) and use the whole ChatGPT 5-hour window (PR #52, merged, not deployed).
+- Coding evaluation (`npm run eval:coding:live`, `evals/coding/`, 2026-12-09): four graded tasks scored by hidden tests against a Claude
+  baseline; measured live on free models: seeded bug 6/6, CLI from a spec 12/12, multi-file feature 14/14, overdue-invoice workflow 8/9
+  (reminder step not reached, no model free to see business data); cost 2.3M to 4.5M characters per task, 0 to 2 approval prompts. See
+  `docs/evals/coding-rating-2026-12-09.md` (E-320..E-330).
+
+## Verified live, or not
+- Not live-verified: the Business OS against real Brevo/Gmail/web research, Claude and vision (the account has no credit),
+  the studio voice, Twilio, ElevenLabs, a completed OAuth sign-in, a real sign-up, a rollback after a failed self-restart.
+- Not yet: phone calls, receiving SMS, model-graded verification.
+- What has been checked live, with the command and date, is in `docs/engineering/STATUS.md`.

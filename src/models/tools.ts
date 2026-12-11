@@ -118,7 +118,7 @@ export function modelTools(opts: ModelToolsOptions): Tool<any>[] {
     },
   };
   const keyInput = z.object({
-    provider: z.string().min(2).max(30).describe("The provider's id as model_status lists it, e.g. gemini, groq, cerebras, mistral, openrouter, nvidia, llm7, kilo."),
+    provider: z.string().min(2).max(30).describe("The provider's id as model_status lists it, e.g. gemini, groq, cloudflare, zai, openrouter, llm7, kilo."),
     key: z.string().min(12).max(400).describe("The API key exactly as the provider's page shows it."),
   }).strict();
   const addKey: Tool<z.infer<typeof keyInput>> = {

@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
-import { runTask, AUTO_CONTINUE_MAX, type TaskOptions } from "../../src/brain/agent.ts";
+import { runTask, AUTO_CONTINUE_MAX, UNFINISHED, type TaskOptions } from "../../src/brain/agent.ts";
 import { createToolRegistry, type Tool } from "../../src/tools/registry.ts";
 import { createRouter } from "../../src/models/router.ts";
 import { createRegistry } from "../../src/models/registry.ts";
@@ -457,6 +457,100 @@ test("a model failure while verifying returns the earlier answer; history keeps 
   assert.deepEqual(r.messages.map((m) => m.role), ["user", "assistant", "tool", "assistant"]);
 });
 
+test("a model failure after a code change still says the change is not verified (E-94, Windows CI on main e780799)", async () => {
+  // The code check sends the model back to run the tests; when that call fails on every model, the earlier answer goes
+  // out with IMPEX's own note, as it does at a limit and at a normal finish. The same when finishing a cut-off reply fails,
+  // and an app change nothing opened since says so too.
+  const editCode: Tool<{ path: string }> = {
+    name: "edit_code", description: "Edit a file", risk: "reversible",
+    input: z.object({ path: z.string() }).strict(),
+    run: async ({ path: p }) => `Changed ${p}`,
+  };
+  const note = "\n\nNot done, from IMPEX's own record of this task:\n- Not verified: no test or typecheck ran after the last code change.";
+  const app = "\n\n(Not verified in the app: ui_check has not passed since the last change, so this may not work yet.)";
+  for (const [file, answer, expected, asked] of [
+    ["src/a.ts", { reply: "Changed src/a.ts." }, "Changed src/a.ts." + note, /^\[IMPEX code check/],
+    ["src/a.ts", { reply: "Changed src/a", stopReason: "max_tokens" as const }, UNFINISHED + "Changed src/a" + note, /cut off at the length limit/],
+    ["src/http/web/app.js", { reply: "Changed the page." }, "Changed the page." + note + app, /^\[IMPEX code check/],
+  ] as const) {
+    const edit = planTurn("p1", [planStep("Change it", "in_progress")], [call("e1", "edit_code", { path: file })]);
+    const done = planTurn("p2", [planStep("Change it", "done", "edited")]);
+    const { opts, anthropic } = setup({ anthropic: [edit, done, answer, { fail: { status: 400 } }] }, { tools: createToolRegistry([editCode]), approve: async () => true });
+    const r = await runTask(opts, history, "change " + file);
+    assert.equal(anthropic.calls.length, 4, "the code check or the rest of the reply was asked for, and that call failed");
+    assert.match(anthropic.calls[3]!.messages.at(-1)!.text, asked);
+    assert.equal(r.text, expected);
+    assert.equal(r.record.status, "incomplete");
+  }
+});
+
+test("a reply still cut off after its continuations is finished by one pass without tools (E-124, build 3 2026-12-07)", async () => {
+  // Build 3's whole answer was a mid-thought fragment: the continuations were spent and the last piece was shown as it stopped.
+  const cut = (reply: string) => ({ reply, stopReason: "max_tokens" as const });
+  const { opts, anthropic } = setup({
+    anthropic: [cut("I built the page. "), cut("My extractor didn't find "), cut("the right names. Let me read the script"), { reply: "Built markdown-lab.html. The safety check is still open." }],
+  });
+  const r = await runTask(opts, history, "build a markdown lab");
+  assert.equal(anthropic.calls.length, 4);
+  const last = anthropic.calls[3]!;
+  assert.equal(last.tools, undefined, "the finishing pass has no tools");
+  assert.match(last.messages.at(-1)!.text, /cut off at the length limit again\. Without calling tools, write your finished answer/);
+  assert.ok(last.messages.some((m) => m.role === "assistant" && /Let me read the script/.test(m.text)), "the pieces are its context");
+  assert.equal(r.text, "Built markdown-lab.html. The safety check is still open.");
+  assert.ok(r.notices.some((n) => /Reply cut off at the token limit/.test(n)), "the notice stays");
+  assert.equal(r.record.status, "incomplete");
+  assert.equal(r.messages.at(-1)!.text, r.text);
+});
+
+test("a cut-off reply whose finishing pass is cut off or fails is labelled an unfinished draft (E-124)", async () => {
+  const cut = (reply: string) => ({ reply, stopReason: "max_tokens" as const });
+  for (const finishing of [cut("Built it, and"), { fail: { status: 400 } }, { reply: "" }]) {
+    const { opts, anthropic } = setup({ anthropic: [cut("One. "), cut("Two. "), cut("Let me read the script"), finishing] });
+    const r = await runTask(opts, history, "build it");
+    assert.equal(anthropic.calls.length, 4);
+    assert.equal(r.text, UNFINISHED + "One. Two. Let me read the script");
+    assert.equal(r.record.status, "incomplete");
+    assert.ok(!r.messages.some((m) => /Without calling tools, write your finished answer/.test(m.text)), "a failed pass leaves no note in history");
+  }
+});
+
+test("a built page checked only by a copy of its logic is sent back once, then reported as not verified (E-122/E-123)", async () => {
+  const wsWrite: Tool<{ workspace: string; path: string; content: string }> = {
+    name: "workspace_write", description: "w", risk: "reversible", input: z.object({ workspace: z.string(), path: z.string(), content: z.string() }).strict(),
+    run: async ({ path: p }) => `Created ${p}`,
+  };
+  const wsRun: Tool<{ workspace: string; kind: "node" | "test"; entry?: string | undefined }> = {
+    name: "workspace_run", description: "r", risk: "reversible", untrustedOutput: true,
+    input: z.object({ workspace: z.string(), kind: z.enum(["node", "test"]), entry: z.string().optional() }).strict(),
+    run: async () => "Ran node verify.cjs in the node sandbox: exit 0 in 0.1 s.",
+  };
+  const copy = "const html = require('fs').readFileSync('tip-splitter.html', 'utf8'); function recalc(b, p) { return b * p / 100; } console.log(html.includes('bill'), recalc(100, 10));";
+  const { opts, anthropic } = setup({
+    anthropic: [
+      { reply: "", stopReason: "tool_use", toolCalls: [call("w1", "workspace_write", { workspace: "w-1", path: "tip-splitter.html", content: "<script>recalc()</script>" })] },
+      { reply: "", stopReason: "tool_use", toolCalls: [call("w2", "workspace_write", { workspace: "w-1", path: "verify.cjs", content: copy })] },
+      { reply: "", stopReason: "tool_use", toolCalls: [call("r1", "workspace_run", { workspace: "w-1", kind: "node", entry: "verify.cjs" })] },
+      { reply: "Built tip-splitter.html. Checks passed (19)." },
+      { reply: "OK" },
+    ],
+  }, { tools: createToolRegistry([wsWrite, wsRun]), approve: async () => true });
+  const r = await runTask(opts, history, "build a tip splitter page and check it");
+  assert.equal(anthropic.calls.length, 5);
+  assert.match(anthropic.calls[4]!.messages.at(-1)!.text, /^\[IMPEX code check.*never ran or loaded tip-splitter\.html.*loads the real file/s);
+  assert.match(r.text, /^Built tip-splitter\.html\. Checks passed \(19\)\.\n\nNot done, from IMPEX's own record of this task:\n- The answer says the checks passed, but the only check that passed \(verify\.cjs\) never ran or loaded tip-splitter\.html/);
+  assert.ok(r.notices.some((n) => /says checks passed; IMPEX's record/.test(n)));
+  assert.equal(r.record.status, "incomplete");
+});
+
+test("no finishing pass for a cut-off reply once a limit is reached: the draft is labelled (E-124, OpenCode review of PR 92)", async () => {
+  const cut = (reply: string) => ({ reply, stopReason: "max_tokens" as const });
+  const { opts, anthropic } = setup({ anthropic: [cut("One. "), cut("Two. "), cut("Three"), { reply: "never asked" }] },
+    { limits: { maxSteps: 3, maxTimeMs: 10_000, maxCostUsd: 1, autoContinueMax: 0 } });
+  const r = await runTask(opts, history, "write it");
+  assert.equal(anthropic.calls.length, 3, "no call past the step limit");
+  assert.equal(r.text, UNFINISHED + "One. Two. Three");
+});
+
 test("cancelling while verifying still cancels", async () => {
   const ac = new AbortController();
   const { opts } = setup({
@@ -740,4 +834,93 @@ test("done means verified in the loop: a step marked done with no tool run since
   assert.equal(refusal?.isError, true);
   assert.match(refusal?.text ?? "", /cannot be marked done/);
   assert.equal(r.record.plan?.steps[0]?.status, "failed");
+});
+
+// E-128: one verifier turn per task let a plan with several open steps end after the first of them was done: a weak
+// model that answers early again, after real progress, had its remaining steps dropped ("IMPEX skips plan steps").
+test("E-128: open plan steps are sent back again while the model keeps making progress", async () => {
+  const { opts, anthropic } = setup({
+    anthropic: [
+      planTurn("p1", [planStep("Look up a", "pending"), planStep("Look up b", "pending")]),
+      { reply: "Draft" },
+      planTurn("p2", [planStep("Look up a", "in_progress"), planStep("Look up b", "pending")], [call("t1", "lookup", { q: "a" })]),
+      planTurn("p3", [planStep("Look up a", "done", "result for a"), planStep("Look up b", "pending")]),
+      { reply: "Here is a" },
+      planTurn("p4", [planStep("Look up a", "done", "result for a"), planStep("Look up b", "in_progress")], [call("t2", "lookup", { q: "b" })]),
+      planTurn("p5", [planStep("Look up a", "done", "result for a"), planStep("Look up b", "done", "result for b")]),
+      { reply: "a and b" },
+    ],
+  }, { limits: { maxSteps: 12, maxTimeMs: 10_000, maxCostUsd: 1 } });
+  const r = await runTask(opts, history, "find a and b");
+  assert.equal(r.text, "a and b");
+  assert.equal(r.record.status, "done");
+  assert.deepEqual(r.notices, []);
+  assert.equal(anthropic.calls.length, 8);
+  assert.match(anthropic.calls[5]?.messages.at(-1)?.text ?? "", /^\[IMPEX verifier[\s\S]*step 2 \(pending\)/);
+});
+
+test("E-128: no progress since the last verifier turn ends the task (the plan nudge never loops)", async () => {
+  const { opts, anthropic } = setup({
+    anthropic: [
+      planTurn("p1", [planStep("A", "pending"), planStep("B", "pending")]),
+      { reply: "Draft" },
+      { reply: "", stopReason: "tool_use", toolCalls: [call("t1", "lookup", { q: "a" })] },
+      planTurn("p2", [planStep("A", "done", "result for a"), planStep("B", "pending")]),
+      { reply: "Second" },
+      { reply: "Third" },
+      { reply: "never asked" },
+    ],
+  }, { limits: { maxSteps: 12, maxTimeMs: 10_000, maxCostUsd: 1 } });
+  const r = await runTask(opts, history, "x");
+  assert.equal(r.text, "Third");
+  assert.equal(r.record.status, "incomplete");
+  assert.equal(anthropic.calls.length, 6);
+  assert.deepEqual(r.notices, ["Plan not finished: step 2 (pending)."]);
+});
+
+test("E-128: an earlier verifier turn about the answer does not use up the plan's", async () => {
+  const { opts, anthropic } = setup({
+    anthropic: [
+      { reply: "I've sent the email to Dana." },
+      planTurn("p1", [planStep("Look up Dana", "pending")]),
+      { reply: "Nothing was sent." },
+      planTurn("p2", [planStep("Look up Dana", "in_progress")], [call("t1", "lookup", { q: "dana" })]),
+      planTurn("p3", [planStep("Look up Dana", "done", "result for dana")]),
+      { reply: "Dana looked up; nothing was sent." },
+    ],
+  }, { limits: { maxSteps: 12, maxTimeMs: 10_000, maxCostUsd: 1 } });
+  const r = await runTask(opts, history, "look up Dana");
+  assert.equal(r.text, "Dana looked up; nothing was sent.");
+  assert.equal(anthropic.calls.length, 6);
+  assert.equal(r.record.plan?.steps[0]?.status, "done");
+});
+
+test("E-128: the same read again is not progress: the plan is sent back once, as before (OpenCode review)", async () => {
+  const same: FakeStep = { reply: "", stopReason: "tool_use", toolCalls: [call("t1", "lookup", { q: "a" })] };
+  const { opts, anthropic } = setup({
+    anthropic: [
+      planTurn("p1", [planStep("A", "pending"), planStep("B", "pending")], [call("t0", "lookup", { q: "a" })]),
+      { reply: "Draft" },
+      same,
+      { reply: "Second" },
+      { reply: "never asked" },
+    ],
+  }, { limits: { maxSteps: 12, maxTimeMs: 10_000, maxCostUsd: 1 } });
+  const r = await runTask(opts, history, "x");
+  assert.equal(r.text, "Second");
+  assert.equal(r.record.status, "incomplete");
+  assert.equal(anthropic.calls.length, 4);
+});
+
+test("E-128: plan verifier turns stop at 12 even while each brings something new (OpenCode review)", async () => {
+  const rounds: FakeStep[] = [];
+  for (let i = 0; i < 14; i++) rounds.push({ reply: `Draft ${i}` }, { reply: "", stopReason: "tool_use", toolCalls: [call(`t${i}`, "lookup", { q: `q${i}` })] });
+  const { opts, anthropic } = setup({
+    anthropic: [planTurn("p1", [planStep("A", "pending")]), ...rounds],
+  }, { limits: { maxSteps: 60, maxTimeMs: 10_000, maxCostUsd: 1 } });
+  const r = await runTask(opts, history, "x");
+  const nudges = anthropic.calls.filter((c) => /^\[IMPEX verifier/.test(c.messages.at(-1)?.text ?? "")).length;
+  assert.equal(nudges, 12);
+  assert.equal(r.text, "Draft 12");
+  assert.equal(r.record.status, "incomplete");
 });

@@ -4,7 +4,8 @@
 //   GET  /health                           { ok, providers }
 //   GET  /oauth/callback?state&code        a connection's sign-in coming back (the state is the secret)
 // Everything under /v1 needs  Authorization: Bearer <IMPEX_API_TOKEN>:
-//   POST /v1/messages {text, session?, interactive?, stream?, images?, spoken?}  -> { session, reply }, or a line-per-event stream
+//   POST /v1/pc/file {path}   a file a phone job's report named (the server's pc_do fetches it, ADR-0181); nothing else
+//   POST /v1/messages {text, session?, interactive?, stream?, images?, spoken?, via?}  -> { session, reply }, or a line-per-event stream
 //   POST /v1/ask?wait=<s>&new=1   plain text in, plain text to speak out: the "Hey Siri, IMPEX" Shortcut (ADR-0065)
 //   GET  /v1/approvals            POST /v1/approvals {id, approve, remember?, all?}
 //   GET  /v1/proposals            POST /v1/proposals {id, accept}
@@ -14,11 +15,16 @@
 //   GET  /v1/overview             goals, schedules, memory, skills, lessons, connections, recent tasks
 //   POST /v1/manage {kind, action, ...}   Michael's own changes from the window (cancel, delete, connect...)
 //   GET  /v1/status               what works, what is missing, verified or assumed; POST also runs the live checks
+//   POST /v1/status/fix {id, apply}   a setup chore IMPEX does itself (S-06); without apply only what it would do
 //   GET  /v1/models                the rotation and providers; POST /v1/models/key {provider, key}; POST /v1/models/refresh
 //   GET  /v1/machine (this machine's specs)   GET /v1/execution[?recheck=1] (both machines, advice, setting)
 //   GET  /v1/settings             POST /v1/settings {autonomy?, speakReplies?, ...}
 //   POST /v1/voice/transcribe     (audio body) -> { text }      POST /v1/voice/speak {text} -> audio
 // Binds to 127.0.0.1. Without `interactive: true` there is no approval channel: consequential actions are denied.
+import { createPhoneFiles } from "../pc-files.ts";
+import { startPhotonChannel } from "../photon/channel.ts";
+import { photonReceipts } from "../photon/receipts.ts";
+import { createPhotonConnector, photonSetup } from "../photon/connector.ts";
 import { businessApi } from "../business-os/api.ts";
 import { businessRuntime } from "../automations/index.ts";
 import http from "node:http";
@@ -29,12 +35,11 @@ import { timingSafeEqual } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { z } from "zod";
 import { clientKey, createLoginGuard, trustedProxy, type LoginGuardOptions, type TrustedProxy } from "./login-guard.ts";
-import { createSalesApi } from "../business/web.ts";
-import { refreshSales } from "../business/engine.ts";
 import type { App } from "../app.ts";
 import { statusReport } from "../cli/commands.ts";
 import { CATALOG } from "../connections/catalog.ts";
-import { runChecks, setupStatus } from "../setup/from-app.ts";
+import { fixFromApp, runChecks, setupStatus } from "../setup/from-app.ts";
+import { CHORE_IDS } from "../setup/chores.ts";
 import { GOOGLE_CALLBACK, GOOGLE_CONNECTOR, setupInput } from "../connections/setup.ts";
 import { isUnfinished } from "../memory/tasks.ts";
 import { ModelError, PROVIDER_NAMES, STEER_PREFIX, type Reply } from "../orchestrator.ts";
@@ -49,7 +54,8 @@ import { serveSite } from "./sites.ts";
 import { createRemindersWidget } from "./reminders-widget.ts";
 import { ARTIFACT_PATH, readArtifact } from "../tools/builtin/artifacts.ts";
 import { executionReport } from "../execution/tools.ts";
-import { addGoal } from "../goals/tools.ts";
+import { manage, manageAction, nextAt } from "../manage.ts";
+export { nextAt };
 
 export interface HttpServer {
   port: number;
@@ -57,7 +63,6 @@ export interface HttpServer {
 }
 
 const MAX_BODY = 64 * 1024;
-const salesBody = z.object({ pasted: z.string().max(4000).optional(), address: z.string().max(300).optional(), brevoKey: z.string().max(200).optional(), braveKey: z.string().max(200).optional() }).strict();
 const MAX_IMAGE_BODY = 12 * 1024 * 1024;
 const MAX_AUDIO_BODY = 24 * 1024 * 1024;
 const image = z.object({ mediaType: z.enum(["image/png", "image/jpeg", "image/webp", "image/gif"]), data: z.string().min(16).max(8_000_000).regex(/^[A-Za-z0-9+/=]+$/) }).strict();
@@ -73,6 +78,8 @@ const body = z
     deepcode: z.boolean().optional(),
     /** A job handed over by the other IMPEX (cloud_do, ADR-0097): run as unattended, never as Michael's own message. */
     relayed: z.literal("computer").optional(),
+    /** A job from Michael's phone through the server's bridge (ADR-0181): its report may name files to send back. */
+    via: z.literal("phone").optional(),
   })
   .strict();
 // The Scheduled panel's forms: the schedule_task tool's own inputs (it checks them), without triggers.
@@ -90,22 +97,6 @@ const scheduleCancel = z.object({ id: z.string().regex(/^j_[\w-]{1,40}$/) }).str
 const reminderDone = z.object({ id: z.number().int().positive() }).strict();
 const answer = z.object({ id: z.string().min(1).max(100), approve: z.boolean(), remember: z.boolean().optional(), all: z.boolean().optional() }).strict();
 const decision = z.object({ id: z.string().min(1).max(100), accept: z.boolean() }).strict();
-const manage = z
-  .object({
-    kind: z.enum(["goal", "schedule", "workflow", "memory", "skill", "lesson", "connection", "tool", "vault"]),
-    action: z.enum(["cancel", "resume", "delete", "add", "update", "remove", "reconnect", "setup", "status", "remember", "forget"]),
-    id: z.string().min(1).max(100).optional(),
-    preset: z.enum(["morning-briefing", "evening-recap", "weekly-improve", "news-watch", "model-health"]).optional(),
-    hour: z.number().int().min(0).max(23).optional(),
-    sessions: z.number().int().min(1).max(100).optional(),
-    name: z.string().min(2).max(40).optional(),
-    url: z.string().url().max(300).optional(),
-    title: z.string().min(1).max(100).optional(),
-    prompt: z.string().min(1).max(10000).optional(),
-    cron: z.string().min(1).max(100).optional(),
-    enabled: z.boolean().optional(),
-  })
-  .strict();
 const speak = z.object({ text: z.string().min(1).max(2500) }).strict();
 // What Michael does in the Browser panel (ADR-0063): x and y are fractions of the page shown.
 const browserAct = z.discriminatedUnion("do", [
@@ -161,8 +152,6 @@ const STATIC: Record<string, { file: string; type: string }> = {
   "/icon-512.png": { file: "icon-512.png", type: "image/png" },
   "/font.woff2": { file: "font.woff2", type: "font/woff2" }, // Space Grotesk (SIL Open Font License), served locally
   "/manifest.webmanifest": { file: "manifest.webmanifest", type: "application/manifest+json" },
-  "/sales": { file: "sales.html", type: "text/html; charset=utf-8" }, // Saunders outreach setup (ADR-0064)
-  "/sales.js": { file: "sales.js", type: "text/javascript; charset=utf-8" },
   "/status": { file: "status.html", type: "text/html; charset=utf-8" }, // what works and what is missing (ADR-0103); holds no key
   "/status.js": { file: "status.js", type: "text/javascript; charset=utf-8" },
   "/business": { file: "business.html", type: "text/html; charset=utf-8" }, // the Business OS controls (ADR-0091)
@@ -177,26 +166,6 @@ const STATIC: Record<string, { file: string; type: string }> = {
 };
 // The page loads nothing from anywhere else, and nothing but its own files may run in it.
 const CSP = "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; manifest-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'";
-
-/** Schedules Michael switches on from the window: written here, not by a model. */
-const PRESETS = {
-  "morning-briefing": { hour: 8, repeat: "daily" as const, quiet: false, objective: "Give Michael his morning briefing: follow your morning-briefing skill." },
-  "evening-recap": {
-    hour: 21, repeat: "daily" as const, quiet: true,
-    objective: "Evening recap for Michael: load_tools goals and schedule, then tell him in under 120 words what is waiting on him (blocked goals, anything that failed today) and what is scheduled for tomorrow.",
-  },
-  "weekly-improve": { hour: 3, repeat: "weekly" as const, quiet: false, objective: "Improve yourself: follow your improve-yourself skill." },
-  "news-watch": { hour: 12, repeat: "daily" as const, quiet: true, objective: "News watch for Michael: load_tools world; check the news on the topics he follows (from your memory notes). Report only stories that are new since your last report, in under 100 words with links; if nothing is new, reply exactly NO_UPDATE." },
-  "model-health": { hour: 9, repeat: "daily" as const, quiet: true, objective: "Model health check: load_tools models; model_status. If fewer than five models are ready or one has failed for hours, tell Michael in two sentences what to do; otherwise reply exactly NO_UPDATE." },
-};
-
-/** The next time the clock shows `hour`:00 here. */
-export function nextAt(hour: number, now: number): number {
-  const d = new Date(now);
-  d.setHours(hour, 0, 0, 0);
-  if (d.getTime() <= now) d.setDate(d.getDate() + 1);
-  return d.getTime();
-}
 
 const page = (title: string, text: string) =>
   `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>IMPEX</title>` +
@@ -236,6 +205,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
   const loginGuard = createLoginGuard(opts.loginGuard);
   if (opts.token.length < 24) throw new Error("IMPEX_API_TOKEN must be at least 24 characters.");
   const locks = new Map<string, Promise<unknown>>(); // one request at a time per session
+  const phoneFiles = createPhoneFiles();
   const running = new Map<string, AbortController>(); // session -> the request working on it
   const reactions = new Map<string, string[]>(); // session -> reactions not yet shown to IMPEX
   const steering = new Map<string, string[]>(); // session -> Michael's messages sent while it works (ADR-0095)
@@ -258,10 +228,6 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
   };
   // Read on each request: the files are tiny and local, and an edit shows up on the next reload.
   for (const f of Object.values(STATIC)) fs.accessSync(new URL(f.file, web));
-  const salesApi = createSalesApi({
-    dataDir: app.config.dataDir, on: process.env.IMPEX_SALES === "on", onChange: refreshSales,
-    ...(app.config.secrets.gmailClient ? { client: app.config.secrets.gmailClient } : {}),
-  });
   const files = { get:(route: string) => (STATIC[route] ? { type: STATIC[route].type, data: fs.readFileSync(new URL(STATIC[route].file, web)) } : undefined) };
   const now = () => Date.now();
   // A wrong token is answered slowly once there have been many: guessing over a tunnel gets nowhere.
@@ -313,11 +279,19 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
     };
   }
 
-  function overview(): unknown {
+  async function overview(): Promise<unknown> {
+    // Every job, wherever it is kept: on the PC a job moves to the server, so the PC's own list is not the whole
+    // picture (the Automations panel read only that list and offered a running preset again, making duplicates).
+    let schedules: Array<{ id: string; objective: string; next: string; repeat: string; quiet: boolean }>;
+    try {
+      schedules = (await app.schedules.jobs()).jobs.map((j) => ({ id: j.id, objective: j.objective, next: j.nextRunAt, repeat: describeRepeat(j), quiet: Boolean(j.quiet) }));
+    } catch {
+      schedules = app.schedule.list().map((j) => ({ id: j.id, objective: j.objective, next: j.nextRunAt, repeat: describeRepeat(j), quiet: Boolean(j.quiet) }));
+    }
     return {
       goals: app.goals.list().slice(0, 30),
       workflows: app.workflows.list(),
-      schedules: app.schedule.list().map((j) => ({ id: j.id, objective: j.objective, next: j.nextRunAt, repeat: describeRepeat(j), quiet: Boolean(j.quiet) })),
+      schedules,
       memory: app.memory.current().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 100),
       skills: app.skills.list().map((s) => ({ name: s.name, description: s.description, steps: s.steps, uses: s.uses, wins: s.wins ?? 0, fails: s.fails ?? 0 })),
       lessons: app.insights.list().slice(0, 150),
@@ -330,124 +304,26 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
     };
   }
 
-  async function doManage(m: z.infer<typeof manage>): Promise<{ status: number; data: unknown }> {
-    const need = (v: string | undefined, what: string): string => {
-      if (!v) throw new Error(`${what} is required.`);
-      return v;
-    };
-    const done = (ok: boolean, missing: string) => (ok ? { status: 200, data: { ok: true } } : { status: 404, data: { error: missing } });
-    try {
-      if (m.kind === "goal" && m.action === "add") {
-        // A goal handed over from the PC's start_goal (ADR-0100): the PC already checked that Michael asked for it.
-        const title = need(m.title, "title").trim();
-        const objective = need(m.prompt, "prompt").trim();
-        if (title.length < 3 || objective.length < 10 || objective.length > 2000) return { status: 400, data: { error: "A goal needs a title of 3+ characters and an objective of 10 to 2000." } };
-        const maxRounds = Math.min(m.sessions ?? app.config.goals.maxRounds, app.config.goals.maxRounds);
-        return { status: 200, data: { ok: true, text: addGoal(app.goals, { title: title.slice(0, 80), objective, maxRounds }) } };
-      }
-      if (m.kind === "goal") {
-        const id = need(m.id, "id");
-        if (m.action === "cancel") return done(Boolean(app.goals.update(id, { status: "cancelled" })), "No such goal.");
-        if (m.action === "resume") return done(Boolean(app.goals.resume(id)), "No such goal.");
-        if (m.action === "delete") return done(app.goals.remove(id), "No such goal.");
-      }
-      if (m.kind === "schedule") {
-        if (m.action === "cancel" || m.action === "delete") return done(app.schedule.cancel(need(m.id, "id")), "No such scheduled task.");
-        if (m.action === "add") {
-          const p = PRESETS[need(m.preset, "preset") as keyof typeof PRESETS];
-          if (app.schedule.list().some((j) => j.objective === p.objective)) return { status: 200, data: { ok: true, already: true } };
-          const job = app.schedule.add({ objective: p.objective, at: nextAt(m.hour ?? p.hour, now()), repeat: p.repeat, ...(p.quiet ? { quiet: true } : {}) });
-          return { status: 200, data: { ok: true, id: job.id, next: job.nextRunAt } };
-        }
-      }
-      if (m.kind === "vault") {
-        const vault = app.vault;
-        const view = () => ({ state: vault.state(), canRemember: vault.canRemember(), remembered: vault.remembered() });
-        if (m.action === "status") return { status: 200, data: { ok: true, vault: view() } };
-        if (m.action === "remember") { vault.remember(); return { status: 200, data: { ok: true, vault: view() } }; }
-        if (m.action === "forget") { vault.forget(); return { status: 200, data: { ok: true, vault: view() } }; }
-      }
-      if (m.kind === "memory" && m.action === "delete") return done(app.memory.remove(need(m.id, "id")), "No such memory.");
-      if (m.kind === "skill" && m.action === "delete") return done(app.skills.remove(need(m.id, "id")), "No such skill.");
-      if (m.kind === "lesson" && m.action === "delete") return done(app.insights.remove(need(m.id, "id")), "No such lesson.");
-      if (m.kind === "connection") {
-        if (m.action === "setup") {
-          const name = need(m.name ?? m.id, "name");
-          const existing = app.connections.get(name);
-          const provider = CATALOG.find((entry) => entry.id === name && entry.keySetup);
-          const connection = app.connectionSetup.request({ name,
-            ...(provider ? { url: provider.url } : m.url || existing?.usesKey || existing?.apiMethod ? { url: m.url ?? existing?.url } : {}),
-            ...(!provider && existing && !existing.usesKey && !existing.apiMethod ? { suggestedEndpoint: existing.url } : {}),
-            ...(!provider && existing?.apiMethod ? { apiMethod: existing.apiMethod } : {}),
-          });
-          return { status: 200, data: { ok: true, connection } };
-        }
-        if (m.action === "add" && m.url) return { status: 200, data: { ok: true, connection: app.connectionSetup.request({ name: need(m.name ?? m.id, "name"), url: m.url }) } };
-        if (m.action === "add" && CATALOG.some((entry) => entry.id === (m.name ?? m.id) && entry.keySetup)) {
-          return { status: 200, data: { ok: true, connection: app.connectionSetup.request({ name: need(m.name ?? m.id, "name") }) } };
-        }
-        if (m.action === "add") return { status: 200, data: { ok: true, connection: await app.connections.add({ name: need(m.name ?? m.id, "name"), ...(m.url ? { url: m.url } : {}) }) } };
-        if (m.action === "reconnect") return { status: 200, data: { ok: true, connection: await app.connections.reconnect(need(m.id, "id")) } };
-        if (m.action === "remove" || m.action === "delete") return done(app.connections.remove(need(m.id, "id")), "No such connection.");
-      }
-      if (m.kind === "workflow") {
-        if (m.action === "remove" || m.action === "delete") {
-          const workflow = app.workflows.list().find((w) => w.id === need(m.id, "id"));
-          if (!workflow) return { status: 404, data: { error: "No such workflow." } };
-          app.workflows.remove(workflow.id);
-          if (workflow.scheduleId) app.schedule.cancel(workflow.scheduleId);
-          return { status: 200, data: { ok: true } };
-        }
-        if (m.action === "add") {
-          const cron = m.cron ?? "0 8 * * *";
-          const prompt = need(m.prompt, "prompt");
-          const job = m.enabled === false ? undefined : app.schedule.add({ objective: prompt, at: nextCron(cron, Date.now()), repeat: "none", cron });
-          try {
-            const wf = app.workflows.add({ title: need(m.title, "title"), prompt, cron, enabled: m.enabled, ...(job ? { scheduleId: job.id } : {}) });
-            return { status: 200, data: { ok: true, id: wf.id } };
-          } catch (error) {
-            if (job) app.schedule.cancel(job.id);
-            throw error;
-          }
-        }
-        if (m.action === "update") {
-          const id = need(m.id, "id");
-          const current = app.workflows.list().find((w) => w.id === id);
-          if (!current) return { status: 404, data: { error: "No such workflow." } };
-          const cron = m.cron ?? current.cron;
-          const enabled = m.enabled ?? current.enabled;
-          const prompt = m.prompt ?? current.prompt;
-          let replacement;
-          if (enabled) replacement = app.schedule.add({ objective: prompt, at: nextCron(cron, Date.now()), repeat: "none", cron });
-          try {
-            const updated = app.workflows.update(id, {
-              ...(m.title !== undefined ? { title: m.title } : {}), prompt, cron, enabled,
-              ...(replacement ? { scheduleId: replacement.id } : { scheduleId: undefined }),
-            });
-            if (!updated) {
-              if (replacement) app.schedule.cancel(replacement.id);
-              return { status: 404, data: { error: "No such workflow." } };
-            }
-            if (current.scheduleId) app.schedule.cancel(current.scheduleId);
-            return { status: 200, data: { ok: true } };
-          } catch (error) {
-            if (replacement) app.schedule.cancel(replacement.id);
-            throw error;
-          }
-        }
-      }
 
-      return { status: 400, data: { error: `Cannot ${m.action} a ${m.kind}.` } };
-    } catch (e) {
-      return { status: 400, data: { error: app.logger.redact(e instanceof Error ? e.message : String(e)) } };
-    }
-  }
-
+  const receiptFile = path.join(app.config.dataDir, "photon-receipts.sqlite");
+  const photon = createPhotonConnector(app.vault, photonReceipts(receiptFile));
+  const photonChannel = startPhotonChannel(app, photon, receiptFile);
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? "/", "http://localhost");
       const route = url.pathname;
       // web: a fingerprint of the app's files, so an open window (PC app, browser, phone) reloads itself when they change.
+      if (req.method === "POST" && route === "/photon/webhook") {
+        let bytes: Buffer;
+        try { bytes = await readBody(req, 256 * 1024); }
+        catch { res.writeHead(413).end(); return; }
+        let status: number;
+        try { status = photon.ingest(bytes, req.headers); }
+        catch { app.logger.warn("photon_webhook_storage_failure"); status = 503; }
+        res.writeHead(status, { "cache-control": "no-store" }).end();
+        if (status === 204) void photonChannel.kick();
+        return;
+      }
       if (req.method === "GET" && route === "/health") return send(res, 200, { ok: true, providers: app.providers, web: webVersion() });
       // Websites IMPEX published (ADR-0071): public, sandboxed, no sign-in.
       if ((req.method === "GET" || req.method === "HEAD") && route.startsWith("/sites/")) {
@@ -551,6 +427,22 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         return undefined;
       };
 
+      if (route === "/v1/photon") {
+        if (get) return send(res, 200, photon.status());
+        if (req.method === "DELETE") {
+          if (app.vault.state() !== "unlocked") return send(res, 409, { error: "Unlock the IMPEX vault first." });
+          photon.disconnect();
+          return send(res, 200, photon.status());
+        }
+        if (!post) return send(res, 405, { error: "Use GET, POST or DELETE." });
+        const input = await json(photonSetup, "Enter the Photon project, owner phone, key and webhook secret.", 4096);
+        if (!input) return;
+        try { return send(res, 200, await photon.configure(input)); }
+        catch (error) {
+          return send(res, 400, { error: app.logger.redact(error instanceof Error ? error.message : "Photon setup failed.") });
+        }
+      }
+
       if (route === "/v1/state" && get) {
         app.windowSeen();
         return send(res, 200, state());
@@ -574,7 +466,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         const after = Number(url.searchParams.get("after"));
         return send(res, 200, { items: app.inbox.after(Number.isFinite(after) ? after : 0), latest: app.inbox.latestId() });
       }
-      if (route === "/v1/overview" && get) return send(res, 200, overview());
+      if (route === "/v1/overview" && get) return send(res, 200, await overview());
       // The Scheduled panel (2026-11-26): every reminder, repeating task and watch, wherever it is kept (on the PC: the
       // server's schedule, so it runs while the PC is off), and adding or cancelling one.
       if (route === "/v1/schedules" && get) {
@@ -710,6 +602,16 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         reactions.set(sid, list.slice(-5));
         return send(res, 200, { ok: true });
       }
+      // A file a phone job's report named, for the server to put in Michael's chat (ADR-0181).
+      if (route === "/v1/pc/file" && post) {
+        let want = "";
+        try { want = String((JSON.parse((await readBody(req, 4096)).toString("utf8")) as { path?: unknown }).path ?? ""); } catch { /* none */ }
+        const got = await phoneFiles.take(want);
+        if (got.status !== 200) return send(res, got.status, { error: got.error });
+        res.writeHead(200, { "content-type": "application/octet-stream", "content-length": got.bytes.length, "cache-control": "no-store" });
+        res.end(got.bytes);
+        return;
+      }
       if (route === "/v1/stop" && post) {
         let sid = "";
         try { sid = String((JSON.parse((await readBody(req, 4096)).toString("utf8")) as { session?: unknown }).session ?? ""); } catch { /* none */ }
@@ -765,6 +667,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         try {
           const settings = app.settings.set(patch);
           if ("autonomy" in patch) app.logger.warn("autonomy_changed", { level: app.autonomy() });
+          if ("privateRouting" in patch) app.logger.warn("private_routing_changed", { mode: settings.privateRouting ?? "strict" });
           return send(res, 200, { settings, autonomy: app.autonomy() });
         } catch (e) {
           return send(res, 400, { error: e instanceof Error ? e.message : String(e) });
@@ -784,19 +687,6 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         }, route, req.method ?? "GET", body);
         return send(res, r.status, r.data);
       }
-      if (route === "/v1/sales" || route.startsWith("/v1/sales/")) {
-        let body: z.infer<typeof salesBody> | undefined;
-        if (post) {
-          body = await json(salesBody, "Send JSON.", 8192);
-          if (!body) return;
-        }
-        try {
-          const r = await salesApi(route, req.method ?? "GET", body);
-          return send(res, r.status, r.data);
-        } catch (e) {
-          return send(res, 400, { error: app.logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 300) });
-        }
-      }
       if (route === "/v1/restart") {
         if (!post) return send(res, 405, { error: "Use POST." });
         const started = app.restart("Restarted from the window.");
@@ -805,12 +695,20 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       }
       // The models IMPEX thinks with (ADR-0028): the rotation with what was learned about each, and adding a free provider's key.
       if (route === "/v1/models" && get) {
-        return send(res, 200, { models: app.models(), providers: app.modelProviders(), openModels: app.openModels(), maxWaitMin: Math.round(app.config.maxWaitMs / 60_000), switchAt: Math.round(app.config.switchAt * 100), keyless: app.config.keyless });
+        return send(res, 200, { models: app.models(), providers: app.modelProviders(), openModels: app.openModels(), maxWaitMin: Math.round(app.config.maxWaitMs / 60_000), switchAt: Math.round(app.config.switchAt * 100), keyless: app.config.keyless, privateRouting: app.settings.get().privateRouting ?? "strict" });
       }
       // What works, what is missing and how sure we are (ADR-0103). POST runs the live checks first (one small call per key).
       if (route === "/v1/status" && (get || post)) {
         if (post) await runChecks({ app });
         return send(res, 200, setupStatus(app));
+      }
+      // A setup chore IMPEX does itself on Michael's press (S-06): only with "apply": true; without it, what it would do.
+      if (route === "/v1/status/fix") {
+        if (!post) return send(res, 405, { error: "Use POST." });
+        const b = await json(z.object({ id: z.enum(CHORE_IDS), apply: z.boolean().optional() }).strict(), 'Body must be JSON: {"id": "...", "apply": true}.');
+        if (!b) return;
+        const r = await fixFromApp(app, b.id, b.apply === true);
+        return send(res, r.ok ? 200 : 409, r.ok ? r : { ...r, error: r.message });
       }
       if (route === "/v1/models/refresh" && post) {
         await app.discoverModels();
@@ -827,7 +725,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         if (!post) return send(res, 405, { error: "Use POST." });
         const m = await json(manage, 'Body must be JSON: {"kind": "...", "action": "...", "id"?: "..."}.');
         if (!m) return;
-        const r = await doManage(m);
+        const r = await manageAction(app, m, now);
         return send(res, r.status, r.data);
       }
       // IMPEX's own browser, live (ADR-0063): the current tab as a picture, and Michael's clicks and typing.
@@ -1040,6 +938,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       });
       try {
         const reply = await run;
+        if (parsed.via === "phone") phoneFiles.offer(reply.text);
         if (parsed.stream) {
           emit({ type: "reply", session: sessionId, reply });
           res.end();
@@ -1091,6 +990,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
     port,
     close: () =>
       new Promise((resolve) => {
+        photonChannel.close();
         app.setLocalUrl(undefined);
         if (app.sessionRunner === runner) delete app.sessionRunner;
         server.close(() => resolve());

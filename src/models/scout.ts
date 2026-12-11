@@ -3,7 +3,7 @@
 // test: one tool call and one answer. Models that pass join the rotation; models that disappear or keep failing
 // leave it. The test is budgeted per provider, because some free allowances are per account (OpenRouter: 50
 // requests a day for all its free models together) and every probe spends from them.
-import { NOT_CHAT, freePricing as allZero, isClaudeModel, modelVision, strength } from "./free-providers.ts";
+import { AGGREGATORS, GEMINI_NOT_CHAT, NOT_CHAT, PROVIDER_TERMS, eligibleModel, freePricing as allZero, gatewayRefusal, isClaudeModel, modelVision, saysTrialOnly, strength, type ProviderTerms } from "./free-providers.ts";
 import type { Limits, RateInfo } from "./limits.ts";
 import type { ErrorKind } from "./errors.ts";
 import type { ChatMessage, ToolCall, ToolSpec } from "./types.ts";
@@ -38,12 +38,8 @@ export interface ScoutModel {
   fails: number;
 }
 
-export interface Terms {
-  verdict: "ok" | "trial" | "no";
-  note: string;
-  url: string;
-  checked: string;
-}
+/** A provider's terms (moved to free-providers.ts with S-02, which added what each may do with the data it is sent). */
+export type Terms = ProviderTerms;
 
 export interface ProviderScan {
   listed: number;
@@ -65,24 +61,10 @@ export interface ScoutState {
 /**
  * Each provider's terms for its free use, as read on the date given. "trial" means the provider allows free use
  * for testing and evaluation only, not for an assistant that does real work; those are left out unless the owner
- * keeps them (IMPEX_SCOUT_TRIAL=keep).
+ * keeps them (IMPEX_SCOUT_TRIAL=keep). The table lives in free-providers.ts (PROVIDER_TERMS).
  */
-export const TERMS: Readonly<Record<string, Terms>> = {
-  groq: { verdict: "ok", note: "free plan: limits per model (about 30 requests a minute, 1,000 a day)", url: "https://console.groq.com/docs/rate-limits", checked: "2026-12-02" },
-  gemini: { verdict: "ok", note: "unpaid quota: Google may use prompts to improve its products and asks that sensitive data is not sent; limits per model", url: "https://ai.google.dev/gemini-api/terms", checked: "2026-12-02" },
-  cerebras: { verdict: "ok", note: "free tier: about 1M tokens a day", url: "https://inference-docs.cerebras.ai/support/rate-limits", checked: "2026-12-02" },
-  mistral: { verdict: "ok", note: "Experiment plan: free, prompts may train models unless switched off in the console", url: "https://mistral.ai/terms", checked: "2026-12-02" },
-  openrouter: { verdict: "ok", note: "free models: 20 requests a minute and 50 a day for all free models together (1,000 a day after a one-time $10 purchase); free hosts may log prompts", url: "https://openrouter.ai/docs/api-reference/limits", checked: "2026-12-02" },
-  nvidia: { verdict: "trial", note: "API Trial Terms 1.4: internal testing and evaluation only, not production", url: "https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf", checked: "2026-12-02" },
-  ovh: { verdict: "ok", note: "anonymous free tier: 2 requests a minute per IP and model", url: "https://www.ovhcloud.com/en/public-cloud/ai-endpoints/", checked: "2026-12-02" },
-  llm7: { verdict: "ok", note: "keyless turbo models answer; the free tier is no longer documented and may end", url: "https://llm7.io", checked: "2026-12-02" },
-  pollinations: { verdict: "ok", note: "open anonymous tier: about one request every 45 seconds", url: "https://pollinations.ai", checked: "2026-12-02" },
-  kilo: { verdict: "ok", note: "free models without an account: 200 requests an hour per IP; free hosts may log prompts", url: "https://kilo.ai/docs/gateway/authentication", checked: "2026-12-02" },
-};
-const UNKNOWN_TERMS: Terms = { verdict: "no", note: "terms not reviewed", url: "", checked: "" };
-
-/** Gateways that resell other hosts' free endpoints: the model's own host decides its terms. */
-const AGGREGATORS = new Set(["openrouter", "kilo"]);
+export const TERMS: Readonly<Record<string, Terms>> = PROVIDER_TERMS;
+const UNKNOWN_TERMS: Terms = { verdict: "no", dataUse: "unknown", note: "terms not reviewed", url: "", checked: "" };
 
 const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : typeof v === "string" && /^\d+$/.test(v) ? Number(v) : undefined);
 
@@ -106,19 +88,24 @@ export function judge(provider: string, r: Record<string, unknown>, trial: "skip
   if (isClaudeModel(model)) return no("unsuitable", "Claude is never used through a free provider");
   if (NOT_CHAT.test(model) || r.active === false) return no("unsuitable", "not a chat model");
   if (provider === "groq" && /safeguard|allam|compound|orpheus|playai|prompt-guard/i.test(model)) return no("unsuitable", "not a chat model");
-  if (provider === "gemini" && /deep-research|antigravity|decision|gemma-3n/i.test(model)) return no("unsuitable", "an agent product, not a chat model");
+  if (provider === "gemini" && GEMINI_NOT_CHAT.test(model)) return no("unsuitable", "an agent product, not a chat model");
   if (provider === "llm7" && (r.model_type !== "chat" || r.tier !== "turbo")) return no("unsuitable", "not served without a key");
   if (context !== undefined && context < 32_000) return no("unsuitable", `context ${context} tokens`);
   if (Array.isArray(r.supported_parameters) && !r.supported_parameters.includes("tools")) return no("unsuitable", "no tool calls");
   if (r.tools_calling === false) return no("unsuitable", "no tool calls");
-  if (provider === "openrouter" && !(model === "openrouter/free" || model.endsWith(":free"))) return no("not-free", "not a free model");
+  // A gateway's router is not a model: it picks one per request and can answer from a trial-only endpoint (E-43).
+  const refusal = gatewayRefusal(provider, model);
+  if (refusal === "router") return no("unsuitable", "a router that picks the model per request");
+  if (provider === "openrouter" && !model.endsWith(":free")) return no("not-free", "not a free model");
   if (provider === "openrouter" && !allZero(r.pricing)) return no("not-free", "its listed price is not zero");
   if (provider === "kilo" && !(r.isFree === true && allZero(r.pricing))) return no("not-free", "not a free model");
   if (provider === "llm7" && r.usage_based_only === true) return no("not-free", "usage-based only");
-  const description = typeof r.description === "string" ? r.description : "";
-  const trialOnly = (TERMS[provider] ?? UNKNOWN_TERMS).verdict === "trial" || (AGGREGATORS.has(provider) && /^nvidia\//i.test(model)) || /trial use only/i.test(description);
+  const trialOnly = (TERMS[provider] ?? UNKNOWN_TERMS).verdict === "trial" || saysTrialOnly(r);
   if ((TERMS[provider] ?? UNKNOWN_TERMS).verdict === "no") return no("terms", "terms not reviewed");
-  if (trialOnly && trial === "skip") return no("terms", "trial / evaluation use only");
+  // A trial endpoint resold by a gateway (an nvidia/ id, or an entry marked "Trial use only") never serves production
+  // there, so it is not tested either, whatever IMPEX_SCOUT_TRIAL says: that setting speaks for NVIDIA's own provider.
+  const gatewayTrial = refusal === "trial" || (AGGREGATORS.has(provider) && saysTrialOnly(r));
+  if (gatewayTrial || (trialOnly && trial === "skip")) return no("terms", "trial / evaluation use only");
   return out;
 }
 
@@ -257,15 +244,22 @@ export async function runScout(opts: ScoutOptions): Promise<{ state: ScoutState;
     } catch (e) {
       // A list that cannot be read changes nothing: its models stay as they were.
       scan.listError = (e instanceof Error ? e.message : String(e)).slice(0, 120);
-      scan.verified = Object.values(state.models).filter((m) => m.provider === source.id && m.status === "verified" && m.misses === 0).length;
+      scan.verified = verifiedModels(state, source.id).length;
       return;
     }
     const seen = new Set<string>();
     // Only what the list itself shows to be free, allowed and suitable is ever tested (never a model it prices).
     const testable = new Set<string>();
+    // A list can name one model twice with different prices or terms: the entry that rules it out decides, so a
+    // free entry beside a priced one never makes the model a candidate (E-43 audit, conflicting price records).
+    const judged = new Map<string, NonNullable<ReturnType<typeof judge>>>();
     for (const r of records) {
       const j = judge(source.id, r, trial);
-      if (!j || seen.has(j.model)) continue;
+      if (!j) continue;
+      const had = judged.get(j.model);
+      if (!had || (!had.status && j.status)) judged.set(j.model, j);
+    }
+    for (const j of judged.values()) {
       seen.add(j.model);
       scan.listed++;
       const key = `${source.id}/${j.model}`;
@@ -361,7 +355,8 @@ export async function runScout(opts: ScoutOptions): Promise<{ state: ScoutState;
 export function verifiedModels(state: ScoutState | undefined, provider: string): string[] {
   if (!state) return [];
   return Object.values(state.models)
-    .filter((m) => m.provider === provider && m.status === "verified" && m.misses === 0)
+    // A file from before E-43 can call a gateway's router or an nvidia/ endpoint verified: those never count.
+    .filter((m) => m.provider === provider && m.status === "verified" && m.misses === 0 && eligibleModel(provider, m.model))
     .sort((a, b) => (a.latencyMs ?? Infinity) - (b.latencyMs ?? Infinity))
     .map((m) => m.model);
 }
@@ -384,7 +379,7 @@ export function scoutChoice(state: ScoutState | undefined, provider: string, tri
   return undefined;
 }
 
-const NAMES: Record<string, string> = { groq: "Groq", gemini: "Gemini", cerebras: "Cerebras", mistral: "Mistral", openrouter: "OpenRouter", nvidia: "NVIDIA", ovh: "OVHcloud", llm7: "LLM7", pollinations: "Pollinations", kilo: "Kilo" };
+const NAMES: Record<string, string> = { groq: "Groq", gemini: "Gemini", cerebras: "Cerebras", mistral: "Mistral", openrouter: "OpenRouter", nvidia: "NVIDIA", ovh: "OVHcloud", llm7: "LLM7", pollinations: "Pollinations", kilo: "Kilo", cloudflare: "Cloudflare", zai: "Z.ai", zen: "OpenCode Zen", meganova: "MegaNova", requesty: "Requesty", horde: "AI Horde" };
 
 /** One short paragraph for Michael: how many models are usable, and what changed. */
 export function summarize(report: ScoutReport): string {
@@ -409,4 +404,10 @@ export const BUDGETS: Readonly<Record<string, { daily: number; sweep: number; ga
   llm7: { daily: 8, sweep: 12, gapMs: 2_000 },
   pollinations: { daily: 2, sweep: 4, gapMs: 46_000 },
   kilo: { daily: 20, sweep: 40, gapMs: 1_500 },
+  cloudflare: { daily: 10, sweep: 20, gapMs: 3_000 },
+  zai: { daily: 4, sweep: 6, gapMs: 6_000 },
+  // 50 requests a day per model at MegaNova and 200 a day in all at Requesty: a few tests only.
+  meganova: { daily: 8, sweep: 12, gapMs: 3_000 },
+  requesty: { daily: 4, sweep: 6, gapMs: 4_000 },
+  zen: { daily: 4, sweep: 6, gapMs: 10_000 },
 };

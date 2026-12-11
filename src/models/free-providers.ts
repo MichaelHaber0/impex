@@ -39,12 +39,119 @@ export interface FreeProvider {
   timeoutMs?: number;
   /** What is known of its allowance before the first reply (the ledger corrects it). */
   limits?: Limits;
+  /** The key the service itself publishes for anonymous use (AI Horde's "0000000000"); only text-only endpoints have one. */
+  anonymousKey?: string;
+  /**
+   * Further list entries to test even though `prefer` and `avoid` leave them out: models that may lack tool calls (Gemma).
+   * The probe measures whether each takes a tool call; the public broker's file records the result as `tools`.
+   */
+  probeAlso?: RegExp;
+}
+
+/**
+ * What a provider's terms let it do with what IMPEX sends it (S-02). "no-training": its own terms say it does not
+ * use prompts or answers to train or improve models and nobody reads them for quality (short logs kept only for
+ * abuse and reliability checks are allowed). "may-train": its free terms allow training or human review. "unknown":
+ * not established from the provider's own page; treated as may-train.
+ */
+export type DataUse = "no-training" | "may-train" | "unknown";
+
+/** A provider's terms as read on the date given, from the address given (the provider's own page). */
+export interface ProviderTerms {
+  /** Free use is allowed for this work ("ok"), for testing and evaluation only ("trial"), or not reviewed ("no"). */
+  verdict: "ok" | "trial" | "no";
+  dataUse: DataUse;
+  note: string;
+  url: string;
+  checked: string;
+}
+
+/**
+ * Each provider's terms for the way IMPEX uses it (ADR-0089 for the verdict, S-02 for the data use). The scout reads
+ * the verdict; the router keeps the owner's private business data (mail, contacts, customer records) on the
+ * providers marked no-training. Re-read a page before changing its row, and change the date.
+ */
+export const PROVIDER_TERMS: Readonly<Record<ProviderId, ProviderTerms>> = {
+  anthropic: { verdict: "ok", dataUse: "no-training", note: "Commercial Terms (effective 17 Jun 2025): Anthropic may not train models on what is sent through the API. Paid: never called at a $0 budget", url: "https://www.anthropic.com/legal/commercial-terms", checked: "2026-12-04" },
+  groq: { verdict: "ok", dataUse: "no-training", note: "Services Agreement (last modified 22 Jun 2026): Groq may not use inputs or outputs for training and keeps none by default, only short logs for reliability and abuse checks. Free plan: limits per model (about 30 requests a minute, 1,000 a day)", url: "https://console.groq.com/docs/legal/services-agreement", checked: "2026-12-04" },
+  gemini: { verdict: "ok", dataUse: "may-train", note: "Gemini API Additional Terms (effective 23 Mar 2026): on unpaid quota Google uses prompts and answers to improve its products and machine learning, human reviewers may read them, and it says not to send sensitive, confidential or personal information. Limits per model", url: "https://ai.google.dev/gemini-api/terms", checked: "2026-12-04" },
+  cerebras: { verdict: "ok", dataUse: "no-training", note: "Terms of Service: no right to use what is sent for training or fine-tuning; Privacy Policy: inputs and outputs are not retained. Free tier: about 1M tokens a day", url: "https://www.cerebras.ai/terms-of-service", checked: "2026-12-04" },
+  mistral: { verdict: "ok", dataUse: "may-train", note: "Help centre: in Mistral Studio's free mode Mistral may use inputs and outputs to train its models unless switched off in the console, and Labs and preview models train even then. Free plan: about 1B tokens a month at a low request rate", url: "https://help.mistral.ai/en/articles/347617-do-you-use-my-user-data-to-train-your-artificial-intelligence-models", checked: "2026-12-04" },
+  openrouter: { verdict: "ok", dataUse: "may-train", note: "Each host keeps its own policy and some free hosts train on prompts unless the account's privacy setting excludes them, which IMPEX cannot see. Free models: 20 requests a minute and 50 a day together (1,000 a day after a one-time $10 purchase)", url: "https://openrouter.ai/docs/guides/privacy/provider-logging", checked: "2026-12-04" },
+  nvidia: { verdict: "trial", dataUse: "unknown", note: "API Trial Terms 1.4: internal testing and evaluation only, not production (data use not re-read)", url: "https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf", checked: "2026-12-02" },
+  ollama: { verdict: "ok", dataUse: "no-training", note: "Runs on this computer: nothing is sent anywhere (its -cloud models are the exception and are not trusted with private data)", url: "https://ollama.com", checked: "2026-12-04" },
+  ovh: { verdict: "ok", dataUse: "no-training", note: "AI Endpoints guide (updated 19 Nov 2026): \"we do not store user data\". Anonymous tier measured 2026-12-06: one request per model a year (headers x-ratelimit-limit-year: 1, Retry-After to 1 January), no longer the documented 2 a minute", url: "https://docs.ovhcloud.com/en/guides/public-cloud/ai-machine-learning/ai-endpoints-getting-started", checked: "2026-12-04" },
+  llm7: { verdict: "ok", dataUse: "may-train", note: "Privacy Policy (30 Nov 2026): a research-oriented service that keeps raw interactions for a short time and sells anonymised data sets, AI training included. Keyless turbo models answer; the free tier may end", url: "https://llm7.io/privacy", checked: "2026-12-04" },
+  pollinations: { verdict: "ok", dataUse: "unknown", note: "Its terms page needs JavaScript and could not be read. Open anonymous tier: about one request every 45 seconds", url: "https://pollinations.ai/terms", checked: "2026-12-04" },
+  kilo: { verdict: "ok", dataUse: "unknown", note: "Kilo's privacy policy (29 May 2026) and terms (2 Nov 2026) do not say what the free models' hosts do with prompts, and free hosts may log them. Free models without an account: 200 requests an hour per IP", url: "https://kilo.ai/terms", checked: "2026-12-04" },
+  cloudflare: { verdict: "ok", dataUse: "no-training", note: "Workers AI data usage page: \"Cloudflare does not use Customer Content processed by Workers AI to train AI models\", and standard inference keeps no inputs or outputs after the answer. Free: 10,000 Neurons a day on a free account", url: "https://developers.cloudflare.com/workers-ai/platform/data-usage/", checked: "2026-12-09" },
+  zai: { verdict: "ok", dataUse: "unknown", note: "Pricing page: GLM-4.7-Flash and GLM-4.5-Flash free for input and output. What Z.ai does with prompts was not established from its own pages; treated as may-train", url: "https://docs.z.ai/guides/overview/pricing", checked: "2026-12-09" },
+  zen: { verdict: "ok", dataUse: "may-train", note: "OpenCode Zen docs: the free models (ids ending -free, and big-pickle) may use what is sent to improve the models. Open without a key but 'Free usage limit reached' (HTTP 429) came back from a datacenter address on 2026-12-09, so it is a best-effort extra", url: "https://opencode.ai/docs/zen/", checked: "2026-12-09" },
+  meganova: { verdict: "ok", dataUse: "unknown", note: "Free registration, no card: 50 requests a day per free-quota model, 60 a minute (freellmapihub.com, verified 1 Dec 2026). Its terms on prompts were not read, so unknown and treated as may-train", url: "https://meganova.ai", checked: "2026-12-09" },
+  requesty: { verdict: "ok", dataUse: "unknown", note: "Free plan, no card: models listed at $0, 200 requests a day and 20 a minute across all of them together (freellmapihub.com, verified 1 Dec 2026). What its hosts do with prompts was not read, so unknown. NVIDIA's trial-only models there are never used", url: "https://requesty.ai", checked: "2026-12-09" },
+  horde: { verdict: "ok", dataUse: "may-train", note: "AI Horde is crowd-sourced: volunteers' machines read every prompt and nothing binds them to keep it private. Anonymous key, no sign-up, queue-based, plain text only (no tool calls). Never for private data; for the public line only if the owner reviewed it", url: "https://aihorde.net/terms", checked: "2026-12-09" },
+  custom: { verdict: "no", dataUse: "unknown", note: "An endpoint set in .env: IMPEX does not know its terms", url: "", checked: "" },
+};
+
+/** Ollama's -cloud models run on ollama.com, not on this computer. */
+const OLLAMA_CLOUD = /(?:[:/-]cloud)(?:$|[-:])/i;
+
+/** Whether this provider (and model) may be sent the owner's private business data: its own terms rule out training and human review (S-02). */
+export function keepsDataPrivate(provider: string, model = ""): boolean {
+  if (provider === "ollama" && OLLAMA_CLOUD.test(model)) return false;
+  return (PROVIDER_TERMS as Readonly<Record<string, ProviderTerms | undefined>>)[provider]?.dataUse === "no-training";
 }
 
 export const NOT_CHAT = /embed|bge-|whisper|tts|speech|audio|image|imagen|veo|video|guard|moderation|rerank|ocr|vision-preview|learnlm|aqa|live|native-audio|robotics|computer-use|lyria|music|nano-banana|genie|pii|gliner|safety|nvclip|clip\b|calibration|reward|starcoder|santacoder|translate|riva|cosmos|parse|summar|retriev|embedqa|-base$|fim\b/i;
 
+/** The placeholder for the account in Cloudflare's address (`resolveBaseUrl`). */
+export const ACCOUNT = "{account}";
+
+/** Gemini list entries that are agent products, not chat models (E-251: start-up discovery put deep-research-max in the rotation; only the scout knew to leave it out). */
+export const GEMINI_NOT_CHAT = /deep-research|antigravity|decision|gemma-3n|transcribe|customtools/i;
+/** Gemini models with no free quota: Pro, Gemini 4 Argon, Carbon and Neon, and the Omni models (the scout's live test on the PC, 2026-12-09: refused on the free tier). */
+export const GEMINI_PAID = /(?:^|-)pro(?:$|-)|gemini-4-(?:argon|carbon|neon)|omni/i;
+/** Listed by Gemini but answering 404 (retired), measured by the scout on the PC 2026-12-09 (E-257). */
+export const GEMINI_RETIRED = /^gemini-(?:[01]\.|2\.[05]-)/i;
+
+/** Gateways that resell other hosts' free endpoints (ADR-0089): the model's own host decides its terms. */
+export const AGGREGATORS: ReadonlySet<string> = new Set(["openrouter", "kilo", "requesty"]);
+// A gateway's routers pick the model for each request and were seen live answering from NVIDIA's trial-only endpoints
+// (E-43, 2026-12-03): openrouter/free, openrouter/auto, kilo-auto/<tier>, kilo/auto.
+const GATEWAY_ROUTER = /^(?:openrouter\/(?:free|auto)(?:$|:)|kilo-auto\/|kilo\/auto(?:$|[-:/]))/i;
+// NVIDIA's free endpoints are for trial use only (NVIDIA's terms, ADR-0089), also when a gateway resells them, and
+// also behind another gateway's prefix (openrouter/nvidia/...).
+const GATEWAY_TRIAL = /(?:^|\/)nvidia\//i;
+const GATEWAY_BLOCKED = `${GATEWAY_ROUTER.source}|${GATEWAY_TRIAL.source}`;
+
+/** Why a gateway's model id may never serve production: it is a router, or a trial-only endpoint. */
+export function gatewayRefusal(provider: string, id: string): "router" | "trial" | undefined {
+  if (!AGGREGATORS.has(provider)) return undefined;
+  const model = id.trim();
+  return GATEWAY_ROUTER.test(model) ? "router" : GATEWAY_TRIAL.test(model) ? "trial" : undefined;
+}
+
+/**
+ * The one rule for which model ids Kilo and OpenRouter may serve IMPEX's work from (E-43): a concrete model, never
+ * a router or an nvidia/ endpoint, and on OpenRouter only a `:free` id (its other models bill the account). Every
+ * path that can put a model in their chain asks this: the choice from the list, the model used before the list is
+ * read, what the scout saved, and a model fixed in .env. Other providers are not judged here.
+ */
+export function eligibleModel(provider: string, id: string): boolean {
+  const model = id.trim();
+  if (!model) return false;
+  if (!AGGREGATORS.has(provider)) return true;
+  if (gatewayRefusal(provider, model)) return false;
+  return provider !== "openrouter" || model.endsWith(":free");
+}
+
 export function isFreeOpenRouterModel(id: string): boolean {
-  return id === "openrouter/free" || id.endsWith(":free");
+  return eligibleModel("openrouter", id);
+}
+
+/** A list entry whose own description says it is a trial endpoint ("Trial use only - do not submit personal data"). */
+export function saysTrialOnly(m: Record<string, unknown>): boolean {
+  return typeof m.description === "string" && /trial use only/i.test(m.description);
 }
 
 export function modelVision(model: string, record?: Record<string, unknown>): boolean {
@@ -59,10 +166,15 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
     id: "gemini", name: "Gemini", keyEnv: "GEMINI_API_KEY",
     baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
     keyUrl: "aistudio.google.com/apikey", free: "free with a Google account: the Flash models, 1M-token context, sees pictures. The best free brain for IMPEX",
-    fallbackModel: "gemini-2.5-flash",
-    prefer: [/^gemini-[\d.]+-flash$/, /^gemini-[\d.]+-flash-preview/, /^gemini-flash-latest$/, /^gemini-[\d.]+-flash-lite$/, /^gemini-.*flash/],
-    avoid: new RegExp(`${NOT_CHAT.source}|gemma|nano|exp-`, "i"),
-    count: 6, vision: true, requestChars: 400_000, maxOutputTokens: 16_384,
+    // An alias Google keeps pointed at a current free Flash model: gemini-2.5-flash, the fallback before, answers 404 (E-257).
+    fallbackModel: "gemini-flash-latest",
+    prefer: [/^gemini-[\d.]+-flash$/, /^gemini-[\d.]+-flash-preview/, /^gemini-flash-latest$/, /^gemini-4-hydrogen$/, /^gemini-[\d.]+-flash-lite$/, /^gemini-.*flash/],
+    // Only the free tier: Pro and the paid Gemini 4 models (Argon, Carbon, Neon) answer a free key with a zero quota
+    // and only cost a refused call each (E-253). Each free model has its own allowance, so all of them join (count).
+    avoid: new RegExp(`${NOT_CHAT.source}|${GEMINI_NOT_CHAT.source}|${GEMINI_PAID.source}|${GEMINI_RETIRED.source}|gemma-?[0-3]|nano|exp-`, "i"),
+    count: 16, vision: true, requestChars: 400_000, maxOutputTokens: 16_384,
+    // Gemma models have their own, larger daily allowances; whether one takes a tool call is measured, not assumed (ADR-0175).
+    probeAlso: /^gemma-/i,
   },
   {
     id: "cerebras", name: "Cerebras", keyEnv: "CEREBRAS_API_KEY",
@@ -86,13 +198,17 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
     id: "openrouter", name: "OpenRouter", keyEnv: "OPENROUTER_API_KEY",
     baseUrl: "https://openrouter.ai/api/v1",
     keyUrl: "openrouter.ai/keys", free: "many free models (ids end in :free): 20 requests a minute, 50 a day (1,000 a day after a one-time $10 top-up)",
-    fallbackModel: "openrouter/free",
-    prefer: [/(coder|codestral|devstral).*:free$/, /gpt-oss-120b:free$/, /deepseek.*:free$/, /qwen.*(coder|235b|max).*:free$/, /nemotron.*ultra.*:free$/, /(?:-vl|vision|gemma-4).*:free$/, /(ultra|large).*:free$/],
-    avoid: new RegExp(`${NOT_CHAT.source}|^(?!.*:free$)(?!openrouter/free$)`, "i"), // only the free ones (and its own free router), ever
+    // Never asked before its list was read: only the list shows that a model's price is zero (src/app.ts).
+    fallbackModel: "openai/gpt-oss-120b:free",
+    prefer: [/(coder|codestral|devstral).*:free$/, /gpt-oss-120b:free$/, /deepseek.*:free$/, /qwen.*(coder|235b|max).*:free$/, /(?:-vl|vision|gemma-4).*:free$/, /(ultra|large).*:free$/],
+    // Only the free ones, ever; never its routers (openrouter/free, openrouter/auto) and never NVIDIA's free
+    // endpoints, which are for trial use only (NVIDIA's terms, ADR-0089; E-43: start-up discovery chose them while
+    // only the scout knew the rule, and the router can answer from them).
+    avoid: new RegExp(`${NOT_CHAT.source}|^(?!.*:free$)|${GATEWAY_BLOCKED}`, "i"),
     // A refused call still counts against the day there, so only models that take tools are listed.
     usable: (m) => {
       if (Array.isArray(m.supported_parameters) && !m.supported_parameters.includes("tools")) return false;
-      if (typeof m.id !== "string" || !isFreeOpenRouterModel(m.id)) return false;
+      if (typeof m.id !== "string" || !isFreeOpenRouterModel(m.id) || saysTrialOnly(m)) return false;
       const pricing = m.pricing as { prompt?: unknown; completion?: unknown } | null | undefined;
       const zero = (price: unknown) => price === 0 || (typeof price === "string" && /^0+(?:\.0+)?$/.test(price));
       return Boolean(pricing && zero(pricing.prompt) && zero(pricing.completion)
@@ -117,15 +233,16 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
     keyUrl: "ollama.com/download", free: "locally installed models with no API fee or key",
     fallbackModel: "qwen3.5:4b",
     prefer: [/^qwen3\.5:4b$/, /^gemma4:(e2b|e4b)$/, /^qwen3-coder/, /^gpt-oss/, /^olmo/, /^qwen3\.[5-9]/, /^qwen3/, /^mistral/, /^deepseek/, /^llama3\.[123]/],
-    avoid: new RegExp(`${NOT_CHAT.source}|(?:[:/-]cloud)(?:$|[-:])`, "i"),
-    // Ollama's own default context is small; a request far over it is cut silently, so stay modest.
+    avoid: new RegExp(`${NOT_CHAT.source}|${OLLAMA_CLOUD.source}`, "i"),
+    // Ollama's own default context is small: IMPEX asks for a context sized to each request (providers/ollama.ts, E-129).
+    // The history stays modest all the same, so a model on this computer answers in reasonable time.
     count: 8, vision: false, requestChars: 28_000, maxOutputTokens: 4_096,
   },
   // The keyless ones (checked live 2026-11-15: all three answered a tool call without a key).
   {
     id: "ovh", name: "OVHcloud AI Endpoints", keyless: true,
     baseUrl: "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1",
-    keyUrl: "nothing to do: open to everyone", free: "no key: open models hosted in the EU, 2 requests a minute for each model",
+    keyUrl: "nothing to do: open to everyone", free: "no key: open models hosted in the EU, now one request a year for each model (measured 2026-12-06)",
     fallbackModel: "gpt-oss-120b",
     prefer: [/^gpt-oss-120b$/i, /^qwen3\.\d+-\d+b$/i, /^gemma-4-/i, /^qwen3-vl-/i, /mistral-small/i, /^gpt-oss-20b$/i, /qwen3.*(397b|235b|480b)/i],
     avoid: NOT_CHAT,
@@ -137,7 +254,8 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
     id: "llm7", name: "LLM7", keyless: true, keyEnv: "LLM7_API_KEY",
     baseUrl: "https://api.llm7.io/v1",
     keyUrl: "nothing to do (a free token from token.llm7.io raises its limits)", free: "no key: a gateway whose open tier serves a few fast models",
-    fallbackModel: "glm-5.3-flash",
+    // glm-5.3-flash needs a token (HTTP 401 "Missing API key" without one, 2026-12-09); gpt-oss:20b is in the keyless turbo tier.
+    fallbackModel: "gpt-oss:20b",
     prefer: [/codestral/i, /deepseek/i, /glm/i, /qwen/i, /gpt-oss/i, /mistral/i],
     avoid: NOT_CHAT,
     // Without a key only the "turbo" tier answers.
@@ -160,15 +278,119 @@ export const FREE_PROVIDERS: readonly FreeProvider[] = [
     id: "kilo", name: "Kilo Gateway", keyless: true,
     baseUrl: "https://api.kilo.ai/api/gateway",
     keyUrl: "nothing to do: open to everyone", free: "no key: its free models, 200 requests an hour per IP",
-    fallbackModel: "kilo-auto/free",
+    fallbackModel: "baidu/ernie-5.5-flash-preview:free",
     prefer: [/gemma-4-31b/i, /ernie/i, /gemma-4/i, /:free$/i],
-    // NVIDIA's free endpoints there are for trial use only (NVIDIA's terms), so never chosen.
-    avoid: new RegExp(`${NOT_CHAT.source}|^nvidia\\/`, "i"),
-    usable: (m) => m.isFree === true && freePricing(m.pricing) && (!Array.isArray(m.supported_parameters) || m.supported_parameters.includes("tools")),
+    // NVIDIA's free endpoints there are for trial use only (NVIDIA's terms), so never chosen. Nor are its routers
+    // (kilo-auto/free, openrouter/free): they pick the model per request, and were seen live answering from NVIDIA's
+    // trial endpoints (E-43, 2026-12-03). The same rule as OpenRouter's (`eligibleModel`).
+    avoid: new RegExp(`${NOT_CHAT.source}|${GATEWAY_BLOCKED}`, "i"),
+    usable: (m) => m.isFree === true && freePricing(m.pricing) && (!Array.isArray(m.supported_parameters) || m.supported_parameters.includes("tools"))
+      && typeof m.id === "string" && eligibleModel("kilo", m.id) && !saysTrialOnly(m),
     count: 8, vision: false, requestChars: 200_000, maxOutputTokens: 8_192, timeoutMs: 60_000,
     limits: { rpm: 3 },
   },
+  // Added 2026-12-09 (ADR-0160). Cloudflare's own data-usage page says it does not train on what Workers AI is sent
+  // and keeps nothing after the answer, so it may take private work, where Groq's 8,000 tokens a minute are too few
+  // (E-255). Its address names the Cloudflare account (CLOUDFLARE_ACCOUNT_ID, not a secret); the list is read from the
+  // account's model search, where each model says whether it takes tool calls.
+  {
+    id: "cloudflare", name: "Cloudflare Workers AI", keyEnv: "CLOUDFLARE_API_TOKEN",
+    baseUrl: `https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/ai/v1`,
+    keyUrl: "dash.cloudflare.com (a free account; Workers AI > Use REST API > Create a token, and the account ID shown there)",
+    free: "free Cloudflare account: 10,000 Neurons a day (roughly 50K-150K tokens), open models with tool calls; no training on what it is sent",
+    fallbackModel: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+    prefer: [/gpt-oss-120b/i, /llama-3\.3-70b/i, /kimi-k2\.5/i, /qwen3.*(30b|32b|coder)/i, /llama-4/i, /mistral-small/i, /gemma-4/i, /nemotron/i, /glm-4\.7-flash/i, /gpt-oss-20b/i],
+    avoid: NOT_CHAT,
+    usable: (m) => (m.tools === undefined || m.tools === true) && (m.context === undefined || Number(m.context) >= 16_000),
+    count: 10, vision: false, requestChars: 60_000, maxOutputTokens: 4_096, timeoutMs: 60_000,
+    limits: { rpm: 20 },
+  },
+  // Added 2026-12-09 (ADR-0160). Z.ai's pricing page lists GLM-4.7-Flash and GLM-4.5-Flash as free for input and
+  // output; its other models are billed, so only the plain -Flash ids are used (FlashX is paid).
+  {
+    id: "zai", name: "Z.ai", keyEnv: "ZAI_API_KEY",
+    baseUrl: "https://api.z.ai/api/paas/v4",
+    keyUrl: "z.ai (sign in, then API Keys)", free: "free GLM Flash models (GLM-4.7-Flash, GLM-4.5-Flash); every other GLM model is billed",
+    fallbackModel: "glm-4.7-flash",
+    prefer: [/^glm-4\.7-flash$/i, /^glm-[\d.]+-flash$/i, /^glm-[\d.]+v-flash$/i],
+    avoid: NOT_CHAT,
+    usable: (m) => typeof m.id === "string" && ZAI_FREE.test(m.id),
+    count: 3, vision: false, requestChars: 100_000, maxOutputTokens: 8_192, timeoutMs: 60_000,
+    limits: { rpm: 10 },
+  },
+  // Added 2026-12-09 (ADR-0175). OpenCode Zen lists its free models without a key (ids ending -free, and big-pickle); a
+  // datacenter address was refused with "Free usage limit reached" the same day, so it is last in the order.
+  {
+    id: "zen", name: "OpenCode Zen", keyless: true,
+    baseUrl: "https://opencode.ai/zen/v1",
+    keyUrl: "nothing to do: open to everyone", free: "no key: about a dozen free models (big-pickle and the -free ones), one allowance per address; they may use prompts to improve the models",
+    fallbackModel: "big-pickle",
+    prefer: [/^deepseek-.*-free$/i, /^mimo-.*-free$/i, /^big-pickle$/i, /-free$/i],
+    // NVIDIA's free models are for trial use only (ADR-0089) and it does not say which host serves these: left out, like the gateways' nvidia/ ids.
+    avoid: new RegExp(`${NOT_CHAT.source}|nemotron`, "i"),
+    usable: (m) => typeof m.id === "string" && (/-free$/i.test(m.id) || m.id === "big-pickle"),
+    count: 6, vision: false, requestChars: 100_000, maxOutputTokens: 8_192, timeoutMs: 60_000,
+    limits: { rpm: 6 },
+  },
+  // MegaNova: free registration gives 50 requests a day on each model its list tags "free", 60 a minute.
+  {
+    id: "meganova", name: "MegaNova", keyEnv: "MEGANOVA_API_KEY",
+    baseUrl: "https://api.meganova.ai/v1",
+    keyUrl: "meganova.ai (free registration, no card)", free: "free tier: 50 requests a day on each model tagged free (about ten, several are role-play tunes); separate allowance per model",
+    fallbackModel: "mistralai/Mistral-Small-3.2-24B-Instruct-2506",
+    prefer: [/Mistral-Small/i, /GLM-4\.7-Flash/i, /manta-pro/i, /manta-flash/i, /manta-mini/i],
+    // Role-play fine-tunes, embedding and re-ranking models are free there too but no use to IMPEX.
+    avoid: new RegExp(`${NOT_CHAT.source}|stheno|euryale|sapphira|nevoria|violet|lotus|roleplay`, "i"),
+    usable: (m) => Array.isArray(m.tags) && m.tags.includes("free"),
+    count: 6, vision: false, requestChars: 100_000, maxOutputTokens: 8_192, timeoutMs: 60_000,
+    limits: { rpm: 30 },
+  },
+  // Requesty: models it lists at a price of zero, 200 requests a day for the whole organization.
+  {
+    id: "requesty", name: "Requesty", keyEnv: "REQUESTY_API_KEY",
+    baseUrl: "https://router.requesty.ai/v1",
+    keyUrl: "requesty.ai (free plan, no card)", free: "free plan: the models listed at $0, 200 requests a day and 20 a minute for all of them together",
+    fallbackModel: "google/gemma-4-31b-it",
+    prefer: [/gemma-4/i, /./],
+    avoid: new RegExp(`${NOT_CHAT.source}|${GATEWAY_BLOCKED}`, "i"),
+    usable: (m) => m.input_price === 0 && m.output_price === 0 && m.api !== "embedding" && typeof m.id === "string" && eligibleModel("requesty", m.id),
+    count: 4, vision: false, requestChars: 100_000, maxOutputTokens: 8_192, timeoutMs: 60_000,
+    limits: { rpm: 15 },
+  },
 ];
+
+/**
+ * Endpoints that cannot take a tool call, so the owner's agent never uses them (it always sends tools). Only the public
+ * line's tool-free fallback (the broker) and the probe use them: when every model that takes tools has used up its
+ * allowance, a plain chat answer is better than none (ADR-0175).
+ */
+export const TEXT_ONLY_PROVIDERS: readonly FreeProvider[] = [
+  {
+    // AI Horde's OpenAI-compatible front. Volunteers run the models, so the list changes by the hour and a reply can queue.
+    id: "horde", name: "AI Horde", keyless: true, anonymousKey: "0000000000",
+    baseUrl: "https://oai.aihorde.net/v1",
+    keyUrl: "nothing to do: the anonymous key 0000000000 is public", free: "no key: volunteers' open models, plain text only, queued (a few seconds to a minute); volunteers can read prompts",
+    fallbackModel: "koboldcpp/gemma-4-E4B-it",
+    prefer: [/gemma-4/i, /mistral|llama|qwen/i],
+    avoid: new RegExp(`${NOT_CHAT.source}|heretic|uncensored|abliterat|erotic|nsfw|roleplay|stheno|euryale|cydonia|skyfall|nevoria|lumimaid|magnum|fimbul|story|270m|-1B|0\\.\\dB|thinking`, "i"),
+    usable: (m) => Number(m.context_length) >= 4_096,
+    count: 8, vision: false, requestChars: 16_000, maxOutputTokens: 512, timeoutMs: 90_000,
+    limits: { rpm: 20 },
+  },
+];
+
+/** Every provider the broker and the probe know: the ones the owner's agent uses, and the text-only ones. */
+export const BROKER_PROVIDERS: readonly FreeProvider[] = [...FREE_PROVIDERS, ...TEXT_ONLY_PROVIDERS];
+
+/** Z.ai's only free models: the plain Flash ones (pricing page, read 2026-12-09). */
+export const ZAI_FREE = /^glm-[\d.]+v?-flash$/i;
+
+/** A provider address that names the Cloudflare account until it is filled in. */
+export function resolveBaseUrl(baseUrl: string, accountId: string | undefined): string | undefined {
+  if (!baseUrl.includes(ACCOUNT)) return baseUrl;
+  const id = accountId?.trim();
+  return id && /^[a-f0-9]{32}$/i.test(id) ? baseUrl.replace(ACCOUNT, id) : undefined;
+}
 
 /** Every price on a model list's entry is zero ("discount" is not a price). */
 export function freePricing(pricing: unknown): boolean {
@@ -219,7 +441,7 @@ export function isWeakModel(id: string): boolean {
 
 /** The best `n` models of `ids` for this provider, best first: the preferred families, then the strongest of the rest. */
 export function pickModels(p: FreeProvider, ids: string[], n: number = p.count): string[] {
-  const usable = [...new Set(ids.map((id) => id.replace(/^models\//, "")).filter((id) => !p.avoid.test(id)))];
+  const usable = [...new Set(ids.map((id) => id.replace(/^models\//, "")).filter((id) => !p.avoid.test(id) && eligibleModel(p.id, id)))];
   const out: string[] = [];
   for (const pattern of p.prefer) {
     if (out.length >= n) break;
@@ -241,6 +463,8 @@ export function pickModel(p: FreeProvider, ids: string[]): string | undefined {
 
 /** A provider's model list as it sends it: `{data:[...]}` (OpenAI), `{models:[...]}` (Gemini, Ollama) or a bare array. */
 export async function listModelRecords(baseUrl: string, apiKey: string | undefined, fetchFn: typeof globalThis.fetch = globalThis.fetch, timeoutMs = 15_000): Promise<Array<Record<string, unknown>>> {
+  const cloudflare = CLOUDFLARE_AI.exec(baseUrl.replace(/\/+$/, ""));
+  if (cloudflare) return listCloudflare(cloudflare[1]!, apiKey, fetchFn, timeoutMs);
   const res = await fetchFn(`${baseUrl.replace(/\/+$/, "")}/models`, {
     headers: { accept: "application/json", ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}) },
     redirect: "error",
@@ -269,4 +493,30 @@ export function groqChatModels(records: Array<Record<string, unknown>>): Array<{
   return records
     .filter((m) => typeof m.id === "string" && m.active !== false && !NOT_CHAT.test(m.id) && !/safeguard|allam|compound|orpheus|playai/i.test(m.id) && Number(m.context_window) >= 32_000)
     .map((m) => ({ id: m.id as string, maxOutputTokens: Math.max(1_024, Math.min(Number(m.max_completion_tokens) || 8_192, 65_536)) }));
+}
+
+const CLOUDFLARE_AI = /^(https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/[^/]+\/ai)\/v1$/;
+
+/**
+ * Cloudflare's OpenAI-compatible API has no model list; the account's model search has, one record per model with its
+ * properties ("function_calling", "context_window"). Each becomes `{ id, tools, context }` so the provider's `usable`
+ * can judge it like any other list.
+ */
+async function listCloudflare(aiBase: string, apiKey: string | undefined, fetchFn: typeof globalThis.fetch, timeoutMs: number): Promise<Array<Record<string, unknown>>> {
+  const res = await fetchFn(`${aiBase}/models/search?task=${encodeURIComponent("Text Generation")}&per_page=100`, {
+    headers: { accept: "application/json", ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}) },
+    redirect: "error",
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const body = (await res.json()) as { result?: unknown } | null;
+  const list = Array.isArray(body?.result) ? body.result : [];
+  return list.flatMap((m): Array<Record<string, unknown>> => {
+    if (!m || typeof m !== "object" || typeof (m as { name?: unknown }).name !== "string") return [];
+    const props = Array.isArray((m as { properties?: unknown }).properties) ? (m as { properties: Array<{ property_id?: unknown; value?: unknown }> }).properties : [];
+    const prop = (id: string) => props.find((p) => p.property_id === id)?.value;
+    const fc = prop("function_calling");
+    const context = Number(prop("context_window"));
+    return [{ id: (m as { name: string }).name, tools: fc === true || fc === "true", ...(Number.isFinite(context) && context > 0 ? { context } : {}) }];
+  });
 }

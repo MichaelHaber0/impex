@@ -1,6 +1,6 @@
 # Public IMPEX beta
 
-Public IMPEX runs as an independent service on Oracle Cloud. Its SQLite database stores keyed indexes of email addresses and phone numbers and encrypts private account data such as chats and notes. The web interface supports local account commands. Public hosted inference is disabled. Full Access starts on by default. Ask First is an optional setting that requires explicit approval before a note changes.
+Public IMPEX runs as an independent service on Oracle Cloud. Its SQLite database stores keyed indexes of email addresses and phone numbers and encrypts private account data such as chats and notes. The web interface supports local account commands. Public hosted inference is disabled. Full Access starts on by default. Ask First is an optional setting that requires explicit approval before a note changes. Native email (ADR-0171, off by default) gives each account a private address and mailbox; see `docs/native-email.md`.
 
 ## Oracle Cloud setup
 
@@ -17,7 +17,7 @@ Check `/health`, `/api/bootstrap` and `/privacy` on the public hostname. Run `np
 
 ## Platform accounts (ADR-0096)
 
-`/app` is the multi-user web app: email + password accounts (verified by an emailed code), conversations, layered memory the user can view, edit, turn off, export and delete, background tasks, and account deletion. It needs only verification email delivery; WhatsApp is not required. Design, isolation and the capability matrix: [multi-tenancy](multi-tenancy.md). The $0 rules for its AI: [zero-cost policy](zero-cost-policy.md). Measured capacity: [capacity report](capacity-report.md). Backups and recovery: [disaster recovery](disaster-recovery.md). Progress and next steps: [implementation progress](implementation-progress.md).
+`/app` is the multi-user web app: email + password accounts (verified by an emailed code), conversations, layered memory the user can view, edit, turn off, export and delete, background tasks, and account deletion. It needs only verification email delivery; WhatsApp is not required. Design, isolation and the capability matrix: [multi-tenancy](multi-tenancy.md). The $0 rules for its AI: [zero-cost policy](zero-cost-policy.md). Measured capacity: [capacity report](capacity-report.md). Backups and recovery: [disaster recovery](disaster-recovery.md). Progress and next steps: [implementation progress](archive/implementation-progress.md).
 
 ## Billing & Usage
 
@@ -26,3 +26,26 @@ Set `IMPEX_BILLING_ADMIN_TOKEN` to a separate random 64-hex-character secret and
 ## Windows installer
 
 Build with `./scripts/build-public-windows.ps1 -Origin https://public.theimpex.duckdns.org`. The default output is `data/public/IMPEX-Setup.exe`. Apply an Authenticode signature for distribution, place the installer in a service-readable directory, and set `IMPEX_PUBLIC_INSTALLER` to its path. Running the downloaded installer opens the standalone cloud window and a local PowerShell terminal. Its tray icon can reopen either one, and starting at Windows sign-in is enabled by the installation prompt. Oracle handles cloud messages even while Windows is off.
+
+## IMPEX contact card in the iMessage chat
+
+A new user should not have to type the line's number into Contacts. `createPublicIMessage` takes an optional `contactCard` (build it with `defaultContactCard({ url })` from `src/public/contact-card.ts`: name, company, website, the 180 px app icon). With it set, the first answer in each chat is followed by one sentence and `IMPEX.vcf` (vCard 3.0) built from the line number the person was assigned, so a tap on the card and "Add to Contacts" saves IMPEX with its name, number and logo. It is sent once per chat (claimed before sending, three tries, cleared by `forget`) and never carries the person's own number. Without the option nothing changes.
+
+### Welcome sequence (2026-12-09)
+
+`defaultContactCard({ url })` now makes a new person's first messages from IMPEX a fixed welcome (no model call, $0), in this order: the welcome text ("Welcome to IMPEX. You dream. IMPEX builds." ... "Founded by Michael Haber."), the portrait poster picture, the `IMPEX.vcf` card, and the steps (tap the card, Add to Contacts; touch and hold the poster, Save; Contacts, IMPEX, Contact Photo & Poster or Edit then Add Photo, choose it, Choose, Done). With `welcome` set the sequence goes out before the first answer, so it works whether the pilot calls `pub.introduce(...)` at activation (best: it arrives with the "you're in" reply) or not. Files are uploaded before anything is sent; every bubble is recorded as sent so none repeats, and a failed bubble resumes after the next answer (three tries). `defaultContactCard({ url, welcome: false })` is the older order (one sentence, card, optional poster); `poster: false` drops the picture and its step. The owner's personal line does not use this layer and gets no welcome.
+
+### Card art (2026-12-09)
+
+`npm`-free, $0: `sh scripts/make-contact-art.sh` rebuilds all four files in `src/public/web/` from `logo/IMPEX-logo-2048.png` with ImageMagick. `contact-photo.png` (256 px, transparent, mascot at 90% of the frame; the card's PHOTO) replaces the opaque 180 px app icon; `contact-icon.png` (512 px, same picture) is for the website's "Save IMPEX Contact" button; `contact-poster.jpg` (1170x2532) and `contact-banner.jpg` (1600x640) are the poster and the wide banner. The public server serves `/contact-icon.png`, `/contact-banner.jpg`, `/contact-poster.jpg`.
+
+What iOS supports: a vCard carries a contact photo (PNG/JPEG) and nothing else visual. It cannot carry a Contact Poster; iOS shows a poster only from a person's own Name and Photo Sharing, and a user can set any picture as a contact's photo/poster by hand (Contact > Edit > Contact Photo & Poster). So the poster is optional: `defaultContactCard({ url, poster: true })` sends `IMPEX-poster.jpg` as a second attachment right after the card (off by default, one extra bubble; a failed poster is logged, not retried). A transparent photo is drawn by iOS over its own contact background, so how it looks there is only visible on a phone.
+
+Wiring in the pilot (off git): pass `contactCard: defaultContactCard({ url: "https://<public host>" })` when it creates the layer; when the start phrase activates a seat, call `await pub.introduce({ phone, line, linePhone, spaceId }, accountId)` with the values from that message's binding, so the card arrives with the "you're in" reply (later messages that reach `pub.ingest` for the same chat send nothing more). The site's "Save IMPEX Contact" button stays as the fallback for anyone who skips the chat card. A shared line cannot text first, so the card always follows the person's first text.
+
+## Feedback: wishes people text IMPEX (ADR-0172)
+Off until `IMPEX_PUBLIC_FEEDBACK=1` in `.env.public`. When someone texts a wish for something new ("IMPEX should...", "it would be great if...") the service
+writes down one cleaned sentence (no phone number, address or link) with a vote count, answers "Passed to Michael", and mails the owner a capped digest.
+- Public side: `IMPEX_PUBLIC_FEEDBACK=1`, optional `IMPEX_PUBLIC_FEEDBACK_DIGEST` (`first-then-daily` default | `daily` | `each`), `IMPEX_PUBLIC_FEEDBACK_MAX_EMAILS` (3), `IMPEX_PUBLIC_FEEDBACK_SPOOL`. The process calls `feedbackFromEnv(...)` and `platform.feedback?.start()` (`src/public/index.ts` does; a pilot that builds its own platform must too).
+- Owner side (the machine that holds the Gmail sign-in, `npm run gmail:auth`): `IMPEX_FEEDBACK_EMAIL=<owner address>` and, only if the folders differ, `IMPEX_FEEDBACK_SPOOL`. Run `npm run feedback:mail` every ten minutes (systemd timer or Task Scheduler). It sends at most 2 emails per run and 6 per day.
+- The owner address lives only in `.env`, never in git. The native email system (ADR-0171) is a possible later sender; today the mail goes out from the owner's Gmail; to swap, give `createPlatform` a different `FeedbackMailer` (ADR-0172 §6).

@@ -5,6 +5,7 @@
 //   Ultra code: like Claude Code's ultracode. The work is fanned out to parallel sub-agents that each cover one
 //               part or angle, every finding is checked by an adversarial verifier, and the verified findings are
 //               synthesised before IMPEX implements (src/brain/ultracode.ts).
+import path from "node:path";
 import type { StepRecord, TaskLimits } from "./agent.ts";
 
 export interface CodeModes {
@@ -38,37 +39,190 @@ export function codeModes(text: string): CodeModes {
   return { text: rest || "Carry on with the coding task in this conversation.", ultracode, deepcode };
 }
 
-// Tools that change code, and the checks that count as proof that it works.
-const CHANGES_CODE = new Set(["edit_code", "write_code"]);
+// Tools that change code (IMPEX's own or a project workspace's), and the checks that count as proof that it works.
+export const CHANGES_CODE = new Set(["edit_code", "write_code", "workspace_write", "workspace_edit"]);
+/** The tools that run a command line and answer "exit code N ...": the code group's shell, and the PC/server group's run_command (E-323). */
+export const COMMAND_TOOLS: ReadonlySet<string> = new Set(["shell", "run_command"]);
 const TEST_COMMAND = /\b(npm (run )?(test|t)\b|npx (tsc|vitest|jest|eslint|mocha)|node --test|tsc\b|pytest|python3? -m (pytest|unittest|py_compile|compileall)|cargo (test|check|clippy|build)|go (test|vet|build)|dotnet (test|build)|mvn |gradle|make (test|check)|deno (test|check)|bun test|ruff|mypy|eslint)\b/i;
 
 function isCheck(s: StepRecord): boolean {
   if (!s.ok) return false;
   if (s.tool === "run_checks" || s.tool === "self_check") return /^PASSED/.test(s.output);
-  if (s.tool === "shell") {
-    const cmd = typeof s.input === "object" && s.input !== null ? String((s.input as { command?: unknown }).command ?? "") : "";
-    return TEST_COMMAND.test(cmd) && /^exit code 0\b/.test(s.output);
-  }
+  if (COMMAND_TOOLS.has(s.tool)) return isTestCommand(shellCommand(s)) && /^exit code 0\b/.test(s.output);
   return false;
+}
+
+const inputOf = (s: StepRecord) => (typeof s.input === "object" && s.input !== null ? (s.input as Record<string, unknown>) : {});
+const shellCommand = (s: StepRecord) => String(inputOf(s).command ?? "");
+
+// What runs a command unchanged in front of it: environment settings ("CI=1 npm test", "env NODE_OPTIONS=x npx tsc"),
+// "timeout 300", "time", "exec", "nice", "nohup", "sudo", "command", and an opening bracket ("(npm test)", "{ npm test; }").
+// None of them makes it another command (OpenCode reviews of PRs 80 and 92). Each part matches one way only: an option
+// of timeout starts with a letter after its dashes, so "--ab --ab ..." cannot be split many ways (review of PR 93).
+const WRAPPER = /^(?:[({]\s*|(?:time(?:\s+-p)?|exec|nohup|command|nice(?:\s+-n\s*-?\d+)?|sudo(?:\s+-[A-Za-z]+)*|env(?:\s+-[A-Za-z]+)*|timeout(?:\s+--?[A-Za-z][A-Za-z-]*(?:=\S+)?)*\s+\d+(?:\.\d+)?[smhd]?)\s+|[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|\S*)\s+)/;
+// Where a command line splits into commands: "&&", "||", pipes, ";", new lines and a lone "&" (background), not "2>&1" or "&>".
+const SEPARATOR = /(&&|\|\||\|&|\||;|\n|(?<![<>&])&(?![>&]))/;
+
+interface Part { words: string; then: string; /** Unclosed "(" around it: inside a subshell, "exit" ends only that. */ depth: number }
+
+/** The line with quoted text blanked out, same length: a separator or a test word inside quotes is an argument
+ *  (`git commit -m "fix; npm test green"`, `npm test -- --grep "a;b"`), not a command (review of PR 93). */
+const hideQuoted = (line: string) => line.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, (q) => q[0] + "_".repeat(q.length - 2) + q[q.length - 1]);
+
+/** Each command of a command line, without what runs it unchanged, and the separator after it ("" after the last). */
+function commandsOf(line: string): Part[] {
+  // A backslash at the end of a line continues the command on the next one.
+  const bits = hideQuoted(line.replace(/\\\r?\n/g, " ")).split(SEPARATOR);
+  const out: Part[] = [];
+  let depth = 0;
+  for (let k = 0; k < bits.length; k += 2) {
+    const raw = bits[k]!;
+    let words = raw.trim();
+    for (let before = ""; before !== words; ) { before = words; words = words.replace(WRAPPER, "").trimStart(); }
+    out.push({ words, then: bits[k + 1] ?? "", depth: depth + (/^\s*\(/.test(raw) ? 1 : 0) });
+    depth = Math.max(0, depth + (raw.match(/\(/g)?.length ?? 0) - (raw.match(/\)/g)?.length ?? 0));
+  }
+  return out;
+}
+
+/** What a "set" command turns on or off: "set -e", "set -euo pipefail", "set +o pipefail", "set -o errexit". */
+function setOptions(words: string, on: Set<string>): void {
+  const t = words.split(/\s+/);
+  if (t[0] !== "set") return;
+  for (let i = 1; i < t.length; i++) {
+    const m = /^([-+])([A-Za-z]+)$/.exec(t[i]!);
+    if (!m) continue;
+    const change = (name: string) => (m[1] === "-" ? on.add(name) : on.delete(name));
+    for (const flag of m[2]!) {
+      if (flag === "e") change("errexit");
+      if (flag === "o" && t[i + 1]) change(t[++i]!);
+    }
+  }
+}
+
+/**
+ * Whether a failure of the command at `k` makes the whole line fail: "&&" after it, "|| exit 1", nothing after ";", a
+ * pipe under pipefail, ";" under "set -e" (the shell stops there), or "; exit $?" / "; exit $LASTEXITCODE".
+ * "npm test; echo done", "npm test || true" and "npm test | tail" exit 0 whatever the tests did, so their exit code
+ * proves nothing (OpenCode review of PR 80).
+ */
+function failureShows(cmds: readonly Part[], k: number, on: ReadonlySet<string>): boolean {
+  let hopped = false; // passed an "&&": "set -e" no longer stops at the failure
+  for (let j = k; ; ) {
+    let then = cmds[j]!.then;
+    // Nothing but a closing bracket after ";" or a new line: the group or the line ends there ("npm test;", "{ npm test; } && x").
+    while ((then === ";" || then === "\n") && j + 1 < cmds.length && /^[)}\s]*$/.test(cmds[j + 1]!.words)) then = cmds[++j]!.then;
+    if (then === "") return true;
+    const next = cmds[j + 1]!;
+    if (then === "&&") { hopped = true; j++; continue; }
+    if ((then === "|" || then === "|&") && on.has("pipefail")) { j++; continue; }
+    if (then === ";" || then === "\n") return (on.has("errexit") && !hopped) || /^exit\s+(?:\$\?|"?\$LASTEXITCODE"?)$/.test(next.words);
+    return then === "||" && next.depth === 0 && /^exit\s+[1-9]\d*$/.test(next.words);
+  }
+}
+
+/**
+ * A test command as a command of its own ("cd a && npm test"), not a word in another one ("grep -rn tsc package.json"),
+ * and placed so that its failure is the line's failure: otherwise the line's exit code says nothing about the tests.
+ * Only "set" options given before it, outside a subshell, count (not "echo pipefail" or "set +o pipefail").
+ */
+function isTestCommand(command: string): boolean {
+  const cmds = commandsOf(command);
+  const on = new Set<string>();
+  let found = false;
+  for (let k = 0; k < cmds.length; k++) {
+    if (cmds[k]!.depth === 0) setOptions(cmds[k]!.words, on);
+    if (TEST_COMMAND.exec(cmds[k]!.words)?.index !== 0) continue;
+    if (!failureShows(cmds, k, on)) return false;
+    found = true;
+  }
+  return found;
+}
+
+/** A folder as one key: resolved, and case-folded on Windows. */
+function folderKey(p: unknown): string {
+  const dir = path.resolve(typeof p === "string" && p ? p : ".");
+  return process.platform === "win32" ? dir.toLowerCase() : dir;
+}
+
+interface CheckRun { base: string; filter: string; label: string; passed: boolean; /** E-122: why this pass proves nothing. */ hollow?: string | undefined }
+
+/** A run of tests, a typecheck, a build or a workspace script that really ran: its result proves or disproves the code. */
+export function isCheckStep(s: StepRecord): boolean {
+  return checkRun(s) !== undefined;
+}
+
+/**
+ * A step that ran a check, with which check it was, or undefined: not a check, or one that never ran (refused,
+ * declined, or a run_checks/self_check that could not start, such as a project with no "lint" script). The lint and
+ * audit kinds are left out: they also fail on problems that were there before the change.
+ */
+function checkRun(s: StepRecord): CheckRun | undefined {
+  if (s.denied || s.approved === false) return undefined;
+  const i = inputOf(s);
+  if (s.tool === "run_checks") {
+    const kind = String(i.kind ?? "test");
+    if (kind === "lint" || kind === "audit" || !/^(PASSED|FAILED)/.test(s.output)) return undefined;
+    const filter = kind === "test" && typeof i.filter === "string" ? i.filter.trim() : ""; // only tests take a filter
+    return { base: `run_checks:${folderKey(i.path)}:${kind}`, filter, label: `run_checks ${kind}${filter ? ` (only "${filter}")` : ""}`, passed: isCheck(s) };
+  }
+  if (s.tool === "self_check") {
+    if (!/^(PASSED|FAILED)/.test(s.output)) return undefined;
+    const filter = typeof i.tests === "string" ? i.tests.trim() : "";
+    return { base: "self_check", filter, label: `self_check${filter ? ` (only "${filter}")` : ""}`, passed: isCheck(s) };
+  }
+  if (COMMAND_TOOLS.has(s.tool)) {
+    // Judged on the command as written (isCheck does the same): its new lines separate commands. Spaces are folded only for the key.
+    if (!isTestCommand(shellCommand(s)) || !/^exit code /.test(s.output)) return undefined;
+    const command = shellCommand(s).trim().replace(/\s+/g, " ");
+    return { base: `shell:${folderKey(i.cwd)}:${command}`, filter: "", label: `\`${command.slice(0, 80)}\``, passed: isCheck(s) };
+  }
+  if (s.tool === "workspace_run") {
+    // A run in a workspace's sandbox: ok is exit code 0. Whether it exercised what was built is judged in evidence.ts.
+    const what = i.kind === "node" ? `node ${String(i.entry ?? "?")}` : `tests${Array.isArray(i.files) && i.files.length ? ` ${i.files.join(", ")}` : ""}`;
+    return { base: `workspace_run:${String(i.workspace ?? "")}:${what}`, filter: "", label: `workspace_run ${what}`.slice(0, 100), passed: s.ok };
+  }
+  return undefined;
 }
 
 export interface GateResult { ok: boolean; why?: string }
 
+/** The start of the gate's reason when only runs limited to some tests passed after the last change. */
+export const NARROWED = "only some of the tests ran after your last change";
+
 /**
- * Deep code's finish check: the task may end only when every change to the code has been followed by a passing
- * test, typecheck or build, and the last check after the last change passed. A task that changed no code
- * (a question, a review) passes.
+ * The finish check for changed code (every task's evidence, and deep code's gate): every check run after the last
+ * change must have passed on its newest run. A re-run of the same check replaces an earlier one (a flaky test that
+ * passes the second time); a different check does not (passing tests do not cancel a failing typecheck or self_check).
+ * A run limited to some tests ("filter", self_check "tests") is its own check: it never clears a failed full run,
+ * while a full run replaces the limited ones before it, and limited runs alone are not proof: a whole check must pass.
+ * A task that changed no code (a question, a review) passes.
  */
-export function deepCodeGate(steps: readonly StepRecord[]): GateResult {
+export function deepCodeGate(steps: readonly StepRecord[], hollow?: (index: number) => string | undefined): GateResult {
   let lastChange = -1;
   steps.forEach((s, i) => { if (s.ok && CHANGES_CODE.has(s.tool)) lastChange = i; });
   if (lastChange < 0) return { ok: true };
-  const after = steps.slice(lastChange + 1);
-  if (!after.some(isCheck)) {
-    const failed = after.some((s) => ((s.tool === "run_checks" || s.tool === "self_check") && !/^PASSED/.test(s.output)) || (s.tool === "shell" && TEST_COMMAND.test(JSON.stringify(s.input ?? "")) && !/^exit code 0\b/.test(s.output)));
-    return { ok: false, why: failed ? "the last tests or typecheck after your last change failed" : "nothing has run the tests or typecheck since your last change to the code" };
+  // E-110: on 2026-12-05 a self-improvement run ended "done" on two passing run_checks although its self_check after
+  // them failed, because any passing check after the last change counted.
+  const newest = new Map<string, CheckRun>();
+  for (let i = lastChange + 1; i < steps.length; i++) {
+    const found = checkRun(steps[i]!);
+    if (!found) continue;
+    const run = found.passed && hollow ? { ...found, hollow: hollow(i) } : found;
+    if (!run.filter) for (const key of [...newest.keys()]) if (key.startsWith(`${run.base}|`)) newest.delete(key);
+    newest.set(`${run.base}|${run.filter}`, run);
   }
-  return { ok: true };
+  if (newest.size === 0) return { ok: false, why: "nothing has run the tests or typecheck since your last change to the code" };
+  const failed = [...newest.values()].filter((r) => !r.passed).map((r) => r.label);
+  if (failed.length) return { ok: false, why: `the last tests or typecheck after your last change failed: ${failed.join(", ")} (run it again once it is fixed)` };
+  // Proof is one passing run of a whole check that exercised what was built. E-122: a check that only ran a copy of the
+  // logic or grepped the file's text proves nothing. A run limited to some tests proves nothing about the rest, and a
+  // filter that matches nothing passes with 0 tests (OpenCode review of PR 80).
+  const passed = [...newest.values()];
+  if (passed.some((r) => !r.filter && r.hollow === undefined)) return { ok: true };
+  const narrowed = passed.filter((r) => r.filter).map((r) => r.label);
+  if (narrowed.length) return { ok: false, why: `${NARROWED} (${narrowed.join(", ")}): run the whole check once (self_check or run_checks without a filter)` };
+  return { ok: false, why: passed[0]!.hollow! };
 }
 
 export const DEEP_GATE_NUDGE = (why: string) =>

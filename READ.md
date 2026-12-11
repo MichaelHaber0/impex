@@ -348,7 +348,7 @@ For another service, ask IMPEX to connect by name or provide its hosted MCP endp
 
 **Windows notes:** use `npm start --silent -- "..."` to hide npm's own error banner. In Git Bash, a leading `/` in an argument is rewritten into a path; use `//tools` there (PowerShell is fine).
 
-Development commands include `npm test`, `npm run typecheck`, `npm run eval:engineering` and `npm run eval:sales`. To authorize a Groq evaluation, run `npm run eval -- --live-groq` with an optional case filter. `npm run test:live` uses real APIs. See `docs/decisions/` for architecture decisions and `docs/hermes-agent.md` for the local Hermes command.
+Development commands include `npm test`, `npm run typecheck`, `npm run eval:engineering` and `npm run eval:business`. To authorize a Groq evaluation, run `npm run eval -- --live-groq` with an optional case filter. `npm run test:live` uses real APIs. See `docs/decisions/` for architecture decisions.
 
 ## 6b. Models, code and itself (ADR-0028 to 0030)
 

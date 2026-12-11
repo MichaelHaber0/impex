@@ -1,7 +1,7 @@
 # Start a command inside a Landlock fence (ADR-0091): it and everything it starts can touch only the paths and TCP
 # ports the spec names. The kernel holds this, so no disguise of a command gets around it. Any failure means the
 # command is not run. Usage: python3 -I fence.py <spec json> -- <file> [args...]
-import ctypes, json, os, stat, sys
+import ctypes, json, os, stat, sys, tempfile
 
 CREATE, ADD, RESTRICT = 444, 445, 446
 EXECUTE, WRITE_FILE, READ_FILE, READ_DIR = 1, 2, 4, 8
@@ -86,7 +86,14 @@ def main():
         fail("restrict refused (errno %d)" % ctypes.get_errno())
     os.close(ruleset)
     # npm and git work in the workspace without making links.
-    os.environ.update(npm_config_bin_links="false", GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.symlinks", GIT_CONFIG_VALUE_0="false")
+    os.environ.update(npm_config_bin_links="false", GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.symlinks", GIT_CONFIG_VALUE_0="false",
+                      npm_config_update_notifier="false")
+    # npm's own folder (~/.npm) is shut, so its cache and logs go to a temporary folder of this user's own: used only
+    # when it is a real folder that this user owns and no other account can read or write. If another account planted
+    # that name, or it is unsafe, a fresh private folder is used instead, so npm still works and stays private.
+    cache = npm_cache()
+    if cache:
+        os.environ["npm_config_cache"] = cache
     # The fence proxy (IMPEX_FENCE_PROXY): the only way out the ports above leave, so the process is pointed at it;
     # null means no way out, and no proxy setting is left to try.
     if "proxy" in spec:
@@ -99,6 +106,33 @@ def main():
         os.execvp(command[0], command)
     except OSError as e:
         fail("cannot start %s: %s" % (command[0], e.strerror))
+
+
+
+def npm_cache():
+    """A private folder for npm's cache and logs: /tmp/impex-npm-cache-<uid>, else the first safe of a few fixed
+    alternates (so a planted name costs one cache, not a new folder per command), else a fresh private one."""
+    uid = os.getuid()
+    # IMPEX_NPM_CACHE moves it (tests use their own folder, so they never touch the account's real cache); the same
+    # checks apply wherever it points.
+    cache = os.environ.get("IMPEX_NPM_CACHE") or "/tmp/impex-npm-cache-%d" % uid
+    for candidate in [cache] + ["%s-%d" % (cache, i) for i in range(2, 6)]:
+        try:
+            os.mkdir(candidate, 0o700)
+        except OSError:
+            pass
+        try:
+            st = os.lstat(candidate)
+            if stat.S_ISDIR(st.st_mode) and st.st_uid == uid and not st.st_mode & 0o077:
+                if st.st_mode & 0o700 != 0o700:  # its own folder, but npm could not write in it
+                    os.chmod(candidate, 0o700)
+                return candidate
+        except OSError:
+            pass
+    try:
+        return tempfile.mkdtemp(prefix=os.path.basename(cache) + "-", dir=os.path.dirname(cache) or "/tmp")
+    except OSError:
+        return None
 
 
 main()

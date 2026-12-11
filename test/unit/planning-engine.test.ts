@@ -1,0 +1,249 @@
+// ADR-0125: requirements, enforced plan transitions, the dependency graph, replanning, the completion controller.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { extractRequirements } from "../../src/brain/requirements.ts";
+import { applyPlanUpdate, criticalPath, findCycle, planFromObjective, planLevel, readySteps, renderPlan, uncoveredRequirements, type Plan } from "../../src/brain/plan.ts";
+import { decideCompletion } from "../../src/brain/completion.ts";
+import { evidenceNote, taskEvidence } from "../../src/brain/evidence.ts";
+import { bounded } from "../../src/brain/agent.ts";
+import { restorePlan } from "../../src/orchestrator.ts";
+import type { StepRecord } from "../../src/brain/agent.ts";
+import type { ChatMessage } from "../../src/models/types.ts";
+
+const step = (title: string, status: string, more: Record<string, unknown> = {}) => ({ title, status, ...more });
+const ok = (r: ReturnType<typeof applyPlanUpdate>): Plan => { assert.ok(r.ok, r.ok ? "" : r.error); return r.plan; };
+const evidence = (okSteps: number) => ({ okSteps, openedAt: new Map<string, number>() });
+
+// ---------------------------------------------------------------- requirements
+
+test("numbered lists become requirements R1..Rn (as before ADR-0125)", () => {
+  assert.deepEqual(extractRequirements("1. Create the invoice\n2. Post the update").map((r) => [r.id, r.text]), [["R1", "1. Create the invoice"], ["R2", "2. Post the update"]]);
+  assert.deepEqual(extractRequirements("1. a\n3. b"), [], "a broken numbering is not a list");
+  assert.deepEqual(extractRequirements("```\n1. a\n2. b\n```"), [], "a list in a code block is not a requirement");
+});
+
+test("a bulleted list of work becomes requirements (bug: a model did 1 of 3 bullets and the task was done)", () => {
+  const r = extractRequirements("Please do all of this for Dana:\n- Create her invoice for $120\n- Post the project update to #team\n- Save a note");
+  assert.deepEqual(r.map((x) => x.id), ["R1", "R2", "R3"]);
+  assert.equal(r[0]!.text, "Create her invoice for $120");
+  // Without a lead-in, every bullet must name work.
+  assert.equal(extractRequirements("- Email Dana\n- Book the room").length, 2);
+});
+
+test("bullets that are context, examples or constraints are not requirements", () => {
+  assert.deepEqual(extractRequirements("Our plans:\n- Basic is $10\n- Pro is $20\nWhich is better?"), [], "facts, not work");
+  assert.deepEqual(extractRequirements("Write the report.\n- the tone is formal\n- about 2 pages"), [], "details without a directive lead-in");
+  const mixed = extractRequirements("Do the following:\n- Send the invoice\n- don't email Bob\n- Post the update");
+  assert.deepEqual(mixed.map((x) => x.text), ["Send the invoice", "Post the update"], "a prohibition is a constraint, not a step");
+  assert.deepEqual(extractRequirements("Tasks:\n- Send A\n- Send B\n\nAlso to do:\n- Post C\n- Post D"), [], "two lists: which one is the work is a guess");
+  assert.deepEqual(extractRequirements("Do this:\n- Just one thing"), [], "one bullet is a task, not a list");
+  // Independent review of PR 98: text quoted for IMPEX to read is not work for IMPEX.
+  assert.deepEqual(extractRequirements("Can you summarize this email?\n\nHi team,\n- Send me the report by Friday\n- Update the wiki"), []);
+  assert.deepEqual(extractRequirements("Here are the steps I took:\n- Ran npm install\n- Ran npm start\n- Got EADDRINUSE"), []);
+  assert.deepEqual(extractRequirements("Is this onboarding checklist clear?\n- Read the handbook\n- Set up the laptop"), []);
+  assert.equal(extractRequirements("Can you do these:\n- Send the invoice\n- Post the update").length, 2);
+});
+
+test("the seeded plan carries requirements and each step its requirement id", () => {
+  const p = planFromObjective("1. Create the invoice\n2. Post the update")!;
+  assert.deepEqual(p.requirements?.map((r) => r.id), ["R1", "R2"]);
+  assert.deepEqual(p.steps.map((s) => s.req), [["R1"], ["R2"]]);
+  assert.equal(planFromObjective("What is 2 + 2?"), undefined);
+});
+
+test("requirements and their step ids survive every update (the model never sends them)", () => {
+  let p = planFromObjective("1. A\n2. B")!;
+  p = ok(applyPlanUpdate(p, { steps: [step("1. A", "in_progress"), step("2. B", "pending"), step("Check", "pending")] }));
+  assert.deepEqual(p.requirements?.map((r) => r.id), ["R1", "R2"]);
+  assert.deepEqual(p.steps.map((s) => s.req), [["R1"], ["R2"], undefined]);
+  assert.equal(p.version, 2);
+  assert.match(p.changes!.at(-1)!, /^v2: added 3/);
+});
+
+// ---------------------------------------------------------------- transitions
+
+test("a superseded step stays superseded, and finished work cannot be skipped or superseded", () => {
+  const p = ok(applyPlanUpdate(undefined, { steps: [step("A", "pending"), step("B", "pending")] }));
+  const sup = ok(applyPlanUpdate(p, { steps: [step("A", "superseded", { note: "other way", replacedBy: [2] }), step("B", "pending")] }));
+  const back = applyPlanUpdate(sup, { steps: [step("A", "pending"), step("B", "pending")] });
+  assert.equal(back.ok, false);
+  if (!back.ok) assert.match(back.error, /stays superseded/);
+  const done = ok(applyPlanUpdate(p, { steps: [step("A", "done", { note: "r" }), step("B", "pending")] }));
+  for (const status of ["skipped", "superseded"]) {
+    const r = applyPlanUpdate(done, { steps: [step("A", status, { note: "n", ...(status === "superseded" ? { replacedBy: [2] } : {}) }), step("B", "pending")] });
+    assert.equal(r.ok, false, status);
+  }
+  // Reopening done work is allowed: a check that fails later sends it back.
+  assert.ok(applyPlanUpdate(done, { steps: [step("A", "in_progress"), step("B", "pending")] }).ok);
+});
+
+test("superseded needs replacedBy, and replacedBy is only for superseded steps", () => {
+  assert.equal(applyPlanUpdate(undefined, { steps: [step("A", "superseded", { note: "n" }), step("B", "pending")] }).ok, false);
+  assert.equal(applyPlanUpdate(undefined, { steps: [step("A", "pending", { replacedBy: [2] }), step("B", "pending")] }).ok, false);
+  assert.equal(applyPlanUpdate(undefined, { steps: [step("A", "pending", { after: [1] })] }).ok, false, "a step cannot wait for itself");
+  assert.equal(applyPlanUpdate(undefined, { steps: [step("A", "pending", { after: [3] }), step("B", "pending")] }).ok, false, "no such step");
+});
+
+// ---------------------------------------------------------------- replanning guards (Fable review)
+
+test("a replacement must still be open: finished work cannot stand in for a requirement", () => {
+  const seeded = planFromObjective("1. Invoice\n2. Post")!;
+  const done = ok(applyPlanUpdate(seeded, { steps: [step("1. Invoice", "done", { note: "INV-9" }), step("2. Post", "pending")] }, evidence(1)));
+  const r = applyPlanUpdate(done, { steps: [step("1. Invoice", "done", { note: "INV-9" }), step("2. Post", "superseded", { note: "covered", replacedBy: [1] })] });
+  assert.equal(r.ok, false);
+  if (!r.ok) assert.match(r.error, /still to do/);
+});
+
+test("a replacement inherits the requirement, and one step cannot cover two requirements", () => {
+  const seeded = planFromObjective("1. Invoice\n2. Post")!;
+  const p = ok(applyPlanUpdate(seeded, { steps: [step("1. Invoice", "pending"), step("2. Post", "superseded", { note: "#team archived", replacedBy: [3] }), step("Post to #general", "pending")] }));
+  assert.deepEqual(p.steps[2]!.req, ["R2"]);
+  assert.match(p.changes!.at(-1)!, /step 2 superseded by 3: #team archived/);
+  const twice = applyPlanUpdate(p, { steps: [step("1. Invoice", "superseded", { note: "x", replacedBy: [3] }), step("2. Post", "superseded", { note: "#team archived", replacedBy: [3] }), step("Post to #general", "pending")] });
+  assert.equal(twice.ok, false);
+  if (!twice.ok) assert.match(twice.error, /another requirement/);
+});
+
+test("the requirement is covered only when the replacement is done; a superseded chain must end in done work", () => {
+  const seeded = planFromObjective("1. Invoice\n2. Post")!;
+  let p = ok(applyPlanUpdate(seeded, { steps: [step("1. Invoice", "done", { note: "r" }), step("2. Post", "superseded", { note: "n", replacedBy: [3] }), step("Post elsewhere", "pending")] }, evidence(1)));
+  assert.deepEqual(uncoveredRequirements(p).map((r) => r.id), ["R2"]);
+  assert.deepEqual(decideCompletion({ plan: p, unconfirmedAction: false, answerProblem: false, evidenceOk: true, answered: true, cutOff: false, appChecked: true }).reasons, ["open_steps", "replacement_unfinished", "requirement_uncovered"]);
+  p = ok(applyPlanUpdate(p, { steps: [step("1. Invoice", "done", { note: "r" }), step("2. Post", "superseded", { note: "n" }), step("Post elsewhere", "done", { note: "posted" })] }, evidence(2)));
+  assert.deepEqual(p.steps[1]!.replacedBy, ["Post elsewhere"], "replacedBy is kept when a resend omits it");
+  assert.deepEqual(uncoveredRequirements(p), []);
+  assert.equal(decideCompletion({ plan: p, unconfirmedAction: false, answerProblem: false, evidenceOk: true, answered: true, cutOff: false, appChecked: true }).done, true);
+});
+
+test("what replaces a superseded step cannot change later (review of PR 98: re-pointing at finished work)", () => {
+  const p = ok(applyPlanUpdate(undefined, { steps: [step("A", "pending"), step("B", "superseded", { note: "n", replacedBy: [3] }), step("C", "pending")] }));
+  const q = ok(applyPlanUpdate(p, { steps: [step("A", "done", { note: "r" }), step("B", "superseded", { note: "n" }), step("C", "pending")] }, evidence(1)));
+  const swap = applyPlanUpdate(q, { steps: [step("A", "done", { note: "r" }), step("B", "superseded", { note: "n", replacedBy: [1] }), step("C", "pending")] });
+  assert.equal(swap.ok, false);
+  if (!swap.ok) assert.match(swap.error, /cannot change/);
+});
+
+test("replacement cycles are refused", () => {
+  const r = applyPlanUpdate(undefined, { steps: [step("A", "superseded", { note: "n", replacedBy: [2] }), step("B", "superseded", { note: "n", replacedBy: [1] })] });
+  assert.equal(r.ok, false);
+});
+
+// ---------------------------------------------------------------- the dependency graph
+
+test("a dependency cycle is refused and named by step numbers", () => {
+  const r = applyPlanUpdate(undefined, { steps: [step("A", "pending", { after: [3] }), step("B", "pending", { after: [1] }), step("C", "pending", { after: [2] })] });
+  assert.equal(r.ok, false);
+  if (!r.ok) assert.match(r.error, /Steps 1, 3, 2 wait for each other in a circle|Steps \d, \d, \d wait for each other/);
+});
+
+test("a step cannot start or be done before what it waits for (premature execution)", () => {
+  const p = ok(applyPlanUpdate(undefined, { steps: [step("Look up", "pending"), step("Invoice", "pending", { after: [1] })] }));
+  const early = applyPlanUpdate(p, { steps: [step("Look up", "pending"), step("Invoice", "in_progress")] });
+  assert.equal(early.ok, false);
+  if (!early.ok) assert.match(early.error, /waits for step 1/);
+  assert.equal(applyPlanUpdate(p, { steps: [step("Look up", "pending"), step("Invoice", "done", { note: "x" })] }, evidence(5)).ok, false);
+  const after = ok(applyPlanUpdate(p, { steps: [step("Look up", "done", { note: "A-17" }), step("Invoice", "in_progress")] }, evidence(1)));
+  assert.deepEqual(after.steps[1]!.after, ["Look up"], "dependencies stay when a resend omits them");
+});
+
+test("a dependency on a superseded step is met by its replacement", () => {
+  const p = ok(applyPlanUpdate(undefined, { steps: [step("A", "superseded", { note: "n", replacedBy: [3] }), step("B", "pending", { after: [1] }), step("A2", "pending")] }));
+  assert.equal(applyPlanUpdate(p, { steps: [step("A", "superseded", { note: "n" }), step("B", "in_progress"), step("A2", "pending")] }).ok, false);
+  const done = ok(applyPlanUpdate(p, { steps: [step("A", "superseded", { note: "n" }), step("B", "pending"), step("A2", "done", { note: "r" })] }, evidence(1)));
+  assert.deepEqual(readySteps(done), [2]);
+});
+
+test("ready steps, the critical path and the level come from the graph", () => {
+  const p = ok(applyPlanUpdate(undefined, { steps: [step("A", "pending"), step("B", "pending"), step("C", "pending", { after: [1, 2] }), step("D", "pending", { after: [3] })] }));
+  assert.deepEqual(readySteps(p), [1, 2]);
+  assert.equal(criticalPath(p), 3);
+  assert.equal(findCycle(p, (s) => s.after ?? []), undefined);
+  assert.match(renderPlan(p), /3\. \[pending\] C \(after 1, 2\)/);
+  assert.match(renderPlan(p), /Ready now: 1, 2 \(independent/);
+  assert.equal(planLevel(undefined), 1);
+  assert.equal(planLevel({ steps: [{ title: "A", status: "pending" }] }), 2);
+  assert.equal(planLevel(p), 3);
+});
+
+// ---------------------------------------------------------------- the completion controller
+
+const facts = { unconfirmedAction: false, answerProblem: false, evidenceOk: true, answered: true, cutOff: false, appChecked: true };
+test("the completion controller matches the old rule term by term and names each reason", () => {
+  assert.deepEqual(decideCompletion(facts), { done: true, reasons: [] });
+  const cases: Array<[Partial<typeof facts> & { plan?: Plan; deepOk?: boolean }, string]> = [
+    [{ plan: { steps: [{ title: "A", status: "pending" }] } }, "open_steps"],
+    [{ plan: { steps: [{ title: "A", status: "skipped", note: "n" }] } }, "steps_failed_or_skipped"],
+    [{ plan: { steps: [{ title: "A", status: "failed", note: "n" }] } }, "steps_failed_or_skipped"],
+    [{ unconfirmedAction: true }, "action_unconfirmed"],
+    [{ answerProblem: true }, "answer_unverified"],
+    [{ evidenceOk: false }, "evidence"],
+    [{ answered: false }, "no_answer"],
+    [{ cutOff: true }, "cut_off"],
+    [{ appChecked: false }, "app_unchecked"],
+    [{ deepOk: false }, "deep_unverified"],
+  ];
+  for (const [more, reason] of cases) assert.deepEqual(decideCompletion({ ...facts, ...more }), { done: false, reasons: [reason] }, reason);
+});
+
+test("a plan with every step done but a requirement step missing is not done", () => {
+  // A plan restored without its requirement steps (or edited by a future bug) still cannot pass.
+  const p: Plan = { steps: [{ title: "Other", status: "done", note: "r" }], requirements: [{ id: "R1", text: "Invoice" }] };
+  assert.deepEqual(decideCompletion({ ...facts, plan: p }).reasons, ["requirement_uncovered"]);
+});
+
+// ---------------------------------------------------------------- evidence around a replan
+
+const rec = (tool: string, ok: boolean, more: Partial<StepRecord> = {}): StepRecord => ({ tool, input: { channel: "#team" }, ok, output: ok ? "ok" : "Channel #team is archived.", latencyMs: 0, risk: "reversible", ...more });
+test("a clear failure that a replan worked around is said, not held against done; refusals and unknown outcomes are", () => {
+  const steps = [rec("post_update", false)];
+  assert.equal(taskEvidence(steps).ok, false);
+  const replanned = taskEvidence(steps, undefined, () => true);
+  assert.equal(replanned.ok, true);
+  assert.match(evidenceNote(replanned), /Changed along the way[\s\S]*post_update failed \(Channel #team is archived\.\); the plan was changed/);
+  assert.equal(taskEvidence([rec("post_update", false, { denied: true })], undefined, () => true).ok, false, "a refusal is never replanned around");
+  assert.equal(taskEvidence([rec("post_update", false, { unknown: true })], undefined, () => true).ok, false, "an unknown outcome may have happened");
+  assert.equal(taskEvidence([rec("post_update", false, { approved: false })], undefined, () => true).unsettled[0]!.state, "declined");
+});
+
+// ---------------------------------------------------------------- restore after a restart
+
+test("restorePlan seeds the requirements from the objective before replaying updates (bug: a restart lost them)", () => {
+  const objective = "1. Invoice\n2. Post\n3. Note";
+  assert.equal(restorePlan([{ role: "user", text: objective }]), undefined, "the old call without the objective");
+  const p = restorePlan([{ role: "user", text: objective }], objective)!;
+  assert.deepEqual(p.steps.map((s) => s.status), ["pending", "pending", "pending"]);
+  const history: ChatMessage[] = [
+    { role: "user", text: objective },
+    { role: "assistant", text: "", toolCalls: [{ id: "c1", name: "update_plan", input: { steps: [step("1. Invoice", "in_progress"), step("2. Post", "pending"), step("3. Note", "pending")] } }] },
+    { role: "tool", text: "Plan updated", toolCallId: "c1" },
+  ];
+  const q = restorePlan(history, objective)!;
+  assert.equal(q.steps[0]!.status, "in_progress");
+  assert.deepEqual(q.requirements?.map((r) => r.id), ["R1", "R2", "R3"]);
+});
+
+test("a transcript that does not keep the seeded titles is replayed as written, not reset to pending (review of PR 98)", () => {
+  const objective = "Please do all of this:\n- Create her invoice for $120\n- Post the update";
+  const history: ChatMessage[] = [
+    { role: "user", text: objective },
+    { role: "assistant", text: "", toolCalls: [{ id: "c1", name: "update_plan", input: { steps: [step("Create invoice", "pending"), step("Post update", "pending")] } }] },
+    { role: "tool", text: "ok", toolCallId: "c1" },
+    { role: "assistant", text: "", toolCalls: [{ id: "c2", name: "update_plan", input: { steps: [step("Create invoice", "done", { note: "INV-9" }), step("Post update", "in_progress")] } }] },
+    { role: "tool", text: "ok", toolCallId: "c2" },
+  ];
+  assert.deepEqual(restorePlan(history, objective)!.steps.map((s) => [s.title, s.status]), [["Create invoice", "done"], ["Post update", "in_progress"]]);
+});
+
+// ---------------------------------------------------------------- bounded parallel reads
+
+test("bounded runs at most n at once and runs them all", async () => {
+  const gate = bounded(2);
+  let running = 0;
+  let peak = 0;
+  const job = () => gate(async () => { running += 1; peak = Math.max(peak, running); await new Promise((r) => setTimeout(r, 5)); running -= 1; return 1; });
+  const results = await Promise.all(Array.from({ length: 7 }, job));
+  assert.equal(results.length, 7);
+  assert.equal(peak, 2);
+  await assert.rejects(gate(async () => { throw new Error("boom"); }), /boom/);
+  assert.equal(await gate(async () => 3), 3, "a failure frees its slot");
+});

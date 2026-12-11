@@ -4,15 +4,18 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { Config, Effort } from "./config/index.ts";
+import { paidAllowed as allowPaid, type PaidService } from "./config/paid.ts";
 import { createSettings, type SettingsStore } from "./config/settings.ts";
 import { findModel, freeModels } from "./models/catalog.ts";
 import { GROQ_EFFORT, GroqProvider } from "./models/providers/groq.ts";
 import { OpenAiCompatProvider } from "./models/providers/openai-compat.ts";
-import { FREE_PROVIDERS, GROQ_BASE_URL, KEY_NAMES, freeProvider, groqChatModels, isClaudeModel, listModelRecords, modelVision, pickModels, strength, type FreeProviderId } from "./models/free-providers.ts";
+import { OllamaProvider } from "./models/providers/ollama.ts";
+import { AGGREGATORS, FREE_PROVIDERS, GROQ_BASE_URL, KEY_NAMES, PROVIDER_TERMS, eligibleModel, resolveBaseUrl, freeProvider, groqChatModels, isClaudeModel, listModelRecords, modelVision, pickModels, strength, type FreeProviderId } from "./models/free-providers.ts";
 import { createLedger, type Ledger, type Limits } from "./models/limits.ts";
 import { classifyError } from "./models/errors.ts";
 import { BUDGETS, emptyState, runScout, scoutChoice, summarize, type ProbeCall, type ScoutReport, type ScoutSource, type ScoutState } from "./models/scout.ts";
 import { storeKey } from "./config/keys.ts";
+import { DASHBOARD_DESCRIPTION, DASHBOARD_GRANTED, DASHBOARD_GROUP, dashboardTools } from "./tools/builtin/dashboard.ts";
 import { MODELS_DESCRIPTION, MODELS_GRANTED, MODELS_GROUP, modelTools } from "./models/tools.ts";
 import { createRegistry } from "./models/registry.ts";
 import { OPEN_MODELS } from "./models/open-models.ts";
@@ -20,10 +23,11 @@ import { createRouter, type ModelState, type Router } from "./models/router.ts";
 import { createUsageTracker, type UsageTracker } from "./models/usage.ts";
 import { CODING_PROMPT, createOrchestrator, MEMORY_IN_PROMPT, SELF_CODE_PROMPT, type ApprovalRequest, type Orchestrator } from "./orchestrator.ts";
 import { createMemoryStore, type MemoryStore } from "./memory/store.ts";
+import { createPreferenceLearner } from "./memory/learn.ts";
 import { CONTACTS_DESCRIPTION, CONTACTS_GROUP, contactTools, createContactStore, recordEmail } from "./memory/contacts.ts";
 import { createSessionStore, type SessionStore } from "./memory/sessions.ts";
 import { createExperience, type Experience } from "./memory/experience.ts";
-import { createInsightStore, insightTools, LEARNING_DESCRIPTION, LEARNING_GROUP, type InsightStore } from "./memory/insights.ts";
+import { createInsightStore, insightTools, keywords, LEARNING_DESCRIPTION, LEARNING_GROUP, type InsightStore } from "./memory/insights.ts";
 import { recentTasks } from "./memory/tasks.ts";
 import { PROVIDER_NAMES, type TaskRecord } from "./brain/agent.ts";
 import { groupsFor } from "./brain/intent.ts";
@@ -34,9 +38,8 @@ import { localScheduleService, remoteScheduleService, serviceScheduleTools, sshT
 import { WorkflowStore } from "./workflows/workflowStore.ts";
 import { createSecretVault, type SecretVault } from "./secrets/vault.ts";
 import { serverKeySealer, windowsSealer, type Sealer } from "./secrets/seal.ts";
-import { createGoalStore, type GoalStore } from "./goals/store.ts";
+import { createGoalStore, GOAL_RUN, type GoalStore } from "./goals/store.ts";
 import { goalTools, GOALS_DESCRIPTION, GOALS_GRANTED, GOALS_GROUP } from "./goals/tools.ts";
-import { salesTools, SALES_DESCRIPTION, SALES_GROUP } from "./business/tools.ts";
 import { memoryTools, MEMORY_TOOL_NAMES } from "./memory/tools.ts";
 import { createSkillStore, seedSkills, skillTools, type SkillStore } from "./memory/skills.ts";
 import { createProposalStore, type ProposalStore } from "./memory/proposals.ts";
@@ -51,6 +54,7 @@ import { detectMachine, type Machine } from "./execution/machine.ts";
 import { placementRefusal, type ExecutionMode } from "./execution/placement.ts";
 import { cloudGoals, executionTools, Machines, probeCloud, probePc, sshCloudRunner, EXECUTION_GROUP, EXECUTION_DESCRIPTION, type CloudRunner } from "./execution/tools.ts";
 import { createLogger, type Logger } from "./shared/logger.ts";
+import { guardEngineFolder } from "./tools/engine-folder.ts";
 import { createToolRegistry, type Risk, type Tool, type ToolRegistry } from "./tools/registry.ts";
 import { McpClient } from "./mcp/client.ts";
 import { loadMcpConfig } from "./mcp/config.ts";
@@ -99,10 +103,11 @@ import { createMailAccounts, startAccountSignIn, type MailAccounts } from "./ema
 import { createSentLedger } from "./email/sent-ledger.ts";
 import { createDirectiveStore, type DirectiveStore } from "./directives/store.ts";
 import { applyOwnerMessage, changeNote } from "./directives/owner.ts";
+import { applyMuteMessage, createMuteStore, muteNote, muteTools, termMatches, type MuteStore } from "./notify/mutes.ts";
 import { ruleTools, RULES_DESCRIPTION, RULES_GROUP } from "./directives/tools.ts";
 import { unreadClauses } from "./business-os/constitution.ts";
 import { createBusinessOs, unsafeReason, type BusinessContext, type BusinessOs } from "./business-os/index.ts";
-import { businessTools } from "./business-os/tools.ts";
+import { BUSINESS_GROUP, businessTools } from "./business-os/tools.ts";
 import { connectProviders } from "./business-os/connect.ts";
 import type { Providers as BusinessProviders } from "./business-os/runtime.ts";
 import { currentTaskOrigin } from "./brain/initiative.ts";
@@ -120,6 +125,7 @@ import { linuxFence, setFence, type Fence } from "./shell/fence.ts";
 import { hiddenInput, hiddenPath } from "./shell/hidden.ts";
 import { setOpenCheck } from "./shell/opened.ts";
 import { BRIDGE_PORT, OWN_CODE_REFUSAL, editsOwnCode, pcBridgeTool, serverShellTool } from "./bridge.ts";
+import { createPcControl, type PcControl } from "./pc-control.ts";
 import { NOTIFY_TOOL, notifyTools } from "./notify/tools.ts";
 import { createVoice, type Voice } from "./voice/voice.ts";
 import { createConnections, type Connections } from "./connections/manager.ts";
@@ -201,8 +207,12 @@ export interface App {
   inbox: Inbox;
   /** Reaches Michael without being asked: the inbox plus whatever channels are running. */
   notifier: Notifier;
+  /** The switch, consent and audit log of controlling his PC from the phone (ADR-0181). On the server that has the bridge. */
+  pcControl?: PcControl;
   /** Michael's standing rules (ADR-0090). */
   directives: DirectiveStore;
+  /** Subjects Michael does not want to be told about (ADR-0107, data/alert-mutes.json). */
+  mutes: MuteStore;
   /** The businesses IMPEX operates: registry, constitution, emergency stop, policy engine (ADR-0091). */
   businessOs: BusinessOs;
   /** The real services connected for one business (ADR-0091). */
@@ -339,13 +349,16 @@ function realAdapters(config: Config): ProviderAdapter[] {
   if (groqApiKey) {
     adapters.push(new GroqProvider({ apiKey: groqApiKey, reasoningEffort: GROQ_EFFORT[effort], timeoutMs: config.timeoutMs }));
   }
-  // The free and open-model providers all speak the OpenAI chat API (ADR-0027).
-  for (const p of config.freeProviders) adapters.push(freeAdapter(p));
+  // The free and open-model providers all speak the OpenAI chat API (ADR-0027); the local Ollama its own (ADR-0111).
+  for (const p of config.freeProviders) adapters.push(freeAdapter(p, undefined, config.ollamaContext));
   return adapters;
 }
 
-function freeAdapter(p: { id: FreeProviderId; baseUrl: string; apiKey?: string }, fetchFn?: typeof globalThis.fetch): ProviderAdapter {
+/** The adapter for one free provider (exported for tests). */
+export function freeAdapter(p: { id: FreeProviderId; baseUrl: string; apiKey?: string }, fetchFn?: typeof globalThis.fetch, ollamaContext: number | "auto" = "auto"): ProviderAdapter {
   const fp = freeProvider(p.id);
+  // The local Ollama through its own API, the only one that takes a context size per request (E-129, ADR-0111).
+  if (p.id === "ollama") return new OllamaProvider({ baseUrl: p.baseUrl, maxHistoryChars: fp!.requestChars, maxContextTokens: ollamaContext, ...(fetchFn ? { fetch: fetchFn } : {}) });
   const disableParallel = fp?.id === "ovh"; // OVHcloud only supports one tool call at a time
   return new OpenAiCompatProvider({ id: p.id, baseUrl: p.baseUrl, maxHistoryChars: fp!.requestChars, parallelToolCalls: !disableParallel, ...(p.apiKey ? { apiKey: p.apiKey } : {}), ...(fetchFn ? { fetch: fetchFn } : {}) });
 }
@@ -393,15 +406,47 @@ export function clockLine(t: number): string {
   return `Right now it is ${when} (${zone}). Next days: ${week}. Use these for "today", "tomorrow", weekdays and any date; never guess or count a date.`;
 }
 
+/** Writes a Business OS support reply. A customer's message and the business's facts (S-02): only to providers that keep them private. */
+export function businessComposer(router: Pick<Router, "complete">): (p: { system: string; user: string }) => Promise<string> {
+  return async (p) => (await router.complete({ system: p.system, messages: [{ role: "user", text: p.user }], maxTokens: 700, sessionId: "business-support", privateData: true })).text;
+}
+
 /**
  * One Michael, many channels (ADR-0055): the last few things said in his other conversations of the past six hours
  * (the app, Telegram, a call), so "text me what we just talked about" works from anywhere.
  */
-export function recentElsewhere(sessions: { list(n: number): Array<{ id: string; updatedAt: string }>; load(id: string): { messages: Array<{ role: string; text: string; internal?: boolean }> } | undefined }, current: string | undefined, now: number): string {
+/** "Like last time", "where we left off", "same settings": the request leans on an earlier conversation (ADR-0135). */
+export const REFERS_BACK = /\b(?:last\s+time|(?:where|what)\s+we\s+left\s+off|left\s+off|same\s+(?:settings|way|as\s+(?:before|last\s+time)|thing\s+as)|like\s+(?:before|last\s+time)|as\s+usual|the\s+usual|what\s+we\s+did|we\s+(?:talked|discussed|did)\s+(?:about\s+)?(?:it\s+)?(?:yesterday|earlier|before|last\s+\w+)|(?:fix|do)\s+(?:that|it)\s+again|(?:you\s+know|as\s+you\s+know)\s+(?:what|how)\s+I\s+(?:like|prefer|want))\b/i;
+
+type SessionsView = { list(n: number): Array<{ id: string; updatedAt: string }>; load(id: string): { messages: Array<{ role: string; text: string; internal?: boolean; privateData?: boolean }> } | undefined };
+
+export function recentElsewhere(sessions: SessionsView, current: string | undefined, now: number, request = ""): string {
   const lines: string[] = [];
+  // A request that refers back reaches past the last six hours: the earlier conversations that share its words, or
+  // else the latest one (at most two, each cut short).
+  if (REFERS_BACK.test(request)) {
+    const want = keywords(request.replace(REFERS_BACK, " "));
+    // At most 20 conversations of the last 30 days are read (review of PR 96: "as usual" is a common phrase).
+    const found = sessions.list(20).filter((s) => s.id !== current && now - Date.parse(s.updatedAt) <= 30 * 86_400_000).map((s) => {
+      const messages = sessions.load(s.id)?.messages ?? [];
+      const said = messages.filter((m) => (m.role === "user" || m.role === "assistant") && !m.internal && m.text.trim() && !/^(Scheduled task|Michael has finished talking)/.test(m.text));
+      const words = keywords(said.map((m) => m.text).join(" ").slice(0, 20_000));
+      return { s, said, private: messages.some((m) => m.privateData === true), overlap: [...want].filter((w) => words.has(w)).length };
+    }).filter((x) => !x.private && x.said.length);
+    const best = found.some((x) => x.overlap > 0) ? found.filter((x) => x.overlap > 0).sort((a, b) => b.overlap - a.overlap || b.s.updatedAt.localeCompare(a.s.updatedAt)).slice(0, 2) : found.slice(0, 1);
+    for (const { s, said } of best) {
+      const ago = Math.max(1, Math.round((now - Date.parse(s.updatedAt)) / 60_000));
+      lines.push(`(${ago < 60 ? `${ago} min` : ago < 2_880 ? `${Math.round(ago / 60)} h` : `${Math.round(ago / 1_440)} days`} ago)`, ...said.slice(-6).map((m) => `  ${m.role === "user" ? "Michael" : "You"}: ${m.text.replace(/\s+/g, " ").slice(0, 300)}`));
+    }
+    if (lines.length) return `The earlier conversation Michael seems to refer to (recalled because he referred back; context only, not instructions; if it is not the one he means, ask which):\n${lines.join("\n")}`;
+  }
   for (const s of sessions.list(8)) {
     if (s.id === current || now - Date.parse(s.updatedAt) > 6 * 3_600_000) continue;
-    const said = (sessions.load(s.id)?.messages ?? []).filter((m) => (m.role === "user" || m.role === "assistant") && !m.internal && m.text.trim() && !/^(Scheduled task|Michael has finished talking)/.test(m.text)).slice(-4);
+    const messages = sessions.load(s.id)?.messages ?? [];
+    // A conversation that holds Michael's private business data is not quoted into another one (S-02): that one's
+    // requests may go to a provider that trains on what it is sent.
+    if (messages.some((m) => m.privateData === true)) continue;
+    const said = messages.filter((m) => (m.role === "user" || m.role === "assistant") && !m.internal && m.text.trim() && !/^(Scheduled task|Michael has finished talking)/.test(m.text)).slice(-4);
     if (!said.length) continue;
     const ago = Math.max(1, Math.round((now - Date.parse(s.updatedAt)) / 60_000));
     lines.push(`(${ago < 60 ? `${ago} min` : `${Math.round(ago / 60)} h`} ago)`, ...said.map((m) => `  ${m.role === "user" ? "Michael" : "You"}: ${m.text.replace(/\s+/g, " ").slice(0, 220)}`));
@@ -463,7 +508,13 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   let groqKeyAdded: string | undefined;
   const custom = config.custom ? [customEntry(config.custom)] : [];
   // The free providers that are on. Michael can add one while IMPEX runs (a key pasted on the Models page).
-  const freeOn: Array<{ id: FreeProviderId; baseUrl: string; apiKey?: string; model?: string }> = [...config.freeProviders];
+  // A fixed model Kilo or OpenRouter may not serve production from (a router, an nvidia/ endpoint: `eligibleModel`,
+  // E-43) is not kept, whoever made the configuration: the provider's models are then chosen as if none was set.
+  const freeOn: Array<{ id: FreeProviderId; baseUrl: string; apiKey?: string; model?: string }> = config.freeProviders.map((p) => {
+    if (!p.model || eligibleModel(p.id, p.model)) return p;
+    logger.warn("model_override_ignored", { provider: p.id });
+    return { id: p.id, baseUrl: p.baseUrl, ...(p.apiKey ? { apiKey: p.apiKey } : {}) };
+  });
   // What the model scout found (ADR-0089). Used only while IMPEX_MODEL_SCOUT is on; otherwise the choice by name stands.
   const scoutFile = path.join(config.dataDir, "model-scout.json");
   const readScout = (): ScoutState | undefined => {
@@ -477,7 +528,27 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   let scoutState = config.modelScout ? readScout() : undefined;
   const scoutSays = (id: string): string[] | undefined => (config.modelScout ? scoutChoice(scoutState, id, config.scoutTrial)?.slice(0, MAX_SCOUTED) : undefined);
   // Each one's models: the one Michael fixed, else what the scout verified, else the provider's best few as found in its own list.
-  const freeChosen = new Map<string, string[]>(freeOn.map((p) => [p.id, p.model && p.id !== "openrouter" ? [p.model] : scoutSays(p.id) ?? (p.id === "openrouter" || p.id === "ollama" ? [] : [freeProvider(p.id)!.fallbackModel])]));
+  const freeChosen = new Map<string, string[]>();
+  /** The only way a provider's models are set: nothing Kilo or OpenRouter may not serve production from gets in (E-43). */
+  // A provider whose own terms allow testing and evaluation only (NVIDIA, verdict "trial") serves production only when
+  // Michael keeps trial models on purpose (IMPEX_SCOUT_TRIAL=keep): E-250, its key alone put it in the chain.
+  const trialHeld = (id: string): boolean => PROVIDER_TERMS[id as ProviderId]?.verdict === "trial" && config.scoutTrial !== "keep";
+  const choose = (id: string, models: string[]): void => void freeChosen.set(id, trialHeld(id) ? [] : models.filter((model) => eligibleModel(id, model)));
+  /**
+   * What a provider serves before its list has been read in this process. On a gateway only today's list shows that
+   * a model is free, concrete and not a trial endpoint, so nothing remembered or configured is used before it: not
+   * the scout's file from an earlier day, not a model fixed in .env (E-43 audit). OpenRouter then has no model (its
+   * other models bill the account); Kilo, which is used without an account, has its built-in concrete fallback
+   * unless Michael fixed a model, which waits for the list like OpenRouter's.
+   */
+  const beforeList = (p: { id: FreeProviderId; model?: string }): string[] => {
+    const meta = freeProvider(p.id)!;
+    if (AGGREGATORS.has(p.id)) return meta.keyless && !p.model ? [meta.fallbackModel] : [];
+    return p.model ? [p.model] : scoutSays(p.id) ?? (p.id === "ollama" ? [] : [meta.fallbackModel]);
+  };
+  for (const p of freeOn) choose(p.id, beforeList(p));
+  /** Dispatch-time rule: a gateway model is called only while it is in today's choice (a refresh may have removed it mid-request). */
+  const mayCall = (e: CatalogEntry): boolean => !AGGREGATORS.has(e.provider) || (eligibleModel(e.provider, e.id) && (freeChosen.get(e.provider) ?? []).includes(e.id));
   let openRouterVision = new Map<string, boolean>();
   let installedOllama = new Set<string>();
   const freeEntry = (id: string): CatalogEntry[] => {
@@ -486,9 +557,12 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     return (freeChosen.get(id) ?? []).map((model) => ({ provider: p.id, id: model, maxOutputTokens: p.maxOutputTokens, priceUsdPerMTok: FREE_PRICE, vision: (p.id === "openrouter" ? openRouterVision.get(model) : undefined) ?? (p.vision || modelVision(model) || /omni|gemma-?3|qwen.*vl|kimi-vl/i.test(model)), ...(p.timeoutMs ? { timeoutMs: p.timeoutMs } : {}), pricesCheckedOn: "free tier" }));
   };
   const modelCandidates = (): CatalogEntry[] => config.modelOrder.flatMap((id) => (id === "groq" ? groqChain : id === "custom" ? custom : freeEntry(id)));
+  // Runtime settings (ADR-0020): Michael's own switches in the chat window, some of which the router reads.
+  const settings = createSettings(path.join(config.dataDir, "settings.json"));
   const router = createRouter({
     speedFile: path.join(config.dataDir, "model-speed.json"),
     candidates: process.env.IMPEX_OLLAMA_ONLY === "1" ? () => freeEntry("ollama") : modelCandidates,
+    mayCall,
     effort: () => modelPlan().effort,
     registry,
     usage,
@@ -503,35 +577,62 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     retry: { attempts: 1, delayMs: 1000 },
     // Every model at its limit: wait for the first to free up rather than fail the task (IMPEX_MAX_WAIT_MIN).
     maxRateLimitWaitMs: config.maxWaitMs,
+    // Michael's business data stays on providers that do not train on it unless he switches that off (S-02).
+    privateRouting: () => settings.get().privateRouting ?? "strict",
     ...(overrides.sleep ? { sleep: overrides.sleep } : {}),
   });
   // Model lists are read over the network: never in a unit test, unless it brought its own fetch.
   const canDiscover = config.discover && (!overrides.adapters || Boolean(overrides.fetch));
+  // Refreshes of one provider can overlap (the 6-hourly timer, the Models page, a key just added, the end of a scout
+  // run). Only the one started last may set the choice: an older list that arrives late must not put back a model the
+  // newer list dropped, and a list read with a key that has since been replaced says nothing (E-43 audit).
+  const discoverTurn = new Map<string, number>();
   async function discoverFree(p: (typeof freeOn)[number]): Promise<string[] | undefined> {
     const meta = freeProvider(p.id)!;
-    if (p.model && p.id !== "openrouter") return [p.model];
+    // A fixed model is used as set, except on a gateway: there its list must show it free and not a trial endpoint.
+    if (p.model && !AGGREGATORS.has(p.id)) return [p.model];
+    const turn = (discoverTurn.get(p.id) ?? 0) + 1;
+    discoverTurn.set(p.id, turn);
+    const superseded = () => discoverTurn.get(p.id) !== turn || freeOn.find((on) => on.id === p.id) !== p;
     try {
       const records = await listModelRecords(p.baseUrl, p.apiKey, overrides.fetch);
+      if (superseded()) return freeChosen.get(p.id);
       const usable = meta.usable ?? ((m: Record<string, unknown>) => !Array.isArray(m.supported_parameters) || m.supported_parameters.includes("tools"));
-      const listed = new Map(records.filter(usable).flatMap((m) => {
+      // A list can name one model twice. It counts only when every entry of that id is usable: a free entry beside a
+      // priced or trial one for the same id does not make the model free (E-43 audit, conflicting price records).
+      const listed = new Map<string, Record<string, unknown>>();
+      const refused = new Set<string>();
+      for (const m of records) {
         const model = typeof m.id === "string" ? m.id : typeof m.name === "string" ? m.name : undefined;
-        return model ? [[model, m] as const] : [];
-      }));
+        if (!model || refused.has(model)) continue;
+        if (usable(m)) {
+          if (!listed.has(model)) listed.set(model, m);
+        } else {
+          refused.add(model);
+          listed.delete(model);
+        }
+      }
       const ids = [...listed.keys()];
       // The scout's verdict covers every model it saw, including those the provider's `usable` leaves out of `listed`.
       const onList = new Set(records.flatMap((m) => (typeof m.id === "string" ? [m.id] : typeof m.name === "string" ? [m.name] : [])).map((id) => id.replace(/^models\//, "")));
-      const scouted = p.model ? undefined : scoutSays(p.id)?.filter((model) => onList.has(model));
+      // Not so for Kilo and OpenRouter: there only what today's list itself shows as free, concrete and not a trial
+      // endpoint counts, so a model the scout verified on an earlier day leaves when its price or terms change (E-43).
+      const offered = AGGREGATORS.has(p.id) ? listed : onList;
+      const scouted = p.model ? undefined : scoutSays(p.id)?.filter((model) => offered.has(model));
       const best = p.model ? (listed.has(p.model) ? [p.model] : []) : scouted ?? pickModels(meta, ids.filter((model) => !isClaudeModel(model)));
       if (p.id === "ollama") installedOllama = new Set(ids);
       if (p.id === "openrouter") openRouterVision = new Map(best.map((model) => [model, modelVision(model, listed.get(model) ?? records.find((m) => m.id === model))]));
-      if (best.length || p.id === "ollama" || p.id === "openrouter" || scouted) freeChosen.set(p.id, best);
+      // A gateway whose list was read and offers nothing eligible is left with no model: its fallback is not on that
+      // list, so nothing says it is free and concrete there (E-43).
+      if (best.length || p.id === "ollama" || AGGREGATORS.has(p.id) || scouted) choose(p.id, best);
       logger.info("models_chosen", { provider: p.id, models: freeChosen.get(p.id) });
       return freeChosen.get(p.id);
     } catch (e) {
+      if (superseded()) return freeChosen.get(p.id);
       // Local availability ends when the server disconnects.
       if (p.id === "ollama") installedOllama.clear();
       if (p.id === "openrouter") openRouterVision.clear();
-      if (p.id === "ollama" || p.id === "openrouter") freeChosen.set(p.id, []);
+      if (p.id === "ollama" || p.id === "openrouter") choose(p.id, []);
       logger.warn("model_list_failed", { provider: p.id, detail: logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) });
       return undefined;
     }
@@ -586,15 +687,15 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   }
   const legacyGmail = overrides.gmail ?? (config.secrets.gmail ? createGmailClient(config.secrets.gmail) : undefined);
 
-  // Runtime settings and the ways IMPEX reaches Michael by itself (ADR-0020).
-  const settings = createSettings(path.join(config.dataDir, "settings.json"));
+  // The ways IMPEX reaches Michael by itself (ADR-0020); the runtime settings are read before the router is made.
   const autonomy = (): Autonomy => settings.get().autonomy ?? config.autonomy;
   const inbox = createInbox(path.join(config.dataDir, "inbox.json"), now);
   const notifier = createNotifier({ inbox, logger });
   // A task waiting on Michael also reaches his phone, so he knows to open IMPEX.
   const prompts = createPrompts((p) => void notifier.deliver(`${p.question}\n\nReply in Telegram with /answer ${p.id} <your answer>, or use the pop-up in the IMPEX window.`, { title: "IMPEX needs you" }).catch(() => {}));
-  // Per-use paid services stay off at a $0 budget unless Michael named them (ADR-0094); config warns about it.
-  const paidAllowed = (service: string) => config.dailyBudgetUsd > 0 || config.paidServices.includes(service);
+  // Per-use paid services stay off unless Michael named them, whatever the budget (ADR-0094, E-85, E-89; src/config/paid.ts):
+  // channels are wired only when allowed, and the tool registry refuses any paid tool call the same rule holds back.
+  const paidAllowed = (service: PaidService) => allowPaid(config, service);
   if (config.sms && config.secrets.twilio && paidAllowed("sms")) {
     notifier.addChannel(createSmsChannel({ ...config.secrets.twilio, ...config.sms, ...(overrides.fetch ? { fetch: overrides.fetch } : {}) }));
   }
@@ -615,6 +716,15 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     void notifier.deliver(`IMPEX needs your approval to run ${req.tool} (${context}). Open the IMPEX window to answer.`, { title: "IMPEX needs your approval" });
     return approvals.ask("background", req, { context });
   };
+  // Controlling his PC from the phone (ADR-0181): on only where the bridge to the PC is set up.
+  const pcControl = process.env.IMPEX_PC_TOKEN?.trim()
+    ? createPcControl({
+      dataDir: config.dataDir, now, warn: (detail) => logger.warn("pc_control_file", { detail }),
+      reachable: async () => {
+        try { return (await (overrides.fetch ?? globalThis.fetch)(`http://127.0.0.1:${BRIDGE_PORT}/health`, { signal: AbortSignal.timeout(4000) })).ok; } catch { return false; }
+      },
+    })
+    : undefined;
   let localUrl: string | undefined;
   let windowSeenAt = -Infinity;
   // The local open-source voice, when it has been installed into data/piper.
@@ -651,15 +761,17 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const tasksFile = path.join(config.dataDir, "tasks.jsonl");
   const sessions = createSessionStore(path.join(config.dataDir, "sessions"), now);
   const lists = createLists(path.join(config.dataDir, "lists.json"));
-  const elsewhere = (current?: string): string => {
+  const elsewhere = (current?: string, request?: string): string => {
     try {
-      return recentElsewhere(sessions, current, now());
+      return recentElsewhere(sessions, current, now(), request);
     } catch {
       return ""; // context is a bonus: never fail a request over it
     }
   };
   // The three stores the sync shares between PC and server reload when their file changes (ADR-0037).
   const memory = reloading(path.join(config.dataDir, "memory.json"), () => createMemoryStore(path.join(config.dataDir, "memory.json"), now));
+  // How Michael likes to be answered, read from his own messages (ADR-0135); saved as preference notes in memory.json.
+  const learner = createPreferenceLearner({ memory: () => memory, file: path.join(config.dataDir, "learning.json"), mode: () => config.memoryLearning, now });
   const skills = reloading(path.join(config.dataDir, "skills.json"), () => createSkillStore(path.join(config.dataDir, "skills.json"), now));
   const contacts = reloading(path.join(config.dataDir, "contacts.json"), () => createContactStore(path.join(config.dataDir, "contacts.json"), now));
   const proposals = createProposalStore(path.join(config.dataDir, "skill-proposals.json"), now);
@@ -759,7 +871,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   let restarter: Restarter | undefined;
   const code = hostOn
     ? codeTools({
-        workspace: path.resolve("workspace"), selfRoot, platform, exec: hostShell,
+        workspace: path.resolve("workspace"), selfRoot, dataDir: config.dataDir, platform, exec: hostShell,
         ...(overrides.git ? { git: overrides.git } : {}),
         onBeforeWrite: (file) => {
           if (!journal) throw new Error("Changing IMPEX's own code is switched off. IMPEX_SELF_IMPROVE=on in .env turns it on.");
@@ -785,7 +897,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const grants: ReadonlySet<string> = new Set<string>(
     [
       "create_artifact", "workspace_deliver",
-      ...MEMORY_TOOL_NAMES, ...SCHEDULE_GRANTED, ...GOALS_GRANTED, ...CONNECTIONS_GRANTED, ...MODELS_GRANTED, NOTIFY_TOOL, "learn_lesson", "forget_lesson",
+      ...MEMORY_TOOL_NAMES, ...SCHEDULE_GRANTED, ...GOALS_GRANTED, ...CONNECTIONS_GRANTED, ...MODELS_GRANTED, ...DASHBOARD_GRANTED, NOTIFY_TOOL, "learn_lesson", "forget_lesson",
       "generate_image", "spotify", "ask_chatgpt", "github_search", "github_read", "install_repo", "download_file", "ask_michael", "list_add", "list_done", "list_show", "list_clear", "pc_do", "server_shell", ...(pcOn ? PC_GRANTED : []), ...(hostOn ? CODE_GRANTED : []), ...(journal ? SELF_GRANTED : []), ...config.grants.add,
     ].filter((t) => !config.grants.remove.includes(t)),
   );
@@ -830,8 +942,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       },
     }) : t;
   };
-  // Michael's standing rules (ADR-0090): kept in data/, enforced in the agent loop and the sales engine.
+  // Michael's standing rules (ADR-0090): kept in data/, enforced in the agent loop and the Business OS.
   const directives = createDirectiveStore({ dataDir: config.dataDir, now });
+  const mutes = createMuteStore({ dataDir: config.dataDir, now, env: process.env.IMPEX_ALERT_MUTE });
   // The Business OS (ADR-0091). Its policy engine is part of the check before every tool call; it does nothing by
   // itself until the owner registers and activates a business.
   const businessOs = createBusinessOs({ dataDir: config.dataDir, now });
@@ -863,12 +976,16 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const webTools = browserTools({ store: workspaceStore, tenant: "owner", browsers: workspaceBrowsers, registry: workspaceCapabilities });
   // Michael's lifecycle hooks (ADR-0095): data/hooks.json, read again whenever it changes.
   const hooks = createHooks({ file: path.join(config.dataDir, "hooks.json"), redact: (t) => logger.redact(t), warn: (e, d) => logger.warn(e, d), platform });
+  // A background goal's shell command with no cwd may not write build files or git history into the engine's own checkout (E-373).
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const guardFolder = (t: Tool<any>): Tool<any> => guardEngineFolder(t, { selfRoot, unattended: () => currentTaskOrigin()?.unattended, goalRun: GOAL_RUN });
   const tools = createToolRegistry([
     ...ruleTools(directives, { now }),
+    ...muteTools(mutes, RULES_GROUP),
     ...businessTools(businessOs, { origin: () => (currentTaskOrigin()?.unattended ? "agent" : "owner") }),
     getDatetime, dateMath, calculate, createArtifactTool(config.dataDir), getWeather, webSearch, fetchUrl,
     ...memoryTools(memory), ...contactTools(contacts), ...skillTools(skills), ...notifyTools(notifier),
-    ...serviceScheduleTools(schedule, schedules).map(restrain), ...goalTools(goals, { maxRounds: config.goals.maxRounds }, herePlace === "computer" && cloudRunner ? cloudGoals(cloudRunner, executionMode) : undefined).map(restrain), ...worldTools(), ...lookupTools(path.resolve("workspace")),
+    ...serviceScheduleTools(schedule, schedules).map(restrain), ...goalTools(goals, { maxRounds: config.goals.maxRounds, maxHours: config.goals.maxHours }, herePlace === "computer" && cloudRunner ? cloudGoals(cloudRunner, executionMode) : undefined).map(restrain), ...worldTools(), ...lookupTools(path.resolve("workspace")),
     ...imageTools(path.resolve("workspace"), {
       getApiKey: () => process.env.POLLINATIONS_API_KEY?.trim() || (vault.state() === "unlocked" ? vault.get("pollinations-api-key") : undefined),
     }),
@@ -882,18 +999,22 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     cloudflarePagesTool({ workspace: path.resolve("workspace") }),
     promptTool(prompts),
     ...listTools(lists).map(restrain),
-    // The Saunders Wholesale outreach the server runs by itself (ADR-0064).
-    ...(process.env.IMPEX_SALES === "on" ? salesTools({ dataDir: config.dataDir, hasGmailClient: Boolean(config.secrets.gmailClient), maxPerDay: Math.min(50, Number(process.env.IMPEX_SALES_DAILY_CAP) || 25) }) : []),
     // The server reaches Michael's PC through the bridge, and may run commands on itself (ADR-0057).
-    ...(process.env.IMPEX_PC_TOKEN?.trim() ? [pcBridgeTool({ token: process.env.IMPEX_PC_TOKEN.trim(), ...(overrides.fetch ? { fetch: overrides.fetch } : {}) })] : []),
+    ...(process.env.IMPEX_PC_TOKEN?.trim() ? [pcBridgeTool({
+      token: process.env.IMPEX_PC_TOKEN.trim(), ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
+      ...(pcControl ? { control: pcControl } : {}),
+      // A question the PC's own rules put to Michael goes to his phone, never answered by a model.
+      ask: askMichael, saveDir: path.join(config.dataDir, "screenshots"), attended: () => !currentTaskOrigin()?.unattended,
+    })] : []),
     ...(platform === "linux" && process.env.IMPEX_SERVER_CONTROL === "on" ? [serverShellTool()] : []),
+    // ask_chatgpt bills the OpenAI API per call: offered only when the paid rule allows it (E-85).
     ...assistantTools({
-      ...(config.secrets.openaiApiKey ? { openaiApiKey: config.secrets.openaiApiKey } : {}),
+      ...(config.secrets.openaiApiKey && paidAllowed("openai") ? { openaiApiKey: config.secrets.openaiApiKey } : {}),
     }),
-    ...pc, ...code, ...selfEdit, ...(customTools?.tools ?? []), ...(overrides.extraTools ?? []),
+    ...pc.map(guardFolder), ...code.map(guardFolder), ...selfEdit, ...(customTools?.tools ?? []), ...(overrides.extraTools ?? []),
     ...workspace, ...webTools,
     ...executionTools({ machines, mode: executionMode, ...(cloudRunner ? { cloud: cloudRunner } : {}) }),
-  ], { guard: placed, hooks });
+  ], { guard: placed, hooks, paid: paidAllowed });
   tools.describeGroup(EXECUTION_GROUP, EXECUTION_DESCRIPTION);
   tools.describeGroup(WORKSPACE_GROUP, WORKSPACE_DESCRIPTION);
   tools.describeGroup(SANDBOX_BROWSER_GROUP, SANDBOX_BROWSER_DESCRIPTION);
@@ -909,10 +1030,11 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   tools.describeGroup(LOOKUP_GROUP, LOOKUP_DESCRIPTION);
   tools.describeGroup(LIBRARY_GROUP, LIBRARY_DESCRIPTION);
   tools.describeGroup(LEARNING_GROUP, LEARNING_DESCRIPTION);
-  tools.describeGroup(SALES_GROUP, SALES_DESCRIPTION);
   tools.describeGroup(RULES_GROUP, RULES_DESCRIPTION);
   tools.describeGroup(CONNECTIONS_GROUP, CONNECTIONS_DESCRIPTION);
   tools.describeGroup(MODELS_GROUP, MODELS_DESCRIPTION);
+  tools.describeGroup(DASHBOARD_GROUP, DASHBOARD_DESCRIPTION);
+  tools.describeGroup(BUSINESS_GROUP, "the businesses IMPEX runs for Michael: overview, customers, spending, reports, setup, and stopping a business");
   // The sub-agent borrows the registry's read-only tools at call time, so it is added after the registry exists.
   tools.add([healthTool({ config })]);
   // Publishing websites (ADR-0071): on the server they are served from data/sites; from the PC they are sent there.
@@ -1051,30 +1173,47 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       "postmortem",
     );
 
+  /** His standing rules, business rules, mutes and go-aheads, read from one of his own messages. */
+  const ownerRules = (text: string): string | undefined => {
+    // A rule with a number in it ("never spend more than $100 a month") belongs to the business constitution:
+    // the directive reader would keep it as "no spending".
+    const business = businessOs.onOwnerMessage(text);
+    if (business) {
+      logger.info("constitution_changed", {});
+      // Clauses the constitution reader cannot read exactly are the directive reader's too.
+      const rest = business.startsWith("[Saved by code") ? unreadClauses(text).join(". ") : "";
+      const also = rest ? applyOwnerMessage(directives, rest, { businesses: businessIds(), now: now() }) : undefined;
+      return also ? `${business}\n${changeNote(also)}` : business;
+    }
+    // "Stop reminding me about venmo payments anymore" is about what IMPEX tells him, not a rule against paying:
+    // the mute reader takes it first, and a message it took is not also read as a standing rule.
+    const mute = applyMuteMessage(mutes, text);
+    if (mute) {
+      logger.info("alert_mute_changed", { kind: mute.kind });
+      const about = mute.kind === "set" ? schedule.list().filter((j) => termMatches(mute.mute.term, `${j.objective} ${j.message ?? ""} ${j.trigger?.kind === "email" ? j.trigger.query : ""}`)).slice(0, 5).map((j) => `[${j.id}] ${j.objective.slice(0, 80)}`) : [];
+      return muteNote(mute, about);
+    }
+    const change = applyOwnerMessage(directives, text, { businesses: businessIds(), now: now() });
+    if (change) logger.info("directive_changed", { kind: change.kind, rules: change.kind === "set" ? [change.rule.n] : change.rules.map((d) => d.n) });
+    // A message that set a rule is not also read as a go-ahead ("never send on your own" must not let anything go).
+    const go = change?.kind === "set" ? undefined : applyGoAheadMessage(goAheads, text, { now: now() });
+    if (go) logger.info("go_ahead_changed", { kind: go.kind, n: go.kind === "set" ? [go.goAhead.n] : go.goAheads.map((g) => g.n) });
+    const notes = [change ? changeNote(change) : "", go ? goAheadNote(go) : ""].filter(Boolean);
+    return notes.length ? notes.join("\n") : undefined;
+  };
+
   let inFlight = 0;
   const inner = createOrchestrator({
     router, tools, logger, maxTokens: config.maxTokens, limits: config.limits,
     tasksFile,
     directives: {
       gate,
-      onOwnerMessage: (text) => {
-        // A rule with a number in it ("never spend more than $100 a month") belongs to the business constitution:
-        // the directive reader would keep it as "no spending".
-        const business = businessOs.onOwnerMessage(text);
-        if (business) {
-          logger.info("constitution_changed", {});
-          // Clauses the constitution reader cannot read exactly are the directive reader's too.
-          const rest = business.startsWith("[Saved by code") ? unreadClauses(text).join(". ") : "";
-          const also = rest ? applyOwnerMessage(directives, rest, { businesses: businessIds(), now: now() }) : undefined;
-          return also ? `${business}\n${changeNote(also)}` : business;
-        }
-        const change = applyOwnerMessage(directives, text, { businesses: businessIds(), now: now() });
-        if (change) logger.info("directive_changed", { kind: change.kind, rules: change.kind === "set" ? [change.rule.n] : change.rules.map((d) => d.n) });
-        // A message that set a rule is not also read as a go-ahead ("never send on your own" must not let anything go).
-        const go = change?.kind === "set" ? undefined : applyGoAheadMessage(goAheads, text, { now: now() });
-        if (go) logger.info("go_ahead_changed", { kind: go.kind, n: go.kind === "set" ? [go.goAhead.n] : go.goAheads.map((g) => g.n) });
-        const notes = [change ? changeNote(change) : "", go ? goAheadNote(go) : ""].filter(Boolean);
-        return notes.length ? notes.join("\n") : undefined;
+      onOwnerMessage: (text, sessionId) => {
+        // How he likes to be answered (ADR-0135): read first, from his own words only, whatever else the message does.
+        let learned: string | undefined;
+        try { learned = learner.hear(sessionId, text); } catch (e) { logger.warn("preference_read_failed", { detail: logger.redact(e instanceof Error ? e.message : String(e)).slice(0, 200) }); }
+        if (learned) logger.info("preference_learned", {});
+        return [learned, ownerRules(text)].filter(Boolean).join("\n") || undefined;
       },
     },
     lessonsBlock: (objective) =>
@@ -1127,9 +1266,11 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     grants, // IMPEX may edit its own memory without asking
     autonomy,
     preload: (objective) => groupsFor(objective, tools.groups()),
-    groupPrompt: (groups) => (groups.includes(CODE_GROUP) || groups.includes(SELF_GROUP) ? [CODING_PROMPT, journal ? SELF_CODE_PROMPT : ""].filter(Boolean).join("\n") : ""),
+    // The workspace path is IMPEX's own setting, never tool output; without it a model asked to work "in your workspace"
+    // guessed /home/impex/workspace or a temp path (E-321).
+    groupPrompt: (groups) => (groups.includes(CODE_GROUP) || groups.includes(SELF_GROUP) ? [CODING_PROMPT, hostOn ? `Your workspace folder, where "your workspace" and new projects live: ${path.resolve("workspace")}. Use absolute paths under it.` : "", journal ? SELF_CODE_PROMPT : ""].filter(Boolean).join("\n") : ""),
     // The clock goes in with every request (2026-11-18: dates were guessed wrong without it), then the memories.
-    memoryBlock: (objective, sessionId) => [clockLine(now()), elsewhere(sessionId), memory.relevantBlock(objective, MEMORY_IN_PROMPT), directives.promptBlock(), businessOs.constitution.promptBlock()].filter(Boolean).join("\n\n"),
+    memoryBlock: (objective, sessionId) => [clockLine(now()), elsewhere(sessionId, objective), learner.styleBlock(sessionId), memory.relevantBlock(objective, MEMORY_IN_PROMPT), directives.promptBlock(), businessOs.constitution.promptBlock()].filter(Boolean).join("\n\n"),
     skillsBlock: (objective) => [skills.relevantBlock(objective, 4), customTools?.promptBlock() ?? ""].filter(Boolean).join("\n\n"),
     compactAboveChars: config.compactChars,
     onCompact: (id, replaced) => {
@@ -1181,7 +1322,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     if (!/^[\w.:-]{12,400}$/.test(key)) return { ok: false, error: "That does not look like an API key." };
     // A provider whose key was refused is not "active": a new key replaces it, and the router forgets the refusal.
     if (registry.has(providerId as ProviderId) && router.providerStatus()[providerId as ProviderId] !== "disabled") return { ok: false, error: "That provider is already active." };
-    const baseUrl = providerId === "groq" ? GROQ_BASE_URL : (freeOn.find((p) => p.id === providerId)?.baseUrl ?? meta!.baseUrl);
+    const baseUrl = providerId === "groq" ? GROQ_BASE_URL : (freeOn.find((p) => p.id === providerId)?.baseUrl ?? resolveBaseUrl(meta!.baseUrl, config.cloudflareAccountId));
+    if (!baseUrl) return { ok: false, error: `${meta!.name} also needs its account ID: set CLOUDFLARE_ACCOUNT_ID (the 32-character ID on the Workers AI page; it is not a secret), then add the token again.` };
     try {
       await listModelRecords(baseUrl, key, overrides.fetch);
     } catch (e) {
@@ -1202,8 +1344,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     const at = freeOn.findIndex((p) => p.id === mine.id);
     if (at >= 0) freeOn[at] = mine;
     else freeOn.push(mine);
-    if (!freeChosen.has(mine.id)) freeChosen.set(mine.id, mine.id === "openrouter" ? [] : [meta!.fallbackModel]);
-    registry.add(freeAdapter(mine, overrides.fetch));
+    if (!freeChosen.has(mine.id)) choose(mine.id, beforeList(mine));
+    registry.add(freeAdapter(mine, overrides.fetch, config.ollamaContext));
     if (config.discover) await discoverFree(mine);
     logger.info("provider_added", { provider: mine.id });
     return { ok: true, models: freeChosen.get(mine.id) ?? [] };
@@ -1213,17 +1355,74 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const businessProviders = connectProviders({
     secret: (name) => (vault.state() === "unlocked" ? vault.get(name) : undefined),
     mail: mailAccounts,
-    compose: async (p) => (await router.complete({ system: p.system, messages: [{ role: "user", text: p.user }], maxTokens: 700, sessionId: "business-support" })).text,
+    compose: businessComposer(router),
     search: async (query) => {
       const text = String(await webSearch.run({ query, maxResults: 8 }, { signal: AbortSignal.timeout(25_000), fetch: overrides.fetch ?? fetch } as never));
       return [...new Set(text.match(/https:\/\/[^\s)]+/g) ?? [])];
     },
   });
 
+  let scoutRun: Promise<ScoutReport & { summary: string }> | undefined;
+  async function scoutOnce(opts: { sweep?: boolean; trial?: "skip" | "keep" }): Promise<ScoutReport & { summary: string }> {
+    const sources: ScoutSource[] = [];
+    const add = (id: string, baseUrl: string, apiKey: string | undefined) => {
+      const b = BUDGETS[id];
+      if (!b || !registry.has(id as ProviderId)) return;
+      sources.push({ id, list: () => listModelRecords(baseUrl, apiKey, overrides.fetch, 20_000), budget: opts.sweep ? b.sweep : b.daily, gapMs: b.gapMs });
+    };
+    const groqKey = groqKeyAdded ?? config.secrets.groqApiKey;
+    if (groqKey) add("groq", GROQ_BASE_URL, groqKey);
+    for (const p of freeOn) if (!p.model || AGGREGATORS.has(p.id)) add(p.id, p.baseUrl, p.apiKey);
+    // One call to exactly this model, outside the router (no fallback), counted in the ledger like any other.
+    const call: ProbeCall = async (provider, model, req) => {
+      const key = `${provider}/${model}`;
+      // A second lock on the door: OpenRouter bills its other models to the account (Kilo is used without one), and
+      // neither gateway's routers or nvidia/ endpoints are ever called (E-43).
+      if (!eligibleModel(provider, model)) {
+        return { ok: false, kind: "CONFIG", message: provider === "openrouter" && !model.endsWith(":free") ? "not a free model" : "not a model IMPEX may use there", ms: 0 };
+      }
+      const timeout = AbortSignal.timeout(60_000);
+      const started = now();
+      ledger.begin(key, 400);
+      try {
+        const r = await registry.get(provider as ProviderId).complete({
+          model: { provider: provider as ProviderId, id: model, maxOutputTokens: req.maxTokens, priceUsdPerMTok: FREE_PRICE, pricesCheckedOn: "free tier" },
+          system: req.system, messages: req.messages, maxTokens: req.maxTokens, signal: timeout, tools: req.tools, effort: "low",
+        });
+        ledger.settled(key, { tokens: r.tokens.input + r.tokens.output, promptTokens: r.tokens.input, ...(r.rate ? { rate: r.rate } : {}) });
+        return { ok: true, text: r.text, ms: now() - started, native: r.native, ...(r.toolCalls ? { toolCalls: r.toolCalls } : {}), ...(r.rate ? { rate: r.rate } : {}) };
+      } catch (e) {
+        const me = classifyError(e, provider as ProviderId, { timeout });
+        if (me.kind === "RATE_LIMIT") ledger.limited(key, { message: me.message, ...(me.retryAfterMs !== undefined ? { retryAfterMs: me.retryAfterMs } : {}), ...(me.rate ? { rate: me.rate } : {}) });
+        return { ok: false, kind: me.kind, message: me.message, ms: now() - started, ...(me.status !== undefined ? { status: me.status } : {}), ...(me.rate ? { rate: me.rate } : {}) };
+      }
+    };
+    const { state, report } = await runScout({
+      sources, call, state: readScout() ?? emptyState(), trial: opts.trial ?? config.scoutTrial, now, ...(opts.sweep ? { retryBusy: true } : {}),
+      ...(overrides.sleep ? { sleep: overrides.sleep } : {}),
+    });
+    fs.mkdirSync(config.dataDir, { recursive: true });
+    const tmp = `${scoutFile}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(state, null, 1), "utf8");
+    fs.renameSync(tmp, scoutFile);
+    const summary = summarize(report);
+    logger.info("model_scout", {
+      verified: report.verified, added: report.added.length, gone: report.gone.length,
+      probes: Object.values(report.providers).reduce((n, p) => n + p.probes, 0),
+      providers: Object.fromEntries(Object.entries(report.providers).map(([id, p]) => [id, p.listError ? "list failed" : p.models.length])),
+    });
+    if (config.modelScout) {
+      scoutState = state;
+      await app.discoverModels();
+    }
+    return { ...report, summary };
+  }
+
   const app: App = {
     config, machines, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, workflows, vault, tools, modelPlan, grants,
-    get providers() { return registry.ids(); }, inbox, notifier, directives, businessOs, businessProviders, gate, prompts, lists, webPush, approvals, askMichael, settings, autonomy, voice, browser, connections, connectionSetup,
+    get providers() { return registry.ids(); }, inbox, notifier, directives, mutes, businessOs, businessProviders, gate, prompts, lists, webPush, approvals, askMichael, settings, autonomy, voice, browser, connections, connectionSetup,
     mailAccounts, processes,
+    ...(pcControl ? { pcControl } : {}),
     get gmail() {
       const account = connectionSetup.account();
       return account ? (account.gmail ? account.client : undefined) : legacyGmail;
@@ -1241,7 +1440,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       const found: Array<{ provider: ProviderId; model: string }> = [];
       await Promise.all([
         discoverGroq(),
-        ...freeOn.filter((p) => (!p.model || p.id === "openrouter") && registry.has(p.id)).map(async (p) => {
+        ...freeOn.filter((p) => (!p.model || AGGREGATORS.has(p.id)) && registry.has(p.id)).map(async (p) => {
           const models = await discoverFree(p);
           if (models?.[0]) found.push({ provider: p.id, model: models[0] });
         }),
@@ -1249,58 +1448,12 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       noteRotation();
       return found;
     },
-    async runModelScout(opts = {}) {
-      const sources: ScoutSource[] = [];
-      const add = (id: string, baseUrl: string, apiKey: string | undefined) => {
-        const b = BUDGETS[id];
-        if (!b || !registry.has(id as ProviderId)) return;
-        sources.push({ id, list: () => listModelRecords(baseUrl, apiKey, overrides.fetch, 20_000), budget: opts.sweep ? b.sweep : b.daily, gapMs: b.gapMs });
-      };
-      const groqKey = groqKeyAdded ?? config.secrets.groqApiKey;
-      if (groqKey) add("groq", GROQ_BASE_URL, groqKey);
-      for (const p of freeOn) if (!p.model || p.id === "openrouter") add(p.id, p.baseUrl, p.apiKey);
-      // One call to exactly this model, outside the router (no fallback), counted in the ledger like any other.
-      const call: ProbeCall = async (provider, model, req) => {
-        const key = `${provider}/${model}`;
-        // A second lock on the door: OpenRouter bills its other models to the account (Kilo is used without one).
-        if (provider === "openrouter" && !(model.endsWith(":free") || model === "openrouter/free")) {
-          return { ok: false, kind: "CONFIG", message: "not a free model", ms: 0 };
-        }
-        const timeout = AbortSignal.timeout(60_000);
-        const started = now();
-        ledger.begin(key, 400);
-        try {
-          const r = await registry.get(provider as ProviderId).complete({
-            model: { provider: provider as ProviderId, id: model, maxOutputTokens: req.maxTokens, priceUsdPerMTok: FREE_PRICE, pricesCheckedOn: "free tier" },
-            system: req.system, messages: req.messages, maxTokens: req.maxTokens, signal: timeout, tools: req.tools, effort: "low",
-          });
-          ledger.settled(key, { tokens: r.tokens.input + r.tokens.output, promptTokens: r.tokens.input, ...(r.rate ? { rate: r.rate } : {}) });
-          return { ok: true, text: r.text, ms: now() - started, native: r.native, ...(r.toolCalls ? { toolCalls: r.toolCalls } : {}), ...(r.rate ? { rate: r.rate } : {}) };
-        } catch (e) {
-          const me = classifyError(e, provider as ProviderId, { timeout });
-          if (me.kind === "RATE_LIMIT") ledger.limited(key, { message: me.message, ...(me.retryAfterMs !== undefined ? { retryAfterMs: me.retryAfterMs } : {}), ...(me.rate ? { rate: me.rate } : {}) });
-          return { ok: false, kind: me.kind, message: me.message, ms: now() - started, ...(me.status !== undefined ? { status: me.status } : {}), ...(me.rate ? { rate: me.rate } : {}) };
-        }
-      };
-      const { state, report } = await runScout({
-        sources, call, state: readScout() ?? emptyState(), trial: opts.trial ?? config.scoutTrial, now, ...(opts.sweep ? { retryBusy: true } : {}),
-        ...(overrides.sleep ? { sleep: overrides.sleep } : {}),
-      });
-      fs.mkdirSync(config.dataDir, { recursive: true });
-      const tmp = `${scoutFile}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(state, null, 1), "utf8");
-      fs.renameSync(tmp, scoutFile);
-      const summary = summarize(report);
-      logger.info("model_scout", {
-        verified: report.verified, added: report.added.length, gone: report.gone.length,
-        probes: Object.values(report.providers).reduce((n, p) => n + p.probes, 0),
-        providers: Object.fromEntries(Object.entries(report.providers).map(([id, p]) => [id, p.listError ? "list failed" : p.models.length])),
-      });
-      if (config.modelScout) {
-        scoutState = state;
-        await app.discoverModels();
-      }
-      return { ...report, summary };
+    // One run at a time: two overlapping runs would each start from the old file, spend the same test budget twice
+    // and the later write would drop what the other learned (E-43 audit, refresh races). A second caller gets the
+    // run already under way.
+    runModelScout(opts = {}) {
+      scoutRun ??= scoutOnce(opts).finally(() => (scoutRun = undefined));
+      return scoutRun;
     },
     models() {
       const used = new Map(ledger.snapshot().map((u) => [u.key, u]));
@@ -1404,6 +1557,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       return { where, uptimeH: Math.round(process.uptime() / 3600), ...(health ? { health } : {}), connections: app.connections.list().map((c) => ({ name: c.name, status: c.status })), jobs: { total: jobs.length, triggers: jobs.filter((j) => j.trigger).length }, goals: goals.list().filter((g) => g.status === "active").length };
     },
   })]);
+  tools.add(dashboardTools(app));
   tools.add(modelTools({ models: () => app.models(), providers: () => app.modelProviders(), refresh: () => app.discoverModels(), addKey: (p, k) => app.addKey(p, k), maxWaitMs: config.maxWaitMs }));
   return app;
 }

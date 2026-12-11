@@ -137,6 +137,8 @@ test("code that changed is not done until a check passed after the last change",
   assert.equal(taskEvidence([edit, passed]).ok, true);
   assert.match(taskEvidence([edit]).unverifiedCode ?? "", /no test or typecheck ran/);
   assert.match(taskEvidence([edit, failed]).unverifiedCode ?? "", /failed/);
+  assert.match(taskEvidence([edit, step({ tool: "self_check", output: "PASSED so far: typecheck and 3 tests (only the files matching \"router\").", input: { tests: "router" } })]).unverifiedCode ?? "", /only some of the tests ran after the last code change/);
+  assert.match(taskEvidence([edit, step({ tool: "run_checks", output: "PASSED: npm test -- failed-login", input: { kind: "test", filter: "failed-login" } })]).unverifiedCode ?? "", /only some of the tests ran/, "a filter that says failed is still a run of some tests");
   assert.equal(taskEvidence([passed, edit]).ok, false, "a check before the change proves nothing");
 });
 
@@ -183,7 +185,7 @@ test("a fact told again with a new value retires the old note; two different fac
   assert.deepEqual(store.add("Michael's assistant is in charge of travel", "instruction").replaced, []);
 });
 
-test("per-use paid services stay off at a $0 budget unless Michael names them", async () => {
+test("per-use paid services stay off unless Michael names them, whatever the budget", async () => {
   const { loadConfig } = await import("../../src/config/index.ts");
   const twilio = { GROQ_API_KEY: "gsk_x", TWILIO_ACCOUNT_SID: "AC" + "0".repeat(32), TWILIO_AUTH_TOKEN: "t", TWILIO_FROM: "+15550001111", IMPEX_SMS_TO: "+15550002222", ELEVENLABS_API_KEY: "el_unit_only" };
   const off = loadConfig(twilio);
@@ -193,7 +195,8 @@ test("per-use paid services stay off at a $0 budget unless Michael names them", 
   const on = loadConfig({ ...twilio, IMPEX_PAID_SERVICES: "sms, ElevenLabs, stripe" });
   assert.deepEqual(on.paidServices, ["sms", "elevenlabs"], "only known services; anything else is ignored");
   assert.doesNotMatch(on.warnings.join(" "), /is off/);
-  assert.doesNotMatch(loadConfig({ ...twilio, IMPEX_DAILY_BUDGET_USD: "1" }).warnings.join(" "), /is off/);
+  // E-89 (owner, 2026-12-05: "Nothing goes above $0"): a budget above $0 no longer switches them on; only naming does.
+  assert.match(loadConfig({ ...twilio, IMPEX_DAILY_BUDGET_USD: "1" }).warnings.join(" "), /SMS is off.*ElevenLabs voice is off/);
 });
 
 test("an action running when IMPEX stopped is reported as outcome unknown at the next start", () => {
@@ -314,4 +317,101 @@ test("review 7 and 11: everyday passes and code names are not credentials; retir
   store.add("Michael's office is in Boston", "fact");
   assert.equal(store.get(boston.id), undefined);
   assert.ok((JSON.parse(fs.readFileSync(memFile, "utf8")) as { deletedIds?: string[] }).deletedIds?.includes(boston.id), "a tombstone, so a sync does not bring it back");
+});
+
+// ---------------------------------------------------------------- E-122 / E-123: the 2026-12-07 build exercise, replayed
+const ws = (tool: string, input: Record<string, unknown>, ok = true, output = ""): StepRecord =>
+  step({ tool, input: { workspace: "w-1", ...input }, ok, output, risk: "reversible", ...(tool === "workspace_run" ? { untrusted: true } : {}) });
+const page = "<html><body><input id=bill><script>function recalc(){ /* ... */ }\nrecalc();</script></body></html>";
+// Build 1's verify.cjs: a copy of recalc() and html.includes(...) string checks. It never runs the page.
+const copyChecker = "const fs = require('fs');\nconst html = fs.readFileSync('tip-splitter.html', 'utf8');\nfunction recalc(b, p, n) { return b * p / 100 / n; }\n" +
+  "assert(html.includes('id=bill'));\nassert(recalc(100, 10, 2) === 5);\nconsole.log('Checks passed (19)');";
+// What counts: read the page and run its script.
+const realChecker = "const fs = require('fs'); const vm = require('vm');\nconst html = fs.readFileSync('tip-splitter.html', 'utf8');\n" +
+  "const script = html.match(/<script>([\\s\\S]*?)<\\/script>/)[1];\nvm.runInNewContext(script, { document: stubDom() });";
+
+test("a passing check that re-implements or greps the built page does not verify it (E-122, build 1 2026-12-07)", async () => {
+  const { codeGate, hollowCheck } = await import("../../src/brain/evidence.ts");
+  const built = [ws("workspace_write", { path: "tip-splitter.html", content: page }), ws("workspace_write", { path: "verify.cjs", content: copyChecker })];
+  const ran = ws("workspace_run", { kind: "node", entry: "verify.cjs" }, true, "Ran node verify.cjs in the node sandbox: exit 0 in 0.1 s.");
+  const gate = codeGate([...built, ran]);
+  assert.equal(gate.ok, false, "the copy-and-grep checker is refused");
+  assert.match(gate.why!, /the only check that passed \(verify\.cjs\) never ran or loaded tip-splitter\.html/);
+  assert.match(gate.why!, /loads the real file/, "the nudge says what counts");
+  const e = taskEvidence([...built, ran], "Built tip-splitter.html. Checks passed (19).");
+  assert.equal(e.ok, false);
+  assert.match(evidenceNote(e), /The answer says the checks passed, but the only check that passed \(verify\.cjs\) never ran or loaded tip-splitter\.html/);
+  assert.doesNotMatch(evidenceNote(e), /Not verified/, "said once, not twice");
+
+  // The same task with a checker that runs the page's script: verified.
+  const real = [built[0]!, ws("workspace_write", { path: "verify.cjs", content: realChecker }), ran];
+  assert.deepEqual(codeGate(real), { ok: true });
+  assert.deepEqual(taskEvidence(real, "Checks passed (19)."), { ok: true, unsettled: [] });
+  // A module imported by its test, a script run directly, and an edit that turns a copy into a real check.
+  const mod = [ws("workspace_write", { path: "src/calc.js", content: "export const tip = (b, p) => b * p / 100;" }),
+    ws("workspace_write", { path: "calc.test.js", content: "import { tip } from './src/calc.js';\ntest('tip', () => assert.equal(tip(100, 10), 10));" }),
+    ws("workspace_run", { kind: "test" }, true, "exit 0")];
+  assert.deepEqual(codeGate(mod), { ok: true });
+  assert.deepEqual(codeGate([mod[0]!, ws("workspace_run", { kind: "node", entry: "src/calc.js" }, true)]), { ok: true });
+  const fixed = [...built, ws("workspace_edit", { path: "verify.cjs", find: "function recalc(b, p, n) { return b * p / 100 / n; }", replace: "vm.runInNewContext(html.match(/<script>([^<]*)/)[1], {});" }), ran];
+  assert.equal(hollowCheck(fixed, 3), undefined);
+  assert.deepEqual(codeGate(fixed), { ok: true });
+  // A checker this task never wrote (an existing suite) is not judged; neither are IMPEX's own checks.
+  assert.deepEqual(codeGate([built[0]!, ws("workspace_write", { path: "app.js", content: "x" }), ws("workspace_run", { kind: "test", files: ["old.test.js"] }, true)]), { ok: true });
+  assert.deepEqual(codeGate([step({ tool: "edit_code", input: { path: "src/a.ts" }, risk: "reversible" }), step({ tool: "run_checks", output: "PASSED: npm test", risk: "read_only" })]), { ok: true });
+});
+
+test("an answer that says tests passed over a record of failed runs gets a plain note (E-123, build 2 2026-12-07)", () => {
+  // progress.jsonl of w-kt7708esmqxx: four failed `node verify.js`, no success; the reply said the tests all pass.
+  const failedRun = ws("workspace_run", { kind: "node", entry: "verify.js" }, false, "Ran node verify.js in the node sandbox: exit 1 in 0.2 s.");
+  const steps = [ws("workspace_write", { path: "habit-tracker.html", content: "<html></html>" }), ws("workspace_write", { path: "verify.js", content: "require('./habit-tracker.html')" }), failedRun, failedRun, failedRun, failedRun];
+  const reply = "Built habit-tracker.html.\n- Streak logic unit-tested (7 cases: consecutive days, gaps, grace) — all pass.";
+  const e = taskEvidence(steps, reply);
+  assert.equal(e.ok, false);
+  assert.equal(e.falseClaim, "The answer says the checks passed, but node verify.js failed 4 times and never passed.");
+  const note = evidenceNote(e);
+  assert.match(note, /^\n\nNot done, from IMPEX's own record of this task:\n- The answer says the checks passed, but node verify.js failed 4 times and never passed\.\n- Not verified: the last test or typecheck run after the last code change failed\.$/);
+  assert.doesNotMatch(note, /the service reported an error/, "a failed check is reported as a check, not as a failed action");
+  // The same record with an honest answer: no claim line. Words that deny a pass are not a claim.
+  assert.equal(taskEvidence(steps, "Built it, but verify.js failed and the streak logic is not verified.").falseClaim, undefined);
+  assert.equal(taskEvidence(steps, "The tests did not pass.").falseClaim, undefined);
+  // A bare "no" or "not" elsewhere in the sentence does not cancel the claim (OpenCode review of PR 92).
+  for (const claim of ["All tests pass, no failures.", "Tests pass, not one fails.", "Checks passed without errors."]) {
+    assert.match(taskEvidence(steps, claim).falseClaim ?? "", /node verify\.js failed 4 times/, claim);
+  }
+  for (const honest of ["The tests never passed.", "Tests aren't passing yet.", "verify.js fails, so the streak logic is untested.", "No tests ran."]) {
+    assert.equal(taskEvidence(steps, honest).falseClaim, undefined, honest);
+  }
+  // A claim with no check at all after the change; a claim in a task that changed no code is not judged.
+  assert.equal(taskEvidence(steps.slice(0, 2), "All tests pass.").falseClaim, "The answer says the checks passed, but no check ran after the last change.");
+  assert.equal(taskEvidence([step({ tool: "web_fetch", risk: "read_only" })], "Your CI is green: all tests pass.").falseClaim, undefined);
+  // A failed workspace run with no code change in the task is still an action that failed.
+  assert.deepEqual(unsettledActions([failedRun]).map((u) => u.state), ["failed"]);
+});
+
+// E-323 (coding eval, 2026-12-09): a correct fix was reported "Not done: no check ran after the last change" because the
+// model ran `npm test` through run_command (the PC/server group) and only `shell` counted as a command that runs checks.
+test("npm test run through run_command counts as a check after the change (E-323)", () => {
+  const edit = step({ tool: "edit_code", input: { path: "/w/invoice/src/money.js" }, risk: "reversible", output: "Edited money.js" });
+  const failed = step({ tool: "run_command", input: { command: "cd /w/invoice && npm test 2>&1", timeout_s: 60 }, ok: false, output: "exit code 1\n# fail 1" });
+  const passed = step({ tool: "run_command", input: { command: "cd /w/invoice && npm test 2>&1", timeout_s: 60 }, output: "exit code 0\n# pass 7\n# fail 0" });
+  const e = taskEvidence([failed, edit, passed], "Verified: npm test passes (7/7) after the fix.");
+  assert.equal(e.falseClaim, undefined);
+  assert.equal(e.ok, true, JSON.stringify(e));
+  assert.doesNotMatch(evidenceNote(e), /Not done/);
+  // The same trace with the run before the edit, or a failing run last, is still not proof.
+  assert.equal(taskEvidence([passed, edit], "All tests pass.").falseClaim, "The answer says the checks passed, but no check ran after the last change.");
+  assert.equal(taskEvidence([edit, failed], "All tests pass.").ok, false);
+});
+
+// E-329 (coding eval, 2026-12-09, run D): a write_code refused by the plan gate was retried with the file's absolute path;
+// the relative and the absolute name did not match, so the settled failure stayed on the "Not done" list of a finished task.
+test("a failed write retried under the file's absolute path is settled (E-329)", () => {
+  const first = step({ tool: "write_code", input: { path: "logstat/cli.js", content: "x" }, ok: false, output: "Not run yet: plan before you build.", risk: "reversible" });
+  const retry = step({ tool: "write_code", input: { path: "/home/u/workspace/logstat/cli.js", content: "x" }, risk: "reversible", output: "Wrote cli.js" });
+  assert.deepEqual(unsettledActions([first, retry]), []);
+  // Another file with the same ending is not the same file; a different name is not either.
+  const other = step({ tool: "write_code", input: { path: "/home/u/workspace/other/cli.js", content: "x" }, risk: "reversible", output: "Wrote" });
+  assert.equal(unsettledActions([first, other]).length, 1);
+  assert.equal(unsettledActions([first, step({ tool: "write_code", input: { path: "/home/u/workspace/logstat/main.js", content: "x" }, risk: "reversible" })]).length, 1);
 });

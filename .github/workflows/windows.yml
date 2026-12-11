@@ -1,0 +1,58 @@
+# The product's main platform is Windows, but check.yml runs on Linux, where six tests skip themselves (E-06:
+# the .cmd shim in handy and mcp, the coding app tests, the PowerShell PC tools, the vault-sync account sealer).
+# This runs the same `npm run check` on a Windows runner so those tests run somewhere besides the owner's PC.
+# Offline: no secrets, no paid service, no deploy. Windows minutes count double against GitHub's included Actions
+# minutes, so it runs on pushes to main, by hand, and on pull requests that touch Windows-sensitive code (not on every
+# pull request); with the account's default $0 Actions budget it stops rather than bills.
+name: windows
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/windows.yml"
+      - "package.json"
+      - "package-lock.json"
+      - "src/tools/builtin/pc.ts"
+      - "src/tools/builtin/code.ts"
+      - "src/secrets/**"
+      - "src/mcp/**"
+      - "src/shell/**"
+      - "src/cli/relaunch.ts"
+      - "src/setup/**"
+      - "src/config/env-file.ts"
+      - "src/shared/json-store.ts"
+      - "test/unit/json-store.test.ts"
+      - "test/unit/handy.test.ts"
+      - "test/unit/coding.test.ts"
+      - "test/unit/mcp.test.ts"
+      - "test/unit/vault-sync.test.ts"
+      - "test/unit/data-folder.test.ts"
+      - "test/unit/setup-chores.test.ts"
+      - "test/unit/env-file.test.ts"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      # The test summary (counts, skips, failures) is the Windows baseline E-06 asks for.
+      - run: npm run check

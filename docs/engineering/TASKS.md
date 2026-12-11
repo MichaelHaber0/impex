@@ -9,6 +9,10 @@ Assignment is by `AGENTS.md` roles (owner's directive of 2026-12-03): Claude Cod
 ## Doing and in review
 | Task | Owner | Status | Evidence / next |
 |-|-|-|-|
+| Photon Beta native iMessage | Codex | review | Owner messaging tested offline in PR #85. Public one-tap signup needs a separate unassigned-sender route. |
+| Planning and execution engine overhaul: requirements, enforced plan transitions, completion controller (ADR-0125, E-190..E-193) | Claude | review | branch `claude/project-thread-o8mxap`; `npm run eval:planning` 15/15; draft PR #98 |
+| Executive controller: GPT directs, Claude builds, Codex audits (ADR-0106) | Claude | done (code), deployed | PRs #49 and #51 merged and deployed 2026-12-04 (main 3721275); backlog `docs/exec/queue.json` (seed) and `data/executive/queue.json` (live) |
+| Executive: use the whole ChatGPT window, plan with Fable 5.2 | Claude | done (merged, not deployed) | PR #52 |
 | Fenced egress proxy and Chrome without keys (E-01, E-02) | Claude | done (code) | PR #20 merged; owner deploys the server units |
 | Standing go-aheads for business playbooks (ADR-0105) | Claude | done (code) | PR #21 merged, not deployed; Codex's six findings are ISSUES E-23, E-24, awaiting verification |
 | Lead engineer directive in the repo docs | Claude | review | branch `claude/project-thread-hd3dfq`: AGENTS.md, CLAUDE.md, ISSUES.md as the findings backlog |
@@ -16,6 +20,18 @@ Assignment is by `AGENTS.md` roles (owner's directive of 2026-12-03): Claude Cod
 | Fix E-25 (P0): a payment ran twice after HTTP 503 | Claude | done (code) | PR #36 merged on the owner's word 2026-12-03, not deployed; Codex and OpenCode re-verify |
 | Fix OpenCode's audit findings E-26 to E-34 (PR #29 repros) | Claude | done (code) | PR #37 merged, not deployed; details in `ISSUES.md` |
 | Goals durability, onboarding, security follow-ups | Claude (separate threads) | doing | no PR yet on 2026-12-03 |
+| Live-test the business playbooks on real free models; fix E-37 to E-43 | Claude | review | branch `claude/project-thread-797vgo`; `npm run eval:playbooks:live`; E-44 (wait default) open |
+| Stress-test free-model fallback, quota and retry handling; fix E-60 to E-65 | Claude | review | branch `claude/project-thread-pspxyd`; `test/unit/router-stress.test.ts` |
+| E-43: close the remaining trial-model routing paths on Kilo and OpenRouter (executive task T-013) | Claude | done (PR #50 merged 2026-12-04, not deployed) | branch `claude/exec-t-013`; `test/unit/trial-routing.test.ts` 0 of 8 before, 8 of 8 after; next: the owner's word to push, draft PR, Codex audit |
+| E-43: close the remaining trial-model routing paths on Kilo and OpenRouter (executive task T-013) | Claude | review (draft PR #50; audit findings fixed 2026-12-04, main merged in) | branch `claude/exec-t-013`; `test/unit/trial-routing.test.ts` 0 of 8 before, 8 of 8 after; next: the owner's word to push, draft PR, Codex audit |
+| Token audit: what a task sends to the model (E-74 to E-77) | Claude | review | branch `claude/project-thread-p61qx1`; `test/unit/context-budget.test.ts`; `npm run check` 1747 tests, 0 fail; next: `sent` figures from a deployed week (E-77) |
+| Fix E-81 (full refuses "email X that", "tell her", "add the sender to my contacts" after reading mail) and E-90 (send words read as nouns let an injected send out) | Claude | review | branch `claude/project-thread-oiabhd`, draft PR #73; `test/unit/addressed-sends.test.ts`, `eval:questions` gaps 0; next: Codex audit, merge after #65 |
+| S-06: IMPEX fixes its own setup chores (.env written twice, data/ in OneDrive, old saved credentials E-10) | Claude | review (draft PR #68) | branch `claude/project-thread-f97uqu`; `npm run doctor -- --fix [--apply]` and the status page's Housekeeping buttons; next: Windows run, Codex review, then the owner presses the buttons on the PC and rotates the password |
+| Security audit of main 9789906 (logs, tools, SSRF, API and dashboard auth, executive controller, mute list): E-70 to E-73 | Claude | review | branch `claude/project-thread-idvbt2`; `test/unit/executive-security.test.ts`; E-72 and E-73 open |
+| Fix E-12 (sign-up email allowance, code queue and slot, hash queue), E-05 (real refusal fixtures), E-06 (Windows CI) | Claude | review | branch `claude/project-thread-shpb45`; Q1 and Q8 stay open for OpenCode's own Windows run and captured bodies |
+| E-85/E-89: paid tools (ask_chatgpt) never run unless `IMPEX_PAID_SERVICES` names them, whatever the budget; one paid-service rule | Claude | review | PR #69, branch `claude/project-thread-e133je`; `test/unit/paid-services-e85.test.ts`; next: Codex review, owner merge |
+| Adaptive user memory and communication (owner spec 2026-12-09; E-210 to E-212, ADR-0135) | Claude | review | branch `claude/project-thread-yf38iu`; `npm run eval:adaptive`, `test/unit/adaptive-memory.test.ts`; next: independent review, owner Merge |
+| Fix the live web-UI audit findings E-115 to E-120 (owner's request) | OpenCode | review (draft PR #86) | branch `opencode-qa-live-ui-fixes`; `docs/audit/2026-12-06-webui-live-audit.md` (EXP-1); `npm run check` in the PR; next: Claude/Codex review, owner restarts the app |
 
 ## OpenCode verification backlog (priority order, each from a checked weakness)
 Rules: work on `opencode-qa` or `opencode-qa/<topic>`, report with evidence, add tests, benchmarks and reports only (every
@@ -28,7 +44,7 @@ finding goes to `ISSUES.md` as a row; Claude Code implements the fix). Prompts: 
 | Q3 | **Token and latency budget of a model call.** Measure the serialized tool list and system prompt IMPEX sends for typical requests (chat, email, coding, files) with `FakeProvider`; time `npm test` per file and list the 20 slowest | E-07: only the system prompt length is guarded (`learning.test.ts:36`) while Groq's free tier allows about 8K tokens a minute; the suite takes about 90 s | Numbers per request type, the 20 slowest tests, a proposed budget test; no product change |
 | Q4 | **Flaky hunt on both platforms.** Run the unit tests 5 times on Windows (and WSL if present); list tests that fail sometimes | The Telegram test flaked before (F-6); several tests use ports, timers and temp folders | Each flake with root cause, fixed in test code only, proven by 20 clean runs of that file |
 | Q5 | **Untrusted-text taint edge cases (E-03).** Write failing tests showing which commands in `commandIsThirdParty` wrongly count as local (`npm install`, `npx`, `pip install`, `docker pull`, `node -e`, `python -c`, `git log` in a foreign clone) | `trust.ts:16` is a deny-list; Codex needs failing tests to fix it with proof | Tests that fail on `main` for the stated reason, in a draft PR that Claude Code merges together with its fix (never merged red, never skipped), listed in `ISSUES.md` |
-| Q6 | **Claim audit of `CLAUDE.md` "Status".** Pick the 10 most safety- or money-relevant claims (governor allow/ask, `$0` budget, excluded domains, no replay of sends, emergency stop, directives only from the owner's own message, model gate price 0), find the test for each, and mark proven, partly or unproven | The Status paragraph asserts a great deal; "Not live-verified" lists only some gaps | A table in `docs/audit/`, new tests for the unproven ones |
+| Q6 | **Claim audit of `docs/capabilities.md`.** Pick the 10 most safety- or money-relevant claims (governor allow/ask, `$0` budget, excluded domains, no replay of sends, emergency stop, directives only from the owner's own message, model gate price 0), find the test for each, and mark proven, partly or unproven | The Status paragraph asserts a great deal; "Not live-verified" lists only some gaps | A table in `docs/audit/`, new tests for the unproven ones |
 | Q7 | **Stress and steering.** Using offline fakes: many concurrent sessions and `POST /v1/steer` messages, a long task cancelled mid-tool, background processes at their limits, 1000 queued scheduler jobs, `scripts/load-public.ts` on the public service (fair queue, per-account limits) | The execution engine (ADR-0095) and the multi-tenant `JobQueue` (ADR-0096) were tested one case at a time; limits under load are not recorded | Latency and failure numbers, any lost or duplicated work (a side-effect repeated is P1), in `docs/audit/` |
 | Q8 | **Real quota wording fixtures (E-05).** Collect each free provider's documented rate-limit and quota error bodies (Groq, Gemini, OpenRouter, Cerebras, Mistral, NVIDIA, OVH) and feed them to `parseRateMessage`; mark each fixture "documented" or "captured" | Parsing is tested on hand-written strings only | Fixtures and tests; the ones that parse wrongly listed; captures from real runs are the owner's job, say which are missing |
 | Q9 | **Docs match code.** Check `docs/` and `CLAUDE.md` numbers and commands against reality (test counts, `npm run` scripts, ADR numbers, file paths) | E-08: `ENGINEERING.md` says about 580 tests, the suite has 1544 | A list of stale statements with the true value; trivial fixes made |
@@ -40,17 +56,37 @@ Live benchmarks (real models, real accounts) are the owner's: OpenCode never nee
 | Task | Owner | Status | Notes |
 |-|-|-|-|
 | Verify the PR #21 go-ahead fixes (E-23, E-24) on main | Codex | todo | each finding's input must have a test that failed before |
-| Recovery checks: goals, scheduler, Telegram standby, vault sync after a kill mid-write | Codex | todo | writes failing scenarios and ISSUES rows; prompt "Error recovery" in `docs/agents/codex-prompts.md` |
+| Recovery checks: goals and scheduler | Codex | review | E-112 through E-114 reproduced on `ae3f853`. Draft report and tests on `codex/deep-reliability-review` |
+| Recovery checks: Telegram standby and vault sync after a kill mid-write | Codex | todo | Use the error recovery prompt in `docs/agents/codex-prompts.md` |
 | Verify each merged fix of an ISSUES row (E-01, E-02 first) | Codex | todo | prompt "Verify a fix"; the row moves to `verified` only with its output |
 
 ## Claude Code implementation queue (fixes for verified findings)
 | Task | Owner | Status | Notes |
 |-|-|-|-|
-| E-03 trust deny-list to allow-list | Claude | review | branch `claude/project-thread-6853ig`; Claude wrote the per-class tests itself (Q5 had none yet) |
-| E-09 scrub personal identifiers from files | Claude | todo | files only; history is the owner's call |
+| E-03 trust deny-list to allow-list, E-11 checked opens | Claude | review | PR #44 (merged with main 2026-12-11) |
+| E-09 scrub personal identifiers from files | Claude | done in PR #53 | files scrubbed and guarded by `test/unit/no-personal-contacts.test.ts`; history scrub is the owner's call |
 | E-04 pin `@playwright/mcp`, verify the Node tarball signature | Claude | todo | must keep `src/mcp/local-install.ts` working on the server |
-| E-11 check the opened file, not the path | Claude | review | branch `claude/project-thread-6853ig` |
-| E-12, E-13 audit leftovers | Claude | todo | small, each with a failing test first |
+| E-11, E-12, E-13 audit leftovers | Claude | todo | small, each with a failing test first |
+
+## Simplification plan queue (2026-12-04, `docs/superpowers/plans/2026-12-04-simplify-impex.md`)
+One row per work item; claim it (Owner, Status) in your branch's first commit. Wave 1 items own disjoint files and run in
+parallel once the open PRs have landed; wave 2 waits for wave 1; S-12 runs alone. Scope, files, risk and tests are in the plan.
+
+| Item | Wave | Owner | Status | Notes |
+|-|-|-|-|-|
+| S-01 Live proof pack: 20 everyday jobs and the 8 playbooks on real free models, Saunders dry-run readout | 1 | Claude | done (PR #74 merged and deployed e1852cc; readout PR #75) | Ran 2026-12-04/05: everyday 15/20 (16 after one eval check fix; 15 live-verified), playbooks 5/8; `docs/evals/live-proof-2026-12-05.md`, ISSUES E-95 to E-102. Saunders readout on the server: `docs/evals/saunders-readout-2026-12-05.md` (would email nobody today) |
+| S-02 Private data never goes to a provider that may train on it (`dataUse`, `privateOutput`, `privateRouting`) | 1 | Claude | done (PR #72, merged 2026-12-05) | ADR-0109, E-92 fixed, E-93 open (paths not yet marked) |
+| S-03 Count the questions: `npm run eval:questions`, zero for work in the owner's own words | 1 | Claude | review (draft PR #65) | no `src/` change; 79/79 in `check`, own-words work 0 questions on `auto` and `full`; found E-80, E-81, E-82 (baseline `docs/evals/questions-2026-12-04.md`); next: fix E-80/E-81 and lower the ceilings |
+| Fix E-80: a weak model's question about work he asked for goes back to the model (ADR-0110) | Claude | done (PR #71 merged 2026-12-05; Codex audit open) | `src/brain/hesitation.ts`; `eval:questions` habits 6 to 0 (`HABITS_MAX` 0); next: Codex audit, live rate from S-01 |
+| S-04 Retire the two old outreach engines (`src/business/`), keep the Business OS | 1 | Claude | done (PR #64 merged 2026-12-05, not deployed) | ADR-0108; branch `claude/project-thread-n5xq2v`; `npm run check` green; closes E-72, supersedes E-30, opens E-79 (old opt-outs, before Saunders goes live); owner confirms no `IMPEX_SALES*` is on on the server |
+| S-05 One table of settings (`src/config/registry.ts`), generated `.env.example` and `docs/settings.md`, drift test | 1 | Claude | done | PR #67 merged 2026-12-05; 218 rows; `npm run check` 1807 tests, 0 fail; found E-85, E-86 |
+| S-06 Doctor and Setup status fix duplicate `.env` lines, a synced `data/` folder, old saved credentials (E-10) | 1 | Claude | todo | |
+| S-07 Docs and repository diet: short `CLAUDE.md` Status, archive dated reports, delete dead files and Hermes | 1 | Claude | done (merged, PR #63) | `CLAUDE.md` 29.5 KB to 11.7 KB, `docs/capabilities.md`, `docs/archive/`, `test/unit/docs-budget.test.ts` |
+| S-08 Smaller always-sent tool list from real usage counts (17,163 to 13,000 characters) | 1 | Claude | todo | after PR #60 and #44 |
+| S-09 One JSON state store with backup and recovery (`src/shared/json-store.ts`), first batch of stores | 1 | Claude | done | PR #66 merged on the owner's "Merge and deploy everything" (2026-12-05), not deployed: memory, contacts, lessons, lists, skills, proposals, conversation names, schedule, inbox, mutes, rules, go-aheads moved; `test/unit/state-recovery.test.ts` 15 of 16 fail on main, 16 pass; formats unchanged (`state-formats.test.ts` passes on both); E-83, E-84. S-09b (the rest) in wave 2 |
+| S-10 One function decides every tool call (`src/brain/decide.ts`), layer and reason in the step record | 2 | Claude | todo | characterisation table first; Codex audit |
+| S-11 Workflows fold into the scheduler | 2 | Claude | todo | |
+| S-12 Split `createApp` and the HTTP server into builders and a route table | 3 | Claude | todo | alone, when no other code PR is open |
 
 ## Owner decisions waiting
 Saunders go-live, template approval and consent; provider terms review for public AI (E-15); bigger Oracle server; merge and

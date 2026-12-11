@@ -63,7 +63,9 @@ test("rate messages: which allowance ran out, how big it is, when to come back",
   );
   assert.deepEqual(parseRateMessage("Rate limit reached ... on requests per day (RPD): Limit 1000, Used 1000, Requested 1. Please try again in 1m26.4s."), { meter: "rpd", limit: 1000, retryAfterMs: 86_400 });
   const gemini = parseRateMessage('Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 50. Please retry in 34.5s. {"quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier", "retryDelay": "34s"}');
-  assert.deepEqual(gemini, { meter: "rpd", limit: 50, retryAfterMs: 34_500 });
+  // A per-day quota id: Google's short retry hint does not apply to it (E-05, see rate-limit-fixtures.test.ts).
+  assert.deepEqual(gemini, { meter: "rpd", limit: 50 });
+  assert.equal(parseRateMessage('Please retry in 34.5s. {"quotaId": "GenerateRequestsPerMinutePerProjectPerModel-FreeTier"}').retryAfterMs, 34_500);
   assert.equal(parseRateMessage("quotaId: GenerateContentInputTokensPerModelPerMinute-FreeTier").meter, "tpm");
   assert.equal(parseRateMessage("Rate limit exceeded: free-models-per-day. Add 10 credits to unlock 1000 free model requests per day").meter, "rpd");
   assert.equal(parseRateMessage("Free limit reached: 1 reply every 45 seconds per IP. Retry after 44s, or get unlimited replies").retryAfterMs, 44_000);
@@ -237,12 +239,13 @@ test("free providers: the best few models are taken from a list IMPEX has never 
   const openrouter = freeProvider("openrouter")!;
   // The free models OpenRouter listed on 2026-11-15.
   const ids = ["inclusionai/ling-3.2-flash:free", "liquid/lfm-3-1.7b:free", "nvidia/nemotron-3.5-super-vl:free", "cohere/north-mini-code:free", "nvidia/nemotron-3-ultra-550b-a55b:free", "google/gemma-4-26b-a4b-it:free", "google/gemma-4-31b-it:free", "openai/gpt-9:paid", "x/embed-large:free"];
-  const picked = pickModels(openrouter, ids, 5);
-  assert.equal(picked.length, 5);
-  assert.equal(picked[0], "nvidia/nemotron-3-ultra-550b-a55b:free"); // the biggest first
+  const picked = pickModels(openrouter, ids, 4);
+  assert.equal(picked.length, 4);
+  assert.ok(!picked.some((id) => id.startsWith("nvidia/")), "NVIDIA's free endpoints are trial-only (E-43)");
+  assert.equal(picked[0], "google/gemma-4-31b-it:free"); // the preferred family, the biggest first
   assert.ok(!picked.includes("openai/gpt-9:paid") && !picked.includes("x/embed-large:free") && !picked.includes("liquid/lfm-3-1.7b:free"));
   assert.ok(strength("qwen3.5-397b") > strength("gemma-4-31b") && strength("gemma-4-31b") > strength("lfm-3-1.7b"));
-  assert.deepEqual(pickModels(freeProvider("gemini")!, ["models/gemini-3.1-flash", "models/gemini-3.1-flash-lite", "models/gemini-2.5-flash", "models/gemma-3-27b-it"]), ["gemini-3.1-flash", "gemini-3.1-flash-lite", "gemini-2.5-flash"]);
+  assert.deepEqual(pickModels(freeProvider("gemini")!, ["models/gemini-3.1-flash", "models/gemini-3.1-flash-lite", "models/gemini-2.5-flash", "models/gemma-3-27b-it"]), ["gemini-3.1-flash", "gemini-3.1-flash-lite"]); // 2.5 Flash answers 404 now (E-257)
   // Groq's list as it was on 2026-11-15: speech, safety and tiny models stay out.
   const groq = groqChatModels([
     { id: "allam-2-7b", context_window: 4096 }, { id: "canopylabs/orpheus-v1-english", context_window: 4000 }, { id: "meta-llama/llama-prompt-guard-2-86m", context_window: 512 },
@@ -259,15 +262,16 @@ test("free providers: the best few models are taken from a list IMPEX has never 
 test("keyless endpoints are on by default, tried last, and one switch turns them off", () => {
   const c = loadConfig({ GROQ_API_KEY: "gsk_x" });
   assert.equal(c.keyless, true);
-  assert.deepEqual(c.freeProviders.map((p) => p.id), ["ovh", "llm7", "pollinations", "kilo"]);
+  assert.deepEqual(c.freeProviders.map((p) => p.id), ["ovh", "llm7", "pollinations", "kilo", "zen"]);
   assert.deepEqual(c.modelOrder.slice(-3), ["ovh", "llm7", "pollinations"]);
-  assert.equal(c.maxWaitMs, 0);
+  assert.equal(c.maxWaitMs, 180_000, "E-44: when every model rests, a call waits up to 3 minutes by default instead of failing the task");
+  assert.equal(loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_MAX_WAIT_MIN: "0" }).maxWaitMs, 0, "0 still means never wait");
   const off = loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_KEYLESS: "off", IMPEX_MAX_WAIT_MIN: "2" });
   assert.deepEqual(off.freeProviders, []);
   assert.equal(off.maxWaitMs, 120_000);
   // First run (ADR-0103): they are enough to start with; only with them off is a key truly required.
   const bare = loadConfig({});
-  assert.deepEqual(bare.freeProviders.map((p) => p.id), ["ovh", "llm7", "pollinations", "kilo"]);
+  assert.deepEqual(bare.freeProviders.map((p) => p.id), ["ovh", "llm7", "pollinations", "kilo", "zen"]);
   assert.match(bare.warnings.join("\n"), /No free model key yet/);
   assert.throws(() => loadConfig({ IMPEX_KEYLESS: "off" }), /No model provider key set/);
   assert.ok(FREE_PROVIDERS.filter((p) => p.keyless).every((p) => p.baseUrl.startsWith("https://")));
@@ -324,7 +328,7 @@ test("the model tools tell IMPEX what is in its rotation and where more free mod
   const { app } = testApp({ groq: [] });
   const text = renderModels(app.models(), app.modelProviders());
   assert.match(text, /Models in the rotation.*\(4 of 4 ready\)/);
-  assert.match(text, /1\. Gemini gemini-2\.5-flash: ready/);
+  assert.match(text, /1\. Gemini gemini-flash-latest: ready/);
   assert.match(text, /2\. Groq openai\/gpt-oss-120b: ready/);
   assert.match(text, /Not switched on[\s\S]*Cerebras:/);
   assert.deepEqual(groupsFor("which models are you using and what is your rate limit", app.tools.groups()), ["models"]);

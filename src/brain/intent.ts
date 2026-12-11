@@ -5,12 +5,11 @@ import type { ToolGroup } from "../tools/registry.ts";
 
 const HINTS: Record<string, RegExp> = {
   business: /\b(business(es)?|saunders|leads?|prospects?|campaigns?|brevo|revenue|wholesale|emergency stop|stop everything)\b/i,
-  rules: /\b(rules?|directives?|standing (rules?|instructions?|orders?)|until i say( so)?|until (i tell you|further notice)|from now on|going forward|lift (the |that |rule)|what did i tell you not)\b/i,
+  rules: /\b(rules?|directives?|mute[ds]?|unmute|(?:stop|quit|no more) (?:\w+ ){0,2}(?:remind\w*|notif\w*|alert\w*|telling me|bugging me)|standing (rules?|instructions?|orders?)|until i say( so)?|until (i tell you|further notice)|from now on|going forward|lift (the |that |rule)|what did i tell you not)\b/i,
   pc: /\b(spotify|music|song|playlist|play|pause|skip|next track|previous track|volume|opera( gx)?|files?|folders?|directory|desktop|downloads?|documents|open|launch|start|run|install|uninstall|apps?|programs?|windows?|click|type|press|screenshot|screen|pc|computer|laptop|powershell|command|terminal|clipboard|process(es)?|shut ?down|restart|volume|wi-?fi|bluetooth|settings|delete|rename|move|copy|notepad|chrome|edge|excel|word|spotify|say|speak|aloud|read (it |this )?out)\b/i,
   browser: /\b(browser|browse|websites?|web ?sites?|web ?pages?|sign ?up|log ?in|login|register|fill (in|out)|forms?|book|order|buy|purchase|checkout|cart|youtube|google|amazon|ebay|linkedin|twitter|facebook|instagram|reddit|online)\b/i,
   toolmaker: /\b((create|write|make|build)\s+(yourself\s+)?(a\s+|your own\s+)?(new\s+)?(tool|script)|custom tool|your own tools?|run_tool|create_tool)\b/i,
   goals: /\b(goals?|missions?|projects?|in the background|background|keep working|keep going|overnight|until (it'?s |it is )?(done|finished)|on your own|autonomous(ly)?|long[- ]running|while i('m| am) (away|asleep|out|gone)|while (my |the )?(pc|computer|laptop) is (off|asleep|closed))\b/i,
-  sales: /\b(saunders|outreach|sales (emails?|pipeline|report|numbers)|leads?|prospect\w*|wholesale|cold emails?|stores? (you|impex) (found|emailed))\b/i,
   contacts: /\b(contacts?|customers?|clients?|suppliers?|vendors?|buyers?|leads?|partners?|who is|who's|who was|relationship|crm|address book|phone number|email address|follow[- ]?up with|last (talked|spoke|emailed|heard)|introduce|reach out|write to|email (him|her|them)|my (brother|sister|mom|dad|mother|father|wife|husband|friend|boss|cousin|uncle|aunt))\b/i,
   data: /\b(csv|tsv|xlsx|excel|spreadsheets?|sheets?|datasets?|data ?set|tables?|rows?|columns?|dedupe|de-?duplicate|duplicates?|averages?|totals?|sum (of|up)|group(ed)? by|pivot|clean (up )?(the |this |my )?(data|list|file)|merge (the |two )?(lists|files|sheets)|charts?|graphs?|plot|docx|word (doc|document|file)|pdfs?|documents?|reports?|proposals?|letters?|price ?lists?|quotes?|invoices?|one-?pagers?|brochures?|owes?|owed|owing|overdue|unpaid|receivables?|expenses?|transactions?|bank statements?|kpis?|content calendar|posting plan)\b/i,
   pet: /\b(electron|desktop pet|(my|the|your|impex'?s?) pet|pet)\b/i,
@@ -21,6 +20,7 @@ const HINTS: Record<string, RegExp> = {
   connections: /\b(connect(ion|or|ed)?s?|integrat\w*|hook (it |this )?up|plug ?ins?|mcp|link (my|your|it)|sign in to|notion|slack|linear|canva|stripe|higgsfield|github|jira|asana|trello|discord|dropbox|figma|spotify|hubspot|salesforce|shopify|airtable|zapier|(g|e-?)?mail accounts?|(another|second|other|new) (g|e-?)mail( account)?|add (my |the )?[\w-]+ (g|e-?)mail)\b/i,
   world: /\b(chatgpt|chat gpt|openai|ask claude|second opinion|draw|image of|picture of|generate an? (image|picture|logo)|make an? (image|picture|logo)|wikipedia|wiki|news|headlines?|exchange rate|currenc(y|ies)|convert \d|usd|eur|ils|shekels?|dollars?|euros?|rss|feed|who (is|was)|encyclop\w*)\b/i,
   lookup: /\b(directions?|how (far|long) (is it |does it take )?(to|from)|distance|drive (to|from)|driving|route to|map of|where is|address of|coordinates|translat\w*|in (spanish|hebrew|french|german|arabic|russian|italian|chinese|japanese|portuguese)|define|definition|meaning of|what does .{1,30} mean|dictionary|synonyms?|holidays?|day off|research|papers?|studies|study on|scientific|academic|books?|authors?|qr ?codes?|domains?|whois|registrar|stocks?|shares?|ticker|share price|stock price|crypto\w*|bitcoin|ethereum|coins?|market price|npm|pypi|pip package|package|wayback|archived?|old version of|air quality|aqi|pollution|pollen|smog|sunrise|sunset)\b/i,
+  dashboard: /\b(settings?|autonomy|private routing|set ?up status|status page|chores?|fix (the )?(setup|env)|logs?|event log|workflows?|proposals?|proposed (skills?|lessons?)|vault|reconnect|morning briefing|evening recap|news watch|weekly improve|model health|correct (a |that |the )?(memory|note)|that.s (wrong|not right) in (your )?memory|approvals?|pending (approvals?|questions?))\b/i,
   models: /\b(models?|providers?|rate[- ]?limits?|quota|free (tier|api|llm)s?|groq|gemini|openrouter|cerebras|mistral|ollama|llms?|out of (credits?|usage|tokens)|token (usage|limit)s?|usage limits?|api[- ]?keys?|free (models?|brains?))\b/i,
   code: /\b(downloads?|open[- ]source|libraries|library|packages?|clone|github|repos?|cod(e|ing)|program(s|ming)?|scripts?|functions?|bugs?|debug\w*|compil\w*|refactor\w*|repo(sitory|s)?|git(hub)?|commits?|pull requests?|typescript|javascript|python|java|c\+\+|c#|rust|golang|html|css|react|next\.?js|node(\.?js)?|npm|pip|sql|apis?|endpoints?|unit tests?|test suite|lint\w*|stack ?trace|exceptions?|implement\w*|web ?(site|page|app)s?|front[- ]?end|back[- ]?end|database|algorithms?|regex\w*|json|yaml|docker|deploy\w*|software|developer|source|dev ?server|localhost|background process(es)?)\b/i,
   self: /\b(tell claude|report (it|this|that|the (bug|problem|error)) to claude|(have|get|ask) claude to|claude (should )?(fix|look at)|your(self| own)? ?(code|source|program|software)|(edit|change|improve|update|upgrade|modify|fix|rewrite|extend|patch|restart|rebuild) (yourself|impex)|(edit|change|improve|update|upgrade|modify|fix|rewrite|extend) your (own )?(code|source|ui|interface|website|window|tools?|prompt|design|look)|self[- ]?(edit|update|modif\w+|upgrade|improve\w*)|impex('s)? (code|source|ui|repo|window|website)|to (yourself|impex)\b|undo (your|the) (last )?(change|update|edit)s?)\b/i,
@@ -45,6 +45,20 @@ export function registerNeeds(group: string, needs: string[]): void {
   NEEDS[group] = needs.filter((n) => n !== group);
 }
 
+/** Words that say a request is about code itself: a test run, a source file, a bug, a refactor. */
+const CODING_TASK = /\b(npm (?:run )?test|node --test|pytest|unit tests?|test suite|failing tests?|tests? (?:pass|fail)\w*|(?:write|add|run) (?:the |some |your )?tests?|source code|the code\b|refactor\w*|debug\w*|stack ?trace|bugs?\b|\w+\.(?:js|ts|tsx|jsx|py|rs|go|java|rb|php|cs|cpp|sh)\b)/i;
+/** For a coding request, the words a group needs to be wanted at all (the group's general words are too common in code). */
+const OWN_WORDS: Record<string, RegExp> = {
+  data: /\b(csv|tsv|xlsx|excel|spreadsheets?|datasets?|data ?set|pivot|charts?|graphs?|plot|docx|word (doc|document|file)|pdfs?|bank statements?|dedupe|de-?duplicate)\b/i,
+  lookup: /\b(directions?|translat\w*|dictionary|synonyms?|holidays?|qr ?codes?|whois|stocks?|bitcoin|ethereum|crypto\w*|air quality|wayback|research|papers?|books?)\b/i,
+  goals: /\b(goals?|missions?|in the background|overnight|keep working|on your own|autonomous(ly)?|long[- ]running|while i('m| am) (away|asleep|out|gone))\b/i,
+  machines: /\b(cloud|computer use|which (machine|computer)|how much (ram|memory)|cpus?)\b/i,
+  browser: /\b(browser|browse|websites?|web ?sites?|web ?pages?|sign ?up|log ?in|login|checkout|youtube|amazon|ebay|linkedin|twitter|facebook|instagram|reddit)\b/i,
+  // The managed project workspaces (a sandbox with its own files) are for building deliverables; "your workspace" or "the project"
+  // in a request about a folder of code made models write into a sandbox the user's project is not in (E-322).
+  workspace: /\b(sandbox(ed)?|(build|make|create|generate|prepare) (me |us )?(an? |the )?(spreadsheet|excel|word (doc|document|file)|powerpoint|presentation|slide ?deck|slides|pdf|zip|website|web ?site|web ?app|landing page|game)|pptx|xlsx|docx|continue (building|working on)|(publish|deploy|host) (it|this|that|the|my) (site|website|page)|cloudflare|pages\.dev|w-[a-z0-9]{12})\b/i,
+};
+
 /** The groups whose tools this request will clearly need. Unknown groups (any MCP server) match by their own name. */
 export function groupsFor(text: string, groups: ToolGroup[]): string[] {
   const t = text.slice(0, 2000);
@@ -52,6 +66,16 @@ export function groupsFor(text: string, groups: ToolGroup[]): string[] {
   const wanted = groups
     .filter((g) => (HINTS[g.name] ? HINTS[g.name]!.test(t) : new RegExp(`\\b${escape(g.name)}\\b`, "i").test(t)))
     .map((g) => g.name);
+  // A request that is plainly about code mentions invoices, totals, packages and folders as the thing it builds, and
+  // everyday words must not load the data, lookup, goals, machines and browser tools on top of the coding ones: on the
+  // coding evaluation (2026-12-09) that was half of every model call (about 33K of 70K characters) and the free models'
+  // allowances ran out within one task (E-324). Such a group still loads when its own, specific words are there.
+  if (wanted.includes("code") && CODING_TASK.test(t)) {
+    for (let i = wanted.length - 1; i >= 0; i--) {
+      const own = OWN_WORDS[wanted[i]!];
+      if (own && !own.test(t)) wanted.splice(i, 1);
+    }
+  }
   for (const g of [...wanted]) for (const also of NEEDS[g] ?? []) if (names.has(also) && !wanted.includes(also)) wanted.push(also);
   return wanted;
 }

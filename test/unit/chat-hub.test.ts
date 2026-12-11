@@ -114,3 +114,85 @@ test("a received message is on disk until it is answered; one cut off by IMPEX s
   const left = (JSON.parse(fs.readFileSync(file2, "utf8")) as { queue: Array<{ text: string; state: string }> }).queue;
   assert.deepEqual(left.map((q) => [q.text, q.state]), [["a long job", "running"]]);
 });
+
+test("sendText takes a whole reply unsplit (iMessage renders it itself); busy is true while an approval is open", async () => {
+  const { app, dataDir } = testApp({});
+  const whole: string[] = [];
+  const parts: string[] = [];
+  const hub = createChatHub<number>(app, {
+    name: "test", signal: new AbortController().signal, mapFile: path.join(dataDir, "chat.json"), maxLength: 10,
+    sendOne: async (_chat, text) => void parts.push(text),
+    sendText: async (_chat, text) => void whole.push(text),
+  });
+  await hub.send(1, "a reply much longer than ten characters");
+  assert.deepEqual(whole, ["a reply much longer than ten characters"]);
+  assert.deepEqual(parts, []);
+  assert.equal(hub.busy(1), false);
+  const answer = hub.askApproval(1, req("tool"));
+  await tick();
+  assert.equal(hub.busy(1), true);
+  hub.onMessage(1, "yes");
+  assert.equal(await answer, true);
+  assert.equal(hub.busy(1), false);
+});
+
+// Plain-word controls while a task runs (the owner's wishlist, 2026-12-09): status, pause and continue, change the plan.
+function slowSetup(steps: Parameters<typeof testApp>[0]["groq"]) {
+  const { app, dataDir } = testApp({ groq: steps }, { IMPEX_MODEL_ORDER: "groq" });
+  const sent: string[] = [];
+  const hub = createChatHub<number>(app, {
+    name: "test", signal: new AbortController().signal, mapFile: path.join(dataDir, "chat.json"),
+    sendOne: async (_chat, text) => void sent.push(text),
+  });
+  return { hub, sent, app };
+}
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+test("asking what IMPEX is doing answers at once, with no model call, and names the running request", async (t) => {
+  const { hub, sent, app } = slowSetup([{ delayMs: 600_000, then: { reply: "late" } }]);
+  t.after(() => app.close());
+  hub.onMessage(1, "Build me a landing page for the bakery with a menu and a map");
+  await pause(40);
+  hub.onMessage(1, "how's it going?");
+  await pause(20);
+  assert.match(sent.at(-1)!, /Working on:\n- "Build me a landing page for the bakery/);
+  assert.match(sent.at(-1)!, /pause it|pause to hold/i);
+  hub.onMessage(1, "/stop");
+  await hub.idle();
+});
+
+test("pause stops the task and keeps the request; continue starts it again, and continue means nothing special otherwise", async (t) => {
+  const { hub, sent, app } = slowSetup([{ delayMs: 600_000, then: { reply: "late" } }, { reply: "Page finished." }]);
+  t.after(() => app.close());
+  hub.onMessage(1, "Build the bakery page");
+  await pause(40);
+  hub.onMessage(1, "pause");
+  await pause(40);
+  assert.ok(sent.some((s) => /^Paused: "Build the bakery page"\. Say continue/.test(s)), sent.join("|"));
+  hub.onMessage(1, "continue");
+  await hub.idle();
+  await pause(20);
+  assert.ok(sent.some((s) => /Page finished\./.test(s)), sent.join("|"));
+});
+
+test("the words are ordinary messages when nothing is running", async (t) => {
+  const { hub, sent, app } = slowSetup([{ reply: "It is Wednesday." }]);
+  t.after(() => app.close());
+  hub.onMessage(1, "wait");
+  await hub.idle();
+  await pause(20);
+  assert.ok(!sent.some((s) => /Paused|Nothing is running|Working on/.test(s)), sent.join("|"));
+});
+
+test("'change the plan' stops the running task; with words after it, those words run instead", async (t) => {
+  const { hub, sent, app } = slowSetup([{ delayMs: 600_000, then: { reply: "late" } }, { reply: "Made it blue." }]);
+  t.after(() => app.close());
+  hub.onMessage(1, "Make the logo red");
+  await pause(40);
+  hub.onMessage(1, "change the plan: make the logo blue instead");
+  await hub.idle();
+  await pause(20);
+  assert.ok(sent.some((s) => /Made it blue\./.test(s)), sent.join("|"));
+  assert.ok(!sent.some((s) => /late/.test(s)));
+  hub.onMessage(1, "change the plan"); // nothing running now: an ordinary message, not a control
+});

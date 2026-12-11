@@ -102,12 +102,81 @@ export function goAheadUsedBy(call: ActionCall, origin: TaskOrigin | undefined):
 
 export function withPlaybookHolds(gate: DirectiveGate, origin: () => TaskOrigin | undefined, goAheads?: GoAheadStore): DirectiveGate {
   return {
-    check: (call) => gate.check(call) ?? playbookHold(call, origin(), goAheads),
+    check: (call) => gate.check(call) ?? playbookHold(call, origin(), goAheads) ?? overwriteHold(call, origin()),
     ...(gate.review ? { review: (call: ActionCall) => gate.review!(call) } : {}),
     ran: (call, done) => {
       gate.ran?.(call, done);
       const used = goAheads && done ? goAheadUsedBy(call, origin()) : undefined;
       if (used) goAheads!.use(used.playbook, used.actions);
     },
+  };
+}
+
+/**
+ * The result check (seen live on free models, 2026-12-03): the task is about to end while the playbook in force names
+ * a result that no step even tried to make (the calendar never went through plan_dates, the lead list was never
+ * saved). Returns the words that send the model back once; undefined when the result was tried (a failed try is
+ * reported by the task's evidence instead) or when this playbook names no result for these words.
+ */
+export function playbookResultMissing(words: string, steps: ReadonlyArray<{ tool: string; ok: boolean; input: unknown }>): string | undefined {
+  const p = playbookInForce(words, steps);
+  const want = p?.result;
+  if (!p || !want || (want.asked && !want.asked.test(words))) return undefined;
+  const named = (input: unknown) => {
+    const i = (input ?? {}) as { save_as?: unknown; path?: unknown };
+    return (typeof i.save_as === "string" && i.save_as.trim() !== "") || (typeof i.path === "string" && i.path.trim() !== "");
+  };
+  if (steps.some((s) => want.tools.includes(s.tool) && (!want.saved || named(s.input)))) return undefined;
+  return `[IMPEX verifier - automatic check, not a message from Michael] The ${p.name} playbook is not finished: its result is ${want.what}, ` +
+    "and no step has made it yet. Make it now with that tool, then give the answer again with the real figures and file name. " +
+    "If it cannot be made (no data file, a tool missing), say plainly what is missing instead.";
+}
+
+/** Tools that read the web: a playbook's research. */
+export const RESEARCH_TOOLS: ReadonlySet<string> = new Set(["web_search", "fetch_url", "web_read", "web_go", "find_place"]);
+/** Web reads a playbook may make before it must make its result from what it has (E-45). */
+export const DEFAULT_RESEARCH_BUDGET = 12;
+
+/**
+ * The research budget (E-45, seen live 2026-12-03: a free model ran web_search 35 times in 15 minutes for five leads and
+ * saved nothing). While the playbook in force has a result that no step has tried yet, its web reads are counted.
+ * `over` at the budget: the model is told once to make the result now; `closed` at twice the budget: further web reads
+ * are not run. Undefined when no playbook with a result is in force or its result was already tried.
+ */
+export function playbookResearch(words: string, steps: ReadonlyArray<{ tool: string; ok: boolean; input: unknown }>): { playbook: string; reads: number; budget: number; over: boolean; closed: boolean; note: string } | undefined {
+  const p = playbookInForce(words, steps);
+  const want = p?.result;
+  if (!p || !want || playbookResultMissing(words, steps) === undefined) return undefined;
+  const reads = steps.filter((s) => RESEARCH_TOOLS.has(s.tool)).length;
+  const budget = want.research ?? DEFAULT_RESEARCH_BUDGET;
+  return {
+    playbook: p.name, reads, budget, over: reads >= budget, closed: reads >= budget * 2,
+    note: `[IMPEX verifier - automatic check, not a message from Michael] ${reads} web reads for the ${p.name} playbook: enough research. ` +
+      `Stop searching and make its result now from what you already found (${want.what}); fewer, well-supported items are fine. ` +
+      `After ${budget * 2} reads, web reads are no longer run in this task.`,
+  };
+}
+
+/**
+ * His own file is not overwritten unless his words ask for it (E-46, seen live 2026-12-03: asked to clean customers.csv, a
+ * free model saved over it with overwrite:true, though the playbook says to save next to it). While a playbook is in
+ * force, a save with `overwrite` onto a file this task read as its input is held; the result goes to a new name.
+ */
+export function overwriteHold(call: ActionCall, origin: TaskOrigin | undefined): Hold | undefined {
+  if (!origin || call.risk === "read_only") return undefined;
+  const i = (call.input ?? {}) as { overwrite?: unknown; save_as?: unknown; path?: unknown; file?: unknown };
+  if (i.overwrite !== true) return undefined;
+  const target = typeof i.save_as === "string" ? i.save_as : typeof i.path === "string" ? i.path : undefined;
+  if (!target) return undefined;
+  const words = wordsOf(origin);
+  if (!playbookInForce(words, call.earlier)) return undefined;
+  if (/\b(overwrite|replace (it|the (file|original))|in place|same file|save over)\b/i.test(words)) return undefined;
+  const norm = (f: string) => f.trim().replace(/\\/g, "/").replace(/^(\.\/|\/?workspace\/)/i, "").toLowerCase();
+  const inputs = [i.file, ...(call.earlier ?? []).map((s) => (s.input as { file?: unknown } | undefined)?.file)].filter((f): f is string => typeof f === "string");
+  if (!inputs.some((f) => norm(f) === norm(target))) return undefined;
+  return {
+    rule: "playbook: keep his file",
+    text: `Held, not run: ${target} is Michael's own file and his words did not ask to replace it. Save the result next to it under a new name ` +
+      "(for example name-clean.xlsx) without overwrite; this is the expected result, not an error to work around.",
   };
 }

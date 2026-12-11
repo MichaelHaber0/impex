@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { brokerBilling, brokerVerificationEmail, relayBrokerWebhook } from "../billing/broker-client.ts";
 import { BillingFirewall } from "../billing/firewall.ts";
-import { brokerModels } from "../billing/model-broker-client.ts";
+import { brokerModels, brokerSpeech } from "../billing/model-broker-client.ts";
 import { Accounts } from "./accounts.ts";
 import { PublicAssistant } from "./assistant.ts";
 import { billingAdmin } from "./billing-admin.ts";
@@ -9,10 +9,16 @@ import { e164, metaWhatsApp } from "./providers.ts";
 import { backup } from "./backup.ts";
 import { BACKUP_MAX } from "./platform-api.ts";
 import { createPlatform, loadPolicies } from "./platform.ts";
+import { inboundMail } from "./mail/inbound.ts";
+import { brokerMailSender } from "./mail/outbound.ts";
+import { brokerPhoton, photonInbound } from "./mail/photon.ts";
+import { egressWarnings } from "./egress-check.ts";
+import { feedbackFromEnv } from "./feedback.ts";
 import { publicServer } from "./server.ts";
 
 process.umask(0o077);
 const env = process.env;
+for (const warning of egressWarnings(env)) console.error(`WARNING: ${warning}`);
 const key = env.IMPEX_PUBLIC_ACCOUNT_KEY ?? "";
 if (!/^[a-f\d]{64}$/i.test(key)) throw new Error("Set IMPEX_PUBLIC_ACCOUNT_KEY to 64 hex digits and keep the key with encrypted backups.");
 const origin = new URL(env.IMPEX_PUBLIC_ORIGIN ?? "");
@@ -52,15 +58,44 @@ const verification = useBroker ? brokerVerificationEmail() : undefined;
 // end users AND IMPEX_PUBLIC_MODEL_BROKER=1 connects the model broker (ADR-0100), which checks every call again.
 const reviewed = loadPolicies(env.IMPEX_PUBLIC_PROVIDERS || undefined);
 const backupDir = env.IMPEX_PUBLIC_BACKUP_DIR ? resolve(env.IMPEX_PUBLIC_BACKUP_DIR) : undefined;
+// Native email (ADR-0171): off until IMPEX_MAIL=on. Inbound needs the Worker's bearer secret; sending needs the broker's Resend setup.
+const mailOn = env.IMPEX_MAIL === "on";
+const mailSecrets = [env.IMPEX_MAIL_INBOUND_SECRET, env.IMPEX_MAIL_INBOUND_SECRET_NEXT].filter((x): x is string => Boolean(x));
+if (mailSecrets.some((x) => x.length < 32)) throw new Error("IMPEX_MAIL_INBOUND_SECRET must be at least 32 characters.");
+// Photon Beta mail (ADR-0178): the signed webhook route needs the project id and at least one webhook signing secret.
+const photonProject = env.IMPEX_MAIL_PHOTON_PROJECT_ID?.trim();
+const photonSecrets = [env.IMPEX_MAIL_PHOTON_WEBHOOK_SECRET, env.IMPEX_MAIL_PHOTON_WEBHOOK_SECRET_NEXT].filter((x): x is string => Boolean(x));
+if (photonProject && !/^pho_prj_[\w-]+$/.test(photonProject)) throw new Error("Invalid IMPEX_MAIL_PHOTON_PROJECT_ID.");
+if (photonSecrets.some((x) => !/^whsec_[A-Za-z0-9+/]+={0,2}$/.test(x))) throw new Error("Invalid Photon webhook secret.");
+const photonBroker = photonProject && photonSecrets.length && mailOn ? brokerPhoton() : undefined;
+// Sending opened for chosen accounts only (comma-separated account ids); unset means every account, as before.
+const sendAccounts = env.IMPEX_MAIL_SEND_ACCOUNTS?.trim() ? new Set(env.IMPEX_MAIL_SEND_ACCOUNTS.split(",").map((x) => x.trim()).filter(Boolean)) : undefined;
 const platform = createPlatform({
   accounts, policies: reviewed.policies, candidates: reviewed.candidates,
-  ...(env.IMPEX_PUBLIC_MODEL_BROKER === "1" ? { providers: brokerModels() } : {}),
+  // Voice notes go to the broker too (ADR-0170); it refuses unless its provider file allows Groq for end users.
+  ...(env.IMPEX_PUBLIC_MODEL_BROKER === "1" ? { providers: brokerModels(), speech: brokerSpeech() } : {}),
   dataDir: resolve(accountPath, ".."), log: console.error,
   memoryLimit: integer("IMPEX_PUBLIC_MEMORY_MAX_MB", 180, 65_536) * 1024 * 1024,
-  ...(verification ? { sendCode: (email: string, code: string) => verification.send(email, code) } : {}),
+  ...(verification ? { sendCode: (email: string, code: string, purpose: "signup" | "reset") => verification.send(email, code, purpose), signupOpen: () => verification.available("signup") } : {}),
   ...(env.IMPEX_PUBLIC_ADMIN_TOKEN && env.IMPEX_PUBLIC_ADMIN_TOKEN.length >= 32 ? { adminToken: env.IMPEX_PUBLIC_ADMIN_TOKEN } : {}),
   ...(backupDir ? { backupDir } : {}),
+  ...(mailOn ? { mail: {
+    ...(env.IMPEX_MAIL_DOMAIN ? { domain: env.IMPEX_MAIL_DOMAIN } : {}),
+    ...(env.IMPEX_MAIL_SEND === "broker" ? { sender: brokerMailSender() } : {}),
+    ...(sendAccounts ? { sendAccounts: (account: string) => sendAccounts.has(account) } : {}),
+    ...(photonBroker ? { photon: photonBroker } : {}),
+    caps: { perAccountDay: integer("IMPEX_MAIL_SEND_PER_USER_DAY", 10, 1000), globalDay: integer("IMPEX_MAIL_SEND_DAY", 80, 100_000), globalMonth: integer("IMPEX_MAIL_SEND_MONTH", 2400, 1_000_000) },
+    limits: { accountBytes: integer("IMPEX_MAIL_ACCOUNT_MB", 50, 4096) * 1024 * 1024 },
+  } } : {}),
+  // Wishes people text IMPEX reach the owner as a capped digest (ADR-0172); off until IMPEX_PUBLIC_FEEDBACK=1.
+  ...(() => { const feedback = feedbackFromEnv(env, resolve(accountPath, ".."), undefined); return feedback ? { feedback } : {}; })(),
 });
+platform.feedback?.start(5 * 60_000, console.error);
+const mail = platform.mail;
+if (mail) {
+  mail.store.backfill();
+  setInterval(() => { void mail.tick().catch(() => console.error("Public mail tick failed.")); }, 30_000).unref();
+}
 if (backupDir) setInterval(() => {
   platform.jobs.prune();
   accounts.attach((db, k) => backup(db, k, backupDir, { keep: 7, maxBytes: BACKUP_MAX })).catch(() => console.error("Public IMPEX backup failed."));
@@ -68,6 +103,18 @@ if (backupDir) setInterval(() => {
 const { server, drained } = publicServer({ platform: platform.api,
   accounts, assistant, origin: origin.origin, trustProxy: env.IMPEX_PUBLIC_TRUST_PROXY === "1",
   log: console.error,
+  ...(mail && (mailSecrets.length || (photonBroker && photonProject)) ? { mail: {
+    ...(mailSecrets.length ? { inbound: inboundMail({
+      store: mail.store, accounts, secrets: () => mailSecrets, maxBytes: integer("IMPEX_MAIL_MAX_BYTES", 15 * 1024 * 1024, 25 * 1024 * 1024), log: console.error,
+      onStored: (account, id, folder, info) => mail.onStored(account, id, folder, info),
+    }) } : {}),
+    ...(photonBroker && photonProject ? { photon: photonInbound({
+      store: mail.store, accounts, broker: photonBroker, projectId: photonProject, secrets: () => photonSecrets, domain: env.IMPEX_MAIL_DOMAIN ?? "impex.dpdns.org",
+      ...(env.IMPEX_MAIL_PHOTON_DOMAIN ? { photonDomain: env.IMPEX_MAIL_PHOTON_DOMAIN } : {}),
+      maxBytes: integer("IMPEX_MAIL_MAX_BYTES", 15 * 1024 * 1024, 25 * 1024 * 1024), log: console.error,
+      onStored: (account, id, folder, info) => mail.onStored(account, id, folder, info),
+    }) } : {}),
+  } } : {}),
   billingAdmin: billingAdmin(billing, adminToken, useBroker && adminToken ? (control) => brokerBilling(adminToken, control) : undefined),
   ...(verification ? { verificationEmail: verification, relayWebhook: relayBrokerWebhook } : {}),
   ...(whatsapp && whatsappNumber ? { whatsapp, whatsappNumber } : {}), ...(env.IMPEX_PUBLIC_INSTALLER ? { installer: env.IMPEX_PUBLIC_INSTALLER } : {}),

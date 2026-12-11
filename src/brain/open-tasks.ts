@@ -7,13 +7,16 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { StepRecord, TaskRecord } from "./agent.ts";
+import type { Plan } from "./plan.ts";
 
 interface StartLine { t: "start"; id: string; sessionId: string; objective: string; startedAt: string; pid: number; unattended?: string }
 interface StepLine { t: "step"; id: string; tool: string; ok: boolean; denied?: boolean }
 interface EndLine { t: "end"; id: string }
 /** An action that must not run twice is about to start (ADR-0094); its step line follows when it returns. */
 interface InflightLine { t: "inflight"; id: string; tool: string }
-type Line = StartLine | StepLine | EndLine | InflightLine;
+/** The plan as it stands after an accepted update (ADR-0125): an interrupted record keeps its requirements and progress. */
+interface PlanLine { t: "plan"; id: string; plan: Plan }
+type Line = StartLine | StepLine | EndLine | InflightLine | PlanLine;
 
 export const openTasksFile = (tasksFile: string): string => path.join(path.dirname(tasksFile), "tasks-open.jsonl");
 
@@ -33,6 +36,8 @@ export interface OpenTask {
   step(step: Pick<StepRecord, "tool" | "ok" | "denied">): void;
   /** An action that must not run twice starts now: if IMPEX stops before it returns, its outcome is unknown. */
   inflight(tool: string): void;
+  /** The plan changed (only the newest counts). */
+  plan(plan: Plan): void;
   end(): void;
 }
 
@@ -50,6 +55,9 @@ export function beginOpenTask(tasksFile: string, task: { id: string; sessionId: 
     },
     inflight(tool) {
       if (!ended) append(file, { t: "inflight", id: task.id, tool });
+    },
+    plan(plan) {
+      if (!ended) append(file, { t: "plan", id: task.id, plan });
     },
     end() {
       if (ended) return;
@@ -70,7 +78,7 @@ export function recoverInterrupted(tasksFile: string, o: { now?: () => number; r
   const file = openTasksFile(tasksFile);
   let text: string;
   try { text = fs.readFileSync(file, "utf8"); } catch { return []; }
-  const open = new Map<string, { start: StartLine; steps: StepLine[]; running?: string }>();
+  const open = new Map<string, { start: StartLine; steps: StepLine[]; running?: string; plan?: Plan }>();
   for (const raw of text.split("\n")) {
     if (!raw.trim()) continue;
     let line: Line;
@@ -87,13 +95,17 @@ export function recoverInterrupted(tasksFile: string, o: { now?: () => number; r
       const task = open.get(line.id);
       if (task) task.running = line.tool;
     }
+    else if (line.t === "plan" && line.plan && Array.isArray(line.plan.steps)) {
+      const task = open.get(line.id);
+      if (task) task.plan = line.plan;
+    }
     else if (line.t === "end") open.delete(line.id);
   }
   // A task of this very process is still running (recovery is meant for start-up, before any task).
   const cut = [...open.values()].filter((x) => x.start.pid !== process.pid || !openHere.get(file)?.has(x.start.id));
   const endedAt = new Date((o.now ?? Date.now)()).toISOString();
   const redact = o.redact ?? ((s: string) => s);
-  const records = cut.map(({ start, steps, running }): TaskRecord => ({
+  const records = cut.map(({ start, steps, running, plan }): TaskRecord => ({
     id: start.id, sessionId: start.sessionId, objective: start.objective, status: "interrupted", ...(start.unattended ? { unattended: start.unattended } : {}),
     startedAt: start.startedAt, endedAt, modelCalls: 0, tokens: { input: 0, output: 0 }, costUsd: 0,
     steps: [
@@ -102,11 +114,12 @@ export function recoverInterrupted(tasksFile: string, o: { now?: () => number; r
       ...(running ? [{ tool: running, input: {}, ok: false, unknown: true, risk: "consequential" as const, output: "Outcome unknown: IMPEX stopped while this action was running.", latencyMs: 0 }] : []),
     ],
     error: "IMPEX stopped (a restart or a crash) while this task was running. It was not run again.",
+    ...(plan ? { plan } : {}),
   }));
   try {
     if (records.length) fs.appendFileSync(tasksFile, records.map((r) => redact(JSON.stringify(r)) + "\n").join(""), "utf8");
     const still = [...open.values()].filter((x) => !cut.includes(x));
-    fs.writeFileSync(file, still.flatMap((x): Line[] => [x.start, ...x.steps, ...(x.running ? [{ t: "inflight" as const, id: x.start.id, tool: x.running }] : [])]).map((l) => JSON.stringify(l) + "\n").join(""), "utf8");
+    fs.writeFileSync(file, still.flatMap((x): Line[] => [x.start, ...x.steps, ...(x.plan ? [{ t: "plan" as const, id: x.start.id, plan: x.plan }] : []), ...(x.running ? [{ t: "inflight" as const, id: x.start.id, tool: x.running }] : [])]).map((l) => JSON.stringify(l) + "\n").join(""), "utf8");
   } catch {
     return []; // could not record them: leave the journal for the next start
   }
@@ -121,7 +134,9 @@ export function describeInterrupted(records: TaskRecord[], changes: (tool: strin
     const unknown = r.steps.filter((s) => s.unknown).map((s) => s.tool);
     const running = unknown.length ? ` ${unknown.join(", ")} was running when IMPEX stopped: its outcome is unknown, so check it before doing it again.` : "";
     const what = r.objective.replace(/\s+/g, " ").slice(0, 140);
-    return `- "${what}": ${ran.length} step${ran.length === 1 ? "" : "s"} had run${changed.length ? `, including ones that change things: ${changed.slice(0, 8).join(", ")}` : ", none that change anything"}.${running}`;
+    const left = r.plan?.steps.filter((s) => s.status === "pending" || s.status === "in_progress").length ?? 0;
+    const planLeft = left ? ` ${left} of its ${r.plan!.steps.length} plan steps were still open.` : "";
+    return `- "${what}": ${ran.length} step${ran.length === 1 ? "" : "s"} had run${changed.length ? `, including ones that change things: ${changed.slice(0, 8).join(", ")}` : ", none that change anything"}.${planLeft}${running}`;
   });
   const more = records.length > 5 ? `\n(and ${records.length - 5} more, under Tasks)` : "";
   return `IMPEX restarted while ${records.length === 1 ? "a task was" : `${records.length} tasks were`} still running. I did not run ${records.length === 1 ? "it" : "them"} again, so nothing is done twice:\n${lines.join("\n")}${more}\nSay "continue" in that conversation, or send the request again, if you still want it.`;
