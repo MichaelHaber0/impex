@@ -7,6 +7,7 @@ import path from "node:path";
 import { parseEnv } from "node:util";
 import { powershell, psQuote } from "../tools/builtin/pc.ts";
 import { desktopCommand } from "../desktop/launch.ts";
+import { isEntryPoint } from "../shared/entry.ts";
 
 const root = path.resolve(import.meta.dirname, "../..");
 const envFile = path.join(root, ".env");
@@ -55,7 +56,7 @@ async function ps(script: string): Promise<string> {
   return r.stdout.trim();
 }
 
-if (import.meta.main) {
+if (isEntryPoint(import.meta.url)) {
   if (process.platform !== "win32") {
     console.error("The desktop app is for Windows. Elsewhere use: npm run agent");
     process.exitCode = 1;
