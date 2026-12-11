@@ -6,7 +6,7 @@
 // problem is stopped for the rest of the day. Nothing in a request can choose a URL, a key or a price.
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import { FREE_PROVIDERS, GROQ_BASE_URL, resolveBaseUrl } from "../models/free-providers.ts";
+import { BROKER_PROVIDERS, FREE_PROVIDERS, GROQ_BASE_URL, resolveBaseUrl } from "../models/free-providers.ts";
 import { ProviderFailure } from "../models/errors.ts";
 import { OpenAiCompatProvider } from "../models/providers/openai-compat.ts";
 import type { AdapterRequest, AdapterResult, ChatMessage, ProviderAdapter, ProviderId } from "../models/types.ts";
@@ -17,6 +17,10 @@ const DAY = 86_400_000;
 export const BROKER_SAFETY = 0.9;
 export const MAX_OUTPUT = 2048;
 export const MAX_BODY = 256 * 1024;
+/** A completion with pictures (2 of at most 4 MB, base64) and a voice note (10 MB, base64) need larger bodies (ADR-0170). */
+export const MAX_MODEL_BODY = 12 * 1024 * 1024;
+export const MAX_SPEECH_BODY = 15 * 1024 * 1024;
+const IMAGE_TOKENS = 1600;
 
 const text = (max: number) => z.string().max(max);
 const toolCall = z.object({ id: text(200), name: text(100), input: z.unknown() }).strict();
@@ -26,6 +30,7 @@ const message = z.object({
   toolCalls: z.array(toolCall).max(8).optional(),
   toolCallId: text(200).optional(),
   isError: z.boolean().optional(),
+  images: z.array(z.object({ mediaType: z.enum(["image/png", "image/jpeg", "image/webp", "image/gif"]), data: z.string().max(5_600_000).regex(/^[A-Za-z0-9+/=]*$/) }).strict()).max(2).optional(),
 }).strict();
 export const completionRequest = z.object({
   provider: text(40).min(1),
@@ -33,7 +38,8 @@ export const completionRequest = z.object({
   system: text(12_000),
   messages: z.array(message).min(1).max(48),
   maxTokens: z.number().int().min(1).max(MAX_OUTPUT),
-  tools: z.array(z.object({ name: text(100), description: text(2000), inputSchema: z.record(z.string(), z.unknown()) }).strict()).max(16).optional(),
+  // The public chat with every ability on (mail, feedback) sends about two dozen tools; free providers take 128.
+  tools: z.array(z.object({ name: text(100), description: text(2000), inputSchema: z.record(z.string(), z.unknown()) }).strict()).max(48).optional(),
 }).strict();
 export type CompletionRequest = z.infer<typeof completionRequest>;
 
@@ -87,9 +93,36 @@ export class ModelPool {
     } catch (e) { this.db.exec("ROLLBACK"); throw e; }
   }
 
-  /** Corrects the reserved tokens to what the provider reported (never below zero). */
-  adjust(provider: string, diff: number, now: number) {
-    this.db.prepare("UPDATE model_pool SET tokens = MAX(0, tokens + ?) WHERE provider = ? AND day = ?").run(diff, provider, Math.floor(now / DAY));
+  /**
+   * Takes a request from the provider's pool and, when the file gives the model its own allowance, from that too: one
+   * all-or-nothing step, so a model that is used up for the day does not cost its provider a request (ADR-0175). The
+   * model's counts live in the same table under "provider/model".
+   */
+  takeModel(provider: string, model: string, tokens: number, pool: ProviderPolicy["pool"], own: ProviderPolicy["pool"] | undefined, now: number): "ok" | "pool-limit" | "stopped" | "model-limit" {
+    if (!own) return this.take(provider, tokens, pool, now);
+    const key = `${provider}/${model}`;
+    const day = Math.floor(now / DAY);
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const r = this.row(provider, day);
+      if (r.stopped || this.halted(provider)) { this.db.exec("COMMIT"); return "stopped"; }
+      const m = this.row(key, day);
+      if (r.requests + 1 > Math.floor(pool.requestsPerDay * BROKER_SAFETY) || r.tokens + tokens > Math.floor(pool.tokensPerDay * BROKER_SAFETY)) { this.db.exec("COMMIT"); return "pool-limit"; }
+      if (m.requests + 1 > Math.floor(own.requestsPerDay * BROKER_SAFETY) || m.tokens + tokens > Math.floor(own.tokensPerDay * BROKER_SAFETY)) { this.db.exec("COMMIT"); return "model-limit"; }
+      const add = this.db.prepare("UPDATE model_pool SET requests = requests + 1, tokens = tokens + ? WHERE provider = ? AND day = ?");
+      add.run(tokens, provider, day);
+      add.run(tokens, key, day);
+      this.db.exec("COMMIT");
+      return "ok";
+    } catch (e) { this.db.exec("ROLLBACK"); throw e; }
+  }
+
+  /** Corrects the reserved tokens to what the provider reported (never below zero); `model` also corrects that model's own count. */
+  adjust(provider: string, diff: number, now: number, model?: string) {
+    const update = this.db.prepare("UPDATE model_pool SET tokens = MAX(0, tokens + ?) WHERE provider = ? AND day = ?");
+    const day = Math.floor(now / DAY);
+    update.run(diff, provider, day);
+    if (model) update.run(diff, `${provider}/${model}`, day);
   }
 
   /** Stops a provider until the next UTC day (a billing complaint the provider reported). */
@@ -119,6 +152,9 @@ export class ModelPool {
  */
 export function modelTransports(env: Record<string, string | undefined>, fetchFn?: typeof fetch): Map<string, Pick<ProviderAdapter, "complete">> {
   const out = new Map<string, Pick<ProviderAdapter, "complete">>();
+  // Open endpoints are used only when the owner names them (IMPEX_BROKER_KEYLESS=kilo,horde,...): they have no account, so
+  // their allowance and terms are the policy file's word, and the file still has to list them as reviewed (ADR-0175).
+  const keylessOn = new Set((env.IMPEX_BROKER_KEYLESS ?? "").split(",").map((v) => v.trim().toLowerCase()).filter(Boolean));
   const add = (id: string, baseUrl: string, keyEnv: string) => {
     const apiKey = env[`IMPEX_BROKER_${keyEnv}`]?.trim();
     // Cloudflare's address names the account: the broker's own one (ADR-0160). Without it the key is not used.
@@ -127,6 +163,12 @@ export function modelTransports(env: Record<string, string | undefined>, fetchFn
   };
   add("groq", GROQ_BASE_URL, "GROQ_API_KEY");
   for (const p of FREE_PROVIDERS) if (p.keyEnv && !p.keyless && p.id !== "ollama") add(p.id, p.baseUrl, p.keyEnv);
+  for (const p of BROKER_PROVIDERS) {
+    if (!(p.keyless || p.anonymousKey) || !keylessOn.has(p.id)) continue;
+    // A token the owner got for the service (LLM7's) raises its limits; otherwise the service's own anonymous key, or none.
+    const apiKey = (p.keyEnv ? env[`IMPEX_BROKER_${p.keyEnv}`]?.trim() : undefined) || p.anonymousKey;
+    out.set(p.id, new OpenAiCompatProvider({ baseUrl: p.baseUrl, ...(apiKey ? { apiKey } : {}), id: p.id as ProviderId, maxHistoryChars: Math.min(120_000, p.requestChars), ...(fetchFn ? { fetch: fetchFn } : {}) }));
+  }
   return out;
 }
 
@@ -139,12 +181,42 @@ export interface ModelBrokerOptions {
   /** Calls in flight per provider (the free tiers limit requests per minute too). */
   maxInFlight?: number;
   timeoutMs?: number;
+  /** Speech-to-text per provider (ADR-0170): `speechTransports(env)`. */
+  speech?: Map<string, SpeechTransport>;
+}
+
+export type SpeechTransport = (audio: Buffer, mime: string, signal: AbortSignal) => Promise<string>;
+export const speechRequest = z.object({
+  provider: text(40).min(1),
+  mime: z.enum(["audio/mpeg", "audio/mp3", "audio/mp4", "audio/m4a", "audio/x-m4a", "audio/wav", "audio/x-wav", "audio/ogg", "audio/webm", "audio/flac"]),
+  audio: z.string().min(1).max(14_000_000).regex(/^[A-Za-z0-9+/=]*$/),
+  private: z.boolean().optional(),
+}).strict();
+export type SpeechRequest = z.infer<typeof speechRequest>;
+
+/** Groq's Whisper with the broker's own key (fixed URL and model); nothing in a request picks either. */
+export function speechTransports(env: Record<string, string | undefined>, fetchFn: typeof fetch = fetch): Map<string, SpeechTransport> {
+  const out = new Map<string, SpeechTransport>();
+  const key = env.IMPEX_BROKER_GROQ_API_KEY?.trim();
+  if (key) out.set("groq", async (audio, mime, signal) => {
+    const form = new FormData();
+    form.append("file", new Blob([new Uint8Array(audio)], { type: mime }), `voice.${mime.split("/")[1]!.replace(/^x-/, "").replace("mpeg", "mp3")}`);
+    form.append("model", "whisper-large-v3");
+    form.append("response_format", "json");
+    const res = await fetchFn(`${GROQ_BASE_URL.replace(/\/$/, "")}/audio/transcriptions`, { method: "POST", headers: { authorization: `Bearer ${key}` }, body: form, redirect: "error", signal });
+    if (!res.ok) { await res.body?.cancel(); throw new ProviderFailure(`speech HTTP ${res.status}`, { status: res.status }); }
+    const body = await res.json() as { text?: unknown };
+    return typeof body.text === "string" ? body.text : "";
+  });
+  return out;
 }
 
 export function modelBroker(o: ModelBrokerOptions) {
   const now = o.now ?? Date.now;
   const inFlight = new Map<string, number>();
   const maxInFlight = o.maxInFlight ?? 4;
+  /** provider/model -> when it may be asked again (a 429 from the provider). In memory: a restart forgets it, the provider's own 429 teaches it again. */
+  const cooldown = new Map<string, number>();
 
   async function complete(raw: unknown): Promise<BrokerAnswer> {
     const parsed = completionRequest.safeParse(raw);
@@ -157,33 +229,47 @@ export function modelBroker(o: ModelBrokerOptions) {
     const refusal = candidate ? ModelGate.refusal(candidate, policy, false) : "model not listed";
     if (refusal || !policy || !candidate) return { status: 403, body: { error: "refused", reason: refusal ?? "model not listed" } };
     if (req.tools?.length && !candidate.tools) return { status: 403, body: { error: "refused", reason: "model has no tool calls" } };
+    const images = req.messages.reduce((n, m) => n + (m.images?.length ?? 0), 0);
+    if (images > 2) return { status: 400, body: { error: "invalid", reason: "at most 2 pictures" } };
+    if (images && !candidate.vision) return { status: 403, body: { error: "refused", reason: "model cannot see pictures" } };
     const transport = o.transports.get(req.provider);
     if (!transport) return { status: 503, body: { error: "not-connected" } };
     const chars = req.system.length + req.messages.reduce((n, m) => n + m.text.length + (m.toolCalls ? JSON.stringify(m.toolCalls).length : 0), 0) + (req.tools ? JSON.stringify(req.tools).length : 0);
-    const reserved = Math.ceil(chars / 3.5) + req.maxTokens;
+    const reserved = Math.ceil(chars / 3.5) + req.maxTokens + images * IMAGE_TOKENS;
     if (reserved > candidate.context) return { status: 400, body: { error: "invalid", reason: "too large for this model" } };
     if ((inFlight.get(req.provider) ?? 0) >= maxInFlight) return { status: 429, body: { error: "busy", retryAfterMs: 2000 } };
     const t = now();
-    const taken = o.pool.take(req.provider, reserved, policy.pool, t);
+    // A model the provider just answered 429 for rests for what the provider said, and does not cost the pool meanwhile.
+    const rest = cooldown.get(`${req.provider}/${req.model}`) ?? 0;
+    if (rest > t) return { status: 429, body: { error: "busy", retryAfterMs: rest - t } };
+    const taken = o.pool.takeModel(req.provider, req.model, reserved, policy.pool, candidate.pool, t);
     if (taken === "stopped") return { status: 503, body: { error: "stopped" } };
     if (taken === "pool-limit") return { status: 429, body: { error: "pool-limit", retryAfterMs: (Math.floor(t / DAY) + 1) * DAY - t } };
+    // The model's own allowance is used up: not "pool-limit" (that would bench the whole provider for the day), just this model.
+    if (taken === "model-limit") return { status: 429, body: { error: "busy", retryAfterMs: Math.min((Math.floor(t / DAY) + 1) * DAY - t, DAY) } };
     inFlight.set(req.provider, (inFlight.get(req.provider) ?? 0) + 1);
     try {
       const adapterReq: AdapterRequest = {
         model: { provider: req.provider as ProviderId, id: req.model, maxOutputTokens: req.maxTokens, priceUsdPerMTok: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, pricesCheckedOn: "broker" },
         system: req.system, messages: req.messages as ChatMessage[], maxTokens: req.maxTokens,
         ...(req.tools?.length ? { tools: req.tools } : {}),
-        signal: AbortSignal.timeout(o.timeoutMs ?? 25_000),
+        // Open endpoints (last resort) take 40 to 110 seconds a call (ADR-0175); the others keep the short limit.
+        signal: AbortSignal.timeout(policy.lastResort ? Math.max(o.timeoutMs ?? 25_000, 110_000) : o.timeoutMs ?? 25_000),
       };
       const res = await transport.complete(adapterReq);
       const used = res.tokens.input + res.tokens.output + res.tokens.cacheRead;
-      if (used > 0) o.pool.adjust(req.provider, used - reserved, t);
+      if (used > 0) o.pool.adjust(req.provider, used - reserved, t, candidate.pool ? req.model : undefined);
       return { status: 200, body: { text: res.text, model: res.model, stopReason: res.stopReason, tokens: res.tokens, ...(res.toolCalls?.length ? { toolCalls: res.toolCalls } : {}) } };
     } catch (e) {
       // A failed call is charged the whole reservation: it may still have used the provider's allowance.
       const f = e instanceof ProviderFailure ? e : undefined;
       if (f?.billing) o.pool.stop(req.provider, "provider-reported-billing", t);
-      if (f?.status === 429) return { status: 429, body: { error: "provider", ...(f.retryAfterMs !== undefined ? { retryAfterMs: f.retryAfterMs } : {}) } };
+      if (f?.status === 429) {
+        // A per-day quota (Google's quotaId says PerDay) answers with a retry delay of seconds: the model rests an hour at least.
+        const daily = /per.?day|daily/i.test(f.message);
+        cooldown.set(`${req.provider}/${req.model}`, t + Math.min(DAY, Math.max(daily ? 3_600_000 : 15_000, f.retryAfterMs ?? 60_000)));
+        return { status: 429, body: { error: "provider", ...(f.retryAfterMs !== undefined ? { retryAfterMs: f.retryAfterMs } : {}) } };
+      }
       // The provider refused what was sent (not the model's own output): the caller's fault, so its breaker is spared.
       if (f?.status && f.status >= 400 && f.status < 500 && !f.badOutput && !f.billing && f.status !== 401 && f.status !== 403) return { status: 400, body: { error: "invalid", reason: "provider refused the request" } };
       return { status: 502, body: { error: "provider" } };
@@ -192,8 +278,42 @@ export function modelBroker(o: ModelBrokerOptions) {
     }
   }
 
+  /**
+   * Speech to text for the public service's voice notes (ADR-0170): only through a speech transport the broker was
+   * given (Groq Whisper with the broker's own key), only for a provider whose terms the owner reviewed for end users,
+   * and for a private account only one that does not train on what it gets. One request from the provider's pool.
+   */
+  async function transcribe(raw: unknown): Promise<{ status: 200; body: { text: string } } | { status: 400 | 403 | 429 | 502 | 503; body: { error: string; reason?: string; retryAfterMs?: number } }> {
+    const parsed = speechRequest.safeParse(raw);
+    if (!parsed.success) return { status: 400, body: { error: "invalid" } };
+    const req = parsed.data;
+    let loaded;
+    try { loaded = o.policies(); } catch { return { status: 503, body: { error: "refused", reason: "provider file unreadable" } }; }
+    const policy = loaded.policies.find((p) => p.provider === req.provider);
+    if (!policy || policy.endUsers !== "allowed") return { status: 403, body: { error: "refused", reason: "terms not reviewed for end users" } };
+    if (req.private && policy.trainsOnPrompts !== false) return { status: 403, body: { error: "refused", reason: "provider may keep or train on prompts" } };
+    const transport = o.speech?.get(req.provider);
+    if (!transport) return { status: 503, body: { error: "not-connected" } };
+    if ((inFlight.get(`speech:${req.provider}`) ?? 0) >= 2) return { status: 429, body: { error: "busy", retryAfterMs: 3000 } };
+    const t = now();
+    const taken = o.pool.take(req.provider, 500, policy.pool, t);
+    if (taken === "stopped") return { status: 503, body: { error: "stopped" } };
+    if (taken === "pool-limit") return { status: 429, body: { error: "pool-limit", retryAfterMs: (Math.floor(t / DAY) + 1) * DAY - t } };
+    inFlight.set(`speech:${req.provider}`, (inFlight.get(`speech:${req.provider}`) ?? 0) + 1);
+    try {
+      const text = await transport(Buffer.from(req.audio, "base64"), req.mime, AbortSignal.timeout(o.timeoutMs ?? 25_000));
+      return { status: 200, body: { text: text.slice(0, 20_000) } };
+    } catch (e) {
+      const f = e instanceof ProviderFailure ? e : undefined;
+      if (f?.billing) o.pool.stop(req.provider, "provider-reported-billing", t);
+      if (f?.status === 429) return { status: 429, body: { error: "provider" } };
+      return { status: 502, body: { error: "provider" } };
+    } finally { inFlight.set(`speech:${req.provider}`, (inFlight.get(`speech:${req.provider}`) ?? 1) - 1); }
+  }
+
   return {
     complete,
+    transcribe,
     usage: () => o.pool.usage(now()),
     stopAll: () => o.pool.halt("*", "owner-emergency-stop", now()),
   };

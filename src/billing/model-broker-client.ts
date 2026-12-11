@@ -4,10 +4,11 @@
 import { ProviderFailure } from "../models/errors.ts";
 import type { AdapterRequest, AdapterResult, ProviderAdapter } from "../models/types.ts";
 import type { CompletionReply, CompletionRequest } from "./model-broker.ts";
+import type { Speech } from "../public/media.ts";
 
 const BROKER = "http://127.0.0.1:7711";
 
-/** Only the fields the broker accepts: no images, no provider-native content, no flags of IMPEX's own. */
+/** Only the fields the broker accepts: pictures (for a model that can see), no provider-native content, no flags of IMPEX's own. */
 export function toBrokerRequest(req: AdapterRequest): CompletionRequest {
   return {
     provider: req.model.provider, model: req.model.id, system: req.system, maxTokens: req.maxTokens,
@@ -16,8 +17,28 @@ export function toBrokerRequest(req: AdapterRequest): CompletionRequest {
       ...(m.toolCalls?.length ? { toolCalls: m.toolCalls.map((c) => ({ id: c.id, name: c.name, input: c.input })) } : {}),
       ...(m.toolCallId ? { toolCallId: m.toolCallId } : {}),
       ...(m.isError ? { isError: true } : {}),
+      ...(m.images?.length ? { images: m.images.map((i) => ({ mediaType: i.mediaType, data: i.data })) } : {}),
     })),
     ...(req.tools?.length ? { tools: req.tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })) } : {}),
+  };
+}
+
+/** Voice notes written down by the broker's speech engine (ADR-0170); the broker checks the provider's terms again. */
+export function brokerSpeech(o: { provider?: string; url?: string; fetch?: typeof fetch } = {}): Speech {
+  const provider = o.provider ?? "groq";
+  const url = `${o.url ?? BROKER}/v1/speech/transcribe`;
+  const fetchFn = o.fetch ?? fetch;
+  return {
+    provider,
+    async transcribe(audio, mime, signal, opts) {
+      const res = await fetchFn(url, {
+        method: "POST", headers: { "content-type": "application/json" }, redirect: "error", ...(signal ? { signal } : {}),
+        body: JSON.stringify({ provider, mime, audio: audio.toString("base64"), ...(opts?.private ? { private: true } : {}) }),
+      });
+      const body = await res.json().catch(() => ({})) as { text?: unknown; error?: unknown };
+      if (res.status !== 200 || typeof body.text !== "string") throw new Error(`speech broker: ${String(body.error ?? res.status)}`);
+      return body.text;
+    },
   };
 }
 

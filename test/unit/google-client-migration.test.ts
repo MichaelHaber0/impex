@@ -53,7 +53,7 @@ function setupWithConnection(fetchStub: typeof fetch) {
 
 test("an extra account signs in with the Google connection's client through IMPEX's own callback, not the deleted .env client", async () => {
   const calls: string[] = [];
-  const { setup, accounts, outcomes } = setupWithConnection(google({ address: "SaundersWholesaleSales@gmail.com", calls }));
+  const { setup, accounts, outcomes } = setupWithConnection(google({ address: "Sales@Saunders.Example", calls }));
   assert.deepEqual(setup.clientConfig(), NEW_CLIENT);
   const url = new URL(setup.beginGmailAccount("saunders")!);
   assert.equal(url.searchParams.get("client_id"), NEW_CLIENT.clientId);
@@ -63,9 +63,9 @@ test("an extra account signs in with the Google connection's client through IMPE
   assert.equal(url.searchParams.get("client_secret"), null);
   const r = await setup.finishGoogle(url.searchParams.get("state")!, "the-code");
   assert.equal(r.ok, true, r.message);
-  assert.match(r.message, /Gmail account saunders \(saunderswholesalesales@gmail\.com\) is connected/);
-  assert.deepEqual(outcomes, [["saunders", { address: "saunderswholesalesales@gmail.com" }]]);
-  assert.equal(accounts.byAddress("saunderswholesalesales@gmail.com")?.label, "saunders");
+  assert.match(r.message, /Gmail account saunders \(sales@saunders\.example\) is connected/);
+  assert.deepEqual(outcomes, [["saunders", { address: "sales@saunders.example" }]]);
+  assert.equal(accounts.byAddress("sales@saunders.example")?.label, "saunders");
   assert.doesNotMatch(JSON.stringify(outcomes) + r.message, /NEW-REFRESH|NEW-SECRET/);
   // The Google connection itself is untouched.
   assert.equal(setup.account()?.gmail, true);
@@ -150,17 +150,17 @@ test("regression 2026-12-02: signing in again with the main mailbox under a new 
   const vault = createSecretVault(path.join(dir, "vault.json"));
   vault.create(PASS);
   vault.put("account.google", JSON.stringify({ ...NEW_CLIENT, refreshToken: "1//MAIN", scope: GMAIL_SCOPE }));
-  const main = fakeGmail({ address: "MikeJHaber@gmail.com" });
+  const main = fakeGmail({ address: "Owner.Mail@example.test" });
   const accounts = createMailAccounts({ vault, primary: () => main.gmail });
   assert.equal(accounts.list()[0]!.address, undefined, "the main address is not known before Gmail is asked");
   const outcomes: Array<[string, unknown]> = [];
   const setup = createConnectionSetup({
-    vault, connections: {} as never, baseUrl: () => "http://127.0.0.1:7700", now: () => 0, refreshTools: () => {}, fetch: google({ address: "mikejhaber@gmail.com" }),
+    vault, connections: {} as never, baseUrl: () => "http://127.0.0.1:7700", now: () => 0, refreshTools: () => {}, fetch: google({ address: "owner.mail@example.test" }),
     addGmailAccount: async (l, g, a) => { await accounts.learnAddresses(); accounts.add(l, g, a); }, onGmailAccount: (l, out) => outcomes.push([l, out]),
   });
   const url = new URL(setup.beginGmailAccount("personal")!);
   const r = await setup.finishGoogle(url.searchParams.get("state")!, "c");
   assert.equal(r.ok, false);
-  assert.match(r.message, /mikejhaber@gmail\.com is already connected as main/);
+  assert.match(r.message, /owner\.mail@example\.test is already connected as main/);
   assert.deepEqual(accounts.list().map((a) => a.label), ["main"]);
 });

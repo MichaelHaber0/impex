@@ -8,6 +8,8 @@ Type=simple
 WorkingDirectory=/opt/impex-public
 EnvironmentFile=/etc/impex-public/impex.env
 Environment=NODE_ENV=production IMPEX_PUBLIC_DB=/var/lib/impex-public/accounts.sqlite
+# Web search and page reads go through the egress proxy only when Node is told to use HTTPS_PROXY (set it in the env file).
+Environment=NODE_USE_ENV_PROXY=1
 ExecStart=/usr/bin/node /opt/impex-public/src/public/index.ts
 ExecStartPre=/bin/sh /usr/local/libexec/impex-network-check
 Restart=on-failure

@@ -19,6 +19,12 @@ export interface ProviderPolicy {
   trainsOnPrompts: boolean | "unknown";
   /** The provider account's own daily allowance, shared by all its models (a safety margin is kept below it). */
   pool: { requestsPerDay: number; tokensPerDay: number };
+  /**
+   * Used only when no other provider can answer (open endpoints without an account: Kilo, OpenCode Zen, AI Horde). Such a
+   * provider must also say `trainsOnPrompts` other than false, so a private request never reaches it, and a turn sends it
+   * nothing from the user's saved memory, mail or tool results, and no tools (ADR-0175, owner's choice 2026-12-09).
+   */
+  lastResort?: boolean;
 }
 
 export interface Candidate {
@@ -29,13 +35,25 @@ export interface Candidate {
   tier: "strong" | "efficient";
   context: number;
   tools: boolean;
+  /** The model can look at pictures (ADR-0170). Default false. */
+  vision?: boolean;
+  /**
+   * This model's own daily allowance, when the provider gives each model one (Gemini, Groq, MegaNova...). It is taken
+   * from in addition to the provider's pool, so one busy model rests while its siblings keep serving (ADR-0175).
+   */
+  pool?: { requestsPerDay: number; tokensPerDay: number };
 }
 
 /** "ok" and "provider" feed the circuit breaker; "caller" (an abort, a request the provider refused as invalid) does not. */
 export type Outcome = "ok" | "provider" | "caller";
 
 export interface UserAllowance { requestsPerDay: number; tokensPerDay: number }
-export interface GateSettings { inferenceOff: boolean; disabledProviders: ReadonlySet<string> }
+export interface GateSettings {
+  inferenceOff: boolean;
+  disabledProviders: ReadonlySet<string>;
+  /** Accounts the operator exempted from the per-user daily allowance (the provider pools still apply). */
+  unlimitedAccounts?: ReadonlySet<string>;
+}
 
 export type Choice =
   | { ok: true; candidate: Candidate; settle(used: { tokens: number; outcome: Outcome }): void }
@@ -45,10 +63,12 @@ const policyFile = z.object({
   providers: z.array(z.object({
     provider: z.string().min(1).max(40), endUsers: z.enum(["allowed", "unreviewed", "forbidden"]), reviewedOn: z.string().optional(), source: z.string().url().optional(),
     trainsOnPrompts: z.union([z.boolean(), z.literal("unknown")]), pool: z.object({ requestsPerDay: z.number().int().positive(), tokensPerDay: z.number().int().positive() }),
-  }).strict()),
+    lastResort: z.boolean().optional(),
+  }).strict().refine((p) => !p.lastResort || p.trainsOnPrompts !== false, { message: "a lastResort provider is treated as one that may train: set trainsOnPrompts to true or \"unknown\"" })),
   models: z.array(z.object({
     provider: z.string(), model: z.string(), price: z.object({ input: z.number(), output: z.number() }).optional(),
-    tier: z.enum(["strong", "efficient"]), context: z.number().int().positive(), tools: z.boolean(),
+    tier: z.enum(["strong", "efficient"]), context: z.number().int().positive(), tools: z.boolean(), vision: z.boolean().optional(),
+    pool: z.object({ requestsPerDay: z.number().int().positive(), tokensPerDay: z.number().int().positive() }).strict().optional(),
   }).strict()).default([]),
 }).strict();
 
@@ -59,7 +79,7 @@ const policyFile = z.object({
  */
 export function providerPolicies(raw?: unknown): { policies: ProviderPolicy[]; candidates: Candidate[] } {
   const builtIn: Candidate[] = CATALOG.filter(isFree).map((m) => ({
-    provider: m.provider, model: m.id, price: { input: 0, output: 0 }, tier: /120b|70b|large|pro/i.test(m.id) ? "strong" : "efficient", context: 128_000, tools: true,
+    provider: m.provider, model: m.id, price: { input: 0, output: 0 }, tier: /120b|70b|large|pro/i.test(m.id) ? "strong" : "efficient", context: 128_000, tools: true, ...(m.vision ? { vision: true } : {}),
   }));
   if (raw === undefined) return { policies: [], candidates: builtIn };
   const parsed = policyFile.parse(raw);
@@ -85,6 +105,9 @@ export class ModelGate {
   private readonly settings: () => GateSettings;
   private readonly now: () => number;
   private readonly breaker = new Map<string, { fails: number; openUntil: number }>();
+  private readonly cool = new Map<string, number>();
+  /** Requests handed to each model today (this process), the tie-break that makes equal models take turns. */
+  private readonly served = new Map<string, { day: number; count: number }>();
 
   constructor(o: { accounts: Pick<Accounts, "take" | "refund" | "used" | "charge">; policies: ProviderPolicy[]; candidates: Candidate[]; user: UserAllowance; settings: () => GateSettings; now?: () => number }) {
     this.accounts = o.accounts;
@@ -109,22 +132,48 @@ export class ModelGate {
     return this.candidates.filter((c) => !ModelGate.refusal(c, this.policies.get(c.provider), privateRequest));
   }
 
-  choose(req: { account: string; text: string; estTokens: number; needsTools: boolean; private: boolean }): Choice {
+  /** May data go to this provider for a public user at all (terms reviewed for end users; for a private request, it
+   *  does not train on or keep it)? For services other than chat, such as speech-to-text (ADR-0170). */
+  providerAllowed(provider: string, privateRequest: boolean): boolean {
+    const p = this.policies.get(provider);
+    return Boolean(p && p.endUsers === "allowed" && (!privateRequest || p.trainsOnPrompts === false) && !this.settings().disabledProviders.has(provider) && !this.settings().inferenceOff);
+  }
+
+  /** Is this provider only a last resort (no saved memory, mail, tool results or tools are sent to it)? */
+  lastResort(provider: string): boolean {
+    return this.policies.get(provider)?.lastResort === true;
+  }
+
+  /**
+   * `exclude` holds providers and `provider/model` pairs not to try again in this turn. Candidates of the same tier are
+   * tried least-used first (rotation, ADR-0175), so no single model or provider pool is emptied while others sit idle.
+   */
+  choose(req: { account: string; text: string; estTokens: number; needsTools: boolean; private: boolean; needsVision?: boolean; exclude?: ReadonlySet<string>; countsRequest?: boolean }): Choice {
     const s = this.settings();
     if (s.inferenceOff) return { ok: false, reason: "off", message: "IMPEX's AI is paused by the operator. Your messages are saved; try again later." };
     const now = this.now();
     const want = complexity(req.text);
-    const usable = this.eligible(req.private).filter((c) => !s.disabledProviders.has(c.provider) && (!req.needsTools || c.tools) && c.context >= req.estTokens * 1.2
-      && (this.breaker.get(c.provider)?.openUntil ?? 0) <= now);
+    const usable = this.eligible(req.private).filter((c) => !s.disabledProviders.has(c.provider) && (!req.needsTools || c.tools) && (!req.needsVision || c.vision === true) && c.context >= req.estTokens * 1.2
+      && (this.breaker.get(c.provider)?.openUntil ?? 0) <= now && !req.exclude?.has(c.provider) && !req.exclude?.has(`${c.provider}/${c.model}`)
+      && (this.cool.get(`${c.provider}/${c.model}`) ?? 0) <= now);
     if (!usable.length) return { ok: false, reason: "no-free-model", message: "No verified free AI model is available right now. Your message is saved; try again later." };
-    usable.sort((a, b) => Number(b.tier === (want === "complex" ? "strong" : "efficient")) - Number(a.tier === (want === "complex" ? "strong" : "efficient")));
+    const preferred = want === "complex" ? "strong" : "efficient";
+    // Same tier: the candidate with the most of its own allowance left goes first (the model's pool when it has one, else the provider's).
+    const load = new Map(usable.map((c) => [c, this.load(c, now)]));
+    const turns = (c: Candidate) => { const e = this.served.get(`${c.provider}/${c.model}`); return e && e.day === Math.floor(now / DAY) ? e.count : 0; };
+    // Equal load (nothing has a pool of its own yet): the one asked least today goes first, so the models take turns.
+    // A last-resort provider comes after every other one, whatever its tier or load.
+    const last = (c: Candidate) => Number(this.lastResort(c.provider));
+    usable.sort((a, b) => last(a) - last(b) || Number(b.tier === preferred) - Number(a.tier === preferred) || load.get(a)! - load.get(b)! || turns(a) - turns(b));
     const tokens = Math.max(1, Math.ceil(req.estTokens));
-    const userLimits = [
-      { key: `user:${req.account}:requests`, max: this.user.requestsPerDay, window: DAY },
-      { key: `user:${req.account}:tokens`, max: this.user.tokensPerDay, window: DAY, units: tokens },
-    ];
+    // The user's allowance counts messages, not model calls: a turn's tool rounds, retries and planning call pass
+    // countsRequest: false, so one message with two tool steps costs one request, not three. Tokens always count.
+    const unlimited = s.unlimitedAccounts?.has(req.account) === true;
+    const requestKey: { key: string; max: number; window: number; units?: number } = { key: `user:${req.account}:requests`, max: this.user.requestsPerDay, window: DAY };
+    const tokenKey = { key: `user:${req.account}:tokens`, max: this.user.tokensPerDay, window: DAY, units: tokens };
+    const userLimits = unlimited ? [] : [...(req.countsRequest === false ? [] : [requestKey]), tokenKey];
     const tomorrow = (Math.floor(now / DAY) + 1) * DAY;
-    if (this.accounts.used(userLimits[0]!.key, DAY, now) >= this.user.requestsPerDay || this.accounts.used(userLimits[1]!.key, DAY, now) + tokens > this.user.tokensPerDay) {
+    if (!unlimited && ((req.countsRequest !== false && this.accounts.used(requestKey.key, DAY, now) >= this.user.requestsPerDay) || this.accounts.used(tokenKey.key, DAY, now) + tokens > this.user.tokensPerDay)) {
       return { ok: false, reason: "user-limit", message: "You have used today's free AI allowance. It resets at 00:00 UTC.", retryAt: tomorrow };
     }
     for (const c of usable) {
@@ -133,22 +182,66 @@ export class ModelGate {
         { key: `pool:${c.provider}:requests`, max: Math.floor(p.pool.requestsPerDay * SAFETY), window: DAY },
         { key: `pool:${c.provider}:tokens`, max: Math.floor(p.pool.tokensPerDay * SAFETY), window: DAY, units: tokens },
       ];
-      if (!this.accounts.take([...userLimits, ...pool], now)) continue; // all or nothing: two requests cannot both take the last unit
+      // The model's own allowance, when the file gives one: taken in the same all-or-nothing step.
+      const own = c.pool ? [
+        { key: `pool:${c.provider}/${c.model}:requests`, max: Math.floor(c.pool.requestsPerDay * SAFETY), window: DAY },
+        { key: `pool:${c.provider}/${c.model}:tokens`, max: Math.floor(c.pool.tokensPerDay * SAFETY), window: DAY, units: tokens },
+      ] : [];
+      if (!this.accounts.take([...userLimits, ...pool, ...own], now)) continue; // all or nothing: two requests cannot both take the last unit
       let settled = false;
+      const day = Math.floor(now / DAY);
+      const served = this.served.get(`${c.provider}/${c.model}`);
+      this.served.set(`${c.provider}/${c.model}`, { day, count: (served?.day === day ? served.count : 0) + 1 });
       return {
         ok: true, candidate: c,
         settle: ({ tokens: used, outcome }) => {
           if (settled) return;
           settled = true;
           if (outcome !== "caller") this.record(c.provider, outcome === "ok");
+          // A turn that failed on the provider's side gives the user's own allowance back (a fresh account ran out after
+          // three failed turns); the provider pool stays charged, because the call may still have used it.
+          const giveBack = () => this.accounts.refund(userLimits.map((k) => ({ key: k.key, window: DAY, units: k.units ?? 1 })), now);
+          // Nothing was asked of the provider (a call skipped before it went out): the user's allowance comes back whole.
+          if (outcome === "caller" && Math.max(0, used) === 0) { giveBack(); return; }
+          if (outcome === "provider") {
+            giveBack();
+            const poolDiff = Math.ceil(Math.max(0, used)) - tokens;
+            if (poolDiff > 0) this.accounts.charge([pool[1]!, ...own.slice(1)].map((k) => ({ key: k.key, window: DAY, units: poolDiff })), now);
+            return;
+          }
           const diff = Math.ceil(Math.max(0, used)) - tokens;
-          const keys = [{ key: userLimits[1]!.key, window: DAY, units: Math.abs(diff) }, { key: pool[1]!.key, window: DAY, units: Math.abs(diff) }];
+          const keys = [...userLimits.filter((k) => k === tokenKey), pool[1]!, ...own.slice(1)].map((k) => ({ key: k.key, window: DAY, units: Math.abs(diff) }));
           if (diff < 0) this.accounts.refund(keys, now);
           else if (diff > 0) this.accounts.charge(keys, now); // what was used beyond the reservation still counts
         },
       };
     }
     return { ok: false, reason: "pool-limit", message: "IMPEX's free AI capacity for today is used up. Your message is saved; it resets at 00:00 UTC.", retryAt: tomorrow };
+  }
+
+  /** The fraction of its allowance a candidate has used today (0 to 1; no known allowance counts as untouched, so unknowns are tried too). */
+  private load(c: Candidate, now: number): number {
+    const p = this.policies.get(c.provider);
+    const frac = (key: string, max: number) => (max > 0 ? this.accounts.used(key, DAY, now) / max : 1);
+    const own = c.pool ? Math.max(frac(`pool:${c.provider}/${c.model}:requests`, c.pool.requestsPerDay), frac(`pool:${c.provider}/${c.model}:tokens`, c.pool.tokensPerDay)) : 0;
+    const shared = p ? Math.max(frac(`pool:${c.provider}:requests`, p.pool.requestsPerDay), frac(`pool:${c.provider}:tokens`, p.pool.tokensPerDay)) : 1;
+    return Math.max(own, shared);
+  }
+
+  /** One model answered 429 (or its own limit): leave it alone until `until`, while its siblings keep serving. */
+  coolDown(provider: string, model: string, until: number) {
+    this.cool.set(`${provider}/${model}`, Math.min(until, this.now() + DAY));
+  }
+
+  /** Models resting now (for the operator's view). */
+  resting(): { model: string; until: number }[] {
+    const now = this.now();
+    return [...this.cool].filter(([, until]) => until > now).map(([model, until]) => ({ model, until }));
+  }
+
+  /** A provider said its own daily pool is used up (the broker's pool-limit): leave it alone until the pool resets. */
+  exhausted(provider: string, until: number) {
+    this.breaker.set(provider, { fails: 3, openUntil: Math.max(until, this.now() + 60_000) });
   }
 
   /** Circuit breaker per provider: three failures in a row stop it for a minute, then one try decides. */

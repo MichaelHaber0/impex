@@ -1,0 +1,89 @@
+// Files that travel from Michael's PC to his phone (ADR-0181). A PC job's reply names a file by its full Windows path;
+// the server asks the PC for exactly those files and puts them in the chat. Both ends use the same two rules below:
+// which paths a reply names, and which files may never travel (keys, credentials, IMPEX's own state).
+import path from "node:path";
+
+const EXT = "png|jpe?g|gif|webp|pdf|docx?|xlsx?|pptx?|csv|txt|md|zip|mp3|wav|m4a|ogg|mp4|html?|json|ics|log";
+// A drive path may hold spaces inside its folders and file name ("C:\Users\Me\My Docs\Report final.pdf"). The last
+// part stops at the first extension, so a sentence after the path is not swallowed.
+const WINDOWS_PATH = new RegExp(String.raw`(?<![A-Za-z0-9])[A-Za-z]:\\(?:[^\\/:*?"<>|\r\n\x60]+\\)*[^\\/:*?"<>|\r\n\x60]+?\.(?:${EXT})(?![A-Za-z0-9])`, "gi");
+
+/** Full Windows paths of sendable files that a PC job's reply names (at most `max`, each once). */
+export function pcFilesIn(text: string, max = 3): string[] {
+  const found = new Set<string>();
+  for (const m of text.matchAll(WINDOWS_PATH)) {
+    const p = m[0].trim();
+    if (!forbiddenPcFile(p)) found.add(p);
+    if (found.size >= max) break;
+  }
+  return [...found];
+}
+
+const SECRET_NAME = /(?:secret|credential|password|passwd|token|private[-_ ]?key|id_rsa|id_ed25519|\.pem$|\.key$|\.pfx$|\.kdbx$|\.env(?:\.|$)|impex\.mcp\.json$|cookies?(?:\.sqlite)?$|login data$|wallet)/i;
+const SECRET_DIR = /[\\/](?:\.ssh|\.aws|\.azure|\.gnupg|\.git|node_modules|appdata[\\/]+(?:local|roaming)[\\/]+(?:google|microsoft[\\/]+(?:credentials|protect|vault)|mozilla|brave)|windows[\\/]+system32[\\/]+config)[\\/]/i;
+// IMPEX's own state folder: nothing in data\ travels, except the screenshots it takes for Michael.
+const OWN_DATA_DIR = /[\\/]impex[^\\/]*[\\/]data[\\/](?!screenshots[\\/])/i;
+
+/** A file that may never be sent to a phone, whatever asked (keys, credentials, browser stores, IMPEX's own state). */
+export function forbiddenPcFile(file: string): boolean {
+  const norm = file.replace(/\//g, "\\");
+  return SECRET_NAME.test(path.win32.basename(norm)) || SECRET_DIR.test(norm + "\\") || OWN_DATA_DIR.test(norm) || /\.\.[\\/]/.test(norm);
+}
+
+/** The bare name a file is saved under on the server: no folders, no odd characters. */
+export function savedName(file: string): string {
+  const base = path.win32.basename(file).replace(/[^\w.\-]+/g, "_").slice(0, 80);
+  return base || "file";
+}
+
+/** Case-insensitive, slash-insensitive key for comparing two spellings of one Windows path. */
+export const pathKey = (file: string): string => path.win32.normalize(file).toLowerCase();
+
+export interface PhoneFilesOptions {
+  now?: () => number;
+  /** How long a file named in a report stays fetchable. */
+  ttlMs?: number;
+  realpath?: (file: string) => Promise<string>;
+  stat?: (file: string) => Promise<{ isFile(): boolean; size: number }>;
+  read?: (file: string) => Promise<Buffer>;
+}
+
+export type PhoneFileAnswer = { status: 200; bytes: Buffer } | { status: 403 | 404 | 413; error: string };
+
+/**
+ * On the PC: the files a phone job's report named. Only those can be fetched (a path nobody named gets nothing, whoever
+ * asks), only for a little while, never a key or a credential, never more than 10 MB.
+ */
+export function createPhoneFiles(o: PhoneFilesOptions = {}) {
+  const now = o.now ?? Date.now;
+  const ttl = o.ttlMs ?? 30 * 60_000;
+  const offered = new Map<string, number>();
+  const realpath = o.realpath ?? ((file: string) => import("node:fs/promises").then((m) => m.realpath(file)));
+  const stat = o.stat ?? ((file: string) => import("node:fs/promises").then((m) => m.stat(file)));
+  const read = o.read ?? ((file: string) => import("node:fs/promises").then((m) => m.readFile(file)));
+  return {
+    /** Remember the files this report names; returns how many. */
+    offer(text: string): number {
+      for (const [key, until] of offered) if (until < now()) offered.delete(key);
+      const names = pcFilesIn(text, 5);
+      for (const name of names) offered.set(pathKey(name), now() + ttl);
+      while (offered.size > 100) offered.delete(offered.keys().next().value!);
+      return names.length;
+    },
+    async take(file: string): Promise<PhoneFileAnswer> {
+      const until = offered.get(pathKey(file));
+      if (!file || !until || until < now()) return { status: 404, error: "That file was not named in a phone job's report." };
+      if (forbiddenPcFile(file)) return { status: 403, error: "That file is never sent." };
+      try {
+        const real = await realpath(file);
+        if (forbiddenPcFile(real)) return { status: 403, error: "That file is never sent." };
+        const info = await stat(real);
+        if (!info.isFile()) return { status: 404, error: "That is not a file." };
+        if (info.size > 10 * 1024 * 1024) return { status: 413, error: "That file is larger than 10 MB." };
+        return { status: 200, bytes: await read(real) };
+      } catch {
+        return { status: 404, error: "That file is not there." };
+      }
+    },
+  };
+}

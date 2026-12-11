@@ -272,3 +272,19 @@ export function pidAlive(pid: number): boolean {
     return (e as NodeJS.ErrnoException).code === "EPERM";
   }
 }
+
+/**
+ * Opens a log for a child process to append to, and never throws. On Windows another process can hold the log without
+ * sharing it (EBUSY, e.g. a copy started with PowerShell's -RedirectStandardOutput); the self-update relaunch then died
+ * before it spawned the new copy and the controller stayed down (2026-12-06). It falls back to a log of its own and,
+ * if that fails too, to no log: a relaunch without a log beats no controller.
+ */
+export function openChildLog(dir: string, name: string, open: (file: string, flags: string) => number = fs.openSync): number | "ignore" {
+  const base = name.replace(/\.log$/, "");
+  for (const file of [`${base}.log`, `${base}-${process.pid}.log`]) {
+    try {
+      return open(path.join(dir, file), "a");
+    } catch { /* busy or unwritable: try the next one */ }
+  }
+  return "ignore";
+}

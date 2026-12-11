@@ -6,6 +6,7 @@
 // Risk: reading is read-only; writing is reversible inside IMPEX's workspace folder and consequential
 // anywhere else (so it asks). IMPEX's state and secrets (data/, .env, .git, node_modules of its own folder)
 // are never written by these tools at all.
+import { knownFolders, knownFoldersNote, type KnownFolders } from "../../shared/known-folders.ts";
 import { commandIsThirdParty, thirdPartyPath } from "./trust.ts";
 import fs from "node:fs";
 import path from "node:path";
@@ -34,6 +35,8 @@ export interface CodeOptions {
   exec?: PcExec;
   /** Which computer this is (tests inject it): it picks the shell, PowerShell on Windows and bash elsewhere. */
   platform?: NodeJS.Platform;
+  /** The user's real Desktop, Documents and Downloads (tests inject them); read from the registry on Windows when absent. */
+  folders?: KnownFolders;
   git?: GitRunner;
   /** Called with the absolute path just before a file of IMPEX's own source is changed (the undo journal). */
   onBeforeWrite?: (file: string) => void;
@@ -329,7 +332,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
   const exec = opts.exec ?? hostExec(platform);
   const shellName = hostShell(platform);
   // Models write bash on a PowerShell host (head, ls -la, &&) and fail (audit B-23).
-  const shellHint = shellName === "PowerShell" ? " This is Windows PowerShell 5.1, not bash: no head, tail, grep, ls -la, find or &&. Use Select-Object -First N, Select-String, Get-ChildItem, and ; to chain." : "";
+  const shellHint = shellName === "PowerShell" ? " This is Windows PowerShell 5.1, not bash: no head, tail, grep, ls -la, find or &&. Use Select-Object -First N, Select-String, Get-ChildItem, and ; to chain." + knownFoldersNote(opts.folders ?? knownFolders()) : "";
   const git = opts.git ?? realGit;
   const own = (p: string) => isOwnSource(opts.selfRoot, p);
   const writeRisk = (p: string): Risk => (isInside(opts.workspace, p) && !isSensitivePath(p) ? "reversible" : "consequential");

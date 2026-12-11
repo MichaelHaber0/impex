@@ -12,8 +12,10 @@ import type { Risk } from "./registry.ts";
 export type ErrorClass = "transient" | "ambiguous" | "auth" | "invalid" | "permanent";
 
 /**
- * A tool's own refusal before it did anything (an account or target that does not exist, checked locally): classed
- * "invalid" whatever the words, so an action refused this way is certainly not done (E-254).
+ * A tool's own refusal before it did anything (an account or target that does not exist, a file name it cannot make, a
+ * missing field; checked locally): classed "invalid" whatever the words, so an action refused this way is certainly not
+ * done (E-254), and recorded as `rejected`, so a corrected call by another path or tool settles it (E-96). Only for
+ * checks made before any effect; an error from a service or after a write is an ordinary Error.
  */
 export class NotAttempted extends Error {
   override name = "NotAttempted";

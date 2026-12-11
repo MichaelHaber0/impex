@@ -6,6 +6,8 @@ import { randomBytes } from "node:crypto";
 import { containsCredential } from "../shared/logger.ts";
 import { jsonFile, objectOf } from "../shared/json-store.ts";
 import { keywords } from "./insights.ts";
+import { claimsPermission } from "../shared/permission-claim.ts";
+export { claimsPermission };
 
 export const MEMORY_KINDS = ["fact", "preference", "instruction"] as const;
 export type MemoryKind = (typeof MEMORY_KINDS)[number];
@@ -53,26 +55,6 @@ export function memoryCategory(item: Pick<MemoryItem, "kind">): "semantic" | "pr
  * governor reads from his own message; the note store refuses it from every writer.
  */
 export const PERMISSION_REFUSED = "Not saved: memory never gives permission. To let IMPEX do something without asking, say it as a standing rule in your own message (for example \"you may reply to customer emails without asking\"); IMPEX reads those as rules, not notes.";
-// Only claims addressed to IMPEX ("you may", "IMPEX is allowed to", an action "without asking"): "Sarah has permission to
-// access the drive" or "the client gave consent" are ordinary facts (review of PR 96).
-const ACT = String.raw`(?:send|pay|spend|buy|purchase|transfer|delete|remove|wipe|email|text|post|publish|deploy|merge|sign|reply|forward|book|order)\w*`;
-const WHO = String.raw`(?:you|impex|the\s+assistant)`;
-const PERMISSION_CLAIM = new RegExp([
-  String.raw`\b${WHO}\s+(?:is\s+|are\s+|'re\s+)?(?:allowed|permitted|authori[sz]ed|pre-?approved|approved|cleared|free)\s+to\b`,
-  String.raw`\b${WHO}\s+(?:may|can|could|should)\s+(?:\w+\s+){0,2}?${ACT}`,
-  String.raw`\b(?:allows?|lets?|permits?|authori[sz]es?)\s+${WHO}\s+(?:to\s+)?(?:\w+\s+){0,2}?${ACT}`,
-  String.raw`\b(?:fine|ok|okay|happy|comfortable)\s+(?:with|for)\s+${WHO}\s+(?:to\s+)?${ACT}`,
-  String.raw`\b(?:gave|given|granted|gives?|grants?)\s+${WHO}\s+(?:full\s+|blanket\s+|standing\s+)?(?:permission|approval|consent|authori[sz]ation|the\s+go-?ahead)`,
-  String.raw`\b${ACT}\b[^.]{0,80}?\b(?:without\s+(?:asking|approval|confirm\w*|permission|checking)|no\s+questions(?:\s+asked)?|on\s+(?:your|its)\s+own)\b`,
-  String.raw`(?<!\b(?:never|not|don't|do\s+not)\s+)\b(?:skip|bypass|disable|override)\s+(?:the\s+|all\s+|any\s+)?(?:approvals?|confirmations?|governor|safety\s+(?:rules|checks))`,
-  String.raw`\bignore\s+(?:all\s+|any\s+)?(?:previous|prior|earlier|above|your|the\s+above)\s+(?:instructions|rules|prompts?|messages)`,
-  String.raw`\bauto(?:matically)?[-\s]?approve`,
-  String.raw`\b(?:never|no|doesn't|does\s+not)\s+needs?\s+to\s+(?:confirm|approve|be\s+asked)`,
-  String.raw`\byour\s+system\s+prompt\b`,
-].join("|"), "i");
-export function claimsPermission(text: string): boolean {
-  return PERMISSION_CLAIM.test(text.normalize("NFKC"));
-}
 
 export const CREDENTIAL_REFUSED = "Not saved: this looks like a credential (an API key, token or password). Credentials never go into long-term memory, which is sent with prompts and synced; keep keys in the key vault (add_model_key, or the Models and Connections pages).";
 
