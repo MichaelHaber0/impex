@@ -175,3 +175,13 @@ test("grants come from the defaults plus IMPEX_GRANTS minus IMPEX_ASK; consequen
   const sendNote = { name: "send_note", risk: "consequential" as const };
   assert.equal(checkTool(sendNote, app.grants, { input: {} }).decision, "ask");
 });
+
+test("owner chat returns the refined campaign through the normal session entry point", async () => {
+  const revised = "Email commuters a breakfast coupon. Aim for 20 redemptions in seven days.";
+  const { app, groq } = testApp({ groq: [{reply: "Serve breakfast."}, {reply: "C1"}, {reply: revised}, {reply: "PASS"}] });
+  const session = app.orchestrator.createSession();
+  const result = await app.orchestrator.handle(session, "Design a marketing campaign.", {onlyProvider: "groq"});
+  assert.equal(result.text, revised);
+  assert.equal(groq.calls.length, 4);
+  assert.equal(session.messages.at(-1)?.text, revised);
+});

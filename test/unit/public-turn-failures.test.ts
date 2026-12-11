@@ -104,3 +104,18 @@ test("an account the operator exempted is never told it used today's allowance",
   }
   s.done();
 });
+
+test("a public deliverable gets one correction for an empty completion claim inside its existing quota", async () => {
+  let calls = 0;
+  const s = setup(async req => {
+    calls++;
+    assert.ok(req.messages.some(m => m.internal && m.text.includes("[IMPEX quality brief]")));
+    return ok("Done.");
+  }, 1);
+  try {
+    const r = await s.platform.chat.turn(s.account, s.conversation, "Design a marketing campaign.");
+    assert.match(r.reply, /requested deliverable is missing/);
+    assert.equal(calls, 2);
+    assert.equal((await s.platform.chat.turn(s.account, s.conversation, "Hello")).limited, "user-limit");
+  } finally { s.done(); }
+});

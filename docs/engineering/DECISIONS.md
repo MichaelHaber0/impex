@@ -12,8 +12,10 @@ in `AGENTS.md` or a safety default needs an ADR and the owner's word; say in the
 - Add the row below in the same PR.
 
 ## Decisions about how we work (not product ADRs)
+
 | Date | Decision | Why |
 |-|-|-|
+| 2026-12-10 | Owner assigned the Universal Excellence Engine to Astra via Codex. Scope covers runtime changes, offline evaluation, and documentation. | Owner requested the implementation and preparation for review |
 | 2026-12-06 | Owner exception: Codex may implement the public landing page, its sample workflow preview, and related documentation. Existing enrollment and approval behavior applies. | Owner requested a marketing page for IMPEX |
 | 2026-12-07 | **Owner's exception for this branch:** Michael asked OpenCode in writing in the live session ("fix them and merge when your done") to fix the defects in `docs/audit/2026-12-07-impex-build-exercise.md` and merge. Scope: the one application-code defect that exercise found — the code tools' workspace containment (`src/tools/builtin/code.ts`) and its test — plus the report, an `ISSUES.md` row and this entry; the three built artifacts live under `data/` and are not changed. Branch `opencode-qa-build-containment` | The verifier boundary must stay auditable; a named, dated, owner-requested exception keeps it so without weakening the rule for the next change |
 | 2026-12-07 | Owner exception for Codex to enable Photon Beta owner messaging, remove its billing gate, and prepare the public landing split. [ADR-0146](../decisions/0146-photon-beta-inbound-contract.md) | Owner requested Photon replies and an owner-only web dashboard |

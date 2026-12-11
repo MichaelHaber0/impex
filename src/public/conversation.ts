@@ -3,6 +3,7 @@
 // (limits, no free model, AI paused) is answered plainly and the message stays saved; nothing paid is ever tried.
 import { z } from "zod";
 import type { AdapterRequest, ChatMessage, ImagePart, ProviderAdapter, ProviderId, ToolCall } from "../models/types.ts";
+import { bareCompletion, MISSING_DELIVERABLE, qualityBrief, qualityCriteria, qualityProfiles } from "../shared/quality.ts";
 import { calculate } from "../tools/builtin/calculate.ts";
 import type { Tool } from "../tools/registry.ts";
 import { Budget, abilityRegistry, declare, type Ability } from "./abilities.ts";
@@ -278,6 +279,8 @@ export class PlatformChat {
         ...history.map((m) => ({ role: m.role, text: m.text })),
         { role: "user", text: text || "(The user sent only the attachment.)", ...(images.length ? { images } : {}) },
       ];
+      const criteria = heard ? [] : qualityCriteria(qualityProfiles(text));
+      if (criteria.length) messages.push({ role: "user", internal: true, text: qualityBrief(criteria) });
       const MAX_OUT = 2000; // a report goes out as make_document's argument, so the reply allowance must fit one
       const saved: string[] = [];
       const web = new WebTurn(text, [...context, ...history.map((m) => m.text)].join("\n"));
@@ -308,6 +311,7 @@ export class PlatformChat {
       const providerFails = new Map<string, number>();
       let toolsOn = true; // false once every model that takes tools is resting: a plain-text answer beats none
       let usedTools = false;
+      let askedForDeliverable = false;
       let answered = false; // a model answered in this turn: the message's one request is spent
       for (let round = 0; round < 6; round++) {
         if (cancelled()) return { reply: "Cancelled.", limited: "cancelled" };
@@ -377,7 +381,19 @@ export class PlatformChat {
         answered = true;
         model = choice.candidate.model;
         const calls: ToolCall[] = plainOnly ? [] : res.toolCalls ?? [];
-        if (!calls.length) { reply = res.text.trim(); break; }
+        if (!calls.length) {
+          reply = res.text.trim();
+          if (!criteria.length || !bareCompletion(reply) || files.files.length || previews.length) break;
+          reply = MISSING_DELIVERABLE;
+          // An open endpoint must receive only the user's message, never this turn's
+          // history. Give normal providers one correction inside the original round cap.
+          if (askedForDeliverable || lastResort || round === 5) break;
+          askedForDeliverable = true;
+          messages.push({ role: "assistant", text: res.text }, {
+            role: "user", internal: true, text: "[IMPEX quality review] Give the requested deliverable or state what prevented it.",
+          });
+          continue;
+        }
         usedTools = true;
         messages.push({ role: "assistant", text: res.text, toolCalls: calls });
         for (const call of calls.slice(0, 3)) {
