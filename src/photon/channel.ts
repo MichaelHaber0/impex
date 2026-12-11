@@ -140,6 +140,7 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
   const chatMap = path.join(app.config.dataDir, "photon-chats.json");
   app.imessage = createLineView({ status: () => connector.status(), outbox, receiptFile, mapFile: chatMap, sessions: app.sessions });
   const hub = createChatHub(app, {
+    ...(app.sessionLog ? { sessionLog: app.sessionLog } : {}),
     name: "photon", signal: stop.signal, maxLength: 3000,
     mapFile: chatMap,
     // Kept on disk until answered (B-10): a restart resumes what never started and reports what was running.
@@ -353,7 +354,9 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
       void (async () => {
         try {
           await delivery.retryPending(60_000); await delivery.confirmRecent();
-          await delivery.noticeUndelivered(async (text) => { await app.notifier.notify(text, { title: "iMessage delivery" }); });
+          const lost = await delivery.noticeUndelivered(async (text) => { await app.notifier.notify(text, { title: "iMessage delivery" }); });
+          const owner = connector.currentChat();
+          if (lost && owner) app.sessionLog?.note({ channel: "photon", chat: owner, level: "owner" }, { t: "undelivered", count: lost, detail: "Photon accepted a reply and never delivered it" });
         }
         catch { app.logger.warn("photon_retry_unavailable"); }
         finally { retrying = false; }

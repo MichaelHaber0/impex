@@ -5,6 +5,7 @@ import path from "node:path";
 // Shared start-up for the long-running entry points (agent, telegram, email, serve):
 // load config, build the app, work out which interfaces are configured, start them, stop on Ctrl+C.
 import { connectMcp, createApp, type App } from "../app.ts";
+import { writeSessionPointer } from "../sessionlog/index.ts";
 import { loadEnvFile } from "../config/env-file.ts";
 import { loadStoredKeys } from "../config/keys.ts";
 import { ConfigError, loadConfig } from "../config/index.ts";
@@ -291,6 +292,8 @@ export async function runInterfaces(only?: InterfaceName, hooks: { onRunning?: (
     process.once("exit", release); // also when a restart ends the process with process.exit
     app = createApp(config);
     const a = app;
+    // Tells the executive controller (its own clone) where this IMPEX keeps its conversation reviews (ADR-0185).
+    if (a.sessionLog) writeSessionPointer(a.sessionLog.dir);
     const warn = (line: string) => console.error(`! ${line}`);
     // A Windows notification (and, if Michael wants, a spoken one) for what IMPEX says while its window is closed.
     if (config.desktopNotify && process.platform === "win32") {

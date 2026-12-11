@@ -7,7 +7,7 @@ Generated from src/config/registry.ts by `npm run settings:docs`: change the tab
 Settings go in `.env` beside `package.json` on the PC or the server (a value already in the real environment wins); free
 provider keys can also be pasted on the Models page. Never commit a `.env`, and never paste a secret into a chat or a document.
 
-263 settings in use, 19 retired. 111 are read once at start by `src/config/` (Loader: yes):
+266 settings in use, 19 retired. 114 are read once at start by `src/config/` (Loader: yes):
 a wrong value there stops the start with a message that names the setting. The others are read where they are used, so a
 typo is not reported; new settings go through the loader (the test lets the others only shrink).
 
@@ -183,6 +183,9 @@ IMPEX never shows, logs or sends.
 
 | Setting | Default | Values | Where | Loader | What it does |
 |-|-|-|-|-|-|
+| `IMPEX_SESSION_LOG` | `on` | on \| off | PC or server | yes | on: your own chats are recorded (secrets and other people's contacts masked) and reviewed for defects when they end; local only (ADR-0185). |
+| `IMPEX_SESSION_IDLE_MIN` | `30` | an integer from 5 to 1440 | PC or server | yes | A conversation is over, and reviewed, after this many quiet minutes (or at /new). |
+| `IMPEX_SESSION_REPORTS_DIR` | `<IMPEX_DATA_DIR>/session-reports` | a folder | PC or server | yes | Where conversation records, reviews and findings are kept; the executive controller reads findings.json from here. |
 | `IMPEX_DATA_DIR` | `./data` | a directory path | PC or server | yes | Where IMPEX keeps its state: memory, schedules, logs, keys. |
 | `IMPEX_MCP_CONFIG` | `./impex.mcp.json` | a file path | PC or server | yes | The MCP servers IMPEX may start (see impex.mcp.example.json). |
 | `IMPEX_LOG_LEVEL` | `info` | debug \| info \| warn \| error | PC or server | yes | How much goes to data/log.jsonl. |

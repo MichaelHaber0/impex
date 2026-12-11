@@ -54,6 +54,7 @@ import { detectMachine, type Machine } from "./execution/machine.ts";
 import { placementRefusal, type ExecutionMode } from "./execution/placement.ts";
 import { cloudGoals, executionTools, Machines, probeCloud, probePc, sshCloudRunner, EXECUTION_GROUP, EXECUTION_DESCRIPTION, type CloudRunner } from "./execution/tools.ts";
 import { createLogger, redactValue, type Logger } from "./shared/logger.ts";
+import { createSessionLog, type SessionLog } from "./sessionlog/index.ts";
 import { guardEngineFolder } from "./tools/engine-folder.ts";
 import { setOwnGitOwners } from "./tools/builtin/trust.ts";
 import { createToolRegistry, type Risk, type Tool, type ToolRegistry } from "./tools/registry.ts";
@@ -140,6 +141,8 @@ export interface App {
   config: Config;
   /** The owner's own iMessage line, once its channel runs (E-357): what the web chat can say about it. */
   imessage?: { describe(): string };
+  /** The record and review of Michael's own conversations (ADR-0185); absent when IMPEX_SESSION_LOG is off. */
+  sessionLog?: SessionLog;
   /** This machine and the other one (computer and cloud server), as measured (ADR-0097). */
   machines: Machines;
   orchestrator: Orchestrator;
@@ -1313,7 +1316,21 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const browser = pcToken && process.platform !== "win32" && !overrides.browser
     ? preferRemote(ownBrowser, { base: `http://127.0.0.1:${BRIDGE_PORT}`, token: pcToken, ...(overrides.fetch ? { fetch: overrides.fetch } : {}) })
     : ownBrowser;
-  const closers: Array<() => void> = [() => connections.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), () => processes.stopAll()];
+  // ADR-0185: every conversation of Michael's own chats is recorded (redacted, local) and reviewed for defects when it ends.
+  const sessionLog = config.sessionLog.enabled ? createSessionLog({
+    dir: config.sessionLog.dir, idleMs: config.sessionLog.idleMs, redact: (t) => logger.redact(t), now,
+    warn: (event, data) => logger.warn(event, data ?? {}),
+    // On the server, the findings also go to the PC's IMPEX through the bridge, where the executive controller reads them.
+    ...(process.env.IMPEX_PC_TOKEN?.trim() && process.platform !== "win32" && !overrides.browser ? { ship: async (review) => {
+      const res = await (overrides.fetch ?? fetch)(`http://127.0.0.1:${BRIDGE_PORT}/v1/session-findings`, {
+        method: "POST", headers: { authorization: `Bearer ${process.env.IMPEX_PC_TOKEN!.trim()}`, "content-type": "application/json" },
+        body: JSON.stringify(review), signal: AbortSignal.timeout(10_000),
+      });
+      return res.ok;
+    } } : {}),
+    onReview: (r) => { if (r.findings.length) logger.info("session_reviewed", { channel: r.channel, findings: r.findings.length, worst: r.findings[0]!.severity }); },
+  }) : undefined;
+  const closers: Array<() => void> = [() => sessionLog?.stop(), () => connections.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), () => processes.stopAll()];
   // Documents (ADR-0073): Word and web pages by code; PDFs printed by IMPEX's own Chrome.
   tools.add([transcribeTool({ workspace: path.resolve("workspace"), transcribe: (a, m, s) => voice.transcribe(a, m, s), can: () => voice.canTranscribe() })]);
   tools.add(documentTools({ workspace: path.resolve("workspace"), ...(ownBrowser.printPdf ? { printPdf: (html: string) => ownBrowser.printPdf!(html) } : {}) }));
@@ -1541,6 +1558,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     setRestarter: (fn) => void (restarter = fn),
     restart: (note) => restarter?.(note),
     busy: () => inFlight > 0,
+    ...(sessionLog ? { sessionLog } : {}),
     onClose: (fn) => void closers.push(fn),
     close: () => closers.splice(0).forEach((c) => c()),
   };
