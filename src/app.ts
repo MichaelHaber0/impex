@@ -55,6 +55,7 @@ import { placementRefusal, type ExecutionMode } from "./execution/placement.ts";
 import { cloudGoals, executionTools, Machines, probeCloud, probePc, sshCloudRunner, EXECUTION_GROUP, EXECUTION_DESCRIPTION, type CloudRunner } from "./execution/tools.ts";
 import { createLogger, type Logger } from "./shared/logger.ts";
 import { guardEngineFolder } from "./tools/engine-folder.ts";
+import { setOwnGitOwners } from "./tools/builtin/trust.ts";
 import { createToolRegistry, type Risk, type Tool, type ToolRegistry } from "./tools/registry.ts";
 import { McpClient } from "./mcp/client.ts";
 import { loadMcpConfig } from "./mcp/config.ts";
@@ -456,6 +457,7 @@ export function recentElsewhere(sessions: SessionsView, current: string | undefi
 }
 
 export function createApp(config: Config, overrides: AppOverrides = {}): App {
+  setOwnGitOwners(config.ownGitOwners);
   const secrets = [
     config.secrets.groqApiKey, config.secrets.apiToken, config.secrets.telegramToken,
     config.secrets.gmailClient?.clientSecret, config.secrets.gmail?.refreshToken,

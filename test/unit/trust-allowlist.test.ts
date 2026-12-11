@@ -81,3 +81,13 @@ test("E-03: IMPEX's own repository counts as Michael's by default", () => {
   // The default owners come from IMPEX's own origin: its source folder is never someone else's repository.
   assert.equal(inForeignRepo(path.resolve(import.meta.dirname, "..", "..", "src")), false);
 });
+
+test("E-03: IMPEX_OWN_GIT_OWNERS reaches the trust check through loadConfig, not process.env", async () => {
+  const { loadConfig } = await import("../../src/config/index.ts");
+  const { setOwnGitOwners } = await import("../../src/tools/builtin/trust.ts");
+  const cfg = loadConfig({ IMPEX_OWN_GIT_OWNERS: "Alice, bob  carol" });
+  assert.deepEqual([...cfg.ownGitOwners], ["alice", "bob", "carol"]);
+  assert.deepEqual([...loadConfig({}).ownGitOwners], []);
+  setOwnGitOwners(cfg.ownGitOwners);
+  setOwnGitOwners([]); // leave no trace for the other tests
+});

@@ -122,9 +122,15 @@ const readSmall = (file: string): string | undefined => {
 // IMPEX's own repository root: this file is src/tools/builtin/trust.ts.
 const SELF_ROOT = path.resolve(import.meta.dirname, "..", "..", "..");
 let defaultOwners: string[] | undefined;
+let configuredOwners: string[] = [];
+/** The extra own Git accounts from IMPEX_OWN_GIT_OWNERS, read by `loadConfig`; the app sets them once at start. */
+export function setOwnGitOwners(owners: readonly string[]): void {
+  configuredOwners = owners.map((o) => o.toLowerCase());
+  defaultOwners = undefined;
+}
 function ownOwnersDefault(): string[] {
   if (!defaultOwners) {
-    const fromEnv = (process.env.IMPEX_OWN_GIT_OWNERS ?? "").split(/[\s,]+/).map((s) => s.trim().toLowerCase()).filter(Boolean);
+    const fromEnv = configuredOwners;
     const self = repoRemotes(SELF_ROOT, readSmall)?.map(ownerOf).filter((o): o is string => Boolean(o)) ?? [];
     defaultOwners = [...new Set([...fromEnv, ...self])];
   }
