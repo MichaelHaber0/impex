@@ -17,6 +17,19 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-03: trust.ts allow-list (E-03) and checked opens (E-11) (Claude Code, branch claude/project-thread-6853ig)
+- E-03: `commandIsThirdParty` now taints anything it does not know. Local: a list of programs (files, text, build/test/lint,
+  PowerShell cmdlets), package managers only for run/test/build-type subcommands (their package.json scripts are followed),
+  `npx` only for a tool in the list, `node`/`python` scripts and `-e`/`-c` code judged by whether they use the network,
+  shell scripts judged line by line, `python -m` for listed modules. A repository whose remote belongs to another account
+  (`inForeignRepo`; own accounts = IMPEX's own origin plus `IMPEX_OWN_GIT_OWNERS`) is third-party for shell, git, code and file tools.
+- E-11: `src/shell/opened.ts` checks the file actually opened (`/proc/self/fd`) when a fence is on; pc, code, data, docs,
+  office and library file tools read and write through it. Writes create inside a checked folder with `O_NOFOLLOW` and
+  truncate only after the check, so a write through a symlinked final name now fails on the fenced server.
+- Verified: both reproduced on `main` first (9 of 10 sampled commands wrongly local; a swapped link let `read_file` return a
+  key file). Node 24 `npm run check`: 1673 tests, 0 fail, 7 skipped; all five evaluations pass.
+- Behaviour change: at `auto`, commands with unknown programs (ffmpeg, docker, rsync, …) now taint the task, so later risky
+  steps ask; at `full` nothing more asks (ADR-0099). Not verified on Windows; `mkdir -p` and hard links are not covered.
 ## 2026-12-11: land open draft PRs, flaky Photon webhook test E-376 (Claude Code, branch claude/project-thread-tze22x)
 - Landing: merged main into PRs 100, 121, 104, 44, 84 (docs-only conflicts, no force push) and 97 (merged by the owner). Real fixes the merge needed: coding eval and `device.ts` still used `import.meta.main` (E-104 test), `IMPEX_OWN_GIT_OWNERS` moved into `loadConfig` and the settings table (PR 44). `npm run check` green on each head; CI green on 100, 104, 44, 84, 121. PR 122 (Brevo) is superseded by ADR-0178; PR 83 (operator restart) has 17 code conflicts: rework or close.
 - E-376: `photon-webhook.test.ts` read the clock at file load; now read per call, stale offsets ±303 s. Old test fails with a 2.1 s stall, new passes.
