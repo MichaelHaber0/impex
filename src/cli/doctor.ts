@@ -14,6 +14,7 @@ import { FREE_PROVIDERS, freeProvider, listModels, pickModel, pickModels } from 
 import { CHORE_IDS, dataDirFromRealEnv, findChores, fixChore, type Chore, type ChoreId } from "../setup/chores.ts";
 import { scrubCredentials, secretValues } from "../setup/credentials.ts";
 import { redactRecord } from "../shared/logger.ts";
+import { isEntryPoint } from "../shared/entry.ts";
 
 export interface Finding {
   /** Which service this is about, for the status page (provider id, "telegram", "sms", ...). */
@@ -221,7 +222,7 @@ export function render(findings: Finding[]): string {
   return findings.map((f) => `${MARK[f.level]}${f.title}${f.detail ? `\n      ${f.detail}` : ""}`).join("\n");
 }
 
-if (import.meta.main) {
+if (isEntryPoint(import.meta.url)) {
   process.chdir(path.resolve(import.meta.dirname, "../.."));
   const envFile = path.resolve(".env");
   const envText = readEnvText(envFile)?.text ?? "";

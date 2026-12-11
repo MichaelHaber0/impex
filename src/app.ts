@@ -53,7 +53,7 @@ import { syncTarget } from "./cli/sync.ts";
 import { detectMachine, type Machine } from "./execution/machine.ts";
 import { placementRefusal, type ExecutionMode } from "./execution/placement.ts";
 import { cloudGoals, executionTools, Machines, probeCloud, probePc, sshCloudRunner, EXECUTION_GROUP, EXECUTION_DESCRIPTION, type CloudRunner } from "./execution/tools.ts";
-import { createLogger, type Logger } from "./shared/logger.ts";
+import { createLogger, redactValue, type Logger } from "./shared/logger.ts";
 import { guardEngineFolder } from "./tools/engine-folder.ts";
 import { createToolRegistry, type Risk, type Tool, type ToolRegistry } from "./tools/registry.ts";
 import { McpClient } from "./mcp/client.ts";
@@ -1276,7 +1276,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(path.join(dir, `${id}-${now()}.json`), JSON.stringify({ id, messages: replaced }), "utf8");
     },
-    onSessionUpdated: (s) => sessions.save(secrets.length ? (JSON.parse(logger.redact(JSON.stringify(s))) as typeof s) : s),
+    onSessionUpdated: (s) => sessions.save(secrets.length ? redactValue(s, (t) => logger.redact(t)) : s),
     personality: () => { const s = settings.get(); return { responseLength: s.responseLength, friendliness: s.friendliness, customPersonality: s.customPersonality }; },
     ...(overrides.now ? { now: overrides.now } : {}),
   });
