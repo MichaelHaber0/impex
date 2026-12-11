@@ -142,6 +142,8 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
     // Kept on disk until answered (B-10): a restart resumes what never started and reports what was running.
     queueFile: path.join(app.config.dataDir, "photon-queue.json"),
     taskInstructions: photonCapabilityBrief(),
+    // The PC kill switch and its status, only from the owner's own chat (ADR-0181).
+    ...(app.pcControl ? { control: (text: string) => app.pcControl!.command(text) } : {}),
     sendOne: async (chat: string, text) => { await delivery.sendText(chat, text); },
     sendText: (chat: string, text, answers) => sendReply(chat, text, answers),
     async sendFile(chat, file) {
@@ -264,6 +266,8 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
             void hub.send(chat, `I restarted while picking up ${lost.length === 1 ? "a message" : lost.length + " messages"} from you, so I did not act on ${lost.length === 1 ? "it" : "them"}. Send ${lost.length === 1 ? "it" : "them"} again if you still want ${lost.length === 1 ? "it" : "them"}.`).catch(() => {});
           }
         }
+        const notice = app.pcControl?.takeNotice();
+        if (notice) void hub.send(chat, notice).catch(() => {});
         const claimed = claimPhotonWork(receiptFile, chat);
         if (!claimed) break;
         const { id: rowId, work } = claimed;
@@ -344,7 +348,10 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
     if (++ticks % 15 === 0 && !retrying) {
       retrying = true;
       void (async () => {
-        try { await delivery.retryPending(60_000); await delivery.confirmRecent(); }
+        try {
+          await delivery.retryPending(60_000); await delivery.confirmRecent();
+          await delivery.noticeUndelivered(async (text) => { await app.notifier.notify(text, { title: "iMessage delivery" }); });
+        }
         catch { app.logger.warn("photon_retry_unavailable"); }
         finally { retrying = false; }
       })();

@@ -16,7 +16,7 @@ export type Verdict = { decision: "allow" } | { decision: "ask" | "deny"; reason
 export const AUTONOMY_LEVELS = ["ask", "auto", "full"] as const;
 export type Autonomy = (typeof AUTONOMY_LEVELS)[number];
 
-type Checkable = Pick<Tool<any>, "name" | "risk" | "riskFor" | "askWhenTainted" | "mustAsk" | "interaction" | "contained">;
+type Checkable = Pick<Tool<any>, "name" | "risk" | "riskFor" | "askWhenTainted" | "mustAsk" | "interaction" | "contained" | "preAuthorized">;
 
 // ADR-0087: what the user asked for is not asked about again. Reading third-party text (a page, a mail) taints the task,
 // and a tainted task used to ask before every click. Now a call that is the user's own request goes through on auto/full:
@@ -122,6 +122,12 @@ export function checkTool(
   }
   // ADR-0093: effects that stay inside a sandboxed workspace change nothing outside it, so they never ask.
   if (tool.contained && risk === "reversible") return { decision: "allow" };
+  // His written, revocable consent covers this tool (ADR-0181): no question until the task has read outside text.
+  if (!ctx.tainted) {
+    let consented = false;
+    try { consented = tool.preAuthorized?.() === true; } catch { consented = false; }
+    if (consented) return { decision: "allow" };
+  }
   // Full access: never a question. What his own words ask for runs; after outside text a few things are refused.
   if (full && ctx.tainted) {
     const knownUrls = ctx.knownUrls ?? new Set<string>();

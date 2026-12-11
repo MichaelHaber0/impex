@@ -7,7 +7,7 @@ Generated from src/config/registry.ts by `npm run settings:docs`: change the tab
 Settings go in `.env` beside `package.json` on the PC or the server (a value already in the real environment wins); free
 provider keys can also be pasted on the Models page. Never commit a `.env`, and never paste a secret into a chat or a document.
 
-244 settings in use, 19 retired. 108 are read once at start by `src/config/` (Loader: yes):
+262 settings in use, 19 retired. 110 are read once at start by `src/config/` (Loader: yes):
 a wrong value there stops the start with a message that names the setting. The others are read where they are used, so a
 typo is not reported; new settings go through the loader (the test lets the others only shrink).
 
@@ -96,7 +96,9 @@ IMPEX never shows, logs or sends.
 | `IMPEX_MAX_STEPS` | `40` | an integer from 1 to 200 | PC or server | yes | Model calls in one round of a task, before it checks its limits and carries on. |
 | `IMPEX_AUTO_CONTINUE` | `100000` | an integer from 0 to 100000 | PC or server | yes | How often a task may extend its round by itself; the default means it keeps going until done. |
 | `IMPEX_COMPACT_CHARS` | `120000` | an integer from 10000 to 2000000 | PC or server | yes | A conversation longer than this, in characters, has its older part summarized. |
-| `IMPEX_GOAL_ROUNDS` | `10` | an integer from 1 to 40 | PC or server | yes | Work sessions one background goal may use. |
+| `IMPEX_GOAL_ROUNDS` | `100` | an integer from 1 to 500 | PC or server | yes | Work sessions one background goal may use (ADR-0182: enough for a job of a day or more). |
+| `IMPEX_GOAL_HOURS` | `72` | an integer from 1 to 720 | PC or server | yes | Wall-clock hours one background goal may work before it pauses and asks to be resumed; sessions that wait for free models count. |
+| `IMPEX_GOAL_SESSION_MIN` | `120` | an integer from 10 to 720 | PC or server | yes | The longest one goal work session may run before the watchdog stops it and the next one carries on. |
 | `IMPEX_GOAL_BUDGET_USD` | `2` | a number greater than 0 | PC or server | yes | The most one background goal may spend on paid models. |
 | `IMPEX_PROCESS_MAX_MIN` | `120` | minutes, 1 or more | PC or server | no | The longest a background process IMPEX started may run before it is stopped. |
 
@@ -250,8 +252,13 @@ IMPEX never shows, logs or sends.
 | `IMPEX_MAIL_MAX_BYTES` | `15728640` | an integer up to 26214400 | .env.public | no | Largest raw inbound message accepted (Cloudflare's own limit is 25 MiB). |
 | `IMPEX_MAIL_ACCOUNT_MB` | `50` | an integer from 1 to 4096 | .env.public | no | Mailbox storage per account, in megabytes. |
 | `IMPEX_MAIL_SEND` | `off` | broker or off | .env.public | no | broker sends outgoing mail through the billing broker's mail route, and off leaves reading and drafting only. |
+| `IMPEX_MAIL_SEND_ACCOUNTS` |  | comma-separated account ids | .env.public | no | Only these accounts may send email (the rest keep reading and drafting), and unset lets every account send once sending is on. |
+| `IMPEX_MAIL_PHOTON_PROJECT_ID` |  | pho_prj_ followed by an id | .env.public | no | The Photon project that holds the email domain; with a webhook secret it turns on the signed Photon mail route (ADR-0178). |
+| `IMPEX_MAIL_PHOTON_WEBHOOK_SECRET` (secret) |  | whsec_ followed by base64 | .env.public | no | Signing secret of the Photon webhook destination for email events; the route does not exist without it. |
+| `IMPEX_MAIL_PHOTON_WEBHOOK_SECRET_NEXT` (secret) |  | whsec_ followed by base64 | .env.public | no | A second accepted signing secret, so the destination's secret can be rotated without a gap. |
+| `IMPEX_MAIL_PHOTON_DOMAIN` |  | a domain name | .env.public | no | The domain connected to Photon when it is a subdomain of IMPEX_MAIL_DOMAIN; mail to name@that-domain reaches name's mailbox. |
 | `IMPEX_MAIL_SEND_PER_USER_DAY` | `10` | an integer from 1 to 1000 | .env.public | no | Messages one account may send per UTC day. |
-| `IMPEX_MAIL_SEND_DAY` | `80` | an integer from 1 to 100000 | .env.public | no | Messages all accounts together may send per UTC day (Resend Free allows 100). |
+| `IMPEX_MAIL_SEND_DAY` | `80` | an integer from 1 to 100000 | .env.public | no | Messages all accounts together may send per UTC day (Resend Free allows 100; Photon is also limited by IMPEX_BROKER_PHOTON_MAIL_DAY_UNITS). |
 | `IMPEX_MAIL_SEND_MONTH` | `2400` | an integer from 1 to 1000000 | .env.public | no | Messages all accounts together may send per 30 days (Resend Free allows 3,000 a month). |
 | `IMPEX_PUBLIC_MEMORY_MAX_MB` | `180` | an integer from 1 to 65536 | .env.public | no | The service's memory limit in MB, which its own memory reading is measured against. |
 | `IMPEX_PUBLIC_ADMIN_TOKEN` (secret) |  | 32 or more characters | .env.public | no | Operator token for /admin, which shows counts only. |
@@ -284,6 +291,17 @@ IMPEX never shows, logs or sends.
 | `IMPEX_BROKER_BREVO_SENDER` (secret) |  | an email address | broker | no | The sender of those emails. |
 | `IMPEX_BROKER_BREVO_ACCOUNT_ID` |  | a numeric id | broker | no | The Brevo account the key must belong to. |
 | `IMPEX_BROKER_BREVO_KEY_SHA256` (secret) |  | 64 hex digits | broker | no | SHA-256 of the Brevo key, so a swapped key is refused. |
+| `IMPEX_BROKER_PHOTON_MAIL_KEY` (secret) |  | a Photon API key | broker | no | Photon key for user mail (ADR-0178); with it the broker serves the Photon mail routes and ignores the Resend ones. |
+| `IMPEX_BROKER_PHOTON_PROJECT_ID` |  | pho_prj_ followed by an id | broker | no | The Photon project the key belongs to; required with IMPEX_BROKER_PHOTON_MAIL_KEY. |
+| `IMPEX_BROKER_PHOTON_MAIL_DOMAIN` |  | a domain name | broker | no | The domain of account addresses; every From address must be on it. |
+| `IMPEX_BROKER_PHOTON_DOMAIN` |  | a domain name | broker | no | The domain connected to Photon when it is a subdomain of the mail domain (the real address then becomes the Reply-To). |
+| `IMPEX_BROKER_PHOTON_ORG_ID` |  | pho_org_ followed by an id | broker | no | Photon organization id, used only to read the remaining promotional credit when the key is allowed to. |
+| `IMPEX_BROKER_PHOTON_MAIL_SEND` | `off` | on or off | broker | no | on lets the broker send through Photon, but only with a budget above zero; off still counts inbound mail. |
+| `IMPEX_BROKER_PHOTON_MAIL_BUDGET_CENTS` | `0` | an integer from 0 to 1000000 | broker | no | Most Photon spend, in cents, that IMPEX will count against the promotional credit in total; 0 means nothing is ever sent. |
+| `IMPEX_BROKER_PHOTON_MAIL_RESERVE_CENTS` | `1500` | an integer from 0 to 1000000 | broker | no | Cents of the budget kept untouched, because Photon bills inbound mail that IMPEX cannot refuse. |
+| `IMPEX_BROKER_PHOTON_MAIL_DAY_UNITS` | `300` | an integer from 1 to 100000 | broker | no | Outgoing recipients all accounts together may be sent to per UTC day, enforced by the broker itself. |
+| `IMPEX_BROKER_PHOTON_MAIL_USER_DAY_UNITS` | `10` | an integer from 1 to 1000 | broker | no | Outgoing recipients one account may be sent to per UTC day, enforced by the broker itself. |
+| `IMPEX_BROKER_PHOTON_MAIL_KILL` | `off` | off or release-domain | broker | no | release-domain disconnects the Photon domain at the hard stop so inbound mail stops being billed, at the cost of losing inbound mail. |
 | `IMPEX_BROKER_RESEND_KEY` (secret) |  | an API key | broker | no | Resend key for outgoing user mail (ADR-0171); with it the other three IMPEX_BROKER_RESEND_ settings are required. |
 | `IMPEX_BROKER_RESEND_ACCOUNT_ID` |  | a short id | broker | no | The account name written in the free-quota evidence file for service resend. |
 | `IMPEX_BROKER_RESEND_DOMAIN` |  | a domain name | broker | no | The verified sending domain; every From address must be on it. |

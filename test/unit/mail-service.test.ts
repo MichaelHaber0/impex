@@ -44,11 +44,11 @@ function stubSender(result: SendResult | ((m: OutgoingEmail) => SendResult) = { 
   return { sender, sent };
 }
 
-function world(o: { sender?: MailSender; now?: () => number; caps?: ConstructorParameters<typeof MailService>[0]["caps"]; limits?: ConstructorParameters<typeof MailStore>[2] extends infer T ? (T extends { limits?: infer L } ? L : never) : never } = {}) {
+function world(o: { sender?: MailSender; sendAccounts?: (account: string) => boolean; now?: () => number; caps?: ConstructorParameters<typeof MailService>[0]["caps"]; limits?: ConstructorParameters<typeof MailStore>[2] extends infer T ? (T extends { limits?: infer L } ? L : never) : never } = {}) {
   const accounts = new Accounts(":memory:", randomBytes(32));
   const store = accounts.attach((db, key) => new MailStore(db, key, { domain: DOMAIN, ...(o.limits ? { limits: o.limits } : {}) }));
   const delivered: { account: string; text: string }[] = [];
-  const service = new MailService({ store, accounts, ...(o.sender ? { sender: o.sender } : {}), ...(o.caps ? { caps: o.caps } : {}), ...(o.now ? { now: o.now } : {}), deliver: async (account, text) => { delivered.push({ account, text }); return true; } });
+  const service = new MailService({ store, accounts, ...(o.sender ? { sender: o.sender } : {}), ...(o.caps ? { caps: o.caps } : {}), ...(o.sendAccounts ? { sendAccounts: o.sendAccounts } : {}), ...(o.now ? { now: o.now } : {}), deliver: async (account, text) => { delivered.push({ account, text }); return true; } });
   /** A new account, with its mailbox named from its email as at sign-up (the platform's onEmail hook); `seed: false` leaves it without one. */
   const make = (email: string, seed = true) => {
     const id = accounts.createPasswordAccount(email, HASH, Date.now())!;
@@ -311,6 +311,23 @@ test("send caps: per account, per hour, global, recipients and attachments fail 
   const twoFiles = w.store.box(b).saveDraft({ to: ["a@x.test"], subject: "s", text: "t", files: [{ name: "a.txt", type: "text/plain", bytes: Buffer.from("a") }, { name: "b.txt", type: "text/plain", bytes: Buffer.from("b") }] }, Date.now());
   assert.match(((await w.service.send(b, twoFiles.id)) as { reason: string }).reason, /attachments/);
   assert.throws(() => w.store.box(b).saveDraft({ to: ["a@x.test"], subject: "s", text: "t", files: [{ name: "x.exe", type: "application/octet-stream", bytes: Buffer.from("MZ") }] }, Date.now()), /cannot be attached/);
+});
+
+test("sending can be opened for chosen accounts only; everyone else keeps drafts and nothing is sent or counted", async () => {
+  const stub = stubSender();
+  let owner = "";
+  const w = world({ sender: stub.sender, sendAccounts: (account) => account === owner, caps: { perAccountDay: 5, globalDay: 1 } });
+  owner = w.make("owner@example.test");
+  const other = w.make("other@example.test");
+  const draft = (acct: string) => w.store.box(acct).saveDraft({ to: ["bob@example.com"], subject: "s", text: "t" }, Date.now()).id;
+  const refused = await w.service.send(other, draft(other));
+  assert.equal(refused.ok, false);
+  assert.equal((refused as { state: string }).state, "unavailable");
+  assert.match((refused as { reason: string }).reason, /not open for this account/);
+  assert.equal(stub.sent.length, 0);
+  // The refusal used none of the global cap of 1: the owner can still send.
+  assert.equal((await w.service.send(owner, draft(owner))).ok, true);
+  assert.equal(stub.sent.length, 1);
 });
 
 test("send truth: sent only with provider evidence; unclear results block a repeat; refusals give the caps back", async () => {
@@ -653,9 +670,10 @@ test("organize, search, follow-up reminders (code-written text), settings, and a
 test("mail tools are declared with their own permissions and the system prompt tells the model the rules", async () => {
   const t = agent();
   const mary = t.make("mary@example.test");
-  await t.say(mary, "hello", [{ text: "hi" }]);
+  await t.say(mary, "what is in my inbox?", [{ text: "hi" }]); // a mail question: every mail tool is offered (E-355 cuts the list to 16 otherwise)
   const names = (t.requests[0]!.tools ?? []).map((x) => x.name);
-  for (const n of ["email_address", "email_list", "email_search", "email_read", "email_thread", "email_attachment_text", "email_compose", "email_send", "email_organize", "email_settings", "email_follow_up"]) assert.ok(names.includes(n), n);
+  assert.ok(names.length <= 16, `${names.length} tools`);
+  for (const n of ["email_address", "email_list", "email_search", "email_read", "email_thread", "email_attachment_text", "email_compose", "email_send", "email_organize", "email_settings", "email_follow_up", "email_status"]) assert.ok(names.includes(n), n);
   assert.match(t.requests[0]!.system, /never send email yourself/);
   assert.match(t.requests[0]!.system, /<mail-data>/);
   // Without the mail option the public assistant has no mail tools at all.

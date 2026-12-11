@@ -4,6 +4,7 @@
 import { createHash } from "node:crypto";
 import type { Accounts } from "../accounts.ts";
 import { newIdempotencyKey, SendGuard, type MailSender, type SendCaps, type SendResult } from "./outbound.ts";
+import type { PhotonBroker } from "./photon.ts";
 import { MailStore, type Mailbox, type MailMessage } from "./store.ts";
 
 export interface MailServiceOptions {
@@ -11,7 +12,11 @@ export interface MailServiceOptions {
   accounts: Pick<Accounts, "take" | "refund" | "blind">;
   /** Absent: reading and drafting work, sending says plainly that outbound mail is not set up. */
   sender?: MailSender;
+  /** Photon (ADR-0178): delivery results are looked up here when an event was missed. */
+  photon?: PhotonBroker;
   caps?: Partial<SendCaps>;
+  /** When given, only accounts it accepts may send (the owner tests live sending before it opens to everyone); the rest keep drafts. */
+  sendAccounts?: (account: string) => boolean;
   /** The channel's own-chat send (the iMessage line's `deliver`). It is never given a recipient and never writes into the conversation. */
   deliver?: (account: string, text: string) => Promise<boolean>;
   now?: () => number;
@@ -36,13 +41,15 @@ export class MailService {
   readonly guard: SendGuard;
   private readonly accounts: MailServiceOptions["accounts"];
   private sender: MailSender | undefined;
+  private readonly photon: PhotonBroker | undefined;
+  private readonly sendAccounts: ((account: string) => boolean) | undefined;
   deliver: MailServiceOptions["deliver"];
   private readonly now: () => number;
   private readonly log: (m: string) => void;
   private lastPurge = 0;
 
   constructor(o: MailServiceOptions) {
-    this.store = o.store; this.accounts = o.accounts; this.sender = o.sender; this.deliver = o.deliver;
+    this.store = o.store; this.accounts = o.accounts; this.sender = o.sender; this.photon = o.photon; this.sendAccounts = o.sendAccounts; this.deliver = o.deliver;
     this.now = o.now ?? Date.now; this.log = o.log ?? (() => {});
     this.guard = new SendGuard(o.accounts, o.caps, this.now);
   }
@@ -94,7 +101,10 @@ export class MailService {
     const mail = { to: draft.to.map((a) => a.address), files };
     const problem = this.guard.check(mail);
     if (problem) return { ok: false, state: "refused", reason: problem };
+    if (this.sendAccounts && !this.sendAccounts(account)) return { ok: false, state: "unavailable", reason: "Sending email is not open for this account yet; the draft is saved and nothing was sent." };
     if (!this.sender || !(await this.outboundReady())) return { ok: false, state: "unavailable", reason: "Sending email is not set up yet on this server; the draft is saved and nothing was sent." };
+    // A reply to mail that came through Photon is answered in the same Photon conversation (looked up in OUR database by the draft's In-Reply-To).
+    const thread = draft.body.inReplyTo ? this.store.photonByMessageId(account, draft.body.inReplyTo) : undefined;
     const reserved = this.guard.reserve(account, mail.to.length);
     if (!reserved.ok) return { ok: false, state: "refused", reason: reserved.reason };
     const at = this.now();
@@ -104,11 +114,12 @@ export class MailService {
       result = await this.sender.send({
         from: box.address(), to: mail.to, subject: draft.subject, text: draft.body.text, ...(draft.body.messageId ? { messageId: draft.body.messageId } : {}),
         ...(draft.body.inReplyTo ? { inReplyTo: draft.body.inReplyTo } : {}), ...(draft.body.references.length ? { references: draft.body.references } : {}),
-        files, idempotencyKey: `impex-${createHash("sha256").update(draftId).digest("hex").slice(0, 32)}`, user: this.accounts.blind(`mail-user:${account}`),
+        files, ...(thread?.space ? { thread: { space: thread.space, parent: thread.photonId } } : {}), idempotencyKey: `impex-${createHash("sha256").update(draftId).digest("hex").slice(0, 32)}`, user: this.accounts.blind(`mail-user:${account}`),
       });
     } catch { result = { status: "unknown", reason: "The mail service failed while sending; the message may or may not have gone out." }; }
     if (result.status === "sent") {
       box.finishSend(sendId, draftId, result.provider, result.id, mail.to, this.now());
+      if (result.provider === "photon") this.store.photonLink(account, result.id, draftId, result.space, this.now());
       return { ok: true, id: result.id, provider: result.provider, to: mail.to };
     }
     box.failSend(sendId, result.status, result.reason, this.now());
@@ -120,6 +131,33 @@ export class MailService {
   /** A fresh key for tests and callers that need one; drafts derive theirs from the draft id. */
   static key() { return newIdempotencyKey(); }
 
+  // ---- Delivery follow-up (Photon, ADR-0178) ----
+
+  /** Asks Photon about sent mail with no result yet (a lost event), then tells owners about failures. `tell` false only records. */
+  private async followDeliveries(now: number, tell = true) {
+    if (this.photon) {
+      for (const s of this.store.unsettledSends(now - 120_000)) {
+        const got = await this.photon.message(s.providerId);
+        if (!got) continue;
+        const state = got.status === "delivered" ? "delivered" : got.status === "failed" ? "failed" : got.status === "accepted" ? "partial" : undefined;
+        if (state) this.store.recordDelivery(s.providerId, state, got.failureCode ?? got.status, got.confirmedRecipients, now);
+      }
+    }
+    if (!tell || !this.deliver) return;
+    for (const n of this.store.deliveryNotices()) {
+      if (!this.store.claimDeliveryNotice(n.providerId)) continue;
+      const box = this.box(n.account);
+      if (n.state === "delivered" && box.settings().notify !== "all") continue;
+      const msg = box.get(n.message);
+      if (!msg) continue;
+      const to = msg.to.map((a) => oneLine(a.address, 60)).slice(0, 3).join(", ") || "the recipient";
+      const text = n.state === "delivered" ? `Your email “${oneLine(msg.subject || "(no subject)", 50)}” to ${to} was delivered.`
+        : n.state === "partial" ? `Your email “${oneLine(msg.subject || "(no subject)", 50)}” to ${to} reached only ${n.confirmed ?? "some"} of its recipients; the rest failed.`
+        : `Your email “${oneLine(msg.subject || "(no subject)", 50)}” to ${to} could NOT be delivered. Ask me to look at it.`;
+      try { await this.deliver(n.account, text); } catch { this.log("A delivery notice could not be sent."); }
+    }
+  }
+
   // ---- Periodic work: notifications, digests, trash ----
 
   /** Sends pending notifications and due digests, and empties old trash. Safe to call often; each message is announced at most once. */
@@ -127,7 +165,7 @@ export class MailService {
     const now = this.now();
     let notices = 0, digests = 0;
     if (now - this.lastPurge > 86_400_000) { this.lastPurge = now; try { this.store.purge(now); } catch { this.log("Mail clean-up failed."); } }
-    if (!this.deliver) return { notices, digests };
+    if (!this.deliver) { await this.followDeliveries(now, false); return { notices, digests }; }
     this.store.releaseStaleNotices(now);
     for (const n of this.store.pendingNotices()) {
       if (!this.store.claimNotice(n.account, n.message)) continue;
@@ -138,6 +176,7 @@ export class MailService {
       this.store.finishNotice(n.account, n.message, ok);
       if (ok) notices++;
     }
+    await this.followDeliveries(now);
     for (const account of this.store.digestsDue(now)) {
       const box = this.box(account);
       const unread = box.list({ folder: "inbox", unread: true, limit: 50 });

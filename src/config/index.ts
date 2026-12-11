@@ -68,8 +68,8 @@ export interface Config {
   sms?: { from: string; to: string };
   /** A Windows notification when IMPEX has something to say and the chat window is not open. */
   desktopNotify: boolean;
-  /** Background goals (ADR-0020): work sessions per goal and total spend per goal. */
-  goals: { maxRounds: number; maxCostUsd: number };
+  /** Background goals (ADR-0020, ADR-0182): work sessions, paid spend, wall-clock time per goal, and the longest one session. */
+  goals: { maxRounds: number; maxCostUsd: number; maxHours: number; sessionMs: number };
   /** Speech in and out on the server (Groq Whisper and Orpheus, or ElevenLabs for the voice). */
   voice: { enabled: boolean; sttModel: string; ttsModel: string; ttsVoice: string; elevenLabsVoiceId?: string; localStt?: { url: string; model: string } };
   telegramChats: number[];
@@ -141,7 +141,9 @@ const FIELDS = {
   IMPEX_CUSTOM_MAX_OUTPUT: int(256, 128_000),
   IMPEX_CUSTOM_HISTORY_CHARS: int(4_000, 4_000_000),
   IMPEX_DESKTOP_NOTIFY: onOff,
-  IMPEX_GOAL_ROUNDS: int(1, 40),
+  IMPEX_GOAL_ROUNDS: int(1, 500),
+  IMPEX_GOAL_HOURS: int(1, 720),
+  IMPEX_GOAL_SESSION_MIN: int(10, 720),
   IMPEX_GOAL_BUDGET_USD: z.coerce.number().positive(),
   IMPEX_VOICE: onOff,
   IMPEX_STT_MODEL: z.string().min(1).max(100),
@@ -326,6 +328,8 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const desktopNotify = read("IMPEX_DESKTOP_NOTIFY") === "on";
   const goalRounds = read("IMPEX_GOAL_ROUNDS");
   const goalBudget = read("IMPEX_GOAL_BUDGET_USD");
+  const goalHours = read("IMPEX_GOAL_HOURS");
+  const goalSessionMin = read("IMPEX_GOAL_SESSION_MIN");
   const voiceOn = read("IMPEX_VOICE") === "on";
   const sttModel = read("IMPEX_STT_MODEL");
   const localSttUrl = clean(env.IMPEX_LOCAL_STT_URL);
@@ -428,7 +432,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     // Whatever Michael listed comes first, in his order; the rest follow in the default order.
     modelOrder: Object.freeze([...modelOrder, ...DEFAULT_ORDER.filter((id) => !modelOrder.includes(id))]) as string[],
     desktopNotify,
-    goals: Object.freeze({ maxRounds: goalRounds, maxCostUsd: goalBudget }),
+    goals: Object.freeze({ maxRounds: goalRounds, maxCostUsd: goalBudget, maxHours: goalHours, sessionMs: goalSessionMin * 60_000 }),
     voice: Object.freeze({ enabled: voiceOn, sttModel, ttsModel, ttsVoice, ...(elevenLabsVoiceId ? { elevenLabsVoiceId } : {}), ...(localSttUrl ? { localStt: Object.freeze({ url: localSttUrl, model: localSttModel }) } : {}) }),
     compactChars,
     pcControl,

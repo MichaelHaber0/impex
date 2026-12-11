@@ -47,6 +47,7 @@ const A = {
   settings: z.object({
     signupsPaused: z.boolean(), maintenance: z.boolean(), inferenceOff: z.boolean(), backgroundOff: z.boolean(),
     disabledProviders: z.array(z.string().max(40)).max(50), userRequestsPerDay: z.number().int().min(0).max(100_000), userTokensPerDay: z.number().int().min(0).max(100_000_000),
+    unlimitedAccounts: z.array(z.string().min(1).max(80)).max(20),
     thresholds: z.object({ warn: z.number(), restrict: z.number(), reject: z.number() }).strict(),
   }).partial().strict(),
   account: z.object({ account: id, reason: z.string().max(200).default("operator") }).strict(),
