@@ -10,6 +10,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isEntryPoint } from "../../src/shared/entry.ts";
 
 export const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -99,7 +100,7 @@ export function score(task: CodingTask, dir: string): Score {
   return { task: task.id, passed, total, hidden: total ? passed / total : 0, tampered, failedChecks };
 }
 
-if (import.meta.main) {
+if (isEntryPoint(import.meta.url)) {
   const [id, dir] = process.argv.slice(2);
   const task = TASKS.find((t) => t.id === id);
   if (!task || !dir) { console.error("usage: node evals/coding/tasks.ts <t1|t2|t3> <project folder>"); process.exit(2); }
