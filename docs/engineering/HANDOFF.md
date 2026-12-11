@@ -172,3 +172,4 @@ Format:
 
 ## 2026-12-11: review fixes on the backlog sweep (PR 132, Claude Code)
 - OpenCode on PR 132: fixed `scripts/measure-git.ts` (credential.*/protocol.* values hidden, P1) and the legacy opt-out import (a ledger complaint is imported as `complained`; an old unsubscribe never softens a customer already marked `complained`; new test). Rejected P2 on `imessage_status`: `photon-chats.json` maps only the owner's paired chat (hub pairing), the tool already returns nothing when any message is `privateData`, and the texts are the owner's own.
+- PR 133 review: `Crm.suppress` itself now never softens a complaint (suppression row and customer), so the plain-address import path is covered too; the import builds a Set instead of `includes` in a loop. New test failed before the fix.
