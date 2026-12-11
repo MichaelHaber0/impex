@@ -81,3 +81,19 @@ test("no old files: nothing found, nothing written", () => {
   const r = importLegacyOptOuts(crmWith(), empty, T0, true);
   assert.deepEqual([r.addresses, r.hashes, r.found.salesJson, r.found.ledger], [0, 0, false, false]);
 });
+
+test("a ledger complaint stays a complaint, and an old unsubscribe never softens a customer already marked as one", () => {
+  const dir = oldFiles();
+  const db = new DatabaseSync(path.join(dir, "sales-operations", "ledger.sqlite"));
+  db.prepare("INSERT INTO suppressed VALUES (?, ?)").run(key("angry@thanks.example"), "spam complaint");
+  db.close();
+  const crm = crmWith();
+  const angry = crm.upsert({ email: "angry@thanks.example", source: "csv", consent: "customer" }, T0)!;
+  importLegacyOptOuts(crm, dir, T0, true);
+  assert.equal(crm.get(angry.id)!.marketing, "complained");
+  const crm2 = crmWith();
+  const c2 = crm2.upsert({ email: "no@thanks.example", source: "csv", consent: "customer" }, T0)!;
+  crm2.suppress("no@thanks.example", "complained", T0);
+  importLegacyOptOuts(crm2, dir, T0, true);
+  assert.equal(crm2.get(c2.id)!.marketing, "complained", "the older unsubscribe row must not overwrite the complaint");
+});

@@ -14,6 +14,8 @@ export interface LegacyOptOuts {
   addresses: Array<{ email: string; reason: "unsubscribed" | "bounced" }>;
   /** Hashes (sha256 of "email:<address>") from the ledger, opt-outs and revoked consent only. */
   hashes: string[];
+  /** The subset of `hashes` whose ledger reason was a complaint: imported as "complained", never softened to "unsubscribed". */
+  hashComplaints: string[];
   /** Ledger rows left out because their reason is not an opt-out, and hash-only entries of sales.json. */
   skipped: { ledgerOther: number; salesHashList: number };
   found: { salesJson: boolean; ledger: boolean };
@@ -22,7 +24,7 @@ export interface LegacyOptOuts {
 const OPT_OUT_REASON = /opt[- ]?out|unsubscrib|revoked|complain/i;
 
 export function readLegacyOptOuts(dataDir: string): LegacyOptOuts {
-  const out: LegacyOptOuts = { addresses: [], hashes: [], skipped: { ledgerOther: 0, salesHashList: 0 }, found: { salesJson: false, ledger: false } };
+  const out: LegacyOptOuts = { addresses: [], hashes: [], hashComplaints: [], skipped: { ledgerOther: 0, salesHashList: 0 }, found: { salesJson: false, ledger: false } };
   const salesFile = path.join(dataDir, "business", "sales.json");
   if (fs.existsSync(salesFile)) {
     out.found.salesJson = true;
@@ -42,7 +44,10 @@ export function readLegacyOptOuts(dataDir: string): LegacyOptOuts {
     try {
       if (db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'suppressed'").get()) {
         for (const r of db.prepare("SELECT email, reason FROM suppressed").all() as Array<{ email: string; reason: string }>) {
-          if (OPT_OUT_REASON.test(String(r.reason)) && /^[a-f0-9]{64}$/.test(String(r.email))) out.hashes.push(String(r.email));
+          if (OPT_OUT_REASON.test(String(r.reason)) && /^[a-f0-9]{64}$/.test(String(r.email))) {
+            out.hashes.push(String(r.email));
+            if (/complain/i.test(String(r.reason))) out.hashComplaints.push(String(r.email)); // a complaint stays a complaint
+          }
           else out.skipped.ledgerOther += 1;
         }
       }
@@ -59,7 +64,7 @@ export function importLegacyOptOuts(crm: Crm, dataDir: string, now: number, appl
   let customersMarked = 0;
   if (apply) {
     for (const a of found.addresses) crm.suppress(a.email, a.reason, now);
-    for (const h of found.hashes) customersMarked += crm.suppressLegacyHash(h, "unsubscribed", now);
+    for (const h of found.hashes) customersMarked += crm.suppressLegacyHash(h, found.hashComplaints.includes(h) ? "complained" : "unsubscribed", now);
   }
   return { addresses: found.addresses.length, hashes: found.hashes.length, customersMarked, skipped: found.skipped, found: found.found, applied: apply };
 }
