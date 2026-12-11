@@ -114,7 +114,7 @@ test("the data folder in OneDrive: one press copies, restarts to switch, and the
   assert.equal(found?.title, "IMPEX's data folder is inside OneDrive");
   assert.equal(found?.action, "Move it off OneDrive");
   // With saved passwords still in the records, removing them comes first, so the copy left behind is clean too.
-  const both = findChores({ platform: "linux", ...ctx, credentials: { files: [{ file: "tasks.jsonl", changed: 1 }], changed: 1, busy: [] } });
+  const both = findChores({ ...ctx, credentials: { files: [{ file: "tasks.jsonl", changed: 1 }], changed: 1, busy: [] } });
   assert.deepEqual(both.map((c) => c.id), ["old-credentials", "data-folder"]);
   assert.match(both[1]!.detail, /Remove the saved passwords above first/);
   // Dry run first: nothing copied.
