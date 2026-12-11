@@ -4,6 +4,7 @@
 // No new dependency, and the same on the PC and the server.
 import fs from "node:fs";
 import path from "node:path";
+import { readChecked, writeChecked } from "../../shell/opened.ts";
 import zlib from "node:zlib";
 import { z } from "zod";
 import type { Risk, Tool } from "../registry.ts";
@@ -228,11 +229,11 @@ export function loadTable(file: string, sheet?: string): { table: Table; note: s
   if (st.size > MAX_BYTES) throw new Error(`That file is ${Math.round(st.size / 1e6)} MB; the data tool reads up to ${MAX_BYTES / 1e6} MB.`);
   const ext = path.extname(file).toLowerCase();
   if (ext === ".xlsx" || ext === ".xlsm") {
-    const { table, sheets } = readXlsx(fs.readFileSync(file), sheet);
+    const { table, sheets } = readXlsx(readChecked(file), sheet);
     return { table, note: sheets.length > 1 ? ` (sheet ${sheet ?? sheets[0]}; the file has: ${sheets.join(", ")})` : "" };
   }
   if (ext === ".xls") throw new Error("Old .xls files are not supported: save it as .xlsx or .csv first.");
-  const text = fs.readFileSync(file, "utf8");
+  const text = readChecked(file, "utf8");
   if (ext === ".json" || ext === ".jsonl") {
     const data = ext === ".jsonl" ? text.split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l)) : JSON.parse(text);
     return { table: fromJson(data), note: "" };
@@ -243,9 +244,9 @@ export function loadTable(file: string, sheet?: string): { table: Table; note: s
 export function saveTable(t: Table, file: string): void {
   const ext = path.extname(file).toLowerCase();
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  if (ext === ".xlsx") fs.writeFileSync(file, writeXlsx(t, path.basename(file, ext)));
-  else if (ext === ".json") fs.writeFileSync(file, JSON.stringify(t.rows.map((r) => Object.fromEntries(t.columns.map((c, i) => [c, r[i]]))), null, 1));
-  else if (ext === ".csv" || ext === ".txt") fs.writeFileSync(file, "﻿" + toCsv(t)); // the mark makes Excel read UTF-8
+  if (ext === ".xlsx") writeChecked(file, writeXlsx(t, path.basename(file, ext)));
+  else if (ext === ".json") writeChecked(file, JSON.stringify(t.rows.map((r) => Object.fromEntries(t.columns.map((c, i) => [c, r[i]]))), null, 1));
+  else if (ext === ".csv" || ext === ".txt") writeChecked(file, "﻿" + toCsv(t)); // the mark makes Excel read UTF-8
   else throw new Error("Save as .csv, .xlsx or .json.");
 }
 
@@ -465,7 +466,7 @@ export function dataTools(opts: { workspace: string }): Tool<any>[] { // eslint-
         if (fs.existsSync(out) && !i.overwrite) throw new Error(`${out} already exists; set overwrite to replace it, or pick another name.`);
         const svg = chartSvg(t, i.chart);
         fs.mkdirSync(path.dirname(out), { recursive: true });
-        fs.writeFileSync(out, /\.html?$/i.test(out) ? chartPage(svg, i.chart.title ?? `${i.chart.y} by ${i.chart.x}`) : svg);
+        writeChecked(out, /\.html?$/i.test(out) ? chartPage(svg, i.chart.title ?? `${i.chart.y} by ${i.chart.x}`) : svg);
         lines.push(`Drew a ${i.chart.type} chart of "${i.chart.y}" by "${i.chart.x}": ${out}`);
       }
       lines.push("", "Columns:", profile(t), "", preview(t, i.show ?? 10));
