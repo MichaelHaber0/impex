@@ -43,6 +43,17 @@ export function photonReceipts(file: string): RecordPhotonReceipt {
   };
 }
 
+/** When the last verified owner message arrived (epoch ms), or undefined when none did (or the ledger does not exist yet). */
+export function lastPhotonReceivedAt(file: string): number | undefined {
+  let db: DatabaseSync;
+  try { db = new DatabaseSync(file, { readOnly: true }); } catch { return; }
+  try {
+    if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'photon_receipts'").get()) return;
+    const row = db.prepare("SELECT MAX(received_at) AS at FROM photon_receipts").get() as { at?: number | null } | undefined;
+    return typeof row?.at === "number" ? row.at : undefined;
+  } finally { db.close(); }
+}
+
 /** Claim before dispatch. An interrupted claimed command cannot be replayed. */
 export function takePhotonWork(file: string, chat: string): PhotonWork | undefined {
   const db = new DatabaseSync(file);

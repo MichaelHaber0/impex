@@ -138,6 +138,8 @@ import type { CatalogEntry, ProviderAdapter, ProviderId } from "./models/types.t
 
 export interface App {
   config: Config;
+  /** The owner's own iMessage line, once its channel runs (E-357): what the web chat can say about it. */
+  imessage?: { describe(): string };
   /** This machine and the other one (computer and cloud server), as measured (ADR-0097). */
   machines: Machines;
   orchestrator: Orchestrator;
@@ -766,6 +768,10 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const tasksFile = path.join(config.dataDir, "tasks.jsonl");
   const sessions = createSessionStore(path.join(config.dataDir, "sessions"), now);
   const lists = createLists(path.join(config.dataDir, "lists.json"));
+  /** E-93: the conversation already holds Michael's private business data, so private notes may be shown in it. */
+  const sessionHoldsPrivate = (id?: string): boolean => {
+    try { return Boolean(id && sessions.load(id)?.messages.some((m) => m.privateData === true)); } catch { return false; }
+  };
   const elsewhere = (current?: string, request?: string): string => {
     try {
       return recentElsewhere(sessions, current, now(), request);
@@ -1275,7 +1281,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     // guessed /home/impex/workspace or a temp path (E-321).
     groupPrompt: (groups) => (groups.includes(CODE_GROUP) || groups.includes(SELF_GROUP) ? [CODING_PROMPT, hostOn ? `Your workspace folder, where "your workspace" and new projects live: ${path.resolve("workspace")}. Use absolute paths under it.` : "", journal ? SELF_CODE_PROMPT : ""].filter(Boolean).join("\n") : ""),
     // The clock goes in with every request (2026-11-18: dates were guessed wrong without it), then the memories.
-    memoryBlock: (objective, sessionId) => [clockLine(now()), elsewhere(sessionId, objective), learner.styleBlock(sessionId), memory.relevantBlock(objective, MEMORY_IN_PROMPT), directives.promptBlock(), businessOs.constitution.promptBlock()].filter(Boolean).join("\n\n"),
+    memoryBlock: (objective, sessionId) => [clockLine(now()), elsewhere(sessionId, objective), learner.styleBlock(sessionId), memory.relevantBlock(objective, MEMORY_IN_PROMPT, undefined, { includePrivate: sessionHoldsPrivate(sessionId) }), directives.promptBlock(), businessOs.constitution.promptBlock()].filter(Boolean).join("\n\n"),
     skillsBlock: (objective) => [skills.relevantBlock(objective, 4), customTools?.promptBlock() ?? ""].filter(Boolean).join("\n\n"),
     compactAboveChars: config.compactChars,
     onCompact: (id, replaced) => {

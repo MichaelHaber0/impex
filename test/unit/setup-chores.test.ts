@@ -84,7 +84,7 @@ test(".env written twice: the chore names the setting and its lines, never a val
   const envFile = path.join(dir, ".env");
   fs.writeFileSync(envFile, "IMPEX_API_TOKEN=old-token-value\r\nGROQ_API_KEY=gsk_one\r\nIMPEX_API_TOKEN=new-token-value\r\n");
   const before = fs.readFileSync(envFile);
-  const chores = findChores({ envFile, dataDir: path.join(dir, "data") });
+  const chores = findChores({ platform: "linux", envFile, dataDir: path.join(dir, "data") });
   assert.equal(chores.length, 1);
   assert.equal(chores[0]!.title, "IMPEX_API_TOKEN is written twice in .env");
   assert.match(chores[0]!.detail, /lines 1, 3/);
@@ -97,7 +97,7 @@ test(".env written twice: the chore names the setting and its lines, never a val
   assert.equal(fs.readFileSync(envFile, "utf8"), "GROQ_API_KEY=gsk_one\r\nIMPEX_API_TOKEN=new-token-value\r\n");
   assert.deepEqual(parseEnv(fs.readFileSync(envFile, "utf8")), parseEnv(before.toString("utf8"))); // IMPEX reads the same settings
   assert.deepEqual(fs.readFileSync(path.join(dir, ".env.backup-20261204-210000")), before);
-  assert.deepEqual(findChores({ envFile, dataDir: path.join(dir, "data") }), []);
+  assert.deepEqual(findChores({ platform: "linux", envFile, dataDir: path.join(dir, "data") }), []);
 });
 
 test("the data folder in OneDrive: one press copies, restarts to switch, and the status page follows each state", async () => {
@@ -150,7 +150,7 @@ test("doctor: chores appear as findings with the command that does them; --fix n
   assert.equal(line.level, "warn");
   assert.match(line.detail ?? "", /npm run doctor -- --fix=env-duplicates --apply/);
   assert.equal(fixesAsked(["node", "doctor.ts"]), undefined);
-  assert.deepEqual(fixesAsked(["node", "doctor.ts", "--fix"]), ["env-duplicates", "old-credentials", "data-folder"]); // credentials go before a move
+  assert.deepEqual(fixesAsked(["node", "doctor.ts", "--fix"]), ["env-duplicates", "old-credentials", "data-folder", "autostart", "ollama-autostart"]); // credentials go before a move
   assert.deepEqual(fixesAsked(["node", "doctor.ts", "--fix=old-credentials"]), ["old-credentials"]);
   assert.throws(() => fixesAsked(["node", "doctor.ts", "--fix=everything"]), /Unknown fix/);
 });

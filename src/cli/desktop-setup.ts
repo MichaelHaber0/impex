@@ -5,9 +5,8 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { parseEnv } from "node:util";
-import { powershell, psQuote } from "../tools/builtin/pc.ts";
-import { desktopCommand } from "../desktop/launch.ts";
 import { isEntryPoint } from "../shared/entry.ts";
+import { disableImpexAutostart, impexShortcut, runShell, shortcutScript as shortcutScriptFor, type Shortcut } from "../setup/autostart.ts";
 
 const root = path.resolve(import.meta.dirname, "../..");
 const envFile = path.join(root, ".env");
@@ -33,28 +32,8 @@ function updateEnv(): string[] {
   return lines.map((l) => l.split("=")[0]!);
 }
 
-/** The IMPEX desktop app (src/desktop/electron) when Electron is installed, else node running the old launcher. */
-function target(): { file: string; args: string; icon: string } {
-  const app = desktopCommand({ node: process.execPath });
-  const icon = path.join(root, "src", "desktop", "electron", "shortcut.ico");
-  if (app) return { file: app.file, args: app.args.map((a) => `"${a}"`).join(" "), icon };
-  return { file: process.execPath, args: `"${path.join(root, "src", "cli", "app.ts")}"`, icon };
-}
-
-function shortcutScript(folder: string): string {
-  const t = target();
-  return (
-    `$dir=[Environment]::GetFolderPath(${psQuote(folder)});$s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $dir 'IMPEX.lnk'));` +
-    `$s.TargetPath=${psQuote(t.file)};$s.Arguments=${psQuote(t.args)};$s.IconLocation=${psQuote(`${t.icon},0`)};` +
-    `$s.WorkingDirectory=${psQuote(root)};$s.WindowStyle=1;$s.Description='IMPEX - You dream. IMPEX builds.';$s.Save();(Join-Path $dir 'IMPEX.lnk')`
-  );
-}
-
-async function ps(script: string): Promise<string> {
-  const r = await powershell(script, { signal: new AbortController().signal, timeoutMs: 30_000 });
-  if (r.code !== 0) throw new Error(r.stderr.trim() || `PowerShell exit code ${r.code}`);
-  return r.stdout.trim();
-}
+const ps = runShell;
+const shortcutScript = (folder: Shortcut["folder"]) => shortcutScriptFor(impexShortcut(folder));
 
 if (isEntryPoint(import.meta.url)) {
   if (process.platform !== "win32") {
@@ -69,7 +48,7 @@ if (isEntryPoint(import.meta.url)) {
     if (!process.argv.includes("--no-autostart") && (await ps("Test-Path (Join-Path ([Environment]::GetFolderPath('Startup')) 'IMPEX.lnk')")) === "True" && !process.argv.includes("--autostart")) console.log(`Starts with Windows: ${await ps(shortcutScript("Startup"))}`);
     if (process.argv.includes("--autostart")) console.log(`Starts with Windows: ${await ps(shortcutScript("Startup"))}`);
     if (process.argv.includes("--no-autostart")) {
-      await ps("Remove-Item (Join-Path ([Environment]::GetFolderPath('Startup')) 'IMPEX.lnk') -ErrorAction SilentlyContinue");
+      await disableImpexAutostart();
       console.log("IMPEX no longer starts with Windows.");
     }
     console.log("Double-click IMPEX on the desktop to open it.");

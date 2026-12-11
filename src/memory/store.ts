@@ -30,13 +30,20 @@ export interface MemoryItem {
   /** A how-to-answer preference read by src/memory/learn.ts: one current value per dimension. */
   dim?: string;
   value?: string;
+  /**
+   * E-93: written while a task held Michael's private business data (mail, contacts, customer records), so it may carry some
+   * of it. Shown in a prompt only where the conversation already holds such data; recalling it makes the task private.
+   */
+  private?: boolean;
 }
 
 export const MEMORY_SOURCES = ["owner", "learned", "model"] as const;
 export type MemorySource = (typeof MEMORY_SOURCES)[number];
 export const MEMORY_CONFIDENCE = ["confirmed", "strong", "tentative"] as const;
 export type MemoryConfidence = (typeof MEMORY_CONFIDENCE)[number];
-export interface MemoryMeta { source?: MemorySource; confidence?: MemoryConfidence; dim?: string; value?: string }
+export interface MemoryMeta { source?: MemorySource; confidence?: MemoryConfidence; dim?: string; value?: string; private?: boolean }
+/** Which notes a prompt may show: the private ones only where the conversation already holds private data (E-93). */
+export interface ShowOptions { includePrivate?: boolean }
 const RANK: Record<MemoryConfidence, number> = { tentative: 0, strong: 1, confirmed: 2 };
 
 /**
@@ -70,18 +77,18 @@ export interface MemoryStore {
    * (a guess never overrides what Michael said): then nothing changes and `created` is false.
    */
   add(text: string, kind: MemoryKind, meta?: MemoryMeta): { item: MemoryItem; created: boolean; replaced: MemoryItem[] };
-  update(id: string, text: string, kind?: MemoryKind): MemoryItem | undefined;
+  update(id: string, text: string, kind?: MemoryKind, priv?: boolean): MemoryItem | undefined;
   /** Michael confirms a note (the Memory page): it becomes certain. */
   confirm(id: string): MemoryItem | undefined;
   remove(id: string): boolean;
   search(query: string, limit: number): MemoryItem[];
-  promptBlock(limit: number): string;
+  promptBlock(limit: number, show?: ShowOptions): string;
   /**
    * The notes for one request (ADR-0135): all of them while they are few and short; otherwise the standing instructions
    * and the notes that match the request, within `limit` notes and `budget` characters. Structured preferences are left
    * out (the style block shows them).
    */
-  relevantBlock(query: string, limit: number, budget?: number): string;
+  relevantBlock(query: string, limit: number, budget?: number, show?: ShowOptions): string;
 }
 
 const normalize = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
@@ -201,6 +208,7 @@ export function createMemoryStore(file: string, now: () => number = Date.now, wa
         ...(meta.source ? { source: meta.source } : {}), ...(meta.confidence ? { confidence: meta.confidence } : {}),
         ...(meta.confidence === "confirmed" ? { confirmedAt: stamp() } : {}),
         ...(meta.dim && meta.value ? { dim: meta.dim, value: meta.value } : {}),
+        ...(meta.private ? { private: true } : {}),
       };
       // A correction told as a new fact ("my office moved to Austin" saved without `replaces`) retires the older note
       // about the same thing, so a later conversation never sees both as current. Standing instructions are only
@@ -212,14 +220,14 @@ export function createMemoryStore(file: string, now: () => number = Date.now, wa
       return { item, created: true, replaced };
     },
 
-    update(id, text, kind) {
+    update(id, text, kind, priv) {
       if (containsCredential(text)) throw new Error(CREDENTIAL_REFUSED);
       if (claimsPermission(text)) throw new Error(PERMISSION_REFUSED);
       const item = items.find((m) => m.id === id);
       if (!item) return undefined;
       // A corrected note is no longer the structured preference it was read as: its text is what counts now.
       const { supersededBy: _old, dim: _dim, value: _value, ...rest } = item;
-      const updated = { ...rest, text: text.trim(), kind: kind ?? item.kind, updatedAt: stamp() };
+      const updated = { ...rest, text: text.trim(), kind: kind ?? item.kind, updatedAt: stamp(), ...(priv ? { private: true } : {}) };
       save(items.map((m) => m === item ? updated : m));
       return updated;
     },
@@ -249,9 +257,9 @@ export function createMemoryStore(file: string, now: () => number = Date.now, wa
         .map((x) => x.m);
     },
 
-    relevantBlock(query, limit, budget = MEMORY_CHARS) {
+    relevantBlock(query, limit, budget = MEMORY_CHARS, show = {}) {
       // Preferences read as how-to-answer settings are shown once, in the style block (src/memory/learn.ts).
-      const notes = current().filter((m) => !m.dim);
+      const notes = current().filter((m) => !m.dim && (show.includePrivate || !m.private));
       if (!notes.length) return "";
       const newest = [...notes].reverse().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)); // ties: the later one first
       // Standing instructions are always shown (up to `limit`); the budget is for the other notes (review of PR 96).
@@ -290,8 +298,8 @@ export function createMemoryStore(file: string, now: () => number = Date.now, wa
       return `${NOTES_HEAD}\n${lines.join("\n")}${more ? `\n(${more} more memories not shown; use the recall tool to search them.)` : ""}`;
     },
 
-    promptBlock(limit) {
-      const items = current();
+    promptBlock(limit, show = {}) {
+      const items = current().filter((m) => show.includePrivate || !m.private);
       if (items.length === 0) return "";
       const newest = [...items].reverse().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, limit); // ties: the later one first
       const lines = newest.map((m) => `- [${m.id}] (${m.kind}) ${m.text}`);

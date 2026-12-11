@@ -161,3 +161,11 @@ Format:
 - Verified: npm run check (Node 24): 2,129 pass, 0 fail, 8 skipped. All mocked (stub fetch); `photon-signals.test.ts` (4) and updated channel tests.
 - Live (deploy thread): the message.read send answers 202 (the space /read route gave 422). Not verified: the owner-visible "Read" and typing dots. The SDK stays 0.10.0 (0.12.0 has markSpaceRead / SendTypingContent); bump separately when the check stays green.
 - Open: owner phone test that "Read" and the typing dots show.
+
+## 2026-12-11: backlog sweep (Claude Code, branch claude/project-thread-gr7n6v, ADR-0184)
+- Why: owner said "build everything left"; picked open items on areas no open draft PR touches.
+- Changed: `src/setup/autostart.ts` + chores `autostart`/`ollama-autostart` (E-362); `private` memory notes in `src/memory/store.ts`, `tools.ts`, `src/app.ts` (E-93 part); `src/business-os/legacy-optouts.ts`, `Crm.suppressLegacyHash`, CLI `import-optouts` (E-79); `test/unit/git-env.ts` + `scripts/measure-git.ts` (E-132 part); `src/photon/line-view.ts`, `imessage_status` tool, `App.imessage` (E-357).
+- Verified: five new test files, mocked/temp files only. Not verified: a real Startup folder or reboot, the PC's git slowness, a real iMessage line, the server's old outreach files.
+- Owner steps after deploy: press "Start IMPEX with Windows" and "Start Ollama with Windows" on the status page; run `npm run business -- import-optouts saunders` (dry run), then `--apply`, on the server's data before Saunders goes live; run `node scripts/measure-git.ts` on the PC and note the numbers in E-132.
+- Next free: E-376 (E-362 used here; check open PRs), ADR 0185.
+
