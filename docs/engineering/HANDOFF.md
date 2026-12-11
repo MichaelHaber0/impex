@@ -17,6 +17,11 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-11: land open draft PRs, flaky Photon webhook test E-376 (Claude Code, branch claude/project-thread-tze22x)
+- Landing: merged main into PRs 100, 121, 104, 44, 84 (docs-only conflicts, no force push) and 97 (merged by the owner). Real fixes the merge needed: coding eval and `device.ts` still used `import.meta.main` (E-104 test), `IMPEX_OWN_GIT_OWNERS` moved into `loadConfig` and the settings table (PR 44). `npm run check` green on each head; CI green on 100, 104, 44, 84, 121. PR 122 (Brevo) is superseded by ADR-0178; PR 83 (operator restart) has 17 code conflicts: rework or close.
+- E-376: `photon-webhook.test.ts` read the clock at file load; now read per call, stale offsets ±303 s. Old test fails with a 2.1 s stall, new passes.
+- Open: owner's word to merge; stale docs PRs 29, 32, 40, 42 and old PR 9 are for the owner to close.
+
 ## 2026-12-09: E-87, E-91, E-104, E-88: records that parse, tighter send guard, entry points (Claude Code, branch claude/project-thread-b5fiv9, PR #97)
 - Changed: `src/shared/logger.ts` (`redactValue`: each string redacted before serializing; logger, task and interrupted records,
   hook input, saved conversations, old-credentials cleaner), `src/governor-asked.ts` + `src/governor-refusals.ts` (E-91),
