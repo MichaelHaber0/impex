@@ -15,6 +15,7 @@ import { createLedger, type Ledger, type Limits } from "./models/limits.ts";
 import { classifyError } from "./models/errors.ts";
 import { BUDGETS, emptyState, runScout, scoutChoice, summarize, type ProbeCall, type ScoutReport, type ScoutSource, type ScoutState } from "./models/scout.ts";
 import { storeKey } from "./config/keys.ts";
+import { DASHBOARD_DESCRIPTION, DASHBOARD_GRANTED, DASHBOARD_GROUP, dashboardTools } from "./tools/builtin/dashboard.ts";
 import { MODELS_DESCRIPTION, MODELS_GRANTED, MODELS_GROUP, modelTools } from "./models/tools.ts";
 import { createRegistry } from "./models/registry.ts";
 import { OPEN_MODELS } from "./models/open-models.ts";
@@ -37,7 +38,7 @@ import { localScheduleService, remoteScheduleService, serviceScheduleTools, sshT
 import { WorkflowStore } from "./workflows/workflowStore.ts";
 import { createSecretVault, type SecretVault } from "./secrets/vault.ts";
 import { serverKeySealer, windowsSealer, type Sealer } from "./secrets/seal.ts";
-import { createGoalStore, type GoalStore } from "./goals/store.ts";
+import { createGoalStore, GOAL_RUN, type GoalStore } from "./goals/store.ts";
 import { goalTools, GOALS_DESCRIPTION, GOALS_GRANTED, GOALS_GROUP } from "./goals/tools.ts";
 import { memoryTools, MEMORY_TOOL_NAMES } from "./memory/tools.ts";
 import { createSkillStore, seedSkills, skillTools, type SkillStore } from "./memory/skills.ts";
@@ -53,6 +54,7 @@ import { detectMachine, type Machine } from "./execution/machine.ts";
 import { placementRefusal, type ExecutionMode } from "./execution/placement.ts";
 import { cloudGoals, executionTools, Machines, probeCloud, probePc, sshCloudRunner, EXECUTION_GROUP, EXECUTION_DESCRIPTION, type CloudRunner } from "./execution/tools.ts";
 import { createLogger, type Logger } from "./shared/logger.ts";
+import { guardEngineFolder } from "./tools/engine-folder.ts";
 import { createToolRegistry, type Risk, type Tool, type ToolRegistry } from "./tools/registry.ts";
 import { McpClient } from "./mcp/client.ts";
 import { loadMcpConfig } from "./mcp/config.ts";
@@ -105,7 +107,7 @@ import { applyMuteMessage, createMuteStore, muteNote, muteTools, termMatches, ty
 import { ruleTools, RULES_DESCRIPTION, RULES_GROUP } from "./directives/tools.ts";
 import { unreadClauses } from "./business-os/constitution.ts";
 import { createBusinessOs, unsafeReason, type BusinessContext, type BusinessOs } from "./business-os/index.ts";
-import { businessTools } from "./business-os/tools.ts";
+import { BUSINESS_GROUP, businessTools } from "./business-os/tools.ts";
 import { connectProviders } from "./business-os/connect.ts";
 import type { Providers as BusinessProviders } from "./business-os/runtime.ts";
 import { currentTaskOrigin } from "./brain/initiative.ts";
@@ -122,6 +124,7 @@ import { createLists, listTools, type ListStore } from "./memory/lists.ts";
 import { linuxFence, setFence, type Fence } from "./shell/fence.ts";
 import { hiddenInput } from "./shell/hidden.ts";
 import { BRIDGE_PORT, OWN_CODE_REFUSAL, editsOwnCode, pcBridgeTool, serverShellTool } from "./bridge.ts";
+import { createPcControl, type PcControl } from "./pc-control.ts";
 import { NOTIFY_TOOL, notifyTools } from "./notify/tools.ts";
 import { createVoice, type Voice } from "./voice/voice.ts";
 import { createConnections, type Connections } from "./connections/manager.ts";
@@ -203,6 +206,8 @@ export interface App {
   inbox: Inbox;
   /** Reaches Michael without being asked: the inbox plus whatever channels are running. */
   notifier: Notifier;
+  /** The switch, consent and audit log of controlling his PC from the phone (ADR-0181). On the server that has the bridge. */
+  pcControl?: PcControl;
   /** Michael's standing rules (ADR-0090). */
   directives: DirectiveStore;
   /** Subjects Michael does not want to be told about (ADR-0107, data/alert-mutes.json). */
@@ -710,6 +715,15 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     void notifier.deliver(`IMPEX needs your approval to run ${req.tool} (${context}). Open the IMPEX window to answer.`, { title: "IMPEX needs your approval" });
     return approvals.ask("background", req, { context });
   };
+  // Controlling his PC from the phone (ADR-0181): on only where the bridge to the PC is set up.
+  const pcControl = process.env.IMPEX_PC_TOKEN?.trim()
+    ? createPcControl({
+      dataDir: config.dataDir, now, warn: (detail) => logger.warn("pc_control_file", { detail }),
+      reachable: async () => {
+        try { return (await (overrides.fetch ?? globalThis.fetch)(`http://127.0.0.1:${BRIDGE_PORT}/health`, { signal: AbortSignal.timeout(4000) })).ok; } catch { return false; }
+      },
+    })
+    : undefined;
   let localUrl: string | undefined;
   let windowSeenAt = -Infinity;
   // The local open-source voice, when it has been installed into data/piper.
@@ -880,7 +894,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const grants: ReadonlySet<string> = new Set<string>(
     [
       "create_artifact", "workspace_deliver",
-      ...MEMORY_TOOL_NAMES, ...SCHEDULE_GRANTED, ...GOALS_GRANTED, ...CONNECTIONS_GRANTED, ...MODELS_GRANTED, NOTIFY_TOOL, "learn_lesson", "forget_lesson",
+      ...MEMORY_TOOL_NAMES, ...SCHEDULE_GRANTED, ...GOALS_GRANTED, ...CONNECTIONS_GRANTED, ...MODELS_GRANTED, ...DASHBOARD_GRANTED, NOTIFY_TOOL, "learn_lesson", "forget_lesson",
       "generate_image", "spotify", "ask_chatgpt", "github_search", "github_read", "install_repo", "download_file", "ask_michael", "list_add", "list_done", "list_show", "list_clear", "pc_do", "server_shell", ...(pcOn ? PC_GRANTED : []), ...(hostOn ? CODE_GRANTED : []), ...(journal ? SELF_GRANTED : []), ...config.grants.add,
     ].filter((t) => !config.grants.remove.includes(t)),
   );
@@ -959,13 +973,16 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const webTools = browserTools({ store: workspaceStore, tenant: "owner", browsers: workspaceBrowsers, registry: workspaceCapabilities });
   // Michael's lifecycle hooks (ADR-0095): data/hooks.json, read again whenever it changes.
   const hooks = createHooks({ file: path.join(config.dataDir, "hooks.json"), redact: (t) => logger.redact(t), warn: (e, d) => logger.warn(e, d), platform });
+  // A background goal's shell command with no cwd may not write build files or git history into the engine's own checkout (E-373).
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const guardFolder = (t: Tool<any>): Tool<any> => guardEngineFolder(t, { selfRoot, unattended: () => currentTaskOrigin()?.unattended, goalRun: GOAL_RUN });
   const tools = createToolRegistry([
     ...ruleTools(directives, { now }),
     ...muteTools(mutes, RULES_GROUP),
     ...businessTools(businessOs, { origin: () => (currentTaskOrigin()?.unattended ? "agent" : "owner") }),
     getDatetime, dateMath, calculate, createArtifactTool(config.dataDir), getWeather, webSearch, fetchUrl,
     ...memoryTools(memory), ...contactTools(contacts), ...skillTools(skills), ...notifyTools(notifier),
-    ...serviceScheduleTools(schedule, schedules).map(restrain), ...goalTools(goals, { maxRounds: config.goals.maxRounds }, herePlace === "computer" && cloudRunner ? cloudGoals(cloudRunner, executionMode) : undefined).map(restrain), ...worldTools(), ...lookupTools(path.resolve("workspace")),
+    ...serviceScheduleTools(schedule, schedules).map(restrain), ...goalTools(goals, { maxRounds: config.goals.maxRounds, maxHours: config.goals.maxHours }, herePlace === "computer" && cloudRunner ? cloudGoals(cloudRunner, executionMode) : undefined).map(restrain), ...worldTools(), ...lookupTools(path.resolve("workspace")),
     ...imageTools(path.resolve("workspace"), {
       getApiKey: () => process.env.POLLINATIONS_API_KEY?.trim() || (vault.state() === "unlocked" ? vault.get("pollinations-api-key") : undefined),
     }),
@@ -980,13 +997,18 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     promptTool(prompts),
     ...listTools(lists).map(restrain),
     // The server reaches Michael's PC through the bridge, and may run commands on itself (ADR-0057).
-    ...(process.env.IMPEX_PC_TOKEN?.trim() ? [pcBridgeTool({ token: process.env.IMPEX_PC_TOKEN.trim(), ...(overrides.fetch ? { fetch: overrides.fetch } : {}) })] : []),
+    ...(process.env.IMPEX_PC_TOKEN?.trim() ? [pcBridgeTool({
+      token: process.env.IMPEX_PC_TOKEN.trim(), ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
+      ...(pcControl ? { control: pcControl } : {}),
+      // A question the PC's own rules put to Michael goes to his phone, never answered by a model.
+      ask: askMichael, saveDir: path.join(config.dataDir, "screenshots"), attended: () => !currentTaskOrigin()?.unattended,
+    })] : []),
     ...(platform === "linux" && process.env.IMPEX_SERVER_CONTROL === "on" ? [serverShellTool()] : []),
     // ask_chatgpt bills the OpenAI API per call: offered only when the paid rule allows it (E-85).
     ...assistantTools({
       ...(config.secrets.openaiApiKey && paidAllowed("openai") ? { openaiApiKey: config.secrets.openaiApiKey } : {}),
     }),
-    ...pc, ...code, ...selfEdit, ...(customTools?.tools ?? []), ...(overrides.extraTools ?? []),
+    ...pc.map(guardFolder), ...code.map(guardFolder), ...selfEdit, ...(customTools?.tools ?? []), ...(overrides.extraTools ?? []),
     ...workspace, ...webTools,
     ...executionTools({ machines, mode: executionMode, ...(cloudRunner ? { cloud: cloudRunner } : {}) }),
   ], { guard: placed, hooks, paid: paidAllowed });
@@ -1008,6 +1030,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   tools.describeGroup(RULES_GROUP, RULES_DESCRIPTION);
   tools.describeGroup(CONNECTIONS_GROUP, CONNECTIONS_DESCRIPTION);
   tools.describeGroup(MODELS_GROUP, MODELS_DESCRIPTION);
+  tools.describeGroup(DASHBOARD_GROUP, DASHBOARD_DESCRIPTION);
+  tools.describeGroup(BUSINESS_GROUP, "the businesses IMPEX runs for Michael: overview, customers, spending, reports, setup, and stopping a business");
   // The sub-agent borrows the registry's read-only tools at call time, so it is added after the registry exists.
   tools.add([healthTool({ config })]);
   // Publishing websites (ADR-0071): on the server they are served from data/sites; from the PC they are sent there.
@@ -1239,7 +1263,9 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     grants, // IMPEX may edit its own memory without asking
     autonomy,
     preload: (objective) => groupsFor(objective, tools.groups()),
-    groupPrompt: (groups) => (groups.includes(CODE_GROUP) || groups.includes(SELF_GROUP) ? [CODING_PROMPT, journal ? SELF_CODE_PROMPT : ""].filter(Boolean).join("\n") : ""),
+    // The workspace path is IMPEX's own setting, never tool output; without it a model asked to work "in your workspace"
+    // guessed /home/impex/workspace or a temp path (E-321).
+    groupPrompt: (groups) => (groups.includes(CODE_GROUP) || groups.includes(SELF_GROUP) ? [CODING_PROMPT, hostOn ? `Your workspace folder, where "your workspace" and new projects live: ${path.resolve("workspace")}. Use absolute paths under it.` : "", journal ? SELF_CODE_PROMPT : ""].filter(Boolean).join("\n") : ""),
     // The clock goes in with every request (2026-11-18: dates were guessed wrong without it), then the memories.
     memoryBlock: (objective, sessionId) => [clockLine(now()), elsewhere(sessionId, objective), learner.styleBlock(sessionId), memory.relevantBlock(objective, MEMORY_IN_PROMPT), directives.promptBlock(), businessOs.constitution.promptBlock()].filter(Boolean).join("\n\n"),
     skillsBlock: (objective) => [skills.relevantBlock(objective, 4), customTools?.promptBlock() ?? ""].filter(Boolean).join("\n\n"),
@@ -1393,6 +1419,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     config, machines, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, workflows, vault, tools, modelPlan, grants,
     get providers() { return registry.ids(); }, inbox, notifier, directives, mutes, businessOs, businessProviders, gate, prompts, lists, webPush, approvals, askMichael, settings, autonomy, voice, browser, connections, connectionSetup,
     mailAccounts, processes,
+    ...(pcControl ? { pcControl } : {}),
     get gmail() {
       const account = connectionSetup.account();
       return account ? (account.gmail ? account.client : undefined) : legacyGmail;
@@ -1527,6 +1554,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       return { where, uptimeH: Math.round(process.uptime() / 3600), ...(health ? { health } : {}), connections: app.connections.list().map((c) => ({ name: c.name, status: c.status })), jobs: { total: jobs.length, triggers: jobs.filter((j) => j.trigger).length }, goals: goals.list().filter((g) => g.status === "active").length };
     },
   })]);
+  tools.add(dashboardTools(app));
   tools.add(modelTools({ models: () => app.models(), providers: () => app.modelProviders(), refresh: () => app.discoverModels(), addKey: (p, k) => app.addKey(p, k), maxWaitMs: config.maxWaitMs }));
   return app;
 }

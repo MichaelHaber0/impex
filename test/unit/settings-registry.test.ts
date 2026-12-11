@@ -185,7 +185,7 @@ test("no behaviour change: the loader's defaults are the ones it had before the 
   assert.equal(c.calendarIcs, undefined);
   assert.equal(c.ntfyTopic, undefined);
   assert.equal(c.custom, undefined);
-  assert.deepEqual(c.goals, { maxRounds: 10, maxCostUsd: 2 });
+  assert.deepEqual(c.goals, { maxRounds: 100, maxCostUsd: 2, maxHours: 72, sessionMs: 120 * 60_000 });
   assert.deepEqual(c.voice, { enabled: true, sttModel: "whisper-large-v3", ttsModel: "canopylabs/orpheus-v1-english", ttsVoice: "troy" });
   assert.deepEqual(c.modelOrder, [...DEFAULT_MODEL_ORDER]);
   const custom = loadConfig({ GROQ_API_KEY: "gsk_x", IMPEX_CUSTOM_BASE_URL: "http://127.0.0.1:1234/v1", IMPEX_CUSTOM_MODEL: "m" }).custom;

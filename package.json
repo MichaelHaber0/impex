@@ -24,9 +24,12 @@
     "settings:docs": "node src/config/registry.ts",
     "models:scout": "node src/cli/model-scout.ts",
     "models:count": "node scripts/count-free-models.ts",
+    "models:probe": "node scripts/probe-free-models.ts",
+    "models:policy": "node scripts/build-broker-policy.ts",
     "business": "node --env-file-if-exists=.env src/cli/business.ts",
     "eval:business": "node --import ./test/temp-sandbox.ts evals/business-os.ts",
     "gmail:auth": "node src/cli/gmail-auth.ts",
+    "feedback:mail": "node src/cli/feedback-mail.ts",
     "test": "node --import ./test/temp-sandbox.ts --test \"test/unit/**/*.test.ts\"",
     "eval": "node --import ./test/temp-sandbox.ts evals/run.ts",
     "eval:engineering": "node --import ./test/temp-sandbox.ts evals/engineering.ts",
@@ -42,12 +45,14 @@
     "eval:adaptive": "node --import ./test/temp-sandbox.ts evals/adaptive.ts",
     "eval:playbooks:live": "node --import ./test/temp-sandbox.ts evals/playbooks-live.ts",
     "eval:everyday:live": "node --import ./test/temp-sandbox.ts evals/everyday-live.ts",
+    "eval:coding:live": "node --import ./test/temp-sandbox.ts evals/coding-live.ts",
     "eval:business:readout": "node evals/business-readout.ts"
   },
   "author": "Michael Haber",
   "license": "UNLICENSED",
   "dependencies": {
     "@anthropic-ai/sdk": "^1.6.0",
+    "@photon-ai/api": "0.10.0",
     "groq-sdk": "^1.6.0",
     "zod": "^4.6.7"
   },

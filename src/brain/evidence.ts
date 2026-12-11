@@ -4,7 +4,7 @@
 // of the answer and keeps the task from being recorded as done. Code that changed is done only after a passing
 // check. Deterministic: no model call, nothing the model wrote is trusted.
 import type { StepRecord } from "./agent.ts";
-import { CHANGES_CODE, deepCodeGate, isCheckStep, NARROWED, type GateResult } from "./code-modes.ts";
+import { CHANGES_CODE, COMMAND_TOOLS, deepCodeGate, isCheckStep, NARROWED, type GateResult } from "./code-modes.ts";
 import type { ErrorClass } from "../tools/outcome.ts";
 
 export interface Unsettled {
@@ -21,14 +21,43 @@ const signature = (s: StepRecord) => `${s.tool} ${JSON.stringify(sortKeys(s.inpu
 // Fields that say what an action acts on. A later success settles a failure only when it acted on the same thing:
 // an email to B does not settle a failed email to A (review 2026-12-02).
 const TARGET_KEYS = ["to", "cc", "recipient", "recipients", "path", "file", "id", "url", "account", "name", "title", "channel", "chat", "repo", "branch"];
+// A file named by a relative path and by an absolute one (the model is told the workspace folder, E-321, and retries
+// with the longer name) is one file: compared by the end of the path, as the check logic below does.
+const PATH_KEYS = new Set(["path", "file"]);
+const pathTail = (v: unknown): unknown => (typeof v === "string" ? v.replace(/\\/g, "/").replace(/^(?:\.\/)+/, "").toLowerCase() : v);
 function target(s: StepRecord): string {
   const input = s.input && typeof s.input === "object" ? (s.input as Record<string, unknown>) : {};
   return JSON.stringify(TARGET_KEYS.filter((k) => k in input).map((k) => [k, sortKeys(input[k])]));
 }
+function sameTarget(a: StepRecord, b: StepRecord): boolean {
+  if (target(a) === target(b)) return true;
+  const ia = a.input && typeof a.input === "object" ? (a.input as Record<string, unknown>) : {};
+  const ib = b.input && typeof b.input === "object" ? (b.input as Record<string, unknown>) : {};
+  const keys = TARGET_KEYS.filter((k) => k in ia || k in ib);
+  return keys.length > 0 && keys.every((k) => {
+    if (!PATH_KEYS.has(k)) return JSON.stringify(sortKeys(ia[k])) === JSON.stringify(sortKeys(ib[k]));
+    const x = pathTail(ia[k]), y = pathTail(ib[k]);
+    return typeof x === "string" && typeof y === "string" && x !== "" && y !== "" && (x === y || x.endsWith(`/${y}`) || y.endsWith(`/${x}`));
+  });
+}
 // Tools that do the same kind of change, so one may correct another: a write_code that failed because the file
-// existed is settled by an edit_code of the same file.
-const FAMILY: Record<string, string> = { write_code: "code-change", edit_code: "code-change", write_file: "file-change", edit_file: "file-change" };
+// existed is settled by an edit_code of the same file; a document create_artifact could not make is settled by the
+// same document made with workspace_make (E-96).
+const FAMILY: Record<string, string> = {
+  write_code: "code-change", edit_code: "code-change", write_file: "file-change", edit_file: "file-change",
+  create_artifact: "document", workspace_make: "document", workspace_write: "document", write_document: "document",
+};
 const familyOf = (tool: string) => FAMILY[tool] ?? tool;
+
+// Who or what an action acts on, as against where its result is put (a path, a file name, a title). A call refused for
+// its input did nothing, and its placement may be the very thing that was wrong ("slides" with no extension), so a
+// corrected call may put the result elsewhere; it must still act on whoever the refused call named (E-96).
+const IDENTITY_KEYS = TARGET_KEYS.filter((k) => !["path", "file", "name", "title"].includes(k));
+function identityMatches(failed: StepRecord, later: StepRecord): boolean {
+  const a = failed.input && typeof failed.input === "object" ? (failed.input as Record<string, unknown>) : {};
+  const b = later.input && typeof later.input === "object" ? (later.input as Record<string, unknown>) : {};
+  return IDENTITY_KEYS.every((k) => !(k in a) || JSON.stringify(sortKeys(a[k])) === JSON.stringify(sortKeys(b[k])));
+}
 
 const CLASS_WORDS: Record<ErrorClass, string> = {
   transient: "the service was temporarily unavailable",
@@ -53,7 +82,10 @@ const isCheckRun = (s: StepRecord, i: number, steps: readonly StepRecord[]) =>
 /**
  * Actions (anything not read-only) that did not succeed and were not settled later in the task. Settled: the very
  * same call succeeded later, or (for a clear failure, not an unknown outcome) a later action of the same kind succeeded on
- * the same target, the model having corrected its input. A read never settles an action.
+ * the same target, the model having corrected its input. A call refused for its input before it acted (`rejected`) is
+ * also settled by a later success of the same kind that acts on everyone it named, wherever it puts the result: an
+ * email_draft without `to` by the draft with `to`, a file name without an extension by the file under a proper one
+ * (E-96). A read never settles an action; a refusal by the governor or Michael is never `rejected`.
  */
 export function unsettledActions(steps: readonly StepRecord[], replanned: (index: number) => boolean = () => false): Unsettled[] {
   const out = new Map<string, Unsettled>();
@@ -65,7 +97,9 @@ export function unsettledActions(steps: readonly StepRecord[], replanned: (index
     const prior = out.get(sig);
     const unknown = Boolean(s.unknown) || prior?.state === "unknown";
     if (!unknown) {
-      if (later.some((x) => x.ok && x.risk && x.risk !== "read_only" && familyOf(x.tool) === familyOf(s.tool) && target(x) === target(s))) return;
+      const sameKind = (x: StepRecord) => x.ok && x.risk && x.risk !== "read_only" && familyOf(x.tool) === familyOf(s.tool);
+      if (later.some((x) => sameKind(x) && sameTarget(x, s))) return;
+      if (s.rejected && !s.denied && later.some((x) => sameKind(x) && identityMatches(s, x))) return;
     }
     // Only a clear failure can be replanned around: never an unknown outcome (it may have happened) and never a refusal
     // or a decline (a replan must not route around a permission).
@@ -195,7 +229,7 @@ export function claimsChecksPassed(answer: string): boolean {
 const checkName = (s: StepRecord): string => {
   const i = (s.input ?? {}) as Record<string, unknown>;
   if (s.tool === "workspace_run") return i.kind === "node" ? `node ${String(i.entry ?? "?")}` : `the tests${Array.isArray(i.files) ? ` ${i.files.join(", ")}` : ""}`;
-  if (s.tool === "shell") return String(i.command ?? "the test command").slice(0, 80);
+  if (COMMAND_TOOLS.has(s.tool)) return String(i.command ?? "the test command").slice(0, 80);
   return s.tool;
 };
 
@@ -207,7 +241,7 @@ function contradictedClaim(steps: readonly StepRecord[], answer: string | undefi
   if (lastChange < 0) return undefined;
   const runs = steps.map((s, i) => [s, i] as const).filter(([s]) => isCheckStep(s));
   const after = runs.filter(([, i]) => i > lastChange);
-  const passed = after.filter(([s]) => s.ok && (!/^(run_checks|self_check)$/.test(s.tool) || /^PASSED/.test(s.output)) && (s.tool !== "shell" || /^exit code 0\b/.test(s.output)));
+  const passed = after.filter(([s]) => s.ok && (!/^(run_checks|self_check)$/.test(s.tool) || /^PASSED/.test(s.output)) && (!COMMAND_TOOLS.has(s.tool) || /^exit code 0\b/.test(s.output)));
   if (passed.some(([, i]) => hollowCheck(steps, i) === undefined)) return undefined;
   const say = "The answer says the checks passed, but";
   if (passed.length) return `${say} ${hollowCheck(steps, passed[0]![1])}.`;

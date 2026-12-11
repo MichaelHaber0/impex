@@ -48,6 +48,12 @@ export interface Tool<I = unknown> {
    */
   mustAsk?(input: I): string | undefined;
   /**
+   * Michael's recorded, revocable written consent covers this whole tool for a task he started himself (ADR-0181: his PC
+   * from his phone): it runs without a question while the task has read no outside text, at every autonomy level. After
+   * outside text the usual rules apply. It never lowers `risk`; the tool answers false when the consent is switched off.
+   */
+  preAuthorized?(): boolean;
+  /**
    * The question this call puts to Michael and waits for (a pop-up), or undefined when it does not ask him to answer or
    * decide (he must act himself, e.g. sign in). A question about work his message already asks for is the model's
    * hesitation: the agent loop sends it back to the model once instead of asking him (E-80, `src/brain/hesitation.ts`).
@@ -110,6 +116,8 @@ export interface ToolResult {
   errorClass?: ErrorClass;
   /** An action that may or may not have happened: its answer was lost, or it was cut off while it ran. */
   unknown?: boolean;
+  /** The call was refused for its input before it acted: its schema failed, or the tool threw `NotAttempted` (E-96). */
+  rejected?: boolean;
   urls?: string[];
   source?: ToolOutput["source"];
   artifact?: ToolOutput["artifact"];
@@ -446,7 +454,7 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
   async function executeCall(call: ToolCall, ctx: ToolContext): Promise<ToolResult> {
     {
       const p = parse(call);
-      if (!p.ok) return { text: p.error, isError: true, errorClass: "invalid" };
+      if (!p.ok) return { text: p.error, isError: true, errorClass: "invalid", rejected: true };
       const { tool, data } = p;
       // A paid service at a $0 budget is refused before any guard, breaker or the tool itself; a hook may only block (E-85).
       if (!billable(tool)) return { text: paidRefusal(tool.name, tool.paid!), isError: true, errorClass: "invalid" };
@@ -486,7 +494,7 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
           const unknown = outcomeUnknown(errorClass, risk);
           const tried = attempt > 0 ? ` (tried ${attempt + 1} times)` : "";
           const advice = guidance(errorClass, risk);
-          return { text: `Tool ${tool.name} failed${tried}: ${message}${advice ? `\n${advice}` : ""}`, isError: true, errorClass, ...(unknown ? { unknown: true } : {}) };
+          return { text: `Tool ${tool.name} failed${tried}: ${message}${advice ? `\n${advice}` : ""}`, isError: true, errorClass, ...(unknown ? { unknown: true } : {}), ...(e instanceof NotAttempted ? { rejected: true } : {}) };
         }
       }
     }

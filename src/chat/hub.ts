@@ -14,6 +14,8 @@ import { runFromChat } from "../scheduler/origin.ts";
 export interface ChatHubOptions<K extends string | number> {
   /** Sends one message; the hub splits long text first (`maxLength`). */
   sendOne: (chat: K, text: string) => Promise<void>;
+  /** Sends a whole reply itself (render, split, track; iMessage, ADR-0145). When set, `sendOne` is not used for replies. */
+  sendText?: (chat: K, text: string, answers?: number) => Promise<void>;
   mapFile: string; // chat -> session id
   signal: AbortSignal;
   /** Prefix for log events, e.g. "telegram". */
@@ -22,6 +24,8 @@ export interface ChatHubOptions<K extends string | number> {
   approvalTimeoutMs?: number;
   /** Send a file IMPEX made or found (a picture, a document) into the chat. */
   sendFile?: (chat: K, file: string, caption?: string) => Promise<void>;
+  /** Deliver a verified chat artifact by its owner-scoped ID. */
+  sendArtifact?: (chat: K, id: string) => Promise<void>;
   /** Show "typing..." while IMPEX works (repeated every few seconds). */
   typing?: (chat: K) => Promise<void>;
   /** Hard wall-clock limit for a chat request. */
@@ -31,6 +35,11 @@ export interface ChatHubOptions<K extends string | number> {
   progressEveryMs?: number;
   /** Operating instructions specific to this chat channel. */
   taskInstructions?: string;
+  /**
+   * Commands only Michael can type, answered without a model and even while a task runs (the PC kill switch, ADR-0181).
+   * Returns the answer, or undefined when the text is not one of them. A question waiting for his answer is declined.
+   */
+  control?: (text: string) => string | Promise<string> | undefined;
   /** Put an emoji reaction on one of Michael's messages (a reply's [react:EMOJI] marker). */
   react?: (chat: K, messageId: number, emoji: string) => Promise<void>;
   /**
@@ -68,7 +77,8 @@ const HELP = [
   "ultracode <job>  a team of sub-agents investigates in parallel, findings are checked, then I build it",
   "deepcode <job>  one long run on the best coding models until it is built, tested and bug-checked",
   "/stop  stop what I'm doing now",
-  "/restart  restart IMPEX",
+  "/approvals  questions waiting for your yes or no; /approve 1, /deny 1",
+  "/reset  restart IMPEX",
   "/help  this list",
 ].join("\n");
 
@@ -95,6 +105,10 @@ export interface ChatHub<K extends string | number> {
   askApproval(chat: K, req: ApprovalRequest, signal?: AbortSignal): Promise<boolean>;
   /** Resolves when every chat's queue is done. */
   idle(): Promise<void>;
+  /** A task or an approval question is open in this chat: a new message is a correction, answer or side request. */
+  busy(chat: K): boolean;
+  /** An approval question is waiting for this chat's answer. */
+  asking(chat: K): boolean;
 }
 
 const APPROVAL_TIMEOUT_MS = 10 * 60_000;
@@ -182,8 +196,21 @@ interface ChatState {
   approvals: Promise<unknown>; // tail of this chat's approval questions
   /** Tasks running alongside the main one (several messages at once). */
   side: Set<AbortController>;
+  /** What each running task is, for "what are you doing" and for pausing it. */
+  jobs: Map<AbortController, { text: string; at: number }>;
+  /** Requests cut short by "pause", offered back when the person says continue. */
+  paused: string[];
 }
 const MAX_SIDE = 3;
+
+// Plain-word controls, honoured only while a task is running (idle, these words are ordinary messages): ask for status,
+// pause (stop now and keep the request for "continue"), or change the plan (stop, then do what comes after the words).
+const STATUS_WORDS = /^(?:\/status|status(?: update)?|progress|update|how(?:'s| is) it going|how far along(?: are you)?|what are you (?:doing|working on)(?: now| right now)?|are you (?:still )?(?:working|there|on it))\s*[?!.]*$/i;
+const PAUSE_WORDS = /^(?:\/pause|pause(?: it| that| this| (?:for )?now)?|hold on|hold it|hold up|wait(?: a (?:sec|second|moment|minute))?)\s*[!.]*$/i;
+const RESUME_WORDS = /^(?:\/resume|continue|resume|go on|carry on|go ahead|keep going)\s*[!.]*$/i;
+const CHANGE_PLAN = /^(?:change (?:of )?(?:the )?plans?|new plan|change course|scratch that|forget that|never ?mind that)\b[\s:,.!\-]*(.*)$/is;
+const since = (at: number) => { const s = Math.max(1, Math.round((Date.now() - at) / 1000)); return s < 90 ? `${s} seconds` : `${Math.round(s / 60)} minutes`; };
+const brief = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, 100);
 
 function loadMap(file: string, warn: (detail: string) => void): Record<string, string> {
   if (!fs.existsSync(file)) return {};
@@ -211,8 +238,8 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       logErr("map_save_failed", e);
     }
   };
-  // Messages received and not yet answered, on disk (B-10). Commands (/new, /restart) are never kept: they are instant,
-  // and a /restart read back after the restart would restart again.
+  // Messages received and not yet answered, on disk (B-10). Commands (/new, /reset) are never kept: they are instant,
+  // and a /reset read back after the restart would restart again.
   let queue: QueueEntry<K>[] = [];
   let entrySeq = 0;
   const saveQueue = () => {
@@ -240,13 +267,18 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
   const chats = new Map<K, ChatState>();
   const stateOf = (chat: K): ChatState => {
     let s = chats.get(chat);
-    if (!s) chats.set(chat, (s = { inbox: [], reactions: [], abort: undefined, waiter: undefined, running: undefined, approvals: Promise.resolve(), side: new Set() }));
+    if (!s) chats.set(chat, (s = { inbox: [], reactions: [], abort: undefined, waiter: undefined, running: undefined, approvals: Promise.resolve(), side: new Set(), jobs: new Map(), paused: [] }));
     return s;
   };
 
-  const send = async (chat: K, text: string) => {
+  /** `answers`: the messageId of the message this reply answers (an interface may reply to it natively). */
+  const send = async (chat: K, text: string, answers?: number) => {
     text = takeReaction(text).text;
     if (!text) return;
+    if (opts.sendText) {
+      try { await opts.sendText(chat, text, answers); } catch (e) { logErr("send_failed", e); }
+      return;
+    }
     for (const part of splitMessage(text, opts.maxLength)) {
       try {
         await opts.sendOne(chat, part);
@@ -342,7 +374,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       saveMap();
       return send(chat, `Continuing "${s.title || "(untitled)"}".`);
     }
-    if (cmd === "/restart") {
+    if (cmd === "/reset" || cmd === "/restart") { // /reset is the word Michael uses; /restart keeps working
       const started = app.restart("Restarted from chat.");
       return send(chat, started ? "Restarting IMPEX. I'll be back in about 20 seconds." : "IMPEX cannot restart itself in this mode.");
     }
@@ -366,6 +398,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     const timeLimit = timeoutMs > 0 ? setTimeout(() => { timedOut = true; deadline.abort(); }, timeoutMs) : undefined;
     timeLimit?.unref?.();
     if (item.side) state.side.add(stop); else state.abort = stop;
+    state.jobs.set(stop, { text: text.trim().slice(0, 600), at: Date.now() });
     const entry = queue.find((q) => q.id === item.entry);
     if (entry) { entry.state = "running"; saveQueue(); }
     if (opts.typing) typing = setInterval(() => void opts.typing!(chat).catch(() => {}), 4500);
@@ -413,12 +446,19 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       // A reply that is only a reaction sends nothing more; if the reaction could not be set, the emoji is sent instead.
       const body = [said || (emoji && !reactedOk ? emoji : ""), notices].filter(Boolean).join("\n\n") || (emoji ? "" : "(no reply)");
       // No quote of his message in front of the answer: Michael asked several times for it to go (2026-11-26).
-      if (body) await send(chat, body);
-      if (opts.sendFile) {
+      if (body) await send(chat, body, item.messageId);
+      if (opts.sendFile || opts.sendArtifact) {
         const sources = [reply.text, ...reply.steps.filter((step) => step.ok).map((step) => step.output)].join("\n");
-        for (const f of filesIn(sources)) {
+        if (opts.sendFile) for (const f of filesIn(sources)) {
           try { await opts.sendFile(chat, f); }
           catch (e) { logErr("file_send_failed", e); await send(chat, "I made the file but could not attach it: " + path.basename(f) + "."); }
+        }
+        if (opts.sendArtifact) {
+          const ids = new Set([...sources.matchAll(/\/v1\/artifacts\/([a-f0-9-]{36})(?![\w-])/g)].map((match) => match[1]!));
+          for (const id of [...ids].slice(0, 5)) {
+            try { await opts.sendArtifact(chat, id); }
+            catch (e) { logErr("artifact_send_failed", e); await send(chat, "I could not attach the generated file. It is available in the owner dashboard."); }
+          }
         }
       }
     } catch (e) {
@@ -432,6 +472,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       if (typing) clearInterval(typing);
       taskSignal.removeEventListener("abort", onAbort);
       if (item.side) state.side.delete(stop); else state.abort = undefined;
+      state.jobs.delete(stop);
       // IMPEX itself is stopping (a restart): the entry stays, so the next start says this request was cut off.
       if (!opts.signal.aborted || stop.signal.aborted) forget([item.entry]);
     }
@@ -446,7 +487,71 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     },
     onMessage(chat, text, attachments, messageId) {
       const state = stateOf(chat);
+      const word = text.trim();
+      const running = Boolean(state.abort) || state.side.size > 0;
+      const controlled = opts.control && !attachments ? opts.control(word) : undefined;
+      if (controlled !== undefined) {
+        if (state.waiter) state.waiter("no"); // a switch is never an answer to a question: that question is declined
+        void Promise.resolve(controlled).then((answer) => send(chat, answer)).catch((e) => logErr("control_failed", e));
+        return;
+      }
+      if ((running || word.startsWith("/")) && !attachments) {
+        if (STATUS_WORDS.test(word) && (running || word.startsWith("/"))) {
+          const lines = [...state.jobs.values()].map((j) => `- "${brief(j.text)}" (${since(j.at)})`);
+          void send(chat, lines.length ? `Working on:\n${lines.join("\n")}${state.inbox.length ? `\n${state.inbox.length} more waiting.` : ""}\nSend pause to hold it, or stop to cancel.` : "Nothing is running.");
+          return;
+        }
+        if (!state.waiter && PAUSE_WORDS.test(word) && (running || word.startsWith("/"))) {
+          const held = [...state.jobs.values()].map((j) => j.text);
+          if (!running) { void send(chat, "Nothing is running."); return; }
+          state.paused = held;
+          forget(state.inbox.map((i) => i.entry));
+          state.inbox.length = 0;
+          if (state.abort) state.abort.abort();
+          for (const c of state.side) c.abort();
+          void send(chat, `Paused: ${held.map((h) => `"${brief(h)}"`).join(", ")}. Say continue and I'll pick it up again.`);
+          return;
+        }
+        const change = !state.waiter && running ? CHANGE_PLAN.exec(word) : null;
+        if (change) {
+          forget(state.inbox.map((i) => i.entry));
+          state.inbox.length = 0;
+          state.paused = [];
+          if (state.abort) state.abort.abort();
+          for (const c of state.side) c.abort();
+          const rest = change[1]!.trim();
+          if (rest) enqueue(chat, { text: rest, ...(messageId !== undefined ? { messageId } : {}) });
+          else void send(chat, "Stopped. What should I do instead?");
+          return;
+        }
+      }
+      if (!running && !state.waiter && state.paused.length && RESUME_WORDS.test(word)) {
+        const again = state.paused;
+        state.paused = [];
+        enqueue(chat, { text: `Continue the request that was paused, from where it stopped: ${again.map((a) => `"${a}"`).join("; ")}`, ...(messageId !== undefined ? { messageId } : {}) });
+        return;
+      }
+      // Questions background work put on the approval desk (scheduled tasks, goals) are answered here, by a command
+      // only Michael can type: a model never answers an approval (an injected page could say "approve it").
+      const desk = /^\/(approvals|approve|deny)(?:\s+(\S+))?\s*$/i.exec(word);
+      if (desk && !attachments) {
+        const pending = app.approvals.list();
+        const verb = desk[1]!.toLowerCase();
+        if (verb === "approvals") {
+          void send(chat, pending.length
+            ? `Waiting for your answer:\n${pending.map((p, i) => `${i + 1}. ${p.tool}${p.context ? ` (${p.context})` : ""}: ${p.reason}`).join("\n")}\nReply /approve 1 or /deny 1 (or "all").`
+            : "Nothing is waiting for you.");
+          return;
+        }
+        const pick = desk[2]?.toLowerCase();
+        const chosen = pick === "all" || (!pick && pending.length === 1) ? pending : pending.filter((_, i) => String(i + 1) === pick || _.id === pick);
+        if (!chosen.length) { void send(chat, pending.length ? "Which one? Send /approvals for the list, then /approve 1." : "Nothing is waiting for you."); return; }
+        const done = chosen.filter((p) => app.approvals.answer(p.id, verb === "approve")).length;
+        void send(chat, `${verb === "approve" ? "Approved" : "Declined"} ${done} of ${chosen.length}.`);
+        return;
+      }
       if (text.trim().toLowerCase() === "/stop") {
+        state.paused = [];
         forget(state.inbox.map((i) => i.entry));
         state.inbox.length = 0;
         if (state.waiter) state.waiter("no");
@@ -458,6 +563,13 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       }
       if (state.waiter && !attachments) return state.waiter(text); // answer to the approval question just asked
       enqueue(chat, { text, ...(attachments ? { attachments } : {}), ...(messageId !== undefined ? { messageId } : {}) });
+    },
+    busy(chat) {
+      const state = chats.get(chat);
+      return Boolean(state && (state.running || state.side.size > 0 || state.waiter));
+    },
+    asking(chat) {
+      return Boolean(chats.get(chat)?.waiter);
     },
     async idle() {
       for (;;) {

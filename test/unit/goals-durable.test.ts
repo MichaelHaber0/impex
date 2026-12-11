@@ -211,15 +211,13 @@ test("waits after failed sessions grow, and a passing outage is waited out longe
   const { app } = testApp({ gemini: Array(12).fill(outage), groq: Array(12).fill(outage) });
   let now = Date.parse("2026-12-03T10:00:00Z");
   const goal = app.goals.add({ title: "Outage", objective: "Work through a provider outage", maxRounds: 5 });
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 8; i++) {
     await runGoalRound(app, app.goals.get(goal.id)!, { signal, now: () => now });
     now += 3_600_000;
   }
-  assert.equal(app.goals.get(goal.id)!.status, "active", "four 503s in a row are a passing outage, not the goal's failure");
-  for (let i = 0; i < 4; i++) {
-    await runGoalRound(app, app.goals.get(goal.id)!, { signal, now: () => now });
-    now += 3_600_000;
-  }
+  assert.equal(app.goals.get(goal.id)!.status, "active", "eight hours of 503s are a passing outage, not the goal's failure (ADR-0182: a day is waited out)");
+  now += 20 * 3_600_000;
+  await runGoalRound(app, app.goals.get(goal.id)!, { signal, now: () => now });
   assert.equal(app.goals.get(goal.id)!.status, "failed", "an outage is not waited out forever");
 });
 

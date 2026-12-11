@@ -54,7 +54,7 @@ test("doctor: each service is asked once and the answer is put in plain words", 
   assert.match(out, /Studio voice: the model's terms are not accepted yet/);
   assert.match(out, /\[ok\] {2}Telegram bot @impex_bot is ready/);
   assert.equal(out.includes("SECRETTOKEN"), false);
-  assert.equal(urls.length, 8);
+  assert.equal(urls.length, 9);
   assert.ok(urls.every((url) => !url.includes("anthropic.com"))); // configured services, keyless endpoints, and the local Ollama probe
   assert.match(out, /OVHcloud AI Endpoints answers/);
   assert.match(out, /More free brains you can add[\s\S]*GEMINI_API_KEY {2}from aistudio\.google\.com\/apikey/);
