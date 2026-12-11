@@ -126,8 +126,10 @@ export class Crm {
     const k = email ?? (key.startsWith("domain:") ? key.toLowerCase() : undefined);
     if (!k) return;
     this.db.transaction(() => {
-      this.db.sql.prepare("INSERT OR REPLACE INTO suppression VALUES (?, ?, ?)").run(k, reason, now);
-      if (email) this.db.sql.prepare("UPDATE customers SET marketing = ?, updated_at = ? WHERE email = ?").run(reason === "owner" ? "unsubscribed" : reason, now, email);
+      // A complaint is never softened: a later unsubscribe, bounce or an old import row leaves the complaint as it is.
+      const kept = reason !== "complained" && (this.db.sql.prepare("SELECT reason FROM suppression WHERE key = ?").get(k) as { reason?: string } | undefined)?.reason === "complained";
+      if (!kept) this.db.sql.prepare("INSERT OR REPLACE INTO suppression VALUES (?, ?, ?)").run(k, reason, now);
+      if (email) this.db.sql.prepare("UPDATE customers SET marketing = ?, updated_at = ? WHERE email = ? AND marketing IS NOT 'complained'").run(reason === "owner" ? "unsubscribed" : reason, now, email);
       this.db.audit(now, "suppressed", k.startsWith("domain:") ? k : createHash("sha256").update(k).digest("hex").slice(0, 16), { reason });
     });
   }

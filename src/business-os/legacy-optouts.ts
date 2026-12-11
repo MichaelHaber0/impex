@@ -64,7 +64,8 @@ export function importLegacyOptOuts(crm: Crm, dataDir: string, now: number, appl
   let customersMarked = 0;
   if (apply) {
     for (const a of found.addresses) crm.suppress(a.email, a.reason, now);
-    for (const h of found.hashes) customersMarked += crm.suppressLegacyHash(h, found.hashComplaints.includes(h) ? "complained" : "unsubscribed", now);
+    const complaints = new Set(found.hashComplaints);
+    for (const h of found.hashes) customersMarked += crm.suppressLegacyHash(h, complaints.has(h) ? "complained" : "unsubscribed", now);
   }
   return { addresses: found.addresses.length, hashes: found.hashes.length, customersMarked, skipped: found.skipped, found: found.found, applied: apply };
 }

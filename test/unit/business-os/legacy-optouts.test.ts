@@ -97,3 +97,14 @@ test("a ledger complaint stays a complaint, and an old unsubscribe never softens
   importLegacyOptOuts(crm2, dir, T0, true);
   assert.equal(crm2.get(c2.id)!.marketing, "complained", "the older unsubscribe row must not overwrite the complaint");
 });
+
+test("the plain-address path never softens a complaint either: customer and suppression row stay complained", () => {
+  const dir = oldFiles();
+  const crm = crmWith();
+  const c = crm.upsert({ email: "stop@shop-a.example", source: "csv", consent: "customer" }, T0)!;
+  crm.suppress("stop@shop-a.example", "complained", T0);
+  importLegacyOptOuts(crm, dir, T0 + 1, true); // sales.json lists stop@shop-a.example as unsubscribed
+  assert.equal(crm.get(c.id)!.marketing, "complained");
+  const row = (crm as unknown as { db: { sql: { prepare(s: string): { get(k: string): { reason: string } } } } }).db.sql.prepare("SELECT reason FROM suppression WHERE key = ?").get("stop@shop-a.example");
+  assert.equal(row.reason, "complained");
+});
