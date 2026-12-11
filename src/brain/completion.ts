@@ -5,6 +5,7 @@
 import { OPEN_STATUSES, satisfied, uncoveredRequirements, type Plan } from "./plan.ts";
 
 export type IncompleteReason =
+  | "quality_gap" // a material review finding remains unresolved
   | "open_steps" // a plan step is pending or in progress
   | "steps_failed_or_skipped" // a plan step was given up (a reason is recorded, but the work was not done)
   | "replacement_unfinished" // a superseded step's replacements are not all done
@@ -19,6 +20,7 @@ export type IncompleteReason =
 
 export interface CompletionFacts {
   plan?: Plan;
+  qualityGap?: boolean;
   /** An action with noReplay ran and did not confirm its outcome. */
   unconfirmedAction: boolean;
   /** The deterministic answer check (sources, claims) found a problem. */
@@ -46,6 +48,7 @@ export function decideCompletion(f: CompletionFacts): Completion {
   if (f.plan && steps.some((s) => s.status === "superseded" && !satisfied(f.plan!, s.title))) reasons.push("replacement_unfinished");
   if (uncoveredRequirements(f.plan).length) reasons.push("requirement_uncovered");
   if (f.unconfirmedAction) reasons.push("action_unconfirmed");
+  if (f.qualityGap) reasons.push("quality_gap");
   if (f.answerProblem) reasons.push("answer_unverified");
   if (!f.evidenceOk) reasons.push("evidence");
   if (!f.answered) reasons.push("no_answer");

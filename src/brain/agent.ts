@@ -13,6 +13,7 @@ import type { ChatMessage, ImagePart, ModelResponse, ProviderId, StopReason, Tok
 import { redactValue, type Logger } from "../shared/logger.ts";
 import { isPlainObject, type Risk, type Tool, type ToolGroup, type ToolRegistry, type ToolResult } from "../tools/registry.ts";
 import { MAX_PLAN_STEPS, OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, planFromObjective, planLevel, uncoveredRequirements, type Plan } from "./plan.ts";
+import { bareCompletion, MISSING_DELIVERABLE, qualityBrief, qualityCriteria, qualityProfiles, qualityVerdict, QUALITY_REVIEW_SYSTEM, type QualityRecord } from "../shared/quality.ts";
 import { decideCompletion, type IncompleteReason } from "./completion.ts";
 import { type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nudgeText, unsupportedCitations } from "./verifier.ts";
 import { HESITATION_NUDGE, POPUP_SENT_BACK, hesitates } from "./hesitation.ts";
@@ -97,6 +98,7 @@ export interface TaskRecord {
   incomplete?: IncompleteReason[];
   /** How much planning it took (ADR-0125): 1 none, 2 a plan, 3 a dependency graph or a replan. */
   level?: 1 | 2 | 3;
+  quality?: QualityRecord;
   nudged?: boolean; // the verifier sent the model back once
   autoContinues?: number; // times the step budget auto-extended so the task kept working (Michael prefers it to)
   /** The task read third-party text (web, MCP, the PC): what it learned is not saved without Michael (ADR-0021). */
@@ -592,6 +594,12 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       text: "[IMPEX task tracker] The numbered user requirements are already in the plan as pending. Keep their numbered titles (up to 200 characters) when calling update_plan. Record evidence or a reason for every requirement.",
     });
   }
+  const profiles = opts.fast || opts.deep || opts.unattended || opts.continues || REVIEW_RESEARCH.test(objective) ? [] : qualityProfiles(objective);
+  const criteria = qualityCriteria(profiles);
+  if (criteria.length) {
+    record.quality = { profiles: profiles.map(p => p.id), review: "planned", reviews: 0 };
+    newMessages.push({ role: "user", internal: true, text: qualityBrief(criteria) });
+  }
   let nudges = 0; // verifier turns about the answer
   let planNudges = 0; // verifier turns about open plan steps (E-128)
   let progressAtPlanNudge: string | undefined; // successful tool steps and closed plan steps at the last of them
@@ -612,8 +620,10 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const stillOpen = (open: number[]) => open.length ? ` Still open: ${open.map((n) => `${n}. ${plan?.steps[n - 1]?.title ?? ""}`).join("; ")}.` : "";
   // The step budget grows when the task auto-continues (Michael prefers that to being asked).
   let stepBudget = opts.limits.maxSteps;
+  let refinementLimit = Infinity;
   const limitReached = () =>
-    record.modelCalls >= stepBudget ? `step limit (${stepBudget})`
+    record.modelCalls >= refinementLimit ? "quality refinement limit"
+    : record.modelCalls >= stepBudget ? `step limit (${stepBudget})`
     : opts.limits.maxTimeMs > 0 && now() - started - waitedMs >= opts.limits.maxTimeMs ? `time limit (${Math.round(opts.limits.maxTimeMs / 1000)}s)`
     : record.costUsd >= opts.limits.maxCostUsd ? `cost limit ($${opts.limits.maxCostUsd.toFixed(2)})`
     : undefined;
@@ -656,6 +666,9 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     const got = (opts.inbox?.() ?? []).map((t) => t.trim()).filter(Boolean);
     if (!got.length) return false;
     steered = true;
+    // A later user instruction may change the deliverable or cancel its remaining checks.
+    delete record.quality;
+    refinementLimit = Infinity;
     for (const t of got) {
       newMessages.push({ role: "user", text: STEER_PREFIX + t });
       userText += `\n${t}`;
@@ -729,6 +742,9 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const explicitSourceReview = REVIEW_RESEARCH.test(objective);
   const needsCurrentSource = CURRENT_RELEASE.test(objective) && !LOCAL_VERSION.test(objective);
   const evidenceProblem = (text: string) => {
+    // An acknowledgement is no deliverable. A model review cannot override runtime receipts.
+    if (record.quality && !actionReceipts.some(s => s.changes) && bareCompletion(text))
+      return MISSING_DELIVERABLE;
     if ((!changed && CLAIMS_ACTION.test(text)) || missingActionEvidence(text, actionReceipts) || claimsUnrelatedAction(text, actionReceipts) || [objective, ...(opts.askedFor && opts.askedFor !== objective ? [opts.askedFor] : [])].some((o) => claimsAskedAction(o, text, actionReceipts))) return ACTION_EVIDENCE;
     if (contradictsCalculator(text, record.steps)) return "The numerical answer disagrees with the calculator result.";
     if (clockWeekday) {
@@ -758,7 +774,13 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   // IMPEX's own account of what the steps leave unsettled or unchecked (ADR-0094), added to the answer on every way out
   // that is not the normal finish: a limit, or a model call that failed while checking the answer or finishing a cut-off
   // reply (E-94: a failed code-check call returned "Changed it." without "Not verified").
-  const ownNote = () => evidenceNote(taskEvidence(record.steps, undefined, replanned)) + (uiGate(record.steps).ok ? "" : UI_UNVERIFIED);
+  const qualityIssue = () => {
+    const q = record.quality;
+    if (q?.missing !== undefined) return "Quality review could not confirm this criterion: " + criteria[q.missing];
+    if (q?.review === "unavailable") return "Independent quality review was unavailable.";
+    return "";
+  };
+  const ownNote = () => (qualityIssue() ? "\n\n" + qualityIssue() : "") + evidenceNote(taskEvidence(record.steps, undefined, replanned)) + (uiGate(record.steps).ok ? "" : UI_UNVERIFIED);
 
   const sentChars = { system: 0, tools: 0, history: 0, task: 0 };
   const chars = (list: ChatMessage[]) => list.reduce((n, m) => n + m.text.length + (m.toolCalls ? JSON.stringify(m.toolCalls).length : 0), 0);
@@ -771,6 +793,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     return complete(messages, withTools);
   };
   const complete = (messages: ChatMessage[], withTools: boolean) => opts.router.complete({
+    ...(record.quality?.review === "refining" ? { freeOnly: true } : {}),
     ...(opts.fast ? { fast: true } : {}),
     effort: opts.deep ? "high" : effortFor(objective, { ...(opts.fast ? { fast: true } : {}), code: active.has("code") || active.has("self") }),
     system: opts.system,
@@ -786,8 +809,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       opts.onWait?.(provider, ms);
     },
   });
-  const account = (r: ModelResponse) => {
-    last = r;
+  const account = (r: ModelResponse, creator = true) => {
+    if (creator) last = r;
     record.modelCalls += 1;
     if (!(record.models ??= []).includes(`${r.provider}/${r.model}`)) record.models.push(`${r.provider}/${r.model}`);
     record.costUsd += r.costUsd;
@@ -799,6 +822,51 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       const switchSaid = n.startsWith("Switched to ") && notices.some((x) => x.startsWith("Switched to ")); // once per task is enough
       if (!notices.includes(n) && !switchSaid && !(provider && notices.some((x) => x.startsWith(`${provider} unavailable `)))) notices.push(n);
     }
+  };
+  // One independent review, one opportunity to refine, one recheck. No tools in
+  // the reviewer context. The creator can only act through the ordinary governor.
+  const reviewQuality = async (answer: string) => {
+    const q = record.quality;
+    if (!q || steered || q.reviews >= 2) return;
+    const remainingMs = opts.limits.maxTimeMs > 0 ? opts.limits.maxTimeMs - (now() - started - waitedMs) : 8000;
+    // Do not use a provider's remaining allowance for optional review when the router
+    // is already conserving every eligible free model for user requests.
+    const capacity = opts.router.models().some(m => m.free && m.state === "ready" && !m.saving
+      && (!opts.onlyProvider || m.provider === opts.onlyProvider) && (!taskHoldsPrivate() || m.keepsPrivate));
+    if (limitReached() || remainingMs <= 0 || !capacity) {
+      q.review = "unavailable";
+      return;
+    }
+    const text = JSON.stringify({
+      objective: objective.slice(0, 2000), criteria: criteria.map((text, i) => ({ id: `C${i+1}`, text })),
+      answer: answer.slice(0, 6000), contextTruncated: objective.length > 2000 || answer.length > 6000 || record.steps.length > 8,
+      observations: record.steps.slice(-8).map(s => ({ tool: s.tool, ok: s.ok, observation: opts.logger.redact(s.output.slice(0, 240)) })),
+    });
+    sentChars.system += QUALITY_REVIEW_SYSTEM.length;
+    sentChars.task += text.length;
+    q.reviews += 1;
+    try {
+      const review = await opts.router.complete({
+        system: QUALITY_REVIEW_SYSTEM, messages: [{ role: "user", text }],
+        effort: "medium", maxTokens: Math.min(64, opts.maxTokens), sessionId: record.id, freeOnly: true, maxRateLimitWaitMs: 0,
+        signal: AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, Math.floor(Math.min(8000, remainingMs))))]),
+        ...(opts.onlyProvider ? { onlyProvider: opts.onlyProvider } : {}),
+      });
+      account(review, false);
+      const verdict = review.stopReason === "end" && !review.toolCalls?.length ? qualityVerdict(review.text, criteria) : undefined;
+      if (verdict === "pass") {
+        q.review = "reviewed";
+        delete q.missing;
+      } else if (typeof verdict === "number") {
+        q.missing = verdict;
+        q.review = q.reviews === 1 && !limitReached() ? "refining" : "unresolved";
+        return criteria[verdict];
+      } else q.review = "unavailable";
+    } catch (error) {
+      if (signal.aborted) throw error;
+      q.review = "unavailable";
+    }
+    return undefined;
   };
   // Explicit evidence checks use a fresh context with no tools. Ordinary turns keep the existing call count.
   const reviewResearch = async (answer: string): Promise<string | undefined> => {
@@ -1062,9 +1130,29 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           continue;
         }
         const proposed = draft !== undefined && (!keep || isAck(r.text)) ? draft : answer;
-        const problem = evidenceProblem(proposed) ?? (keep && explicitSourceReview ? await reviewResearch(proposed) : undefined);
-        // The runtime's own record decides what is said to be done (ADR-0094), whatever the answer claims.
+        const candidateIssue = evidenceProblem(proposed);
         const evidence = taskEvidence(record.steps, proposed, replanned);
+        const appChecked = uiGate(record.steps).ok;
+        const quality = record.quality;
+        if (quality && keep && r.stopReason === "end" && !open.length && !candidateIssue && evidence.ok && appChecked) {
+          const gap = await reviewQuality(proposed);
+          if (takeSteer()) { pieces.length = 0; continue; }
+          if (gap && quality.review === "refining") {
+            refinementLimit = Math.min(stepBudget, record.modelCalls + 4);
+            draft = proposed;
+            pieces.length = 0;
+            checking = "the deliverable against its quality criteria";
+            record.nudged = true;
+            newMessages.push({ ...assistant, internal: true });
+            nudge = { role: "user", internal: true, text: `[IMPEX quality review] Recheck this criterion within the user's scope: ${gap} Correct the deliverable if possible, or report the limitation. Return the complete final result.` };
+            newMessages.push(nudge);
+            continue;
+          }
+        }
+        const issue = qualityIssue();
+        if (issue) notices.push(issue);
+        const problem = candidateIssue ?? (keep && explicitSourceReview ? await reviewResearch(proposed) : undefined);
+        // The runtime's own record decides what is said to be done (ADR-0094), whatever the answer claims.
         const note = evidenceNote(evidence);
         if (evidence.falseClaim) notices.push("The answer says checks passed; IMPEX's record of this task says otherwise (see the note under it).");
         if (!evidence.ok) opts.logger.info("evidence_held", { taskId: record.id, unsettled: evidence.unsettled.map((u) => `${u.tool}:${u.state}`), code: Boolean(evidence.unverifiedCode), claim: Boolean(evidence.falseClaim) });
@@ -1091,7 +1179,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         // The completion controller (ADR-0125): one deterministic decision from the runtime's facts, reasons recorded.
         const completion = decideCompletion({
           ...(plan ? { plan } : {}), unconfirmedAction, answerProblem: Boolean(problem), evidenceOk: evidence.ok, answered: keep, cutOff,
-          appChecked: uiGate(record.steps).ok, ...(opts.deep ? { deepOk: deepGate(record.steps).ok } : {}),
+          qualityGap: quality?.missing !== undefined, appChecked, ...(opts.deep ? { deepOk: deepGate(record.steps).ok } : {}),
         });
         const uncovered = uncoveredRequirements(plan);
         if (uncovered.length && !open.length && !closedWithExceptions) notices.push(`Not every requirement of the request was done: ${uncovered.map((r) => r.id).join(", ")}.`);

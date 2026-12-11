@@ -12,6 +12,8 @@ in `AGENTS.md` or a safety default needs an ADR and the owner's word; say in the
 - Add the row below in the same PR.
 
 ## Decisions about how we work (not product ADRs)
+
+2026-12-10. The owner assigned the Universal Excellence Engine implementation to Astra via Codex. This exception covers scoped runtime changes, offline benchmarks and documentation on the review branch. Merging and deployment require the owner’s separate decision.
 | Date | Decision | Why |
 |-|-|-|
 | 2026-12-06 | Owner exception: Codex may implement the public landing page, its sample workflow preview, and related documentation. Existing enrollment and approval behavior applies. | Owner requested a marketing page for IMPEX |

@@ -55,6 +55,9 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   either machine (ADR-0109), so mail tasks fail closed with the reason until a provider or Michael's setting changes. Mocked only.
 
 ## Agent loop, planning and evidence
+
+- Recognized substantial deliverables receive domain-specific criteria before work. The owner loop runs a bounded free-model critique and recheck when capacity permits. Public chat shares the brief and catches empty completion claims in its existing quota. [Offline comparison and limits](evals/universal-excellence.md)
+
 - Agent loop with planner (`update_plan`) and deterministic verifier (ADR-0008); compaction of long sessions, the `delegate`
   sub-agent and live evals (ADR-0017).
 - The verifier sends a task with open plan steps back again each time it made progress since the last such turn (a tool

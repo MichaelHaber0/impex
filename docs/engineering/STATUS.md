@@ -4,6 +4,8 @@ Where IMPEX stands for the three coding agents. Facts only; "verified" means a c
 Keep it to one screen: history goes to `HANDOFF.md`, bugs to `ISSUES.md`, work to `TASKS.md`, decisions to `DECISIONS.md`.
 Last updated 2026-12-04 against `main` f741137 (docs-only refresh; check numbers below are from a836902 and not re-run here). Update it whenever one of these facts changes.
 
+The Universal Excellence Engine review branch passed 10/10 scripted deliverable scenarios, compared with 3/10 on main at `4a70846`. [Evidence and scope](../evals/universal-excellence.md)
+
 ## Team
 | Agent | Role | Where it runs | Branch |
 |-|-|-|-|
