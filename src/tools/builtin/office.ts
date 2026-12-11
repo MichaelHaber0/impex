@@ -6,6 +6,7 @@
 //   set as IMPEX_CALENDAR_ICS. Read-only, no sign-in, no new dependency.
 import fs from "node:fs";
 import path from "node:path";
+import { readChecked } from "../../shell/opened.ts";
 import zlib from "node:zlib";
 import { z } from "zod";
 import type { Risk, Tool } from "../registry.ts";
@@ -97,7 +98,7 @@ async function readDocHere(file: string, exec: PcExec, signal: AbortSignal): Pro
     return text;
   }
   if (fs.statSync(file).size > 50_000_000) throw new Error("That file is over 50 MB: too big to read here.");
-  return officeText(fs.readFileSync(file)).replace(/\n{3,}/g, "\n\n").trim();
+  return officeText(readChecked(file)).replace(/\n{3,}/g, "\n\n").trim();
 }
 
 /** Events of an iCalendar file: start, end, title, place. Times are kept as the calendar gives them. */

@@ -10,6 +10,7 @@ Assignment is by `AGENTS.md` roles (owner's directive of 2026-12-03): Claude Cod
 | Task | Owner | Status | Evidence / next |
 |-|-|-|-|
 | Build the public IMPEX landing page | Codex | review | Owner requested the page. Branch `codex/public-landing-page` |
+| Downloadable Windows app controlled from iMessage (ADR-0180, E-300 to E-303) | Claude | doing | branch `claude/project-thread-cd0p62`; milestone 1 relay + pairing `test/unit/devicelink.test.ts` 14/14; next: device runtime (E-301, E-302), packaging (E-303) |
 | Photon Beta native iMessage | Codex | review | Owner messaging tested offline in PR #85. Public one-tap signup needs a separate unassigned-sender route. |
 | Planning and execution engine overhaul: requirements, enforced plan transitions, completion controller (ADR-0125, E-190..E-193) | Claude | review | branch `claude/project-thread-o8mxap`; `npm run eval:planning` 15/15; draft PR #98 |
 | Executive controller: GPT directs, Claude builds, Codex audits (ADR-0106) | Claude | done (code), deployed | PRs #49 and #51 merged and deployed 2026-12-04 (main 3721275); backlog `docs/exec/queue.json` (seed) and `data/executive/queue.json` (live) |
@@ -64,7 +65,7 @@ Live benchmarks (real models, real accounts) are the owner's: OpenCode never nee
 ## Claude Code implementation queue (fixes for verified findings)
 | Task | Owner | Status | Notes |
 |-|-|-|-|
-| E-03 trust deny-list: fix once Q5's failing tests exist | Claude | blocked | on Q5 |
+| E-03 trust deny-list to allow-list, E-11 checked opens | Claude | review | PR #44 (merged with main 2026-12-11) |
 | E-09 scrub personal identifiers from files | Claude | done in PR #53 | files scrubbed and guarded by `test/unit/no-personal-contacts.test.ts`; history scrub is the owner's call |
 | E-04 pin `@playwright/mcp`, verify the Node tarball signature | Claude | todo | must keep `src/mcp/local-install.ts` working on the server |
 | E-11, E-12, E-13 audit leftovers | Claude | todo | small, each with a failing test first |

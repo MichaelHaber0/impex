@@ -81,6 +81,8 @@ export interface Config {
   autonomy: Autonomy;
   /** Autonomy (READ.md §7): reversible tools that may run without asking (add) or must always ask (remove). */
   grants: { add: string[]; remove: string[] };
+  /** Git account names, besides the owner of IMPEX's own repository, whose repositories count as his (E-03). */
+  ownGitOwners: string[];
   apiPort: number;
   /** "auto" (default) = chosen by remaining credit (ADR-0015); anything else is used exactly as given. */
   modelEffort: Effort;
@@ -293,6 +295,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const retiredWhatsApp = {
     token: clean(env.WHATSAPP_TOKEN), appSecret: clean(env.WHATSAPP_APP_SECRET), verifyToken: clean(env.WHATSAPP_VERIFY_TOKEN),
   };
+  const ownGitOwners = (clean(env.IMPEX_OWN_GIT_OWNERS) ?? "").split(/[\s,]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
   const grantsAdd = toolList("IMPEX_GRANTS");
   const grantsRemove = toolList("IMPEX_ASK");
   const logLevel = read("IMPEX_LOG_LEVEL");
@@ -408,6 +411,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     apiPort,
     telegramChats: Object.freeze(telegramChats) as number[],
     autonomy,
+    ownGitOwners: Object.freeze(ownGitOwners) as string[],
     grants: Object.freeze({ add: Object.freeze(grantsAdd) as string[], remove: Object.freeze(grantsRemove) as string[] }),
     feedback: Object.freeze({ ...(feedbackEmail ? { email: feedbackEmail } : {}), spool: feedbackSpool ? path.resolve(feedbackSpool) : path.join(path.resolve(dataDir), "public", "feedback-spool") }),
     email: Object.freeze({ ...(emailAddress ? { address: emailAddress } : {}), allow: Object.freeze(emailAllow) as string[] }),

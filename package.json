@@ -26,6 +26,7 @@
     "models:count": "node scripts/count-free-models.ts",
     "models:probe": "node scripts/probe-free-models.ts",
     "models:policy": "node scripts/build-broker-policy.ts",
+    "voice:smoke": "node scripts/voice-smoke.ts",
     "business": "node --env-file-if-exists=.env src/cli/business.ts",
     "eval:business": "node --import ./test/temp-sandbox.ts evals/business-os.ts",
     "gmail:auth": "node src/cli/gmail-auth.ts",

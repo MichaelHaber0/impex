@@ -171,7 +171,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   (ADR-0012); IMPEX as an MCP server, `npm run mcp` (ADR-0016).
 - Desktop app (`npm run app`: chat window at `GET /` with in-page approvals, ADR-0018); the chat website (`src/http/web/`);
   the window is glass over the wallpaper in warm paper and clay (ADR-0027); dictation auto-send; scrolling pages.
-- Voice (`src/voice/`, Whisper in, browser/ElevenLabs/Groq out, Telegram voice notes).
+- Voice (`src/voice/`, Whisper in, browser/ElevenLabs/Groq out, Telegram voice notes). ADR-0176: free Cloudflare Aura voice for spoken replies (`src/voice/cloudflare-tts.ts`, after Piper/ElevenLabs, 30% of the day's free Neurons, rests when Cloudflare refuses); mocked only.
 - Inbox and notifier (`src/notify/`, `notify_michael`, Windows toasts, Twilio SMS); a scheduled message reaches the phone
   through the notifier (ADR-0098).
 - One Telegram listener across copies (`telegramRole`, standby and takeover, `takeTelegramLock`, ADR-0086); the standby
@@ -242,10 +242,24 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   DOCX/XLSX/PPTX/PDF/CSV/HTML/ZIP made and validated then delivered as tenant-owned binary artifacts, a capability registry
   that never picks a chargeable backend at $0 and lists each connection's real state, `contained` tools that never ask; a
   private headless Chrome per workspace behind an SSRF-blocking egress proxy with a human-only guard (`web` group: `web_go`,
-  `web_read`, `web_act`).
+  `web_read`, `web_act`; all three taint the task, and a new tab whose address carries a query asks after a page was read,
+  E-173). The UI check waits for the app's `appReady` mark before it clicks (E-170).
 
 ## Public service for other people (off)
 - The public welcome page (`src/public/web/`) features the IMPEX mascot and links to the existing signup form.
+- Downloadable Windows app controlled from iMessage (ADR-0180, in progress, not deployed): `src/devicelink/relay.ts` links
+  an account on the public iMessage line to the IMPEX app on that person's PC. The PC only connects out (long poll, ack,
+  reply); pairing needs the 8-digit code shown on the PC and a Confirm click there; one account per PC both ways; texting
+  `stop` or `disconnect`, or Disconnect in the app, cuts the link at once and the PC forgets its secret; queued texts expire
+  after 10 minutes and are never run later; the free-model route is for linked PCs only, with daily quotas.
+  `src/devicelink/client.ts` is the PC side (https only, secret in the user's own app-data folder). Mocked: tests run both
+  over a loopback server (`test/unit/devicelink.test.ts`). The device runtime (`src/devicelink/device.ts`,
+  `src/cli/device.ts`) runs IMPEX with its own data folder, autonomy `ask`, owner features off and the person's name;
+  consequential steps are approved in a box on the PC, never by a chat "yes"; an audit log keeps tool names and outcomes.
+  The Windows app (`src/desktop/device/DeviceApp.cs`, built by `scripts/build-device-windows.ps1` with a secret scan,
+  updates signed by `scripts/sign-device-release.ps1`) installs per user with a consent screen, a tray and an uninstall.
+  Live-tested on the owner's PC against a local relay 2026-12-09 (ADR-0180 "Built and tested"); the server relay, the
+  iMessage wiring and a release wait for the owner.
 - Multi-tenant platform (ADR-0096, `docs/multi-tenancy.md`, progress `docs/archive/implementation-progress.md`): built on
   the separate public service `src/public/` (never the owner agent): email + password accounts, `TenantStore` (every query
   bound to the session's account, AES-GCM sealed rows bound to account and row, per-account HMAC search terms, cascading
@@ -275,6 +289,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   re-checks $0 price, terms and a per-provider daily pool from its own root-owned provider file; off unless
   `IMPEX_BROKER_MODELS=1` and `IMPEX_PUBLIC_MODEL_BROKER=1`). Public AI stays off until a provider is reviewed and the broker
   is switched on.
+- Voice calls on the web app (ADR-0176, `src/public/call.ts`, `/api/call/{config,turn,speak}`, `web/call*.js`): talk to IMPEX and hear the answer; speech is found in the browser (voice activity detection, barge-in), one utterance at a time goes up as a 16 kHz WAV, written down by the same engine and terms checks as a voice note, answered in call style, spoken by the device's voice or the broker's free Cloudflare Aura (`/v1/speech/synthesize`, 40% share of Cloudflare's pool). Per-account 150 spoken turns and 300 spoken sentences a day. Mocked tests (`call-vad`, `voice-call`) and one headless-Chromium run with a fake microphone; not run against live Groq/Cloudflare (`npm run voice:smoke` does that). A phone call to the iMessage number is not possible at $0 (Photon: shared lines cannot take calls).
 
 ## Setup and operations
 - Runtime settings (`data/settings.json`, autonomy switch in the window, ADR-0020 to 0026); `npm run doctor` checks the

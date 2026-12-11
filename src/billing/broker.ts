@@ -230,6 +230,14 @@ export function billingBroker(o: BrokerOptions) {
         const answer = await o.models.transcribe(body);
         return json(res, answer.status, answer.body);
       }
+      if (req.method === "POST" && req.url === "/v1/speech/synthesize") {
+        if (!o.models) return json(res, 503, { error: "not-connected" });
+        const bytes = await read(req, 16_384);
+        let body: unknown;
+        try { body = bytes ? JSON.parse(bytes.toString("utf8")) : undefined; } catch { body = undefined; }
+        const answer = await o.models.synthesize(body);
+        return json(res, answer.status, answer.body);
+      }
       if (req.method === "POST" && req.url === "/v1/whatsapp/webhook") {
         const bytes = await read(req, 256 * 1024);
         return json(res, bytes ? await handleWhatsApp(bytes, String(req.headers["x-hub-signature-256"] ?? "")) : 400, {});
