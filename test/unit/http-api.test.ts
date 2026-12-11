@@ -142,7 +142,7 @@ test("state: what the window shows about IMPEX, and it marks the window as open"
   assert.equal(data.autonomy, "ask");
   assert.deepEqual(data.voice, { transcribe: true, speech: "groq", problem: null, chunk: 200 });
   assert.equal(data.vision, true);
-  assert.equal(data.counts.skills, 39); // 31 built-in skills and 8 business playbooks (ADR-0101)
+  assert.equal(data.counts.skills, 40); // 32 built-in skills and 8 business playbooks (ADR-0101)
   assert.ok(data.counts.lessons > 10);
   assert.match(data.report, /^Providers: Gemini ok/);
   assert.equal(JSON.stringify(data).includes("SECRET"), false);
@@ -251,7 +251,7 @@ test("overview and manage: Michael's own changes from the window need no model a
   let o = (await get("/v1/overview")).data;
   assert.equal(o.memory[0].text, "Michael lives in Jerusalem");
   assert.equal(o.goals[0].title, "Archive");
-  assert.equal(o.skills.length, 39);
+  assert.equal(o.skills.length, 40);
   assert.ok(o.catalog.some((c: { id: string }) => c.id === "higgsfield"));
   assert.ok(o.groups.some((g: { name: string }) => g.name === "connections"));
 
@@ -276,7 +276,7 @@ test("overview and manage: Michael's own changes from the window need no model a
   assert.equal((await post("/v1/manage", { kind: "lesson", action: "delete", id: lesson.id })).status, 200);
   assert.equal((await post("/v1/manage", { kind: "skill", action: "delete", id: "tidy-a-folder" })).status, 200);
   o = (await get("/v1/overview")).data;
-  assert.deepEqual([o.memory.length, o.goals.length, o.skills.length], [0, 0, 38]);
+  assert.deepEqual([o.memory.length, o.goals.length, o.skills.length], [0, 0, 39]);
   assert.equal((await post("/v1/manage", { kind: "memory", action: "delete", id: "m_missing" })).status, 404);
   assert.equal((await post("/v1/manage", { kind: "memory", action: "resume", id: "x" })).status, 400);
   assert.equal((await post("/v1/manage", { kind: "nonsense", action: "delete" })).status, 400);
@@ -459,7 +459,7 @@ test("a job handed over from the computer (cloud_do) runs as unattended, never a
 
 test("a goal handed over from the PC is added on this machine once, within its session limit (ADR-0100)", async (t) => {
   const { post, app } = await server({}, t);
-  const add = (o: Record<string, unknown> = {}) => post("/v1/manage", { kind: "goal", action: "add", title: "Price watch", prompt: "Track the price of the blue kettle every day and report", sessions: 99, ...o });
+  const add = (o: Record<string, unknown> = {}) => post("/v1/manage", { kind: "goal", action: "add", title: "Price watch", prompt: "Track the price of the blue kettle every day and report", sessions: 500, ...o });
   const first = await add();
   assert.equal(first.status, 200);
   assert.match(first.data.text, /^Started goal \[g_[0-9a-f]{8}\]/);

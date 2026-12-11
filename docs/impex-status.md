@@ -17,7 +17,7 @@ Kept up to date with every change. IMPEX reads this with `self_status`, together
     photos and files go both ways; /vault and /key store keys encrypted. Reminders go to the IMPEX app, not Telegram;
   - "Hey Siri, IMPEX";
   - push notifications;
-  - email to mikejhaber+impex@gmail.com.
+  - email to the plus-address of the connected Gmail account (`IMPEX_EMAIL_ADDRESS` in `.env`; default `<account>+impex@<domain>`).
 
 ## Known issues and limits
 - **WhatsApp Cloud API:** The legacy listener is disabled. Outbound messaging remains paused pending account-specific free allowance verification. Public AI activation requires Meta authorization.

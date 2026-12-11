@@ -54,7 +54,7 @@ test("E-73: a mute reads only the registered domain of the sender's address, nev
     "\"venmo@venmo.com\" <billing@evil.example>", // an address inside the display name
     "venmo@venmo.com <billing@evil.example>",
     "Sam <sam@venmo.evil.example>", // a label in front of someone else's domain
-    "Sam <venmo@gmail.com>", // the part before the @
+    "Sam <venmo@mail.example>", // the part before the @
     "Sam <sam@myvenmo.com>",
     "venmo@venmo.com, sam@evil.example", // two senders: not judged
     "Venmo", "",

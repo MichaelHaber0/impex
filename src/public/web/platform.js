@@ -89,6 +89,13 @@ $("say-form").addEventListener("submit", async (e) => {
     const r = await api("/api/say", { conversation: current, text, private: $("private").checked });
     say(r.usage?.warn ? "Your storage is almost full. Delete old conversations or memories to make room." : "");
     await loadMessages();
+    for (const f of r.files ?? []) { // reports and spreadsheets IMPEX made: offered as downloads
+      const bytes = Uint8Array.from(atob(f.data), (c) => c.charCodeAt(0));
+      const link = el("a", `Download ${f.name}`);
+      link.href = URL.createObjectURL(new Blob([bytes], { type: f.mime }));
+      link.download = f.name;
+      $("status").append(" ", link);
+    }
   } catch (err) { say(err.message); $("text").value = text; }
 });
 

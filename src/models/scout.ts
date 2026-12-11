@@ -379,7 +379,7 @@ export function scoutChoice(state: ScoutState | undefined, provider: string, tri
   return undefined;
 }
 
-const NAMES: Record<string, string> = { groq: "Groq", gemini: "Gemini", cerebras: "Cerebras", mistral: "Mistral", openrouter: "OpenRouter", nvidia: "NVIDIA", ovh: "OVHcloud", llm7: "LLM7", pollinations: "Pollinations", kilo: "Kilo", cloudflare: "Cloudflare", zai: "Z.ai" };
+const NAMES: Record<string, string> = { groq: "Groq", gemini: "Gemini", cerebras: "Cerebras", mistral: "Mistral", openrouter: "OpenRouter", nvidia: "NVIDIA", ovh: "OVHcloud", llm7: "LLM7", pollinations: "Pollinations", kilo: "Kilo", cloudflare: "Cloudflare", zai: "Z.ai", zen: "OpenCode Zen", meganova: "MegaNova", requesty: "Requesty", horde: "AI Horde" };
 
 /** One short paragraph for Michael: how many models are usable, and what changed. */
 export function summarize(report: ScoutReport): string {
@@ -406,4 +406,8 @@ export const BUDGETS: Readonly<Record<string, { daily: number; sweep: number; ga
   kilo: { daily: 20, sweep: 40, gapMs: 1_500 },
   cloudflare: { daily: 10, sweep: 20, gapMs: 3_000 },
   zai: { daily: 4, sweep: 6, gapMs: 6_000 },
+  // 50 requests a day per model at MegaNova and 200 a day in all at Requesty: a few tests only.
+  meganova: { daily: 8, sweep: 12, gapMs: 3_000 },
+  requesty: { daily: 4, sweep: 6, gapMs: 4_000 },
+  zen: { daily: 4, sweep: 6, gapMs: 10_000 },
 };

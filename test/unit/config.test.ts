@@ -80,7 +80,7 @@ test("a legacy Anthropic key no longer enables a provider", () => {
   assert.throws(() => loadConfig({ ANTHROPIC_API_KEY: "sk-ant-legacy", IMPEX_KEYLESS: "off" }), /No model provider key set/);
   const c = loadConfig({ ANTHROPIC_API_KEY: "sk-ant-legacy" });
   assert.equal(c.secrets.groqApiKey, undefined);
-  assert.deepEqual(c.freeProviders.map((p) => p.id), ["ovh", "llm7", "pollinations", "kilo"]); // only the open endpoints
+  assert.deepEqual(c.freeProviders.map((p) => p.id), ["ovh", "llm7", "pollinations", "kilo", "zen"]); // only the open endpoints
 });
 
 test("task limits: defaults and validation", () => {

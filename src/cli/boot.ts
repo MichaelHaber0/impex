@@ -249,7 +249,7 @@ export function takeLock(dataDir: string, pid: number = process.pid, name = "imp
       // without its exit handler, and Windows soon gives that pid to another program.
       const beforeBoot = since < Date.now() - os.uptime() * 1000 - 5_000;
       if (held && Number.isSafeInteger(held) && held !== pid && !beforeBoot && impexAlive(held)) {
-        throw new ConfigError(`IMPEX is already running (pid ${held}); use self_restart or /restart instead of starting another copy.`);
+        throw new ConfigError(`IMPEX is already running (pid ${held}); use self_restart or /reset instead of starting another copy.`);
       }
       fs.rmSync(file, { force: true });
     }

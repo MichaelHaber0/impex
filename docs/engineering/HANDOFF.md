@@ -27,6 +27,131 @@ Format:
   New tests red on 6969f43 (E-87: 2, E-91: 2). Independent adversarial review agent on E-91: 3 regressions + 2 gaps, all fixed.
 - Not verified: Node 24.0 itself (E-104); E-88 test is structural; no Codex review (limit); all model calls mocked.
 - Open: E-131 (send-to-self, name binding, contacts); owner's word to merge.
+## 2026-12-10: game-development benchmark and goal acceptance gate, ADR-0183 (Claude Code, branch claude/project-thread-qafnof, PR #128)
+- Why: owner asked for an end-to-end benchmark (IMPEX builds a sci-fi roguelike .exe). Five runs on free models; run 1 declared done after one session with a wrong Desktop, no tracking of the 25 requirements, false self-verification.
+- Changed: `src/goals/{acceptance,store,worker}.ts` (acceptance gate, independent audit that can only reopen ticks, `unproven` block), `src/shared/known-folders.ts`, `src/memory/skill-library.ts` (ship-a-program skill), `src/tools/engine-folder.ts` + `app.ts` (goal shell commands with no cwd cannot write build/git history into the engine folder), tests, ADR-0183, ISSUES E-370..E-375, `docs/evals/game-benchmark/` (log, findings G-01..G-23, scores, QA shots, telemetry) and the Claude-written assisted game `assisted-game/voidline` (the Desktop VOIDLINE exe).
+- Verified: 21 new Node tests, each failed before its fix; npm run check earlier green, full npm test 2291 pass / 1 fail (`public-feedback`, fails on main too); VOIDLINE exe 60 FPS at 1080p, save, crash dialog, 63 tests. IMPEX-only result: no playable game from free models (runs 4 and 5), run 5 ended blocked with 10 refuted claims.
+- Not verified: engine-folder guard in a live goal run; human 20-minute playthrough; unseen-task baseline on main.
+- Open: owner's merge decision (not deployed, nothing on the server); cost per goal (E-375); free models still ship software they never ran (E-374).
+
+## 2026-12-10: iMessage messaging bugs (Claude Code, branch claude/project-thread-nhz3im, draft PR)
+- Why: owner: "fix messaging, look at previous messaging in Photon, fix bugs". A read-only look at the PC found the real history is on the server, not the PC (E-358); bugs found from code plus the PC's data are E-355, E-356, E-346.
+- Changed: `src/public/tool-offer.ts` + `conversation.ts` (at most 16 tools per model call, E-355); `src/photon/outbox.ts`, `delivery.ts`, `channel.ts` (owner told once of a part Photon took but never delivered, E-356); `src/public/mail/store.ts` (answers join the sent mail's conversation by "Re:" subject plus a recipient sender, E-346).
+- Verified: mocked only; new tests failed before each fix. Nothing live, nothing deployed, the live pilot was not touched.
+- Review follow-up (PR 126's OpenCode review, two P2): the undelivered window counts from the hand-off to Photon (`updated_at`), and a new request after a mail exchange keeps the general tools (mail is chosen from the message itself or a short reply such as "send it"). Both have tests that failed before.
+- Open: E-357 (web chat unaware of iMessage), E-358 (read the server ledger with the owner's OK for latency/duplicates). The off-git public pilot must be rebuilt from the scratch pilot tree to get E-355 and E-356.
+
+## 2026-12-10: goals that last a day or more, E-361 (Claude Code, branch claude/project-thread-t2uhrp, draft PR)
+- Changed: `src/goals/worker.ts` (wall-clock allowance, watchdog from config, progress is not a hang, 24 h outage clock), `store.ts` (`startedAt`, `maxHours`, `faultSince`), `tools.ts` (`max_hours`), `src/brain/agent.ts` (`madeProgress` on a failed task's error, 4 lines), config + 2 new settings rows (`IMPEX_GOAL_HOURS`, `IMPEX_GOAL_SESSION_MIN`), `IMPEX_GOAL_ROUNDS` default 100 / max 500, generated `.env.example` and `docs/settings.md`, ADR-0182, capabilities.
+- Verified: `goals-long-run.test.ts` (5, fail on main), `goals-durable.test.ts` and `goals.test.ts` updated and green; npm run check result in the PR. Mocked only.
+- Not verified: a real 24-hour goal on the PC. $0 rules, the paid-model allowance, kill word, stop and approvals untouched. Not deployed.
+- Open: deploy only on the owner's word. The game-benchmark thread's goal-done checklist gate lives in other files (this change leaves `parseOutcome` and `goalPrompt` alone).
+
+## 2026-12-10: PC control in plain words, /reset (Claude Code, branch claude/pc-plain-words, draft PR, follow-up to #124)
+- Why: owner: no switch or settings commands, just say it ("go on X on my PC"); the only slash command is /reset. E-360.
+- Changed: `src/pc-control.ts` (no `/pc ...`, no pause; plain-word off/on/status/log), `src/chat/hub.ts` (`/reset`, `/restart` still works), `src/orchestrator.ts` (an "on my PC" request is a pc_do job, no setup question), parity, Telegram help, ADR-0181, capabilities.
+- Verified: `pc-control*.test.ts`, `imessage-parity`, `chat-hub` pass; full check below in the PR.
+- Kept: kill word, one-time notice, questions to the phone for destructive steps, untrusted output. Other chat commands (`/stop`, `/approve`, `/new`) are untouched: `/stop` and `/approve` are safety controls.
+
+## 2026-12-10: owner's PC from his iMessage line (Claude Code, branch claude/project-thread-pxbh7t, draft PR)
+- Why: owner: "Allow IMPEX to use my computer from iMessages." The bridge (ADR-0057) and `pc_do` already carried jobs; missing were a switch, consent, status, audit, approvals to the phone, stop, files back and taint (ADR-0181, E-350..E-353).
+- Changed: `src/pc-control.ts` (switch/consent/audit/commands), `src/pc-files.ts`, `src/bridge.ts` (`pc_do`: gate, stream, approvals relay, stop, files, `untrustedOutput`, `preAuthorized`), `src/governor.ts` + `src/tools/registry.ts` (`preAuthorized`), `src/chat/hub.ts` (`control` hook; wired in iMessage, Telegram, WhatsApp), `src/http/server.ts` (`via: "phone"`, `POST /v1/pc/file`), `src/app.ts`.
+- Verified: mocked only: `pc-control.test.ts` (19 tests), `pc-control-imessage.test.ts` (2, real channel and hub; Photon and PC are stub fetches).
+- Not verified: anything live (PC, tunnel, phone). Deploy order: PC first, then the server's owner release; see the PR.
+- Open: owner's live check (E-353).
+
+## 2026-12-09 (evening): keyless free endpoints as last resort on the public line (Claude Code, branch claude/project-thread-2k3iid, PR #119)
+- Why: owner chose "Allow, no private data" for Kilo / AI Horde / OpenCode Zen on the public line; the gate had no way to keep them last.
+- Changed: `src/public/model-gate.ts` (`ProviderPolicy.lastResort`, sorted after every other provider, refused with trainsOnPrompts false), `src/public/conversation.ts` (a last-resort provider gets only the message's own words: no memory, history, attachments, tool results or tools; skipped after a tool or with a file/picture; 110 s limit), `src/billing/model-broker.ts` (110 s for last resort, was 25 s), `src/billing/broker-relay.ts` (idle 125 s, was 35 s), `models:policy --last-resort`.
+- Verified: 8 new tests in `free-model-capacity.test.ts` (6 failed before); npm run check 2258 pass, 0 fail; live keyless probe on the server (Horde 7/7, Kilo 6/8, Zen 0/3 refused by address); Kilo and Horde answered through the server's broker.
+- Deployed: public pilot and its broker run this branch (Kilo + Horde lastResort, Horde text-only, Zen left out).
+- Open: none in code. Feedback mail timer waits for the owner's yes.
+
+## 2026-12-09 (night): rate IMPEX on coding work, E-320..E-330 (Claude Code, branch claude/project-thread-9w45z4)
+- Changed: `evals/coding-live.ts` + `evals/coding/` (4 graded tasks, hidden suites, reference solutions; `npm run eval:coding:live`),
+  `src/brain/intent.ts` (coding requests: data/lookup/goals/machines/browser/workspace only on their own words, E-322, E-324),
+  `src/brain/code-modes.ts` + `evidence.ts` (`run_command` counts as a test run E-323; relative and absolute path of one file settle a
+  retry E-329), `src/app.ts` (the coding prompt names the workspace folder, E-321), tests, `docs/evals/coding-rating-2026-12-09.md`.
+- Verified: live on free models in a throwaway container (runs C before, D after; one run per cell): average 69 to 92.5 of 100 against
+  a Claude baseline at 100; first call 71K to 39K characters; `npm run check`: 2186 tests, 2178 pass, 0 fail, 8 skipped, evals green.
+  Each fix has a test that failed without it.
+- Not verified: variance (one run each), t4's reminder step (private-safe models were all at their limit), any run on the PC.
+- Open: E-325, E-326, E-327, E-330 (plan step never closed: `incomplete` on finished work); rerun on a machine with a free Groq key.
+## 2026-12-09 (late): welcome sequence for a new person's first messages (Claude Code, branch claude/project-thread-ai0kbe)
+- Why: owner wants the very first thing IMPEX sends to be a cool welcome ("Founded by Michael Haber"), then the banner picture and how to add the contact and set its poster.
+- Changed: `src/public/contact-card.ts` (`welcome`/`howTo` options, `DEFAULT_WELCOME`, `defaultHowTo()`; `defaultContactCard()` now returns the welcome sequence with the portrait poster on, `welcome: false` / `poster: false` opt out), `src/public/imessage-os.ts` (`sendCard` is a resumable sequence: welcome text, poster, .vcf, steps; files uploaded before anything is sent; a `step` column records each bubble so none repeats; with `welcome` set it goes before the first answer, so it works with or without `introduce`), tests in `public-contact-card.test.ts` (+2) and `public-imessage-os.test.ts` (+5). Fixed text, no model call, $0. The owner's own line does not use this layer: no variant.
+- Verified: mocked (stub Photon fetch) only. The iOS tap path in the steps text (Contacts, IMPEX, Contact Photo & Poster, or Edit then Add Photo) follows TidBITS' iOS 26 walk-through, not a phone.
+- Open: deploy thread, no code change needed if the pilot already passes `defaultContactCard({ url })` and calls `pub.introduce(...)` (docs/public-impex.md); delete the `public_imessage_cards` rows of test chats first if you want a number to see the welcome again (or `pub.forget(account)`).
+
+## 2026-12-09: Native email for every public account (Claude Code, branch claude/project-thread-hmhcag)
+- Changed: `src/public/mail/` (address, mime, sanitize, attach, store, inbound, outbound, service, tools), `src/billing/mail-broker.ts` and broker routes,
+  public wiring (`index.ts`, `server.ts`, `platform*.ts`, `abilities.ts`, `conversation.ts`, `web.ts`), settings rows (`IMPEX_MAIL*`, `IMPEX_BROKER_RESEND_*`),
+  `docs/decisions/0171-native-email.md`, `docs/native-email.md`, `docs/cloudflare/impex-email-worker.js`, `deploy/impex-email-inbound.caddy`.
+- Verified: mocked only (`test/unit/mail-*.test.ts`, stub fetch, in-memory SQLite); settings registry test passes. Nothing live: no real inbound message, no Resend send.
+- Not verified / assumed: Cloudflare's retry behaviour (from its docs), the Worker contract, the Resend request shape and limits.
+- Open: deploy thread deploys on the owner's word; the catch-all stays off until the test mail arrives (docs/native-email.md); E-306..E-309.
+
+## 2026-12-09: iMessage chat background via Photon (Claude Code, branch claude/project-thread-66xqxh)
+- Changed: `src/photon/background.ts` (24 Apple presets, `/background silver`), `capabilities.ts` (`space.background`, PATCH one space), `signals.ts` (`background`), `channel.ts` (owner command, no model call); ADR-0145 addendum; tests in `photon-background`, `photon-signals`, `photon-channel-os`.
+- Verified: mocked only (stub fetch). Source: Photon live OpenAPI spec 2026-07-01 (UpdateSpaceRequest.background, SpaceBackgroundPresetName incl. colorSilver).
+- Not verified: Photon accepting it on the shared line; Apple showing it on the owner's phone.
+- Open: after deploy the owner texts `/background silver` to the IMPEX line; if Photon answers 422 the fallback is a wallpaper image the owner sets by hand.
+
+## 2026-12-09: IMPEX contact card sent into the chat (Claude Code, branch claude/project-thread-4fyhxf)
+- Changed: `src/public/contact-card.ts` (new: vCard 3.0 builder, `defaultContactCard()` with the site's 180px icon), `src/public/imessage-os.ts` (option `contactCard`; one sentence + `IMPEX.vcf` after the first answer of each chat, claimed once, 3 tries; `introduce(sender, account)` for the pilot's activation step; `forget` clears it), tests `public-contact-card.test.ts` (5) + 5 in `public-imessage-os.test.ts`.
+- Verified: mocked only (stub Photon fetch). The card carries the line's number (a shared line's number differs per assignment), never the person's own.
+- Not verified: how iOS shows the attachment and that "Add to Contacts" saves name, number and logo; only the owner's phone shows it. iOS never lets a sender write a contact, so it is one tap in the chat, not zero.
+- Open: the off-git pilot passes `contactCard: defaultContactCard({ url })` to `createPublicIMessage` and calls `pub.introduce(...)` when the start phrase activates a seat (steps in `docs/public-impex.md`); the deploy thread deploys.
+
+## 2026-12-09: iMessage wishlist gaps: inline replies in, status/pause/change-plan, public egress check (Claude Code, branch claude/project-thread-1nx1d7)
+- Changed: `photon_outbox.preview` + `previewOf` (a reply to IMPEX's message is understood), `aggregate.ts replyContextLine`, `channel.ts`, `public/imessage-os.ts`;
+  `chat/hub.ts` status / pause / continue / change-the-plan words (only while a task runs); `public/egress-check.ts`, `deploy/impex-public.service` (E-236).
+- Verified: npm run check (Node 24); all mocked (stub fetch, FakeProvider). Not verified: any of it live; the owner's phone must try a reply to an old message, "status", "pause", "continue".
+- Open: group chats and Stable-only effects stay out; no live-view stream.
+
+## 2026-12-09: Photon read and typing API change (Claude Code, branch claude/photon-read-typing-api)
+- Changed: `src/photon/signals.ts` (new: read receipt = message with message.read content and parentMessageId, typing = message with typing content), `channel.ts` and
+  `src/public/imessage-os.ts` use it; `capabilities.ts` drops the removed routes and allows the typing content type.
+- Verified: npm run check (Node 24): 2,129 pass, 0 fail, 8 skipped. All mocked (stub fetch); `photon-signals.test.ts` (4) and updated channel tests.
+- Live (deploy thread): the message.read send answers 202 (the space /read route gave 422). Not verified: the owner-visible "Read" and typing dots. The SDK stays 0.10.0 (0.12.0 has markSpaceRead / SendTypingContent); bump separately when the check stays green.
+- Open: owner phone test that "Read" and the typing dots show.
+
+## 2026-12-09: E-09 personal contact details out of the files (Claude Code, branch claude/project-thread-bsposn, PR #53)
+- Changed: docs and test fixtures (owner and business mailbox addresses, the owner's phone number) now use reserved domains,
+  555 numbers or the setting that holds the value; new `test/unit/no-personal-contacts.test.ts` in `npm run check`.
+- Verified: the test failed on the tree before the scrub; `npm run check` result is in the PR.
+- Not verified / assumed: nothing. The business line in the sales facts stays: it is printed on the business website.
+- Open: git history still holds the old values (owner decides on a rewrite). New tests and docs use reserved domains and
+  555 numbers, or extend the allow-lists at the top of the test with a reason.
+
+## 2026-12-09: Public assistant abilities, ADR-0170, E-270 (Claude Code, branch claude/project-thread-yyb0hp, PR #103)
+- Changed: `src/public/abilities.ts`, `web.ts`, `research.ts`, `files.ts`, `media.ts`, `reminders.ts` (new);
+  `conversation.ts` (tools, prompt, attachments, 6 rounds), `model-gate.ts` (`vision`, `providerAllowed`), `jobs.ts`
+  (`waiting`), `platform.ts` (`speech`, `deliver`, `hooks`), `platform-api.ts` (reminder jobs).
+- Verified: `public-abilities.test.ts` (11) and `public-media-reminders.test.ts` (8), mocked provider + stub fetch;
+  npm run check (Node 24) passes. Real ffmpeg conversion tested here (skipped where absent).
+- Not verified: anything live; no free vision model is in the owner's provider file yet; speech engine not wired.
+- Open: pilot wiring (speech, `hooks.deliver = pub.deliver`, `acceptsAttachments: true`, egress proxy env).
+
+## 2026-12-09: iMessage operating environment foundation, ADR-0145 (Claude Code, branch claude/project-thread-1nx1d7, PR #95)
+- Changed: `src/photon/` capabilities, outbox, delivery, aggregate, render, attachments (new); receipts claim/ack; channel wired
+  (gate on every Photon request, tracked sends, hub queue file, capability brief to the model); `src/chat/hub.ts` sendText, busy, asking.
+- Verified: npm run check (Node 24, Linux): 2,012 pass, 0 fail, 8 skipped; reliability 44/44, playbooks 10/10, questions 81/81; 9 photon test files incl. the wired channel (`photon-channel-os.test.ts`). All
+  Photon calls and models mocked. Independent fresh-Claude review: 4 reproduced + 8 reasoned findings, fixed with tests (render, stop mid-reply, timer errors, gate refusals, upload fallback, approval answers).
+- Not verified: anything live; no phone test. Stacked on PR #85 + #99 (deploy thread).
+- Open: owner's live two-way test (then mark rows "verified" in capabilities.ts); inline replies, delivery webhooks, multi-user (needs Photon assignments + tenant router), proactive first message (shared line cannot send first); E-235.
+
+## 2026-12-09: Photon Beta iMessage deployed; public iMessage line answers with free models (Claude Code, branch claude/project-thread-2k3iid, PR #99)
+- Changed: server release fd438fc (main + PR 85 + `photonMediaType` + dashboard chat-list fixes) switched in through the systemd drop-in;
+  owner site on its own hostname; the ADR-0112 public pilot opened (25 seats) and given a model broker (`broker-relay.ts` takes the socket).
+- Root cause of "texting works, no AI reply": the pilot had no reviewed provider file or broker; later its only provider (Groq) tripped
+  the per-provider breaker because gpt-oss-20b returned 429 on the shared key. Fixed by disabling that model and adding Gemini and OpenRouter.
+- Verified on the server: owner HTTPS 200, API 401 without token, Photon paired; apex serves no owner path (404), unsigned webhook 400;
+  each public model answered through the broker; a throwaway public account got 3 model replies (Gemini, 1 to 5 s). `npm run check` here:
+  1,983 tests, 1,973 pass, 9 skipped, 1 environmental fail (E-215); evals pass.
+- Not verified: a real phone round trip on either line at the time of writing (owner asked to test).
+- Open: E-213, E-214; merge PR 99 so `main` matches the server.
+
 ## 2026-12-09: ADR-0160 free-model coverage, trial hold, Cloudflare + Z.ai, E-250..E-257 (Claude Code, branch claude/project-thread-yw8muq, PR #102)
 - Changed: `free-providers.ts` (Cloudflare Workers AI, Z.ai, Gemini list rules), `app.ts` (trial providers held from production,
   E-250), `config/` (CLOUDFLARE_ACCOUNT_ID), broker, `outcome.ts` NotAttempted (E-254), egress hosts, `npm run models:count`.
@@ -71,6 +196,23 @@ Format:
   its repros as tests. All model calls scripted (mocked).
 - Not verified / assumed: no live free-model run; bullet extraction is a heuristic; plan spec +315 chars per call.
 - Open: E-194 (a read can back an action step); Codex/OpenCode review; live rerun after the owner merges and deploys.
+## 2026-12-09: E-98 and E-102, unasked drafts and guessed or asked-for facts (Claude Code, branch claude/project-thread-wfprlw, PR #94)
+- Changed: `src/memory/skill-library.ts` (email-triage drafts only when asked to answer; `FORMER_SEED_STEPS`), `src/memory/skills.ts`
+  (`seedSkills` updates an installed skill still word for word an old seed text; an edited one is kept), `src/playbooks/library.ts`
+  (customer-inbox: a missing fact is neither guessed nor asked mid-task; the draft says it will confirm; listed for Michael at the end).
+- Verified: `npm run check` green (1,973 pass before the E-102 test; reliability 45/45, playbooks 10/10, questions 81/81); new unit tests.
+- Not verified: live. `eval:playbooks:live -- customer-inbox` from the cloud container: every keyless OVH model rests until 2027-01-01
+  (monthly allowance for this address) and private routing keeps the inbox off the others, so the run cannot answer. Rerun on the PC.
+- Open: both are prompt changes; the acceptance is two live passes each.
+
+## 2026-12-09: E-96, a refused input put right another way is done (Claude Code, branch claude/project-thread-wfprlw, PR #94)
+- Changed: `src/tools/outcome.ts` (`NotAttempted`), `src/tools/registry.ts` (`rejected` on schema failures and `NotAttempted`),
+  `src/brain/agent.ts` (`StepRecord.rejected`, never for a refusal), `src/brain/evidence.ts` (settled by a later same-kind success
+  acting on everyone the refused call named; document makers one family), pre-checks of `workspace_make`, `create_artifact`, `write_document`.
+- Verified: `npm run check` (Node 24.23, Linux): 1,970 pass, 0 fail; reliability 45/45 (new scenario on the real workspace tools,
+  red on main); new `test/unit/evidence-corrected-input.test.ts` (2 of 5 red before). All model calls mocked.
+- Not verified: live (`eval:everyday:live` presentation, research-doc; `eval:playbooks:live` customer-inbox).
+- Open: other tools still throw plain `Error` for input checks (then the old same-target rule applies); convert them as found.
 
 ## 2026-12-08: E-122/E-123/E-124: checks must exercise what was built; false "tests pass"; cut-off replies (Claude Code, branch claude/project-thread-798bqf, PR #92)
 - Changed: `src/brain/evidence.ts` (`hollowCheck`, `deepGate`, claim vs record), `src/brain/code-modes.ts` (workspace writes are
@@ -144,6 +286,10 @@ Format:
 - Not verified: against the running app (it serves the other clone); the guard is unit-tested only. The stray
   `w-5eopvafu7hcd/` folder is evidence and was not deleted.
 - Open: Claude to review and merge; owner deletes the stray folder when done with it.
+## 2026-12-07: Photon Beta owner messaging and landing routing (Codex, PR #85)
+- Changed: Paired-owner ChatHub, replies, media and notifications. Removed the Photon billing gate on the owner's request. Added a landing route and Caddy matcher.
+- Verified: Nine offline cases including a signed owner event producing one reply across retries. The live site still serves the older pairing-only UI. Full check: 1,933 passed, 0 failed, 9 skipped. Five offline evaluations passed. Caddy validated the combined route snippets.
+- Open: Deployment, live device tests and public enrollment. The latter requires a separate tenant router and a Photon route for unassigned senders.
 
 ## 2026-12-06: live web-UI audit fixes (OpenCode, branch opencode-qa-live-ui-fixes, draft PR #86)
 - Owner's exception for this branch is recorded in `docs/engineering/DECISIONS.md` (2026-12-06); scope is the five defects
@@ -321,3 +467,59 @@ Format:
   each with a test. What it found that stays open is E-91.
 - Not verified: live models; only `email_send` recipients are bound (other sending tools are refused for an addressed request).
 - Open: Codex review on the PR; merge after #65; E-91.
+
+## 2026-12-09 (night): everything from iMessage (Claude Code, branch claude/project-thread-1nx1d7)
+- Changed: `src/manage.ts` (new; `doManage` moved out of `server.ts`), `src/tools/builtin/dashboard.ts` (new group `dashboard`,
+  14 tools), `src/chat/hub.ts` (/approvals, /approve, /deny), `src/app.ts` (registers the group, describes `business`),
+  `src/brain/intent.ts` (dashboard words), `src/photon/parity.ts` + `test/unit/imessage-parity.test.ts` (route and tool
+  parity guard), ADR-0145 addendum. Verified: parity test and `npm run check` (see PR). Mocked only.
+- Not verified: any of it from a real phone. Owner test: "show my settings", "switch on the evening recap", "what is
+  waiting for me" then /approve 1.
+
+## 2026-12-09 (night): public turns that fail (Claude Code, branch claude/project-thread-1nx1d7)
+- Found live by the deploy thread: when the broker answered pool-limit, one public turn retried Gemini about 9 times instead of
+  moving to Groq, and failed turns used up the user's own daily allowance (a fresh account hit user-limit after 3 failed turns).
+- Changed: `src/public/conversation.ts` (a provider that failed this turn is excluded for the rest of it; a broker pool-limit
+  marks the provider used up until 00:00 UTC), `src/public/model-gate.ts` (`exclude`, `exhausted()`, and a provider-side
+  failure refunds the user's request and token allowance while the provider pool stays charged), `test/unit/public-turn-failures.test.ts`
+  (3 of 4 fail on the old code). The pool is not raised; $0 unchanged. Mocked only.
+
+## 2026-12-09 (night): contact card icon and banner (Claude Code, branch claude/project-thread-35ntsy)
+- Why: the card's picture was the opaque dark 180 px app icon (mascot about 70% of the frame); the owner wanted a transparent,
+  bigger icon and a contact background/banner.
+- Changed: `scripts/make-contact-art.sh` (ImageMagick, rebuilds the art), `src/public/web/contact-{icon,photo}.png`,
+  `contact-{poster,banner}.jpg` (about 310 KB together), `src/public/contact-card.ts` (default photo is `contact-photo.png`; `poster`
+  option, `contactPosterFile`), `src/public/imessage-os.ts` (optional poster after the card), `src/public/server.ts` (3 routes),
+  tests in `public-contact-card.test.ts` and `public-imessage-os.test.ts`, `docs/public-impex.md`.
+- Verified: typecheck, the two test files (28 pass, Node 22), PNG header checks (RGBA, 512/256 px). Mocked only.
+- Not verified: how iOS draws a transparent contact photo or shows the card; the site button is off git and still uses `/icon.png`.
+
+## 2026-12-09 (night): free-model capacity for the iMessage lines (Claude Code, branch claude/project-thread-ns678q)
+- Why: owner asked for 100+ free models so the lines never run out of credits. Honest result: 16 free endpoints answered keyless
+  from the cloud container; 100+ at $0 does not exist (ADR-0175). The real failure was per-provider pools vs per-model allowances.
+- Changed: `src/public/model-gate.ts` (per-model `pool`, rotation, `coolDown`), `src/public/conversation.ts` (`provider/model`
+  exclusion, 429 rest, plain-text fallback), `src/billing/model-broker.ts` (`takeModel`, model cooldown, `IMPEX_BROKER_KEYLESS`),
+  `src/models/free-providers.ts` (zen, meganova, requesty, TEXT_ONLY horde, LLM7 fallback), `src/models/probe.ts` +
+  `scripts/probe-free-models.ts` (`npm run models:probe`), `src/billing/policy-builder.ts` + `scripts/build-broker-policy.ts`
+  (`npm run models:policy`), `test/unit/free-model-capacity.test.ts`, `deploy/impex-egress.service` (4 hosts), settings docs.
+- One existing test changed on purpose (`public-model-gate.test.ts`: rotation spreads by pool fullness); keyless-provider lists in
+  four tests gained `zen`.
+- Not deployed. The broker's provider file is off git: deploy steps are in ADR-0175. Mocked tests plus one keyless live probe.
+## 2026-12-09 (night): feedback collector (Claude Code, branch claude/project-thread-ws697i)
+- Why: owner wants wishes people text IMPEX (public line and any user) recorded and emailed to him.
+- Changed: `src/public/feedback.ts` (rules, store, dedupe, limits, digest schedule, `submit_feedback` tool, `feedbackFromEnv`),
+  `feedback-text.ts`, `feedback-digest.ts` (digest schema, `FeedbackMailer`, spool, owner-side drain), `src/cli/feedback-mail.ts`
+  (`npm run feedback:mail`), `conversation.ts` / `platform.ts` / `abilities.ts` (permission `feedback.submit`), `src/public/index.ts`,
+  settings rows (4 public, 2 owner side) + loader `config.feedback`, ADR-0172, ISSUES E-279, `test/unit/public-feedback.test.ts`.
+- Verified: new test file passes; see PR for `npm run check`. Mocked only: no real Gmail send, no phone.
+- Deploy steps for the deploy thread: `/mnt/project-files/public-abilities/feedback-wiring.md`.
+
+## 2026-12-09 (night): follow-up to PR 115 review findings (Claude Code, branch claude/free-model-probe-fixes)
+- Why: OpenCode reviewed merged PR 115 and found four valid P2 defects in the probe and the broker-file builder (E-331).
+- Changed: `src/models/probe.ts` (pacing and call budget count every call; tool test is `null` unless the provider refused it with 400/404/422; listed context window carried), `src/billing/policy-builder.ts` (`tools: null` never overwrites; new models use the listed context), `test/unit/free-model-capacity.test.ts` (4 tests, each failed before). `npm run check` 2,259 pass, 0 fail. Mocked; not deployed.
+
+## 2026-12-10: native email over Photon Beta (Claude Code, branch claude/project-thread-u0kt75)
+- Why: owner replaced the Brevo outbound plan with Photon Beta for inbound and outbound mail on impex.dpdns.org, paid only from promotional credit.
+- Changed: `src/billing/photon-credit.ts` (credit hard stop), `photon-mail.ts`, `photon-mail-api.ts` (broker, allow-listed SDK adapter), routes in `broker.ts` and `broker-index.ts`; `src/public/mail/photon.ts` (signed webhook, dedupe, broker client), `store.ts` (four tables, verdict and link), `service.ts` (thread lookup, delivery follow-up), `tools.ts` (forward, `email_status`), wiring in `index.ts`, `server.ts`, `platform.ts`, `conversation.ts`; 15 settings rows; ADR-0178; `docs/native-email.md` rewritten (billing, options, DNS runbook, credentials, checklist); issues E-341..E-345.
+- Verified: three new test files (44 tests, mocked). Not verified: any live Photon call, real credit, key scope, MX, real mail.
+- Not deployed, DNS not touched. Deploy thread: credentials by file path only (0600, outside OneDrive); sending stays off until `IMPEX_BROKER_PHOTON_MAIL_SEND=on` and a budget are set by the owner.
