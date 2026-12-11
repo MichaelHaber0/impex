@@ -47,7 +47,7 @@ test("Photon Beta verifies original delivery bytes with a rotating webhook secre
   assert.equal(verify(Buffer.from(JSON.stringify(fixture())), headers).status, "invalid");
   assert.equal(verify(bytes, { ...headers, "webhook-id": "pho_evt_other" }).status, "invalid");
   for (const offset of [-301, 301]) {
-    const stale = delivery(fixture(), currentSecond + offset);
+    const stale = delivery(fixture(), Math.floor(Date.now() / 1000) + offset); // now, not module-load time: a slow runner moved a fixed +301 inside the window
     assert.equal(verify(stale.bytes, stale.headers).status, "invalid");
   }
 });
