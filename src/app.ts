@@ -55,6 +55,7 @@ import { placementRefusal, type ExecutionMode } from "./execution/placement.ts";
 import { cloudGoals, executionTools, Machines, probeCloud, probePc, sshCloudRunner, EXECUTION_GROUP, EXECUTION_DESCRIPTION, type CloudRunner } from "./execution/tools.ts";
 import { createLogger, redactValue, type Logger } from "./shared/logger.ts";
 import { guardEngineFolder } from "./tools/engine-folder.ts";
+import { setOwnGitOwners } from "./tools/builtin/trust.ts";
 import { createToolRegistry, type Risk, type Tool, type ToolRegistry } from "./tools/registry.ts";
 import { McpClient } from "./mcp/client.ts";
 import { loadMcpConfig } from "./mcp/config.ts";
@@ -122,7 +123,8 @@ import { createWebPush, type WebPush } from "./notify/webpush.ts";
 import { createPrompts, promptTool, type Prompts } from "./notify/prompts.ts";
 import { createLists, listTools, type ListStore } from "./memory/lists.ts";
 import { linuxFence, setFence, type Fence } from "./shell/fence.ts";
-import { hiddenInput } from "./shell/hidden.ts";
+import { hiddenInput, hiddenPath } from "./shell/hidden.ts";
+import { setOpenCheck } from "./shell/opened.ts";
 import { BRIDGE_PORT, OWN_CODE_REFUSAL, editsOwnCode, pcBridgeTool, serverShellTool } from "./bridge.ts";
 import { createPcControl, type PcControl } from "./pc-control.ts";
 import { NOTIFY_TOOL, notifyTools } from "./notify/tools.ts";
@@ -455,6 +457,7 @@ export function recentElsewhere(sessions: SessionsView, current: string | undefi
 }
 
 export function createApp(config: Config, overrides: AppOverrides = {}): App {
+  setOwnGitOwners(config.ownGitOwners);
   const secrets = [
     config.secrets.groqApiKey, config.secrets.apiToken, config.secrets.telegramToken,
     config.secrets.gmailClient?.clientSecret, config.secrets.gmail?.refreshToken,
@@ -795,6 +798,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     else { fence = tried; logger.info("fence_on", {}); }
   }
   setFence(fence);
+  // The in-process tools also check the file they actually opened, so a link swapped after the path check leads nowhere (E-11).
+  setOpenCheck(fence ? (real, write) => hiddenPath(real, folders, write) : undefined);
   const guard = fence ? (name: string, input: unknown, risk: Risk): string | undefined =>
     name === "pc_do" && currentTaskOrigin()?.unattended
       ? "Michael's PC is not fenced from his business rules, so only a task he started himself may be sent there."

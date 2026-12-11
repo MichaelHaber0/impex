@@ -7,7 +7,7 @@ Generated from src/config/registry.ts by `npm run settings:docs`: change the tab
 Settings go in `.env` beside `package.json` on the PC or the server (a value already in the real environment wins); free
 provider keys can also be pasted on the Models page. Never commit a `.env`, and never paste a secret into a chat or a document.
 
-260 settings in use, 19 retired. 110 are read once at start by `src/config/` (Loader: yes):
+261 settings in use, 19 retired. 111 are read once at start by `src/config/` (Loader: yes):
 a wrong value there stops the start with a message that names the setting. The others are read where they are used, so a
 typo is not reported; new settings go through the loader (the test lets the others only shrink).
 
@@ -109,6 +109,7 @@ IMPEX never shows, logs or sends.
 | `IMPEX_AUTONOMY` | `ask` | ask \| auto \| full | PC or server | yes | How much IMPEX does without asking: ask confirms actions, auto asks only when a task that read web or email text wants a risky step, full never asks (ADR-0014, ADR-0087, ADR-0099). |
 | `IMPEX_GRANTS` |  | comma-separated tool names | PC or server | yes | Reversible tools that run without asking at autonomy ask; consequential tools still ask. |
 | `IMPEX_ASK` |  | comma-separated tool names | PC or server | yes | Tools that always ask first. |
+| `IMPEX_OWN_GIT_OWNERS` |  | comma-separated Git account names | PC or server | yes | Git accounts besides the owner of IMPEX's own repository whose repositories count as his; a clone from any other account is third-party text (E-03). |
 | `IMPEX_INITIATIVE` | `never` | never \| ask \| allow | PC or server | no | A reminder, task, goal or list item Michael did not ask for: refused and suggested instead, asked about, or created and told (ADR-0086). |
 | `IMPEX_INITIATIVE_MAX` | `3` | an integer, 0 or more | PC or server | no | With IMPEX_INITIATIVE=allow, the most such items IMPEX gives itself in a day. |
 | `IMPEX_PC_CONTROL` | `off` | on \| off | PC or server | yes | PC control tools: the whole desktop on Windows (ADR-0018); on the Linux server, headless commands and files. |
