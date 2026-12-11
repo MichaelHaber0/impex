@@ -9,6 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DEFAULT_GROQ_MODEL } from "../models/catalog.ts";
 import { FREE_PROVIDERS } from "../models/free-providers.ts";
+import { isEntryPoint } from "../shared/entry.ts";
 
 /** Where a setting is set. */
 export type Where =
@@ -444,7 +445,7 @@ export async function generatedFiles(): Promise<Record<string, string>> {
 }
 
 // No top-level await: src/config/index.ts imports this module, and an async module could not be require()d.
-if (import.meta.main) {
+if (isEntryPoint(import.meta.url)) {
   const root = path.resolve(import.meta.dirname, "../..");
   void generatedFiles().then((files) => {
     for (const [file, text] of Object.entries(files)) {
