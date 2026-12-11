@@ -1320,6 +1320,14 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const sessionLog = config.sessionLog.enabled ? createSessionLog({
     dir: config.sessionLog.dir, idleMs: config.sessionLog.idleMs, redact: (t) => logger.redact(t), now,
     warn: (event, data) => logger.warn(event, data ?? {}),
+    // On the server, the findings also go to the PC's IMPEX through the bridge, where the executive controller reads them.
+    ...(process.env.IMPEX_PC_TOKEN?.trim() && process.platform !== "win32" && !overrides.browser ? { ship: async (review) => {
+      const res = await (overrides.fetch ?? fetch)(`http://127.0.0.1:${BRIDGE_PORT}/v1/session-findings`, {
+        method: "POST", headers: { authorization: `Bearer ${process.env.IMPEX_PC_TOKEN!.trim()}`, "content-type": "application/json" },
+        body: JSON.stringify(review), signal: AbortSignal.timeout(10_000),
+      });
+      return res.ok;
+    } } : {}),
     onReview: (r) => { if (r.findings.length) logger.info("session_reviewed", { channel: r.channel, findings: r.findings.length, worst: r.findings[0]!.severity }); },
   }) : undefined;
   const closers: Array<() => void> = [() => sessionLog?.stop(), () => connections.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), () => processes.stopAll()];
@@ -1550,6 +1558,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     setRestarter: (fn) => void (restarter = fn),
     restart: (note) => restarter?.(note),
     busy: () => inFlight > 0,
+    ...(sessionLog ? { sessionLog } : {}),
     onClose: (fn) => void closers.push(fn),
     close: () => closers.splice(0).forEach((c) => c()),
   };

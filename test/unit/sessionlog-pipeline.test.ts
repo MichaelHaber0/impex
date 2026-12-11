@@ -176,3 +176,38 @@ test("settings: the session log is on by default with a 30-minute idle time and 
   assert.equal(b.sessionLog.idleMs, 5 * 60_000);
   assert.throws(() => loadConfig({ ...base, IMPEX_SESSION_IDLE_MIN: "1" }), /IMPEX_SESSION_IDLE_MIN/);
 });
+
+// The first version of this feature built the log and forgot to put it on the app, so no real chat was ever recorded
+// while every hub test (which passed its own log) was green. These two tests close that gap.
+test("the app carries the session log by default, and not when it is switched off", () => {
+  const on = testApp({});
+  assert.ok(on.app.sessionLog, "recording is on by default");
+  assert.equal(on.app.sessionLog!.dir, path.join(path.resolve(on.dataDir), "session-reports"));
+  on.app.close();
+  const off = testApp({}, { IMPEX_SESSION_LOG: "off" });
+  assert.equal(off.app.sessionLog, undefined);
+  off.app.close();
+});
+
+test("every chat interface hands the app's session log to its hub", () => {
+  for (const file of ["src/telegram/bot.ts", "src/whatsapp/whatsapp.ts", "src/photon/channel.ts"]) {
+    const src = fs.readFileSync(path.join(import.meta.dirname, "../..", file), "utf8");
+    assert.match(src, /createChatHub[^]*?sessionLog: app\.sessionLog/, `${file} must pass sessionLog to createChatHub`);
+  }
+});
+
+test("a chat on the real app (its own session log, a FakeProvider) is recorded and reviewed at /new", async () => {
+  const { app, dataDir } = testApp({ gemini: [{ reply: "hello there" }] });
+  const hub = createChatHub<number>(app, { name: "test", signal: new AbortController().signal, mapFile: path.join(dataDir, "chat.json"), sendOne: async () => {}, sessionLog: app.sessionLog! });
+  hub.onMessage(1, "say hello");
+  await hub.idle();
+  hub.onMessage(1, "/new");
+  await hub.idle();
+  await tick(50);
+  const dir = app.sessionLog!.dir;
+  const index = fs.readFileSync(path.join(dir, "index.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { channel: string; requests: number; findings: string[] });
+  assert.equal(index.length, 1);
+  assert.equal(index[0]!.requests, 1);
+  assert.deepEqual(index[0]!.findings, [], "a plain answered request is clean");
+  app.close();
+});

@@ -46,13 +46,21 @@ nothing new on the public line unless switched on, no new dependency, no new out
    `IMPEX_SESSION_REPORTS_DIR` (`<data>/session-reports`). `npm run session:review` lists open findings, `-- close` reviews every
    open conversation now, `-- report <id>` prints one report.
 
+7. **Reaching the controller from the server** (`src/sessionlog/ship.ts`, E-383). The controller runs on the PC; the server's
+   IMPEX reviews its own conversations. When `IMPEX_PC_TOKEN` is set on a non-Windows machine (the server), each review with
+   findings is written to `<dir>/outbox` and posted to the PC's IMPEX through the existing bridge tunnel
+   (`POST http://127.0.0.1:17700/v1/session-findings`, the bridge's bearer token); it leaves the outbox only when the PC
+   answers, and is retried every minute, so a PC that is off delays findings and loses none. The PC merges a review once (its id is
+   in `index.jsonl`), as channel `remote:<channel>`, and masks every line again on arrival. No new port, host or secret.
+8. **The controller finds the live folder by a pointer.** `src/cli/boot.ts` writes `~/.impex/session-reports-dir` when the live
+   IMPEX starts; the controller uses it when its config has no `sessionReports`. The config key still wins.
+
 ## Not done on purpose, and what is open
 
-- The server's public line writes its record on the server; the PC controller cannot read it (no route, E-383). Reviewing it
-  needs the pilot wired to `publicLineHook` and a way to bring `findings.json` (metadata only) across.
+- The public iMessage pilot is off git: it must create its own `createSessionLog` and pass `publicLineHook(log)` as `session`
+  (steps in `/mnt/project-files/public-abilities/session-review-wiring.md`). Until it does, the public line records nothing.
 - Whether an answer was *right* is not visible to rules (E-382); a wrong answer the owner does not complain about is not found.
-- The PC's controller config needs `sessionReports` set to the live IMPEX data folder (`...\impex-core\data\session-reports`);
-  the controller runs from its own clone, so the folder is not found by default.
+- The pointer is written when the live IMPEX (re)starts on the PC, so the controller sees findings after that restart.
 
 ## Verification
 

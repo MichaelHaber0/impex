@@ -23,6 +23,7 @@
 // Binds to 127.0.0.1. Without `interactive: true` there is no approval channel: consequential actions are denied.
 import { createPhoneFiles } from "../pc-files.ts";
 import { startPhotonChannel } from "../photon/channel.ts";
+import { acceptRemoteReview } from "../sessionlog/index.ts";
 import { photonReceipts } from "../photon/receipts.ts";
 import { createPhotonConnector, photonSetup } from "../photon/connector.ts";
 import { businessApi } from "../business-os/api.ts";
@@ -611,6 +612,14 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         res.writeHead(200, { "content-type": "application/octet-stream", "content-length": got.bytes.length, "cache-control": "no-store" });
         res.end(got.bytes);
         return;
+      }
+      // A review of a conversation the server's IMPEX had, sent over the bridge so the executive controller on this PC can read it (ADR-0185).
+      if (route === "/v1/session-findings" && post) {
+        if (!app.sessionLog) return send(res, 404, { error: "The conversation review is off here." });
+        let body: unknown;
+        try { body = JSON.parse((await readBody(req, 128 * 1024)).toString("utf8")); } catch { return send(res, 400, { error: "Not JSON." }); }
+        const got = acceptRemoteReview(app.sessionLog.dir, body, new Date().toISOString());
+        return got.ok ? send(res, 200, got) : send(res, 400, got);
       }
       if (route === "/v1/stop" && post) {
         let sid = "";

@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { z } from "zod";
+import { readSessionPointer } from "../sessionlog/ship.ts";
 import { ClaudeAgent, CodexAgent, DEFAULT_CLAUDE_TOOLS, OpenCodeAgent, defaultChecks, fastForward, relaunchSpec, spawnRunner } from "../executive/agents.ts";
 import type { AgentPort } from "../executive/agents.ts";
 import { BUILD_MODEL, DEFAULT_LIMITS, ExecutiveController, PLAN_MODELS } from "../executive/controller.ts";
@@ -112,7 +113,8 @@ function build(store: Store, config: Config, signal?: AbortSignal, sideSignal: A
     store, executive, engineer, auditor, ...(support ? { support } : {}), run: spawnRunner, checks: defaultChecks(), repo: config.repo,
     workdir: config.workdir, mandate: fs.readFileSync(mandateFile, "utf8"), limits, now: () => new Date(), ...(signal ? { signal } : {}),
     pushBranches: config.pushBranches === true,
-    ...(config.sessionReports ? { sessionFindings: path.resolve(config.sessionReports) } : {}),
+    // The live IMPEX's own pointer when the config names no folder (the controller runs from a clone, not the live checkout).
+    ...(config.sessionReports || readSessionPointer() ? { sessionFindings: path.resolve(config.sessionReports ?? readSessionPointer()!) } : {}),
     ...(config.planPacing !== false ? { planUsage: (now: Date) => readPlanUsage(now) } : {}),
     ...(config.reservePercent !== undefined ? { reservePercent: config.reservePercent } : {}),
     ...(config.plan !== false ? { planModels: {

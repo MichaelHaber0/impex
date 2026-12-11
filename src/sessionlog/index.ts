@@ -8,6 +8,7 @@ import { analyzeConversation, type Review } from "./analyze.ts";
 import { keepText, type EventInput, type Level, type StepSummary } from "./events.ts";
 import { deliverReview } from "./findings.ts";
 import { createSessionRecorder, type ClosedConversation, type SessionRecorder } from "./recorder.ts";
+import { createShipper } from "./ship.ts";
 
 export interface SessionLogOptions {
   /** The folder the whole record lives in (IMPEX_SESSION_REPORTS_DIR, default <data>/session-reports). */
@@ -19,6 +20,8 @@ export interface SessionLogOptions {
   now?: () => number;
   /** Told of each finished review (tests, a log line). */
   onReview?: (review: Review) => void;
+  /** Where findings are also sent when the controller runs on another machine (the PC; `ship.ts`): true when it has them. */
+  ship?: (review: Review) => Promise<boolean>;
 }
 
 export interface ChatRef { channel: string; chat: string | number; level: Level }
@@ -56,17 +59,20 @@ function summarize(step: StepRecord, owner: boolean, redact: (s: string) => stri
 export function createSessionLog(o: SessionLogOptions): SessionLog {
   const now = o.now ?? Date.now;
   const warn = o.warn ?? (() => {});
+  const shipper = o.ship ? createShipper({ dir: o.dir, send: o.ship, warn }) : undefined;
   const recorder = createSessionRecorder({
     dir: o.dir,
     idleMs: o.idleMs,
     now,
     warn,
-    onClose(conversation: ClosedConversation) {
+    async onClose(conversation: ClosedConversation) {
       const review = analyzeConversation(conversation);
       deliverReview(o.dir, review, new Date(now()).toISOString(), (detail) => warn("session_findings_warning", { detail }));
       o.onReview?.(review);
+      if (shipper && review.findings.length) await shipper.ship(review);
     },
   });
+  let retry: ReturnType<typeof setInterval> | undefined;
   const safe = (fn: () => void) => { try { fn(); } catch (e) { warn("session_record_failed", { detail: e instanceof Error ? e.message.slice(0, 200) : "unknown" }); } };
 
   return {
@@ -92,13 +98,20 @@ export function createSessionLog(o: SessionLogOptions): SessionLog {
     },
     note(ref, event) { safe(() => recorder.event(ref, event)); },
     async end(ref, reason) { try { await recorder.close(ref, reason); } catch (e) { warn("session_close_failed", { detail: e instanceof Error ? e.message.slice(0, 200) : "unknown" }); } },
-    start() { recorder.start(); },
-    stop() { recorder.stop(); },
+    start() {
+      recorder.start();
+      if (shipper && !retry) {
+        retry = setInterval(() => void shipper.retry().catch(() => {}), 60_000);
+        retry.unref?.();
+      }
+    },
+    stop() { recorder.stop(); if (retry) clearInterval(retry); retry = undefined; },
   };
 }
 
 export const defaultSessionDir = (dataDir: string) => path.join(dataDir, "session-reports");
 export { analyzeConversation, type Review } from "./analyze.ts";
+export { acceptRemoteReview, writeSessionPointer, readSessionPointer } from "./ship.ts";
 export { openFindings, markFinding, readFindings, findingId, type FindingRecord } from "./findings.ts";
 
 /**
