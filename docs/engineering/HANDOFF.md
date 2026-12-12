@@ -178,3 +178,11 @@ Format:
 ## 2026-12-11: review fixes on the backlog sweep (PR 132, Claude Code)
 - OpenCode on PR 132: fixed `scripts/measure-git.ts` (credential.*/protocol.* values hidden, P1) and the legacy opt-out import (a ledger complaint is imported as `complained`; an old unsubscribe never softens a customer already marked `complained`; new test). Rejected P2 on `imessage_status`: `photon-chats.json` maps only the owner's paired chat (hub pairing), the tool already returns nothing when any message is `privateData`, and the texts are the owner's own.
 - PR 133 review: `Crm.suppress` itself now never softens a complaint (suppression row and customer), so the plain-address import path is covered too; the import builds a Set instead of `includes` in a loop. New test failed before the fix.
+
+## 2026-12-12: observers, watch-only connections (Claude Code, branch claude/project-thread-ijg4p7, ADR-0186)
+- Why: owner asked for "connect to anything, working example Canvas, API or QR code, observer", then "build it with everything and anything".
+- Changed: new `src/observer/` (guard, qr, pairing, presets, feeds, imap, observer, tools), `src/http/web/observe.html|js`, routes `/v1/observe/setup` and `POST /hook/observer/<id>/<secret>` in `src/http/server.ts`, wiring and the `observe` group in `src/app.ts`, an `observe` hint in `src/brain/intent.ts`, ADR-0186, E-384..E-387.
+- Verified: `npm run check` (Node 24); all mocked (stub Canvas, a fake IMAP server on a local socket, HTTP end to end through `startHttpServer`). The QR encoder was decoded with OpenCV once, outside the repo.
+- Not verified: any live Canvas, GitHub, mailbox, Microsoft or Google token; a phone opening the QR or the camera scan path; presets are from public docs.
+- Owner steps: none needed to merge. To use: ask IMPEX to "connect my Canvas" (it returns a one-time link), make a Canvas token (Account, Settings, New Access Token), paste it on the page. For a phone to open the link, IMPEX needs an address it can reach (`IMPEX_PUBLIC_URL`).
+- Next free: E-388, ADR 0187 (check open PRs).

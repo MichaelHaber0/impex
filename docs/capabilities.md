@@ -225,6 +225,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - Universal connect (ADR-0092): official API first (`src/connections/apis.ts`, key on the private setup page, probed before
   it is kept, money APIs always ask), OAuth and website sign-ins per computer in `data/connections.device.json` sealed with
   the vault key, `connections.json` synced with tombstones, `check_connection`.
+- Observers, watch-only connections (ADR-0186, `src/observer/`, group `observe`): Canvas (courses, grades, todo, due dates, missing work, assignments, announcements, inbox), GitHub, GitLab, Todoist, Microsoft Graph, Google APIs and any API by address and header; RSS, Atom and iCalendar feeds (a Canvas calendar link works); a read-only IMAP mailbox (EXAMINE and BODY.PEEK only, mail is never marked read); a page or JSON address; a webhook inbox. Read-only is enforced in code (GET only, https only, no redirect, no write verb anywhere in the folder, IMAP allow-list), tokens live in the vault, answers are untrusted and private. One-time setup page with a QR code made locally (a phone opens it) and a scan or paste of an `impex-observe://` pairing code. Mocked tests only: no live Canvas, mailbox or phone camera yet (E-384..E-387).
 
 ## Business
 - Business OS (ADR-0091, `docs/decisions/0091-business-os.md`, guide `docs/business-os.md`): `src/business-os/` runs

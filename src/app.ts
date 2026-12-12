@@ -133,6 +133,8 @@ import { createVoice, type Voice } from "./voice/voice.ts";
 import { createConnections, type Connections } from "./connections/manager.ts";
 import { createInitiativeLedger, restrained, type InitiativeKind, type InitiativeMode } from "./brain/initiative.ts";
 import { createConnectionSetup, isGoogle, type ConnectionSetup } from "./connections/setup.ts";
+import { createObserver, type Observer } from "./observer/observer.ts";
+import { OBSERVE_DESCRIPTION, OBSERVE_GRANTED, OBSERVE_GROUP, observerTools } from "./observer/tools.ts";
 import { CONNECTIONS_DESCRIPTION, CONNECTIONS_GRANTED, CONNECTIONS_GROUP, connectionTools } from "./connections/tools.ts";
 import type { Autonomy } from "./governor.ts";
 import type { CatalogEntry, ProviderAdapter, ProviderId } from "./models/types.ts";
@@ -247,6 +249,8 @@ export interface App {
   /** Hosted services IMPEX is connected to (data/connections.json). */
   connections: Connections;
   connectionSetup: ConnectionSetup;
+  /** Watch-only connections (ADR-0186): API tokens, feeds, a mailbox, a webhook; they can read, never change. */
+  observer: Observer;
   /** The local web server's address once it is listening (sign-ins come back to it), or undefined. */
   setLocalUrl(url: string | undefined): void;
   localUrl(): string | undefined;
@@ -911,7 +915,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const grants: ReadonlySet<string> = new Set<string>(
     [
       "create_artifact", "workspace_deliver",
-      ...MEMORY_TOOL_NAMES, ...SCHEDULE_GRANTED, ...GOALS_GRANTED, ...CONNECTIONS_GRANTED, ...MODELS_GRANTED, ...DASHBOARD_GRANTED, NOTIFY_TOOL, "learn_lesson", "forget_lesson",
+      ...MEMORY_TOOL_NAMES, ...SCHEDULE_GRANTED, ...GOALS_GRANTED, ...CONNECTIONS_GRANTED, ...OBSERVE_GRANTED, ...MODELS_GRANTED, ...DASHBOARD_GRANTED, NOTIFY_TOOL, "learn_lesson", "forget_lesson",
       "generate_image", "spotify", "ask_chatgpt", "github_search", "github_read", "install_repo", "download_file", "ask_michael", "list_add", "list_done", "list_show", "list_clear", "pc_do", "server_shell", ...(pcOn ? PC_GRANTED : []), ...(hostOn ? CODE_GRANTED : []), ...(journal ? SELF_GRANTED : []), ...config.grants.add,
     ].filter((t) => !config.grants.remove.includes(t)),
   );
@@ -1046,6 +1050,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   tools.describeGroup(LEARNING_GROUP, LEARNING_DESCRIPTION);
   tools.describeGroup(RULES_GROUP, RULES_DESCRIPTION);
   tools.describeGroup(CONNECTIONS_GROUP, CONNECTIONS_DESCRIPTION);
+  tools.describeGroup(OBSERVE_GROUP, OBSERVE_DESCRIPTION);
   tools.describeGroup(MODELS_GROUP, MODELS_DESCRIPTION);
   tools.describeGroup(DASHBOARD_GROUP, DASHBOARD_DESCRIPTION);
   tools.describeGroup(BUSINESS_GROUP, "the businesses IMPEX runs for Michael: overview, customers, spending, reports, setup, and stopping a business");
@@ -1158,6 +1163,20 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     report: (text) => void notifier.deliver(text, { title: "Gmail" }).catch(() => {}),
   }));
   tools.add(connectionTools(connections, { fetch: overrides.fetch, setup: connectionSetup.request, canSetup: () => Boolean(localUrl) }));
+  // Watch-only connections (ADR-0186). A phone can open the setup link only when IMPEX has an address it can reach.
+  const observerBase = () => process.env.IMPEX_PUBLIC_URL?.trim() || localUrl;
+  const observer: Observer = createObserver({
+    vault, file: path.join(config.dataDir, "observers.json"), hooksDir: path.join(config.dataDir, "observer-hooks"), baseUrl: observerBase, now,
+    ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
+  });
+  tools.add(observerTools(observer, { canSetup: () => Boolean(observerBase()) }));
+  workspaceCapabilities.addSource(() => observer.list().map((s) => ({
+    id: `observer:${s.id}`, kind: "connector" as const, cost: "free" as const,
+    does: `${s.title} (watch-only ${s.kind}): ${s.about}`,
+    status: () => s.lastError ? { state: "failed" as const, reason: s.lastError }
+      : s.needsVault ? { state: "unauthorized" as const, reason: "the vault is locked" }
+      : { state: "available" as const, reason: s.verified ? "connected; a real read succeeded" : "connected; not yet proven by a read" },
+  })));
 
   const experience = createExperience(tasksFile, (name) => tools.get(name) !== undefined);
   // A tool whose output is IMPEX's own (not third-party text): its error message may be shown to the reviewer.
@@ -1448,7 +1467,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
 
   const app: App = {
     config, machines, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, workflows, vault, tools, modelPlan, grants,
-    get providers() { return registry.ids(); }, inbox, notifier, directives, mutes, businessOs, businessProviders, gate, prompts, lists, webPush, approvals, askMichael, settings, autonomy, voice, browser, connections, connectionSetup,
+    get providers() { return registry.ids(); }, inbox, notifier, directives, mutes, businessOs, businessProviders, gate, prompts, lists, webPush, approvals, askMichael, settings, autonomy, voice, browser, connections, connectionSetup, observer,
     mailAccounts, processes,
     ...(pcControl ? { pcControl } : {}),
     get gmail() {

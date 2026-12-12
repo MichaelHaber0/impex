@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Connect a watch-only service · IMPEX</title>
+  <link rel="icon" href="/icon-512.png?v=mascot-fit" type="image/png">
+  <style>
+    :root{color-scheme:dark;font:16px/1.5 system-ui,sans-serif;color:#f2eee9;background:#151515}
+    body{margin:0;padding:clamp(20px,6vw,70px) 20px}
+    main{margin:auto;max-width:520px;padding:clamp(20px,5vw,34px);background:#202020;border:1px solid #3d3a37;border-radius:16px}
+    h1{margin:0 0 12px;font-size:1.6rem;line-height:1.2}
+    p,summary,small{color:#c8c2bd}
+    a{color:#ffa16d}
+    form,label{display:grid;gap:6px}
+    form{gap:14px;margin:18px 0}
+    [hidden]{display:none!important}
+    input,select,button,textarea{font:inherit;border-radius:8px;padding:10px 12px}
+    input,select,textarea{min-width:0;border:1px solid #56524e;background:#181818;color:inherit}
+    input:focus-visible,select:focus-visible,button:focus-visible,a:focus-visible,summary:focus-visible,textarea:focus-visible{outline:2px solid #ffa16d;outline-offset:2px}
+    button{cursor:pointer;border:0;background:#e25507;color:#151515;font-weight:700;margin-top:6px}
+    button.quiet{background:#3a3633;color:#f2eee9}
+    button:disabled{opacity:.55;cursor:wait}
+    code{overflow-wrap:anywhere;user-select:all}
+    #status:empty{display:none}
+    #qr{display:block;width:180px;height:180px;margin:8px 0;background:#fff;border-radius:8px}
+    video{width:100%;border-radius:8px;background:#000}
+    .badge{display:inline-block;padding:2px 8px;border-radius:99px;background:#2d3a2d;color:#b9e3b9;font-size:.85rem}
+  </style>
+  <script defer src="/connect/observe.js"></script>
+</head>
+<body>
+  <main>
+    <h1>Connect a service to watch</h1>
+    <p><span class="badge">Watch-only</span> IMPEX can read what you connect here and report it. It cannot post, submit, send or change anything there.</p>
+    <p id="status" role="status" aria-live="polite">Checking setup link…</p>
+    <form id="login" hidden>
+      <label>Email<input name="email" type="email" autocomplete="username" required></label>
+      <label>IMPEX password<input name="password" type="password" autocomplete="current-password" required></label>
+      <button>Sign in to IMPEX</button>
+    </form>
+    <form id="setup" autocomplete="off" hidden>
+      <details id="phone">
+        <summary>Set up from your phone: show a QR code</summary>
+        <p>Scan this with your phone's camera. It opens this same one-time page there, so you can paste the token on the phone. The code holds only this page's address, never a token. <small id="phone-note"></small></p>
+        <img id="qr" alt="QR code for this setup page">
+      </details>
+      <label>What do you want to watch?
+        <select name="kind" id="kind">
+          <option value="api">A service with an API (Canvas, GitHub, Microsoft, Google, other)</option>
+          <option value="feed">A calendar or news feed (iCal, RSS, Atom)</option>
+          <option value="imap">A mailbox (read-only IMAP)</option>
+          <option value="page">A web page or JSON address</option>
+          <option value="webhook">Events another service sends to IMPEX (webhook)</option>
+        </select>
+      </label>
+      <section id="api-box">
+        <label>Service<select name="preset" id="preset"></select></label>
+        <p id="preset-help"></p>
+        <p><a id="preset-keys" target="_blank" rel="noopener noreferrer" hidden>Where to create the token</a></p>
+        <label id="host-box"><span id="host-label">Address</span><input name="host" placeholder="school.instructure.com"></label>
+        <label id="base-box" hidden>API address (https)<input name="url" id="base-url" type="url" placeholder="https://api.example.com/v1"></label>
+        <label id="header-box" hidden>Header the token goes in<input name="header" placeholder="authorization"></label>
+        <label>Token<input name="token" type="password" autocomplete="off"></label>
+      </section>
+      <section id="feed-box" hidden>
+        <label>Feed address (https)<input name="feedUrl" type="url" placeholder="https://example.com/calendar.ics"></label>
+        <p>A calendar link often contains a private key. IMPEX keeps the whole address in the vault.</p>
+      </section>
+      <section id="imap-box" hidden>
+        <label>Mail server<input name="imapServer" placeholder="imap.example.com"></label>
+        <label>Account<input name="imapUser" autocomplete="off"></label>
+        <label>App password<input name="imapPassword" type="password" autocomplete="off"></label>
+        <label>Mailbox<input name="mailbox" placeholder="INBOX"></label>
+        <p>Use an app password where your provider has them. IMPEX opens the mailbox read-only and never marks, moves or deletes mail.</p>
+      </section>
+      <section id="page-box" hidden>
+        <label>Page or API address (https)<input name="pageUrl" type="url" placeholder="https://example.com/status.json"></label>
+        <label>Token (optional)<input name="pageToken" type="password" autocomplete="off"></label>
+      </section>
+      <label>Name (optional)<input name="name" maxlength="40" placeholder="school"></label>
+      <details id="scan">
+        <summary>Scan or paste a pairing code</summary>
+        <p>A QR code that starts with <code>impex-observe://</code> fills the form above.</p>
+        <button type="button" id="scan-start" class="quiet">Scan with this device's camera</button>
+        <video id="video" playsinline muted hidden></video>
+        <label>Or paste the code<textarea name="payload" rows="2" id="payload"></textarea></label>
+      </details>
+      <label id="vault"><span>Unlock with your IMPEX vault passphrase</span><input name="passphrase" type="password" autocomplete="off"></label>
+      <button id="submit">Connect (watch-only)</button>
+    </form>
+    <p id="hook" hidden>Give this address to the service that should send events. It is shown only once: <code id="hook-url"></code></p>
+  </main>
+</body>
+</html>
