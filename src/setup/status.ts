@@ -148,7 +148,7 @@ export function buildStatus(i: StatusInput): StatusReport {
     : { id: "pc", group: "This computer", title: "Computer control is off", state: "off", optional: true, detail: "Switch it on when you want IMPEX to work in your apps.", fix: { text: "Add the line IMPEX_PC_CONTROL=on to the file called .env, then restart IMPEX.", command: "npm run setup:desktop" } });
 
   const levels = { ask: "asks before anything that sends, deletes, pays or changes something outside", auto: "acts without asking, and asks again once a task has read outside text (web, email) that could be trying to steer it", full: "does not ask; the few dangerous actions your own words did not ask for are still refused" } as const;
-  items.push({ id: "autonomy", group: "Safety", title: `Autonomy: ${i.autonomy}`, state: "fact", optional: true, detail: `IMPEX ${levels[i.autonomy]}. Change it in Settings.` });
+  items.push({ id: "autonomy", group: "Safety", title: `Autonomy: ${i.autonomy}`, state: "fact", optional: true, detail: `IMPEX ${levels[i.autonomy]}. ${i.autonomy === "full" ? "The chat window keeps this level on purpose each time it opens." : "Set with IMPEX_AUTONOMY in the .env file; the chat window raises it to full access each time it opens."}` });
   const paid = i.config.dailyBudgetUsd > 0;
   items.push({ id: "budget", group: "Safety", title: paid ? `Spending limit: $${i.config.dailyBudgetUsd} a day` : "Spending limit: $0", state: "fact", optional: true,
     // Services billed per use run only when named, whatever the budget (E-89).

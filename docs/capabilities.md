@@ -232,7 +232,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   behind the directives gate, $0 budget ledger, emergency stop, CRM, leads, approved-template campaigns, checked support
   replies, daily report, `/business`, `npm run business`, `npm run eval:business`); off unless `IMPEX_BUSINESS_OS=on`,
   tested on mocks only; it is the only business system since the two older Saunders outreach engines were retired
-  (ADR-0108, S-04).
+  (ADR-0108, S-04). Any business is added from the `/business` page by name (the id is made from it, E-390), or by the
+  `business_setup` tool; it starts off, advisory, dry run, $0; page checked in a real browser, nothing live.
 - Business playbooks (ADR-0101, `docs/decisions/0101-business-playbooks.md`, `src/playbooks/`): 8 built-in skills for the
   recurring jobs of a small business (customer inbox, chasing invoices, weekly report, leads, content calendar, spreadsheets,
   business documents, expenses) and a drafts-first hold: while a playbook is in force its sends, posts and payments are held

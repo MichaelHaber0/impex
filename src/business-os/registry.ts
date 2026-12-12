@@ -159,6 +159,17 @@ export class BusinessRegistry {
   }
 
   /** A new business starts safe whatever the input says: disabled, advisory, dry run, no permissions, $0. */
+  /** A free id for a new business, made from its name ("Blue Door Bakery" -> "blue-door-bakery", "-2" when taken). */
+  idFor(name: string): string {
+    const base = name.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").replace(/^[^a-z]+/, "").slice(0, 34).replace(/-+$/, "") || "business";
+    const root = base.length >= 2 ? base : `${base}-biz`;
+    for (let n = 1; n < 1000; n++) {
+      const id = n === 1 ? root : `${root}-${n}`;
+      if (!this.get(id)) return id;
+    }
+    throw new Error("Could not find a free id for that name.");
+  }
+
   create(input: Omit<ProfileInput, "createdAt" | "updatedAt">): BusinessProfile {
     const id = slug.parse(input.id);
     if (this.get(id)) throw new Error(`A business with id "${id}" already exists.`);

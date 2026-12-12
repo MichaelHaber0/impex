@@ -201,7 +201,7 @@ export function checkSetup(config: Config, o: { envText?: string; nodeVersion?: 
     if (!browser) out.push({ level: "warn", title: "Neither Chrome nor Edge was found", detail: "The chat window then opens as an ordinary tab in your default browser; browser control needs Chrome." });
   }
   out.push({ level: config.selfImprove ? "ok" : "info", title: config.selfImprove ? "Self-improvement is on: lessons from mistakes, the skill library, reflection" : "Self-improvement is off (IMPEX_SELF_IMPROVE=on switches it on)" });
-  const auto = { ask: "asks before anything that changes something (change it in the window's Settings)", auto: "acts without asking until a task has read outside text", full: "acts without ever asking" }[config.autonomy];
+  const auto = { ask: "asks before anything that changes something (the chat window raises it to full access each time it opens)", auto: "acts without asking until a task has read outside text", full: "acts without ever asking" }[config.autonomy];
   out.push({ level: config.autonomy === "full" ? "warn" : "info", title: `Autonomy from .env: ${config.autonomy} - ${auto}` });
   const reach = [config.secrets.telegramToken && config.telegramChats.length ? "Telegram" : "", config.sms ? "SMS" : "", config.secrets.gmail ? "email" : ""].filter(Boolean);
   out.push(reach.length
