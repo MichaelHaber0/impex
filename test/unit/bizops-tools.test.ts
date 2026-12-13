@@ -249,3 +249,18 @@ test("a report made from an untrusted file is itself untrusted, so the next read
   await k.call("bizops_pricing", { workspace: k.ws.id, file: "data/products.csv" });
   assert.equal(k.ws.isUntrusted("reports/bizops/pricing.md"), true, "made from an untrusted file");
 });
+
+test("review: a price that changed during an outage is reported when the page comes back, after one outage and after two in a row", async () => {
+  let n = 1;
+  const html = (price: string) => `<html><head><title>Shop</title></head><body><p>Blue mug ${price}</p></body></html>`;
+  const fetchPage: FetchPage = async () => (n === 1 ? { ok: true, body: html("$12.00") } : n === 4 ? { ok: true, body: html("$9.00") } : { ok: false, error: "HTTP 503" });
+  const { call, ws } = kit({ fetchPage });
+  const u = { workspace: ws.id, urls: ["https://shop-d.example/"] };
+  await call("bizops_competitors", u);          // baseline 12.00
+  n = 2; await call("bizops_competitors", u);   // outage 1
+  n = 3; await call("bizops_competitors", u);   // outage 2 (the carried items must survive it)
+  n = 4; const back = await call("bizops_competitors", u);
+  assert.match(back.text, /price of "Blue mug": 12\.00 -> 9\.00/, back.text);
+  assert.match(back.text, /readable again/i);
+  assert.doesNotMatch(back.text, /new baseline/);
+});

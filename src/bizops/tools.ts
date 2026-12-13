@@ -238,7 +238,7 @@ export function bizopsTools(o: BizopsToolOptions): Tool<any>[] { // eslint-disab
           snap = { url, host, fetchedAt: at, ok: true, headlines: page.headlines, items: page.items, ...(page.title ? { title: page.title } : {}) };
         } else {
           const lastGood = prev?.ok ? prev.fetchedAt : prev?.lastGoodAt;
-          snap = { ...(prev?.ok ? prev : { headlines: [], items: [] }), url, host, fetchedAt: at, ok: false, error: clean(got.error, 160), ...(lastGood ? { lastGoodAt: lastGood } : {}) };
+          snap = { ...(prev?.ok || prev?.lastGoodAt ? prev : { headlines: [], items: [] }), url, host, fetchedAt: at, ok: false, error: clean(got.error, 160), ...(lastGood ? { lastGoodAt: lastGood } : {}) };
         }
         const changes = diffSnapshots(prev, snap);
         ws.write(path, JSON.stringify(snap, null, 2));

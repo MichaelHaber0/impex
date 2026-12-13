@@ -182,3 +182,12 @@ test("E-892: a double sign and a three-decimal amount are not guessed", () => {
   assert.deepEqual(parseMoney("-12.50"), { kind: "ok", value: -1250 });
   assert.deepEqual(parseMoney("(12.50)"), { kind: "ok", value: -1250 });
 });
+
+test("review: a very slow mover does not crash the analysis: the stock-out date is unknown beyond the calendar", () => {
+  const stock = "sku,name,on_hand,reorder_point,lead_time_days,unit_cost,on_order\nSLOW,Anvil,1000000000,0,10,1.00,0\n";
+  const sales = "date,sku,qty\n2026-12-01,SLOW,1\n";
+  const r = analyseInventory(parseTable("stock.csv", stock, STOCK_COLUMNS.required, STOCK_COLUMNS.optional), parseTable("sales.csv", sales, SALES_COLUMNS.required, SALES_COLUMNS.optional), { today: day("2026-12-13"), windowDays: 730 });
+  const it = r.items.find((i) => i.sku === "SLOW")!;
+  assert.ok(it, "reported, not thrown");
+  assert.equal(it.stockOutDate, undefined);
+});
