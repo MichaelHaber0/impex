@@ -156,8 +156,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - Credentials never enter memory and a restated fact retires the old note (`supersededBy`, ADR-0094).
 
 ## Memory and learning
+- Long-term memory, saved sessions and deterministic lessons; skills (`save_skill`/`use_skill`, ADR-0017); 31 seed skills and 8 business playbooks, seeded only when `IMPEX_SELF_IMPROVE=on` (default off, E-413).
 - Memory lifecycle (ADR-0212, mocked): notes can expire (`remember` `expires_in_days`), export through `memory_export` and `GET /v1/memory/export`. Skills are refused with a credential or a claimed permission, carry a version and origin (ADR-0213).
-- Long-term memory, saved sessions and deterministic lessons; skills (`save_skill`/`use_skill`, ADR-0017); 15 built-in skills.
 - Lessons learned and post-mortems (`src/memory/insights.ts`, `src/brain/postmortem.ts`, ADR-0020 to 0026).
 - State files (S-09, `src/shared/json-store.ts`): notes, contacts, lessons, lists, skills, proposals, conversation names, the
   schedule, the inbox, mutes, standing rules and go-aheads are written whole and flushed, keep the replaced file as `.bak`, and
@@ -331,6 +331,9 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   `docs/disaster-recovery.md`.
 
 ## Engineering automation
+- Benchmark (ADR-0190, `npm run benchmark`, `evals/benchmark/`, `docs/benchmark/`): 12 weighted categories, the seven offline evaluations
+  plus native cases and the live jobs; unmeasured cases score 0; hard gates print on every run. Baseline 2026-12-13 on a1ed6ad: 85.3/100
+  with unmeasured as 0, 95.5 on what was measured; the verdict per capability is `docs/benchmark/INVENTORY.md`.
 - Executive controller (ADR-0106, `src/executive/`, `npm run executive`, `docs/exec/`): GPT through the Codex CLI's ChatGPT
   sign-in directs, Claude Code implements on `claude/exec-*` in its own checkout, the controller runs the checks itself and a
   fresh read-only Codex session audits; validated JSON messages, a durable queue, checkpoints,
