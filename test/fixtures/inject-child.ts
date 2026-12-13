@@ -18,6 +18,10 @@ import { testApp } from "../unit/helpers.ts";
 
 const [mode, dir] = process.argv.slice(2) as [string, string];
 const say = (s: string) => process.stdout.write(`${s}\n`);
+/** Dies like a crash or a power cut. The marker file is written first: Windows reports a self-kill as exit code 1 with no
+ *  signal (measured on a Windows runner, E-560), the same as a crash on start-up, so the parent needs proof that the
+ *  child reached this point. */
+const dieHere = () => { fs.writeFileSync(path.join(dir, "killed-here"), "1"); process.kill(process.pid, "SIGKILL"); };
 
 if (mode === "ledger") {
   const ledger = createSentLedger(path.join(dir, "email-sent.json"));
@@ -41,7 +45,7 @@ if (mode === "ledger") {
   const { app } = testApp({ gemini: [] });
   await runDueJobs(app, schedule, {
     signal: new AbortController().signal,
-    deliver: async () => { process.kill(process.pid, "SIGKILL"); },
+    deliver: async () => { dieHere(); },
   });
   say("survived");
 }
@@ -51,7 +55,7 @@ else if (mode === "payment") {
     input: z.object({ to: z.string(), amount: z.number() }).strict(),
     run: async ({ to, amount }: { to: string; amount: number }) => {
       fs.appendFileSync(path.join(dir, "paid.log"), `${to} ${amount}\n`); // the money moved
-      process.kill(process.pid, "SIGKILL"); // and IMPEX died before it could write down that it did
+      dieHere(); // and IMPEX died before it could write down that it did
       return "unreachable";
     },
   } as Tool<any>; // eslint-disable-line @typescript-eslint/no-explicit-any
