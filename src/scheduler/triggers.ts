@@ -5,7 +5,7 @@
 import crypto from "node:crypto";
 import { htmlToText } from "../shared/html.ts";
 import { parseFeed } from "../tools/builtin/world.ts";
-import { isBlockedHost } from "../tools/builtin/fetch-url.ts";
+import { fetchPublicFollowing, isBlockedHost } from "../tools/builtin/fetch-url.ts";
 
 export type Trigger =
   | { kind: "web"; url: string; contains?: string; notifyOnly?: boolean }
@@ -77,7 +77,9 @@ export function lineDiff(before: string, after: string, max = 15): string {
 async function get(url: string, deps: TriggerDeps, timeoutMs = 20_000): Promise<Response> {
   const f = deps.fetch ?? fetch;
   const signal = deps.signal ? AbortSignal.any([deps.signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs);
-  return f(url, { signal, redirect: "follow", headers: { "user-agent": "Mozilla/5.0 (compatible; IMPEX watch)", accept: "text/html,application/xhtml+xml,application/xml,*/*" } });
+  // A watched address can redirect, or its name can resolve, to this computer's own network (E-430): check every hop.
+  const { res } = await fetchPublicFollowing(new URL(url), { fetch: f, signal, headers: { "user-agent": "Mozilla/5.0 (compatible; IMPEX watch)", accept: "text/html,application/xhtml+xml,application/xml,*/*" } });
+  return res;
 }
 
 export async function checkTrigger(t: Trigger, prev: TriggerState, deps: TriggerDeps): Promise<TriggerResult> {
