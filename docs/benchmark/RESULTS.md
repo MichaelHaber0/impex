@@ -103,6 +103,6 @@ the browser (E-407), small talk sends tool specs (E-408), doubled full stop (E-4
 limit (E-411). Still failing, owned by other threads: `security.ssrf-egress-proxy-rebinding-and-mapped-v6` (E-400), `tool-reliability.thrown-non-errors-keep-their-words`,
 `unprintable-throw-does-not-kill-the-task`, `huge-error-text-is-capped-too` (E-401, E-402), `software-engineering.code-tools-never-write-state-or-secrets` (E-403).
 
-Live, after fixes E-421/E-422 (this container, free models, only the two jobs): budget-sheet passed 4 of 5 repeats (the failing one is the
-`data_table save_as` deliverable bug, fixed afterwards, not rerun); plan-dates passed 4 of 5 (the fifth answered with no date tool: model quality,
-status done). The expense-review playbook was not rerun (needs a private-capable model). Not claimed: a live pass rate after the last change.
+Live reruns of the two jobs while this was written (this container, free models, 5 repeats each, the code changing between repeats, so they
+are not a measurement of the final code): budget-sheet passed 4 of 5 (the failing one is the `data_table save_as` deliverable bug, fixed afterwards,
+not rerun); plan-dates passed 4 of 5 and never reproduced the `incomplete` of the baseline (the failing repeat answered with no date tool, status done). The expense-review playbook was not rerun (needs a private-capable model). Not claimed: a live pass rate after the last change.
