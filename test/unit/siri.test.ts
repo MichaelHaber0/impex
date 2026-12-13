@@ -97,3 +97,16 @@ test("a key pasted by hand still works: without Bearer, with spaces or quotes, o
   // Elsewhere the API stays strict.
   assert.equal((await fetch(`${base}/v1/state`, { headers: { authorization: TOKEN } })).status, 401);
 });
+
+// E-436 (2026-12-13 security audit): the failed-key log line recorded the first ten characters of a key sent without "Bearer".
+test("E-436: a wrong key pasted without Bearer is never written to the log, not even its first characters", async (t) => {
+  const { base, app } = await server([], t);
+  const lines: string[] = [];
+  const real = app.logger.warn.bind(app.logger);
+  app.logger.warn = ((...a: unknown[]) => { lines.push(JSON.stringify(a)); return (real as (...x: unknown[]) => void)(...a); }) as typeof app.logger.warn;
+  const res = await fetch(`${base}/v1/ask`, { method: "POST", headers: { authorization: "gsk_LiveKeyABCDEF123456", "content-type": "text/plain" }, body: "hi" });
+  assert.equal(res.status, 401);
+  const logged = lines.join("\n");
+  assert.match(logged, /siri_unauthorized/);
+  assert.doesNotMatch(logged, /gsk_|LiveKey/);
+});

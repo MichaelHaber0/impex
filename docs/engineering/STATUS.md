@@ -26,6 +26,10 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
   many tests: use 24.
 - CI: `.github/workflows/check.yml` runs `npm run check` on every PR and push to `main` (ubuntu, Node 24). No Windows job.
 
+## Benchmark baseline (2026-12-13, main a1ed6ad + benchmark; details `docs/benchmark/RESULTS.md`, gates `docs/benchmark/GATES.md`)
+- `npm run benchmark`: 368 cases, weighted 90.8 with the live record (92.5 over measured cases; mocked only 85.3 / 95.5). Target 95, each category 90: not met.
+- Live on free keyless models in a container: everyday jobs 15 of 20, playbooks 2 of 8 (E-420: no private-safe model left for business data). Gates met in suite: false completion, duplicates, unauthorised actions, cross-user, $0. Open P1: E-400, E-403.
+
 ## What runs where (per project notes of 2026-12-09; confirm before relying on it)
 - Not deployed, not merged (draft PR, 2026-12-13): private-safe route report and early stop for business data (ADR-0221, E-610..E-613); mocked tests only, no Ollama or private-provider key was reachable to check live.
 - Not deployed, not merged: branch `claude/project-thread-qafnof` (ADR-0183 goal acceptance gate, independent audit, engine-folder guard; benchmark in `docs/evals/game-benchmark/`). Draft PR; the owner decides the merge.

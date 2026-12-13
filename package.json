@@ -48,7 +48,8 @@
     "eval:playbooks:live": "node --import ./test/temp-sandbox.ts evals/playbooks-live.ts",
     "eval:everyday:live": "node --import ./test/temp-sandbox.ts evals/everyday-live.ts",
     "eval:coding:live": "node --import ./test/temp-sandbox.ts evals/coding-live.ts",
-    "eval:business:readout": "node evals/business-readout.ts"
+    "eval:business:readout": "node evals/business-readout.ts",
+    "benchmark": "node --import ./test/temp-sandbox.ts evals/benchmark/run.ts"
   },
   "author": "Michael Haber",
   "license": "UNLICENSED",

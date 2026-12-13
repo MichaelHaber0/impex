@@ -182,7 +182,9 @@ export class MailStore {
   /** Classifies the message: spam folder with a reason, or a warning for the reader. Deterministic, reads headers only. */
   classify(i: Inbound): { folder: Folder; flag?: string; suspect?: string } {
     const m = i.parsed;
-    const auth = (m.headers.get("authentication-results") ?? []).join(" ").toLowerCase();
+    // Only the topmost Authentication-Results counts (E-434): each receiving server adds its own above the others, so a
+    // header the sender wrote sits below ours. Joining them all let a sender claim "dmarc=pass" for any From address.
+    const auth = (m.headers.get("authentication-results") ?? [])[0]?.toLowerCase() ?? "";
     const fromDomain = m.from?.address.split("@")[1];
     const envDomain = i.envelopeFrom.split("@")[1]?.toLowerCase();
     if (/\bdmarc=fail\b/.test(auth)) return { folder: "spam", flag: "failed the sender's DMARC check" };

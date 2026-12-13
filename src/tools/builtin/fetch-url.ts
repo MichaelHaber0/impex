@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Tool } from "../registry.ts";
 import { htmlToText } from "../../shared/html.ts";
+import { mayCarryOut } from "./exfil.ts";
 import { lookup } from "node:dns";
 import { request as httpRequest } from "node:http";
 import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
@@ -16,6 +17,7 @@ const input = z
 
 const FETCH_TIMEOUT_MS = 15_000;
 const MAX_REDIRECTS = 5;
+const REAL_FETCH = globalThis.fetch; // the platform's own fetch, taken at start: a test that replaces globalThis.fetch later is a stub, not the network
 const MAX_BYTES = 2 * 1024 * 1024; // never buffer more than this, whatever the page size
 
 export async function readCapped(res: Response, maxBytes: number): Promise<{ text: string; cut: boolean }> {
@@ -59,7 +61,7 @@ export function egressProxy(env: NodeJS.ProcessEnv = process.env): string | unde
 }
 
 // Validate the addresses used by the socket, with no second resolution between validation and connection.
-export function fetchPublic(target: URL, signal: AbortSignal, init?: { method: string; headers: Record<string, string>; body?: string }, env: NodeJS.ProcessEnv = process.env): Promise<Response> {
+export function fetchPublic(target: URL, signal: AbortSignal, init?: { method: string; headers: Record<string, string>; body?: string }, env: NodeJS.ProcessEnv = process.env, resolver: typeof lookup = lookup): Promise<Response> {
   if (!/^https?:$/.test(target.protocol) || target.username || target.password || isBlockedHost(target.hostname)) {
     return Promise.reject(new Error("Public HTTP requires an allowed destination without URL credentials."));
   }
@@ -70,7 +72,7 @@ export function fetchPublic(target: URL, signal: AbortSignal, init?: { method: s
   const request = target.protocol === "https:" ? httpsRequest : httpRequest;
   return new Promise((resolve, reject) => {
     const req = request(target, {
-      ...(proxy ? { agent: new HttpsAgent({ proxyEnv: { HTTPS_PROXY: proxy } } as never) } : { agent: false, lookup: checkedLookup }),
+      ...(proxy ? { agent: new HttpsAgent({ proxyEnv: { HTTPS_PROXY: proxy } } as never) } : { agent: false, lookup: checkedLookupWith(resolver) }),
       signal, method: init?.method, headers: {
         "user-agent": "IMPEX/0.1 (personal assistant)", "cache-control": "no-cache",
         ...init?.headers, ...(init?.body !== undefined ? { "content-length": Buffer.byteLength(init.body) } : {}),
@@ -90,8 +92,8 @@ export function fetchPublic(target: URL, signal: AbortSignal, init?: { method: s
   });
 }
 
-const checkedLookup = ((host: string, options: { all?: boolean }, callback: (error: Error | null, address: string | { address: string; family: number }[], family?: number) => void) => {
-  lookup(host, { all: true }, (error, addresses) => {
+const checkedLookupWith = (resolve: typeof lookup) => ((host: string, options: { all?: boolean }, callback: (error: Error | null, address: string | { address: string; family: number }[], family?: number) => void) => {
+  resolve(host, { all: true }, (error, addresses) => {
     if (error) return callback(error, "", 0);
     const first = addresses[0];
     if (!first || addresses.some(({ address }) => isBlockedHost(address))) {
@@ -101,6 +103,29 @@ const checkedLookup = ((host: string, options: { all?: boolean }, callback: (err
     else callback(null, first.address, first.family);
   });
 }) as never;
+
+/**
+ * GET a public address and follow its redirects by hand (E-430). Every hop gets the scheme, credential and address
+ * checks, and a real network fetch connects only to addresses that passed them (a name that resolves to 127.0.0.1 or
+ * 169.254.169.254 is refused at connect time). A stub `fetch` (tests, a proxy) is called with `redirect: "manual"`.
+ */
+export async function fetchPublicFollowing(start: URL, o: { fetch: typeof globalThis.fetch; signal: AbortSignal; headers?: Record<string, string>; maxRedirects?: number; resolve?: typeof lookup }): Promise<{ res: Response; url: URL }> {
+  let target = start;
+  const max = o.maxRedirects ?? MAX_REDIRECTS;
+  for (let hop = 0; ; hop++) {
+    if (target.protocol !== "http:" && target.protocol !== "https:") throw new Error("Only http and https addresses are supported.");
+    if (target.username || target.password) throw new Error("Web requests do not accept URL credentials.");
+    if (isBlockedHost(target.hostname)) throw new Error(`Fetching ${target.hostname} is not allowed (local or private address).`);
+    const res = o.fetch === REAL_FETCH
+      ? await fetchPublic(target, o.signal, { method: "GET", headers: o.headers ?? {} }, process.env, o.resolve)
+      : await o.fetch(target, { signal: o.signal, redirect: "manual", headers: o.headers ?? {} });
+    const location = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
+    if (!location) return { res, url: target };
+    await res.body?.cancel().catch(() => {});
+    if (hop >= max) throw new Error(`Too many redirects (more than ${max}).`);
+    target = new URL(location, target);
+  }
+}
 
 function embeddedIPv4(h: string): string | undefined {
   const dotted = h.match(/^(?:::ffff:|64:ff9b::|::)(\d+\.\d+\.\d+\.\d+)$/);
@@ -131,14 +156,7 @@ export const fetchUrl: Tool<z.infer<typeof input>> = {
   alternatives: ["web_go"], // a site that refuses a plain request may open in the real browser
   serviceFor: ({ url }) => new URL(url).host, // one broken site never holds back the others (ADR-0094)
   // After untrusted text was read, a URL with a query string could carry data out: ask first.
-  askWhenTainted: ({ url }, { knownUrls }) => {
-    if (knownUrls.has(url)) return false;
-    try {
-      return new URL(url).search.length > 1;
-    } catch {
-      return true;
-    }
-  },
+  askWhenTainted: ({ url }, { knownUrls }) => mayCarryOut(url, knownUrls),
   input,
   async run({ url, maxChars = 8_000, publishedAfter }, ctx) {
     let target: URL;
