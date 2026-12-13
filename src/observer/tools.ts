@@ -8,7 +8,7 @@ import { KINDS } from "./pairing.ts";
 import { PRESETS, presetByWords } from "./presets.ts";
 
 export const OBSERVE_GROUP = "observe";
-export const OBSERVE_DESCRIPTION = "Connect a service in watch-only mode (Canvas school account, GitHub, calendar or RSS feeds, a mailbox, a webhook) and read it: courses, due dates, grades, events, mail headers; never changes anything there";
+export const OBSERVE_DESCRIPTION = "Watch-only connections (Canvas, calendar/RSS feeds, mailbox, webhook): read courses, due dates, grades, mail headers";
 export const OBSERVE_GRANTED = ["observe_sources"] as const;
 
 export function observerTools(observer: Observer, deps: { canSetup: () => boolean }): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
