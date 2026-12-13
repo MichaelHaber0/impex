@@ -28,7 +28,8 @@ test("a plain question's tool specs carry no long regex patterns and stay inside
 test("the load_tools listing says what each group is for in a short line, not a paragraph (E-419)", async () => {
   const req = await firstRequest("What is 18% of 2,450 plus 300?");
   const lt = req.tools!.find((t) => t.name === "load_tools")!;
-  assert.ok(lt.description.length <= 2_400, `the load_tools description is ${lt.description.length} characters`);
+  // 2,500: the site builder group adds one short line (about 35 characters, ADR-0245); each group costs its line in every model call.
+  assert.ok(lt.description.length <= 2_500, `the load_tools description is ${lt.description.length} characters`);
   // Every group is still named, with enough words to choose by.
   const groups = (lt.inputSchema as { properties: { group: { enum: string[] } } }).properties.group.enum;
   for (const g of groups) assert.ok(lt.description.includes(`${g} (`), `group ${g} is described`);
