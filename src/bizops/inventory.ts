@@ -119,7 +119,9 @@ export function analyseInventory(stock: Table, sales: Table | undefined, o: Inve
     }
     if (demand && item.velocity! > 0) {
       item.daysOfCover = Math.floor((oh.value / item.velocity!) * 10 + 1e-9) / 10;
-      item.stockOutDate = dayToIso(o.today + Math.floor(oh.value / item.velocity! + 1e-9));
+      const outDay = o.today + Math.floor(oh.value / item.velocity! + 1e-9);
+      // Past the calendar (a slow mover with a huge stock): no date, not a RangeError that stops the whole analysis.
+      if (Number.isSafeInteger(outDay) && outDay < 2_932_896) item.stockOutDate = dayToIso(outDay);
       const need = demand(lead + reviewDays) + demand(safetyDays);
       item.reorderQty = Math.max(0, ceilQty(need - oh.value - item.onOrder));
     } else if (demand) {
