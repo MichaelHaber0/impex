@@ -3,6 +3,8 @@
 // reaches the model, replies are tracked in the outbound ledger, and a message claimed by a dead run is reported once.
 import assert from "node:assert/strict";
 import { createHash, createHmac, randomBytes } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { startPhotonChannel } from "../../src/photon/channel.ts";
@@ -216,4 +218,23 @@ test("'/background silver' from the owner sets the chat background without runni
   assert.equal(groq.calls.length, 0, "no model call");
   assert.ok(paths.includes("PATCH /v1/projects/pho_prj_local/spaces/pho_spc_owner"), paths.join(", "));
   assert.match(sent[0]?.content.text ?? "", /^Background set/);
+});
+
+test("a finished background job's files arrive on the phone with its text, and a private-state file does not (ADR-0222)", async (t) => {
+  const { app, channel, paths, sent } = setup(t, []);
+  await channel.kick(); await channel.idle(); // pairs the owner
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-photon-job-"));
+  const made = path.join(dir, "totals.csv");
+  fs.writeFileSync(made, "a,b\n1,2\n");
+  const result = await app.notifier.deliver("The totals sheet is ready.", { title: "Goal finished: Totals", files: [made] });
+  assert.ok(result.delivered.includes("photon"));
+  assert.ok(paths.includes("POST /v1/projects/pho_prj_local/attachments"), "the file was uploaded");
+  assert.equal(sent[0]?.content.text, "Goal finished: Totals\n\nThe totals sheet is ready.");
+  // A file inside IMPEX's own data folder is refused and said, never uploaded.
+  const secret = path.join(app.config.dataDir, "state.csv");
+  fs.writeFileSync(secret, "x");
+  const uploadsBefore = paths.filter((p) => p.endsWith("/attachments")).length;
+  await app.notifier.deliver("Another job.", { files: [secret] });
+  assert.equal(paths.filter((p) => p.endsWith("/attachments")).length, uploadsBefore);
+  assert.match(sent.at(-1)?.content.text ?? "", /could not attach it/);
 });

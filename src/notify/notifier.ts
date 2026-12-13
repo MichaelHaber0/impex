@@ -11,7 +11,7 @@ export interface Channel {
   priority: number;
   /** "push" reaches Michael's phone or mailbox: one is enough. "local" is this PC: always told. */
   kind: "push" | "local";
-  send(text: string, opts: { title?: string }): Promise<void>;
+  send(text: string, opts: { title?: string; files?: string[] }): Promise<void>;
   /** Ask Michael yes or no here. Only a clear yes approves. */
   ask?(req: ApprovalRequest, context: string): Promise<boolean>;
 }
@@ -20,6 +20,8 @@ export interface NotifyOptions {
   title?: string;
   kind?: InboxKind;
   session?: string;
+  /** Files that go with the message (a goal's or a scheduled job's finished work). Only a channel that can carry files sends them; the rest send the text alone. */
+  files?: string[];
   /** Send through every channel, not only the first that works. */
   urgent?: boolean;
   /** Leave these channels out, e.g. ["telegram"]: Michael wants reminders in the IMPEX app, not Telegram (2026-11-25). */
@@ -58,7 +60,7 @@ export function createNotifier(opts: { inbox: Inbox; logger: Logger }): Notifier
       if (o.skipChannels?.includes(c.name)) continue;
       if (c.kind === "push" && pushed && !o.urgent) continue;
       try {
-        await c.send(text, o.title ? { title: o.title } : {});
+        await c.send(text, { ...(o.title ? { title: o.title } : {}), ...(o.files?.length ? { files: o.files } : {}) });
         result.delivered.push(c.name);
         if (c.kind === "push") pushed = true;
       } catch (e) {

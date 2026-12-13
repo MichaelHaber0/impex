@@ -12,6 +12,7 @@ import { approvalQuestion, isYes } from "../shared/approval.ts";
 import { runFromChat } from "../scheduler/origin.ts";
 import type { SessionLog } from "../sessionlog/index.ts";
 import { describeOps, opsSnapshot } from "../ops/snapshot.ts";
+import { createProgress, type Progress } from "./progress.ts";
 
 export interface ChatHubOptions<K extends string | number> {
   /** Sends one message; the hub splits long text first (`maxLength`). */
@@ -91,19 +92,8 @@ const HELP = [
   "/help  this list",
 ].join("\n");
 
-const SENDABLE = /\.(png|jpe?g|gif|webp|svg|pdf|docx?|xlsx?|pptx?|csv|txt|md|zip|mp3|wav|ogg|mp4|html?|json|ics)$/i;
-/** Files a reply points at that exist on this computer: sent along so Michael gets them, not just their path. */
-export function filesIn(text: string, exists: (p: string) => boolean = fs.existsSync): string[] {
-  const found = new Set<string>();
-  for (const m of text.matchAll(/(?:[A-Za-z]:[\\/]|\/)(?:[^\s"'<>|*?`()\[\]]+[\\/])*[^\s"'<>|*?`()\[\]]+/g)) {
-    const p = m[0].replace(/[.,;:!]+$/, "");
-    // Never IMPEX's own state or anything that looks like a secret, even though the chat is Michael's own.
-    if (/[\\/]data[\\/](?!screenshots[\\/])|[\\/](\.git|node_modules)[\\/]|key|secret|token|credential|password|\.env/i.test(p.replace(/^.*impex-core/i, "")) && /impex-core/i.test(p)) continue;
-    if (/(secret|token|credential|password|\.env)/i.test(path.basename(p))) continue;
-    if (SENDABLE.test(p) && exists(p)) found.add(path.normalize(p));
-  }
-  return [...found].slice(0, 5);
-}
+import { filesIn } from "../shared/reply-files.ts";
+export { filesIn };
 
 export interface ChatHub<K extends string | number> {
   /** A message from an allowed chat; `messageId` lets IMPEX react to it. */
@@ -206,7 +196,7 @@ interface ChatState {
   /** Tasks running alongside the main one (several messages at once). */
   side: Set<AbortController>;
   /** What each running task is, for "what are you doing" and for pausing it. */
-  jobs: Map<AbortController, { text: string; at: number }>;
+  jobs: Map<AbortController, { text: string; at: number; progress: Progress }>;
   /** Requests cut short by "pause", offered back when the person says continue. */
   paused: string[];
 }
@@ -414,7 +404,8 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     const timeLimit = timeoutMs > 0 ? setTimeout(() => { timedOut = true; deadline.abort(); }, timeoutMs) : undefined;
     timeLimit?.unref?.();
     if (item.side) state.side.add(stop); else state.abort = stop;
-    state.jobs.set(stop, { text: text.trim().slice(0, 600), at: Date.now() });
+    const progressOf = createProgress();
+    state.jobs.set(stop, { text: text.trim().slice(0, 600), at: Date.now(), progress: progressOf });
     const entry = queue.find((q) => q.id === item.entry);
     if (entry) { entry.state = "running"; saveQueue(); }
     if (opts.typing) typing = setInterval(() => void opts.typing!(chat).catch(() => {}), 4500);
@@ -426,9 +417,10 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       const update = () => {
         if (taskSignal.aborted) return;
         count++;
+        const where = progressOf.line();
         void send(chat, count === 1
-          ? "Still working on that. I’ll send the result here when it’s ready; /stop cancels it."
-          : "Still working; this request is still active. Send /stop to cancel.");
+          ? `Still working on that (${where}). I’ll send the result here when it’s ready; /stop cancels it.`
+          : `Still working (${where}). Send /stop to cancel.`);
       };
       update();
       progressRepeat = setInterval(update, opts.progressEveryMs ?? 120_000);
@@ -445,6 +437,8 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     try {
       const run = () => app.orchestrator.handle(session, (reacted ? `${reacted}\n\n` : "") + (text || (attachments?.images?.length ? "(a picture)" : "(a file)")) + files, {
         signal: taskSignal,
+        onStep: progressOf.onStep,
+        onPlan: progressOf.onPlan,
         ...(opts.taskInstructions ? { systemHint: opts.taskInstructions } : {}),
         approve: (req) => askApproval(chat, req, taskSignal),
         ...(attachments?.images?.length ? { images: attachments.images } : {}),
@@ -530,7 +524,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       if ((running || word.startsWith("/")) && !attachments) {
         if (STATUS_WORDS.test(word) && (running || word.startsWith("/"))) {
           seen("command");
-          const lines = [...state.jobs.values()].map((j) => `- "${brief(j.text)}" (${since(j.at)})`);
+          const lines = [...state.jobs.values()].map((j) => `- "${brief(j.text)}" (${since(j.at)}; ${j.progress.line()})`);
           void send(chat, lines.length ? `Working on:\n${lines.join("\n")}${state.inbox.length ? `\n${state.inbox.length} more waiting.` : ""}\nSend pause to hold it, or stop to cancel.` : "Nothing is running.");
           return;
         }

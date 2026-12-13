@@ -17,6 +17,7 @@ import type { ErrorKind } from "../models/errors.ts";
 import type { ChatMessage } from "../models/types.ts";
 import { ModelError, type ApprovalRequest, type Reply } from "../orchestrator.ts";
 import { withLogContext } from "../shared/logger.ts";
+import { filesIn } from "../shared/reply-files.ts";
 import { pause } from "../shared/sleep.ts";
 import { GOAL_RUN, MAX_INTERRUPTED, type CutReason, type Goal } from "./store.ts";
 
@@ -163,8 +164,8 @@ const clipEnd = (s: string, n: number) => (s.length > n ? `...${s.slice(-n)}` : 
 export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): Promise<void> {
   const now = opts.now ?? Date.now;
   const at = (ms: number) => new Date(now() + ms).toISOString();
-  const tell = (title: string, text: string, session?: string) =>
-    app.notifier.notify(text, { title, kind: "result", ...(session ? { session } : {}) }).then(() => {}, () => {});
+  const tell = (title: string, text: string, session?: string, files: string[] = []) =>
+    app.notifier.notify(text, { title, kind: "result", ...(session ? { session } : {}), ...(files.length ? { files } : {}) }).then(() => {}, () => {});
   const session = (goal.sessionId && app.sessions.load(goal.sessionId)) || app.orchestrator.createSession();
   const fresh = session.id !== goal.sessionId;
   if (fresh) app.goals.update(goal.id, { sessionId: session.id });
@@ -319,7 +320,7 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
   const base = { ...settled, rounds, costUsd, errors: 0, docs, audits, unproven, notes: clipEnd(clipEnd(out.report, MAX_NOTES - 700) + refusal, MAX_NOTES) };
   if (out.state === "done") {
     app.goals.update(goal.id, { ...base, status: "done" });
-    await tell(`Goal finished: ${goal.title}`, out.report || "Done.", session.id);
+    await tell(`Goal finished: ${goal.title}`, out.report || "Done.", session.id, filesIn(out.report ?? ""));
   } else if (out.state === "blocked") {
     app.goals.update(goal.id, { ...base, status: "blocked", needs: out.needs ?? "" });
     await tell(`Goal needs you: ${goal.title}`, `${out.needs}\n\n${out.report}`.trim(), session.id);
@@ -328,8 +329,21 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
     app.goals.update(goal.id, { ...base, status: "blocked", needs: `It used ${why} without finishing.` });
     await tell(`Goal paused: ${goal.title}`, `I used ${why} and it is not finished. Say "resume goal ${goal.id}" to give it more.\n\n${out.report}`.trim(), session.id);
   } else {
-    app.goals.update(goal.id, { ...base, nextRunAt: at(opts.restMs ?? 20_000) });
+    // ADR-0222: a goal that works for hours or days says where it stands now and then (never more often than
+    // IMPEX_GOAL_PING_HOURS), so the person is not left guessing; the first ping comes a full interval after the start.
+    const last = goal.pingedAt ?? goal.startedAt ?? goal.createdAt;
+    const due = now() - Date.parse(last) >= app.config.goals.pingMs;
+    const ping = due ? { pingedAt: new Date(now()).toISOString() } : {};
+    app.goals.update(goal.id, { ...base, ...ping, nextRunAt: at(opts.restMs ?? 20_000) });
+    if (due) await tell(`Still on it: ${goal.title}`, goalPing(goal.title, rounds, goal.maxRounds, out.report), session.id);
   }
+}
+
+/** One short progress text for a long goal: the model's own latest report, cut to what fits a phone screen. */
+export function goalPing(title: string, rounds: number, maxRounds: number, report: string): string {
+  const said = report.replace(/\s+/g, " ").replace(/https?:\/\/\S+/g, "").trim();
+  const clip = said.length > 280 ? said.slice(0, 277).replace(/\s+\S*$/, "") + "..." : said;
+  return `Still working on "${title}" (work session ${rounds} of up to ${maxRounds}).${clip ? " Latest: " + clip : ""} Say "cancel this goal" to end it; I will text again when it is done or needs you.`;
 }
 
 /**

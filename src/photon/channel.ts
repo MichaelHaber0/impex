@@ -139,6 +139,22 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
 
   const chatMap = path.join(app.config.dataDir, "photon-chats.json");
   app.imessage = createLineView({ status: () => connector.status(), outbox, receiptFile, mapFile: chatMap, sessions: app.sessions });
+  // The one gate for any file IMPEX hands to the owner, whether it came with a reply or from a finished goal.
+  async function sendOwnerFile(chat: string, file: string): Promise<void> {
+    const resolved = await fs.realpath(file);
+    const relative = path.relative(app.config.dataDir, resolved);
+    if (relative === "" || (!relative.startsWith(".." + path.sep) && relative !== ".." && !path.isAbsolute(relative) &&
+        !relative.startsWith("screenshots" + path.sep) && !relative.startsWith("workspaces" + path.sep))) {
+      throw new Error("IMPEX private state cannot be attached.");
+    }
+    if (/(?:^|[\\/])(?:\.env(?:[.\\/]|$)|\.ssh[\\/]|\.aws[\\/]|\.git[\\/]|impex\.mcp\.json$)|(?:secret|credential|password|token|private[-_]?key)/i.test(resolved)) {
+      throw new Error("IMPEX cannot attach a credential file.");
+    }
+    const stat = await fs.stat(resolved);
+    if (!stat.isFile() || stat.size > MAX_FILE) throw new Error("The file is too large for iMessage.");
+    const ext = path.extname(resolved).toLowerCase();
+    await upload(chat, await fs.readFile(resolved), path.basename(resolved), mediaTypes[ext] ?? "application/octet-stream");
+  }
   const hub = createChatHub(app, {
     ...(app.sessionLog ? { sessionLog: app.sessionLog } : {}),
     name: "photon", signal: stop.signal, maxLength: 3000,
@@ -150,21 +166,7 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
     ...(app.pcControl ? { control: (text: string) => app.pcControl!.command(text) } : {}),
     sendOne: async (chat: string, text) => { await delivery.sendText(chat, text); },
     sendText: (chat: string, text, answers) => sendReply(chat, text, answers),
-    async sendFile(chat, file) {
-      const resolved = await fs.realpath(file);
-      const relative = path.relative(app.config.dataDir, resolved);
-      if (relative === "" || (!relative.startsWith(".." + path.sep) && relative !== ".." && !path.isAbsolute(relative) &&
-          !relative.startsWith("screenshots" + path.sep) && !relative.startsWith("workspaces" + path.sep))) {
-        throw new Error("IMPEX private state cannot be attached.");
-      }
-      if (/(?:^|[\\/])(?:\.env(?:[.\\/]|$)|\.ssh[\\/]|\.aws[\\/]|\.git[\\/]|impex\.mcp\.json$)|(?:secret|credential|password|token|private[-_]?key)/i.test(resolved)) {
-        throw new Error("IMPEX cannot attach a credential file.");
-      }
-      const stat = await fs.stat(resolved);
-      if (!stat.isFile() || stat.size > MAX_FILE) throw new Error("The file is too large for iMessage.");
-      const ext = path.extname(resolved).toLowerCase();
-      await upload(chat, await fs.readFile(resolved), path.basename(resolved), mediaTypes[ext] ?? "application/octet-stream");
-    },
+    sendFile: (chat, file) => sendOwnerFile(chat, file),
     async sendArtifact(chat, artifactId) {
       const artifact = readArtifact(app.config.dataDir, artifactId);
       if (!artifact) throw new Error("The requested owner artifact is unavailable.");
@@ -188,10 +190,15 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
     }
     leave ??= app.notifier.addChannel({
       name: "photon", kind: "push", priority: 5,
-      async send(text, { title }) {
+      async send(text, { title, files }) {
         const chat = connector.currentChat();
         if (!chat) throw new Error("No paired Photon owner.");
         await delivery.sendText(chat, title ? title + "\n\n" + text : text);
+        // A finished goal or scheduled job hands over the files it made (ADR-0222); one that cannot go is said, not lost.
+        for (const file of (files ?? []).slice(0, 5)) {
+          try { await sendOwnerFile(chat, file); }
+          catch { await delivery.sendText(chat, "I made " + path.basename(file) + " but could not attach it. It is on the computer where I work."); }
+        }
       },
       async ask(req) {
         const chat = connector.currentChat();
