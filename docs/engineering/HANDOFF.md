@@ -17,6 +17,12 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-13: deploy of main a00bf0a to PC and the owner server line (Claude Code, branch claude/project-thread-fm06j6)
+- Changed: PC fast-forwarded from 0cbd3cd and restarted; server owner agent on a new release folder; backups and rollback taken first. Public and pilot lines left on 0cbd3cd.
+- Verified (live): PC and server health 200, ask, emergency stop on and off, /v1/ops shows quiet hours (off) and the iMessage line; server NRestarts 0, loopback-only listeners, unsigned webhooks refused. New tests on the PC: 41 pass.
+- Not verified: a new iMessage round trip, progress words, files after a goal, quiet hours while on, the welcome text, the unsupported-message note.
+- Open: the pilot and public releases do not have PR 148 or PR 150.
+
 ## 2026-12-13 (later): follow-ups on PR 159 (Claude Code, branch claude/project-thread-o4zcft, draft PR 159)
 - Changed: check sandbox network fence (E-890: `unshare -rn` on Linux + `src/maintenance/no-net.cjs` preload everywhere); sealed `site_image` credits (E-894); screen-reader style readout and link-purpose finding in `site_check` (E-739); acceptance test 15 harness `npm run acceptance:t15` (`evals/acceptance-t15.ts`, 3 broad objectives, 9 automatic checks, human checklist; verdict is never PASS).
 - Verified: targeted tests (maintenance, images, crawl with real Chrome, t15, acceptance manifest) pass; full `npm run check` result in the PR. Second review's six findings fixed earlier (symlink/glob grants, dark-mode tokens, intent words, margin floor). A third review of this delta found 8 more, fixed with tests: two network doors (UDP constructor, `_listen2`), a dropped credit and an alt change not flagged, a space in the folder name, link-purpose false positives, the runner printing PASS for test 15 (now UNJUDGED), gameable t15 checks (exact read tools, cited sites must have been touched, a real limits section).
@@ -161,6 +167,7 @@ Format:
 - Verified: 21 new Node tests, each failed before its fix; npm run check earlier green, full npm test 2291 pass / 1 fail (`public-feedback`, fails on main too); VOIDLINE exe 60 FPS at 1080p, save, crash dialog, 63 tests. IMPEX-only result: no playable game from free models (runs 4 and 5), run 5 ended blocked with 10 refuted claims.
 - Not verified: engine-folder guard in a live goal run; human 20-minute playthrough; unseen-task baseline on main.
 - Open: owner's merge decision (not deployed, nothing on the server); cost per goal (E-375); free models still ship software they never ran (E-374).
+
 
 ## 2026-12-10: iMessage messaging bugs (Claude Code, branch claude/project-thread-nhz3im, draft PR)
 - Why: owner: "fix messaging, look at previous messaging in Photon, fix bugs". A read-only look at the PC found the real history is on the server, not the PC (E-358); bugs found from code plus the PC's data are E-355, E-356, E-346.
