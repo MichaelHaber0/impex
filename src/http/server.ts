@@ -313,7 +313,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
 
   const receiptFile = path.join(app.config.dataDir, "photon-receipts.sqlite");
   const photon = createPhotonConnector(app.vault, photonReceipts(receiptFile));
-  const photonChannel = startPhotonChannel(app, photon, receiptFile);
+  const photonChannel = startPhotonChannel(app, photon, receiptFile, undefined, { welcome: true });
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url ?? "/", "http://localhost");

@@ -7,13 +7,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { startPhotonChannel } from "../../src/photon/channel.ts";
+import { startPhotonChannel, WELCOME_TEXT } from "../../src/photon/channel.ts";
 import { createPhotonConnector } from "../../src/photon/connector.ts";
 import { claimPhotonWork, photonReceipts } from "../../src/photon/receipts.ts";
 import { testApp } from "./helpers.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 
-function setup(t: import("node:test").TestContext, replies: (string | FakeStep)[], files: Record<string, { name: string; type: string; bytes: Buffer }> = {}) {
+function setup(t: import("node:test").TestContext, replies: (string | FakeStep)[], files: Record<string, { name: string; type: string; bytes: Buffer }> = {}, channelOptions: { welcome?: boolean } = {}) {
   const { app, dataDir, groq } = testApp({ groq: replies.map((reply) => typeof reply === "string" ? { reply } : reply) }, { IMPEX_MODEL_ORDER: "groq" });
   const file = path.join(dataDir, "photon.sqlite");
   const key = randomBytes(32);
@@ -50,7 +50,7 @@ function setup(t: import("node:test").TestContext, replies: (string | FakeStep)[
     }
     return Response.json({ id: "pho_msg_act" + ++n, status: "dispatched" }, { status: 202 });
   };
-  const channel = startPhotonChannel(app, connector, file, fetchStub as typeof fetch, { encodeVoice: async (wav) => Buffer.concat([Buffer.from("m4a:"), wav]) });
+  const channel = startPhotonChannel(app, connector, file, fetchStub as typeof fetch, { encodeVoice: async (wav) => Buffer.concat([Buffer.from("m4a:"), wav]), ...channelOptions });
   t.after(() => { channel.close(); app.close(); });
   let seq = 0;
   const ingest = (content: Record<string, unknown>, extra: Record<string, unknown> = {}) => {
@@ -246,4 +246,17 @@ test("E-625: a kind of message the line cannot read gets one honest note and nev
   await channel.kick(); await channel.idle();
   assert.match(sent.at(-1)?.content.text ?? "", /I got something I cannot read here \(contact card\)\. On this line I can read text, voice notes, photos and files/);
   assert.equal(groq.calls.length, 0);
+});
+
+test("a newly paired owner gets one welcome text, once; a restart or an old pairing gets none (ADR-0225)", async (t) => {
+  const { channel, sent } = setup(t, [], {}, { welcome: true });
+  await channel.kick(); await channel.idle();
+  await new Promise((r) => setTimeout(r, 100)); // the welcome is sent beside the intake, not inside it
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]?.content.text, WELCOME_TEXT);
+  await channel.kick(); await channel.idle();
+  assert.equal(sent.length, 1);
+  const quiet = setup(t, []); // the default (tests, anything not started by the server) sends no welcome
+  await quiet.channel.kick(); await quiet.channel.idle();
+  assert.equal(quiet.sent.length, 0);
 });

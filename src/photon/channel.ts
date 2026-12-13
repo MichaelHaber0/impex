@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -55,7 +56,18 @@ export function speakableReply(text: string): string | undefined {
   return plain;
 }
 
+/** The one text a newly paired owner gets (ADR-0225): what to say, in plain words, and nothing to configure. */
+export const WELCOME_TEXT = [
+  "You're connected. I'm IMPEX.",
+  "Text me what you want done. Photos, files and voice notes work too.",
+  "For long jobs I text you how it's going now and then and send the files when they're done.",
+  "Plain words that always work: \"what's running\", \"status\", \"pause\", \"stop\", and \"emergency stop\" to halt everything.",
+  "Don't want background texts at night? Say \"quiet hours 10pm to 7am\".",
+].join("\n");
+
 export interface PhotonChannelOptions {
+  /** Send the welcome text once to a freshly paired owner (the server turns it on; tests leave it off). */
+  welcome?: boolean;
   /** Encodes a voice reply as M4A (tests pass a stub; the default uses ffmpeg). */
   encodeVoice?: (wav: Buffer) => Promise<Buffer>;
 }
@@ -179,8 +191,20 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
   });
   let leave: (() => void) | undefined;
   let activeChat: string | undefined;
+  const welcomeFile = path.join(app.config.dataDir, "photon-welcomed.json");
+  // Only a pairing that just happened: a phone paired long ago is never welcomed again after an update or a restart.
+  function welcomeOnce(chat: string) {
+    const paired = connector.pairedAt();
+    if (!options.welcome || !paired || Date.now() - paired > 15 * 60_000) return;
+    try {
+      if ((JSON.parse(fsSync.readFileSync(welcomeFile, "utf8")) as { chat?: string }).chat === chat) return;
+    } catch { /* none yet */ }
+    try { fsSync.writeFileSync(welcomeFile, JSON.stringify({ chat, at: new Date().toISOString() })); } catch { return; }
+    void delivery.sendText(chat, WELCOME_TEXT).catch(() => app.logger.warn("photon_welcome_failed"));
+  }
   const refreshNotifier = () => {
     const current = connector.currentChat();
+    if (current) welcomeOnce(current);
     if (activeChat && activeChat !== current) hub.onMessage(activeChat, "/stop");
     activeChat = current;
     if (!current) {
