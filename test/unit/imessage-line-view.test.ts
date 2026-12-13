@@ -70,6 +70,6 @@ test("the tool: honest when the line does not run here, and it reads the view wh
   const tool = dashboardTools(app).find((t) => t.name === "imessage_status")!;
   assert.equal(tool.risk, "read_only");
   assert.match(String(await tool.run({}, undefined as never)), /not running on this machine/);
-  app.imessage = { describe: () => "iMessage line: connected" };
+  app.imessage = { describe: () => "iMessage line: connected", summary: () => ({ state: "connected", replies: {}, neverDelivered: 0 }) };
   assert.equal(await tool.run({}, undefined as never), "iMessage line: connected");
 });

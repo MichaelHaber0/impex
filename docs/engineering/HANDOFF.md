@@ -212,3 +212,10 @@ Format:
 - Measured: `scripts/perf-baseline.ts` before and after (ADR-0200): nothing slower except the ledger write, +1 ms; no optimisation needed.
 - Not verified: anything live (a real 24-hour goal, the deployed process killed, the stop from iMessage). Open: E-469 (breaker state), E-470 (iMessage outbox counts in the ops view).
 - Next free: E-471 inside this thread's block (E-460..E-489), ADR 0201.
+
+## 2026-12-13: iMessage as IMPEX's home (Claude Code, branch claude/project-thread-i6emng, ADR-0222..0224)
+- Why: owner: iMessage is the only home; research it and apply it. Read ADR-0145, `src/photon/*`, `src/chat/hub.ts`, goals, scheduler, notifier first; Photon Beta facts from project memory (webhook only `message.received`, shared line direct chats only, person texts first).
+- Gap analysis is in ADR-0222. Fixed (E-620..E-624, E-470): progress words from the live plan and tool names (`src/chat/progress.ts`); files a goal or scheduled job made now reach the phone (`NotifyOptions.files`, `sendOwnerFile` in `channel.ts`, `src/shared/reply-files.ts`); goal progress text every `IMPEX_GOAL_PING_HOURS`; quiet hours (`src/notify/quiet.ts`, `quiet_hours` tool, `IMPEX_QUIET_HOURS`); plain-word `/halt` `/unhalt` `/ops`; iMessage line and quiet hours in `/ops`.
+- Changed: `src/chat/hub.ts`, `src/notify/{notifier,tools}.ts`, `src/photon/{channel,line-view}.ts`, `src/goals/{worker,store}.ts`, `src/scheduler/runner.ts`, `src/ops/snapshot.ts`, `src/app.ts`, `src/config/{index,registry}.ts`, `src/brain/intent.ts`; new `src/chat/{progress,plain-ops}.ts`, `src/notify/quiet.ts`, `src/shared/reply-files.ts`; tests `chat-progress`, `goal-ping`, `quiet-hours`, additions to `photon-channel-os`, `halt-ops`.
+- Also fixed: E-625 (`src/photon/webhook.ts` reports unlisted content as `unsupported`; `channel.ts` answers once). Open: E-626 (nothing live-verified on a phone). Next free in this thread's block: E-627, ADR 0225.
+

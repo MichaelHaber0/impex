@@ -288,6 +288,12 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
           ackPhotonWork(receiptFile, [rowId]);
           continue;
         }
+        if (work.content.type === "unsupported") {
+          // A kind of message this line cannot read (E-625); the webhook already left signals (typing, reactions) out.
+          ackPhotonWork(receiptFile, [rowId]);
+          await hub.send(chat, "I got something I cannot read here (" + work.content.kind.replace(/[._-]+/g, " ") + "). On this line I can read text, voice notes, photos and files. Send what you need as one of those.").catch(() => {});
+          continue;
+        }
         // "/background silver": the owner's own exact command, handled here without a model call (ADR-0145 addendum).
         const backgroundAsk = work.content.type === "text" ? parseBackgroundCommand(work.content.text) : undefined;
         if (backgroundAsk) {

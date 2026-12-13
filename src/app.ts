@@ -118,6 +118,8 @@ import type { DirectiveGate } from "./directives/store.ts";
 import { emailAccountTools } from "./email/account-tools.ts";
 import { createInbox, type Inbox } from "./notify/inbox.ts";
 import { createNotifier, type Notifier } from "./notify/notifier.ts";
+import { createQuiet, type Quiet } from "./notify/quiet.ts";
+import { localZone } from "./scheduler/time.ts";
 import { createApprovalDesk, type ApprovalDesk } from "./notify/approvals.ts";
 import { createSmsChannel } from "./notify/sms.ts";
 import { createNtfyChannel } from "./notify/ntfy.ts";
@@ -141,7 +143,7 @@ import type { CatalogEntry, ProviderAdapter, ProviderId } from "./models/types.t
 export interface App {
   config: Config;
   /** The owner's own iMessage line, once its channel runs (E-357): what the web chat can say about it. */
-  imessage?: { describe(): string };
+  imessage?: { describe(): string; summary(): { state: string; replies: Record<string, number>; neverDelivered: number } };
   /** The record and review of Michael's own conversations (ADR-0185); absent when IMPEX_SESSION_LOG is off. */
   sessionLog?: SessionLog;
   /** This machine and the other one (computer and cloud server), as measured (ADR-0097). */
@@ -216,6 +218,8 @@ export interface App {
   inbox: Inbox;
   /** Reaches Michael without being asked: the inbox plus whatever channels are running. */
   notifier: Notifier;
+  /** Quiet hours (ADR-0223). */
+  quiet: Quiet;
   /** The switch, consent and audit log of controlling his PC from the phone (ADR-0181). On the server that has the bridge. */
   pcControl?: PcControl;
   /** Michael's standing rules (ADR-0090). */
@@ -700,7 +704,11 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // The ways IMPEX reaches Michael by itself (ADR-0020); the runtime settings are read before the router is made.
   const autonomy = (): Autonomy => settings.get().autonomy ?? config.autonomy;
   const inbox = createInbox(path.join(config.dataDir, "inbox.json"), now);
-  const notifier = createNotifier({ inbox, logger });
+  const quiet = createQuiet({ file: path.join(config.dataDir, "quiet-hours.json"), zone: localZone(), ...(config.quietHours ? { initial: config.quietHours } : {}), now });
+  const notifier = createNotifier({ inbox, logger, quiet, heldFile: path.join(config.dataDir, "quiet-held.json"), now });
+  // What quiet hours held back goes out as one summary once they end (ADR-0223); checked every minute.
+  const quietTimer = setInterval(() => void notifier.flushHeld().catch(() => {}), 60_000);
+  quietTimer.unref();
   // A task waiting on Michael also reaches his phone, so he knows to open IMPEX.
   const prompts = createPrompts((p) => void notifier.deliver(`${p.question}\n\nReply in Telegram with /answer ${p.id} <your answer>, or use the pop-up in the IMPEX window.`, { title: "IMPEX needs you" }).catch(() => {}));
   // Per-use paid services stay off unless Michael named them, whatever the budget (ADR-0094, E-85, E-89; src/config/paid.ts):
@@ -1004,7 +1012,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...muteTools(mutes, RULES_GROUP),
     ...businessTools(businessOs, { origin: () => (currentTaskOrigin()?.unattended ? "agent" : "owner") }),
     getDatetime, dateMath, calculate, createArtifactTool(config.dataDir), getWeather, webSearch, fetchUrl,
-    ...memoryTools(memory), ...contactTools(contacts), ...skillTools(skills), ...notifyTools(notifier),
+    ...memoryTools(memory), ...contactTools(contacts), ...skillTools(skills), ...notifyTools(notifier, quiet),
     ...serviceScheduleTools(schedule, schedules).map(restrain), ...goalTools(goals, { maxRounds: config.goals.maxRounds, maxHours: config.goals.maxHours }, herePlace === "computer" && cloudRunner ? cloudGoals(cloudRunner, executionMode) : undefined).map(restrain), ...worldTools(), ...lookupTools(path.resolve("workspace")),
     ...imageTools(path.resolve("workspace"), {
       getApiKey: () => process.env.POLLINATIONS_API_KEY?.trim() || (vault.state() === "unlocked" ? vault.get("pollinations-api-key") : undefined),
@@ -1336,7 +1344,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     } } : {}),
     onReview: (r) => { if (r.findings.length) logger.info("session_reviewed", { channel: r.channel, findings: r.findings.length, worst: r.findings[0]!.severity }); },
   }) : undefined;
-  const closers: Array<() => void> = [() => sessionLog?.stop(), () => connections.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), () => processes.stopAll()];
+  const closers: Array<() => void> = [() => clearInterval(quietTimer), () => sessionLog?.stop(), () => connections.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), () => processes.stopAll()];
   // Documents (ADR-0073): Word and web pages by code; PDFs printed by IMPEX's own Chrome.
   tools.add([transcribeTool({ workspace: path.resolve("workspace"), transcribe: (a, m, s) => voice.transcribe(a, m, s), can: () => voice.canTranscribe() })]);
   tools.add(documentTools({ workspace: path.resolve("workspace"), ...(ownBrowser.printPdf ? { printPdf: (html: string) => ownBrowser.printPdf!(html) } : {}) }));
@@ -1454,7 +1462,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
 
   const app: App = {
     config, machines, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, halt, workflows, vault, tools, modelPlan, grants,
-    get providers() { return registry.ids(); }, inbox, notifier, directives, mutes, businessOs, businessProviders, gate, prompts, lists, webPush, approvals, askMichael, settings, autonomy, voice, browser, connections, connectionSetup,
+    get providers() { return registry.ids(); }, inbox, notifier, quiet, directives, mutes, businessOs, businessProviders, gate, prompts, lists, webPush, approvals, askMichael, settings, autonomy, voice, browser, connections, connectionSetup,
     mailAccounts, processes,
     ...(pcControl ? { pcControl } : {}),
     get gmail() {

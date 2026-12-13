@@ -165,7 +165,7 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
   const now = opts.now ?? Date.now;
   const at = (ms: number) => new Date(now() + ms).toISOString();
   const tell = (title: string, text: string, session?: string, files: string[] = []) =>
-    app.notifier.notify(text, { title, kind: "result", ...(session ? { session } : {}), ...(files.length ? { files } : {}) }).then(() => {}, () => {});
+    app.notifier.notify(text, { title, kind: "result", deferrable: true, ...(session ? { session } : {}), ...(files.length ? { files } : {}) }).then(() => {}, () => {});
   const session = (goal.sessionId && app.sessions.load(goal.sessionId)) || app.orchestrator.createSession();
   const fresh = session.id !== goal.sessionId;
   if (fresh) app.goals.update(goal.id, { sessionId: session.id });

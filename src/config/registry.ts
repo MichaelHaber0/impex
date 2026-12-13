@@ -197,6 +197,7 @@ export const SETTINGS: readonly Setting[] = Object.freeze([
   { name: "TWILIO_AUTH_TOKEN", section: "channels", where: "any", type: "text", values: "the auth token", secret: true, about: "Outbound SMS: the Twilio auth token." },
   { name: "TWILIO_FROM", section: "channels", where: "any", type: "text", values: "a phone number with country code, e.g. +15551234567", secret: true, about: "Outbound SMS: your Twilio number." },
   { name: "IMPEX_SMS_TO", section: "channels", where: "any", type: "text", values: "a phone number with country code, e.g. +15551234567", secret: true, about: "Outbound SMS: your own mobile number." },
+  { name: "IMPEX_QUIET_HOURS", section: "channels", where: "any", type: "text", values: "24-hour start-end, e.g. 22:00-07:00", about: "Quiet hours: progress texts and background results wait for the morning and arrive as one summary, never reminders, alerts or replies, and Michael's own words in any chat (\"quiet hours 10pm to 7am\") replace this." },
   { name: "IMPEX_NTFY_TOPIC", section: "channels", where: "any", type: "text", values: "a long random topic name (letters, digits, - and _)", secret: true, about: "A private ntfy topic: free push notifications to the phone." },
 
   // ---- Voice

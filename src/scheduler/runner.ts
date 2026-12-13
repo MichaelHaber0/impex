@@ -141,7 +141,7 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, claim: 
         const covers = opts.covers ?? [];
         // Files the job made go with the text to a channel that carries files (ADR-0222).
         const files = reminder ? [] : filesIn(body);
-        const extra = files.length ? { files } : {};
+        const extra = { ...(files.length ? { files } : {}), ...(reminder ? {} : { deferrable: true }) };
         let sent = await app.notifier.deliver(body, { title, ...extra, skipChannels: [...covers, "email", "sms"] });
         if (!sent.delivered.some((c) => c !== "desktop")) sent = await app.notifier.deliver(body, { title, ...extra, skipChannels: [...covers, ...sent.delivered, ...sent.failed.map((f) => f.channel)] });
         if (sent.failed.length && !sent.delivered.some((c) => c !== "desktop")) app.logger.warn("schedule_not_on_phone", { job: job.id, failed: sent.failed.map((f) => f.channel) });

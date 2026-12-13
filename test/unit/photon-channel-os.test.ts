@@ -238,3 +238,12 @@ test("a finished background job's files arrive on the phone with its text, and a
   assert.equal(paths.filter((p) => p.endsWith("/attachments")).length, uploadsBefore);
   assert.match(sent.at(-1)?.content.text ?? "", /could not attach it/);
 });
+
+test("E-625: a kind of message the line cannot read gets one honest note and never runs a task", async (t) => {
+  const { channel, ingest, sent, groq } = setup(t, ["should not be used"]);
+  await channel.kick(); await channel.idle();
+  ingest({ type: "contact.card" });
+  await channel.kick(); await channel.idle();
+  assert.match(sent.at(-1)?.content.text ?? "", /I got something I cannot read here \(contact card\)\. On this line I can read text, voice notes, photos and files/);
+  assert.equal(groq.calls.length, 0);
+});

@@ -45,6 +45,12 @@ export function createLineView(d: LineViewDeps) {
     } catch { return []; }
   }
   return {
+    /** The numbers behind the owner's line, for the ops view (E-470): state, reply states, how many never arrived. */
+    summary(): { state: string; replies: Record<string, number>; neverDelivered: number } {
+      const s = d.status();
+      const replies = s.state === "paired" ? d.outbox.counts() : {};
+      return { state: STATES[s.state] ?? s.state, replies, neverDelivered: (replies.failed ?? 0) + (replies.unknown ?? 0) };
+    },
     describe(): string {
       const s = d.status();
       const lines = [`iMessage line: ${STATES[s.state] ?? s.state}.`];

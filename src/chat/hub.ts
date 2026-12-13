@@ -12,6 +12,7 @@ import { approvalQuestion, isYes } from "../shared/approval.ts";
 import { runFromChat } from "../scheduler/origin.ts";
 import type { SessionLog } from "../sessionlog/index.ts";
 import { describeOps, opsSnapshot } from "../ops/snapshot.ts";
+import { plainOpsCommand } from "./plain-ops.ts";
 import { createProgress, type Progress } from "./progress.ts";
 
 export interface ChatHubOptions<K extends string | number> {
@@ -583,7 +584,8 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
       }
       // The emergency stop and the ops view, from Michael's own chat (ADR-0200): /halt [why] stops everything that changes
       // anything and ends what is running here, /unhalt lifts it, /ops says what is going on.
-      const opsWord = text.trim().split(/\s+/)[0]!.toLowerCase();
+      const opsText = plainOpsCommand(text) ?? text.trim();
+      const opsWord = opsText.split(/\s+/)[0]!.toLowerCase();
       if (!attachments && (opsWord === "/halt" || opsWord === "/unhalt" || opsWord === "/ops")) {
         seen("command");
         if (opsWord === "/ops") { void send(chat, describeOps(opsSnapshot(app))); return; }
@@ -593,7 +595,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
           void send(chat, "Emergency stop lifted. Everything runs again; goals that were cut off carry on.");
           return;
         }
-        app.halt.halt(text.trim().slice(opsWord.length), "chat");
+        app.halt.halt(opsText.slice(opsWord.length), "chat");
         app.logger.warn("halt_on", { by: "chat" });
         for (const c of chats.values()) { c.abort?.abort(); for (const a of c.side) a.abort(); if (c.waiter) c.waiter("no"); }
         app.processes?.stopAll("Michael's emergency stop");
