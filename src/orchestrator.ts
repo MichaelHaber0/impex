@@ -12,6 +12,7 @@ import { clearOldResults, compactHistory, GO_ON, historyChars, lastTaskStart, re
 // they import model-layer types from here, never from models/ directly.
 import { ModelError } from "./models/errors.ts";
 import type { DirectiveGate } from "./directives/store.ts";
+import type { StandingGate } from "./authz/gate.ts";
 export { ModelError };
 export type { ImagePart, ProviderId } from "./models/types.ts";
 export type { ApprovalRequest, StepRecord } from "./brain/agent.ts";
@@ -165,6 +166,9 @@ export interface HandleOptions {
   unattended?: string;
   /** For an unattended run: the request it carries out, as written when Michael asked (a scheduled task's or goal's objective), without the run's own instructions. */
   request?: string;
+  /** The mission (goal id) or scheduled task (job id) an unattended run works for (ADR-0244). */
+  mission?: string;
+  job?: string;
   /** Michael's messages that arrive while this task runs (ADR-0095); each is one message, drained by the task. */
   inbox?: () => string[];
   /**
@@ -214,6 +218,8 @@ export interface OrchestratorOptions {
    * Michael's standing rules (ADR-0090): the gate every tool call passes, and the reader of his own messages, which saves a
    * rule he sets or lifts one he ends before the model runs and returns a note for the task.
    */
+  /** Standing authorizations (ADR-0244): what Michael allowed in advance. */
+  standing?: StandingGate;
   directives?: { gate: DirectiveGate; onOwnerMessage?: (text: string, sessionId?: string) => string | undefined };
   /** Told what Michael wrote before the task starts (to notice a correction of the previous answer). */
   onUserTurn?: (sessionId: string, text: string) => void;
@@ -396,7 +402,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
         }
       });
       // Whose idea a new reminder, task or goal is: read from Michael's own words by the tools that create them (ADR-0086).
-      const origin = { said: h.unattended ? [] : saidIn(text, session.messages), ...(h.unattended ? { unattended: h.unattended, ...(h.request !== undefined ? { objective: h.request } : {}) } : {}) };
+      const origin = { said: h.unattended ? [] : saidIn(text, session.messages), ...(h.unattended ? { unattended: h.unattended, ...(h.request !== undefined ? { objective: h.request } : {}) } : {}), ...(h.mission ? { mission: h.mission } : {}), ...(h.job ? { job: h.job } : {}) };
       const r = await runWithOrigin(origin, () => runTask(
         {
           router: opts.router, tools: opts.tools, logger: opts.logger,
@@ -417,6 +423,7 @@ export function createOrchestrator(opts: OrchestratorOptions): Orchestrator {
           ...(h.unattended ? { unattended: h.unattended } : {}),
           ...(h.inbox ? { inbox: () => steered(h.inbox!()) } : {}),
           ...(opts.directives ? { directives: opts.directives.gate } : {}),
+          ...(opts.standing ? { standing: opts.standing } : {}),
           // Saved as it goes (audit P7): a restart in the middle leaves what already ran in the conversation.
           onCheckpoint: (partial) => {
             if (!opts.onSessionUpdated) return;

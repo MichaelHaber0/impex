@@ -1,16 +1,19 @@
+import { linkLines } from "./links.ts";
 import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
 import { holdPrivate, taskHoldsPrivate } from "../models/private-data.ts";
 import { MEMORY_KINDS, type MemoryItem, type MemoryStore } from "./store.ts";
+import { MEMORY_TOPICS, doubts } from "./topics.ts";
 
 export const MEMORY_TOOL_NAMES = ["remember", "forget"] as const; // reversible: granted by default
 
-export function memoryTools(store: MemoryStore, semantic?: (query: string, items: MemoryItem[], signal: AbortSignal) => Promise<MemoryItem[]>): Tool<any>[] {
+export function memoryTools(store: MemoryStore, semantic?: (query: string, items: MemoryItem[], signal: AbortSignal) => Promise<MemoryItem[]>, options: { crossProject?: () => boolean } = {}): Tool<any>[] {
   const rememberInput = z
     .object({
       text: z.string().trim().min(3).max(500).describe("One self-contained fact, preference or standing instruction, written in third person about Michael."),
       kind: z.enum(MEMORY_KINDS).optional().describe("Default for a new memory: fact. When replacing a memory, defaults to its existing kind."),
       replaces: z.string().optional().describe("Id of an existing memory this corrects or updates."),
+      topic: z.enum(MEMORY_TOPICS).optional().describe("Read from the text if left out."),
       expires_in_days: z.number().int().min(1).max(365).optional().describe("For something true only for a while (a trip, a deadline, a plan for this week): after this many days the note is no longer shown. Leave out for lasting facts."),
     })
     .strict();
@@ -25,14 +28,14 @@ export function memoryTools(store: MemoryStore, semantic?: (query: string, items
     // A standing instruction changes every future prompt: always ask.
     riskFor: (i) => (i.kind === "instruction" || (i.replaces && store.get(i.replaces)?.kind === "instruction") ? "consequential" : "reversible"),
     input: rememberInput,
-    async run({ text, kind, replaces, expires_in_days }, ctx) {
+    async run({ text, kind, replaces, topic, expires_in_days }, ctx) {
       const expiresAt = expires_in_days ? new Date(ctx.now() + expires_in_days * 86_400_000).toISOString() : undefined;
       if (replaces) {
-        const item = store.update(replaces, text, kind, taskHoldsPrivate(), expiresAt ? { expiresAt } : undefined);
+        const item = store.update(replaces, text, kind, taskHoldsPrivate(), expiresAt || topic ? { ...(expiresAt ? { expiresAt } : {}), ...(topic ? { topic } : {}) } : undefined);
         if (!item) throw new Error(`No memory with id ${replaces}.`);
         return `Updated [${item.id}]: ${item.text}`;
       }
-      const { item, created, replaced } = store.add(text, kind ?? "fact", { source: "model", ...(taskHoldsPrivate() ? { private: true } : {}), ...(expiresAt ? { expiresAt } : {}) });
+      const { item, created, replaced } = store.add(text, kind ?? "fact", { source: "model", ...(taskHoldsPrivate() ? { private: true } : {}), ...(expiresAt ? { expiresAt } : {}), ...(topic ? { topic } : {}) });
       const retired = replaced.length ? ` It replaces the older note${replaced.length > 1 ? "s" : ""} ${replaced.map((m) => `[${m.id}] "${m.text}"`).join(", ")}, now marked outdated; if both are true, save the older one again.` : "";
       return created ? `Remembered [${item.id}]: ${item.text}${retired}` : `Already remembered as [${item.id}].`;
     },
@@ -66,7 +69,13 @@ export function memoryTools(store: MemoryStore, semantic?: (query: string, items
       }
       // E-93: a note written during a private task may carry private data; reading one makes this task private too.
       if (hits.some((m) => m.private)) holdPrivate();
-      return hits.length ? hits.map((m) => `[${m.id}] (${m.kind}) ${m.text}`).join("\n") : "No matching memories.";
+      // Each hit says how sure the note is and how old: an assumption or an unconfirmed old note is not a fact (ADR-0255).
+      const at = typeof ctx.now === "function" ? ctx.now() : Date.now();
+      if (!hits.length) return "No matching memories.";
+      const lines = hits.map((m) => { const d = doubts(m, at, { assumption: true }); return `[${m.id}] (${m.kind}${d ? `, ${d}` : ""}) ${m.text}`; });
+      // ADR-0259: only when the owner switched it on; his own notes only.
+      if (options.crossProject?.()) lines.push(...linkLines(hits, store.current(), at));
+      return lines.join("\n");
     },
   };
 

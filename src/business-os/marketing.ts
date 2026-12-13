@@ -60,6 +60,32 @@ export interface MarketingDeps {
   notify?: (text: string, critical: boolean) => void;
 }
 
+/**
+ * Who of `audience` may receive the template, in the caller's order, up to `capacity` (the one rule set both the send and
+ * the owner's preview use, so a preview cannot promise what a send would refuse). Reads only: nothing is reserved,
+ * recorded or sent here.
+ */
+export function screenAudience(ctx: BusinessContext, policy: PolicyEngine, audience: Customer[], o: { capacity: number; now: number; templateKey: string; skip: (why: string) => void }): { chosen: Customer[] } {
+  const { db, crm } = ctx;
+  const m = ctx.profile().marketing;
+  const chosen: Customer[] = [];
+  const seen = new Set<string>();
+  for (const c of audience) {
+    if (chosen.length >= o.capacity) { o.skip("over today's capacity"); continue; }
+    if (!c.email || seen.has(c.email)) { o.skip(c.email ? "duplicate" : "no email address"); continue; }
+    seen.add(c.email);
+    if (policy.barred(ctx.id, c.email)) { o.skip("excluded by your rules"); continue; }
+    const e = crm.eligibility(c);
+    if (!e.eligible) { o.skip(e.reason); continue; }
+    const exposed = db.sql.prepare("SELECT MAX(at) AS at FROM exposure WHERE email = ? AND template = ?").get(c.email, o.templateKey)?.at;
+    if (exposed && o.now - Number(exposed) < m.cooldownDays * 86_400_000) { o.skip("already received this template recently"); continue; }
+    const last = db.sql.prepare("SELECT MAX(at) AS at FROM exposure WHERE email = ?").get(c.email)?.at;
+    if (last && o.now - Number(last) < m.minGapDays * 86_400_000) { o.skip("emailed too recently"); continue; }
+    chosen.push(c);
+  }
+  return { chosen };
+}
+
 export class Marketing {
   private readonly ctx: BusinessContext;
   private readonly d: MarketingDeps;
@@ -133,21 +159,7 @@ export class Marketing {
 
     // Who may receive it. Order is the caller's priority; the first `capacity` eligible people get it.
     const templateKey = m.approvedFingerprint.slice(0, 16);
-    const chosen: Customer[] = [];
-    const seen = new Set<string>();
-    for (const c of o.audience) {
-      if (chosen.length >= capacity) { skip("over today's capacity"); continue; }
-      if (!c.email || seen.has(c.email)) { skip(c.email ? "duplicate" : "no email address"); continue; }
-      seen.add(c.email);
-      if (this.d.policy.barred(this.ctx.id, c.email)) { skip("excluded by your rules"); continue; }
-      const e = crm.eligibility(c);
-      if (!e.eligible) { skip(e.reason); continue; }
-      const exposed = db.sql.prepare("SELECT MAX(at) AS at FROM exposure WHERE email = ? AND template = ?").get(c.email, templateKey)?.at;
-      if (exposed && o.now - Number(exposed) < m.cooldownDays * 86_400_000) { skip("already received this template recently"); continue; }
-      const last = db.sql.prepare("SELECT MAX(at) AS at FROM exposure WHERE email = ?").get(c.email)?.at;
-      if (last && o.now - Number(last) < m.minGapDays * 86_400_000) { skip("emailed too recently"); continue; }
-      chosen.push(c);
-    }
+    const { chosen } = screenAudience(this.ctx, this.d.policy, o.audience, { capacity, now: o.now, templateKey, skip });
     let recipients = chosen;
     if (recipients.length) {
       const blocked = new Set((await this.d.provider.blocked(recipients.map((c) => c.email!))).map((e) => e.toLowerCase()));

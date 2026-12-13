@@ -83,7 +83,7 @@ test("a conversation sees only its own processes, and stopping the conversation 
     await tools.process_start!.run({ command: command(a.dir), cwd: a.dir, wait_s: 0 }, ctx("A"));
     await tools.process_start!.run({ command: command(b.dir), cwd: b.dir, wait_s: 0 }, ctx("B"));
     await until(() => fs.existsSync(path.join(a.dir, "pids")) && fs.existsSync(path.join(b.dir, "pids")));
-    assert.doesNotMatch(await tools.process_list!.run({}, ctx("A")) as string, /p2/);
+    assert.doesNotMatch(await tools.process_list!.run({}, ctx("A")) as string, /(^|\n)p2 /);
     await assert.rejects(tools.process_stop!.run({ id: "p2" }, ctx("A")) as Promise<unknown>, /No process p2/);
     assert.equal(pm.stopOwner("A"), 1);
     await until(() => a.pids().every((p) => !alive(p)));

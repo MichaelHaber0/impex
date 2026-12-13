@@ -214,9 +214,63 @@ function pageSource(steps: readonly StepRecord[], made: readonly number[]): stri
 
 const THIN = { document: 300, spreadsheet: 1, presentation: 3 } as const;
 
+/**
+ * A site made with the site builder (ADR-0245): what the record shows about its last build and the test that followed.
+ * The test result comes from the tool's own answer ("Result: PASS ..."), never from what the model says about it.
+ */
+function siteBuilderStatus(d: Deliverable, steps: readonly StepRecord[], build: number): DeliverableStatus {
+  const status: DeliverableStatus = { deliverable: d, made: true, checked: [], unchecked: [], problems: [], fixes: [] };
+  const buildIn = inputOf(steps[build]!);
+  const dirOf = (i: Record<string, unknown>) => (typeof i.dir === "string" && i.dir ? i.dir.replace(/^\/+|\/+$/g, "") : "site");
+  // The workspace the build went into: the one it was given, else the one its own answer names (site_build creates one when none is given).
+  const wsOf = typeof buildIn.workspace === "string" ? buildIn.workspace : /workspace (w-[a-z0-9]{12})/.exec(steps[build]!.output)?.[1];
+  const dir = dirOf(buildIn);
+  // A check counts only for the folder and workspace that were built.
+  const checks = steps.map((s, idx) => ({ s, idx })).filter((x) => x.idx > build && x.s.tool === "site_check" && dirOf(inputOf(x.s)) === dir && inputOf(x.s).workspace === wsOf);
+  const last = checks.at(-1);
+  if (!last) {
+    status.problems.push(`${d.label} was built but never tested (site_check opens it in a real browser at four widths and runs its behaviour)`);
+    return status;
+  }
+  const head = /^Result:\s*(PASS|FAIL)/m.exec(last.s.output)?.[1];
+  if (/^Stopped:/m.test(last.s.output)) { status.problems.push(`${d.label}'s last test was stopped before it finished, so nothing counts as tested: run site_check again`); return status; }
+  const lostNow = /WARNING: this build LOST what the last build had: ([^\n]*)/.exec(steps[build]!.output)?.[1];
+  if (lostNow) status.problems.push(`the last build lost what the build before it had (${lostNow.slice(0, 160)}): put it back before calling ${d.label} finished, and do not say it is there`);
+  if (!last.s.ok || head === "FAIL") {
+    status.problems.push(`${d.label} still fails its own test (blocker or major findings): fix the cause, build and run site_check again`);
+    return status;
+  }
+  const input = inputOf(last.s);
+  const partial = (Array.isArray(input.pages) && input.pages.length > 0) || (Array.isArray(input.viewports) && input.viewports.length > 0 && input.viewports.length < 4) || /PARTIAL/.test(last.s.output);
+  // Later writes count only when they can touch the built folder (another workspace or another folder does not make this test stale).
+  const touchesSite = (s: StepRecord): boolean => {
+    const i = inputOf(s);
+    if (typeof i.workspace === "string" && wsOf && i.workspace !== wsOf) return false;
+    if (s.tool === "site_build") return dirOf(i) === dir;
+    const p = [i.path, i.dest, i.to].find((v): v is string => typeof v === "string");
+    if (p === undefined) return true;
+    const n = norm(p).replace(/^\.\//, "").replace(/^\/+/, "");
+    const d = norm(dir);
+    return n === d || n.startsWith(`${d}/`) || n === "" || n === ".";
+  };
+  const editedAfter = steps.slice(last.idx + 1).some((s) => s.ok && /^(?:workspace_write|workspace_edit|workspace_unzip|site_build|site_image)$/.test(s.tool) && touchesSite(s));
+  if (input.staticOnly === true || /NOT tested in a browser/.test(last.s.output)) status.unchecked.push("only the site's files were read: no browser ran, so layout, contrast, keyboard use and behaviour are unverified");
+  else if (partial) status.unchecked.push("the last site_check covered only some pages or widths, so the rest was not tested");
+  else if (editedAfter) status.unchecked.push("files were changed after the last site_check, so what was tested is not what was made");
+  else if (head === "PASS") status.checked.push(`${d.label} was opened in a real browser at four widths (dark mode and keyboard too) and the test passed`);
+  if (d.kind === "app" && !(Array.isArray(input.flows) && (input.flows as unknown[]).length)) status.unchecked.push("its behaviour was not tested by clicking through it (no flows)");
+  if (/Stock pictures:/.test(last.s.output)) status.unchecked.push("it carries stock pictures from Wikimedia Commons, not photographs of the business");
+  if (/"sample"\s*:\s*true/.test(JSON.stringify(buildIn.spec ?? ""))) status.unchecked.push("sample content is still on it (it needs the real facts before it is published)");
+  return status;
+}
+
 /** What the task's record shows about each requested deliverable. `canMake`: whether this setup has a tool that makes files. */
 export function deliverableStatus(objective: string, steps: readonly StepRecord[], canMake: boolean = true): DeliverableStatus[] {
   return requestedDeliverables(objective).filter((d) => d.requiresFile).map((d): DeliverableStatus => {
+    // An "app" that is a script, bot or command-line tool is not a site: the builder's record applies only to a web app.
+    const webApp = d.kind === "website" || (d.kind === "app" && (steps.some((s) => s.tool === "site_build" && (inputOf(s).spec as { kind?: unknown } | undefined)?.kind === "app") || /\b(?:web ?apps?|websites?|web ?pages?|browser|pwa)\b/i.test(objective)));
+    const build = webApp ? steps.findLastIndex((s) => s.ok && s.tool === "site_build") : -1;
+    if (build >= 0) return siteBuilderStatus(d, steps, build);
     const made = madeBy(d, steps);
     const status: DeliverableStatus = { deliverable: d, made: made.length > 0, checked: [], unchecked: [], problems: [], fixes: [] };
     if (!made.length) {

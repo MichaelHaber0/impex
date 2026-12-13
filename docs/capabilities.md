@@ -120,6 +120,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   (`project-instructions.ts`, never untainted from a downloaded repo).
 
 ## Tools
+- Capability registry, adapters, teams, strategy, PC scopes (ADR-0250..0253, mocked): `capabilities about "<need>"` ranks what exists and says use / connect / build an adapter / ask Michael; an adapter is a reviewed `node:`-only script tested in a Node permission sandbox and registered restricted (asks every run, revocable; only where self-written tools are allowed); `team` runs up to 8 owned parts in waves with a shared findings board and says "unproven" until 5 + 5 measured tasks; `data/strategy.jsonl` (counts only) nudges free-model order and gives estimates; the PC worker has six scopes (files, apps, input, screen, shell, browser) the owner turns off or on for a time by plain words.
 - Tool failures and prompt size (ADR-0215, mocked): anything a tool throws becomes its own words (never `[object Object]`, never a crash) cut at the answer cap; the always-sent tool specs are 13.8K characters (lists load with `schedule`, `delegate`/`team` with `delegation`), held by `test/unit/prompt-size.test.ts`; the server's first-call size is unmeasured (E-419).
 - Tool contract (ADR-0210, mocked): a tool's output is checked (a malformed result is an unconfirmed outcome, never a success), `ToolRegistry.manifest()` lists every tool's permission, cost, timeout, retry and idempotency, and a service failure names registered alternative tools without running them. `auditManifest()` runs over the real app in `test/unit/tool-contract.test.ts`.
 - Built-in: datetime, calculate, get_weather, web_search, fetch_url, memory, scheduler, MCP; `screen_read`/`screen_act` and
@@ -167,6 +168,15 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - Long-term memory, saved sessions and deterministic lessons; skills (`save_skill`/`use_skill`, ADR-0017); 31 seed skills and 8 business playbooks, seeded only when `IMPEX_SELF_IMPROVE=on` (default off, E-413).
 - Memory lifecycle (ADR-0212, mocked): notes can expire (`remember` `expires_in_days`), export through `memory_export` and `GET /v1/memory/export`. Skills are refused with a credential or a claimed permission, carry a version and origin (ADR-0213).
 - Lessons learned and post-mortems (`src/memory/insights.ts`, `src/brain/postmortem.ts`, ADR-0020 to 0026).
+- Memory, research and mistakes (ADR-0255 to 0259, mocked, not deployed): notes have one of ten topics, say when they were last
+  confirmed and, when old or unconfirmed, that they may be outdated or are an assumption (`src/shared/memory-topics.ts`);
+  public accounts' notes can expire and are tested apart per account; a mistake fixed inside the same task becomes a four-part
+  lesson (what failed, why, how corrected, what changes) read from step records only (`src/memory/corrections.ts`); with
+  `IMPEX_CROSS_PROJECT_LINKS=on` (default off) `recall` also shows the owner's own notes that share a name or website
+  (`src/memory/links.ts`). Personalization is the seven dimensions above; risk tolerance is never learned.
+- Research engine (ADR-0256, `src/research/`, tools `research_read`, `research_claim`, `research_report` in group `research`):
+  source tiers, page dates, a per-task evidence ledger that checks quotes against the page text, labels
+  (verified, strongly supported, estimate, assumption, unverified), contradictions, a 12-hour page cache. No live web run yet.
 - State files (S-09, `src/shared/json-store.ts`): notes, contacts, lessons, lists, skills, proposals, conversation names, the
   schedule, the inbox, mutes, standing rules and go-aheads are written whole and flushed, keep the replaced file as `.bak`, and
   a damaged file is set aside and restored from it; a file that cannot be read this time is never moved or saved over.
@@ -193,6 +203,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - Photon Beta owner iMessage (ADR-0146, `src/photon/`): vault-backed pairing, signed and deduplicated intake, replies through the owner agent, and media through the Beta SDK. Live device verification remains open.
 - iMessage operating environment (ADR-0145, PR #95): capability registry and transport allow-list (`capabilities.ts`; no SMS/MMS, groups, dedicated lines, billing calls), outbound delivery ledger with stable keys and Photon's own states (`outbox.ts`, `delivery.ts`), inbox claim/ack, multi-message aggregation and plain stop words (`aggregate.ts`), plain-text rendering (`render.ts`), byte-typed attachment checks (`attachments.ts`); owner chat wired with read receipts both ways, native replies when out of order, voice-note replies; public-line conversation layer `src/public/imessage-os.ts` for the pilot to call. inline replies from the person (the model is told which IMPEX message), plain-word status / pause / continue / change-the-plan while a task runs (`src/chat/hub.ts`). IMPEX contact card (`src/public/contact-card.ts`, option `contactCard`, `introduce`; transparent 256 px mascot photo, optional poster attachment, art rebuilt by `scripts/make-contact-art.sh`): the public line sends a fixed welcome sequence once into each new chat (welcome text with "Founded by Michael Haber", portrait poster, `IMPEX.vcf` built from the person's assigned line, how-to-set-the-poster steps; resumable, nothing repeats; mocked; iOS display not yet seen on a phone). Chat background (`src/photon/background.ts`, capability `space.background`): the owner texts `/background silver` (or any Apple preset, `clear` removes it) and IMPEX sets the conversation background through Photon's `PATCH /spaces/{id}` (mocked; not yet proven on the shared line). Mocked tests only; no live phone test yet. Everything the window does is reachable from the phone (`src/manage.ts`, group `dashboard`, `/approvals`, parity guard `src/photon/parity.ts`).
 - Owner PC control from the phone (ADR-0181, `src/pc-control.ts`, `src/bridge.ts`): he just says it ("go on X on my PC"), no setup, no settings commands; the server's `pc_do` hands the job to the PC through the bridge. His plain words switch it: `disconnect` / `stop computer control` (off, stops running jobs), `turn on computer control`, `is my pc connected`, `what did you do on my pc` (matched on the whole message in the hub before any model). The only slash command added is `/reset` (restarts IMPEX). Recorded consent, an audit log without job text, the PC's own questions about destructive steps put to his phone, files and screenshots sent back, output treated as untrusted. Mocked tests only; not live-verified.
+- Proactive missions and smart notifications (ADR-0240..0244, E-700..E-729, mocked and real-SIGKILL tests, not deployed, not live-verified): the notification courier keeps every message (`data/notify-history.json`), drops repeats, honours per-kind preferences (`notification_preferences`), rate-limits pushes (`IMPEX_NOTIFY_RATE`), retries one a phone did not take (1, 5, 15, 60, 240 min, one timer), sends daily and weekly summaries (`IMPEX_DAILY_SUMMARY`, `IMPEX_WEEKLY_SUMMARY`) and ties "Continue." to the mission of the latest notice; a mission has twelve derived states, can be paused, and a cancel or pause stops a running session at once; unrelated missions can run together (`IMPEX_GOAL_CONCURRENCY`); a repeating task that fails for a passing reason is retried quietly and he hears once, with the exact error, when it gives up and once when it is back (`data/recovery.json`); the proactive engine (`IMPEX_PROACTIVE`) scores deadlines, stalled missions and source events against what he already has, tells him the worthwhile ones through the courier, never starts work, and answers "what else can you improve?" (`improvements`); standing authorizations (`authorize`, `revoke_authorization`, `authorizations_list`, `data/authorizations.json`) let a named mission run covered actions without asking, never spending, deleting or bulk sends, and never after the task read outside text. `/ops` shows all of it.
 - iMessage as the only home (ADR-0222..0224, E-620..E-625, mocked, not deployed, not live-verified): the progress text and "status" name the step and "n of m steps done" from the live plan (`src/chat/progress.ts`; tool names and plan titles only); a finished goal or scheduled job sends the files it made to the phone through the same gate as chat files (`NotifyOptions.files`); a goal that keeps working texts a short progress line every `IMPEX_GOAL_PING_HOURS` (6); quiet hours (`IMPEX_QUIET_HOURS` or "quiet hours 10pm to 7am", `src/notify/quiet.ts`) hold background texts and send one summary in the morning, never reminders, alerts, approvals or replies; "emergency stop", "all clear" and "what's running" work as `/halt`, `/unhalt`, `/ops`; `/ops` shows the iMessage line's reply states and held texts. A newly paired owner phone gets one welcome text (ADR-0225). A kind of inbound message the line does not list (a contact card, a link, an album) gets one honest note instead of silence (E-625; the owner line only).
 - Conversation recorder and review (ADR-0185, `src/sessionlog/`, `npm run session:review`): every chat of the owner (Telegram, WhatsApp, iMessage) is recorded as events (credentials redacted, other people's emails and numbers masked, local, chat ids hashed), reviewed by rules when it ends (30 quiet minutes or `/new`: unanswered requests, failed or unknown-outcome tools, false "checks passed", undelivered replies, corrections, permission questions, "I can't"), findings merged by fingerprint into `findings.json` that the executive controller turns into `SR:` tasks (it finds the folder by `~/.impex/session-reports-dir`, or config `sessionReports`); the server posts its findings to the PC over the bridge (`POST /v1/session-findings`, outbox and retry). The public iMessage line records metadata only and only when its pilot passes `publicLineHook`. Mocked tests only; no live chat reviewed yet (E-380..E-383).
 - CLI, local HTTP API, Telegram bot, WhatsApp (ADR-0013), email (ADR-0010); `npm run agent` runs them all in one process
@@ -256,6 +267,11 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   tested on mocks only; it is the only business system since the two older Saunders outreach engines were retired
   (ADR-0108, S-04). Any business is added from the `/business` page by name (the id is made from it, E-390), or by the
   `business_setup` tool; it starts off, advisory, dry run, $0; page checked in a real browser, nothing live.
+- Review package (ADR-0257, `src/business-os/review-package.ts`, tools `business_review`, `business_configure`, presets): a researched
+  lead batch becomes a checked dataset (ready, needs review, out, each with its reasons), a safe CSV, one-to-one outreach drafts
+  for the ready rows only, and a campaign preview that uses the same rules as the real send; the owner approves the review, which
+  sends nothing. Mocked; Saunders is the integration case, a second business runs the same path. Not built: competitor
+  monitoring, pricing analysis, inventory, order management, supplier research, financial reconciliation.
 - Business playbooks (ADR-0101, `docs/decisions/0101-business-playbooks.md`, `src/playbooks/`): 8 built-in skills for the
   recurring jobs of a small business (customer inbox, chasing invoices, weekly report, leads, content calendar, spreadsheets,
   business documents, expenses) and a drafts-first hold: while a playbook is in force its sends, posts and payments are held
@@ -275,8 +291,30 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   private headless Chrome per workspace behind an SSRF-blocking egress proxy with a human-only guard (`web` group: `web_go`,
   `web_read`, `web_act`; all three taint the task, and a new tab whose address carries a query asks after a page was read,
   E-173). The UI check waits for the app's `appReady` mark before it clicks (E-170).
+- Website and app builder (ADR-0245..0248, `src/sitebuilder/`, group `site`, loaded by words like "build me a website"): `site_plan`
+  (what a complete site of the kind needs), `site_build` (a spec of words and facts to a static site with a design system whose
+  text pairs meet WCAG AA in light and dark, a strict CSP in `_headers`, responsive layout; the model's own `custom.css` and
+  `main.js` are never overwritten; unknown facts are marked `sample: true` and shown as such), `site_preview` (127.0.0.1 only,
+  and the workspace browser's `web_go` can open it, E-490), `site_check` (file checks plus real headless Chrome at 360, 768,
+  1280 and 1920, dark mode, a keyboard walk, emulated Slow 4G, console and network errors, and click-through `flows`; PASS means
+  no blocker or major finding; with no browser it reads files only and says so; the browser refuses downloads and can reach only the preview), `site_package`
+  (refuses an untested, partial, files-only or changed site; ZIP with the test report, `stage: true` for `site_publish`). Nothing publishes by itself.
+  The deliverable gate reads its record. Tested with a real Chrome and scripted models; no live model, no deployment (E-733, E-737).
 
 ## Public service for other people (off)
+  Added after the first live run (ADR-0271, ADR-0272, E-736, E-739, E-741, E-860, E-881..E-885): an automatic crawl (dead links, dead buttons, errors
+  thrown by a click), Chrome's accessibility tree (not a screen reader), a fresh browser context per flow, `site_image` (free, licensed
+  Wikimedia Commons pictures with credits; stub-tested only), a build that loses a page or form the last one had is warned about and
+  failed by `site_check` until it is back, a model's own form must be exercised by a flow, `custom.css` colour names the design system
+  does not define are a major finding, and the spec may be sent as a JSON string.
+- Business analyses (ADR-0270, `src/bizops/`, group `bizops`, loaded by words like "reconcile the bank statement" or "reorder"):
+  `bizops_competitors` (price and headline changes between two visits), `bizops_pricing`, `bizops_inventory`, `bizops_orders`,
+  `bizops_suppliers`, `bizops_reconcile`: deterministic, integer cents, read a CSV or JSON in a workspace and write a report there; they
+  send, pay and change nothing; synthetic fixtures only so far (E-856).
+- Product maintenance (ADR-0273, `src/maintenance/`, group `maintenance`, `IMPEX_MAINTENANCE` on by default, `IMPEX_MAINTENANCE_MIN`):
+  `maintenance_watch` / `maintenance_status`; a failure seen twice is investigated, one repair goal is created under the owner's standing
+  permission for that product (only inside its folder), IMPEX re-checks and runs the regression itself, and sends one message; deploying
+  is the owner's. Mocked repair agent; no live run (E-874).
 - The public welcome page (`src/public/web/`) features the IMPEX mascot and links to the existing signup form.
 - Downloadable Windows app controlled from iMessage (ADR-0180, in progress, not deployed): `src/devicelink/relay.ts` links
   an account on the public iMessage line to the IMPEX app on that person's PC. The PC only connects out (long poll, ack,
@@ -345,6 +383,10 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   plus native cases and the live jobs; unmeasured cases score 0; hard gates print on every run. Baseline 2026-12-13 on a1ed6ad: 85.3/100
   with unmeasured as 0, 95.5 on what was measured; after the defect fixes merged (main 0cbd3cd) 89.1/100 and 100 on what was measured, no mocked case failing, the 33 live cases still
   unmeasured on this commit (`docs/benchmark/RESULTS.md`); the verdict per capability is `docs/benchmark/INVENTORY.md`.
+- Acceptance tests and capability inventory (ADR-0260..0262, `docs/acceptance/`, `npm run acceptance`): the owner's 15 end-to-end tests as a
+  checked view of the benchmark (4 passing mocked, 6 partial, 5 pending, none live-verified; cases in `evals/benchmark/cases/acceptance.ts`),
+  and `docs/capabilities.json`, the machine-readable state of 67 capabilities in five classes, checked by `test/unit/acceptance.test.ts`.
+  Cancelling a goal now ends its running work session (E-820, ADR-0262).
 - Executive controller (ADR-0106, `src/executive/`, `npm run executive`, `docs/exec/`): GPT through the Codex CLI's ChatGPT
   sign-in directs, Claude Code implements on `claude/exec-*` in its own checkout, the controller runs the checks itself and a
   fresh read-only Codex session audits; validated JSON messages, a durable queue, checkpoints,

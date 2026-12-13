@@ -52,14 +52,31 @@ export function capabilityReport(f: CapabilityFacts, focus?: string): string {
   return lines.join("\n");
 }
 
-export function capabilitiesTool(facts: () => CapabilityFacts): Tool<{ about?: string | undefined }> {
+/** Parts of the answer that need more than the setup facts: the tools that fit a need, and what past tasks showed (ADR-0250, ADR-0252). */
+export interface CapabilityExtras {
+  /** The closest tools for a need and the route when none fits: use one, connect a service, or build an adapter. */
+  find?: (need: string) => string;
+  /** What the strategy ledger measured, when the question is about models, teams, cost or how long a task takes. */
+  strategy?: (about: string) => string | undefined;
+}
+
+const STRATEGY_WORDS = /\b(strateg\w*|which model|best model|models?|team|specialists?|how long|estimate|how much (?:will|does|would)|cost|reliab\w*|works? best)\b/i;
+
+export function capabilitiesTool(facts: () => CapabilityFacts, extras: CapabilityExtras = {}): Tool<{ about?: string | undefined }> {
   return {
     name: "capabilities",
-    description: "What you can do right now, what is set up, and what you would need from Michael for the rest, from your real setup (never a key's value). Use it for \"what can you do?\", \"why can't you ...?\" and \"what do you need from me?\"; `about` narrows it to one thing.",
+    description: "What you can do right now, what is set up, and what you would need from Michael for the rest, from your real setup (never a key's value). Use it for \"what can you do?\", \"why can't you ...?\" and \"what do you need from me?\"; `about` narrows it to one thing, lists the closest tools for a job, and says what to do when none fits.",
     risk: "read_only",
     input: z.object({ about: z.string().max(200).optional().describe("One thing to ask about, e.g. \"payments\", \"email\", \"video\".") }).strict(),
     async run(i) {
-      return capabilityReport(facts(), i.about);
+      const base = capabilityReport(facts(), i.about);
+      if (!i.about) return base;
+      const parts = [base];
+      const found = extras.find?.(i.about);
+      if (found) parts.push(found);
+      const measured = STRATEGY_WORDS.test(i.about) ? extras.strategy?.(i.about) : undefined;
+      if (measured) parts.push(measured);
+      return parts.join("\n\n");
     },
   };
 }

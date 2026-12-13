@@ -160,7 +160,8 @@ test("the public iMessage line records metadata only: no message, no reply, no n
   hook("acct_alice", { t: "error", detail: "TypeError", ms: 10 });
   await log.end({ channel: "imessage-public", chat: "acct_alice" }, "new");
   const all = fs.readdirSync(path.join(dir, "closed")).map((f) => fs.readFileSync(path.join(dir, "closed", f), "utf8")).join("");
-  assert.doesNotMatch(all, /wife|555|reply text|research|private|acct_alice/);
+  // The wall-clock timestamps are not content: "17:30:43.555Z" matched /555/ one run in a thousand and failed CI (PR 153).
+  assert.doesNotMatch(all.replace(/"at":"[^"]*"/g, ""), /wife|555|reply text|research|private|acct_alice/);
   assert.match(all, /"level":"metadata"/);
   assert.match(all, /"len":22/);
 });

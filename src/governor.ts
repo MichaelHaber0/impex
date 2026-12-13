@@ -102,7 +102,7 @@ export function callIsUsersOwn(tool: Pick<Tool<any>, "interaction">, input: unkn
 export function checkTool(
   tool: Checkable,
   grants: ReadonlySet<string> = new Set(),
-  ctx: { input?: unknown; tainted?: boolean; knownUrls?: ReadonlySet<string>; autonomy?: Autonomy; userText?: string } = {},
+  ctx: { input?: unknown; tainted?: boolean; knownUrls?: ReadonlySet<string>; autonomy?: Autonomy; userText?: string; standing?: boolean } = {},
 ): Verdict {
   let risk: Risk = tool.risk;
   try {
@@ -127,6 +127,8 @@ export function checkTool(
     let consented = false;
     try { consented = tool.preAuthorized?.() === true; } catch { consented = false; }
     if (consented) return { decision: "allow" };
+    // A standing authorization (ADR-0244) covers this call: the caller already matched mission, scope, limits and end time.
+    if (ctx.standing === true && risk !== "read_only") return { decision: "allow" };
   }
   // Full access: never a question. What his own words ask for runs; after outside text a few things are refused.
   if (full && ctx.tainted) {

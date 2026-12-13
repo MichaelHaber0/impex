@@ -1,0 +1,7 @@
+supplier,item,unit_price,currency,moq,lead_time_days,shipping,duties_pct,payment_terms,reliability,source_url
+Supplier One,Ceramic mug,2.50,USD,100,30,50.00,5,net 30,good,https://supplier-one.example/quote/1
+Supplier Two,Ceramic mug,2.20,USD,200,45,120.00,5,50% deposit,,https://supplier-two.example/q
+Supplier Three,Ceramic mug,2.40,USD,100,20,,5,,,
+Supplier Four,Ceramic mug,1.90,EUR,100,25,40.00,0,net 15,ok,https://supplier-four.example/q
+Supplier One,Tote bag,0.125,USD,500,30,25.00,0,net 30,good,
+Bad Co,Tote bag,free,USD,100,10,5.00,0,net 30,,

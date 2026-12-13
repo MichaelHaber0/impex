@@ -32,6 +32,9 @@ export interface TaskOrigin {
   unattended?: string;
   /** The request of an unattended run (a scheduled task's or goal's objective, written when he asked for it). */
   objective?: string;
+  /** The mission (goal id) or scheduled task (job id) this run works for: what a standing authorization is matched to (ADR-0244). */
+  mission?: string;
+  job?: string;
 }
 
 const store = new AsyncLocalStorage<TaskOrigin>();

@@ -1,0 +1,312 @@
+// E-736: site_image, free pictures from Wikimedia Commons at $0. Every test uses a stub fetch: no test reaches the
+// network. The Commons answer is a hand-written fixture in the API's shape (test/fixtures/site-commons/), not a recording.
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import zlib from "node:zlib";
+import { checkSite } from "../../src/sitebuilder/check.ts";
+import { checkStatic, scanSite } from "../../src/sitebuilder/check-static.ts";
+import { Findings } from "../../src/sitebuilder/findings.ts";
+import { classifyLicence, fetchAllowed, parseCredits, sealEvidence, sealProblems, sniffImage, type Credit } from "../../src/sitebuilder/images.ts";
+import { renderSite } from "../../src/sitebuilder/render.ts";
+import { DEFAULT_VIEWPORTS, SiteBrowser } from "../../src/sitebuilder/runner.ts";
+import { specSchema } from "../../src/sitebuilder/spec.ts";
+import { SITE_GROUP, siteTools } from "../../src/sitebuilder/tools.ts";
+import { checkTool } from "../../src/governor.ts";
+import type { Tool, ToolContext, ToolOutput } from "../../src/tools/registry.ts";
+import { WorkspaceStore } from "../../src/workspace/store.ts";
+import { bistro } from "../fixtures/site-specs.ts";
+
+const roots: string[] = [];
+const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), "site-img-")); roots.push(d); return d; };
+after(() => { for (const r of roots) fs.rmSync(r, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); });
+const SEARCH = fs.readFileSync(path.join(import.meta.dirname, "..", "fixtures", "site-commons", "search-answer.json"), "utf8");
+const NOW = new Date("2026-12-13T12:00:00Z");
+
+/** A real, valid PNG of one colour (the browser can show it). */
+function png(w: number, h: number, rgb = [200, 140, 60]): Buffer {
+  const chunk = (type: string, data: Buffer) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type, "latin1"), data]); const crc = Buffer.alloc(4); crc.writeUInt32BE(zlib.crc32(td) >>> 0); return Buffer.concat([len, td, crc]); };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2;
+  const row = Buffer.concat([Buffer.from([0]), Buffer.from(Array.from({ length: w }, () => rgb).flat())]);
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr), chunk("IDAT", zlib.deflateSync(Buffer.concat(Array.from({ length: h }, () => row)))), chunk("IEND", Buffer.alloc(0))]);
+}
+
+interface Call { url: string; init: RequestInit | undefined }
+/** A stub fetch: answers by URL from a table; records every call. */
+function stub(table: Record<string, (url: string) => Response>): { fetch: typeof globalThis.fetch; calls: Call[] } {
+  const calls: Call[] = [];
+  const f = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input instanceof Request ? input.url : input);
+    calls.push({ url, init });
+    for (const [k, fn] of Object.entries(table)) if (url.startsWith(k)) return fn(url);
+    return new Response("not in the stub", { status: 404 });
+  }) as typeof globalThis.fetch;
+  return { fetch: f, calls };
+}
+const API = "https://commons.wikimedia.org/w/api.php";
+const RYE = "https://upload.wikimedia.org/wikipedia/commons/thumb/b/b2/Rye_sourdough_loaf.jpg/1200px-Rye_sourdough_loaf.jpg";
+const PD = "https://upload.wikimedia.org/wikipedia/commons/thumb/e/e5/Baguettes_pd.jpg/1200px-Baguettes_pd.jpg";
+const json = (s: string) => () => new Response(s, { status: 200, headers: { "content-type": "application/json; charset=utf-8" } });
+const image = (b: Buffer, type = "image/png") => () => new Response(new Uint8Array(b), { status: 200, headers: { "content-type": type, "content-length": String(b.length) } });
+
+function kit() {
+  const store = new WorkspaceStore({ root: tmp() });
+  const tools = siteTools({ store, tenant: "owner", now: () => NOW });
+  const byName = new Map(tools.map((t) => [t.name, t]));
+  const call = async (name: string, input: Record<string, unknown>, fetchFn?: typeof globalThis.fetch): Promise<ToolOutput> => {
+    const tool = byName.get(name)! as Tool<unknown>;
+    const ctx: ToolContext = { signal: new AbortController().signal, now: Date.now, fetch: fetchFn ?? ((() => { throw new Error("no network in unit tests"); }) as never) };
+    const out = await tool.run(tool.input.parse(input), ctx);
+    return typeof out === "string" ? { text: out } : out;
+  };
+  return { store, tools, call };
+}
+async function siteWs(k: ReturnType<typeof kit>) {
+  const built = await k.call("site_build", { spec: bistro() });
+  const wid = /w-[a-z0-9]{12}/.exec(built.text)![0];
+  return { wid, ws: k.store.forTenant("owner").get(wid)! };
+}
+
+// ---------------------------------------------------------------- licences and bytes
+
+test("E-736: only licences that allow reuse on a business site are taken; NC, ND, unknown, missing and non-free are refused", () => {
+  const ok = (m: Parameters<typeof classifyLicence>[0]) => { const r = classifyLicence(m); return "licence" in r ? r.licence : `refused: ${r.refused}`; };
+  assert.equal(ok({ License: "cc0", LicenseShortName: "CC0" }), "CC0");
+  assert.equal(ok({ License: "pd", LicenseShortName: "Public domain" }), "Public domain");
+  assert.equal(ok({ License: "cc-by-4.0", LicenseShortName: "CC BY 4.0" }), "CC BY");
+  assert.equal(ok({ License: "cc-by-sa-3.0-de", LicenseShortName: "CC BY-SA 3.0 de" }), "CC BY-SA");
+  for (const bad of [{ License: "cc-by-nc-4.0", LicenseShortName: "CC BY-NC 4.0" }, { License: "cc-by-nd-2.0" }, { License: "cc-by-nc-sa-2.0" }, { LicenseShortName: "GFDL" }, {}, { License: "cc-by-4.0", NonFree: "true" }, { LicenseShortName: "CC BY-NC-ND 3.0" }]) {
+    assert.match(ok(bad), /^refused/, JSON.stringify(bad));
+  }
+});
+
+test("E-736: a picture is recognised by its bytes, not by its name or the server's word", () => {
+  assert.deepEqual(sniffImage(png(640, 400)), { ext: "png", mime: "image/png", width: 640, height: 400 });
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x01, 0xe0, 0x02, 0x80, 0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01, 0xff, 0xd9]);
+  assert.deepEqual(sniffImage(jpeg), { ext: "jpg", mime: "image/jpeg", width: 640, height: 480 });
+  const webp = Buffer.alloc(30); webp.write("RIFF", 0, "latin1"); webp.write("WEBP", 8, "latin1"); webp.write("VP8X", 12, "latin1"); webp.writeUIntLE(799, 24, 3); webp.writeUIntLE(599, 27, 3);
+  assert.deepEqual(sniffImage(webp), { ext: "webp", mime: "image/webp", width: 800, height: 600 });
+  assert.equal(sniffImage(Buffer.from("<!doctype html><html><script>alert(1)</script>")), undefined);
+  assert.equal(sniffImage(Buffer.from("GIF89a....")), undefined, "GIF is not taken");
+});
+
+// ---------------------------------------------------------------- the host fence
+
+test("E-736: site_image talks only to the Commons API and upload.wikimedia.org over https, re-checks redirects, sends no credentials and caps the size", async () => {
+  const pic = png(640, 400);
+  for (const url of ["http://upload.wikimedia.org/x.png", "https://evil.example/x.png", "https://upload.wikimedia.org.evil.example/x.png", "https://user:pw@upload.wikimedia.org/x.png", "https://upload.wikimedia.org:8443/x.png", "file:///etc/passwd"]) {
+    const s = stub({ "": image(pic) });
+    await assert.rejects(fetchAllowed(s.fetch, url, { maxBytes: 1e6, accept: "image/png" }), /Refused to contact|Not an address/, url);
+    assert.equal(s.calls.length, 0, `${url} was never fetched`);
+  }
+  // A redirect to another host is refused before it is followed; one within the allowed hosts is followed.
+  const away = stub({ "https://upload.wikimedia.org/a.png": () => new Response(null, { status: 302, headers: { location: "https://evil.example/b.png" } }), "https://evil.example": image(pic) });
+  await assert.rejects(fetchAllowed(away.fetch, "https://upload.wikimedia.org/a.png", { maxBytes: 1e6, accept: "image/png" }), /Refused to contact https:\/\/evil\.example/);
+  assert.deepEqual(away.calls.map((c) => c.url), ["https://upload.wikimedia.org/a.png"]);
+  const within = stub({ "https://upload.wikimedia.org/a.png": () => new Response(null, { status: 301, headers: { location: "/b.png" } }), "https://upload.wikimedia.org/b.png": image(pic) });
+  const got = await fetchAllowed(within.fetch, "https://upload.wikimedia.org/a.png", { maxBytes: 1e6, accept: "image/png" });
+  assert.equal(got.body.length, pic.length);
+  for (const c of within.calls) { assert.equal(c.init?.redirect, "manual"); assert.equal(c.init?.credentials, "omit"); assert.equal(new Headers(c.init?.headers).get("authorization"), null); assert.equal(new Headers(c.init?.headers).get("cookie"), null); }
+  // Size: a declared length over the cap, and a body that grows past it without one.
+  const big = stub({ "": () => new Response(new Uint8Array(10), { status: 200, headers: { "content-type": "image/png", "content-length": "5000000" } }) });
+  await assert.rejects(fetchAllowed(big.fetch, RYE, { maxBytes: 2_000_000, accept: "image/png" }), /over the 2000000-byte limit/);
+  const sneaky = stub({ "": () => new Response(new ReadableStream({ start(c) { for (let i = 0; i < 30; i++) c.enqueue(new Uint8Array(100_000)); c.close(); } }), { status: 200, headers: { "content-type": "image/png" } }) });
+  await assert.rejects(fetchAllowed(sneaky.fetch, RYE, { maxBytes: 2_000_000, accept: "image/png" }), /more than 2000000 bytes/);
+});
+
+// ---------------------------------------------------------------- the tool end to end (stub fetch)
+
+test("E-736: site_image skips NC, SVG and unlicensed results, saves the first free photograph under assets/img, and records it as credited stock", async () => {
+  const k = kit();
+  const { wid, ws } = await siteWs(k);
+  const s = stub({ [API]: json(SEARCH), [RYE]: image(png(1200, 750)) });
+  const out = await k.call("site_image", { workspace: wid, query: "sourdough bread", alt: "A rye sourdough loaf on a wooden board" }, s.fetch);
+  assert.match(out.text, /Saved site\/assets\/img\/sourdough-bread\.png \(1200x750/);
+  assert.match(out.text, /"src": "assets\/img\/sourdough-bread\.png", "alt": "A rye sourdough loaf on a wooden board", "width": 1200, "height": 750/);
+  assert.match(out.text, /CC BY-SA 4\.0/);
+  assert.match(out.text, /STOCK picture/);
+  assert.match(out.text, /Skipped first: .*NC.*does not allow|Skipped first: .*not allow/);
+  assert.ok(ws.exists("site/assets/img/sourdough-bread.png"));
+  const credits = parseCredits(ws.read("site/assets/img/credits.json").toString());
+  assert.equal(credits.length, 1);
+  const c = credits[0]!;
+  assert.equal(c.file, "assets/img/sourdough-bread.png");
+  assert.equal(c.licence, "CC BY-SA");
+  assert.equal(c.author, "Ana Bäcker", "HTML stripped, entities decoded");
+  assert.equal(c.source, "https://commons.wikimedia.org/wiki/File:Rye_sourdough_loaf.jpg");
+  assert.equal(c.stock, true);
+  assert.equal(c.attributionRequired, true);
+  assert.match(c.attribution, /by Ana Bäcker, CC BY-SA 4\.0 \(https:\/\/creativecommons\.org\/licenses\/by-sa\/4\.0\), via Wikimedia Commons/);
+  assert.match(JSON.parse(ws.read("site/assets/img/credits.json").toString()).note, /NOT photographs of this business/);
+  // Only the allowed hosts were asked, over https, and the search asked for licence metadata.
+  for (const call of s.calls) assert.match(call.url, /^https:\/\/(?:commons|upload)\.wikimedia\.org\//);
+  assert.match(decodeURIComponent(s.calls[0]!.url), /extmetadata/);
+  assert.ok(ws.isUntrusted("site/assets/img/sourdough-bread.png") && ws.isUntrusted("site/assets/img/credits.json"), "files from the web are marked untrusted");
+});
+
+test("E-736: a download that is not the picture it claims to be, or too heavy for a page, is skipped; with nothing usable the tool says why", async () => {
+  const k = kit();
+  const { wid, ws } = await siteWs(k);
+  // The CC BY-SA result answers HTML with an image type: skipped; the public-domain one is too heavy: skipped.
+  const s = stub({ [API]: json(SEARCH), [RYE]: image(Buffer.from("<!doctype html><p>not a picture</p>"), "image/jpeg"), [PD]: image(Buffer.concat([png(1200, 800), Buffer.alloc(500_000)])) });
+  await assert.rejects(k.call("site_image", { workspace: wid, query: "sourdough bread", alt: "A rye sourdough loaf on a wooden board" }, s.fetch), (e: Error) => {
+    assert.match(e.message, /No usable freely licensed picture/);
+    assert.match(e.message, /not the JPEG, PNG or WebP picture it claims to be/);
+    assert.match(e.message, /too heavy/);
+    assert.match(e.message, /no licence information/);
+    assert.match(e.message, /svg/);
+    return true;
+  });
+  assert.equal(ws.exists("site/assets/img/credits.json"), false, "nothing recorded");
+  // Commons refusing (as the one live call from the build container was: a rate-limit message) is said in its own words.
+  const limited = stub({ [API]: () => new Response("You are making too many requests to the API.", { status: 429 }) });
+  await assert.rejects(k.call("site_image", { workspace: wid, query: "bread", alt: "A loaf of bread on a table" }, limited.fetch), /HTTP 429: You are making too many requests/);
+});
+
+test("E-736: alt text is required and must say what the picture shows", async () => {
+  const k = kit();
+  const { wid } = await siteWs(k);
+  const tool = k.tools.find((t) => t.name === "site_image")!;
+  assert.equal(tool.input.safeParse({ workspace: wid, query: "bread" }).success, false, "no alt: refused by the schema");
+  const s = stub({ [API]: json(SEARCH), [RYE]: image(png(1200, 750)) });
+  for (const alt of ["image 12345", "my-bread.jpg", "stock photo", "[Your picture here]"]) await assert.rejects(k.call("site_image", { workspace: wid, query: "sourdough bread", alt }, s.fetch), /does not say what the picture shows/, alt);
+  assert.equal(s.calls.length, 0, "nothing was fetched for a bad alt");
+});
+
+test("E-736: site_image is honest about itself: reversible, untrusted output, in the site group, not contained (it uses the network)", () => {
+  const t = kit().tools.find((x) => x.name === "site_image")!;
+  assert.equal(t.risk, "reversible");
+  assert.equal(t.untrustedOutput, true);
+  assert.equal(t.group, SITE_GROUP);
+  assert.notEqual(t.contained, true);
+  assert.notDeepEqual(checkTool(t, new Set(), { input: {}, tainted: true, autonomy: "ask" }), { decision: "deny" }, "the governor decides, it is not forbidden");
+});
+
+// ---------------------------------------------------------------- build and check
+
+test("E-736: site_build credits a CC BY-SA picture on a credits page linked from every footer; the check names it stock; a page without the credit fails", async () => {
+  const k = kit();
+  const { wid, ws } = await siteWs(k);
+  const s = stub({ [API]: json(SEARCH), [RYE]: image(png(1200, 750)) });
+  await k.call("site_image", { workspace: wid, query: "sourdough bread", alt: "A rye sourdough loaf on a wooden board" }, s.fetch);
+  const spec = bistro() as { pages: Array<{ sections: Array<Record<string, unknown>> }> };
+  spec.pages[0]!.sections[0]!.image = { src: "assets/img/sourdough-bread.png", alt: "A rye sourdough loaf on a wooden board", width: 1200, height: 750 };
+  const built = await k.call("site_build", { workspace: wid, spec });
+  assert.notEqual(built.failed, true, built.text);
+  assert.match(built.text, /Picture credits: 1 stock picture/);
+  const credits = ws.read("site/credits.html").toString();
+  assert.match(credits, /Ana B(?:ä|&auml;)cker/);
+  assert.match(credits, /href="https:\/\/creativecommons\.org\/licenses\/by-sa\/4\.0"/);
+  assert.match(credits, /href="https:\/\/commons\.wikimedia\.org\/wiki\/File:Rye_sourdough_loaf\.jpg"/);
+  assert.match(credits, /not photographs of Olive &amp; Thyme/);
+  for (const p of ["index.html", "menu.html", "contact.html"]) assert.match(ws.read(`site/${p}`).toString(), /<a href="credits\.html">Picture credits<\/a>/, p);
+  const root = path.join(ws.filesDir, "site");
+  const out = new Findings(); checkStatic(scanSite(root), out);
+  const stock = out.list.find((f) => f.id === "stock-picture");
+  assert.ok(stock && /STOCK/.test(stock.message) && stock.severity === "info", out.list.map((f) => f.id).join(","));
+  assert.equal(out.list.some((f) => f.id === "picture-credit-missing"), false);
+  // Someone removes the credits page and its links: the CC BY-SA picture is now used without credit.
+  fs.rmSync(path.join(root, "credits.html"));
+  for (const p of ["index.html", "menu.html", "contact.html"]) fs.writeFileSync(path.join(root, p), fs.readFileSync(path.join(root, p), "utf8").replace(` <a href="credits.html">Picture credits</a>`, ""));
+  const bare = new Findings(); checkStatic(scanSite(root), bare);
+  assert.equal(bare.list.find((f) => f.id === "picture-credit-missing")?.severity, "major");
+});
+
+test("E-736: a stock picture cannot stand for a member of the team", async () => {
+  const k = kit();
+  const { wid } = await siteWs(k);
+  await k.call("site_image", { workspace: wid, query: "baker portrait", alt: "A baker in a white apron" }, stub({ [API]: json(SEARCH), [RYE]: image(png(1200, 750)) }).fetch);
+  const spec = bistro() as { pages: Array<{ sections: Array<Record<string, unknown>> }> };
+  spec.pages[0]!.sections.push({ type: "team", title: "Our team", items: [{ name: "Ana Ruiz", role: "Head baker", image: { src: "assets/img/baker-portrait.png", alt: "Ana Ruiz", width: 1200, height: 750 } }] });
+  const out = await k.call("site_build", { workspace: wid, spec });
+  assert.equal(out.failed, true);
+  assert.match(out.text, /stock picture .*cannot show Ana Ruiz/);
+});
+
+test("E-736: a credited picture that is not used gets no credits page, and a picture without credits is not called stock", () => {
+  const credit: Credit = { file: "assets/img/unused.png", title: "x", author: "y", licence: "CC BY", licenceName: "CC BY 4.0", licenceUrl: "https://creativecommons.org/licenses/by/4.0", source: "https://commons.wikimedia.org/wiki/File:X.png", attributionRequired: true, attribution: "", stock: true, origin: "Wikimedia Commons", alt: "a thing", width: 800, height: 600, bytes: 1, query: "x", fetchedAt: NOW.toISOString() };
+  const out = renderSite(bistro(), { now: NOW, credits: [credit] });
+  assert.equal(out.files.has("credits.html"), false);
+  assert.doesNotMatch(out.files.get("index.html")!, /Picture credits/);
+  assert.ok(specSchema.parse(bistro()));
+});
+
+// ---------------------------------------------------------------- in a real browser
+
+const have = SiteBrowser.available();
+test("E-736: a site with a credited stock picture passes the full browser check and the report names the picture as stock", { skip: have.ok ? false : `no browser here: ${have.reason}`, timeout: 180_000 }, async () => {
+  const dir = tmp();
+  const credit: Credit = { file: "assets/img/loaf.png", title: "Rye sourdough loaf", author: "Ana Bäcker", licence: "CC BY-SA", licenceName: "CC BY-SA 4.0", licenceUrl: "https://creativecommons.org/licenses/by-sa/4.0", source: "https://commons.wikimedia.org/wiki/File:Rye_sourdough_loaf.jpg", attributionRequired: true, attribution: "x", stock: true, origin: "Wikimedia Commons", alt: "A rye sourdough loaf on a wooden board", width: 1200, height: 750, bytes: 1, query: "bread", fetchedAt: NOW.toISOString() };
+  const spec = bistro() as { pages: Array<{ sections: Array<Record<string, unknown>> }> };
+  spec.pages[0]!.sections[0]!.image = { src: "assets/img/loaf.png", alt: credit.alt, width: 1200, height: 750 };
+  const out = renderSite(specSchema.parse(spec), { now: NOW, credits: [credit] });
+  for (const m of [out.files, out.starters]) for (const [f, c] of m) { fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true }); fs.writeFileSync(path.join(dir, f), c); }
+  fs.mkdirSync(path.join(dir, "assets", "img"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "assets", "img", "loaf.png"), png(1200, 750));
+  fs.writeFileSync(path.join(dir, "assets", "img", "credits.json"), JSON.stringify({ note: "test", pictures: [credit] }));
+  const r = await checkSite({ root: dir, viewports: DEFAULT_VIEWPORTS.filter((v) => v.name === "mobile" || v.name === "desktop"), kind: "restaurant", reportDir: path.join(tmp(), "rep") });
+  assert.deepEqual(r.findings.filter((f) => f.severity === "blocker" || f.severity === "major").map((f) => `${f.id} ${f.page}: ${f.message}`), []);
+  const { reportMarkdown } = await import("../../src/sitebuilder/check.ts");
+  assert.match(reportMarkdown(r), /assets\/img\/loaf\.png is a STOCK picture from Wikimedia Commons/);
+});
+
+// ---------------------------------------------------------------- the credit seal (E-894 remainder)
+
+test("E-894: a picture credit the model rewrites, or invents, or whose picture it swaps, is found: site_image sealed what it saved", async () => {
+  const k = kit();
+  const { wid, ws } = await siteWs(k);
+  const s = stub({ [API]: json(SEARCH), [RYE]: image(png(1200, 750)) });
+  await k.call("site_image", { workspace: wid, query: "sourdough bread", alt: "A rye sourdough loaf on a wooden board" }, s.fetch);
+  const check = async () => (await k.call("site_check", { workspace: wid, staticOnly: true })).text;
+  assert.doesNotMatch(await check(), /picture-credit-altered/, "untouched: sealed and fine");
+  const file = "site/assets/img/credits.json";
+  const original = ws.read(file).toString();
+
+  // 1. the licence is rewritten (CC BY-SA needs credit; "CC0" would drop it)
+  const doc = JSON.parse(original) as { pictures: Array<Record<string, unknown>> };
+  doc.pictures[0]!.licence = "CC0"; doc.pictures[0]!.attributionRequired = false;
+  ws.write(file, JSON.stringify(doc));
+  assert.match(await check(), /\[major\] picture-credit-altered/);
+  ws.write(file, original);
+  assert.doesNotMatch(await check(), /picture-credit-altered/, "put back: fine again");
+
+  // 2. a credit the model wrote by hand for a picture site_image never saved
+  const invented = JSON.parse(original) as { pictures: Array<Record<string, unknown>> };
+  invented.pictures.push({ ...invented.pictures[0]!, file: "assets/img/hand-written.png" });
+  ws.write(file, JSON.stringify(invented));
+  assert.match(await check(), /picture-credit-altered[\s\S]*hand-written/);
+  ws.write(file, original);
+
+  // 3. the picture itself replaced by another one
+  ws.write("site/assets/img/sourdough-bread.png", png(800, 500, [1, 2, 3]));
+  assert.match(await check(), /picture-credit-altered/);
+});
+
+test("E-894 (review): a credit dropped from credits.json, a changed alt text, and a folder name with a space are all handled", async () => {
+  const k = kit();
+  const { wid, ws } = await siteWs(k);
+  const s = stub({ [API]: json(SEARCH), [RYE]: image(png(1200, 750)) });
+  await k.call("site_image", { workspace: wid, query: "sourdough bread", alt: "A rye sourdough loaf on a wooden board" }, s.fetch);
+  const check = async () => (await k.call("site_check", { workspace: wid, staticOnly: true })).text;
+  const file = "site/assets/img/credits.json";
+  const original = ws.read(file).toString();
+  // the credit is removed while the picture stays
+  ws.write(file, JSON.stringify({ note: "x", pictures: [] }));
+  assert.match(await check(), /picture-credit-altered[\s\S]*credit was removed/);
+  ws.write(file, original);
+  assert.doesNotMatch(await check(), /picture-credit-altered/);
+  // the alt text, which the credits page prints, is part of the seal
+  const doc = JSON.parse(original) as { pictures: Array<Record<string, unknown>> };
+  doc.pictures[0]!.alt = "Our own bakery counter, baked by us";
+  ws.write(file, JSON.stringify(doc));
+  assert.match(await check(), /picture-credit-altered/);
+  ws.write(file, original);
+  // a folder with a space in its name is not a false alarm
+  const credit = (JSON.parse(original) as { pictures: Credit[] }).pictures[0]!;
+  const bytes = Buffer.from("pic");
+  const files = new Map<string, Buffer>([["my site/assets/img/credits.json", Buffer.from(JSON.stringify({ note: "", pictures: [credit] }))], [`my site/${credit.file}`, bytes]]);
+  const fake = { exists: (f: string) => files.has(f), read: (f: string) => files.get(f)!, progress: () => [{ by: "tool", evidence: sealEvidence("my site", credit, bytes) }] } as never;
+  assert.deepEqual(sealProblems(fake, "my site"), []);
+});
