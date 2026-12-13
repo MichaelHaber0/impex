@@ -9,6 +9,7 @@ Assignment is by `AGENTS.md` roles (owner's directive of 2026-12-03): Claude Cod
 ## Doing and in review
 | Task | Owner | Status | Evidence / next |
 |-|-|-|-|
+| Proactive missions, smart notifications, self-healing, standing authorizations (ADR-0240..0244, E-700..E-729) | Claude | review | branch `claude/project-thread-l0zegl`; `courier`, `missions`, `authz`, `recovery`, `proactive`, `notify-restart` tests incl. real SIGKILL; mocked, not deployed, not live-verified |
 | Build the public IMPEX landing page | Codex | review | Owner requested the page. Branch `codex/public-landing-page` |
 | Acceptance tests (the owner's 15) as runnable checks, machine-readable capability inventory, multi-user and idle checks (ADR-0260..0262, E-820..E-822) | Claude | review | branch `claude/project-thread-gpxxbx`; draft PR; `npm run acceptance`, `test/unit/acceptance.test.ts`; mocked only, nothing live |
 | Observers: watch-only connections, Canvas first, QR and API pairing (ADR-0186, E-384..E-387) | Claude | review | branch `claude/project-thread-ijg4p7`; `test/unit/observer*.test.ts`; mocked only, no live service |

@@ -318,3 +318,18 @@ test("one Telegram listener per bot on a computer, whatever the data folder; the
   (first as () => void)();
   assert.equal(typeof takeTelegramLock(token, dir, process.pid + 1), "function", "free again once released");
 });
+
+test("E-700 review: a scheduled result the courier called a duplicate is not sent again by the email/SMS fallback", async () => {
+  const { app } = testApp({ gemini: [{ reply: "Prices are the same." }, { reply: "Prices are the same." }] });
+  const reached: string[] = [];
+  app.notifier.addChannel({ name: "phone", priority: 10, kind: "push", async send(text) { reached.push(text); return { state: "accepted" }; } });
+  let now = T0;
+  const s = createSchedule(file(), () => now);
+  s.add({ objective: "Check the prices", at: T0 - 1000, repeat: "hourly" });
+  const run = () => runDueJobs(app, s, { deliver: async () => {}, signal: new AbortController().signal });
+  await run();
+  assert.equal(reached.length, 1);
+  now += 3_600_000 + 2000;
+  await run(); // the same words an hour later: a duplicate inside the courier's window
+  assert.equal(reached.length, 1, `the phone heard it once: ${JSON.stringify(reached)}`);
+});

@@ -87,6 +87,8 @@ export function createObserver(o: {
   now: () => number;
   fetch?: typeof globalThis.fetch;
   imapConnect?: ImapConnect;
+  /** Told that an event arrived on a webhook source (its text is never passed on: it is untrusted). */
+  onEvent?: (id: string) => void;
 }) {
   const store = jsonFile<{ sources: ObserverSource[] }>(o.file, {
     parse: (data) => {
@@ -466,6 +468,7 @@ export function createObserver(o: {
         if (lines.length > HOOK_KEEP * 2) fs.writeFileSync(file, `${lines.slice(-HOOK_KEEP).join("\n")}\n`, { mode: 0o600 });
       } catch { /* trimming is housekeeping */ }
       worked(id);
+      try { o.onEvent?.(id); } catch { /* a listener never fails an accepted event */ }
       return "ok";
     },
   };
