@@ -247,3 +247,59 @@ test("bounded runs at most n at once and runs them all", async () => {
   await assert.rejects(gate(async () => { throw new Error("boom"); }), /boom/);
   assert.equal(await gate(async () => 3), 3, "a failure frees its slot");
 });
+
+// ---------------------------------------------------------------- E-330 (ADR-0205): the runtime closes a step its own record backs
+
+import { closeFromEvidence } from "../../src/brain/plan.ts";
+
+const planOf = (steps: Array<ReturnType<typeof step>>, extra: Partial<Plan> = {}): Plan => ({ steps: steps as Plan["steps"], ...extra });
+
+test("E-330: a started step with a successful tool result of its own is closed from the record, and says so", () => {
+  const plan = planOf([step("Make the reminder", "in_progress"), step("Confirm it", "in_progress")]);
+  const r = closeFromEvidence(plan, { okSteps: 2, openedAt: new Map([["make the reminder", 0], ["confirm it", 0]]) });
+  assert.deepEqual(r.closed, [1, 2]);
+  assert.ok(r.plan.steps.every((s) => s.status === "done" && /closed by IMPEX/i.test(s.note ?? "")));
+});
+
+test("E-330: one successful tool result backs one step (two open steps, one success: one stays open)", () => {
+  const plan = planOf([step("Make the reminder", "in_progress"), step("Check the calendar", "in_progress")]);
+  const r = closeFromEvidence(plan, { okSteps: 1, openedAt: new Map([["make the reminder", 0], ["check the calendar", 0]]) });
+  assert.equal(r.closed.length, 1);
+  assert.equal(r.plan.steps.filter((s) => s.status === "in_progress").length, 1);
+});
+
+test("E-330: a step never started, one with no successful result since it opened, and a requirement's step stay open", () => {
+  const opened = new Map([["a", 3], ["b", 0], ["c", 0]]);
+  const plan = planOf([step("a", "in_progress"), step("b", "pending"), step("c", "in_progress", { req: ["R1"] })], { requirements: [{ id: "R1", text: "c" }] });
+  const r = closeFromEvidence(plan, { okSteps: 3, openedAt: opened });
+  assert.deepEqual(r.closed, [], "a: nothing succeeded since it opened; b: never started; c: a requirement needs the model's own evidence");
+  assert.equal(r.plan, plan);
+});
+
+test("E-330: a step waiting for an unfinished step is not closed, a failed step is never closed", () => {
+  const plan = planOf([step("first", "pending"), step("second", "in_progress", { after: ["first"] }), step("third", "failed", { note: "x" })]);
+  const r = closeFromEvidence(plan, { okSteps: 5, openedAt: new Map([["second", 0]]) });
+  assert.deepEqual(r.closed, []);
+});
+
+test("E-330: the answer step ('Report back') is closed by the answer, but not one that names a send", () => {
+  const plan = planOf([step("Summarize the findings", "pending"), step("Email the report to Dana", "pending")]);
+  const r = closeFromEvidence(plan, { okSteps: 0, openedAt: new Map() });
+  assert.deepEqual(r.closed, [1]);
+});
+
+test("E-330 review: an action-titled step is never closed by the runtime, with or without a tool success, and a requirement's answer step stays open", () => {
+  const open = new Map<string, number>();
+  for (const title of ["Send the report to Dana", "Tell Dana on WhatsApp that the meeting moved", "Respond to the customer ticket in Zendesk", "Report the outage to the hosting provider", "Book the cheapest flight"]) {
+    for (const status of ["in_progress", "pending"]) {
+      for (const okSteps of [0, 3]) {
+        const r = closeFromEvidence(planOf([step(title, status)]), { okSteps, openedAt: open });
+        assert.deepEqual(r.closed, [], `${title} (${status}, ${okSteps} ok)`);
+      }
+    }
+  }
+  const withReq = planOf([step("Summarize the findings", "pending", { req: ["R1"] })], { requirements: [{ id: "R1", text: "Summarize the findings" }] });
+  assert.deepEqual(closeFromEvidence(withReq, { okSteps: 0, openedAt: open }).closed, []);
+  assert.deepEqual(closeFromEvidence(planOf([step("Summarize the findings to Dana", "pending")]), { okSteps: 0, openedAt: open }).closed, [], "names a recipient");
+  assert.deepEqual(closeFromEvidence(planOf([step("Summarize the findings", "pending")]), { okSteps: 0, openedAt: open }).closed, [1]);
+});

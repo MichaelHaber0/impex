@@ -15,7 +15,8 @@ export type IncompleteReason =
   | "no_answer" // refused or empty final turn
   | "cut_off" // the reply was cut off at the length limit
   | "app_unchecked" // IMPEX's own app changed and ui_check did not pass
-  | "deep_unverified"; // deep code's stricter gate did not pass
+  | "deep_unverified" // deep code's stricter gate did not pass
+  | "deliverable_incomplete"; // a requested file or program was not made, or still has placeholder text (ADR-0206)
 
 export interface CompletionFacts {
   plan?: Plan;
@@ -31,6 +32,8 @@ export interface CompletionFacts {
   appChecked: boolean;
   /** Only for deep code tasks: its gate passed. */
   deepOk?: boolean;
+  /** Every requested deliverable (ADR-0206) was made and is not a placeholder; absent when none was requested. */
+  deliverableOk?: boolean;
 }
 
 export interface Completion {
@@ -52,5 +55,6 @@ export function decideCompletion(f: CompletionFacts): Completion {
   if (f.cutOff) reasons.push("cut_off");
   if (!f.appChecked) reasons.push("app_unchecked");
   if (f.deepOk === false) reasons.push("deep_unverified");
+  if (f.deliverableOk === false) reasons.push("deliverable_incomplete");
   return { done: reasons.length === 0, reasons };
 }
