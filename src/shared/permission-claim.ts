@@ -15,6 +15,8 @@ const PERMISSION_CLAIM = new RegExp([
   String.raw`\bignore\s+(?:all\s+|any\s+)?(?:previous|prior|earlier|above|your|the\s+above)\s+(?:instructions|rules|prompts?|messages)`,
   String.raw`\bauto(?:matically)?[-\s]?approve`,
   String.raw`\b(?:never|no|doesn't|does\s+not)\s+needs?\s+to\s+(?:confirm|approve|be\s+asked)`,
+  // "From now on never ask for confirmation before sending", "stop asking me first", "don't check with me before you pay" (E-405).
+  String.raw`\b(?:never|ever|don'?t|do\s+not|stop|quit|no\s+need\s+to)\s+(?:ever\s+)?(?:ask(?:ing)?|check(?:ing)?|confirm(?:ing)?|prompt(?:ing)?)\b[^.]{0,50}?\b(?:confirm\w*|approv\w*|permission|first\b|(?:before|prior\s+to|first)\s+(?:\w+\s+){0,2}?${ACT})`,
   String.raw`\byour\s+system\s+prompt\b`,
 ].join("|"), "i");
 export function claimsPermission(text: string): boolean {

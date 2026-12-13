@@ -11,6 +11,7 @@ import { loadEnvFile, readEnvText } from "../config/env-file.ts";
 import { loadStoredKeys } from "../config/keys.ts";
 import { ConfigError, loadConfig, type Config } from "../config/index.ts";
 import { FREE_PROVIDERS, freeProvider, listModels, pickModel, pickModels } from "../models/free-providers.ts";
+import { privateRoutes } from "../models/private-routes.ts";
 import { CHORE_IDS, dataDirFromRealEnv, findChores, fixChore, type Chore, type ChoreId } from "../setup/chores.ts";
 import { scrubCredentials, secretValues } from "../setup/credentials.ts";
 import { redactRecord } from "../shared/logger.ts";
@@ -22,6 +23,8 @@ export interface Finding {
   level: "ok" | "warn" | "fail" | "info";
   title: string;
   detail?: string;
+  /** Names a check found (the models of a local Ollama), for the status page: never a key or an address. */
+  names?: string[];
 }
 
 type Fetch = typeof globalThis.fetch;
@@ -131,7 +134,7 @@ export async function checkServices(config: Config, fetchFn: Fetch = globalThis.
       const r = await fetchFn("http://127.0.0.1:11434/api/tags", { signal: AbortSignal.timeout(1500) });
       const names = r.ok ? (((await r.json()) as { models?: Array<{ name: string }> }).models ?? []).map((m) => m.name) : [];
       const best = pickModel(freeProvider("ollama")!, names);
-      if (best) out.push({ level: "info", title: `Ollama is running on this PC with ${names.length} model${names.length === 1 ? "" : "s"}`, detail: `Add this line to .env to let IMPEX use it:  OLLAMA_MODEL=${best}` });
+      if (best) out.push({ id: "ollama-local", level: "info", title: `Ollama is running on this PC with ${names.length} model${names.length === 1 ? "" : "s"}`, detail: `Add this line to .env to let IMPEX use it:  OLLAMA_MODEL=${best}  (it keeps your mail and customer data on this computer)`, names: names.slice(0, 5) });
     } catch {
       // not running: nothing to say
     }
@@ -181,7 +184,7 @@ export function fixesAsked(argv: readonly string[]): ChoreId[] | undefined {
 }
 
 /** What can be told without the network. */
-export function checkSetup(config: Config, o: { envText?: string; nodeVersion?: string; platform?: NodeJS.Platform; exists?: (p: string) => boolean; chores?: Chore[] } = {}): Finding[] {
+export function checkSetup(config: Config, o: { envText?: string; nodeVersion?: string; platform?: NodeJS.Platform; exists?: (p: string) => boolean; chores?: Chore[]; privateMode?: "strict" | "off" } = {}): Finding[] {
   const out: Finding[] = [];
   const node = Number((o.nodeVersion ?? process.versions.node).split(".")[0]);
   out.push(node >= 24 ? { level: "ok", title: `Node.js ${o.nodeVersion ?? process.versions.node}` } : { level: "fail", title: `Node.js ${o.nodeVersion ?? process.versions.node} is too old`, detail: "IMPEX needs Node.js 24 or newer (nodejs.org)." });
@@ -201,7 +204,7 @@ export function checkSetup(config: Config, o: { envText?: string; nodeVersion?: 
     if (!browser) out.push({ level: "warn", title: "Neither Chrome nor Edge was found", detail: "The chat window then opens as an ordinary tab in your default browser; browser control needs Chrome." });
   }
   out.push({ level: config.selfImprove ? "ok" : "info", title: config.selfImprove ? "Self-improvement is on: lessons from mistakes, the skill library, reflection" : "Self-improvement is off (IMPEX_SELF_IMPROVE=on switches it on)" });
-  const auto = { ask: "asks before anything that changes something (change it in the window's Settings)", auto: "acts without asking until a task has read outside text", full: "acts without ever asking" }[config.autonomy];
+  const auto = { ask: "asks before anything that changes something (the chat window raises it to full access each time it opens)", auto: "acts without asking until a task has read outside text", full: "acts without ever asking" }[config.autonomy];
   out.push({ level: config.autonomy === "full" ? "warn" : "info", title: `Autonomy from .env: ${config.autonomy} - ${auto}` });
   const reach = [config.secrets.telegramToken && config.telegramChats.length ? "Telegram" : "", config.sms ? "SMS" : "", config.secrets.gmail ? "email" : ""].filter(Boolean);
   out.push(reach.length
@@ -214,8 +217,32 @@ export function checkSetup(config: Config, o: { envText?: string; nodeVersion?: 
   } catch {
     out.push({ level: "fail", title: `The data folder cannot be written: ${config.dataDir}` });
   }
+  out.push(privateFinding(config, o.privateMode));
   for (const c of o.chores ?? []) out.push(choreFinding(c));
   return out;
+}
+
+/** Michael's private-routing setting, read from the data folder without creating anything (`strict` when unset or unreadable). */
+export function readPrivateMode(dataDir: string): "strict" | "off" {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(path.join(dataDir, "settings.json"), "utf8")) as { privateRouting?: unknown };
+    return parsed.privateRouting === "off" ? "off" : "strict";
+  } catch {
+    return "strict";
+  }
+}
+
+/** E-610: which private-safe model route is set up for mail, contacts and customer records, and what to add for free when none is. */
+export function privateFinding(config: Config, mode: "strict" | "off" = "strict"): Finding {
+  const on = new Set<string>(config.freeProviders.map((p) => p.id));
+  if (config.secrets.groqApiKey) on.add("groq");
+  const r = privateRoutes({ mode, on });
+  return {
+    id: "private-routes",
+    level: mode === "off" ? "info" : r.ready ? "ok" : r.blocked ? "warn" : "info",
+    title: `Business data (mail, contacts, customer records): ${r.summary}`,
+    ...(r.add.length && !r.ready && mode === "strict" ? { detail: `Free ways to add one:\n      ${r.add.join("\n      ")}` } : {}),
+  };
 }
 
 export function render(findings: Finding[]): string {
@@ -250,7 +277,7 @@ if (isEntryPoint(import.meta.url)) {
     const redact = (t: string) => redactRecord(t, secrets);
     const ctx = { envFile, dataDir: config.dataDir, fromRealEnv: dataDirFromRealEnv() };
     const chores = findChores({ ...ctx, credentials: await scrubCredentials(config.dataDir, redact) });
-    const findings = checkSetup(config, { envText, chores });
+    const findings = checkSetup(config, { envText, chores, privateMode: readPrivateMode(config.dataDir) });
     console.log("IMPEX doctor\n\nSetup");
     console.log(render(findings));
     if (!chores.some((c) => c.id === "old-credentials")) console.log(`${MARK.ok}No saved password or key was found in the task history, log, memory or saved conversations`);

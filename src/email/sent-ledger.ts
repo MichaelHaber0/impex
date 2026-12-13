@@ -4,9 +4,7 @@
 // or a retry. A send is written down as "sending" before it goes and "sent" when Gmail returns its receipt: a crash in
 // between leaves "sending", which the SENT folder settles. Only hashes and times are stored, never addresses or text.
 import { createHash } from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
-import { renameRetry } from "../shared/fs-retry.ts";
+import { jsonFile, objectOf } from "../shared/json-store.ts";
 
 export interface LedgerEntry { key: string; state: "sending" | "sent"; at: string; id?: string }
 
@@ -33,20 +31,34 @@ export function mailKey(m: { from: string; to: string; cc?: string; subject: str
     .digest("hex");
 }
 
-export function createSentLedger(file: string, now: () => number = Date.now): SentLedger {
+export function createSentLedger(file: string, now: () => number = Date.now, warn?: (detail: string) => void): SentLedger {
+  // The same store every other state file uses (S-09, E-460): written whole and flushed, the file it replaces kept as
+  // .bak, a damaged file copied aside and the last good copy put back. Before E-460 a half-written or emptied file read as
+  // "nothing was ever sent", so the next task, retry or restart sent the same email again. With no good copy left, what
+  // this process already knew stays in memory and the next save writes it back.
+  let known: LedgerEntry[] = [];
+  const disk = jsonFile<{ entries: LedgerEntry[] }>(file, {
+    holds: "sent-mail records", mode: 0o600, now, ...(warn ? { warn } : {}),
+    parse: (data) => {
+      const list = objectOf(data).entries;
+      if (!Array.isArray(list)) throw new Error("no entries list");
+      return { entries: list.filter((e): e is LedgerEntry => Boolean(e) && typeof (e as LedgerEntry).key === "string") };
+    },
+    empty: () => ({ entries: known }),
+  });
   const load = (): LedgerEntry[] => {
     try {
-      const doc = JSON.parse(fs.readFileSync(file, "utf8")) as { entries?: LedgerEntry[] };
-      return Array.isArray(doc.entries) ? doc.entries.filter((e) => e && typeof e.key === "string") : [];
-    } catch {
-      return [];
+      known = disk.read().entries;
+    } catch (e) {
+      // The file exists but could not be read this time (Windows: a scan or a sync client holds it): what was last known
+      // is the best answer, and nothing is moved or overwritten from a blind read.
+      warn?.(`email-sent.json could not be read this time (${e instanceof Error ? e.message : String(e)}); using what is in memory.`);
     }
+    return known;
   };
   const save = (entries: LedgerEntry[]) => {
-    const keep = entries.filter((e) => now() - Date.parse(e.at) < 4 * DUPLICATE_WINDOW_MS);
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(`${file}.tmp`, JSON.stringify({ entries: keep }), { encoding: "utf8", mode: 0o600 });
-    renameRetry(`${file}.tmp`, file);
+    known = entries.filter((e) => now() - Date.parse(e.at) < 4 * DUPLICATE_WINDOW_MS);
+    disk.write({ entries: known });
   };
   const put = (entry: LedgerEntry | undefined, key: string) => {
     const entries = load().filter((e) => e.key !== key);

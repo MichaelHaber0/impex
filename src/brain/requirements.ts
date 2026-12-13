@@ -72,9 +72,24 @@ function bulleted(lines: string[]): string[] | undefined {
   return work.length === 1 ? work[0]!.map((t) => t.slice(0, 200)) : undefined;
 }
 
+// Text that is somebody else's, not Michael's request (E-406): a quoted or forwarded email, a pasted message, the body of a
+// document he asked to have read. A list in it, however imperative, is data and never a requirement.
+const DATA_MARKER = /^\s*(?:>|-{2,}\s*(?:original|forwarded)\b|begin forwarded message|on .{6,80}\bwrote:\s*$|(?:from|sent|to|cc|subject|date):\s+\S)/i;
+const GREETING = /^\s*(?:hi|hello|hey|dear|good (?:morning|afternoon|evening))\b[^\n]{0,60}[,:!]?\s*$/i;
+// "Summarise this email", "translate the message below", "proofread this": the request is to process the text that follows.
+const PROCESS_THIS = /^\s*(?:please\s+)?(?:can you\s+|could you\s+)?(?:summari[sz]e|translate|proofread|rewrite|read|review|explain|analy[sz]e|tl;?dr|what does)\b[^\n]{0,80}\b(?:this|the|following|below|attached|pasted|forwarded)\s+(?:\w+\s+)?(?:e-?mail|message|mail|text|note|letter|document|thread|memo|post)\b/i;
+
+/** The lines Michael wrote himself: everything from the first quoted, forwarded or pasted-in text on is left out. */
+function ownLines(lines: string[]): string[] {
+  const firstParagraph = lines.findIndex((l) => !l.trim());
+  const process = PROCESS_THIS.test(lines[0] ?? "");
+  const cut = lines.findIndex((l, i) => DATA_MARKER.test(l) || (GREETING.test(l) && i > 0 && !lines[i - 1]!.trim()) || (process && i === (firstParagraph < 0 ? lines.length : firstParagraph)));
+  return cut < 0 ? lines : lines.slice(0, cut);
+}
+
 /** The objective's explicit requirements, or none when it has no list of work. */
 export function extractRequirements(objective: string): Requirement[] {
-  const lines = unfenced(objective);
+  const lines = ownLines(unfenced(objective));
   const items = numbered(lines) ?? bulleted(lines) ?? [];
   return items.map((text, i) => ({ id: `R${i + 1}`, text }));
 }

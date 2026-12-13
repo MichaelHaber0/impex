@@ -132,3 +132,12 @@ test("the live app: GET is free, POST runs the checks once, and the page needs t
   assert.ok(after.checkedAt);
   assert.equal(after.items.find((i) => i.id === "brain")?.state, "verified");
 });
+
+test("E-392: the autonomy line never sends the owner to a Settings control that does not exist", () => {
+  // The chat window's Settings page has no autonomy control and the window sets full access whenever it opens.
+  for (const autonomy of ["ask", "auto", "full"] as const) {
+    const detail = item(buildStatus(base({ autonomy })), "autonomy").detail;
+    assert.doesNotMatch(detail, /Change it in Settings/, autonomy);
+    assert.match(detail, /chat window/, autonomy);
+  }
+});

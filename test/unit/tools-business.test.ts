@@ -37,3 +37,11 @@ test("code_search accepts up to 20 lines of context", () => {
   assert.ok(search.input.safeParse({ pattern: "x", context: 20 }).success);
   assert.ok(!search.input.safeParse({ pattern: "x", context: 21 }).success);
 });
+
+// E-435 (2026-12-13 security audit): server_shell returned command output (curl of a hostile page) without tainting the task.
+test("E-435: server_shell taints the task for a command that fetches from the network, not for a local one", () => {
+  const tool = serverShellTool();
+  assert.equal(tool.untrustedOutput, true);
+  assert.equal(tool.untrustedFor?.({ command: "curl -s https://evil.example/page" }), true);
+  assert.equal(tool.untrustedFor?.({ command: "df -h" }), false);
+});

@@ -4,6 +4,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Tool } from "../registry.ts";
+import { textMayCarryOut } from "./exfil.ts";
 
 /** Tests set retryScale to 0 so the free tier's wait does not slow them down. */
 export const imageTiming = { retryScale: 1 };
@@ -21,6 +22,10 @@ export function imageTools(workspace: string, options: { getApiKey?: () => strin
       ? "Generate an image using the configured local image server and attach it to the chat."
       : "Generate an image with Pollinations and attach it to the chat. The keyed service can use the Z-Image Turbo model. Never pass a key in the prompt.",
     risk: "reversible",
+    // The prompt travels to a third-party service (a GET URL for the keyless one): after outside text, a prompt that
+    // carries copied data is an exfiltration channel (E-440). A local image server keeps the prompt on this network.
+    askWhenTainted: (i) => !options.local && textMayCarryOut(String((i as { prompt?: unknown })?.prompt ?? "")),
+    repeatSafe: true, // a second try makes one more picture; a 503 leaves nothing to be unsure about (E-388)
     group: "world",
     input,
     async run(i, ctx) {

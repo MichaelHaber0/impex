@@ -9,7 +9,7 @@ import { nearlySame } from "../brain/initiative.ts";
 
 export const SCHEDULE_GRANTED = ["list_schedules", "cancel_schedule"] as const; // safe without asking
 export const SCHEDULE_GROUP = "schedule";
-export const SCHEDULE_DESCRIPTION = "reminders, recurring tasks and watches that run later on their own";
+export const SCHEDULE_DESCRIPTION = "reminders, recurring tasks and watches that run later on their own; to-do and grocery lists";
 
 export function scheduleTools(schedule: Schedule): Tool<any>[] {
   const input = z
@@ -58,9 +58,18 @@ export function scheduleTools(schedule: Schedule): Tool<any>[] {
         return `Set up [${job.id}]: ${describeTrigger(t)}, checked every ${minutes} minutes, ${t.notifyOnly ? "I tell Michael" : `I then: ${objective}`}. The first check only takes a baseline.`;
       }
       if (cron) parseCron(cron); // a bad schedule is refused now, with the reason
-      if (at && in_seconds !== undefined) throw new Error("Give either at (a clock time) or in_seconds (a delay), not both.");
       const zone = localZone();
       const now = ctx.now();
+      // Both given (a model that worked out the clock time and the delay): fine when they say the same moment, and the
+      // clock time wins; two different moments are a mistake it must settle (E-389: this refusal cost a live reminder a retry).
+      if (at && in_seconds !== undefined) {
+        const clock = parseLocal(at, zone);
+        const delay = now + in_seconds * 1000;
+        if (Number.isNaN(clock) || Math.abs(clock - delay) > 2 * 60_000) {
+          throw new Error(`Give either at (a clock time) or in_seconds (a delay), not both: they name different moments (at is ${Number.isNaN(clock) ? `not a valid time: ${at}` : localIso(clock, zone)}, in_seconds ${in_seconds} from now is ${localIso(delay, zone)}). Keep the one that is right.`);
+        }
+        in_seconds = undefined;
+      }
       const repeating = repeat !== "none" || every_minutes !== undefined || Boolean(cron);
       let when: number;
       if (in_seconds !== undefined) when = now + in_seconds * 1000;
@@ -99,7 +108,7 @@ export function scheduleTools(schedule: Schedule): Tool<any>[] {
 
   const listSchedules: Tool<Record<string, never>> = {
     name: "list_schedules",
-    description: "List scheduled tasks.",
+    description: "List the scheduled tasks and watches: id, when each next runs, what it does.",
     risk: "read_only",
     input: z.object({}).strict(),
     async run() {

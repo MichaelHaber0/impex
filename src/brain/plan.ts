@@ -214,6 +214,56 @@ export function unbackedDone(steps: readonly PlanStep[], previous: Plan | undefi
   return claims.filter((c, rank) => evidence.okSteps - c.opened < rank + 1).map((c) => c.number).sort((a, b) => a - b);
 }
 
+/** A title that names an action on someone or something outside the task: the model's own evidence is needed, never the runtime's. */
+const ACTION_TITLE = /\b(?:send|email|e-mail|mail|post|text|message|msg|dm|share|upload|publish|book|pay|order|buy|purchase|submit|forward|schedule|deploy|delete|remove|invite|tell|notify|call|ping|contact|reply|respond|report|cancel|charge|refund|transfer|invoice|whatsapp|slack|telegram|zendesk|ticket)\b/i;
+/** An answer step ("Summarize the findings"): the reply is its result. Narrow on purpose: it must start with an answering verb and name no recipient. */
+const PURE_ANSWER = /^\W*(?:\d+[.)]\s*)?(?:summari[sz]e|summary|answer|explain|write[- ]?up|present|conclu(?:de|sion)|give (?:the |a )?(?:answer|summary)|provide (?:the |a )?(?:answer|summary)|final answer)\b/i;
+const RECIPIENT = /\b(?:to|via|through|into|for)\s+\S/i;
+
+/**
+ * E-330 (ADR-0205): small free models rarely keep plan state, so a finished task ended `incomplete` because a step stayed
+ * "in_progress" although its work had run. When the task is over and nothing else contradicts "done" (the caller checks
+ * that), the runtime closes the steps its own record backs:
+ * - a step that is open (started or, E-421, never advanced), is not an action on someone or something outside the task (ACTION_TITLE: those
+ *   need the model's own evidence), carries no requirement of the objective, and has a successful tool result of its own
+ *   since it opened (one result backs one step; the latest-opened steps are matched first);
+ * - an answer step that starts with an answering verb and names no recipient (PURE_ANSWER): the answer is its result.
+ * Never a failed, skipped or superseded step, or one still waiting for an
+ * unfinished step.
+ */
+export function closeFromEvidence(plan: Plan, evidence: PlanEvidence): { plan: Plan; closed: number[] } {
+  const answerStep = (s: PlanStep) => OPEN_STATUSES.has(s.status) && !s.req?.length && PURE_ANSWER.test(s.title) && !ACTION_TITLE.test(s.title) && !RECIPIENT.test(s.title);
+  // E-421: a step the model never advanced (still pending) is held to the same bar as one it started: the live budget-sheet job
+  // did all its work and left steps 2 and 3 "pending". One result still backs one step, so a plan with more open steps than
+  // successful results keeps the surplus open.
+  const worked = (s: PlanStep) => OPEN_STATUSES.has(s.status) && !s.req?.length && !ACTION_TITLE.test(s.title) && !answerStep(s);
+  // Backing: the same bar as `unbackedDone`, without its exemption for answer-like titles.
+  // A step the model already marked done spent a result of its own (unbackedDone held it to that), so it is not available to back
+  // another: [A done, B pending] with one successful result leaves B open (E-128 tests; found when pending steps became closable).
+  const claimed = plan.steps.filter((s) => s.status === "done" && !ANSWER_STEP.test(s.title)).length;
+  const backed = new Set<number>();
+  plan.steps.map((s, i) => [s, i] as const).filter(([s]) => worked(s))
+    .map(([s, i]) => ({ i, opened: evidence.openedAt.get(s.title.toLowerCase()) ?? 0 }))
+    .sort((a, b) => b.opened - a.opened || a.i - b.i)
+    .forEach((c, rank) => { if (evidence.okSteps - claimed - c.opened >= rank + 1) backed.add(c.i); });
+  const candidates = plan.steps.flatMap((s, i) => (backed.has(i) || answerStep(s) ? [i] : []));
+  let steps = plan.steps;
+  const closed: number[] = [];
+  for (let pass = 0; pass < candidates.length; pass++) { // a step that waited for another may be ready once that one is closed
+    let moved = false;
+    for (const i of candidates) {
+      const s = steps[i]!;
+      if (closed.includes(i + 1) || (s.after ?? []).some((t) => !satisfied({ ...plan, steps }, t))) continue;
+      const note = backed.has(i) ? "closed by IMPEX from the task's record: a tool result of its own succeeded after it started" : "closed by IMPEX: the answer is this step's result";
+      steps = steps.map((x, k) => (k === i ? { ...x, status: "done" as const, note } : x));
+      closed.push(i + 1);
+      moved = true;
+    }
+    if (!moved) break;
+  }
+  return closed.length ? { plan: { ...plan, steps }, closed: closed.sort((a, b) => a - b) } : { plan, closed: [] };
+}
+
 export function applyPlanUpdate(previous: Plan | undefined, input: unknown, evidence?: PlanEvidence): PlanUpdate {
   const parsed = PlanInput.safeParse(input);
   if (!parsed.success) {

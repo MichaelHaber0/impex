@@ -15,7 +15,7 @@ export type Cell = string | number | null;
 export interface Table { columns: string[]; rows: Cell[][] }
 
 export const DATA_GROUP = "data";
-export const DATA_DESCRIPTION = "tables: CSV, Excel and JSON files cleaned, deduped, categorized, grouped, summed, joined, profiled and saved as CSV or Excel; overdue invoices (receivables_aging), this period against the last (compare_periods), dated plans (plan_dates), Word and PDF documents";
+export const DATA_DESCRIPTION = "tables: CSV, Excel and JSON cleaned, deduped, grouped, summed, joined, saved as CSV or Excel; overdue invoices, period comparisons, dated plans, Word and PDF documents";
 
 const MAX_BYTES = 60 * 1024 * 1024;
 const MAX_ROWS = 300_000;

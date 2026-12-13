@@ -303,6 +303,9 @@ export async function runScenarios(scenarios: Scenario[], o: RunOptions): Promis
       `models that answered: ${row.models}`,
       ...(out.notes ?? []),
       ...(r?.notices.length ? [`notices: ${clip(r.notices.join(" | "), 400)}`] : []),
+      // A task that did not end done: the plan as it stood and why (E-421: the live traces had no plan, so the cause was a guess).
+      ...(r && r.status !== "done" && r.plan ? [`plan: ${clip(r.plan.steps.map((st, i) => `${i + 1}. [${st.status}] ${st.title}`).join(" | "), 500)}`] : []),
+      ...(r && r.status !== "done" ? (() => { const reasons = jobRigs.flatMap((x) => x.app.recentTasks(1)).at(-1)?.incomplete; return reasons?.length ? [`incomplete because: ${reasons.join(", ")}`] : []; })() : []),
       ...problems.map((p) => `PROBLEM: ${p}`),
     ];
     console.log(`${head}\n        ${body.join("\n        ")}\n`);

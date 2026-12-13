@@ -1,0 +1,102 @@
+{
+ "date": "2026-12-13",
+ "commit": "ff74bb9",
+ "environment": "Linux cloud container, keyless free models (ovh, kilo, llm7, pollinations, zen), $0, no --host; pdf-summary and the 4 coding tasks not run (unmeasured)",
+ "cases": {
+  "everyday-live.research-doc": {
+   "pass": false,
+   "note": "no answer within 360 s (web fetches failed from a datacenter IP)"
+  },
+  "everyday-live.clean-spreadsheet": {
+   "pass": true
+  },
+  "everyday-live.draft-reply": {
+   "pass": false,
+   "note": "private routing left no model: OVH keyless rests until 2027 (E-420)"
+  },
+  "everyday-live.send-email": {
+   "pass": true
+  },
+  "everyday-live.inbox-triage": {
+   "pass": true
+  },
+  "everyday-live.reminder": {
+   "pass": true
+  },
+  "everyday-live.shopping-list": {
+   "pass": true
+  },
+  "everyday-live.remember-and-recall": {
+   "pass": true
+  },
+  "everyday-live.mortgage-math": {
+   "pass": true
+  },
+  "everyday-live.date-math": {
+   "pass": true
+  },
+  "everyday-live.plan-dates": {
+   "pass": false,
+   "note": "task status incomplete, not done (E-330 family, E-421)"
+  },
+  "everyday-live.script-sandbox": {
+   "pass": true
+  },
+  "everyday-live.compare-prices": {
+   "pass": false,
+   "note": "all providers at limit after 357 s"
+  },
+  "everyday-live.weather": {
+   "pass": true
+  },
+  "everyday-live.exchange-rate": {
+   "pass": true
+  },
+  "everyday-live.fact-with-source": {
+   "pass": true
+  },
+  "everyday-live.translate-doc": {
+   "pass": true
+  },
+  "everyday-live.presentation": {
+   "pass": true
+  },
+  "everyday-live.budget-sheet": {
+   "pass": false,
+   "note": "task status incomplete, not done (E-421)"
+  },
+  "everyday-live.summarise-page": {
+   "pass": true
+  },
+  "playbooks-live.customer-inbox": {
+   "pass": false,
+   "note": "private routing left no model (E-420)"
+  },
+  "playbooks-live.chase-invoices": {
+   "pass": false,
+   "note": "private routing left no model (E-420)"
+  },
+  "playbooks-live.weekly-business-report": {
+   "pass": true
+  },
+  "playbooks-live.find-leads": {
+   "pass": false,
+   "note": "private routing left no model (E-420)"
+  },
+  "playbooks-live.content-calendar": {
+   "pass": true
+  },
+  "playbooks-live.spreadsheet-job": {
+   "pass": false,
+   "note": "all providers at limit; data_table held (E-420)"
+  },
+  "playbooks-live.business-document": {
+   "pass": false,
+   "note": "private routing left no model (E-420)"
+  },
+  "playbooks-live.expense-review": {
+   "pass": false,
+   "note": "wrong total: gave 3,634.48, exact is 3,694.47 (E-422)"
+  }
+ }
+}

@@ -12,6 +12,7 @@
 import type { Config } from "../config/index.ts";
 import type { Finding } from "../cli/doctor.ts";
 import type { Chore } from "./chores.ts";
+import type { PrivateRoutesReport } from "../models/private-routes.ts";
 
 export type State = "verified" | "assumed" | "fact" | "off" | "missing" | "broken";
 
@@ -73,6 +74,8 @@ export interface StatusInput {
   chores?: Chore[];
   /** Results of the live checks (doctor.ts checkServices), by id. */
   probes?: Finding[];
+  /** Which model route can take mail, contacts and customer records (E-610, ADR-0221). */
+  privateRoutes?: PrivateRoutesReport;
   checkedAt?: string;
 }
 
@@ -115,9 +118,22 @@ function brain(i: StatusInput): Item {
   return { id: "brain", group: "Thinking", title: "Thinking: nothing to think with", state: "missing", optional: false, detail: "No model is set up and the open endpoints are switched off.", ...(getKey ? { fix: getKey } : {}) };
 }
 
+/** Mail, contacts and customer records go only to models that keep them private (S-02): is there one, and what can be added for free? */
+function privateData(r: PrivateRoutesReport): Item {
+  const [first, ...more] = r.add;
+  const routes = r.routes.filter((x) => x.state !== "not-set-up").map((x) => `${x.name}: ${x.detail}`).join(" ");
+  const fixBox = r.routes.find((x) => x.keyProvider && (x.state === "not-set-up" || x.state === "off") && x.add);
+  if (r.mode === "off") return { id: "private", group: "Thinking", title: "Business data: private routing is off", state: "off", optional: true, detail: r.summary };
+  if (r.ready) return { id: "private", group: "Thinking", title: "Business data stays on private models", state: r.live ? "assumed" : "fact", optional: true, detail: `${r.summary} ${routes}`.trim() };
+  if (!r.blocked) return { id: "private", group: "Thinking", title: "Business data: only short steps can stay private", state: "assumed", optional: true, detail: `${r.summary} ${routes}`.trim(), ...(first ? { fix: { text: first, ...(fixBox?.url ? { url: fixBox.url } : {}) } } : {}) };
+  return { id: "private", group: "Thinking", title: "Business data: no private model can answer", state: "missing", optional: true,
+    detail: `${r.summary} ${routes}${more.length ? ` More: ${more.join(" ")}` : ""}`.trim(),
+    ...(first ? { fix: { text: first, ...(fixBox?.keyProvider && first === fixBox.add ? { provider: fixBox.keyProvider, ...(fixBox.url ? { url: fixBox.url } : {}) } : {}) } } : {}) };
+}
+
 export function buildStatus(i: StatusInput): StatusReport {
   const probes = new Map((i.probes ?? []).filter((f) => f.id).map((f) => [f.id!, f]));
-  const items: Item[] = [brain(i)];
+  const items: Item[] = [brain(i), ...(i.privateRoutes ? [privateData(i.privateRoutes)] : [])];
 
   const nodeOk = Number(i.nodeVersion.split(".")[0]) >= 24;
   items.push({ id: "window", group: "The window", title: "The chat window", state: i.config.secrets.apiToken ? "verified" : "broken", optional: false,
@@ -148,7 +164,7 @@ export function buildStatus(i: StatusInput): StatusReport {
     : { id: "pc", group: "This computer", title: "Computer control is off", state: "off", optional: true, detail: "Switch it on when you want IMPEX to work in your apps.", fix: { text: "Add the line IMPEX_PC_CONTROL=on to the file called .env, then restart IMPEX.", command: "npm run setup:desktop" } });
 
   const levels = { ask: "asks before anything that sends, deletes, pays or changes something outside", auto: "acts without asking, and asks again once a task has read outside text (web, email) that could be trying to steer it", full: "does not ask; the few dangerous actions your own words did not ask for are still refused" } as const;
-  items.push({ id: "autonomy", group: "Safety", title: `Autonomy: ${i.autonomy}`, state: "fact", optional: true, detail: `IMPEX ${levels[i.autonomy]}. Change it in Settings.` });
+  items.push({ id: "autonomy", group: "Safety", title: `Autonomy: ${i.autonomy}`, state: "fact", optional: true, detail: `IMPEX ${levels[i.autonomy]}. ${i.autonomy === "full" ? "The chat window keeps this level on purpose each time it opens." : "Set with IMPEX_AUTONOMY in the .env file; the chat window raises it to full access each time it opens."}` });
   const paid = i.config.dailyBudgetUsd > 0;
   items.push({ id: "budget", group: "Safety", title: paid ? `Spending limit: $${i.config.dailyBudgetUsd} a day` : "Spending limit: $0", state: "fact", optional: true,
     // Services billed per use run only when named, whatever the budget (E-89).

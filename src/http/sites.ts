@@ -9,7 +9,7 @@ import path from "node:path";
 import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
 import { realish } from "../shared/realpath.ts";
-import { childEnv, isInside, runProcess, type PcExecResult } from "../tools/builtin/pc.ts";
+import { childEnv, isInside, isSensitivePath, runProcess, type PcExecResult } from "../tools/builtin/pc.ts";
 
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".htm": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8",
@@ -59,7 +59,8 @@ export function serveSite(sitesDir: string, route: string, res: { writeHead(stat
 
 function listFiles(dir: string): string[] {
   const out: string[] = [];
-  const walk = (d: string) => { for (const n of fs.readdirSync(d)) { if (n.startsWith(".") || n === "node_modules") continue; const p = path.join(d, n); if (fs.statSync(p).isDirectory()) walk(p); else out.push(p); } };
+  // A link inside the folder would publish whatever it points at (E-437), so none is followed or published.
+  const walk = (d: string) => { for (const n of fs.readdirSync(d)) { if (n.startsWith(".") || n === "node_modules") continue; const p = path.join(d, n); const st = fs.lstatSync(p); if (st.isSymbolicLink()) throw new Error(`${p} is a link; a published folder holds real files only. Copy the file in instead.`); if (st.isDirectory()) walk(p); else out.push(p); } };
   walk(dir);
   return out;
 }
@@ -88,7 +89,7 @@ export function sitesTools(o: { sitesDir: string; workspace: string; publicUrl: 
       const files = listFiles(src);
       const bytes = files.reduce((n, f) => n + fs.statSync(f).size, 0);
       if (files.length > MAX_FILES || bytes > MAX_BYTES) throw new Error(`Too big to publish: ${files.length} files, ${(bytes / 1e6).toFixed(1)} MB (the limit is ${MAX_FILES} files and ${MAX_BYTES / 1e6} MB).`);
-      if (files.some((f) => /\.(env|key|pem|p12|pfx)$|(^|[\\/])\.env/i.test(f))) throw new Error("The folder has key or .env files in it: those are never published. Remove them first.");
+      if (files.some((f) => /\.(env|key|pem|p12|pfx)$|(^|[\\/])\.env/i.test(f) || isSensitivePath(f))) throw new Error("The folder has key or .env files in it: those are never published. Remove them first.");
       if (o.remote) {
         const tar = spawnSync("tar", ["-czf", "-", "-C", src, "."], { windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
         if (tar.status !== 0) throw new Error(`Could not pack the site: ${String(tar.stderr).slice(0, 200)}`);
@@ -147,6 +148,7 @@ export function cloudflarePagesTool(o: { workspace: string; run?: WranglerRunner
     name: "cloudflare_pages_publish",
     description: "Publish a static website from workspace to Cloudflare Pages' free static hosting. First use needs a free Cloudflare account and `npx wrangler login`. Only files from the chosen folder are uploaded; keys, .env files, node_modules and symlinks are refused. Public deployment always requires approval.",
     risk: "consequential",
+    repeatSafe: true, // publishing the same folder under the same name again is the same site
     // On demand with the workspace tools (a site is built there): ungrouped, it was sent with every plain question (audit E-32).
     group: "workspace",
     input,

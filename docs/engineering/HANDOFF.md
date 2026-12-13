@@ -17,6 +17,30 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-13: security audit and fixes (Claude Code, branch claude/project-thread-86zvc9, ADR-0195, E-430..E-457)
+- Changed: `fetch-url.ts` (`fetchPublicFollowing`), new `exfil.ts`, `pc.ts`/`code.ts` secret reads, `github.ts`, `world.ts`, `triggers.ts`, `image.ts`, `lookup.ts` + `qr-png.ts` (local QR; `src/observer/qr.ts` copied byte-identical from PR 137), public mail tools/store/conversation, `bridge.ts`, `http/server.ts` (Siri log), `http/sites.ts`, `email/channel.ts`.
+- Verified: new suites `security-*` (SSRF, URL exfil, secret reads, public mail, cross-user 6 tests, injection 19 attacks x 3 levels) plus edited existing tests; `npm run check` result is in the PR. All mocked: no live Photon, mailbox, server or model.
+- Not verified: the live Cloudflare Worker's `Authentication-Results` handling (E-434), real redirects/DNS, Telegram/WhatsApp forwards (E-456).
+- Also fixed here (rows are in PR 144's ISSUES.md; set them to `fixed` when both merge): E-400 (`isPrivateAddress` in `src/workspace/egress.ts` now expands every IPv6 spelling of an IPv4 address) and E-403 (`isOwnState`/`isProtectedControl` follow symlinks). Test: `security-symlink-egress.test.ts`.
+- Open: E-441..E-457 (unfixed audit items, reported by read-only review and not reproduced). PR 137 keeps E-384..E-387; its E-385 (`qr_code` sends text to a third party) is fixed here by the local PNG, so close it when both merge. Not deployed.
+
+## 2026-12-13: baseline inventory and benchmark (Claude Code, branch claude/project-thread-d0fdcm, ADR-0190, E-400..E-422)
+- Changed: `evals/benchmark/` (runner, 12 weighted categories, adapters for the 7 offline evals, 155 native cases, 33 live definitions), `npm run benchmark`, `docs/benchmark/` (README, RESULTS, GATES, INVENTORY, RESEARCH, CHECKPOINT, results/, live-results.json), `test/unit/benchmark-registry.test.ts`, CLAUDE.md status section, `docs/capabilities.md`. No `src/` change.
+- Verified: `npm run check` on main a1ed6ad (2,543 tests, 7 evals pass); benchmark baseline 85.3 mocked-only, 90.8 with the live record (5 unmeasured); coverage 95.0 % lines / 84.5 % branches; `npm audit --omit=dev` 0; booted `serve.ts` smoke. Live (Linux container, free keyless models, $0): everyday 15 of 20, playbooks 2 of 8, one run each.
+- Not verified: soak/load, Windows, coding tasks and `pdf-summary` live, any real send, Oracle server, repeat runs (pass^k).
+- Open: 13 failing native cases are product defects for other threads (E-400..E-412; E-400 and E-403 are P1); E-420 (no private-safe model for business data) needs an owner decision; E-421, E-422, E-417, E-419. After other threads merge: `npm run benchmark -- --label after-<topic> --write` and compare by case id.
+
+## 2026-12-13: red Windows check on main, E-462/E-467 (Claude Code, branch claude/project-thread-hpsvng, E-560)
+- Changed: `test/unit/failure-injection.test.ts` (`assertKilledItself`), `test/fixtures/inject-child.ts` (`dieHere` writes a marker), `windows.yml` PR paths, ISSUES E-560.
+- Root cause (measured on a Windows runner): a child that kills itself is reported as `code=1 signal=null`; only a kill by the parent reports `SIGKILL`. The tests asserted the POSIX signal.
+- Verified: Linux `failure-injection.test.ts` 8/8; Windows result in the PR (workflow `windows`). Mocked, no live service.
+- Open: nothing. Do not merge or deploy without the owner.
+## 2026-12-13: tools, routing, memory, skills, cost (Claude Code, branch claude/project-thread-x4ypqb, ADR-0210..0214, E-520..E-544)
+- Changed: `src/tools/manifest.ts` + registry (output check, manifest, alternatives), router per-task cost cap, memory expiry and export, skill checks (`skill-check.ts`), `src/models/cost-report.ts`, `docs/cost-architecture.md`, tools `memory_export` and `cost_report`, routes `/v1/memory/export` and `/v1/costs`.
+- Verified: new tests tool-contract (22), router-task-budget (4), memory-lifecycle (7), skill-validation (9), cost-report (8), Saunders walkthrough (8); `npm run check` result in the PR. All MOCKED; nothing live, nothing sent.
+- Not verified: any live provider or customer send; paid-model cap on a real paid call; multi-agent was not added (no measurement).
+- Test changes (deliberate): `agent.test.ts` "hitting a limit while verifying" now triggers on the step limit (a paid call can no longer overshoot the cost limit); new E-524 test covers the cost stop. `learning.test.ts` knows the real `browser__` names; `senses.test.ts` expects the "(the tool returned no output)" text.
+- Open: E-532 (model notes rank confirmed), sensitivity field, skill availability per machine. Do not merge or deploy without the owner.
 ## 2026-12-11: conversation recorder and review (Claude Code, branch claude/project-thread-mj2lkz, ADR-0185, E-380..E-383)
 - Changed: `src/sessionlog/` (events, recorder, analyze, findings, facade), hub/Photon/Telegram/WhatsApp wiring, `publicLineHook` + optional `session` option in `src/public/imessage-os.ts`, `selfdirect.ts` + `controller.ts` (`sessionFindings`: `SR:` tasks, report section), `src/cli/session-review.ts`, three settings.
 - Verified: `npm run check` (numbers in the PR). New tests: recorder privacy and lifecycle, 12 analyzer rules, hub end to end, findings store, public hook, controller pickup and acceptance. All mocked.
@@ -186,3 +210,51 @@ Format:
 - Not verified: any live Canvas, GitHub, mailbox, Microsoft or Google token; a phone opening the QR or the camera scan path; presets are from public docs.
 - Owner steps: none needed to merge. To use: ask IMPEX to "connect my Canvas" (it returns a one-time link), make a Canvas token (Account, Settings, New Access Token), paste it on the page. For a phone to open the link, IMPEX needs an address it can reach (`IMPEX_PUBLIC_URL`).
 - Next free: E-388, ADR 0187 (check open PRs).
+
+## 2026-12-13: intent, planning and verification upgrade (Claude Code, branch claude/project-thread-pxgj44, ADR-0205/0206, E-330, E-490..E-492)
+- Changed: `src/brain/plan.ts` (`closeFromEvidence`), `src/brain/deliverables.ts` (new), `src/brain/completion.ts` (`deliverable_incomplete`), `src/brain/agent.ts` (tracker note, deliverable nudge, closure before the completion decision), `evals/planning.ts` (+6 scenarios), tests `deliverables.test.ts`, `planning-engine.test.ts`.
+- Verified: `npm run eval:planning` main 15/15 -> 21/21 (the 6 new ones: 4 red on main, 2 guards); new unit tests; `npm run check` in the PR. All mocked (scripted models); nothing live.
+- Not verified / assumed: no live model run; no real browser opening of a generated page (E-490); word-list intent detection on real chats (E-492); unattended runs (goal sessions, scheduled tasks) are left out of the deliverable gate on purpose.
+- Open: E-490, E-491, E-492; merge and deploy are the owner's.
+
+## 2026-12-12: owner's "test IMPEX, find what it lacks, fix its external bugs and inconveniences" (Claude Code, branch claude/project-thread-9veqzj)
+- Method: Node 24 container; baseline `npm run check` green (2,537 tests, 0 fail); `npm run serve` on keyless free models with a scratch data folder, probed over HTTP (13 prompts, a fuzz of the API), the web window, status page, Business page and public pages in a real browser (Playwright, screenshots), the one-shot CLI, and the live everyday pack (`npm run eval:everyday:live`, 17 of 20 jobs when this was written).
+- Found and fixed (E-388..E-393, one draft PR): false `incomplete` after a retried image (new `Tool.repeatSafe`); `schedule_task` refusing agreeing `at` + `in_seconds`; the Business page could add only Saunders (now any business by name, id derived); `HEAD /health` 404; status/doctor pointing to a Settings control that does not exist; email tool text pushing weak models to draft instead of send.
+- Verified: `npm run check` after the changes: 2,543 tests, 0 fail, 6 skipped, all seven evals pass. New tests failed before their fixes (repeat-safe, scheduler, business registry/tool/route, http HEAD, status). The Business form was also clicked in a real browser against the running app and created the business with the safe defaults. Live: the image retry and the reminder were seen live before the fixes; NOT re-run live after (the container's shared-IP free quotas ran out).
+- Live pack result today (this container, not the PC): the failures were environmental or model quality, not IMPEX logic: OVH keyless rests until 2027 (private jobs `inbox-triage`, `remember-and-recall` have no private model), Open-Meteo 429 (weather fell back to a web page and said so), shops answering 403, search results off-topic (`research-doc`), a weak model drafting instead of sending (`send-email`, addressed by E-393 wording, not re-measured).
+- Seen, not changed: the chat window forces Full access on every open (E-392, owner's 2026-12-01 choice); E-330 (a plan step the model never closes ends a finished task `incomplete`) also hit the live `reminder` job and still needs the planning-engine owner; a new API session answered with a number from an earlier session's chat (memory carries recent context into fresh sessions; left alone).
+- Next free: E-394, ADR 0187 (0186 is the observers branch, PR 137, whose E-384..E-387 this avoids).
+
+## 2026-12-13: durable missions and recovery (Claude Code, branch claude/project-thread-n26cbw, ADR-0200)
+- Why: owner's master directive, sections 9, 24, 27, 30 (mission durability, resilience, performance, observability). Method: read the existing goals, scheduler, ledger and replay-guard code, then tried to break it with real SIGKILLs before changing anything.
+- Found no defect in: goal store and ledger writes under a kill, a goal's payment replayed after a kill, concurrent scheduler passes, a model that answers only malformed tool calls (bounded at 32 calls). Those are now tests.
+- Fixed (E-460, E-462, E-464, E-465, E-466): sent-mail ledger on the shared JSON store; one-off plain reminders delivered at least once; emergency stop (`src/shared/halt.ts`, tool guard in `app.ts`, goal worker, scheduler, `/v1/halt`, `/halt`, `/unhalt`); ops view (`src/ops/snapshot.ts`, `GET /v1/ops`, `/ops`); `withLogContext` correlation. New tests failed before the fixes (ledger damage, reminder kill).
+- Changed: `src/email/sent-ledger.ts`, `src/scheduler/runner.ts`, `src/goals/worker.ts`, `src/shared/logger.ts`, `src/app.ts` (halt, ledger warn), `src/http/server.ts`, `src/cli/commands.ts`; new `src/shared/halt.ts`, `src/ops/snapshot.ts`, `scripts/perf-baseline.ts`, `test/fixtures/inject-child.ts`, `test/unit/{failure-injection,halt-ops,log-correlation}.test.ts`.
+- Measured: `scripts/perf-baseline.ts` before and after (ADR-0200): nothing slower except the ledger write, +1 ms; no optimisation needed.
+- Not verified: anything live (a real 24-hour goal, the deployed process killed, the stop from iMessage). Open: E-469 (breaker state), E-470 (iMessage outbox counts in the ops view).
+- Next free: E-471 inside this thread's block (E-460..E-489), ADR 0201.
+
+## 2026-12-13: benchmark tool and routing defects (Claude Code, branch claude/project-thread-vtrllk, ADR-0215, E-401, E-402, E-407, E-408, E-409, E-419)
+- Why: PR 144's benchmark found these; each was read in source first, then a test written and watched failing.
+- Changed: `src/tools/registry.ts` (`describeThrown`, capped failure text, long regexes out of specs), `src/brain/agent.ts` (`isSmallTalk`, `shortGroup`), `src/brain/intent.ts` (checkout/login/sign up, `delegation` and list words), `src/brain/delegate.ts`, `src/app.ts` (list tools in `schedule`, delegate/team in `delegation`), `src/setup/friendly.ts`, nine group descriptions shortened. New tests: `tool-failure-text`, `small-talk`, `prompt-size`, additions to `coding-eval` and `friendly`.
+- Verified (mocked): `npm run check` green (typecheck, tests, seven evals); `npm run benchmark -- --label after-tools --write`: the six failing cases pass, none regressed (`docs/benchmark/RESULTS.md`). Plain-question tool specs 17,740 to 13,779 characters.
+- Not verified: anything live; the server's 12,027-token first call (E-419 stays open, needs a request dump on the PC); whether free models still pick `team` or the lists as often when they load by words.
+- Next free: E-570 block untouched here (nothing new found), ADR 0216.
+
+## 2026-12-13: private-safe route for business data (Claude Code, branch claude/project-thread-szfl02, ADR-0221, E-610..E-613)
+- Why: benchmark E-420: with strict private routing and only keyless providers, five of eight playbooks and `draft-reply` had no allowed model, and the task found out only after reading the mailbox. Decision (owner's standing rule, via the coordinator): serve business data from private-safe free routes only, never relax the rule.
+- Changed: new `src/models/private-routes.ts` (report: Ollama, Groq, Cerebras, Cloudflare, OVH; states usable/tight/scarce/resting/off/not-set-up; `withPrivateRouteHold`); `src/app.ts` (`app.privateRoutes()`, the gate holds `privateOutput` tools while blocked); `src/setup/status.ts` + `from-app.ts` (a "Business data" item); `src/cli/doctor.ts` (offline line, `readPrivateMode`, local-Ollama finding carries `names`). Tests: `private-routes.test.ts` (18), `private-route-app.test.ts` (3, red before the wiring).
+- Verified: `npm run check` (Node 24); everything mocked (FakeProvider, stub fetch). NOT verified: any live route. No Ollama, Groq, Cerebras or Cloudflare key was reachable from the cloud container, so whether the owner's CPU-only PC model answers a business step in time (E-129 timed out) is open (E-613).
+- Facts used: Groq free plan 8,000 tokens a minute vs a business step of about 14,000 (E-109) = `tight`, not blocked (short steps fit); OVH anonymous = one request per model per year = `scarce`; Cerebras needs a card for new accounts (ADR-0160), so it is counted if the owner has a key but never suggested.
+- Owner steps (free, none needed to merge): install Ollama + a small model on the PC, or add a free Groq or Cloudflare key on the Models page; then press Check now on the status page.
+- Next free: E-614 inside this thread's block (E-610..E-619), ADR 0222.
+
+## 2026-12-13: benchmark reliability and planning defects (Claude Code, branch claude/project-thread-vbkfgb, ADR-0218, E-404, E-405, E-406, E-410, E-411, E-421, E-422)
+- Why: draft PR 144 (benchmark, ADR-0190) listed failing native cases and two live failures; each was checked against source and fixed with a test that failed first. This branch carries PR 144 (merged in) so the benchmark can be rerun.
+- Fixed: E-404 (`evidence.ts` claim check counts source edits only), E-405 (`permission-claim.ts` "never ask ... before sending"), E-406 (`requirements.ts` quoted/forwarded/pasted text is data), E-410 (`hub.ts` plain "stop"), E-411 (`server.ts` `finishTitle`).
+- E-421: budget-sheet reproduced offline (never-advanced plan steps; settling call fails, `catch` path ended incomplete): `plan.ts closeFromEvidence` now covers pending steps, `agent.ts closeStepsFromRecord` is used by the catch path too, 4 `eval:planning` scenarios (2 red before). a live repeat of budget-sheet (all plan steps done, file made by `data_table save_as`, status incomplete) found a third cause: `deliverables.ts` did not count `data_table` as a file maker (fixed, unit test red before). `plan-dates` did not reproduce in 5 live repeats (it passed, or answered with no date tool); `evals/live-kit.ts` now prints the plan and `incomplete` reasons of any task not done.
+- E-422: the live total 3,634.48 was the tool's 3,694.47 less a suspected duplicate 59.99 the model removed itself (its last step was `calculate`), not an arithmetic slip. `expense-review` playbook text keeps a flagged duplicate in every total.
+- E-407, E-408, E-409 were fixed here first and then dropped: draft PR 146 (tools thread) fixes the same three, and the two would conflict.
+- Not touched on purpose: `registry.ts`, egress and code tools (other threads: E-400, E-401..E-403 still fail in the benchmark).
+- Verified: unit tests per fix; `npm run eval:planning` 25/25; `npm run check` result and benchmark before/after in the PR text. Live: only plan-dates and budget-sheet reruns (before the closure change); nothing live after it.
+- Next free in this block: E-590 (no new id was needed), ADR 0219.

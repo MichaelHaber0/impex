@@ -4,6 +4,7 @@ import { formatError } from "../cli/commands.ts";
 import { isTemporaryFailure } from "../models/errors.ts";
 import type { ApprovalRequest } from "../orchestrator.ts";
 import { lastTaskStart } from "../brain/compact.ts";
+import { withLogContext } from "../shared/logger.ts";
 import { pause } from "../shared/sleep.ts";
 import type { Job, Schedule } from "./store.ts";
 import { checkTrigger, describeTrigger } from "./triggers.ts";
@@ -56,6 +57,9 @@ export function reminderText(job: Pick<Job, "message" | "objective" | "trigger">
 /** A one-off job that needs a model run is tried again after a temporary failure: this many tries, spaced like this. */
 const MAX_TRIES = 5;
 const RETRY_AFTER_MIN = [2, 10, 30, 60, 120];
+/** A plain one-off reminder is delivered at least once: if the process dies before it is confirmed it comes again this much later. */
+const REMINDER_RETRY_MS = 2 * 60_000;
+const MAX_REMINDER_TRIES = 3;
 
 /** The message that carries a retried one-off on; the conversation above it holds what the first try already did. */
 const CARRY_ON =
@@ -87,6 +91,9 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, claim: 
   let ran = 0;
   for (const job of schedule.due()) {
     if (opts.signal.aborted) break;
+    // Michael's emergency stop (ADR-0200): a plain reminder is only a message and still goes out; anything that needs the
+    // model, a trigger check or a tool waits, still due, and runs after the resume.
+    if (app.halt?.refusal("background") && reminderText(job) === undefined) continue;
     if (!claim(job.id)) continue;
     // Advance first: a crash or failure never causes a tight retry loop. A one-off model run is kept instead, a few
     // minutes on, and removed once it has run or has failed for good (below).
@@ -101,7 +108,12 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, claim: 
     // been cancelled, or run and advanced by another pass. Then it is not this pass's to run (E-113).
     let tries = 0;
     if (oneOffModelRun) tries = schedule.defer(job.id, RETRY_AFTER_MIN[Math.min(job.attempts ?? 0, RETRY_AFTER_MIN.length - 1)]! * 60_000, session.id, job.nextRunAt);
-    const current = oneOffModelRun ? tries > 0 : schedule.complete(job.id, job.nextRunAt);
+    // A one-off plain reminder is the same: kept, two minutes on, until it has been handed on, so a kill between taking
+    // it and delivering it brings it again instead of losing it for good (E-462). Repeating ones advance first as before:
+    // their next run is their retry. A delivery cut off MAX_REMINDER_TRIES times is dropped, never looped.
+    const oneOffReminder = job.repeat === "none" && !job.everyMs && !job.cron && !job.trigger && reminderText(job) !== undefined;
+    if (oneOffReminder) tries = schedule.defer(job.id, REMINDER_RETRY_MS, undefined, job.nextRunAt);
+    const current = oneOffModelRun || oneOffReminder ? tries > 0 : schedule.complete(job.id, job.nextRunAt);
     if (!current) {
       app.logger.info("schedule_stale_skipped", { job: job.id });
       continue;
@@ -137,8 +149,14 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, claim: 
     const words = reminderText(job);
     if (words) {
       schedule.setResult(job.id, words);
-      app.logger.info("schedule_reminder", { job: job.id });
+      app.logger.info("schedule_reminder", { job: job.id, ...(oneOffReminder && tries > 1 ? { redelivered: tries } : {}) });
+      if (oneOffReminder && tries > MAX_REMINDER_TRIES) { // cut off every time it was tried: not worth another loop
+        schedule.complete(job.id);
+        app.logger.warn("schedule_reminder_dropped", { job: job.id, tries });
+        continue;
+      }
       await send(words, undefined, words, true);
+      if (oneOffReminder) schedule.complete(job.id);
       continue;
     }
     // A trigger (ADR-0066): plain code checks it; the model runs only when it fires.
@@ -170,13 +188,13 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, claim: 
       prompt = triggerPrompt(job, fired.what ?? "");
     }
     try {
-      const reply = await app.orchestrator.handle(session, carriedOn ? CARRY_ON : prompt, {
+      const reply = await withLogContext({ job: job.id }, () => app.orchestrator.handle(session, carriedOn ? CARRY_ON : prompt, {
         signal: opts.signal,
         unattended: "a scheduled task",
         request: job.objective,
         ...(carriedOn ? { resume: true } : {}),
         ...(opts.approve ? { approve: (req: ApprovalRequest) => opts.approve!(job, req, session.id) } : {}),
-      });
+      }));
       if (oneOffModelRun) schedule.complete(job.id); // it ran: the one-off is done
       if (job.quiet && NO_UPDATE.test(reply.text)) {
         app.logger.info("schedule_quiet", { job: job.id });
