@@ -3,6 +3,74 @@
 Entries moved out of `docs/engineering/HANDOFF.md`, which keeps the newest 15. Newest first; history, not current state
 (some name files at the paths they had then).
 
+## 2026-12-09 (night): rate IMPEX on coding work, E-320..E-330 (Claude Code, branch claude/project-thread-9w45z4)
+- Changed: `evals/coding-live.ts` + `evals/coding/` (4 graded tasks, hidden suites, reference solutions; `npm run eval:coding:live`),
+  `src/brain/intent.ts` (coding requests: data/lookup/goals/machines/browser/workspace only on their own words, E-322, E-324),
+  `src/brain/code-modes.ts` + `evidence.ts` (`run_command` counts as a test run E-323; relative and absolute path of one file settle a
+  retry E-329), `src/app.ts` (the coding prompt names the workspace folder, E-321), tests, `docs/evals/coding-rating-2026-12-09.md`.
+- Verified: live on free models in a throwaway container (runs C before, D after; one run per cell): average 69 to 92.5 of 100 against
+  a Claude baseline at 100; first call 71K to 39K characters; `npm run check`: 2186 tests, 2178 pass, 0 fail, 8 skipped, evals green.
+  Each fix has a test that failed without it.
+- Not verified: variance (one run each), t4's reminder step (private-safe models were all at their limit), any run on the PC.
+- Open: E-325, E-326, E-327, E-330 (plan step never closed: `incomplete` on finished work); rerun on a machine with a free Groq key.
+## 2026-12-09 (late): welcome sequence for a new person's first messages (Claude Code, branch claude/project-thread-ai0kbe)
+- Why: owner wants the very first thing IMPEX sends to be a cool welcome ("Founded by Michael Haber"), then the banner picture and how to add the contact and set its poster.
+- Changed: `src/public/contact-card.ts` (`welcome`/`howTo` options, `DEFAULT_WELCOME`, `defaultHowTo()`; `defaultContactCard()` now returns the welcome sequence with the portrait poster on, `welcome: false` / `poster: false` opt out), `src/public/imessage-os.ts` (`sendCard` is a resumable sequence: welcome text, poster, .vcf, steps; files uploaded before anything is sent; a `step` column records each bubble so none repeats; with `welcome` set it goes before the first answer, so it works with or without `introduce`), tests in `public-contact-card.test.ts` (+2) and `public-imessage-os.test.ts` (+5). Fixed text, no model call, $0. The owner's own line does not use this layer: no variant.
+- Verified: mocked (stub Photon fetch) only. The iOS tap path in the steps text (Contacts, IMPEX, Contact Photo & Poster, or Edit then Add Photo) follows TidBITS' iOS 26 walk-through, not a phone.
+- Open: deploy thread, no code change needed if the pilot already passes `defaultContactCard({ url })` and calls `pub.introduce(...)` (docs/public-impex.md); delete the `public_imessage_cards` rows of test chats first if you want a number to see the welcome again (or `pub.forget(account)`).
+
+## 2026-12-09: Native email for every public account (Claude Code, branch claude/project-thread-hmhcag)
+- Changed: `src/public/mail/` (address, mime, sanitize, attach, store, inbound, outbound, service, tools), `src/billing/mail-broker.ts` and broker routes,
+  public wiring (`index.ts`, `server.ts`, `platform*.ts`, `abilities.ts`, `conversation.ts`, `web.ts`), settings rows (`IMPEX_MAIL*`, `IMPEX_BROKER_RESEND_*`),
+  `docs/decisions/0171-native-email.md`, `docs/native-email.md`, `docs/cloudflare/impex-email-worker.js`, `deploy/impex-email-inbound.caddy`.
+- Verified: mocked only (`test/unit/mail-*.test.ts`, stub fetch, in-memory SQLite); settings registry test passes. Nothing live: no real inbound message, no Resend send.
+- Not verified / assumed: Cloudflare's retry behaviour (from its docs), the Worker contract, the Resend request shape and limits.
+- Open: deploy thread deploys on the owner's word; the catch-all stays off until the test mail arrives (docs/native-email.md); E-306..E-309.
+
+## 2026-12-09: iMessage chat background via Photon (Claude Code, branch claude/project-thread-66xqxh)
+- Changed: `src/photon/background.ts` (24 Apple presets, `/background silver`), `capabilities.ts` (`space.background`, PATCH one space), `signals.ts` (`background`), `channel.ts` (owner command, no model call); ADR-0145 addendum; tests in `photon-background`, `photon-signals`, `photon-channel-os`.
+- Verified: mocked only (stub fetch). Source: Photon live OpenAPI spec 2026-07-01 (UpdateSpaceRequest.background, SpaceBackgroundPresetName incl. colorSilver).
+- Not verified: Photon accepting it on the shared line; Apple showing it on the owner's phone.
+- Open: after deploy the owner texts `/background silver` to the IMPEX line; if Photon answers 422 the fallback is a wallpaper image the owner sets by hand.
+
+## 2026-12-09: IMPEX contact card sent into the chat (Claude Code, branch claude/project-thread-4fyhxf)
+- Changed: `src/public/contact-card.ts` (new: vCard 3.0 builder, `defaultContactCard()` with the site's 180px icon), `src/public/imessage-os.ts` (option `contactCard`; one sentence + `IMPEX.vcf` after the first answer of each chat, claimed once, 3 tries; `introduce(sender, account)` for the pilot's activation step; `forget` clears it), tests `public-contact-card.test.ts` (5) + 5 in `public-imessage-os.test.ts`.
+- Verified: mocked only (stub Photon fetch). The card carries the line's number (a shared line's number differs per assignment), never the person's own.
+- Not verified: how iOS shows the attachment and that "Add to Contacts" saves name, number and logo; only the owner's phone shows it. iOS never lets a sender write a contact, so it is one tap in the chat, not zero.
+- Open: the off-git pilot passes `contactCard: defaultContactCard({ url })` to `createPublicIMessage` and calls `pub.introduce(...)` when the start phrase activates a seat (steps in `docs/public-impex.md`); the deploy thread deploys.
+
+## 2026-12-09: iMessage wishlist gaps: inline replies in, status/pause/change-plan, public egress check (Claude Code, branch claude/project-thread-1nx1d7)
+- Changed: `photon_outbox.preview` + `previewOf` (a reply to IMPEX's message is understood), `aggregate.ts replyContextLine`, `channel.ts`, `public/imessage-os.ts`;
+  `chat/hub.ts` status / pause / continue / change-the-plan words (only while a task runs); `public/egress-check.ts`, `deploy/impex-public.service` (E-236).
+- Verified: npm run check (Node 24); all mocked (stub fetch, FakeProvider). Not verified: any of it live; the owner's phone must try a reply to an old message, "status", "pause", "continue".
+- Open: group chats and Stable-only effects stay out; no live-view stream.
+
+## 2026-12-09: Photon read and typing API change (Claude Code, branch claude/photon-read-typing-api)
+- Changed: `src/photon/signals.ts` (new: read receipt = message with message.read content and parentMessageId, typing = message with typing content), `channel.ts` and
+  `src/public/imessage-os.ts` use it; `capabilities.ts` drops the removed routes and allows the typing content type.
+- Verified: npm run check (Node 24): 2,129 pass, 0 fail, 8 skipped. All mocked (stub fetch); `photon-signals.test.ts` (4) and updated channel tests.
+- Live (deploy thread): the message.read send answers 202 (the space /read route gave 422). Not verified: the owner-visible "Read" and typing dots. The SDK stays 0.10.0 (0.12.0 has markSpaceRead / SendTypingContent); bump separately when the check stays green.
+- Open: owner phone test that "Read" and the typing dots show.
+
+## 2026-12-11: backlog sweep (Claude Code, branch claude/project-thread-gr7n6v, ADR-0184)
+- Why: owner said "build everything left"; picked open items on areas no open draft PR touches.
+- Changed: `src/setup/autostart.ts` + chores `autostart`/`ollama-autostart` (E-362); `private` memory notes in `src/memory/store.ts`, `tools.ts`, `src/app.ts` (E-93 part); `src/business-os/legacy-optouts.ts`, `Crm.suppressLegacyHash`, CLI `import-optouts` (E-79); `test/unit/git-env.ts` + `scripts/measure-git.ts` (E-132 part); `src/photon/line-view.ts`, `imessage_status` tool, `App.imessage` (E-357).
+- Verified: five new test files, mocked/temp files only. Not verified: a real Startup folder or reboot, the PC's git slowness, a real iMessage line, the server's old outreach files.
+- Owner steps after deploy: press "Start IMPEX with Windows" and "Start Ollama with Windows" on the status page; run `npm run business -- import-optouts saunders` (dry run), then `--apply`, on the server's data before Saunders goes live; run `node scripts/measure-git.ts` on the PC and note the numbers in E-132.
+- Next free: E-376 (E-362 used here; check open PRs), ADR 0185.
+
+
+## 2026-12-11: review fixes on the backlog sweep (PR 132, Claude Code)
+- OpenCode on PR 132: fixed `scripts/measure-git.ts` (credential.*/protocol.* values hidden, P1) and the legacy opt-out import (a ledger complaint is imported as `complained`; an old unsubscribe never softens a customer already marked `complained`; new test). Rejected P2 on `imessage_status`: `photon-chats.json` maps only the owner's paired chat (hub pairing), the tool already returns nothing when any message is `privateData`, and the texts are the owner's own.
+- PR 133 review: `Crm.suppress` itself now never softens a complaint (suppression row and customer), so the plain-address import path is covered too; the import builds a Set instead of `includes` in a loop. New test failed before the fix.
+
+## 2026-12-12: owner's "test IMPEX, find what it lacks, fix its external bugs and inconveniences" (Claude Code, branch claude/project-thread-9veqzj)
+- Method: Node 24 container; baseline `npm run check` green (2,537 tests, 0 fail); `npm run serve` on keyless free models with a scratch data folder, probed over HTTP (13 prompts, a fuzz of the API), the web window, status page, Business page and public pages in a real browser (Playwright, screenshots), the one-shot CLI, and the live everyday pack (`npm run eval:everyday:live`, 17 of 20 jobs when this was written).
+- Found and fixed (E-388..E-393, one draft PR): false `incomplete` after a retried image (new `Tool.repeatSafe`); `schedule_task` refusing agreeing `at` + `in_seconds`; the Business page could add only Saunders (now any business by name, id derived); `HEAD /health` 404; status/doctor pointing to a Settings control that does not exist; email tool text pushing weak models to draft instead of send.
+- Verified: `npm run check` after the changes: 2,543 tests, 0 fail, 6 skipped, all seven evals pass. New tests failed before their fixes (repeat-safe, scheduler, business registry/tool/route, http HEAD, status). The Business form was also clicked in a real browser against the running app and created the business with the safe defaults. Live: the image retry and the reminder were seen live before the fixes; NOT re-run live after (the container's shared-IP free quotas ran out).
+- Live pack result today (this container, not the PC): the failures were environmental or model quality, not IMPEX logic: OVH keyless rests until 2027 (private jobs `inbox-triage`, `remember-and-recall` have no private model), Open-Meteo 429 (weather fell back to a web page and said so), shops answering 403, search results off-topic (`research-doc`), a weak model drafting instead of sending (`send-email`, addressed by E-393 wording, not re-measured).
+- Seen, not changed: the chat window forces Full access on every open (E-392, owner's 2026-12-01 choice); E-330 (a plan step the model never closes ends a finished task `incomplete`) also hit the live `reminder` job and still needs the planning-engine owner; a new API session answered with a number from an earlier session's chat (memory carries recent context into fresh sessions; left alone).
+- Next free: E-394, ADR 0187 (0186 is the observers branch, PR 137, whose E-384..E-387 this avoids).
 ## 2026-12-10: native email over Photon Beta (Claude Code, branch claude/project-thread-u0kt75)
 - Why: owner replaced the Brevo outbound plan with Photon Beta for inbound and outbound mail on impex.dpdns.org, paid only from promotional credit.
 - Changed: `src/billing/photon-credit.ts` (credit hard stop), `photon-mail.ts`, `photon-mail-api.ts` (broker, allow-listed SDK adapter), routes in `broker.ts` and `broker-index.ts`; `src/public/mail/photon.ts` (signed webhook, dedupe, broker client), `store.ts` (four tables, verdict and link), `service.ts` (thread lookup, delivery follow-up), `tools.ts` (forward, `email_status`), wiring in `index.ts`, `server.ts`, `platform.ts`, `conversation.ts`; 15 settings rows; ADR-0178; `docs/native-email.md` rewritten (billing, options, DNS runbook, credentials, checklist); issues E-341..E-345.

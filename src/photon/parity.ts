@@ -36,6 +36,8 @@ export const WINDOW_PARITY: Record<string, Way> = {
   "/v1/settings": tools("settings_show", "settings_change"),
   "/v1/manage": tools("start_goal", "cancel_goal", "resume_goal", "automation_preset", "workflow_manage", "forget", "memory_correct", "memory_confirm", "delete_skill", "forget_lesson", "connect_service", "disconnect_service", "connection_reconnect", "vault_status"),
   "/v1/proposals": tools("proposals_show", "proposal_decide"),
+  "/v1/memory/export": tools("memory_export"),
+  "/v1/costs": tools("cost_report"),
   "/v1/status": tools("setup_status"),
   "/v1/status/fix": tools("setup_fix"),
   "/v1/logs": tools("log_tail"),

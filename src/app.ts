@@ -1549,7 +1549,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       if (!p) return undefined;
       const kind = p.kind === "lesson" ? "lesson" : "skill";
       if (accept && kind === "lesson") insights.add({ when: p.description, advice: p.steps, source: "self" });
-      else if (accept) skills.save(p.name, p.description, p.steps);
+      else if (accept) skills.save(p.name, p.description, p.steps, "model");
       return { saved: accept, kind };
     },
     settled: async () => {

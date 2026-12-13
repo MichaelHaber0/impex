@@ -9,6 +9,8 @@ import type { Tool } from "../tools/registry.ts";
 import { LEARNING_GROUP, keywords } from "./insights.ts";
 import { FORMER_SEED_STEPS, SEED_SKILLS } from "./skill-library.ts";
 import { PLAYBOOKS } from "../playbooks/library.ts";
+import { NotAttempted } from "../tools/outcome.ts";
+import { checkSkillText } from "./skill-check.ts";
 
 export interface Skill {
   name: string;
@@ -19,12 +21,16 @@ export interface Skill {
   /** Tasks that loaded this skill and finished / did not finish (ADR-0019). */
   wins?: number;
   fails?: number;
+  /** Counts up whenever the steps or the description change (ADR-0213); absent on a skill saved before. */
+  version?: number;
+  /** Who wrote it: IMPEX's own library, Michael, or IMPEX from a task that went well (the model, with Michael's yes). */
+  origin?: "builtin" | "owner" | "model";
 }
 
 export interface SkillStore {
   list(): Skill[];
   get(name: string): Skill | undefined;
-  save(name: string, description: string, steps: string): { skill: Skill; created: boolean };
+  save(name: string, description: string, steps: string, origin?: Skill["origin"]): { skill: Skill; created: boolean };
   remove(name: string): boolean;
   /** Count a use (most-used skills are listed first). */
   used(name: string): void;
@@ -58,11 +64,13 @@ export function createSkillStore(file: string, now: () => number = Date.now, war
     list: ranked,
     get: (name) => skills.find((s) => s.name === name),
 
-    save(name, description, steps) {
+    save(name, description, steps, origin) {
       const updatedAt = new Date(now()).toISOString();
       const existing = skills.find((s) => s.name === name);
-      if (existing) Object.assign(existing, { description: description.trim(), steps: steps.trim(), updatedAt });
-      else skills.push({ name, description: description.trim(), steps: steps.trim(), updatedAt, uses: 0 });
+      if (existing) {
+        const changed = existing.description !== description.trim() || existing.steps !== steps.trim();
+        Object.assign(existing, { description: description.trim(), steps: steps.trim(), ...(changed ? { updatedAt, version: (existing.version ?? 1) + 1 } : {}), ...(origin ? { origin } : {}) });
+      } else skills.push({ name, description: description.trim(), steps: steps.trim(), updatedAt, uses: 0, version: 1, ...(origin ? { origin } : {}) });
       persist();
       return { skill: skills.find((s) => s.name === name)!, created: !existing };
     },
@@ -137,7 +145,10 @@ export function skillTools(store: SkillStore): Tool<any>[] {
     risk: "reversible", // not granted: a skill steers future tasks, so Michael sees it before it is kept
     input: saveInput,
     async run({ name: n, description, steps }) {
-      const { created } = store.save(n, description, steps);
+      // A skill steers later tasks: it gets the refusals a note gets (ADR-0213). Nothing is saved when it fails them.
+      const problems = checkSkillText({ name: n, description, steps });
+      if (problems.length) throw new NotAttempted(`Not saved: ${problems.join("; and ")}.`);
+      const { created } = store.save(n, description, steps, "model");
       return `${created ? "Saved" : "Updated"} skill ${n}.`;
     },
   };
@@ -152,7 +163,9 @@ export function skillTools(store: SkillStore): Tool<any>[] {
       const s = store.get(n);
       if (!s) throw new Error(`No skill named ${n}. Saved skills: ${store.list().map((x) => x.name).join(", ") || "none"}.`);
       store.used(n);
-      return `Skill ${s.name} (${s.description})\n${s.steps}`;
+      const by = s.origin === "builtin" ? "built in" : s.origin === "owner" ? "saved by Michael" : "saved by IMPEX";
+      const record = (s.wins ?? 0) + (s.fails ?? 0) > 0 ? `; earlier tasks that used it: ${s.wins ?? 0} finished, ${s.fails ?? 0} did not` : "";
+      return `Skill ${s.name} (${s.description})\n${s.steps}\n(Version ${s.version ?? 1}, ${by}${record}.)`;
     },
   };
 
@@ -203,11 +216,11 @@ export function seedSkills(store: SkillStore): void {
   // The routine as it was seeded before lessons and connections existed is brought up to date; an edited one is left alone.
   // (Twice so far: when lessons and connections arrived, and when it learned to change its own code with self_check, ADR-0029.)
   const stale = mine !== undefined && mine.steps.includes("Never merge, push, change approval rules or autonomy, or touch .env") && (!mine.steps.includes("learn_lesson") || !mine.steps.includes("self_check"));
-  if (!mine || stale) store.save(IMPROVE_SKILL.name, IMPROVE_SKILL.description, IMPROVE_SKILL.steps);
+  if (!mine || stale) store.save(IMPROVE_SKILL.name, IMPROVE_SKILL.description, IMPROVE_SKILL.steps, "builtin");
   // The business playbooks (ADR-0101) are built-in skills too.
   for (const s of [...SEED_SKILLS, ...PLAYBOOKS]) {
     const stored = store.get(s.name);
     const unedited = stored !== undefined && stored.steps !== s.steps && (FORMER_SEED_STEPS[s.name] ?? []).includes(stored.steps);
-    if (!stored || unedited) store.save(s.name, s.description, s.steps);
+    if (!stored || unedited) store.save(s.name, s.description, s.steps, "builtin");
   }
 }

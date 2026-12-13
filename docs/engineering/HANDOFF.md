@@ -17,6 +17,12 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-13: tools, routing, memory, skills, cost (Claude Code, branch claude/project-thread-x4ypqb, ADR-0210..0214, E-520..E-544)
+- Changed: `src/tools/manifest.ts` + registry (output check, manifest, alternatives), router per-task cost cap, memory expiry and export, skill checks (`skill-check.ts`), `src/models/cost-report.ts`, `docs/cost-architecture.md`, tools `memory_export` and `cost_report`, routes `/v1/memory/export` and `/v1/costs`.
+- Verified: new tests tool-contract (22), router-task-budget (4), memory-lifecycle (7), skill-validation (9), cost-report (8), Saunders walkthrough (8); `npm run check` result in the PR. All MOCKED; nothing live, nothing sent.
+- Not verified: any live provider or customer send; paid-model cap on a real paid call; multi-agent was not added (no measurement).
+- Test changes (deliberate): `agent.test.ts` "hitting a limit while verifying" now triggers on the step limit (a paid call can no longer overshoot the cost limit); new E-524 test covers the cost stop. `learning.test.ts` knows the real `browser__` names; `senses.test.ts` expects the "(the tool returned no output)" text.
+- Open: E-532 (model notes rank confirmed), sensitivity field, skill availability per machine. Do not merge or deploy without the owner.
 ## 2026-12-11: conversation recorder and review (Claude Code, branch claude/project-thread-mj2lkz, ADR-0185, E-380..E-383)
 - Changed: `src/sessionlog/` (events, recorder, analyze, findings, facade), hub/Photon/Telegram/WhatsApp wiring, `publicLineHook` + optional `session` option in `src/public/imessage-os.ts`, `selfdirect.ts` + `controller.ts` (`sessionFindings`: `SR:` tasks, report section), `src/cli/session-review.ts`, three settings.
 - Verified: `npm run check` (numbers in the PR). New tests: recorder privacy and lifecycle, 12 analyzer rules, hub end to end, findings store, public hook, controller pickup and acceptance. All mocked.

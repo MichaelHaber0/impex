@@ -1,6 +1,5 @@
 import type { Effort } from "../config/index.ts";
 import type { ErrorKind } from "./errors.ts";
-import { type TaskComplexity } from "./catalog.ts";
 
 import type { RateInfo } from "./limits.ts";
 
@@ -115,9 +114,11 @@ export interface ModelRequest {
   /** For "code": how well each model did on past coding tasks (provider/model -> score), higher first. */
   codeScore?: (key: string) => number;
   tools?: ToolSpec[];
-  /** Task complexity for model selection: simple/normal/complex (affects tier choice). */
-  taskComplexity?: TaskComplexity;
-  /** Per-task budget in USD (optional): the router will prefer models that fit within this budget. */
+  /**
+   * What is left of the task's cost limit, in USD (E-524). A paid model whose worst case for this request (the whole prompt
+   * plus the most it may write) is more than this is not asked; free models are never held back by it. Absent: no limit.
+   * How hard a request is goes through `effort` and `task`; there is no separate complexity field (it was never read).
+   */
   taskBudgetUsd?: number;
   /** Told when the router pauses for a provider's rate limit. */
   onWait?: (provider: ProviderId, ms: number) => void;
