@@ -22,6 +22,8 @@ export const WINDOW_PARITY: Record<string, Way> = {
   "/v1/inbox": chat("what IMPEX sends on its own is a message to the phone"),
   "/v1/steer": chat("a message sent while a task runs steers it; change-the-plan words stop and replace it"),
   "/v1/stop": cmds("/stop"),
+  "/v1/halt": cmds("/halt", "/unhalt"),
+  "/v1/ops": cmds("/ops"),
   "/v1/restart": cmds("/reset"),
   "/v1/approvals": cmds("/approvals", "/approve", "/deny"),
   "/v1/sessions": cmds("/chats", "/switch", "/new"),

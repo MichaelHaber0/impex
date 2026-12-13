@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs";
 import path from "node:path";
 import type { LogLevel } from "../config/index.ts";
@@ -146,6 +147,17 @@ function humanValue(v: unknown): string {
   return JSON.stringify(v) ?? String(v);
 }
 
+/**
+ * Correlation (ADR-0200, E-466): what the code running now belongs to, such as `{ goal: "g_ab12", round: 3 }` for a goal's
+ * work session or `{ job: "j_cd34" }` for a scheduled run. Every log line written inside `withLogContext` carries it, so one
+ * grep of data/log.jsonl for a goal or job id shows everything that happened for it: model fallbacks, tool failures,
+ * recoveries and the task lines (which carry their own taskId). Plain short values only; never task text.
+ */
+const logContext = new AsyncLocalStorage<Record<string, string | number>>();
+export function withLogContext<T>(context: Record<string, string | number>, run: () => T): T {
+  return logContext.run({ ...logContext.getStore(), ...context }, run);
+}
+
 export function createLogger(opts: LoggerOptions): Logger {
   fs.mkdirSync(path.dirname(opts.file), { recursive: true });
   const scrub = (text: string) => redactRecord(text, opts.secrets);
@@ -153,7 +165,7 @@ export function createLogger(opts: LoggerOptions): Logger {
 
   function write(level: LogLevel, event: string, meta: Meta = {}): void {
     if (RANK[level] < RANK[opts.level]) return;
-    const line = redactJson({ ts: new Date().toISOString(), level, event, ...meta });
+    const line = redactJson({ ts: new Date().toISOString(), level, event, ...logContext.getStore(), ...meta });
     fs.appendFileSync(opts.file, line + "\n", "utf8");
     if (opts.stderr && RANK[level] >= RANK.warn) {
       const pairs = Object.entries(meta)

@@ -11,6 +11,7 @@ import type { ApprovalRequest } from "../orchestrator.ts";
 import { approvalQuestion, isYes } from "../shared/approval.ts";
 import { runFromChat } from "../scheduler/origin.ts";
 import type { SessionLog } from "../sessionlog/index.ts";
+import { describeOps, opsSnapshot } from "../ops/snapshot.ts";
 
 export interface ChatHubOptions<K extends string | number> {
   /** Sends one message; the hub splits long text first (`maxLength`). */
@@ -83,6 +84,8 @@ const HELP = [
   "ultracode <job>  a team of sub-agents investigates in parallel, findings are checked, then I build it",
   "deepcode <job>  one long run on the best coding models until it is built, tested and bug-checked",
   "/stop  stop what I'm doing now",
+  "/halt [why]  emergency stop: nothing that changes anything runs until /unhalt",
+  "/ops  missions, queue, what waits for you, cost and the stop",
   "/approvals  questions waiting for your yes or no; /approve 1, /deny 1",
   "/reset  restart IMPEX",
   "/help  this list",
@@ -582,6 +585,25 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
         if (!chosen.length) { void send(chat, pending.length ? "Which one? Send /approvals for the list, then /approve 1." : "Nothing is waiting for you."); return; }
         const done = chosen.filter((p) => app.approvals.answer(p.id, verb === "approve")).length;
         void send(chat, `${verb === "approve" ? "Approved" : "Declined"} ${done} of ${chosen.length}.`);
+        return;
+      }
+      // The emergency stop and the ops view, from Michael's own chat (ADR-0200): /halt [why] stops everything that changes
+      // anything and ends what is running here, /unhalt lifts it, /ops says what is going on.
+      const opsWord = text.trim().split(/\s+/)[0]!.toLowerCase();
+      if (!attachments && (opsWord === "/halt" || opsWord === "/unhalt" || opsWord === "/ops")) {
+        seen("command");
+        if (opsWord === "/ops") { void send(chat, describeOps(opsSnapshot(app))); return; }
+        if (opsWord === "/unhalt") {
+          app.halt.resume("chat");
+          app.logger.warn("halt_lifted", { by: "chat" });
+          void send(chat, "Emergency stop lifted. Everything runs again; goals that were cut off carry on.");
+          return;
+        }
+        app.halt.halt(text.trim().slice(opsWord.length), "chat");
+        app.logger.warn("halt_on", { by: "chat" });
+        for (const c of chats.values()) { c.abort?.abort(); for (const a of c.side) a.abort(); if (c.waiter) c.waiter("no"); }
+        app.processes?.stopAll("Michael's emergency stop");
+        void send(chat, "Emergency stop ON. Nothing that changes anything runs now, and what was running is ended. Reading and answering still work. /unhalt lifts it, /ops shows where things stand.");
         return;
       }
       if (text.trim().toLowerCase() === "/stop") {
