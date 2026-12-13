@@ -1,0 +1,6 @@
+sku,name,on_hand,reorder_point,lead_time_days,unit_cost,on_order
+S1,Blue mug,40,20,10,3.00,0
+S2,Red mug,5,10,,2.50,10
+S3,Old poster,12,,,1.25,
+S4,Miscounted item,-3,,,,
+S5,Sample pack,7,,,,

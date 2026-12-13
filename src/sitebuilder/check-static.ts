@@ -6,7 +6,8 @@ import path from "node:path";
 import { byTag, closest, describe, parseHtml, textOf, type Doc, type El } from "./html.ts";
 import { Findings, type Finding } from "./findings.ts";
 import { KIND_BY_ID } from "./kinds.ts";
-import { placeholderIn } from "./spec.ts";
+import { CREDITS_FILE, parseCredits } from "./images.ts";
+import { placeholderIn, scriptUrl } from "./spec.ts";
 
 export interface SiteFiles {
   root: string;
@@ -14,27 +15,39 @@ export interface SiteFiles {
   files: Map<string, number>;
   /** HTML pages (posix paths, root-relative). */
   pages: string[];
+  /** The scan stopped at its file limit: files past it were neither checked nor would be packaged (E-741). */
+  truncated: boolean;
+  /** Folders and dot files left out (reports, node_modules, .site, .git, other dot names): neither checked nor packaged. */
+  skipped: string[];
 }
 
+/** Never part of a site: tooling and IMPEX's own bookkeeping. site_package ships exactly what scanSite lists (E-741). */
 const SKIP_DIRS = new Set(["node_modules", ".git", "reports", ".site"]);
+export const MAX_SITE_FILES = 3000;
 
 export function scanSite(root: string, o: { maxFiles?: number } = {}): SiteFiles {
   const files = new Map<string, number>();
-  const max = o.maxFiles ?? 3000;
+  const skipped: string[] = [];
+  const max = o.maxFiles ?? MAX_SITE_FILES;
+  let truncated = false;
   const walk = (dir: string, rel: string) => {
-    if (files.size > max) return;
     let entries: fs.Dirent[];
     try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const e of entries) {
-      if (SKIP_DIRS.has(e.name) || (e.name.startsWith(".") && e.name !== "_headers")) continue;
+      if (truncated) return;
       const r = rel ? `${rel}/${e.name}` : e.name;
+      if (SKIP_DIRS.has(e.name) || (e.name.startsWith(".") && e.name !== "_headers")) { if (r !== ".site" && skipped.length < 20) skipped.push(e.isDirectory() ? `${r}/` : r); continue; }
       if (e.isDirectory()) walk(path.join(dir, e.name), r);
-      else if (e.isFile()) { try { files.set(r, fs.statSync(path.join(dir, e.name)).size); } catch { /* vanished */ } }
+      else if (e.isFile()) {
+        if (files.size >= max) { truncated = true; return; }
+        try { files.set(r, fs.statSync(path.join(dir, e.name)).size); } catch { /* vanished */ }
+      }
     }
   };
   walk(root, "");
   const pages = [...files.keys()].filter((f) => /\.html?$/i.test(f)).sort((a, b) => (a === "index.html" ? -1 : b === "index.html" ? 1 : a.localeCompare(b)));
-  return { root, files, pages };
+  return { root, files, pages, truncated, skipped };
 }
 
 const isExternal = (u: string) => /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(u);
@@ -65,17 +78,22 @@ const NON_LABELED = new Set(["hidden", "submit", "button", "reset", "image"]);
 
 export interface StaticOptions { kind?: string | undefined; readFile?: (rel: string) => string | undefined }
 
-export function checkStatic(site: SiteFiles, out: Findings, o: StaticOptions = {}): { pages: Array<{ file: string; title: string; text: string; ids: Set<string>; sample: boolean }> } {
+export function checkStatic(site: SiteFiles, out: Findings, o: StaticOptions = {}): { pages: Array<{ file: string; title: string; text: string; ids: Set<string>; sample: boolean }>; forms: string[]; readyForms: string[] } {
   const read = o.readFile ?? ((rel: string) => { try { return fs.readFileSync(path.join(site.root, rel), "utf8"); } catch { return undefined; } });
   const add = (f: Finding) => out.add(f);
   const docs = new Map<string, Doc>();
   // An app (assets/app.js, the hash router) shows its views by #/name and handles its forms with JavaScript, which site_check's flows test.
   const isApp = site.files.has("assets/app.js");
   const info: Array<{ file: string; title: string; text: string; ids: Set<string>; sample: boolean }> = [];
+  /** Pages that hold a form a visitor fills in (a search box is not one): a flow must exercise it (E-883). */
+  const formPages = new Set<string>();
+  const readyForms = new Set<string>(); // the contact section's own form: its markup is generated and its action is checked above
 
+  if (site.truncated) add({ id: "too-many-files", severity: "major", category: "completeness", message: `The site folder has more than ${site.files.size} files: the check stopped there, so the rest was not checked and would not be packaged.`, fix: "Remove files the site does not use (build output, sources, archives), or check the built folder only." });
+  if (site.skipped.length) add({ id: "files-left-out", severity: "info", category: "completeness", message: `Left out of the check and of the package: ${site.skipped.join(", ")}.`, fix: "Nothing to do if they are not part of the site; a folder the site needs must not be named reports or node_modules or start with a dot." });
   if (!site.pages.length) {
     add({ id: "no-pages", severity: "blocker", category: "content", message: "The folder has no HTML page.", fix: "Build the site (site_build) or write index.html here." });
-    return { pages: [] };
+    return { pages: [], forms: [], readyForms: [] };
   }
   if (!site.files.has("index.html")) add({ id: "no-index", severity: "blocker", category: "content", message: "There is no index.html: a visitor at the site's address would see nothing.", fix: "Add index.html (the home page)." });
 
@@ -142,6 +160,12 @@ export function checkStatic(site: SiteFiles, out: Findings, o: StaticOptions = {
       else if (r && (site.files.get(r.file) ?? 0) > 400_000 && !/\.svg$/i.test(r.file)) here({ id: "img-heavy", severity: "minor", category: "performance", message: `The picture ${src} is ${Math.round((site.files.get(r.file) ?? 0) / 1024)} KB.`, where, fix: "Resize it to the size it is shown at and compress it (WebP or AVIF, under about 200 KB)." });
     }
 
+    // --- addresses that run code on other elements (a form action, a frame, a formaction), however they are written (E-741)
+    for (const el of doc.all) {
+      if (el.tag === "a") continue;
+      const bad = ["href", "src", "action", "formaction", "xlink:href", "poster", "data"].find((k) => el.attrs[k] !== undefined && scriptUrl(el.attrs[k]!));
+      if (bad) here({ id: "link-javascript", severity: "major", category: "security", message: `A javascript: address in ${el.tag} ${bad} (blocked by a strict content security policy).`, where: describe(el), fix: "Use a real address, or code in a script file." });
+    }
     // --- links
     const seenLinks = new Set<string>();
     for (const a of byTag(doc, "a")) {
@@ -150,7 +174,7 @@ export function checkStatic(site: SiteFiles, out: Findings, o: StaticOptions = {
       if (h === undefined) { if (!a.attrs.name && !a.attrs.id) here({ id: "link-no-href", severity: "minor", category: "a11y", message: "A link without an href is not keyboard focusable.", where, fix: "Give it an href, or use a <button>." }); continue; }
       if (!nameOf(a)) here({ id: "link-name", severity: "major", category: "a11y", message: "A link has no text or label: a screen reader says only 'link'.", where, fix: "Add visible text or aria-label." });
       else if (/^(?:click here|here|read more|more|link)$/i.test(nameOf(a).trim()) && !a.attrs["aria-label"]) here({ id: "link-vague", severity: "minor", category: "a11y", message: `The link text "${nameOf(a)}" does not say where it goes.`, where, fix: "Say what is on the other side (for example 'Read the delivery terms')." });
-      if (/^javascript:/i.test(h)) { here({ id: "link-javascript", severity: "major", category: "security", message: "A javascript: link (blocked by a strict content security policy).", where, fix: "Use a real address or a <button>." }); continue; }
+      if (scriptUrl(h)) { here({ id: "link-javascript", severity: "major", category: "security", message: "A javascript: link (blocked by a strict content security policy).", where, fix: "Use a real address or a <button>." }); continue; }
       if (h === "#" || h === "") { here({ id: "link-dead", severity: "minor", category: "functional", message: 'A link goes nowhere (href="#").', where, fix: "Point it at a real page or section, or make it a button." }); continue; }
       if (/^http:\/\//i.test(h)) here({ id: "link-insecure", severity: "minor", category: "security", message: `A link uses http:// (${h.slice(0, 50)}).`, where, fix: "Use https://." });
       if (a.attrs.target === "_blank" && !/noopener|noreferrer/i.test(a.attrs.rel ?? "")) here({ id: "link-noopener", severity: "minor", category: "security", message: 'A link opens a new tab without rel="noopener".', where, fix: 'Add rel="noopener".' });
@@ -179,6 +203,7 @@ export function checkStatic(site: SiteFiles, out: Findings, o: StaticOptions = {
     }
     for (const b of byTag(doc, "button")) if (!nameOf(b)) here({ id: "button-name", severity: "major", category: "a11y", message: "A button has no text or label.", where: describe(b), fix: "Add text or aria-label." });
     for (const f of byTag(doc, "form")) {
+      if (f.attrs.role !== "search" && !byAll(f).some((c) => c.tag === "input" && (c.attrs.type ?? "").toLowerCase() === "search")) ((f.attrs.class ?? "") === "form" && /-form-title$/.test(f.attrs["aria-labelledby"] ?? "") ? readyForms : formPages).add(page);
       const action = f.attrs.action;
       if ((action === undefined || action === "" || action === "#") && !isApp) here({ id: "form-action", severity: "major", category: "functional", message: "A form has no action: submitting it only reloads the page. A static site cannot receive a message by itself.", where: describe(f), fix: "Point it at a form service the owner has set up (https://), or at mailto: with enctype=\"text/plain\", or handle it with JavaScript that does something real." });
       if (!doc.all.some((e) => closest(e, "form") === f && ((e.tag === "button" && (e.attrs.type ?? "submit") === "submit") || (e.tag === "input" && /^(?:submit|image)$/i.test(e.attrs.type ?? ""))))) here({ id: "form-submit", severity: "minor", category: "functional", message: "A form has no submit button.", where: describe(f), fix: 'Add <button type="submit">.' });
@@ -229,6 +254,23 @@ export function checkStatic(site: SiteFiles, out: Findings, o: StaticOptions = {
   if (site.files.has("sitemap.xml") === false && real.length > 1 && docs.size) add({ id: "no-sitemap", severity: "info", category: "seo", message: "No sitemap.xml (needs the final address; add baseUrl in the spec once it is known).", fix: "Add baseUrl and rebuild, or write sitemap.xml." });
   if (!site.files.has("_headers")) add({ id: "no-security-headers", severity: "info", category: "security", message: "No _headers file: the host will not send a content security policy unless configured.", fix: "Rebuild with site_build, or add a _headers file." });
 
+  // --- stock pictures (E-736): named as stock, and credited where the licence asks for it
+  const credits = parseCredits(read(CREDITS_FILE));
+  if (credits.length) {
+    const shownOn = new Map<string, string[]>();
+    const creditLinks = new Set<string>();
+    for (const [page, doc] of docs) {
+      for (const im of byTag(doc, "img")) { const r = im.attrs.src ? resolveLocal(page, im.attrs.src) : undefined; if (r) shownOn.set(r.file, [...(shownOn.get(r.file) ?? []), page]); }
+      for (const a of byTag(doc, "a")) if (a.attrs.href) creditLinks.add(a.attrs.href);
+    }
+    for (const c of credits) {
+      const on = [...new Set(shownOn.get(c.file) ?? [])];
+      if (!on.length) continue;
+      add({ id: "stock-picture", severity: "info", category: "content", page: on[0], where: c.file, message: `${c.file} is a STOCK picture from ${c.origin ?? "Wikimedia Commons"} (${c.licenceName || c.licence}, by ${c.author}), shown on ${on.join(", ")}: it is not a photograph of this business, its place, products or people.`, fix: "Never caption or describe it as the owner's own; replace it with the owner's real photographs when they have them." });
+      if (c.attributionRequired && !creditLinks.has(c.source)) add({ id: "picture-credit-missing", severity: "major", category: "content", page: on[0], where: c.file, message: `${c.file} is used under ${c.licenceName || c.licence}, which requires credit, but no page links to its source with the author and licence.`, fix: "Rebuild with site_build (it adds credits.html and a footer link), or add the credit line from assets/img/credits.json to a page." });
+    }
+  }
+
   // --- completeness against what a visitor of that kind of site expects
   const kind = o.kind ? KIND_BY_ID.get(o.kind) : undefined;
   if (kind) {
@@ -237,5 +279,15 @@ export function checkStatic(site: SiteFiles, out: Findings, o: StaticOptions = {
   }
   const samples = info.filter((p) => p.sample).map((p) => p.file);
   if (samples.length) add({ id: "sample-content", severity: "minor", category: "completeness", message: `Sample content is still on: ${samples.join(", ")}. The site is not publish-ready.`, fix: "Replace each sample section with the owner's real information." });
-  return { pages: info };
+  // --- custom CSS that uses a colour token the design system does not define: its fixed fallback ignores dark mode (E-884, found live)
+  const cssFiles = [...site.files.keys()].filter((f) => /\.css$/i.test(f));
+  const sheets = cssFiles.map((f) => ({ f, css: (read(f) ?? "").replace(/\/\*[\s\S]*?\*\//g, "") }));
+  const defined = new Set<string>();
+  for (const { css } of sheets) for (const m of css.matchAll(/(--[a-z0-9_-]+)\s*:/gi)) defined.add(m[1]!.toLowerCase());
+  for (const { f, css } of sheets) {
+    const bad = new Map<string, string>();
+    for (const m of css.matchAll(/var\(\s*(--[a-z0-9_-]+)\s*(?:,\s*([^)]*))?\)/gi)) if (!defined.has(m[1]!.toLowerCase()) && !bad.has(m[1]!.toLowerCase())) bad.set(m[1]!.toLowerCase(), (m[2] ?? "").trim());
+    if (bad.size) add({ id: "undefined-token", severity: "major", category: "visual", where: f, message: `${f} uses ${[...bad].slice(0, 4).map(([n, fb]) => `var(${n}${fb ? `, ${fb}` : ""})`).join(", ")}, but ${bad.size === 1 ? "that name is" : "those names are"} not defined anywhere, so ${bad.size === 1 ? "its" : "their"} fixed fallback colour is used in light AND dark mode (text can vanish in dark mode).`, fix: `Use the design system's own names: --bg, --surface, --surface-2, --text, --heading, --muted, --border, --brand, --on-brand, --accent, --on-accent, --card, --primary, --on-primary (they change with the colour scheme).` });
+  }
+  return { pages: info, forms: [...formPages], readyForms: [...readyForms] };
 }

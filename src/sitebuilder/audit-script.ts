@@ -30,6 +30,8 @@ export const AUDIT = String.raw`(() => {
   const visible = (el) => {
     const r = rectOf(el);
     if (r.width < 1 || r.height < 1) return false;
+    // Content the browser does not paint although it has a box: a closed <details> answer, content-visibility:hidden (E-860).
+    if (el.checkVisibility && !el.checkVisibility()) return false;
     for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
       const s = cs(n);
       if (s.display === 'none' || s.visibility === 'hidden' || Number(s.opacity) === 0) return false;

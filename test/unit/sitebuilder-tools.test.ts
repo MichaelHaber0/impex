@@ -41,7 +41,7 @@ const wsOf = (text: string) => /w-[a-z0-9]{12}/.exec(text)![0];
 
 test("every site tool is in the site group, honestly rated, and none of them asks or reaches beyond the workspace", () => {
   const { tools } = kit();
-  assert.deepEqual(tools.map((t) => t.name).sort(), ["site_build", "site_check", "site_package", "site_plan", "site_preview"]);
+  assert.deepEqual(tools.map((t) => t.name).sort(), ["site_build", "site_check", "site_image", "site_package", "site_plan", "site_preview"]);
   for (const t of tools) {
     assert.equal(t.group, SITE_GROUP, t.name);
     assert.notEqual(t.risk, "consequential", `${t.name} publishes nothing`);

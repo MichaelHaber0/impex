@@ -109,7 +109,15 @@ export interface Outcome {
 }
 
 /** Read the last GOAL: line. Without one: an unfinished task continues, a finished one with its plan complete is done. */
-export function parseOutcome(reply: Pick<Reply, "text" | "status" | "plan"> & { steps?: Reply["steps"] }): Outcome {
+/**
+ * An action whose outcome is unknown keeps "done" from standing, except one that is safe to repeat and that a LATER successful step
+ * followed: a command that timed out (a sleep, a slow build) and was then verified by reading the result (E-882, found live).
+ */
+export interface OutcomeOptions { repeatable?: (tool: string) => boolean }
+const unsettled = (steps: NonNullable<Reply["steps"]>, o: OutcomeOptions): boolean =>
+  steps.some((s, i) => s.unknown && !(o.repeatable?.(s.tool) && steps.slice(i + 1).some((later) => later.ok && !later.denied)));
+
+export function parseOutcome(reply: Pick<Reply, "text" | "status" | "plan"> & { steps?: Reply["steps"] }, opts: OutcomeOptions = {}): Outcome {
   const marks = [...reply.text.matchAll(MARK)];
   const last = marks.at(-1);
   const report = reply.text.replace(MARK, "").trim();
@@ -117,13 +125,13 @@ export function parseOutcome(reply: Pick<Reply, "text" | "status" | "plan"> & { 
     let state = last[1]!.toLowerCase() as Outcome["state"];
     // "Done" is the model's word; it counts only when the session itself finished and a tool step succeeded (audit P4).
     // A session that stopped at a limit, or did nothing, keeps the goal going.
-    const verified = reply.status === "done" && (reply.steps === undefined || (reply.steps.some((s) => s.ok && !s.denied) && !reply.steps.some((s) => s.unknown)));
+    const verified = reply.status === "done" && (reply.steps === undefined || (reply.steps.some((s) => s.ok && !s.denied) && !unsettled(reply.steps, opts)));
     if (state === "done" && !verified) state = "continue";
     const needs = last[2]?.trim().replace(/^[<"']+|[>"']+$/g, "");
     return { state, report, ...(state === "blocked" ? { needs: needs || "It did not say what it needs; open the goal's conversation." } : {}) };
   }
   const planOpen = reply.plan?.steps.some((s) => s.status === "pending" || s.status === "in_progress") ?? false;
-  const ran = reply.steps === undefined || (reply.steps.some((s) => s.ok && !s.denied) && !reply.steps.some((s) => s.unknown));
+  const ran = reply.steps === undefined || (reply.steps.some((s) => s.ok && !s.denied) && !unsettled(reply.steps, opts));
   return { state: reply.status === "done" && !planOpen && reply.plan && ran ? "done" : "continue", report };
 }
 
@@ -306,7 +314,8 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
     void tell(`Back at work: ${goal.title}`, `"${goal.title}" was held up for about ${hours} hour${hours === 1 ? "" : "s"} (no model or service was available). It is working again from where it stopped.`, session.id, [], { category: "resolved", priority: "normal" });
   }
   if (app.goals.get(goal.id)?.status !== "active") return void app.goals.update(goal.id, settled); // cancelled while it worked
-  let out = parseOutcome(reply);
+  const repeatable = (tool: string): boolean => { if (tool === "run_command") return true; const t = app.tools.get(tool); return Boolean(t) && t!.noReplay !== true && t!.risk !== "consequential"; };
+  let out = parseOutcome(reply, { repeatable });
   const rounds = round;
   const costUsd = goal.costUsd + reply.costUsd;
   // The acceptance gate (G-01/G-05): "done" with an open box in a checklist the goal wrote, or with a specification file

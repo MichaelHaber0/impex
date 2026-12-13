@@ -260,3 +260,15 @@ test("a call that ignores its signal still ends when its task is stopped; an act
     assert.equal(r.unknown === true, risk === "consequential");
   }
 });
+
+test("E-882 live: a command that timed out and was then verified by a later successful step does not keep a finished goal 'paused'; an unknown payment still does", () => {
+  const slow = { tool: "run_command", input: {}, ok: false, unknown: true, output: "", latencyMs: 0 };
+  const verify = { tool: "workspace_read", input: {}, ok: true, output: "done", latencyMs: 0 };
+  const pay = { tool: "pay_supplier", input: {}, ok: false, unknown: true, output: "", latencyMs: 0 };
+  const repeatable = (t: string) => t === "run_command" || t === "workspace_read";
+  assert.equal(parseOutcome({ text: "GOAL: done", status: "done", steps: [slow, verify] }, { repeatable }).state, "done");
+  assert.equal(parseOutcome({ text: "GOAL: done", status: "done", steps: [slow] }, { repeatable }).state, "continue", "nothing verified after it");
+  assert.equal(parseOutcome({ text: "GOAL: done", status: "done", steps: [verify, slow] }, { repeatable }).state, "continue", "a check made BEFORE the unknown step proves nothing about it");
+  assert.equal(parseOutcome({ text: "GOAL: done", status: "done", steps: [pay, verify] }, { repeatable }).state, "continue", "a payment of unknown outcome is never settled by a read");
+  assert.equal(parseOutcome({ text: "GOAL: done", status: "done", steps: [slow, verify] }).state, "continue", "without the option the old rule holds");
+});

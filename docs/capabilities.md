@@ -302,6 +302,19 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   The deliverable gate reads its record. Tested with a real Chrome and scripted models; no live model, no deployment (E-733, E-737).
 
 ## Public service for other people (off)
+  Added after the first live run (ADR-0271, ADR-0272, E-736, E-739, E-741, E-860, E-881..E-885): an automatic crawl (dead links, dead buttons, errors
+  thrown by a click), Chrome's accessibility tree (not a screen reader), a fresh browser context per flow, `site_image` (free, licensed
+  Wikimedia Commons pictures with credits; stub-tested only), a build that loses a page or form the last one had is warned about and
+  failed by `site_check` until it is back, a model's own form must be exercised by a flow, `custom.css` colour names the design system
+  does not define are a major finding, and the spec may be sent as a JSON string.
+- Business analyses (ADR-0270, `src/bizops/`, group `bizops`, loaded by words like "reconcile the bank statement" or "reorder"):
+  `bizops_competitors` (price and headline changes between two visits), `bizops_pricing`, `bizops_inventory`, `bizops_orders`,
+  `bizops_suppliers`, `bizops_reconcile`: deterministic, integer cents, read a CSV or JSON in a workspace and write a report there; they
+  send, pay and change nothing; synthetic fixtures only so far (E-856).
+- Product maintenance (ADR-0273, `src/maintenance/`, group `maintenance`, `IMPEX_MAINTENANCE` on by default, `IMPEX_MAINTENANCE_MIN`):
+  `maintenance_watch` / `maintenance_status`; a failure seen twice is investigated, one repair goal is created under the owner's standing
+  permission for that product (only inside its folder), IMPEX re-checks and runs the regression itself, and sends one message; deploying
+  is the owner's. Mocked repair agent; no live run (E-874).
 - The public welcome page (`src/public/web/`) features the IMPEX mascot and links to the existing signup form.
 - Downloadable Windows app controlled from iMessage (ADR-0180, in progress, not deployed): `src/devicelink/relay.ts` links
   an account on the public iMessage line to the IMPEX app on that person's PC. The PC only connects out (long poll, ack,

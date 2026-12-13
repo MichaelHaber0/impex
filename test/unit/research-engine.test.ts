@@ -306,3 +306,14 @@ test("E-797 review: Sept, an impossible ISO date before a real one, and a long b
   assert.equal(parseWrittenDate("ref 2026-13-45 and 2026-02-03"), "2026-02-03");
   assert.equal(findDates("Published by The Very Long Editorial Desk Of The Example Gazette, March 4, 2026\nbody", NOW).published, "2026-03-04");
 });
+
+test("E-880 live: the same date written two ways is not a contradiction, two different dates are (2029-04-30 vs April 30, 2029)", () => {
+  assert.equal(sameValue("2029-04-30", "April 30, 2029"), true);
+  assert.equal(sameValue("30 April 2029", "2029-04-30"), true);
+  assert.equal(sameValue("Apr 30 2029", "2029/04/30"), true);
+  assert.equal(sameValue("2029-04-30", "April 2029"), true, "a month is consistent with a day in that month");
+  assert.equal(sameValue("2029-04-30", "April 29, 2029"), false);
+  assert.equal(sameValue("2029-04-30", "2028-04-30"), false);
+  assert.equal(sameValue("May 5, 2026", "2026-05-05"), true);
+  assert.equal(sameValue("$2029", "$30"), false, "money is still compared as money");
+});

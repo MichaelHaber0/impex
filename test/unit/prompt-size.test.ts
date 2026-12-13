@@ -21,14 +21,14 @@ test("a plain question's tool specs carry no long regex patterns and stay inside
   for (const t of req.tools ?? []) walk(t, t.name);
   assert.deepEqual(long, [], "a date-time regex is validated by the server; the model needs only its format");
   const chars = JSON.stringify(req.tools ?? []).length;
-  assert.ok(chars <= 14_300, `the tool specs are ${chars} characters (budget 14,300; was 18,070)`);
+  assert.ok(chars <= 14_400, `the tool specs are ${chars} characters (budget 14,400, up 100 for the two groups of ADR-0270 and ADR-0273; was 18,070)`);
   assert.ok(req.system.length <= 4_800, `the system prompt is ${req.system.length} characters`);
 });
 
 test("the load_tools listing says what each group is for in a short line, not a paragraph (E-419)", async () => {
   const req = await firstRequest("What is 18% of 2,450 plus 300?");
   const lt = req.tools!.find((t) => t.name === "load_tools")!;
-  assert.ok(lt.description.length <= 2_450, `the load_tools description is ${lt.description.length} characters`);
+  assert.ok(lt.description.length <= 2_550, `the load_tools description is ${lt.description.length} characters`);
   // Every group is still named, with enough words to choose by.
   const groups = (lt.inputSchema as { properties: { group: { enum: string[] } } }).properties.group.enum;
   for (const g of groups) assert.ok(lt.description.includes(`${g} (`), `group ${g} is described`);

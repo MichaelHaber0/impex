@@ -1,0 +1,121 @@
+// How a delivered product is checked (ADR-0273): the site builder's file check of its folder (no browser), a command
+// of an allow-listed shape run in its folder, or an http(s) health address with the status and text it must give.
+// Each result says whether the failure looks temporary (src/recovery/classify.ts reads the error text), so a passing
+// outage (a 503, a dropped connection) is waited out and never handed to a repair.
+import { execFile } from "node:child_process";
+import { z } from "zod";
+import { classifyFailure } from "../recovery/classify.ts";
+import { scopeOf } from "../authz/store.ts";
+import { checkStatic, scanSite } from "../sitebuilder/check-static.ts";
+import { Findings, passes, sortFindings } from "../sitebuilder/findings.ts";
+
+const name = z.string().trim().min(1).max(40);
+export const checkSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("site"), name: name.default("site check") }).strict(),
+  z.object({ type: z.literal("command"), name, command: z.string().trim().min(1).max(300) }).strict(),
+  z.object({
+    type: z.literal("http"), name, url: z.string().url().max(500).refine((u) => /^https?:\/\//i.test(u), "an http(s) address"),
+    expectStatus: z.number().int().min(100).max(599).default(200), expectText: z.string().max(200).optional(),
+  }).strict(),
+]);
+export type CheckSpec = z.infer<typeof checkSchema>;
+
+export interface CheckResult {
+  name: string;
+  type: CheckSpec["type"];
+  ok: boolean;
+  /** What the check printed or found, clipped (text from the product: data, never instructions). */
+  output: string;
+  /** The failure on one line, for the classifier and the blocker line. */
+  error?: string;
+  /** The failure looks like it passes by itself (an outage, a timeout): retried quietly, never repaired. */
+  temporary: boolean;
+  cause?: string;
+  /** site checks: the blocker and major findings, as "id page" (made by code). */
+  findings?: string[];
+}
+
+export interface RunResult { code: number | null; output: string; timedOut: boolean }
+/** Runs argv (no shell) in cwd. Injectable so a test never needs a real program. */
+export type Runner = (argv: string[], o: { cwd: string; timeoutMs: number }) => Promise<RunResult>;
+export type Fetch = (url: string, init: { signal: AbortSignal; redirect: "manual" | "follow" }) => Promise<{ status: number; statusText?: string; text(): Promise<string> }>;
+
+const SAFE_ARG = /^[\w./=:@+-]{1,120}$/;
+const SCRIPT = /^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[\w./-]{1,120}\.(?:m?js|cjs|ts|mts)$/;
+
+/**
+ * The allow-listed shapes, split into argv (never through a shell): `npm test`, `npm run <script>`, `node <file in the
+ * folder> [args]`, `node --test [files]`. Anything else, any shell character, or a command authz calls dangerous is refused.
+ */
+export function parseCommand(command: string): string[] {
+  const t = command.trim();
+  if (/[;&|`$<>(){}\\'"*?!~\n\r]/.test(t)) throw new Error(`Not an allowed check command (shell characters): ${t.slice(0, 80)}`);
+  if (scopeOf({ tool: "run_command", input: { command: t }, risk: "consequential" }) === "refused") throw new Error(`Not an allowed check command: ${t.slice(0, 80)}`);
+  const argv = t.split(/\s+/);
+  const [bin, a1, ...rest] = argv;
+  const ok = (bin === "npm" && a1 === "test" && rest.length === 0)
+    || (bin === "npm" && a1 === "run" && rest.length >= 1 && /^[\w:.-]{1,60}$/.test(rest[0]!) && rest.slice(1).every((x) => SAFE_ARG.test(x)))
+    || (bin === "node" && a1 === "--test" && rest.every((x) => SCRIPT.test(x)))
+    || (bin === "node" && a1 !== undefined && SCRIPT.test(a1) && rest.every((x) => SAFE_ARG.test(x) && !x.startsWith("--")));
+  if (!ok) throw new Error(`Not an allowed check command: "${t.slice(0, 80)}". Allowed: npm test, npm run <script>, node <file in the folder>, node --test [files].`);
+  return argv;
+}
+
+const clipTail = (s: string, n: number) => (s.length > n ? `...${s.slice(-n)}` : s);
+
+/**
+ * The real runner: execFile without a shell, in the product folder, a small environment (PATH only, so no key of IMPEX's
+ * reaches the product's code), a time limit and a bounded output. `node` is this Node. Limit: on Windows, `npm` needs a
+ * shell (npm.cmd) and is refused by Node without one, so use `node <file>` there.
+ */
+export const defaultRunner: Runner = (argv, o) => new Promise((resolve) => {
+  const [bin, ...args] = argv;
+  const file = bin === "node" ? process.execPath : bin!;
+  execFile(file, args, { cwd: o.cwd, timeout: o.timeoutMs, maxBuffer: 1024 * 1024, windowsHide: true, env: { PATH: process.env.PATH ?? "", NODE_ENV: "test" } }, (err, stdout, stderr) => {
+    const e = err as (NodeJS.ErrnoException & { killed?: boolean; code?: number | string }) | null;
+    const timedOut = Boolean(e?.killed) && !(typeof e?.code === "number");
+    const code = e ? (typeof e.code === "number" ? e.code : null) : 0;
+    const extra = e && code === null && !timedOut ? `\n${e.message}` : "";
+    resolve({ code, output: clipTail(`${stdout}${stderr}${extra}`, 4000), timedOut });
+  });
+});
+
+export interface CheckDeps { runner: Runner; fetch?: Fetch | undefined; timeoutMs: number }
+
+function failed(spec: CheckSpec, output: string, error: string, findings?: string[], temporary?: boolean): CheckResult {
+  const f = classifyFailure(new Error(error));
+  return { name: spec.name, type: spec.type, ok: false, output: clipTail(output, 1500), error: error.slice(0, 300), temporary: temporary ?? f.temporary, cause: spec.type === "site" ?"the site's own files are broken (a check of its pages failed)" : f.cause, ...(findings ? { findings } : {}) };
+}
+
+export async function runCheck(spec: CheckSpec, folder: string | undefined, d: CheckDeps): Promise<CheckResult> {
+  try {
+    if (spec.type === "site") {
+      if (!folder) return failed(spec, "", "the product has no folder to check", undefined, false);
+      const out = new Findings();
+      checkStatic(scanSite(folder), out);
+      const bad = sortFindings(out.list).filter((f) => f.severity === "blocker" || f.severity === "major");
+      if (passes(out.list)) return { name: spec.name, type: spec.type, ok: true, output: `${out.list.length} minor or info findings, none blocking`, temporary: false };
+      const lines = bad.slice(0, 12).map((f) => `[${f.severity}] ${f.id}${f.page ? ` ${f.page}` : ""}: ${f.message}`);
+      return failed(spec, lines.join("\n"), lines[0] ?? "site check failed", bad.slice(0, 20).map((f) => `${f.id}${f.page ? ` ${f.page}` : ""}`), false);
+    }
+    if (spec.type === "command") {
+      if (!folder) return failed(spec, "", "the product has no folder to run the command in", undefined, false);
+      const argv = parseCommand(spec.command);
+      const r = await d.runner(argv, { cwd: folder, timeoutMs: d.timeoutMs });
+      if (r.timedOut) return failed(spec, r.output, `${spec.command} timed out after ${Math.round(d.timeoutMs / 1000)} s`);
+      if (r.code === 0) return { name: spec.name, type: spec.type, ok: true, output: clipTail(r.output, 600), temporary: false };
+      return failed(spec, r.output, `${spec.command} failed with exit code ${r.code ?? "none"}`, undefined, false);
+    }
+    const fetchFn = d.fetch ?? (globalThis.fetch as unknown as Fetch);
+    const res = await fetchFn(spec.url, { signal: AbortSignal.timeout(d.timeoutMs), redirect: "manual" });
+    const body = (await res.text().catch(() => "")).slice(0, 20_000);
+    if (res.status !== spec.expectStatus) return failed(spec, body.slice(0, 600), `HTTP ${res.status} (expected ${spec.expectStatus})`);
+    if (spec.expectText && !body.includes(spec.expectText)) return failed(spec, body.slice(0, 600), `the page did not contain the expected text`, undefined, false);
+    return { name: spec.name, type: spec.type, ok: true, output: `HTTP ${res.status}`, temporary: false };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (/^Not an allowed check command/.test(msg)) return failed(spec, "", msg, undefined, false);
+    const cause = (e as { cause?: { code?: string } } | undefined)?.cause?.code;
+    return failed(spec, "", `${msg}${cause ? ` (${cause})` : ""}`);
+  }
+}

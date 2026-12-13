@@ -107,13 +107,37 @@ export class SiteBrowser {
     }
   }
 
-  /** A fresh tab with the collectors installed. */
-  async newPage(): Promise<PageSession> {
+  /**
+   * A fresh tab with the collectors installed. `isolated`: in its own new browser context (like a private window), so it
+   * shares no cookies, localStorage, sessionStorage, IndexedDB or cache with any earlier visit or flow (E-741); closing
+   * the page throws the context and everything in it away. Downloads are refused there too.
+   */
+  async newPage(o: { isolated?: boolean } = {}): Promise<PageSession> {
+    if (o.isolated) {
+      const { browserContextId } = await this.browser.send("Target.createBrowserContext", { disposeOnDetach: true }, 10_000) as { browserContextId: string };
+      try {
+        await this.browser.send("Browser.setDownloadBehavior", { behavior: "deny", browserContextId }, 5000);
+        const { targetId } = await this.browser.send("Target.createTarget", { url: "about:blank", browserContextId }, 10_000) as { targetId: string };
+        const cdp = await Cdp.open(`ws://127.0.0.1:${this.port}/devtools/page/${targetId}`);
+        const s = new PageSession(cdp, targetId, this.port, this.allow, async () => { await this.browser.send("Target.disposeBrowserContext", { browserContextId }, 5000).catch(() => {}); });
+        await s.init();
+        return s;
+      } catch (e) {
+        await this.browser.send("Target.disposeBrowserContext", { browserContextId }, 5000).catch(() => {});
+        throw e;
+      }
+    }
     const t = await (await fetch(`http://127.0.0.1:${this.port}/json/new?about:blank`, { method: "PUT" })).json() as { id: string; webSocketDebuggerUrl: string };
     const cdp = await Cdp.open(t.webSocketDebuggerUrl);
     const s = new PageSession(cdp, t.id, this.port, this.allow);
     await s.init();
     return s;
+  }
+
+  /** Ends the browser at once (a stopped task): every pending call on its pages fails, and close() still cleans up. */
+  kill(): void {
+    try { this.proc.kill("SIGKILL"); } catch { /* gone */ }
+    this.browser.close();
   }
 
   async close(): Promise<void> {
@@ -140,7 +164,8 @@ export class PageSession {
   private id: string;
   private port: number;
   private allow: number[];
-  constructor(cdp: Cdp, id: string, port: number, allow: number[] = []) { this.cdp = cdp; this.id = id; this.port = port; this.allow = allow; }
+  private dispose: (() => Promise<void>) | undefined;
+  constructor(cdp: Cdp, id: string, port: number, allow: number[] = [], dispose?: () => Promise<void>) { this.cdp = cdp; this.id = id; this.port = port; this.allow = allow; this.dispose = dispose; }
 
   async init(): Promise<void> {
     const c = this.cdp;
@@ -301,7 +326,15 @@ export class PageSession {
 
   close(): void {
     this.cdp.close();
+    if (this.dispose) { void this.dispose(); return; }
     void fetch(`http://127.0.0.1:${this.port}/json/close/${this.id}`).catch(() => {});
+  }
+
+  /** Close the tab and, for an isolated page, wait until its browser context (and its storage) is gone. */
+  async closeAndWait(): Promise<void> {
+    this.cdp.close();
+    if (this.dispose) await this.dispose();
+    else await fetch(`http://127.0.0.1:${this.port}/json/close/${this.id}`).catch(() => {});
   }
 }
 

@@ -3,6 +3,7 @@
 // never writes markup except in an explicit `html` section, which the spec check restricts. Deterministic: the same spec
 // gives the same files (the year comes from `now`).
 import { designTokens, heroArt, stylesheet, type Tokens } from "./design.ts";
+import type { Credit } from "./images.ts";
 import { pageFile, safeHref, sectionId, type AppSpec, type Page, type Section, type SiteSpec, type Spec } from "./spec.ts";
 
 export interface Rendered {
@@ -240,7 +241,7 @@ function pagesToNav(spec: SiteSpec, current: Page): string {
   return `<ul>${items.join("")}</ul>`;
 }
 
-function footerFor(spec: Spec, now: Date, pages?: Array<{ file: string; title: string }>): string {
+function footerFor(spec: Spec, now: Date, pages?: Array<{ file: string; title: string }>, credits = false): string {
   const k = spec.contact ?? {};
   const contact = [k.email ? `<li><a href="mailto:${esc(k.email)}">${esc(k.email)}</a></li>` : "", k.phone ? `<li><a href="tel:${esc(k.phone.replace(/[^+\d]/g, ""))}">${esc(k.phone)}</a></li>` : "", k.address ? `<li>${esc(k.address)}</li>` : ""].filter(Boolean).join("");
   const links = (spec.footer?.links ?? []).map((l) => `<li><a href="${href(l.href)}">${esc(l.label)}</a></li>`).join("");
@@ -252,7 +253,7 @@ ${pages ? `<nav aria-label="Pages"><h2>Pages</h2><ul>${pages.map((p) => `<li><a 
 ${contact ? `<div><h2>Contact</h2><ul>${contact}</ul></div>` : ""}
 ${links ? `<nav aria-label="More"><h2>More</h2><ul>${links}</ul></nav>` : ""}
 </div>
-<p class="fine">${esc(spec.footer?.text ?? `\u00a9 ${now.getUTCFullYear()} ${spec.name}. All rights reserved.`)}</p>
+<p class="fine">${esc(spec.footer?.text ?? `\u00a9 ${now.getUTCFullYear()} ${spec.name}. All rights reserved.`)}${credits ? ` <a href="credits.html">Picture credits</a>` : ""}</p>
 </div>
 </footer>`;
 }
@@ -273,8 +274,34 @@ export function headersFile(spec: Spec): string {
 const STARTER_CSS = "/* Your own styles. site_build never overwrites this file; the generated stylesheet is assets/styles.css. Use the tokens (var(--brand), var(--space), ...). */\n";
 const STARTER_MAIN = "// Your app's code. site_build never overwrites this file. App.store keeps data in this browser; views are in index.html.\n";
 
-export function renderSite(spec: Spec, o: { now?: Date } = {}): Rendered {
+/** Every picture path a spec shows. */
+export function specImages(spec: Spec): Set<string> {
+  const out = new Set<string>();
+  const walk = (v: unknown) => {
+    if (Array.isArray(v)) v.forEach(walk);
+    else if (v && typeof v === "object") { const r = v as Record<string, unknown>; if (typeof r.src === "string" && typeof r.alt === "string") out.add(r.src.replace(/^\.?\//, "")); for (const x of Object.values(r)) walk(x); }
+  };
+  walk(spec);
+  if (spec.kind === "app") for (const v of spec.views) for (const m of v.html.matchAll(/<img\b[^>]*\bsrc\s*=\s*["']?([^"'\s>]+)/gi)) out.add(m[1]!.replace(/^\.?\//, ""));
+  return out;
+}
+
+/** The credits page (E-736): every credited picture the site shows, its author, licence and source, and that it is stock. */
+function creditsBody(spec: Spec, used: Credit[]): string {
+  // One fact per line: inline pieces side by side wrap into boxes that the overlap check (rightly) cannot tell apart.
+  const item = (c: Credit) => `<li><p><strong>${esc(c.title)}</strong></p><p>By ${esc(c.author)}</p><p>Licence: <a href="${esc(c.licenceUrl || c.source)}">${esc(c.licenceName || c.licence)}</a></p><p>Source: <a href="${esc(c.source)}">its page on Wikimedia Commons</a></p><p>Shown as: ${esc(c.alt)}</p></li>`;
+  return `<section class="section"><div class="wrap prose"><h1>Picture credits</h1>
+<p>These pictures are stock photographs from Wikimedia Commons, used under the free licences named here. They are not photographs of ${esc(spec.name)}: they do not show its own premises, products or people.</p>
+<ul>${used.map(item).join("")}</ul>
+<p>Pictures under a Creative Commons licence (CC BY, CC BY-SA) may be reused by anyone under the same licence, with the credit shown above.</p>
+</div></section>`;
+}
+
+export function renderSite(spec: Spec, o: { now?: Date; credits?: Credit[] } = {}): Rendered {
   const now = o.now ?? new Date();
+  const shown = specImages(spec);
+  const used = (o.credits ?? []).filter((c) => shown.has(c.file) && /^https:\/\//.test(c.source));
+  const credited = used.length > 0;
   const tokens = designTokens(spec.design ?? {});
   const files = new Map<string, string>();
   const starters = new Map<string, string>([["assets/custom.css", STARTER_CSS]]);
@@ -294,7 +321,8 @@ export function renderSite(spec: Spec, o: { now?: Date } = {}): Rendered {
     pages = [{ file: "index.html", title: spec.name }];
     const nav = `<ul>${spec.views.map((v) => `<li><a href="#/${v.slug}" data-nav="${v.slug}">${esc(v.title)}</a></li>`).join("")}</ul>`;
     const body = `<div class="wrap section">\n${spec.views.map((v, i) => `<section data-view="${v.slug}" id="view-${v.slug}" aria-labelledby="view-${v.slug}-title"${i === 0 ? "" : " hidden"}>\n<h1 id="view-${v.slug}-title">${esc(v.title)}</h1>\n${v.html}\n</section>`).join("\n")}\n<noscript><p class="notice">This app needs JavaScript to run.</p></noscript>\n</div>\n<div id="toast" class="toast" role="status" aria-live="polite"></div>`;
-    files.set("index.html", shell(spec, tokens, { page: "index.html", pageTitle: title(spec, { title: spec.name }, true), description: description(), home: true, body, nav, now, footer: footerFor(spec, now), scripts: '<script src="assets/app.js"></script>\n<script src="assets/main.js"></script>' }));
+    files.set("index.html", shell(spec, tokens, { page: "index.html", pageTitle: title(spec, { title: spec.name }, true), description: description(), home: true, body, nav, now, footer: footerFor(spec, now, undefined, credited), scripts: '<script src="assets/app.js"></script>\n<script src="assets/main.js"></script>' }));
+    if (credited) files.set("credits.html", shell(spec, tokens, { page: "credits.html", pageTitle: esc(`Picture credits | ${spec.name}`), description: `Credits for the stock pictures on ${spec.name}.`, home: false, noindex: true, body: creditsBody(spec, used), nav: `<ul><li><a href="index.html">Back to ${esc(spec.name)}</a></li></ul>`, now, footer: footerFor(spec, now) }));
     files.set("404.html", shell(spec, tokens, { page: "404.html", pageTitle: esc(`Page not found | ${spec.name}`), description: "That page does not exist.", home: false, noindex: true, body: `<div class="wrap section"><h1>Page not found</h1><p><a href="index.html">Back to ${esc(spec.name)}</a></p></div>`, nav, now, footer: footerFor(spec, now) }));
     files.set("robots.txt", `User-agent: *\nAllow: /\n${baseUrl ? `Sitemap: ${baseUrl}/sitemap.xml\n` : ""}`);
     if (baseUrl) files.set("sitemap.xml", `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n<url><loc>${esc(baseUrl)}/</loc></url>\n</urlset>\n`);
@@ -321,11 +349,15 @@ export function renderSite(spec: Spec, o: { now?: Date } = {}): Rendered {
     const file = pageFile(page.slug);
     files.set(file, shell(spec, tokens, {
       page: file, pageTitle: title(spec, page, page.slug === ""), description: description(page.description), home: page.slug === "",
-      body: pageHead + sections.join("\n"), nav: pagesToNav(spec, page), now, ld: ldHtml, footer: footerFor(spec, now, pages),
+      body: pageHead + sections.join("\n"), nav: pagesToNav(spec, page), now, ld: ldHtml, footer: footerFor(spec, now, pages, credited),
     }));
   });
   const nav404 = `<ul><li><a href="index.html">Home</a></li></ul>`;
   files.set("404.html", shell(spec, tokens, { page: "404.html", pageTitle: esc(`Page not found | ${spec.name}`), description: "That page does not exist.", home: false, noindex: true, body: `<section class="section"><div class="wrap"><h1>Page not found</h1><p>The page you wanted is not here. <a href="index.html">Go to the home page</a>.</p></div></section>`, nav: nav404, now, footer: footerFor(spec, now) }));
+  if (credited) {
+    files.set("credits.html", shell(spec, tokens, { page: "credits.html", pageTitle: esc(`Picture credits | ${spec.name}`), description: `Credits for the stock pictures on ${spec.name}.`, home: false, noindex: true, body: creditsBody(spec, used), nav: pagesToNav(spec, { slug: "\u0000credits", title: "", sections: [] } as unknown as Page), now, footer: footerFor(spec, now, pages, true) }));
+    notes.push(`Picture credits: ${used.length} stock picture(s) from Wikimedia Commons are credited on credits.html (linked from every footer). They are not photographs of ${spec.name}.`);
+  }
   // The hero's decorative art, in the palette (used by a hero with no picture of its own).
   files.set("assets/hero.svg", heroArt(spec.name, tokens) + "\n");
   files.set("robots.txt", `User-agent: *\nAllow: /\n${baseUrl ? `Sitemap: ${baseUrl}/sitemap.xml\n` : ""}`);

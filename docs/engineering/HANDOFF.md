@@ -17,6 +17,13 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-13: close the next-gen gaps with live checks (Claude Code, branch claude/project-thread-o4zcft, draft PR; ADR-0270..0273, E-850..E-888)
+- Live (owner's PC, free model, `docs/evals/live-pc-2026-12-13.md`): research PASS (one bug), one-shot site FAIL (18 min, 68 calls, form dropped while claimed, dark-mode text invisible, six spec-as-string rejections), notification PARTIAL (a true finish reported "paused"). Fixed with tests: E-880 date values, E-881/E-883 lost or untested forms, E-882 verified goal not "paused", E-884 undefined colour names, E-885 spec string.
+- Built (three parallel agents, mocked): `src/bizops/` six read-only analyses (ADR-0270); site follow-ups: crawl, accessibility tree, E-741 leftovers, `site_image` from Wikimedia Commons (ADR-0271/0272); `src/maintenance/` detect-repair-retest loop (ADR-0273, settings `IMPEX_MAINTENANCE`, `IMPEX_MAINTENANCE_MIN`); repair goals run under the product's own grant and only inside its folder (E-870, E-871).
+- Acceptance tests 1, 5, 6, 9 are now partial-mocked (were pending); none is live-verified; test 15 still pending. `docs/capabilities.json` brought up to date (five entries, two new).
+- Verified: see the PR for the `npm run check` result. Not verified: a second live run (needs the fixed main on the PC), real exports for the analyses, a live Commons call (rate-limited), a screen reader.
+- Open: E-850..E-856, E-862..E-864, E-872..E-874, E-886..E-888. Next free: E-889 (block E-850..E-899), ADR 0274 (block 0270..0279).
+
 ## 2026-12-13: one-shot website and app builder (Claude Code, branch claude/project-thread-plng71, ADR-0245..0248, E-730..E-740, closes E-490)
 - Changed: new `src/sitebuilder/` (design system, spec, renderer, preview server, file checks, real-Chrome audit, flows, five tools in group `site`), `src/app.ts` (tools, shared `previewPorts` into the workspace browser's `localPorts`, group prompt, shutdown), `src/brain/intent.ts` (`site` words), `src/brain/deliverables.ts` (`siteBuilderStatus`), `src/browser/internal.ts` (`Cdp.on`).
 - Verified: `npm run check`; 6 test files `test/unit/sitebuilder-*.test.ts`; a generated 3-page site passes in headless Chrome 158 at 360/768/1280/1920, dark mode and keyboard; `web_go` opens a running preview and refuses another local port. Real Chrome, local pages only; the model is scripted.

@@ -76,6 +76,8 @@ export interface Config {
   notify: { ratePerHour: number; daily?: string; weekly?: string };
   /** ADR-0242: the proactive opportunity engine (scores what it notices against a known objective). */
   proactive: boolean;
+  /** ADR-0273: checks the delivered products he asked it to watch; everyMs is the pause between checks of a healthy one. */
+  maintenance: { enabled: boolean; everyMs: number };
   /** Speech in and out on the server (Groq Whisper and Orpheus, or ElevenLabs for the voice). */
   voice: { enabled: boolean; sttModel: string; ttsModel: string; ttsVoice: string; elevenLabsVoiceId?: string; localStt?: { url: string; model: string } };
   telegramChats: number[];
@@ -166,6 +168,8 @@ const FIELDS = {
   IMPEX_DAILY_SUMMARY: z.string().regex(/^\d{1,2}:\d{2}$/),
   IMPEX_WEEKLY_SUMMARY: z.string().regex(/^(?:sun|mon|tue|wed|thu|fri|sat)[a-z]*\s+\d{1,2}:\d{2}$/i),
   IMPEX_PROACTIVE: onOff,
+  IMPEX_MAINTENANCE: onOff,
+  IMPEX_MAINTENANCE_MIN: int(5, 1440),
   IMPEX_VOICE: onOff,
   IMPEX_STT_MODEL: z.string().min(1).max(100),
   IMPEX_TTS_MODEL: z.string().min(1).max(100),
@@ -364,6 +368,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const dailySummary = read("IMPEX_DAILY_SUMMARY");
   const weeklySummary = read("IMPEX_WEEKLY_SUMMARY");
   const proactive = read("IMPEX_PROACTIVE") === "on";
+  const maintenance = { enabled: read("IMPEX_MAINTENANCE") === "on", everyMs: read("IMPEX_MAINTENANCE_MIN") * 60_000 };
   const voiceOn = read("IMPEX_VOICE") === "on";
   const sttModel = read("IMPEX_STT_MODEL");
   const localSttUrl = clean(env.IMPEX_LOCAL_STT_URL);
@@ -472,6 +477,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     goals: Object.freeze({ maxRounds: goalRounds, maxCostUsd: goalBudget, maxHours: goalHours, sessionMs: goalSessionMin * 60_000, pingMs: goalPingHours * 3_600_000, concurrency: goalConcurrency }),
     notify: Object.freeze({ ratePerHour: notifyRate, ...(dailySummary ? { daily: dailySummary } : {}), ...(weeklySummary ? { weekly: weeklySummary } : {}) }),
     proactive,
+    maintenance,
     voice: Object.freeze({ enabled: voiceOn, sttModel, ttsModel, ttsVoice, ...(elevenLabsVoiceId ? { elevenLabsVoiceId } : {}), ...(localSttUrl ? { localStt: Object.freeze({ url: localSttUrl, model: localSttModel }) } : {}) }),
     compactChars,
     pcControl,

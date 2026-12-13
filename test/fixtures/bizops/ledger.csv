@@ -1,0 +1,9 @@
+date,amount,memo,ref
+2026-11-30,-120.00,Acme supplies invoice,INV-1001
+2026-12-03,250.00,Westwind deposit,
+2026-12-02,-45.50,Stationery,
+2026-12-08,100.00,Northfield part 1,
+2026-12-08,200.00,Northfield part 2,
+2026-12-10,-60.00,Power bill,
+2026-12-15,500.00,Lakeside deposit,
+2026-12-12,-30.00,Software subscription,
