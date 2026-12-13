@@ -192,10 +192,10 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
   const roundLimitMs = opts.roundLimitMs ?? app.config.goals.sessionMs;
   const timer = setTimeout(() => limit.abort(), roundLimitMs);
   timer.unref?.();
-  // Michael's emergency stop (ADR-0200): checked every few seconds while the session works; it cuts the session off and
-  // the goal carries it on once he resumes.
+  // Michael's emergency stop (ADR-0200) and a cancelled goal (E-820): checked every few seconds while the session works;
+  // the stop cuts the session off and the goal carries it on once he resumes; a cancelled goal's session simply ends.
   const stopper = new AbortController();
-  const haltPoll = setInterval(() => { if (app.halt?.refusal("background")) stopper.abort(); }, opts.haltPollMs ?? 2_000);
+  const haltPoll = setInterval(() => { if (app.halt?.refusal("background") || app.goals.get(goal.id)?.status === "cancelled") stopper.abort(); }, opts.haltPollMs ?? 2_000);
   haltPoll.unref?.();
   const signal = AbortSignal.any([opts.signal, limit.signal, stopper.signal]);
   let reply: Reply;

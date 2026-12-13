@@ -1,10 +1,10 @@
 # AGENTS.md: IMPEX Core for every coding agent
 
-Read by every coding agent and IMPEX itself. Keep it under 6000 characters (IMPEX's reader cuts it there). `CLAUDE.md`: conventions, the full directive; `docs/capabilities.md`: what is built; `READ.md`: vision; `docs/decisions/`: ADRs. GitHub is the
-source of truth: you cannot see another agent's chats, machine, uncommitted work or memory.
+Read by every coding agent and IMPEX itself; keep under 6000 characters (IMPEX's reader cuts it there). `CLAUDE.md`: conventions, the full directive; `docs/capabilities.md`: what is built; `READ.md`: vision; `docs/decisions/`: ADRs. GitHub is the
+source of truth: you cannot see another agent's chats, machine or uncommitted work.
 
 ## Hierarchy (owner's directive and executive protocol, 2026-12-03)
-Michael owns IMPEX (override, emergency stop). GPT (Codex CLI, ChatGPT sign-in, read-only) is the executive manager: it sets
+Michael owns IMPEX (override, emergency stop). GPT (Codex CLI, read-only) is the executive manager: it sets
 priorities and accepts results only with a passing controller check (`docs/exec/README.md`, ADR-0106). Claude Code is the chief
 engineer and sole owner of application code and the final technical decision; it may challenge a directive with evidence.
 Codex and OpenCode are independent verifiers; they do not build the product.
@@ -26,14 +26,15 @@ The owner decides merges, deploys, spending, live accounts, `.env`, `data/` and 
   owner's word; never push to `main` or force-push another's branch.
 
 ## Cycle and disagreements
-Claude: 1 understand the objective and repo state; 2 design and implement; 3 run relevant tests; 4 submit for independent
-verification (draft PR); 5 read the Codex and OpenCode reports; 6 verify each finding yourself; 7 fix legitimate ones;
-8 run regression tests; 9 document; 10 repeat until the acceptance criteria hold. Never accept or dismiss a finding blindly.
-Disagreements are settled by source code, a reproducible test and measurements, not confidence. Findings: `docs/engineering/ISSUES.md`.
+Claude: understand the objective and repo state, implement, run tests, submit a draft PR for independent verification, verify
+each Codex and OpenCode finding yourself, fix the legitimate ones (regression test first), run `npm run check`, document, repeat
+until the acceptance criteria hold. Never accept or dismiss a finding blindly: source code, a reproducible test and measurements
+settle disagreements. Findings: `docs/engineering/ISSUES.md`.
 
 ## Setup and checks (no secrets needed)
 - Linux: `bash scripts/codex-setup.sh` (Node 24 required, `npm ci` without Electron). Windows: Node 24.
-- Before saying anything is done: `npm run check` (typecheck, tests, seven offline evaluations; CI runs it). One test file:
+- Before saying anything is done: `npm run check` (typecheck, tests, seven offline evaluations; CI runs it); the owner's 15
+  acceptance tests: `npm run acceptance`; capability state: edit `docs/capabilities.json` (a test checks it). One test file:
   `node --import ./test/temp-sandbox.ts --test test/unit/<file>.test.ts`. Code conventions: `CLAUDE.md`.
 - Never run `test:live`, `eval -- --live-groq`, `npm start`/`agent`/`app`/`serve`/`telegram`/`email`/`business`/`sync`, or
   anything needing `.env`, real keys, the owner's accounts or network.
@@ -47,14 +48,14 @@ Disagreements are settled by source code, a reproducible test and measurements, 
 - Never claim something works without a passing check you ran: say what was verified, what was assumed, which tests are
   mocked and which live. Never report unfinished work as done.
 - Safety defaults stay: `IMPEX_AUTONOMY` defaults to `ask`; consequential tools stay `consequential`; untrusted text keeps tainting.
-- Runtime dependencies are `@anthropic-ai/sdk`, `groq-sdk`, `zod` only; a new one needs an ADR. Be blunt about wrong decisions.
+- Runtime dependencies: `@anthropic-ai/sdk`, `groq-sdk`, `zod` only; a new one needs an ADR. Be blunt about wrong decisions.
 
 ## Coordination protocol
-1. Start: read `docs/engineering/` `STATUS.md`, `TASKS.md`, open `ISSUES.md` rows and the newest `HANDOFF.md` entries; `git fetch`.
-2. Claim a task in `TASKS.md` (one owner per row); do not overwrite another agent's unmerged work.
-3. One task per branch, draft PR; done means a command and its result, written in the PR and `HANDOFF.md`.
-4. Finish: one `HANDOFF.md` entry; update `STATUS`, `TASKS`, `ISSUES`, `docs/capabilities.md` when facts change.
-5. Findings: file:line, command or input, expected vs actual, severity, acceptance criteria (`ISSUES.md`).
+1. Start: read `docs/engineering/` `STATUS.md`, `TASKS.md`, open `ISSUES.md` rows, newest `HANDOFF.md` entries; `git fetch`.
+2. Claim a task in `TASKS.md` (one owner per row); never overwrite another agent's unmerged work.
+3. One task per branch, draft PR; done = a command and its result, in the PR and `HANDOFF.md`.
+4. Finish: one `HANDOFF.md` entry; update `STATUS`, `TASKS`, `ISSUES`, `docs/capabilities.md` as facts change.
+5. Findings: file:line, input, expected vs actual, severity, acceptance criteria (`ISSUES.md`).
 
 ## Code Review Rules
 Flag as P0/P1: anything that can cost money or adds a paid path; a key, token, password, email, server address or
