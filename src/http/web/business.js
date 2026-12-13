@@ -126,13 +126,30 @@ function businessCard(b, stop) {
   );
 }
 
+// Any business, not only Saunders (E-390): the id is made from the name; it starts off, advisory, $0, dry run.
+function addCard() {
+  const name = el("input", { type: "text", placeholder: "Name, e.g. Blue Door Bakery", maxLength: 120 });
+  const site = el("input", { type: "text", placeholder: "Website (optional, https://...)", maxLength: 200 });
+  return el("section", {},
+    el("h2", { textContent: "Add a business" }),
+    el("p", { textContent: "It starts switched off, asking before anything, with no spending and no sending. You turn on what you want afterwards." }),
+    name, site,
+    button("Add business", () => {
+      const n = name.value.trim();
+      if (n.length < 2) { say("Give the business a name.", false); return; }
+      const w = site.value.trim();
+      act("/v1/business/create", { name: n, ...(w ? { website: /^https?:\/\//i.test(w) ? w : `https://${w}` } : {}) }, `${n} is added, switched off.`);
+    }),
+  );
+}
+
 async function load() {
   if (!token) { $("summary").textContent = "Sign in first: open IMPEX in this browser, then come back to this page."; return; }
   try {
     const v = await api("/v1/business");
     $("summary").textContent = v.businesses.length ? "" : "No business is set up yet.";
-    $("app").replaceChildren(rulesCard(v), ...v.businesses.map((b) => businessCard(b, v.stop)),
-      v.businesses.some((b) => b.profile.id === "saunders") ? el("span") : button("Set up Saunders Wholesale", () => act("/v1/business/saunders", {}, "Saunders is set up, switched off.")));
+    $("app").replaceChildren(rulesCard(v), ...v.businesses.map((b) => businessCard(b, v.stop)), addCard(v),
+      v.businesses.some((b) => b.profile.id === "saunders") ? el("span") : button("Set up Saunders Wholesale", () => act("/v1/business/saunders", {}, "Saunders is set up, switched off."), "ghost"));
   } catch (e) { $("summary").textContent = e.message; }
 }
 load();

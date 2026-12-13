@@ -325,7 +325,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         if (status === 204) void photonChannel.kick();
         return;
       }
-      if (req.method === "GET" && route === "/health") return send(res, 200, { ok: true, providers: app.providers, web: webVersion() });
+      if ((req.method === "GET" || req.method === "HEAD") && route === "/health") return send(res, 200, { ok: true, providers: app.providers, web: webVersion() });
       // Websites IMPEX published (ADR-0071): public, sandboxed, no sign-in.
       if ((req.method === "GET" || req.method === "HEAD") && route.startsWith("/sites/")) {
         if (serveSite(path.join(app.config.dataDir, "sites"), route, res)) return;

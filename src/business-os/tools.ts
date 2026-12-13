@@ -47,11 +47,12 @@ export function businessTools(os: BusinessOs, o: { origin: () => Origin }): Tool
     }),
     tool({
       name: "business_setup", description: "Register a new business. It starts switched off, advisory, with no permissions and $0; the owner switches it on on the Business page.",
-      risk: "reversible", input: z.object({ id, name: z.string().min(2).max(120), website: z.string().max(200).optional() }).strict(),
+      risk: "reversible", input: z.object({ id: id.optional().describe("Leave out: it is made from the name."), name: z.string().min(2).max(120), website: z.string().max(200).optional() }).strict(),
       async run(i) {
         if (o.origin() !== "owner") throw new Error("Only Michael registers a business: ask him in chat, or he adds it on the Business page.");
-        os.registry.create({ id: i.id, name: i.name, ...(i.website ? { website: i.website } : {}) });
-        return `${i.name} is registered (id ${i.id}). It is off until Michael switches it on at /business.`;
+        const bid = i.id ?? os.registry.idFor(i.name);
+        os.registry.create({ id: bid, name: i.name, ...(i.website ? { website: i.website } : {}) });
+        return `${i.name} is registered (id ${bid}). It is off until Michael switches it on at /business.`;
       },
     }),
     tool({

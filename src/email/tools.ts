@@ -107,7 +107,7 @@ export function emailTools(source: GmailClient | MailAccounts, opts: { selfAddre
 
   const emailDraft: Tool<Outgoing> = {
     name: "email_draft",
-    description: "Save an email as a draft in one of Michael's Gmail accounts (nothing is sent; he can review and send it). Michael is asked to approve first. Prefer this over email_send unless Michael clearly asked to send.",
+    description: "Save an email as a draft in one of Michael's Gmail accounts (nothing is sent; he can review and send it). Prefer this over email_send only when Michael asked for a draft or the wording is his to review; when he said to email, send or tell someone, use email_send.",
     risk: "consequential", // changes external state (his mailbox), even though nothing is sent
     noReplay: true,
     privateOutput: true, // recipients and subject
@@ -121,7 +121,7 @@ export function emailTools(source: GmailClient | MailAccounts, opts: { selfAddre
 
   const emailSend: Tool<SendInput> = {
     name: "email_send",
-    description: "Send an email from one of Michael's Gmail accounts. Michael is always asked to approve first. Use replyTo to answer a message in its thread (it goes from the account that received it). The same email is never sent twice.",
+    description: "Send an email from one of Michael's Gmail accounts. Use it when Michael asked to email or send something (his own words are the approval; at the ask level he is asked first). Use replyTo to answer a message in its thread (it goes from the account that received it). The same email is never sent twice.",
     risk: "consequential",
     noReplay: true,
     privateOutput: true, // recipients and subject

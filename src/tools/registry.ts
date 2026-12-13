@@ -20,6 +20,11 @@ export interface Tool<I = unknown> {
   risk: Risk;
   /** Repeating an attempted side effect may duplicate it if its response was lost. */
   noReplay?: boolean;
+  /**
+   * Repeating a call does no harm (it makes one more file, nothing is sent or changed elsewhere), so a lost answer leaves
+   * no outcome to be unsure about: the failure is a plain temporary one and a later success settles it (E-388).
+   */
+  repeatSafe?: boolean;
   /** Runs programs on this machine itself (a local MCP server's tools): "where work runs" governs it (ADR-0097). */
   runsOnHost?: boolean;
   /** Longest a call may take before it is abandoned as hung (ADR-0094). Default DEFAULT_TOOL_TIMEOUT_MS; 0: no limit. */
@@ -491,9 +496,9 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
             await pause(READ_RETRIES[attempt]!, ctx.signal);
             continue;
           }
-          const unknown = outcomeUnknown(errorClass, risk);
+          const unknown = !tool.repeatSafe && outcomeUnknown(errorClass, risk);
           const tried = attempt > 0 ? ` (tried ${attempt + 1} times)` : "";
-          const advice = guidance(errorClass, risk);
+          const advice = guidance(errorClass, tool.repeatSafe ? "read_only" : risk);
           return { text: `Tool ${tool.name} failed${tried}: ${message}${advice ? `\n${advice}` : ""}`, isError: true, errorClass, ...(unknown ? { unknown: true } : {}), ...(e instanceof NotAttempted ? { rejected: true } : {}) };
         }
       }

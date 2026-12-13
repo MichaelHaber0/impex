@@ -23,6 +23,13 @@ test("health needs no token and lists providers", async (t) => {
   assert.deepEqual(await res.json(), { ok: true, providers: ["gemini", "groq"], web: (await fetch(`${base}/health`).then((x) => x.json()) as { web: string }).web });
 });
 
+test("E-391: an uptime monitor that asks with HEAD gets the same 200 as GET (it was a 404, so the monitor called IMPEX down)", async (t) => {
+  const { base } = await server({}, t);
+  const res = await fetch(`${base}/health`, { method: "HEAD" });
+  assert.equal(res.status, 200);
+  assert.equal(await res.text(), "");
+});
+
 test("messages require the bearer token", async (t) => {
   const { post } = await server({}, t);
   assert.equal((await post({ text: "hi" }, "wrong")).status, 401);
