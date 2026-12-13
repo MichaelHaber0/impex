@@ -1037,7 +1037,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...muteTools(mutes, RULES_GROUP),
     ...businessTools(businessOs, { origin: () => (currentTaskOrigin()?.unattended ? "agent" : "owner") }),
     getDatetime, dateMath, calculate, createArtifactTool(config.dataDir), getWeather, webSearch, fetchUrl,
-    ...memoryTools(memory), ...contactTools(contacts), ...skillTools(skills), ...notifyTools(notifier, quiet),
+    ...memoryTools(memory, undefined, { crossProject: () => config.crossProjectLinks }), ...contactTools(contacts), ...skillTools(skills), ...notifyTools(notifier, quiet),
     ...serviceScheduleTools(schedule, schedules).map(restrain), ...goalTools(goals, { maxRounds: config.goals.maxRounds, maxHours: config.goals.maxHours }, herePlace === "computer" && cloudRunner ? cloudGoals(cloudRunner, executionMode) : undefined).map(restrain), ...worldTools(), ...lookupTools(path.resolve("workspace")),
     ...imageTools(path.resolve("workspace"), {
       getApiKey: () => process.env.POLLINATIONS_API_KEY?.trim() || (vault.state() === "unlocked" ? vault.get("pollinations-api-key") : undefined),

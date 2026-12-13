@@ -1,3 +1,4 @@
+import { linkLines } from "./links.ts";
 import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
 import { holdPrivate, taskHoldsPrivate } from "../models/private-data.ts";
@@ -6,7 +7,7 @@ import { MEMORY_TOPICS, doubts } from "./topics.ts";
 
 export const MEMORY_TOOL_NAMES = ["remember", "forget"] as const; // reversible: granted by default
 
-export function memoryTools(store: MemoryStore, semantic?: (query: string, items: MemoryItem[], signal: AbortSignal) => Promise<MemoryItem[]>): Tool<any>[] {
+export function memoryTools(store: MemoryStore, semantic?: (query: string, items: MemoryItem[], signal: AbortSignal) => Promise<MemoryItem[]>, options: { crossProject?: () => boolean } = {}): Tool<any>[] {
   const rememberInput = z
     .object({
       text: z.string().trim().min(3).max(500).describe("One self-contained fact, preference or standing instruction, written in third person about Michael."),
@@ -70,7 +71,11 @@ export function memoryTools(store: MemoryStore, semantic?: (query: string, items
       if (hits.some((m) => m.private)) holdPrivate();
       // Each hit says how sure the note is and how old: an assumption or an unconfirmed old note is not a fact (ADR-0255).
       const at = typeof ctx.now === "function" ? ctx.now() : Date.now();
-      return hits.length ? hits.map((m) => { const d = doubts(m, at, { assumption: true }); return `[${m.id}] (${m.kind}${d ? `, ${d}` : ""}) ${m.text}`; }).join("\n") : "No matching memories.";
+      if (!hits.length) return "No matching memories.";
+      const lines = hits.map((m) => { const d = doubts(m, at, { assumption: true }); return `[${m.id}] (${m.kind}${d ? `, ${d}` : ""}) ${m.text}`; });
+      // ADR-0259: only when the owner switched it on; his own notes only.
+      if (options.crossProject?.()) lines.push(...linkLines(hits, store.current(), at));
+      return lines.join("\n");
     },
   };
 
