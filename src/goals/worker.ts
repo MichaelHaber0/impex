@@ -217,6 +217,7 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
       signal,
       unattended: GOAL_RUN,
       request: goal.objective,
+      mission: goal.id,
       onStep: (step) => {
         const next = nextPhase(phase, step, failedCheck);
         failedCheck = next.failedCheck;

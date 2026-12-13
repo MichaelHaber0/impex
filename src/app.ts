@@ -109,6 +109,9 @@ import { createDirectiveStore, type DirectiveStore } from "./directives/store.ts
 import { applyOwnerMessage, changeNote } from "./directives/owner.ts";
 import { applyMuteMessage, createMuteStore, muteNote, muteTools, termMatches, type MuteStore } from "./notify/mutes.ts";
 import { ruleTools, RULES_DESCRIPTION, RULES_GROUP } from "./directives/tools.ts";
+import { createStandingStore, type StandingStore } from "./authz/store.ts";
+import { standingGate } from "./authz/gate.ts";
+import { authzTools, applyAuthMessage, revokedNote } from "./authz/tools.ts";
 import { unreadClauses } from "./business-os/constitution.ts";
 import { createBusinessOs, unsafeReason, type BusinessContext, type BusinessOs } from "./business-os/index.ts";
 import { BUSINESS_GROUP, businessTools } from "./business-os/tools.ts";
@@ -230,6 +233,8 @@ export interface App {
   pcControl?: PcControl;
   /** Michael's standing rules (ADR-0090). */
   directives: DirectiveStore;
+  /** What Michael allowed in advance, per mission (ADR-0244). */
+  standing: StandingStore;
   /** Subjects Michael does not want to be told about (ADR-0107, data/alert-mutes.json). */
   mutes: MuteStore;
   /** The businesses IMPEX operates: registry, constitution, emergency stop, policy engine (ADR-0091). */
@@ -991,6 +996,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   };
   // Michael's standing rules (ADR-0090): kept in data/, enforced in the agent loop and the Business OS.
   const directives = createDirectiveStore({ dataDir: config.dataDir, now });
+  const standing = createStandingStore({ dataDir: config.dataDir, now, warn: (d) => logger.warn("authorizations_file", { detail: d }) });
   const mutes = createMuteStore({ dataDir: config.dataDir, now, env: process.env.IMPEX_ALERT_MUTE });
   // The Business OS (ADR-0091). Its policy engine is part of the check before every tool call; it does nothing by
   // itself until the owner registers and activates a business.
@@ -1040,6 +1046,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const guardFolder = (t: Tool<any>): Tool<any> => guardEngineFolder(t, { selfRoot, unattended: () => currentTaskOrigin()?.unattended, goalRun: GOAL_RUN });
   const tools = createToolRegistry([
     ...ruleTools(directives, { now }),
+    ...authzTools(standing, { now, knows: (kind, id) => (kind === "mission" ? Boolean(goalsRef?.get(id)) : schedule.list().some((j) => j.id === id)) }),
     ...muteTools(mutes, RULES_GROUP),
     ...businessTools(businessOs, { origin: () => (currentTaskOrigin()?.unattended ? "agent" : "owner") }),
     getDatetime, dateMath, calculate, createArtifactTool(config.dataDir), getWeather, webSearch, fetchUrl,
@@ -1272,12 +1279,14 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       const about = mute.kind === "set" ? schedule.list().filter((j) => termMatches(mute.mute.term, `${j.objective} ${j.message ?? ""} ${j.trigger?.kind === "email" ? j.trigger.query : ""}`)).slice(0, 5).map((j) => `[${j.id}] ${j.objective.slice(0, 80)}`) : [];
       return muteNote(mute, about);
     }
-    const change = applyOwnerMessage(directives, text, { businesses: businessIds(), now: now() });
+    const revoked = applyAuthMessage(standing, text);
+    if (revoked) logger.info("authorization_revoked", { count: revoked.items.length });
+    const change = revoked ? undefined : applyOwnerMessage(directives, text, { businesses: businessIds(), now: now() });
     if (change) logger.info("directive_changed", { kind: change.kind, rules: change.kind === "set" ? [change.rule.n] : change.rules.map((d) => d.n) });
     // A message that set a rule is not also read as a go-ahead ("never send on your own" must not let anything go).
     const go = change?.kind === "set" ? undefined : applyGoAheadMessage(goAheads, text, { now: now() });
     if (go) logger.info("go_ahead_changed", { kind: go.kind, n: go.kind === "set" ? [go.goAhead.n] : go.goAheads.map((g) => g.n) });
-    const notes = [change ? changeNote(change) : "", go ? goAheadNote(go) : ""].filter(Boolean);
+    const notes = [change ? changeNote(change) : "", go ? goAheadNote(go) : "", revoked ? revokedNote(revoked) : ""].filter(Boolean);
     return notes.length ? notes.join("\n") : undefined;
   };
 
@@ -1285,6 +1294,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const inner = createOrchestrator({
     router, tools, logger, maxTokens: config.maxTokens, limits: config.limits,
     tasksFile,
+    standing: standingGate(standing),
     directives: {
       gate,
       onOwnerMessage: (text, sessionId) => {
@@ -1513,7 +1523,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
 
   const app: App = {
     config, machines, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, halt, workflows, vault, tools, modelPlan, grants,
-    get providers() { return registry.ids(); }, inbox, notifier, quiet, directives, mutes, businessOs, businessProviders, gate, prompts, lists, webPush, approvals, askMichael, settings, autonomy, voice, browser, connections, connectionSetup, observer,
+    get providers() { return registry.ids(); }, inbox, notifier, quiet, directives, standing, mutes, businessOs, businessProviders, gate, prompts, lists, webPush, approvals, askMichael, settings, autonomy, voice, browser, connections, connectionSetup, observer,
     mailAccounts, processes,
     ...(pcControl ? { pcControl } : {}),
     get gmail() {

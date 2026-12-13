@@ -196,6 +196,7 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, claim: 
         signal: opts.signal,
         unattended: "a scheduled task",
         request: job.objective,
+        job: job.id,
         ...(carriedOn ? { resume: true } : {}),
         ...(opts.approve ? { approve: (req: ApprovalRequest) => opts.approve!(job, req, session.id) } : {}),
       }));
