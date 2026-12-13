@@ -1,0 +1,275 @@
+// The tools of the website and app builder (ADR-0245, ADR-0247): plan, build, preview, check, package. One group, loaded
+// by words ("build me a website"), so the always-sent tool list stays small. All of it happens inside a project workspace
+// (files under files/, reports under reports/site/); nothing leaves the computer: the preview listens on 127.0.0.1 only,
+// the test browser can reach nothing else, and packaging makes a ZIP, it does not publish. Publishing is the owner's.
+import fs from "node:fs";
+import path from "node:path";
+import { z } from "zod";
+import type { Tool, ToolOutput } from "../tools/registry.ts";
+import { makeZip } from "../workspace/artifacts.ts";
+import type { CapabilityRegistry } from "../workspace/capabilities.ts";
+import { cleanRelative } from "../workspace/paths.ts";
+import type { TenantWorkspaces, Workspace, WorkspaceStore } from "../workspace/store.ts";
+import { checkSite, type SiteReport } from "./check.ts";
+import { scanSite } from "./check-static.ts";
+import { lineOf } from "./findings.ts";
+import { flowSchema } from "./flows.ts";
+import { describePlan, planSite } from "./kinds.ts";
+import { renderSite } from "./render.ts";
+import { DEFAULT_VIEWPORTS, SiteBrowser } from "./runner.ts";
+import { startPreview, type Preview } from "./serve.ts";
+import { specProblems, specSchema, type Spec } from "./spec.ts";
+
+export const SITE_GROUP = "site";
+export const SITE_DESCRIPTION = "website and web app builder";
+
+/** How to work when this group is loaded: short, because it is sent with every call of the task. */
+export const SITE_PROMPT = `Website or app work: ask nothing the request already answers; decide the kind, the look and the pages yourself.
+1. site_plan: what a complete one needs. Collect the real facts (name, offer, address, hours, prices, contact) from the request and from research; never invent them. Where you have none, mark the section sample: true so it says so on the page.
+2. site_build from a spec (words and facts; the design system, layout, accessibility and security headers are generated). For an app, give the app part and the behaviour in assets/custom.css and assets/main.js.
+3. site_preview, then site_check with flows for every behaviour (click, type, expect). Read its findings, fix the cause, build again, check again until it passes with no blocker and no major finding.
+4. Say what the check measured and what it did not (the report says). A site tested only on its files, or with sample content left, is not finished: say so.
+5. site_package, then workspace_deliver. Never publish unasked: it needs the owner's own hosting account.`;
+
+export interface SiteToolOptions {
+  store: WorkspaceStore;
+  tenant: string;
+  /** Ports of live previews, shared with the workspace browser's egress policy so web_go can open them (E-490). */
+  previewPorts?: number[];
+  registry?: CapabilityRegistry;
+  /** Receives a function that stops every running preview; the host calls it on shutdown. */
+  closers?: Array<() => void>;
+  /** The host folder finished work is copied to (workspace/outputs); where a staged site goes so site_publish can read it. */
+  outputsDir?: string;
+  now?: () => Date;
+}
+
+const wsId = z.string().regex(/^w-[a-z0-9]{12}$/).optional().describe("The workspace id; leave out to use (or create) the one for this site.");
+const dirIn = z.string().min(1).max(100).default("site").describe("The folder in the workspace that holds the site (default site).");
+const tail = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}\n[...cut]` : s);
+
+const DEPLOY = (name: string) => `# Publishing ${name}
+
+This folder is a complete static site: no build step, no server, no dependencies. It was tested before packaging (see TEST-REPORT.md).
+Nothing has been published. Publishing needs an account of yours, so it is your decision; every option below is free:
+
+- **GitHub Pages**: put the folder's contents in a repository, then Settings > Pages > Deploy from a branch.
+- **Cloudflare Pages**: Workers & Pages > Create > Pages > Upload assets, drop this folder (the \`_headers\` file is honoured).
+- **Netlify**: drop the folder on app.netlify.com/drop (\`_headers\` is honoured).
+
+After publishing, set \`baseUrl\` in the site spec and rebuild so canonical links and the sitemap carry the real address, and run the check again against the live address.
+Before publishing, read every page once: the facts, prices and claims are yours to confirm, and any section marked "Sample content" must be replaced.
+`;
+
+export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
+  const mine: TenantWorkspaces = o.store.forTenant(o.tenant);
+  const ports = o.previewPorts ?? [];
+  const now = o.now ?? (() => new Date());
+  o.registry?.add({ id: "site:test-browser", kind: "browser", cost: "free", does: "tests a built website or app in headless Chrome at four widths", status: () => { const a = SiteBrowser.available(); return { state: a.ok ? "available" : "unavailable", reason: a.reason }; } });
+
+  const find = (wid: string | undefined, title: string): Workspace => {
+    if (wid) {
+      const ws = mine.get(wid);
+      if (!ws) throw new Error(`No workspace ${wid} here. Use workspace_open to find or create one.`);
+      if (ws.meta.status === "archived") mine.reopen(wid);
+      return ws;
+    }
+    const hit = mine.list().find((m) => m.status === "active" && m.title === title);
+    return hit ? mine.get(hit.id)! : mine.create({ title, objective: `Build and test: ${title}` });
+  };
+  const siteDir = (dir: string): string => cleanRelative(dir);
+  const abs = (ws: Workspace, dir: string): string => path.join(ws.filesDir, ...siteDir(dir).split("/"));
+
+  // ---------------------------------------------------------------- plan
+  const plan: Tool<{ request: string }> = {
+    name: "site_plan",
+    description: "Before building a website or app: what a genuinely complete one of this kind needs (pages, sections, facts only the owner can give, legal pieces, the stack that fits at $0, the quality bar the check enforces). Read it, research and gather the facts, then site_build.",
+    risk: "read_only",
+    group: SITE_GROUP,
+    input: z.object({ request: z.string().min(3).max(2000).describe("What the owner asked for, in their words.") }).strict(),
+    async run({ request }) { return describePlan(planSite(request), request); },
+  };
+
+  // ---------------------------------------------------------------- build
+  const live = new Map<string, Preview>();
+  const timers = new Map<string, NodeJS.Timeout>();
+  const build: Tool<{ workspace?: string | undefined; dir: string; spec: unknown }> = {
+    name: "site_build",
+    description: "Generate a website or app into a workspace folder from a structured spec: pages made of sections (hero, features, steps, stats, pricing, testimonials, faq, gallery, cta, contact, text, team, list, info, html), or kind \"app\" with views. It owns structure, accessibility, a tested design system (light and dark, AA contrast), security headers and responsive layout; you supply real words and facts. Rebuild with an edited spec any time: your assets/custom.css and assets/main.js are never overwritten. Errors list every problem in the spec at once. The spec is saved to .site/spec.json.",
+    risk: "reversible",
+    contained: true,
+    group: SITE_GROUP,
+    input: z.object({ workspace: wsId, dir: dirIn, spec: z.unknown().describe("The site spec: { name, tagline?, description?, lang?, baseUrl?, design?: { mood?, brand?, scheme?, fonts?, radius? }, contact?: { email?, phone?, address?, hours?, formEndpoint? }, headerAction?, footer?, pages: [{ slug, title, description?, sections: [{ type: ... }] }] } or { kind: \"app\", name, views: [{ slug, title, html }] }.") }).strict(),
+    async run(i): Promise<string | ToolOutput> {
+      const parsed = specSchema.safeParse(i.spec);
+      if (!parsed.success) {
+        const lines = parsed.error.issues.slice(0, 12).map((e) => `- ${e.path.join(".") || "(spec)"}: ${e.message}`);
+        return { text: `The spec is not valid, nothing was written:\n${lines.join("\n")}\nSection types: hero, features, steps, stats, pricing, testimonials, faq, gallery, cta, contact, text, team, list, info, html.`, failed: true };
+      }
+      const spec: Spec = parsed.data;
+      const ws = find(i.workspace, `Site: ${spec.name}`.slice(0, 80));
+      const dir = siteDir(i.dir);
+      const problems = specProblems(spec, { fileExists: (rel) => ws.exists(`${dir}/${rel}`) });
+      if (problems.length) return { text: `The spec has ${problems.length} problem(s), nothing was written:\n${problems.slice(0, 20).map((p) => `- ${p.at || "(spec)"}: ${p.message}`).join("\n")}`, failed: true };
+      const out = renderSite(spec, { now: now() });
+      // Files written before and no longer generated (a page dropped from the spec) are removed.
+      let previous: string[] = [];
+      try { previous = (JSON.parse(ws.read(`${dir}/.site/manifest.json`).toString("utf8")) as { files?: string[] }).files ?? []; } catch { /* first build */ }
+      for (const old of previous) if (!out.files.has(old) && ws.exists(`${dir}/${old}`)) ws.remove(`${dir}/${old}`);
+      for (const [rel, content] of out.files) ws.write(`${dir}/${rel}`, content);
+      const kept: string[] = [];
+      for (const [rel, content] of out.starters) { if (ws.exists(`${dir}/${rel}`)) kept.push(rel); else ws.write(`${dir}/${rel}`, content); }
+      ws.write(`${dir}/.site/manifest.json`, JSON.stringify({ files: [...out.files.keys()] }));
+      ws.write(`${dir}/.site/spec.json`, JSON.stringify(spec, null, 2));
+      const weakest = out.tokens.pairs.filter((p) => p.ratio < p.min);
+      ws.record("completed", `Built ${out.pages.length} page(s) of "${spec.name}" into ${dir}/`, { evidence: `${out.files.size} generated files, design mood ${out.tokens.mood}, ${out.tokens.pairs.length} colour pairs checked${weakest.length ? `, ${weakest.length} below AA` : ", all AA"}`, by: "tool" });
+      const lines = [
+        `Built ${spec.kind === "app" ? "the app" : `${out.pages.length} page(s)`} of "${spec.name}" in workspace ${ws.id}, folder ${dir}/ (${out.files.size} files): ${out.pages.map((p) => p.file).join(", ")}.`,
+        `Design: ${out.tokens.mood}, ${out.tokens.scheme === "auto" ? "light and dark" : out.tokens.scheme} (every text colour pair meets WCAG AA).`,
+        ...(kept.length ? [`Kept your files: ${kept.join(", ")}.`] : []),
+        ...(out.sample.length ? [`Sample content on: ${out.sample.join("; ")}. The site is not publish-ready until the owner gives the real information.`] : []),
+        ...out.notes,
+        spec.kind === "app" ? `Write the app's logic in ${dir}/assets/main.js (App.store keeps data in the browser, App.toast, App.on) and its views in the spec; then site_check with flows that use it.` : `Next: site_preview to look at it, then site_check; fix what it reports (edit the spec and rebuild, or ${dir}/assets/custom.css) and check again until no blocker or major finding is left.`,
+      ];
+      return lines.join("\n");
+    },
+  };
+
+  // ---------------------------------------------------------------- preview
+  const preview: Tool<{ workspace: string; dir: string; action: "start" | "stop" | "status" }> = {
+    name: "site_preview",
+    description: "Serve a workspace site on this computer (127.0.0.1 only, with the host's security headers) so it can be opened: with web_go (the workspace browser can open it) and checked with web_read screenshots, or by the owner on this computer. start, stop or status.",
+    risk: "reversible",
+    contained: true,
+    group: SITE_GROUP,
+    input: z.object({ workspace: z.string().regex(/^w-[a-z0-9]{12}$/), dir: dirIn, action: z.enum(["start", "stop", "status"]).default("start") }).strict(),
+    async run(i): Promise<string> {
+      const ws = mine.get(i.workspace);
+      if (!ws) throw new Error(`No workspace ${i.workspace} here.`);
+      const key = `${ws.dir}|${siteDir(i.dir)}`;
+      const have = live.get(key);
+      if (i.action === "status") return have ? `Preview running: ${have.url}/ (serving ${siteDir(i.dir)}/).` : "No preview running.";
+      if (i.action === "stop") {
+        if (!have) return "No preview was running.";
+        clearTimeout(timers.get(key)); timers.delete(key);
+        await have.close(); live.delete(key); const k = ports.indexOf(have.port); if (k >= 0) ports.splice(k, 1);
+        return "Preview stopped.";
+      }
+      if (have) return `Preview already running: ${have.url}/index.html`;
+      if (live.size >= 3) throw new Error("Three previews are already running; stop one first.");
+      const dirAbs = abs(ws, i.dir);
+      if (!scanSite(dirAbs).files.size) throw new Error(`There is nothing in ${siteDir(i.dir)}/ to show; run site_build first.`);
+      const p = await startPreview(dirAbs, { spa: scanSite(dirAbs).files.has("assets/app.js") });
+      live.set(key, p); ports.push(p.port);
+      const timer = setTimeout(() => { timers.delete(key); void p.close(); live.delete(key); const k = ports.indexOf(p.port); if (k >= 0) ports.splice(k, 1); }, 30 * 60_000);
+      timer.unref(); timers.set(key, timer);
+      return `Preview running at ${p.url}/index.html (this computer only; it stops by itself after 30 minutes). Open it with web_go to look at it, or give the owner that address if they are on this computer.`;
+    },
+  };
+
+  // ---------------------------------------------------------------- check
+  let busy = false;
+  const check: Tool<{ workspace: string; dir: string; flows?: unknown; pages?: string[] | undefined; kind?: string | undefined; staticOnly?: boolean | undefined; viewports?: Array<"mobile" | "tablet" | "desktop" | "wide"> | undefined }> = {
+    name: "site_check",
+    description: "Test a built site or app like a strict reviewer: opens every page in a real headless browser at mobile 360, tablet 768, desktop 1280 and wide 1920 (plus dark mode and a keyboard walk), measures overflow, text contrast, broken pictures, tap targets, text size, overlap, empty bands, console errors, failed requests, load speed on emulated Slow 4G and layout shift, reads every page's source (labels, alt text, headings, links, files, security), and runs your flows (click, type, expect) for behaviour. Returns findings with fixes, screenshots, and writes reports/site/site-report.md. PASS means no blocker and no major finding. Re-run after every fix. Without Chrome only the file checks run, and it says so.",
+    risk: "reversible",
+    contained: true,
+    timeoutMs: 15 * 60_000,
+    group: SITE_GROUP,
+    untrustedOutput: true, // page text, console errors and field values come from the site under test
+    untrustedFor: (i: { workspace: string }) => { try { const ws = mine.get(i.workspace); return !ws || ws.untrusted().size > 0; } catch { return true; } },
+    input: z.object({
+      workspace: z.string().regex(/^w-[a-z0-9]{12}$/), dir: dirIn,
+      flows: z.array(flowSchema).max(12).optional().describe("Behaviour to test: [{ name, viewport?, steps: [{ do: \"click\", target: \"Add item\" }, { do: \"type\", target: \"Task\", text: \"Buy milk\", submit: true }, { do: \"expect\", text: \"Buy milk\" }] }]. Steps: goto, click, type, select, check, press, wait, expect, reload."),
+      pages: z.array(z.string().max(100)).max(20).optional().describe("Only these pages (default all)."),
+      kind: z.string().max(30).optional().describe("The kind from site_plan (restaurant, local-service, saas, portfolio, shop, event, nonprofit, blog, web-app) to check completeness against."),
+      staticOnly: z.boolean().optional().describe("Skip the browser (fast, but nothing is tested for real)."),
+      viewports: z.array(z.enum(["mobile", "tablet", "desktop", "wide"])).optional(),
+    }).strict(),
+    async run(i): Promise<ToolOutput> {
+      const ws = mine.get(i.workspace);
+      if (!ws) throw new Error(`No workspace ${i.workspace} here.`);
+      const dir = siteDir(i.dir);
+      const root = abs(ws, dir);
+      if (!scanSite(root).files.size) throw new Error(`There is nothing in ${dir}/ to check; run site_build first or write the files.`);
+      if (busy) throw new Error("Another site check is running; wait for it to finish.");
+      busy = true;
+      try {
+        const flows = i.flows === undefined ? undefined : z.array(flowSchema).parse(i.flows);
+        const spa = scanSite(root).files.has("assets/app.js");
+        const reportDir = path.join(ws.filesDir, "reports", "site");
+        const r: SiteReport = await checkSite({ root, dir, kind: i.kind, ...(flows ? { flows } : {}), ...(i.pages ? { pages: i.pages } : {}), reportDir, spa, ...(i.staticOnly ? { browser: false } : {}), ...(i.viewports ? { viewports: DEFAULT_VIEWPORTS.filter((v) => i.viewports!.includes(v.name as never)) } : {}) });
+        // The report also lives in the workspace (counts toward its quota; replaced on every run).
+        const evidence = `${r.verification === "browser" ? "headless Chrome" : "files only"}: ${r.counts.blocker} blocker, ${r.counts.major} major, ${r.counts.minor} minor; ${r.pages.length} page(s), ${r.viewports.length} widths, ${r.flows.length} flow(s)`;
+        ws.record(r.ok ? (r.complete ? "verified" : "completed") : "failed", `Site check of ${dir}/`, { evidence, by: "tool" });
+        const lines = r.findings.filter((f) => f.severity !== "info").slice(0, 40).map((f) => `- ${lineOf(f)}`);
+        const more = r.findings.filter((f) => f.severity !== "info").length - lines.length;
+        const head = `Result: ${r.ok ? "PASS" : "FAIL"}${r.verification === "browser" && !r.complete ? " (PARTIAL: not every page at all four widths, so this is not a full test)" : ""} (${r.counts.blocker} blocker, ${r.counts.major} major, ${r.counts.minor} minor, ${r.counts.info} info). ${r.verification === "browser" ? `Tested in headless Chrome at ${r.viewports.join(", ")}, dark mode and keyboard, ${r.pages.length} page(s), ${r.flows.length} flow(s), ${(r.durationMs / 1000).toFixed(0)}s.` : "NOT tested in a browser: only the files were read (layout, contrast, console errors, keyboard and flows are unverified)."}`;
+        const text = [
+          head,
+          r.publishReady ? "Publish-ready: no blocker or major finding, tested in a browser, no sample content." : r.ok ? "Passes, but not publish-ready yet (" + (r.verification !== "browser" ? "not tested in a browser" : "sample content or unfinished parts remain") + ")." : "Fix the blockers and majors, then run site_check again.",
+          ...(lines.length ? ["", ...lines, ...(more > 0 ? [`...and ${more} more in reports/site/site-report.md`] : [])] : []),
+          ...(r.flows.length ? ["", ...r.flows.map((f) => `Flow "${f.name}" (${f.viewport}): ${f.ok ? "passed" : `FAILED at step ${f.steps.find((s) => !s.ok)?.index}: ${f.steps.find((s) => !s.ok)?.detail}`}`)] : []),
+          ...r.notes.map((n) => `Note: ${n}`),
+          `Report: reports/site/site-report.md (and screenshots in reports/site/) in workspace ${ws.id}.`,
+        ].join("\n");
+        const images = r.look.slice(0, 3).map((l) => ({ mediaType: "image/png" as const, data: l.png.toString("base64") }));
+        return { text: tail(text, 9000), ...(images.length ? { images } : {}), ...(r.ok ? {} : { failed: true }) };
+      } finally { busy = false; }
+    },
+  };
+
+  // ---------------------------------------------------------------- package
+  const pack: Tool<{ workspace: string; dir: string; name?: string | undefined; stage?: boolean | undefined }> = {
+    name: "site_package",
+    description: "Package a tested site as a ZIP (the site, TEST-REPORT.md, key screenshots, and free-hosting steps) at dist/<name>.zip in the workspace; hand it over with workspace_deliver. With stage: true the tested files are also copied, as a plain folder, to the host's outputs folder, where site_publish or cloudflare_pages_publish (both ask first) can publish them. Refuses a site that has not passed site_check since it last changed. Packaging does not publish anything.",
+    risk: "reversible",
+    contained: true,
+    group: SITE_GROUP,
+    input: z.object({ workspace: z.string().regex(/^w-[a-z0-9]{12}$/), dir: dirIn, name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,40}$/).optional(), stage: z.boolean().optional() }).strict(),
+    async run(i): Promise<string> {
+      const ws = mine.get(i.workspace);
+      if (!ws) throw new Error(`No workspace ${i.workspace} here.`);
+      const dir = siteDir(i.dir);
+      let report: { ok?: boolean; verification?: string; dir?: string; complete?: boolean; publishReady?: boolean; counts?: { blocker: number; major: number } } | undefined;
+      try { report = JSON.parse(ws.read("reports/site/site-report.json").toString("utf8")); } catch { /* none */ }
+      if (!report) throw new Error("There is no test report: run site_check first. A site is not packaged untested.");
+      if (!report.ok) throw new Error(`The last site_check failed (${report.counts?.blocker} blocker, ${report.counts?.major} major). Fix them and check again.`);
+      if (report.dir !== dir) throw new Error(`The last site_check was of ${report.dir}/, not ${dir}/: run site_check on ${dir}/ first.`);
+      if (!report.complete) throw new Error("The last site_check was not a complete test (every page, all four widths, in a real browser). A site is not packaged on a partial or files-only test: run site_check again without pages, viewports or staticOnly, on a computer with Chrome.");
+      // The report must be newer than every file of the site.
+      const siteFiles = ws.list(dir).filter((f) => !f.path.startsWith(`${dir}/.site/`));
+      const newest = Math.max(0, ...siteFiles.map((f) => mtimeOf(ws, f.path)));
+      if (newest > mtimeOf(ws, "reports/site/site-report.json") + 1000) throw new Error("The site changed after its last check: run site_check again.");
+      const name = i.name ?? (path.basename(dir) || "site");
+      const files: Array<[string, Buffer]> = siteFiles.map((f) => [f.path.slice(dir.length + 1), ws.read(f.path)]);
+      let spec: Spec | undefined;
+      try { spec = JSON.parse(ws.read(`${dir}/.site/spec.json`).toString("utf8")) as Spec; } catch { /* not generated */ }
+      files.push(["TEST-REPORT.md", ws.read("reports/site/site-report.md")]);
+      files.push(["PUBLISHING.md", Buffer.from(DEPLOY(spec?.name ?? name))]);
+      let shotBytes = 0;
+      for (const f of ws.list("reports/site")) if (/-(?:mobile|desktop)-\d+\.png$/.test(f.path) && shotBytes + f.bytes < 3_000_000) { shotBytes += f.bytes; files.push([`screenshots/${path.basename(f.path)}`, ws.read(f.path)]); }
+      const zip = makeZip(files);
+      ws.write(`dist/${name}.zip`, zip);
+      let staged = "";
+      if (i.stage) {
+        if (!o.outputsDir) throw new Error("This setup has no outputs folder to stage into.");
+        const target = path.join(o.outputsDir, `${(ws.meta.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "site").slice(0, 40)}-${ws.id.slice(2, 8)}`, `${name}-site`);
+        fs.rmSync(target, { recursive: true, force: true });
+        for (const [rel, bytes] of files) if (!/^(?:TEST-REPORT\.md|PUBLISHING\.md|screenshots\/)/.test(rel)) { const dest = path.join(target, ...rel.split("/")); fs.mkdirSync(path.dirname(dest), { recursive: true }); fs.writeFileSync(dest, bytes); }
+        const rootWs = path.dirname(path.resolve(o.outputsDir));
+        staged = ` The tested files are also in ${target}; to publish for free, the owner can approve site_publish (IMPEX's own address) or cloudflare_pages_publish with folder "${path.relative(rootWs, target).split(path.sep).join("/")}". Nothing was published.`;
+      }
+      ws.record("completed", `Packaged ${dir}/ as dist/${name}.zip`, { evidence: `${files.length} files, ${zip.length} bytes; tested ${report.verification}`, by: "tool" });
+      return `Packaged ${files.length} files (${Math.round(zip.length / 1024)} KB) as dist/${name}.zip in workspace ${ws.id}. Deliver it with workspace_deliver. It has the site, TEST-REPORT.md, screenshots and PUBLISHING.md. Nothing was published: that needs the owner's hosting account.${staged}${report.publishReady ? "" : " Not publish-ready: sample content remains or it was not tested in a real browser; say so when you hand it over."}`;
+    },
+  };
+
+  o.closers?.push(() => { for (const t of timers.values()) clearTimeout(t); timers.clear(); for (const p of live.values()) void p.close(); live.clear(); ports.length = 0; });
+  return [plan, build, preview, check, pack];
+}
+
+/** The modification time of a workspace file, in ms. */
+function mtimeOf(ws: Workspace, rel: string): number {
+  return fs.statSync(path.join(ws.filesDir, ...rel.split("/"))).mtimeMs;
+}

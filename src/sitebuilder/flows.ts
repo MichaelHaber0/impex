@@ -1,0 +1,174 @@
+// Functional tests of a built page or app (ADR-0246): a flow is a list of steps a person would do (open, click, type,
+// choose, press a key) and what they should then see. Run in the real browser with real mouse and keyboard events, so
+// "the add button works" is shown, not claimed. Targets are plain words (a button's text, a field's label) or a CSS
+// selector; a flow stops at its first failed step and keeps a screenshot of that moment.
+import { z } from "zod";
+import type { PageSession, Viewport } from "./runner.ts";
+import { DEFAULT_VIEWPORTS } from "./runner.ts";
+
+const target = z.string().min(1).max(200).describe("Visible text of a button or link, a field's label or placeholder, or a CSS selector starting with # . or [ (or css:...).");
+export const stepSchema = z.discriminatedUnion("do", [
+  z.object({ do: z.literal("goto"), path: z.string().max(300).describe("A path in the site, such as /about.html or #/settings.") }).strict(),
+  z.object({ do: z.literal("click"), target }).strict(),
+  z.object({ do: z.literal("type"), target, text: z.string().max(2000), submit: z.boolean().optional().describe("Press Enter afterwards.") }).strict(),
+  z.object({ do: z.literal("select"), target, option: z.string().max(200) }).strict(),
+  z.object({ do: z.literal("check"), target, on: z.boolean().optional() }).strict(),
+  z.object({ do: z.literal("press"), key: z.enum(["Enter", "Tab", "Escape", "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "Space", "Backspace"]) }).strict(),
+  z.object({ do: z.literal("wait"), ms: z.number().int().min(0).max(5000).optional(), until: target.optional() }).strict(),
+  z.object({
+    do: z.literal("expect"),
+    text: z.string().min(1).max(300).optional().describe("This text is visible on the page."),
+    absent: z.string().min(1).max(300).optional().describe("This text is not on the page."),
+    selector: z.string().max(200).optional(), count: z.number().int().min(0).max(1000).optional().describe("With selector: exactly this many match."),
+    url: z.string().min(1).max(300).optional().describe("The address contains this."), title: z.string().min(1).max(200).optional(),
+    value: z.object({ target, equals: z.string().max(500) }).strict().optional().describe("A field holds exactly this."),
+  }).strict(),
+  z.object({ do: z.literal("reload") }).strict(),
+]);
+export const flowSchema = z.object({
+  name: z.string().min(1).max(60),
+  viewport: z.enum(["mobile", "tablet", "desktop", "wide"]).optional(),
+  steps: z.array(stepSchema).min(1).max(40),
+}).strict();
+export type Step = z.infer<typeof stepSchema>;
+export type Flow = z.infer<typeof flowSchema>;
+
+export interface StepResult { index: number; do: string; ok: boolean; detail: string }
+export interface FlowResult { name: string; viewport: string; ok: boolean; steps: StepResult[]; errors: string[]; failShot?: Buffer }
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// In the page: find an element by words or selector. kind: click | field | any.
+const FIND = String.raw`(kind, t) => {
+  const vis = (e) => { const r = e.getBoundingClientRect(); if (r.width < 1 || r.height < 1) return false; for (let n = e; n && n.nodeType === 1; n = n.parentElement) { const s = getComputedStyle(n); if (s.display === 'none' || s.visibility === 'hidden') return false; } return true; };
+  const low = (s) => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const want = low(t.replace(/^(text|label|css):/i, ''));
+  if (/^css:/i.test(t) || /^[#.\[]/.test(t)) {
+    try { const list = Array.from(document.querySelectorAll(t.replace(/^css:/i, ''))).filter(vis); if (list.length) return list[0]; } catch (e) {}
+  }
+  const nameOf = (e) => low(e.getAttribute('aria-label') || e.innerText || e.value || e.getAttribute('title') || e.getAttribute('alt') || '');
+  if (kind === 'field') {
+    const fields = Array.from(document.querySelectorAll('input:not([type=hidden]),textarea,select,[contenteditable=true]')).filter(vis);
+    const byLabel = (e) => { const ls = e.labels ? Array.from(e.labels).map((l) => low(l.innerText)) : []; const aria = low(e.getAttribute('aria-label')); const lb = e.getAttribute('aria-labelledby'); const lt = lb ? low(lb.split(/\s+/).map((i) => (document.getElementById(i) || {}).innerText || '').join(' ')) : ''; return [...ls, aria, lt, low(e.getAttribute('placeholder')), low(e.getAttribute('name')), low(e.id)]; };
+    return fields.find((e) => byLabel(e).some((x) => x === want)) || fields.find((e) => byLabel(e).some((x) => x && x.includes(want))) || null;
+  }
+  const clickable = Array.from(document.querySelectorAll('a[href],button,[role=button],[role=link],[role=tab],[role=menuitem],summary,input[type=submit],input[type=button],label,[onclick]')).filter(vis);
+  return clickable.find((e) => nameOf(e) === want) || clickable.find((e) => nameOf(e).includes(want)) || null;
+}`;
+
+async function locate(p: PageSession, kind: "click" | "field", t: string): Promise<{ x: number; y: number; covered: boolean; name: string } | undefined> {
+  return await p.evaluate<{ x: number; y: number; covered: boolean; name: string } | undefined>(`(() => { const find = ${FIND}; const el = find(${JSON.stringify(kind)}, ${JSON.stringify(t)}); if (!el) return undefined; el.scrollIntoView({ block: 'center', inline: 'center' }); const r = el.getBoundingClientRect(); const x = r.left + r.width / 2, y = r.top + r.height / 2; const hit = document.elementFromPoint(x, y); window.__impexTarget = el; return { x, y, covered: !!hit && hit !== el && !el.contains(hit) && !hit.contains(el), name: (el.innerText || el.getAttribute('aria-label') || el.value || el.tagName).toString().replace(/\\s+/g, ' ').trim().slice(0, 40) }; })()`);
+}
+
+async function quiet(p: PageSession): Promise<void> { await sleep(120); }
+
+const KEY: Record<string, { code: string; vk: number; text?: string }> = {
+  Enter: { code: "Enter", vk: 13, text: "\r" }, Tab: { code: "Tab", vk: 9 }, Escape: { code: "Escape", vk: 27 }, ArrowDown: { code: "ArrowDown", vk: 40 }, ArrowUp: { code: "ArrowUp", vk: 38 },
+  ArrowLeft: { code: "ArrowLeft", vk: 37 }, ArrowRight: { code: "ArrowRight", vk: 39 }, Space: { code: "Space", vk: 32, text: " " }, Backspace: { code: "Backspace", vk: 8 },
+};
+
+async function press(p: PageSession, key: string): Promise<void> {
+  const k = KEY[key]!;
+  await p.cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: key === "Space" ? " " : key, code: k.code, windowsVirtualKeyCode: k.vk, ...(k.text ? { text: k.text } : {}) });
+  await p.cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: key === "Space" ? " " : key, code: k.code, windowsVirtualKeyCode: k.vk });
+}
+
+async function click(p: PageSession, x: number, y: number): Promise<void> {
+  for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await p.cdp.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: type === "mouseMoved" ? 0 : 1 });
+}
+
+async function runStep(p: PageSession, base: string, s: Step): Promise<string> {
+  switch (s.do) {
+    case "goto": {
+      const url = /^https?:/i.test(s.path) ? s.path : base + (s.path.startsWith("/") || s.path.startsWith("#") ? "" : "/") + s.path;
+      let same = false; try { same = new URL(url).origin === new URL(base).origin; } catch { /* not an address */ }
+      if (!same) throw new Error("A flow may only open pages of the site under test.");
+      const r = await p.navigate(url);
+      if (r.error && !r.status) throw new Error(r.error);
+      if (r.status >= 400) throw new Error(`The page answered ${r.status}.`);
+      return `Opened ${s.path} (${r.status || 200}).`;
+    }
+    case "reload": { await p.cdp.send("Page.reload"); await sleep(400); return "Reloaded."; }
+    case "click": {
+      const at = await locate(p, "click", s.target);
+      if (!at) throw new Error(`No visible control named "${s.target}".`);
+      if (at.covered) throw new Error(`Something covers "${at.name}" (an overlay or a layout bug): a visitor could not click it.`);
+      await click(p, at.x, at.y); await quiet(p);
+      return `Clicked "${at.name}".`;
+    }
+    case "type": {
+      const at = await locate(p, "field", s.target);
+      if (!at) throw new Error(`No visible field named "${s.target}" (its label, placeholder or name).`);
+      if (at.covered) throw new Error(`Something covers the field "${s.target}".`);
+      await click(p, at.x, at.y);
+      await p.evaluate(`(() => { const el = window.__impexTarget; el.focus(); if (el.select) el.select(); return true; })()`);
+      if (s.text === "") await press(p, "Backspace"); else await p.cdp.send("Input.insertText", { text: s.text });
+      if (s.submit) await press(p, "Enter");
+      await quiet(p);
+      return `Typed ${s.text.length} characters into "${s.target}"${s.submit ? " and pressed Enter" : ""}.`;
+    }
+    case "select": {
+      const ok = await p.evaluate<string>(`(() => { const find = ${FIND}; const el = find('field', ${JSON.stringify(s.target)}); if (!el || el.tagName !== 'SELECT') return 'No list named "' + ${JSON.stringify(s.target)} + '".'; const want = ${JSON.stringify(s.option.toLowerCase())}; const o = Array.from(el.options).find((o) => o.text.trim().toLowerCase() === want || o.value.toLowerCase() === want) || Array.from(el.options).find((o) => o.text.toLowerCase().includes(want)); if (!o) return 'No option "' + ${JSON.stringify(s.option)} + '".'; el.value = o.value; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); return ''; })()`);
+      if (ok) throw new Error(ok);
+      await quiet(p); return `Chose "${s.option}" in "${s.target}".`;
+    }
+    case "check": {
+      const at = await locate(p, "field", s.target) ?? await locate(p, "click", s.target);
+      if (!at) throw new Error(`No checkbox named "${s.target}".`);
+      const now = await p.evaluate<boolean>(`!!(window.__impexTarget && (window.__impexTarget.checked || (window.__impexTarget.control && window.__impexTarget.control.checked)))`);
+      if (now !== (s.on ?? true)) { await click(p, at.x, at.y); await quiet(p); }
+      return `${s.on === false ? "Unchecked" : "Checked"} "${s.target}".`;
+    }
+    case "press": await press(p, s.key); await quiet(p); return `Pressed ${s.key}.`;
+    case "wait": {
+      if (s.until) {
+        const until = Date.now() + (s.ms ?? 3000);
+        while (Date.now() < until) { const f = await p.evaluate<boolean>(`!!(${FIND})('click', ${JSON.stringify(s.until)}) || !!(${FIND})('field', ${JSON.stringify(s.until)})`); if (f) return `"${s.until}" appeared.`; await sleep(100); }
+        throw new Error(`"${s.until}" never appeared.`);
+      }
+      await sleep(s.ms ?? 300); return `Waited ${s.ms ?? 300} ms.`;
+    }
+    case "expect": {
+      if (s.text === undefined && s.absent === undefined && s.url === undefined && s.title === undefined && s.selector === undefined && !s.value) throw new Error("An expect step must check something: text, absent, selector, url, title or value.");
+      const bad: string[] = [];
+      const page = await p.evaluate<{ text: string; url: string; title: string }>(`({ text: (document.body ? document.body.innerText : ''), url: location.href, title: document.title })`);
+      const low = (x: string) => x.replace(/\s+/g, " ").trim().toLowerCase();
+      if (s.text !== undefined && !low(page.text).includes(low(s.text))) bad.push(`the text "${s.text}" is not on the page`);
+      if (s.absent !== undefined && low(page.text).includes(low(s.absent))) bad.push(`the text "${s.absent}" is still on the page`);
+      if (s.url !== undefined && !page.url.includes(s.url)) bad.push(`the address ${page.url.replace(/^https?:\/\/[^/]+/, "")} does not contain "${s.url}"`);
+      if (s.title !== undefined && !low(page.title).includes(low(s.title))) bad.push(`the title "${page.title}" does not contain "${s.title}"`);
+      if (s.selector !== undefined) {
+        const n = await p.evaluate<number>(`(() => { try { return Array.from(document.querySelectorAll(${JSON.stringify(s.selector)})).filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; }).length; } catch (e) { return -1; } })()`);
+        if (n < 0) bad.push(`"${s.selector}" is not a valid selector`);
+        else if (s.count !== undefined ? n !== s.count : n === 0) bad.push(s.count !== undefined ? `${n} elements match ${s.selector}, expected ${s.count}` : `nothing visible matches ${s.selector}`);
+      }
+      if (s.value) {
+        const v = await p.evaluate<string | null>(`(() => { const el = (${FIND})('field', ${JSON.stringify(s.value.target)}); return el ? String(el.value ?? el.innerText) : null; })()`);
+        if (v === null) bad.push(`no field "${s.value.target}"`); else if (v !== s.value.equals) bad.push(`the field "${s.value.target}" holds "${v.slice(0, 60)}", expected "${s.value.equals}"`);
+      }
+      if (bad.length) throw new Error(`Expected: ${bad.join("; ")}.`);
+      return "As expected.";
+    }
+  }
+}
+
+/** Run one flow from the site's home page. */
+export async function runFlow(p: PageSession, base: string, flow: Flow, viewports = DEFAULT_VIEWPORTS): Promise<FlowResult> {
+  const vp: Viewport = viewports.find((v) => v.name === (flow.viewport ?? "desktop")) ?? viewports[0]!;
+  const result: FlowResult = { name: flow.name, viewport: vp.name, ok: true, steps: [], errors: [] };
+  await p.emulate(vp);
+  const start = flow.steps[0]?.do === "goto" ? undefined : await p.navigate(base + "/");
+  if (start && (start.error || start.status >= 400)) { result.ok = false; result.steps.push({ index: 0, do: "start", ok: false, detail: start.error ?? `The home page answered ${start.status}.` }); return result; }
+  for (let i = 0; i < flow.steps.length; i++) {
+    const s = flow.steps[i]!;
+    try { result.steps.push({ index: i + 1, do: s.do, ok: true, detail: await runStep(p, base, s) }); }
+    catch (e) {
+      result.ok = false;
+      result.steps.push({ index: i + 1, do: s.do, ok: false, detail: (e as Error).message.slice(0, 300) });
+      result.failShot = await p.screenshot().catch(() => undefined) as Buffer | undefined;
+      break;
+    }
+  }
+  result.errors = [...p.capture.errors];
+  return result;
+}

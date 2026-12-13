@@ -124,11 +124,13 @@ export class Cdp {
   private waiting = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void }>();
   closed = false;
   private ws: WebSocket;
+  private listeners = new Set<(method: string, params: any) => void>();
   private constructor(ws: WebSocket) {
     this.ws = ws;
     ws.addEventListener("message", (e) => {
-      let m: { id?: number; result?: unknown; error?: { message?: string } };
+      let m: { id?: number; method?: string; params?: unknown; result?: unknown; error?: { message?: string } };
       try { m = JSON.parse(String(e.data)); } catch { return; }
+      if (m.method) for (const l of this.listeners) { try { l(m.method, m.params); } catch { /* a listener must not break the socket */ } }
       const w = m.id !== undefined ? this.waiting.get(m.id) : undefined;
       if (!w) return;
       this.waiting.delete(m.id!);
@@ -159,6 +161,11 @@ export class Cdp {
       this.waiting.set(id, { resolve: (v) => { clearTimeout(t); resolve(v); }, reject: (e) => { clearTimeout(t); reject(e); } });
       this.ws.send(JSON.stringify({ id, method, params }));
     });
+  }
+  /** Listen to the protocol's events (Network.*, Runtime.*, Page.*). Returns the function that stops listening. */
+  on(fn: (method: string, params: any) => void): () => void {
+    this.listeners.add(fn);
+    return () => { this.listeners.delete(fn); };
   }
   close(): void { this.closed = true; try { this.ws.close(); } catch { /* already */ } }
 }
