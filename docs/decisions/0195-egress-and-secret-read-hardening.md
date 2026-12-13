@@ -26,6 +26,8 @@ tests, P0/P1 fixed in code, no guard weakened, no approval removed.
 6. **`qr_code` is local** (the encoder from ADR-0186, byte-identical to PR 137's `src/observer/qr.ts`): no text leaves the machine.
    Limit 213 bytes.
 
+7. **Addresses and files are judged by what they are, not how they are spelled** (E-400, E-403, from the PR 144 benchmark). The browser proxy expands IPv6 to groups, so `::ffff:7f00:1` is 127.0.0.1; the code tools check the real path of a file (a link named `notes.txt` to `.env` is `.env`).
+
 ## Not done (see ISSUES E-441..E-457)
 Protected-control list for the code tools, MCP schema text, `childEnv` names, vault strength, `LOCAL` programs that run commands,
 the Node permission model, public-line rate-limit fail-open, iMessage reply-quote, account-delete leftovers, Electron advisories.
