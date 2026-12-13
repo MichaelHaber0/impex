@@ -54,6 +54,13 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   once, fitted smaller; a failure names the model that refused it as too long and the way out: a free Groq or
   Cerebras key on the Models page (E-109). Measured 2026-12-06: no free private-safe model could take a mail step on
   either machine (ADR-0109), so mail tasks fail closed with the reason until a provider or Michael's setting changes. Mocked only.
+- Which private route exists (ADR-0221, E-610, `src/models/private-routes.ts`): `app.privateRoutes()`, the status page's "Business
+  data" item and a doctor line say, per route (Ollama on this computer, Groq, Cerebras, Cloudflare, OVH keyless), whether it is
+  usable, tight (free allowance below one business step: Groq's 8,000 tokens a minute), scarce (OVH: one request a year),
+  resting, off or not set up, and the free ways to add one (Ollama + a small model, a Groq key, Cloudflare Workers AI; never
+  Cerebras, which needs a card for new accounts). While strict routing is on and no route is usable or tight, a call to a mail,
+  contact or customer-record tool is held before it reads anything, with the plain reason; nothing falls back to a provider that
+  may train. Mocked only; no Ollama or keyed route was reachable to check live.
 
 ## Agent loop, planning and evidence
 - Agent loop with planner (`update_plan`) and deterministic verifier (ADR-0008); compaction of long sessions, the `delegate`

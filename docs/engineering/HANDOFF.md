@@ -225,3 +225,12 @@ Format:
 - Measured: `scripts/perf-baseline.ts` before and after (ADR-0200): nothing slower except the ledger write, +1 ms; no optimisation needed.
 - Not verified: anything live (a real 24-hour goal, the deployed process killed, the stop from iMessage). Open: E-469 (breaker state), E-470 (iMessage outbox counts in the ops view).
 - Next free: E-471 inside this thread's block (E-460..E-489), ADR 0201.
+
+## 2026-12-13: private-safe route for business data (Claude Code, branch claude/project-thread-szfl02, ADR-0221, E-610..E-613)
+- Why: benchmark E-420: with strict private routing and only keyless providers, five of eight playbooks and `draft-reply` had no allowed model, and the task found out only after reading the mailbox. Decision (owner's standing rule, via the coordinator): serve business data from private-safe free routes only, never relax the rule.
+- Changed: new `src/models/private-routes.ts` (report: Ollama, Groq, Cerebras, Cloudflare, OVH; states usable/tight/scarce/resting/off/not-set-up; `withPrivateRouteHold`); `src/app.ts` (`app.privateRoutes()`, the gate holds `privateOutput` tools while blocked); `src/setup/status.ts` + `from-app.ts` (a "Business data" item); `src/cli/doctor.ts` (offline line, `readPrivateMode`, local-Ollama finding carries `names`). Tests: `private-routes.test.ts` (18), `private-route-app.test.ts` (3, red before the wiring).
+- Verified: `npm run check` (Node 24); everything mocked (FakeProvider, stub fetch). NOT verified: any live route. No Ollama, Groq, Cerebras or Cloudflare key was reachable from the cloud container, so whether the owner's CPU-only PC model answers a business step in time (E-129 timed out) is open (E-613).
+- Facts used: Groq free plan 8,000 tokens a minute vs a business step of about 14,000 (E-109) = `tight`, not blocked (short steps fit); OVH anonymous = one request per model per year = `scarce`; Cerebras needs a card for new accounts (ADR-0160), so it is counted if the owner has a key but never suggested.
+- Owner steps (free, none needed to merge): install Ollama + a small model on the PC, or add a free Groq or Cloudflare key on the Models page; then press Check now on the status page.
+- Next free: E-614 inside this thread's block (E-610..E-619), ADR 0222.
+
