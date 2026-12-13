@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
 import { holdPrivate, taskHoldsPrivate } from "../models/private-data.ts";
 import { MEMORY_KINDS, type MemoryItem, type MemoryStore } from "./store.ts";
-import { MEMORY_TOPICS, doubts, topicOfItem } from "./topics.ts";
+import { MEMORY_TOPICS, doubts } from "./topics.ts";
 
 export const MEMORY_TOOL_NAMES = ["remember", "forget"] as const; // reversible: granted by default
 
@@ -12,7 +12,7 @@ export function memoryTools(store: MemoryStore, semantic?: (query: string, items
       text: z.string().trim().min(3).max(500).describe("One self-contained fact, preference or standing instruction, written in third person about Michael."),
       kind: z.enum(MEMORY_KINDS).optional().describe("Default for a new memory: fact. When replacing a memory, defaults to its existing kind."),
       replaces: z.string().optional().describe("Id of an existing memory this corrects or updates."),
-      topic: z.enum(MEMORY_TOPICS).optional().describe("What the note is about: personal, project, business, objective, mission, responsibility, environment, decision, workflow. Leave out and it is read from the text."),
+      topic: z.enum(MEMORY_TOPICS).optional().describe("Read from the text if left out."),
       expires_in_days: z.number().int().min(1).max(365).optional().describe("For something true only for a while (a trip, a deadline, a plan for this week): after this many days the note is no longer shown. Leave out for lasting facts."),
     })
     .strict();
@@ -40,14 +40,14 @@ export function memoryTools(store: MemoryStore, semantic?: (query: string, items
     },
   };
 
-  const recallInput = z.object({ query: z.string().min(1).describe("Words to search for."), topic: z.enum(MEMORY_TOPICS).optional().describe("Only notes about this topic.") }).strict();
+  const recallInput = z.object({ query: z.string().min(1).describe("Words to search for.") }).strict();
   const recall: Tool<z.infer<typeof recallInput>> = {
     name: "recall",
     description: "Search long-term memory for things remembered in earlier sessions.",
     risk: "read_only",
     input: recallInput,
-    async run({ query, topic }, ctx) {
-      let hits = store.search(query, 10, topic);
+    async run({ query }, ctx) {
+      let hits = store.search(query, 10);
       if (semantic && hits.length < 10) {
         const related = await semantic(query, store.current(), ctx.signal).catch(() => {
           ctx.signal.throwIfAborted();
@@ -55,12 +55,12 @@ export function memoryTools(store: MemoryStore, semantic?: (query: string, items
         });
         // An embedding request can finish after a correction or deletion. Re-run exact
         // search and accept a semantic candidate only if the embedded text still matches.
-        hits = store.search(query, 10, topic);
+        hits = store.search(query, 10);
         const exactIds = new Set(hits.map((item) => item.id));
         for (const item of related) {
           if (hits.length >= 10) break;
           const current = !exactIds.has(item.id) && store.get(item.id);
-          if (current && current.text === item.text && (!topic || topicOfItem(current) === topic)) {
+          if (current && current.text === item.text) {
             hits.push(current);
             exactIds.add(item.id);
           }

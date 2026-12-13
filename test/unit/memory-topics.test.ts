@@ -100,16 +100,15 @@ test("E-792: a fact keeps its source, confidence, creation date and last verific
   assert.equal(note.assumption, true, "a tentative or model-written, never-confirmed note is an assumption, not a fact");
 });
 
-test("E-793: the remember tool takes a topic; recall can be narrowed to one topic and says how sure and how old each note is", async () => {
+test("E-793: the remember tool takes a topic; recall says how sure and how old each note is, and the store can narrow a search to one topic", async () => {
   const m = store();
   const [remember, recall] = memoryTools(m.s);
   await remember!.run({ text: "The shop project uses Shopify.", topic: "project" } as never, ctx(T0));
-  await remember!.run({ text: "Michael's sister is called Eve.", topic: "personal" } as never, ctx(T0));
-  const projects = await recall!.run({ query: "Shopify Eve", topic: "project" } as never, ctx(T0)) as string;
-  assert.match(projects, /Shopify/);
-  assert.doesNotMatch(projects, /Eve/);
+  await remember!.run({ text: "Michael's sister uses Shopify too.", topic: "personal" } as never, ctx(T0));
+  assert.deepEqual(m.s.search("Shopify", 5, "project").map((x) => x.text), ["The shop project uses Shopify."]);
+  assert.equal(m.s.search("Shopify", 5).length, 2);
   m.at(T0 + 200 * DAY);
-  const stale = await recall!.run({ query: "Shopify", topic: "project" } as never, ctx(T0 + 200 * DAY)) as string;
+  const stale = await recall!.run({ query: "Shopify project" } as never, ctx(T0 + 200 * DAY)) as string;
   assert.match(stale, /not confirmed since 2026-12-13/);
   assert.match(stale, /assumption/);
 });

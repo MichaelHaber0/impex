@@ -1,0 +1,242 @@
+// The evidence ledger of one research task (ADR-0256, directive section 16). The model reads sources and states claims,
+// each with a verbatim quote; CODE decides what the claim has earned. A claim is a verified fact only when its quote is
+// really in the source text, the source is primary or highly credible, nothing equally credible contradicts it and the
+// source is not too old for what it claims. Two independent sites that agree make a conclusion strongly supported. What
+// the model labels an estimate or an assumption stays one. Everything else is unverified, and says why. The model never
+// grades its own work: a page that says "this is verified" changes nothing, because only quotes and domains count.
+import { assessSource, hostOf, isPrimaryFor, registrableDomain, type Credibility } from "./credibility.ts";
+import { findDates, freshness, type Freshness } from "./dates.ts";
+
+export type ClaimKind = "fact" | "estimate" | "assumption";
+export type Label = "verified" | "strong" | "estimate" | "assumption" | "unverified";
+
+export interface LedgerSource {
+  n: number;
+  url: string;
+  host: string;
+  /** The page text the claims are checked against. */
+  text: string;
+  retrievedAt: string;
+  published?: string;
+  updated?: string;
+  credibility: Credibility;
+  freshness: Freshness;
+}
+
+export interface ClaimInput {
+  claim: string;
+  kind?: ClaimKind;
+  /** The source number (or its URL). Required for a fact. */
+  source?: number | string;
+  /** A verbatim excerpt of the source that says it. */
+  quote?: string;
+  /** What the claim answers ("Acme monthly price"): claims with the same key are compared. */
+  key?: string;
+  /** The value the claim states ("$49"). */
+  value?: string;
+  /** Who or what the claim is about ("acme.com", "Acme"): a source that is its subject is primary. */
+  about?: string;
+  /** What this changes in the work being done. Listed in the report so research reaches the result. */
+  implication?: string;
+}
+
+export interface Claim extends ClaimInput {
+  n: number;
+  kind: ClaimKind;
+  sourceN?: number;
+  quoteFound?: boolean;
+  primary?: boolean;
+}
+
+export interface Evaluated {
+  claim: Claim;
+  label: Label;
+  /** Plain reasons for the label. */
+  why: string[];
+  /** Other claims (by number) that disagree with this one on the same key. */
+  contradicts: number[];
+}
+
+const norm = (s: string) => s.toLowerCase().normalize("NFKC").replace(/[‘’“”"'`]/g, "").replace(/[^\p{L}\p{N}%$€£.,-]+/gu, " ").replace(/\s+/g, " ").trim();
+const STOP = new Set(["the", "a", "an", "of", "for", "to", "in", "on", "is", "are", "and", "or", "per", "what", "how", "much", "does", "do"]);
+const tokens = (s: string) => new Set(norm(s).split(" ").filter((w) => w.length > 1 && !STOP.has(w)));
+
+/** Same question: the same words, or one is the other with extra words. Order and filler do not matter. */
+function sameKey(a: string | undefined, b: string | undefined): boolean {
+  if (!a || !b) return false;
+  const x = tokens(a), y = tokens(b);
+  if (!x.size || !y.size) return false;
+  const shared = [...x].filter((w) => y.has(w)).length;
+  return shared / Math.min(x.size, y.size) >= 0.99 || shared / Math.max(x.size, y.size) >= 0.75;
+}
+
+interface Amount { num: number; unit: string }
+function amount(value: string): Amount | undefined {
+  const m = /([$€£]?)\s*(-?\d[\d,]*(?:\.\d+)?)\s*(k|m|b|bn|million|billion|thousand|%)?/i.exec(value);
+  if (!m) return undefined;
+  const mult = { k: 1e3, thousand: 1e3, m: 1e6, million: 1e6, b: 1e9, bn: 1e9, billion: 1e9, "%": 1 }[(m[3] ?? "").toLowerCase()] ?? 1;
+  const unit = m[1] || (m[3] === "%" ? "%" : "");
+  return { num: Number(m[2]!.replace(/,/g, "")) * mult, unit };
+}
+
+/** The two values state the same thing: equal numbers (within 2%) in the same unit, or the same words. */
+export function sameValue(a: string, b: string): boolean {
+  const x = amount(a), y = amount(b);
+  if (x && y && (x.unit === y.unit || !x.unit || !y.unit)) {
+    const base = Math.max(Math.abs(x.num), Math.abs(y.num));
+    return base === 0 || Math.abs(x.num - y.num) / base <= 0.02;
+  }
+  const p = norm(a), q = norm(b);
+  return p === q || (p.length >= 4 && q.includes(p)) || (q.length >= 4 && p.includes(q));
+}
+
+/** Claims about things that change: a price, a version, who holds an office. An old page is not enough for these. */
+const TIME_SENSITIVE = /\b(price|prices|pricing|cost|costs|fee|fees|rate|rates|current|currently|latest|today|now|version|release|ceo|president|market share|stock|population|opening hours|hours|available|in stock|deadline|policy)\b/i;
+
+export class Ledger {
+  readonly sources: LedgerSource[] = [];
+  readonly claims: Claim[] = [];
+  private readonly now: () => number;
+
+  constructor(now: () => number = Date.now) { this.now = now; }
+
+  /** Adds a page read. The same URL twice is one source. */
+  addSource(o: { url: string; text: string; retrievedAt?: string; published?: string; updated?: string }): LedgerSource {
+    const url = o.url;
+    const existing = this.sources.find((s) => s.url === url);
+    if (existing) return existing;
+    const t = this.now();
+    const found = findDates(o.text, t);
+    const published = o.published ?? found.published;
+    const updated = o.updated ?? found.updated;
+    const n = this.sources.length + 1;
+    const source: LedgerSource = {
+      n, url, host: hostOf(url) ?? url, text: o.text, retrievedAt: o.retrievedAt ?? new Date(t).toISOString(),
+      ...(published ? { published } : {}), ...(updated ? { updated } : {}),
+      credibility: assessSource(url),
+      // The date the claim is as old as is the page's own publication date; "updated" only helps when no other is known.
+      freshness: freshness(published ?? updated, t),
+    };
+    this.sources.push(source);
+    return source;
+  }
+
+  source(ref: number | string | undefined): LedgerSource | undefined {
+    if (ref === undefined) return undefined;
+    return typeof ref === "number" ? this.sources.find((s) => s.n === ref) : this.sources.find((s) => s.url === ref) ?? this.sources.find((s) => s.n === Number(ref));
+  }
+
+  addClaim(input: ClaimInput): { claim: Claim; evaluation: Evaluated } {
+    const src = this.source(input.source);
+    const claim: Claim = { ...input, n: this.claims.length + 1, kind: input.kind ?? "fact" };
+    if (src) {
+      claim.sourceN = src.n;
+      if (input.quote) claim.quoteFound = norm(src.text).includes(norm(input.quote)) && norm(input.quote).length >= 8;
+      claim.primary = isPrimaryFor(src.url, input.about);
+    }
+    this.claims.push(claim);
+    return { claim, evaluation: this.evaluate().find((e) => e.claim.n === claim.n)! };
+  }
+
+  /** Every claim with the label it has earned, given all the others. Recomputed each time: a later source can change it. */
+  evaluate(): Evaluated[] {
+    const facts = this.claims.filter((c) => c.kind === "fact");
+    const sourceOf = (c: Claim) => (c.sourceN ? this.sources.find((s) => s.n === c.sourceN) : undefined);
+    const grounded = (c: Claim): { ok: boolean; why: string[] } => {
+      const s = sourceOf(c);
+      if (!s) return { ok: false, why: ["no source was read for it"] };
+      if (!c.quote) return { ok: false, why: ["it gave no quote from the source"] };
+      if (!c.quoteFound) return { ok: false, why: ["the quote is not in the source text"] };
+      if (c.value && !norm(c.quote).includes(norm(c.value)) && !(amount(c.value) && amount(c.quote) && sameValue(c.value, c.quote))) return { ok: false, why: [`the value "${c.value}" is not in the quoted text`] };
+      return { ok: true, why: [] };
+    };
+    const strength = (c: Claim): number => {
+      const s = sourceOf(c)!;
+      const fresh = { fresh: 8, recent: 4, dated: 0, old: -10, undated: -4 }[s.freshness.label];
+      return s.credibility.score + (c.primary ? 25 : 0) + fresh;
+    };
+    const same = (a: Claim, b: Claim) => (a.key && b.key ? sameKey(a.key, b.key) : false);
+    return this.claims.map((claim): Evaluated => {
+      if (claim.kind === "assumption") return { claim, label: "assumption", why: ["stated as an assumption: not backed by a source"], contradicts: [] };
+      if (claim.kind === "estimate") return { claim, label: "estimate", why: [claim.quote && claim.quoteFound ? `an estimate; the figures it rests on are quoted from [${claim.sourceN}]` : "an estimate, not a measured fact"], contradicts: [] };
+      const g = grounded(claim);
+      if (!g.ok) return { claim, label: "unverified", why: g.why, contradicts: [] };
+      const mine = sourceOf(claim)!;
+      const why: string[] = [];
+      // Time-sensitive claims need a date the claim can stand on.
+      const sensitive = TIME_SENSITIVE.test(`${claim.claim} ${claim.key ?? ""}`);
+      if (sensitive && mine.freshness.label === "old") return { claim, label: "unverified", why: [`about something that changes, but the source is ${Math.round((mine.freshness.ageDays ?? 0) / 365)} years old`], contradicts: [] };
+      // Others that state the same thing, and others that state something else.
+      const others = facts.filter((o) => o.n !== claim.n && same(claim, o) && grounded(o).ok);
+      const agreeing = others.filter((o) => claim.value && o.value ? sameValue(claim.value, o.value) : false);
+      const disagreeing = others.filter((o) => claim.value && o.value ? !sameValue(claim.value, o.value) : false);
+      const contradicts = disagreeing.map((o) => o.n);
+      if (disagreeing.length) {
+        const rival = disagreeing.reduce((best, o) => (strength(o) > strength(best) ? o : best));
+        const gap = strength(claim) - strength(rival);
+        if (gap <= -20) return { claim, label: "unverified", why: [`contradicted by [${rival.sourceN}] ("${rival.value}"), a stronger source (${sourceOf(rival)!.credibility.tier}${rival.primary ? ", primary" : ""})`], contradicts };
+        if (gap < 20) return { claim, label: "unverified", why: [`[${rival.sourceN}] says "${rival.value}" and neither source is clearly stronger`], contradicts };
+        why.push(`contradicted by [${rival.sourceN}], which is weaker (${mine.credibility.tier} outweighs ${sourceOf(rival)!.credibility.tier}${claim.primary ? ", and it is the primary source" : ""})`);
+      }
+      // Independent agreement: other sites (not the same registrable domain) quoting the same value.
+      const independent = new Set([registrableDomain(mine.host), ...agreeing.map((o) => registrableDomain(sourceOf(o)!.host))]);
+      const dateNote = mine.freshness.label === "undated" ? "the source gives no date" : mine.freshness.label === "dated" || mine.freshness.label === "old" ? `the source is from ${mine.published ?? mine.updated}` : "";
+      if ((claim.primary || mine.credibility.score >= 85) && !(sensitive && mine.freshness.label === "dated")) {
+        why.unshift(claim.primary ? "quoted from the primary source" : `quoted from a ${mine.credibility.tier} source`);
+        if (independent.size > 1) why.push(`${independent.size - 1} independent site${independent.size > 2 ? "s" : ""} agree`);
+        if (dateNote) why.push(dateNote);
+        return { claim, label: "verified", why, contradicts };
+      }
+      if (independent.size >= 2) {
+        why.unshift(`${independent.size} independent sites quote the same value`);
+        if (dateNote) why.push(dateNote);
+        return { claim, label: "strong", why, contradicts };
+      }
+      why.unshift(`one source of ${mine.credibility.tier} credibility (${mine.credibility.score}/100): not enough alone`);
+      if (dateNote) why.push(dateNote);
+      return { claim, label: "unverified", why, contradicts };
+    });
+  }
+
+  /** The disagreements: claims about the same thing that state different values, grouped by key. */
+  contradictions(): Array<{ key: string; claims: number[] }> {
+    const evaluated = this.evaluate();
+    const groups: Array<{ key: string; claims: number[] }> = [];
+    for (const e of evaluated) {
+      if (!e.contradicts.length || !e.claim.key) continue;
+      const set = new Set([e.claim.n, ...e.contradicts]);
+      const found = groups.find((g) => g.claims.some((n) => set.has(n)));
+      if (found) for (const n of set) { if (!found.claims.includes(n)) found.claims.push(n); }
+      else groups.push({ key: e.claim.key, claims: [...set] });
+    }
+    return groups.map((g) => ({ ...g, claims: g.claims.sort((a, b) => a - b) }));
+  }
+
+  /** The findings, grouped by what they earned, with the sources, the disagreements and what each changes in the work. */
+  report(): string {
+    const evaluated = this.evaluate();
+    if (!evaluated.length && !this.sources.length) return "Nothing researched yet: read sources with research_read, then state claims with research_claim.";
+    const section = (title: string, label: Label) => {
+      const rows = evaluated.filter((e) => e.label === label);
+      if (!rows.length) return "";
+      return `${title}\n${rows.map((e) => `- [claim ${e.claim.n}] ${e.claim.claim}${e.claim.value ? ` (${e.claim.value})` : ""}${e.claim.sourceN ? ` [${e.claim.sourceN}]` : ""} — ${e.why.join("; ")}`).join("\n")}`;
+    };
+    const parts = [
+      section("VERIFIED FACTS (the quote is in a primary or highly credible source)", "verified"),
+      section("STRONGLY SUPPORTED (independent sites agree)", "strong"),
+      section("ESTIMATES", "estimate"),
+      section("ASSUMPTIONS (not backed by a source: say so when you rely on them)", "assumption"),
+      section("UNVERIFIED (do not state as fact)", "unverified"),
+    ].filter(Boolean);
+    const conflicts = this.contradictions();
+    if (conflicts.length) {
+      parts.push(`CONTRADICTIONS\n${conflicts.map((c) => `- "${c.key}": ${c.claims.map((n) => { const cl = this.claims.find((x) => x.n === n)!; return `[claim ${n}] ${cl.value ?? cl.claim} from [${cl.sourceN}]`; }).join(" vs ")}. Say both, or explain which to trust.`).join("\n")}`);
+    }
+    const implications = evaluated.filter((e) => e.claim.implication && (e.label === "verified" || e.label === "strong" || e.label === "estimate"));
+    if (implications.length) parts.push(`WHAT THIS CHANGES IN THE WORK\n${implications.map((e) => `- ${e.claim.implication} (from claim ${e.claim.n}, ${e.label})`).join("\n")}`);
+    const warnings = this.sources.filter((s) => s.freshness.label === "old" || s.freshness.label === "undated" || s.credibility.score < 40).map((s) => `- [${s.n}] ${s.freshness.label === "old" ? `old (${s.published ?? s.updated})` : s.freshness.label === "undated" ? "undated" : `low credibility (${s.credibility.tier})`}`);
+    if (warnings.length) parts.push(`SOURCE WARNINGS\n${warnings.join("\n")}`);
+    parts.push(`SOURCES\n${this.sources.map((s) => `[${s.n}] ${s.url} — ${s.credibility.tier} (${s.credibility.score}/100), ${s.published ? `published ${s.published} (${s.freshness.label})` : s.updated ? `updated ${s.updated} (${s.freshness.label})` : "undated"}, read ${s.retrievedAt.slice(0, 10)}`).join("\n")}`);
+    return parts.join("\n\n");
+  }
+}

@@ -1372,7 +1372,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           ...(result.isError && ran && tool?.untrustedOutput ? { untrusted: true } : {}),
         };
         if (ran && call.name === "web_search") ranSearch = true;
-        if (ran && (call.name === "web_search" || call.name === "fetch_url")) researched = true;
+        if (ran && (call.name === "web_search" || call.name === "fetch_url" || call.name === "research_read")) researched = true;
         if (step.source) {
           const url = new URL(step.source.url);
           url.hash = "";
