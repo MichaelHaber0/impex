@@ -17,6 +17,15 @@ const steps = (...lines: string[]) => lines.map((l, i) => `${i + 1}. ${l}`).join
  * never edited, so `seedSkills` brings it up to date; one Michael (or IMPEX) edited is left alone.
  */
 export const FORMER_SEED_STEPS: Readonly<Record<string, readonly string[]>> = {
+  // E-536: the browser tools are registered as `browser__<tool>` (src/mcp/tools.ts); the bare names did not exist.
+  "fill-a-web-form": [steps(
+    "load_tools browser. If there is no such group, say the browser connection is not set up and offer to open the page for him (open_app).",
+    "browser_navigate to the official site (from his words, or the top result of a web_search).",
+    "browser_snapshot to read the fields; fill them with browser_fill_form using only details Michael gave or that are in your memory notes. Never invent personal details.",
+    "Stop before paying, accepting terms, or submitting anything that cannot be undone: show him what will be sent and ask.",
+    "Passwords, codes and CAPTCHAs: ask him to type them in the visible browser window.",
+    "browser_snapshot again to confirm the result, and report it.",
+  )],
   // E-98: drafted replies nobody asked for ("which of my emails need an answer today?").
   "email-triage": [steps(
     "If you have no email tools, say email is not connected and stop.",
@@ -119,11 +128,11 @@ export const SEED_SKILLS: readonly SeedSkill[] = [
     description: "When Michael asks to sign up, register, book, reserve, order, apply or fill in a form on a website.",
     steps: steps(
       "load_tools browser. If there is no such group, say the browser connection is not set up and offer to open the page for him (open_app).",
-      "browser_navigate to the official site (from his words, or the top result of a web_search).",
-      "browser_snapshot to read the fields; fill them with browser_fill_form using only details Michael gave or that are in your memory notes. Never invent personal details.",
+      "browser__browser_navigate to the official site (from his words, or the top result of a web_search).",
+      "browser__browser_snapshot to read the fields; fill them with browser__browser_fill_form using only details Michael gave or that are in your memory notes. Never invent personal details.",
       "Stop before paying, accepting terms, or submitting anything that cannot be undone: show him what will be sent and ask.",
       "Passwords, codes and CAPTCHAs: ask him to type them in the visible browser window.",
-      "browser_snapshot again to confirm the result, and report it.",
+      "browser__browser_snapshot again to confirm the result, and report it.",
     ),
   },
   {
