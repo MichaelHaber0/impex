@@ -9,6 +9,7 @@ Assignment is by `AGENTS.md` roles (owner's directive of 2026-12-03): Claude Cod
 ## Doing and in review
 | Task | Owner | Status | Evidence / next |
 |-|-|-|-|
+| Proactive missions, smart notifications, self-healing, standing authorizations (ADR-0240..0244, E-700..E-729) | Claude | review | branch `claude/project-thread-l0zegl`; `courier`, `missions`, `authz`, `recovery`, `proactive`, `notify-restart` tests incl. real SIGKILL; mocked, not deployed, not live-verified |
 | Build the public IMPEX landing page | Codex | review | Owner requested the page. Branch `codex/public-landing-page` |
 | Observers: watch-only connections, Canvas first, QR and API pairing (ADR-0186, E-384..E-387) | Claude | review | branch `claude/project-thread-ijg4p7`; `test/unit/observer*.test.ts`; mocked only, no live service |
 | Downloadable Windows app controlled from iMessage (ADR-0180, E-300 to E-303) | Claude | doing | branch `claude/project-thread-cd0p62`; milestone 1 relay + pairing `test/unit/devicelink.test.ts` 14/14; next: device runtime (E-301, E-302), packaging (E-303) |

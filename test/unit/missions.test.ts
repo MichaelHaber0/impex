@@ -211,3 +211,15 @@ test("E-716: the ops view shows each mission's real state and how long until its
   assert.equal(snap(false).missions.rows[0]!.stageWhy, "paused by you");
   assert.ok(store.get(g.id)!.history!.some((h) => h.event === "paused by you"));
 });
+
+test("E-717: the ops view shows what the courier, the proactive engine, recovery and standing authorizations are holding", async () => {
+  const { describeOps } = await import("../../src/ops/snapshot.ts");
+  const { app } = testApp({ gemini: [] });
+  app.recovery.fail("job:j1", new Error("401 Unauthorized"), "Inbox check");
+  app.standing.grant({ scope: "run_code", said: "you may run code", total: 10 });
+  const text = describeOps(opsSnapshot(app));
+  assert.match(text, /Notifications: 0 waiting for a retry, 0 gave up/);
+  assert.match(text, /Proactive: 0 open opportunities, 0 told today/);
+  assert.match(text, /Recovering: 1\.\n {2}Inbox check: failed 1x \(expired_session\), told/);
+  assert.match(text, /Standing authorizations: 1\.\n {2}1\. running code and commands, anywhere, 10 of 10 uses left/);
+});

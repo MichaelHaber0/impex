@@ -17,6 +17,12 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-13: proactive missions, smart notifications, self-healing, standing authorizations (Claude Code, branch claude/project-thread-l0zegl, draft PR)
+- Changed: `src/notify/courier.ts` (priority, dedupe, rate limit, retry with one timer, history, summaries, follow-up note; ADR-0240); `src/missions/state.ts` + goals store/worker/tools (twelve derived states, pause, cancel while running, `IMPEX_GOAL_CONCURRENCY`; ADR-0241); `src/proactive/` (scored opportunities, deadline timer, `improvements` tool; ADR-0242); `src/recovery/` + `Job.retryAt` + runner (classify, quiet bounded retries, one report, lessons; ADR-0243); `src/authz/` + `agent.ts`/`governor.ts` (scoped, limited, revocable permissions, never spend/delete/bulk, suspended when tainted; ADR-0244); `TaskOrigin.mission/job`; `/ops` lines; settings registry (five new settings).
+- Verified: `npm run check` result is in the PR. New suites: `courier`, `missions`, `authz`, `recovery`, `proactive`, `notify-restart`; real SIGKILL child processes in `notify-restart` (2), `authz` (1), `recovery` (1), `proactive` (1). All with a fake provider and fake phone.
+- Not verified: any live phone (retried notice, summary, "Continue." follow-up, deadline notice), a real day-long run, Photon read receipts into the courier (delivery stays "accepted"), rollback (section 21: not built; git and data backups are the rollback), automatic repair of dependencies or sign-ins (stays his decision).
+- Open: block E-700..E-729 is used up (next thread takes E-850+ or what the coordinator assigns); owner merge and deploy decision; deploy needs `IMPEX_NOTIFY_RATE` etc. nothing (all default off or safe).
+
 ## 2026-12-13: deploy of main 0cbd3cd to PC and server (Claude Code, branch claude/project-thread-foix6e)
 - Changed: PC fast-forwarded and restarted; server owner, public, pilot and both brokers on new release folders; backups and rollback scripts taken first. IMPEX_SALES stays off.
 - Verified (live): health 200, loopback-only listeners, unsigned webhooks refused, ask, /v1/ops, emergency stop on and off, NRestarts 0. Merged pilot tree on the PC: 2740 pass, 2 fail (E-104 also fails on main there; settings docs drift from pilot-only settings), 2 known TS errors in off-git sales files.

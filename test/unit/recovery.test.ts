@@ -1,4 +1,4 @@
-// ADR-0243 (E-730..E-736... see ISSUES): self-healing. A passing failure of a repeating task is waited out a bounded number
+// ADR-0243 (E-708, E-709, E-718, E-719, E-727): self-healing. A passing failure of a repeating task is waited out a bounded number
 // of times without telling him; a failure that cannot pass is reported once with the exact blocker; he hears when it works
 // again; the attempt count survives a kill (real SIGKILL).
 import { test } from "node:test";
@@ -17,7 +17,7 @@ import { testApp } from "./helpers.ts";
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "impex-recovery-"));
 const T0 = Date.parse("2026-12-13T16:00:00Z");
 
-test("E-730: failures are read by plain code into kind, temporary or not, and what changes", () => {
+test("E-708: failures are read by plain code into kind, temporary or not, and what changes", () => {
   const k = (e: unknown) => classifyFailure(e);
   assert.deepEqual([k(new Error("fetch failed: ECONNRESET")).kind, k(new Error("fetch failed: ECONNRESET")).temporary], ["network", true]);
   assert.equal(k(new Error("429 Too Many Requests")).kind, "rate_limit");
@@ -36,7 +36,7 @@ test("E-730: failures are read by plain code into kind, temporary or not, and wh
   assert.match(k(new Error("failed with key sk-abcdefghijklmnopqrstuvwxyz123456")).blocker, /\[hidden\]/, "a key never reaches the report");
 });
 
-test("E-731: a passing failure is retried a bounded number of times, then reported once; success after a report says so", () => {
+test("E-709: a passing failure is retried a bounded number of times, then reported once; success after a report says so", () => {
   let now = T0;
   const rec = createRecovery({ dataDir: tmp(), now: () => now, warn: () => {} });
   const err = new Error("fetch failed: ETIMEDOUT");
@@ -60,7 +60,7 @@ test("E-731: a passing failure is retried a bounded number of times, then report
   assert.deepEqual(rec.ok("job:j2"), { recovered: false, failures: 1, what: "Check" });
 });
 
-test("E-731: a failure that cannot pass by itself is reported at once with its cause and what has to change", () => {
+test("E-709: a failure that cannot pass by itself is reported at once with its cause and what has to change", () => {
   const rec = createRecovery({ dataDir: tmp(), now: () => T0, warn: () => {} });
   const d = rec.fail("job:j9", new Error("401 Unauthorized: token expired"), "Inbox check");
   assert.equal(d.action, "report");
@@ -69,7 +69,7 @@ test("E-731: a failure that cannot pass by itself is reported at once with its c
 
 const failing = (n: number) => Array.from({ length: n }, () => ({ fail: { status: 503, message: "fake outage" } }));
 
-test("E-732: a repeating task that hits a passing outage is retried quietly; he is told once when it gives up and once when it is back", async () => {
+test("E-718: a repeating task that hits a passing outage is retried quietly; he is told once when it gives up and once when it is back", async () => {
   let now = T0;
   const { app } = testApp({ gemini: failing(60), groq: failing(60) });
   const s = createSchedule(path.join(tmp(), "schedule.json"), () => now);
@@ -94,7 +94,7 @@ test("E-732: a repeating task that hits a passing outage is retried quietly; he 
   assert.equal(s.list()[0]!.retryAt, undefined, "no retry loop after giving up");
 });
 
-test("E-733: a real SIGKILL right after a retry is scheduled keeps the attempt count and the retry", () => {
+test("E-719: a real SIGKILL right after a retry is scheduled keeps the attempt count and the retry", () => {
   const dir = tmp();
   const CHILD = path.resolve("test/fixtures/inject-recovery-child.ts");
   const first = spawnSync(process.execPath, [CHILD, "fail", dir], { encoding: "utf8" });
@@ -104,7 +104,7 @@ test("E-733: a real SIGKILL right after a retry is scheduled keeps the attempt c
   assert.match(second.stdout, /streak 1 due j_weekly:true/, "the failure count survived and the retry is due, as a retry");
 });
 
-test("E-734: when a task he was told had failed works again, he hears it once", async () => {
+test("E-727: when a task he was told had failed works again, he hears it once", async () => {
   const { app } = testApp({ gemini: [{ reply: "Prices unchanged." }] });
   const s = createSchedule(path.join(tmp(), "schedule.json"), () => T0);
   const job = s.add({ objective: "Check the supplier prices", at: T0 - 1000, repeat: "daily" });

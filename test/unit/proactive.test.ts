@@ -1,4 +1,4 @@
-// ADR-0242 (E-740..E-746): the proactive opportunity engine. Something is told only if it belongs to a mission, task or source
+// ADR-0242 (E-728, E-729): the proactive opportunity engine. Something is told only if it belongs to a mission, task or source
 // he has, scores high enough, has not been told already, and fits the day's allowance; it never starts work; a kill between
 // writing it down and telling him loses nothing and duplicates nothing (real SIGKILL).
 import { test } from "node:test";
@@ -29,7 +29,7 @@ function rig(over: Partial<EngineDeps> = {}) {
   return { engine: createEngine(deps), told, advance: (ms: number) => { now += ms; } };
 }
 
-test("E-740: the score weighs urgency, benefit, confidence and relevance against risk and cost, and decides in four ways", () => {
+test("E-728: the score weighs urgency, benefit, confidence and relevance against risk and cost, and decides in four ways", () => {
   const s = sig();
   assert.equal(scoreOf(s, 1, 1), 0.71);
   assert.equal(scoreOf({ ...s, risk: 1, resources: 1 }, 1, 1) < scoreOf(s, 1, 1), true);
@@ -41,7 +41,7 @@ test("E-740: the score weighs urgency, benefit, confidence and relevance against
   assert.equal(decide(0.6, true), "ask");
 });
 
-test("E-741: a signal about nothing he has is dropped and counted; so is one about a finished mission; off means off", async () => {
+test("E-728: a signal about nothing he has is dropped and counted; so is one about a finished mission; off means off", async () => {
   const r = rig();
   const a = await r.engine.ingest(sig({ subject: { kind: "mission", id: "nobody" } }));
   assert.match("dropped" in a ? a.dropped : "", /does not belong/);
@@ -54,7 +54,7 @@ test("E-741: a signal about nothing he has is dropped and counted; so is one abo
   assert.deepEqual(await off.engine.scan(), []);
 });
 
-test("E-742: a worthwhile signal is told once through the courier with its category and priority; noticing it again says nothing", async () => {
+test("E-728: a worthwhile signal is told once through the courier with its category and priority; noticing it again says nothing", async () => {
   const r = rig();
   const first = await r.engine.ingest(sig());
   assert.ok("told" in first && first.told);
@@ -65,7 +65,7 @@ test("E-742: a worthwhile signal is told once through the courier with its categ
   assert.equal(r.engine.open()[0]?.status, "told");
 });
 
-test("E-742: a proposed action is offered, never started; a weak signal waits for the summary; a deadline close by is high priority", async () => {
+test("E-728: a proposed action is offered, never started; a weak signal waits for the summary; a deadline close by is high priority", async () => {
   const r = rig();
   await r.engine.ingest(sig({ key: "a", action: "I can pick it back up.", kind: "stalled" }));
   assert.match(r.told[0]!.text, /I can pick it back up\. Say "Continue\." and I will\./);
@@ -77,7 +77,7 @@ test("E-742: a proposed action is offered, never started; a weak signal waits fo
   assert.equal(r.told.length, 3, "too weak to matter: dropped");
 });
 
-test("E-743: a day's allowance of interruptions; the rest wait for the summary; a muted kind is not told", async () => {
+test("E-728: a day's allowance of interruptions; the rest wait for the summary; a muted kind is not told", async () => {
   const r = rig();
   for (let i = 0; i < DAILY_TELLS + 3; i++) await r.engine.ingest(sig({ key: `k${i}`, text: `thing ${i}` }));
   const loud = r.told.filter((t) => !t.deferrable);
@@ -88,7 +88,7 @@ test("E-743: a day's allowance of interruptions; the rest wait for the summary; 
   assert.ok(m.told.length === 0 || m.told[0]!.deferrable, "a muted kind never interrupts him");
 });
 
-test("E-744: his \"what else can you improve?\" scans the real state, tells nobody, and lets him drop an item", async () => {
+test("E-728: his \"what else can you improve?\" scans the real state, tells nobody, and lets him drop an item", async () => {
   const r = rig({ signals: () => [sig({ key: "s1", text: "Site X has had no progress for 3 day(s).", kind: "stalled", action: "I can pick it back up." })] });
   const [tool] = proactiveTools(r.engine, { enabled: () => true });
   const ctx = { signal: new AbortController().signal, now: () => T0, fetch: globalThis.fetch };
@@ -102,7 +102,7 @@ test("E-744: his \"what else can you improve?\" scans the real state, tells nobo
   assert.match(String(await proactiveTools(empty.engine, { enabled: () => false })[0]!.run({}, ctx)), /is off/);
 });
 
-test("E-745: the deadline timer fires once for a mission still unfinished, tells him, and is event-driven (one timer)", async () => {
+test("E-728: the deadline timer fires once for a mission still unfinished, tells him, and is event-driven (one timer)", async () => {
   const due = new Date(Date.now() + 3 * 3_600_000).toISOString();
   const told: string[] = [];
   const engine = createEngine({
@@ -117,7 +117,7 @@ test("E-745: the deadline timer fires once for a mission still unfinished, tells
   assert.match(told[0]!, /"Saunders website" is due in about 3 hours and is not finished yet\. I can focus on it first\./);
 });
 
-test("E-746: real SIGKILL between writing the opportunity down and telling him: the restart tells him once, with no duplicate", () => {
+test("E-729: real SIGKILL between writing the opportunity down and telling him: the restart tells him once, with no duplicate", () => {
   const dir = tmp();
   const CHILD = path.resolve("test/fixtures/inject-proactive-child.ts");
   const first = spawnSync(process.execPath, [CHILD, "kill", dir], { encoding: "utf8" });
@@ -133,7 +133,7 @@ test("E-746: real SIGKILL between writing the opportunity down and telling him: 
   assert.equal(doc().list[0]!.status, "told");
 });
 
-test("E-747: in the app, a webhook event is counted for a connected source and waits for the summary; unknown sources are dropped; the switch defaults on", async () => {
+test("E-728: in the app, a webhook event is counted for a connected source and waits for the summary; unknown sources are dropped; the switch defaults on", async () => {
   const { app } = testApp({ gemini: [] });
   assert.equal(app.config.proactive, true);
   const r = await app.proactive.ingest({ kind: "change", subject: { kind: "source", id: "nope" }, key: "e", text: "x", urgency: 0.1, benefit: 0.3, confidence: 0.8, risk: 0, resources: 0 });

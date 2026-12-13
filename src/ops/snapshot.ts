@@ -52,6 +52,14 @@ export interface OpsSnapshot {
   imessage?: { state: string; replies: Record<string, number>; neverDelivered: number };
   /** Quiet hours (ADR-0223) and how many background texts they are holding. */
   quiet?: { hours: string; held: number };
+  /** The notification courier (ADR-0240): what is waiting for a retry, what gave up, what waits for a summary. */
+  courier?: { pending: number; failed: number; digest: number; held: number; last24h: number };
+  /** The proactive engine (ADR-0242): open opportunities and signals it set aside. */
+  proactive?: { open: number; dropped: number; toldToday: number };
+  /** Failure streaks being waited out or reported (ADR-0243), as short lines. */
+  recovery?: string[];
+  /** Standing authorizations in force (ADR-0244), as short lines. */
+  authorizations?: string[];
 }
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
@@ -79,6 +87,7 @@ export function buildSnapshot(i: {
   now: number; halt: HaltState; goals: Goal[]; jobs: Job[]; tasks: Array<{ id: string; objective?: string; status: string; startedAt?: string }>;
   todayUsd: number; dailyBudgetUsd: number; defaultHours: number; uptimeS: number; rssBytes: number; pid: number;
   imessage?: OpsSnapshot["imessage"]; quiet?: OpsSnapshot["quiet"];
+  courier?: OpsSnapshot["courier"]; proactive?: OpsSnapshot["proactive"]; recovery?: string[]; authorizations?: string[];
 }): OpsSnapshot {
   const count = (s: Goal["status"]) => i.goals.filter((g) => g.status === s).length;
   const open = i.goals.filter((g) => g.status === "active" || g.status === "blocked");
@@ -111,6 +120,10 @@ export function buildSnapshot(i: {
     cost: { todayUsd: Math.round(i.todayUsd * 10000) / 10000, dailyBudgetUsd: i.dailyBudgetUsd, goalsUsd: Math.round(i.goals.reduce((n, g) => n + g.costUsd, 0) * 10000) / 10000 },
     ...(i.imessage ? { imessage: i.imessage } : {}),
     ...(i.quiet ? { quiet: i.quiet } : {}),
+    ...(i.courier ? { courier: i.courier } : {}),
+    ...(i.proactive ? { proactive: i.proactive } : {}),
+    ...(i.recovery?.length ? { recovery: i.recovery } : {}),
+    ...(i.authorizations?.length ? { authorizations: i.authorizations } : {}),
   };
 }
 
@@ -123,6 +136,8 @@ export function opsSnapshot(app: App, now: () => number = Date.now): OpsSnapshot
     uptimeS: process.uptime(), rssBytes: process.memoryUsage().rss, pid: process.pid,
     ...(app.imessage ? { imessage: app.imessage.summary() } : {}),
     quiet: { hours: app.quiet.describe(), held: app.notifier.heldCount() },
+    ...(app.notifier.courier ? { courier: app.notifier.courier.counts() } : {}),
+    proactive: app.proactive.stats(), recovery: app.recovery.lines(), authorizations: app.standing.lines(),
   }), app.logger.redact);
 }
 
@@ -138,6 +153,10 @@ export function describeOps(o: OpsSnapshot): string {
     `Cost today: $${o.cost.todayUsd.toFixed(4)} of $${o.cost.dailyBudgetUsd.toFixed(2)}; goals so far $${o.cost.goalsUsd.toFixed(4)}.`,
     ...(o.imessage ? [`iMessage line: ${o.imessage.state}${Object.keys(o.imessage.replies).length ? `; replies by state: ${Object.entries(o.imessage.replies).map(([k, v]) => `${k} ${v}`).join(", ")}` : ""}${o.imessage.neverDelivered ? `; ${o.imessage.neverDelivered} never arrived` : ""}.`] : []),
     ...(o.quiet ? [`Quiet hours: ${o.quiet.hours}${o.quiet.held ? `; holding ${o.quiet.held} background text${o.quiet.held === 1 ? "" : "s"} until they end` : ""}.`] : []),
+    ...(o.courier ? [`Notifications: ${o.courier.pending} waiting for a retry, ${o.courier.failed} gave up, ${o.courier.digest} waiting for a summary, ${o.courier.held} held; ${o.courier.last24h} in the last 24 h.`] : []),
+    ...(o.proactive ? [`Proactive: ${o.proactive.open} open opportunit${o.proactive.open === 1 ? "y" : "ies"}, ${o.proactive.toldToday} told today, ${o.proactive.dropped} weak or unrelated signals set aside.`] : []),
+    ...(o.recovery ? [`Recovering: ${o.recovery.length}.`, ...o.recovery.map((l) => `  ${l}`)] : []),
+    ...(o.authorizations ? [`Standing authorizations: ${o.authorizations.length}.`, ...o.authorizations.map((l) => `  ${l}`)] : []),
     `Process: up ${o.process.uptimeS} s, ${o.process.rssMb} MB.`,
   ];
   return lines.join("\n");
