@@ -384,6 +384,8 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     group: CODE_GROUP,
     untrustedOutput: true,
     untrustedFor: (i) => !own(path.resolve(i.path ?? ".", "x")) && !own(path.resolve(i.path ?? ".")) && thirdPartyPlace(path.resolve(i.path ?? ".")),
+    // A folder walk skips secret files; naming one file bypassed that (E-432), so it asks like read_code.
+    riskFor: (i): Risk => (i.path !== undefined && isSensitivePath(i.path) ? "consequential" : "read_only"),
     input: searchInput,
     async run(i) {
       const root = path.resolve(i.path ?? ".");
@@ -439,6 +441,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     group: CODE_GROUP,
     untrustedOutput: true,
     untrustedFor: (i) => !own(path.resolve(i.path, "x")) && !own(path.resolve(i.path)) && thirdPartyPlace(path.resolve(i.path)),
+    riskFor: (i): Risk => (isSensitivePath(i.path) ? "consequential" : "read_only"),
     input: outlineInput,
     async run(i) {
       const target = path.resolve(i.path);

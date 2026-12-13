@@ -5,6 +5,7 @@
 // without asking on auto/full. Passwords, one-time codes, card numbers and robot checks are refused outright.
 import { z } from "zod";
 import { RISKY_CONTROL } from "../governor.ts";
+import { mayCarryOut as mayCarryOutUrl } from "../tools/builtin/exfil.ts";
 import type { Tool, ToolOutput } from "../tools/registry.ts";
 import { BrowserError, type WorkspaceBrowsers } from "./browser.ts";
 import type { CapabilityRegistry } from "./capabilities.ts";
@@ -47,11 +48,8 @@ export function browserTools(o: BrowserToolOptions): Tool<any>[] { // eslint-dis
     return `${lead}\nWorkspace ${ws.id} — ${s.title || "(no title)"} — ${s.url}\n${s.text}`;
   };
 
-  // A URL with a query string chosen after reading untrusted text could carry data out.
-  const mayCarryOut = (url: string, knownUrls: ReadonlySet<string>): boolean => {
-    if (["back", "forward", "reload"].includes(url) || knownUrls.has(url)) return false;
-    try { return new URL(url).search.length > 1; } catch { return true; }
-  };
+  // An address chosen after reading untrusted text could carry data out in its query, path or host name (E-431).
+  const mayCarryOut = mayCarryOutUrl;
 
   const go: Tool<{ workspace?: string | undefined; url: string }> = {
     name: "web_go",

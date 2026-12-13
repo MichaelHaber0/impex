@@ -121,7 +121,7 @@ export class PlatformChat {
     } catch (e) { choice.settle({ tokens: 300, outcome: signal.aborted ? "caller" : "provider" }); throw e; }
   }
 
-  private tools(t: Tenant, userText: string, saved: string[], web: WebTurn, files: TurnFiles, mailCtx: { uploads: { name: string; type: string; bytes: Buffer }[]; previews: string[]; turnStart: number }, plan: (q: string, s: AbortSignal) => Promise<string>, wish: { result?: SubmitResult }) {
+  private tools(t: Tenant, userText: string, saved: string[], web: WebTurn, files: TurnFiles, mailCtx: { uploads: { name: string; type: string; bytes: Buffer }[]; previews: string[]; turnStart: number; lastReply: string | undefined }, plan: (q: string, s: AbortSignal) => Promise<string>, wish: { result?: SubmitResult }) {
     const rememberTool: Tool<z.infer<typeof remember>> = {
       name: "remember", description: "Save something the user asked you to remember, in their words.", risk: "reversible", input: remember,
       async run({ text, kind }) {
@@ -165,7 +165,7 @@ export class PlatformChat {
     }
     if (this.mail) {
       const m = mailTools({
-        account: t.account, service: this.mail, web, userText, turnStart: mailCtx.turnStart, now: this.now, previews: mailCtx.previews, ...(this.jobs ? { jobs: this.jobs } : {}),
+        account: t.account, service: this.mail, web, userText, turnStart: mailCtx.turnStart, now: this.now, previews: mailCtx.previews, lastReply: mailCtx.lastReply, ...(this.jobs ? { jobs: this.jobs } : {}),
         files: () => [...mailCtx.uploads, ...files.files.map((f) => ({ name: f.name, type: f.mime, bytes: f.bytes }))],
       });
       const A = MAIL_ALLOWANCES;
@@ -290,7 +290,7 @@ export class PlatformChat {
       const wish: { result?: SubmitResult } = {};
       const found = this.feedback ? detectWish(text) : { signal: "none" as const, excerpt: "" };
       if (this.feedback && found.signal === "explicit") wish.result = this.feedback.submit(account, found.excerpt, "rule");
-      const tools = this.tools(t, text, saved, web, files, { uploads, previews, turnStart }, (q, s) => this.plan(account, privateRequest, q, AbortSignal.any([s, ...(o.signal ? [o.signal] : [])])), wish);
+      const tools = this.tools(t, text, saved, web, files, { uploads, previews, turnStart, lastReply: history.at(-1)?.role === "assistant" ? history.at(-1)!.text : "" }, (q, s) => this.plan(account, privateRequest, q, AbortSignal.any([s, ...(o.signal ? [o.signal] : [])])), wish);
       const thanks = () => {
         const r = wish.result;
         if (!r) return "";

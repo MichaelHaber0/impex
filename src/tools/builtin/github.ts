@@ -12,7 +12,8 @@ import path from "node:path";
 import { z } from "zod";
 import type { Tool } from "../registry.ts";
 import { childEnv, runProcess } from "./pc.ts";
-import { isBlockedHost } from "./fetch-url.ts";
+import { mayCarryOut } from "./exfil.ts";
+import { fetchPublicFollowing } from "./fetch-url.ts";
 
 const WIN = process.platform === "win32";
 const ghHeaders = (getToken?: () => string | undefined) => {
@@ -133,20 +134,11 @@ export function githubTools(o: { reposDir: string; downloadsDir?: string; getTok
     description: "Download any file from the public internet into IMPEX's workspace (workspace/downloads), up to 500 MB: releases, archives, PDFs, datasets, images. It is saved, never run. Returns where it is, its size, type and SHA-256.",
     risk: "reversible",
     group: "code",
+    askWhenTainted: ({ url }, { knownUrls }) => mayCarryOut(url, knownUrls),
     input: dlInput,
     async run(i, ctx) {
-      let target = new URL(i.url);
-      let res: Response | undefined;
       const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(30 * 60_000)]);
-      for (let hop = 0; hop <= 8; hop++) {
-        if (!/^https?:$/.test(target.protocol)) throw new Error("Only http and https downloads.");
-        if (isBlockedHost(target.hostname)) throw new Error(`${target.hostname} is a local or private address; only the public internet.`);
-        res = await ctx.fetch(target, { signal, redirect: "manual", headers: { "user-agent": "Mozilla/5.0 (compatible; IMPEX)" } });
-        const loc = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
-        if (!loc) break;
-        await res.body?.cancel().catch(() => {});
-        target = new URL(loc, target);
-      }
+      const { res, url: target } = await fetchPublicFollowing(new URL(i.url), { fetch: ctx.fetch, signal, maxRedirects: 8, headers: { "user-agent": "Mozilla/5.0 (compatible; IMPEX)" } });
       if (!res || !res.ok || !res.body) throw new Error(`The download failed: HTTP ${res?.status ?? "no answer"}.`);
       const declared = Number(res.headers.get("content-length") || 0);
       if (declared > MAX) throw new Error(`That file is ${Math.round(declared / 1e6)} MB; the limit is 500 MB.`);

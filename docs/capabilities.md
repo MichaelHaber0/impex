@@ -120,6 +120,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 ## Safety, autonomy and owner rules
 - Governor (`src/governor.ts`): allow/ask, taint tracking, configurable grants (ADR-0011); autonomy `ask` (default) | `auto` |
   `full` (ADR-0014); approvals (REPL y/N, Telegram and email yes/no); the approval desk (ADR-0020 to 0026).
+- Egress and secret reads (ADR-0195): model-chosen URLs go through `fetchPublicFollowing` (per-hop address check) and `mayCarryOut`; free text for a third party through `textMayCarryOut`; sensitive files by `isSensitivePath` incl. symlink targets; `qr_code` is local; public `email_send` only from the draft just shown. Mocked tests only (`security-*`).
 - Restraint for work IMPEX would give itself (`src/brain/initiative.ts`, `IMPEX_INITIATIVE`, governor `mustAsk`, ADR-0086).
 - Local commands and Michael's own files are not third-party text (`src/tools/builtin/trust.ts`) and an answer that hands him a
   runnable step is sent back once (`handsBack`, ADR-0086).

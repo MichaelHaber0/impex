@@ -73,3 +73,13 @@ test("a link inside a published site that leads outside it is not served (audit 
   assert.equal(siteFile(sitesDir, "/sites/saunders/door/secret.txt"), undefined);
   assert.ok(siteFile(sitesDir, "/sites/saunders/"), "the site itself is still served");
 });
+
+// E-437 (2026-12-13 security audit): a link inside the published folder was followed and its target went online.
+test("E-437: a published folder with a link or a secret file in it is refused", { skip: process.platform === "win32" }, async () => {
+  const { dir, workspace, tools } = setup();
+  fs.symlinkSync(path.join(dir, "data", "secret.txt"), path.join(workspace, "shop", "notes.txt"));
+  await assert.rejects(tools.site_publish!.run({ name: "saunders", folder: "shop" }, ctx), /is a link/);
+  fs.rmSync(path.join(workspace, "shop", "notes.txt"));
+  fs.writeFileSync(path.join(workspace, "shop", "credentials.json"), "{}");
+  await assert.rejects(tools.site_publish!.run({ name: "saunders", folder: "shop" }, ctx), /key or .env files/);
+});
