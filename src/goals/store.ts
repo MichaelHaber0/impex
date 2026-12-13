@@ -33,6 +33,8 @@ export interface Goal {
   errors: number;
   /** ADR-0182: when the goal's wall-clock allowance began (creation, or the last resume), and the hours it may work (default IMPEX_GOAL_HOURS). */
   startedAt?: string;
+  /** ADR-0222: when the person was last sent a "still working" text for this goal. */
+  pingedAt?: string;
   maxHours?: number;
   /** ADR-0182: when the current run of passing faults (an outage, free models at their limit) began; cleared by progress. */
   faultSince?: string;

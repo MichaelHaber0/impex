@@ -42,6 +42,10 @@ export interface OpsSnapshot {
   deadLetters: DeadLetter[];
   tasks: { recent: number; byStatus: Record<string, number> };
   cost: { todayUsd: number; dailyBudgetUsd: number; goalsUsd: number };
+  /** The owner's iMessage line (E-470): how it stands and what happened to IMPEX's replies; absent when it is not running here. */
+  imessage?: { state: string; replies: Record<string, number>; neverDelivered: number };
+  /** Quiet hours (ADR-0223) and how many background texts they are holding. */
+  quiet?: { hours: string; held: number };
 }
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
@@ -65,6 +69,7 @@ export function missionRow(g: Goal, nowMs: number, defaultHours: number): Missio
 export function buildSnapshot(i: {
   now: number; halt: HaltState; goals: Goal[]; jobs: Job[]; tasks: Array<{ id: string; objective?: string; status: string; startedAt?: string }>;
   todayUsd: number; dailyBudgetUsd: number; defaultHours: number; uptimeS: number; rssBytes: number; pid: number;
+  imessage?: OpsSnapshot["imessage"]; quiet?: OpsSnapshot["quiet"];
 }): OpsSnapshot {
   const count = (s: Goal["status"]) => i.goals.filter((g) => g.status === s).length;
   const open = i.goals.filter((g) => g.status === "active" || g.status === "blocked");
@@ -95,6 +100,8 @@ export function buildSnapshot(i: {
     deadLetters: dead,
     tasks: { recent: i.tasks.length, byStatus },
     cost: { todayUsd: Math.round(i.todayUsd * 10000) / 10000, dailyBudgetUsd: i.dailyBudgetUsd, goalsUsd: Math.round(i.goals.reduce((n, g) => n + g.costUsd, 0) * 10000) / 10000 },
+    ...(i.imessage ? { imessage: i.imessage } : {}),
+    ...(i.quiet ? { quiet: i.quiet } : {}),
   };
 }
 
@@ -105,6 +112,8 @@ export function opsSnapshot(app: App, now: () => number = Date.now): OpsSnapshot
     tasks: app.recentTasks(50).map((t) => ({ id: t.id, objective: app.logger.redact(t.objective), status: t.status, startedAt: t.startedAt })),
     todayUsd: app.usage.todaySpentUsd(), dailyBudgetUsd: app.config.dailyBudgetUsd, defaultHours: app.config.goals.maxHours,
     uptimeS: process.uptime(), rssBytes: process.memoryUsage().rss, pid: process.pid,
+    ...(app.imessage ? { imessage: app.imessage.summary() } : {}),
+    quiet: { hours: app.quiet.describe(), held: app.notifier.heldCount() },
   }), app.logger.redact);
 }
 
@@ -118,6 +127,8 @@ export function describeOps(o: OpsSnapshot): string {
     `Waiting for you (dead letters): ${o.deadLetters.length}.`,
     ...o.deadLetters.slice(0, 8).map((d) => `  ${d.kind} ${d.id}: ${d.title} - ${d.why}`),
     `Cost today: $${o.cost.todayUsd.toFixed(4)} of $${o.cost.dailyBudgetUsd.toFixed(2)}; goals so far $${o.cost.goalsUsd.toFixed(4)}.`,
+    ...(o.imessage ? [`iMessage line: ${o.imessage.state}${Object.keys(o.imessage.replies).length ? `; replies by state: ${Object.entries(o.imessage.replies).map(([k, v]) => `${k} ${v}`).join(", ")}` : ""}${o.imessage.neverDelivered ? `; ${o.imessage.neverDelivered} never arrived` : ""}.`] : []),
+    ...(o.quiet ? [`Quiet hours: ${o.quiet.hours}${o.quiet.held ? `; holding ${o.quiet.held} background text${o.quiet.held === 1 ? "" : "s"} until they end` : ""}.`] : []),
     `Process: up ${o.process.uptimeS} s, ${o.process.rssMb} MB.`,
   ];
   return lines.join("\n");

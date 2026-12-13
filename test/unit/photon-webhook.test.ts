@@ -93,3 +93,21 @@ test("Photon Beta refuses incidents without a usable signing secret or a fresh s
   assert.equal(verify(bytes, { ...headers, "webhook-signature": "v1,invalid" }).status, "invalid");
   assert.equal(verify(Buffer.alloc(256 * 1024 + 1), headers).status, "invalid");
 });
+
+test("E-625: a kind of message this build does not list is reported as unsupported, with every other check still applied; signals stay ignored", () => {
+  const payload = fixture();
+  Object.assign(payload.data.object, { content: { type: "contact.card", name: "x" } });
+  const { bytes, headers } = delivery(payload as never);
+  const got = verify(bytes, headers);
+  assert.equal(got.status, "message");
+  if (got.status === "message") assert.deepEqual(got.content, { type: "unsupported", kind: "contact.card" });
+  const wrong = fixture();
+  Object.assign(wrong.data.object, { content: { type: "contact.card" } });
+  wrong.data.object.space.kind = "group"; // still refused: a group is not this line's route
+  const refused = delivery(wrong as never);
+  assert.equal(verify(refused.bytes, refused.headers).status, "ignored");
+  const reaction = fixture();
+  Object.assign(reaction.data.object, { content: { type: "reaction.added" } });
+  const sig = delivery(reaction as never);
+  assert.equal(verify(sig.bytes, sig.headers).status, "ignored");
+});

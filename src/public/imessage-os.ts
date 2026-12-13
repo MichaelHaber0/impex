@@ -324,6 +324,8 @@ export function createPublicIMessage(o: PublicIMessageOptions) {
           if (route) void signals.markRead(route.space, route.line, work.messageId);
           newest.set(chat, work.messageId);
           if (!route) { ackPhotonWork(o.dbFile, [rowId]); continue; }
+          // A kind of message this build cannot read (E-625): nothing to run or fetch; it is acknowledged, not answered.
+          if (work.content.type === "unsupported") { ackPhotonWork(o.dbFile, [rowId]); continue; }
           if (work.content.type !== "text") {
             const voice = work.content.type === "voice";
             let refusal: string = TEXT_ONLY;

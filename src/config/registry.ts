@@ -143,6 +143,7 @@ export const SETTINGS: readonly Setting[] = Object.freeze([
   { name: "IMPEX_GOAL_ROUNDS", section: "limits", where: "any", type: "number", values: "an integer from 1 to 500", default: "100", about: "Work sessions one background goal may use (ADR-0182: enough for a job of a day or more)." },
   { name: "IMPEX_GOAL_HOURS", section: "limits", where: "any", type: "number", values: "an integer from 1 to 720", default: "72", about: "Wall-clock hours one background goal may work before it pauses and asks to be resumed; sessions that wait for free models count." },
   { name: "IMPEX_GOAL_SESSION_MIN", section: "limits", where: "any", type: "number", values: "an integer from 10 to 720", default: "120", about: "The longest one goal work session may run before the watchdog stops it and the next one carries on." },
+  { name: "IMPEX_GOAL_PING_HOURS", section: "limits", where: "any", type: "number", values: "an integer from 1 to 168", default: "6", about: "A long background goal sends one short progress text at most this often while it works (ADR-0222); its finish or a block is always sent." },
   { name: "IMPEX_GOAL_BUDGET_USD", section: "limits", where: "any", type: "number", values: "a number greater than 0", default: "2", about: "The most one background goal may spend on paid models." },
   { name: "IMPEX_PROCESS_MAX_MIN", section: "limits", where: "any", type: "number", values: "minutes, 1 or more", default: "120", about: "The longest a background process IMPEX started may run before it is stopped." },
 
@@ -196,6 +197,7 @@ export const SETTINGS: readonly Setting[] = Object.freeze([
   { name: "TWILIO_AUTH_TOKEN", section: "channels", where: "any", type: "text", values: "the auth token", secret: true, about: "Outbound SMS: the Twilio auth token." },
   { name: "TWILIO_FROM", section: "channels", where: "any", type: "text", values: "a phone number with country code, e.g. +15551234567", secret: true, about: "Outbound SMS: your Twilio number." },
   { name: "IMPEX_SMS_TO", section: "channels", where: "any", type: "text", values: "a phone number with country code, e.g. +15551234567", secret: true, about: "Outbound SMS: your own mobile number." },
+  { name: "IMPEX_QUIET_HOURS", section: "channels", where: "any", type: "text", values: "24-hour start-end, e.g. 22:00-07:00", about: "Quiet hours: progress texts and background results wait for the morning and arrive as one summary, never reminders, alerts or replies, and Michael's own words in any chat (\"quiet hours 10pm to 7am\") replace this." },
   { name: "IMPEX_NTFY_TOPIC", section: "channels", where: "any", type: "text", values: "a long random topic name (letters, digits, - and _)", secret: true, about: "A private ntfy topic: free push notifications to the phone." },
 
   // ---- Voice

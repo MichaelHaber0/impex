@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -55,7 +56,18 @@ export function speakableReply(text: string): string | undefined {
   return plain;
 }
 
+/** The one text a newly paired owner gets (ADR-0225): what to say, in plain words, and nothing to configure. */
+export const WELCOME_TEXT = [
+  "You're connected. I'm IMPEX.",
+  "Text me what you want done. Photos, files and voice notes work too.",
+  "For long jobs I text you how it's going now and then and send the files when they're done.",
+  "Plain words that always work: \"what's running\", \"status\", \"pause\", \"stop\", and \"emergency stop\" to halt everything.",
+  "Don't want background texts at night? Say \"quiet hours 10pm to 7am\".",
+].join("\n");
+
 export interface PhotonChannelOptions {
+  /** Send the welcome text once to a freshly paired owner (the server turns it on; tests leave it off). */
+  welcome?: boolean;
   /** Encodes a voice reply as M4A (tests pass a stub; the default uses ffmpeg). */
   encodeVoice?: (wav: Buffer) => Promise<Buffer>;
 }
@@ -139,6 +151,22 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
 
   const chatMap = path.join(app.config.dataDir, "photon-chats.json");
   app.imessage = createLineView({ status: () => connector.status(), outbox, receiptFile, mapFile: chatMap, sessions: app.sessions });
+  // The one gate for any file IMPEX hands to the owner, whether it came with a reply or from a finished goal.
+  async function sendOwnerFile(chat: string, file: string): Promise<void> {
+    const resolved = await fs.realpath(file);
+    const relative = path.relative(app.config.dataDir, resolved);
+    if (relative === "" || (!relative.startsWith(".." + path.sep) && relative !== ".." && !path.isAbsolute(relative) &&
+        !relative.startsWith("screenshots" + path.sep) && !relative.startsWith("workspaces" + path.sep))) {
+      throw new Error("IMPEX private state cannot be attached.");
+    }
+    if (/(?:^|[\\/])(?:\.env(?:[.\\/]|$)|\.ssh[\\/]|\.aws[\\/]|\.git[\\/]|impex\.mcp\.json$)|(?:secret|credential|password|token|private[-_]?key)/i.test(resolved)) {
+      throw new Error("IMPEX cannot attach a credential file.");
+    }
+    const stat = await fs.stat(resolved);
+    if (!stat.isFile() || stat.size > MAX_FILE) throw new Error("The file is too large for iMessage.");
+    const ext = path.extname(resolved).toLowerCase();
+    await upload(chat, await fs.readFile(resolved), path.basename(resolved), mediaTypes[ext] ?? "application/octet-stream");
+  }
   const hub = createChatHub(app, {
     ...(app.sessionLog ? { sessionLog: app.sessionLog } : {}),
     name: "photon", signal: stop.signal, maxLength: 3000,
@@ -150,21 +178,7 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
     ...(app.pcControl ? { control: (text: string) => app.pcControl!.command(text) } : {}),
     sendOne: async (chat: string, text) => { await delivery.sendText(chat, text); },
     sendText: (chat: string, text, answers) => sendReply(chat, text, answers),
-    async sendFile(chat, file) {
-      const resolved = await fs.realpath(file);
-      const relative = path.relative(app.config.dataDir, resolved);
-      if (relative === "" || (!relative.startsWith(".." + path.sep) && relative !== ".." && !path.isAbsolute(relative) &&
-          !relative.startsWith("screenshots" + path.sep) && !relative.startsWith("workspaces" + path.sep))) {
-        throw new Error("IMPEX private state cannot be attached.");
-      }
-      if (/(?:^|[\\/])(?:\.env(?:[.\\/]|$)|\.ssh[\\/]|\.aws[\\/]|\.git[\\/]|impex\.mcp\.json$)|(?:secret|credential|password|token|private[-_]?key)/i.test(resolved)) {
-        throw new Error("IMPEX cannot attach a credential file.");
-      }
-      const stat = await fs.stat(resolved);
-      if (!stat.isFile() || stat.size > MAX_FILE) throw new Error("The file is too large for iMessage.");
-      const ext = path.extname(resolved).toLowerCase();
-      await upload(chat, await fs.readFile(resolved), path.basename(resolved), mediaTypes[ext] ?? "application/octet-stream");
-    },
+    sendFile: (chat, file) => sendOwnerFile(chat, file),
     async sendArtifact(chat, artifactId) {
       const artifact = readArtifact(app.config.dataDir, artifactId);
       if (!artifact) throw new Error("The requested owner artifact is unavailable.");
@@ -177,8 +191,20 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
   });
   let leave: (() => void) | undefined;
   let activeChat: string | undefined;
+  const welcomeFile = path.join(app.config.dataDir, "photon-welcomed.json");
+  // Only a pairing that just happened: a phone paired long ago is never welcomed again after an update or a restart.
+  function welcomeOnce(chat: string) {
+    const paired = connector.pairedAt();
+    if (!options.welcome || !paired || Date.now() - paired > 15 * 60_000) return;
+    try {
+      if ((JSON.parse(fsSync.readFileSync(welcomeFile, "utf8")) as { chat?: string }).chat === chat) return;
+    } catch { /* none yet */ }
+    try { fsSync.writeFileSync(welcomeFile, JSON.stringify({ chat, at: new Date().toISOString() })); } catch { return; }
+    void delivery.sendText(chat, WELCOME_TEXT).catch(() => app.logger.warn("photon_welcome_failed"));
+  }
   const refreshNotifier = () => {
     const current = connector.currentChat();
+    if (current) welcomeOnce(current);
     if (activeChat && activeChat !== current) hub.onMessage(activeChat, "/stop");
     activeChat = current;
     if (!current) {
@@ -188,10 +214,15 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
     }
     leave ??= app.notifier.addChannel({
       name: "photon", kind: "push", priority: 5,
-      async send(text, { title }) {
+      async send(text, { title, files }) {
         const chat = connector.currentChat();
         if (!chat) throw new Error("No paired Photon owner.");
         await delivery.sendText(chat, title ? title + "\n\n" + text : text);
+        // A finished goal or scheduled job hands over the files it made (ADR-0222); one that cannot go is said, not lost.
+        for (const file of (files ?? []).slice(0, 5)) {
+          try { await sendOwnerFile(chat, file); }
+          catch { await delivery.sendText(chat, "I made " + path.basename(file) + " but could not attach it. It is on the computer where I work."); }
+        }
       },
       async ask(req) {
         const chat = connector.currentChat();
@@ -279,6 +310,12 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
           // The owner read one of IMPEX's messages (read receipts on): recorded, nothing to answer.
           if (work.parentMessageId) outbox.markRead(work.parentMessageId);
           ackPhotonWork(receiptFile, [rowId]);
+          continue;
+        }
+        if (work.content.type === "unsupported") {
+          // A kind of message this line cannot read (E-625); the webhook already left signals (typing, reactions) out.
+          ackPhotonWork(receiptFile, [rowId]);
+          await hub.send(chat, "I got something I cannot read here (" + work.content.kind.replace(/[._-]+/g, " ") + "). On this line I can read text, voice notes, photos and files. Send what you need as one of those.").catch(() => {});
           continue;
         }
         // "/background silver": the owner's own exact command, handled here without a model call (ADR-0145 addendum).

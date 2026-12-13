@@ -207,3 +207,39 @@ test("review P1: a damaged switch file is rewritten as ON, so a backup that says
   b.resume("cli");
   assert.equal(createHalt(file).get().halted, false);
 });
+
+test("ADR-0224: the plain words 'emergency stop', 'what's running' and 'all clear' mean /halt, /ops and /unhalt; a sentence containing them does not", async (t) => {
+  const { createChatHub } = await import("../../src/chat/hub.ts");
+  const { plainOpsCommand } = await import("../../src/chat/plain-ops.ts");
+  assert.equal(plainOpsCommand("Emergency stop!"), "/halt");
+  assert.equal(plainOpsCommand("what's running?"), "/ops");
+  assert.equal(plainOpsCommand("all clear"), "/unhalt");
+  assert.equal(plainOpsCommand("please add a freeze warning to the report"), undefined);
+  assert.equal(plainOpsCommand("what is running on port 3000 in my server"), undefined);
+  const { app, dataDir } = testApp({ groq: [{ reply: "Hello." }] }, { IMPEX_MODEL_ORDER: "groq" });
+  t.after(() => app.close());
+  const sent: string[] = [];
+  const hub = createChatHub<number>(app, { name: "test", signal: new AbortController().signal, mapFile: path.join(dataDir, "chat.json"), sendOne: async (_chat, text) => void sent.push(text) });
+  const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  hub.onMessage(1, "emergency stop");
+  await pause(30);
+  assert.equal(app.halt.get().halted, true);
+  hub.onMessage(1, "what's running?");
+  await pause(30);
+  assert.match(sent.at(-1)!, /EMERGENCY STOP IS ON/);
+  hub.onMessage(1, "all clear");
+  await pause(30);
+  assert.equal(app.halt.get().halted, false);
+});
+
+test("E-470: the ops view shows the iMessage line's reply states, replies that never arrived, and what quiet hours hold", async (t) => {
+  const { app } = testApp({ groq: [{ reply: "x" }] }, { IMPEX_MODEL_ORDER: "groq" });
+  t.after(() => app.close());
+  const { describeOps, opsSnapshot } = await import("../../src/ops/snapshot.ts");
+  assert.equal(opsSnapshot(app).imessage, undefined); // the line is not running in this app
+  app.imessage = { describe: () => "x", summary: () => ({ state: "connected and paired with your phone", replies: { delivered: 12, accepted: 1, unknown: 2 }, neverDelivered: 2 }) };
+  app.quiet.set({ start: 1320, end: 420 });
+  const text = describeOps(opsSnapshot(app));
+  assert.match(text, /iMessage line: connected and paired with your phone; replies by state: delivered 12, accepted 1, unknown 2; 2 never arrived\./);
+  assert.match(text, /Quiet hours: 22:00 to 07:00\./);
+});

@@ -41,6 +41,9 @@ export function createPhotonConnector(vault: Pick<SecretVault, "state" | "get" |
   return {
     currentChat() { const record = read(); return record ? chatId(record) : undefined; },
 
+    /** When the owner's phone was paired (ms), for the one welcome text. */
+    pairedAt() { return read()?.pairedAt; },
+
     destination(chat: string) {
       const record = read();
       if (!record?.destination || chatId(record) !== chat) return;
