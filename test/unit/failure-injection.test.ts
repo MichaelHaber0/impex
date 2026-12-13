@@ -18,6 +18,16 @@ import { testApp } from "./helpers.ts";
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "impex-inject-"));
 const CHILD = path.resolve("test/fixtures/inject-child.ts");
 
+/** The child killed itself with SIGKILL at a chosen point. POSIX reports signal SIGKILL; Windows reports exit code 1 with no
+ *  signal for a self-kill (measured, E-560), so there the proof is the marker the child writes just before it dies, plus
+ *  the exit code, plus never reaching its "survived" line. */
+function assertKilledItself(exit: { code?: number | null; signal: string | null; out: string }, dir: string, what: string): void {
+  assert.ok(fs.existsSync(path.join(dir, "killed-here")), `${what}: the child never reached the point where it kills itself: ${JSON.stringify(exit)}`);
+  assert.ok(!exit.out.includes("survived"), `${what}: the child went on after its own kill`);
+  if (process.platform === "win32") assert.equal(exit.code, 1, `${what}: ${JSON.stringify(exit)}`);
+  else assert.equal(exit.signal, "SIGKILL", `${what}: ${JSON.stringify(exit)}`);
+}
+
 /** Starts the child, waits until it has acknowledged `after` units, kills it with SIGKILL and returns the last unit seen. */
 function killAfter(mode: string, dir: string, after: number): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -97,8 +107,7 @@ test("E-462: a one-off reminder whose delivery was cut off by a kill is delivere
     child.on("exit", (code, signal) => resolve({ code, signal, out }));
     child.on("error", reject);
   });
-  assert.equal(exit.signal, "SIGKILL", `the child must have been killed during delivery: ${JSON.stringify(exit)}`);
-  assert.ok(!exit.out.includes("survived"));
+  assertKilledItself(exit, dir, "the child must have been killed during delivery");
   // IMPEX starts again some minutes later: the reminder was never confirmed as delivered, so it is still on the schedule.
   const later = Date.now() + 10 * 60_000;
   const schedule = createSchedule(path.join(dir, "schedule.json"), () => later);
@@ -127,14 +136,14 @@ test("E-463: many passes over the same schedule at once deliver each due reminde
 
 test("E-467: IMPEX killed (SIGKILL) right after a goal's payment went out does not pay again when it restarts", async () => {
   const dir = tmp();
-  const exit = await new Promise<{ signal: string | null; out: string }>((resolve, reject) => {
+  const exit = await new Promise<{ code: number | null; signal: string | null; out: string }>((resolve, reject) => {
     const child = spawn(process.execPath, [CHILD, "payment", dir], { stdio: ["ignore", "pipe", "inherit"] });
     let out = "";
     child.stdout.on("data", (d: Buffer) => { out += d.toString(); });
-    child.on("exit", (_code, signal) => resolve({ signal, out }));
+    child.on("exit", (code, signal) => resolve({ code, signal, out }));
     child.on("error", reject);
   });
-  assert.equal(exit.signal, "SIGKILL", "the child died in the middle of the payment");
+  assertKilledItself(exit, dir, "the child died in the middle of the payment");
   assert.equal(fs.readFileSync(path.join(dir, "paid.log"), "utf8"), "Acme 250\n", "the payment went out once before the kill");
 
   // A new process on the same data folder: the goal was marked running, so it is carried on, and its model asks for the

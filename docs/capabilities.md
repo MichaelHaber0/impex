@@ -54,6 +54,13 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   once, fitted smaller; a failure names the model that refused it as too long and the way out: a free Groq or
   Cerebras key on the Models page (E-109). Measured 2026-12-06: no free private-safe model could take a mail step on
   either machine (ADR-0109), so mail tasks fail closed with the reason until a provider or Michael's setting changes. Mocked only.
+- Which private route exists (ADR-0221, E-610, `src/models/private-routes.ts`): `app.privateRoutes()`, the status page's "Business
+  data" item and a doctor line say, per route (Ollama on this computer, Groq, Cerebras, Cloudflare, OVH keyless), whether it is
+  usable, tight (free allowance below one business step: Groq's 8,000 tokens a minute), scarce (OVH: one request a year),
+  resting, off or not set up, and the free ways to add one (Ollama + a small model, a Groq key, Cloudflare Workers AI; never
+  Cerebras, which needs a card for new accounts). While strict routing is on and no route is usable or tight, a call to a mail,
+  contact or customer-record tool is held before it reads anything, with the plain reason; nothing falls back to a provider that
+  may train. Mocked only; no Ollama or keyed route was reachable to check live.
 
 ## Agent loop, planning and evidence
 - Agent loop with planner (`update_plan`) and deterministic verifier (ADR-0008); compaction of long sessions, the `delegate`
@@ -130,6 +137,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 ## Safety, autonomy and owner rules
 - Governor (`src/governor.ts`): allow/ask, taint tracking, configurable grants (ADR-0011); autonomy `ask` (default) | `auto` |
   `full` (ADR-0014); approvals (REPL y/N, Telegram and email yes/no); the approval desk (ADR-0020 to 0026).
+- Egress and secret reads (ADR-0195): model-chosen URLs go through `fetchPublicFollowing` (per-hop address check) and `mayCarryOut`; free text for a third party through `textMayCarryOut`; sensitive files by `isSensitivePath` incl. symlink targets; `qr_code` is local; public `email_send` only from the draft just shown. Mocked tests only (`security-*`).
 - Restraint for work IMPEX would give itself (`src/brain/initiative.ts`, `IMPEX_INITIATIVE`, governor `mustAsk`, ADR-0086).
 - Local commands and Michael's own files are not third-party text (`src/tools/builtin/trust.ts`) and an answer that hands him a
   runnable step is sent back once (`handsBack`, ADR-0086).
@@ -156,8 +164,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 - Credentials never enter memory and a restated fact retires the old note (`supersededBy`, ADR-0094).
 
 ## Memory and learning
-- Memory lifecycle (ADR-0212, mocked): notes can expire (`remember` `expires_in_days`), export through `memory_export` and `GET /v1/memory/export`. Skills are refused with a credential or a claimed permission, carry a version and origin (ADR-0213).
 - Long-term memory, saved sessions and deterministic lessons; skills (`save_skill`/`use_skill`, ADR-0017); 31 seed skills and 8 business playbooks, seeded only when `IMPEX_SELF_IMPROVE=on` (default off, E-413).
+- Memory lifecycle (ADR-0212, mocked): notes can expire (`remember` `expires_in_days`), export through `memory_export` and `GET /v1/memory/export`. Skills are refused with a credential or a claimed permission, carry a version and origin (ADR-0213).
 - Lessons learned and post-mortems (`src/memory/insights.ts`, `src/brain/postmortem.ts`, ADR-0020 to 0026).
 - State files (S-09, `src/shared/json-store.ts`): notes, contacts, lessons, lists, skills, proposals, conversation names, the
   schedule, the inbox, mutes, standing rules and go-aheads are written whole and flushed, keep the replaced file as `.bak`, and

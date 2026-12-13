@@ -4,7 +4,8 @@
 import { z } from "zod";
 import { htmlToText } from "../../shared/html.ts";
 import type { Tool, ToolContext, ToolOutput } from "../registry.ts";
-import { isBlockedHost } from "./fetch-url.ts";
+import { mayCarryOut } from "./exfil.ts";
+import { fetchPublicFollowing, isBlockedHost } from "./fetch-url.ts";
 
 export const WORLD_GROUP = "world";
 export const WORLD_DESCRIPTION = "wikipedia, news headlines, RSS feeds, currency exchange rates, image generation";
@@ -106,20 +107,16 @@ export function worldTools(): Tool<any>[] { // eslint-disable-line @typescript-e
     risk: "read_only",
     untrustedOutput: true,
     // Like fetch_url: once untrusted text was read, an address with a query string could carry data out.
-    askWhenTainted: ({ url }, { knownUrls }) => {
-      if (knownUrls.has(url)) return false;
-      try {
-        return new URL(url).search.length > 1;
-      } catch {
-        return true;
-      }
-    },
+    askWhenTainted: ({ url }, { knownUrls }) => mayCarryOut(url, knownUrls),
     input: feedInput,
     async run({ url, max_items = 10 }, ctx): Promise<ToolOutput> {
       const target = new URL(url);
       if (target.protocol !== "http:" && target.protocol !== "https:") throw new Error("Only http and https addresses are supported.");
       if (isBlockedHost(target.hostname)) throw new Error(`Fetching ${target.hostname} is not allowed (local or private address).`);
-      const xml = (await (await get(ctx, url, "application/rss+xml, application/atom+xml, application/xml, text/xml")).text()).slice(0, 2_000_000);
+      // The address is the model's to choose: every hop and every connection is checked (E-430), not only the first name.
+      const { res: feed } = await fetchPublicFollowing(target, { fetch: ctx.fetch, signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(TIMEOUT_MS)]), headers: { ...UA, accept: "application/rss+xml, application/atom+xml, application/xml, text/xml" } });
+      if (!feed.ok) throw new Error(`HTTP ${feed.status} from ${target.hostname}`);
+      const xml = (await feed.text()).slice(0, 2_000_000);
       const items = parseFeed(xml, max_items);
       if (items.length === 0) return { text: "That address did not return a feed with entries (it may be an ordinary web page: use fetch_url)." };
       return { text: renderItems(items).text }; // links inside a feed are page content, not vouched for

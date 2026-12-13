@@ -17,6 +17,26 @@ export interface EgressPolicy {
   ports?: number[];
 }
 
+/** The eight 16-bit groups of an IPv6 address (with "::" and a trailing dotted IPv4 expanded), or undefined if malformed. */
+function ipv6Groups(s: string): number[] | undefined {
+  let text = s.replace(/%.*$/, "");
+  const dotted = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(text);
+  if (dotted) {
+    const [a, b, c, d] = dotted.slice(1).map(Number) as [number, number, number, number];
+    if ([a, b, c, d].some((n) => n > 255)) return undefined;
+    text = `${text.slice(0, dotted.index)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const halves = text.split("::");
+  if (halves.length > 2) return undefined;
+  const side = (x: string) => (x === "" ? [] : x.split(":"));
+  const head = side(halves[0]!);
+  const tail = halves.length === 2 ? side(halves[1]!) : [];
+  const fill = halves.length === 2 ? 8 - head.length - tail.length : 0;
+  const all = [...head, ...Array<string>(Math.max(fill, 0)).fill("0"), ...tail];
+  if (all.length !== 8 || all.some((g) => !/^[0-9a-f]{1,4}$/.test(g))) return undefined;
+  return all.map((g) => parseInt(g, 16));
+}
+
 const v4 = (ip: string) => ip.split(".").map(Number);
 /** Addresses a page must never reach: loopback, private, carrier NAT, link-local (cloud metadata), multicast, reserved. */
 export function isPrivateAddress(ip: string): boolean {
@@ -27,8 +47,14 @@ export function isPrivateAddress(ip: string): boolean {
   }
   if (net.isIPv6(ip)) {
     const s = ip.toLowerCase();
-    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(s);
-    if (mapped) return isPrivateAddress(mapped[1]!);
+    // An IPv4 address inside IPv6 is judged as that IPv4 address, in every spelling (E-400): "::ffff:127.0.0.1" and the
+    // hex form Node and DNS return, "::ffff:7f00:1", and the older "::7f00:1" and "::ffff:0:7f00:1" forms.
+    const groups = ipv6Groups(s);
+    if (groups) {
+      const zeros = (from: number, to: number) => groups.slice(from, to).every((g) => g === 0);
+      const embedded = zeros(0, 5) && groups[5] === 0xffff ? 6 : zeros(0, 4) && groups[4] === 0xffff && groups[5] === 0 ? 6 : zeros(0, 6) && (groups[6]! !== 0 || groups[7]! > 1) ? 6 : -1;
+      if (embedded > 0) return isPrivateAddress(`${groups[6]! >> 8}.${groups[6]! & 255}.${groups[7]! >> 8}.${groups[7]! & 255}`);
+    }
     return s === "::" || s === "::1" || /^f[cd]/.test(s) || /^fe[89ab]/.test(s) || /^ff/.test(s) || s.startsWith("64:ff9b:") || s.startsWith("2001:db8");
   }
   return true;

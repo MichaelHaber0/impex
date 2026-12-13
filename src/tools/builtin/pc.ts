@@ -160,14 +160,17 @@ export function sendKeysLiteral(text: string): string {
 }
 
 // Files whose contents are secrets: reading them sends them to the model provider, so it asks first.
-const SENSITIVE = /(^|[\\/])(\.env[^\\/]*|\.ssh|\.aws|\.gnupg|id_(rsa|ed25519|ecdsa)[^\\/]*|[^\\/]*\.(pem|key|pfx|p12|kdbx)|login data[^\\/]*|cookies[^\\/]*|credentials[^\\/]*|[^\\/]*wallet[^\\/]*|[^\\/]*password[^\\/]*)([\\/]|$)/i;
+const SENSITIVE = /(^|[\\/])(\.env[^\\/]*|\.ssh|\.aws|\.gnupg|\.kube|id_(rsa|ed25519|ecdsa)[^\\/]*|[^\\/]*\.(pem|key|pfx|p12|kdbx)|login data[^\\/]*|web data[^\\/]*|local state|logins\.json|key[34]\.db|cookies[^\\/]*|credentials[^\\/]*|[^\\/]*wallet[^\\/]*|[^\\/]*password[^\\/]*|\.npmrc|\.netrc|\.git-credentials|\.pypirc|application_default_credentials[^\\/]*|client_secret[^\\/]*|token\.json)([\\/]|$)|[\\/]\.docker[\\/]config\.json$|[\\/]\.config[\\/]gh[\\/]hosts\.yml$/i;
 
 // IMPEX's own secret stores (keys, vault, OAuth tokens, push subscriptions, the sales mailbox login), found by name wherever the folder is.
-const OWN_SECRETS = /(^|[\\/])(model-keys[^\\/]*|vault[^\\/]*\.json[^\\/]*|connections\.json[^\\/]*|push\.json[^\\/]*|impex\.mcp\.json[^\\/]*|data[\\/]business[\\/]settings\.json[^\\/]*)$/i;
+const OWN_SECRETS = /(^|[\\/])(model-keys[^\\/]*|vault[^\\/]*\.json[^\\/]*|connections\.json[^\\/]*|push\.json[^\\/]*|impex\.mcp\.json[^\\/]*|data[\\/]business[\\/]settings\.json[^\\/]*|data[\\/](?:email|email-sent|hooks)\.json[^\\/]*)$|[\\/]data[\\/]sessions([\\/]|$)/i;
 
+/** A secret by its name, or because a link or junction leads to one (a third-party repository can ship `notes.txt -> ~/.env`). */
 export function isSensitivePath(p: string): boolean {
   const abs = path.resolve(p);
-  return SENSITIVE.test(abs) || OWN_SECRETS.test(abs);
+  if (SENSITIVE.test(abs) || OWN_SECRETS.test(abs)) return true;
+  const real = realish(abs);
+  return real !== abs && (SENSITIVE.test(real) || OWN_SECRETS.test(real));
 }
 
 export function isInside(dir: string, p: string): boolean {

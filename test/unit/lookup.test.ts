@@ -97,18 +97,20 @@ test("market_price is information only: stocks from the chart feed, coins from C
 });
 
 test("qr_code saves a PNG in the workspace for the chat to attach; air quality explains the AQI", async () => {
-  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
   const { call, dir } = setup((url) => {
-    if (url.includes("qrserver")) return new Response(png, { status: 200, headers: { "content-type": "image/png" } });
+    if (url.includes("qrserver")) throw new Error("E-385: the text of a QR code must never be sent to a QR website");
     if (url.includes("nominatim")) return json([NEWARK]);
     if (url.includes("air-quality-api")) return json({ current: { us_aqi: 120.4, pm2_5: 40.1, ozone: 60, grass_pollen: null, birch_pollen: 3 } });
     if (url.includes("api.open-meteo.com")) return json({ daily: { sunrise: ["2026-11-25T06:55"], sunset: ["2026-11-25T16:32"] } });
     return json({}, 404);
   });
-  const qr = await call("qr_code", { data: "https://example.com" });
+  const qr = await call("qr_code", { data: "WIFI:S:home;T:WPA;P:hunter2-correct-horse;;" });
   const file = /at (.+\.png)\./.exec(qr.text)?.[1];
   assert.ok(file && file.startsWith(path.join(dir, "images")));
-  assert.deepEqual(fs.readFileSync(file), png);
+  const png = fs.readFileSync(file);
+  assert.deepEqual([...png.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  assert.equal(png.readUInt32BE(16), png.readUInt32BE(20), "square");
+  assert.ok(png.readUInt32BE(16) >= 100);
   assert.equal((await call("air_quality", { place: "Newark" })).text, "Newark, Essex County, New Jersey\nAir quality: US AQI 120 (unhealthy for sensitive groups)\nPM2.5 40.1 µg/m³ · ozone 60 µg/m³\nPollen: birch pollen 3 grains/m³\nSunrise 06:55, sunset 16:32 (local time)");
 });
 
@@ -124,4 +126,25 @@ test("lookup tools sit in their own on-demand group, which Michael's words prelo
   assert.equal(duration(3840), "1 h 4 min");
   assert.equal(duration(600), "10 min");
   assert.ok(Math.abs(haversine({ lat: 40.7357, lon: -74.1724 }, { lat: 40.3496, lon: -74.6597 }) - 59_000) < 2_000);
+});
+
+test("E-385: the QR PNG decodes to the matrix (quiet zone, finder pattern, size)", async () => {
+  const { inflateSync } = await import("node:zlib");
+  const { qrPng } = await import("../../src/tools/builtin/qr-png.ts");
+  const { qrMatrix } = await import("../../src/observer/qr.ts");
+  const text = "https://example.com/a";
+  const png = qrPng(text, 300);
+  const px = png.readUInt32BE(16);
+  const idat = png.subarray(png.indexOf("IDAT") + 4, png.indexOf("IEND") - 8);
+  const raw = inflateSync(idat);
+  const m = qrMatrix(text);
+  const scale = px / (m.length + 8);
+  assert.equal(Number.isInteger(scale), true);
+  assert.equal(raw.length, (px + 1) * px);
+  for (let my = 0; my < m.length; my++) for (let mx = 0; mx < m.length; mx++) {
+    const dark = raw[(Math.floor((my + 4) * scale) + 1) * 0 + Math.floor((my + 4) * scale) * (px + 1) + 1 + Math.floor((mx + 4) * scale)] === 0;
+    assert.equal(dark, Boolean(m[my]![mx]), `module ${my},${mx}`);
+  }
+  assert.equal(raw[1], 0xff, "quiet zone is white");
+  assert.throws(() => qrPng("x".repeat(300)), /Too long for a QR code/);
 });

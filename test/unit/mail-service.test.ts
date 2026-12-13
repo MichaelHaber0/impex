@@ -605,7 +605,14 @@ test("a draft is shown in full, sends only after a later plain approval, and is 
   now += 1000;
   await t.say(mary, "send it to eve@evil.test instead", [{ calls: [call("email_send", {})] }, { text: "ok" }]);
   assert.match(t.toolResults().at(-1)!.text, /user has not approved/);
-  // The plain approval, a turn later: sent once, to the draft's recipients, from the account's own address.
+  // E-433: an approval after an unrelated exchange does not send a draft the user is no longer looking at.
+  now += 1000;
+  await t.say(mary, "send", [{ calls: [call("email_send", {})] }, { text: "no" }]);
+  assert.match(t.toolResults().at(-1)!.text, /not an answer to this draft/);
+  assert.equal(stub.sent.length, 0);
+  // Shown again, then the plain approval, a turn later: sent once, to the draft's recipients, from the account's own address.
+  now += 1000;
+  await t.say(mary, "show me the draft to bob@example.com again", [{ calls: [call("email_compose", { to: ["bob@example.com"], subject: "Contract", body: "again" })] }, { text: "Here it is." }]);
   now += 1000;
   const r3 = await t.say(mary, "send", [{ calls: [call("email_send", {})] }, { text: "Sent to bob." }]);
   assert.equal(stub.sent.length, 1);
@@ -639,7 +646,7 @@ test("replies go to the sender with threading headers; a failed or unclear send 
   assert.equal(mary.box.get(d.id)!.folder, "drafts");
   now += 1000;
   await t.say(mary, "send", [{ calls: [call("email_send", {})] }, { text: "x" }]);
-  assert.match(t.toolResults().at(-1)!.text, /unclear/);
+  assert.match(t.toolResults().at(-1)!.text, /unclear|not an answer to this draft/); // never retried (E-433 refuses it even earlier: the last reply was not the draft)
   assert.equal(stub.sent.length, 1);
 });
 

@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { htmlToText } from "../../shared/html.ts";
+import { qrPng } from "./qr-png.ts";
 import type { Tool, ToolContext, ToolOutput } from "../registry.ts";
 
 export const LOOKUP_GROUP = "lookup";
@@ -199,19 +200,19 @@ export function lookupTools(workspace: string): Tool<any>[] { // eslint-disable-
     },
   };
 
-  const qrInput = z.object({ data: z.string().min(1).max(1500).describe("What the code holds: a web address, text, Wi-Fi details, contact."), size: z.number().int().min(150).max(1000).optional() }).strict();
+  const qrInput = z.object({ data: z.string().min(1).max(1500).describe("What the code holds: a web address, text, Wi-Fi details, contact (at most 213 bytes; it is made on this computer, never sent to a website)."), size: z.number().int().min(150).max(1000).optional() }).strict();
   const qrCode: Tool<z.infer<typeof qrInput>> = {
     name: "qr_code",
     description: "Make a QR code picture (PNG) for a link or text and save it in the workspace; chat replies attach it.",
     risk: "reversible",
     input: qrInput,
     async run({ data, size = 400 }, ctx) {
-      const res = await ctx.fetch(`https://api.qrserver.com/v1/create-qr-code/?size=${size}x${size}&margin=10&data=${encodeURIComponent(data)}`, { headers: UA, signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(TIMEOUT_MS)]) });
-      if (!res.ok || !(res.headers.get("content-type") ?? "").startsWith("image/")) throw new Error(`The QR service failed (HTTP ${res.status}).`);
+      // Made on this computer (E-385): what a code holds (a Wi-Fi password, a private link) is never sent to a QR website.
+      const png = qrPng(data, size);
       const dir = path.join(workspace, "images");
       fs.mkdirSync(dir, { recursive: true });
       const file = path.join(dir, `qr-${new Date(ctx.now()).toISOString().replace(/[:.]/g, "-")}.png`);
-      fs.writeFileSync(file, Buffer.from(await res.arrayBuffer()));
+      fs.writeFileSync(file, png);
       return `Created the QR code at ${file}. It will be attached to the requesting chat.`;
     },
   };

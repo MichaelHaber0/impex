@@ -68,7 +68,11 @@ export function isOwnState(selfRoot: string | undefined, p: string): boolean {
   if (!selfRoot) return false;
   const first = top(selfRoot, p);
   if (first === undefined) return false;
-  return STATE_DIRS.has(first) || /^\.env(\.|$)/.test(path.basename(p).toLowerCase()) && path.basename(p).toLowerCase() !== ".env.example" || first === "package-lock.json";
+  // A file is judged by its own name and by the name of what it really is (E-403): a link called notes.txt that points
+  // at .env is .env. The link is followed here, so the write that follows lands where this check looked.
+  const named = (n: string) => /^\.env(\.|$)/.test(n) && n !== ".env.example";
+  const real = path.basename(realish(p)).toLowerCase();
+  return STATE_DIRS.has(first) || named(path.basename(p).toLowerCase()) || named(real) || first === "package-lock.json";
 }
 
 /**
@@ -78,7 +82,15 @@ export function isOwnState(selfRoot: string | undefined, p: string): boolean {
  */
 export function isProtectedControl(selfRoot: string | undefined, p: string): boolean {
   if (!selfRoot) return false;
-  const rel = path.relative(path.resolve(selfRoot), path.resolve(p)).split(/[\\/]/).join("/").toLowerCase();
+  // Both the path as given and where it really leads (E-403): a link to src/governor.ts is src/governor.ts.
+  return [path.resolve(p), realish(p)].some((candidate) => {
+    const rel = path.relative(realish(selfRoot), candidate).split(/[\\/]/).join("/").toLowerCase();
+    const own = path.relative(path.resolve(selfRoot), candidate).split(/[\\/]/).join("/").toLowerCase();
+    return [rel, own].some(isControlPath);
+  });
+}
+
+function isControlPath(rel: string): boolean {
   if (!rel || rel.startsWith("..")) return false;
   return rel === "src/governor.ts" || rel.startsWith("src/directives/") || /^src\/business-os\/(?:policy|constitution|budget|stop|registry)\.ts$/.test(rel);
 }
@@ -384,6 +396,8 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     group: CODE_GROUP,
     untrustedOutput: true,
     untrustedFor: (i) => !own(path.resolve(i.path ?? ".", "x")) && !own(path.resolve(i.path ?? ".")) && thirdPartyPlace(path.resolve(i.path ?? ".")),
+    // A folder walk skips secret files; naming one file bypassed that (E-432), so it asks like read_code.
+    riskFor: (i): Risk => (i.path !== undefined && isSensitivePath(i.path) ? "consequential" : "read_only"),
     input: searchInput,
     async run(i) {
       const root = path.resolve(i.path ?? ".");
@@ -439,6 +453,7 @@ export function codeTools(opts: CodeOptions): Tool<any>[] {
     group: CODE_GROUP,
     untrustedOutput: true,
     untrustedFor: (i) => !own(path.resolve(i.path, "x")) && !own(path.resolve(i.path)) && thirdPartyPlace(path.resolve(i.path)),
+    riskFor: (i): Risk => (isSensitivePath(i.path) ? "consequential" : "read_only"),
     input: outlineInput,
     async run(i) {
       const target = path.resolve(i.path);
