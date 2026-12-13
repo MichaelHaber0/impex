@@ -14,6 +14,7 @@ import type { ApprovalRequest } from "./brain/agent.ts";
 import { NotAttempted } from "./tools/outcome.ts";
 import { fingerprint, type PcControl } from "./pc-control.ts";
 import { pcFilesIn, savedName } from "./pc-files.ts";
+import { allScopes } from "./pc-scopes.ts";
 
 export const BRIDGE_PORT = 17700;
 
@@ -87,6 +88,10 @@ export function pcBridgeTool(o: PcBridgeOptions): Tool<any> {
         throw new NotAttempted(refusal);
       }
       const started = Date.now();
+      // What Michael allows a job to touch right now (ADR-0254). Sent only when it is less than everything: a PC that has
+      // not been updated cannot enforce it, and then the job is not sent at all rather than sent without the limit.
+      const allowed = o.control?.activeScopes();
+      const narrowed = allowed && !allScopes(allowed) ? allowed : undefined;
       const ac = new AbortController();
       let switchedOff = false;
       const unregister = o.control?.register(() => { switchedOff = true; ac.abort(); });
@@ -131,10 +136,15 @@ export function pcBridgeTool(o: PcBridgeOptions): Tool<any> {
         const send = (body: object) => f(`${base}/v1/messages`, { method: "POST", headers, body: JSON.stringify(body), signal });
         let res: Response;
         try {
-          res = await send({ text, stream: true, interactive: true, via: "phone" });
-          // A PC that has not been updated yet does not know the new fields: it gets the plain request it always did.
-          if (res.status === 400 && /unrecognized key/i.test(await res.clone().text().catch(() => ""))) res = await send({ text });
+          res = await send({ text, stream: true, interactive: true, via: "phone", ...(narrowed ? { scopes: narrowed } : {}) });
+          // A PC that has not been updated yet does not know the new fields: it gets the plain request it always did,
+          // unless Michael limited what a job may touch: that limit is never dropped.
+          if (res.status === 400 && /unrecognized key/i.test(await res.clone().text().catch(() => ""))) {
+            if (narrowed) { outcome = "refused: PC cannot enforce scopes"; throw new NotAttempted("Michael limited what a job on his PC may touch, and the PC has not been updated to enforce that, so nothing was sent to it. Tell him the PC needs updating, or that he can say \"turn on computer control\" to allow everything."); }
+            res = await send({ text });
+          }
         } catch (e) {
+          if (e instanceof NotAttempted) throw e;
           if (ctx.signal.aborted) { outcome = "stopped by Michael"; await stopPc(); throw e; }
           if (switchedOff) { outcome = "stopped: switched off"; await stopPc(); throw new Error("Computer control was switched off while the PC was working. I told the PC to stop; what it had already done stays done. The outcome is UNKNOWN: ask the PC what it did before doing anything again."); }
           // A time-out is not "the PC is off": the PC may have done some or all of it (audit P18).
@@ -210,7 +220,7 @@ export function pcBridgeTool(o: PcBridgeOptions): Tool<any> {
         o.control?.audit({
           event: "job", outcome, steps: steps.length, failed: steps.filter((st) => !st.ok).length,
           tools: [...new Set(steps.map((st) => st.tool))].slice(0, 20), ms: Date.now() - started,
-          taskChars: i.task.length, taskHash: fingerprint(i.task), approvals, files: saved.length,
+          taskChars: i.task.length, taskHash: fingerprint(i.task), approvals, files: saved.length, ...(narrowed ? { scopes: [...narrowed] } : {}),
         });
       }
     },

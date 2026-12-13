@@ -111,6 +111,8 @@ export interface ModelRequest {
   /** What the call is for. "code": the free models known to be strong at software work are tried first (ADR-0033).
    * "deepcode" (Deep code, 2026-11-26): the strongest coding models first, strength before speed. */
   task?: "code" | "deepcode";
+  /** The kind of task this call belongs to (ADR-0252): lets the router prefer the free models that finished such tasks before. */
+  category?: string;
   /** For "code": how well each model did on past coding tasks (provider/model -> score), higher first. */
   codeScore?: (key: string) => number;
   tools?: ToolSpec[];

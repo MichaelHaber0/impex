@@ -62,6 +62,7 @@ import { createRemindersWidget } from "./reminders-widget.ts";
 import { ARTIFACT_PATH, readArtifact } from "../tools/builtin/artifacts.ts";
 import { executionReport } from "../execution/tools.ts";
 import { manage, manageAction, nextAt } from "../manage.ts";
+import { SCOPES } from "../pc-scopes.ts";
 export { nextAt };
 
 export interface HttpServer {
@@ -87,6 +88,8 @@ const body = z
     relayed: z.literal("computer").optional(),
     /** A job from Michael's phone through the server's bridge (ADR-0181): its report may name files to send back. */
     via: z.literal("phone").optional(),
+    /** What the job may touch on this computer (ADR-0254): the scopes Michael left on. Only ever narrows; absent: as before. */
+    scopes: z.array(z.enum(SCOPES)).max(SCOPES.length).optional(),
   })
   .strict();
 // The Scheduled panel's forms: the schedule_task tool's own inputs (it checks them), without triggers.
@@ -972,6 +975,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         const seen = reactions.get(sessionId);
         reactions.delete(sessionId);
         steerable.add(sessionId);
+        app.pcScopes.set(sessionId, parsed.scopes);
         return app.orchestrator.handle(session, seen?.length ? `${seen.join("\n")}\n\n${parsed.text}` : parsed.text, {
           signal: ac.signal,
           ...(parsed.relayed ? { unattended: "a job handed over from Michael's computer", request: parsed.text } : {}),
@@ -1015,6 +1019,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       locks.set(sessionId, run);
       void run.catch(() => {}).finally(() => {
         if (running.get(sessionId) === ac) running.delete(sessionId);
+        app.pcScopes.set(sessionId, undefined);
       });
       try {
         const reply = await run;

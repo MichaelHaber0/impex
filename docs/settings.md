@@ -7,7 +7,7 @@ Generated from src/config/registry.ts by `npm run settings:docs`: change the tab
 Settings go in `.env` beside `package.json` on the PC or the server (a value already in the real environment wins); free
 provider keys can also be pasted on the Models page. Never commit a `.env`, and never paste a secret into a chat or a document.
 
-269 settings in use, 19 retired. 117 are read once at start by `src/config/` (Loader: yes):
+270 settings in use, 19 retired. 117 are read once at start by `src/config/` (Loader: yes):
 a wrong value there stops the start with a message that names the setting. The others are read where they are used, so a
 typo is not reported; new settings go through the loader (the test lets the others only shrink).
 
@@ -338,6 +338,7 @@ IMPEX never shows, logs or sends.
 | Setting | Default | Values | Where | Loader | What it does |
 |-|-|-|-|-|-|
 | `IMPEX_ARGS` |  | JSON | IMPEX | no | A self-written tool's arguments, given to its script. |
+| `IMPEX_ALLOWED_HOSTS` |  | comma list | IMPEX | no | The hosts an adapter declared, given to its sandbox so its fetch can reach only those. |
 | `IMPEX_HOOK_EVENT` |  | an event name | IMPEX | no | Given to a lifecycle hook: which event ran it (ADR-0095). |
 | `IMPEX_HOOK_INPUT` |  | JSON | IMPEX | no | Given to a lifecycle hook: its input, with secrets redacted. |
 | `IMPEX_PET_PARENT` |  | a process id | IMPEX | no | The desktop pet's parent process, so it closes with IMPEX. |
