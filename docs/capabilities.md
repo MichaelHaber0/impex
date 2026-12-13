@@ -345,6 +345,10 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   plus native cases and the live jobs; unmeasured cases score 0; hard gates print on every run. Baseline 2026-12-13 on a1ed6ad: 85.3/100
   with unmeasured as 0, 95.5 on what was measured; after the defect fixes merged (main 0cbd3cd) 89.1/100 and 100 on what was measured, no mocked case failing, the 33 live cases still
   unmeasured on this commit (`docs/benchmark/RESULTS.md`); the verdict per capability is `docs/benchmark/INVENTORY.md`.
+- Acceptance tests and capability inventory (ADR-0260..0262, `docs/acceptance/`, `npm run acceptance`): the owner's 15 end-to-end tests as a
+  checked view of the benchmark (4 passing mocked, 6 partial, 5 pending, none live-verified; cases in `evals/benchmark/cases/acceptance.ts`),
+  and `docs/capabilities.json`, the machine-readable state of 67 capabilities in five classes, checked by `test/unit/acceptance.test.ts`.
+  Cancelling a goal now ends its running work session (E-820, ADR-0262).
 - Executive controller (ADR-0106, `src/executive/`, `npm run executive`, `docs/exec/`): GPT through the Codex CLI's ChatGPT
   sign-in directs, Claude Code implements on `claude/exec-*` in its own checkout, the controller runs the checks itself and a
   fresh read-only Codex session audits; validated JSON messages, a durable queue, checkpoints,

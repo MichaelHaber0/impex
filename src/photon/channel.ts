@@ -154,7 +154,9 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
   // The one gate for any file IMPEX hands to the owner, whether it came with a reply or from a finished goal.
   async function sendOwnerFile(chat: string, file: string): Promise<void> {
     const resolved = await fs.realpath(file);
-    const relative = path.relative(app.config.dataDir, resolved);
+    // Both sides resolved the same way: a data folder reached through a link or a Windows short name (RUNNER~1) must still be private.
+    const dataRoot = await fs.realpath(app.config.dataDir).catch(() => app.config.dataDir);
+    const relative = path.relative(dataRoot, resolved);
     if (relative === "" || (!relative.startsWith(".." + path.sep) && relative !== ".." && !path.isAbsolute(relative) &&
         !relative.startsWith("screenshots" + path.sep) && !relative.startsWith("workspaces" + path.sep))) {
       throw new Error("IMPEX private state cannot be attached.");

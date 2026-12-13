@@ -30,6 +30,10 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
 - `npm run benchmark`: 368 cases, weighted 90.8 with the live record (92.5 over measured cases; mocked only 85.3 / 95.5). Target 95, each category 90: not met.
 - Live on free keyless models in a container: everyday jobs 15 of 20, playbooks 2 of 8 (E-420: no private-safe model left for business data). Gates met in suite: false completion, duplicates, unauthorised actions, cross-user, $0. Open P1: E-400, E-403.
 
+## Acceptance tests and capability inventory (2026-12-13, draft PR, mocked only)
+- `npm run acceptance`: the owner's 15 end-to-end tests: 4 passing mocked (8, 11, 13, 14), 6 partial (2, 3, 4, 7, 10, 12), 5 pending (1, 5, 6, 9, 15). None has a live run. `docs/acceptance/RESULTS.md`.
+- `docs/capabilities.json`: 67 capabilities in five classes, checked by `test/unit/acceptance.test.ts`. Defect found and fixed by test 14: cancelling a goal did not stop its running session (E-820).
+
 ## What runs where (per project notes of 2026-12-09; confirm before relying on it)
 Deployed 2026-12-13: `main` 0cbd3cd on the PC and both server lines (the pilot is that commit plus its off-git files); live-checked, details in `HANDOFF.md`. The notes below are older.
 - Not deployed, not merged (draft PR, 2026-12-13): private-safe route report and early stop for business data (ADR-0221, E-610..E-613); mocked tests only, no Ollama or private-provider key was reachable to check live.
