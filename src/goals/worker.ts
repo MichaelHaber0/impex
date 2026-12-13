@@ -21,6 +21,7 @@ import { withLogContext } from "../shared/logger.ts";
 import { filesIn } from "../shared/reply-files.ts";
 import { pause } from "../shared/sleep.ts";
 import { nextPhase, type Phase } from "../missions/state.ts";
+import { classifyFailure } from "../recovery/classify.ts";
 import { GOAL_RUN, MAX_INTERRUPTED, type CutReason, type Goal } from "./store.ts";
 
 export { GOAL_RUN };
@@ -281,7 +282,10 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
     app.logger.warn("goal_round_failed", { goal: goal.id, errors, detail });
     if (isPassing ? now() - Date.parse(faultSince!) >= PASSING_OUTAGE_MS : errors >= MAX_ERRORS) {
       // Queued on disk before the goal changes state: a crash between the two must not lose the message (ADR-0240).
-      const told = tell(`Goal stopped: ${goal.title}`, stoppedText(goal, detail), session.id, [], { category: "problem", priority: "high" });
+      // What kind of failure it was and what would change it, in plain words; kept as a lesson (ADR-0243).
+      const failure = classifyFailure(e);
+      try { app.recovery?.learn(`goal:${goal.id}`, goal.title, e, "gave_up", errors); } catch { /* a lesson never stops the goal's own handling */ }
+      const told = tell(`Goal stopped: ${goal.title}`, stoppedText(goal, `${detail}\nCause: ${failure.cause}. ${failure.change.charAt(0).toUpperCase()}${failure.change.slice(1)}.`), session.id, [], { category: "problem", priority: "high" });
       app.goals.update(goal.id, { running: undefined, status: "failed", errors, needs: detail });
       await told;
     } else {

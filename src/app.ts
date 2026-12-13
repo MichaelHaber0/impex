@@ -109,6 +109,7 @@ import { createDirectiveStore, type DirectiveStore } from "./directives/store.ts
 import { applyOwnerMessage, changeNote } from "./directives/owner.ts";
 import { applyMuteMessage, createMuteStore, muteNote, muteTools, termMatches, type MuteStore } from "./notify/mutes.ts";
 import { ruleTools, RULES_DESCRIPTION, RULES_GROUP } from "./directives/tools.ts";
+import { createRecovery, type Recovery } from "./recovery/store.ts";
 import { createStandingStore, type StandingStore } from "./authz/store.ts";
 import { standingGate } from "./authz/gate.ts";
 import { authzTools, applyAuthMessage, revokedNote } from "./authz/tools.ts";
@@ -235,6 +236,8 @@ export interface App {
   directives: DirectiveStore;
   /** What Michael allowed in advance, per mission (ADR-0244). */
   standing: StandingStore;
+  /** Failure streaks, bounded retries and what each failure taught (ADR-0243). */
+  recovery: Recovery;
   /** Subjects Michael does not want to be told about (ADR-0107, data/alert-mutes.json). */
   mutes: MuteStore;
   /** The businesses IMPEX operates: registry, constitution, emergency stop, policy engine (ADR-0091). */
@@ -996,6 +999,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   };
   // Michael's standing rules (ADR-0090): kept in data/, enforced in the agent loop and the Business OS.
   const directives = createDirectiveStore({ dataDir: config.dataDir, now });
+  const recovery = createRecovery({ dataDir: config.dataDir, now, warn: (d) => logger.warn("recovery_file", { detail: d }) });
   const standing = createStandingStore({ dataDir: config.dataDir, now, warn: (d) => logger.warn("authorizations_file", { detail: d }) });
   const mutes = createMuteStore({ dataDir: config.dataDir, now, env: process.env.IMPEX_ALERT_MUTE });
   // The Business OS (ADR-0091). Its policy engine is part of the check before every tool call; it does nothing by
@@ -1523,7 +1527,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
 
   const app: App = {
     config, machines, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, halt, workflows, vault, tools, modelPlan, grants,
-    get providers() { return registry.ids(); }, inbox, notifier, quiet, directives, standing, mutes, businessOs, businessProviders, gate, prompts, lists, webPush, approvals, askMichael, settings, autonomy, voice, browser, connections, connectionSetup, observer,
+    get providers() { return registry.ids(); }, inbox, notifier, quiet, directives, standing, recovery, mutes, businessOs, businessProviders, gate, prompts, lists, webPush, approvals, askMichael, settings, autonomy, voice, browser, connections, connectionSetup, observer,
     mailAccounts, processes,
     ...(pcControl ? { pcControl } : {}),
     get gmail() {
