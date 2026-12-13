@@ -17,6 +17,12 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-13: baseline inventory and benchmark (Claude Code, branch claude/project-thread-d0fdcm, ADR-0190, E-400..E-422)
+- Changed: `evals/benchmark/` (runner, 12 weighted categories, adapters for the 7 offline evals, 155 native cases, 33 live definitions), `npm run benchmark`, `docs/benchmark/` (README, RESULTS, GATES, INVENTORY, RESEARCH, CHECKPOINT, results/, live-results.json), `test/unit/benchmark-registry.test.ts`, CLAUDE.md status section, `docs/capabilities.md`. No `src/` change.
+- Verified: `npm run check` on main a1ed6ad (2,543 tests, 7 evals pass); benchmark baseline 85.3 mocked-only, 90.8 with the live record (5 unmeasured); coverage 95.0 % lines / 84.5 % branches; `npm audit --omit=dev` 0; booted `serve.ts` smoke. Live (Linux container, free keyless models, $0): everyday 15 of 20, playbooks 2 of 8, one run each.
+- Not verified: soak/load, Windows, coding tasks and `pdf-summary` live, any real send, Oracle server, repeat runs (pass^k).
+- Open: 13 failing native cases are product defects for other threads (E-400..E-412; E-400 and E-403 are P1); E-420 (no private-safe model for business data) needs an owner decision; E-421, E-422, E-417, E-419. After other threads merge: `npm run benchmark -- --label after-<topic> --write` and compare by case id.
+
 ## 2026-12-13: red Windows check on main, E-462/E-467 (Claude Code, branch claude/project-thread-hpsvng, E-560)
 - Changed: `test/unit/failure-injection.test.ts` (`assertKilledItself`), `test/fixtures/inject-child.ts` (`dieHere` writes a marker), `windows.yml` PR paths, ISSUES E-560.
 - Root cause (measured on a Windows runner): a child that kills itself is reported as `code=1 signal=null`; only a kill by the parent reports `SIGKILL`. The tests asserted the POSIX signal.
