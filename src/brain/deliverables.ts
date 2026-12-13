@@ -222,8 +222,11 @@ function siteBuilderStatus(d: Deliverable, steps: readonly StepRecord[], build: 
   const status: DeliverableStatus = { deliverable: d, made: true, checked: [], unchecked: [], problems: [], fixes: [] };
   const buildIn = inputOf(steps[build]!);
   const dirOf = (i: Record<string, unknown>) => (typeof i.dir === "string" && i.dir ? i.dir.replace(/^\/+|\/+$/g, "") : "site");
-  // A check counts only for the folder (and workspace) that was built.
-  const checks = steps.map((s, idx) => ({ s, idx })).filter((x) => x.idx > build && x.s.tool === "site_check" && dirOf(inputOf(x.s)) === dirOf(buildIn) && (typeof buildIn.workspace !== "string" || inputOf(x.s).workspace === buildIn.workspace));
+  // The workspace the build went into: the one it was given, else the one its own answer names (site_build creates one when none is given).
+  const wsOf = typeof buildIn.workspace === "string" ? buildIn.workspace : /workspace (w-[a-z0-9]{12})/.exec(steps[build]!.output)?.[1];
+  const dir = dirOf(buildIn);
+  // A check counts only for the folder and workspace that were built.
+  const checks = steps.map((s, idx) => ({ s, idx })).filter((x) => x.idx > build && x.s.tool === "site_check" && dirOf(inputOf(x.s)) === dir && inputOf(x.s).workspace === wsOf);
   const last = checks.at(-1);
   if (!last) {
     status.problems.push(`${d.label} was built but never tested (site_check opens it in a real browser at four widths and runs its behaviour)`);
@@ -236,13 +239,24 @@ function siteBuilderStatus(d: Deliverable, steps: readonly StepRecord[], build: 
   }
   const input = inputOf(last.s);
   const partial = (Array.isArray(input.pages) && input.pages.length > 0) || (Array.isArray(input.viewports) && input.viewports.length > 0 && input.viewports.length < 4) || /PARTIAL/.test(last.s.output);
-  const editedAfter = steps.slice(last.idx + 1).some((s) => s.ok && /^(?:workspace_write|workspace_edit|workspace_unzip|site_build)$/.test(s.tool));
+  // Later writes count only when they can touch the built folder (another workspace or another folder does not make this test stale).
+  const touchesSite = (s: StepRecord): boolean => {
+    const i = inputOf(s);
+    if (typeof i.workspace === "string" && wsOf && i.workspace !== wsOf) return false;
+    if (s.tool === "site_build") return dirOf(i) === dir;
+    const p = [i.path, i.dest, i.to].find((v): v is string => typeof v === "string");
+    if (p === undefined) return true;
+    const n = norm(p).replace(/^\.\//, "").replace(/^\/+/, "");
+    const d = norm(dir);
+    return n === d || n.startsWith(`${d}/`) || n === "" || n === ".";
+  };
+  const editedAfter = steps.slice(last.idx + 1).some((s) => s.ok && /^(?:workspace_write|workspace_edit|workspace_unzip|site_build)$/.test(s.tool) && touchesSite(s));
   if (input.staticOnly === true || /NOT tested in a browser/.test(last.s.output)) status.unchecked.push("only the site's files were read: no browser ran, so layout, contrast, keyboard use and behaviour are unverified");
   else if (partial) status.unchecked.push("the last site_check covered only some pages or widths, so the rest was not tested");
   else if (editedAfter) status.unchecked.push("files were changed after the last site_check, so what was tested is not what was made");
   else if (head === "PASS") status.checked.push(`${d.label} was opened in a real browser at four widths (dark mode and keyboard too) and the test passed`);
   if (d.kind === "app" && !(Array.isArray(input.flows) && (input.flows as unknown[]).length)) status.unchecked.push("its behaviour was not tested by clicking through it (no flows)");
-  if (steps.some((s) => s.ok && s.tool === "site_build" && /"sample"\s*:\s*true/.test(JSON.stringify(s.input ?? "")))) status.unchecked.push("sample content is still on it (it needs the real facts before it is published)");
+  if (/"sample"\s*:\s*true/.test(JSON.stringify(buildIn.spec ?? ""))) status.unchecked.push("sample content is still on it (it needs the real facts before it is published)");
   return status;
 }
 
