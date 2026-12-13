@@ -386,7 +386,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
       if (!given || !sameToken(given, opts.token)) {
         if (route === "/v1/ask") {
           // What was wrong, without the key: Michael's Shortcut can then be fixed from the log.
-          app.logger.warn("siri_unauthorized", { header: auth ? "authorization" : req.headers["x-impex-key"] ? "x-impex-key" : "none", length: given.length, want: opts.token.length, scheme: auth.split(/\s/)[0]?.slice(0, 10) ?? "" });
+          app.logger.warn("siri_unauthorized", { header: auth ? "authorization" : req.headers["x-impex-key"] ? "x-impex-key" : "none", length: given.length, want: opts.token.length, scheme: /^(bearer|basic)\s/i.test(auth) ? auth.split(/\s/)[0]!.toLowerCase() : auth ? "other" : "" }); // never a piece of the key itself (E-436)
         }
         failures = failures.filter((t) => now() - t < 60_000);
         failures.push(now());

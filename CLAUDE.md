@@ -1,7 +1,7 @@
 # IMPEX Core
 
 Autonomous AI agent (Michael Haber's "second brain with agency"). Not a chatbot: it understands an objective, plans steps,
-executes them, verifies results, and learns from experience. Motto: "You dream. IMPEX builds."
+executes them, verifies results, learns from experience. Motto: "You dream. IMPEX builds."
 
 Vision and roadmap: `READ.md`. Decisions: `docs/decisions/`. Plans: `docs/superpowers/`. What is built: `docs/capabilities.md`.
 Shared rules for every coding agent (Codex and OpenCode too), the hierarchy, the coordination protocol, setup and `npm run check`:
@@ -78,17 +78,18 @@ each assignment. Never give OpenCode secrets, `.env`, `data/` or customer data. 
   `IMPEX_AUTONOMY` (`ask` default | `auto` | `full`, ADR-0014). Code and tests default to `ask`; never change that default.
 - Non-goals: IMPEX Glasses, Energy and FEEL are hardware. This repo is software only (IMPEX Core).
 
-## Status
-What is built, area by area with ADRs and files, and what is live-verified: `docs/capabilities.md`; a capability change edits
-its section there. Deployed and live-checked: `docs/engineering/STATUS.md`. Dated reports: `docs/archive/`.
+## Status and measurement
+Built: `docs/capabilities.md`. Deployed and live-checked: `docs/engineering/STATUS.md`. Verdicts, scores, gates: `docs/benchmark/`
+(`npm run benchmark`: 12 weighted categories; an unmeasured case is unverified). Claim a score or capability only with its command and
+output; never mix mocked and live results.
 
 ## Conventions
 - Node.js ≥ 24 runs TypeScript directly (type stripping), no build step. ESM, `strict`, `erasableSyntaxOnly`: no enums,
   namespaces or parameter properties. Imports use `.ts` extensions; type-only imports use `import type`.
-- Commands: `npm start`, `npm run agent`, `mcp`, `app`, `setup:desktop`, `npm test`, `npm run typecheck`. `npm run check`
-  (typecheck, tests, the seven offline evaluations `eval:engineering`, `business`, `reliability`, `playbooks`, `questions`,
-  `planning`, `adaptive`) runs before any work is called done; `scripts/codex-setup.sh` prepares a Linux container. Add a case for
-  real failures. Real APIs: `npm run eval -- --live-groq`, `npm run test:live`.
+- Commands: `npm start`, `agent`, `mcp`, `app`, `setup:desktop`, `npm test`, `typecheck`. `npm run check` (typecheck, tests, the
+  seven offline evals `eval:engineering`, `business`, `reliability`, `playbooks`, `questions`, `planning`, `adaptive`) runs before
+  any work is called done; `scripts/codex-setup.sh` prepares a Linux container. Add a case for real failures. Real APIs:
+  `npm run eval -- --live-groq`, `test:live`, `eval:everyday:live`; the weighted score: `npm run benchmark`.
 - TDD with `node:test`. Unit tests never touch the network: use `FakeProvider` (`src/models/providers/fake.ts`) or a stub
   `fetch` passed to the SDK.
 - Layering: interfaces (`src/cli/`, `src/http/`, `src/telegram/`, `src/whatsapp/`, `src/email/channel.ts`; chat interfaces
@@ -96,8 +97,8 @@ its section there. Deployed and live-checked: `docs/engineering/STATUS.md`. Date
   `src/brain/agent.ts` (loop, `plan.ts`, `verifier.ts`) → `src/models/`, `src/tools/`, `src/memory/`, `src/mcp/`,
   `src/email/`, `src/scheduler/`; `src/governor.ts` gates every tool call. Only `src/app.ts` imports concrete providers; the
   CLI imports model types via `orchestrator.ts`.
-- The system prompt names only tools that exist in this setup (`systemPromptFor`; naming absent ones made the model call
-  them) and says how to work, not what each tool does: a tool's description is its documentation.
+- The system prompt names only tools that exist in this setup (`systemPromptFor`) and says how to work, not what each tool does:
+  a tool's description is its documentation.
 - New tools: zod input schema + honest `risk` (`read_only` | `reversible` | `consequential`). Anything that sends, deletes,
   pays or changes external state is `consequential`; one whose repeat could do it twice also sets `noReplay`; one that may run
   over 15 minutes sets `timeoutMs` (ADR-0094). Throw on failure with the service's own error text: the registry classifies it
@@ -115,16 +116,15 @@ its section there. Deployed and live-checked: `docs/engineering/STATUS.md`. Date
 - Planning (ADR-0125): requirements come from the objective and live on the plan through compaction, model switch, restart
   and replan; `applyPlanUpdate` owns transitions (no done without evidence or before `after`; done work is never skipped or
   superseded); only `decideCompletion` says done. Simple tasks: one call, no plan.
-- Model calls go through the router only; SDK clients use `maxRetries: 0`. Rate limits are learned: `limits` in
-  `free-providers.ts` is only a first guess.
+- Model calls go through the router only; SDK clients use `maxRetries: 0`. Rate limits are learned (`limits` in
+  `free-providers.ts` is a first guess).
 - The code tools never write `data/`, `.env`, `.git` or `node_modules`. Test self-editing on a copy of the repository.
-- A scheduled message reaches the phone through the notifier, not one channel; a host the server must reach goes into
+- A scheduled message goes through the notifier, not one channel; a host the server must reach goes into
   `deploy/impex-egress.service` (ADR-0098).
 - Never log prompt/reply content or key values (`data/log.jsonl`, `data/usage.jsonl`). Runtime deps: `@anthropic-ai/sdk`,
-  `groq-sdk`, `zod` only; another needs an ADR.
+  `groq-sdk`, `zod`, `@photon-ai/api` (iMessage); another needs an ADR.
 - Settings (S-05): every environment name IMPEX reads has one row in `src/config/registry.ts`; a new one is read through
   `loadConfig`, never `process.env`. `npm run settings:docs` writes `.env.example` and `docs/settings.md`;
   `settings-registry.test.ts` fails on any drift.
-- Windows: patch files with the Edit tool, not a shell heredoc or `node -e` (Git Bash halves `\\`: broken regexes, `\n` turned
-  into line breaks). Live-test anything that opens a window from PowerShell (in Git Bash `Start-Process notepad` finds Git's
-  script). `npm run doctor` checks the setup (never prints a key).
+- Windows: patch files with the Edit tool, not a shell heredoc or `node -e` (Git Bash halves `\\`, turns `\n` into line breaks).
+  Live-test anything that opens a window from PowerShell. `npm run doctor` checks the setup (never prints a key).

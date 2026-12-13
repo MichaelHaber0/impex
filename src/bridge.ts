@@ -7,6 +7,7 @@ import { z } from "zod";
 import type { App } from "./app.ts";
 import type { Tool } from "./tools/registry.ts";
 import { childEnv, runProcess } from "./tools/builtin/pc.ts";
+import { commandIsThirdParty } from "./tools/builtin/trust.ts";
 import fs from "node:fs";
 import path from "node:path";
 import type { ApprovalRequest } from "./brain/agent.ts";
@@ -266,6 +267,9 @@ export function serverShellTool(): Tool<any> {
     name: "server_shell",
     description: "Run a command on IMPEX's own cloud server (Ubuntu, always on): check its health, logs, disk, services, install tools. IMPEX lives in ~/impex. Never print or send secrets from .env. It does not edit IMPEX's own code (src/, test/): for that use edit_code, then self_check and self_restart (they work here too).",
     risk: "consequential",
+    // Its output is read like the PC's shell: a command that fetches from the network or works where others' text lands taints the task (E-435).
+    untrustedOutput: true,
+    untrustedFor: (i) => commandIsThirdParty(i.command),
     input,
     async run(i, ctx) {
       if (editsOwnCode(i.command)) throw new Error(OWN_CODE_REFUSAL);
