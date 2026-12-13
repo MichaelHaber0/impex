@@ -281,8 +281,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   `main.js` are never overwritten; unknown facts are marked `sample: true` and shown as such), `site_preview` (127.0.0.1 only,
   and the workspace browser's `web_go` can open it, E-490), `site_check` (file checks plus real headless Chrome at 360, 768,
   1280 and 1920, dark mode, a keyboard walk, emulated Slow 4G, console and network errors, and click-through `flows`; PASS means
-  no blocker or major finding; with no browser it reads files only and says so; Lighthouse only if installed), `site_package`
-  (refuses an untested or changed site; ZIP with the test report, `stage: true` for `site_publish`). Nothing publishes by itself.
+  no blocker or major finding; with no browser it reads files only and says so; the browser refuses downloads and can reach only the preview), `site_package`
+  (refuses an untested, partial, files-only or changed site; ZIP with the test report, `stage: true` for `site_publish`). Nothing publishes by itself.
   The deliverable gate reads its record. Tested with a real Chrome and scripted models; no live model, no deployment (E-733, E-737).
 
 ## Public service for other people (off)

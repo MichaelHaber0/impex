@@ -92,6 +92,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
 
   // ---------------------------------------------------------------- build
   const live = new Map<string, Preview>();
+  const timers = new Map<string, NodeJS.Timeout>();
   const build: Tool<{ workspace?: string | undefined; dir: string; spec: unknown }> = {
     name: "site_build",
     description: "Generate a website or app into a workspace folder from a structured spec: pages made of sections (hero, features, steps, stats, pricing, testimonials, faq, gallery, cta, contact, text, team, list, info, html), or kind \"app\" with views. It owns structure, accessibility, a tested design system (light and dark, AA contrast), security headers and responsive layout; you supply real words and facts. Rebuild with an edited spec any time: your assets/custom.css and assets/main.js are never overwritten. Errors list every problem in the spec at once. The spec is saved to .site/spec.json.",
@@ -150,6 +151,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       if (i.action === "status") return have ? `Preview running: ${have.url}/ (serving ${siteDir(i.dir)}/).` : "No preview running.";
       if (i.action === "stop") {
         if (!have) return "No preview was running.";
+        clearTimeout(timers.get(key)); timers.delete(key);
         await have.close(); live.delete(key); const k = ports.indexOf(have.port); if (k >= 0) ports.splice(k, 1);
         return "Preview stopped.";
       }
@@ -159,21 +161,22 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       if (!scanSite(dirAbs).files.size) throw new Error(`There is nothing in ${siteDir(i.dir)}/ to show; run site_build first.`);
       const p = await startPreview(dirAbs, { spa: scanSite(dirAbs).files.has("assets/app.js") });
       live.set(key, p); ports.push(p.port);
-      const timer = setTimeout(() => { void p.close(); live.delete(key); const k = ports.indexOf(p.port); if (k >= 0) ports.splice(k, 1); }, 30 * 60_000);
-      timer.unref();
+      const timer = setTimeout(() => { timers.delete(key); void p.close(); live.delete(key); const k = ports.indexOf(p.port); if (k >= 0) ports.splice(k, 1); }, 30 * 60_000);
+      timer.unref(); timers.set(key, timer);
       return `Preview running at ${p.url}/index.html (this computer only; it stops by itself after 30 minutes). Open it with web_go to look at it, or give the owner that address if they are on this computer.`;
     },
   };
 
   // ---------------------------------------------------------------- check
   let busy = false;
-  const check: Tool<{ workspace: string; dir: string; flows?: unknown; pages?: string[] | undefined; kind?: string | undefined; staticOnly?: boolean | undefined; lighthouse?: boolean | undefined; viewports?: Array<"mobile" | "tablet" | "desktop" | "wide"> | undefined }> = {
+  const check: Tool<{ workspace: string; dir: string; flows?: unknown; pages?: string[] | undefined; kind?: string | undefined; staticOnly?: boolean | undefined; viewports?: Array<"mobile" | "tablet" | "desktop" | "wide"> | undefined }> = {
     name: "site_check",
     description: "Test a built site or app like a strict reviewer: opens every page in a real headless browser at mobile 360, tablet 768, desktop 1280 and wide 1920 (plus dark mode and a keyboard walk), measures overflow, text contrast, broken pictures, tap targets, text size, overlap, empty bands, console errors, failed requests, load speed on emulated Slow 4G and layout shift, reads every page's source (labels, alt text, headings, links, files, security), and runs your flows (click, type, expect) for behaviour. Returns findings with fixes, screenshots, and writes reports/site/site-report.md. PASS means no blocker and no major finding. Re-run after every fix. Without Chrome only the file checks run, and it says so.",
     risk: "reversible",
     contained: true,
     timeoutMs: 15 * 60_000,
     group: SITE_GROUP,
+    untrustedOutput: true, // page text, console errors and field values come from the site under test
     untrustedFor: (i: { workspace: string }) => { try { const ws = mine.get(i.workspace); return !ws || ws.untrusted().size > 0; } catch { return true; } },
     input: z.object({
       workspace: z.string().regex(/^w-[a-z0-9]{12}$/), dir: dirIn,
@@ -181,7 +184,6 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       pages: z.array(z.string().max(100)).max(20).optional().describe("Only these pages (default all)."),
       kind: z.string().max(30).optional().describe("The kind from site_plan (restaurant, local-service, saas, portfolio, shop, event, nonprofit, blog, web-app) to check completeness against."),
       staticOnly: z.boolean().optional().describe("Skip the browser (fast, but nothing is tested for real)."),
-      lighthouse: z.boolean().optional().describe("Also run Lighthouse if it is installed."),
       viewports: z.array(z.enum(["mobile", "tablet", "desktop", "wide"])).optional(),
     }).strict(),
     async run(i): Promise<ToolOutput> {
@@ -196,13 +198,13 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         const flows = i.flows === undefined ? undefined : z.array(flowSchema).parse(i.flows);
         const spa = scanSite(root).files.has("assets/app.js");
         const reportDir = path.join(ws.filesDir, "reports", "site");
-        const r: SiteReport = await checkSite({ root, kind: i.kind, ...(flows ? { flows } : {}), ...(i.pages ? { pages: i.pages } : {}), reportDir, spa, ...(i.staticOnly ? { browser: false } : {}), ...(i.lighthouse ? { lighthouse: true } : {}), ...(i.viewports ? { viewports: DEFAULT_VIEWPORTS.filter((v) => i.viewports!.includes(v.name as never)) } : {}) });
+        const r: SiteReport = await checkSite({ root, dir, kind: i.kind, ...(flows ? { flows } : {}), ...(i.pages ? { pages: i.pages } : {}), reportDir, spa, ...(i.staticOnly ? { browser: false } : {}), ...(i.viewports ? { viewports: DEFAULT_VIEWPORTS.filter((v) => i.viewports!.includes(v.name as never)) } : {}) });
         // The report also lives in the workspace (counts toward its quota; replaced on every run).
         const evidence = `${r.verification === "browser" ? "headless Chrome" : "files only"}: ${r.counts.blocker} blocker, ${r.counts.major} major, ${r.counts.minor} minor; ${r.pages.length} page(s), ${r.viewports.length} widths, ${r.flows.length} flow(s)`;
-        ws.record(r.ok ? (r.verification === "browser" ? "verified" : "completed") : "failed", `Site check of ${dir}/`, { evidence, by: "tool" });
+        ws.record(r.ok ? (r.complete ? "verified" : "completed") : "failed", `Site check of ${dir}/`, { evidence, by: "tool" });
         const lines = r.findings.filter((f) => f.severity !== "info").slice(0, 40).map((f) => `- ${lineOf(f)}`);
         const more = r.findings.filter((f) => f.severity !== "info").length - lines.length;
-        const head = `Result: ${r.ok ? "PASS" : "FAIL"} (${r.counts.blocker} blocker, ${r.counts.major} major, ${r.counts.minor} minor, ${r.counts.info} info). ${r.verification === "browser" ? `Tested in headless Chrome at ${r.viewports.join(", ")}, dark mode and keyboard, ${r.pages.length} page(s), ${r.flows.length} flow(s), ${(r.durationMs / 1000).toFixed(0)}s.` : "NOT tested in a browser: only the files were read (layout, contrast, console errors, keyboard and flows are unverified)."}`;
+        const head = `Result: ${r.ok ? "PASS" : "FAIL"}${r.verification === "browser" && !r.complete ? " (PARTIAL: not every page at all four widths, so this is not a full test)" : ""} (${r.counts.blocker} blocker, ${r.counts.major} major, ${r.counts.minor} minor, ${r.counts.info} info). ${r.verification === "browser" ? `Tested in headless Chrome at ${r.viewports.join(", ")}, dark mode and keyboard, ${r.pages.length} page(s), ${r.flows.length} flow(s), ${(r.durationMs / 1000).toFixed(0)}s.` : "NOT tested in a browser: only the files were read (layout, contrast, console errors, keyboard and flows are unverified)."}`;
         const text = [
           head,
           r.publishReady ? "Publish-ready: no blocker or major finding, tested in a browser, no sample content." : r.ok ? "Passes, but not publish-ready yet (" + (r.verification !== "browser" ? "not tested in a browser" : "sample content or unfinished parts remain") + ")." : "Fix the blockers and majors, then run site_check again.",
@@ -229,10 +231,12 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       const ws = mine.get(i.workspace);
       if (!ws) throw new Error(`No workspace ${i.workspace} here.`);
       const dir = siteDir(i.dir);
-      let report: { ok?: boolean; verification?: string; publishReady?: boolean; counts?: { blocker: number; major: number } } | undefined;
+      let report: { ok?: boolean; verification?: string; dir?: string; complete?: boolean; publishReady?: boolean; counts?: { blocker: number; major: number } } | undefined;
       try { report = JSON.parse(ws.read("reports/site/site-report.json").toString("utf8")); } catch { /* none */ }
       if (!report) throw new Error("There is no test report: run site_check first. A site is not packaged untested.");
       if (!report.ok) throw new Error(`The last site_check failed (${report.counts?.blocker} blocker, ${report.counts?.major} major). Fix them and check again.`);
+      if (report.dir !== dir) throw new Error(`The last site_check was of ${report.dir}/, not ${dir}/: run site_check on ${dir}/ first.`);
+      if (!report.complete) throw new Error("The last site_check was not a complete test (every page, all four widths, in a real browser). A site is not packaged on a partial or files-only test: run site_check again without pages, viewports or staticOnly, on a computer with Chrome.");
       // The report must be newer than every file of the site.
       const siteFiles = ws.list(dir).filter((f) => !f.path.startsWith(`${dir}/.site/`));
       const newest = Math.max(0, ...siteFiles.map((f) => mtimeOf(ws, f.path)));
@@ -261,7 +265,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
     },
   };
 
-  o.closers?.push(() => { for (const p of live.values()) void p.close(); live.clear(); ports.length = 0; });
+  o.closers?.push(() => { for (const t of timers.values()) clearTimeout(t); timers.clear(); for (const p of live.values()) void p.close(); live.clear(); ports.length = 0; });
   return [plan, build, preview, check, pack];
 }
 

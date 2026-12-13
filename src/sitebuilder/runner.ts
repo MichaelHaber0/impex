@@ -57,7 +57,8 @@ export class SiteBrowser {
   private port: number;
   private browser: Cdp;
   private profile: string;
-  private constructor(proc: ChildProcess, port: number, browser: Cdp, profile: string) { this.proc = proc; this.port = port; this.browser = browser; this.profile = profile; }
+  private allow: number[];
+  private constructor(proc: ChildProcess, port: number, browser: Cdp, profile: string, allow: number[]) { this.proc = proc; this.port = port; this.browser = browser; this.profile = profile; this.allow = allow; }
 
   static available(): { ok: boolean; chrome?: string; reason: string } {
     const chrome = findChrome();
@@ -70,7 +71,7 @@ export class SiteBrowser {
     const profile = fs.mkdtempSync(path.join(os.tmpdir(), "impex-site-check-"));
     const args = [
       "--headless=new", "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1", `--user-data-dir=${profile}`,
-      "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost",
+      "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost", "--no-proxy-server",
       "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-sync", "--disable-background-networking", "--disable-component-update",
       "--disable-default-apps", "--disable-features=Translate,MediaRouter,OptimizationHints,AutofillServerCommunication", "--force-device-scale-factor=1",
       "--js-flags=--max-old-space-size=384", "--mute-audio", "--password-store=basic", "--hide-scrollbars",
@@ -78,7 +79,10 @@ export class SiteBrowser {
       "about:blank",
     ];
     const plan = fencedPlan(chrome, args, browserNeeds([profile], o.ports?.length ? { ports: o.ports.map((p) => [p, p] as [number, number]) } : {}));
-    const proc = spawn(plan.file, plan.args, { stdio: "ignore", windowsHide: true, env: childEnv() });
+    // No proxy variable reaches Chrome (a proxy would resolve names the browser itself must not).
+    const env = childEnv();
+    for (const k of Object.keys(env)) if (/^(?:https?|all|no)_proxy$/i.test(k)) delete env[k];
+    const proc = spawn(plan.file, plan.args, { stdio: "ignore", windowsHide: true, env });
     proc.on("error", () => {});
     try {
       const port = await new Promise<number>((resolve, reject) => {
@@ -93,7 +97,9 @@ export class SiteBrowser {
       });
       const version = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json() as { webSocketDebuggerUrl: string };
       const browser = await Cdp.open(version.webSocketDebuggerUrl);
-      return new SiteBrowser(proc, port, browser, profile);
+      // A page under test must not put files on this computer: every download is refused.
+      await browser.send("Browser.setDownloadBehavior", { behavior: "deny" }, 5000);
+      return new SiteBrowser(proc, port, browser, profile, o.ports ?? []);
     } catch (e) {
       try { proc.kill("SIGKILL"); } catch { /* gone */ }
       fs.rmSync(profile, { recursive: true, force: true });
@@ -105,7 +111,7 @@ export class SiteBrowser {
   async newPage(): Promise<PageSession> {
     const t = await (await fetch(`http://127.0.0.1:${this.port}/json/new?about:blank`, { method: "PUT" })).json() as { id: string; webSocketDebuggerUrl: string };
     const cdp = await Cdp.open(t.webSocketDebuggerUrl);
-    const s = new PageSession(cdp, t.id, this.port);
+    const s = new PageSession(cdp, t.id, this.port, this.allow);
     await s.init();
     return s;
   }
@@ -133,7 +139,8 @@ export class PageSession {
   readonly cdp: Cdp;
   private id: string;
   private port: number;
-  constructor(cdp: Cdp, id: string, port: number) { this.cdp = cdp; this.id = id; this.port = port; }
+  private allow: number[];
+  constructor(cdp: Cdp, id: string, port: number, allow: number[] = []) { this.cdp = cdp; this.id = id; this.port = port; this.allow = allow; }
 
   async init(): Promise<void> {
     const c = this.cdp;
@@ -142,17 +149,25 @@ export class PageSession {
     await c.send("Network.setBypassServiceWorker", { bypass: true });
     await c.send("Network.setCacheDisabled", { cacheDisabled: true });
     await c.send("Page.addScriptToEvaluateOnNewDocument", { source: PERF_INIT });
+    // Only the preview under test may be reached: another port on this computer (127.0.0.1 is not blocked by name rules) is refused.
+    await c.send("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
   }
 
   private onEvent(method: string, p: any): void { // eslint-disable-line @typescript-eslint/no-explicit-any
     const cap = this.capture;
     const addUnique = (list: string[], s: string) => { const t = s.replace(/\s+/g, " ").slice(0, 240); if (t && !list.includes(t) && list.length < 30) list.push(t); };
     switch (method) {
+      case "Fetch.requestPaused": {
+        let ok = false;
+        try { const u = new URL(String(p.request?.url ?? "")); ok = /^(?:data|blob|about):$/.test(u.protocol) || (/^https?:$/.test(u.protocol) && /^(?:127\.0\.0\.1|localhost)$/.test(u.hostname) && this.allow.includes(Number(u.port || (u.protocol === "https:" ? 443 : 80)))); } catch { ok = false; }
+        void this.cdp.send(ok ? "Fetch.continueRequest" : "Fetch.failRequest", ok ? { requestId: p.requestId } : { requestId: p.requestId, errorReason: "AccessDenied" }).catch(() => {});
+        break;
+      }
       case "Page.loadEventFired": this.loaded = true; break;
       case "Network.requestWillBeSent": {
         const url = String(p.request?.url ?? "");
         this.inflight.add(p.requestId); this.types.set(p.requestId, String(p.type ?? "")); this.urls.set(p.requestId, url);
-        if (/^https?:/i.test(url)) { cap.requests++; try { const u = new URL(url); if (this.origin && u.origin !== this.origin && !/^(127\.0\.0\.1|localhost)$/.test(u.hostname)) { if (!cap.external.includes(u.host) && cap.external.length < 20) cap.external.push(u.host); } } catch { /* odd url */ } }
+        if (/^https?:/i.test(url)) { cap.requests++; try { const u = new URL(url); if (this.origin && u.origin !== this.origin) { if (!cap.external.includes(u.host) && cap.external.length < 20) cap.external.push(u.host); } } catch { /* odd url */ } }
         break;
       }
       case "Network.responseReceived": {

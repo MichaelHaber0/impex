@@ -17,10 +17,10 @@ export const stepSchema = z.discriminatedUnion("do", [
   z.object({ do: z.literal("wait"), ms: z.number().int().min(0).max(5000).optional(), until: target.optional() }).strict(),
   z.object({
     do: z.literal("expect"),
-    text: z.string().max(300).optional().describe("This text is visible on the page."),
-    absent: z.string().max(300).optional().describe("This text is not on the page."),
+    text: z.string().min(1).max(300).optional().describe("This text is visible on the page."),
+    absent: z.string().min(1).max(300).optional().describe("This text is not on the page."),
     selector: z.string().max(200).optional(), count: z.number().int().min(0).max(1000).optional().describe("With selector: exactly this many match."),
-    url: z.string().max(300).optional().describe("The address contains this."), title: z.string().max(200).optional(),
+    url: z.string().min(1).max(300).optional().describe("The address contains this."), title: z.string().min(1).max(200).optional(),
     value: z.object({ target, equals: z.string().max(500) }).strict().optional().describe("A field holds exactly this."),
   }).strict(),
   z.object({ do: z.literal("reload") }).strict(),
@@ -81,7 +81,8 @@ async function runStep(p: PageSession, base: string, s: Step): Promise<string> {
   switch (s.do) {
     case "goto": {
       const url = /^https?:/i.test(s.path) ? s.path : base + (s.path.startsWith("/") || s.path.startsWith("#") ? "" : "/") + s.path;
-      if (!url.startsWith(base)) throw new Error("A flow may only open pages of the site under test.");
+      let same = false; try { same = new URL(url).origin === new URL(base).origin; } catch { /* not an address */ }
+      if (!same) throw new Error("A flow may only open pages of the site under test.");
       const r = await p.navigate(url);
       if (r.error && !r.status) throw new Error(r.error);
       if (r.status >= 400) throw new Error(`The page answered ${r.status}.`);
@@ -128,6 +129,7 @@ async function runStep(p: PageSession, base: string, s: Step): Promise<string> {
       await sleep(s.ms ?? 300); return `Waited ${s.ms ?? 300} ms.`;
     }
     case "expect": {
+      if (s.text === undefined && s.absent === undefined && s.url === undefined && s.title === undefined && s.selector === undefined && !s.value) throw new Error("An expect step must check something: text, absent, selector, url, title or value.");
       const bad: string[] = [];
       const page = await p.evaluate<{ text: string; url: string; title: string }>(`({ text: (document.body ? document.body.innerText : ''), url: location.href, title: document.title })`);
       const low = (x: string) => x.replace(/\s+/g, " ").trim().toLowerCase();

@@ -1,7 +1,6 @@
 # ADR-0246: The site quality engine: a real browser at four widths, file checks, behaviour flows, and what it does not prove
 
-Date: 2026-12-13. Status: built (draft PR), real headless Chrome 158 on the cloud container; Lighthouse code written but never run
-(not installed); not deployed. Owner's directive (2026-12-13, sections 8, 11): visual and functional quality measured, not guessed.
+Date: 2026-12-13. Status: built (draft PR), real headless Chrome 158 on the cloud container; not deployed. Owner's directive (2026-12-13, sections 8, 11): visual and functional quality measured, not guessed.
 
 ## Decision (`src/sitebuilder/check*.ts`, `runner.ts`, `flows.ts`, `audit-script.ts`; tool `site_check`)
 1. **File checks** (`check-static.ts`, own forgiving HTML reader): doctype, lang, charset, title, description, viewport (and that
@@ -24,8 +23,8 @@ Date: 2026-12-13. Status: built (draft PR), real headless Chrome 158 on the clou
 4. **Behaviour** (`flows.ts`): `flows` (goto, click, type, select, check, press, wait, expect, reload) run with real mouse and
    keyboard events through the browser protocol. A control is found by its visible text, label, placeholder, aria-label or an
    explicit selector. A failed step fails the check and a screenshot of the failure is saved.
-5. **Lighthouse only if it is installed** (`lighthouse.ts`, found on the path or in `node_modules/.bin`); its scores become
-   findings. When it is not there the report says so; nothing is estimated or invented.
+5. **No Lighthouse**: it needs its own unfenced Chrome, which could reach the network from a page under test, so it is not run
+   (E-734). Nothing is estimated in its place; the report names only what IMPEX measured itself.
 6. **The gate**: PASS means no blocker and no major finding. Scores are finding counts, not taste. `verification` is `browser` or
    `static`; with no browser only the file checks run and the answer says "NOT tested in a browser". `publishReady` needs PASS,
    a browser run and no sample content.
@@ -37,6 +36,16 @@ Date: 2026-12-13. Status: built (draft PR), real headless Chrome 158 on the clou
 - A dark-mode button for a mid-tone purple brand had 4.0:1 text contrast, because black and white both fail near that tone: the fill is now lightened until one passes.
 - The header button in light mode was 3.5:1 (a link rule overrode the button colour); a menu that hid itself after load shifted the layout; both found by the browser audit and fixed.
 - App pages were wrongly called thin or broken (hash routes, JavaScript-handled forms).
+
+## Hardening from the independent review (fresh subagent, 2026-12-13; each has a test that fails without the fix)
+- The test Chrome refuses every download (a page could write a file into the owner's Downloads folder), ignores proxy variables
+  (`--no-proxy-server`), and every request is filtered through the protocol's `Fetch` domain so only the preview's own port is
+  reachable (127.0.0.1 is open to name rules, so another local port was reachable before).
+- `site_check` marks its output untrusted (it reads what a page says). Its report records the folder and whether it was
+  complete (every page, all four widths, in a browser); `site_package` and the gate use only a complete report of the same folder.
+- A page that does not finish loading is a finding; more than 20 pages are a finding, not a silent cut; text over a gradient or
+  picture that could not be measured is listed and stops "publish-ready"; an empty `expect` step fails.
+- A bad `_headers` file cannot crash the preview; spec errors name the field; `index` and `404` slugs and `//host` links are refused.
 
 ## Not done, on purpose
 - Flows are written by the model; the engine does not crawl every clickable thing (E-739).

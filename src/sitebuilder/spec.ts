@@ -94,7 +94,11 @@ export const appSchema = z.object({
   }).strict()).min(1).max(10),
 }).strict();
 
-export const specSchema = z.union([appSchema, siteSchema]);
+/** The schema is chosen by `kind` before parsing, so an error names the real problem and not "Invalid input" (a union hides every issue). */
+export const specSchema = {
+  safeParse: (v: unknown) => ((v && typeof v === "object" && (v as { kind?: unknown }).kind === "app") ? appSchema.safeParse(v) : siteSchema.safeParse(v)),
+  parse: (v: unknown): AppSpec | SiteSpec => ((v && typeof v === "object" && (v as { kind?: unknown }).kind === "app") ? appSchema.parse(v) : siteSchema.parse(v)),
+};
 export type SiteSpec = z.infer<typeof siteSchema>;
 export type AppSpec = z.infer<typeof appSchema>;
 export type Spec = SiteSpec | AppSpec;
@@ -119,7 +123,7 @@ function* strings(v: unknown, at: string): Generator<[string, string]> {
   else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) if (!["type", "href", "src", "id", "slug", "kind", "lang", "baseUrl", "formEndpoint", "scheme", "mood", "fonts", "radius", "layout", "style"].includes(k)) yield* strings(x, at ? `${at}.${k}` : k);
 }
 
-export const safeHref = (h: string): boolean => /^(?:#[\w-]*|\/?[\w./~%-]+(?:\.html|\/)?(?:#[\w-]*)?|\.\.?\/[\w./~%-]*(?:#[\w-]*)?|mailto:[^\s<>"']+|tel:[+\d\s().-]+|https:\/\/[^\s<>"']+)$/.test(h) || h === "";
+export const safeHref = (h: string): boolean => /^(?!\/\/)(?:#[\w-]*|\/?[\w./~%-]+(?:\.html|\/)?(?:#[\w-]*)?|\.\.?\/[\w./~%-]*(?:#[\w-]*)?|mailto:[^\s<>"']+|tel:[+\d\s().-]+|https:\/\/[^\s<>"']+)$/.test(h) || h === "";
 
 export const pageFile = (slug: string): string => (slug === "" ? "index.html" : `${slug}.html`);
 export const sectionId = (s: Section, i: number): string => s.id ?? `${s.type}-${i + 1}`;
@@ -135,6 +139,7 @@ export function specProblems(spec: Spec, o: { fileExists?: (rel: string) => bool
     const slugs = spec.pages.map((p) => p.slug);
     if (!slugs.includes("")) add("pages", 'One page needs slug "" (the home page).');
     if (new Set(slugs).size !== slugs.length) add("pages", "Two pages share a slug.");
+    if (slugs.some((x) => x === "index" || x === "404")) add("pages", 'The slugs "index" and "404" are reserved (the home page has slug "", and 404.html is generated).');
     spec.pages.forEach((p, pi) => {
       const ids = new Set<string>();
       p.sections.forEach((s, si) => {

@@ -78,7 +78,7 @@ test("an app is tested by its behaviour: a to-do list that works passes, the sam
   const dir = tmp(); const out = renderSite(todoApp(), { now: NOW }); put(dir, out.files); put(dir, out.starters);
   const flows = [{ name: "add and remove a task", steps: [
     { do: "type" as const, target: "New task", text: "Buy milk", submit: true }, { do: "expect" as const, text: "Buy milk" },
-    { do: "click" as const, target: "Remove Buy milk" }, { do: "expect" as const, gone: "Buy milk" },
+    { do: "click" as const, target: "Remove Buy milk" }, { do: "expect" as const, absent: "Buy milk" },
   ] }];
   fs.writeFileSync(path.join(dir, "assets", "main.js"), TODO_JS);
   const good = await checkSite({ root: dir, viewports: [two[0]!], spa: true, flows });
@@ -96,4 +96,53 @@ test("without a browser the check says so and does not pass a site it could not 
   assert.equal(r.verification, "static");
   assert.equal(r.publishReady, false);
   assert.match(JSON.stringify(r.notes) + "", /./);
+});
+
+// ---------------------------------------------------------------- found by the independent review (2026-12-13)
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+
+async function listener(): Promise<{ port: number; hits: string[]; close: () => void }> {
+  const hits: string[] = [];
+  const s = http.createServer((req, res) => { hits.push(req.url ?? ""); res.writeHead(200, { "content-type": "image/png" }).end(Buffer.alloc(8)); });
+  await new Promise<void>((ok) => s.listen(0, "127.0.0.1", ok));
+  return { port: (s.address() as AddressInfo).port, hits, close: () => { s.closeAllConnections(); s.close(); } };
+}
+const pageWith = (dir: string, body: string) => fs.writeFileSync(path.join(dir, "index.html"), `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Review test page</title><meta name="description" content="A page used to test the test browser."></head><body><main><h1>Review test</h1><p>The quick brown fox jumps over the lazy dog, and then once more so the page is not thin at all.</p>${body}</main></body></html>`);
+
+test("the page under test cannot reach another port on this computer, even though 127.0.0.1 is open to it", opts, async () => {
+  const canary = await listener();
+  const dir = tmp();
+  pageWith(dir, `<img src="http://127.0.0.1:${canary.port}/canary.png" alt="x" width="10" height="10"><script src="s.js"></script>`);
+  fs.writeFileSync(path.join(dir, "s.js"), `fetch("http://localhost:${canary.port}/fetch").catch(function(){});`);
+  try {
+    const r = await checkSite({ root: dir, viewports: [two[0]!] });
+    assert.deepEqual(canary.hits, [], "the other local port saw nothing");
+    assert.ok(has(r, /external|127\.0\.0\.1:\d+|failed|blocked|denied/i), r.findings.map((f) => f.message).join("\n"));
+  } finally { canary.close(); }
+});
+
+test("a proxy variable in the environment does not turn the test browser into a way out", opts, async () => {
+  const proxy = await listener();
+  const dir = tmp();
+  pageWith(dir, `<img src="http://example.invalid/pic.png" alt="x" width="10" height="10">`);
+  const before = { a: process.env.HTTP_PROXY, b: process.env.http_proxy };
+  process.env.HTTP_PROXY = `http://127.0.0.1:${proxy.port}`; process.env.http_proxy = process.env.HTTP_PROXY;
+  try { await checkSite({ root: dir, viewports: [two[0]!] }); assert.deepEqual(proxy.hits, [], "nothing was sent to the proxy"); }
+  finally { if (before.a === undefined) delete process.env.HTTP_PROXY; else process.env.HTTP_PROXY = before.a; if (before.b === undefined) delete process.env.http_proxy; else process.env.http_proxy = before.b; proxy.close(); }
+});
+
+test("a page that downloads a file puts nothing on this computer", opts, async () => {
+  const name = `impex-dl-test-${Date.now()}.bat`;
+  const dir = tmp();
+  pageWith(dir, `<button id="d" type="button">Get it</button><script src="s.js"></script>`);
+  fs.writeFileSync(path.join(dir, "s.js"), `var b=document.getElementById("d");b.addEventListener("click",function(){var a=document.createElement("a");a.href=URL.createObjectURL(new Blob(["echo hi"]));a.download=${JSON.stringify(name)};document.body.appendChild(a);a.click();});window.addEventListener("load",function(){b.click();});`);
+  await checkSite({ root: dir, viewports: [two[0]!], flows: [{ name: "download", steps: [{ do: "click", target: "Get it" }, { do: "wait", ms: 1500 }, { do: "expect", text: "Review test" }] }] });
+  for (const d of [path.join(os.homedir(), "Downloads"), os.homedir(), os.tmpdir(), process.cwd()]) assert.equal(fs.existsSync(path.join(d, name)), false, `${name} in ${d}`);
+});
+
+test("an expect step with nothing to check fails the flow", opts, async () => {
+  const dir = tmp(); pageWith(dir, "");
+  const r = await checkSite({ root: dir, viewports: [two[0]!], flows: [{ name: "empty", steps: [{ do: "expect" } as never] }] });
+  assert.equal(r.flows[0]!.ok, false);
 });

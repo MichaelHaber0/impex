@@ -1,17 +1,8 @@
-// Small supports of the site builder: Lighthouse (only read, never invented), the browser events, the finding list and the check's scoring.
+// Small supports of the site builder: the browser events, the finding list and the check's scoring.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Cdp } from "../../src/browser/internal.ts";
 import { categoryScores, count, Findings, passes, sortFindings, lineOf } from "../../src/sitebuilder/findings.ts";
-import { findLighthouse, parseLighthouse } from "../../src/sitebuilder/lighthouse.ts";
-
-test("Lighthouse is found only where it is installed, and its report is read as it is", () => {
-  assert.equal(findLighthouse({ env: { PATH: "/usr/bin" }, cwd: "/p", exists: () => false }), undefined);
-  assert.equal(findLighthouse({ env: { PATH: "/opt/bin:/usr/bin" }, cwd: "/p", exists: (f) => f === "/opt/bin/lighthouse" }), "/opt/bin/lighthouse");
-  const r = parseLighthouse({ categories: { performance: { score: 0.93 }, accessibility: { score: 0.71 }, seo: { score: null } }, audits: { "color-contrast": { title: "Colors have enough contrast", score: 0, scoreDisplayMode: "binary" }, "uses-http2": { title: "ok", score: 1 }, "x": { title: "info only", score: 0, scoreDisplayMode: "informative" } } });
-  assert.deepEqual(r.scores, { performance: 93, accessibility: 71 });
-  assert.deepEqual(r.failed.map((f) => f.id), ["color-contrast"]);
-});
 
 test("browser events reach a listener, a listener that throws does not break the others, and stopping works", async () => {
   // A stand-in socket: the real class needs a browser, the behaviour here is only the event fan-out.

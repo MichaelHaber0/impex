@@ -32,7 +32,10 @@ export function parseHeaders(text: string): Record<string, string> {
     if (!/^\s/.test(line)) { on = line.trim() === "/*"; continue; }
     if (!on) continue;
     const i = line.indexOf(":");
-    if (i > 0) out[line.slice(0, i).trim().toLowerCase()] = line.slice(i + 1).trim();
+    if (i <= 0) continue;
+    const name = line.slice(0, i).trim().toLowerCase(), value = line.slice(i + 1).trim();
+    // Only a valid header name and a Latin-1 value: anything else would make Node throw when the response is written.
+    if (/^[a-z0-9!#$%&'*+.^_`|~-]+$/.test(name) && /^[\x20-\x7e\x80-\xff]*$/.test(value)) out[name] = value;
   }
   return out;
 }
@@ -62,11 +65,12 @@ export function startPreview(rootDir: string, o: PreviewOptions = {}): Promise<P
     return undefined;
   };
 
-  const server = http.createServer((req, res) => {
+  const server = http.createServer((req, res) => { try { handle(req, res); } catch { try { if (!res.headersSent) res.writeHead(500, { "content-type": "text/plain" }); res.end("Server error"); } catch { /* gone */ } } });
+  const handle = (req: http.IncomingMessage, res: http.ServerResponse): void => {
     const note = (status: number) => { log.push({ path: (req.url ?? "").slice(0, 200), status }); if (log.length > (o.maxLog ?? 2000)) log.shift(); };
     const send = (status: number, type: string, body: Buffer | string, extra: Record<string, string> = {}) => {
       note(status);
-      res.writeHead(status, { "content-type": type, "cache-control": "no-store", ...headers, ...extra });
+      try { res.writeHead(status, { "content-type": type, "cache-control": "no-store", ...headers, ...extra }); } catch { res.writeHead(status, { "content-type": type, "cache-control": "no-store", ...extra }); }
       res.end(req.method === "HEAD" ? undefined : body);
     };
     if (req.method !== "GET" && req.method !== "HEAD") { send(405, "text/plain", "Method not allowed", { allow: "GET, HEAD" }); return; }
@@ -81,7 +85,7 @@ export function startPreview(rootDir: string, o: PreviewOptions = {}): Promise<P
     }
     const notFound = resolve("/404.html");
     send(404, MIME[".html"]!, notFound ? fs.readFileSync(notFound) : "<!doctype html><title>Not found</title><h1>Not found</h1>");
-  });
+  };
 
   return new Promise((ok, fail) => {
     server.once("error", fail);

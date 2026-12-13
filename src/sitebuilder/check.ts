@@ -1,8 +1,7 @@
 // The quality engine (ADR-0246): everything that decides whether a built site or app is good enough to hand over.
 // 1. static checks on the files (no browser);  2. a real headless browser opens every page at four widths (and once in
 // dark mode), measures overflow, contrast, pictures, targets, text size, overlap, load speed and layout shift, walks the
-// keyboard, and takes screenshots;  3. functional flows click through the real thing;  4. Lighthouse when it is
-// installed. Findings carry a severity and a fix; the gate passes only with no blocker and no major finding, and only
+// keyboard, and takes screenshots;  3. functional flows click through the real thing. Findings carry a severity and a fix; the gate passes only with no blocker and no major finding, and only
 // "browser" verification may be called tested. Nothing here is a taste score: every number is a stated rule or a count.
 import fs from "node:fs";
 import path from "node:path";
@@ -10,7 +9,6 @@ import { checkStatic, scanSite, type SiteFiles } from "./check-static.ts";
 import { Findings, categoryScores, count, lineOf, passes, sortFindings, type Finding } from "./findings.ts";
 import type { FlowResult, Flow } from "./flows.ts";
 import { runFlow } from "./flows.ts";
-import { findLighthouse, runLighthouse, type LighthouseResult } from "./lighthouse.ts";
 import { DEFAULT_VIEWPORTS, SiteBrowser, viewportLabel, type Visit, type Viewport } from "./runner.ts";
 import { startPreview, type Preview } from "./serve.ts";
 
@@ -28,8 +26,8 @@ export interface CheckOptions {
   /** false = static checks only. */
   browser?: boolean | undefined;
   maxPages?: number | undefined;
-  /** Also run Lighthouse if it is installed. */
-  lighthouse?: boolean | undefined;
+  /** The folder of the site in its workspace, recorded in the report so a package cannot use another folder's report. */
+  dir?: string | undefined;
   /** An already running preview (the same folder); otherwise one is started and stopped. */
   preview?: Preview | undefined;
   chrome?: string | undefined;
@@ -56,7 +54,10 @@ export interface SiteReport {
   viewports: string[];
   flows: Array<{ name: string; viewport: string; ok: boolean; steps: FlowResult["steps"]; errors: string[] }>;
   screenshots: Array<{ page: string; viewport: string; file: string; kind: "viewport" | "full" | "flow" }>;
-  lighthouse?: LighthouseResult | { error: string } | { skipped: string } | undefined;
+  /** The folder checked, as the caller named it. */
+  dir?: string | undefined;
+  /** Every page at every one of the four widths in a real browser: the only kind of check a package or "tested" may rest on. */
+  complete: boolean;
   notes: string[];
   /** Pictures for the model to look at (main page at the narrowest and the widest viewport). */
   look: Array<{ label: string; png: Buffer }>;
@@ -70,6 +71,7 @@ export function visitFindings(v: Visit, page: string, vp: Viewport, out: Finding
   const label = `${viewportLabel(vp)}${o.dark ? " dark" : ""}`;
   const add = (f: Omit<Finding, "page" | "viewport">) => out.add({ ...f, page, viewport: label });
   if (v.error && !v.audit) { add({ id: "page-load", severity: "blocker", category: "functional", message: v.error, fix: "Fix the error so the page loads (check the file exists and the preview server is serving it)." }); return; }
+  if (v.error) add({ id: "page-incomplete", severity: "major", category: "functional", message: `The page did not finish loading or could not be fully measured: ${v.error.slice(0, 160)}`, fix: "Find the request that never completes (a missing file, a stuck script) and fix it." });
   if (v.status >= 400) add({ id: "page-status", severity: "blocker", category: "functional", message: `The page answered HTTP ${v.status}.`, fix: "Make the page exist at that address." });
   const a = v.audit;
   if (!a) return;
@@ -86,7 +88,7 @@ export function visitFindings(v: Visit, page: string, vp: Viewport, out: Finding
   if (ov.page) add({ id: "overflow-x", severity: "major", category: "layout", message: `The page scrolls sideways: its content is ${ov.scrollW}px wide in a ${ov.vw}px window.`, where: ov.offenders.slice(0, 3).map((x: any) => `${x.sel} (${x.left}..${x.right}px "${x.text}")`).join("; "), fix: "Let the wide elements shrink (max-width:100%, flex-wrap, grid with minmax(min(100%,16rem),1fr), overflow-wrap:anywhere for long words); never use fixed pixel widths wider than the screen." }); // eslint-disable-line @typescript-eslint/no-explicit-any
   else if (ov.offenders.length) add({ id: "content-cut-off", severity: "major", category: "layout", message: `Content runs past the edge of a ${ov.vw}px window but is hidden, so visitors cannot read it.`, where: ov.offenders.slice(0, 3).map((x: any) => `${x.sel} "${x.text}"`).join("; "), fix: "Remove overflow-x:hidden as a cover-up and make those elements fit." }); // eslint-disable-line @typescript-eslint/no-explicit-any
   for (const c of a.contrast.fails.slice(0, 5)) add({ id: "contrast", severity: "major", category: "a11y", message: `Text "${c.text}" has contrast ${c.ratio}:1 (needs ${c.min}:1): ${c.fg} on ${c.bg}, ${c.size}px.`, where: c.sel, fix: "Darken the text or lighten the background until it reaches the ratio (the design tokens var(--text) and var(--muted) already do)." });
-  if (a.contrast.unknown > 0 && a.contrast.unknown > a.contrast.checked * 0.3) add({ id: "contrast-unverified", severity: "info", category: "a11y", message: `${a.contrast.unknown} text elements sit on gradients or pictures and could not be measured.`, fix: "Put text on a solid colour, or check it by eye." });
+  if (a.contrast.unknown > 0) add({ id: "contrast-unverified", severity: "minor", category: "a11y", message: `${a.contrast.unknown} text elements sit on gradients or pictures and could not be measured.`, fix: "Put text on a solid colour, or check it by eye." });
   for (const b of a.images.broken) add({ id: "img-broken-rendered", severity: "major", category: "content", message: `The picture ${b.src} did not load.`, where: b.sel, fix: "Add the file or fix the path." });
   if (!o.dark) {
     for (const b of a.images.blurry.slice(0, 2)) add({ id: "img-blurry", severity: "minor", category: "visual", message: `A picture is shown at ${b.shown}px but is only ${b.natural}px wide: it will look soft.`, where: b.sel, fix: "Use a larger source image (about twice the shown width)." });
@@ -127,13 +129,14 @@ export async function checkSite(o: CheckOptions): Promise<SiteReport> {
   const site: SiteFiles = scanSite(root);
   const staticInfo = checkStatic(site, findings, { kind: o.kind });
   const viewports = o.viewports?.length ? o.viewports : DEFAULT_VIEWPORTS;
-  const pages = (o.pages?.length ? o.pages : site.pages.filter((p) => !/^404\.html?$/i.test(p)).slice(0, o.maxPages ?? 12));
+  const allPages = site.pages.filter((p) => !/^404\.html?$/i.test(p));
+  const pages = (o.pages?.length ? o.pages : allPages.slice(0, o.maxPages ?? 20));
+  if (!o.pages?.length && allPages.length > pages.length) findings.add({ id: "pages-not-opened", severity: "major", category: "completeness", message: `${allPages.length - pages.length} of ${allPages.length} pages were not opened (the limit is ${pages.length}).`, fix: "Check the rest with pages: [...]." });
   const shots: SiteReport["screenshots"] = [];
   const look: SiteReport["look"] = [];
   const results: PageResult[] = [];
   const flowResults: SiteReport["flows"] = [];
   let verification: SiteReport["verification"] = "static";
-  let lighthouse: SiteReport["lighthouse"];
   const reportDir = o.reportDir ? path.resolve(o.reportDir) : undefined;
   if (reportDir) fs.mkdirSync(reportDir, { recursive: true });
   const save = (name: string, png: Buffer | undefined, page: string, viewport: string, kind: "viewport" | "full" | "flow") => {
@@ -195,15 +198,6 @@ export async function checkSite(o: CheckOptions): Promise<SiteReport> {
         for (const e of r.errors.slice(0, 3)) findings.add({ id: "console-error", severity: "major", category: "functional", page: `flow: ${r.name}`, message: e.slice(0, 220), fix: "Open the page, repeat the steps and fix the error." });
       }
       page.close();
-      // Lighthouse, only if installed
-      if (o.lighthouse) {
-        const bin = findLighthouse();
-        if (!bin) lighthouse = { skipped: "Lighthouse is not installed here (npm i -g lighthouse puts it on the path). The numbers above are IMPEX's own measurements, not Lighthouse's." };
-        else {
-          lighthouse = await runLighthouse(bin, `${preview.url}/`, o.chrome ?? avail.chrome);
-          if ("scores" in lighthouse) for (const [cat, sc] of Object.entries(lighthouse.scores)) if (sc < 90) findings.add({ id: `lighthouse-${cat}`, severity: sc < 70 ? "major" : "minor", category: cat === "seo" ? "seo" : cat === "performance" ? "performance" : "a11y", page: "index.html", message: `Lighthouse ${cat} score ${sc}/100. Failing: ${lighthouse.failed.slice(0, 4).map((f) => f.title).join("; ")}.`, fix: "Fix the listed audits." });
-        }
-      }
     } catch (e) {
       notes.push(`The browser checks stopped: ${(e as Error).message.slice(0, 200)}. Only the checks that need no browser ran${verification === "browser" ? " completely; the browser part is partial" : ""}.`);
       findings.add({ id: "browser-failed", severity: "info", category: "tooling", message: `The browser could not complete: ${(e as Error).message.slice(0, 160)}.`, fix: "Run the check again; if it repeats, report it." });
@@ -221,9 +215,10 @@ export async function checkSite(o: CheckOptions): Promise<SiteReport> {
   const counts = count(list);
   const ok = passes(list);
   const sampleLeft = list.some((f) => f.id === "sample-content");
+  const unverifiedContrast = list.some((f) => f.id === "contrast-unverified");
   const report: SiteReport = {
-    ok, verification, publishReady: ok && verification === "browser" && !sampleLeft, counts, scores: categoryScores(list), findings: list, pages: results.length ? results : pages.map((file) => ({ file, status: 0 })),
-    viewports: viewports.map(viewportLabel), flows: flowResults, screenshots: shots, lighthouse, notes, look, durationMs: Date.now() - t0,
+    ok, verification, dir: o.dir, complete: verification === "browser" && !o.pages?.length && viewports.length >= DEFAULT_VIEWPORTS.length && allPages.every((p) => pages.includes(p)), publishReady: ok && verification === "browser" && !sampleLeft && !unverifiedContrast && !o.pages?.length && viewports.length >= DEFAULT_VIEWPORTS.length, counts, scores: categoryScores(list), findings: list, pages: results.length ? results : pages.map((file) => ({ file, status: 0 })),
+    viewports: viewports.map(viewportLabel), flows: flowResults, screenshots: shots, notes, look, durationMs: Date.now() - t0,
   };
   void staticInfo;
   if (reportDir) { fs.writeFileSync(path.join(reportDir, "site-report.json"), JSON.stringify({ ...report, look: undefined }, null, 2)); fs.writeFileSync(path.join(reportDir, "site-report.md"), reportMarkdown(report)); }
@@ -243,7 +238,6 @@ export function reportMarkdown(r: SiteReport): string {
     L.push(`## ${sev[0]!.toUpperCase()}${sev.slice(1)} (${items.length})`, "", ...items.map((f) => `- ${lineOf(f)}`), "");
   }
   if (r.flows.length) { L.push("## Functional flows", ""); for (const f of r.flows) { L.push(`- **${f.name}** (${f.viewport}): ${f.ok ? "passed" : "FAILED"}`); for (const s of f.steps) L.push(`  - ${s.ok ? "ok" : "FAILED"} ${s.index}. ${s.do}: ${s.detail}`); } L.push(""); }
-  if (r.lighthouse) { L.push("## Lighthouse", "", "scores" in r.lighthouse ? Object.entries(r.lighthouse.scores).map(([k, v]) => `${k} ${v}`).join(", ") : "error" in r.lighthouse ? r.lighthouse.error : r.lighthouse.skipped, ""); }
   if (r.screenshots.length) { L.push("## Screenshots", "", ...r.screenshots.map((s) => `- ${s.file}: ${s.page}, ${s.viewport}${s.kind === "full" ? ", full page" : ""}`), ""); }
   L.push("## What this does not prove", "", "- Taste: it measures stated rules (overflow, contrast, size, overlap, speed, keyboard), not whether the design is beautiful. Look at the screenshots.", "- Real devices, real networks and screen readers were not used; speed is emulated Slow 4G with a 4x slower processor on this computer.", "- Content truth: facts, prices and claims on the pages are the owner's to confirm.", ...r.notes.map((n) => `- ${n}`), "");
   return L.join("\n");

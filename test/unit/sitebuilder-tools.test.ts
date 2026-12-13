@@ -94,7 +94,11 @@ test("site_package refuses an untested site, a failed check, and a site that cha
   const built = await k.call("site_build", { spec: portfolio() });
   const wid = wsOf(built.text);
   await assert.rejects(k.call("site_package", { workspace: wid }), /site_check first|untested/i);
-  const checked = await k.call("site_check", { workspace: wid, viewports: ["mobile", "desktop"], pages: ["index.html"] });
+  // A partial check (one page, two widths) is not a test a package may rest on.
+  const partial = await k.call("site_check", { workspace: wid, viewports: ["mobile", "desktop"], pages: ["index.html"] });
+  assert.match(partial.text, /PARTIAL/);
+  await assert.rejects(k.call("site_package", { workspace: wid }), /not a complete test/i);
+  const checked = await k.call("site_check", { workspace: wid });
   assert.notEqual(checked.failed, true, checked.text);
   assert.match(checked.text, /Result: PASS/);
   assert.ok(checked.images?.length, "the result carries screenshots");
@@ -103,7 +107,7 @@ test("site_package refuses an untested site, a failed check, and a site that cha
   await new Promise((r) => setTimeout(r, 1100));
   ws.write("site/assets/custom.css", "/* changed */");
   await assert.rejects(k.call("site_package", { workspace: wid }), /changed after its last check/i);
-  await k.call("site_check", { workspace: wid, viewports: ["mobile", "desktop"], pages: ["index.html"] });
+  await k.call("site_check", { workspace: wid });
   const pack = await k.call("site_package", { workspace: wid, name: "maravance", stage: true });
   assert.match(pack.text, /dist\/maravance\.zip/);
   assert.match(pack.text, /Nothing was published/);
@@ -116,6 +120,22 @@ test("site_package refuses an untested site, a failed check, and a site that cha
   assert.ok(staged.some((p) => p.endsWith("maravance-site/index.html")), staged.join(","));
   assert.ok(!staged.some((p) => /TEST-REPORT|PUBLISHING|\.site\//.test(p)));
   assert.match(pack.text, /site_publish|cloudflare_pages_publish/);
+});
+
+test("site_package uses the report of the folder that was checked, not another folder's", { skip: chrome ? false : "no browser here", timeout: 120_000 }, async () => {
+  const k = kit();
+  const a = await k.call("site_build", { spec: portfolio(), dir: "good" });
+  const wid = wsOf(a.text);
+  await k.call("site_build", { workspace: wid, spec: portfolio(), dir: "other" });
+  const ws = k.store.forTenant("owner").get(wid)!;
+  ws.write("other/index.html", ws.read("other/index.html").toString().replace("</body>", "<img src=\"nope.png\" alt=\"x\"></body>"));
+  await k.call("site_check", { workspace: wid, dir: "good" });
+  await assert.rejects(k.call("site_package", { workspace: wid, dir: "other" }), /was of good\/|not other\/|site_check on other/i);
+});
+
+test("site_check taints the task like the other tools that read what a page says", () => {
+  const t = kit().tools.find((x) => x.name === "site_check")!;
+  assert.equal(t.untrustedOutput, true);
 });
 
 test("site_package refuses a site whose last check failed", { skip: chrome ? false : "no browser here" }, async () => {

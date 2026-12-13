@@ -18,10 +18,11 @@ Format:
 ```
 
 ## 2026-12-13: one-shot website and app builder (Claude Code, branch claude/project-thread-plng71, ADR-0245..0248, E-730..E-740, closes E-490)
-- Changed: new `src/sitebuilder/` (design system, spec, renderer, preview server, file checks, real-Chrome audit, flows, Lighthouse reader, five tools in group `site`), `src/app.ts` (tools, shared `previewPorts` into the workspace browser's `localPorts`, group prompt, shutdown), `src/brain/intent.ts` (`site` words), `src/brain/deliverables.ts` (`siteBuilderStatus`), `src/browser/internal.ts` (`Cdp.on`).
+- Changed: new `src/sitebuilder/` (design system, spec, renderer, preview server, file checks, real-Chrome audit, flows, five tools in group `site`), `src/app.ts` (tools, shared `previewPorts` into the workspace browser's `localPorts`, group prompt, shutdown), `src/brain/intent.ts` (`site` words), `src/brain/deliverables.ts` (`siteBuilderStatus`), `src/browser/internal.ts` (`Cdp.on`).
 - Verified: `npm run check`; 6 test files `test/unit/sitebuilder-*.test.ts`; a generated 3-page site passes in headless Chrome 158 at 360/768/1280/1920, dark mode and keyboard; `web_go` opens a running preview and refuses another local port. Real Chrome, local pages only; the model is scripted.
-- Not verified: any live model writing a spec (E-733), Lighthouse (E-734), the server (no Chrome, E-735), any deployment (E-737), screen readers (E-739).
-- Open: E-733..E-740; merge and deploy are the owner's. Next free: E-741 (this block runs to E-759), ADR 0249.
+- Not verified: any live model writing a spec (E-733), the server (no Chrome, E-735), any deployment (E-737), screen readers (E-739).
+- Independent review (fresh subagent): 5 P1 and 8 P2 findings, all reproduced; fixed with tests that fail without the fix (download escape, other-local-port reach, partial or other-folder check accepted by `site_package` and the gate, `untrustedOutput`, `_headers` crash, load hang, page cap, vacuous `expect`, spec errors); Lighthouse removed (E-734); the rest is E-741.
+- Open: E-733..E-741; merge and deploy are the owner's. Next free: E-742 (this block runs to E-759), ADR 0249.
 
 ## 2026-12-13: deploy of main 0cbd3cd to PC and server (Claude Code, branch claude/project-thread-foix6e)
 - Changed: PC fast-forwarded and restarted; server owner, public, pilot and both brokers on new release folders; backups and rollback scripts taken first. IMPEX_SALES stays off.

@@ -220,7 +220,10 @@ const THIN = { document: 300, spreadsheet: 1, presentation: 3 } as const;
  */
 function siteBuilderStatus(d: Deliverable, steps: readonly StepRecord[], build: number): DeliverableStatus {
   const status: DeliverableStatus = { deliverable: d, made: true, checked: [], unchecked: [], problems: [], fixes: [] };
-  const checks = steps.map((s, idx) => ({ s, idx })).filter((x) => x.idx > build && x.s.tool === "site_check");
+  const buildIn = inputOf(steps[build]!);
+  const dirOf = (i: Record<string, unknown>) => (typeof i.dir === "string" && i.dir ? i.dir.replace(/^\/+|\/+$/g, "") : "site");
+  // A check counts only for the folder (and workspace) that was built.
+  const checks = steps.map((s, idx) => ({ s, idx })).filter((x) => x.idx > build && x.s.tool === "site_check" && dirOf(inputOf(x.s)) === dirOf(buildIn) && (typeof buildIn.workspace !== "string" || inputOf(x.s).workspace === buildIn.workspace));
   const last = checks.at(-1);
   if (!last) {
     status.problems.push(`${d.label} was built but never tested (site_check opens it in a real browser at four widths and runs its behaviour)`);
@@ -231,9 +234,14 @@ function siteBuilderStatus(d: Deliverable, steps: readonly StepRecord[], build: 
     status.problems.push(`${d.label} still fails its own test (blocker or major findings): fix the cause, build and run site_check again`);
     return status;
   }
-  if (head === "PASS" && !/NOT tested in a browser/.test(last.s.output)) status.checked.push(`${d.label} was opened in a real browser at four widths (dark mode and keyboard too) and the test passed`);
-  else status.unchecked.push("only the site's files were read: no browser ran, so layout, contrast, keyboard use and behaviour are unverified");
-  if (d.kind === "app" && !(Array.isArray(inputOf(last.s).flows) && (inputOf(last.s).flows as unknown[]).length)) status.unchecked.push("its behaviour was not tested by clicking through it (no flows)");
+  const input = inputOf(last.s);
+  const partial = (Array.isArray(input.pages) && input.pages.length > 0) || (Array.isArray(input.viewports) && input.viewports.length > 0 && input.viewports.length < 4) || /PARTIAL/.test(last.s.output);
+  const editedAfter = steps.slice(last.idx + 1).some((s) => s.ok && /^(?:workspace_write|workspace_edit|workspace_unzip|site_build)$/.test(s.tool));
+  if (input.staticOnly === true || /NOT tested in a browser/.test(last.s.output)) status.unchecked.push("only the site's files were read: no browser ran, so layout, contrast, keyboard use and behaviour are unverified");
+  else if (partial) status.unchecked.push("the last site_check covered only some pages or widths, so the rest was not tested");
+  else if (editedAfter) status.unchecked.push("files were changed after the last site_check, so what was tested is not what was made");
+  else if (head === "PASS") status.checked.push(`${d.label} was opened in a real browser at four widths (dark mode and keyboard too) and the test passed`);
+  if (d.kind === "app" && !(Array.isArray(input.flows) && (input.flows as unknown[]).length)) status.unchecked.push("its behaviour was not tested by clicking through it (no flows)");
   if (steps.some((s) => s.ok && s.tool === "site_build" && /"sample"\s*:\s*true/.test(JSON.stringify(s.input ?? "")))) status.unchecked.push("sample content is still on it (it needs the real facts before it is published)");
   return status;
 }
@@ -241,7 +249,9 @@ function siteBuilderStatus(d: Deliverable, steps: readonly StepRecord[], build: 
 /** What the task's record shows about each requested deliverable. `canMake`: whether this setup has a tool that makes files. */
 export function deliverableStatus(objective: string, steps: readonly StepRecord[], canMake: boolean = true): DeliverableStatus[] {
   return requestedDeliverables(objective).filter((d) => d.requiresFile).map((d): DeliverableStatus => {
-    const build = d.kind === "website" || d.kind === "app" ? steps.findLastIndex((s) => s.ok && s.tool === "site_build") : -1;
+    // An "app" that is a script, bot or command-line tool is not a site: the builder's record applies only to a web app.
+    const webApp = d.kind === "website" || (d.kind === "app" && (steps.some((s) => s.tool === "site_build" && (inputOf(s).spec as { kind?: unknown } | undefined)?.kind === "app") || /\b(?:web ?apps?|websites?|web ?pages?|browser|pwa)\b/i.test(objective)));
+    const build = webApp ? steps.findLastIndex((s) => s.ok && s.tool === "site_build") : -1;
     if (build >= 0) return siteBuilderStatus(d, steps, build);
     const made = madeBy(d, steps);
     const status: DeliverableStatus = { deliverable: d, made: made.length > 0, checked: [], unchecked: [], problems: [], fixes: [] };

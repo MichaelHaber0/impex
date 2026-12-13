@@ -230,3 +230,29 @@ test("a single-page app preview answers unknown paths with index.html", async ()
   const p = await startPreview(dir, { spa: true });
   try { const r = await get(`${p.url}/anything/deep`); assert.equal(r.status, 200); assert.match(r.text, /<!doctype html>/i); } finally { await p.close(); }
 });
+
+// ---------------------------------------------------------------- found by the independent review (2026-12-13)
+
+test("a _headers file with a bad name or a non-Latin-1 value cannot crash the preview", async () => {
+  const { dir } = built();
+  fs.writeFileSync(path.join(dir, "_headers"), "/*\n  X-Fine: yes\n  Bad Name: x\n  X-Euro: caf€\n  Content-Security-Policy: default-src 'self'\n");
+  assert.deepEqual(Object.keys(parseHeaders(fs.readFileSync(path.join(dir, "_headers"), "utf8"))).sort(), ["content-security-policy", "x-fine"]);
+  const p = await startPreview(dir, {});
+  try { assert.equal((await get(`${p.url}/index.html`)).status, 200); assert.equal((await get(`${p.url}/index.html`)).status, 200); } finally { await p.close(); }
+});
+
+test("a spec error names the real problem, not a union's 'Invalid input', and reserved slugs and protocol-relative links are refused", () => {
+  const bad = specSchema.safeParse({ name: "X", pages: [{ slug: "", title: "Home", sections: [{ type: "hero", title: "Hi", actions: [{ label: "Go" }] }] }] });
+  assert.equal(bad.success, false);
+  if (!bad.success) assert.match(bad.error.issues.map((i) => i.path.join(".")).join(" "), /actions|href/);
+  const spec = specSchema.parse({ name: "X", pages: [{ slug: "", title: "Home", sections: [{ type: "hero", title: "Hi", actions: [{ label: "Go", href: "//evil.example/x" }] }] }, { slug: "index", title: "Again", sections: [{ type: "text", body: "hello there" }] }, { slug: "404", title: "Gone", sections: [{ type: "text", body: "hello there" }] }] });
+  const text = specProblems(spec).map((p) => p.message).join(" ");
+  assert.match(text, /reserved/);
+  assert.match(text, /not allowed/);
+});
+
+test("a flow's expect step with nothing to check is a failure, not a pass", async () => {
+  const { stepSchema } = await import("../../src/sitebuilder/flows.ts");
+  assert.equal(stepSchema.safeParse({ do: "expect", text: "" }).success, false);
+  assert.equal(stepSchema.safeParse({ do: "expect", gone: "x" }).success, false, "an unknown field is refused");
+});

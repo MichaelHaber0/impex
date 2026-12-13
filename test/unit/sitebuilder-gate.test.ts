@@ -54,6 +54,7 @@ test("sample content that is still on the site is named in the note", () => {
 
 test("an app is not called tested until its behaviour was clicked through", () => {
   const ask = "build me an app that tracks my habits";
+  const build = () => step("site_build", { spec: { kind: "app", name: "Habits", views: [{ slug: "home", title: "Habits", html: "" }] } }, "Built the app");
   const noFlows = deliverableStatus(ask, [build(), step("site_check", {}, PASS)])[0]!;
   assert.ok(noFlows.unchecked.some((u) => /behaviour/.test(u)), JSON.stringify(noFlows));
   const flows = deliverableStatus(ask, [build(), step("site_check", { flows: [{ name: "add", steps: [] }] }, PASS)])[0]!;
@@ -75,4 +76,22 @@ test("words that mean building or testing a site load the site tools with the wo
     assert.ok(got.includes("workspace") && got.includes("web"), `${t} needs workspace and web: ${got}`);
   }
   for (const t of ["what's the weather", "make a note on the site map of the office", "fix the bug in parse.ts and run npm test", "remind me to call Dana"]) assert.ok(!load(t).includes("site"), t);
+});
+
+test("a partial check, a check of another folder, files edited after the check, and a script are not passed off as a tested site", () => {
+  const partial = deliverableStatus(ASK, [build(), step("site_check", { pages: ["index.html"] }, PASS)])[0]!;
+  assert.equal(partial.checked.length, 0);
+  assert.ok(partial.unchecked.some((u) => /only some pages or widths/.test(u)));
+  const narrow = deliverableStatus(ASK, [build(), step("site_check", { viewports: ["desktop"] }, PASS)])[0]!;
+  assert.equal(narrow.checked.length, 0);
+  const other = deliverableStatus(ASK, [build(), step("site_check", { dir: "other" }, PASS)])[0]!;
+  assert.ok(other.problems.some((p) => /never tested/.test(p)), "a check of another folder is no check of this one");
+  const edited = deliverableStatus(ASK, [build(), step("site_check", {}, PASS), step("workspace_write", { path: "site/index.html", content: "x" })])[0]!;
+  assert.equal(edited.checked.length, 0);
+  assert.ok(edited.unchecked.some((u) => /changed after the last site_check/.test(u)));
+  const staticOnly = deliverableStatus(ASK, [build(), step("site_check", { staticOnly: true }, PASS)])[0]!;
+  assert.equal(staticOnly.checked.length, 0);
+  // A bot or command-line "app" is not a site, whatever else the task built.
+  const script = deliverableStatus("write me a python app that renames my files", [build(), step("site_check", {}, PASS)]);
+  assert.ok(script.every((s) => !s.checked.some((c) => /real browser/.test(c))));
 });
