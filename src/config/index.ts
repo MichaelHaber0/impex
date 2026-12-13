@@ -71,7 +71,11 @@ export interface Config {
   /** A Windows notification when IMPEX has something to say and the chat window is not open. */
   desktopNotify: boolean;
   /** Background goals (ADR-0020, ADR-0182): work sessions, paid spend, wall-clock time per goal, and the longest one session. */
-  goals: { maxRounds: number; maxCostUsd: number; maxHours: number; sessionMs: number; pingMs: number };
+  goals: { maxRounds: number; maxCostUsd: number; maxHours: number; sessionMs: number; pingMs: number; concurrency: number };
+  /** ADR-0240: pushes an hour before the rest wait for a summary, and the summaries the environment asks for (his own words override them). */
+  notify: { ratePerHour: number; daily?: string; weekly?: string };
+  /** ADR-0242: the proactive opportunity engine (scores what it notices against a known objective). */
+  proactive: boolean;
   /** Speech in and out on the server (Groq Whisper and Orpheus, or ElevenLabs for the voice). */
   voice: { enabled: boolean; sttModel: string; ttsModel: string; ttsVoice: string; elevenLabsVoiceId?: string; localStt?: { url: string; model: string } };
   telegramChats: number[];
@@ -154,6 +158,11 @@ const FIELDS = {
   IMPEX_GOAL_SESSION_MIN: int(10, 720),
   IMPEX_GOAL_PING_HOURS: int(1, 168),
   IMPEX_GOAL_BUDGET_USD: z.coerce.number().positive(),
+  IMPEX_GOAL_CONCURRENCY: int(1, 4),
+  IMPEX_NOTIFY_RATE: int(1, 200),
+  IMPEX_DAILY_SUMMARY: z.string().regex(/^\d{1,2}:\d{2}$/),
+  IMPEX_WEEKLY_SUMMARY: z.string().regex(/^(?:sun|mon|tue|wed|thu|fri|sat)[a-z]*\s+\d{1,2}:\d{2}$/i),
+  IMPEX_PROACTIVE: onOff,
   IMPEX_VOICE: onOff,
   IMPEX_STT_MODEL: z.string().min(1).max(100),
   IMPEX_TTS_MODEL: z.string().min(1).max(100),
@@ -346,6 +355,11 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const goalHours = read("IMPEX_GOAL_HOURS");
   const goalSessionMin = read("IMPEX_GOAL_SESSION_MIN");
   const goalPingHours = read("IMPEX_GOAL_PING_HOURS");
+  const goalConcurrency = read("IMPEX_GOAL_CONCURRENCY");
+  const notifyRate = read("IMPEX_NOTIFY_RATE");
+  const dailySummary = read("IMPEX_DAILY_SUMMARY");
+  const weeklySummary = read("IMPEX_WEEKLY_SUMMARY");
+  const proactive = read("IMPEX_PROACTIVE") === "on";
   const voiceOn = read("IMPEX_VOICE") === "on";
   const sttModel = read("IMPEX_STT_MODEL");
   const localSttUrl = clean(env.IMPEX_LOCAL_STT_URL);
@@ -451,7 +465,9 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     // Whatever Michael listed comes first, in his order; the rest follow in the default order.
     modelOrder: Object.freeze([...modelOrder, ...DEFAULT_ORDER.filter((id) => !modelOrder.includes(id))]) as string[],
     desktopNotify,
-    goals: Object.freeze({ maxRounds: goalRounds, maxCostUsd: goalBudget, maxHours: goalHours, sessionMs: goalSessionMin * 60_000, pingMs: goalPingHours * 3_600_000 }),
+    goals: Object.freeze({ maxRounds: goalRounds, maxCostUsd: goalBudget, maxHours: goalHours, sessionMs: goalSessionMin * 60_000, pingMs: goalPingHours * 3_600_000, concurrency: goalConcurrency }),
+    notify: Object.freeze({ ratePerHour: notifyRate, ...(dailySummary ? { daily: dailySummary } : {}), ...(weeklySummary ? { weekly: weeklySummary } : {}) }),
+    proactive,
     voice: Object.freeze({ enabled: voiceOn, sttModel, ttsModel, ttsVoice, ...(elevenLabsVoiceId ? { elevenLabsVoiceId } : {}), ...(localSttUrl ? { localStt: Object.freeze({ url: localSttUrl, model: localSttModel }) } : {}) }),
     compactChars,
     pcControl,

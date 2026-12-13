@@ -4,6 +4,7 @@
 // Served as GET /v1/ops and by the /ops command, so "why did that goal stop" needs no digging in logs.
 import type { App } from "../app.ts";
 import type { Goal } from "../goals/store.ts";
+import { missionState, STATE_WORDS, type MissionState } from "../missions/state.ts";
 import type { Job } from "../scheduler/store.ts";
 import type { HaltState } from "../shared/halt.ts";
 import { redactValue } from "../shared/logger.ts";
@@ -20,6 +21,11 @@ export interface MissionRow {
   costUsd: number;
   /** A session is running now, or the last one was cut off (and why), or faults are being waited out. */
   state: string;
+  /** ADR-0241: one of the twelve states, read from what is really happening, and why when it is held back. */
+  stage: MissionState;
+  stageWhy?: string;
+  /** Hours until it is due, when he gave a date. */
+  dueInHours?: number;
   needs?: string;
   nextRunAt: string;
 }
@@ -46,13 +52,22 @@ export interface OpsSnapshot {
   imessage?: { state: string; replies: Record<string, number>; neverDelivered: number };
   /** Quiet hours (ADR-0223) and how many background texts they are holding. */
   quiet?: { hours: string; held: number };
+  /** The notification courier (ADR-0240): what is waiting for a retry, what gave up, what waits for a summary. */
+  courier?: { pending: number; failed: number; digest: number; held: number; last24h: number };
+  /** The proactive engine (ADR-0242): open opportunities and signals it set aside. */
+  proactive?: { open: number; dropped: number; toldToday: number };
+  /** Failure streaks being waited out or reported (ADR-0243), as short lines. */
+  recovery?: string[];
+  /** Standing authorizations in force (ADR-0244), as short lines. */
+  authorizations?: string[];
 }
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 /** A scheduled job this late (after its own time, with the runner looking every few seconds) is stuck, not waiting. */
 const OVERDUE_MS = 10 * 60_000;
 
-export function missionRow(g: Goal, nowMs: number, defaultHours: number): MissionRow {
+export function missionRow(g: Goal, nowMs: number, defaultHours: number, halted = false): MissionRow {
+  const stage = missionState(g, { now: nowMs, halted });
   const hours = g.maxHours ?? defaultHours;
   const state = g.running ? `running session ${g.running.round}`
     : g.cutOff && g.status === "active" ? `carrying on a session cut off (${g.cutOff.reason})`
@@ -61,7 +76,9 @@ export function missionRow(g: Goal, nowMs: number, defaultHours: number): Missio
   return {
     id: g.id, title: clip(g.title, 80), status: g.status, rounds: g.rounds, maxRounds: g.maxRounds,
     hoursUsed: Math.round(((nowMs - Date.parse(g.startedAt ?? g.createdAt)) / 3_600_000) * 10) / 10, maxHours: hours,
-    costUsd: Math.round(g.costUsd * 10000) / 10000, state, ...(g.needs ? { needs: clip(g.needs, 200) } : {}), nextRunAt: g.nextRunAt,
+    costUsd: Math.round(g.costUsd * 10000) / 10000, state, stage: stage.state, ...(stage.why ? { stageWhy: clip(stage.why, 200) } : {}),
+    ...(g.dueAt ? { dueInHours: Math.round(((Date.parse(g.dueAt) - nowMs) / 3_600_000) * 10) / 10 } : {}),
+    ...(g.needs ? { needs: clip(g.needs, 200) } : {}), nextRunAt: g.nextRunAt,
   };
 }
 
@@ -70,6 +87,7 @@ export function buildSnapshot(i: {
   now: number; halt: HaltState; goals: Goal[]; jobs: Job[]; tasks: Array<{ id: string; objective?: string; status: string; startedAt?: string }>;
   todayUsd: number; dailyBudgetUsd: number; defaultHours: number; uptimeS: number; rssBytes: number; pid: number;
   imessage?: OpsSnapshot["imessage"]; quiet?: OpsSnapshot["quiet"];
+  courier?: OpsSnapshot["courier"]; proactive?: OpsSnapshot["proactive"]; recovery?: string[]; authorizations?: string[];
 }): OpsSnapshot {
   const count = (s: Goal["status"]) => i.goals.filter((g) => g.status === s).length;
   const open = i.goals.filter((g) => g.status === "active" || g.status === "blocked");
@@ -91,7 +109,7 @@ export function buildSnapshot(i: {
     process: { uptimeS: Math.round(i.uptimeS), rssMb: Math.round(i.rssBytes / 1048576), pid: i.pid },
     missions: {
       active: count("active"), blocked: count("blocked"), failed: count("failed"), done: count("done"), cancelled: count("cancelled"),
-      rows: open.map((g) => missionRow(g, i.now, i.defaultHours)),
+      rows: open.map((g) => missionRow(g, i.now, i.defaultHours, i.halt.halted)),
     },
     queue: {
       total: i.jobs.length, due: due.length, overdue: late.length,
@@ -102,6 +120,10 @@ export function buildSnapshot(i: {
     cost: { todayUsd: Math.round(i.todayUsd * 10000) / 10000, dailyBudgetUsd: i.dailyBudgetUsd, goalsUsd: Math.round(i.goals.reduce((n, g) => n + g.costUsd, 0) * 10000) / 10000 },
     ...(i.imessage ? { imessage: i.imessage } : {}),
     ...(i.quiet ? { quiet: i.quiet } : {}),
+    ...(i.courier ? { courier: i.courier } : {}),
+    ...(i.proactive ? { proactive: i.proactive } : {}),
+    ...(i.recovery?.length ? { recovery: i.recovery } : {}),
+    ...(i.authorizations?.length ? { authorizations: i.authorizations } : {}),
   };
 }
 
@@ -114,6 +136,8 @@ export function opsSnapshot(app: App, now: () => number = Date.now): OpsSnapshot
     uptimeS: process.uptime(), rssBytes: process.memoryUsage().rss, pid: process.pid,
     ...(app.imessage ? { imessage: app.imessage.summary() } : {}),
     quiet: { hours: app.quiet.describe(), held: app.notifier.heldCount() },
+    ...(app.notifier.courier ? { courier: app.notifier.courier.counts() } : {}),
+    proactive: app.proactive.stats(), recovery: app.recovery.lines(), authorizations: app.standing.lines(),
   }), app.logger.redact);
 }
 
@@ -122,13 +146,17 @@ export function describeOps(o: OpsSnapshot): string {
   const lines = [
     o.halt.halted ? `EMERGENCY STOP IS ON since ${o.halt.at ?? "?"}${o.halt.reason ? ` (${o.halt.reason})` : ""}: nothing that changes anything runs.` : "Running normally (no emergency stop).",
     `Missions: ${o.missions.active} active, ${o.missions.blocked} blocked, ${o.missions.failed} failed, ${o.missions.done} done.`,
-    ...o.missions.rows.map((m) => `  [${m.id}] ${m.title}: ${m.state}, session ${m.rounds}/${m.maxRounds}, ${m.hoursUsed}/${m.maxHours} h, $${m.costUsd.toFixed(4)}${m.needs ? `, needs: ${m.needs}` : ""}`),
+    ...o.missions.rows.map((m) => `  [${m.id}] ${m.title}: ${STATE_WORDS[m.stage]}${m.stageWhy ? ` (${m.stageWhy})` : ""}${m.state !== m.stage && m.state !== STATE_WORDS[m.stage] ? ` [${m.state}]` : ""}, session ${m.rounds}/${m.maxRounds}, ${m.hoursUsed}/${m.maxHours} h, $${m.costUsd.toFixed(4)}${m.needs ? `, needs: ${m.needs}` : ""}`),
     `Queue: ${o.queue.total} scheduled, ${o.queue.due} due now, ${o.queue.overdue} overdue${o.queue.overdue ? ` (oldest ${o.queue.oldestOverdueMin} min)` : ""}.`,
     `Waiting for you (dead letters): ${o.deadLetters.length}.`,
     ...o.deadLetters.slice(0, 8).map((d) => `  ${d.kind} ${d.id}: ${d.title} - ${d.why}`),
     `Cost today: $${o.cost.todayUsd.toFixed(4)} of $${o.cost.dailyBudgetUsd.toFixed(2)}; goals so far $${o.cost.goalsUsd.toFixed(4)}.`,
     ...(o.imessage ? [`iMessage line: ${o.imessage.state}${Object.keys(o.imessage.replies).length ? `; replies by state: ${Object.entries(o.imessage.replies).map(([k, v]) => `${k} ${v}`).join(", ")}` : ""}${o.imessage.neverDelivered ? `; ${o.imessage.neverDelivered} never arrived` : ""}.`] : []),
     ...(o.quiet ? [`Quiet hours: ${o.quiet.hours}${o.quiet.held ? `; holding ${o.quiet.held} background text${o.quiet.held === 1 ? "" : "s"} until they end` : ""}.`] : []),
+    ...(o.courier ? [`Notifications: ${o.courier.pending} waiting for a retry, ${o.courier.failed} gave up, ${o.courier.digest} waiting for a summary, ${o.courier.held} held; ${o.courier.last24h} in the last 24 h.`] : []),
+    ...(o.proactive ? [`Proactive: ${o.proactive.open} open opportunit${o.proactive.open === 1 ? "y" : "ies"}, ${o.proactive.toldToday} told today, ${o.proactive.dropped} weak or unrelated signals set aside.`] : []),
+    ...(o.recovery ? [`Recovering: ${o.recovery.length}.`, ...o.recovery.map((l) => `  ${l}`)] : []),
+    ...(o.authorizations ? [`Standing authorizations: ${o.authorizations.length}.`, ...o.authorizations.map((l) => `  ${l}`)] : []),
     `Process: up ${o.process.uptimeS} s, ${o.process.rssMb} MB.`,
   ];
   return lines.join("\n");

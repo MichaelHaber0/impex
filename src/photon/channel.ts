@@ -154,7 +154,9 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
   // The one gate for any file IMPEX hands to the owner, whether it came with a reply or from a finished goal.
   async function sendOwnerFile(chat: string, file: string): Promise<void> {
     const resolved = await fs.realpath(file);
-    const relative = path.relative(app.config.dataDir, resolved);
+    // Both sides resolved the same way: a data folder reached through a link or a Windows short name (RUNNER~1) must still be private.
+    const dataRoot = await fs.realpath(app.config.dataDir).catch(() => app.config.dataDir);
+    const relative = path.relative(dataRoot, resolved);
     if (relative === "" || (!relative.startsWith(".." + path.sep) && relative !== ".." && !path.isAbsolute(relative) &&
         !relative.startsWith("screenshots" + path.sep) && !relative.startsWith("workspaces" + path.sep))) {
       throw new Error("IMPEX private state cannot be attached.");
@@ -214,15 +216,18 @@ export function startPhotonChannel(app: App, connector: ReturnType<typeof create
     }
     leave ??= app.notifier.addChannel({
       name: "photon", kind: "push", priority: 5,
-      async send(text, { title, files }) {
+      async send(text, { title, files, key }) {
         const chat = connector.currentChat();
         if (!chat) throw new Error("No paired Photon owner.");
-        await delivery.sendText(chat, title ? title + "\n\n" + text : text);
+        const states = await delivery.sendText(chat, title ? title + "\n\n" + text : text, key ? { origin: "notify:" + key } : {});
         // A finished goal or scheduled job hands over the files it made (ADR-0222); one that cannot go is said, not lost.
         for (const file of (files ?? []).slice(0, 5)) {
           try { await sendOwnerFile(chat, file); }
           catch { await delivery.sendText(chat, "I made " + path.basename(file) + " but could not attach it. It is on the computer where I work."); }
         }
+        // What Photon said about it (ADR-0240): "accepted" is not "delivered", and the history keeps the difference.
+        const last = states.at(-1);
+        return { state: last === "read" ? "read" as const : last === "delivered" ? "delivered" as const : "accepted" as const };
       },
       async ask(req) {
         const chat = connector.currentChat();
