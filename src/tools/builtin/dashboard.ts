@@ -140,7 +140,8 @@ export function dashboardTools(app: App): Tool<any>[] {
   const proposalDecide: Tool<z.infer<typeof decideInput>> = {
     name: "proposal_decide",
     description: "Accept or reject one proposed skill or lesson by its id from proposals_show, when Michael says so.",
-    risk: "consequential", group: DASHBOARD_GROUP, input: decideInput, askWhenTainted: () => true,
+    risk: "consequential", repeatSafe: true, // a second decision finds no such proposal
+    group: DASHBOARD_GROUP, input: decideInput, askWhenTainted: () => true,
     async run({ id, accept }) {
       const r = app.decideProposal(id, accept);
       if (!r) throw new Error("No such proposal.");

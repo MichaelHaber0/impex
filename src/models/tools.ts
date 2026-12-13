@@ -125,6 +125,7 @@ export function modelTools(opts: ModelToolsOptions): Tool<any>[] {
     name: "add_model_key",
     description: "Switch a free model provider on with an API key you obtained for Michael on the provider's own page. The key is checked against the provider, kept in IMPEX's key store and never shown again. Never repeat a key in your reply or write it anywhere else.",
     risk: "consequential",
+    repeatSafe: true, // adding the same key again changes nothing
     group: MODELS_GROUP,
     input: keyInput,
     async run(i) {

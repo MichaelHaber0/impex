@@ -238,7 +238,7 @@ export function contactTools(store: ContactStore): Tool<any>[] { // eslint-disab
   const forgetInput = z.object({ who }).strict();
   const forget: Tool<z.infer<typeof forgetInput>> = {
     name: "contact_forget",
-    description: "Delete a contact.",
+    description: "Delete a saved contact (by name, email or id) from the contact book.",
     risk: "reversible",
     group: CONTACTS_GROUP,
     privateOutput: true,
