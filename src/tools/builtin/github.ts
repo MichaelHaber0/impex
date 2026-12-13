@@ -90,6 +90,7 @@ export function githubTools(o: { reposDir: string; downloadsDir?: string; getTok
     name: "install_repo",
     description: "Download a GitHub project into IMPEX's workspace (workspace/repos/<name>), or update it, and install it: npm install for Node projects, a private Python venv for Python ones. Returns where it is, how it installed, and the start of its README.",
     risk: "consequential",
+    repeatSafe: true, // downloading or updating the same project again leaves the same folder, nothing doubled
     group: "code",
     untrustedOutput: true,
     input: installInput,

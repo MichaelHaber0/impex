@@ -439,11 +439,24 @@ test("hitting a limit while verifying returns the earlier answer with a note", a
       { reply: "Draft answer" },
       { reply: "", stopReason: "tool_use", toolCalls: [call("t1", "lookup", { q: "x" })] },
     ],
-  }, { limits: { maxSteps: 3, maxTimeMs: 10_000, maxCostUsd: 0.001 } });
+  }, { limits: { maxSteps: 3, maxTimeMs: 10_000, maxCostUsd: 5, autoContinueMax: 0 } });
   const r = await runTask(opts, history, "x");
   assert.equal(r.record.status, "limit");
   assert.match(r.text, /^Draft answer\n\n/);
-  assert.match(r.text, /stopped at the cost limit \(\$0\.00\) while checking my plan\. Still open: 1\. A\./);
+  assert.match(r.text, /stopped at the step limit \(3\) while checking my plan\. Still open: 1\. A\./);
+});
+
+// E-524: the scenario above used to trigger on the cost limit by letting a paid call overshoot it. The router now refuses a
+// paid call that could cost more than the task has left, so the cost limit ends the task cleanly at the next call
+// instead of after an overshoot, and never as an exception once the task has begun.
+test("E-524: when a paid call could cost more than the task has left, the task stops at the cost limit with a note, not an error", async () => {
+  const { opts } = setup({
+    anthropic: [planTurn("p1", [planStep("A", "pending")]), { reply: "Draft answer" }],
+  }, { limits: { maxSteps: 6, maxTimeMs: 10_000, maxCostUsd: 0.001, autoContinueMax: 0 } });
+  const r = await runTask(opts, history, "x");
+  assert.equal(r.record.status, "limit");
+  assert.match(r.text, /cost limit/);
+  assert.ok(r.record.costUsd <= 0.001, `spent $${r.record.costUsd}, over the task limit`);
 });
 
 test("a model failure while verifying returns the earlier answer; history keeps what ran, minus the nudge", async () => {

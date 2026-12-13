@@ -108,7 +108,7 @@ export function scheduleTools(schedule: Schedule): Tool<any>[] {
 
   const listSchedules: Tool<Record<string, never>> = {
     name: "list_schedules",
-    description: "List scheduled tasks.",
+    description: "List the scheduled tasks and watches: id, when each next runs, what it does.",
     risk: "read_only",
     input: z.object({}).strict(),
     async run() {
