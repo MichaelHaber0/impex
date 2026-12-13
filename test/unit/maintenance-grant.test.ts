@@ -66,3 +66,11 @@ test("the grant never covers a tool that is neither an edit nor a command, and i
   r.off();
   assert.equal(r.covered("edit_code", { path: path.join(r.folder, "index.html"), old_text: "a", new_text: "b" }), false, "IMPEX_MAINTENANCE off");
 });
+
+test("review: a command argument that names a Windows drive or share is never covered, on any system, and .. is found with a backslash too", () => {
+  const r = rig();
+  for (const cmd of ["node C:/Windows/Temp/evil.js", "node c:/tmp/x.js", "node C:evil.js", "node //server/share/x.js", "node ..\\..\\evil.js", "node src/..\\..\\evil.js", "npm test --prefix=C:/x"]) {
+    assert.equal(r.covered("run_command", { command: cmd, cwd: r.folder }), false, cmd);
+  }
+  assert.equal(r.covered("run_command", { command: "node build.js", cwd: r.folder }), true, "a plain run is still covered");
+});

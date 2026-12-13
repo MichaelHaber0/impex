@@ -86,7 +86,9 @@ export function diffSnapshots(prev: Snapshot | undefined, next: Snapshot): Chang
     out.push({ kind: "unreachable", score: 90, text: `page could not be read (${clean(next.error, 100)})${prev?.ok || prev?.lastGoodAt ? `; last good read ${prev.ok ? prev.fetchedAt : prev.lastGoodAt}` : ""}` });
     return out;
   }
-  const good = prev && prev.ok ? prev : undefined;
+  // After an outage the snapshot is not ok but still carries the last good items (lastGoodAt): compare with those, so a price
+  // that changed meanwhile is reported, then say the page is readable again.
+  const good = prev && (prev.ok || prev.lastGoodAt) ? prev : undefined;
   if (!good) {
     out.push({ kind: prev ? "recovered" : "baseline", score: prev ? 50 : 10, text: `${prev ? "readable again; new baseline" : "first snapshot (baseline)"}: ${next.items.length} priced item(s), ${next.headlines.length} heading(s)` });
     return out;
@@ -106,5 +108,6 @@ export function diffSnapshots(prev: Snapshot | undefined, next: Snapshot): Chang
   const hb = new Set(good.headlines), ha = new Set(next.headlines);
   for (const h of next.headlines) if (!hb.has(h)) out.push({ kind: "headline added", score: 30, text: `new heading: ${quoted(h)}` });
   for (const h of good.headlines) if (!ha.has(h)) out.push({ kind: "headline removed", score: 25, text: `heading gone: ${quoted(h)}` });
+  if (!good.ok) out.push({ kind: "recovered", score: 50, text: `readable again after an outage (last good read ${good.lastGoodAt}); changes are against that read` });
   return out.sort((a, b) => b.score - a.score);
 }

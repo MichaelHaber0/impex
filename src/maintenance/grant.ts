@@ -46,8 +46,11 @@ function plainCommand(folderReal: string, command: string): boolean {
   for (const t of tokens.slice(1)) {
     if (RISKY_OPTION.test(t)) return false;
     const val = t.includes("=") ? t.slice(t.indexOf("=") + 1) : t;
-    if (/(?:^|\/)\.\.(?:\/|$)/.test(val) || val.startsWith("~")) return false;
-    if (val.startsWith("/") && insideRel(folderReal, val, true) === undefined) return false;
+    if (/(?:^|[\\/])\.\.(?:[\\/]|$)/.test(val) || val.startsWith("~")) return false;
+    // A drive ("C:/x", "C:x"), a share ("//server/x") or a rooted path: the same on every system, so a Windows path is never
+    // taken for a relative name on Linux (and "C:x" is not a plain name anywhere).
+    if (/^[A-Za-z]:/.test(val) || val.startsWith("//")) return false;
+    if ((val.startsWith("/") || path.isAbsolute(val)) && insideRel(folderReal, val, true) === undefined) return false;
   }
   return true;
 }
