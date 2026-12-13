@@ -1,0 +1,43 @@
+# ADR-0246: The site quality engine: a real browser at four widths, file checks, behaviour flows, and what it does not prove
+
+Date: 2026-12-13. Status: built (draft PR), real headless Chrome 158 on the cloud container; Lighthouse code written but never run
+(not installed); not deployed. Owner's directive (2026-12-13, sections 8, 11): visual and functional quality measured, not guessed.
+
+## Decision (`src/sitebuilder/check*.ts`, `runner.ts`, `flows.ts`, `audit-script.ts`; tool `site_check`)
+1. **File checks** (`check-static.ts`, own forgiving HTML reader): doctype, lang, charset, title, description, viewport (and that
+   zoom is not blocked), favicon, landmarks, one h1 and no skipped heading levels, thin pages, placeholder text, picture alt
+   text and size and weight and external source, link names and dead, broken and anchor links, `noopener`, field labels, button
+   names, form action and submit, iframe titles, table headers, duplicate ids, aria references, missing assets, external
+   resources, inline style, script and handlers, page weight, a 404, duplicate titles, orphan pages, sitemap, security headers,
+   completeness against the kind of site, sample content. An app (`assets/app.js`) is judged by its views (`#/name` must exist)
+   and its forms are JavaScript's, which flows test.
+2. **A real browser** (`runner.ts`): headless Chrome, Edge or Chromium found on the computer (no download), in its own temporary
+   profile, launched with `--host-resolver-rules` that map every host except 127.0.0.1 to nothing: an external request is
+   recorded as a finding, never loaded. It runs through the server fence like IMPEX's other browsers and with a child
+   environment stripped of IMPEX's keys. Every page is opened at mobile 360, tablet 768, desktop 1280 and wide 1920, then once
+   in dark mode, then walked with the Tab key.
+3. **What is measured in the page** (`audit-script.ts`): horizontal overflow and which element causes it, text contrast against the
+   real painted background (including placeholder text), broken, blurry and distorted pictures, tap targets under 44px, text under
+   14px, heading structure, a call to action above the fold, empty vertical bands, overlapping and clipped text, console
+   errors and exceptions, failed requests, bytes, and on mobile with emulated Slow 4G and 4x CPU the largest paint and layout
+   shift. A control that shows nothing when focused, and a keyboard trap, are findings.
+4. **Behaviour** (`flows.ts`): `flows` (goto, click, type, select, check, press, wait, expect, reload) run with real mouse and
+   keyboard events through the browser protocol. A control is found by its visible text, label, placeholder, aria-label or an
+   explicit selector. A failed step fails the check and a screenshot of the failure is saved.
+5. **Lighthouse only if it is installed** (`lighthouse.ts`, found on the path or in `node_modules/.bin`); its scores become
+   findings. When it is not there the report says so; nothing is estimated or invented.
+6. **The gate**: PASS means no blocker and no major finding. Scores are finding counts, not taste. `verification` is `browser` or
+   `static`; with no browser only the file checks run and the answer says "NOT tested in a browser". `publishReady` needs PASS,
+   a browser run and no sample content.
+7. **An honest report** (`reports/site/site-report.md` and `.json`, screenshots): findings with where and how to fix, flows, the
+   numbers, and a fixed section "What this does not prove" (a person's judgement of taste, screen-reader use, real devices, real
+   network, content accuracy, anything behind a login).
+
+## Found by the engine's own tests
+- A dark-mode button for a mid-tone purple brand had 4.0:1 text contrast, because black and white both fail near that tone: the fill is now lightened until one passes.
+- The header button in light mode was 3.5:1 (a link rule overrode the button colour); a menu that hid itself after load shifted the layout; both found by the browser audit and fixed.
+- App pages were wrongly called thin or broken (hash routes, JavaScript-handled forms).
+
+## Not done, on purpose
+- Flows are written by the model; the engine does not crawl every clickable thing (E-739).
+- No screen-reader run (E-739), no real devices, no visual-diff baseline.

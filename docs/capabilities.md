@@ -275,6 +275,15 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   private headless Chrome per workspace behind an SSRF-blocking egress proxy with a human-only guard (`web` group: `web_go`,
   `web_read`, `web_act`; all three taint the task, and a new tab whose address carries a query asks after a page was read,
   E-173). The UI check waits for the app's `appReady` mark before it clicks (E-170).
+- Website and app builder (ADR-0245..0248, `src/sitebuilder/`, group `site`, loaded by words like "build me a website"): `site_plan`
+  (what a complete site of the kind needs), `site_build` (a spec of words and facts to a static site with a design system whose
+  text pairs meet WCAG AA in light and dark, a strict CSP in `_headers`, responsive layout; the model's own `custom.css` and
+  `main.js` are never overwritten; unknown facts are marked `sample: true` and shown as such), `site_preview` (127.0.0.1 only,
+  and the workspace browser's `web_go` can open it, E-490), `site_check` (file checks plus real headless Chrome at 360, 768,
+  1280 and 1920, dark mode, a keyboard walk, emulated Slow 4G, console and network errors, and click-through `flows`; PASS means
+  no blocker or major finding; with no browser it reads files only and says so; Lighthouse only if installed), `site_package`
+  (refuses an untested or changed site; ZIP with the test report, `stage: true` for `site_publish`). Nothing publishes by itself.
+  The deliverable gate reads its record. Tested with a real Chrome and scripted models; no live model, no deployment (E-733, E-737).
 
 ## Public service for other people (off)
 - The public welcome page (`src/public/web/`) features the IMPEX mascot and links to the existing signup form.

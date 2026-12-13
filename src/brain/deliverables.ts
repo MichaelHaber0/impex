@@ -214,9 +214,35 @@ function pageSource(steps: readonly StepRecord[], made: readonly number[]): stri
 
 const THIN = { document: 300, spreadsheet: 1, presentation: 3 } as const;
 
+/**
+ * A site made with the site builder (ADR-0245): what the record shows about its last build and the test that followed.
+ * The test result comes from the tool's own answer ("Result: PASS ..."), never from what the model says about it.
+ */
+function siteBuilderStatus(d: Deliverable, steps: readonly StepRecord[], build: number): DeliverableStatus {
+  const status: DeliverableStatus = { deliverable: d, made: true, checked: [], unchecked: [], problems: [], fixes: [] };
+  const checks = steps.map((s, idx) => ({ s, idx })).filter((x) => x.idx > build && x.s.tool === "site_check");
+  const last = checks.at(-1);
+  if (!last) {
+    status.problems.push(`${d.label} was built but never tested (site_check opens it in a real browser at four widths and runs its behaviour)`);
+    return status;
+  }
+  const head = /^Result:\s*(PASS|FAIL)/m.exec(last.s.output)?.[1];
+  if (!last.s.ok || head === "FAIL") {
+    status.problems.push(`${d.label} still fails its own test (blocker or major findings): fix the cause, build and run site_check again`);
+    return status;
+  }
+  if (head === "PASS" && !/NOT tested in a browser/.test(last.s.output)) status.checked.push(`${d.label} was opened in a real browser at four widths (dark mode and keyboard too) and the test passed`);
+  else status.unchecked.push("only the site's files were read: no browser ran, so layout, contrast, keyboard use and behaviour are unverified");
+  if (d.kind === "app" && !(Array.isArray(inputOf(last.s).flows) && (inputOf(last.s).flows as unknown[]).length)) status.unchecked.push("its behaviour was not tested by clicking through it (no flows)");
+  if (steps.some((s) => s.ok && s.tool === "site_build" && /"sample"\s*:\s*true/.test(JSON.stringify(s.input ?? "")))) status.unchecked.push("sample content is still on it (it needs the real facts before it is published)");
+  return status;
+}
+
 /** What the task's record shows about each requested deliverable. `canMake`: whether this setup has a tool that makes files. */
 export function deliverableStatus(objective: string, steps: readonly StepRecord[], canMake: boolean = true): DeliverableStatus[] {
   return requestedDeliverables(objective).filter((d) => d.requiresFile).map((d): DeliverableStatus => {
+    const build = d.kind === "website" || d.kind === "app" ? steps.findLastIndex((s) => s.ok && s.tool === "site_build") : -1;
+    if (build >= 0) return siteBuilderStatus(d, steps, build);
     const made = madeBy(d, steps);
     const status: DeliverableStatus = { deliverable: d, made: made.length > 0, checked: [], unchecked: [], problems: [], fixes: [] };
     if (!made.length) {

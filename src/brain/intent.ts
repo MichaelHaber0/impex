@@ -12,6 +12,8 @@ const HINTS: Record<string, RegExp> = {
   goals: /\b(goals?|missions?|projects?|in the background|background|keep working|keep going|overnight|until (it'?s |it is )?(done|finished)|on your own|autonomous(ly)?|long[- ]running|while i('m| am) (away|asleep|out|gone)|while (my |the )?(pc|computer|laptop) is (off|asleep|closed))\b/i,
   contacts: /\b(contacts?|customers?|clients?|suppliers?|vendors?|buyers?|leads?|partners?|who is|who's|who was|relationship|crm|address book|phone number|email address|follow[- ]?up with|last (talked|spoke|emailed|heard)|introduce|reach out|write to|email (him|her|them)|my (brother|sister|mom|dad|mother|father|wife|husband|friend|boss|cousin|uncle|aunt))\b/i,
   data: /\b(csv|tsv|xlsx|excel|spreadsheets?|sheets?|datasets?|data ?set|tables?|rows?|columns?|dedupe|de-?duplicate|duplicates?|averages?|totals?|sum (of|up)|group(ed)? by|pivot|clean (up )?(the |this |my )?(data|list|file)|merge (the |two )?(lists|files|sheets)|charts?|graphs?|plot|docx|word (doc|document|file)|pdfs?|documents?|reports?|proposals?|letters?|price ?lists?|quotes?|invoices?|one-?pagers?|brochures?|owes?|owed|owing|overdue|unpaid|receivables?|expenses?|transactions?|bank statements?|kpis?|content calendar|posting plan)\b/i,
+  // The website and app builder (ADR-0245): building, previewing and testing a site in a real browser.
+  site: /\b(?:(?:build|make|create|design|generate|launch|develop|redesign|prototype)\s+(?:me\s+|us\s+)?(?:an?\s+|the\s+|my\s+|our\s+)?(?:(?:[\w-]+\s+){0,2}(?:web ?sites?|web ?apps?|landing pages?|home ?pages?|portfolio sites?|online shop|web ?stores?|pwa)|(?:new\s+|simple\s+|small\s+|whole\s+|complete\s+|full\s+|one-page\s+|responsive\s+|professional\s+|free\s+)+sites?)|(?:test|check|audit|review|verify|qa)\s+(?:my\s+|the\s+|this\s+|our\s+)?(?:web ?sites?|web ?apps?|landing pages?|site|pages?\s+(?:layout|design))|lighthouse|responsive(?:ness)?|mobile[- ]friendly|(?:site|website|web ?page)\s+(?:design|builder|preview|check|test)\w*)\b/i,
   pet: /\b(electron|desktop pet|(my|the|your|impex'?s?) pet|pet)\b/i,
   workspace: /\b(workspaces?|sandbox(ed)?|(build|make|create|code|write) (me |us )?(an? |the |my )?(new )?(app|web ?app|website|web ?site|site|landing page|game|dashboard|prototype|tool|program|calculator|script)|(make|create|build|generate|prepare) (me |us )?(an? |the )?(spreadsheet|excel( file| sheet)?|word (doc|document|file)|powerpoint|presentation|slide ?deck|slides|deck|pdf|zip( file)?)|pptx|xlsx|docx|continue (building|working on|the)|(the|my|that) project|(publish|deploy|host) (it|this|that|the|my) (site|website|page)|cloudflare|pages\.dev)\b/i,
   web: /(\b(browse|browsing|scrape|scraping|crawl|visit|go to|look (it )?up on|open (the |this |that |their )?(site|page|website|web ?page|link|url)|(on|from|at|of) (the |this |that |their |a |his |her )?(site|page|website|web ?page|web ?site)|fill (in|out) (the |this |a )?(form|application)|extract|research|compare (the )?(prices|products|options|plans)|price comparison)\b|https?:\/\/|\bwww\.)/i,
@@ -39,7 +41,7 @@ export function registerHint(group: string, words: string[]): void {
 }
 
 // A group that cannot work without another: changing IMPEX's own code needs the coding tools.
-const NEEDS: Record<string, string[]> = { self: ["code"] };
+const NEEDS: Record<string, string[]> = { self: ["code"], site: ["workspace", "web"] };
 
 /** Groups a run-time group cannot work without (a website connection is worked on with the browser tools). */
 export function registerNeeds(group: string, needs: string[]): void {
@@ -59,6 +61,7 @@ const OWN_WORDS: Record<string, RegExp> = {
   browser: /\b(browser|browse|websites?|web ?sites?|web ?pages?|youtube|amazon|ebay|linkedin|twitter|facebook|instagram|reddit)\b/i,
   // The managed project workspaces (a sandbox with its own files) are for building deliverables; "your workspace" or "the project"
   // in a request about a folder of code made models write into a sandbox the user's project is not in (E-322).
+  site: /\b(?:(?:build|make|create|design|generate|launch|develop|redesign|prototype)\s+(?:me\s+|us\s+)?(?:an?\s+|the\s+|my\s+|our\s+)?(?:(?:[\w-]+\s+){0,2}(?:web ?sites?|web ?apps?|landing pages?|home ?pages?|portfolio sites?|online shop|web ?stores?|pwa)|(?:new\s+|simple\s+|small\s+|whole\s+|complete\s+|full\s+|one-page\s+|responsive\s+|professional\s+|free\s+)+sites?)|(?:test|check|audit|review|verify|qa)\s+(?:my\s+|the\s+|this\s+|our\s+)?(?:web ?sites?|web ?apps?|landing pages?|site|pages?\s+(?:layout|design))|lighthouse|responsive(?:ness)?|mobile[- ]friendly|(?:site|website|web ?page)\s+(?:design|builder|preview|check|test)\w*)\b/i,
   workspace: /\b(sandbox(ed)?|(build|make|create|generate|prepare) (me |us )?(an? |the )?(spreadsheet|excel|word (doc|document|file)|powerpoint|presentation|slide ?deck|slides|pdf|zip|website|web ?site|web ?app|landing page|game)|pptx|xlsx|docx|continue (building|working on)|(publish|deploy|host) (it|this|that|the|my) (site|website|page)|cloudflare|pages\.dev|w-[a-z0-9]{12})\b/i,
 };
 

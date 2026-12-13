@@ -1,0 +1,293 @@
+// A headless Chrome for checking a site (ADR-0246): its own throwaway profile, no saved sign-ins, and a network that
+// resolves nothing except this computer (`--host-resolver-rules`): a page under test cannot reach the internet or the
+// local network, and what it tries to fetch from elsewhere is recorded as "external", not loaded. Started on demand,
+// closed when the check ends. IMPEX's keys are not in its environment.
+import { spawn, type ChildProcess } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { Cdp, findChrome } from "../browser/internal.ts";
+import { browserNeeds, fencedPlan } from "../shell/fence.ts";
+import { childEnv } from "../tools/builtin/pc.ts";
+import { AUDIT, FOCUS_BASELINE, FOCUS_NOW, PERF_INIT } from "./audit-script.ts";
+
+export interface Viewport { name: string; width: number; height: number; mobile: boolean }
+export const DEFAULT_VIEWPORTS: Viewport[] = [
+  { name: "mobile", width: 360, height: 740, mobile: true },
+  { name: "tablet", width: 768, height: 1024, mobile: false },
+  { name: "desktop", width: 1280, height: 800, mobile: false },
+  { name: "wide", width: 1920, height: 1080, mobile: false },
+];
+export const viewportLabel = (v: Viewport): string => `${v.name} ${v.width}`;
+
+export class SiteBrowserError extends Error {}
+
+export interface Capture {
+  /** Console errors, uncaught exceptions and browser-reported problems (security policy, mixed content), deduplicated. */
+  errors: string[];
+  warnings: string[];
+  /** Requests that answered 4xx/5xx or failed on this computer. */
+  failed: Array<{ url: string; why: string; type: string }>;
+  /** Other sites the page tried to reach (not loaded). */
+  external: string[];
+  requests: number;
+  bytes: number;
+}
+
+export interface FocusStep { sel: string; name: string; visibleIndicator: boolean; focusVisible: boolean; inView: boolean; tag: string }
+
+export interface Visit {
+  url: string;
+  status: number;
+  loadMs: number;
+  capture: Capture;
+  /** What the in-page audit measured; undefined when the page did not load. */
+  audit?: any; // eslint-disable-line @typescript-eslint/no-explicit-any
+  /** Largest contentful paint and layout shift under emulated Slow 4G and a 4x slower CPU (mobile loads only). */
+  throttled?: { lcp: number; cls: number; loadMs: number } | undefined;
+  shot?: Buffer;
+  fullShot?: Buffer;
+  error?: string;
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+export class SiteBrowser {
+  private proc: ChildProcess;
+  private port: number;
+  private browser: Cdp;
+  private profile: string;
+  private constructor(proc: ChildProcess, port: number, browser: Cdp, profile: string) { this.proc = proc; this.port = port; this.browser = browser; this.profile = profile; }
+
+  static available(): { ok: boolean; chrome?: string; reason: string } {
+    const chrome = findChrome();
+    return chrome ? { ok: true, chrome, reason: `Chrome found (${path.basename(chrome)})` } : { ok: false, reason: "No Chrome, Edge or Chromium on this computer (set IMPEX_BROWSER_PATH to one), so only the checks that need no browser can run." };
+  }
+
+  static async launch(o: { chrome?: string; ports?: number[] } = {}): Promise<SiteBrowser> {
+    const chrome = o.chrome ?? findChrome();
+    if (!chrome) throw new SiteBrowserError(SiteBrowser.available().reason);
+    const profile = fs.mkdtempSync(path.join(os.tmpdir(), "impex-site-check-"));
+    const args = [
+      "--headless=new", "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1", `--user-data-dir=${profile}`,
+      "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost",
+      "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-sync", "--disable-background-networking", "--disable-component-update",
+      "--disable-default-apps", "--disable-features=Translate,MediaRouter,OptimizationHints,AutofillServerCommunication", "--force-device-scale-factor=1",
+      "--js-flags=--max-old-space-size=384", "--mute-audio", "--password-store=basic", "--hide-scrollbars",
+      ...(process.platform === "linux" ? ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"] : []),
+      "about:blank",
+    ];
+    const plan = fencedPlan(chrome, args, browserNeeds([profile], o.ports?.length ? { ports: o.ports.map((p) => [p, p] as [number, number]) } : {}));
+    const proc = spawn(plan.file, plan.args, { stdio: "ignore", windowsHide: true, env: childEnv() });
+    proc.on("error", () => {});
+    try {
+      const port = await new Promise<number>((resolve, reject) => {
+        const until = Date.now() + 20_000;
+        const tick = () => {
+          try { const first = fs.readFileSync(path.join(profile, "DevToolsActivePort"), "utf8").split(/\r?\n/)[0]; if (first && Number(first) > 0) return resolve(Number(first)); } catch { /* not yet */ }
+          if (proc.exitCode !== null) return reject(new SiteBrowserError("The browser exited while starting."));
+          if (Date.now() > until) { proc.kill(); return reject(new SiteBrowserError("The browser did not start within 20 seconds.")); }
+          setTimeout(tick, 100);
+        };
+        tick();
+      });
+      const version = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json() as { webSocketDebuggerUrl: string };
+      const browser = await Cdp.open(version.webSocketDebuggerUrl);
+      return new SiteBrowser(proc, port, browser, profile);
+    } catch (e) {
+      try { proc.kill("SIGKILL"); } catch { /* gone */ }
+      fs.rmSync(profile, { recursive: true, force: true });
+      throw e;
+    }
+  }
+
+  /** A fresh tab with the collectors installed. */
+  async newPage(): Promise<PageSession> {
+    const t = await (await fetch(`http://127.0.0.1:${this.port}/json/new?about:blank`, { method: "PUT" })).json() as { id: string; webSocketDebuggerUrl: string };
+    const cdp = await Cdp.open(t.webSocketDebuggerUrl);
+    const s = new PageSession(cdp, t.id, this.port);
+    await s.init();
+    return s;
+  }
+
+  async close(): Promise<void> {
+    try { await this.browser.send("Browser.close", {}, 3000); } catch { /* already gone */ }
+    this.browser.close();
+    if (this.proc.exitCode === null) {
+      await new Promise<void>((r) => { const t = setTimeout(() => { try { this.proc.kill("SIGKILL"); } catch { /* */ } r(); }, 3000); this.proc.once("exit", () => { clearTimeout(t); r(); }); });
+    }
+    fs.rmSync(this.profile, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  }
+}
+
+export class PageSession {
+  capture: Capture = emptyCapture();
+  private origin = "";
+  private inflight = new Set<string>();
+  private loaded = false;
+  private mainStatus = 0;
+  private mainUrl = "";
+  private types = new Map<string, string>();
+  private urls = new Map<string, string>();
+
+  readonly cdp: Cdp;
+  private id: string;
+  private port: number;
+  constructor(cdp: Cdp, id: string, port: number) { this.cdp = cdp; this.id = id; this.port = port; }
+
+  async init(): Promise<void> {
+    const c = this.cdp;
+    c.on((method, p) => this.onEvent(method, p));
+    await c.send("Page.enable"); await c.send("Network.enable"); await c.send("Runtime.enable"); await c.send("Log.enable");
+    await c.send("Network.setBypassServiceWorker", { bypass: true });
+    await c.send("Network.setCacheDisabled", { cacheDisabled: true });
+    await c.send("Page.addScriptToEvaluateOnNewDocument", { source: PERF_INIT });
+  }
+
+  private onEvent(method: string, p: any): void { // eslint-disable-line @typescript-eslint/no-explicit-any
+    const cap = this.capture;
+    const addUnique = (list: string[], s: string) => { const t = s.replace(/\s+/g, " ").slice(0, 240); if (t && !list.includes(t) && list.length < 30) list.push(t); };
+    switch (method) {
+      case "Page.loadEventFired": this.loaded = true; break;
+      case "Network.requestWillBeSent": {
+        const url = String(p.request?.url ?? "");
+        this.inflight.add(p.requestId); this.types.set(p.requestId, String(p.type ?? "")); this.urls.set(p.requestId, url);
+        if (/^https?:/i.test(url)) { cap.requests++; try { const u = new URL(url); if (this.origin && u.origin !== this.origin && !/^(127\.0\.0\.1|localhost)$/.test(u.hostname)) { if (!cap.external.includes(u.host) && cap.external.length < 20) cap.external.push(u.host); } } catch { /* odd url */ } }
+        break;
+      }
+      case "Network.responseReceived": {
+        const status = Number(p.response?.status ?? 0), url = String(p.response?.url ?? "");
+        if (p.type === "Document" && !this.mainStatus && (url === this.mainUrl || p.response?.url === this.mainUrl)) this.mainStatus = status;
+        if (status >= 400 && /^https?:/i.test(url) && this.sameOrigin(url) && cap.failed.length < 40) cap.failed.push({ url: this.rel(url), why: `HTTP ${status}`, type: String(p.type ?? "") });
+        break;
+      }
+      case "Network.loadingFinished": this.inflight.delete(p.requestId); cap.bytes += Number(p.encodedDataLength ?? 0); break;
+      case "Network.loadingFailed": {
+        this.inflight.delete(p.requestId);
+        const url = this.urls.get(p.requestId) ?? "";
+        if (p.canceled || p.errorText === "net::ERR_ABORTED") break;
+        if (/ERR_NAME_NOT_RESOLVED|ERR_NAME_RESOLUTION_FAILED/.test(String(p.errorText)) && !this.sameOrigin(url)) break; // an external host: recorded as external
+        if (/^https?:/i.test(url) && cap.failed.length < 40) cap.failed.push({ url: this.rel(url), why: String(p.errorText ?? "failed"), type: this.types.get(p.requestId) ?? "" });
+        break;
+      }
+      case "Runtime.exceptionThrown": addUnique(cap.errors, `Uncaught: ${p.exceptionDetails?.exception?.description ?? p.exceptionDetails?.text ?? "error"}`.split("\n")[0]!); break;
+      case "Runtime.consoleAPICalled": {
+        const text = (p.args ?? []).map((a: any) => a.value ?? a.description ?? "").join(" "); // eslint-disable-line @typescript-eslint/no-explicit-any
+        if (p.type === "error") addUnique(cap.errors, `console.error: ${text}`);
+        else if (p.type === "warning") addUnique(cap.warnings, `console.warn: ${text}`);
+        break;
+      }
+      case "Log.entryAdded": {
+        const e = p.entry ?? {};
+        if (e.level === "error") { if (!/Failed to load resource.*ERR_NAME_NOT_RESOLVED/i.test(String(e.text))) addUnique(cap.errors, `${e.source ?? "browser"}: ${e.text}${e.url ? ` (${this.rel(String(e.url))})` : ""}`); }
+        else if (e.level === "warning") addUnique(cap.warnings, `${e.source ?? "browser"}: ${e.text}`);
+        break;
+      }
+    }
+  }
+
+  private sameOrigin(url: string): boolean { try { return new URL(url).origin === this.origin; } catch { return false; } }
+  private rel(url: string): string { try { const u = new URL(url); return u.origin === this.origin ? u.pathname + u.search : u.host + u.pathname; } catch { return url.slice(0, 80); } }
+
+  async evaluate<T>(expression: string, timeoutMs = 30_000): Promise<T> {
+    const r = await this.cdp.send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }, timeoutMs);
+    if (r.exceptionDetails) throw new SiteBrowserError(String(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text ?? "script error").split("\n")[0]!.slice(0, 300));
+    return r.result.value as T;
+  }
+
+  async emulate(vp: Viewport, o: { dark?: boolean } = {}): Promise<void> {
+    await this.cdp.send("Emulation.setDeviceMetricsOverride", { width: vp.width, height: vp.height, deviceScaleFactor: 1, mobile: vp.mobile, screenWidth: vp.width, screenHeight: vp.height });
+    await this.cdp.send("Emulation.setTouchEmulationEnabled", { enabled: vp.mobile });
+    await this.cdp.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: o.dark ? "dark" : "light" }, { name: "prefers-reduced-motion", value: "reduce" }] });
+  }
+
+  /** Open a page and wait until it has loaded and the network is quiet. */
+  async navigate(url: string, o: { timeoutMs?: number } = {}): Promise<{ status: number; loadMs: number; error?: string }> {
+    this.capture = emptyCapture(); this.inflight.clear(); this.loaded = false; this.mainStatus = 0; this.mainUrl = url; this.types.clear(); this.urls.clear();
+    this.origin = new URL(url).origin;
+    const t0 = Date.now();
+    const nav = await this.cdp.send("Page.navigate", { url }, 30_000);
+    if (nav.errorText) return { status: 0, loadMs: Date.now() - t0, error: `The page did not load: ${nav.errorText}` };
+    const until = t0 + (o.timeoutMs ?? 20_000);
+    while (!this.loaded && Date.now() < until) await sleep(40);
+    const loadMs = Date.now() - t0;
+    if (!this.loaded) return { status: this.mainStatus, loadMs, error: "The page did not finish loading in time." };
+    // quiet network for a moment (late images, fetches)
+    let quiet = 0;
+    while (quiet < 300 && Date.now() < until) { await sleep(60); quiet = this.inflight.size === 0 ? quiet + 60 : 0; }
+    return { status: this.mainStatus, loadMs };
+  }
+
+  /** A load under emulated Slow 4G and a 4x slower CPU: the figure a phone on a poor connection would see. */
+  async throttledLoad(url: string): Promise<{ lcp: number; cls: number; loadMs: number } | undefined> {
+    try {
+      await this.cdp.send("Network.emulateNetworkConditions", { offline: false, latency: 150, downloadThroughput: (1.6 * 1024 * 1024) / 8, uploadThroughput: (750 * 1024) / 8 });
+      await this.cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
+      const r = await this.navigate(url, { timeoutMs: 30_000 });
+      await sleep(400);
+      const perf = await this.evaluate<{ lcp: number; cls: number }>("window.__impexPerf || { lcp: 0, cls: 0 }");
+      return r.error ? undefined : { lcp: Math.round(perf.lcp), cls: Math.round(perf.cls * 1000) / 1000, loadMs: r.loadMs };
+    } catch { return undefined; } finally {
+      await this.cdp.send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 }).catch(() => {});
+      await this.cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 }).catch(() => {});
+    }
+  }
+
+  async scrollThrough(): Promise<void> {
+    await this.evaluate(`new Promise((done) => { let y = 0, n = 0; const step = () => { window.scrollTo(0, y); y += Math.max(200, innerHeight * 0.8); if (y > document.documentElement.scrollHeight + innerHeight || ++n > 40) { window.scrollTo(0, 0); setTimeout(done, 300); } else setTimeout(step, 90); }; step(); })`, 20_000).catch(() => {});
+  }
+
+  async screenshot(o: { full?: boolean; maxHeight?: number } = {}): Promise<Buffer> {
+    const params: Record<string, unknown> = { format: "png" };
+    if (o.full) {
+      const m = await this.cdp.send("Page.getLayoutMetrics");
+      const w = Math.ceil(m.cssContentSize?.width ?? m.contentSize.width), h = Math.min(Math.ceil(m.cssContentSize?.height ?? m.contentSize.height), o.maxHeight ?? 7000);
+      Object.assign(params, { captureBeyondViewport: true, clip: { x: 0, y: 0, width: w, height: h, scale: 1 } });
+    }
+    const r = await this.cdp.send("Page.captureScreenshot", params, 40_000);
+    return Buffer.from(r.data as string, "base64");
+  }
+
+  /** Visit a page at a viewport and measure it. */
+  async visit(url: string, vp: Viewport, o: { dark?: boolean; throttle?: boolean; shots?: { viewport?: boolean; full?: boolean } } = {}): Promise<Visit> {
+    await this.emulate(vp, o.dark ? { dark: true } : {});
+    let throttled: Visit["throttled"];
+    if (o.throttle) throttled = await this.throttledLoad(url);
+    const nav = await this.navigate(url);
+    const base: Visit = { url, status: nav.status, loadMs: nav.loadMs, capture: this.capture, throttled };
+    if (nav.error && !nav.status) return { ...base, error: nav.error };
+    await this.scrollThrough();
+    await sleep(120);
+    try { base.audit = await this.evaluate(AUDIT); } catch (e) { base.error = `The audit could not run: ${(e as Error).message}`; }
+    if (o.shots?.viewport) base.shot = await this.screenshot().catch(() => undefined) as Buffer;
+    if (o.shots?.full) base.fullShot = await this.screenshot({ full: true }).catch(() => undefined) as Buffer;
+    if (nav.error) base.error = nav.error;
+    return base;
+  }
+
+  /** Press Tab up to `n` times and note, for each control reached, whether it shows where the keyboard is. */
+  async focusWalk(n = 25): Promise<{ controls: number; steps: FocusStep[]; trapped: boolean }> {
+    const controls = await this.evaluate<number>(FOCUS_BASELINE);
+    const steps: FocusStep[] = [];
+    let last = "", same = 0, trapped = false;
+    for (let i = 0; i < Math.min(n, controls + 1); i++) {
+      await this.cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+      await this.cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+      await sleep(40);
+      const s = await this.evaluate<FocusStep | null>(FOCUS_NOW);
+      if (!s) continue;
+      same = s.sel + s.name === last ? same + 1 : 0;
+      last = s.sel + s.name;
+      if (same >= 2) { trapped = true; break; }
+      steps.push(s);
+    }
+    return { controls, steps, trapped };
+  }
+
+  close(): void {
+    this.cdp.close();
+    void fetch(`http://127.0.0.1:${this.port}/json/close/${this.id}`).catch(() => {});
+  }
+}
+
+function emptyCapture(): Capture { return { errors: [], warnings: [], failed: [], external: [], requests: 0, bytes: 0 }; }
