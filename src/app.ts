@@ -26,6 +26,7 @@ import { createMemoryStore, type MemoryStore } from "./memory/store.ts";
 import { createPreferenceLearner } from "./memory/learn.ts";
 import { CONTACTS_DESCRIPTION, CONTACTS_GROUP, contactTools, createContactStore, recordEmail } from "./memory/contacts.ts";
 import { createSessionStore, type SessionStore } from "./memory/sessions.ts";
+import { deriveRecoveries } from "./memory/corrections.ts";
 import { createExperience, type Experience } from "./memory/experience.ts";
 import { createInsightStore, insightTools, keywords, LEARNING_DESCRIPTION, LEARNING_GROUP, type InsightStore } from "./memory/insights.ts";
 import { recentTasks } from "./memory/tasks.ts";
@@ -1324,6 +1325,10 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
         if (typeof name === "string") skills.outcome(name, r.status === "done");
       }
       if (!config.selfImprove || r.sessionId.startsWith("sub-")) return;
+      // A mistake fixed inside this very task is a lesson read straight from its steps (ADR-0258); no model is asked.
+      for (const l of deriveRecoveries(r, (name) => tools.get(name) !== undefined)) {
+        if (insights.add({ when: l.when, advice: l.advice, source: "self", learned: l.learned }).created) logger.info("lesson_learned", { from: "recovery" });
+      }
       // Reflection never delays or fails the reply: it runs afterwards and only ever adds a note or a proposal.
       if (correction) postmortem(correction.record, correction.text);
       else if (worthPostmortem(r)) postmortem(r);
