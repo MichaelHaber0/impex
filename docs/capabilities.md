@@ -342,7 +342,8 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
 ## Engineering automation
 - Benchmark (ADR-0190, `npm run benchmark`, `evals/benchmark/`, `docs/benchmark/`): 12 weighted categories, the seven offline evaluations
   plus native cases and the live jobs; unmeasured cases score 0; hard gates print on every run. Baseline 2026-12-13 on a1ed6ad: 85.3/100
-  with unmeasured as 0, 95.5 on what was measured; the verdict per capability is `docs/benchmark/INVENTORY.md`.
+  with unmeasured as 0, 95.5 on what was measured; after the defect fixes merged (main 0cbd3cd) 89.1/100 and 100 on what was measured, no mocked case failing, the 33 live cases still
+  unmeasured on this commit (`docs/benchmark/RESULTS.md`); the verdict per capability is `docs/benchmark/INVENTORY.md`.
 - Executive controller (ADR-0106, `src/executive/`, `npm run executive`, `docs/exec/`): GPT through the Codex CLI's ChatGPT
   sign-in directs, Claude Code implements on `claude/exec-*` in its own checkout, the controller runs the checks itself and a
   fresh read-only Codex session audits; validated JSON messages, a durable queue, checkpoints,

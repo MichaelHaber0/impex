@@ -17,6 +17,12 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-13: deploy of main 0cbd3cd to PC and server (Claude Code, branch claude/project-thread-foix6e)
+- Changed: PC fast-forwarded and restarted; server owner, public, pilot and both brokers on new release folders; backups and rollback scripts taken first. IMPEX_SALES stays off.
+- Verified (live): health 200, loopback-only listeners, unsigned webhooks refused, ask, /v1/ops, emergency stop on and off, NRestarts 0. Merged pilot tree on the PC: 2740 pass, 2 fail (E-104 also fails on main there; settings docs drift from pilot-only settings), 2 known TS errors in off-git sales files.
+- Not verified: a real iMessage or email round-trip, the status card by eye, any Windows-app path.
+- Open: the pilot tree had carried an older router.ts and sessions.ts; both now equal main. Off-git pilot files still live only on the server.
+
 ## 2026-12-13: security audit and fixes (Claude Code, branch claude/project-thread-86zvc9, ADR-0195, E-430..E-457)
 - Changed: `fetch-url.ts` (`fetchPublicFollowing`), new `exfil.ts`, `pc.ts`/`code.ts` secret reads, `github.ts`, `world.ts`, `triggers.ts`, `image.ts`, `lookup.ts` + `qr-png.ts` (local QR; `src/observer/qr.ts` copied byte-identical from PR 137), public mail tools/store/conversation, `bridge.ts`, `http/server.ts` (Siri log), `http/sites.ts`, `email/channel.ts`.
 - Verified: new suites `security-*` (SSRF, URL exfil, secret reads, public mail, cross-user 6 tests, injection 19 attacks x 3 levels) plus edited existing tests; `npm run check` result is in the PR. All mocked: no live Photon, mailbox, server or model.
