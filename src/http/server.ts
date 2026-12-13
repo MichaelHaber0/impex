@@ -5,6 +5,8 @@
 //   GET  /oauth/callback?state&code        a connection's sign-in coming back (the state is the secret)
 // Everything under /v1 needs  Authorization: Bearer <IMPEX_API_TOKEN>:
 //   POST /v1/pc/file {path}   a file a phone job's report named (the server's pc_do fetches it, ADR-0181); nothing else
+//   GET  /v1/ops                  missions, queue, dead letters, cost, emergency stop in one view (ADR-0200)
+//   GET  /v1/halt                 the emergency stop; POST {on, reason?} switches it (ADR-0200)
 //   POST /v1/messages {text, session?, interactive?, stream?, images?, spoken?, via?}  -> { session, reply }, or a line-per-event stream
 //   POST /v1/ask?wait=<s>&new=1   plain text in, plain text to speak out: the "Hey Siri, IMPEX" Shortcut (ADR-0065)
 //   GET  /v1/approvals            POST /v1/approvals {id, approve, remember?, all?}
@@ -21,6 +23,7 @@
 //   GET  /v1/settings             POST /v1/settings {autonomy?, speakReplies?, ...}
 //   POST /v1/voice/transcribe     (audio body) -> { text }      POST /v1/voice/speak {text} -> audio
 // Binds to 127.0.0.1. Without `interactive: true` there is no approval channel: consequential actions are denied.
+import { opsSnapshot } from "../ops/snapshot.ts";
 import { createPhoneFiles } from "../pc-files.ts";
 import { startPhotonChannel } from "../photon/channel.ts";
 import { acceptRemoteReview } from "../sessionlog/index.ts";
@@ -43,6 +46,8 @@ import { fixFromApp, runChecks, setupStatus } from "../setup/from-app.ts";
 import { CHORE_IDS } from "../setup/chores.ts";
 import { GOOGLE_CALLBACK, GOOGLE_CONNECTOR, setupInput } from "../connections/setup.ts";
 import { isUnfinished } from "../memory/tasks.ts";
+import { exportMemory } from "../memory/export.ts";
+import { costReport, readUsage } from "../models/cost-report.ts";
 import { ModelError, PROVIDER_NAMES, STEER_PREFIX, type Reply } from "../orchestrator.ts";
 import { describeRepeat, REPEATS } from "../scheduler/store.ts";
 import { reminderText } from "../scheduler/runner.ts";
@@ -468,6 +473,18 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         return send(res, 200, { items: app.inbox.after(Number.isFinite(after) ? after : 0), latest: app.inbox.latestId() });
       }
       if (route === "/v1/overview" && get) return send(res, 200, await overview());
+      // What IMPEX spent, by day, model and session, and whether the $0 rule held (ADR-0214).
+      if (route === "/v1/costs" && get) {
+        const asked = Number(url.searchParams.get("days"));
+        const days = Number.isInteger(asked) && asked >= 1 && asked <= 90 ? asked : 7;
+        return send(res, 200, costReport(readUsage(path.join(app.config.dataDir, "usage.jsonl")), { now: Date.now(), days, dailyBudgetUsd: app.config.dailyBudgetUsd, taskBudgetUsd: app.config.limits.maxCostUsd, paidServices: app.config.paidServices }));
+      }
+      // Everything the owner's memory holds, notes the model no longer sees included, as a file to keep (ADR-0212).
+      if (route === "/v1/memory/export" && get) {
+        const at = Date.now();
+        res.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "content-disposition": `attachment; filename="impex-memory-${new Date(at).toISOString().slice(0, 10)}.json"` });
+        return void res.end(JSON.stringify(exportMemory(app.memory, at), null, 2));
+      }
       // The Scheduled panel (2026-11-26): every reminder, repeating task and watch, wherever it is kept (on the PC: the
       // server's schedule, so it runs while the PC is off), and adding or cancelling one.
       if (route === "/v1/schedules" && get) {
@@ -620,6 +637,26 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         try { body = JSON.parse((await readBody(req, 128 * 1024)).toString("utf8")); } catch { return send(res, 400, { error: "Not JSON." }); }
         const got = acceptRemoteReview(app.sessionLog.dir, body, new Date().toISOString());
         return got.ok ? send(res, 200, got) : send(res, 400, got);
+      }
+      // The emergency stop (ADR-0200): GET its state; POST {on: true, reason?} stops everything that changes anything and ends
+      // what is running, POST {on: false} lifts it. Michael's own switch: no tool reaches it, so no model can lift it.
+      if (route === "/v1/ops" && get) return send(res, 200, opsSnapshot(app));
+      if (route === "/v1/halt") {
+        if (get) return send(res, 200, app.halt.get());
+        if (!post) return send(res, 405, { error: "Use GET to read it, POST {on, reason} to change it." });
+        let b: { on?: unknown; reason?: unknown } = {};
+        try { b = JSON.parse((await readBody(req, 4096)).toString("utf8")) as typeof b; } catch { return send(res, 400, { error: "Not JSON." }); }
+        if (typeof b.on !== "boolean") return send(res, 400, { error: "Send {\"on\": true} or {\"on\": false}." });
+        if (!b.on) {
+          app.logger.warn("halt_lifted", { by: "http" });
+          return send(res, 200, app.halt.resume("http"));
+        }
+        const state = app.halt.halt(typeof b.reason === "string" ? b.reason : "", "http");
+        app.logger.warn("halt_on", { by: "http", reason: app.logger.redact(state.reason ?? "") });
+        let ended = 0;
+        for (const ac of running.values()) { ac.abort(); ended++; }
+        app.processes?.stopAll("Michael's emergency stop");
+        return send(res, 200, { ...state, ended });
       }
       if (route === "/v1/stop" && post) {
         let sid = "";

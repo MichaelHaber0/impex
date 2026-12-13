@@ -67,6 +67,8 @@ export function businessTools(os: BusinessOs, o: { origin: () => Origin }): Tool
     tool({
       name: "business_spend", description: "Reserve money from a business's budget before any purchase, with the business case. Reserves only; refused unless the owner's budget and rules allow it.",
       risk: "consequential",
+      // The reservation is keyed: the same key never reserves twice (budget.reserve), so a repeat after a lost answer is harmless.
+      repeatSafe: true,
       input: z.object({
         business: id, amountCents: z.number().int().positive(), category: z.string().min(2).max(40), merchant: z.string().min(2).max(80), recurring: z.boolean(), key: z.string().min(2).max(120),
         why: z.string().min(3).max(300), benefitCents: z.number().int().min(0), alternatives: z.array(z.string().max(200)).max(8), freeAlternative: z.boolean(),

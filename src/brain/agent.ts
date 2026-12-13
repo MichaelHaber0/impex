@@ -6,14 +6,15 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { beginOpenTask } from "./open-tasks.ts";
 import { checkTool, type Autonomy, type Verdict } from "../governor.ts";
-import { ModelError } from "../models/errors.ts";
+import { ModelError, stoppedByTaskCap } from "../models/errors.ts";
 import { holdPrivate, inTaskScope, taskHoldsPrivate } from "../models/private-data.ts";
 import type { Router } from "../models/router.ts";
 import type { ChatMessage, ImagePart, ModelResponse, ProviderId, StopReason, TokenCounts, ToolCall, ToolSpec } from "../models/types.ts";
 import { redactValue, type Logger } from "../shared/logger.ts";
 import { isPlainObject, type Risk, type Tool, type ToolGroup, type ToolRegistry, type ToolResult } from "../tools/registry.ts";
-import { MAX_PLAN_STEPS, OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, planFromObjective, planLevel, uncoveredRequirements, type Plan } from "./plan.ts";
+import { MAX_PLAN_STEPS, OPEN_STATUSES, PLAN_TOOL, applyPlanUpdate, closeFromEvidence, planFromObjective, planLevel, uncoveredRequirements, type Plan } from "./plan.ts";
 import { decideCompletion, type IncompleteReason } from "./completion.ts";
+import { acceptanceNote, deliverableNote, deliverableNudge, deliverableStatus } from "./deliverables.ts";
 import { type ActionReceipt, askedActionUndone, checkCompletion, contradictsCalculator, describeOpen, isAck, fetchedBefore, claimsAskedAction, claimsUnrelatedAction, missingActionEvidence, nudgeText, unsupportedCitations } from "./verifier.ts";
 import { HESITATION_NUDGE, POPUP_SENT_BACK, hesitates } from "./hesitation.ts";
 import { DEEP_GATE_MAX, DEEP_GATE_NUDGE, UI_GATE_MAX, UI_GATE_NUDGE, UI_UNVERIFIED, uiGate } from "./code-modes.ts";
@@ -592,6 +593,13 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       text: "[IMPEX task tracker] The numbered user requirements are already in the plan as pending. Keep their numbered titles (up to 200 characters) when calling update_plan. Record evidence or a reason for every requirement.",
     });
   }
+  // A request for a finished file or program (ADR-0206): what finished means, said once and briefly. Nothing for a simple request.
+  // Not for a run nobody is watching: a goal session has its own acceptance gate (ADR-0183), a scheduled task a fixed job.
+  const finishedMeans = opts.continues || opts.unattended ? undefined : acceptanceNote(objective);
+  if (finishedMeans) newMessages.push({ role: "user", internal: true, text: finishedMeans });
+  const canMakeFiles = () => ["workspace_make", "write_document", "create_artifact", "workspace_write", "write_code", "write_file"].some((n) => opts.tools.get(n) !== undefined);
+  const deliverablesOf = () => (opts.unattended ? [] : deliverableStatus(objective, record.steps, canMakeFiles()));
+  let deliverableNudges = 0; // the deliverable check sent the model back this many times (ADR-0206)
   let nudges = 0; // verifier turns about the answer
   let planNudges = 0; // verifier turns about open plan steps (E-128)
   let progressAtPlanNudge: string | undefined; // successful tool steps and closed plan steps at the last of them
@@ -604,6 +612,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   let draft: string | undefined; // the answer given before the verifier's nudge
   let checking = "my plan"; // what the last nudge was about, for the note if the task stops before it is settled (audit B-15)
   let nudge: ChatMessage | undefined;
+  const unconfirmedActionNow = () => [...attempted.values()].some((result) => result.isError);
   const openSteps = () => {
     const c = checkCompletion(plan);
     return c.ok ? [] : c.open;
@@ -612,10 +621,11 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const stillOpen = (open: number[]) => open.length ? ` Still open: ${open.map((n) => `${n}. ${plan?.steps[n - 1]?.title ?? ""}`).join("; ")}.` : "";
   // The step budget grows when the task auto-continues (Michael prefers that to being asked).
   let stepBudget = opts.limits.maxSteps;
+  let costCapped = false;
   const limitReached = () =>
     record.modelCalls >= stepBudget ? `step limit (${stepBudget})`
     : opts.limits.maxTimeMs > 0 && now() - started - waitedMs >= opts.limits.maxTimeMs ? `time limit (${Math.round(opts.limits.maxTimeMs / 1000)}s)`
-    : record.costUsd >= opts.limits.maxCostUsd ? `cost limit ($${opts.limits.maxCostUsd.toFixed(2)})`
+    : costCapped || record.costUsd >= opts.limits.maxCostUsd ? `cost limit ($${opts.limits.maxCostUsd.toFixed(2)})`
     : undefined;
   const continuedTask = opts.continues ? history.slice(Math.max(0, lastTaskStart(history))) : [];
   // "Done" means verified (audit P4): successful tool steps so far, and that count when each plan step first opened.
@@ -777,6 +787,10 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     messages: newestPictures(messages),
     maxTokens: opts.maxTokens,
     sessionId: opts.sessionId,
+    // What is left of this task's cost limit: a paid model that could cost more than that is not asked (E-524). Once
+    // nothing is left the loop's own limit check ends the task with a clear note, so no cap is passed then (a router
+    // error there would hide that note). The first call of a task is never capped: a task must be able to start.
+    ...(record.modelCalls > 0 && opts.limits.maxCostUsd - record.costUsd > 0 ? { taskBudgetUsd: opts.limits.maxCostUsd - record.costUsd } : {}),
     ...(opts.deep ? { task: "deepcode" as const } : active.has("code") || active.has("self") ? { task: "code" as const } : {}),
     ...(withTools ? { tools: specs } : {}),
     ...(opts.signal ? { signal: opts.signal } : {}),
@@ -920,7 +934,14 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       // A greeting or a thanks needs no tools: answering it without the tool list costs a fraction (ADR-0036).
       // Not when IMPEX just asked or offered something: then the reply is an answer and may need a tool.
       const chat = !steered && record.modelCalls === 0 && SMALL_TALK.test(objective.trim()) && !endsWithOffer(history);
-      let r = await ask(keepRecentResults([...history, ...newMessages]), !chat);
+      let r: ModelResponse;
+      try {
+        r = await ask(keepRecentResults([...history, ...newMessages]), !chat);
+      } catch (e) {
+        // No model could answer inside what this task has left to spend: that is the cost limit, reported as one (E-524).
+        if (stoppedByTaskCap(e) && last) { costCapped = true; continue; } // with no answer yet there is nothing to return: the error says why
+        throw e;
+      }
       account(r);
 
       const wantsTools = r.stopReason === "tool_use" && Boolean(r.toolCalls?.length);
@@ -1045,6 +1066,21 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
           opts.logger.info("playbook_result_gate", { taskId: record.id });
           continue;
         }
+        // A requested file or program that no step made, or that is still a placeholder (ADR-0206): back, at most twice.
+        const askingHim = answer.trim().length < 600 && /\?\s*$/.test(answer.trim()); // a needed fact asked for is not an unmade file
+        const missingDeliverable = !nudgeWith && !askingHim && deliverableNudges < 2 && keep && r.stopReason === "end" && !limitReached() ? deliverableNudge(deliverablesOf()) : undefined;
+        if (missingDeliverable) {
+          newMessages.push(assistant);
+          draft = answer;
+          pieces.length = 0;
+          deliverableNudges += 1;
+          checking = "the file you asked for";
+          record.nudged = true;
+          nudge = { role: "user", text: missingDeliverable, internal: true };
+          newMessages.push(nudge);
+          opts.logger.info("deliverable_gate", { taskId: record.id, nudge: deliverableNudges });
+          continue;
+        }
         if (nudgeWith) {
           // A rejected answer, or a question that never reached Michael (E-80), is not shown in his conversation.
           const held = nudgeWith === HESITATION_NUDGE ? (hesitantAnswer = { ...assistant, internal: true }) : undefined;
@@ -1068,7 +1104,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const note = evidenceNote(evidence);
         if (evidence.falseClaim) notices.push("The answer says checks passed; IMPEX's record of this task says otherwise (see the note under it).");
         if (!evidence.ok) opts.logger.info("evidence_held", { taskId: record.id, unsettled: evidence.unsettled.map((u) => `${u.tool}:${u.state}`), code: Boolean(evidence.unverifiedCode), claim: Boolean(evidence.falseClaim) });
-        const said = withDownloads(problem ? `I couldn’t verify the proposed answer. ${problem}` : proposed) + note;
+        const deliverables = deliverablesOf();
+        const said = withDownloads(problem ? `I couldn’t verify the proposed answer. ${problem}` : proposed) + note + deliverableNote(deliverables);
         const missingLinks = [...connectionLinks].filter((link) => !said.includes(link));
         const setupLinks = missingLinks.length ? `\n\nOpen in your browser to finish connecting:\n${missingLinks.join("\n")}` : "";
         if (keep) newMessages.push(problem || note || artifacts.size || (draft !== undefined && isAck(r.text))
@@ -1081,10 +1118,24 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         }
         else if (newMessages.at(-1)?.text === CUT_OFF) newMessages.pop(); // no rest of a cut-off reply: drop the request for it
         const text = (said && !uiGate(record.steps).ok ? said + UI_UNVERIFIED : said) + setupLinks;
-        if (open.length && plan) notices.push(`Plan not finished: ${describeOpen(open, plan)}.`);
+        // E-330 (ADR-0205): the model's chances to close its steps are used up; the runtime closes the ones its own record backs,
+        // but only for a task nothing else contradicts (a check that failed or an action left unsettled keeps it incomplete).
+        let openNow = open;
+        if (open.length && plan && keep && !problem && evidence.ok && !unconfirmedActionNow()) {
+          const closure = closeFromEvidence(plan, { okSteps, openedAt });
+          if (closure.closed.length) {
+            plan = closure.plan;
+            record.plan = plan;
+            journalPlan(plan);
+            opts.onPlan?.(plan);
+            openNow = openSteps();
+            opts.logger.info("plan_closed_from_record", { taskId: record.id, closed: closure.closed.length, stillOpen: openNow.length });
+          }
+        }
+        if (openNow.length && plan) notices.push(`Plan not finished: ${describeOpen(openNow, plan)}.`);
         const messages = keep || record.steps.length > 0 || draft !== undefined || pieces.length > 0 ? withoutPictures(newMessages) : [];
         const closedWithExceptions = plan?.steps.some((step) => step.status === "failed" || step.status === "skipped");
-        const unconfirmedAction = [...attempted.values()].some((result) => result.isError);
+        const unconfirmedAction = unconfirmedActionNow();
         if (closedWithExceptions) notices.push("The plan has failed or skipped steps.");
         if (unconfirmedAction) notices.push("An attempted action has an unconfirmed outcome.");
         if (problem) notices.push(problem);
@@ -1092,9 +1143,10 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
         const completion = decideCompletion({
           ...(plan ? { plan } : {}), unconfirmedAction, answerProblem: Boolean(problem), evidenceOk: evidence.ok, answered: keep, cutOff,
           appChecked: uiGate(record.steps).ok, ...(opts.deep ? { deepOk: deepGate(record.steps).ok } : {}),
+          ...(deliverables.length ? { deliverableOk: askingHim || deliverables.every((d) => !d.problems.length) } : {}),
         });
         const uncovered = uncoveredRequirements(plan);
-        if (uncovered.length && !open.length && !closedWithExceptions) notices.push(`Not every requirement of the request was done: ${uncovered.map((r) => r.id).join(", ")}.`);
+        if (uncovered.length && !openNow.length && !closedWithExceptions) notices.push(`Not every requirement of the request was done: ${uncovered.map((r) => r.id).join(", ")}.`);
         if (!completion.done) record.incomplete = completion.reasons;
         finish(completion.done ? "done" : "incomplete");
         return { text, messages, record, notices, last: r, stopReason: r.stopReason, tokens, costUsd: record.costUsd, latencyMs: now() - started };

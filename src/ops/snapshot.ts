@@ -1,0 +1,124 @@
+// What is going on, in one place (ADR-0200, E-465): missions (background goals), the queue of scheduled work, the work
+// that ended badly and is waiting for Michael (dead letters), cost against the budget, and the emergency stop. It reads
+// only state IMPEX already keeps; it holds no task text beyond a clipped title and goal need, never a reply or a key.
+// Served as GET /v1/ops and by the /ops command, so "why did that goal stop" needs no digging in logs.
+import type { App } from "../app.ts";
+import type { Goal } from "../goals/store.ts";
+import type { Job } from "../scheduler/store.ts";
+import type { HaltState } from "../shared/halt.ts";
+import { redactValue } from "../shared/logger.ts";
+
+export interface MissionRow {
+  id: string;
+  title: string;
+  status: Goal["status"];
+  /** Work sessions done and allowed. */
+  rounds: number;
+  maxRounds: number;
+  hoursUsed: number;
+  maxHours: number;
+  costUsd: number;
+  /** A session is running now, or the last one was cut off (and why), or faults are being waited out. */
+  state: string;
+  needs?: string;
+  nextRunAt: string;
+}
+
+export interface DeadLetter {
+  kind: "goal" | "task";
+  id: string;
+  title: string;
+  /** Why it ended: the goal's own `needs`, or the task's status. */
+  why: string;
+  at: string;
+}
+
+export interface OpsSnapshot {
+  at: string;
+  halt: HaltState;
+  process: { uptimeS: number; rssMb: number; pid: number };
+  missions: { active: number; blocked: number; failed: number; done: number; cancelled: number; rows: MissionRow[] };
+  queue: { total: number; due: number; overdue: number; oldestOverdueMin: number };
+  deadLetters: DeadLetter[];
+  tasks: { recent: number; byStatus: Record<string, number> };
+  cost: { todayUsd: number; dailyBudgetUsd: number; goalsUsd: number };
+}
+
+const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+/** A scheduled job this late (after its own time, with the runner looking every few seconds) is stuck, not waiting. */
+const OVERDUE_MS = 10 * 60_000;
+
+export function missionRow(g: Goal, nowMs: number, defaultHours: number): MissionRow {
+  const hours = g.maxHours ?? defaultHours;
+  const state = g.running ? `running session ${g.running.round}`
+    : g.cutOff && g.status === "active" ? `carrying on a session cut off (${g.cutOff.reason})`
+    : g.faultSince && g.status === "active" ? `waiting out a fault since ${g.faultSince}`
+    : g.status;
+  return {
+    id: g.id, title: clip(g.title, 80), status: g.status, rounds: g.rounds, maxRounds: g.maxRounds,
+    hoursUsed: Math.round(((nowMs - Date.parse(g.startedAt ?? g.createdAt)) / 3_600_000) * 10) / 10, maxHours: hours,
+    costUsd: Math.round(g.costUsd * 10000) / 10000, state, ...(g.needs ? { needs: clip(g.needs, 200) } : {}), nextRunAt: g.nextRunAt,
+  };
+}
+
+/** Pure part: from plain values to the snapshot, so it is testable without an app. */
+export function buildSnapshot(i: {
+  now: number; halt: HaltState; goals: Goal[]; jobs: Job[]; tasks: Array<{ id: string; objective?: string; status: string; startedAt?: string }>;
+  todayUsd: number; dailyBudgetUsd: number; defaultHours: number; uptimeS: number; rssBytes: number; pid: number;
+}): OpsSnapshot {
+  const count = (s: Goal["status"]) => i.goals.filter((g) => g.status === s).length;
+  const open = i.goals.filter((g) => g.status === "active" || g.status === "blocked");
+  const due = i.jobs.filter((j) => Date.parse(j.nextRunAt) <= i.now);
+  const late = due.filter((j) => i.now - Date.parse(j.nextRunAt) > OVERDUE_MS);
+  const byStatus: Record<string, number> = {};
+  for (const t of i.tasks) byStatus[t.status] = (byStatus[t.status] ?? 0) + 1;
+  const dead: DeadLetter[] = [
+    ...i.goals.filter((g) => g.status === "failed" || g.status === "blocked").map((g) => ({
+      kind: "goal" as const, id: g.id, title: clip(g.title, 80), why: clip(g.needs || g.status, 200), at: g.updatedAt,
+    })),
+    ...i.tasks.filter((t) => t.status === "failed" || t.status === "interrupted").slice(0, 10).map((t) => ({
+      kind: "task" as const, id: t.id, title: clip(t.objective ?? "", 80), why: t.status, at: t.startedAt ?? "",
+    })),
+  ];
+  return {
+    at: new Date(i.now).toISOString(),
+    halt: i.halt,
+    process: { uptimeS: Math.round(i.uptimeS), rssMb: Math.round(i.rssBytes / 1048576), pid: i.pid },
+    missions: {
+      active: count("active"), blocked: count("blocked"), failed: count("failed"), done: count("done"), cancelled: count("cancelled"),
+      rows: open.map((g) => missionRow(g, i.now, i.defaultHours)),
+    },
+    queue: {
+      total: i.jobs.length, due: due.length, overdue: late.length,
+      oldestOverdueMin: late.length ? Math.round(Math.max(...late.map((j) => i.now - Date.parse(j.nextRunAt))) / 60_000) : 0,
+    },
+    deadLetters: dead,
+    tasks: { recent: i.tasks.length, byStatus },
+    cost: { todayUsd: Math.round(i.todayUsd * 10000) / 10000, dailyBudgetUsd: i.dailyBudgetUsd, goalsUsd: Math.round(i.goals.reduce((n, g) => n + g.costUsd, 0) * 10000) / 10000 },
+  };
+}
+
+export function opsSnapshot(app: App, now: () => number = Date.now): OpsSnapshot {
+  // Goal titles, needs and the stop reason are model- or user-written text: everything goes through the log redaction.
+  return redactValue(buildSnapshot({
+    now: now(), halt: app.halt.get(), goals: app.goals.list(), jobs: app.schedule.list(),
+    tasks: app.recentTasks(50).map((t) => ({ id: t.id, objective: app.logger.redact(t.objective), status: t.status, startedAt: t.startedAt })),
+    todayUsd: app.usage.todaySpentUsd(), dailyBudgetUsd: app.config.dailyBudgetUsd, defaultHours: app.config.goals.maxHours,
+    uptimeS: process.uptime(), rssBytes: process.memoryUsage().rss, pid: process.pid,
+  }), app.logger.redact);
+}
+
+/** The same, as the plain lines the CLI and the chat show. */
+export function describeOps(o: OpsSnapshot): string {
+  const lines = [
+    o.halt.halted ? `EMERGENCY STOP IS ON since ${o.halt.at ?? "?"}${o.halt.reason ? ` (${o.halt.reason})` : ""}: nothing that changes anything runs.` : "Running normally (no emergency stop).",
+    `Missions: ${o.missions.active} active, ${o.missions.blocked} blocked, ${o.missions.failed} failed, ${o.missions.done} done.`,
+    ...o.missions.rows.map((m) => `  [${m.id}] ${m.title}: ${m.state}, session ${m.rounds}/${m.maxRounds}, ${m.hoursUsed}/${m.maxHours} h, $${m.costUsd.toFixed(4)}${m.needs ? `, needs: ${m.needs}` : ""}`),
+    `Queue: ${o.queue.total} scheduled, ${o.queue.due} due now, ${o.queue.overdue} overdue${o.queue.overdue ? ` (oldest ${o.queue.oldestOverdueMin} min)` : ""}.`,
+    `Waiting for you (dead letters): ${o.deadLetters.length}.`,
+    ...o.deadLetters.slice(0, 8).map((d) => `  ${d.kind} ${d.id}: ${d.title} - ${d.why}`),
+    `Cost today: $${o.cost.todayUsd.toFixed(4)} of $${o.cost.dailyBudgetUsd.toFixed(2)}; goals so far $${o.cost.goalsUsd.toFixed(4)}.`,
+    `Process: up ${o.process.uptimeS} s, ${o.process.rssMb} MB.`,
+  ];
+  return lines.join("\n");
+}
