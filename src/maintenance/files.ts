@@ -103,17 +103,30 @@ export function restoreSnapshot(root: string, src: string, snap: Manifest, curre
   const removed: string[] = [];
   for (const rel of Object.keys(current.files)) {
     if (rel in snap.files) continue;
-    fs.rmSync(path.join(root, ...rel.split("/")), { force: true });
+    const gone = path.join(root, ...rel.split("/"));
+    if (!underRoot(root, path.dirname(gone))) continue;
+    fs.rmSync(gone, { force: true });
     removed.push(rel);
   }
   for (const [rel, e] of Object.entries(snap.files)) {
     if (current.files[rel]?.sha === e.sha) continue;
     const to = path.join(root, ...rel.split("/"));
+    // A link where a file was is removed, never written through; a folder that resolves out of the root is skipped.
+    try { if (fs.lstatSync(to).isSymbolicLink()) fs.rmSync(to, { force: true }); } catch { /* not there */ }
     fs.mkdirSync(path.dirname(to), { recursive: true });
+    if (!underRoot(root, path.dirname(to))) continue;
     fs.copyFileSync(path.join(src, ...rel.split("/")), to);
     restored.push(rel);
   }
   return { restored: restored.sort(), removed: removed.sort() };
+}
+
+/** Whether the real path of `p` (a link followed) is the root or inside it. */
+function underRoot(root: string, p: string): boolean {
+  try {
+    const r = path.relative(fs.realpathSync(root), fs.realpathSync(p));
+    return r === "" || (!r.startsWith("..") && !path.isAbsolute(r));
+  } catch { return false; }
 }
 
 /** A path inside root, or undefined (absolute, "..", or a link out of it). */
@@ -121,7 +134,8 @@ export function inside(root: string, rel: string): string | undefined {
   if (!rel || path.isAbsolute(rel) || rel.split(/[\\/]/).includes("..")) return undefined;
   const full = path.resolve(root, rel);
   const r = path.relative(path.resolve(root), full);
-  return r && !r.startsWith("..") && !path.isAbsolute(r) ? full : undefined;
+  if (!r || r.startsWith("..") || path.isAbsolute(r)) return undefined;
+  return underRoot(root, full) ? full : undefined;
 }
 
 /** The last lines of a log file inside the folder: at most `maxBytes` read, `maxLines` kept, each clipped. */

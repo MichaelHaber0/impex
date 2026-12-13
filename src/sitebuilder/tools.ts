@@ -134,6 +134,10 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
       ws.write(`${dir}/.site/features.json`, JSON.stringify(lost.length && before ? { pages: [...new Set([...before.pages, ...nowFeatures.pages])], forms: before.forms.length > nowFeatures.forms.length ? before.forms : nowFeatures.forms } : nowFeatures));
       if (lost.length) ws.write(`${dir}/.site/dropped.json`, JSON.stringify({ lost, at: now().toISOString() }));
       else if (ws.exists(`${dir}/.site/dropped.json`)) ws.remove(`${dir}/.site/dropped.json`);
+      // A removal the model says the owner asked for is not silent: it stays on record and site_check lists it in every report.
+      const gone = before && i.removed ? lostFeatures(before, nowFeatures) : [];
+      if (gone.length) ws.write(`${dir}/.site/removed.json`, JSON.stringify({ removed: gone, said: i.removed, at: now().toISOString() }));
+      else if (ws.exists(`${dir}/.site/removed.json`) && !before) ws.remove(`${dir}/.site/removed.json`);
       const weakest = out.tokens.pairs.filter((p) => p.ratio < p.min);
       ws.record("completed", `Built ${out.pages.length} page(s) of "${spec.name}" into ${dir}/`, { evidence: `${out.files.size} generated files, design mood ${out.tokens.mood}, ${out.tokens.pairs.length} colour pairs checked${weakest.length ? `, ${weakest.length} below AA` : ", all AA"}`, by: "tool" });
       const lines = [
@@ -224,6 +228,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         };
         let known: Array<import("./findings.ts").Finding> = [];
         try { const d = JSON.parse(ws.read(`${dir}/.site/dropped.json`).toString("utf8")) as { lost?: string[] }; if (d.lost?.length) known = [{ id: "feature-dropped", severity: "major", category: "completeness", message: `The last build lost what the build before it had: ${d.lost.join("; ")}.`, fix: "Put it back with site_build, or, only if the owner asked for it to go, build again with removed: the reason." }]; } catch { /* nothing dropped */ }
+        try { const d = JSON.parse(ws.read(`${dir}/.site/removed.json`).toString("utf8")) as { removed?: string[]; said?: string }; if (d.removed?.length) known = [...known, { id: "feature-removed", severity: "info", category: "completeness", message: `Taken out on purpose (the builder was told the owner asked: "${String(d.said ?? "").slice(0, 120)}"): ${d.removed.join("; ")}. Not verified with the owner.`, fix: "Confirm with the owner that this was wanted." }]; } catch { /* nothing removed */ }
         const r: SiteReport = await checkSite({ root, dir, kind: i.kind, ...(known.length ? { known } : {}), ...(flows ? { flows } : {}), ...(i.pages ? { pages: i.pages } : {}), saveFile, spa, ...(ctx?.signal ? { signal: ctx.signal } : {}), ...(i.staticOnly ? { browser: false } : {}), ...(i.viewports ? { viewports: DEFAULT_VIEWPORTS.filter((v) => i.viewports!.includes(v.name as never)) } : {}) });
         if (r.stopped) {
           ws.record("attempted", `Site check of ${dir}/ (stopped)`, { evidence: "the task was stopped during the check; the browser was closed", by: "tool" });
@@ -237,6 +242,7 @@ export function siteTools(o: SiteToolOptions): Tool<any>[] { // eslint-disable-l
         const head = `Result: ${r.ok ? "PASS" : "FAIL"}${r.verification === "browser" && !r.complete ? " (PARTIAL: not every page at all four widths with the full crawl and accessibility tree, so not a full test)" : ""} (${r.counts.blocker} blocker, ${r.counts.major} major, ${r.counts.minor} minor, ${r.counts.info} info). ${r.verification === "browser" ? `Tested in headless Chrome at ${r.viewports.join(", ")}, dark mode, keyboard, accessibility tree${r.crawl ? " and an automatic crawl" : ""}, ${r.pages.length} page(s), ${r.flows.length} flow(s), ${(r.durationMs / 1000).toFixed(0)}s.` : "NOT tested in a browser: only the files were read (layout, contrast, console errors, keyboard and flows are unverified)."}`;
         const text = [
           head,
+          ...known.filter((f) => f.id === "feature-removed").map((f) => `${f.id}: ${f.message}`),
           r.publishReady ? "Publish-ready: no blocker or major finding, tested in a browser, no sample content." : r.ok ? "Passes, but not publish-ready yet (" + (r.verification !== "browser" ? "not tested in a browser" : "sample content or unfinished parts remain") + ")." : "Fix the blockers and majors, then run site_check again.",
           // The flows first: they are the evidence of behaviour, and a long list of findings must not push them out of view.
           ...(r.flows.length ? r.flows.map((f) => `Flow "${f.name}" (${f.viewport}): ${f.ok ? "passed" : `FAILED at step ${f.steps.find((s) => !s.ok)?.index}: ${f.steps.find((s) => !s.ok)?.detail}`}`) : []),

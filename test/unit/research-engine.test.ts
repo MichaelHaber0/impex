@@ -317,3 +317,13 @@ test("E-880 live: the same date written two ways is not a contradiction, two dif
   assert.equal(sameValue("May 5, 2026", "2026-05-05"), true);
   assert.equal(sameValue("$2029", "$30"), false, "money is still compared as money");
 });
+
+test("review of 47998cb: 2029.1 and 1234.5 are numbers, not dates; a word that merely starts like a month is not one", async () => {
+  const { parseDay, sameValue } = await import("../../src/research/ledger.ts");
+  assert.equal(parseDay("2029.1"), undefined);
+  assert.equal(parseDay("1234.5"), undefined);
+  assert.equal(parseDay("Marketing 2029"), undefined);
+  assert.deepEqual(parseDay("Sept 2029"), { y: 2029, m: 9 });
+  assert.deepEqual(parseDay("2029.04.30"), { y: 2029, m: 4, d: 30 });
+  assert.equal(sameValue("2029-04-30", "April 30, 2029"), true);
+});

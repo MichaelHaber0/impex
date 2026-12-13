@@ -8,7 +8,7 @@ import path from "node:path";
 import { checkStatic, scanSite, type SiteFiles } from "./check-static.ts";
 import { Findings, categoryScores, count, lineOf, passes, sortFindings, type Finding } from "./findings.ts";
 import type { FlowResult, Flow } from "./flows.ts";
-import { runFlow } from "./flows.ts";
+import { exercisesForm, runFlow } from "./flows.ts";
 import { DEFAULT_VIEWPORTS, SiteBrowser, viewportLabel, type Visit, type Viewport } from "./runner.ts";
 import { startPreview, type Preview } from "./serve.ts";
 import { axAudit, axFindings, SCREEN_READER_DISCLAIMER } from "./a11y.ts";
@@ -151,8 +151,11 @@ export async function checkSite(o: CheckOptions): Promise<SiteReport> {
   const site: SiteFiles = scanSite(root);
   const staticInfo = checkStatic(site, findings, { kind: o.kind });
   for (const f of o.known ?? []) findings.add(f);
-  if (staticInfo.forms.length && !o.flows?.length) findings.add({ id: "form-not-exercised", severity: "major", category: "functional", message: `${staticInfo.forms.length === 1 ? "A form" : `${staticInfo.forms.length} pages hold a form`} (${staticInfo.forms.slice(0, 4).join(", ")}) and no flow fills it in and submits it, so it was never tested.`, fix: "Pass flows to site_check that type into each field, submit, and expect the thank-you or error text. Do not drop a flow because it fails: fix the form." });
-  if (staticInfo.readyForms.length && !o.flows?.length) findings.add({ id: "form-not-exercised", severity: "minor", category: "functional", message: `The contact form on ${staticInfo.readyForms.slice(0, 4).join(", ")} was not filled in by a flow (its markup is generated and its action is checked, but nothing typed into it).`, fix: "Add a flow that types into each field and submits." });
+  const untested = (pages: string[]) => pages.filter((pg) => !(o.flows ?? []).some((f) => exercisesForm(f, pg)));
+  const formsLeft = untested(staticInfo.forms);
+  const readyLeft = untested(staticInfo.readyForms);
+  if (formsLeft.length) findings.add({ id: "form-not-exercised", severity: "major", category: "functional", message: `${formsLeft.length === 1 ? "A form" : `${formsLeft.length} pages hold a form`} (${formsLeft.slice(0, 4).join(", ")}) and no flow types into it, submits it and expects a result, so it was never tested.`, fix: "Pass flows to site_check that type into each field, submit, and expect the thank-you or error text. Do not drop a flow because it fails: fix the form." });
+  if (readyLeft.length) findings.add({ id: "form-not-exercised", severity: "minor", category: "functional", message: `The contact form on ${readyLeft.slice(0, 4).join(", ")} was not filled in by a flow (its markup is generated and its action is checked, but nothing typed into it).`, fix: "Add a flow that types into each field and submits." });
   const staticIds = new Map<string, Set<string>>();
   for (const f of findings.list) if (f.page) { const set = staticIds.get(f.page) ?? new Set<string>(); set.add(f.id); staticIds.set(f.page, set); }
   const viewports = o.viewports?.length ? o.viewports : DEFAULT_VIEWPORTS;

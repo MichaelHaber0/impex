@@ -2,6 +2,7 @@
 // of an allow-listed shape run in its folder, or an http(s) health address with the status and text it must give.
 // Each result says whether the failure looks temporary (src/recovery/classify.ts reads the error text), so a passing
 // outage (a 503, a dropped connection) is waited out and never handed to a repair.
+import { realpathSync } from "node:fs";
 import { execFile } from "node:child_process";
 import { z } from "zod";
 import { classifyFailure } from "../recovery/classify.ts";
@@ -43,6 +44,14 @@ export type Fetch = (url: string, init: { signal: AbortSignal; redirect: "manual
 const SAFE_ARG = /^[\w./=:@+-]{1,120}$/;
 const SCRIPT = /^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[\w./-]{1,120}\.(?:m?js|cjs|ts|mts)$/;
 
+/** Arguments after `npm run <script>`: none is an npm option (--prefix, --script-shell, --userconfig choose other folders, shells and configs);
+ *  after a lone `--` they belong to the script. */
+function npmArgsOk(args: string[]): boolean {
+  const sep = args.indexOf("--");
+  const own = sep === -1 ? args : args.slice(0, sep);
+  return args.every((x) => SAFE_ARG.test(x)) && own.every((x) => !x.startsWith("-")) && args.slice(sep === -1 ? args.length : sep + 1).every((x) => !x.startsWith("--prefix") && !/^--(?:script-shell|userconfig|globalconfig|cache|registry|workspace)/.test(x));
+}
+
 /**
  * The allow-listed shapes, split into argv (never through a shell): `npm test`, `npm run <script>`, `node <file in the
  * folder> [args]`, `node --test [files]`. Anything else, any shell character, or a command authz calls dangerous is refused.
@@ -54,7 +63,7 @@ export function parseCommand(command: string): string[] {
   const argv = t.split(/\s+/);
   const [bin, a1, ...rest] = argv;
   const ok = (bin === "npm" && a1 === "test" && rest.length === 0)
-    || (bin === "npm" && a1 === "run" && rest.length >= 1 && /^[\w:.-]{1,60}$/.test(rest[0]!) && rest.slice(1).every((x) => SAFE_ARG.test(x)))
+    || (bin === "npm" && a1 === "run" && rest.length >= 1 && /^[\w:.-]{1,60}$/.test(rest[0]!) && npmArgsOk(rest.slice(1)))
     || (bin === "node" && a1 === "--test" && rest.every((x) => SCRIPT.test(x)))
     || (bin === "node" && a1 !== undefined && SCRIPT.test(a1) && rest.every((x) => SAFE_ARG.test(x) && !x.startsWith("--")));
   if (!ok) throw new Error(`Not an allowed check command: "${t.slice(0, 80)}". Allowed: npm test, npm run <script>, node <file in the folder>, node --test [files].`);
@@ -71,7 +80,11 @@ const clipTail = (s: string, n: number) => (s.length > n ? `...${s.slice(-n)}` :
 export const defaultRunner: Runner = (argv, o) => new Promise((resolve) => {
   const [bin, ...args] = argv;
   const file = bin === "node" ? process.execPath : bin!;
-  execFile(file, args, { cwd: o.cwd, timeout: o.timeoutMs, maxBuffer: 1024 * 1024, windowsHide: true, env: { PATH: process.env.PATH ?? "", NODE_ENV: "test" } }, (err, stdout, stderr) => {
+  // A node check runs read-only inside the product's folder: no other file is readable, nothing is writable, no child process
+  // (E-889). `node --test` runs its files in this process for the same reason. npm checks cannot be limited this way (E-890).
+  let real = o.cwd; try { real = realpathSync(o.cwd); } catch { /* the run will fail on its own */ }
+  const fence = bin === "node" ? ["--permission", `--allow-fs-read=${real}`, ...(args[0] === "--test" ? ["--test-isolation=none"] : [])] : [];
+  execFile(file, [...fence, ...args], { cwd: o.cwd, timeout: o.timeoutMs, maxBuffer: 1024 * 1024, windowsHide: true, env: { PATH: process.env.PATH ?? "", NODE_ENV: "test" } }, (err, stdout, stderr) => {
     const e = err as (NodeJS.ErrnoException & { killed?: boolean; code?: number | string }) | null;
     const timedOut = Boolean(e?.killed) && !(typeof e?.code === "number");
     const code = e ? (typeof e.code === "number" ? e.code : null) : 0;

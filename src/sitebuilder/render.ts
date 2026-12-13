@@ -132,7 +132,7 @@ function contactBlock(s: Extract<Section, { type: "contact" }>, c: Ctx, id: stri
   const list = details.length ? `<dl class="info">${details.join("")}</dl>` : "";
   if (s.form === false || (!k.email && !k.formEndpoint)) return `<div class="prose">${list}</div>`;
   const post = k.formEndpoint ? `method="post" action="${esc(k.formEndpoint)}"` : `method="post" action="mailto:${esc(k.email!)}" enctype="text/plain"`;
-  const form = `<form class="form" ${post} aria-labelledby="${id}-form-title">
+  const form = `<form class="form" data-impex-form="contact" ${post} aria-labelledby="${id}-form-title">
 <h3 id="${id}-form-title">Send a message</h3>
 <div class="field"><label for="${id}-name">Your name</label><input id="${id}-name" name="name" type="text" autocomplete="name" required></div>
 <div class="field"><label for="${id}-email">Your email</label><input id="${id}-email" name="email" type="email" autocomplete="email" required></div>

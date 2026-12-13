@@ -12,13 +12,15 @@ export interface StandingGate {
   use(id: string, tool: string): void;
 }
 
-/** `jobFor`: the job subject a mission's work is also covered by (a maintenance repair goal runs under the product's own grant, ADR-0273). */
-export function standingGate(store: StandingStore, jobFor?: (mission: string, call: ActionCall) => string | undefined): StandingGate {
+/** `jobFor`: the job subject a mission's work is also covered by (a maintenance repair goal runs under the product's own grant,
+ *  ADR-0273), with the call as that grant sees it (paths made relative to the product's folder); undefined = not covered that way. */
+export function standingGate(store: StandingStore, jobFor?: (mission: string, call: ActionCall) => { job: string; call?: ActionCall } | undefined): StandingGate {
   return {
     match(call) {
       const origin = currentTaskOrigin();
-      const job = origin?.job ?? (origin?.mission ? jobFor?.(origin.mission, call) : undefined);
-      return store.match(call, { ...(origin?.mission ? { mission: origin.mission } : {}), ...(job ? { job } : {}) })?.id;
+      const cover = origin?.job ? undefined : origin?.mission ? jobFor?.(origin.mission, call) : undefined;
+      const job = origin?.job ?? cover?.job;
+      return store.match(cover?.call ?? call, { ...(origin?.mission ? { mission: origin.mission } : {}), ...(job ? { job } : {}) })?.id;
     },
     use: (id, tool) => store.consume(id, tool),
   };

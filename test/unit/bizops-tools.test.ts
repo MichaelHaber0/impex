@@ -171,6 +171,7 @@ test("competitor monitor over two runs with a stub fetchPage: ranked changes, un
   const { call, ws, setNow } = kit({ fetchPage });
   const urls = Object.keys(pages);
   const first = await call("bizops_competitors", { workspace: ws.id, urls });
+  assert.equal(ws.isUntrusted("reports/bizops/competitors.md"), true, "text from web pages: the report is untrusted");
   assert.match(first.text, /2 page\(s\) checked at 2026-12-13T09:00:00.000Z: 2 read, 0 unreachable/);
   assert.match(first.text, /first snapshot \(baseline\): 3 priced item\(s\), 1 heading\(s\)/);
   const snapA = JSON.parse(ws.read(snapshotPath(urls[0]!)).toString());
@@ -238,4 +239,13 @@ test("the default fetchPage goes through the guarded public fetch: private addre
   assert.deepEqual(seen, ["https://shop.example/p"]);
   const bin = await defaultFetchPage("https://shop.example/f", { ...ctx, fetch: (async () => new Response("x", { headers: { "content-type": "application/pdf" } })) as typeof fetch });
   assert.equal(bin.ok, false);
+});
+
+test("a report made from an untrusted file is itself untrusted, so the next read taints the task (review of 47998cb)", async () => {
+  const k = kit();
+  await k.call("bizops_pricing", { workspace: k.ws.id, file: "data/products.csv" });
+  assert.equal(k.ws.isUntrusted("reports/bizops/pricing.md"), false, "a file the owner put there stays trusted");
+  k.ws.markUntrusted(["data/products.csv"]);
+  await k.call("bizops_pricing", { workspace: k.ws.id, file: "data/products.csv" });
+  assert.equal(k.ws.isUntrusted("reports/bizops/pricing.md"), true, "made from an untrusted file");
 });

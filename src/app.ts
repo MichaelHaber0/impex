@@ -97,6 +97,8 @@ import { createProcessManager, processTools, type ProcessManager } from "./tools
 import { createHooks, type Hooks } from "./hooks/hooks.ts";
 import { SITE_DESCRIPTION, SITE_GROUP, SITE_PROMPT, siteTools } from "./sitebuilder/tools.ts";
 import { BIZOPS_DESCRIPTION, BIZOPS_GROUP, BIZOPS_PROMPT, bizopsTools } from "./bizops/tools.ts";
+import { repairCover } from "./maintenance/grant.ts";
+import type { ActionCall } from "./directives/store.ts";
 import { createMaintenance } from "./maintenance/cycle.ts";
 import { maintenanceCycleJob } from "./maintenance/job.ts";
 import { MAINTENANCE_DESCRIPTION, MAINTENANCE_GROUP, maintenanceTools } from "./maintenance/tools.ts";
@@ -1089,19 +1091,12 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   });
   const maintenanceJob = maintenanceCycleJob({ tenants: () => [maintenance], now, enabled: () => config.maintenance.enabled, halted: () => Boolean(halt.refusal("background")), warn: (d) => logger.warn("maintenance", { detail: d }) });
   goals.watchAll((g) => maintenanceJob.goalChanged(g.id, g.status));
-  // A repair goal runs under the product's own grant, and only for what touches the product's folder (E-870, E-871).
-  const repairSubject = (mission: string, call: { input: unknown }): string | undefined => {
+  // A repair goal runs under the product's own grant, and only for what provably stays inside the product's folder (E-870, E-871, E-889).
+  const repairSubject = (mission: string, call: ActionCall): { job: string; call: ActionCall } | undefined => {
+    if (!config.maintenance.enabled) return undefined;
     const pid = maintenance.productForGoal(mission);
     const folder = pid ? maintenance.get(pid)?.folder : undefined;
-    if (!pid || !folder) return undefined;
-    const input = (call.input ?? {}) as Record<string, unknown>;
-    for (const key of ["path", "file", "file_path", "cwd", "dir"]) {
-      const v = input[key];
-      if (typeof v !== "string") continue;
-      const rel = path.relative(path.resolve(folder), path.resolve(folder, v));
-      if (rel.startsWith("..") || path.isAbsolute(rel)) return undefined;
-    }
-    return maintenance.subjectOf(pid);
+    return pid && folder ? repairCover(folder, maintenance.subjectOf(pid), call) : undefined;
   };
   // Michael's lifecycle hooks (ADR-0095): data/hooks.json, read again whenever it changes.
   const hooks = createHooks({ file: path.join(config.dataDir, "hooks.json"), redact: (t) => logger.redact(t), warn: (e, d) => logger.warn(e, d), platform });

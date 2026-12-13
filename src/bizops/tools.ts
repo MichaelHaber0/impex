@@ -94,9 +94,14 @@ export function bizopsTools(o: BizopsToolOptions): Tool<any>[] { // eslint-disab
     if (d.kind !== "ok") throw new BizopsInputError(`today: ${d.kind === "bad" ? d.reason : "missing"}`);
     return d.value;
   };
+  const EXTRA_FILES: Record<string, string[]> = { inventory: ["reorder-proposal.csv"], suppliers: ["supplier-questions.md"], reconciliation: ["reconciliation.csv"] };
   const publish = (ws: Workspace, name: string, report: Report, sources: string[], extra: string[] = []): string => {
     const path = `reports/bizops/${name}.md`;
     ws.write(path, renderReport(report, { generatedAt: now().toISOString(), sources }));
+    // A report made from a page or an untrusted file quotes it: reading the report later must taint the task like reading the source.
+    if (sources.some((s) => /^https?:\/\//i.test(s)) || untrustedFiles(ws.id, sources)) {
+      ws.markUntrusted([path, ...(EXTRA_FILES[name] ?? []).map((f) => `reports/bizops/${f}`).filter((f) => ws.exists(f))]);
+    }
     ws.record("completed", `${report.title} written to ${path}`, { evidence: `${report.summary[0] ?? ""} ${report.skipped.length} row(s) skipped`.slice(0, 300), by: "tool" });
     return [renderBrief(report, { reportPath: path, workspace: ws.id }), ...extra].join("\n");
   };

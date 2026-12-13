@@ -172,3 +172,16 @@ export async function runFlow(p: PageSession, base: string, flow: Flow, viewport
   result.errors = [...p.capture.errors];
   return result;
 }
+
+/** Whether a flow really fills in and submits a form (types or chooses, then submits, then expects something), and on which page. */
+export function exercisesForm(flow: Flow, page: string): boolean {
+  const steps = flow.steps;
+  const fill = steps.findIndex((s) => s.do === "type" || s.do === "select" || s.do === "check");
+  if (fill < 0) return false;
+  const submit = steps.findIndex((s, i) => i >= fill && ((s.do === "type" && s.submit === true) || (s.do === "click" && i > fill) || (s.do === "press" && s.key === "Enter")));
+  if (submit < 0 || !steps.slice(submit + 1).some((s) => s.do === "expect")) return false;
+  const gotos = steps.filter((s): s is Extract<Step, { do: "goto" }> => s.do === "goto").map((s) => s.path.toLowerCase());
+  if (!gotos.length) return true; // starts where the site opens
+  const base = page.toLowerCase().replace(/\.html?$/, "");
+  return gotos.some((g) => g === "/" || g === "" || g.replace(/^[/#]+/, "").replace(/\.html?$/, "").replace(/^\/+/, "") === base || g.includes(base) || (base === "index" && /^[/#]*$/.test(g)));
+}

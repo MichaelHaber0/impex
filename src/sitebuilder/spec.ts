@@ -152,6 +152,7 @@ export function htmlProblem(html: string): string | undefined {
   if (/<\s*style\b/i.test(html)) return "may not hold a <style> element (the security policy blocks it). Use classes and assets/custom.css.";
   if (/[\s"'\/]style\s*=/i.test(html)) return "may not hold style attributes (the security policy blocks them). Use classes and assets/custom.css.";
   if (/[\s"'\/]on[a-z]+\s*=/i.test(html)) return "may not hold on* handlers such as onclick (the security policy blocks them). Attach them in assets/main.js with addEventListener (or App.on).";
+  if (/[\s"'\/]data-impex-/i.test(html)) return "may not use data-impex-* attributes (they mark what the builder generated).";
   if (/<\s*(?:iframe|object|embed|base|frame)\b|http-equiv/i.test(html)) return "may not hold iframe, object, embed, base or meta refresh elements.";
   const attr = /([^\s"'<>\/=]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
   for (let m: RegExpExecArray | null; (m = attr.exec(html));) {

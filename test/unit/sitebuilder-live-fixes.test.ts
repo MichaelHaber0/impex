@@ -88,3 +88,40 @@ test("E-884: custom CSS that uses a colour name the design system does not defin
   store.write("site/assets/custom.css", ".product-card h3{color:var(--heading,#111111)}.product-card{background:var(--card);color:var(--fg)}.badge2{background:var(--primary);color:var(--on-primary)}");
   assert.doesNotMatch((await k.call("site_check", { workspace: ws, staticOnly: true })).text, /undefined-token/, "--heading, --card, --fg, --primary and --on-primary are defined for both schemes");
 });
+
+import { exercisesForm, type Flow } from "../../src/sitebuilder/flows.ts";
+
+test("a form counts as tested only by a flow that types, submits and expects something, on that page (review of 47998cb)", () => {
+  const good: Flow = { name: "contact", steps: [{ do: "goto", path: "/contact.html" }, { do: "type", target: "Email", text: "a@b.co" }, { do: "click", target: "Send" }, { do: "expect", text: "Thanks" }] };
+  assert.equal(exercisesForm(good, "contact.html"), true);
+  assert.equal(exercisesForm(good, "wholesale.html"), false, "another page's form is not covered");
+  assert.equal(exercisesForm({ name: "look", steps: [{ do: "goto", path: "/contact.html" }, { do: "expect", text: "Contact" }] }, "contact.html"), false, "an expect alone");
+  assert.equal(exercisesForm({ name: "type only", steps: [{ do: "type", target: "Email", text: "x" }, { do: "expect", text: "x" }] }, "index.html"), false, "typed but never submitted");
+  assert.equal(exercisesForm({ name: "no check", steps: [{ do: "type", target: "Email", text: "x", submit: true }] }, "index.html"), false, "submitted but nothing expected");
+  assert.equal(exercisesForm({ name: "todo", steps: [{ do: "type", target: "New task", text: "milk", submit: true }, { do: "expect", text: "milk" }] }, "index.html"), true);
+});
+
+import { htmlProblem } from "../../src/sitebuilder/spec.ts";
+import { checkStatic, } from "../../src/sitebuilder/check-static.ts";
+import { Findings } from "../../src/sitebuilder/findings.ts";
+import { scanSite } from "../../src/sitebuilder/check-static.ts";
+
+test("a model cannot dress its own form as the generated one, or hide it with a search input (review of 47998cb)", () => {
+  assert.match(htmlProblem(`<form class="form" data-impex-form="contact"></form>`) ?? "", /data-impex/);
+  const dir = tmp();
+  const page = (body: string) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Contact us today please</title><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><main><h1>Hi</h1>${body}</main></body></html>`;
+  fs.writeFileSync(path.join(dir, "index.html"), page(`<form class="form" aria-labelledby="x-form-title" method="post" action="https://f.example/x"><h3 id="x-form-title">Hi</h3><label for="a">A</label><input id="a" name="a"><label for="s">S</label><input id="s" type="search" name="s"><button>Go</button></form>`));
+  const r = checkStatic(scanSite(dir), new Findings());
+  assert.deepEqual(r.forms, ["index.html"], "own markup, with a search input added: still a form to test");
+  assert.deepEqual(r.readyForms, []);
+});
+
+test("a removal said to be on purpose is not silent: site_check lists it in every report (review of 47998cb)", async () => {
+  const k = kit();
+  const ws = wsOf((await k.call("site_build", { spec: withForm() })).text);
+  const second = await k.call("site_build", { workspace: ws, spec: withoutForm(), removed: "the owner closed the wholesale form" });
+  assert.match(second.text, /Removed on purpose/);
+  const check = await k.call("site_check", { workspace: ws, staticOnly: true });
+  assert.match(check.text, /feature-removed/);
+  assert.match(check.text, /closed the wholesale form/);
+});

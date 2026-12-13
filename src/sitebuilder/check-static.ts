@@ -203,7 +203,10 @@ export function checkStatic(site: SiteFiles, out: Findings, o: StaticOptions = {
     }
     for (const b of byTag(doc, "button")) if (!nameOf(b)) here({ id: "button-name", severity: "major", category: "a11y", message: "A button has no text or label.", where: describe(b), fix: "Add text or aria-label." });
     for (const f of byTag(doc, "form")) {
-      if (f.attrs.role !== "search" && !byAll(f).some((c) => c.tag === "input" && (c.attrs.type ?? "").toLowerCase() === "search")) ((f.attrs.class ?? "") === "form" && /-form-title$/.test(f.attrs["aria-labelledby"] ?? "") ? readyForms : formPages).add(page);
+      // A search box is not a form to fill in: role=search, or a form whose only field is a search input (a real form with one extra search input is still a form).
+      const fields = byAll(f).filter((c) => (c.tag === "input" && !/^(?:hidden|submit|button)$/i.test(c.attrs.type ?? "")) || c.tag === "textarea" || c.tag === "select");
+      const isSearch = f.attrs.role === "search" || (fields.length === 1 && fields[0]!.tag === "input" && (fields[0]!.attrs.type ?? "").toLowerCase() === "search");
+      if (!isSearch) (f.attrs["data-impex-form"] === "contact" ? readyForms : formPages).add(page);
       const action = f.attrs.action;
       if ((action === undefined || action === "" || action === "#") && !isApp) here({ id: "form-action", severity: "major", category: "functional", message: "A form has no action: submitting it only reloads the page. A static site cannot receive a message by itself.", where: describe(f), fix: "Point it at a form service the owner has set up (https://), or at mailto: with enctype=\"text/plain\", or handle it with JavaScript that does something real." });
       if (!doc.all.some((e) => closest(e, "form") === f && ((e.tag === "button" && (e.attrs.type ?? "submit") === "submit") || (e.tag === "input" && /^(?:submit|image)$/i.test(e.attrs.type ?? ""))))) here({ id: "form-submit", severity: "minor", category: "functional", message: "A form has no submit button.", where: describe(f), fix: 'Add <button type="submit">.' });

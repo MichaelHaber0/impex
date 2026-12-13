@@ -99,6 +99,14 @@ export class SiteBrowser {
       const browser = await Cdp.open(version.webSocketDebuggerUrl);
       // A page under test must not put files on this computer: every download is refused.
       await browser.send("Browser.setDownloadBehavior", { behavior: "deny" }, 5000);
+      // A popup (window.open, a target=_blank link) is a tab outside the port fence: close any tab a page opened, at once.
+      await browser.send("Target.setDiscoverTargets", { discover: true }, 5000);
+      browser.on((method, p) => {
+        const info = (p as { targetInfo?: { targetId?: string; openerId?: string; type?: string } } | undefined)?.targetInfo;
+        if (method === "Target.targetCreated" && info?.targetId && info.type === "page" && info.openerId) {
+          void browser.send("Target.closeTarget", { targetId: info.targetId }, 3000).catch(() => {});
+        }
+      });
       return new SiteBrowser(proc, port, browser, profile, o.ports ?? []);
     } catch (e) {
       try { proc.kill("SIGKILL"); } catch { /* gone */ }
@@ -143,7 +151,7 @@ export class SiteBrowser {
   async close(): Promise<void> {
     try { await this.browser.send("Browser.close", {}, 3000); } catch { /* already gone */ }
     this.browser.close();
-    if (this.proc.exitCode === null) {
+    if (this.proc.exitCode === null && this.proc.signalCode === null) {
       await new Promise<void>((r) => { const t = setTimeout(() => { try { this.proc.kill("SIGKILL"); } catch { /* */ } r(); }, 3000); this.proc.once("exit", () => { clearTimeout(t); r(); }); });
     }
     fs.rmSync(this.profile, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
@@ -174,6 +182,7 @@ export class PageSession {
     await c.send("Network.setBypassServiceWorker", { bypass: true });
     await c.send("Network.setCacheDisabled", { cacheDisabled: true });
     await c.send("Page.addScriptToEvaluateOnNewDocument", { source: PERF_INIT });
+    await c.send("Page.addScriptToEvaluateOnNewDocument", { source: "window.open = function () { return null; };" });
     // Only the preview under test may be reached: another port on this computer (127.0.0.1 is not blocked by name rules) is refused.
     await c.send("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
   }

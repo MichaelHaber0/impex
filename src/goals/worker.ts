@@ -113,9 +113,17 @@ export interface Outcome {
  * An action whose outcome is unknown keeps "done" from standing, except one that is safe to repeat and that a LATER successful step
  * followed: a command that timed out (a sleep, a slow build) and was then verified by reading the result (E-882, found live).
  */
-export interface OutcomeOptions { repeatable?: (tool: string) => boolean }
+/** `repeatable`: running this step again changes nothing (so an unknown outcome is settled by a later check). */
+export interface OutcomeOptions { repeatable?: (step: NonNullable<Reply["steps"]>[number]) => boolean }
 const unsettled = (steps: NonNullable<Reply["steps"]>, o: OutcomeOptions): boolean =>
-  steps.some((s, i) => s.unknown && !(o.repeatable?.(s.tool) && steps.slice(i + 1).some((later) => later.ok && !later.denied)));
+  steps.some((s, i) => s.unknown && !(o.repeatable?.(s) && steps.slice(i + 1).some((later) => later.ok && !later.denied && !later.unknown && later.risk !== "consequential")));
+
+/** A command that only waits or looks: running it twice is the same as once. Anything else (a POST, a write, a script) is not. */
+export function inertCommand(input: unknown): boolean {
+  const c = String((input as { command?: unknown } | null)?.command ?? "").trim();
+  if (!c || /[;&|<>`$()\n\r{}]/.test(c)) return false;
+  return /^(?:sleep|Start-Sleep|timeout|echo|pwd|ls|dir|cat|type|Get-Content|Get-ChildItem|git\s+(?:status|log|diff)|node\s+(?:--version|-v))(?:\s|$)/i.test(c);
+}
 
 export function parseOutcome(reply: Pick<Reply, "text" | "status" | "plan"> & { steps?: Reply["steps"] }, opts: OutcomeOptions = {}): Outcome {
   const marks = [...reply.text.matchAll(MARK)];
@@ -314,7 +322,11 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
     void tell(`Back at work: ${goal.title}`, `"${goal.title}" was held up for about ${hours} hour${hours === 1 ? "" : "s"} (no model or service was available). It is working again from where it stopped.`, session.id, [], { category: "resolved", priority: "normal" });
   }
   if (app.goals.get(goal.id)?.status !== "active") return void app.goals.update(goal.id, settled); // cancelled while it worked
-  const repeatable = (tool: string): boolean => { if (tool === "run_command") return true; const t = app.tools.get(tool); return Boolean(t) && t!.noReplay !== true && t!.risk !== "consequential"; };
+  const repeatable = (step: { tool: string; input: unknown }): boolean => {
+    if (step.tool === "run_command") return inertCommand(step.input);
+    const t = app.tools.get(step.tool);
+    return Boolean(t) && t!.noReplay !== true && t!.risk !== "consequential";
+  };
   let out = parseOutcome(reply, { repeatable });
   const rounds = round;
   const costUsd = goal.costUsd + reply.costUsd;

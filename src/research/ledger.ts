@@ -96,14 +96,18 @@ function amount(value: string): Amount | undefined {
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 interface Day { y: number; m?: number; d?: number }
 /** A calendar date written as 2029-04-30, 2029/04/30, April 30, 2029, 30 Apr 2029 or April 2029; undefined for anything else (a bare year is a number, not a date). */
+/** A month's whole name or its usual short form (jan, sept), nothing that merely starts like one ("marketing"). */
+const FULL_MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+const monthOf = (w: string): number => { const i = FULL_MONTHS.findIndex((f) => w === f || w === f.slice(0, 3) || (f === "september" && w === "sept")); return i + 1; };
 export function parseDay(value: string): Day | undefined {
   const t = value.trim().toLowerCase().replace(/(\d)(st|nd|rd|th)\b/g, "$1").replace(/,/g, " ").replace(/\s+/g, " ");
-  let m = /^(\d{4})[-/.](\d{1,2})(?:[-/.](\d{1,2}))?$/.exec(t);
-  if (m) { const mo = Number(m[2]), d = m[3] ? Number(m[3]) : undefined; return mo >= 1 && mo <= 12 && (d === undefined || (d >= 1 && d <= 31)) ? { y: Number(m[1]), m: mo, ...(d ? { d } : {}) } : undefined; }
+  // Dots only in the full year.month.day form: 2029.1 and 1234.5 are numbers, not dates.
+  let m = /^(\d{4})(?:([-/])(\d{1,2})(?:\2(\d{1,2}))?|\.(\d{1,2})\.(\d{1,2}))$/.exec(t);
+  if (m) { const mo = Number(m[3] ?? m[5]), dd = m[4] ?? m[6], d = dd ? Number(dd) : undefined; return mo >= 1 && mo <= 12 && (d === undefined || (d >= 1 && d <= 31)) ? { y: Number(m[1]), m: mo, ...(d ? { d } : {}) } : undefined; }
   m = /^([a-z]{3,9})\.? (?:(\d{1,2}) )?(\d{4})$/.exec(t);
-  if (m) { const mo = MONTHS.indexOf(m[1]!.slice(0, 3)) + 1; return mo ? { y: Number(m[3]), m: mo, ...(m[2] ? { d: Number(m[2]) } : {}) } : undefined; }
+  if (m) { const mo = monthOf(m[1]!); return mo ? { y: Number(m[3]), m: mo, ...(m[2] ? { d: Number(m[2]) } : {}) } : undefined; }
   m = /^(\d{1,2}) ([a-z]{3,9})\.? (\d{4})$/.exec(t);
-  if (m) { const mo = MONTHS.indexOf(m[2]!.slice(0, 3)) + 1; return mo ? { y: Number(m[3]), m: mo, d: Number(m[1]) } : undefined; }
+  if (m) { const mo = monthOf(m[2]!); return mo ? { y: Number(m[3]), m: mo, d: Number(m[1]) } : undefined; }
   return undefined;
 }
 /** Two dates agree where both say something: a month is consistent with a day in it, a different day is not. */

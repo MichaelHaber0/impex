@@ -11,7 +11,7 @@ import { OUTCOME_UNKNOWN } from "../../src/brain/agent.ts";
 import { recoverInterrupted, openTasksFile } from "../../src/brain/open-tasks.ts";
 import { splitResumable } from "../../src/cli/resume.ts";
 import { createGoalStore, GOAL_RUN, interruptedWait, MAX_INTERRUPTED } from "../../src/goals/store.ts";
-import { endsInRound, errorWaitMs, goalPrompt, parseOutcome, recoverGoals, resumePrompt, runGoalRound } from "../../src/goals/worker.ts";
+import { endsInRound, errorWaitMs, goalPrompt, inertCommand, parseOutcome, recoverGoals, resumePrompt, runGoalRound } from "../../src/goals/worker.ts";
 import type { FakeStep } from "../../src/models/providers/fake.ts";
 import type { Tool } from "../../src/tools/registry.ts";
 import { testApp } from "./helpers.ts";
@@ -265,10 +265,25 @@ test("E-882 live: a command that timed out and was then verified by a later succ
   const slow = { tool: "run_command", input: {}, ok: false, unknown: true, output: "", latencyMs: 0 };
   const verify = { tool: "workspace_read", input: {}, ok: true, output: "done", latencyMs: 0 };
   const pay = { tool: "pay_supplier", input: {}, ok: false, unknown: true, output: "", latencyMs: 0 };
-  const repeatable = (t: string) => t === "run_command" || t === "workspace_read";
+  const repeatable = (st: { tool: string }) => st.tool === "run_command" || st.tool === "workspace_read";
   assert.equal(parseOutcome({ text: "GOAL: done", status: "done", steps: [slow, verify] }, { repeatable }).state, "done");
   assert.equal(parseOutcome({ text: "GOAL: done", status: "done", steps: [slow] }, { repeatable }).state, "continue", "nothing verified after it");
   assert.equal(parseOutcome({ text: "GOAL: done", status: "done", steps: [verify, slow] }, { repeatable }).state, "continue", "a check made BEFORE the unknown step proves nothing about it");
   assert.equal(parseOutcome({ text: "GOAL: done", status: "done", steps: [pay, verify] }, { repeatable }).state, "continue", "a payment of unknown outcome is never settled by a read");
   assert.equal(parseOutcome({ text: "GOAL: done", status: "done", steps: [slow, verify] }).state, "continue", "without the option the old rule holds");
+});
+
+test("E-882 review: only an inert command is settled by a later check, and only a later read can settle it", () => {
+  assert.equal(inertCommand({ command: "Start-Sleep -Seconds 5" }), true);
+  assert.equal(inertCommand({ command: "sleep 30" }), true);
+  assert.equal(inertCommand({ command: "git status" }), true);
+  for (const c of ["curl -X POST https://api.example/charge", "npm run deploy", "node build.js", "sleep 1; curl -X POST x", "echo hi > /etc/x", "git push", ""]) assert.equal(inertCommand({ command: c }), false, c);
+  const post = { tool: "run_command", input: { command: "curl -X POST https://api.example/charge" }, ok: false, unknown: true, output: "", latencyMs: 0 };
+  const read = { tool: "workspace_read", input: {}, ok: true, output: "x", latencyMs: 0 };
+  const repeatable = (st: { tool: string; input: unknown }) => (st.tool === "run_command" ? inertCommand(st.input) : true);
+  assert.equal(parseOutcome({ text: "GOAL: done", status: "done", steps: [post, read] }, { repeatable }).state, "continue", "an unknown POST stays unknown");
+  const slow = { tool: "run_command", input: { command: "Start-Sleep 600" }, ok: false, unknown: true, output: "", latencyMs: 0 };
+  const sent = { tool: "send_message", input: {}, ok: true, risk: "consequential" as const, output: "", latencyMs: 0 };
+  assert.equal(parseOutcome({ text: "GOAL: done", status: "done", steps: [slow, sent] }, { repeatable }).state, "continue", "a later send proves nothing about the sleep");
+  assert.equal(parseOutcome({ text: "GOAL: done", status: "done", steps: [slow, read] }, { repeatable }).state, "done");
 });

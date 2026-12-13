@@ -243,6 +243,9 @@ export async function crawlSite(open: () => Promise<PageSession>, o: CrawlOption
           }
           const changed = seen.mutations > 0 || seen.scrolled || seen.focus || seen.aria || seen.dialogs || seen.title;
           if (changed || c.kind === "link") continue;
+          // A button wired by the platform itself (a popover or command invoker) needs no click handler.
+          const native = await p.evaluate<boolean>(`(() => { const e = document.querySelector('[data-impex-crawl="${c.i}"]'); return Boolean(e && (e.hasAttribute('popovertarget') || e.hasAttribute('commandfor') || e.hasAttribute('form'))); })()`).catch(() => false);
+          if (native) continue;
           const ls = await listenersOf(p, c.i);
           if (ls && ls.own === 0 && ls.delegated === 0) {
             sum.deadButtons++;

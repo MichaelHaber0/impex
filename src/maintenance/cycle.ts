@@ -164,7 +164,7 @@ export function createMaintenance(o: MaintenanceOptions): Maintenance {
     let real: string;
     try { real = fs.realpathSync(folder); } catch { throw new Error(`The folder ${folder} does not exist.`); }
     if (!fs.statSync(real).isDirectory()) throw new Error(`${folder} is not a folder.`);
-    const ok = roots.some((r) => { const rel = path.relative(r, real); return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel)); });
+    const ok = roots.some((r) => { const rel = path.relative(r, real); return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel); });
     if (!ok) throw new Error(`The folder ${folder} is outside the places IMPEX maintains (its workspaces and site outputs).`);
     return real;
   };
