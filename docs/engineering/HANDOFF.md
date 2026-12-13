@@ -17,6 +17,13 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-13: deploy of main 61af022 to the PC and the server owner agent (Claude Code, branch claude/project-thread-8pv7dy)
+- Changed: PC fast-forwarded a00bf0a -> 61af022 and restarted (`/v1/restart`). Server: new release `~/impex-release-main-61af022/owner` (git archive plus the previous `node_modules`; lock file unchanged); only `ExecStart` in `98-photon-release.conf` changed.
+- Verified live on both: health 200, a plain `/v1/ask` answered "Ready.", `/v1/halt` on then off, no `JsonFileUnreadable`. Server: NRestarts 0, loopback listeners 7700/7701/7710/7723/17700 as before, unsigned webhooks 400/400/400 (and 404 on 7700 public-webhook) as before; `IMPEX_SALES=off`. `ask_chatgpt` is off by configuration (no `OPENAI_API_KEY`, no `IMPEX_PAID_SERVICES`).
+- Not verified / assumed: plain-word "emergency stop" / "all clear" were only run as the deployed `plainOpsCommand` function, not sent over iMessage.
+- Rollback: PC `git reset --hard a00bf0a` then restart; server `~/impex-backups/pre-main-61af022-20261213T181136Z/rollback.sh`.
+- Open: the public line, pilot and brokers were left on 0cbd3cd.
+
 ## 2026-12-13: one-shot website and app builder (Claude Code, branch claude/project-thread-plng71, ADR-0245..0248, E-730..E-740, closes E-490)
 - Changed: new `src/sitebuilder/` (design system, spec, renderer, preview server, file checks, real-Chrome audit, flows, five tools in group `site`), `src/app.ts` (tools, shared `previewPorts` into the workspace browser's `localPorts`, group prompt, shutdown), `src/brain/intent.ts` (`site` words), `src/brain/deliverables.ts` (`siteBuilderStatus`), `src/browser/internal.ts` (`Cdp.on`).
 - Verified: `npm run check`; 6 test files `test/unit/sitebuilder-*.test.ts`; a generated 3-page site passes in headless Chrome 158 at 360/768/1280/1920, dark mode and keyboard; `web_go` opens a running preview and refuses another local port. Real Chrome, local pages only; the model is scripted.
