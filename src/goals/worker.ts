@@ -16,6 +16,7 @@ import { formatError } from "../cli/commands.ts";
 import type { ErrorKind } from "../models/errors.ts";
 import type { ChatMessage } from "../models/types.ts";
 import { ModelError, type ApprovalRequest, type Reply } from "../orchestrator.ts";
+import { withLogContext } from "../shared/logger.ts";
 import { pause } from "../shared/sleep.ts";
 import { GOAL_RUN, MAX_INTERRUPTED, type CutReason, type Goal } from "./store.ts";
 
@@ -129,6 +130,8 @@ export interface GoalRunOptions {
   restMs?: number;
   /** The longest one session may run before it is stopped and carried on later (default IMPEX_GOAL_SESSION_MIN). */
   roundLimitMs?: number;
+  /** How often a running session looks at the emergency stop (default 2 s). */
+  haltPollMs?: number;
   now?: () => number;
 }
 
@@ -188,22 +191,32 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
   const roundLimitMs = opts.roundLimitMs ?? app.config.goals.sessionMs;
   const timer = setTimeout(() => limit.abort(), roundLimitMs);
   timer.unref?.();
-  const signal = AbortSignal.any([opts.signal, limit.signal]);
+  // Michael's emergency stop (ADR-0200): checked every few seconds while the session works; it cuts the session off and
+  // the goal carries it on once he resumes.
+  const stopper = new AbortController();
+  const haltPoll = setInterval(() => { if (app.halt?.refusal("background")) stopper.abort(); }, opts.haltPollMs ?? 2_000);
+  haltPoll.unref?.();
+  const signal = AbortSignal.any([opts.signal, limit.signal, stopper.signal]);
   let reply: Reply;
   try {
-    reply = await app.orchestrator.handle(session, cut ? resumePrompt(goal, cut.reason) : goalPrompt(goal), {
+    reply = await withLogContext({ goal: goal.id, round }, () => app.orchestrator.handle(session, cut ? resumePrompt(goal, cut.reason) : goalPrompt(goal), {
       signal,
       unattended: GOAL_RUN,
       request: goal.objective,
       ...(cut ? { resume: true } : {}),
       ...(opts.approve ? { approve: (req: ApprovalRequest) => opts.approve!(goal, req, session.id) } : {}),
-    });
+    }));
     name();
   } catch (e) {
     name();
     const stillActive = app.goals.get(goal.id)?.status === "active";
     // Shutting down: the goal carries this session on at the next start, at once (a clean stop is not a crash).
     if (opts.signal.aborted) {
+      app.goals.update(goal.id, { running: undefined, ...(stillActive ? { cutOff: { round, at: at(0), reason: "stopped" as const }, nextRunAt: at(0) } : {}) });
+      return;
+    }
+    if (stopper.signal.aborted) {
+      app.logger.warn("goal_round_halted", { goal: goal.id, round });
       app.goals.update(goal.id, { running: undefined, ...(stillActive ? { cutOff: { round, at: at(0), reason: "stopped" as const }, nextRunAt: at(0) } : {}) });
       return;
     }
@@ -254,6 +267,7 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
     return;
   } finally {
     clearTimeout(timer);
+    clearInterval(haltPoll);
   }
   // The session finished: whatever was cut off before is settled.
   const settled = { running: undefined, cutOff: undefined, interrupted: 0, faultSince: undefined };
@@ -341,7 +355,8 @@ export async function runGoals(app: App, opts: GoalRunOptions & { everyMs?: numb
   const sleep = opts.sleep ?? ((ms: number) => pause(ms, opts.signal));
   await recoverGoals(app);
   while (!opts.signal.aborted) {
-    const goal = app.goals.due()[0];
+    // Halted by Michael: nothing starts; due goals wait where they are and go on after the resume (ADR-0200).
+    const goal = app.halt?.refusal("background") ? undefined : app.goals.due()[0];
     if (goal) {
       try {
         await runGoalRound(app, goal, opts);
