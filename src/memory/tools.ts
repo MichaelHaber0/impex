@@ -11,6 +11,7 @@ export function memoryTools(store: MemoryStore, semantic?: (query: string, items
       text: z.string().trim().min(3).max(500).describe("One self-contained fact, preference or standing instruction, written in third person about Michael."),
       kind: z.enum(MEMORY_KINDS).optional().describe("Default for a new memory: fact. When replacing a memory, defaults to its existing kind."),
       replaces: z.string().optional().describe("Id of an existing memory this corrects or updates."),
+      expires_in_days: z.number().int().min(1).max(365).optional().describe("For something true only for a while (a trip, a deadline, a plan for this week): after this many days the note is no longer shown. Leave out for lasting facts."),
     })
     .strict();
 
@@ -18,18 +19,20 @@ export function memoryTools(store: MemoryStore, semantic?: (query: string, items
     name: "remember",
     description:
       "Save something worth knowing in future sessions: a stable fact about Michael, a preference, or a standing instruction. " +
-      "Do not store one-off details, secrets, passwords or API keys. To correct a memory, pass its id in `replaces`.",
+      "Do not store one-off details, secrets, passwords or API keys. To correct a memory, pass its id in `replaces`. " +
+      "Something true only for a while (a trip, a deadline) takes expires_in_days, so it is not shown as a fact after that.",
     risk: "reversible",
     // A standing instruction changes every future prompt: always ask.
     riskFor: (i) => (i.kind === "instruction" || (i.replaces && store.get(i.replaces)?.kind === "instruction") ? "consequential" : "reversible"),
     input: rememberInput,
-    async run({ text, kind, replaces }) {
+    async run({ text, kind, replaces, expires_in_days }, ctx) {
+      const expiresAt = expires_in_days ? new Date(ctx.now() + expires_in_days * 86_400_000).toISOString() : undefined;
       if (replaces) {
-        const item = store.update(replaces, text, kind, taskHoldsPrivate());
+        const item = store.update(replaces, text, kind, taskHoldsPrivate(), expiresAt ? { expiresAt } : undefined);
         if (!item) throw new Error(`No memory with id ${replaces}.`);
         return `Updated [${item.id}]: ${item.text}`;
       }
-      const { item, created, replaced } = store.add(text, kind ?? "fact", { source: "model", ...(taskHoldsPrivate() ? { private: true } : {}) });
+      const { item, created, replaced } = store.add(text, kind ?? "fact", { source: "model", ...(taskHoldsPrivate() ? { private: true } : {}), ...(expiresAt ? { expiresAt } : {}) });
       const retired = replaced.length ? ` It replaces the older note${replaced.length > 1 ? "s" : ""} ${replaced.map((m) => `[${m.id}] "${m.text}"`).join(", ")}, now marked outdated; if both are true, save the older one again.` : "";
       return created ? `Remembered [${item.id}]: ${item.text}${retired}` : `Already remembered as [${item.id}].`;
     },

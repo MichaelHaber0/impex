@@ -243,7 +243,7 @@ test("the built-in skills name only tools that exist, and only the matching ones
   const known = new Set([...app.tools.specs().map((s) => s.name), "update_plan", "load_tools", "max_results", "every_minutes", "set_text", "newer_than", "save_as", // parameter names, an action value and a Gmail search word
 
     // tools of optional groups a skill may mention after checking that the group exists
-    "email_search", "email_read", "email_draft", "email_accounts", "web_go", "web_read", "browser_navigate", "browser_snapshot", "browser_fill_form",
+    "email_search", "email_read", "email_draft", "email_accounts", "web_go", "web_read", "browser__browser_navigate", "browser__browser_snapshot", "browser__browser_fill_form",
     "balance", "models_explore", "generate_image", "generate_video", "generate_audio", "jobs_wait"]);
   for (const s of [...SEED_SKILLS, ...PLAYBOOKS]) {
     assert.match(s.name, /^[a-z0-9][a-z0-9-]{1,39}$/);

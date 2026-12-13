@@ -1,7 +1,8 @@
 import { z } from "zod";
 import type { ImagePart, ToolCall, ToolSpec } from "../models/types.ts";
-import { NotAttempted, classifyError, countsAgainstService, createBreaker, guidance, outcomeUnknown, retryable, serviceOf, type Breaker, type ErrorClass } from "./outcome.ts";
+import { NotAttempted, certainlyNotDone, classifyError, countsAgainstService, createBreaker, guidance, outcomeUnknown, retryable, serviceOf, type Breaker, type ErrorClass } from "./outcome.ts";
 import { paidRefusal, type PaidService } from "../config/paid.ts";
+import { MalformedOutput, checkToolOutput, manifestEntry, type ToolManifestEntry } from "./manifest.ts";
 
 /** READ.md §7: read-only, reversible, consequential (sends, deletes, payments). */
 export type Risk = "read_only" | "reversible" | "consequential";
@@ -40,6 +41,12 @@ export interface Tool<I = unknown> {
    * the tool. A tool that reaches many independent services (fetch_url: any web site) names the one for this input.
    */
   serviceFor?(input: I): string;
+  /**
+   * Other tools that can do the same job (ADR-0210). When this tool is down or its credentials are refused, the failure
+   * names those that are registered, so the model may use one that fits what Michael asked. The runtime never runs one
+   * itself: a fallback is a new call that goes through the governor like any other. Not for an action that may have run.
+   */
+  alternatives?: readonly string[];
   /** Tools in a group are not sent to the model until it asks for the group with load_tools (ADR-0019). */
   group?: string;
   input: z.ZodType<I>;
@@ -144,6 +151,8 @@ export interface ToolRegistry {
   groupOf(name: string): string | undefined;
   describeGroup(group: string, description: string): void;
   get(name: string): Tool | undefined;
+  /** Every tool described by one record: schemas, permission, cost, timeout, retry, side effects, idempotency, availability (ADR-0210). */
+  manifest(): ToolManifestEntry[];
   /** Check the call's input without running it (used before asking for approval); a paid call that may not bill fails it (E-85). */
   validate(call: ToolCall): { ok: true; input: unknown } | { ok: false; error: string };
   execute(call: ToolCall, ctx: ToolContext): Promise<ToolResult>;
@@ -427,6 +436,17 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
       rebuild();
     },
     get: (name) => map.get(name),
+    manifest() {
+      const registered = new Set(map.keys());
+      return [...map.values()].map((t) => manifestEntry(t, {
+        inputSchema: t.jsonSchema ?? jsonSchema(t.input),
+        readRetries: READ_RETRIES.length,
+        defaultTimeoutMs: DEFAULT_TOOL_TIMEOUT_MS,
+        held: breaker.holding(serviceOf(t.name)),
+        paidRefusal: billable(t) ? undefined : `refused at $0: ${t.paid} is not named in IMPEX_PAID_SERVICES`,
+        registered,
+      }));
+    },
     validate(call) {
       const p = parse(call);
       if (!p.ok) return { ok: false, error: p.error };
@@ -450,6 +470,12 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
     },
   };
 
+  /** The registered tools that can do this tool's job, for a failure message (E-522); empty when it declares none. */
+  function alternativesNote(tool: Tool): string {
+    const names = (tool.alternatives ?? []).filter((n) => n !== tool.name && map.has(n));
+    return names.length ? `\nOther tools that can do this job: ${names.join(", ")}. Use one only if it fits what Michael asked.` : "";
+  }
+
   /** False for a tool that bills per use while its service may not (fail closed: no check given, none may). */
   function billable(tool: Tool): boolean {
     if (!tool.paid) return true;
@@ -472,17 +498,18 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
       let service = serviceOf(tool.name);
       try { if (tool.serviceFor) service = `${tool.name}:${tool.serviceFor(data)}`; } catch { /* the tool's own key */ }
       const held = breaker.open(service);
-      if (held) return { text: held, isError: true, errorClass: "transient" };
+      if (held) return { text: `${held}${alternativesNote(tool)}`, isError: true, errorClass: "transient" };
       // Only a read-only call is made again by the runtime; an action is never repeated blindly (ADR-0094).
       for (let attempt = 0; ; attempt++) {
         try {
-          const out = await runWithin(tool, data, ctx);
+          // A result that is not the output shape is a failure, not a success: what the tool did is not known (E-520).
+          const out = checkToolOutput(tool.name, await runWithin(tool, data, ctx));
           breaker.succeeded(service);
-          if (typeof out === "string") return { text: noted(truncate(out)), isError: false };
-          return { text: noted(truncate(out.text)), isError: out.failed === true, ...(out.urls ? { urls: out.urls } : {}), ...(out.source ? { source: out.source } : {}), ...(out.artifact ? { artifact: out.artifact } : {}), ...(out.images?.length ? { images: out.images } : {}) };
+          return { text: noted(truncate(out.text)), isError: out.failed === true, ...(out.urls ? { urls: out.urls } : {}), ...(out.source ? { source: out.source } : {}), ...(out.artifact ? { artifact: out.artifact } : {}), ...(out.images?.length ? { images: out.images as ImagePart[] } : {}) };
         } catch (e) {
           const message = e instanceof Error ? e.message : String(e);
-          const errorClass = e instanceof ToolTimeout ? "ambiguous" : e instanceof NotAttempted ? "invalid" : classifyError(message);
+          // Garbage from an action that may have run is an unknown outcome; from a read it is only a failed read.
+          const errorClass = e instanceof ToolTimeout ? "ambiguous" : e instanceof NotAttempted ? "invalid" : e instanceof MalformedOutput ? (risk === "read_only" ? "permanent" : "ambiguous") : classifyError(message);
           if (ctx.signal.aborted) {
             breaker.abandoned(service);
             return { text: `Tool ${tool.name} failed: ${message}`, isError: true, errorClass, ...(risk !== "read_only" ? { unknown: true } : {}) };
@@ -499,7 +526,9 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
           const unknown = !tool.repeatSafe && outcomeUnknown(errorClass, risk);
           const tried = attempt > 0 ? ` (tried ${attempt + 1} times)` : "";
           const advice = guidance(errorClass, tool.repeatSafe ? "read_only" : risk);
-          return { text: `Tool ${tool.name} failed${tried}: ${message}${advice ? `\n${advice}` : ""}`, isError: true, errorClass, ...(unknown ? { unknown: true } : {}), ...(e instanceof NotAttempted ? { rejected: true } : {}) };
+          const others = (countsAgainstService(errorClass, message) || errorClass === "auth") && (risk === "read_only" || tool.repeatSafe || certainlyNotDone(errorClass)) ? alternativesNote(tool) : "";
+          const head = e instanceof MalformedOutput ? message : `Tool ${tool.name} failed${tried}: ${message}`;
+          return { text: `${head}${advice ? `\n${advice}` : ""}${others}`, isError: true, errorClass, ...(unknown ? { unknown: true } : {}), ...(e instanceof NotAttempted ? { rejected: true } : {}) };
         }
       }
     }

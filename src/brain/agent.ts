@@ -6,7 +6,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { beginOpenTask } from "./open-tasks.ts";
 import { checkTool, type Autonomy, type Verdict } from "../governor.ts";
-import { ModelError } from "../models/errors.ts";
+import { ModelError, stoppedByTaskCap } from "../models/errors.ts";
 import { holdPrivate, inTaskScope, taskHoldsPrivate } from "../models/private-data.ts";
 import type { Router } from "../models/router.ts";
 import type { ChatMessage, ImagePart, ModelResponse, ProviderId, StopReason, TokenCounts, ToolCall, ToolSpec } from "../models/types.ts";
@@ -621,10 +621,11 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const stillOpen = (open: number[]) => open.length ? ` Still open: ${open.map((n) => `${n}. ${plan?.steps[n - 1]?.title ?? ""}`).join("; ")}.` : "";
   // The step budget grows when the task auto-continues (Michael prefers that to being asked).
   let stepBudget = opts.limits.maxSteps;
+  let costCapped = false;
   const limitReached = () =>
     record.modelCalls >= stepBudget ? `step limit (${stepBudget})`
     : opts.limits.maxTimeMs > 0 && now() - started - waitedMs >= opts.limits.maxTimeMs ? `time limit (${Math.round(opts.limits.maxTimeMs / 1000)}s)`
-    : record.costUsd >= opts.limits.maxCostUsd ? `cost limit ($${opts.limits.maxCostUsd.toFixed(2)})`
+    : costCapped || record.costUsd >= opts.limits.maxCostUsd ? `cost limit ($${opts.limits.maxCostUsd.toFixed(2)})`
     : undefined;
   const continuedTask = opts.continues ? history.slice(Math.max(0, lastTaskStart(history))) : [];
   // "Done" means verified (audit P4): successful tool steps so far, and that count when each plan step first opened.
@@ -786,6 +787,10 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     messages: newestPictures(messages),
     maxTokens: opts.maxTokens,
     sessionId: opts.sessionId,
+    // What is left of this task's cost limit: a paid model that could cost more than that is not asked (E-524). Once
+    // nothing is left the loop's own limit check ends the task with a clear note, so no cap is passed then (a router
+    // error there would hide that note). The first call of a task is never capped: a task must be able to start.
+    ...(record.modelCalls > 0 && opts.limits.maxCostUsd - record.costUsd > 0 ? { taskBudgetUsd: opts.limits.maxCostUsd - record.costUsd } : {}),
     ...(opts.deep ? { task: "deepcode" as const } : active.has("code") || active.has("self") ? { task: "code" as const } : {}),
     ...(withTools ? { tools: specs } : {}),
     ...(opts.signal ? { signal: opts.signal } : {}),
@@ -929,7 +934,14 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       // A greeting or a thanks needs no tools: answering it without the tool list costs a fraction (ADR-0036).
       // Not when IMPEX just asked or offered something: then the reply is an answer and may need a tool.
       const chat = !steered && record.modelCalls === 0 && SMALL_TALK.test(objective.trim()) && !endsWithOffer(history);
-      let r = await ask(keepRecentResults([...history, ...newMessages]), !chat);
+      let r: ModelResponse;
+      try {
+        r = await ask(keepRecentResults([...history, ...newMessages]), !chat);
+      } catch (e) {
+        // No model could answer inside what this task has left to spend: that is the cost limit, reported as one (E-524).
+        if (stoppedByTaskCap(e) && last) { costCapped = true; continue; } // with no answer yet there is nothing to return: the error says why
+        throw e;
+      }
       account(r);
 
       const wantsTools = r.stopReason === "tool_use" && Boolean(r.toolCalls?.length);
