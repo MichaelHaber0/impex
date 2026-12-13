@@ -23,5 +23,7 @@ Each entry has a stable id passed to the channel as `key`; the Photon channel us
 makes a retry after a lost acknowledgement not send twice.
 
 ## Limits (honest)
-At-least-once. Exactly-once only on a channel with its own ledger (Photon). "Accepted" is not "read": Photon's later
-confirmation does not call the courier back yet. Mocked tests and real SIGKILL tests; not live on a phone.
+The short-reply note carries only the mission id: the notification's own text, often model-written, is never put into his words
+or the prompt. At-least-once. Exactly-once only on a channel with its own ledger (Photon). "Accepted" is not "read": Photon's later
+confirmation does not call the courier back yet. A retry ignores quiet hours (a deferrable text that failed at night is pushed on its retry); a channel named "webpush" counts
+as reaching him. A retry pass skips an entry already being resent. Mocked tests and real SIGKILL tests; not live on a phone.

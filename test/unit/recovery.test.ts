@@ -49,15 +49,32 @@ test("E-709: a passing failure is retried a bounded number of times, then report
   const last = rec.fail("job:j1", err, "Weekly report");
   assert.equal(last.action, "report");
   assert.match(last.action === "report" ? last.text : "", /Weekly report failed after 5 tries.*Exact error: fetch failed: ETIMEDOUT/);
+  // Until the message has gone out it is not "told": a kill or a dropped message leaves it to be told next time (review).
+  assert.match((rec.fail("job:j1", err, "Weekly report") as { text: string }).text, /failed after/);
+  rec.markReported("job:j1");
   const again = rec.fail("job:j1", err, "Weekly report");
   assert.equal(again.action === "report" ? again.text : "x", "", "not announced again every cycle");
   const back = rec.ok("job:j1");
   assert.equal(back.recovered, true);
+  assert.equal(rec.ok("job:j1").recovered, true, "still owed until the notice has gone out");
+  rec.clear("job:j1");
   assert.equal(rec.ok("job:j1").recovered, false, "said once");
   assert.deepEqual(rec.lessons().map((l) => l.outcome), ["gave_up", "recovered"]);
   // A failure that mended itself within the retries is never mentioned.
   rec.fail("job:j2", err, "Check");
   assert.deepEqual(rec.ok("job:j2"), { recovered: false, failures: 1, what: "Check" });
+});
+
+test("E-709: review: a still-failing task is told again after a week and secrets never reach the text", async () => {
+  let now = T0;
+  const rec = createRecovery({ dataDir: tmp(), now: () => now, warn: () => {}, redact: (t) => t.replace(/hunter2/g, "[x]") });
+  const d = rec.fail("job:j1", new Error("401 Unauthorized password=hunter2 x-api-key: AIzaSyA1234567890abcdefghijkl"), "Inbox check");
+  assert.ok(d.action === "report" && !/hunter2|AIzaSy/.test(d.text), d.action === "report" ? d.text : "");
+  rec.markReported("job:j1");
+  now += 2 * 86_400_000;
+  assert.equal((rec.fail("job:j1", new Error("401 Unauthorized"), "Inbox check") as { text: string }).text, "", "silent inside the week");
+  now += 6 * 86_400_000;
+  assert.match((rec.fail("job:j1", new Error("401 Unauthorized"), "Inbox check") as { text: string }).text, /failed/, "told again after a week");
 });
 
 test("E-709: a failure that cannot pass by itself is reported at once with its cause and what has to change", () => {
@@ -109,6 +126,7 @@ test("E-727: when a task he was told had failed works again, he hears it once", 
   const s = createSchedule(path.join(tmp(), "schedule.json"), () => T0);
   const job = s.add({ objective: "Check the supplier prices", at: T0 - 1000, repeat: "daily" });
   app.recovery.fail(`job:${job.id}`, new Error("401 Unauthorized: token expired"), "Check the supplier prices");
+  app.recovery.markReported(`job:${job.id}`);
   const delivered: string[] = [];
   await runDueJobs(app, s, { deliver: async (_j, text) => void delivered.push(text), signal: new AbortController().signal });
   assert.ok(delivered.some((t) => /^Back to normal: Check the supplier prices ran fine again after 1 failed try/.test(t)), JSON.stringify(delivered));

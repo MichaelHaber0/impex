@@ -21,8 +21,9 @@ export interface Streak {
   lastAt: string;
   kind: Failure["kind"];
   blocker: string;
-  /** Michael was told about this streak. */
+  /** Michael was told about this streak (set after the message went out, never before). */
   reported: boolean;
+  reportedAt?: string;
 }
 
 export interface Lesson {
@@ -49,6 +50,10 @@ export interface Recovery {
   fail(subject: string, e: unknown, what: string): Decision;
   /** `subject` worked. `recovered`: it had failed before and Michael was told, so a "back to normal" notice is due. */
   ok(subject: string): { recovered: boolean; failures: number; what?: string };
+  /** The report for this streak went out: it is not repeated until a week has passed. */
+  markReported(subject: string): void;
+  /** The "back to normal" notice went out (or there was none to send): the streak is over. */
+  clear(subject: string): void;
   streak(subject: string): Streak | undefined;
   streaks(): Streak[];
   lessons(limit?: number): Lesson[];
@@ -59,9 +64,10 @@ export interface Recovery {
 
 const when = (min: number) => (min >= 60 ? `${Math.round(min / 60)} h` : `${min} min`);
 
-export function createRecovery(o: { dataDir: string; now?: () => number; warn?: (detail: string) => void }): Recovery {
+export function createRecovery(o: { dataDir: string; now?: () => number; warn?: (detail: string) => void; redact?: (text: string) => string }): Recovery {
   const now = o.now ?? Date.now;
   const stamp = () => new Date(now()).toISOString();
+  const redact = o.redact ?? ((t: string) => t);
   const disk = jsonFile<Doc>(path.join(o.dataDir, "recovery.json"), {
     indent: 2, now, holds: "recovery attempts and lessons", ...(o.warn ? { warn: o.warn } : {}),
     parse: (data) => {
@@ -82,21 +88,22 @@ export function createRecovery(o: { dataDir: string; now?: () => number; warn?: 
   const self: Recovery = {
     fail(subject, e, what) {
       const failure = classifyFailure(e);
+      failure.blocker = redact(failure.blocker);
       const doc = disk.read();
       const prior = doc.streaks[subject];
       const failures = (prior?.failures ?? 0) + 1;
-      const streak: Streak = { subject, what: what.slice(0, 120), failures, firstAt: prior?.firstAt ?? stamp(), lastAt: stamp(), kind: failure.kind, blocker: failure.blocker, reported: prior?.reported ?? false };
+      const streak: Streak = { subject, what: what.slice(0, 120), failures, firstAt: prior?.firstAt ?? stamp(), lastAt: stamp(), kind: failure.kind, blocker: failure.blocker, reported: prior?.reported ?? false, ...(prior?.reportedAt ? { reportedAt: prior.reportedAt } : {}) };
       const retry = failure.temporary && failure.strategy === "wait" && failures < MAX_TRIES;
       if (retry) {
         doc.streaks[subject] = streak;
         disk.write(doc);
         return { action: "retry", attempt: failures, max: MAX_TRIES, retryInMs: RETRY_MIN[failures - 1]! * 60_000, failure };
       }
-      // Reported once per streak: a job that keeps failing is not announced every cycle.
-      const first = !streak.reported;
-      streak.reported = true;
+      // Reported once per streak, and again after a week of still failing: a job that keeps failing is not announced every
+      // cycle, nor forgotten for good. `reported` is set by markReported once the message has gone out, so a kill or a
+      // message the courier dropped before that leaves it to be told next time.
+      const first = !streak.reported || now() - Date.parse(streak.reportedAt ?? streak.firstAt) >= 7 * 86_400_000;
       doc.streaks[subject] = streak;
-      if (first) lesson(doc, { subject, what: streak.what, kind: failure.kind, cause: failure.cause, outcome: "gave_up", tries: failures, change: failure.change });
       disk.write(doc);
       const tried = failures > 1 ? ` after ${failures} tries over ${when(Math.max(1, Math.round((now() - Date.parse(streak.firstAt)) / 60_000)))}` : "";
       const text = `${streak.what} failed${tried}: ${failure.cause}. Exact error: ${failure.blocker}. ${failure.change.charAt(0).toUpperCase()}${failure.change.slice(1)}.${failure.temporary ? " It will try again at its next scheduled time." : ""}`;
@@ -106,10 +113,25 @@ export function createRecovery(o: { dataDir: string; now?: () => number; warn?: 
       const doc = disk.read();
       const s = doc.streaks[subject];
       if (!s) return { recovered: false, failures: 0 };
+      // A streak he was told about stays until the "back to normal" notice has gone out (clear), so a kill before it still sends it.
+      if (!s.reported) { delete doc.streaks[subject]; disk.write(doc); }
+      return { recovered: s.reported, failures: s.failures, what: s.what };
+    },
+    markReported(subject) {
+      const doc = disk.read();
+      const s = doc.streaks[subject];
+      if (!s) return;
+      if (!s.reported) lesson(doc, { subject, what: s.what, kind: s.kind, cause: s.blocker, outcome: "gave_up", tries: s.failures, change: classifyFailure(new Error(s.blocker)).change });
+      s.reported = true; s.reportedAt = stamp();
+      disk.write(doc);
+    },
+    clear(subject) {
+      const doc = disk.read();
+      const s = doc.streaks[subject];
+      if (!s) return;
       delete doc.streaks[subject];
       if (s.reported) lesson(doc, { subject, what: s.what, kind: s.kind, cause: s.blocker, outcome: "recovered", tries: s.failures, change: "none needed: it works again" });
       disk.write(doc);
-      return { recovered: s.reported, failures: s.failures, what: s.what };
     },
     streak: (subject) => disk.read().streaks[subject],
     streaks: () => Object.values(disk.read().streaks),
@@ -117,13 +139,13 @@ export function createRecovery(o: { dataDir: string; now?: () => number; warn?: 
     learn(subject, what, e, outcome, tries) {
       const failure = classifyFailure(e);
       const doc = disk.read();
-      const l = lesson(doc, { subject, what: what.slice(0, 120), kind: failure.kind, cause: `${failure.cause} (${failure.blocker.slice(0, 120)})`, outcome, tries, change: failure.change });
+      const l = lesson(doc, { subject, what: what.slice(0, 120), kind: failure.kind, cause: `${failure.cause} (${redact(failure.blocker).slice(0, 120)})`, outcome, tries, change: failure.change });
       disk.write(doc);
       return l;
     },
     lines() {
       const open = self.streaks().filter((s) => s.failures > 0);
-      return open.map((s) => `${s.what}: failed ${s.failures}x (${s.kind})${s.reported ? ", told" : ", retrying"}`);
+      return open.map((s) => `${s.what}: failed ${s.failures}x (${s.kind})${s.reported ? ", told" : s.failures < MAX_TRIES ? ", retrying" : ", to be told"}`);
     },
   };
   return self;

@@ -216,10 +216,36 @@ test("E-717: the ops view shows what the courier, the proactive engine, recovery
   const { describeOps } = await import("../../src/ops/snapshot.ts");
   const { app } = testApp({ gemini: [] });
   app.recovery.fail("job:j1", new Error("401 Unauthorized"), "Inbox check");
+  app.recovery.markReported("job:j1");
   app.standing.grant({ scope: "run_code", said: "you may run code", total: 10 });
   const text = describeOps(opsSnapshot(app));
   assert.match(text, /Notifications: 0 waiting for a retry, 0 gave up/);
   assert.match(text, /Proactive: 0 open opportunities, 0 told today/);
   assert.match(text, /Recovering: 1\.\n {2}Inbox check: failed 1x \(expired_session\), told/);
   assert.match(text, /Standing authorizations: 1\.\n {2}1\. running code and commands, anywhere, 10 of 10 uses left/);
+});
+
+test("E-712 review: resuming a goal that was only paused keeps its allowance; resuming a stopped one renews it", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impex-resume-"));
+  const store = createGoalStore(path.join(dir, "goals.json"), () => Date.parse("2026-12-13T16:00:00Z"));
+  const g = store.add({ title: "Site", objective: "Build it", maxRounds: 5 });
+  store.update(g.id, { rounds: 3 });
+  store.pause(g.id);
+  const back = store.resume(g.id)!;
+  assert.equal(back.rounds, 3, "pause and resume is not a way to a fresh allowance");
+  assert.equal(back.paused, undefined);
+  store.update(g.id, { status: "failed", rounds: 5 });
+  assert.equal(store.resume(g.id)!.rounds, 0, "a stopped goal's resume renews it, as before");
+});
+
+test("E-712 review: how he is reached and what is dropped from his list change only by his own message", async () => {
+  const { app } = testApp({ gemini: [] });
+  const { runWithOrigin } = await import("../../src/brain/initiative.ts");
+  const ctx = { signal: new AbortController().signal, now: () => Date.now(), fetch: globalThis.fetch };
+  const prefs = app.tools.get("notification_preferences")!;
+  const out = await runWithOrigin({ said: [], unattended: "a background goal" }, () => prefs.run({ category: "problem", mode: "off" } as never, ctx));
+  assert.match(JSON.stringify(out), /Not changed: this run was started by a background goal/);
+  assert.notEqual(app.notifier.courier!.prefs().categories.problem, "off");
+  const imp = app.tools.get("improvements")!;
+  await assert.rejects(runWithOrigin({ said: [], unattended: "a scheduled task" }, () => imp.run({ dismiss: "op_1" } as never, ctx)), /Not changed/);
 });

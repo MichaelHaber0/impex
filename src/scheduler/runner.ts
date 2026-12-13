@@ -146,7 +146,7 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, claim: 
         const files = reminder ? [] : filesIn(body);
         const extra = { category: kind ?? (reminder ? "reminder" as const : "message" as const), ...(kind ? { priority: kind === "problem" ? "high" as const : "normal" as const } : {}), ...(files.length ? { files } : {}), ...(reminder || kind === "problem" ? {} : { deferrable: true }) };
         let sent = await app.notifier.deliver(body, { title, ...extra, skipChannels: [...covers, "email", "sms"] });
-        if (!sent.delivered.some((c) => c !== "desktop")) sent = await app.notifier.deliver(body, { title, ...extra, key: `fallback:${job.id}:${Date.now()}`, skipChannels: [...covers, ...sent.delivered, ...sent.failed.map((f) => f.channel)] });
+        if (!sent.delivered.some((c) => c !== "desktop") && (!sent.skipped || sent.skipped === "retry")) sent = await app.notifier.deliver(body, { title, ...extra, key: `fallback:${job.id}:${Date.now()}`, skipChannels: [...covers, ...sent.delivered, ...sent.failed.map((f) => f.channel)] });
         if (sent.failed.length && !sent.delivered.some((c) => c !== "desktop")) app.logger.warn("schedule_not_on_phone", { job: job.id, failed: sent.failed.map((f) => f.channel) });
       } catch (e) {
         app.logger.warn("push_failed", { detail: e instanceof Error ? e.message : String(e) });
@@ -213,7 +213,7 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, claim: 
       schedule.setResult(job.id, reply.text);
       // It failed before and he was told: tell him it works again (ADR-0243). A quiet failure that mended itself says nothing.
       const mended = app.recovery?.ok(`job:${job.id}`);
-      if (mended?.recovered) await send(`Back to normal: ${short(job.objective)} ran fine again after ${mended.failures} failed ${mended.failures === 1 ? "try" : "tries"}.`, undefined, undefined, undefined, "resolved");
+      if (mended?.recovered) { await send(`Back to normal: ${short(job.objective)} ran fine again after ${mended.failures} failed ${mended.failures === 1 ? "try" : "tries"}.`, undefined, undefined, undefined, "resolved"); app.recovery.clear(`job:${job.id}`); }
       // It messaged him itself during the run: sending the reply as well would tell him twice.
       if (reply.steps.some((s) => s.tool === "notify_michael" && s.ok)) continue;
       // Which model answered is noise in a message that arrives hours later; a real problem (an unfinished plan) is not.
@@ -236,14 +236,14 @@ async function runDue(app: App, schedule: Schedule, opts: RunnerOptions, claim: 
       if (oneOffModelRun) schedule.complete(job.id);
       // A repeating task (ADR-0243): a passing failure is waited out quietly a few times; he hears once, with the exact
       // blocker, when it gives up or cannot pass by itself. His own cancel is not a failure.
-      if (!oneOffModelRun && app.recovery && !opts.signal.aborted) {
+      if (!oneOffModelRun && !job.trigger && app.recovery && !opts.signal.aborted) {
         const d = app.recovery.fail(`job:${job.id}`, e, short(job.objective));
         if (d.action === "retry") {
           schedule.retryLater(job.id, (opts.now ?? Date.now)() + d.retryInMs);
           app.logger.info("schedule_recovery_retry", { job: job.id, attempt: d.attempt, kind: d.failure.kind });
           continue;
         }
-        if (d.text) await send(d.text, undefined, undefined, undefined, "problem");
+        if (d.text) { await send(d.text, undefined, undefined, undefined, "problem"); app.recovery.markReported(`job:${job.id}`); }
         else app.logger.info("schedule_failed_again", { job: job.id, kind: d.failure.kind });
         continue;
       }

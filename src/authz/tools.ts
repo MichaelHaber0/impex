@@ -11,17 +11,19 @@ import { describeAuth, NEEDS_SUBJECT, SCOPES, SCOPE_WORDS, type Scope, type Stan
 const GRANTS = /\b(?:you (?:can|may|are allowed to|have my (?:permission|ok|okay|approval))|i (?:authori[sz]e|allow|permit|approve|give you (?:permission|the go[- ]ahead))|go ahead and|permission to|authori[sz]ed to|allowed to|standing (?:authori[sz]ation|permission|approval)|pre-?approv\w*|(?:don'?t|do not|no need to) (?:ask|check) (?:me )?(?:first|before|again|every time))\b/i;
 /** He withdraws or refuses it. */
 const DENIES = /\b(?:(?:don'?t|do not|never|not) (?:allow|authori[sz]e|permit)|no permission|not (?:allowed|authori[sz]ed))\b/i;
-const REVOKES = /\b(?:revoke|take back|withdraw|cancel|stop allowing|no longer (?:allowed|authori[sz]ed)|remove)\b[^.!?]{0,40}\b(?:authori[sz]ations?|permissions?|approvals?|go[- ]aheads?)\b|\b(?:authori[sz]ations?|permissions?)\b[^.!?]{0,40}\b(?:revoked?|withdrawn|cancel(?:l?ed)?|ends?|over)\b/i;
+const REVOKES = /\b(?:revoke|take back|withdraw|cancel|stop allowing|no longer (?:allowed|authori[sz]ed)|remove)\b[^.!?]{0,40}\b(?:authori[sz]ations?|standing (?:permissions?|approvals?)|permissions? (?:i|you) gave)\b|\b(?:authori[sz]ations?)\b[^.!?]{0,40}\b(?:revoked?|withdrawn|cancel(?:l?ed)?|ends?|over)\b/i;
 
+// What he must be saying he allows: verbs of the action, not the nouns it happens to (a "can you check my email" is not
+// permission to send any). Read within one sentence that also holds a permission phrase.
 const WORDS: Record<Scope, RegExp> = {
-  create_artifacts: /\b(?:creat\w*|mak\w*|generat\w*|writ\w*|draw\w*|build\w*|document\w*|reports?|images?|files?|artifacts?|designs?)\b/i,
-  edit_files: /\b(?:edit\w*|chang\w*|modif\w*|updat\w*|writ\w*|fix\w*|files?|code)\b/i,
-  install_dependencies: /\b(?:install\w*|dependenc\w*|packages?|libraries|library|npm|pip)\b/i,
-  run_code: /\b(?:run\w*|execut\w*|commands?|scripts?|code|tests?|build\w*)\b/i,
-  send_communications: /\b(?:send\w*|e-?mail\w*|text\w*|messag\w*|reply\w*|repl(?:y|ies)|sms|follow[- ]?ups?|notify\w*|contact\w*)\b/i,
-  publish: /\b(?:publish\w*|post\w*|tweet\w*|upload\w*|share\w*)\b/i,
-  deploy: /\b(?:deploy\w*|releas\w*|ship\w*|push\w*|go live)\b/i,
-  access_accounts: /\b(?:accounts?|log ?in|sign ?in|connect\w*|credentials?|connected)\b/i,
+  create_artifacts: /\b(?:creat\w*|generat\w*|mak(?:e|ing)|writ(?:e|ing)|draw\w*|build\w*|draft\w*)\b/i,
+  edit_files: /\b(?:edit\w*|chang\w*|modif\w*|updat\w*|fix\w*|writ(?:e|ing) (?:to )?(?:the |my )?(?:files?|code))\b/i,
+  install_dependencies: /\b(?:install\w*|add(?:ing)? (?:the )?(?:dependenc\w*|packages?|libraries))\b/i,
+  run_code: /\b(?:run(?:ning)?|execut\w*)\b/i,
+  send_communications: /\b(?:send\w*|repl(?:y|ies|ying)|reach out|follow[- ]?ups?|notify\w*|(?<!\b(?:my|the|his|her|their|an?|this|that) )e-?mail(?:ing)?|text(?:ing)? (?:them|him|her|people|customers|clients|the\b))\b/i,
+  publish: /\b(?:publish\w*|post(?:ing)? (?:it|them|the|to|on)|tweet\w*|upload\w*)\b/i,
+  deploy: /\b(?:deploy\w*|releas(?:e|ing)|ship(?:ping)?|go live)\b/i,
+  access_accounts: /\b(?:log(?:ging)? ?in|sign(?:ing)? ?in|use (?:my |the )?(?:connected )?accounts?)\b/i,
 };
 
 /** Money and deleting: asked for in words, answered with why not. */
@@ -51,8 +53,21 @@ export function neverCovered(said: string): string {
 
 /** Whether his own words give permission for this scope. */
 export function wordsGrant(said: string, scope: Scope): boolean {
-  return GRANTS.test(said) && !DENIES.test(said) && WORDS[scope].test(said);
+  if (DENIES.test(said)) return false;
+  return said.split(/(?<=[.!?\n])\s+/).some((sentence) => GRANTS.test(sentence) && WORDS[scope].test(sentence));
 }
+
+/** Words of at least four letters, to tell whether he named a mission or task by its title. */
+const wordsOf = (s: string): Set<string> => new Set((s.toLowerCase().match(/[a-z0-9]{4,}/g) ?? []));
+const GENERIC = new Set(["goal", "task", "mission", "work", "this", "that", "with", "from", "about", "report", "check", "weekly", "daily"]);
+/** He named it: its id, or a distinctive word of its title. A model cannot attach the permission to a mission he did not mention. */
+export function namesSubject(said: string, id: string, title: string): boolean {
+  if (said.toLowerCase().includes(id.toLowerCase())) return true;
+  const mine = wordsOf(said);
+  return [...wordsOf(title)].some((w) => !GENERIC.has(w) && mine.has(w));
+}
+/** A number he wrote ("20 a day", "at most 5"): the model's own limit is believed only if his words hold it. */
+export const saidNumber = (said: string, n: number): boolean => new RegExp(`(?<![\\d.])${n}(?![\\d])`).test(said);
 
 export interface AuthMessageResult { kind: "revoked"; items: ReturnType<StandingStore["revokeAll"]> }
 
@@ -63,12 +78,13 @@ export interface AuthMessageResult { kind: "revoked"; items: ReturnType<Standing
  */
 export function applyAuthMessage(store: StandingStore, text: string): AuthMessageResult | undefined {
   if (!REVOKES.test(text)) return undefined;
-  const num = /\b(?:authori[sz]ation|permission|approval|go[- ]ahead)\s*(?:#|no\.? ?|number )?(\d+)\b|(?:#|\bno\.? ?)(\d+)\b/i.exec(text);
+  const num = /\bauthori[sz]ations?\s*(?:#|no\.? ?|number )?(\d+)\b/i.exec(text);
   if (num) {
-    const hit = store.revoke(Number(num[1] ?? num[2]), text);
+    const hit = store.revoke(Number(num[1]), text);
     return { kind: "revoked", items: hit ? [hit] : [] };
   }
-  if (/\b(?:all|every|any)\b|\bstanding\b|\bmy\b|\bthe\b|\bthose\b/i.test(text)) return { kind: "revoked", items: store.revokeAll(text) };
+  // No number: only an unmistakable "all" or "every" takes back everything; anything vaguer is left to the model's tool and his follow-up.
+  if (/\b(?:all|every|any)\b[^.!?]{0,20}\bauthori[sz]ations?\b|\bauthori[sz]ations?\b[^.!?]{0,10}\b(?:all|every)\b|\bstanding (?:permissions?|approvals?)\b/i.test(text)) return { kind: "revoked", items: store.revokeAll(text) };
   return undefined;
 }
 
@@ -85,7 +101,7 @@ function ownerWords(): { said: string } | { refused: string } {
 
 export const AUTHZ_GROUP = "rules";
 
-export function authzTools(store: StandingStore, o: { now?: () => number; knows?: (kind: "mission" | "job", id: string) => boolean } = {}): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
+export function authzTools(store: StandingStore, o: { now?: () => number; knows?: (kind: "mission" | "job", id: string) => string | undefined } = {}): Tool<any>[] { // eslint-disable-line @typescript-eslint/no-explicit-any
   const now = o.now ?? Date.now;
   const none = z.object({}).strict();
   const list: Tool<z.infer<typeof none>> = {
@@ -129,13 +145,23 @@ export function authzTools(store: StandingStore, o: { now?: () => number; knows?
         throw new Error(`Not recorded: ${SCOPE_WORDS[input.scope]} reaches the outside world, so the authorization must name the mission or scheduled task it is for. Ask which one he means.`);
       }
       if (input.mission && input.job) throw new Error("Not recorded: give a mission or a scheduled task, not both.");
-      if (input.mission && o.knows && !o.knows("mission", input.mission)) throw new Error(`Not recorded: there is no mission ${input.mission}.`);
-      if (input.job && o.knows && !o.knows("job", input.job)) throw new Error(`Not recorded: there is no scheduled task ${input.job}.`);
+      for (const [kind, id] of [["mission", input.mission], ["job", input.job]] as const) {
+        if (!id || !o.knows) continue;
+        const title = o.knows(kind, id);
+        if (title === undefined) throw new Error(`Not recorded: there is no ${kind === "job" ? "scheduled task" : "mission"} ${id}.`);
+        if (!namesSubject(owner.said, id, title)) throw new Error(`Not recorded: Michael's message does not name that ${kind === "job" ? "scheduled task" : "mission"} ("${title.slice(0, 60)}"). Ask which one he means; a permission is given for what he named.`);
+      }
       // His words decide the end when they name one; a model-supplied time can only be earlier.
       const fromWords = endIn(owner.said, now());
       const asked = input.until ? Date.parse(input.until) : undefined;
       const until = fromWords && asked ? new Date(Math.min(Date.parse(fromWords), asked)).toISOString() : fromWords ?? input.until;
-      const a = store.grant({ scope: input.scope, said: owner.said, ...(input.mission ? { mission: input.mission } : {}), ...(input.job ? { job: input.job } : {}), ...(input.perDay ? { perDay: input.perDay } : {}), ...(input.total ? { total: input.total } : {}), ...(until ? { until } : {}) });
+      // The model's numbers count only if he wrote them. Otherwise a small allowance for what reaches other people, the usual one for the rest.
+      const outward = !["run_code", "edit_files", "create_artifacts"].includes(input.scope);
+      const perDay = input.perDay && saidNumber(owner.said, input.perDay) ? input.perDay : outward ? 3 : undefined;
+      const total = input.total && saidNumber(owner.said, input.total) ? input.total : outward ? 20 : undefined;
+      let endAt = until ? Date.parse(until) : undefined;
+      if (outward && !fromWords) endAt = Math.min(endAt ?? Infinity, now() + 7 * 86_400_000); // a week unless he named an end
+      const a = store.grant({ scope: input.scope, said: owner.said, ...(input.mission ? { mission: input.mission } : {}), ...(input.job ? { job: input.job } : {}), ...(perDay ? { perDay } : {}), ...(total ? { total } : {}), ...(endAt !== undefined ? { until: new Date(endAt).toISOString() } : {}) });
       return `Saved and enforced: ${describeAuth(a)}. Revoke it any time by saying "revoke authorization ${a.n}".${neverCovered(owner.said)}`;
     },
   };

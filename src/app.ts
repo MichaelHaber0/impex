@@ -1003,7 +1003,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   };
   // Michael's standing rules (ADR-0090): kept in data/, enforced in the agent loop and the Business OS.
   const directives = createDirectiveStore({ dataDir: config.dataDir, now });
-  const recovery = createRecovery({ dataDir: config.dataDir, now, warn: (d) => logger.warn("recovery_file", { detail: d }) });
+  const recovery = createRecovery({ dataDir: config.dataDir, now, redact: (t) => logger.redact(t), warn: (d) => logger.warn("recovery_file", { detail: d }) });
   const standing = createStandingStore({ dataDir: config.dataDir, now, warn: (d) => logger.warn("authorizations_file", { detail: d }) });
   const mutes = createMuteStore({ dataDir: config.dataDir, now, env: process.env.IMPEX_ALERT_MUTE });
   // The Business OS (ADR-0091). Its policy engine is part of the check before every tool call; it does nothing by
@@ -1054,7 +1054,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const guardFolder = (t: Tool<any>): Tool<any> => guardEngineFolder(t, { selfRoot, unattended: () => currentTaskOrigin()?.unattended, goalRun: GOAL_RUN });
   const tools = createToolRegistry([
     ...ruleTools(directives, { now }),
-    ...authzTools(standing, { now, knows: (kind, id) => (kind === "mission" ? Boolean(goalsRef?.get(id)) : schedule.list().some((j) => j.id === id)) }),
+    ...authzTools(standing, { now, knows: (kind, id) => (kind === "mission" ? goalsRef?.get(id)?.title : schedule.list().find((j) => j.id === id)?.objective) }),
     ...muteTools(mutes, RULES_GROUP),
     ...businessTools(businessOs, { origin: () => (currentTaskOrigin()?.unattended ? "agent" : "owner") }),
     getDatetime, dateMath, calculate, createArtifactTool(config.dataDir), getWeather, webSearch, fetchUrl,
@@ -1333,7 +1333,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     }
     const revoked = applyAuthMessage(standing, text);
     if (revoked) logger.info("authorization_revoked", { count: revoked.items.length });
-    const change = revoked ? undefined : applyOwnerMessage(directives, text, { businesses: businessIds(), now: now() });
+    const change = applyOwnerMessage(directives, text, { businesses: businessIds(), now: now() });
     if (change) logger.info("directive_changed", { kind: change.kind, rules: change.kind === "set" ? [change.rule.n] : change.rules.map((d) => d.n) });
     // A message that set a rule is not also read as a go-ahead ("never send on your own" must not let anything go).
     const go = change?.kind === "set" ? undefined : applyGoAheadMessage(goAheads, text, { now: now() });

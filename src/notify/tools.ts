@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
 import type { Notifier } from "./notifier.ts";
 import { CATEGORIES, hhmmCron, weeklyCron, type Category } from "./courier.ts";
+import { currentTaskOrigin } from "../brain/initiative.ts";
 import { describeQuiet, parseQuietHours, type Quiet } from "./quiet.ts";
 
 export const NOTIFY_TOOL = "notify_michael";
@@ -84,6 +85,9 @@ export function notifyTools(notifier: Notifier, quiet?: Quiet): Tool<any>[] { //
     risk: "reversible", group: "dashboard", input: prefInput,
     async run(i) {
       const changed: string[] = [];
+      // Changing how he is reached is his decision: a scheduled or background run, or one that read outside text, changes nothing.
+      const changing = i.category !== undefined || i.daily_summary !== undefined || i.weekly_summary !== undefined || i.max_per_hour !== undefined;
+      if (changing && currentTaskOrigin()?.unattended) return { text: `Not changed: this run was started by ${currentTaskOrigin()!.unattended}, not by a message from Michael. Only his own message can change how IMPEX reaches him.`, failed: true };
       try {
         if (i.category && i.mode) { courier.setPrefs({ category: i.category as Category, mode: i.mode }); changed.push(`${i.category}: ${i.mode}`); }
         if (i.daily_summary !== undefined) {

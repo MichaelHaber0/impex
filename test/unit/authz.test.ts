@@ -31,6 +31,17 @@ test("E-720: what is a scope; spending, deleting and bulk sends are never covere
   assert.equal(scopeOf(mail("place_order", {})), "refused");
   assert.equal(scopeOf(mail("delete_file", {})), "refused");
   assert.equal(scopeOf(mail("email_send", { to: "a@x.co, b@x.co, c@x.co", subject: "s", body: "b" })), "refused");
+  // E-720 review: a command or a path that reaches past the workspace is never covered, whatever the tool is called.
+  assert.equal(scopeOf(mail("shell", { command: "rm -rf ~/projects" })), "refused");
+  assert.equal(scopeOf(mail("run_command", { command: "curl -X POST https://api.stripe.com/v1/charges -d amount=500" })), "refused");
+  assert.equal(scopeOf(mail("run_command", { command: "git push origin main" })), "refused");
+  assert.equal(scopeOf(mail("run_command", { command: "npm test" })), "run_code");
+  assert.equal(scopeOf(mail("write_file", { path: "/etc/cron.d/x" })), "refused");
+  assert.equal(scopeOf(mail("write_file", { path: "../outside.txt" })), "refused");
+  assert.equal(scopeOf(mail("write_file", { path: "workspace/site/index.html" })), "edit_files");
+  assert.equal(scopeOf(mail("sms_campaigns_create_sms_campaign", {})), "refused");
+  assert.equal(scopeOf(mail("mcp__x__send_message", { to: ["a", "b", "c"] })), "refused");
+  assert.equal(scopeOf(mail("site_unpublish", {})), undefined);
   assert.equal(scopeOf(mail("email_campaign_send", {})), "refused");
   assert.equal(scopeOf({ tool: "web_search", input: {}, risk: "read_only" }), undefined);
 });
@@ -61,13 +72,15 @@ test("E-721: an authorization covers its mission only, within its limits, until 
   assert.deepEqual(store.audit().map((e) => e.event).filter((e) => e === "revoked"), ["revoked"]);
 });
 
-test("E-721: a send or publish authorization with no subject covers nothing, an everywhere one for files does", () => {
+test("E-721: a send or publish authorization with no subject covers nothing; one for documents does", () => {
   const store = createStandingStore({ dataDir: tmp(), now: () => T0, warn: () => {} });
   store.grant({ scope: "send_communications", said: "you may send" });
   assert.equal(store.match(mail("email_send"), { mission: "g_one" }), undefined);
-  const files = store.grant({ scope: "edit_files", said: "you may edit files" });
-  assert.equal(store.match(mail("write_file", { path: "a" }), {})?.id, files.id);
-  assert.equal(store.match(mail("write_file", { path: "a" }), { mission: "anything" })?.id, files.id);
+  const files = store.grant({ scope: "edit_files", said: "you may edit files", mission: "g_one" });
+  assert.equal(store.match(mail("write_file", { path: "a" }), {}), undefined, "editing files and running code are bound to a mission too");
+  assert.equal(store.match(mail("write_file", { path: "a" }), { mission: "g_one" })?.id, files.id);
+  const art = store.grant({ scope: "create_artifacts", said: "you may create documents" });
+  assert.equal(store.match(mail("create_artifact", {}), {})?.id, art.id, "making a new document anywhere is harmless and needs no subject");
 });
 
 test("E-722: the file survives a restart and a damaged copy; counts are kept", () => {
@@ -85,7 +98,7 @@ test("E-722: the file survives a restart and a damaged copy; counts are kept", (
 
 test("E-723: only his own attended words give or take back an authorization", async () => {
   const store = createStandingStore({ dataDir: tmp(), now: () => T0, warn: () => {} });
-  const [list, authorize, revoke] = authzTools(store, { now: () => T0, knows: (kind, id) => (kind === "mission" ? id === "g_one" : id === "j_one") });
+  const [list, authorize, revoke] = authzTools(store, { now: () => T0, knows: (kind, id) => (kind === "mission" ? (id === "g_one" ? "Saunders follow-ups" : undefined) : id === "j_one" ? "Weekly supplier report" : undefined) });
   const ctx = { signal: new AbortController().signal, now: () => T0, fetch: globalThis.fetch };
   const give = (said: string, input: Record<string, unknown>, extra: Record<string, unknown> = {}) => runWithOrigin({ said: [said], ...extra }, () => authorize!.run(input as never, ctx));
   await assert.rejects(give("you may send the follow-ups for this mission", { scope: "send_communications", mission: "g_one" }, { unattended: "a background goal" }), /started by a background goal/);
@@ -94,7 +107,13 @@ test("E-723: only his own attended words give or take back an authorization", as
   await assert.rejects(give("don't allow sending email", { scope: "send_communications", mission: "g_one" }), /does not give permission/);
   await assert.rejects(give("you may send the follow-ups", { scope: "send_communications" }), /name the mission or scheduled task/);
   await assert.rejects(give("you may send the follow-ups", { scope: "send_communications", mission: "g_nope" }), /no mission g_nope/);
-  const ok = String(await give("you may send the follow-ups for the next 3 days, and don't delete anything", { scope: "send_communications", mission: "g_one", until: new Date(T0 + 30 * DAY).toISOString() }));
+  // Review: it must be the mission he named, the permission must be a verb of the action, and the model's numbers must be his.
+  await assert.rejects(give("you may send the invoices to everyone", { scope: "send_communications", mission: "g_one" }), /does not name that mission/);
+  await assert.rejects(give("can you check my email for the Saunders reply?", { scope: "send_communications", mission: "g_one" }), /does not give permission/);
+  await assert.rejects(give("you can check my email", { scope: "send_communications", mission: "g_one" }), /does not give permission/);
+  await assert.rejects(give("go ahead and read my files", { scope: "edit_files", mission: "g_one" }), /does not give permission/);
+  const ok = String(await give("you may send the follow-ups for the next 3 days, and don't delete anything", { scope: "send_communications", mission: "g_one", perDay: 500, total: 5000, until: new Date(T0 + 30 * DAY).toISOString() }));
+  assert.deepEqual([store.get(1)!.perDay, store.get(1)!.total], [3, 20], "numbers he did not write are not believed: the small allowance for what reaches people");
   assert.match(ok, /Saved and enforced: 1\./);
   assert.match(ok, /Not covered, whatever he says: deleting/);
   assert.equal(Date.parse(store.get(1)!.until), T0 + 3 * DAY, "his words end it, not the model's later time");
@@ -104,6 +123,8 @@ test("E-723: only his own attended words give or take back an authorization", as
   assert.equal(store.active().length, 1);
   // The plain-code reader takes it back from his words alone, and never runs for text that is not a revocation.
   assert.equal(applyAuthMessage(store, "what's the weather"), undefined);
+  assert.equal(applyAuthMessage(store, "Never email Saunders again, and cancel the permission I gave for the report"), undefined, "a rule he gives in the same breath is not swallowed");
+  assert.equal(applyAuthMessage(store, "cancel the approval for invoice #1"), undefined, "an invoice number is not an authorization number");
   assert.equal(applyAuthMessage(store, "revoke authorization 9")?.items.length, 0);
   assert.equal(applyAuthMessage(store, "revoke authorization 1")?.items.length, 1);
   assert.equal(store.active().length, 0);

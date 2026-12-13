@@ -11,4 +11,6 @@ Executing; with the emergency stop on it reads Temporarily blocked. `describeGoa
 polling) and what already ran stays in the conversation for the resume. `IMPEX_GOAL_CONCURRENCY` (1 default, up to 4) lets
 unrelated missions run together; each has its own session and objective, so no context mixes (tested). A goal that was
 held up an hour or more tells him once when it works again; a goal that stops says what it already finished.
+Resuming a goal he only paused keeps its allowance (a stopped goal's resume still renews it). With concurrency above 1 two missions
+share one browser and the PC tools: leave it at 1 unless they are unrelated.
 The goal's notification is queued before the goal changes state, so a crash between the two loses neither.

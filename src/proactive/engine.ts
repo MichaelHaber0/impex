@@ -118,7 +118,7 @@ export function createEngine(d: EngineDeps): Engine {
       const score = scoreOf(s, relevanceOf(s.subject.kind, true), d.muted(category) ? 0 : 1);
       let decision = decide(score, Boolean(s.action));
       // The same opportunity is told once; noticing it again changes nothing unless it became urgent enough to be told.
-      const same = doc.list.find((o) => o.key === s.key && o.status !== "dismissed" && d.now() - Date.parse(o.at) < 24 * 3_600_000);
+      const same = doc.list.find((o) => o.key === s.key && o.status !== "dismissed" && d.now() - Date.parse(o.at) < (s.kind === "deadline" ? 72 : 24) * 3_600_000);
       if (same && same.status === "told") return { opportunity: same, told: false };
       if (decision === "ignore") { doc.dropped += 1; disk.write(doc); return { dropped: `its score (${score}) is too low to matter` }; }
       // A day's allowance of interruptions: the rest waits for the summary.

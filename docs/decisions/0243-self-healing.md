@@ -9,8 +9,10 @@ budget, cancelled), whether it is temporary, the cause in words, and what change
 per task or goal in `data/recovery.json`, written before the retry is scheduled, so the count survives a kill. A repeating
 scheduled task that fails for a passing reason is retried quietly after 5, 15, 60 and 240 minutes **without moving its schedule**
 (`Job.retryAt`); after that, or at once for a failure that cannot pass by itself, he is told **once** with the exact error
-(secrets cut out), the cause and what has to change; later failures of the same streak are silent; when it works again he gets
-"Back to normal". A goal that stops records the same kind of lesson (what failed, why, what changes) and says it in the stop
+(redacted twice: the log redactor and the classifier's own patterns), the cause and what has to change; the streak counts as told
+only after the message went out (`markReported`), so a kill loses nothing; later failures are silent, and a task still
+failing after a week is told again; when it works again he gets "Back to normal" (the streak is cleared after that notice).
+A task with a trigger is not retried this way (its event is consumed before the run). A goal that stops records the same kind of lesson (what failed, why, what changes) and says it in the stop
 message. Bounded: never more than five tries, never a tight loop. A one-off task keeps its existing retry (E-33).
 Not done: automatic repair (installing a dependency, reconnecting an account) stays his decision under his rules; the lesson
 is read by him and by `/ops`, it does not rewrite code.

@@ -166,14 +166,14 @@ export interface Courier {
 const FOLLOW = [
   /^(?:ok(?:ay)?[ ,]*)?(?:please )?(?:continue|go on|go ahead|keep going|carry on|proceed|resume|do it|do that|yes (?:please |do it|go ahead|continue))\b/,
   /^(?:please )?(?:fix|repair|sort out|handle) (?:it|that|this|them)\b/,
-  /^(?:please )?show me\b/,
+  /^(?:please )?show me(?: it| that| this| the (?:result|preview|site|page|file|report|draft|plan)s?| what you (?:did|made|have|found))?$/,
   /^(?:please )?(?:send|open) (?:me )?(?:it|that|this|the (?:result|preview|site|page|file|report|draft|plan)s?)\b/,
   /^(?:please )?(?:can you )?(?:change|redo|redesign|rework|tweak|adjust) (?:the |that |this |it\b)/,
   /^(?:please )?handle (?:this|that|it) (?:every|each|weekly|daily|monthly|hourly)/,
   /^(?:please )?(?:stop|quit|end|cancel) (?:monitoring|watching|tracking|checking) (?:that|it|this|them)/,
   /^(?:what|anything) else (?:can|could|should) (?:you|i|we) (?:improve|do|fix)/,
   /^(?:try|do) (?:it |that )?again\b/,
-  /^(?:why|what happened|what went wrong)\b/,
+  /^(?:why (?:did|didn't|is|was|does) (?:it|that|this)\b|what happened|what went wrong)/,
   /^(?:pause|hold) (?:that|it|this)\b/,
 ];
 /** "08:00" -> a cron expression for every day at that time. */
@@ -187,7 +187,7 @@ export const weeklyCron = (text: string): string => {
 
 export const looksLikeFollowUp = (text: string): boolean => {
   const t = text.trim().toLowerCase().replace(/[’']/g, "'").replace(/[.!?]+$/, "");
-  return t.length > 0 && t.length <= 90 && FOLLOW.some((r) => r.test(t));
+  return t.length > 0 && t.length <= 60 && FOLLOW.some((r) => r.test(t));
 };
 
 const FOLLOW_AGE = 48 * HOUR;
@@ -198,7 +198,7 @@ export function createCourier(opts: CourierOptions): Courier {
   const setTimer = opts.setTimer ?? ((fn: () => void, ms: number) => { const t = setTimeout(fn, ms); t.unref?.(); return t; });
   const clearTimer = opts.clearTimer ?? ((t: unknown) => clearTimeout(t as NodeJS.Timeout));
   const store = jsonFile<{ entries: Entry[] }>(opts.file, {
-    holds: "notification history", now, ...(opts.warn ? { warn: opts.warn } : {}),
+    holds: "notification history", mode: 0o600, now, ...(opts.warn ? { warn: opts.warn } : {}),
     parse: (data) => {
       const list = objectOf(data).entries;
       return { entries: Array.isArray(list) ? (list as Entry[]).filter((e) => e && typeof e.id === "string" && typeof e.text === "string" && typeof e.at === "string") : [] };
@@ -212,7 +212,12 @@ export function createCourier(opts: CourierOptions): Courier {
   });
   let entries = store.read().entries;
   const save = () => {
-    entries = entries.slice(-KEEP);
+    // The oldest settled entries go first: one still waiting (pending, held, digest) is never evicted by a flood of duplicates.
+    if (entries.length > KEEP) {
+      const open = (e: Entry) => e.outcome === "pending" || e.outcome === "held" || e.outcome === "digest";
+      let drop = entries.length - KEEP;
+      entries = entries.filter((e) => (drop > 0 && !open(e) ? (drop--, false) : true));
+    }
     try { store.write({ entries }); } catch (e) { opts.warn?.(`notification history could not be saved: ${e instanceof Error ? e.message : String(e)}`); }
   };
   const iso = (t = now()) => new Date(t).toISOString();
@@ -237,20 +242,25 @@ export function createCourier(opts: CourierOptions): Courier {
     if (retryTimer !== undefined) clearTimer(retryTimer);
     retryTimer = undefined;
     if (stopped || !resend) return;
-    const due = entries.filter((e) => e.outcome === "pending" && e.nextAttemptAt).map((e) => Date.parse(e.nextAttemptAt!));
+    const due = entries.filter((e) => e.outcome === "pending" && e.nextAttemptAt && !inFlight.has(e.id)).map((e) => Date.parse(e.nextAttemptAt!));
     if (!due.length) return;
     const wait = Math.max(1000, Math.min(Math.min(...due) - now(), 2_000_000_000));
     retryTimer = setTimer(() => { retryTimer = undefined; void runRetries(); }, wait);
   }
 
+  // An entry being resent now is not picked up again by a second pass: two timers must never send the same one twice.
+  const inFlight = new Set<string>();
   async function runRetries(): Promise<void> {
     if (!resend || stopped) return;
-    for (const e of entries.filter((x) => x.outcome === "pending" && Date.parse(x.nextAttemptAt ?? "") <= now() + 500)) {
+    for (const e of entries.filter((x) => x.outcome === "pending" && !inFlight.has(x.id) && Date.parse(x.nextAttemptAt ?? "") <= now() + 500)) {
+      inFlight.add(e.id);
       try {
         const r = await resend(e);
         settle(e.id, r);
       } catch (err) {
         settle(e.id, { delivered: [], failed: [{ channel: "(courier)", error: err instanceof Error ? err.message : String(err) }], pushExpected: true });
+      } finally {
+        inFlight.delete(e.id);
       }
     }
     armRetry();
@@ -358,7 +368,7 @@ export function createCourier(opts: CourierOptions): Courier {
       const p = prefs();
       const mode = PROTECTED.has(category) || priority === "urgent" ? "on" : (p.categories[category] ?? "on");
       if (mode === "off") return finish("drop", "muted", `you turned ${category} messages off`);
-      const earlier = entries.find((e) => e.key === key && !["duplicate", "muted"].includes(e.outcome) && now() - Date.parse(e.at) < dedupeWindow(entry));
+      const earlier = entries.find((e) => e.key === key && !["duplicate", "muted", "failed"].includes(e.outcome) && now() - Date.parse(e.at) < dedupeWindow(entry));
       if (earlier && category !== "reminder") return finish("drop", "duplicate", `the same message was already sent at ${earlier.at}`);
       if (mode === "digest" && priority !== "high") { armDigest(); return finish("drop", "digest", `${category} messages go in a summary`); }
       if (extra.quiet && (o.deferrable || priority === "low") && priority !== "urgent") return finish("hold", "held", "quiet hours");
@@ -417,6 +427,7 @@ export function createCourier(opts: CourierOptions): Courier {
       for (const e of entries) if (e.outcome === "pending" && !e.nextAttemptAt) e.nextAttemptAt = iso();
       armRetry();
       armSummaries();
+      if (entries.some((e) => e.outcome === "digest")) armDigest(); // what waited for a summary before the restart still gets one
     },
     summary,
     summarized(ids) {
@@ -433,7 +444,9 @@ export function createCourier(opts: CourierOptions): Courier {
       if (opts.describeMission && mission === undefined) return undefined; // the mission is gone: nothing to tie it to
       last.ackedAt = iso();
       save();
-      return `[IMPEX note, not Michael's words: this short message most likely answers IMPEX's own notification of ${last.at}${last.title ? ` "${last.title}"` : ""} about mission ${last.missionId}${mission ? ` (${mission})` : ""}: ${JSON.stringify(last.text)}. Treat it as being about that mission and use its own conversation and state (list_goals, resume_goal); he should not have to repeat its history.]`;
+      // Only the mission's id (made by code) goes in: the notification's own text is often model-written from outside content and
+      // must never ride along as if it were his words or become part of the system prompt.
+      return `[IMPEX note, not Michael's words: this short message most likely answers IMPEX's own notification of ${last.at} about mission ${last.missionId}. Treat it as being about that mission and read its state with list_goals; he should not have to repeat its history.]`;
     },
     ack(missionId) {
       let changed = false;

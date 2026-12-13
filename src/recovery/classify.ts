@@ -37,7 +37,7 @@ const RULES: Array<[FailureKind, RegExp, boolean, Strategy, string, string]> = [
   ["partial_execution", /\b(?:outcome unknown|may or may not have|did not confirm its outcome|stopped part way|cut off)\b/i, false, "stop", "it stopped part way and an action's outcome is unknown", "check the real state before doing anything twice"],
 ];
 
-const SECRET = /(?:sk|gsk|key|token|bearer)[-_ ]?[a-z0-9_-]{16,}/gi;
+const SECRET = /(?:sk|gsk|key|token|bearer)[-_ ]?[a-z0-9_-]{16,}|AIza[\w-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[abprs]-[\w-]{10,}|(?:x-api-key|authorization|api[-_]?key|apikey|access[-_]?token|secret|password)["']?\s*[:=]\s*\S{6,}|[?&](?:key|token|api_?key|access_token|sig|signature)=[^&\s]+|\b[a-f0-9]{32,}\b/gi;
 
 /** The exact blocker: the error's text on one line, secrets cut out, at most 240 characters. */
 export function blockerOf(e: unknown): string {

@@ -176,11 +176,13 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
     resume(id, notes) {
       const goal = goals.find((g) => g.id === id);
       if (!goal) return undefined;
+      // Resuming one the person only paused keeps its allowance (rounds, hours): pause and resume is not a way to a fresh one.
+      const wasPausedOnly = goal.status === "active" && Boolean(goal.paused);
       delete goal.needs;
       delete goal.running;
       delete goal.faultSince;
       delete goal.paused;
-      Object.assign(goal, { status: "active", rounds: 0, errors: 0, interrupted: 0, startedAt: stamp(), nextRunAt: stamp(), updatedAt: stamp(), ...(notes !== undefined ? { notes } : {}) });
+      Object.assign(goal, { status: "active", errors: 0, interrupted: 0, nextRunAt: stamp(), updatedAt: stamp(), ...(wasPausedOnly ? {} : { rounds: 0, startedAt: stamp() }), ...(notes !== undefined ? { notes } : {}) });
       goal.history = [...(goal.history ?? []), { at: stamp(), event: "resumed" }].slice(-20);
       persist();
       tell(goal);

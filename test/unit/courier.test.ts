@@ -233,7 +233,9 @@ test("E-707: 'continue' is tied to the mission of the latest notification, from 
   const r = rig();
   await r.notifier.notify("I need the logo file to go on.", { category: "problem", missionId: "g_site", title: "Goal needs you: website" });
   const note = r.notifier.followUp("Continue.");
-  assert.ok(note && note.includes("g_site") && note.includes("title of g_site") && note.includes("I need the logo file"), note);
+  assert.ok(note && note.includes("g_site"), note);
+  // Review P1: the notification's own text (often model-written from outside content) never rides along as if it were his words.
+  assert.ok(!note.includes("I need the logo file") && !note.includes("title of g_site"), note);
   assert.equal(r.notifier.followUp("Continue."), undefined, "answered once: it does not pin every later short message to the same mission");
   assert.equal(r.notifier.followUp("what is the weather"), undefined);
 });
@@ -282,3 +284,51 @@ test("E-703: resuming a courier retries what a restart interrupted", async () =>
 
 function _typeCheck(c: Courier) { return c; }
 void _typeCheck;
+
+test("E-703 review: a retry still in flight is never sent a second time by another retry pass", async () => {
+  const r = rig();
+  let down = true; let hold = false; let release!: () => void;
+  const gate = new Promise<void>((res) => { release = res; });
+  const slowSent: string[] = [];
+  r.notifier.addChannel({ name: "slow", priority: 5, kind: "push", async send(text) {
+    if (!text.includes("A-msg")) throw new Error("down");
+    if (down) throw new Error("down");
+    if (hold) await gate;
+    slowSent.push(text);
+    return { state: "accepted" };
+  } });
+  r.setFailing(true);
+  await r.notifier.notify("A-msg: hello", { category: "mission", missionId: "g_1" });
+  assert.equal(r.courier.pending().length, 1);
+  r.advance(2 * 60_000);
+  down = false; hold = true;
+  await r.fire(); // the retry of A starts and waits at the gate
+  await r.notifier.notify("B-msg: other", { category: "problem", missionId: "g_2" });
+  r.advance(2 * 60_000);
+  await r.fire(); // a second pass while A is still in flight
+  release();
+  await new Promise((res) => setTimeout(res, 30));
+  assert.equal(slowSent.filter((t) => t.includes("A-msg")).length, 1, `A was sent once: ${JSON.stringify(slowSent)}`);
+});
+
+test("E-700 review: a message that finally failed does not make the same message a duplicate; a flood of duplicates never evicts one still waiting", async () => {
+  const r = rig();
+  r.setFailing(true);
+  const first = await r.notifier.notify("Approve the send?", { category: "approval", missionId: "g_1" });
+  assert.equal(first.skipped, undefined);
+  assert.equal(r.courier.counts().failed, 1, "an approval question is not retried: it failed");
+  r.advance(61_000);
+  r.setFailing(false);
+  const again = await r.notifier.notify("Approve the send?", { category: "approval", missionId: "g_1" });
+  assert.notEqual(again.skipped, "duplicate", "the first one never reached him");
+  const f = rig();
+  f.setFailing(true);
+  await f.notifier.notify("Still waiting for a retry", { category: "mission", missionId: "g_2" });
+  for (let i = 0; i < 420; i++) await f.notifier.notify("Still waiting for a retry", { category: "mission", missionId: "g_2" });
+  assert.equal(f.courier.pending().length, 1, "the pending entry survived 420 duplicates");
+});
+
+test("E-707 review: the note carries only the mission id; ordinary questions and requests are not follow-ups", () => {
+  for (const t of ["why is the sky blue", "show me the weather in Paris", "continue reading chapter 3 of the book I sent you earlier today please"]) assert.equal(looksLikeFollowUp(t), false, t);
+  for (const t of ["Continue.", "fix it", "show me", "show me the preview", "what happened"]) assert.equal(looksLikeFollowUp(t), true, t);
+});

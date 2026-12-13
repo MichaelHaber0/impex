@@ -26,11 +26,12 @@ export const SCOPE_WORDS: Record<Scope, string> = {
   send_communications: "sending messages and email (never a bulk send)",
   publish: "publishing and posting",
   deploy: "deploying and releasing",
-  access_accounts: "using connected accounts",
+  access_accounts: "signing in and connecting accounts",
 };
 
 /** Scopes that must name a mission or a scheduled task: they reach other people or the outside world. */
-export const NEEDS_SUBJECT: readonly Scope[] = ["install_dependencies", "send_communications", "publish", "deploy", "access_accounts"];
+// Running commands and editing files can do anything a shell or a file can, so they are bound to a mission or task too.
+export const NEEDS_SUBJECT: readonly Scope[] = ["install_dependencies", "send_communications", "publish", "deploy", "access_accounts", "run_code", "edit_files"];
 
 const TOOL_SCOPE: Array<[Scope, RegExp]> = [
   ["deploy", /(?:^|_)(?:deploy|release|ship)(?:_|$)|^vercel_|^netlify_/],
@@ -43,14 +44,33 @@ const TOOL_SCOPE: Array<[Scope, RegExp]> = [
 
 export interface StandCall extends ActionCall {}
 
+/** A command that reaches past the workspace: deletes, sends, pays, publishes, escalates. Never covered, whatever tool carries it. */
+const DANGEROUS_COMMAND = /\b(?:rm|rmdir|del|erase|shred|mkfs|dd|sudo|su|chmod|chown|kill|pkill|shutdown|reboot|ssh|scp|rsync|sftp|ftp|nc|ncat|telnet|stripe|paypal)\b|\bcurl\b[^|;&]*(?:-X\s*(?:POST|PUT|DELETE|PATCH)|--data|-d\b|-F\b|--upload)|\bwget\b[^|;&]*--post|\bgit\s+(?:push|reset\s+--hard|clean)|\b(?:npm|yarn|pnpm)\s+(?:publish|unpublish)|\b(?:docker|podman)\s+push|\bkubectl\b|\bterraform\s+(?:apply|destroy)|\bgh\s+(?:release|repo\s+delete|pr\s+merge)|>\s*\/(?:etc|usr|bin|var|root)\b/i;
+/** A path outside the workspace or into a place that holds secrets or history. */
+const SENSITIVE_PATH = /(?:^|[\\/])(?:\.\.|\.env[^\\/]*|\.git|\.ssh|\.aws|\.npmrc|node_modules|data)(?:[\\/]|$)|^(?:\/(?:etc|usr|bin|sbin|var|root|home|opt|boot|sys|proc)\b|~|[a-z]:[\\/](?:windows|users)\b)/i;
+const textOf = (v: unknown): string => { try { return typeof v === "string" ? v : JSON.stringify(v ?? ""); } catch { return ""; } };
+
 /** The scope a call falls in, "refused" for what is never covered, undefined for what is simply not a scope. */
 export function scopeOf(call: ActionCall): Scope | "refused" | undefined {
-  const acts = actionsOf(call);
-  if (acts.has("spending") || acts.has("deleting") || acts.has("bulk_email")) return "refused";
-  if (acts.has("email") || acts.has("messages")) return "send_communications";
-  if (acts.has("posting")) return "publish";
   const t = call.tool.toLowerCase();
-  for (const [scope, re] of TOOL_SCOPE) if (re.test(t)) return scope;
+  // A campaign or broadcast is a bulk send whatever its tool is called; so is any call to three or more recipients.
+  if (/campaign|newsletter|blast|broadcast|mass_|bulk/.test(t)) return "refused";
+  const input = (call.input ?? {}) as Record<string, unknown>;
+  const targets = [input.to, input.recipients, input.numbers, input.cc, input.bcc].filter((v) => Array.isArray(v) || (typeof v === "string" && /[,;]/.test(v)));
+  if (targets.some((v) => (Array.isArray(v) ? v.length : String(v).split(/[,;]/).filter((x) => x.trim()).length) >= 3)) return "refused";
+  if (!/(?:^|_)un_?publish|(?:^|_)unshare/.test(t)) {
+    const acts = actionsOf(call);
+    if (acts.has("spending") || acts.has("deleting") || acts.has("bulk_email")) return "refused";
+    if (acts.has("email") || acts.has("messages")) return "send_communications";
+    if (acts.has("posting")) return "publish";
+  }
+  if (/(?:^|_)un_?publish|(?:^|_)unshare/.test(t)) return undefined;
+  for (const [scope, re] of TOOL_SCOPE) {
+    if (!re.test(t)) continue;
+    if (scope === "run_code" && DANGEROUS_COMMAND.test(textOf(input.command ?? input.cmd ?? input.script ?? input))) return "refused";
+    if (scope === "edit_files" && SENSITIVE_PATH.test(String(input.path ?? input.file ?? input.file_path ?? ""))) return "refused";
+    return scope;
+  }
   return undefined;
 }
 

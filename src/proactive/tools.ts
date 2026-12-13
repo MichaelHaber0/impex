@@ -5,6 +5,7 @@
 import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
 import type { Engine } from "./engine.ts";
+import { currentTaskOrigin } from "../brain/initiative.ts";
 
 export const PROACTIVE_GROUP = "dashboard";
 
@@ -18,6 +19,7 @@ export function proactiveTools(engine: Engine, o: { enabled: () => boolean }): T
     input,
     async run({ dismiss }) {
       if (dismiss) {
+        if (currentTaskOrigin()?.unattended) throw new Error(`Not changed: this run was started by ${currentTaskOrigin()!.unattended}, not by a message from Michael.`);
         const o2 = engine.dismiss(dismiss);
         return o2 ? `Dropped: ${o2.text}` : `No item ${dismiss}.`;
       }
