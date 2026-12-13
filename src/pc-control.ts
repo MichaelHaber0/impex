@@ -9,6 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { jsonFile, objectOf } from "./shared/json-store.ts";
+import { SCOPES, SCOPE_HELP, type Scope } from "./pc-scopes.ts";
 
 const State = z.object({
   enabled: z.boolean().default(true),
@@ -18,6 +19,11 @@ const State = z.object({
   changedBy: z.string().optional(),
   /** The one-time message about computer control was sent to him. */
   noticeSentAt: z.string().optional(),
+  /**
+   * What a job may touch (ADR-0254). A scope with no entry is on, as computer control always was; an entry says he turned it
+   * off, or allowed it only until a time (after which it is off again).
+   */
+  scopes: z.record(z.string(), z.object({ on: z.boolean(), until: z.string().optional() }).strip()).default({}),
 }).strip();
 export type PcControlState = z.infer<typeof State>;
 
@@ -35,12 +41,16 @@ export interface PcAuditEntry {
   taskHash?: string;
   approvals?: { asked: number; approved: number };
   files?: number;
+  /** The scopes the job was allowed (names only), when it was not all of them. */
+  scopes?: string[];
 }
 
 export interface PcControl {
   state(): PcControlState;
-  /** Why a job may not run now (switched off or paused), or undefined when it may. */
+  /** Why a job may not run now (switched off, or every scope off), or undefined when it may. */
   gate(): string | undefined;
+  /** The scopes a job may use right now (ADR-0254). */
+  activeScopes(): Scope[];
   enable(by: string): string;
   disable(by: string): string;
   /** A running PC job: switching off or pausing calls `stop` for it. Returns the way to unregister. */
@@ -107,7 +117,33 @@ export function createPcControl(o: { dataDir: string; now?: () => number; warn?:
   const gate = (): string | undefined => {
     const s = load();
     if (!s.enabled) return "Computer control from the phone is switched off (Michael said disconnect). Nothing was done on the PC. Tell him it is off; only he can switch it on again, by saying \"turn on computer control\" himself.";
+    if (!activeScopes().length) return "Every part of computer control is switched off (files, apps, input, screen, commands, browser). Nothing was done on the PC. Tell him; he allows one from his own chat, e.g. \"allow pc files\", or all with \"turn on computer control\".";
     return undefined;
+  };
+  const activeScopes = (): Scope[] => {
+    const s = load();
+    const t = now();
+    return SCOPES.filter((sc) => {
+      const e = s.scopes[sc];
+      return !e || (e.on && (!e.until || Date.parse(e.until) > t));
+    });
+  };
+  const setScope = (scope: Scope, patch: { on: boolean; until?: string }, by: string, what: string): void => {
+    const s = load();
+    const scopes = { ...s.scopes };
+    if (patch.on && !patch.until) delete scopes[scope]; // on for good is the default: no entry
+    else scopes[scope] = patch;
+    save({ ...s, scopes, changedAt: new Date(now()).toISOString(), changedBy: by });
+    audit({ event: "control", outcome: what });
+  };
+  const scopeLine = (): string => {
+    const s = load();
+    const t = now();
+    return SCOPES.map((sc) => {
+      const e = s.scopes[sc];
+      const on = !e || (e.on && (!e.until || Date.parse(e.until) > t));
+      return `- ${sc}: ${on ? "allowed" : "off"}${e?.on && e.until && Date.parse(e.until) > t ? ` until ${e.until.slice(11, 16)} UTC` : ""} (${SCOPE_HELP[sc]})`;
+    }).join("\n");
   };
 
   const control = (action: string, by: string, patch: Partial<PcControlState>): void => {
@@ -120,6 +156,7 @@ export function createPcControl(o: { dataDir: string; now?: () => number; warn?:
   const self: PcControl = {
     state: () => load(),
     gate,
+    activeScopes,
     enable(by) {
       const was = load();
       control("on", by, { enabled: true, consent: { at: new Date(now()).toISOString(), basis: `${by} said so in his own chat` } });
@@ -149,6 +186,19 @@ export function createPcControl(o: { dataDir: string; now?: () => number; warn?:
     command(text) {
       const t = text.trim().replace(/\s+/g, " ").replace(/[.!?]+$/, "").toLowerCase();
       if (!t || t.length > 60) return undefined;
+      const sc = SCOPE_OFF.exec(t);
+      if (sc) { setScope(sc[1] as Scope, { on: false }, "Michael", `${sc[1]} off`); return `Computer control no longer includes ${sc[1]} (${SCOPE_HELP[sc[1] as Scope]}). A job running now keeps what it started with; the next one cannot use it. Say "allow pc ${sc[1]}" to allow it again.\n${scopeLine()}`; }
+      const on = SCOPE_ON.exec(t);
+      if (on) {
+        const scope = on[1] as Scope;
+        const mins = on[2] ? Math.round(Number(on[2]) * (/^h/.test(on[3]!) ? 60 : 1)) : undefined;
+        if (mins !== undefined && (mins < 1 || mins > 24 * 60)) return "Say a time between 1 minute and 24 hours, for example \"allow pc shell for 2 hours\".";
+        const e = load().scopes[scope];
+        if (mins !== undefined && !e) return `${scope} is already allowed with no time limit. Say "revoke pc ${scope}" to turn it off.`;
+        setScope(scope, mins === undefined ? { on: true } : { on: true, until: new Date(now() + mins * 60_000).toISOString() }, "Michael", mins === undefined ? `${scope} on` : `${scope} on for ${mins} min`);
+        return `Computer control includes ${scope} (${SCOPE_HELP[scope]})${mins === undefined ? "" : ` for the next ${mins >= 60 && mins % 60 === 0 ? `${mins / 60} hour${mins === 60 ? "" : "s"}` : `${mins} minutes`}, then it turns itself off`}.\n${scopeLine()}`;
+      }
+      if (SCOPE_LIST.test(t)) return `What a job on your PC may do:\n${scopeLine()}\nChange it with "revoke pc shell" or "allow pc files for 2 hours".`;
       if (OFF.test(t)) return self.disable("Michael's chat");
       if (ON.test(t)) return self.enable("Michael");
       if (LOG.test(t)) {
@@ -182,6 +232,10 @@ export function createPcControl(o: { dataDir: string; now?: () => number; warn?:
 }
 
 // The whole message, never part of a sentence: "disconnect the database" is an ordinary request.
+const SCOPE_NAMES = SCOPES.join("|");
+const SCOPE_OFF = new RegExp(`^(?:revoke|turn off|disable|stop|block|disallow) (?:the |my )?(?:pc|computer) (${SCOPE_NAMES})(?: access| control)?$`);
+const SCOPE_ON = new RegExp(`^(?:allow|enable|turn on|grant|permit) (?:the |my )?(?:pc|computer) (${SCOPE_NAMES})(?: access| control)?(?: for (\\d{1,4}(?:\\.\\d)?) ?(minutes?|mins?|hours?|hrs?|h|m))?$`);
+const SCOPE_LIST = /^(?:(?:pc|computer) (?:permissions|scopes|access)|what (?:can|may) you do on my (?:pc|computer))$/;
 const OFF = /^(?:disconnect(?: (?:my |the )?(?:pc|computer|laptop))?|stop (?:the |my )?(?:pc|computer) control|stop controlling (?:my |the )?(?:pc|computer)|(?:disable|turn off|switch off|cut) (?:the |my )?(?:pc|computer)(?: control| access)?|(?:pc|computer) control off)$/;
 const ON = /^(?:(?:allow|enable|turn on|switch on|resume|restore) (?:the |my )?(?:pc|computer)(?: control| access)?|reconnect (?:my |the )?(?:pc|computer)|(?:pc|computer) control on)$/;
 const STATUS = /^(?:(?:pc|computer) (?:control )?status|is my (?:pc|computer) (?:connected|on|online|reachable)|(?:pc|computer) control)$/;
