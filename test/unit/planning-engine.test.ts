@@ -284,6 +284,9 @@ test("E-421: a step the model never advanced is closed when the work behind it r
   assert.deepEqual(closeFromEvidence(plan, { okSteps: 6, openedAt: opened }).closed, [1, 2, 3]);
   assert.deepEqual(closeFromEvidence(plan, { okSteps: 2, openedAt: opened }).closed.length, 2, "two results back two of three steps");
   assert.deepEqual(closeFromEvidence(plan, { okSteps: 0, openedAt: opened }).closed, []);
+  const spent = planOf([{ ...step("Look it up", "done") }, step("Build the sheet", "pending")]);
+  assert.deepEqual(closeFromEvidence(spent, { okSteps: 1, openedAt: new Map([["build the sheet", 0]]) }).closed, [], "the result a done step already used does not back another");
+  assert.deepEqual(closeFromEvidence(spent, { okSteps: 2, openedAt: new Map([["build the sheet", 0]]) }).closed, [2]);
   assert.deepEqual(closeFromEvidence(planOf([step("Send the invoice to Dana", "pending")]), { okSteps: 6, openedAt: new Map() }).closed, [], "an action is never closed by the runtime");
 });
 

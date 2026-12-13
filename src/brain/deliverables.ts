@@ -102,7 +102,7 @@ const extOf = (p: string) => /\.([a-z0-9]+)$/i.exec(norm(p))?.[1] ?? "";
 const inputOf = (s: StepRecord): Record<string, unknown> => (s.input && typeof s.input === "object" ? (s.input as Record<string, unknown>) : {});
 
 /** Tools that make or deliver a file. The path is `path` (or `name` for create_artifact). */
-const FILE_MAKERS = new Set(["workspace_make", "write_document", "create_artifact", "workspace_write", "write_file", "write_code", "workspace_deliver"]);
+const FILE_MAKERS = new Set(["data_table", "workspace_make", "write_document", "create_artifact", "workspace_write", "write_file", "write_code", "workspace_deliver"]);
 /** Tools whose own result says the file was opened and checked (validateFile, a read-back of the stored artifact). */
 const SELF_CHECKING = new Set(["workspace_make", "write_document", "create_artifact", "workspace_deliver"]);
 /** Tools that open a page in a browser. */
@@ -133,6 +133,9 @@ function contentOf(s: StepRecord): string {
 
 const pathsOf = (s: StepRecord): string[] => {
   const i = inputOf(s);
+  // data_table makes a file only through save_as (its `file` is the table it read; a chart's own save_as is a page or image). E-421:
+  // a budget made with data_table alone was sent back as "no tool made a spreadsheet", and the call that did so failed.
+  if (s.tool === "data_table") return typeof i.save_as === "string" ? [i.save_as] : [];
   const named = [i.path, i.name, i.file].filter((v): v is string => typeof v === "string");
   const wrote = /\b(?:Wrote|Made|Saved)\s+(\S+\.[a-z0-9]{2,5})\b/i.exec(s.output)?.[1]; // write_document may rename .md to .docx
   return wrote ? [...named, wrote] : named;

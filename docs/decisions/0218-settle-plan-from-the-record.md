@@ -14,11 +14,14 @@ step 1 (in_progress), step 2 (pending), step 3 (pending)". Two causes, both repr
 
 ## Decision
 - `closeFromEvidence` treats a never-advanced (`pending`) step like a started one: not an action title, no requirement, a successful
-  tool result of its own since the plan was written, one result per step. A plan with more open steps than results keeps the surplus open
-  (`a-plan-with-more-open-steps-than-work-stays-open`).
+  tool result of its own since the plan was written, one result per step, and a result a step the model already marked done used is not counted again (found by the E-128 tests).
+  A plan with more open steps than results keeps the surplus open (`a-plan-with-more-open-steps-than-work-stays-open`).
 - When the call that was to settle the plan fails, the same deterministic closure and `decideCompletion` run on the draft answer, so a task
   the record shows finished is `done`; one whose evidence, answer or deliverables are contradicted stays `incomplete`. Only for the plan
   nudge: a failed claim, code, deliverable or hesitation nudge still ends `incomplete`. The "Verification step failed" notice stays.
+- A spreadsheet saved by `data_table` with `save_as` counts as a made file (`deliverables.ts`). Found by live repeat 4 of `budget-sheet`: plan
+  all done, the file `budget.xlsx` existed, but only `create_artifact`/`workspace_make` counted, so the task was sent back for a file it had
+  made and, the call failing, ended `incomplete`.
 - Not changed: `plan-dates` (a plan step skipped after an unrequested `schedule_task` and `cancel_schedule`) could not be reproduced in five
   live repeats and `steps_failed_or_skipped` still means incomplete; loosening it would let a model skip a real step and be called done.
   The live report now prints the plan and the reasons of every task that did not end `done`, so the next occurrence explains itself.

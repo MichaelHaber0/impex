@@ -238,11 +238,14 @@ export function closeFromEvidence(plan: Plan, evidence: PlanEvidence): { plan: P
   // successful results keeps the surplus open.
   const worked = (s: PlanStep) => OPEN_STATUSES.has(s.status) && !s.req?.length && !ACTION_TITLE.test(s.title) && !answerStep(s);
   // Backing: the same bar as `unbackedDone`, without its exemption for answer-like titles.
+  // A step the model already marked done spent a result of its own (unbackedDone held it to that), so it is not available to back
+  // another: [A done, B pending] with one successful result leaves B open (E-128 tests; found when pending steps became closable).
+  const claimed = plan.steps.filter((s) => s.status === "done" && !ANSWER_STEP.test(s.title)).length;
   const backed = new Set<number>();
   plan.steps.map((s, i) => [s, i] as const).filter(([s]) => worked(s))
     .map(([s, i]) => ({ i, opened: evidence.openedAt.get(s.title.toLowerCase()) ?? 0 }))
     .sort((a, b) => b.opened - a.opened || a.i - b.i)
-    .forEach((c, rank) => { if (evidence.okSteps - c.opened >= rank + 1) backed.add(c.i); });
+    .forEach((c, rank) => { if (evidence.okSteps - claimed - c.opened >= rank + 1) backed.add(c.i); });
   const candidates = plan.steps.flatMap((s, i) => (backed.has(i) || answerStep(s) ? [i] : []));
   let steps = plan.steps;
   const closed: number[] = [];
