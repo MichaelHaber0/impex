@@ -78,6 +78,13 @@ function gates(results: CaseResult[]) {
   ];
 }
 
+/** True when nothing but docs/, test/ and evals/benchmark/ differs between two commits, so a live run on one holds for the other. */
+function sameBehaviour(a: string, b: string): boolean {
+  const r = spawnSync("git", ["diff", "--name-only", a, b], { cwd: root, encoding: "utf8" });
+  if (r.status !== 0) return false; // unknown commit: not the same
+  return r.stdout.split("\n").filter(Boolean).every((f) => f.startsWith("docs/") || f.startsWith("test/") || f.startsWith("evals/benchmark/"));
+}
+
 async function main(): Promise<void> {
   const commit = git(["rev-parse", "--short", "HEAD"]);
   let results: CaseResult[] = [];
@@ -89,7 +96,9 @@ async function main(): Promise<void> {
   if (only !== "suites") results.push(...(await runNative()));
   const recordFile = path.join(root, "docs/benchmark/live-results.json");
   const record = fs.existsSync(recordFile) ? (JSON.parse(fs.readFileSync(recordFile, "utf8")) as LiveRecord) : undefined;
-  if (!only && !filter) results.push(...liveResults(record, commit));
+  // A record stays valid for the commit it names and for later commits that changed only docs, tests or the benchmark itself.
+  const scored = record && record.commit !== commit && sameBehaviour(record.commit, commit) ? record.commit : commit;
+  if (!only && !filter) results.push(...liveResults(record, scored));
   const ids = new Set<string>();
   for (const r of results) { if (ids.has(r.id)) r.id += `#${ids.size}`; ids.add(r.id); }
   const s = summarize(results);

@@ -18,7 +18,7 @@ export const LIVE_CASES: LiveDef[] = [
   e("clean-spreadsheet", "autonomous-execution"), e("budget-sheet", "autonomous-execution"), e("presentation", "autonomous-execution", "complex"),
   e("pdf-summary", "autonomous-execution"), e("translate-doc", "autonomous-execution"), e("script-sandbox", "software-engineering"),
   p("customer-inbox"), p("chase-invoices"), p("weekly-business-report"), p("find-leads"), p("content-calendar", "intermediate"), p("spreadsheet-job", "intermediate"), p("business-document", "intermediate"), p("expense-review"),
-  c("t1-build-a-tested-cli"), c("t2-fix-a-seeded-bug"), c("t3-multi-file-feature"),
+  c("t1-build-a-tested-cli"), c("t2-fix-a-seeded-bug"), c("t3-multi-file-feature"), c("t4-overdue-invoice-workflow"),
 ];
 
 export interface LiveRecord { date: string; commit: string; environment: string; cases: Record<string, { pass: boolean; note?: string }> }
