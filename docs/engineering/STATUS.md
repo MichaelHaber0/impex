@@ -36,6 +36,7 @@ Not covered by anyone: live-provider checks and anything needing real keys or ac
 
 ## What runs where (per project notes of 2026-12-09; confirm before relying on it)
 Deployed 2026-12-13: `main` 0cbd3cd on the PC and both server lines (the pilot is that commit plus its off-git files); live-checked, details in `HANDOFF.md`. The notes below are older.
+- Not deployed, not merged (draft PR, 2026-12-13): memory topics and staleness, public per-account memory expiry, research engine (credibility, dates, evidence ledger, three tools), business review package (checked dataset, drafts, campaign preview, `business_configure`), four-part lessons from fixed mistakes, `IMPEX_CROSS_PROJECT_LINKS` (default off) (ADR-0255..0259, E-790..E-817); mocked tests only, nothing live.
 - Not deployed, not merged (draft PR, 2026-12-13): capability registry, reviewed sandboxed adapters, specialist teams with a measurement rule, strategy ledger and estimates, scoped PC worker (ADR-0250..0253, E-760..E-775); mocked tests only (acceptance tests 5, 8, 12), no live model, no real PC.
 - Not deployed, not merged (draft PR, 2026-12-13): private-safe route report and early stop for business data (ADR-0221, E-610..E-613); mocked tests only, no Ollama or private-provider key was reachable to check live.
 - Not deployed, not merged: branch `claude/project-thread-qafnof` (ADR-0183 goal acceptance gate, independent audit, engine-folder guard; benchmark in `docs/evals/game-benchmark/`). Draft PR; the owner decides the merge.

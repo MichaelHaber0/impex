@@ -133,7 +133,7 @@ export function playbookResultMissing(words: string, steps: ReadonlyArray<{ tool
 }
 
 /** Tools that read the web: a playbook's research. */
-export const RESEARCH_TOOLS: ReadonlySet<string> = new Set(["web_search", "fetch_url", "web_read", "web_go", "find_place"]);
+export const RESEARCH_TOOLS: ReadonlySet<string> = new Set(["web_search", "fetch_url", "research_read", "web_read", "web_go", "find_place"]);
 /** Web reads a playbook may make before it must make its result from what it has (E-45). */
 export const DEFAULT_RESEARCH_BUDGET = 12;
 

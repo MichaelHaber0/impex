@@ -14,6 +14,7 @@
 import { createHmac, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { seal, subkey, unseal } from "./seal.ts";
+import { doubts, topicOf } from "../shared/memory-topics.ts";
 
 export type Layer = "fact" | "preference" | "instruction" | "rule" | "decision" | "project" | "business";
 const ALWAYS: readonly Layer[] = ["rule", "instruction", "preference"];
@@ -22,6 +23,24 @@ export type Role = "user" | "assistant";
 export interface Memory {
   id: string; layer: Layer; scope: string; text: string; source: "user" | "assistant";
   confirmed: boolean; disabled: boolean; supersededBy?: string; created: number; updated: number;
+  /** ADR-0255: only true until this time; from then on it is not recalled (the user still sees it, to correct or delete). */
+  expires?: number;
+  /** When the user last confirmed it (or wrote it): the date its freshness counts from. */
+  verified: number;
+  /** Set by `memories()`: its time has passed. */
+  expired?: boolean;
+}
+
+/**
+ * Why this memory should be doubted, in words ("assumption", "not confirmed since 2026-03-01, may be outdated"), empty for
+ * a sound one. A suggestion IMPEX wrote and the user has not confirmed is an assumption; a project, business or similar
+ * memory nobody has confirmed for longer than its topic allows is stale (src/memory/topics.ts).
+ */
+export function tenantDoubt(m: Memory, now: number): string {
+  const kind = m.layer === "instruction" || m.layer === "rule" ? "instruction" : m.layer === "preference" ? "preference" : "fact";
+  const topic = m.layer === "project" || m.layer === "business" || m.layer === "decision" ? m.layer : undefined;
+  const verifiedIso = new Date(m.verified).toISOString();
+  return doubts({ text: m.text, kind, ...(topic ? { topic } : { topic: topicOf(m.text, kind) }), createdAt: new Date(m.created).toISOString(), updatedAt: verifiedIso, ...(m.confirmed ? { confirmedAt: verifiedIso } : {}), source: m.source === "assistant" ? "model" : "owner", ...(m.confirmed ? { confidence: "confirmed" as const } : { confidence: "tentative" as const }) }, now, { assumption: true });
 }
 export interface Conversation { id: string; title: string; created: number; updated: number; archived: boolean }
 export interface StoredMessage { id: number; role: Role; text: string; at: number }
@@ -98,6 +117,10 @@ export class TenantStore {
     if (!(db.prepare("PRAGMA table_info(storage)").all() as { name: string }[]).some((c) => c.name === "private")) {
       db.exec("ALTER TABLE storage ADD COLUMN private INTEGER NOT NULL DEFAULT 0");
     }
+    // ADR-0255: a memory can end, and says when it was last confirmed. Older rows read as confirmed when they were written.
+    const memoryColumns = (db.prepare("PRAGMA table_info(memories)").all() as { name: string }[]).map((c) => c.name);
+    if (!memoryColumns.includes("expires")) db.exec("ALTER TABLE memories ADD COLUMN expires INTEGER");
+    if (!memoryColumns.includes("verified")) db.exec("ALTER TABLE memories ADD COLUMN verified INTEGER");
   }
 
   /** Everything a new account needs, made once: storage accounting and a first conversation. */
@@ -257,12 +280,12 @@ export class Tenant {
 
   // ---- Memory ----
 
-  remember(o: { layer: Layer; text: string; source: "user" | "assistant"; scope?: string }, now = Date.now()): Memory {
+  remember(o: { layer: Layer; text: string; source: "user" | "assistant"; scope?: string; expires?: number }, now = Date.now()): Memory {
     return this.tx(() => this.insertMemory(o, now));
   }
 
   /** Inside a transaction. */
-  private insertMemory(o: { layer: Layer; text: string; source: "user" | "assistant"; scope?: string }, now: number): Memory {
+  private insertMemory(o: { layer: Layer; text: string; source: "user" | "assistant"; scope?: string; expires?: number }, now: number): Memory {
     const id = randomUUID();
     const text = o.text.trim().slice(0, 2000);
     if (!text) throw new Error("Nothing to remember.");
@@ -272,9 +295,10 @@ export class Tenant {
     if (count >= this.limits.memories) throw new QuotaError(`You have ${count} memories, the limit. Delete some first.`);
     this.charge(body.length);
     const confirmed = o.source === "user" ? 1 : 0;
-    this.db.prepare("INSERT INTO memories VALUES (?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?)").run(id, this.account, o.layer, scope, body, o.source, confirmed, now, now, body.length);
+    this.db.prepare("INSERT INTO memories (id, account, layer, scope, body, source, confirmed, disabled, superseded_by, created, updated, bytes, expires, verified) VALUES (?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?, ?, ?)")
+      .run(id, this.account, o.layer, scope, body, o.source, confirmed, now, now, body.length, o.expires ?? null, confirmed ? now : null);
     this.indexText(`k${id}`, text);
-    return { id, layer: o.layer, scope, text, source: o.source, confirmed: Boolean(confirmed), disabled: false, created: now, updated: now };
+    return { id, layer: o.layer, scope, text, source: o.source, confirmed: Boolean(confirmed), disabled: false, created: now, updated: now, ...(o.expires ? { expires: o.expires } : {}), verified: now };
   }
 
   private readMemory(r: Record<string, unknown>): Memory {
@@ -282,7 +306,9 @@ export class Tenant {
     const m: Memory = {
       id, layer: String(r.layer) as Layer, scope: String(r.scope), text: unseal<string>(this.key, String(r.body), `memory:${this.account}:${id}`),
       source: String(r.source) as "user" | "assistant", confirmed: Boolean(r.confirmed), disabled: Boolean(r.disabled), created: Number(r.created), updated: Number(r.updated),
+      verified: r.verified ? Number(r.verified) : Number(r.updated),
     };
+    if (r.expires) m.expires = Number(r.expires);
     if (r.superseded_by) m.supersededBy = String(r.superseded_by);
     return m;
   }
@@ -292,14 +318,14 @@ export class Tenant {
     return r ? this.readMemory(r) : undefined;
   }
 
-  memories(o: { layer?: Layer; history?: boolean; limit?: number; offset?: number } = {}): Memory[] {
+  memories(o: { layer?: Layer; history?: boolean; limit?: number; offset?: number } = {}, now = Date.now()): Memory[] {
     const rows = this.db.prepare(`SELECT * FROM memories WHERE account = ? AND (? IS NULL OR layer = ?) AND (? = 1 OR superseded_by IS NULL)
       ORDER BY updated DESC LIMIT ? OFFSET ?`).all(this.account, o.layer ?? null, o.layer ?? null, o.history ? 1 : 0, Math.min(o.limit ?? 100, 500), o.offset ?? 0);
-    return rows.map((r) => this.readMemory(r));
+    return rows.map((r) => this.readMemory(r)).map((m) => (m.expires !== undefined && m.expires <= now ? { ...m, expired: true } : m));
   }
 
-  confirm(id: string): boolean {
-    return this.db.prepare("UPDATE memories SET confirmed = 1, updated = ? WHERE id = ? AND account = ?").run(Date.now(), id, this.account).changes === 1;
+  confirm(id: string, now = Date.now()): boolean {
+    return this.db.prepare("UPDATE memories SET confirmed = 1, updated = ?, verified = ? WHERE id = ? AND account = ?").run(now, now, id, this.account).changes === 1;
   }
 
   disable(id: string, disabled: boolean): boolean {
@@ -331,10 +357,11 @@ export class Tenant {
    * What to give the model for one request: the account's rules, instructions and preferences, then the memories and
    * past user messages that share words with the request (bm25), never the whole history.
    */
-  recall(query: string, o: { scope?: string; limit?: number; maxRules?: number } = {}): Recall {
-    const live = "account = ? AND disabled = 0 AND confirmed = 1 AND superseded_by IS NULL";
+  recall(query: string, o: { scope?: string; limit?: number; maxRules?: number; now?: number } = {}): Recall {
+    const now = o.now ?? Date.now();
+    const live = "account = ? AND (expires IS NULL OR expires > ?) AND disabled = 0 AND confirmed = 1 AND superseded_by IS NULL";
     const rules = this.db.prepare(`SELECT * FROM memories WHERE ${live} AND layer IN (${ALWAYS.map(() => "?").join(",")}) AND scope IN ('', ?) ORDER BY updated DESC LIMIT ?`)
-      .all(this.account, ...ALWAYS, o.scope ?? "", o.maxRules ?? 20).map((r) => this.readMemory(r));
+      .all(this.account, now, ...ALWAYS, o.scope ?? "", o.maxRules ?? 20).map((r) => this.readMemory(r));
     const t = terms(this.index, query);
     if (!t.length) return { rules, relevant: [], messages: [] };
     const hits = this.db.prepare(`SELECT r.ref FROM memory_terms m JOIN term_refs r ON r.id = m.rowid
@@ -346,7 +373,7 @@ export class Tenant {
     for (const ref of hits) {
       if (ref.startsWith("k") && relevant.length < limit) {
         const r = this.db.prepare(`SELECT * FROM memories WHERE id = ? AND ${live} AND layer NOT IN (${ALWAYS.map(() => "?").join(",")}) AND scope IN ('', ?)`)
-          .get(ref.slice(1), this.account, ...ALWAYS, o.scope ?? "");
+          .get(ref.slice(1), this.account, now, ...ALWAYS, o.scope ?? "");
         if (r && (r.scope === "" || r.scope === o.scope)) relevant.push(this.readMemory(r));
       } else if (ref.startsWith("m") && messages.length < 3) {
         const r = this.db.prepare("SELECT * FROM messages WHERE id = ? AND account = ?").get(Number(ref.slice(1)), this.account);
