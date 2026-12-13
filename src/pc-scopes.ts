@@ -19,7 +19,7 @@ export const SCOPE_HELP: Record<Scope, string> = {
 
 const BY_TOOL: Record<string, Scope> = {
   read_file: "files", write_file: "files", list_dir: "files", find_files: "files", read_code: "files", code_search: "files", edit_code: "files", write_code: "files",
-  open_app: "apps", list_windows: "apps", focus_window: "apps",
+  open_app: "apps", list_windows: "apps", focus_window: "apps", spotify: "apps",
   keyboard: "input", mouse: "input", clipboard: "input", screen_act: "input", speak: "input",
   screenshot: "screen", screen_read: "screen",
   run_command: "shell", shell: "shell", git: "shell", run_checks: "shell", self_check: "shell", server_shell: "shell", run_tool: "shell", create_tool: "shell", adapter_run: "shell", adapter_build: "shell",

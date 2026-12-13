@@ -132,7 +132,8 @@ export function visitFindings(v: Visit, page: string, vp: Viewport, out: Finding
       if (k.colors > 14) add({ id: "too-many-colors", severity: "minor", category: "visual", message: `${k.colors} different text colours.`, fix: "Keep to the palette: text, muted, brand, on-brand." });
     }
     if (v.throttled) {
-      if (v.throttled.lcp > 4000) add({ id: "slow-lcp", severity: "major", category: "performance", message: `On emulated Slow 4G with a 4x slower processor the main content appears after ${(v.throttled.lcp / 1000).toFixed(1)}s (good: under 2.5s).`, fix: "Shrink the first screen's pictures (WebP, right size), avoid render-blocking files, remove unused scripts." });
+      const slow = slowLcp(v.throttled.lcp, v.capture.bytes ?? 0);
+      if (slow) add({ id: "slow-lcp", category: "performance", ...slow });
       else if (v.throttled.lcp > 2500) add({ id: "slow-lcp", severity: "minor", category: "performance", message: `On emulated Slow 4G the main content appears after ${(v.throttled.lcp / 1000).toFixed(1)}s (good: under 2.5s).`, fix: "Compress the largest picture and defer scripts." });
     }
     const cls = Math.max(v.throttled?.cls ?? 0, a.perf.cls);
@@ -337,4 +338,14 @@ export function reportMarkdown(r: SiteReport): string {
   if (r.screenshots.length) { L.push("## Screenshots", "", ...r.screenshots.map((s) => `- ${s.file}: ${s.page}, ${s.viewport}${s.kind === "full" ? ", full page" : ""}`), ""); }
   L.push("## What this does not prove", "", "- Taste: it measures stated rules (overflow, contrast, size, overlap, speed, keyboard), not whether the design is beautiful. Look at the screenshots.", "- Screen readers: no NVDA, JAWS, VoiceOver or TalkBack pass was made and no person listened to the pages; the accessibility-tree check is automated and finds only part of real problems. This is not a WCAG conformance claim.", "- Real devices and real networks were not used; speed is emulated Slow 4G with a 4x slower processor on this computer.", "- Content truth: facts, prices and claims on the pages are the owner's to confirm.", ...r.notes.map((n) => `- ${n}`), "");
   return L.join("\n");
+}
+
+/**
+ * The finding for a slow throttled load, or none. A page that transfers little cannot honestly take over 4 s on Slow 4G: the
+ * figure then measures a busy checking machine (a loaded CI runner took 4 to 9 s for a 20 KB page), so it is only a minor note.
+ */
+export function slowLcp(lcpMs: number, bytes: number): { severity: "major" | "minor"; message: string; fix: string } | undefined {
+  if (lcpMs <= 4000) return undefined;
+  if (bytes > 0 && bytes < 200_000) return { severity: "minor", message: `On emulated Slow 4G with a 4x slower processor the main content appeared after ${(lcpMs / 1000).toFixed(1)}s, but the page is only ${Math.round(bytes / 1024)} KB: this is most likely a busy checking machine, not the site. Measure again.`, fix: "Run the check again when the computer is idle; shrink pictures and scripts only if it stays slow." };
+  return { severity: "major", message: `On emulated Slow 4G with a 4x slower processor the main content appears after ${(lcpMs / 1000).toFixed(1)}s (good: under 2.5s).`, fix: "Shrink the first screen's pictures (WebP, right size), avoid render-blocking files, remove unused scripts." };
 }

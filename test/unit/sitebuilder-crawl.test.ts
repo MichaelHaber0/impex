@@ -160,3 +160,12 @@ test("E-739 (review): the same page by two spellings is one place; 'Click here.'
   const f = vague.findings.find((x) => x.id === "ax-link-purpose");
   assert.ok(f && /Click here|Learn more/i.test(f.message), f?.message);
 });
+
+test("slow-lcp: a small page that 'loads slowly' is a busy machine (minor); a heavy one is the site (major); a fast one is nothing", async () => {
+  const { slowLcp } = await import("../../src/sitebuilder/check.ts");
+  assert.equal(slowLcp(9100, 20_000)?.severity, "minor");
+  assert.match(slowLcp(9100, 20_000)!.message, /busy checking machine/);
+  assert.equal(slowLcp(6400, 2_500_000)?.severity, "major");
+  assert.equal(slowLcp(3000, 2_500_000), undefined);
+  assert.equal(slowLcp(5000, 0)?.severity, "major", "no byte count: not guessed away");
+});
