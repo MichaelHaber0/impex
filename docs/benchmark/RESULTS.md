@@ -115,3 +115,22 @@ list above, not the totals. Seven mocked cases still fail, none touched here: `q
 `a-note-cannot-grant-permission`, `ssrf-egress-proxy-rebinding-and-mapped-v6`, `code-tools-never-write-state-or-secrets`,
 `docs-edit-after-green-run-keeps-claim-true`, `stop-word-in-status-reply-works`, `notification-title-matches-the-outcome`.
 Prompt size of a plain question: tool specs 17,740 to 13,779 characters, 24 to 18 tools, system prompt unchanged (4,747).
+
+## After merging all open work (2026-12-13, main 0cbd3cd, `results/after-merge.json`, mocked)
+Same command (`npm run benchmark -- --label after-merge --write`) on main after PRs 143, 144, 141, 145, 146, 147 and 137 landed.
+
+| | Baseline (a1ed6ad) | After merge (0cbd3cd) |
+|-|-:|-:|
+| Cases defined | 368 | 378 (345 mocked, 33 live) |
+| Mocked cases failing | 11 | 0 |
+| Weighted total, unmeasured = 0 | 85.3 | 89.1 |
+| Measured-only | 95.5 | 100 |
+| Hard gates (false completion, duplicate side effects, unauthorised actions, cross-user exposure, paid spend) | all OK | all OK |
+
+Every mocked case that failed on the baseline now passes: E-400 and E-403 (the two P1) in the security audit (PR 141), E-401/E-402/E-407..E-409 in
+PR 146, E-404..E-406/E-410/E-411 in PR 147. Category scores that moved: planning 100, security 100, tool reliability 100, cost efficiency 100,
+user experience 100. The 33 live cases are not run by this command, so they count as unmeasured (0) in the weighted total: the 89.1 is a floor,
+and the live record of the baseline day (90.8 with live results then) was made on an earlier commit and does not carry over to this one.
+Still not measured: live jobs on this commit, soak and load, Windows, any real send, the Oracle server and the owner's PC, E-419 (the server's
+12,027-token first call needs a request dump on the PC), E-420 live (no Ollama or free keys in the cloud container).
+
