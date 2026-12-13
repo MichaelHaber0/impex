@@ -131,7 +131,7 @@ test("E-890: a link inside the folder that points out of it stops a node check (
   assert.equal((await defaultRunner(["node", "ok.js"], { cwd: folder, timeoutMs: 20_000 })).code, 0);
 });
 
-test("E-890: a folder whose real name holds * or , is not run (the read grant would widen)", async () => {
+test("E-890: a folder whose real name holds * or , is not run (the read grant would widen)", { skip: process.platform === "win32" ? "Windows cannot create a folder named with *" : false }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mglob-"));
   const folder = path.join(dir, "b*"); fs.mkdirSync(folder); fs.writeFileSync(path.join(folder, "ok.js"), "console.log('x')");
   const r = await defaultRunner(["node", "ok.js"], { cwd: folder, timeoutMs: 20_000 });
