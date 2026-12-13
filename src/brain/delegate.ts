@@ -29,6 +29,9 @@ const input = z
   .strict();
 
 export const DELEGATE_TOOL_NAME = "delegate";
+/** Sub-agents are for big research jobs: they load by words, not with every call (E-419). */
+export const DELEGATION_GROUP = "delegation";
+export const DELEGATION_DESCRIPTION = "sub-agents and specialist teams for big research, comparison or reading jobs";
 
 export function delegateTool(deps: DelegateDeps): Tool<z.infer<typeof input>> {
   return {

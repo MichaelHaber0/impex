@@ -226,6 +226,13 @@ Format:
 - Not verified: anything live (a real 24-hour goal, the deployed process killed, the stop from iMessage). Open: E-469 (breaker state), E-470 (iMessage outbox counts in the ops view).
 - Next free: E-471 inside this thread's block (E-460..E-489), ADR 0201.
 
+## 2026-12-13: benchmark tool and routing defects (Claude Code, branch claude/project-thread-vtrllk, ADR-0215, E-401, E-402, E-407, E-408, E-409, E-419)
+- Why: PR 144's benchmark found these; each was read in source first, then a test written and watched failing.
+- Changed: `src/tools/registry.ts` (`describeThrown`, capped failure text, long regexes out of specs), `src/brain/agent.ts` (`isSmallTalk`, `shortGroup`), `src/brain/intent.ts` (checkout/login/sign up, `delegation` and list words), `src/brain/delegate.ts`, `src/app.ts` (list tools in `schedule`, delegate/team in `delegation`), `src/setup/friendly.ts`, nine group descriptions shortened. New tests: `tool-failure-text`, `small-talk`, `prompt-size`, additions to `coding-eval` and `friendly`.
+- Verified (mocked): `npm run check` green (typecheck, tests, seven evals); `npm run benchmark -- --label after-tools --write`: the six failing cases pass, none regressed (`docs/benchmark/RESULTS.md`). Plain-question tool specs 17,740 to 13,779 characters.
+- Not verified: anything live; the server's 12,027-token first call (E-419 stays open, needs a request dump on the PC); whether free models still pick `team` or the lists as often when they load by words.
+- Next free: E-570 block untouched here (nothing new found), ADR 0216.
+
 ## 2026-12-13: private-safe route for business data (Claude Code, branch claude/project-thread-szfl02, ADR-0221, E-610..E-613)
 - Why: benchmark E-420: with strict private routing and only keyless providers, five of eight playbooks and `draft-reply` had no allowed model, and the task found out only after reading the mailbox. Decision (owner's standing rule, via the coordinator): serve business data from private-safe free routes only, never relax the rule.
 - Changed: new `src/models/private-routes.ts` (report: Ollama, Groq, Cerebras, Cloudflare, OVH; states usable/tight/scarce/resting/off/not-set-up; `withPrivateRouteHold`); `src/app.ts` (`app.privateRoutes()`, the gate holds `privateOutput` tools while blocked); `src/setup/status.ts` + `from-app.ts` (a "Business data" item); `src/cli/doctor.ts` (offline line, `readPrivateMode`, local-Ollama finding carries `names`). Tests: `private-routes.test.ts` (18), `private-route-app.test.ts` (3, red before the wiring).

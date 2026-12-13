@@ -37,3 +37,13 @@ test("an unknown error is not repeated back: a key inside its text cannot leak t
   assert.equal(text.includes("gsk_SECRET"), false);
   assert.match(text, /What to do:/);
 });
+
+test("the missing-key explanation has no doubled full stop (E-409)", () => {
+  let e: unknown;
+  try { loadConfig({ IMPEX_KEYLESS: "off" }); } catch (x) { e = x; }
+  assert.ok(e instanceof ConfigError);
+  const text = explainLines(e);
+  assert.doesNotMatch(text, /\.\./);
+  assert.doesNotMatch(text, /\.\s*\./);
+  assert.match(text, /key/i);
+});
