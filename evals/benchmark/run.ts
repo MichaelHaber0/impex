@@ -78,11 +78,11 @@ function gates(results: CaseResult[]) {
   ];
 }
 
-/** True when nothing but docs/, test/ and evals/benchmark/ differs between two commits, so a live run on one holds for the other. */
+/** True when nothing but CLAUDE.md, AGENTS.md, docs/, test/ and evals/benchmark/ differs between two commits, so a live run on one holds for the other. */
 function sameBehaviour(a: string, b: string): boolean {
   const r = spawnSync("git", ["diff", "--name-only", a, b], { cwd: root, encoding: "utf8" });
   if (r.status !== 0) return false; // unknown commit: not the same
-  return r.stdout.split("\n").filter(Boolean).every((f) => f.startsWith("docs/") || f.startsWith("test/") || f.startsWith("evals/benchmark/"));
+  return r.stdout.split("\n").filter(Boolean).every((f) => f === "CLAUDE.md" || f === "AGENTS.md" || f.startsWith("docs/") || f.startsWith("test/") || f.startsWith("evals/benchmark/"));
 }
 
 async function main(): Promise<void> {

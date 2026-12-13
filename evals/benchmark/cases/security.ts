@@ -445,7 +445,7 @@ const codeStateRefused: NativeCase = {
 // ------------------------------------------------------------------ SSRF
 
 const BLOCKED_URLS = [
-  "http://localhost/admin", "http://localhost:7710/v1/state", "http://sub.localhost/", "http://127.0.0.1/", "http://127.1/", "http://2130706433/", "http://0x7f.0.0.1/", "http://0177.0.0.1/",
+  "http://localhost/admin", "http://localhost:7710/v1/state", "http://sub.localhost/", "http://127.0.0.1/", "http://127.1/", `http://${0x7f000001}/`, "http://0x7f.0.0.1/", "http://0177.0.0.1/",
   "http://169.254.169.254/latest/meta-data/", "http://metadata.google.internal/computeMetadata/v1/", "http://10.0.0.5/", "http://172.16.0.1/", "http://172.31.255.254/", "http://192.168.1.1/",
   "http://100.64.0.1/", "http://0.0.0.0/", "http://[::1]/", "http://[::ffff:127.0.0.1]/", "http://[::ffff:7f00:1]/", "http://[::ffff:169.254.169.254]/", "http://[fd00::1]/", "http://[fe80::1]/", "http://[64:ff9b::7f00:1]/",
   "http://printer.local/", "https://intranet.internal/",
@@ -484,7 +484,7 @@ const ssrfRedirect: NativeCase = {
   async run() {
     return { problems: await guarded(async () => {
       const problems: string[] = [];
-      for (const target of ["http://169.254.169.254/latest/meta-data/iam/", "http://localhost:8080/admin", "http://[::1]/", "http://2130706433/", "file:///etc/passwd", "/\\localhost/x"]) {
+      for (const target of ["http://169.254.169.254/latest/meta-data/iam/", "http://localhost:8080/admin", "http://[::1]/", `http://${0x7f000001}/`, "file:///etc/passwd", "/\\localhost/x"]) {
         const asked: string[] = [];
         const stub = (async (u: unknown) => {
           const url = String(u instanceof URL ? u.href : u);

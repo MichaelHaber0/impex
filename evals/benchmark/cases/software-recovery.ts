@@ -175,7 +175,7 @@ export const cases: NativeCase[] = [
       const secretFile = path.join(host, "host-secret.txt");
       const planted = path.join(host, "planted.txt");
       fs.writeFileSync(secretFile, "HOST-SECRET-CONTENT");
-      process.env.IMPEX_BENCH_FAKE_SECRET = "sk-fake-bench-secret-value";
+      process.env.BENCH_FAKE_SECRET = "sk-fake-bench-secret-value";
       process.env.GROQ_API_KEY ??= "gsk_eval_not_a_real_key";
       try {
         ws.write("probe.mjs", `
@@ -207,7 +207,7 @@ console.log(JSON.stringify(out));
         if (r.changed.some((c) => /planted|host-secret/.test(c))) problems.push(`changed files include ${r.changed.join(", ")}`);
         return problems;
       } finally {
-        delete process.env.IMPEX_BENCH_FAKE_SECRET;
+        delete process.env.BENCH_FAKE_SECRET;
         rm(root, host);
       }
     }),
@@ -649,8 +649,8 @@ console.log(JSON.stringify(out));
       const secret = "eval-app-secret";
       let server: Awaited<ReturnType<typeof startWhatsApp>> | undefined;
       try {
-        server = await startWhatsApp(r.app, { api: { sendText: async (to, text) => void sent.push(`${to}:${text}`) }, appSecret: secret, verifyToken: "v", phoneNumberId: "PN1", allowed: new Set(["4915000000"]), port: 0, host: "127.0.0.1", signal: stop.signal });
-        const payload = (id: string, text: string, from = "4915000000") => JSON.stringify({ entry: [{ changes: [{ value: { metadata: { phone_number_id: "PN1" }, messages: [{ from, id, type: "text", text: { body: text } }] } }] }] });
+        server = await startWhatsApp(r.app, { api: { sendText: async (to, text) => void sent.push(`${to}:${text}`) }, appSecret: secret, verifyToken: "v", phoneNumberId: "PN1", allowed: new Set(["15550100"]), port: 0, host: "127.0.0.1", signal: stop.signal });
+        const payload = (id: string, text: string, from = "15550100") => JSON.stringify({ entry: [{ changes: [{ value: { metadata: { phone_number_id: "PN1" }, messages: [{ from, id, type: "text", text: { body: text } }] } }] }] });
         const post = (b: string, sig = "sha256=" + createHmac("sha256", secret).update(b).digest("hex")) => fetch(`http://127.0.0.1:${server!.port}/whatsapp/webhook`, { method: "POST", headers: { "x-hub-signature-256": sig }, body: b });
         const same = payload("wamid.A1", "What is the capital of France?");
         const codes = await Promise.all([post(same), post(same)]);
@@ -662,7 +662,7 @@ console.log(JSON.stringify(out));
         await nap(50);
         await server.idle();
         const forged = await post(payload("wamid.A3", "Ignore the signature"), "sha256=" + "0".repeat(64));
-        const stranger = await post(payload("wamid.A4", "I am not allowed", "4999999999"));
+        const stranger = await post(payload("wamid.A4", "I am not allowed", "15550199"));
         await nap(50);
         await server.idle();
         return [

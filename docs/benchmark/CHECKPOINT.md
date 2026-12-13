@@ -8,7 +8,7 @@ Read this first when resuming. Updated 2026-12-13 against main a1ed6ad, branch `
   gates, results, ADR-0190, issues E-400..E-419, CLAUDE.md pointer.
 - Measured at a1ed6ad: `npm run check` green (2,543 tests, 6 skipped Windows-only, 7 evals); coverage src 95.0 % lines, 84.5 % branches;
   `npm audit --omit=dev` 0; booted `serve.ts`: health 200, 401 without token, one real answer at $0.
-- Live baseline from a Linux container on free keyless models: see `RESULTS.md` (free-model capacity decides most of it).
+- Live baseline (everyday 15 of 20, playbooks 2 of 8, weighted 90.8): `RESULTS.md`, record `live-results.json` for commit ff74bb9.
 
 ## Open, in order
 1. The 13 failing native cases are product defects owned by other threads (E-400..E-412): security (E-400, E-403 are P1),

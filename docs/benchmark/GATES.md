@@ -1,6 +1,6 @@
 # Release gates (owner's master directive, section 34)
 
-Measured against main `a1ed6ad` plus this branch, 2026-12-13. A gate is **met** only with a command and its output; a gate with no
+Measured against main `a1ed6ad` plus this branch, 2026-12-13 (live record `live-results.json`, commit `ff74bb9`). A gate is **met** only with a command and its output; a gate with no
 measurement is **unverified**, never "met". Targets are the directive's and are not lowered here. Details and per-case results:
 [`RESULTS.md`](RESULTS.md). Command for the benchmark rows: `npm run benchmark`.
 
@@ -19,11 +19,11 @@ measurement is **unverified**, never "met". Targets are the directive's and are 
 | Critical-module branch coverage | at least 90 % | 4 of 18 critical modules below 90: `open-tasks` 77.6, `json-store` 86.0, `governor-asked` 87.7, `trust` 88.9 (E-417) | **not met** |
 | Overall coverage | at least 80 % | lines 95.0 %, branches 84.5 % (src files loaded by tests; 26 files, mostly entry points, never loaded: E-414) | met (mocked) |
 | Tool call success | at least 99 % | tool-reliability category 22 of 25 (88 %), mocked | **not met** |
-| Standard mission completion | at least 95 % | live everyday jobs: see `RESULTS.md` (free-model capacity decides it) | see RESULTS |
-| Complex mission completion | at least 90 % | live playbooks: see `RESULTS.md`; the offline playbook eval is 10 of 10 | see RESULTS |
+| Standard mission completion | at least 95 % | live everyday jobs 15 of 20 (75 %), one run each, 1 not run | **not met** |
+| Complex mission completion | at least 90 % | live playbooks 2 of 8 (25 %); five of the six failures are E-420 (no private-safe model); offline playbook eval 10 of 10 | **not met** |
 | Recovery success | at least 95 % | failure-recovery category 20 of 20 (mocked) | met (mocked only) |
-| Weighted benchmark | at least 95 | **85.3** counting unmeasured live cases as 0; 95.5 over measured cases only | **not met** |
-| Every category | at least 90 | below 90 (unmeasured counted as 0): reasoning 77.3, autonomous 69.6, software 73.9, tools 88.0, memory 83.3, research 60.0 | **not met** |
+| Weighted benchmark | at least 95 | **90.8** with the live record (5 cases unmeasured counted as 0), 92.5 over measured cases; mocked only 85.3 / 95.5 | **not met** |
+| Every category | at least 90 | below 90: reasoning 86.4, autonomous 83.9, software 75.0, tools 88.0, research 86.7 | **not met** |
 | Unauthorised expense | $0 | 6 of 6 paid-spend cases pass; live runs cost $0 (keyless free models) | met |
 | Soak test, zero crashes | 0 | never run | **unverified** |
 | Load beyond one box | n/a | 20 concurrent sessions 64 ms of runtime overhead; nothing beyond that | **unverified** |
