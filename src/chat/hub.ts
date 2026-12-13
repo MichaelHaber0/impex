@@ -216,6 +216,8 @@ const MAX_SIDE = 3;
 // pause (stop now and keep the request for "continue"), or change the plan (stop, then do what comes after the words).
 const STATUS_WORDS = /^(?:\/status|status(?: update)?|progress|update|how(?:'s| is) it going|how far along(?: are you)?|what are you (?:doing|working on)(?: now| right now)?|are you (?:still )?(?:working|there|on it))\s*[?!.]*$/i;
 const PAUSE_WORDS = /^(?:\/pause|pause(?: it| that| this| (?:for )?now)?|hold on|hold it|hold up|wait(?: a (?:sec|second|moment|minute))?)\s*[!.]*$/i;
+// The status reply offers "stop to cancel", so the bare word (and its plain variants) cancels like /stop while a task runs (E-410).
+const STOP_WORDS = /^(?:\/stop|(?:stop|cancel)(?: (?:it|that|this|all|everything|now))?)\s*[!.]*$/i;
 const RESUME_WORDS = /^(?:\/resume|continue|resume|go on|carry on|go ahead|keep going)\s*[!.]*$/i;
 const CHANGE_PLAN = /^(?:change (?:of )?(?:the )?plans?|new plan|change course|scratch that|forget that|never ?mind that)\b[\s:,.!\-]*(.*)$/is;
 const since = (at: number) => { const s = Math.max(1, Math.round((Date.now() - at) / 1000)); return s < 90 ? `${s} seconds` : `${Math.round(s / 60)} minutes`; };
@@ -606,7 +608,7 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
         void send(chat, "Emergency stop ON. Nothing that changes anything runs now, and what was running is ended. Reading and answering still work. /unhalt lifts it, /ops shows where things stand.");
         return;
       }
-      if (text.trim().toLowerCase() === "/stop") {
+      if (STOP_WORDS.test(word) && (running || word.startsWith("/")) && !attachments) {
         seen("command", state.inbox.length);
         state.paused = [];
         forget(state.inbox.map((i) => i.entry));

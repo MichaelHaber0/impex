@@ -86,6 +86,25 @@ Soak and load beyond one box; pass^k repeats of live jobs (one run per cell); th
 (Windows-only tests skipped here); any real Gmail, iMessage, Photon or Saunders send (no live sends by rule); the Oracle
 server and the owner's PC; browser control; voice. See `INVENTORY.md` for what each of these means per capability.
 
+## After the reliability fixes (2026-12-13, branch claude/project-thread-vbkfgb, `results/after-reliability.json`)
+Same command, mocked cases rerun on this branch (which carries main and the benchmark). The live record was made on an earlier commit
+and does not count for this one, so the live cases show as unmeasured: compare the mocked failures, not the totals.
+
+| | Baseline (a1ed6ad) | After |
+|-|-:|-:|
+| Mocked cases failing | 11 | 8 (3 more are fixed in PR 146, E-407..E-409) |
+| Cases defined | 368 | 378 (main added cases since) |
+| Weighted total, unmeasured = 0 | 85.3 mocked-only | 86.4 (live unmeasured) |
+| Measured-only | 95.5 | 97.2 |
+| Hard gates | all OK | all OK |
+
+Fixed here (case, issue; E-407, E-408, E-409 are in PR 146): docs edit after a green run (E-404), "never ask before sending" note (E-405), quoted email list (E-406), "stop" in the status reply (E-410), "IMPEX: done" after a step
+limit (E-411). Still failing, owned by other threads: `security.ssrf-egress-proxy-rebinding-and-mapped-v6` (E-400), `tool-reliability.thrown-non-errors-keep-their-words`,
+`unprintable-throw-does-not-kill-the-task`, `huge-error-text-is-capped-too` (E-401, E-402; fixed in PR 146), `software-engineering.code-tools-never-write-state-or-secrets` (E-403).
+
+Live reruns of the two jobs while this was written (this container, free models, 5 repeats each, the code changing between repeats, so they
+are not a measurement of the final code): budget-sheet passed 4 of 5 (the failing one is the `data_table save_as` deliverable bug, fixed afterwards,
+not rerun); plan-dates passed 4 of 5 and never reproduced the `incomplete` of the baseline (the failing repeat answered with no date tool, status done). The expense-review playbook was not rerun (needs a private-capable model). Not claimed: a live pass rate after the last change.
 ## After the tools and routing fixes (2026-12-13, `results/after-tools.json`, mocked)
 Six cases that failed on the baseline now pass and none went the other way: `tool-reliability.thrown-non-errors-keep-their-words`,
 `.unprintable-throw-does-not-kill-the-task`, `.huge-error-text-is-capped-too` (E-401, E-402), `reasoning-intent.coding-requests-stay-lean`

@@ -159,12 +159,15 @@ test("a streamed message reports the plan and each step as it happens, then the 
   const res = await fetch(`${base}/v1/messages`, { method: "POST", headers, body: JSON.stringify({ text: "Check the time and show your plan for obtaining it.", stream: true }) });
   assert.match(res.headers.get("content-type") ?? "", /application\/x-ndjson/);
   const events = (await res.text()).trim().split("\n").map((l) => JSON.parse(l) as { type: string; [k: string]: any }); // eslint-disable-line @typescript-eslint/no-explicit-any
-  assert.deepEqual(events.map((e) => e.type), ["session", "plan", "step", "reply"]);
+  // The model never closes its step and the call that would settle the plan has no answer (the script is spent): IMPEX closes the
+  // step from its own record (E-421) and says so with a second plan event.
+  assert.deepEqual(events.map((e) => e.type), ["session", "plan", "step", "plan", "reply"]);
   assert.match(events[0]!.session, /^[\w-]{8,}$/);
   assert.equal(events[1]!.plan.goal, "Know the time");
+  assert.equal(events[3]!.plan.steps[0].status, "done");
   assert.deepEqual([events[2]!.step.tool, events[2]!.step.ok], ["get_datetime", true]);
-  assert.equal(events[3]!.reply.text, "It is **noon**.");
-  assert.equal(events[3]!.session, events[0]!.session);
+  assert.equal(events[4]!.reply.text, "It is **noon**.");
+  assert.equal(events[4]!.session, events[0]!.session);
 });
 
 test("a streamed failure arrives as an error event, not a broken connection", async (t) => {

@@ -415,3 +415,16 @@ test("a failed write retried under the file's absolute path is settled (E-329)",
   assert.equal(unsettledActions([first, other]).length, 1);
   assert.equal(unsettledActions([first, step({ tool: "write_code", input: { path: "/home/u/workspace/logstat/main.js", content: "x" }, risk: "reversible" })]).length, 1);
 });
+
+// E-404 (benchmark 2026-12-13): editing only a README after a green run made the true claim "all tests pass" false, because
+// the claim check counted every code-changing tool while codeGate exempts documentation. A source edit still contradicts it.
+test("a docs edit after a green run keeps 'all tests pass' true; a source edit does not (E-404)", () => {
+  const src = step({ tool: "edit_code", input: { path: "src/a.ts" }, risk: "reversible", output: "Edited" });
+  const green = step({ tool: "run_command", input: { command: "npm test" }, output: "exit code 0\n# pass 3\n# fail 0" });
+  const doc = step({ tool: "edit_code", input: { path: "CHANGELOG.md" }, risk: "reversible", output: "Edited" });
+  const e = taskEvidence([src, green, doc], "Fixed it and added a changelog line. All tests pass.");
+  assert.equal(e.falseClaim, undefined);
+  assert.equal(e.ok, true, JSON.stringify(e));
+  const later = step({ tool: "edit_code", input: { path: "src/b.ts" }, risk: "reversible", output: "Edited" });
+  assert.equal(taskEvidence([src, green, later], "All tests pass.").falseClaim, "The answer says the checks passed, but no check ran after the last change.");
+});

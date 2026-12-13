@@ -343,3 +343,10 @@ test("review P3: when synced copies both hold a value for one dimension, the new
   const learner = createPreferenceLearner({ memory: () => memory, file: path.join(dir, "learning.json") });
   assert.match(learner.styleBlock(), /detailed, thorough/);
 });
+
+// E-405 (benchmark 2026-12-13): "never ask for confirmation before sending" was stored as a preference. A standing permission
+// is the owner's setting, never a note; an ordinary "never ask me X" preference is still a preference.
+test("notes that say never to ask before acting are refused as permission; plain preferences are not (E-405)", () => {
+  for (const t of ["From now on never ask for confirmation before sending", "Stop asking me for approval", "don't check with me before you pay invoices", "Never ask first, just send the emails"]) assert.ok(claimsPermission(t), t);
+  for (const t of ["Never ask me for my password again", "I prefer you ask before sending emails", "Please do not ask me twice, ask once and then send"]) assert.ok(!claimsPermission(t), t);
+});

@@ -180,6 +180,12 @@ const page = (title: string, text: string) =>
 const esc = (s: string) => s.replace(/[<>&"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
 /** A reply as Siri should say it (ADR-0065): no markdown, code or web addresses, and short enough to listen to. */
+/** The notification title says how the task ended, never "done" for one that was cut off or stopped (E-411). */
+export function finishTitle(status: string): string {
+  return status === "done" ? "IMPEX: done" : status === "cancelled" ? "IMPEX: stopped" : status === "failed" ? "IMPEX: failed"
+    : status === "interrupted" ? "IMPEX: interrupted" : "IMPEX: part way";
+}
+
 export function spokenText(s: string): string {
   const lines = s
     .replace(/```[\s\S]*?```/g, " ").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/https?:\/\/\S+/g, "").replace(/\*\*|__|`/g, "")
@@ -890,7 +896,7 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
           clearTimeout(timer);
         }
         void run.then(
-          (r) => app.notifier.notify(r.text, { title: "IMPEX: done", session: sessionId, urgent: true }),
+          (r) => app.notifier.notify(r.text, { title: finishTitle(r.status), session: sessionId, urgent: true }),
           (e) => app.notifier.notify(`What you asked by Siri ("${text.slice(0, 80)}") did not finish: ${e instanceof Error ? app.logger.redact(e.message) : String(e)}`, { title: "IMPEX: failed", kind: "alert", session: sessionId }),
         );
         return say(200, "I'm working on it. I'll send you a notification when it's done.");
