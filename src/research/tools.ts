@@ -72,7 +72,7 @@ export function researchTools(o: { cache: ResearchCache; now?: () => number }): 
         o.cache.put(page);
         fromCache = false;
       }
-      const s = ledger.addSource({ url: page.landed, text: page.text, retrievedAt: new Date(page.fetchedAt).toISOString(), ...(page.published ? { published: page.published } : {}), ...(page.lastModified && !page.published ? { updated: page.lastModified } : {}) });
+      const s = ledger.addSource({ url: page.landed, text: page.text, retrievedAt: new Date(page.fetchedAt).toISOString(), ...(page.published ? { published: page.published } : {}) });
       const date = s.published ? `published ${s.published}` : s.updated ? `last updated ${s.updated} (publication date not stated)` : "no date on the page";
       const age = s.freshness.ageDays !== undefined ? `, ${s.freshness.ageDays} days old` : "";
       const head = `[${s.n}] ${s.url}\nPublisher: ${s.credibility.tier}, credibility ${s.credibility.score}/100 (${s.credibility.reasons[0]}). Date: ${date} (${s.freshness.label}${age}).${fromCache ? " Read from the cache." : ""}`;

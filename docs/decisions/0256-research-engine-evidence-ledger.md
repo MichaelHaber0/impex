@@ -21,6 +21,14 @@ Judgment is deterministic (`src/research/`); the model only gathers.
    `untrustedOutput`, asks when the task is tainted), `research_claim`, `research_report` (structured findings with citations).
    Reading with `research_read` counts as having researched, for the playbook gate and the citation check.
 
+## Review fixes (independent review, E-818)
+A value must stand in the quote as a whole token; without a value, the quote must say at least half of what the claim says; a
+model-named subject makes a page primary only when the page's registered name is that name (or begins it, 4+ letters) and never
+for a forum or social site; units are whole words and numbers must agree within 0.1% (versions compare as words); a key is
+the same question only with the same words; "strong" needs at least one source of credibility 45 or more; an undated page
+cannot verify a time-sensitive claim; the HTTP Last-Modified header is not a date; `registrableDomain` knows `com.sg`-style
+suffixes and shared hosts (github.io, wixsite.com, ...).
+
 ## Not done
 No live run: nothing here searched the real web. Credibility lists are hand-written (a site missing from them is "unknown",
 which scores low, not zero). Image and PDF text are not read.

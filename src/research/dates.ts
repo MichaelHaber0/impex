@@ -3,8 +3,8 @@
 // Deterministic text rules; the fetch tool's own page metadata (article:published_time) is preferred when it is there.
 
 const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
-const MONTH_RE = `(${MONTHS.map((m) => `${m}|${m.slice(0, 3)}`).join("|")})\\.?`;
-const monthIndex = (name: string) => MONTHS.findIndex((m) => m === name.toLowerCase().replace(/\.$/, "") || m.slice(0, 3) === name.toLowerCase().replace(/\.$/, ""));
+const MONTH_RE = `(${MONTHS.map((m) => `${m}|${m === "september" ? "sept|" : ""}${m.slice(0, 3)}`).join("|")})\\.?`;
+const monthIndex = (name: string) => { const n = name.toLowerCase().replace(/\.$/, "").replace(/^sept$/, "sep"); return MONTHS.findIndex((m) => m === n || m.slice(0, 3) === n); };
 const iso = (y: number, m: number, d: number): string | undefined => {
   if (y < 1990 || m < 1 || m > 12 || d < 1 || d > 31) return undefined;
   const t = Date.UTC(y, m - 1, d);
@@ -14,9 +14,9 @@ const iso = (y: number, m: number, d: number): string | undefined => {
 
 /** A date written in one of the common ways ("2026-03-04", "March 4, 2026", "4 March 2026", "Mar 4 2026"), as YYYY-MM-DD. */
 export function parseWrittenDate(text: string): string | undefined {
-  let m = /\b(\d{4})-(\d{2})-(\d{2})\b/.exec(text);
-  if (m) return iso(+m[1]!, +m[2]!, +m[3]!);
-  m = new RegExp(`\\b${MONTH_RE}\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+(\\d{4})\\b`, "i").exec(text);
+  // An impossible date ("2026-13-45") is skipped, and a later valid one still counts.
+  for (const w of text.matchAll(/\b(\d{4})-(\d{2})-(\d{2})\b/g)) { const d = iso(+w[1]!, +w[2]!, +w[3]!); if (d) return d; }
+  let m: RegExpExecArray | null = new RegExp(`\\b${MONTH_RE}\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+(\\d{4})\\b`, "i").exec(text);
   if (m) return iso(+m[3]!, monthIndex(m[1]!) + 1, +m[2]!);
   m = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+${MONTH_RE},?\\s+(\\d{4})\\b`, "i").exec(text);
   if (m) return iso(+m[3]!, monthIndex(m[2]!) + 1, +m[1]!);
@@ -35,10 +35,10 @@ export function findDates(text: string, now: number): PageDates {
   const future = (d: string | undefined) => (d && Date.parse(d) > now ? undefined : d);
   for (const line of head.split("\n")) {
     const p = PUBLISHED.exec(line);
-    const published = p && !out.published ? future(parseWrittenDate(line.slice(p.index + p[0].length, p.index + p[0].length + 40))) : undefined;
+    const published = p && !out.published ? future(parseWrittenDate(line.slice(p.index + p[0].length, p.index + p[0].length + 70))) : undefined;
     if (published) out.published = published;
     const u = UPDATED.exec(line);
-    const updated = u && !out.updated ? future(parseWrittenDate(line.slice(u.index + u[0].length, u.index + u[0].length + 40))) : undefined;
+    const updated = u && !out.updated ? future(parseWrittenDate(line.slice(u.index + u[0].length, u.index + u[0].length + 70))) : undefined;
     if (updated) out.updated = updated;
   }
   return out;

@@ -15,6 +15,10 @@ export interface Credibility {
 /** Two-label public suffixes that matter for telling sites apart ("bbc.co.uk" and "evil.co.uk" are different sites). */
 const SECOND_LEVEL = new Set(["co.uk", "org.uk", "ac.uk", "gov.uk", "com.au", "gov.au", "edu.au", "co.il", "gov.il", "ac.il", "co.nz", "co.jp", "com.br", "gov.br", "co.in", "gov.in", "com.mx", "co.za"]);
 
+// Where many unrelated people publish under one registered name: each of them is its own site.
+const SHARED_HOSTS = new Set(["github.io", "gitlab.io", "wixsite.com", "blogspot.com", "wordpress.com", "netlify.app", "vercel.app", "herokuapp.com", "pages.dev", "workers.dev", "myshopify.com", "squarespace.com", "weebly.com", "webflow.io", "azurewebsites.net", "appspot.com", "firebaseapp.com", "web.app", "substack.com", "medium.com", "tumblr.com"]);
+const SECOND_LEVEL_LABELS = new Set(["com", "co", "net", "org", "gov", "edu", "ac", "or", "ne", "go", "ltd", "plc", "mil"]);
+
 export function hostOf(url: string): string | undefined {
   try { return new URL(url).hostname.toLowerCase().replace(/^www\./, ""); } catch { return undefined; }
 }
@@ -24,7 +28,9 @@ export function registrableDomain(host: string): string {
   const labels = host.toLowerCase().replace(/^www\./, "").split(".").filter(Boolean);
   if (labels.length <= 2) return labels.join(".");
   const tail2 = labels.slice(-2).join(".");
-  return SECOND_LEVEL.has(tail2) ? labels.slice(-3).join(".") : tail2;
+  // A two-letter country code behind com/co/net/org...: "shop-a.com.sg" and "shop-b.com.sg" are two sites.
+  const countrySecond = labels[labels.length - 1]!.length === 2 && SECOND_LEVEL_LABELS.has(labels[labels.length - 2]!);
+  return SECOND_LEVEL.has(tail2) || SHARED_HOSTS.has(tail2) || countrySecond ? labels.slice(-3).join(".") : tail2;
 }
 
 const hostIn = (host: string, list: readonly string[]) => list.some((d) => host === d || host.endsWith(`.${d}`));
@@ -66,5 +72,7 @@ export function isPrimaryFor(url: string, about: string | undefined): boolean {
   const target = hostOf(/^https?:\/\//i.test(about) ? about : `https://${about}`);
   if (target && /\./.test(about) && registrableDomain(target) === registrableDomain(host)) return true;
   const name = norm(about);
-  return name.length >= 3 && label.length >= 3 && (label === name || label.startsWith(name) || name.startsWith(label));
+  // The page is the subject's own: its name is the registered name, or begins with it ("Acme Corp" on acme.com). A site whose
+  // name merely begins with the subject ("best-widgets-reviews.com" for "best widgets") is not.
+  return name.length >= 3 && label.length >= 4 && (label === name || name.startsWith(label));
 }

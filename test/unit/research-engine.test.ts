@@ -251,3 +251,58 @@ test("E-803: two conversations researching at once never see each other's source
   const crossed = await tools[1]!.run({ claim: "Acme sells sheets", source: 2, quote: "Acme sells sheets" }, ctxOf(w.fetch, "mission-b")) as { failed?: boolean };
   assert.equal(crossed.failed, true);
 });
+
+// ---- Independent review of 2026-12-13: each case below was reproduced as wrong before the fix.
+const fresh = (l: Ledger, url: string, text: string, published = "2026-11-20") => l.addSource({ url, text, published });
+const quick = () => new Ledger(() => NOW);
+
+test("E-798 review: a value must stand in the quote as a whole: $5 is not found in $50, and a quote must say what the claim says", () => {
+  const l = quick();
+  const s = fresh(l, "https://acme-widgets.com/pricing", "The Pro plan costs $50 per month. Acme is a company in Ohio.");
+  assert.equal(l.addClaim({ claim: "Pro costs $5 per month", source: s.n, quote: "The Pro plan costs $50 per month", key: "acme pro price", value: "$5", about: "acme-widgets.com" }).evaluation.label, "unverified");
+  assert.equal(l.addClaim({ claim: "Acme went bankrupt in 2025 and its CEO is Bob", source: s.n, quote: "Acme is a company in Ohio", about: "acme-widgets.com" }).evaluation.label, "unverified");
+  assert.equal(l.addClaim({ claim: "Pro costs $50 per month", source: s.n, quote: "The Pro plan costs $50 per month", key: "acme pro price", value: "$50", about: "acme-widgets.com" }).evaluation.label, "verified");
+});
+
+test("E-798 review: the model cannot make a page 'primary' by naming a look-alike subject, and a forum is never primary", () => {
+  assert.equal(isPrimaryFor("https://best-widgets-reviews.com/a", "best widgets"), false);
+  assert.equal(isPrimaryFor("https://acme.com/a", "Acme Corp"), true);
+  assert.equal(isPrimaryFor("https://acme.com/a", "acme.com"), true);
+  const l = quick();
+  const s = fresh(l, "https://www.reddit.com/r/acme/comments/1", "Acme price is $49 per month, trust me.");
+  assert.notEqual(l.addClaim({ claim: "Acme price is $49 per month", source: s.n, quote: "Acme price is $49 per month", key: "acme price", value: "$49 per month", about: "reddit.com" }).evaluation.label, "verified");
+});
+
+test("E-799 review: the same price in other words agrees; a different price or version, or another plan, does not collide", () => {
+  assert.equal(sameValue("$49 monthly", "$49 per month"), true);
+  assert.equal(sameValue("$49", "$49.90"), false);
+  assert.equal(sameValue("v1.2.3", "v1.2.9"), false);
+  assert.equal(sameValue("1,200", "1200"), true);
+  const l = quick();
+  const a = fresh(l, "https://acme.com/pricing", "Pro: $49 per month. Enterprise: $400 per month.");
+  const pro = l.addClaim({ claim: "Pro is $49 per month", source: a.n, quote: "Pro: $49 per month", key: "acme price", value: "$49", about: "acme.com" });
+  l.addClaim({ claim: "Enterprise is $400 per month", source: a.n, quote: "Enterprise: $400 per month", key: "acme price enterprise plan", value: "$400", about: "acme.com" });
+  assert.deepEqual(l.contradictions(), [], "two plans are two questions");
+  assert.equal(l.evaluate().find((e) => e.claim.n === pro.claim.n)!.label, "verified");
+});
+
+test("E-800 review: a price from an undated page is not verified, a forum pair is not strong, and a long suffix still tells two shops apart", () => {
+  const l = quick();
+  const gov = l.addSource({ url: "https://www.example-agency.gov/fees", text: "The current filing fee is $120." });
+  const c = l.addClaim({ claim: "The current filing fee is $120", source: gov.n, quote: "The current filing fee is $120", key: "filing fee", value: "$120", about: "example-agency.gov" });
+  assert.notEqual(c.evaluation.label, "verified");
+  const f = quick();
+  const r = fresh(f, "https://www.reddit.com/r/a/comments/1", "Linen thread count of 300 is typical.");
+  const q = fresh(f, "https://www.quora.com/q", "Linen thread count of 300 is typical.");
+  f.addClaim({ claim: "300 thread count is typical", source: r.n, quote: "thread count of 300 is typical", key: "thread count", value: "300" });
+  assert.notEqual(f.addClaim({ claim: "300 thread count is typical", source: q.n, quote: "thread count of 300 is typical", key: "thread count", value: "300" }).evaluation.label, "strong");
+  assert.notEqual(registrableDomain("shop-a.com.sg"), registrableDomain("shop-b.com.sg"));
+  assert.notEqual(registrableDomain("a.github.io"), registrableDomain("b.github.io"));
+  assert.equal(registrableDomain("news.bbc.co.uk"), "bbc.co.uk");
+});
+
+test("E-797 review: Sept, an impossible ISO date before a real one, and a long byline are read", () => {
+  assert.equal(parseWrittenDate("Sept 4, 2026"), "2026-09-04");
+  assert.equal(parseWrittenDate("ref 2026-13-45 and 2026-02-03"), "2026-02-03");
+  assert.equal(findDates("Published by The Very Long Editorial Desk Of The Example Gazette, March 4, 2026\nbody", NOW).published, "2026-03-04");
+});

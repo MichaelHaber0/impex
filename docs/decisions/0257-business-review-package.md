@@ -18,6 +18,11 @@ Saunders is the real-world integration case; nothing here is Saunders-specific (
    consequential, strict schema; cannot set mode, permissions, budget or approvals), `business_setup` gains `preset`
    (`wholesale-b2b`, `local-business-services`).
 
+## Review fixes (independent review, E-819)
+The preview now also asks the policy (emergency stop, refusals for send and import: only a refusal is written to the audit) and
+uses the send's capacity formula. It says what only the provider can tell (template still approved, credits, blocked
+addresses) was **not checked**. The approval item carries the first five drafts' text and its key follows the text.
+
 ## Unchanged on purpose
 Saunders is not live; old outreach stays off; nothing leaves without the owner's approval; researched businesses have no
 marketing consent, so they are never in the campaign audience: drafts are for the owner to send himself.

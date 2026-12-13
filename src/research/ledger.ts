@@ -61,37 +61,52 @@ const norm = (s: string) => s.toLowerCase().normalize("NFKC").replace(/[‘’�
 const STOP = new Set(["the", "a", "an", "of", "for", "to", "in", "on", "is", "are", "and", "or", "per", "what", "how", "much", "does", "do"]);
 const tokens = (s: string) => new Set(norm(s).split(" ").filter((w) => w.length > 1 && !STOP.has(w)));
 
-/** Same question: the same words, or one is the other with extra words. Order and filler do not matter. */
+/** Same question: the same words. Order and filler do not matter; a key with extra words ("acme price enterprise plan") is another question. */
 function sameKey(a: string | undefined, b: string | undefined): boolean {
   if (!a || !b) return false;
   const x = tokens(a), y = tokens(b);
   if (!x.size || !y.size) return false;
   const shared = [...x].filter((w) => y.has(w)).length;
-  return shared / Math.min(x.size, y.size) >= 0.99 || shared / Math.max(x.size, y.size) >= 0.75;
+  return shared === x.size && shared === y.size;
+}
+
+/** The value stands in the quote as a whole token: "$5" is not in "$50 a month". */
+function hasValue(quote: string, value: string): boolean {
+  const tight = (t: string) => norm(t).replace(/\s+%/g, "%");
+  const q = ` ${tight(quote)} `, v = tight(value);
+  if (!v) return false;
+  let i = q.indexOf(v);
+  while (i >= 0) {
+    const before = q[i - 1] ?? " ", after = q[i + v.length] ?? " ";
+    if (!/[\p{L}\p{N}$€£]/u.test(before) && !/[\p{L}\p{N}]/u.test(after) && !(/[.,]/.test(after) && /\p{N}/u.test(q[i + v.length + 1] ?? ""))) return true;
+    i = q.indexOf(v, i + 1);
+  }
+  return false;
 }
 
 interface Amount { num: number; unit: string }
 function amount(value: string): Amount | undefined {
-  const m = /([$€£]?)\s*(-?\d[\d,]*(?:\.\d+)?)\s*(k|m|b|bn|million|billion|thousand|%)?/i.exec(value);
+  const m = /([$€£]?)\s*(-?\d[\d,]*(?:\.\d+)?)\s*(k|m|b|bn|million|billion|thousand|%)?(?![a-z])/i.exec(value);
   if (!m) return undefined;
   const mult = { k: 1e3, thousand: 1e3, m: 1e6, million: 1e6, b: 1e9, bn: 1e9, billion: 1e9, "%": 1 }[(m[3] ?? "").toLowerCase()] ?? 1;
   const unit = m[1] || (m[3] === "%" ? "%" : "");
   return { num: Number(m[2]!.replace(/,/g, "")) * mult, unit };
 }
 
-/** The two values state the same thing: equal numbers (within 2%) in the same unit, or the same words. */
+/** The two values state the same thing: equal numbers (within 0.1%, so $49 and $49.90 differ) in the same unit, or the same words. A version number is compared as words. */
+const VERSION = /\d+\.\d+\.\d+/;
 export function sameValue(a: string, b: string): boolean {
-  const x = amount(a), y = amount(b);
+  const x = VERSION.test(a) || VERSION.test(b) ? undefined : amount(a), y = VERSION.test(a) || VERSION.test(b) ? undefined : amount(b);
   if (x && y && (x.unit === y.unit || !x.unit || !y.unit)) {
     const base = Math.max(Math.abs(x.num), Math.abs(y.num));
-    return base === 0 || Math.abs(x.num - y.num) / base <= 0.02;
+    return base === 0 || Math.abs(x.num - y.num) / base <= 0.001;
   }
   const p = norm(a), q = norm(b);
   return p === q || (p.length >= 4 && q.includes(p)) || (q.length >= 4 && p.includes(q));
 }
 
 /** Claims about things that change: a price, a version, who holds an office. An old page is not enough for these. */
-const TIME_SENSITIVE = /\b(price|prices|pricing|cost|costs|fee|fees|rate|rates|current|currently|latest|today|now|version|release|ceo|president|market share|stock|population|opening hours|hours|available|in stock|deadline|policy)\b/i;
+const TIME_SENSITIVE = /\b(price|prices|pricing|cost|costs|fee|fees|rate|rates|current|currently|latest|today|now|version|release|ceo|president|market share|stock|population|opening hours|hours|available|in stock|deadline|policy|revenue|sales|headcount|employees|funding|valuation|ranking|rank)\b/i;
 
 export class Ledger {
   readonly sources: LedgerSource[] = [];
@@ -132,7 +147,7 @@ export class Ledger {
     if (src) {
       claim.sourceN = src.n;
       if (input.quote) claim.quoteFound = norm(src.text).includes(norm(input.quote)) && norm(input.quote).length >= 8;
-      claim.primary = isPrimaryFor(src.url, input.about);
+      claim.primary = isPrimaryFor(src.url, input.about) && src.credibility.tier !== "community" && src.credibility.tier !== "social";
     }
     this.claims.push(claim);
     return { claim, evaluation: this.evaluate().find((e) => e.claim.n === claim.n)! };
@@ -147,7 +162,14 @@ export class Ledger {
       if (!s) return { ok: false, why: ["no source was read for it"] };
       if (!c.quote) return { ok: false, why: ["it gave no quote from the source"] };
       if (!c.quoteFound) return { ok: false, why: ["the quote is not in the source text"] };
-      if (c.value && !norm(c.quote).includes(norm(c.value)) && !(amount(c.value) && amount(c.quote) && sameValue(c.value, c.quote))) return { ok: false, why: [`the value "${c.value}" is not in the quoted text`] };
+      if (c.value) {
+        if (!hasValue(c.quote, c.value)) return { ok: false, why: [`the value "${c.value}" is not in the quoted text`] };
+      } else {
+        // No stated value: the claim must be what the quote says, not a quote that merely exists on the page.
+        const claimWords = tokens(c.claim), quoteWords = tokens(c.quote);
+        const found = [...claimWords].filter((w) => quoteWords.has(w)).length;
+        if (claimWords.size && found / claimWords.size < 0.5) return { ok: false, why: ["the quote does not say what the claim says"] };
+      }
       return { ok: true, why: [] };
     };
     const strength = (c: Claim): number => {
@@ -181,13 +203,14 @@ export class Ledger {
       // Independent agreement: other sites (not the same registrable domain) quoting the same value.
       const independent = new Set([registrableDomain(mine.host), ...agreeing.map((o) => registrableDomain(sourceOf(o)!.host))]);
       const dateNote = mine.freshness.label === "undated" ? "the source gives no date" : mine.freshness.label === "dated" || mine.freshness.label === "old" ? `the source is from ${mine.published ?? mine.updated}` : "";
-      if ((claim.primary || mine.credibility.score >= 85) && !(sensitive && mine.freshness.label === "dated")) {
+      if ((claim.primary || mine.credibility.score >= 85) && !(sensitive && (mine.freshness.label === "dated" || mine.freshness.label === "undated"))) {
         why.unshift(claim.primary ? "quoted from the primary source" : `quoted from a ${mine.credibility.tier} source`);
         if (independent.size > 1) why.push(`${independent.size - 1} independent site${independent.size > 2 ? "s" : ""} agree`);
         if (dateNote) why.push(dateNote);
         return { claim, label: "verified", why, contradicts };
       }
-      if (independent.size >= 2) {
+      const best = Math.max(mine.credibility.score, ...agreeing.map((o) => sourceOf(o)!.credibility.score));
+      if (independent.size >= 2 && best >= 45) {
         why.unshift(`${independent.size} independent sites quote the same value`);
         if (dateNote) why.push(dateNote);
         return { claim, label: "strong", why, contradicts };

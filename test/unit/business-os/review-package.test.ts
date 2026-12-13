@@ -243,3 +243,28 @@ test("E-809: the review text is plain and honest when there is nothing to review
   assert.match(text, /0 researched leads\. 0 ready/);
   assert.match(text, /0 one-to-one outreach drafts prepared/);
 });
+
+// ---- Independent review of 2026-12-13.
+test("E-808 review: the preview stops where the send stops: the emergency stop, and the capacity the send computes", async () => {
+  const s = saunders({ mode: "autonomous" });
+  s.ctx.crm.addSignup({ email: "opt1@retail.example.com", name: "One", at: T0 - 9 * 86_400_000, source: "form", optIn: true }, T0);
+  s.os.registry.update("saunders", { marketing: { dailyLimit: 10, maxPerRun: 300, reserveForCustomers: 4 } } as never, OWNER);
+  assert.equal(previewCampaign(s.ctx, s.os.policy, T0).capacityToday, 6, "the limit left less the reserve, as Marketing.capacity");
+  s.os.stop.stop({ reason: "owner stopped it", by: "test" });
+  const p = previewCampaign(s.ctx, s.os.policy, T0);
+  assert.ok(p.blockers.some((b) => /emergency stop/i.test(b)), p.blockers.join(" | "));
+  assert.ok(p.notChecked.length >= 2, "says what only the provider can tell");
+});
+
+test("E-807 review: the owner sees the draft text in the approval, and changed drafts are a new item, not a stale yes or no", async () => {
+  const s = saunders();
+  await findLeads(s, [retailer(1)]);
+  const ds = buildDataset(s.ctx);
+  const drafts = draftOutreach(s.ctx, ds.rows);
+  const id = submitForReview(s.ctx, ds, drafts, T0);
+  const row = s.ctx.db.sql.prepare("SELECT payload FROM approvals WHERE id = ?").get(id)!;
+  assert.match(String(row.payload), /reply \\"no thanks\\"/, "the text is in the item");
+  decideApproval(s.ctx, id, false, "cli", T0 + 1);
+  const changed = drafts.map((d) => ({ ...d, body: `${d.body}\nP.S. new line` }));
+  assert.notEqual(submitForReview(s.ctx, ds, changed, T0 + 2), id, "different text, different item");
+});

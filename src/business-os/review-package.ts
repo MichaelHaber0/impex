@@ -159,6 +159,8 @@ export interface CampaignPreview {
   capacityToday: number;
   /** What stops a send today, in the owner's words. Empty: nothing stops it but the owner's approval. */
   blockers: string[];
+  /** What only the provider can say, so the preview did not check it: the send does. */
+  notChecked: string[];
   /** The settings say the owner approves each send (approval mode, or no standing permission). */
   needsApproval: boolean;
   /** Masked sample of who would get it. */
@@ -178,13 +180,20 @@ export function previewCampaign(ctx: BusinessContext, policy: PolicyEngine, now:
   if (ctx.db.get("marketing_paused")) blockers.push("marketing is paused after a deliverability problem");
   if (!p.permissions["marketing.send"]) blockers.push("no standing permission to send marketing");
   if (p.dryRun) blockers.push("dry run: a real provider is not used until the owner activates the business");
-  const capacity = Math.max(0, Math.min(m.dailyLimit - ctx.db.used(day, "sends"), m.maxPerRun, 300) - m.reserveForCustomers);
+  // The same rules the send asks (only a refusal is written to the audit, as it would be for the send).
+  for (const [kind, tool] of [["marketing.send", "campaign_send"], ["marketing.import", "contact_import"]] as const) {
+    const verdict = policy.decide({ business: ctx.id, kind, tool, input: { label }, risk: "consequential", origin: "worker" }, "deny");
+    if (verdict.decision === "deny") blockers.push(verdict.reason.replace(/\s+/g, " ").slice(0, 200));
+  }
+  // As Marketing.capacity: the daily limit left, less the reserve for customers, then the per-run and 300 caps.
+  const capacity = Math.max(0, Math.min(m.dailyLimit - ctx.db.used(day, "sends") - m.reserveForCustomers, m.maxPerRun, 300));
   const segs = ctx.crm.segments(now);
   const audience = label === "A" ? segs.prospective : segs.buyers;
   const skipped: Record<string, number> = {};
   const { chosen } = screenAudience(ctx, policy, audience, { capacity, now, templateKey: (m.approvedFingerprint ?? "").slice(0, 16), skip: (why) => { skipped[why] = (skipped[why] ?? 0) + 1; } });
   return {
     label, audience: audience.length, wouldSend: chosen.length, skipped, capacityToday: capacity, blockers,
+    notChecked: ["that the template at the email provider is still the one the owner approved", "the provider's remaining credits", "which addresses the provider already blocks"],
     needsApproval: p.mode !== "autonomous" || !p.permissions["marketing.send"],
     sample: chosen.slice(0, 5).map((c) => mask(c.email!)),
   };
@@ -194,11 +203,12 @@ export function previewCampaign(ctx: BusinessContext, policy: PolicyEngine, now:
 export function submitForReview(ctx: BusinessContext, ds: Dataset, drafts: OutreachDraft[], now: number): string {
   const p = ctx.profile();
   const day = zoned(now, p.timezone);
-  const digest = createHash("sha256").update(drafts.map((d) => d.prospect).sort().join("|")).digest("hex").slice(0, 12);
+  // The key follows the TEXT as well as the people: changed drafts are a new item, never a stale yes or no.
+  const digest = createHash("sha256").update(drafts.map((d) => `${d.prospect}\n${d.subject}\n${d.body}`).sort().join("\u0000")).digest("hex").slice(0, 12);
   return requestApproval(ctx, {
     key: `outreach-review:${day}:${digest}`, kind: "outreach.review",
     summary: `Review ${drafts.length} outreach draft${drafts.length === 1 ? "" : "s"} for ${p.name} (nothing is sent)`,
-    payload: { day, ready: ds.counts.ready, needsReview: ds.counts.needsReview, rejected: ds.counts.rejected, prospects: drafts.map((d) => d.prospect).slice(0, 300) },
+    payload: { day, ready: ds.counts.ready, needsReview: ds.counts.needsReview, rejected: ds.counts.rejected, prospects: drafts.map((d) => d.prospect).slice(0, 300), samples: drafts.slice(0, 5).map((d) => ({ to: d.to, subject: d.subject, body: d.body.slice(0, 1200) })) },
     reason: "Researched businesses have not agreed to marketing email; these are one-to-one drafts for the owner to read and send himself",
   }, now);
 }
@@ -222,6 +232,6 @@ export function reviewText(ctx: BusinessContext, ds: Dataset, drafts: OutreachDr
     ...(top.length ? ["Ready:", ...top] : []),
     ...(flagged.length ? ["Needs a look or out:", ...flagged] : []),
     `${drafts.length} one-to-one outreach draft${drafts.length === 1 ? "" : "s"} prepared. They are drafts: nothing has been sent, and researched businesses are not added to any email campaign.`,
-    `Approved-template campaign (day ${preview.label}): it would reach ${preview.wouldSend} of ${preview.audience} people who agreed to hear from ${p.name}, within a capacity of ${preview.capacityToday} today.${preview.blockers.length ? ` Not sending today: ${preview.blockers.join("; ")}.` : ""}${preview.needsApproval ? " Each send waits for the owner's yes." : ""}`,
+    `Approved-template campaign (day ${preview.label}): it would reach ${preview.wouldSend} of ${preview.audience} people who agreed to hear from ${p.name}, within a capacity of ${preview.capacityToday} today.${preview.blockers.length ? ` Not sending today: ${preview.blockers.join("; ")}.` : ""} Not checked here: ${preview.notChecked.join("; ")}.${preview.needsApproval ? " Each send waits for the owner's yes." : ""}`,
   ].join("\n");
 }

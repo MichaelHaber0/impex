@@ -4,7 +4,7 @@
 import type { ToolGroup } from "../tools/registry.ts";
 
 const HINTS: Record<string, RegExp> = {
-  research: /\b(research|fact[- ]?check|cross[- ]?check|verify (?:the |whether |that )?\w*|sources?|cite|citations?|credib\w*|contradict\w*|evidence|due diligence|market (?:research|analysis)|competitor (?:research|analysis)|literature review|how reliable)\b/i,
+  research: /\b(research|fact[- ]?check|cross[- ]?check|verify (?:the |whether |that )?\w*|(?:primary|reliable|credible|original|good) sources?|cite|citations?|credib\w*|contradict\w*|evidence|due diligence|market (?:research|analysis)|competitor (?:research|analysis)|literature review|how reliable)\b/i,
   business: /\b(business(es)?|saunders|leads?|prospects?|campaigns?|brevo|revenue|wholesale|emergency stop|stop everything)\b/i,
   rules: /\b(rules?|directives?|mute[ds]?|unmute|(?:stop|quit|no more) (?:\w+ ){0,2}(?:remind\w*|notif\w*|alert\w*|telling me|bugging me)|standing (rules?|instructions?|orders?)|until i say( so)?|until (i tell you|further notice)|from now on|going forward|lift (the |that |rule)|what did i tell you not)\b/i,
   pc: /\b(spotify|music|song|playlist|play|pause|skip|next track|previous track|volume|opera( gx)?|files?|folders?|directory|desktop|downloads?|documents|open|launch|start|run|install|uninstall|apps?|programs?|windows?|click|type|press|screenshot|screen|pc|computer|laptop|powershell|command|terminal|clipboard|process(es)?|shut ?down|restart|volume|wi-?fi|bluetooth|settings|delete|rename|move|copy|notepad|chrome|edge|excel|word|spotify|say|speak|aloud|read (it |this )?out)\b/i,

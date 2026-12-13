@@ -15,5 +15,8 @@ Not learned: unfinished tasks; tainted tasks (they wait for the owner as before)
 blocked addresses (never learn to get around a block); consequential or "may have happened" calls; an identical repeat unless
 the failure was a timeout, rate limit or 5xx. At most two lessons per task; the existing store de-duplicates.
 
+A different tool counts as the fix only when what it was given shares a value (a name, a query, an address host) with the
+failed call (E-819): "web_search failed, then get_weather worked" teaches nothing, and a failed read never teaches "use run_command".
+
 ## Not done
 A lesson is advice in the prompt, not a rule: nothing enforces it. Whether it changes behaviour on real models is unmeasured.

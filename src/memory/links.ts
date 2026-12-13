@@ -7,7 +7,7 @@
 //  - Only the owner's own memory. The public platform keeps every account apart and never calls this (ADR-0170).
 //  - Only notes that stand on their own: a note that is an assumption, expired, replaced, or written during a private
 //    task (it may carry private data) is never offered as a link.
-import { doubts, topicOf } from "./topics.ts";
+import { doubts, isAssumption, topicOf } from "./topics.ts";
 import type { MemoryItem } from "./store.ts";
 
 // Words that start a sentence or name a kind of thing, not a particular one.
@@ -36,7 +36,7 @@ export interface Link {
 }
 
 const standsAlone = (m: MemoryItem, now: number): boolean =>
-  !m.supersededBy && !m.private && !(m.expiresAt && Date.parse(m.expiresAt) <= now) && m.confidence !== "tentative" && !(m.source === "model" && m.confidence !== "confirmed");
+  !m.supersededBy && !m.private && !(m.expiresAt && Date.parse(m.expiresAt) <= now) && !isAssumption(m);
 
 /**
  * For the notes a search found, the OTHER notes that share a name or domain with them and are about a different part of

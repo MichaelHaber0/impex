@@ -8,7 +8,10 @@
 //  - from a task that did not finish (a "fix" that did not finish the job is not a fix);
 //  - from a refusal (not approved, blocked address): working around a block is never the lesson;
 //  - from an action that may or may not have happened, or any consequential call: "try the other way" would run it twice;
-//  - a repeat of the identical call, unless the failure was plainly temporary.
+//  - a repeat of the identical call, unless the failure was plainly temporary;
+//  - a "fix" that has nothing to do with the failure: another tool counts only when what it was given shares a value (a
+//    name, a address, a query) with what the failed call was given. Otherwise "web_search failed, then get_weather worked"
+//    would teach that get_weather is the answer to a failed search.
 import type { StepRecord, TaskRecord } from "../brain/agent.ts";
 import { category } from "./experience.ts";
 import { isSafeLesson } from "./insights.ts";
@@ -30,6 +33,19 @@ const same = (a: unknown, b: unknown): boolean => {
   try { return JSON.stringify(a ?? null) === JSON.stringify(b ?? null); } catch { return false; }
 };
 
+/** The strings and numbers a call was given (3+ characters), lower-cased, plus the host of any address. */
+function given(input: unknown, out = new Set<string>(), depth = 0): Set<string> {
+  if (depth > 4 || input === null || input === undefined) return out;
+  if (typeof input === "string" || typeof input === "number") {
+    const t = String(input).toLowerCase().trim();
+    if (t.length >= 3) out.add(t.slice(0, 200));
+    try { const h = new URL(t).hostname.replace(/^www\./, ""); if (h) out.add(h); } catch { /* not an address */ }
+  } else if (Array.isArray(input)) for (const v of input.slice(0, 20)) given(v, out, depth + 1);
+  else if (typeof input === "object") for (const v of Object.values(input as Record<string, unknown>).slice(0, 20)) given(v, out, depth + 1);
+  return out;
+}
+const related = (a: unknown, b: unknown): boolean => { const x = given(a); return [...given(b)].some((v) => x.has(v)); };
+
 function usable(s: StepRecord, isTool: (name: string) => boolean): boolean {
   return !s.denied && NAME.test(s.tool) && !BOOKKEEPING.has(s.tool) && isTool(s.tool);
 }
@@ -45,7 +61,7 @@ export function deriveRecoveries(record: TaskRecord, isTool: (name: string) => b
     const why = f.rejected ? "invalid input" : category(f.output);
     if (NEVER_LEARN_FROM.has(why) || f.errorClass === "auth") continue;
     // The first later call that worked and is not bookkeeping: the same tool with other input, or another tool.
-    const fix = steps.slice(i + 1).find((s) => s.ok && usable(s, isTool) && s.risk !== "consequential");
+    const fix = steps.slice(i + 1).find((s) => s.ok && usable(s, isTool) && s.risk !== "consequential" && (s.tool === f.tool || related(f.input, s.input)));
     if (!fix) continue;
     let change: string;
     let corrected: string;

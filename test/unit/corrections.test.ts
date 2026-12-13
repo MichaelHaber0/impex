@@ -8,7 +8,7 @@ import type { StepRecord, TaskRecord } from "../../src/brain/agent.ts";
 import { tmpdir } from "node:os";
 import fs from "node:fs";
 
-const step = (tool: string, ok: boolean, o: Partial<StepRecord> = {}): StepRecord => ({ tool, input: { q: tool }, ok, output: ok ? "fine" : "HTTP 403 forbidden", latencyMs: 5, ...o });
+const step = (tool: string, ok: boolean, o: Partial<StepRecord> = {}): StepRecord => ({ tool, input: { q: "supplier price list" }, ok, output: ok ? "fine" : "HTTP 403 forbidden", latencyMs: 5, ...o });
 const task = (steps: StepRecord[], o: Partial<TaskRecord> = {}): TaskRecord => ({
   id: "t1", sessionId: "s1", objective: "Find the supplier's price list", status: "done", startedAt: "2026-12-13T10:00:00Z", endedAt: "2026-12-13T10:01:00Z",
   modelCalls: 3, tokens: { input: 1, output: 1 }, costUsd: 0, steps, ...o,
@@ -25,7 +25,7 @@ test("E-810: a failure fixed by another tool becomes a four-part lesson: what fa
 test("E-810: the same tool fixed by different input teaches to change the input; an identical repeat only counts when the failure was temporary", () => {
   const [a] = deriveRecoveries(task([step("fetch_url", false), step("fetch_url", true, { input: { q: "other" } })]));
   assert.match(a!.advice, /change the input rather than repeating the call/);
-  assert.deepEqual(deriveRecoveries(task([step("fetch_url", false), step("fetch_url", true, { input: { q: "fetch_url" } })])), [], "a 403 that passed on a repeat teaches nothing");
+  assert.deepEqual(deriveRecoveries(task([step("fetch_url", false), step("fetch_url", true, { input: { q: "supplier price list" } })])), [], "a 403 that passed on a repeat teaches nothing");
   const [t] = deriveRecoveries(task([step("fetch_url", false, { output: "request timed out" }), step("fetch_url", true)]));
   assert.match(t!.advice, /can be temporary/);
   const [bad] = deriveRecoveries(task([step("write_file", false, { rejected: true, output: "bad" }), step("write_file", true, { input: { fixed: 1 } })]));
@@ -73,4 +73,12 @@ test("E-812: the lesson is stored with its four parts, is not duplicated by the 
   assert.deepEqual(reopened.list()[0]!.learned, l!.learned, "survives a restart");
   assert.match(reopened.promptBlock("fetch_url keeps failing with HTTP 403 on this page", 3), /Use web_search when fetch_url fails with HTTP 403/);
   assert.equal(reopened.promptBlock("write a poem about autumn", 3), "");
+});
+
+test("E-811 review: a later success that has nothing to do with the failure is not its fix", () => {
+  const search = step("web_search", false, { input: { query: "supplier price list" } });
+  assert.deepEqual(deriveRecoveries(task([search, step("get_weather", true, { input: { city: "Boston" } })])), [], "an unrelated tool");
+  assert.deepEqual(deriveRecoveries(task([step("read_file", false, { input: { path: "notes.txt" } }), step("run_command", true, { input: { command: "ls -la" } })])), [], "never teaches a stronger tool as the answer to a failed read");
+  const [l] = deriveRecoveries(task([step("fetch_url", false, { input: { url: "https://acme.example/pricing" } }), step("web_search", true, { input: { query: "https://www.acme.example/pricing" } })]));
+  assert.equal(l!.learned.corrected, "web_search worked instead", "the same address in both calls links them");
 });
