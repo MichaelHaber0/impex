@@ -346,6 +346,7 @@ export const SETTINGS: readonly Setting[] = Object.freeze([
 
   // ---- Set by IMPEX itself for a process it starts
   { name: "IMPEX_ARGS", section: "internal", where: "internal", type: "text", values: "JSON", about: "A self-written tool's arguments, given to its script." },
+  { name: "IMPEX_ALLOWED_HOSTS", section: "internal", where: "internal", type: "text", values: "comma list", about: "The hosts an adapter declared, given to its sandbox so its fetch can reach only those." },
   { name: "IMPEX_HOOK_EVENT", section: "internal", where: "internal", type: "text", values: "an event name", about: "Given to a lifecycle hook: which event ran it (ADR-0095)." },
   { name: "IMPEX_HOOK_INPUT", section: "internal", where: "internal", type: "text", values: "JSON", about: "Given to a lifecycle hook: its input, with secrets redacted." },
   { name: "IMPEX_PET_PARENT", section: "internal", where: "internal", type: "number", values: "a process id", about: "The desktop pet's parent process, so it closes with IMPEX." },

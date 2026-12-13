@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { beginOpenTask } from "./open-tasks.ts";
 import { checkTool, type Autonomy, type Verdict } from "../governor.ts";
 import { ModelError, stoppedByTaskCap } from "../models/errors.ts";
+import { categoryOf } from "../strategy/ledger.ts";
 import { holdPrivate, inTaskScope, taskHoldsPrivate } from "../models/private-data.ts";
 import type { Router } from "../models/router.ts";
 import type { ChatMessage, ImagePart, ModelResponse, ProviderId, StopReason, TokenCounts, ToolCall, ToolSpec } from "../models/types.ts";
@@ -558,6 +559,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
   const notices: string[] = [];
   const connectionLinks = new Set<string>();
   const tokens: TokenCounts = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  const taskCategory = categoryOf(objective);
   const record: TaskRecord = {
     id: randomUUID(), sessionId: opts.sessionId, objective, status: "done",
     startedAt: new Date(started).toISOString(), endedAt: "", modelCalls: 0,
@@ -834,6 +836,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     // error there would hide that note). The first call of a task is never capped: a task must be able to start.
     ...(record.modelCalls > 0 && opts.limits.maxCostUsd - record.costUsd > 0 ? { taskBudgetUsd: opts.limits.maxCostUsd - record.costUsd } : {}),
     ...(opts.deep ? { task: "deepcode" as const } : active.has("code") || active.has("self") ? { task: "code" as const } : {}),
+    category: taskCategory,
     ...(withTools ? { tools: specs } : {}),
     ...(opts.signal ? { signal: opts.signal } : {}),
     ...(opts.onlyProvider ? { onlyProvider: opts.onlyProvider } : {}),

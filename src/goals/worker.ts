@@ -201,10 +201,10 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
   const roundLimitMs = opts.roundLimitMs ?? app.config.goals.sessionMs;
   const timer = setTimeout(() => limit.abort(), roundLimitMs);
   timer.unref?.();
-  // Michael's emergency stop (ADR-0200): checked every few seconds while the session works; it cuts the session off and
-  // the goal carries it on once he resumes.
+  // Michael's emergency stop (ADR-0200) and a cancelled goal (E-820): checked every few seconds while the session works;
+  // the stop cuts the session off and the goal carries it on once he resumes; a cancelled goal's session simply ends.
   const stopper = new AbortController();
-  const haltPoll = setInterval(() => { if (app.halt?.refusal("background")) stopper.abort(); }, opts.haltPollMs ?? 2_000);
+  const haltPoll = setInterval(() => { if (app.halt?.refusal("background") || app.goals.get(goal.id)?.status === "cancelled") stopper.abort(); }, opts.haltPollMs ?? 2_000);
   haltPoll.unref?.();
   // Cancelled or paused by Michael while it works: the session stops at once (no polling: the store tells us), and what already
   // ran stays in the conversation so a resume carries it on without repeating it (ADR-0241).
