@@ -118,6 +118,7 @@ import { currentTaskOrigin } from "./brain/initiative.ts";
 import type { DirectiveGate } from "./directives/store.ts";
 import { emailAccountTools } from "./email/account-tools.ts";
 import { createInbox, type Inbox } from "./notify/inbox.ts";
+import { createCourier, hhmmCron, weeklyCron } from "./notify/courier.ts";
 import { createNotifier, type Notifier } from "./notify/notifier.ts";
 import { createQuiet, type Quiet } from "./notify/quiet.ts";
 import { localZone } from "./scheduler/time.ts";
@@ -712,7 +713,17 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const autonomy = (): Autonomy => settings.get().autonomy ?? config.autonomy;
   const inbox = createInbox(path.join(config.dataDir, "inbox.json"), now);
   const quiet = createQuiet({ file: path.join(config.dataDir, "quiet-hours.json"), zone: localZone(), ...(config.quietHours ? { initial: config.quietHours } : {}), now });
-  const notifier = createNotifier({ inbox, logger, quiet, heldFile: path.join(config.dataDir, "quiet-held.json"), now });
+  // The courier (ADR-0240) decides whether, when and how often a message goes out, and keeps the history; goals exist a little later.
+  let goalsRef: GoalStore | undefined;
+  const courier = createCourier({
+    file: path.join(config.dataDir, "notify-history.json"), prefsFile: path.join(config.dataDir, "notify-prefs.json"), now,
+    redact: (t) => logger.redact(t), ratePerHour: config.notify.ratePerHour,
+    ...(config.notify.daily ? { daily: hhmmCron(config.notify.daily) } : {}), ...(config.notify.weekly ? { weekly: weeklyCron(config.notify.weekly) } : {}),
+    warn: (detail) => logger.warn("notify_history_problem", { detail }),
+    describeMission: (id) => goalsRef?.get(id)?.title,
+    missionLines: () => (goalsRef?.list() ?? []).filter((g) => g.status === "active" || g.status === "blocked").map((g) => `${g.title}: ${g.status === "blocked" ? `waiting for you (${(g.needs ?? "").slice(0, 80)})` : "working"}`),
+  });
+  const notifier = createNotifier({ inbox, logger, quiet, heldFile: path.join(config.dataDir, "quiet-held.json"), now, courier });
   // What quiet hours held back goes out as one summary once they end (ADR-0223); checked every minute.
   const quietTimer = setInterval(() => void notifier.flushHeld().catch(() => {}), 60_000);
   quietTimer.unref();
@@ -874,6 +885,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const reflecting = new Set<Promise<void>>();
   const schedule = createSchedule(path.join(config.dataDir, "schedule.json"), now, (detail) => logger.warn("schedule_file_problem", { detail }));
   const goals = createGoalStore(path.join(config.dataDir, "goals.json"), now, (detail) => logger.warn("goals_file_problem", { detail }));
+  goalsRef = goals;
   const workflows = new WorkflowStore(config.dataDir);
   workflows.ensureScheduled(schedule, now());
   // One schedule, on the always-on server (2026-11-26): the PC reaches it over the sync SSH link.
@@ -1383,7 +1395,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     } } : {}),
     onReview: (r) => { if (r.findings.length) logger.info("session_reviewed", { channel: r.channel, findings: r.findings.length, worst: r.findings[0]!.severity }); },
   }) : undefined;
-  const closers: Array<() => void> = [() => clearInterval(quietTimer), () => sessionLog?.stop(), () => connections.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), () => processes.stopAll()];
+  const closers: Array<() => void> = [() => clearInterval(quietTimer), () => courier.stop(), () => sessionLog?.stop(), () => connections.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), () => processes.stopAll()];
   // Documents (ADR-0073): Word and web pages by code; PDFs printed by IMPEX's own Chrome.
   tools.add([transcribeTool({ workspace: path.resolve("workspace"), transcribe: (a, m, s) => voice.transcribe(a, m, s), can: () => voice.canTranscribe() })]);
   tools.add(documentTools({ workspace: path.resolve("workspace"), ...(ownBrowser.printPdf ? { printPdf: (html: string) => ownBrowser.printPdf!(html) } : {}) }));

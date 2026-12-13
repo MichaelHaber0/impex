@@ -4,6 +4,7 @@
 // Served as GET /v1/ops and by the /ops command, so "why did that goal stop" needs no digging in logs.
 import type { App } from "../app.ts";
 import type { Goal } from "../goals/store.ts";
+import { missionState, STATE_WORDS, type MissionState } from "../missions/state.ts";
 import type { Job } from "../scheduler/store.ts";
 import type { HaltState } from "../shared/halt.ts";
 import { redactValue } from "../shared/logger.ts";
@@ -20,6 +21,11 @@ export interface MissionRow {
   costUsd: number;
   /** A session is running now, or the last one was cut off (and why), or faults are being waited out. */
   state: string;
+  /** ADR-0241: one of the twelve states, read from what is really happening, and why when it is held back. */
+  stage: MissionState;
+  stageWhy?: string;
+  /** Hours until it is due, when he gave a date. */
+  dueInHours?: number;
   needs?: string;
   nextRunAt: string;
 }
@@ -52,7 +58,8 @@ const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…`
 /** A scheduled job this late (after its own time, with the runner looking every few seconds) is stuck, not waiting. */
 const OVERDUE_MS = 10 * 60_000;
 
-export function missionRow(g: Goal, nowMs: number, defaultHours: number): MissionRow {
+export function missionRow(g: Goal, nowMs: number, defaultHours: number, halted = false): MissionRow {
+  const stage = missionState(g, { now: nowMs, halted });
   const hours = g.maxHours ?? defaultHours;
   const state = g.running ? `running session ${g.running.round}`
     : g.cutOff && g.status === "active" ? `carrying on a session cut off (${g.cutOff.reason})`
@@ -61,7 +68,9 @@ export function missionRow(g: Goal, nowMs: number, defaultHours: number): Missio
   return {
     id: g.id, title: clip(g.title, 80), status: g.status, rounds: g.rounds, maxRounds: g.maxRounds,
     hoursUsed: Math.round(((nowMs - Date.parse(g.startedAt ?? g.createdAt)) / 3_600_000) * 10) / 10, maxHours: hours,
-    costUsd: Math.round(g.costUsd * 10000) / 10000, state, ...(g.needs ? { needs: clip(g.needs, 200) } : {}), nextRunAt: g.nextRunAt,
+    costUsd: Math.round(g.costUsd * 10000) / 10000, state, stage: stage.state, ...(stage.why ? { stageWhy: clip(stage.why, 200) } : {}),
+    ...(g.dueAt ? { dueInHours: Math.round(((Date.parse(g.dueAt) - nowMs) / 3_600_000) * 10) / 10 } : {}),
+    ...(g.needs ? { needs: clip(g.needs, 200) } : {}), nextRunAt: g.nextRunAt,
   };
 }
 
@@ -91,7 +100,7 @@ export function buildSnapshot(i: {
     process: { uptimeS: Math.round(i.uptimeS), rssMb: Math.round(i.rssBytes / 1048576), pid: i.pid },
     missions: {
       active: count("active"), blocked: count("blocked"), failed: count("failed"), done: count("done"), cancelled: count("cancelled"),
-      rows: open.map((g) => missionRow(g, i.now, i.defaultHours)),
+      rows: open.map((g) => missionRow(g, i.now, i.defaultHours, i.halt.halted)),
     },
     queue: {
       total: i.jobs.length, due: due.length, overdue: late.length,
@@ -122,7 +131,7 @@ export function describeOps(o: OpsSnapshot): string {
   const lines = [
     o.halt.halted ? `EMERGENCY STOP IS ON since ${o.halt.at ?? "?"}${o.halt.reason ? ` (${o.halt.reason})` : ""}: nothing that changes anything runs.` : "Running normally (no emergency stop).",
     `Missions: ${o.missions.active} active, ${o.missions.blocked} blocked, ${o.missions.failed} failed, ${o.missions.done} done.`,
-    ...o.missions.rows.map((m) => `  [${m.id}] ${m.title}: ${m.state}, session ${m.rounds}/${m.maxRounds}, ${m.hoursUsed}/${m.maxHours} h, $${m.costUsd.toFixed(4)}${m.needs ? `, needs: ${m.needs}` : ""}`),
+    ...o.missions.rows.map((m) => `  [${m.id}] ${m.title}: ${STATE_WORDS[m.stage]}${m.stageWhy ? ` (${m.stageWhy})` : ""}${m.state !== m.stage && m.state !== STATE_WORDS[m.stage] ? ` [${m.state}]` : ""}, session ${m.rounds}/${m.maxRounds}, ${m.hoursUsed}/${m.maxHours} h, $${m.costUsd.toFixed(4)}${m.needs ? `, needs: ${m.needs}` : ""}`),
     `Queue: ${o.queue.total} scheduled, ${o.queue.due} due now, ${o.queue.overdue} overdue${o.queue.overdue ? ` (oldest ${o.queue.oldestOverdueMin} min)` : ""}.`,
     `Waiting for you (dead letters): ${o.deadLetters.length}.`,
     ...o.deadLetters.slice(0, 8).map((d) => `  ${d.kind} ${d.id}: ${d.title} - ${d.why}`),

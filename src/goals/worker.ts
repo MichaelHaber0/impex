@@ -16,9 +16,11 @@ import { formatError } from "../cli/commands.ts";
 import type { ErrorKind } from "../models/errors.ts";
 import type { ChatMessage } from "../models/types.ts";
 import { ModelError, type ApprovalRequest, type Reply } from "../orchestrator.ts";
+import type { Category, Priority } from "../notify/courier.ts";
 import { withLogContext } from "../shared/logger.ts";
 import { filesIn } from "../shared/reply-files.ts";
 import { pause } from "../shared/sleep.ts";
+import { nextPhase, type Phase } from "../missions/state.ts";
 import { GOAL_RUN, MAX_INTERRUPTED, type CutReason, type Goal } from "./store.ts";
 
 export { GOAL_RUN };
@@ -164,8 +166,9 @@ const clipEnd = (s: string, n: number) => (s.length > n ? `...${s.slice(-n)}` : 
 export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): Promise<void> {
   const now = opts.now ?? Date.now;
   const at = (ms: number) => new Date(now() + ms).toISOString();
-  const tell = (title: string, text: string, session?: string, files: string[] = []) =>
-    app.notifier.notify(text, { title, kind: "result", deferrable: true, ...(session ? { session } : {}), ...(files.length ? { files } : {}) }).then(() => {}, () => {});
+  // Every text about a goal carries the goal's id: a short reply ("continue") is then tied to this goal, not guessed (ADR-0240).
+  const tell = (title: string, text: string, session?: string, files: string[] = [], how: { category: Category; priority: Priority; key?: string } = { category: "mission", priority: "normal" }) =>
+    app.notifier.notify(text, { title, kind: "result", deferrable: true, missionId: goal.id, ...how, ...(session ? { session } : {}), ...(files.length ? { files } : {}) }).then(() => {}, () => {});
   const session = (goal.sessionId && app.sessions.load(goal.sessionId)) || app.orchestrator.createSession();
   const fresh = session.id !== goal.sessionId;
   if (fresh) app.goals.update(goal.id, { sessionId: session.id });
@@ -176,17 +179,22 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
   const hours = goal.maxHours ?? app.config.goals.maxHours;
   if (now() - Date.parse(goal.startedAt ?? goal.createdAt) >= hours * 3_600_000) {
     const needs = `It worked for its ${hours}-hour allowance without finishing.`;
+    // Queued on disk before the goal changes state: a crash between the two must not lose the message (ADR-0240).
+    const told = tell(`Goal paused: ${goal.title}`, `${needs} Say "resume goal ${goal.id}" to give it more time.\n\n${goal.notes}`.trim(), goal.sessionId, [], { category: "problem", priority: "high" });
     app.goals.update(goal.id, { running: undefined, status: "blocked", needs });
-    await tell(`Goal paused: ${goal.title}`, `${needs} Say "resume goal ${goal.id}" to give it more time.\n\n${goal.notes}`.trim(), goal.sessionId);
+    await told;
     return;
   }
   const round = goal.rounds + 1;
+  const faultedSince = goal.faultSince;
   // The last session was cut off and the conversation still ends in it: carry that task on, so what it did (or may
   // have done) is seen by the replay guard. If it died before anything was saved, there is nothing to carry on.
   const cut = goal.cutOff && !fresh && endsInRound(session.messages, goal, goal.cutOff.round) ? goal.cutOff : undefined;
   app.logger.info("goal_round", { goal: goal.id, round, ...(cut ? { carriedOn: cut.reason } : {}) });
   // Marked before it starts: if IMPEX dies now, the next start knows this session was cut off (recoverRunning).
-  app.goals.update(goal.id, { running: { round, startedAt: at(0), pid: process.pid } });
+  const startPhase: Phase = round === 1 && !goal.cutOff ? "planning" : goal.phase ?? "executing";
+  app.goals.update(goal.id, { running: { round, startedAt: at(0), pid: process.pid }, phase: startPhase });
+  app.goals.note(goal.id, cut ? `session ${round} carried on after a cut (${cut.reason})` : `session ${round} started`);
   // The watchdog: a session that hangs (a tool or a wait that never returns) is stopped, so the goals after it run.
   const limit = new AbortController();
   const roundLimitMs = opts.roundLimitMs ?? app.config.goals.sessionMs;
@@ -197,6 +205,11 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
   const stopper = new AbortController();
   const haltPoll = setInterval(() => { if (app.halt?.refusal("background")) stopper.abort(); }, opts.haltPollMs ?? 2_000);
   haltPoll.unref?.();
+  // Cancelled or paused by Michael while it works: the session stops at once (no polling: the store tells us), and what already
+  // ran stays in the conversation so a resume carries it on without repeating it (ADR-0241).
+  let phase: Phase = startPhase;
+  let failedCheck = false;
+  const unwatch = app.goals.watch(goal.id, (g) => { if (g.status !== "active" || g.paused) stopper.abort(); });
   const signal = AbortSignal.any([opts.signal, limit.signal, stopper.signal]);
   let reply: Reply;
   try {
@@ -204,6 +217,11 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
       signal,
       unattended: GOAL_RUN,
       request: goal.objective,
+      onStep: (step) => {
+        const next = nextPhase(phase, step, failedCheck);
+        failedCheck = next.failedCheck;
+        if (next.phase !== phase) { phase = next.phase; app.goals.update(goal.id, { phase }); app.goals.note(goal.id, `now ${phase}`); }
+      },
       ...(cut ? { resume: true } : {}),
       ...(opts.approve ? { approve: (req: ApprovalRequest) => opts.approve!(goal, req, session.id) } : {}),
     }));
@@ -233,8 +251,10 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
       if (!stillActive) return void app.goals.update(goal.id, { running: undefined });
       if (errors >= MAX_ERRORS) {
         const needs = `Its work sessions ran past the ${Math.round(roundLimitMs / 60_000)}-minute limit ${errors} times in a row.`;
+        // Queued on disk before the goal changes state: a crash between the two must not lose the message (ADR-0240).
+        const told = tell(`Goal stopped: ${goal.title}`, stoppedText(goal, needs), session.id, [], { category: "problem", priority: "high" });
         app.goals.update(goal.id, { running: undefined, status: "failed", errors, needs, cutOff: { round, at: at(0), reason: "timeout" } });
-        await tell(`Goal stopped: ${goal.title}`, `I stopped working on "${goal.title}": ${needs}\nSay "resume goal ${goal.id}" to try again.`, session.id);
+        await told;
       } else {
         app.goals.update(goal.id, { running: undefined, errors, interrupted: 0, cutOff: { round, at: at(0), reason: "timeout" }, nextRunAt: at(errorWaitMs(errors)) });
       }
@@ -259,8 +279,10 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
     const detail = app.logger.redact(formatError(e)).split("\n")[0]!.slice(0, 300);
     app.logger.warn("goal_round_failed", { goal: goal.id, errors, detail });
     if (isPassing ? now() - Date.parse(faultSince!) >= PASSING_OUTAGE_MS : errors >= MAX_ERRORS) {
+      // Queued on disk before the goal changes state: a crash between the two must not lose the message (ADR-0240).
+      const told = tell(`Goal stopped: ${goal.title}`, stoppedText(goal, detail), session.id, [], { category: "problem", priority: "high" });
       app.goals.update(goal.id, { running: undefined, status: "failed", errors, needs: detail });
-      await tell(`Goal stopped: ${goal.title}`, `I could not keep working on "${goal.title}": ${detail}\nSay "resume goal ${goal.id}" to try again.`, session.id);
+      await told;
     } else {
       // Waits out a rate limit or an outage, longer each time.
       app.goals.update(goal.id, { running: undefined, errors, interrupted: 0, faultSince, ...(ranSome || cut ? { cutOff: carry } : {}), nextRunAt: at(errorWaitMs(errors)) });
@@ -269,9 +291,15 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
   } finally {
     clearTimeout(timer);
     clearInterval(haltPoll);
+    unwatch();
   }
   // The session finished: whatever was cut off before is settled.
   const settled = { running: undefined, cutOff: undefined, interrupted: 0, faultSince: undefined };
+  // A problem that held the goal up for an hour or more is over: say so once (ADR-0240 "a problem has been resolved").
+  if (faultedSince && now() - Date.parse(faultedSince) >= 3_600_000 && app.goals.get(goal.id)?.status === "active") {
+    const hours = Math.max(1, Math.round((now() - Date.parse(faultedSince)) / 3_600_000));
+    void tell(`Back at work: ${goal.title}`, `"${goal.title}" was held up for about ${hours} hour${hours === 1 ? "" : "s"} (no model or service was available). It is working again from where it stopped.`, session.id, [], { category: "resolved", priority: "normal" });
+  }
   if (app.goals.get(goal.id)?.status !== "active") return void app.goals.update(goal.id, settled); // cancelled while it worked
   let out = parseOutcome(reply);
   const rounds = round;
@@ -319,15 +347,23 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
   }
   const base = { ...settled, rounds, costUsd, errors: 0, docs, audits, unproven, notes: clipEnd(clipEnd(out.report, MAX_NOTES - 700) + refusal, MAX_NOTES) };
   if (out.state === "done") {
+    // Queued on disk before the goal changes state: a crash between the two must not lose the message (ADR-0240).
+    const told = tell(`Goal finished: ${goal.title}`, out.report || "Done.", session.id, filesIn(out.report ?? ""), { category: "mission", priority: "normal" });
     app.goals.update(goal.id, { ...base, status: "done" });
-    await tell(`Goal finished: ${goal.title}`, out.report || "Done.", session.id, filesIn(out.report ?? ""));
+    app.goals.note(goal.id, "completed");
+    await told;
   } else if (out.state === "blocked") {
+    // Queued on disk before the goal changes state: a crash between the two must not lose the message (ADR-0240).
+    const told = tell(`Goal needs you: ${goal.title}`, `${out.needs}\n\n${out.report}`.trim(), session.id, [], { category: "problem", priority: "high" });
     app.goals.update(goal.id, { ...base, status: "blocked", needs: out.needs ?? "" });
-    await tell(`Goal needs you: ${goal.title}`, `${out.needs}\n\n${out.report}`.trim(), session.id);
+    app.goals.note(goal.id, "waiting for you");
+    await told;
   } else if (rounds >= goal.maxRounds || costUsd >= app.config.goals.maxCostUsd) {
     const why = rounds >= goal.maxRounds ? `all ${goal.maxRounds} work sessions` : `its $${app.config.goals.maxCostUsd.toFixed(2)} allowance`;
+    // Queued on disk before the goal changes state: a crash between the two must not lose the message (ADR-0240).
+    const told = tell(`Goal paused: ${goal.title}`, `I used ${why} and it is not finished. Say "resume goal ${goal.id}" to give it more.\n\n${out.report}`.trim(), session.id, [], { category: "problem", priority: "normal" });
     app.goals.update(goal.id, { ...base, status: "blocked", needs: `It used ${why} without finishing.` });
-    await tell(`Goal paused: ${goal.title}`, `I used ${why} and it is not finished. Say "resume goal ${goal.id}" to give it more.\n\n${out.report}`.trim(), session.id);
+    await told;
   } else {
     // ADR-0222: a goal that works for hours or days says where it stands now and then (never more often than
     // IMPEX_GOAL_PING_HOURS), so the person is not left guessing; the first ping comes a full interval after the start.
@@ -335,8 +371,14 @@ export async function runGoalRound(app: App, goal: Goal, opts: GoalRunOptions): 
     const due = now() - Date.parse(last) >= app.config.goals.pingMs;
     const ping = due ? { pingedAt: new Date(now()).toISOString() } : {};
     app.goals.update(goal.id, { ...base, ...ping, nextRunAt: at(opts.restMs ?? 20_000) });
-    if (due) await tell(`Still on it: ${goal.title}`, goalPing(goal.title, rounds, goal.maxRounds, out.report), session.id);
+    if (due) await tell(`Still on it: ${goal.title}`, goalPing(goal.title, rounds, goal.maxRounds, out.report), session.id, [], { category: "progress", priority: "low" });
   }
+}
+
+/** What a stopped goal tells him: the exact blocker, and what is already done and kept (ADR-0243: finished work is delivered, not lost with the failure). */
+export function stoppedText(goal: Pick<Goal, "id" | "title" | "notes" | "rounds">, blocker: string): string {
+  const done = goal.notes.replace(/\s+/g, " ").trim();
+  return `I stopped working on "${goal.title}": ${blocker}${done ? `\nWhat is already done (kept): ${done.slice(0, 600)}` : ""}\nSay "resume goal ${goal.id}" to try again.`;
 }
 
 /** One short progress text for a long goal: the model's own latest report, cut to what fits a phone screen. */
@@ -359,27 +401,37 @@ export async function recoverGoals(app: App): Promise<void> {
   for (const g of changed) {
     app.logger.warn("goal_interrupted", { goal: g.id, status: g.status, interrupted: g.interrupted ?? 0 });
     if (g.status === "failed" && (g.interrupted ?? 0) >= MAX_INTERRUPTED) {
-      await app.notifier.notify(`I stopped working on "${g.title}": ${g.needs}\nSay "resume goal ${g.id}" to try again.`, { title: `Goal stopped: ${g.title}`, kind: "result", ...(g.sessionId ? { session: g.sessionId } : {}) }).catch(() => {});
+      await app.notifier.notify(`I stopped working on "${g.title}": ${g.needs}\nSay "resume goal ${g.id}" to try again.`, { title: `Goal stopped: ${g.title}`, kind: "result", category: "problem", priority: "high", missionId: g.id, ...(g.sessionId ? { session: g.sessionId } : {}) }).catch(() => {});
     }
   }
 }
 
-/** Work on due goals, one session at a time, until the signal aborts. */
+/**
+ * Work on due goals until the signal aborts: up to IMPEX_GOAL_CONCURRENCY at once (default 1), each in its own conversation
+ * so two missions never share context (ADR-0241). The loop wakes when a session ends or after `everyMs`, not on a fast tick.
+ */
 export async function runGoals(app: App, opts: GoalRunOptions & { everyMs?: number; sleep?: (ms: number) => Promise<void> }): Promise<void> {
   const sleep = opts.sleep ?? ((ms: number) => pause(ms, opts.signal));
   await recoverGoals(app);
+  const cap = Math.max(1, app.config.goals.concurrency ?? 1);
+  const inFlight = new Map<string, Promise<void>>();
   while (!opts.signal.aborted) {
     // Halted by Michael: nothing starts; due goals wait where they are and go on after the resume (ADR-0200).
-    const goal = app.halt?.refusal("background") ? undefined : app.goals.due()[0];
-    if (goal) {
-      try {
-        await runGoalRound(app, goal, opts);
-      } catch (e) {
-        app.logger.error("goal_worker_failed", { goal: goal.id, detail: e instanceof Error ? e.message : String(e) });
-        app.goals.update(goal.id, { running: undefined, nextRunAt: new Date((opts.now ?? Date.now)() + 5 * 60_000).toISOString() });
+    if (!app.halt?.refusal("background")) {
+      for (const goal of app.goals.due()) {
+        if (inFlight.size >= cap) break;
+        if (inFlight.has(goal.id)) continue;
+        const run = runGoalRound(app, goal, opts).catch((e) => {
+          app.logger.error("goal_worker_failed", { goal: goal.id, detail: e instanceof Error ? e.message : String(e) });
+          app.goals.update(goal.id, { running: undefined, nextRunAt: new Date((opts.now ?? Date.now)() + 5 * 60_000).toISOString() });
+        }).finally(() => { inFlight.delete(goal.id); });
+        inFlight.set(goal.id, run);
       }
     }
     if (opts.signal.aborted) break;
-    await sleep(opts.everyMs ?? 15_000);
+    // Serial (the default): the one session is awaited, then the pause, as before. Several: wake when any ends.
+    if (cap === 1 && inFlight.size) await Promise.allSettled([...inFlight.values()]);
+    await Promise.race([sleep(opts.everyMs ?? 15_000), ...(cap > 1 ? [...inFlight.values()] : [])]);
   }
+  await Promise.allSettled([...inFlight.values()]);
 }

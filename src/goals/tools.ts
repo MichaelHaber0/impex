@@ -2,22 +2,27 @@ import { z } from "zod";
 import type { Tool } from "../tools/registry.ts";
 import type { Goal, GoalStore } from "./store.ts";
 import { nearlySame } from "../brain/initiative.ts";
+import { missionState, STATE_WORDS } from "../missions/state.ts";
 
 export const GOALS_GROUP = "goals";
 export const GOALS_DESCRIPTION = "long work you keep doing in the background across sessions";
-export const GOALS_GRANTED = ["cancel_goal", "resume_goal"] as const; // safe without asking
+export const GOALS_GRANTED = ["cancel_goal", "resume_goal", "pause_goal"] as const; // safe without asking
 
-export function describeGoal(g: Goal): string {
+export function describeGoal(g: Goal, now: number = Date.now(), halted = false): string {
   const state = (g.status === "blocked" || g.status === "failed") && g.needs ? `${g.status}: ${g.needs}`
     : g.status === "active" && g.cutOff ? "active, carrying on a session that was cut off" : g.status;
-  return `[${g.id}] ${g.title} (${state}, session ${g.rounds}/${g.maxRounds}, $${g.costUsd.toFixed(2)})`;
+  // ADR-0241: the twelve-state reading, read from what is really happening, added after the plain status.
+  const m = missionState(g, { now, halted });
+  const stage = STATE_WORDS[m.state];
+  const extra = stage !== g.status && stage !== "completed" ? `, ${stage}${m.why && g.status === "active" ? ` (${m.why})` : ""}` : "";
+  return `[${g.id}] ${g.title} (${state}, session ${g.rounds}/${g.maxRounds}, $${g.costUsd.toFixed(2)}${extra}${g.dueAt ? `, due ${g.dueAt.slice(0, 10)}` : ""})`;
 }
 
 /**
  * Adds a goal unless the same one is already open; the one place both start_goal and the cloud server's owner API
  * (a goal handed over from the PC, ADR-0100) create goals, so both keep the same rules.
  */
-export function addGoal(store: GoalStore, g: { title: string; objective: string; maxRounds: number; maxHours?: number; parentSession?: string }): string {
+export function addGoal(store: GoalStore, g: { title: string; objective: string; maxRounds: number; maxHours?: number; parentSession?: string; dueAt?: string }): string {
   // The same goal again (ADR-0086): the one already running or waiting is enough.
   const twin = store.list().find((x) => (x.status === "active" || x.status === "blocked") && (nearlySame(x.title, g.title) || nearlySame(x.objective, g.objective)));
   if (twin) return `Already a goal: [${twin.id}] "${twin.title}" (${twin.status}). Nothing was added; use resume_goal or list_goals.`;
@@ -45,6 +50,7 @@ export function goalTools(store: GoalStore, limits: { maxRounds: number; maxHour
       objective: z.string().min(10).max(2000).describe("The whole goal as a complete brief: what to achieve, what 'done' looks like, any limits. It runs later without this conversation."),
       max_sessions: z.number().int().min(1).max(limits.maxRounds).optional().describe(`Work sessions allowed before you stop and report. Default ${limits.maxRounds}.`),
       max_hours: z.number().int().min(1).max(limits.maxHours ?? 720).optional().describe(`Wall-clock hours the goal may work in all (waiting for free models counts). Default ${limits.maxHours ?? 72}; a big build such as a game may need a day or more.`),
+      due: z.string().regex(/^\d{4}-\d{2}-\d{2}(?:T[\d:.+Z-]+)?$/).optional().describe("The date he needs it done by (YYYY-MM-DD), only when he named one: IMPEX looks ahead to it and tells him when time is short."),
     })
     .strict();
   const placedInput = baseInput.extend({
@@ -59,7 +65,7 @@ export function goalTools(store: GoalStore, limits: { maxRounds: number; maxHour
       "You then work on it by yourself in sessions, each under the normal limits and approval rules, and message Michael when it is done or you need him. Michael is asked to approve each new goal.",
     risk: "reversible", // not granted: like a schedule, it creates future autonomous work
     input: startInput,
-    async run({ title, objective, max_sessions, max_hours, where }, ctx) {
+    async run({ title, objective, max_sessions, max_hours, due, where }, ctx) {
       const maxRounds = max_sessions ?? limits.maxRounds;
       if (cloud) {
         const mode = cloud.mode();
@@ -73,7 +79,7 @@ export function goalTools(store: GoalStore, limits: { maxRounds: number; maxHour
           return `On the cloud server: ${out}`;
         }
       }
-      return addGoal(store, { title, objective, maxRounds, ...(max_hours ? { maxHours: max_hours } : {}), ...(ctx?.sessionId ? { parentSession: ctx.sessionId } : {}) });
+      return addGoal(store, { title, objective, maxRounds, ...(max_hours ? { maxHours: max_hours } : {}), ...(due ? { dueAt: new Date(due.length === 10 ? `${due}T23:59:00` : due).toISOString() } : {}), ...(ctx?.sessionId ? { parentSession: ctx.sessionId } : {}) });
     },
   };
 
@@ -107,6 +113,21 @@ export function goalTools(store: GoalStore, limits: { maxRounds: number; maxHour
     },
   };
 
+  const pause: Tool<z.infer<typeof byId>> = {
+    name: "pause_goal",
+    description: "Pause a background goal at Michael's word: a session that is running stops now, nothing starts until resume_goal. What it already did is kept and is not repeated.",
+    risk: "reversible",
+    input: byId,
+    async run({ id }) {
+      const g = store.get(id);
+      if (!g) throw new Error(`No goal with id ${id}.`);
+      if (g.status !== "active") return `Goal [${id}] is ${g.status}, not running: nothing to pause.`;
+      if (g.paused) return `Goal [${id}] is already paused.`;
+      store.pause(id);
+      return `Paused goal [${id}] "${g.title}". Say "resume goal ${id}" to carry on from where it stopped.`;
+    },
+  };
+
   const resumeInput = z
     .object({ id: byId.shape.id, answer: z.string().max(1000).optional().describe("What Michael said in reply to what the goal needed, in his words.") })
     .strict();
@@ -118,11 +139,12 @@ export function goalTools(store: GoalStore, limits: { maxRounds: number; maxHour
     async run({ id, answer }) {
       const g = store.get(id);
       if (!g) throw new Error(`No goal with id ${id}.`);
-      if (g.status === "active") return `Goal [${id}] is already running.`;
+      if (g.status === "active" && !g.paused) return `Goal [${id}] is already running.`;
+      if (g.status === "active" && g.paused) { store.resume(id, answer ? `${g.notes}\nMichael answered: ${answer}`.trim().slice(-1800) : undefined); return `Resumed goal [${id}] "${g.title}" from where it was paused.`; }
       store.resume(id, answer ? `${g.notes}\nMichael answered: ${answer}`.trim().slice(-1800) : undefined);
       return `Resumed goal [${id}] "${g.title}" with ${g.maxRounds} more sessions and a fresh time allowance.`;
     },
   };
 
-  return [start, list, cancel, resume].map((t) => ({ ...t, group: GOALS_GROUP }));
+  return [start, list, cancel, pause, resume].map((t) => ({ ...t, group: GOALS_GROUP }));
 }

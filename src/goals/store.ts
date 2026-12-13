@@ -33,6 +33,14 @@ export interface Goal {
   errors: number;
   /** ADR-0182: when the goal's wall-clock allowance began (creation, or the last resume), and the hours it may work (default IMPEX_GOAL_HOURS). */
   startedAt?: string;
+  /** ADR-0241: what the running session is doing (read from the tools it uses), kept after it so the state does not flicker between sessions. */
+  phase?: "researching" | "planning" | "executing" | "testing" | "improving";
+  /** ADR-0241: the person paused it: no session starts, one running is stopped, and "resume goal" clears it. */
+  paused?: { at: string };
+  /** ADR-0242: the date it is due by, when he gave one; the proactive engine looks ahead to it. */
+  dueAt?: string;
+  /** ADR-0241: the last things that happened to it, newest last (state words, never task text). */
+  history?: Array<{ at: string; event: string }>;
   /** ADR-0222: when the person was last sent a "still working" text for this goal. */
   pingedAt?: string;
   maxHours?: number;
@@ -68,7 +76,7 @@ export const MAX_INTERRUPTED = 3;
 export const interruptedWait = (n: number): number => (n <= 1 ? 0 : Math.min(60, 5 * 2 ** (n - 2)) * 60_000);
 
 export interface GoalStore {
-  add(g: { title: string; objective: string; maxRounds: number; maxHours?: number; parentSession?: string }): Goal;
+  add(g: { title: string; objective: string; maxRounds: number; maxHours?: number; parentSession?: string; dueAt?: string }): Goal;
   list(): Goal[];
   get(id: string): Goal | undefined;
   /** Active goals whose next session is due, oldest first. */
@@ -83,6 +91,12 @@ export interface GoalStore {
    * happening), or stopped after MAX_INTERRUPTED in a row. Returns the goals it changed.
    */
   recoverRunning(): Goal[];
+  /** Told when this goal is changed (event-driven: a running session stops at once when its goal is cancelled or paused). Returns the unsubscribe. */
+  watch(id: string, fn: (g: Goal) => void): () => void;
+  /** Add one line to the goal's history (clipped, newest last, 20 kept) without changing anything else. */
+  note(id: string, event: string): void;
+  /** The owner pauses a goal: no session starts, and "resume goal" clears it. */
+  pause(id: string): Goal | undefined;
 }
 
 const KEEP_FINISHED = 30;
@@ -109,6 +123,8 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
     }
   }
   const stamp = () => new Date(now()).toISOString();
+  const watchers = new Map<string, Set<(g: Goal) => void>>();
+  const tell = (g: Goal) => { for (const fn of [...(watchers.get(g.id) ?? [])]) { try { fn(g); } catch { /* a watcher never breaks a save */ } } };
   const persist = () => {
     // Finished goals are history: keep the newest few.
     const open = goals.filter((g) => g.status === "active" || g.status === "blocked");
@@ -128,11 +144,12 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
     renameRetry(tmp, file);
   };
   return {
-    add({ title, objective, maxRounds, maxHours, parentSession }) {
+    add({ title, objective, maxRounds, maxHours, parentSession, dueAt }) {
       const goal: Goal = {
         id: `g_${randomBytes(4).toString("hex")}`, title: title.trim(), objective: objective.trim(), status: "active",
         createdAt: stamp(), updatedAt: stamp(), rounds: 0, maxRounds, costUsd: 0, notes: "", nextRunAt: stamp(), errors: 0,
-        startedAt: stamp(), ...(maxHours ? { maxHours } : {}),
+        startedAt: stamp(), ...(maxHours ? { maxHours } : {}), ...(dueAt ? { dueAt } : {}),
+        history: [{ at: stamp(), event: "queued" }],
         ...(parentSession ? { parentSession } : {}),
       };
       goals.push(goal);
@@ -141,7 +158,7 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
     },
     list: () => [...goals].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
     get: (id) => goals.find((g) => g.id === id),
-    due: () => goals.filter((g) => g.status === "active" && Date.parse(g.nextRunAt) <= now()).sort((a, b) => a.nextRunAt.localeCompare(b.nextRunAt)),
+    due: () => goals.filter((g) => g.status === "active" && !g.paused && Date.parse(g.nextRunAt) <= now()).sort((a, b) => a.nextRunAt.localeCompare(b.nextRunAt)),
     update(id, patch) {
       const goal = goals.find((g) => g.id === id);
       if (!goal) return undefined;
@@ -149,6 +166,7 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
       // A field given as undefined is cleared (e.g. running when a session ends).
       for (const [k, v] of Object.entries(patch)) if (v === undefined) delete (goal as unknown as Record<string, unknown>)[k];
       persist();
+      tell(goal);
       return goal;
     },
     resume(id, notes) {
@@ -157,8 +175,35 @@ export function createGoalStore(file: string, now: () => number = Date.now, warn
       delete goal.needs;
       delete goal.running;
       delete goal.faultSince;
+      delete goal.paused;
       Object.assign(goal, { status: "active", rounds: 0, errors: 0, interrupted: 0, startedAt: stamp(), nextRunAt: stamp(), updatedAt: stamp(), ...(notes !== undefined ? { notes } : {}) });
+      goal.history = [...(goal.history ?? []), { at: stamp(), event: "resumed" }].slice(-20);
       persist();
+      tell(goal);
+      return goal;
+    },
+    watch(id, fn) {
+      const set = watchers.get(id) ?? new Set();
+      set.add(fn);
+      watchers.set(id, set);
+      return () => { set.delete(fn); };
+    },
+    note(id, event) {
+      const goal = goals.find((g) => g.id === id);
+      if (!goal) return;
+      const last = goal.history?.at(-1);
+      if (last?.event === event) return;
+      goal.history = [...(goal.history ?? []), { at: stamp(), event: event.slice(0, 120) }].slice(-20);
+      persist();
+    },
+    pause(id) {
+      const goal = goals.find((g) => g.id === id);
+      if (!goal || goal.status !== "active") return undefined;
+      goal.paused = { at: stamp() };
+      goal.updatedAt = stamp();
+      goal.history = [...(goal.history ?? []), { at: stamp(), event: "paused by you" }].slice(-20);
+      persist();
+      tell(goal);
       return goal;
     },
     remove(id) {

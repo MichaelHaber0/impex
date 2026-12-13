@@ -436,7 +436,10 @@ export function createChatHub<K extends string | number>(app: App, opts: ChatHub
     taskSignal.addEventListener("abort", onAbort, { once: true });
     if (taskSignal.aborted) onAbort();
     const files = attachments?.files?.length ? `\n\n(Michael sent ${attachments.files.length === 1 ? "a file" : "files"}, saved at: ${attachments.files.join(", ")})` : "";
-    const reacted = item.side ? "" : state.reactions.splice(0).join("\n");
+    // A short reply ("continue", "fix it", "show me") is tied to the mission of the IMPEX notification it most likely answers,
+    // from the history every channel shares, so it works whichever channel the notification came on (ADR-0240).
+    const followNote = item.side ? undefined : app.notifier.followUp(text);
+    const reacted = [item.side ? "" : state.reactions.splice(0).join("\n"), followNote ?? ""].filter(Boolean).join("\n");
     try {
       const run = () => app.orchestrator.handle(session, (reacted ? `${reacted}\n\n` : "") + (text || (attachments?.images?.length ? "(a picture)" : "(a file)")) + files, {
         signal: taskSignal,
