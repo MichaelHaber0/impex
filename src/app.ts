@@ -26,6 +26,7 @@ import { createMemoryStore, type MemoryStore } from "./memory/store.ts";
 import { createPreferenceLearner } from "./memory/learn.ts";
 import { CONTACTS_DESCRIPTION, CONTACTS_GROUP, contactTools, createContactStore, recordEmail } from "./memory/contacts.ts";
 import { createSessionStore, type SessionStore } from "./memory/sessions.ts";
+import { deriveRecoveries } from "./memory/corrections.ts";
 import { createExperience, type Experience } from "./memory/experience.ts";
 import { createInsightStore, insightTools, keywords, LEARNING_DESCRIPTION, LEARNING_GROUP, type InsightStore } from "./memory/insights.ts";
 import { recentTasks } from "./memory/tasks.ts";
@@ -114,15 +115,24 @@ import { createDirectiveStore, type DirectiveStore } from "./directives/store.ts
 import { applyOwnerMessage, changeNote } from "./directives/owner.ts";
 import { applyMuteMessage, createMuteStore, muteNote, muteTools, termMatches, type MuteStore } from "./notify/mutes.ts";
 import { ruleTools, RULES_DESCRIPTION, RULES_GROUP } from "./directives/tools.ts";
+import { createEngine, type Engine, type Signal } from "./proactive/engine.ts";
+import { proactiveTools } from "./proactive/tools.ts";
+import { createRecovery, type Recovery } from "./recovery/store.ts";
+import { createStandingStore, type StandingStore } from "./authz/store.ts";
+import { standingGate } from "./authz/gate.ts";
+import { authzTools, applyAuthMessage, revokedNote } from "./authz/tools.ts";
 import { unreadClauses } from "./business-os/constitution.ts";
 import { createBusinessOs, unsafeReason, type BusinessContext, type BusinessOs } from "./business-os/index.ts";
 import { BUSINESS_GROUP, businessTools } from "./business-os/tools.ts";
+import { RESEARCH_GROUP, researchTools } from "./research/tools.ts";
+import { createResearchCache } from "./research/cache.ts";
 import { connectProviders } from "./business-os/connect.ts";
 import type { Providers as BusinessProviders } from "./business-os/runtime.ts";
 import { currentTaskOrigin } from "./brain/initiative.ts";
 import type { DirectiveGate } from "./directives/store.ts";
 import { emailAccountTools } from "./email/account-tools.ts";
 import { createInbox, type Inbox } from "./notify/inbox.ts";
+import { createCourier, hhmmCron, weeklyCron } from "./notify/courier.ts";
 import { createNotifier, type Notifier } from "./notify/notifier.ts";
 import { createQuiet, type Quiet } from "./notify/quiet.ts";
 import { localZone } from "./scheduler/time.ts";
@@ -236,6 +246,12 @@ export interface App {
   pcScopes: { set(sessionId: string, scopes: readonly Scope[] | undefined): void };
   /** Michael's standing rules (ADR-0090). */
   directives: DirectiveStore;
+  /** What Michael allowed in advance, per mission (ADR-0244). */
+  standing: StandingStore;
+  /** Failure streaks, bounded retries and what each failure taught (ADR-0243). */
+  recovery: Recovery;
+  /** Scores what IMPEX notices against what Michael already has, and tells him only the worthwhile ones (ADR-0242). */
+  proactive: Engine;
   /** Subjects Michael does not want to be told about (ADR-0107, data/alert-mutes.json). */
   mutes: MuteStore;
   /** The businesses IMPEX operates: registry, constitution, emergency stop, policy engine (ADR-0091). */
@@ -722,7 +738,17 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const autonomy = (): Autonomy => settings.get().autonomy ?? config.autonomy;
   const inbox = createInbox(path.join(config.dataDir, "inbox.json"), now);
   const quiet = createQuiet({ file: path.join(config.dataDir, "quiet-hours.json"), zone: localZone(), ...(config.quietHours ? { initial: config.quietHours } : {}), now });
-  const notifier = createNotifier({ inbox, logger, quiet, heldFile: path.join(config.dataDir, "quiet-held.json"), now });
+  // The courier (ADR-0240) decides whether, when and how often a message goes out, and keeps the history; goals exist a little later.
+  let goalsRef: GoalStore | undefined;
+  const courier = createCourier({
+    file: path.join(config.dataDir, "notify-history.json"), prefsFile: path.join(config.dataDir, "notify-prefs.json"), now,
+    redact: (t) => logger.redact(t), ratePerHour: config.notify.ratePerHour,
+    ...(config.notify.daily ? { daily: hhmmCron(config.notify.daily) } : {}), ...(config.notify.weekly ? { weekly: weeklyCron(config.notify.weekly) } : {}),
+    warn: (detail) => logger.warn("notify_history_problem", { detail }),
+    describeMission: (id) => goalsRef?.get(id)?.title,
+    missionLines: () => (goalsRef?.list() ?? []).filter((g) => g.status === "active" || g.status === "blocked").map((g) => `${g.title}: ${g.status === "blocked" ? `waiting for you (${(g.needs ?? "").slice(0, 80)})` : "working"}`),
+  });
+  const notifier = createNotifier({ inbox, logger, quiet, heldFile: path.join(config.dataDir, "quiet-held.json"), now, courier });
   // What quiet hours held back goes out as one summary once they end (ADR-0223); checked every minute.
   const quietTimer = setInterval(() => void notifier.flushHeld().catch(() => {}), 60_000);
   quietTimer.unref();
@@ -886,6 +912,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const reflecting = new Set<Promise<void>>();
   const schedule = createSchedule(path.join(config.dataDir, "schedule.json"), now, (detail) => logger.warn("schedule_file_problem", { detail }));
   const goals = createGoalStore(path.join(config.dataDir, "goals.json"), now, (detail) => logger.warn("goals_file_problem", { detail }));
+  goalsRef = goals;
   const workflows = new WorkflowStore(config.dataDir);
   workflows.ensureScheduled(schedule, now());
   // One schedule, on the always-on server (2026-11-26): the PC reaches it over the sync SSH link.
@@ -991,6 +1018,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   };
   // Michael's standing rules (ADR-0090): kept in data/, enforced in the agent loop and the Business OS.
   const directives = createDirectiveStore({ dataDir: config.dataDir, now });
+  const recovery = createRecovery({ dataDir: config.dataDir, now, redact: (t) => logger.redact(t), warn: (d) => logger.warn("recovery_file", { detail: d }) });
+  const standing = createStandingStore({ dataDir: config.dataDir, now, warn: (d) => logger.warn("authorizations_file", { detail: d }) });
   const mutes = createMuteStore({ dataDir: config.dataDir, now, env: process.env.IMPEX_ALERT_MUTE });
   // The Business OS (ADR-0091). Its policy engine is part of the check before every tool call; it does nothing by
   // itself until the owner registers and activates a business.
@@ -1050,12 +1079,16 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   // A background goal's shell command with no cwd may not write build files or git history into the engine's own checkout (E-373).
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const guardFolder = (t: Tool<any>): Tool<any> => guardEngineFolder(t, { selfRoot, unattended: () => currentTaskOrigin()?.unattended, goalRun: GOAL_RUN });
+  // Research ledger (ADR-0256): sources read, claims checked against their quotes, one ledger per conversation.
+  const research = researchTools({ cache: createResearchCache({ file: path.join(config.dataDir, "research-cache.json"), now, warn: (detail) => logger.warn("research_cache", { detail }) }), now });
   const tools = createToolRegistry([
     ...ruleTools(directives, { now }),
+    ...research.tools,
+    ...authzTools(standing, { now, knows: (kind, id) => (kind === "mission" ? goalsRef?.get(id)?.title : schedule.list().find((j) => j.id === id)?.objective) }),
     ...muteTools(mutes, RULES_GROUP),
     ...businessTools(businessOs, { origin: () => (currentTaskOrigin()?.unattended ? "agent" : "owner") }),
     getDatetime, dateMath, calculate, createArtifactTool(config.dataDir), getWeather, webSearch, fetchUrl,
-    ...memoryTools(memory), ...contactTools(contacts), ...skillTools(skills), ...notifyTools(notifier, quiet),
+    ...memoryTools(memory, undefined, { crossProject: () => config.crossProjectLinks }), ...contactTools(contacts), ...skillTools(skills), ...notifyTools(notifier, quiet),
     ...serviceScheduleTools(schedule, schedules).map(restrain), ...goalTools(goals, { maxRounds: config.goals.maxRounds, maxHours: config.goals.maxHours }, herePlace === "computer" && cloudRunner ? cloudGoals(cloudRunner, executionMode) : undefined).map(restrain), ...worldTools(), ...lookupTools(path.resolve("workspace")),
     ...imageTools(path.resolve("workspace"), {
       getApiKey: () => process.env.POLLINATIONS_API_KEY?.trim() || (vault.state() === "unlocked" ? vault.get("pollinations-api-key") : undefined),
@@ -1109,7 +1142,8 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   tools.describeGroup(OBSERVE_GROUP, OBSERVE_DESCRIPTION);
   tools.describeGroup(MODELS_GROUP, MODELS_DESCRIPTION);
   tools.describeGroup(DASHBOARD_GROUP, DASHBOARD_DESCRIPTION);
-  tools.describeGroup(BUSINESS_GROUP, "the businesses IMPEX runs for Michael: overview, customers, spending, reports, setup, and stopping a business");
+  tools.describeGroup(RESEARCH_GROUP, "research with checked sources");
+  tools.describeGroup(BUSINESS_GROUP, "the businesses IMPEX runs: reports, customers, spending, lead and campaign review, setup, stop");
   // The sub-agent borrows the registry's read-only tools at call time, so it is added after the registry exists.
   tools.add([healthTool({ config })]);
   // Publishing websites (ADR-0071): on the server they are served from data/sites; from the PC they are sent there.
@@ -1233,10 +1267,54 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   tools.add(connectionTools(connections, { fetch: overrides.fetch, setup: connectionSetup.request, canSetup: () => Boolean(localUrl) }));
   // Watch-only connections (ADR-0186). A phone can open the setup link only when IMPEX has an address it can reach.
   const observerBase = () => process.env.IMPEX_PUBLIC_URL?.trim() || localUrl;
+  // The proactive opportunity engine (ADR-0242): scores what IMPEX notices against a mission, task or source he already
+  // has, and tells him only what is worth it, through the courier (priority, quiet hours, duplicates, rate limit).
+  let observerRef: { list(): Array<{ id: string; title: string }> } | undefined;
+  const HOUR = 3_600_000;
+  const proactive: Engine = createEngine({
+    dataDir: config.dataDir, now, enabled: () => config.proactive, warn: (d) => logger.warn("proactive", { detail: d }),
+    resolve: (s) => {
+      if (s.kind === "mission") { const g = goals.get(s.id); return g ? { title: g.title, active: g.status === "active" || g.status === "blocked" } : undefined; }
+      if (s.kind === "job") { const j = schedule.list().find((x) => x.id === s.id); return j ? { title: j.objective.slice(0, 60), active: true } : undefined; }
+      const src = observerRef?.list().find((x) => x.id === s.id);
+      return src ? { title: src.title, active: true } : undefined;
+    },
+    muted: (category) => courier.prefs().categories[category] === "off",
+    tell: (text, o) => notifier.notify(text, { title: o.title, category: o.category, priority: o.priority, key: o.key, ...(o.missionId ? { missionId: o.missionId } : {}), ...(o.deferrable ? { deferrable: true } : {}) }),
+    deadlines: () => goals.list().filter((g) => g.dueAt && (g.status === "active" || g.status === "blocked") && !g.paused).map((g) => ({ id: g.id, title: g.title, dueAt: g.dueAt! })),
+    signals: () => {
+      const out: Signal[] = [];
+      const t = now();
+      for (const g of goals.list()) {
+        if (g.status !== "active" && g.status !== "blocked") continue;
+        const idleH = (t - Date.parse(g.updatedAt)) / HOUR;
+        const subject = { kind: "mission" as const, id: g.id };
+        if (g.dueAt && Date.parse(g.dueAt) < t) out.push({ kind: "deadline", subject, key: `overdue:${g.id}`, text: `"${g.title}" is past its due date and is not finished.`, urgency: 1, benefit: 0.8, confidence: 1, risk: 0, resources: 0 });
+        else if (g.status === "blocked" && idleH >= 24) out.push({ kind: "blocked", subject, key: `waiting:${g.id}`, text: `"${g.title}" has been waiting for you for ${Math.round(idleH / 24)} day(s).`, urgency: 0.6, benefit: 0.7, confidence: 0.9, risk: 0, resources: 0 });
+        else if (g.status === "active" && !g.paused && !g.running && idleH >= 48) out.push({ kind: "stalled", subject, key: `stalled:${g.id}`, text: `"${g.title}" has had no progress for ${Math.round(idleH / 24)} day(s).`, urgency: 0.5, benefit: 0.6, confidence: 0.8, risk: 0.1, resources: 0.2, action: "I can pick it back up." });
+      }
+      for (const s of recovery.streaks()) {
+        if (!s.reported || !s.subject.startsWith("job:")) continue;
+        out.push({ kind: "failing", subject: { kind: "job", id: s.subject.slice(4) }, key: `failing:${s.subject}`, text: `"${s.what}" keeps failing (${s.kind}).`, urgency: 0.5, benefit: 0.6, confidence: 0.9, risk: 0.1, resources: 0.1, action: "I can look into the cause." });
+      }
+      return out;
+    },
+  });
+  goals.watchAll(() => proactive.arm());
+  proactive.arm();
   const observer: Observer = createObserver({
     vault, file: path.join(config.dataDir, "observers.json"), hooksDir: path.join(config.dataDir, "observer-hooks"), baseUrl: observerBase, now,
     ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
+    onEvent: (id) => {
+      const s = observer.list().find((x) => x.id === id);
+      if (!s) return;
+      // Counted, never read: what a webhook posted is untrusted. It waits for the summary unless he muted this.
+      const hour = new Date(now()).toISOString().slice(0, 13);
+      void proactive.ingest({ kind: "change", subject: { kind: "source", id }, key: `event:${id}:${hour}`, text: `New events arrived on "${s.title}". Say "Show me." to see them.`, urgency: 0.1, benefit: 0.3, confidence: 0.8, risk: 0, resources: 0 }).catch(() => {});
+    },
   });
+  tools.add(proactiveTools(proactive, { enabled: () => config.proactive }));
+  observerRef = observer;
   tools.add(observerTools(observer, { canSetup: () => Boolean(observerBase()) }));
   workspaceCapabilities.addSource(() => observer.list().map((s) => ({
     id: `observer:${s.id}`, kind: "connector" as const, cost: "free" as const,
@@ -1294,12 +1372,14 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       const about = mute.kind === "set" ? schedule.list().filter((j) => termMatches(mute.mute.term, `${j.objective} ${j.message ?? ""} ${j.trigger?.kind === "email" ? j.trigger.query : ""}`)).slice(0, 5).map((j) => `[${j.id}] ${j.objective.slice(0, 80)}`) : [];
       return muteNote(mute, about);
     }
+    const revoked = applyAuthMessage(standing, text);
+    if (revoked) logger.info("authorization_revoked", { count: revoked.items.length });
     const change = applyOwnerMessage(directives, text, { businesses: businessIds(), now: now() });
     if (change) logger.info("directive_changed", { kind: change.kind, rules: change.kind === "set" ? [change.rule.n] : change.rules.map((d) => d.n) });
     // A message that set a rule is not also read as a go-ahead ("never send on your own" must not let anything go).
     const go = change?.kind === "set" ? undefined : applyGoAheadMessage(goAheads, text, { now: now() });
     if (go) logger.info("go_ahead_changed", { kind: go.kind, n: go.kind === "set" ? [go.goAhead.n] : go.goAheads.map((g) => g.n) });
-    const notes = [change ? changeNote(change) : "", go ? goAheadNote(go) : ""].filter(Boolean);
+    const notes = [change ? changeNote(change) : "", go ? goAheadNote(go) : "", revoked ? revokedNote(revoked) : ""].filter(Boolean);
     return notes.length ? notes.join("\n") : undefined;
   };
 
@@ -1307,6 +1387,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   const inner = createOrchestrator({
     router, tools, logger, maxTokens: config.maxTokens, limits: config.limits,
     tasksFile,
+    standing: standingGate(standing),
     directives: {
       gate,
       onOwnerMessage: (text, sessionId) => {
@@ -1353,6 +1434,10 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
         if (typeof name === "string") skills.outcome(name, r.status === "done");
       }
       if (!config.selfImprove || r.sessionId.startsWith("sub-")) return;
+      // A mistake fixed inside this very task is a lesson read straight from its steps (ADR-0258); no model is asked.
+      for (const l of deriveRecoveries(r, (name) => tools.get(name) !== undefined)) {
+        if (insights.add({ when: l.when, advice: l.advice, source: "self", learned: l.learned }).created) logger.info("lesson_learned", { from: "recovery" });
+      }
       // Reflection never delays or fails the reply: it runs afterwards and only ever adds a note or a proposal.
       if (correction) postmortem(correction.record, correction.text);
       else if (worthPostmortem(r)) postmortem(r);
@@ -1418,7 +1503,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     } } : {}),
     onReview: (r) => { if (r.findings.length) logger.info("session_reviewed", { channel: r.channel, findings: r.findings.length, worst: r.findings[0]!.severity }); },
   }) : undefined;
-  const closers: Array<() => void> = [() => clearInterval(quietTimer), () => sessionLog?.stop(), () => connections.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), ...siteClosers, () => processes.stopAll()];
+  const closers: Array<() => void> = [() => clearInterval(quietTimer), () => courier.stop(), () => proactive.stop(), () => sessionLog?.stop(), () => connections.close(), () => browser.close(), () => void workspaceBrowsers.closeAll(), ...siteClosers, () => processes.stopAll()];
   // Documents (ADR-0073): Word and web pages by code; PDFs printed by IMPEX's own Chrome.
   tools.add([transcribeTool({ workspace: path.resolve("workspace"), transcribe: (a, m, s) => voice.transcribe(a, m, s), can: () => voice.canTranscribe() })]);
   tools.add(documentTools({ workspace: path.resolve("workspace"), ...(ownBrowser.printPdf ? { printPdf: (html: string) => ownBrowser.printPdf!(html) } : {}) }));
@@ -1536,7 +1621,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
 
   const app: App = {
     config, machines, orchestrator, usage, router, logger, memory, skills, proposals, sessions, experience, insights, schedule, schedules, goals, halt, workflows, vault, tools, modelPlan, grants,
-    get providers() { return registry.ids(); }, inbox, notifier, quiet, directives, mutes, businessOs, businessProviders, gate, prompts, lists, webPush, approvals, askMichael, settings, autonomy, voice, browser, connections, connectionSetup, observer,
+    get providers() { return registry.ids(); }, inbox, notifier, quiet, directives, standing, recovery, proactive, mutes, businessOs, businessProviders, gate, prompts, lists, webPush, approvals, askMichael, settings, autonomy, voice, browser, connections, connectionSetup, observer,
     mailAccounts, processes,
     ...(pcControl ? { pcControl } : {}),
     pcScopes: { set: (sessionId, scopes) => void (scopes ? sessionScopes.set(sessionId, scopes) : sessionScopes.delete(sessionId)) },

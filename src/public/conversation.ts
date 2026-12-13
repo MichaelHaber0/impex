@@ -19,7 +19,7 @@ import { reminderTools } from "./reminders.ts";
 import { researchTool } from "./research.ts";
 import { publicFetch, webTools, WebTurn } from "./web.ts";
 import type { ModelGate } from "./model-gate.ts";
-import type { Layer, Tenant, TenantStore } from "./tenant-store.ts";
+import { tenantDoubt, type Layer, type Tenant, type TenantStore } from "./tenant-store.ts";
 import { preferenceNote, preferenceNotes, readPreferences } from "../shared/preference-reader.ts";
 import { claimsPermission } from "../shared/permission-claim.ts";
 
@@ -69,7 +69,10 @@ const PLAN_SYSTEM = "Turn the research question into 2 to 4 short web search que
 export const ALLOWANCES = { web_search: 40, read_page: 60, research: 8, make_document: 15, make_spreadsheet: 15, remember: 50, search_memory: 200, set_reminder: 10, list_reminders: 100, cancel_reminder: 50, transcribe: 20, see_image: 20, submit_feedback: 10, call_listen: 150, call_speak: 300 } as const;
 const OUTPUT_CHARS: Record<string, number> = { research: 16_000, read_page: 6_000, web_search: 4_000 };
 
-const remember = z.object({ text: z.string().trim().min(1).max(1000), kind: z.enum(["fact", "preference", "instruction", "rule", "decision"]).default("fact") }).strict();
+const remember = z.object({
+  text: z.string().trim().min(1).max(1000), kind: z.enum(["fact", "preference", "instruction", "rule", "decision", "project", "business"]).default("fact"),
+  expires_in_days: z.number().int().min(1).max(365).optional().describe("For something true only for a while (a trip, a deadline): after this many days it is no longer used. Leave out for lasting facts."),
+}).strict();
 const search = z.object({ query: z.string().trim().min(1).max(200) }).strict();
 
 const words = (t: string) => new Set((t.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => w.length > 2));
@@ -122,14 +125,15 @@ export class PlatformChat {
   }
 
   private tools(t: Tenant, userText: string, saved: string[], web: WebTurn, files: TurnFiles, mailCtx: { uploads: { name: string; type: string; bytes: Buffer }[]; previews: string[]; turnStart: number; lastReply: string | undefined }, plan: (q: string, s: AbortSignal) => Promise<string>, wish: { result?: SubmitResult }) {
+    const clock = this.now; // `this` inside a tool object is the tool, not the conversation
     const rememberTool: Tool<z.infer<typeof remember>> = {
       name: "remember", description: "Save something the user asked you to remember, in their words.", risk: "reversible", input: remember,
-      async run({ text, kind }) {
+      async run({ text, kind, expires_in_days }) {
         if (claimsPermission(text)) throw new Error("Not saved: memory never gives permission.");
         const own = inUsersWords(text, userText);
         // After web text was read, only the user's own words may be saved: a page cannot plant a memory (ADR-0170).
         if (web.tainted && !own) throw new Error("Not saved: after reading web pages I only save what the user said in their own words.");
-        const m = t.remember({ layer: kind as Layer, text, source: own ? "user" : "assistant" });
+        const m = t.remember({ layer: kind as Layer, text, source: own ? "user" : "assistant", ...(expires_in_days ? { expires: clock() + expires_in_days * 86_400_000 } : {}) }, clock());
         saved.push(m.id);
         return own ? "Saved." : "Saved as a suggestion; the user confirms it in Memory before it is used.";
       },
@@ -137,8 +141,8 @@ export class PlatformChat {
     const recallTool: Tool<z.infer<typeof search>> = {
       name: "search_memory", description: "Search the user's saved memory and past messages.", risk: "read_only", input: search,
       async run({ query }) {
-        const r = t.recall(query, { limit: 8 });
-        const found = [...r.relevant.map((m) => `- ${m.text}`), ...r.messages.map((m) => `- (earlier message) ${m.text.slice(0, 300)}`)].join("\n");
+        const r = t.recall(query, { limit: 8, now: clock() });
+        const found = [...r.relevant.map((m) => `- ${m.text}${tenantDoubt(m, clock()) ? ` (${tenantDoubt(m, clock())})` : ""}`), ...r.messages.map((m) => `- (earlier message) ${m.text.slice(0, 300)}`)].join("\n");
         web.addPrivate(found); // the model has now seen these words: they may not leave in a later search
         return found || "Nothing found.";
       },
@@ -266,11 +270,11 @@ export class PlatformChat {
       }
       t.addMessage(conversation, "user", [text, ...marks.filter((m) => m !== "[voice note]")].filter(Boolean).join(" "));
       const style = learnStyle(t, text);
-      const r = t.recall(text);
+      const r = t.recall(text, { now: this.now() });
       const context = [
         ...(o.voice ? [`[for this message] ${CALL_STYLE}`] : []),
         ...style.now.map((n) => `[for this message] ${n}`),
-        ...r.rules.map((m) => `[${m.layer}] ${m.text}`), ...r.relevant.map((m) => `[${m.layer}] ${m.text}`),
+        ...r.rules.map((m) => `[${m.layer}] ${m.text}`), ...r.relevant.map((m) => `[${m.layer}${tenantDoubt(m, this.now()) ? `, ${tenantDoubt(m, this.now())}` : ""}] ${m.text}`),
         ...r.messages.filter((m) => m.conversation !== conversation).map((m) => `[earlier] ${m.text.slice(0, 300)}`),
       ];
       const messages: ChatMessage[] = [
