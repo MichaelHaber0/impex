@@ -22,6 +22,7 @@ Service circuit breaker: `createBreaker` in `src/tools/outcome.ts`. Models rest 
 | Goal session killed right after its payment went out, new process on the same data folder | no defect: carried on, the payment is not made again, the goal asks Michael to check (E-467) | none (the old test hand-built the dead process's state; this one kills a real one) |
 | Many passes over one schedule at once | no defect: each reminder delivered once (E-463) | none |
 | Model that only answers with malformed tool calls | no defect: stopped by the progress guard after 32 calls, goal stays active (E-468) | none |
+| Independent review (fresh Opus reviewer) | found a P1 in this change: a damaged `halt.json` was restored from `.bak`, usually OFF, so other processes lifted the stop; fixed by rewriting the switch as ON when damage is found, with a test that keeps `.bak` | |
 | Sent-mail ledger found damaged | **defect (E-460)**: a cut-off or emptied `email-sent.json` read as "nothing was ever sent", so the next task, retry or restart sent the same email again, and the next save erased the history | the ledger now uses the shared JSON store (flushed, `.bak`, damaged file copied aside and restored, in-memory fallback), reports it as `sent_ledger_damaged` |
 | One-off plain reminder, process killed between taking it and delivering it | **defect (E-462)**: the reminder was removed first, so it was lost for good | a one-off plain reminder is moved two minutes on, and removed only after delivery: delivered at least once, dropped after 3 cut-off tries; repeating reminders are unchanged |
 
@@ -33,10 +34,10 @@ Service circuit breaker: `createBreaker` in `src/tools/outcome.ts`. Models rest 
    cut off within seconds and carried on after the resume (not counted as a failure); `POST /v1/halt {on, reason}` also aborts
    every running chat task and stops background processes. Reading and answering still work. A damaged switch file fails closed
    (halted until Michael resumes). Only Michael's routes change it (HTTP with his token, `/halt` and `/unhalt` in the CLI); no tool
-   reaches it, so no model can lift it. Not added: a spoken or iMessage "stop everything" command (the iMessage thread's surface).
+   reaches it, so no model can lift it. `/halt [why]`, `/unhalt` and `/ops` also work in Michael's own chats (the shared chat hub: iMessage, Telegram, WhatsApp; `src/photon/parity.ts`). The switch is per data folder: halting the server does not stop the PC's own goals. A file deleted while halted reads as off (nothing inside IMPEX can delete it).
 2. **Ops view** (E-465, `src/ops/snapshot.ts`, `GET /v1/ops`, `/ops`): missions with state, sessions, hours, cost; the scheduled queue
    with due and overdue counts; dead letters (failed or blocked goals, failed or interrupted tasks); cost today against the budget;
-   the stop; process uptime and memory. Built from state IMPEX already keeps; titles are clipped and redacted, no reply text.
+   the stop; process uptime and memory. Built from state IMPEX already keeps; titles, needs and the stop reason are clipped and put through the log redaction, no reply text.
 3. **Correlation** (E-466, `withLogContext` in `src/shared/logger.ts`): every log line written inside a goal session carries
    `goal` and `round`, inside a scheduled run `job`, so one grep of `data/log.jsonl` shows everything for it. `goal.sessionId`
    joins the goal to its task records in `tasks.jsonl`.

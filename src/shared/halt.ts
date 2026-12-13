@@ -27,8 +27,9 @@ const MAX_REASON = 200;
 
 export function createHalt(file: string, now: () => number = Date.now, warn?: (detail: string) => void): Halt {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  // A switch file that was found damaged with no good copy left is treated as ON until Michael resumes: a guard that
-  // fails open is no guard. (A missing file just means it was never used: off.)
+  // A switch file found damaged is treated as ON and rewritten as ON until Michael resumes: a guard that fails open is no
+  // guard. (A missing file just means it was never used: off. A file deleted while halted reads as off: nothing inside IMPEX
+  // can do that, only something outside it.)
   let damaged = false;
   const disk = jsonFile<HaltState>(file, {
     holds: "emergency-stop switch", indent: 2, mode: 0o600, now,
@@ -47,7 +48,6 @@ export function createHalt(file: string, now: () => number = Date.now, warn?: (d
     try { const st = fs.statSync(file); return `${st.mtimeMs}:${st.size}`; } catch { return ""; }
   };
   const get = (): HaltState => {
-    if (damaged) return { halted: true, reason: "its switch file was damaged; resume it to clear this", by: "system" };
     const s = stamp();
     if (s !== seen) {
       try {
@@ -56,11 +56,17 @@ export function createHalt(file: string, now: () => number = Date.now, warn?: (d
       } catch {
         // The file is there but cannot be read this moment: keep the last known state, and do not remember this stamp.
       }
+      if (damaged) {
+        // Found damaged: the switch is ON, and the file is written that way now. The store may have put its backup back, and
+        // the backup is usually the OFF state from before the last halt; other processes and the next start must not read that.
+        damaged = false;
+        cached = { halted: true, at: new Date(now()).toISOString(), reason: "its switch file was damaged; resume it to clear this", by: "system" };
+        try { disk.write(cached); seen = stamp(); } catch { seen = ""; }
+      }
     }
-    return damaged ? get() : cached;
+    return cached;
   };
   const write = (state: HaltState): HaltState => {
-    damaged = false;
     disk.write(state);
     cached = state;
     seen = stamp();

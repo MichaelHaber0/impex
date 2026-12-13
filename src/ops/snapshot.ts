@@ -6,6 +6,7 @@ import type { App } from "../app.ts";
 import type { Goal } from "../goals/store.ts";
 import type { Job } from "../scheduler/store.ts";
 import type { HaltState } from "../shared/halt.ts";
+import { redactValue } from "../shared/logger.ts";
 
 export interface MissionRow {
   id: string;
@@ -98,12 +99,13 @@ export function buildSnapshot(i: {
 }
 
 export function opsSnapshot(app: App, now: () => number = Date.now): OpsSnapshot {
-  return buildSnapshot({
+  // Goal titles, needs and the stop reason are model- or user-written text: everything goes through the log redaction.
+  return redactValue(buildSnapshot({
     now: now(), halt: app.halt.get(), goals: app.goals.list(), jobs: app.schedule.list(),
     tasks: app.recentTasks(50).map((t) => ({ id: t.id, objective: app.logger.redact(t.objective), status: t.status, startedAt: t.startedAt })),
     todayUsd: app.usage.todaySpentUsd(), dailyBudgetUsd: app.config.dailyBudgetUsd, defaultHours: app.config.goals.maxHours,
     uptimeS: process.uptime(), rssBytes: process.memoryUsage().rss, pid: process.pid,
-  });
+  }), app.logger.redact);
 }
 
 /** The same, as the plain lines the CLI and the chat show. */

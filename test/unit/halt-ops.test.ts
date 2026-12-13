@@ -191,3 +191,19 @@ test("E-464: /halt in Michael's chat ends the running task and switches the stop
   assert.equal(app.halt.get().halted, false);
   assert.match(sent.at(-1)!, /lifted/);
 });
+
+test("review P1: a damaged switch file is rewritten as ON, so a backup that says OFF cannot lift the stop for another process or a restart", () => {
+  const file = path.join(tmp(), "halt.json");
+  const a = createHalt(file);
+  a.halt("first", "cli");
+  a.resume("cli");
+  a.halt("second", "cli"); // .bak now holds the OFF state from before this halt
+  assert.equal(JSON.parse(fs.readFileSync(`${file}.bak`, "utf8")).halted, false);
+  fs.writeFileSync(file, "{ cut off");
+  const b = createHalt(file, Date.now, () => {});
+  assert.equal(b.get().halted, true);
+  assert.equal(createHalt(file, Date.now, () => {}).get().halted, true, "another process reads ON, not the OFF backup");
+  assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).halted, true);
+  b.resume("cli");
+  assert.equal(createHalt(file).get().halted, false);
+});
