@@ -76,7 +76,7 @@ test("tools: the agent can read, stop and set up safely; it cannot resume, grant
   addSignups(w, 2);
   const tools = businessTools(w.os, { origin: () => "owner" });
   const names = tools.map((t) => t.name);
-  assert.deepEqual(names, ["business_overview", "business_report", "business_customers", "business_setup", "business_stop", "business_spend"]);
+  assert.deepEqual(names, ["business_overview", "business_report", "business_customers", "business_setup", "business_configure", "business_review", "business_stop", "business_spend"]);
   assert.ok(tools.every((t) => t.group === "business"));
   const run = (name: string, input: Record<string, unknown>) => {
     const t = tools.find((x) => x.name === name)!;
