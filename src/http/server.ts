@@ -44,6 +44,7 @@ import { CHORE_IDS } from "../setup/chores.ts";
 import { GOOGLE_CALLBACK, GOOGLE_CONNECTOR, setupInput } from "../connections/setup.ts";
 import { isUnfinished } from "../memory/tasks.ts";
 import { exportMemory } from "../memory/export.ts";
+import { costReport, readUsage } from "../models/cost-report.ts";
 import { ModelError, PROVIDER_NAMES, STEER_PREFIX, type Reply } from "../orchestrator.ts";
 import { describeRepeat, REPEATS } from "../scheduler/store.ts";
 import { reminderText } from "../scheduler/runner.ts";
@@ -469,6 +470,12 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         return send(res, 200, { items: app.inbox.after(Number.isFinite(after) ? after : 0), latest: app.inbox.latestId() });
       }
       if (route === "/v1/overview" && get) return send(res, 200, await overview());
+      // What IMPEX spent, by day, model and session, and whether the $0 rule held (ADR-0214).
+      if (route === "/v1/costs" && get) {
+        const asked = Number(url.searchParams.get("days"));
+        const days = Number.isInteger(asked) && asked >= 1 && asked <= 90 ? asked : 7;
+        return send(res, 200, costReport(readUsage(path.join(app.config.dataDir, "usage.jsonl")), { now: Date.now(), days, dailyBudgetUsd: app.config.dailyBudgetUsd, taskBudgetUsd: app.config.limits.maxCostUsd, paidServices: app.config.paidServices }));
+      }
       // Everything the owner's memory holds, notes the model no longer sees included, as a file to keep (ADR-0212).
       if (route === "/v1/memory/export" && get) {
         const at = Date.now();
