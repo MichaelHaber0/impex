@@ -102,6 +102,31 @@ export function fenceArgv(argv: string[], cwd: string): string[] {
   catch (e) { return refuse(`the script "${name}" is not one node command (${(e as Error).message.slice(0, 80)}).`); }
 }
 
+/**
+ * Why a node check must not run in this folder, or undefined. The read fence names the folder and does not follow links: a link
+ * inside it that points out would read through, and a `*` in the folder's name widens the grant to its neighbours.
+ */
+export function fenceProblem(real: string): string | undefined {
+  if (/[*,]/.test(real)) return `Not run: the folder's real name holds * or , (${path.basename(real)}), which would widen the read limit. Rename the folder.`;
+  let seen = 0;
+  const walk = (dir: string): string | undefined => {
+    let names: fs.Dirent[];
+    try { names = fs.readdirSync(dir, { withFileTypes: true }); } catch { return undefined; }
+    for (const e of names) {
+      if (++seen > 20_000) return "Not run: the folder holds more than 20,000 entries, too many to check for links out of it.";
+      const full = path.join(dir, e.name);
+      if (e.isSymbolicLink()) {
+        let target: string;
+        try { target = fs.realpathSync(full); } catch { continue; } // a broken link reads nothing
+        const rel = path.relative(real, target);
+        if (rel.startsWith("..") || path.isAbsolute(rel)) return `Not run: ${path.relative(real, full)} is a link that points outside the product folder, and the read limit does not follow links. Remove the link.`;
+      } else if (e.isDirectory()) { const bad = walk(full); if (bad) return bad; }
+    }
+    return undefined;
+  };
+  return walk(real);
+}
+
 export const defaultRunner: Runner = (argv0, o) => new Promise((resolve) => {
   let argv: string[];
   try { argv = fenceArgv(argv0, o.cwd); } catch (e) { return resolve({ code: 126, output: (e as Error).message, timedOut: false }); }
@@ -110,6 +135,7 @@ export const defaultRunner: Runner = (argv0, o) => new Promise((resolve) => {
   // A node check runs read-only inside the product's folder: no other file is readable, nothing is writable, no child process
   // (E-889). `node --test` runs its files in this process for the same reason; npm scripts are mapped to node commands by fenceArgv (E-890).
   let real = o.cwd; try { real = realpathSync(o.cwd); } catch { /* the run will fail on its own */ }
+  if (bin === "node") { const bad = fenceProblem(real); if (bad) return resolve({ code: 126, output: bad, timedOut: false }); }
   const fence = bin === "node" ? ["--permission", `--allow-fs-read=${real}`, ...(args[0] === "--test" ? ["--test-isolation=none"] : [])] : [];
   execFile(file, [...fence, ...args], { cwd: o.cwd, timeout: o.timeoutMs, maxBuffer: 1024 * 1024, windowsHide: true, env: { PATH: process.env.PATH ?? "", NODE_ENV: "test" } }, (err, stdout, stderr) => {
     const e = err as (NodeJS.ErrnoException & { killed?: boolean; code?: number | string }) | null;

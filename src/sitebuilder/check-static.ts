@@ -289,9 +289,19 @@ export function checkStatic(site: SiteFiles, out: Findings, o: StaticOptions = {
   for (const { css } of sheets) { for (const m of css.matchAll(/(--[a-z0-9_-]+)\s*:/gi)) defined.add(m[1]!); for (const m of css.matchAll(/@property\s+(--[a-z0-9_-]+)/gi)) defined.add(m[1]!); } // custom property names are case-sensitive
   for (const { f, css } of sheets) {
     const bad = new Map<string, string>();
-    // Only colour properties: an undefined spacing or size token has a visible fallback and does not break dark mode.
-    for (const m of css.matchAll(/(?:^|[;{\s])((?:background(?:-color)?|color|border(?:-[a-z]+)*|outline(?:-color)?|fill|stroke|box-shadow|text-shadow|caret-color|accent-color))\s*:\s*([^;}]*)/gi)) {
-      for (const v of (m[2] ?? "").matchAll(/var\(\s*(--[a-z0-9_-]+)\s*(?:,\s*([^)]*))?\)/gi)) if (!defined.has(v[1]!) && !bad.has(v[1]!)) bad.set(v[1]!, (v[2] ?? "").trim());
+    // A colour that is not defined keeps its fixed fallback in dark mode. Found where the property is a colour one (colour, background,
+    // fill, stroke, shadow, a border or outline colour) or the fallback is itself a colour; a radius, size or font name is not.
+    const COLOUR_PROP = /(?:^|-)(?:color|background|fill|stroke|shadow|border|outline|caret|accent|stop|column-rule|text-decoration)(?:-|$)|^-webkit-text-fill-color$|^filter$|^--/i;
+    const NOT_COLOUR_PROP = /(?:radius|width|style|spacing|collapse|image-slice|image-width|image-outset|image-repeat|size|position|origin|clip|attachment|repeat|blend-mode|offset|thickness|skip|line)$/i;
+    const COLOUR_VALUE = /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|oklch|oklab|lab|lch|color)\(|\b(?:white|black|gray|grey|red|green|blue|yellow|orange|purple|pink|transparent|currentcolor)\b/i;
+    for (const d of css.matchAll(/([-\w]+)\s*:\s*([^;{}]*)/g)) {
+      const prop = d[1]!;
+      const propIsColour = COLOUR_PROP.test(prop) && !NOT_COLOUR_PROP.test(prop);
+      for (const v of d[2]!.matchAll(/var\(\s*(--[a-z0-9_-]+)\s*(?:,\s*((?:[^()]|\([^()]*\))*))?\)/gi)) {
+        const name = v[1]!, fb = (v[2] ?? "").trim();
+        if (defined.has(name) || bad.has(name)) continue;
+        if ((propIsColour && !/^--/.test(prop)) || COLOUR_VALUE.test(fb)) bad.set(name, fb);
+      }
     }
     if (bad.size) add({ id: "undefined-token", severity: "major", category: "visual", where: f, message: `${f} uses ${[...bad].slice(0, 4).map(([n, fb]) => `var(${n}${fb ? `, ${fb}` : ""})`).join(", ")}, but ${bad.size === 1 ? "that name is" : "those names are"} not defined anywhere, so ${bad.size === 1 ? "its" : "their"} fixed fallback colour is used in light AND dark mode (text can vanish in dark mode).`, fix: `Use the design system's own names: --bg, --surface, --surface-2, --text, --heading, --muted, --border, --brand, --on-brand, --accent, --on-accent, --card, --primary, --on-primary (they change with the colour scheme).` });
   }

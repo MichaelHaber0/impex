@@ -112,3 +112,57 @@ test("E-894: the business and maintenance groups load on their own words, not on
   assert.equal(has("reconcile the bank statement against the ledger", "bizops"), true);
   assert.equal(has("check my pricing and margins", "bizops"), true);
 });
+
+// ---- second review (e0976e8): a link out of the folder, wildcard folder names, hidden colour tokens, intent words, 99.995% margin
+test("E-890: a link inside the folder that points out of it stops a node check (the read fence does not follow links)", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mlnk-"));
+  const outside = path.join(dir, "outside"); fs.mkdirSync(outside); fs.writeFileSync(path.join(outside, "secret.txt"), "SECRET-OUTSIDE");
+  const folder = path.join(dir, "prod"); fs.mkdirSync(folder);
+  fs.symlinkSync(outside, path.join(folder, "lnk"));
+  fs.writeFileSync(path.join(folder, "ok.js"), `console.log("LEAK? "+require("fs").readFileSync("lnk/secret.txt","utf8"))`);
+  fs.writeFileSync(path.join(folder, "package.json"), JSON.stringify({ scripts: { test: "node ok.js" } }));
+  for (const argv of [["node", "ok.js"], ["npm", "test"]]) {
+    const r = await defaultRunner(argv, { cwd: folder, timeoutMs: 20_000 });
+    assert.equal(r.code, 126, argv.join(" ")); assert.doesNotMatch(r.output, /SECRET-OUTSIDE/); assert.match(r.output, /link/i);
+  }
+  // a link that stays inside the folder is fine
+  fs.rmSync(path.join(folder, "lnk")); fs.mkdirSync(path.join(folder, "real")); fs.symlinkSync(path.join(folder, "real"), path.join(folder, "alias"));
+  fs.writeFileSync(path.join(folder, "ok.js"), `console.log("fine")`);
+  assert.equal((await defaultRunner(["node", "ok.js"], { cwd: folder, timeoutMs: 20_000 })).code, 0);
+});
+
+test("E-890: a folder whose real name holds * or , is not run (the read grant would widen)", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mglob-"));
+  const folder = path.join(dir, "b*"); fs.mkdirSync(folder); fs.writeFileSync(path.join(folder, "ok.js"), "console.log('x')");
+  const r = await defaultRunner(["node", "ok.js"], { cwd: folder, timeoutMs: 20_000 });
+  assert.equal(r.code, 126); assert.match(r.output, /name/i);
+});
+
+import { checkStatic, scanSite } from "../../src/sitebuilder/check-static.ts";
+import { Findings } from "../../src/sitebuilder/findings.ts";
+test("E-894: an undefined colour token is found in gradients, *-color properties, shadows and custom-property aliases; a radius is not a colour", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mtok-"));
+  fs.writeFileSync(path.join(dir, "index.html"), `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Contact us today please</title><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="a.css"></head><body><main><h1>Hi</h1></main></body></html>`);
+  const run = (css: string) => { fs.writeFileSync(path.join(dir, "a.css"), css); const f = new Findings(); checkStatic(scanSite(dir), f); return f.list.filter((x) => x.id === "undefined-token").length; };
+  for (const css of [
+    ".a{background-image:linear-gradient(var(--x,#000),transparent)}", ":root{--tmp:var(--x,#111)} .a{color:var(--tmp)}", ".a{text-decoration-color:var(--x,#111)}",
+    ".a{-webkit-text-fill-color:var(--x,#111)}", ".a{scrollbar-color:var(--x,#111) #fff}", ".a{filter:drop-shadow(0 0 2px var(--x,#000))}", ".a{color:var(--x)}",
+  ]) assert.equal(run(css), 1, css);
+  for (const css of [".a{border-radius:var(--r,4px)}", ".a{padding:var(--p,2px)}", ".a{font-family:var(--f,serif)}", ":root{--x:#111} .a{color:var(--x)}"]) assert.equal(run(css), 0, css);
+});
+
+test("E-894: plain two-word requests load the groups; ordinary talk does not", () => {
+  const groups = ["bizops", "maintenance", "workspace"].map((name) => ({ name, description: "x", tools: [] })) as never;
+  const has = (text: string, g: string) => groupsFor(text, groups).includes(g);
+  for (const t of ["keep my shop website running", "monitor my shop website", "check uptime of my website", "maintenance of my website"]) assert.equal(has(t, "maintenance"), true, t);
+  for (const t of ["reconcile the invoices against the bank statement", "reconcile these two spreadsheets of payments"]) assert.equal(has(t, "bizops"), true, t);
+  for (const t of ["maintenance window for the road works", "reconcile my memory of the meeting", "the uptime of that fridge"]) { assert.equal(has(t, "maintenance"), false, t); assert.equal(has(t, "bizops"), false, t); }
+});
+
+import { analysePricing } from "../../src/bizops/pricing.ts";
+import { parseTable } from "../../src/bizops/table.ts";
+test("E-892: a 99.995% minimum margin gives a finite floor", () => {
+  const t = parseTable("p.csv", "sku,name,cost,price\nA,Widget,10.00,20.00\n", ["sku", "name", "cost", "price"], []);
+  const r = analysePricing(t, { minMarginPct: 99.995, maxChangePct: 10 });
+  assert.ok(Number.isFinite(r.items[0]!.floor), String(r.items[0]!.floor));
+});

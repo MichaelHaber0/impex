@@ -74,7 +74,7 @@ export function analysePricing(t: Table, o: PricingOptions = {}): PricingResult 
     };
     // The floor: the lowest whole-cent price whose margin is at least the minimum. Basis points keep it exact.
     if (minMargin !== undefined) {
-      const bp = Math.ceil(minMargin * 100 - 1e-9); // percent to basis points; rounded up, so the floor is never below the owner's minimum
+      const bp = Math.min(9999, Math.ceil(minMargin * 100 - 1e-9)); // percent to basis points; rounded up, so the floor is never below the owner's minimum
       item.floor = Math.max(c, ceilDiv(c * 10_000, 10_000 - bp));
       item.underMinimum = p < item.floor;
     }
