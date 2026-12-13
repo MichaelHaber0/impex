@@ -11,7 +11,7 @@ import type { Tool, ToolContext, ToolOutput } from "../registry.ts";
 
 export const LOOKUP_GROUP = "lookup";
 export const LOOKUP_DESCRIPTION =
-  "find a place, driving directions and distance, translate, define a word, public holidays, research papers, books, QR codes, domain owner info, stock and crypto prices (information only), npm/PyPI packages, old copies of a web page, air quality";
+  "places, directions, translate, define, holidays, papers, books, QR codes, domain owner, stock and crypto prices (information only), npm/PyPI, old web page copies, air quality";
 
 const UA = { "user-agent": "IMPEX/1.0 (personal assistant)" };
 const TIMEOUT_MS = 20_000;

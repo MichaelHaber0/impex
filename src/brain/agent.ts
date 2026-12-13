@@ -326,15 +326,25 @@ export function keepRecentResults(messages: ChatMessage[]): ChatMessage[] {
 
 /** How hard to think (ADR-0061): quick for chat and anything spoken, deep for plans, code, research and anything long. */
 export function effortFor(objective: string, o: { fast?: boolean; code?: boolean }): "low" | "medium" | "high" {
-  if (o.fast || SMALL_TALK.test(objective.trim())) return "low";
+  if (o.fast || isSmallTalk(objective)) return "low";
   // A business playbook (ADR-0101) is many tool steps with exact figures: seen live on free models (2026-12-03), a
   // 1.7B "lightning" model given it skipped steps and made up its own numbers, so it goes to the stronger models first.
   if (o.code || objective.length > 400 || PLAYBOOKS.some((p) => p.when.test(objective)) || /\b(plan|research|compare|analy[sz]e|figure out|strategy|debug|fix|build|write (a|an|the)|design|why|decide|best way|step by step)\b/i.test(objective)) return "high";
   return "medium";
 }
 
-// Greetings and thanks only: "ok", "cool" or "great" are usually a go-ahead to an offer, which needs tools.
-const SMALL_TALK = /^(hi|hey|hello|yo|hiya|thanks|thank you|thx|good (morning|afternoon|evening|night)|how are you)( impex| jarvis)?[!. ]*$/i;
+// Greetings and thanks only, alone or a few together ("Thanks a lot!", "hey there", "hi, how are you?"): "ok", "cool" or "great" are
+// usually a go-ahead to an offer, which needs tools. Any other word makes it a request (E-408: only the one-word forms were
+// recognised, and "Thanks a lot!" sent every tool spec, about 4,400 tokens, to a model for nothing).
+const SOCIAL = "(?:hi|hey|hello|yo|hiya|howdy|thanks|thank you|thx|ty|cheers|good (?:morning|afternoon|evening|night)|how are you(?: doing| today)?|how'?s it going|what'?s up|that'?s all|that is all|that'?s it)";
+const SOCIAL_FILL = "(?:a lot|a ton|so much|very much|again|there|everyone|you|impex|jarvis|too|man|mate|buddy)";
+const SMALL_TALK = new RegExp(`^${SOCIAL}(?: ${SOCIAL_FILL})*(?:[,!.?\\s]+${SOCIAL}(?: ${SOCIAL_FILL})*)*[!.?\\s]*$`, "i");
+
+/** A message that is only a greeting or thanks: one cheap call, no tool specs. */
+export function isSmallTalk(objective: string): boolean {
+  const t = objective.trim();
+  return t.length > 0 && t.length <= 60 && SMALL_TALK.test(t);
+}
 
 /** The last thing IMPEX said asked something or offered to act: a short reply to it is an answer, not small talk. */
 export function endsWithOffer(history: ChatMessage[]): boolean {
@@ -483,12 +493,27 @@ function safeBool(fn: () => boolean): boolean {
 
 export const LOAD_TOOLS = "load_tools";
 
+const GROUP_LINE_MAX = 160;
+
+/** What a group is for, in about a line: every call carries the whole listing (E-419), and an MCP connection brings its own long text.
+ *  The built-in groups are already short; this only cuts at a word, with the brackets closed, what exceeds the cap. */
+export function shortGroup(description: string): string {
+  const d = description.replace(/\s+/g, " ").trim();
+  if (d.length <= GROUP_LINE_MAX) return d;
+  let cut = d.slice(0, GROUP_LINE_MAX);
+  const space = cut.lastIndexOf(" ");
+  if (space > 40) cut = cut.slice(0, space);
+  cut = cut.replace(/[\s,;:]+$/, "");
+  const open = (cut.match(/\(/g) ?? []).length - (cut.match(/\)/g) ?? []).length;
+  return `${cut}${")".repeat(Math.max(0, open))}...`;
+}
+
 function loadToolsSpec(groups: ToolGroup[]): ToolSpec {
   return {
     name: LOAD_TOOLS,
     description:
       "Load a group of extra tools before you need them; they are not available until loaded. Groups: " +
-      groups.map((g) => `${g.name} (${g.description || g.tools.join(", ")})`).join("; "),
+      groups.map((g) => `${g.name} (${shortGroup(g.description || g.tools.join(", "))})`).join("; "),
     inputSchema: { type: "object", properties: { group: { type: "string", enum: groups.map((g) => g.name) } }, required: ["group"], additionalProperties: false },
   };
 }
@@ -933,7 +958,7 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
       specs = buildSpecs(); // a tool group can appear while the task runs (a service IMPEX just connected)
       // A greeting or a thanks needs no tools: answering it without the tool list costs a fraction (ADR-0036).
       // Not when IMPEX just asked or offered something: then the reply is an answer and may need a tool.
-      const chat = !steered && record.modelCalls === 0 && SMALL_TALK.test(objective.trim()) && !endsWithOffer(history);
+      const chat = !steered && record.modelCalls === 0 && isSmallTalk(objective) && !endsWithOffer(history);
       let r: ModelResponse;
       try {
         r = await ask(keepRecentResults([...history, ...newMessages]), !chat);

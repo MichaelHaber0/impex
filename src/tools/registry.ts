@@ -232,14 +232,50 @@ const pause = (ms: number, signal: AbortSignal) => new Promise<void>((resolve) =
   signal.addEventListener("abort", stop, { once: true });
 });
 
+/** The words of anything a tool threw, never throwing itself: an Error's message, a string, an object's `message`
+ *  (a service client's plain error object), else its JSON. `String(e)` read "[object Object]" for the plain objects and
+ *  threw for a null-prototype one, which failed the whole task (E-401). */
+export function describeThrown(e: unknown): string {
+  if (e instanceof Error) return e.message;
+  if (typeof e === "string") return e;
+  try {
+    if (e && typeof e === "object") {
+      const m = (e as { message?: unknown }).message;
+      if (typeof m === "string" && m.trim()) return m;
+      const json = JSON.stringify(e);
+      if (json && json !== "{}") return json;
+      return "the tool threw an object with no message";
+    }
+    if (e === undefined || e === null) return "the tool threw nothing (no error text)";
+    return String(e);
+  } catch {
+    return "the tool threw a value that cannot be printed";
+  }
+}
+
 function truncate(text: string): string {
   if (text.length <= MAX_OUTPUT_CHARS) return text;
   return `${text.slice(0, MAX_OUTPUT_CHARS)}\n[truncated: ${text.length - MAX_OUTPUT_CHARS} more characters]`;
 }
 
+/** A `pattern` longer than this is validation, not guidance: zod's date-time regex alone is about 290 characters in every model call. */
+const MAX_SPEC_PATTERN = 100;
+
 function jsonSchema(schema: z.ZodType): Record<string, unknown> {
   const { $schema: _ignored, ...rest } = z.toJSONSchema(schema) as Record<string, unknown>;
-  return rest;
+  return withoutLongPatterns(rest) as Record<string, unknown>;
+}
+
+/** The spec the model reads leaves out long regexes (the input is checked by zod when the call arrives, E-419); `format` stays. */
+function withoutLongPatterns(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(withoutLongPatterns);
+  if (!node || typeof node !== "object") return node;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(node)) {
+    if (k === "pattern" && typeof v === "string" && v.length > MAX_SPEC_PATTERN) continue;
+    out[k] = withoutLongPatterns(v);
+  }
+  return out;
 }
 
 export const isPlainObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -507,9 +543,12 @@ export function createToolRegistry(tools: Tool<any>[], o: { breaker?: Breaker; g
           breaker.succeeded(service);
           return { text: noted(truncate(out.text)), isError: out.failed === true, ...(out.urls ? { urls: out.urls } : {}), ...(out.source ? { source: out.source } : {}), ...(out.artifact ? { artifact: out.artifact } : {}), ...(out.images?.length ? { images: out.images as ImagePart[] } : {}) };
         } catch (e) {
-          const message = e instanceof Error ? e.message : String(e);
+          const full = describeThrown(e);
+          // The service's own words, cut at the same cap as an answer: an error page must not spend a free model's minute (E-402).
+          // Classified on the whole text (a marker late in a long page still counts), shown capped.
+          const message = full.length > MAX_OUTPUT_CHARS ? truncate(full) : full;
           // Garbage from an action that may have run is an unknown outcome; from a read it is only a failed read.
-          const errorClass = e instanceof ToolTimeout ? "ambiguous" : e instanceof NotAttempted ? "invalid" : e instanceof MalformedOutput ? (risk === "read_only" ? "permanent" : "ambiguous") : classifyError(message);
+          const errorClass = e instanceof ToolTimeout ? "ambiguous" : e instanceof NotAttempted ? "invalid" : e instanceof MalformedOutput ? (risk === "read_only" ? "permanent" : "ambiguous") : classifyError(full);
           if (ctx.signal.aborted) {
             breaker.abandoned(service);
             return { text: `Tool ${tool.name} failed: ${message}`, isError: true, errorClass, ...(risk !== "read_only" ? { unknown: true } : {}) };

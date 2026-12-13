@@ -113,6 +113,7 @@ Findings (E-nn) are rows of `docs/engineering/ISSUES.md`.
   (`project-instructions.ts`, never untainted from a downloaded repo).
 
 ## Tools
+- Tool failures and prompt size (ADR-0215, mocked): anything a tool throws becomes its own words (never `[object Object]`, never a crash) cut at the answer cap; the always-sent tool specs are 13.8K characters (lists load with `schedule`, `delegate`/`team` with `delegation`), held by `test/unit/prompt-size.test.ts`; the server's first-call size is unmeasured (E-419).
 - Tool contract (ADR-0210, mocked): a tool's output is checked (a malformed result is an unconfirmed outcome, never a success), `ToolRegistry.manifest()` lists every tool's permission, cost, timeout, retry and idempotency, and a service failure names registered alternative tools without running them. `auditManifest()` runs over the real app in `test/unit/tool-contract.test.ts`.
 - Built-in: datetime, calculate, get_weather, web_search, fetch_url, memory, scheduler, MCP; `screen_read`/`screen_act` and
   image input; the `world` tools; on-demand tool groups (`load_tools`).

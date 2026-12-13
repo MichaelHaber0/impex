@@ -46,7 +46,7 @@ import { createSkillStore, seedSkills, skillTools, type SkillStore } from "./mem
 import { createProposalStore, type ProposalStore } from "./memory/proposals.ts";
 import { proposeSkill, worthReflecting } from "./brain/reflect.ts";
 import { createCustomTools, TOOLMAKER_DESCRIPTION, TOOLMAKER_GROUP, type CustomTools, type ScriptRunner } from "./tools/custom.ts";
-import { delegateTool, teamTool } from "./brain/delegate.ts";
+import { DELEGATION_DESCRIPTION, DELEGATION_GROUP, delegateTool, teamTool } from "./brain/delegate.ts";
 import { ultracodeTool } from "./brain/ultracode.ts";
 import { healthTool } from "./automations/health.ts";
 import { cloudflarePagesTool, sitesTools } from "./http/sites.ts";
@@ -1018,7 +1018,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
     ...githubTools({ reposDir: path.resolve("workspace", "repos"), getToken: () => vault.state() === "unlocked" ? vault.get("github-token") : undefined }), // private reads use a read-only token held in the encrypted vault
     cloudflarePagesTool({ workspace: path.resolve("workspace") }),
     promptTool(prompts),
-    ...listTools(lists).map(restrain),
+    ...listTools(lists).map(restrain).map((t) => ({ ...t, group: SCHEDULE_GROUP })), // to-do and grocery lists load with the schedule group (E-419)
     // The server reaches Michael's PC through the bridge, and may run commands on itself (ADR-0057).
     ...(process.env.IMPEX_PC_TOKEN?.trim() ? [pcBridgeTool({
       token: process.env.IMPEX_PC_TOKEN.trim(), ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
@@ -1043,6 +1043,7 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
   tools.describeGroup(PC_GROUP, pcOn ? PC_GROUP_DESCRIPTION : SERVER_GROUP_DESCRIPTION);
   tools.describeGroup(TOOLMAKER_GROUP, TOOLMAKER_DESCRIPTION);
   tools.describeGroup(SCHEDULE_GROUP, SCHEDULE_DESCRIPTION);
+  tools.describeGroup(DELEGATION_GROUP, DELEGATION_DESCRIPTION);
   tools.describeGroup(DATA_GROUP, DATA_DESCRIPTION);
   tools.describeGroup(CONTACTS_GROUP, CONTACTS_DESCRIPTION);
   tools.describeGroup(GOALS_GROUP, GOALS_DESCRIPTION);
@@ -1067,7 +1068,11 @@ export function createApp(config: Config, overrides: AppOverrides = {}): App {
       ...(remote ? { remote } : {}),
     }));
   }
-  tools.add([delegateTool({ router, tools, logger, tasksFile, limits: config.limits, maxTokens: config.maxTokens }), teamTool({ router, tools, logger, tasksFile, limits: config.limits, maxTokens: config.maxTokens }), ultracodeTool({ router, tools, logger, tasksFile, limits: config.limits, maxTokens: config.maxTokens })]);
+  {
+    const deps = { router, tools, logger, tasksFile, limits: config.limits, maxTokens: config.maxTokens };
+    // Sub-agents load by the words that ask for them (E-419); ultracode keeps its place with the code tools.
+    tools.add([{ ...delegateTool(deps), group: DELEGATION_GROUP }, { ...teamTool(deps), group: DELEGATION_GROUP }, ultracodeTool(deps)]);
+  }
   const hostedConnections = createConnections({
     file: path.join(config.dataDir, "connections.json"), tools, logger, now, vault,
     redirectUri: () => (localUrl ? `${localUrl}/oauth/callback` : undefined),
