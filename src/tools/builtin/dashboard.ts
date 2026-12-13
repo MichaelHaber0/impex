@@ -13,10 +13,11 @@ import { manage, manageAction, PRESETS } from "../../manage.ts";
 import { runChecks, setupStatus, fixFromApp } from "../../setup/from-app.ts";
 import { CHORE_IDS } from "../../setup/chores.ts";
 import { AUTONOMY_LEVELS } from "../../governor.ts";
+import { exportMemory } from "../../memory/export.ts";
 
 export const DASHBOARD_GROUP = "dashboard";
 export const DASHBOARD_DESCRIPTION = "IMPEX's own settings and pages: settings, autonomy, setup status and fixes, logs, automations presets, workflows, reconnecting a service, proposals, memory corrections";
-export const DASHBOARD_GRANTED = ["settings_show", "setup_status", "log_tail", "proposals_show", "approvals_show", "vault_status", "memory_correct", "memory_confirm", "imessage_status"];
+export const DASHBOARD_GRANTED = ["settings_show", "setup_status", "log_tail", "proposals_show", "approvals_show", "vault_status", "memory_correct", "memory_confirm", "memory_export", "imessage_status"];
 
 /** The settings whose change widens what IMPEX may do alone, or where its data goes: always a consequential call. */
 const SENSITIVE_SETTINGS = ["autonomy", "privateRouting", "executionMode"];
@@ -78,6 +79,20 @@ export function dashboardTools(app: App): Tool<any>[] {
       const r = await manageAction(app, { kind: "memory", action: "confirm", id });
       if (r.status !== 200) throw new Error(String((r.data as { error?: string }).error ?? "No such memory."));
       return "Confirmed.";
+    },
+  };
+
+  const memoryExport: Tool<z.infer<typeof none>> = {
+    name: "memory_export",
+    description: "Everything IMPEX remembers about Michael, one line per note with where it came from, how sure it is and whether it is current, outdated or expired. The whole record is also a download in the window (/v1/memory/export).",
+    risk: "read_only", group: DASHBOARD_GROUP, input: none,
+    // Notes written during a private task may carry private business data (E-93): reading them makes this task private too.
+    privateOutput: true,
+    async run(_i, ctx) {
+      const out = exportMemory(app.memory, ctx.now());
+      const by = (s: string) => out.notes.filter((n) => n.status === s).length;
+      const lines = out.notes.map((n) => `- [${n.id}] ${n.status} ${n.kind}${n.source ? `, from ${n.source}` : ""}${n.confidence ? `, ${n.confidence}` : ""}${n.expiresAt ? `, until ${n.expiresAt.slice(0, 10)}` : ""}${n.private ? ", private" : ""}: ${n.text}`);
+      return `${out.count} notes (${by("current")} current, ${by("outdated")} outdated, ${by("expired")} expired), exported ${out.exportedAt}.\n${lines.join("\n")}`;
     },
   };
 
@@ -200,5 +215,5 @@ export function dashboardTools(app: App): Tool<any>[] {
     },
   };
 
-  return [settingsShow, settingsChange, imessageStatus, memoryCorrect, memoryConfirm, workflow, preset, reconnect, vaultStatus, proposalsShow, proposalDecide, approvalsShow, setupStatusTool, setupFix, logTail];
+  return [settingsShow, settingsChange, imessageStatus, memoryCorrect, memoryConfirm, memoryExport, workflow, preset, reconnect, vaultStatus, proposalsShow, proposalDecide, approvalsShow, setupStatusTool, setupFix, logTail];
 }

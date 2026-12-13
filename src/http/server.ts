@@ -43,6 +43,7 @@ import { fixFromApp, runChecks, setupStatus } from "../setup/from-app.ts";
 import { CHORE_IDS } from "../setup/chores.ts";
 import { GOOGLE_CALLBACK, GOOGLE_CONNECTOR, setupInput } from "../connections/setup.ts";
 import { isUnfinished } from "../memory/tasks.ts";
+import { exportMemory } from "../memory/export.ts";
 import { ModelError, PROVIDER_NAMES, STEER_PREFIX, type Reply } from "../orchestrator.ts";
 import { describeRepeat, REPEATS } from "../scheduler/store.ts";
 import { reminderText } from "../scheduler/runner.ts";
@@ -468,6 +469,12 @@ export async function startHttpServer(app: App, opts: { token: string; port: num
         return send(res, 200, { items: app.inbox.after(Number.isFinite(after) ? after : 0), latest: app.inbox.latestId() });
       }
       if (route === "/v1/overview" && get) return send(res, 200, await overview());
+      // Everything the owner's memory holds, notes the model no longer sees included, as a file to keep (ADR-0212).
+      if (route === "/v1/memory/export" && get) {
+        const at = Date.now();
+        res.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "content-disposition": `attachment; filename="impex-memory-${new Date(at).toISOString().slice(0, 10)}.json"` });
+        return void res.end(JSON.stringify(exportMemory(app.memory, at), null, 2));
+      }
       // The Scheduled panel (2026-11-26): every reminder, repeating task and watch, wherever it is kept (on the PC: the
       // server's schedule, so it runs while the PC is off), and adding or cancelling one.
       if (route === "/v1/schedules" && get) {

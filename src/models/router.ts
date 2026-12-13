@@ -189,6 +189,9 @@ const TOO_LARGE_SAID = /Limit:?\s*(\d[\d,]*)\s*,\s*(?:Used:?\s*\d[\d,]*\s*,\s*)?
 const sameRefusal = (message: string, model: string) =>
   message.split(model).join("").replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\b(?:req|chatcmpl)[-_][\w-]+/gi, "").trim();
 
+/** What the skip of a paid model says when it could cost more than the task has left (E-524). */
+const TASK_CAP = "left for this task";
+
 export const IMAGE_OMITTED = "[A picture was attached here, but the model answering cannot see images.]";
 
 /** For a model that cannot see: drop the pictures and say so in the text, so it never pretends to have looked. */
@@ -455,6 +458,15 @@ export function createRouter(opts: RouterOptions): Router {
     if ((opts.privateRouting?.() ?? "strict") !== "off" && !keepsDataPrivate(entry.provider, entry.id) && carriesPrivate(req)) {
       attempts.push({ ...base, outcome: "skipped", detail: "may train on business data", latencyMs: 0 });
       return null;
+    }
+    // The task's own cost limit (E-524): a paid model whose worst case for this request is more than what is left for the
+    // task is not asked. The worst case is the whole prompt plus the most it may write; a free model costs nothing.
+    if (req.taskBudgetUsd !== undefined && !isFree(entry)) {
+      const worst = computeCost({ input: weight(entry, req).tokens, output: Math.min(entry.maxOutputTokens, req.maxTokens), cacheRead: 0, cacheWrite: 0 }, entry);
+      if (worst > req.taskBudgetUsd) {
+        attempts.push({ ...base, outcome: "skipped", detail: `could cost up to $${worst.toFixed(2)}, over the $${Math.max(0, req.taskBudgetUsd).toFixed(2)} ${TASK_CAP}`, latencyMs: 0 });
+        return null;
+      }
     }
     const timeout = AbortSignal.timeout(limitMs === "full" ? opts.timeoutMs : Math.min(opts.timeoutMs, entry.timeoutMs ?? Infinity, limitMs ?? Infinity));
     const signal = req.signal ? AbortSignal.any([req.signal, timeout]) : timeout;
@@ -983,10 +995,12 @@ export function createRouter(opts: RouterOptions): Router {
     const back = soonestMs !== undefined && Number.isFinite(soonestMs) && soonestMs > 0
       ? sizeNote ? ` Another model is free again in about ${span(soonestMs)}.` : ` Every model is at its limit; the first is free again in about ${span(soonestMs)}.`
       : "";
+    const overTask = attempts.filter((a) => a.outcome === "skipped" && a.detail?.endsWith(TASK_CAP));
+    const taskNote = overTask.length ? ` ${overTask.length === 1 ? "A paid model was" : `${overTask.length} paid models were`} not used: it could have cost more than the budget ${TASK_CAP}.` : "";
     const budgetNote = paidHeld
       ? ` ${paidHeld === 1 ? "A paid model was" : `${paidHeld} paid models were`} not used: ${opts.dailyBudgetUsd === 0 ? "the budget is $0" : "this request is limited to free models"}, and IMPEX never falls back to a paid model without your permission.`
       : "";
-    throw new ModelError("ALL_PROVIDERS_FAILED", `All model providers failed.${sizeNote}${back}${budgetNote}${privateNote}`, { attempts, ...(soonestMs !== undefined && Number.isFinite(soonestMs) ? { retryAfterMs: soonestMs } : {}) });
+    throw new ModelError("ALL_PROVIDERS_FAILED", `All model providers failed.${sizeNote}${back}${budgetNote}${taskNote}${privateNote}`, { attempts, ...(soonestMs !== undefined && Number.isFinite(soonestMs) ? { retryAfterMs: soonestMs } : {}) });
   }
 
   function providerStatus() {

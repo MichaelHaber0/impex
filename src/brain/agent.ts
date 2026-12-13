@@ -777,6 +777,8 @@ async function runTaskInScope(opts: TaskOptions, history: ChatMessage[], objecti
     messages: newestPictures(messages),
     maxTokens: opts.maxTokens,
     sessionId: opts.sessionId,
+    // What is left of this task's cost limit: a paid model that could cost more than that is not asked (E-524).
+    taskBudgetUsd: Math.max(0, opts.limits.maxCostUsd - record.costUsd),
     ...(opts.deep ? { task: "deepcode" as const } : active.has("code") || active.has("self") ? { task: "code" as const } : {}),
     ...(withTools ? { tools: specs } : {}),
     ...(opts.signal ? { signal: opts.signal } : {}),
