@@ -82,7 +82,7 @@ export interface SiteReport {
   /** The automatic crawl: what it covered and what its bounds left out. */
   crawl?: CrawlSummary | undefined;
   /** The pages whose accessibility tree was read. */
-  a11yTree?: { pages: string[]; ran: boolean } | undefined;
+  a11yTree?: { pages: string[]; ran: boolean; /** The first page read out as a screen reader announces it (a simulation from the tree). */ readout?: string[]; readoutPage?: string } | undefined;
   screenshotsLeftOut?: number | undefined;
 }
 
@@ -170,6 +170,7 @@ export async function checkSite(o: CheckOptions): Promise<SiteReport> {
   let stopped = Boolean(o.signal?.aborted);
   let crawl: CrawlSummary | undefined;
   const axPages: string[] = [];
+  const readouts: string[] = [];
   const reportDir = o.reportDir ? path.resolve(o.reportDir) : undefined;
   if (reportDir && !o.saveFile) fs.mkdirSync(reportDir, { recursive: true });
   // Every file of the report goes through saveFile when the caller gives one (the workspace, which counts it toward its
@@ -234,7 +235,7 @@ export async function checkSite(o: CheckOptions): Promise<SiteReport> {
           const nav = await page.navigate(url);
           if (!nav.error) {
             if (o.a11yTree !== false) {
-              try { axFindings(await axAudit(page), file, findings, { already: staticIds.get(file), viewport: viewportLabel(dk), isApp: site.files.has("assets/app.js") }); axPages.push(file); }
+              try { const ax = await axAudit(page); axFindings(ax, file, findings, { already: staticIds.get(file), viewport: viewportLabel(dk), isApp: site.files.has("assets/app.js") }); axPages.push(file); if (!readouts.length || file === "index.html") { readouts.length = 0; readouts.push(file, ...ax.readout); } }
               catch (e) { if (o.signal?.aborted) throw e; notes.push(`The accessibility tree of ${file} could not be read: ${(e as Error).message.slice(0, 120)}`); }
             }
             const walk = await page.focusWalk(30);
@@ -304,7 +305,7 @@ export async function checkSite(o: CheckOptions): Promise<SiteReport> {
   const report: SiteReport = {
     ok, verification, dir: o.dir, complete, publishReady: ok && complete && !sampleLeft && !unverifiedContrast, counts, scores: categoryScores(list), findings: list, pages: results.length ? results : pages.map((file) => ({ file, status: 0 })),
     viewports: viewports.map(viewportLabel), flows: flowResults, screenshots: shots, notes, look, durationMs: Date.now() - t0,
-    ...(stopped ? { stopped: true } : {}), ...(crawl ? { crawl } : {}), a11yTree: { pages: axPages, ran: axDone && axPages.length > 0 }, ...(shotsLeftOut ? { screenshotsLeftOut: shotsLeftOut } : {}),
+    ...(stopped ? { stopped: true } : {}), ...(crawl ? { crawl } : {}), a11yTree: { pages: axPages, ran: axDone && axPages.length > 0, ...(readouts.length > 1 ? { readout: readouts.slice(1), readoutPage: readouts[0]! } : {}) }, ...(shotsLeftOut ? { screenshotsLeftOut: shotsLeftOut } : {}),
   };
   void staticInfo;
   if (reportDir || o.saveFile) { writeOut("site-report.json", JSON.stringify({ ...report, look: undefined }, null, 2)); writeOut("site-report.md", reportMarkdown(report)); }
@@ -332,6 +333,7 @@ export function reportMarkdown(r: SiteReport): string {
     L.push("## Automatic crawl", "", `Opened ${c.pages.length} page(s) at ${c.viewports.join(" and ")} by following the site's own links, checked ${c.linksChecked} same-origin link(s) (${c.deadLinks} dead), and clicked ${c.clicks} visible control(s) (${c.deadButtons} dead button(s), ${c.jsErrors} click(s) that threw an error) in ${(c.durationMs / 1000).toFixed(0)}s. Not clicked on purpose: form submit buttons, links to other sites, downloads and links that open new windows. A click counts as working when it changes something; whether it is the right change is what the flows test.`, ...(c.limited.length ? ["", `Limited: ${c.limited.join("; ")}.`] : []), "");
   } else if (r.verification === "browser") L.push("## Automatic crawl", "", "Not run.", "");
   if (r.a11yTree) L.push("## Accessibility tree (automated)", "", `${r.a11yTree.pages.length ? `Read the browser's accessibility tree of ${r.a11yTree.pages.join(", ")} at the desktop width: accessible names, headings, landmarks, text alternatives, field labels, focusable elements hidden from the tree, tab order against reading order (a heuristic), skip link.` : "Not read."}`, "", `**${SCREEN_READER_DISCLAIMER}**`, "");
+  if (r.a11yTree?.readout?.length) L.push("## Screen-reader style readout", "", `${r.a11yTree.readoutPage}, in reading order, as a screen reader would announce it (first ${Math.min(60, r.a11yTree.readout.length)} lines). Read it: does the page make sense without seeing it?`, "", "```", ...r.a11yTree.readout.slice(0, 60), "```", "", `**${SCREEN_READER_DISCLAIMER}**`, "");
   if (r.screenshots.length) { L.push("## Screenshots", "", ...r.screenshots.map((s) => `- ${s.file}: ${s.page}, ${s.viewport}${s.kind === "full" ? ", full page" : ""}`), ""); }
   L.push("## What this does not prove", "", "- Taste: it measures stated rules (overflow, contrast, size, overlap, speed, keyboard), not whether the design is beautiful. Look at the screenshots.", "- Screen readers: no NVDA, JAWS, VoiceOver or TalkBack pass was made and no person listened to the pages; the accessibility-tree check is automated and finds only part of real problems. This is not a WCAG conformance claim.", "- Real devices and real networks were not used; speed is emulated Slow 4G with a 4x slower processor on this computer.", "- Content truth: facts, prices and claims on the pages are the owner's to confirm.", ...r.notes.map((n) => `- ${n}`), "");
   return L.join("\n");

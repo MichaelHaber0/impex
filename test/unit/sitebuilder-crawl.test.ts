@@ -121,3 +121,42 @@ test("E-739: a tab order that jumps back up the page is a warning, never a failu
   assert.ok(f, ids(r).join(","));
   assert.equal(f.severity, "minor");
 });
+
+test("E-739 screen-reader readout: the page is read out in reading order the way a screen reader announces it, and vague or repeated link names are found", opts, async () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, "s.css"), CSS);
+  fs.writeFileSync(path.join(dir, "index.html"), doc("Home", `<header><nav aria-label="Main"><a href="index.html">Home</a> <a href="second.html">Menu</a></nav></header><main><h1>Welcome to Olive</h1><p>Fresh bread daily.</p><h2>Our bakes</h2><ul><li>Rye <a href="second.html#rye">Read more</a></li><li>Spelt <a href="second.html#spelt">Read more</a></li></ul><p>For hours <a href="second.html">click here</a>.</p><form><label for="e">Email</label><input id="e" type="email" required><button type="submit">Join</button></form></main><footer><p>Olive Bakery</p></footer>`));
+  fs.writeFileSync(path.join(dir, "second.html"), doc("Second", `<main><h1>Second</h1><p id="rye">Rye</p><p id="spelt">Spelt</p></main>`));
+  const r = await checkSite({ root: dir, viewports: desktop, crawl: false });
+  const read = r.a11yTree?.readout ?? [];
+  assert.ok(read.length > 8, read.join("\n"));
+  const at = (re: RegExp) => read.findIndex((l) => re.test(l));
+  // landmarks and headings are announced, in document order
+  assert.ok(at(/navigation.*Main/i) >= 0 && at(/heading.*level 1.*Welcome to Olive/i) > at(/navigation.*Main/i), read.join("\n"));
+  assert.ok(at(/heading.*level 2.*Our bakes/i) > at(/level 1/i));
+  assert.ok(at(/link.*Menu/i) >= 0 && at(/edit|text field|textbox|email/i) > at(/Our bakes/i), read.join("\n"));
+  assert.ok(at(/button.*Join/i) > at(/Email/i));
+  assert.ok(at(/contentinfo|footer/i) > at(/Join/i), "the footer comes last");
+  // links read out of context: two "Read more" that lead to different places, and "click here"
+  const link = r.findings.find((f) => f.id === "ax-link-purpose");
+  assert.ok(link, ids(r).join(","));
+  assert.match(link.message, /Read more|click here/i);
+  assert.equal(link.severity, "minor");
+  const md = (await import("../../src/sitebuilder/check.ts")).reportMarkdown(r);
+  assert.match(md, /Screen-reader style readout/);
+  assert.match(md, /heading, level 1, Welcome to Olive|heading.*Welcome to Olive/);
+  assert.match(md, /NOT a screen-reader pass/);
+});
+
+test("E-739 (review): the same page by two spellings is one place; 'Click here.' and 'Learn more →' are vague", opts, async () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, "s.css"), CSS);
+  fs.writeFileSync(path.join(dir, "index.html"), doc("Home", `<header><nav aria-label="Main"><a href="index.html">Home</a> <a href="second.html">Contact</a></nav></header><main><h1>Olive</h1><p><a href="./">Home</a> and <a href="second.html#form">Contact</a></p></main><footer><p>Olive</p></footer>`));
+  fs.writeFileSync(path.join(dir, "second.html"), doc("Second", `<main><h1>Second</h1></main>`));
+  const same = await checkSite({ root: dir, viewports: desktop, crawl: false });
+  assert.equal(same.findings.find((f) => f.id === "ax-link-purpose"), undefined, "Home -> / and /index.html, Contact -> contact and contact#form are the same places");
+  fs.writeFileSync(path.join(dir, "index.html"), doc("Home", `<header><nav aria-label="Main"><a href="second.html">Menu</a></nav></header><main><h1>Olive</h1><p>Hours: <a href="second.html">Click here.</a> Rye: <a href="second.html#r">Learn more →</a></p></main><footer><p>Olive</p></footer>`));
+  const vague = await checkSite({ root: dir, viewports: desktop, crawl: false });
+  const f = vague.findings.find((x) => x.id === "ax-link-purpose");
+  assert.ok(f && /Click here|Learn more/i.test(f.message), f?.message);
+});

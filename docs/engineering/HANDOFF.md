@@ -17,6 +17,12 @@ Format:
 - Open: <what the next agent or the owner should do>
 ```
 
+## 2026-12-13 (later): follow-ups on PR 159 (Claude Code, branch claude/project-thread-o4zcft, draft PR 159)
+- Changed: check sandbox network fence (E-890: `unshare -rn` on Linux + `src/maintenance/no-net.cjs` preload everywhere); sealed `site_image` credits (E-894); screen-reader style readout and link-purpose finding in `site_check` (E-739); acceptance test 15 harness `npm run acceptance:t15` (`evals/acceptance-t15.ts`, 3 broad objectives, 9 automatic checks, human checklist; verdict is never PASS).
+- Verified: targeted tests (maintenance, images, crawl with real Chrome, t15, acceptance manifest) pass; full `npm run check` result in the PR. Second review's six findings fixed earlier (symlink/glob grants, dark-mode tokens, intent words, margin floor). A third review of this delta found 8 more, fixed with tests: two network doors (UDP constructor, `_listen2`), a dropped credit and an alt change not flagged, a space in the folder name, link-purpose false positives, the runner printing PASS for test 15 (now UNJUDGED), gameable t15 checks (exact read tools, cited sites must have been touched, a real limits section).
+- Not verified: test 15 has not run live (needs a free model and a person to read the files); the network fence on Windows/macOS is the preload only; a real screen reader.
+- Open: second live run on the PC needs the fixed main deployed (owner's word); test 15 stays pending until a person judges a live run.
+
 ## 2026-12-13: close the next-gen gaps with live checks (Claude Code, branch claude/project-thread-o4zcft, draft PR; ADR-0270..0273, E-850..E-895)
 - Live (owner's PC, free model, `docs/evals/live-pc-2026-12-13.md`): research PASS (one bug), one-shot site FAIL (18 min, 68 calls, form dropped while claimed, dark-mode text invisible, six spec-as-string rejections), notification PARTIAL (a true finish reported "paused"). Fixed with tests: E-880 date values, E-881/E-883 lost or untested forms, E-882 verified goal not "paused", E-884 undefined colour names, E-885 spec string.
 - Built (three parallel agents, mocked): `src/bizops/` six read-only analyses (ADR-0270); site follow-ups: crawl, accessibility tree, E-741 leftovers, `site_image` from Wikimedia Commons (ADR-0271/0272); `src/maintenance/` detect-repair-retest loop (ADR-0273, settings `IMPEX_MAINTENANCE`, `IMPEX_MAINTENANCE_MIN`); repair goals run under the product's own grant and only inside its folder (E-870, E-871).

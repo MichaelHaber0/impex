@@ -5,6 +5,7 @@
 // licence and the source in assets/img/credits.json. site_build then renders a credits page and a footer link for every
 // credited picture the spec uses. Every such picture is STOCK: it shows something like what the owner sells, never the
 // owner's own premises, products or people, and the credits and the check say so.
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { Tool, ToolContext } from "../tools/registry.ts";
 import type { TenantWorkspaces, Workspace } from "../workspace/store.ts";
@@ -48,6 +49,38 @@ export interface Credit {
 export interface CreditsFile { note: string; pictures: Credit[] }
 export const CREDITS_FILE = "assets/img/credits.json";
 export const CREDITS_NOTE = "Stock pictures from Wikimedia Commons under free licences. They are NOT photographs of this business, its premises, products or people. Keep the attribution for CC BY and CC BY-SA pictures (the credits page does).";
+
+/**
+ * The seal site_image puts on what it saved: a digest of the credit's own fields and of the picture's bytes, written to the
+ * workspace's progress record (which only tools write), never to a file the model edits. site_check compares it again, so a
+ * credit the model rewrote (a licence that drops the credit line), invented or moved to another picture is found.
+ */
+export function creditSeal(c: Credit, bytes: Buffer): string {
+  const fields = [c.file, c.title, c.author, c.licence, c.licenceName, c.licenceUrl, c.source, String(c.attributionRequired), String(c.stock), c.origin, c.alt];
+  return createHash("sha256").update(JSON.stringify(fields)).update(createHash("sha256").update(bytes).digest()).digest("hex").slice(0, 32);
+}
+const SEAL = "picture-seal";
+
+/** What is wrong with the credits of a site folder: a credit or picture that is not what site_image saved. Empty = all sealed and unchanged. */
+export function sealProblems(ws: Pick<Workspace, "exists" | "read" | "progress">, dir: string): string[] {
+  const credits = parseCredits(ws.exists(`${dir}/${CREDITS_FILE}`) ? ws.read(`${dir}/${CREDITS_FILE}`).toString("utf8") : undefined);
+  const sealed = new Map<string, string>();
+  for (const e of ws.progress()) { const m = e.by === "tool" ? new RegExp(`^${SEAL} (.+) ([0-9a-f]{32})$`).exec(e.evidence ?? "") : null; if (m) sealed.set(m[1]!, m[2]!); }
+  const out: string[] = [];
+  const credited = new Set(credits.map((c) => `${dir}/${c.file}`));
+  for (const [file] of sealed) {
+    if (file.startsWith(`${dir}/`) && !credited.has(file) && ws.exists(file)) out.push(`${file.slice(dir.length + 1)}: the picture is still there but its credit was removed`);
+  }
+  for (const c of credits) {
+    const want = sealed.get(`${dir}/${c.file}`);
+    if (!want) { out.push(`${c.file}: a credit that site_image did not save (written by hand?)`); continue; }
+    let bytes: Buffer;
+    try { bytes = ws.read(`${dir}/${c.file}`); } catch { out.push(`${c.file}: the picture is gone`); continue; }
+    if (creditSeal(c, bytes) !== want) out.push(`${c.file}: the credit or the picture is not what site_image saved`);
+  }
+  return out;
+}
+export const sealEvidence = (dir: string, c: Credit, bytes: Buffer): string => `${SEAL} ${dir}/${c.file} ${creditSeal(c, bytes)}`;
 
 /** Read assets/img/credits.json of a site folder; an unreadable file is treated as no credits. */
 export function parseCredits(text: string | undefined): Credit[] {
@@ -245,7 +278,8 @@ export function siteImageTool(o: { mine: TenantWorkspaces; group: string; now?: 
         ws.write(`${dir}/${file}`, got.body);
         ws.write(`${dir}/${CREDITS_FILE}`, JSON.stringify({ note: CREDITS_NOTE, pictures: [...credits, credit] } satisfies CreditsFile, null, 2));
         ws.markUntrusted([`${dir}/${file}`, `${dir}/${CREDITS_FILE}`]);
-        ws.record("completed", `Saved a stock picture ${dir}/${file} from Wikimedia Commons`, { evidence: `${kind.width}x${kind.height}, ${got.body.length} bytes, ${c.licenceName}, ${c.source}`, by: "tool" });
+        ws.record("completed", `Saved a stock picture ${dir}/${file} from Wikimedia Commons`, { evidence: `${kind.width}x${kind.height}, ${got.body.length} bytes, ${c.licenceName}, ${c.source}`.slice(0, 300), by: "tool" });
+        ws.record("verified", `Sealed the credit of ${dir}/${file}`, { evidence: sealEvidence(dir, credit, got.body), by: "tool" });
         return [
           `Saved ${dir}/${file} (${kind.width}x${kind.height}, ${Math.round(got.body.length / 1024)} KB, ${kind.mime}) in workspace ${ws.id}.`,
           `Use it in the spec as { "src": "${file}", "alt": ${JSON.stringify(i.alt)}, "width": ${kind.width}, "height": ${kind.height} }.`,

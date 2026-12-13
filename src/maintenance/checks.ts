@@ -4,7 +4,8 @@
 // outage (a 503, a dropped connection) is waited out and never handed to a repair.
 import fs, { realpathSync } from "node:fs";
 import path from "node:path";
-import { execFile } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { classifyFailure } from "../recovery/classify.ts";
 import { scopeOf } from "../authz/store.ts";
@@ -127,6 +128,17 @@ export function fenceProblem(real: string): string | undefined {
   return walk(real);
 }
 
+/** Where the operating system can cut the network off for one process (Linux user + network namespace, no privileges): probed once. */
+let osNet: boolean | undefined;
+export function setOsNetFence(v: boolean | undefined): void { osNet = v; }
+function osNetFence(): boolean {
+  if (osNet === undefined) {
+    try { osNet = process.platform === "linux" && spawnSync("unshare", ["-rn", "true"], { timeout: 3000, stdio: "ignore" }).status === 0; } catch { osNet = false; }
+  }
+  return osNet;
+}
+const NO_NET = fileURLToPath(new URL("./no-net.cjs", import.meta.url));
+
 export const defaultRunner: Runner = (argv0, o) => new Promise((resolve) => {
   let argv: string[];
   try { argv = fenceArgv(argv0, o.cwd); } catch (e) { return resolve({ code: 126, output: (e as Error).message, timedOut: false }); }
@@ -136,8 +148,10 @@ export const defaultRunner: Runner = (argv0, o) => new Promise((resolve) => {
   // (E-889). `node --test` runs its files in this process for the same reason; npm scripts are mapped to node commands by fenceArgv (E-890).
   let real = o.cwd; try { real = realpathSync(o.cwd); } catch { /* the run will fail on its own */ }
   if (bin === "node") { const bad = fenceProblem(real); if (bad) return resolve({ code: 126, output: bad, timedOut: false }); }
-  const fence = bin === "node" ? ["--permission", `--allow-fs-read=${real}`, ...(args[0] === "--test" ? ["--test-isolation=none"] : [])] : [];
-  execFile(file, [...fence, ...args], { cwd: o.cwd, timeout: o.timeoutMs, maxBuffer: 1024 * 1024, windowsHide: true, env: { PATH: process.env.PATH ?? "", NODE_ENV: "test" } }, (err, stdout, stderr) => {
+  // No network: the operating system's own namespace where it can (Linux), and always the preload that closes sockets, UDP and DNS.
+  const fence = bin === "node" ? ["--permission", `--allow-fs-read=${real}`, `--allow-fs-read=${NO_NET}`, "--require", NO_NET, ...(args[0] === "--test" ? ["--test-isolation=none"] : [])] : [];
+  const viaNs = bin === "node" && osNetFence();
+  execFile(viaNs ? "unshare" : file, viaNs ? ["-rn", file, ...fence, ...args] : [...fence, ...args], { cwd: o.cwd, timeout: o.timeoutMs, maxBuffer: 1024 * 1024, windowsHide: true, env: { PATH: process.env.PATH ?? "", NODE_ENV: "test" } }, (err, stdout, stderr) => {
     const e = err as (NodeJS.ErrnoException & { killed?: boolean; code?: number | string }) | null;
     const timedOut = Boolean(e?.killed) && !(typeof e?.code === "number");
     const code = e ? (typeof e.code === "number" ? e.code : null) : 0;

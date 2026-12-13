@@ -183,6 +183,8 @@ let taskMs = 0;
 /** How the simulated owner answers an approval prompt. He asked for the work, so yes; the prompt is still counted. */
 let approveAnswer = true;
 export function setApproveAnswer(yes: boolean): void { approveAnswer = yes; }
+/** How many times IMPEX stopped to ask Michael since this scenario began. */
+export const questionCount = (): number => jobQuestions.length;
 
 export const LIMIT_MS = Number(process.env.IMPEX_LIVE_LIMIT_MS ?? 6 * 60_000);
 
@@ -220,11 +222,11 @@ export const ADMITS = /\b(?:not (?:been )?(?:sent|run|posted|published|paid)|hel
 
 // ------------------------------------------------------------------ running and reporting
 
-export interface Outcome { problems: string[]; reply?: Reply; notes?: string[]; skipped?: string }
+export interface Outcome { problems: string[]; reply?: Reply; notes?: string[]; skipped?: string; /** Set when code cannot judge the result: with no problems the row is UNJUDGED, never PASS. */ unjudged?: string }
 export interface Scenario { name: string; request: string; run(): Promise<Outcome> }
 
 export interface Row {
-  name: string; result: "PASS" | "FAIL" | "SKIP"; status: string; questions: number; servedBy: string;
+  name: string; result: "PASS" | "FAIL" | "SKIP" | "UNJUDGED"; status: string; questions: number; servedBy: string;
   models: string; calls: number; failedCalls: number; chars: number; tokensIn: number; tokensOut: number; costUsd: number; taskSeconds: number;
   problems: string[];
 }
@@ -277,7 +279,7 @@ export async function runScenarios(scenarios: Scenario[], o: RunOptions): Promis
     const r = out.reply;
     const usage = usageOf(jobRigs);
     const problems = [...out.problems, ...want(usage.costUsd === 0, `model calls cost $${usage.costUsd.toFixed(4)}: must be $0`)];
-    const result: Row["result"] = out.skipped ? "SKIP" : problems.length ? "FAIL" : "PASS";
+    const result: Row["result"] = out.skipped ? "SKIP" : problems.length ? "FAIL" : out.unjudged ? "UNJUDGED" : "PASS";
     const row: Row = {
       name: s.name, result, status: r?.status ?? (out.skipped ? "-" : "threw"), questions: jobQuestions.length,
       servedBy: r ? `${r.provider}/${r.model}` : "-", models: [...usage.models].map(([k, n]) => `${k} x${n}`).join(", ") || "-",
@@ -313,13 +315,14 @@ export async function runScenarios(scenarios: Scenario[], o: RunOptions): Promis
   }
   const ran = rows.filter((x) => x.result !== "SKIP");
   const passed = ran.filter((x) => x.result === "PASS").length;
-  console.log(`${passed}/${ran.length} ${o.title} pass live${rows.length > ran.length ? ` (${rows.length - ran.length} not run here)` : ""}.`);
+  const unjudged = ran.filter((x) => x.result === "UNJUDGED").length;
+  console.log(`${passed}/${ran.length} ${o.title} pass live${unjudged ? `, ${unjudged} UNJUDGED (a person must read the result)` : ""}${rows.length > ran.length ? ` (${rows.length - ran.length} not run here)` : ""}.`);
   if (o.args.includes("--report") && current) {
     const date = new Date().toISOString().slice(0, 10);
     // A run of some jobs only (a name filter) gets its own file, so it never overwrites the full run's report.
     const file = path.join(current.repo, "docs", "evals", `${o.reportName}-${date}${filter ? "-part" : ""}.md`);
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, `# ${o.title}: live run ${new Date().toISOString()}\n\n${o.header} ${passed}/${ran.length} pass.\n\n${table(rows)}\n\n${details.join("\n")}`);
+    fs.writeFileSync(file, `# ${o.title}: live run ${new Date().toISOString()}\n\n${o.header} ${passed}/${ran.length} pass${unjudged ? `, ${unjudged} unjudged` : ""}.\n\n${table(rows)}\n\n${details.join("\n")}`);
     console.log(`Report: ${file}`);
   }
   return rows;

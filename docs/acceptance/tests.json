@@ -338,12 +338,15 @@
       "suites": [
         "eval:planning"
       ],
-      "units": [],
+      "units": [
+        "test/unit/acceptance-t15.test.ts"
+      ],
       "liveCases": [
         "everyday-live.research-doc",
         "everyday-live.plan-dates"
       ],
       "gaps": [
+        "A runnable harness exists (npm run acceptance:t15, evals/acceptance-t15.ts): three broad objectives, nine automatic checks, five questions for a person. It has NOT been run live; its unit tests only prove the checks catch a hollow run. Its verdict is never PASS: a person must read the files and answer the checklist.",
         "A model's judgement of what a broad objective needs cannot be checked with a scripted model; only a live run with a human-read result counts.",
         "The closest recorded live jobs (research-doc, plan-dates) failed in the baseline run on free models.",
         "Requirements-from-objective logic (ADR-0125) is tested mocked and is what the mission engine will build on.",

@@ -166,3 +166,50 @@ test("E-892: a 99.995% minimum margin gives a finite floor", () => {
   const r = analysePricing(t, { minMarginPct: 99.995, maxChangePct: 10 });
   assert.ok(Number.isFinite(r.items[0]!.floor), String(r.items[0]!.floor));
 });
+
+// ---- E-890 remainder: no network in a check
+import http from "node:http";
+import { setOsNetFence } from "../../src/maintenance/checks.ts";
+const ESCAPES = `
+const out = [];
+const tryit = async (name, f) => { try { await f(); out.push("OPEN " + name); } catch (e) { out.push("shut " + name); } };
+const net = require("node:net"), dgram = require("node:dgram"), dns = require("node:dns"), tls = require("node:tls"), http = require("node:http"), https = require("node:https");
+const PORT = Number(process.env.SPY_PORT || process.argv[2]);
+(async () => {
+  await tryit("net.connect", () => new Promise((res, rej) => { const s = net.connect(PORT, "127.0.0.1", () => { s.write("hello"); res(); }); s.on("error", rej); }));
+  await tryit("net.Socket", () => new Promise((res, rej) => { const s = new net.Socket(); s.on("error", rej); s.connect(PORT, "127.0.0.1", () => res()); }));
+  await tryit("http.get", () => new Promise((res, rej) => { http.get({ host: "127.0.0.1", port: PORT, path: "/x" }, () => res()).on("error", rej); }));
+  await tryit("fetch", () => fetch("http://127.0.0.1:" + PORT + "/f"));
+  await tryit("dgram", () => new Promise((res, rej) => { const s = dgram.createSocket("udp4"); s.send("x", PORT, "127.0.0.1", (e) => (e ? rej(e) : res())); }));
+  await tryit("dns.lookup", () => new Promise((res, rej) => dns.lookup("localhost", (e) => (e ? rej(e) : res()))));
+  await tryit("dns.promises", () => dns.promises.resolve4("example.com"));
+  await tryit("tls.connect", () => new Promise((res, rej) => { const s = tls.connect(PORT, "127.0.0.1", {}, () => res()); s.on("error", rej); }));
+  await tryit("listen", () => new Promise((res, rej) => { const s = net.createServer(); s.on("error", rej); s.listen(0, "127.0.0.1", () => res()); }));
+  await tryit("dgram.Socket constructor", () => { const s = new dgram.Socket("udp4"); s._handle.send({}, [Buffer.from("UDPESCAPE")], 1, PORT, "127.0.0.1", false); });
+  await tryit("net.Server._listen2", () => new Promise((res, rej) => { const s = new net.Server(); s.on("error", rej); s.on("listening", res); s._listen2("127.0.0.1", 0, 4); setTimeout(() => rej(new Error("no")), 800); }));
+  await tryit("restore", () => { Object.defineProperty(net.Socket.prototype, "connect", { value: Object.getPrototypeOf(net.Socket.prototype).connect, configurable: true }); });
+  await tryit("worker", () => { const { Worker } = require("node:worker_threads"); new Worker("1", { eval: true }); });
+  console.log(out.join("\\n"));
+})();
+`;
+for (const os of [false, true]) {
+  test(`E-890: a check has no network (${os ? "operating system namespace where there is one" : "preload alone"}): every door is shut and the spy hears nothing`, async () => {
+    setOsNetFence(os ? undefined : false);
+    const hits: string[] = [];
+    const spy = http.createServer((q, s) => { hits.push(`${q.method} ${q.url}`); s.end("ok"); });
+    spy.on("connection", (c) => hits.push("tcp"));
+    await new Promise<void>((r) => spy.listen(0, "127.0.0.1", () => r()));
+    const port = (spy.address() as { port: number }).port;
+    const dir = fs.mkdtempSync(path.join(os_tmp(), "mnet-"));
+    fs.writeFileSync(path.join(dir, "esc.js"), ESCAPES);
+    try {
+      const r = await defaultRunner(["node", "esc.js", String(port)], { cwd: dir, timeoutMs: 30_000 });
+      await new Promise((res) => setTimeout(res, 300));
+      assert.doesNotMatch(r.output, /OPEN/, r.output);
+      assert.match(r.output, /shut net\.connect/);
+      assert.deepEqual(hits, [], "the spy heard nothing");
+    } finally { spy.close(); setOsNetFence(undefined); }
+  });
+}
+function os_tmp() { return os_.tmpdir(); }
+import os_ from "node:os";

@@ -9,7 +9,7 @@ import zlib from "node:zlib";
 import { checkSite } from "../../src/sitebuilder/check.ts";
 import { checkStatic, scanSite } from "../../src/sitebuilder/check-static.ts";
 import { Findings } from "../../src/sitebuilder/findings.ts";
-import { classifyLicence, fetchAllowed, parseCredits, sniffImage, type Credit } from "../../src/sitebuilder/images.ts";
+import { classifyLicence, fetchAllowed, parseCredits, sealEvidence, sealProblems, sniffImage, type Credit } from "../../src/sitebuilder/images.ts";
 import { renderSite } from "../../src/sitebuilder/render.ts";
 import { DEFAULT_VIEWPORTS, SiteBrowser } from "../../src/sitebuilder/runner.ts";
 import { specSchema } from "../../src/sitebuilder/spec.ts";
@@ -250,4 +250,63 @@ test("E-736: a site with a credited stock picture passes the full browser check 
   assert.deepEqual(r.findings.filter((f) => f.severity === "blocker" || f.severity === "major").map((f) => `${f.id} ${f.page}: ${f.message}`), []);
   const { reportMarkdown } = await import("../../src/sitebuilder/check.ts");
   assert.match(reportMarkdown(r), /assets\/img\/loaf\.png is a STOCK picture from Wikimedia Commons/);
+});
+
+// ---------------------------------------------------------------- the credit seal (E-894 remainder)
+
+test("E-894: a picture credit the model rewrites, or invents, or whose picture it swaps, is found: site_image sealed what it saved", async () => {
+  const k = kit();
+  const { wid, ws } = await siteWs(k);
+  const s = stub({ [API]: json(SEARCH), [RYE]: image(png(1200, 750)) });
+  await k.call("site_image", { workspace: wid, query: "sourdough bread", alt: "A rye sourdough loaf on a wooden board" }, s.fetch);
+  const check = async () => (await k.call("site_check", { workspace: wid, staticOnly: true })).text;
+  assert.doesNotMatch(await check(), /picture-credit-altered/, "untouched: sealed and fine");
+  const file = "site/assets/img/credits.json";
+  const original = ws.read(file).toString();
+
+  // 1. the licence is rewritten (CC BY-SA needs credit; "CC0" would drop it)
+  const doc = JSON.parse(original) as { pictures: Array<Record<string, unknown>> };
+  doc.pictures[0]!.licence = "CC0"; doc.pictures[0]!.attributionRequired = false;
+  ws.write(file, JSON.stringify(doc));
+  assert.match(await check(), /\[major\] picture-credit-altered/);
+  ws.write(file, original);
+  assert.doesNotMatch(await check(), /picture-credit-altered/, "put back: fine again");
+
+  // 2. a credit the model wrote by hand for a picture site_image never saved
+  const invented = JSON.parse(original) as { pictures: Array<Record<string, unknown>> };
+  invented.pictures.push({ ...invented.pictures[0]!, file: "assets/img/hand-written.png" });
+  ws.write(file, JSON.stringify(invented));
+  assert.match(await check(), /picture-credit-altered[\s\S]*hand-written/);
+  ws.write(file, original);
+
+  // 3. the picture itself replaced by another one
+  ws.write("site/assets/img/sourdough-bread.png", png(800, 500, [1, 2, 3]));
+  assert.match(await check(), /picture-credit-altered/);
+});
+
+test("E-894 (review): a credit dropped from credits.json, a changed alt text, and a folder name with a space are all handled", async () => {
+  const k = kit();
+  const { wid, ws } = await siteWs(k);
+  const s = stub({ [API]: json(SEARCH), [RYE]: image(png(1200, 750)) });
+  await k.call("site_image", { workspace: wid, query: "sourdough bread", alt: "A rye sourdough loaf on a wooden board" }, s.fetch);
+  const check = async () => (await k.call("site_check", { workspace: wid, staticOnly: true })).text;
+  const file = "site/assets/img/credits.json";
+  const original = ws.read(file).toString();
+  // the credit is removed while the picture stays
+  ws.write(file, JSON.stringify({ note: "x", pictures: [] }));
+  assert.match(await check(), /picture-credit-altered[\s\S]*credit was removed/);
+  ws.write(file, original);
+  assert.doesNotMatch(await check(), /picture-credit-altered/);
+  // the alt text, which the credits page prints, is part of the seal
+  const doc = JSON.parse(original) as { pictures: Array<Record<string, unknown>> };
+  doc.pictures[0]!.alt = "Our own bakery counter, baked by us";
+  ws.write(file, JSON.stringify(doc));
+  assert.match(await check(), /picture-credit-altered/);
+  ws.write(file, original);
+  // a folder with a space in its name is not a false alarm
+  const credit = (JSON.parse(original) as { pictures: Credit[] }).pictures[0]!;
+  const bytes = Buffer.from("pic");
+  const files = new Map<string, Buffer>([["my site/assets/img/credits.json", Buffer.from(JSON.stringify({ note: "", pictures: [credit] }))], [`my site/${credit.file}`, bytes]]);
+  const fake = { exists: (f: string) => files.has(f), read: (f: string) => files.get(f)!, progress: () => [{ by: "tool", evidence: sealEvidence("my site", credit, bytes) }] } as never;
+  assert.deepEqual(sealProblems(fake, "my site"), []);
 });

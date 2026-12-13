@@ -28,6 +28,10 @@ export interface AxResult {
   tabbables: number;
   /** nav elements in the page, shown or not (a menu collapsed behind a button at a narrow width is not missing). */
   navInDom: number;
+  /** The page read out in reading order the way a screen reader announces it (role, level, name), bounded. A simulation from the tree, not a recording. */
+  readout: string[];
+  /** Every named link with its target, for the link-purpose check. */
+  links: Array<{ name: string; url: string }>;
 }
 
 const NAMED_ROLES = new Set(["button", "link", "checkbox", "radio", "textbox", "searchbox", "combobox", "listbox", "menuitem", "menuitemcheckbox", "menuitemradio", "tab", "switch", "slider", "spinbutton", "treeitem", "option"]);
@@ -74,6 +78,41 @@ async function whereOf(p: PageSession, backend: number | undefined): Promise<str
 }
 
 /** Read the page's accessibility tree (the page must be loaded) and the keyboard facts. */
+const ANNOUNCE: Record<string, string> = { link: "link", button: "button", textbox: "edit text", searchbox: "search edit text", combobox: "combo box", checkbox: "check box", radio: "radio button", switch: "switch", slider: "slider", spinbutton: "spin button", tab: "tab", menuitem: "menu item", image: "graphic", img: "graphic" };
+const LANDMARK_SAY: Record<string, string> = { banner: "banner landmark", navigation: "navigation landmark", main: "main landmark", contentinfo: "content info landmark", complementary: "complementary landmark", search: "search landmark", form: "form", region: "region" };
+
+/** The tree in reading order, as announcements. Named controls are read once (their text is their name), never twice. */
+export function readoutOf(nodes: AxNode[]): { readout: string[]; links: Array<{ name: string; url: string }> } {
+  const byId = new Map(nodes.map((n) => [n.nodeId, n]));
+  const role = (n: AxNode) => String(n.role?.value ?? "");
+  const name = (n: AxNode) => String(n.name?.value ?? "").replace(/\s+/g, " ").trim();
+  const prop = (n: AxNode, k: string) => n.properties?.find((x) => x.name === k)?.value?.value;
+  const out: string[] = []; const links: Array<{ name: string; url: string }> = [];
+  const say = (t: string) => { if (out.length < 250) out.push(t.slice(0, 140)); };
+  const visit = (n: AxNode, depth: number): void => {
+    if (depth > 60 || out.length >= 250) return;
+    const r = role(n); const nm = name(n);
+    if (!n.ignored) {
+      if (r === "heading") { say(`heading, level ${Number(prop(n, "level") ?? 2)}, ${nm || "(no name)"}`); return; }
+      if (ANNOUNCE[r]) {
+        const state = [prop(n, "required") === true ? "required" : "", prop(n, "checked") === "true" ? "checked" : "", prop(n, "disabled") === true ? "unavailable" : ""].filter(Boolean).join(", ");
+        say(`${ANNOUNCE[r]}, ${nm || "(no name)"}${state ? `, ${state}` : ""}`);
+        if (r === "link" && nm) links.push({ name: nm, url: String(prop(n, "url") ?? "") });
+        return;
+      }
+      if (LANDMARK_SAY[r] && (r !== "region" && r !== "form" || nm)) say(`${LANDMARK_SAY[r]}${nm ? `, ${nm}` : ""}`);
+      else if (r === "list") say(`list, ${(n.childIds ?? []).length} item${(n.childIds ?? []).length === 1 ? "" : "s"}`);
+      else if (r === "StaticText" && nm) { const last = out[out.length - 1]; if (last && last.startsWith("text, ") && last.length + nm.length < 130) out[out.length - 1] = `${last} ${nm}`; else say(`text, ${nm}`); return; }
+    }
+    for (const id of n.childIds ?? []) { const c = byId.get(id); if (c) visit(c, depth + 1); }
+  };
+  const roots = nodes.filter((n) => !n.parentId || !byId.has(n.parentId));
+  for (const r of roots) visit(r, 0);
+  return { readout: out, links };
+}
+
+const GENERIC_LINK = /^(?:click here|here|read more|more|learn more|more info|details|link|this|this link|continue)$/i;
+
 export async function axAudit(p: PageSession): Promise<AxResult> {
   await p.cdp.send("DOM.enable", {}, 10_000).catch(() => {});
   await p.cdp.send("Accessibility.enable", {}, 10_000);
@@ -92,8 +131,9 @@ export async function axAudit(p: PageSession): Promise<AxResult> {
     if (NAMED_ROLES.has(r) && !name(n) && unnamed.length < 12) unnamed.push({ id: n.nodeId, role: r, name: "", where: await whereOf(p, n.backendDOMNodeId) });
     if ((r === "image" || r === "img") && !name(n) && images.length < 12) images.push({ id: n.nodeId, role: r, name: "", where: await whereOf(p, n.backendDOMNodeId) });
   }
+  const { readout, links } = readoutOf(nodes);
   const facts = await p.evaluate<{ hidden: Array<{ where: string; name: string }>; jumps: Array<{ from: string; to: string }>; positive: number; skip: boolean; tabbables: number; navInDom: number }>(DOM_FACTS);
-  return { nodes: nodes.length, headings, landmarks, unnamed, images, hiddenFocusable: facts.hidden, tabOrderJumps: facts.jumps, positiveTabindex: facts.positive, skipLink: facts.skip, tabbables: facts.tabbables, navInDom: facts.navInDom };
+  return { nodes: nodes.length, headings, landmarks, unnamed, images, hiddenFocusable: facts.hidden, tabOrderJumps: facts.jumps, positiveTabindex: facts.positive, skipLink: facts.skip, tabbables: facts.tabbables, navInDom: facts.navInDom, readout, links };
 }
 
 /** The static check's finding for the same problem: when it already reported it on this page, the tree check does not repeat it. */
@@ -125,6 +165,17 @@ export function axFindings(r: AxResult, page: string, out: Findings, o: { alread
   if (r.landmarks.contentinfo === 0) add({ id: "ax-landmark-contentinfo", severity: "minor", message: "No contentinfo landmark (a page-level <footer>).", fix: "Put the footer in a <footer> outside <main>." });
   if ((r.landmarks.contentinfo ?? 0) > 1) add({ id: "ax-landmark-contentinfo", severity: "minor", message: `${r.landmarks.contentinfo} contentinfo landmarks: there should be one.`, fix: "Keep one page-level <footer>." });
   if (r.landmarks.navigation === 0 && r.navInDom === 0 && r.tabbables >= 4) add({ id: "ax-landmark-nav", severity: "minor", message: "No navigation landmark although the page has several links.", fix: 'Put the menu in <nav aria-label="Main">.' });
+  // Links read out of context (a screen-reader user lists the page's links): "click here", or one name for different places.
+  const plain = (n: string): string => n.replace(/[\s.,;:!?…→»›>←«‹<\-–—|]+$/u, "").replace(/^[\s←«‹<→»›>\-–—|]+/u, "").trim();
+  const sameUrl = (u: string): string => u.replace(/#.*$/, "").replace(/(?:^|\/)index\.html?$/i, "/").replace(/(.)\/+$/, "$1");
+  const vague = [...new Set(r.links.filter((l) => GENERIC_LINK.test(plain(l.name))).map((l) => l.name))];
+  const targets = new Map<string, Set<string>>();
+  for (const l of r.links) { const set = targets.get(l.name.toLowerCase()) ?? new Set<string>(); set.add(sameUrl(l.url)); targets.set(l.name.toLowerCase(), set); }
+  const same = [...targets].filter(([, u]) => u.size > 1).map(([n]) => n);
+  if (vague.length || same.length) {
+    const names = [...new Set([...vague, ...same])].slice(0, 4).map((n) => `"${n}"`).join(", ");
+    add({ id: "ax-link-purpose", severity: "minor", message: `Links that say nothing out of context, or one name for different places: ${names}. A screen-reader user who lists the page's links hears only these words.`, fix: "Say where each link goes in its own words (\"Rye bread details\", \"Opening hours\"), or add a hidden or aria-label text that does." });
+  }
   for (const h of r.hiddenFocusable.slice(0, 3)) add({ id: "ax-hidden-focusable", severity: "major", message: `"${h.name || h.where}" can be reached with Tab but is hidden from the accessibility tree (aria-hidden or a presentational role): a screen-reader user lands on something that is not announced.`, where: h.where, fix: 'Remove aria-hidden from regions that hold controls, or take the controls out of the tab order (tabindex="-1", hidden or inert) while the region is hidden.' });
   if (r.positiveTabindex) add({ id: "ax-tabindex", severity: "minor", message: `${r.positiveTabindex} element(s) use a positive tabindex, which reorders the keyboard path.`, fix: 'Use tabindex="0" or none, and order the HTML in reading order.' });
   if (r.tabOrderJumps.length) add({ id: "ax-tab-order", severity: "minor", message: `The keyboard order may not follow the reading order (a heuristic, check by hand): Tab goes from "${r.tabOrderJumps[0]!.from}" back to "${r.tabOrderJumps[0]!.to}"${r.tabOrderJumps.length > 1 ? ` and ${r.tabOrderJumps.length - 1} more` : ""}.`, fix: "Order the HTML as it is read; avoid CSS order, row-reverse and positioning that move controls away from their place in the source." });
